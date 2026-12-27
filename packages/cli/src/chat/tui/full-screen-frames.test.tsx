@@ -64,6 +64,8 @@ class ScreenStdout extends EventEmitter {
   readonly terminal: Terminal;
   written = "";
   onWrite: (chunk: string) => void = () => {};
+  /** What the terminal has not taken yet. */
+  writableLength = 0;
   constructor(
     public columns: number,
     public rows: number,
@@ -905,6 +907,24 @@ describe("consent cards on a slow screen", () => {
     await screen.press("");
     await keyAlone();
     expect(decided.mock.calls).toEqual([["once"]]);
+  });
+  it("a card that comes while the terminal is behind waits for nothing, and neither does what a key changes on it", async () => {
+    const screen = slowScreen();
+    const decided = vi.fn();
+    screen.stdout.writableLength = 5_000;
+    screen.watch("touch /tmp/open");
+    screen.instance.rerender(approval("open", decided));
+    expect(screen.shownAt(), "written before it takes a key").toBeGreaterThan(0);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    screen.rest(QUESTION_NEW_MS - 1);
+    await screen.press("1");
+    await keyAlone();
+    expect(decided).not.toHaveBeenCalled(); // its time began when it was written
+    screen.rest(5_000);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const before = screen.clock.now;
+    await screen.press(`${ESC}[B`);
+    expect(screen.clock.now, "the arrow is drawn").toBeGreaterThan(before);
   });
   it("each arrow on an open card is on the terminal before the next key, not at the frame's turn", async () => {
     const screen = slowScreen();

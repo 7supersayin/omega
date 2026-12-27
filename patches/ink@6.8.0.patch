@@ -187,14 +187,14 @@ index 0000000000000000000000000000000000000000..1650b434a100a59ea135665b89d82473
 +export default changeRows;
 +//# sourceMappingURL=change-rows.js.map
 diff --git a/build/components/App.d.ts b/build/components/App.d.ts
-index e121e4a836f4ce800ec3cdc4075b38e50100e45a..fda62e35ff96948d8bab8111ed32a36078723591 100644
+index e121e4a836f4ce800ec3cdc4075b38e50100e45a..8a97adac8a7338f0e05b03c7192ab7709af6e65f 100644
 --- a/build/components/App.d.ts
 +++ b/build/components/App.d.ts
 @@ -7,11 +7,18 @@ type Props = {
      readonly stderr: NodeJS.WriteStream;
      readonly writeToStdout: (data: string) => void;
      readonly writeToStderr: (data: string) => void;
-+    readonly paintPending: (now?: boolean) => boolean;
++    readonly paintPending: (now?: boolean | 'soon') => boolean;
 +    readonly repaint: () => void;
 +    readonly holdFrames: (held: boolean, screen?: 'first' | 'second') => void;
 +    readonly whenAnswered: (run: () => void) => void;
@@ -322,7 +322,7 @@ index c80a9bfe2cca435b949819bbfb82963f8c14b5f8..dc9aefff333cca1663d718393962a910
          stderr,
          write: writeToStderr,
 diff --git a/build/components/StdoutContext.d.ts b/build/components/StdoutContext.d.ts
-index 8e25a54db43d83d4c9a44ed0125dfea9763d441a..0cf908245bcc944d6e8cd31b02b83d07288a2eb3 100644
+index 8e25a54db43d83d4c9a44ed0125dfea9763d441a..8008ec4728fe749b475d4a9ffc449adb31258480 100644
 --- a/build/components/StdoutContext.d.ts
 +++ b/build/components/StdoutContext.d.ts
 @@ -7,6 +7,30 @@ export type Props = {
@@ -330,9 +330,9 @@ index 8e25a54db43d83d4c9a44ed0125dfea9763d441a..0cf908245bcc944d6e8cd31b02b83d07
      */
      readonly write: (data: string) => void;
 +    /**
-+    Paint a frame that is waiting for its turn now. Nothing happens when the terminal already shows the last commit.
++    Paint a frame that is waiting for its turn now. Nothing happens when the terminal already shows the last commit. With 'soon' it still waits until the terminal has taken the last frame.
 +    */
-+    readonly paintPending: (now?: boolean) => boolean;
++    readonly paintPending: (now?: boolean | 'soon') => boolean;
 +    /**
 +    Write every row of a frame that fills the terminal again, in case something else drew over it.
 +    */
@@ -540,7 +540,7 @@ index 2324f29aa6b00acb66fb7f3a1364aac394d94898..9e742277c74e31606de651c02934d7d9
  //# sourceMappingURL=index.js.map
 \ No newline at end of file
 diff --git a/build/ink.js b/build/ink.js
-index 30019a073d38ed05dca08f6221af187c429a536b..35d923c0d4116827e99dca67caa1072fd95f2836 100644
+index 30019a073d38ed05dca08f6221af187c429a536b..293fc46d1f6b995a2ae8058eb2d5be071690ad45 100644
 --- a/build/ink.js
 +++ b/build/ink.js
 @@ -14,13 +14,22 @@ import { isDev } from './utils.js';
@@ -596,7 +596,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..35d923c0d4116827e99dca67caa1072f
 -                leading: true,
 -                trailing: true,
 -            });
-+            const throttled = paceFrames(this.onRender, renderThrottleMs);
++            const throttled = paceFrames(this.onRender, renderThrottleMs, this.isTerminalBehind);
              this.rootNode.onRender = () => {
                  this.hasPendingThrottledRender = true;
                  throttled();
@@ -882,7 +882,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..35d923c0d4116827e99dca67caa1072f
              this.log(outputToRender);
              if (sync) {
                  this.options.stdout.write(esu);
-@@ -351,13 +548,145 @@ export default class Ink {
+@@ -351,13 +548,152 @@ export default class Ink {
              // ThrottledLog manages its own bsu/esu at actual write time
              this.throttledLog(outputToRender);
          }
@@ -891,9 +891,16 @@ index 30019a073d38ed05dca08f6221af187c429a536b..35d923c0d4116827e99dca67caa1072f
          this.lastOutputToRender = outputToRender;
          this.lastOutputHeight = outputHeight;
      };
++    // The last frame at the end of the program never waits.
++    isTerminalBehind = () => !this.isUnmounting && !this.isUnmounted && this.options.stdout.writableLength > 0;
 +    // Writes a frame that waits for its turn. After a resize it goes on waiting until the size rests, unless `now` is set:
 +    // before a key decides on what the frame shows. The answer is whether the terminal has what React has drawn.
++    // With 'soon' the frame waits as long as the terminal has not taken the last one: for keys that decide on nothing.
 +    paintPending = (now = false) => {
++        if (now === 'soon') {
++            this.throttledOnRender?.flushSoon();
++            return this.resizedSince === undefined && !this.hasPendingThrottledRender;
++        }
 +        if (now && this.resizedSince !== undefined) {
 +            this.paintResized();
 +        }
@@ -1029,7 +1036,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..35d923c0d4116827e99dca67caa1072f
          if (this.options.concurrent) {
              // Concurrent mode: use updateContainer (async scheduling)
              reconciler.updateContainer(tree, this.container, null, noop);
-@@ -372,6 +701,15 @@ export default class Ink {
+@@ -372,6 +708,15 @@ export default class Ink {
          if (this.isUnmounted) {
              return;
          }
@@ -1045,7 +1052,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..35d923c0d4116827e99dca67caa1072f
          if (this.options.debug) {
              this.options.stdout.write(data + this.fullStaticOutput + this.lastOutput);
              return;
-@@ -384,8 +722,12 @@ export default class Ink {
+@@ -384,8 +729,12 @@ export default class Ink {
          if (sync) {
              this.options.stdout.write(bsu);
          }
@@ -1060,7 +1067,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..35d923c0d4116827e99dca67caa1072f
          this.restoreLastOutput();
          if (sync) {
              this.options.stdout.write(esu);
-@@ -404,12 +746,26 @@ export default class Ink {
+@@ -404,12 +753,26 @@ export default class Ink {
              this.options.stderr.write(data);
              return;
          }
@@ -1087,7 +1094,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..35d923c0d4116827e99dca67caa1072f
          this.restoreLastOutput();
          if (sync) {
              this.options.stdout.write(esu);
-@@ -455,7 +811,10 @@ export default class Ink {
+@@ -455,7 +818,10 @@ export default class Ink {
          // Mark as unmounted after the final render but before stdout writes
          // that could re-enter exit() via synchronous write callbacks.
          this.isUnmounted = true;
@@ -1098,7 +1105,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..35d923c0d4116827e99dca67caa1072f
          if (typeof this.restoreConsole === 'function') {
              this.restoreConsole();
          }
-@@ -485,6 +844,7 @@ export default class Ink {
+@@ -485,6 +851,7 @@ export default class Ink {
                  this.options.stdout.write(this.lastOutput + '\n');
              }
              else if (!this.options.debug) {
@@ -1106,7 +1113,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..35d923c0d4116827e99dca67caa1072f
                  this.log.done();
              }
          }
-@@ -544,6 +904,9 @@ export default class Ink {
+@@ -544,6 +911,9 @@ export default class Ink {
      }
      clear() {
          if (!isInCi && !this.options.debug) {
@@ -1831,21 +1838,29 @@ index 471e055a4545aef4c7d46d9168bf47c1251a9bdb..fcb71a6cc91f7a88c76be490c70f841a
 \ No newline at end of file
 diff --git a/build/pace-frames.js b/build/pace-frames.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..f89d0233c173f0c46c013374d8e4c759dff763e4
+index 0000000000000000000000000000000000000000..ecd7774eee7a1829ef539fdd887575482e15489b
 --- /dev/null
 +++ b/build/pace-frames.js
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,70 @@
 +// Omega patch: paints a frame at once when the last one is far enough back, else on a timer, and never
 +// takes more than about a quarter of the event loop. A fixed frame rate has no such limit: once a frame
 +// costs more than its slot, every commit paints, and each step of a running tool waits for a whole frame.
 +const restPerCost = 3;
 +const maxRestMs = 1000;
-+const paceFrames = (paint, minGapMs) => {
++// While the terminal has not taken the last frame, `isBehind` says so, and the next one waits: it would only stand in line behind
++// it, and the newest state behind all that stand there. So long until it is looked at again, and after a tenth of a second, when
++// somebody may have stopped the terminal, less often.
++const lookMs = 4;
++const patientLookMs = 25;
++const shortLooks = 25;
++const paceFrames = (paint, minGapMs, isBehind = () => false) => {
 +    let timer;
 +    let readyAt = 0;
++    let looks = 0;
 +    const paintNow = () => {
 +        clearTimeout(timer);
 +        timer = undefined;
++        looks = 0;
 +        const startedAt = performance.now();
 +        try {
 +            paint();
@@ -1855,19 +1870,35 @@ index 0000000000000000000000000000000000000000..f89d0233c173f0c46c013374d8e4c759
 +            readyAt = Math.max(startedAt + minGapMs, endedAt + Math.min(maxRestMs, (endedAt - startedAt) * restPerCost));
 +        }
 +    };
++    const paintWhenTaken = () => {
++        clearTimeout(timer);
++        if (isBehind()) {
++            looks += 1;
++            timer = setTimeout(paintWhenTaken, looks > shortLooks ? patientLookMs : lookMs);
++        }
++        else {
++            paintNow();
++        }
++    };
 +    const request = () => {
 +        if (timer !== undefined) {
 +            return;
 +        }
 +        const wait = readyAt - performance.now();
 +        if (wait <= 0) {
-+            paintNow();
++            paintWhenTaken();
 +        }
 +        else {
-+            timer = setTimeout(paintNow, Math.ceil(wait));
++            timer = setTimeout(paintWhenTaken, Math.ceil(wait));
 +        }
 +    };
 +    request.paintNow = paintNow;
++    // For a frame that only has to come soon, as the one for a key. It does not wait for its turn, but for the terminal.
++    request.flushSoon = () => {
++        if (timer !== undefined && looks === 0) {
++            paintWhenTaken();
++        }
++    };
 +    request.flush = () => {
 +        if (timer !== undefined) {
 +            paintNow();
@@ -1876,6 +1907,7 @@ index 0000000000000000000000000000000000000000..f89d0233c173f0c46c013374d8e4c759
 +    request.cancel = () => {
 +        clearTimeout(timer);
 +        timer = undefined;
++        looks = 0;
 +    };
 +    return request;
 +};

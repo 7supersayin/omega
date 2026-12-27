@@ -382,7 +382,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
   const wheel = (wheelRef.current ??= new WheelRows((moved) => {
     scroll.scrollBy(moved);
     drawSoon();
-    if (process.env.SSH_CONNECTION === undefined && process.env.SSH_TTY === undefined) (painter.current ??= createKeyPainter(paintPending)).keyCame();
+    if (process.env.SSH_CONNECTION === undefined && process.env.SSH_TTY === undefined) (painter.current ??= createKeyPainter(() => void paintPending("soon"))).keyCame();
   }, () => windowRows().rows));
   const rowsRef = useRef<ChatRows | undefined>(undefined);
   const rows = (rowsRef.current ??= new ChatRows({

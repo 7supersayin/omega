@@ -76,7 +76,7 @@ export function useTerminalInputGuard(options: TerminalInputGuardHookOptions): T
     const replies = askedBackground()?.replies; // it goes on from screen to screen: an answer can come while they change
     const paste = pastes.get(emitter) ?? createPasteHold();
     pastes.set(emitter, paste);
-    const painter = createKeyPainter(paintPending);
+    const painter = createKeyPainter(() => void paintPending("soon"));
     const guard = createTerminalInputGuard({
       ...(replies !== undefined ? { replies } : {}),
       paste,
