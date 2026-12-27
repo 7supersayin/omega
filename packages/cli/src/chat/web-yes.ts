@@ -43,8 +43,15 @@ export interface WebAnswer {
   readonly ended: () => Unasked | undefined;
   /** Why the call is refused in place of one more card; undefined where a card may come. `found`: what the gate itself found. */
   readonly unasked: (found?: WebConcern) => Unasked | undefined;
-  /** The card is needed. The function takes how it ended: `kept` the answer for the chat, `once` a plain yes, or `no`; without one nobody answered. */
-  readonly asks: (found?: WebConcern) => (end?: "kept" | "once" | "no") => void;
+  /**
+   * The card is needed. The function takes how it ended: `kept` the answer for the chat, `once` a plain yes, `no`, or the words in
+   * place of an answer; without one nobody answered.
+   */
+  readonly asks: (
+    found?: WebConcern,
+  ) => (end?: "kept" | "once" | "no" | { readonly words: string }) => void;
+  /** What a no does, for its line on a card that offers only yes and no. */
+  readonly no: (found?: WebConcern) => string;
 }
 
 /** Why nobody is asked: for the person, and for the model. */
@@ -60,6 +67,8 @@ interface Asked {
   readonly objection?: string | undefined;
   readonly about?: AboutAddress | undefined;
   readonly isSearch?: boolean;
+  /** The whole addresses of its pages. */
+  readonly addresses?: readonly string[];
 }
 
 /** Undefined for every other tool, and for arguments that name no address or search. */
@@ -97,15 +106,18 @@ export function answerToWeb(
     .find((host) => host !== undefined);
   if (own !== undefined) {
     const always = `this address is ${whereOwnHostIs(own)}`;
-    const asked = { shows, objection: always, about: aboutAll(facts, pages) };
+    const addresses = pages.map(({ address }) => address);
+    const asked = { shows, objection: always, about: aboutAll(facts, pages), addresses };
+    const no = (found?: WebConcern): string => whatNoDoes(facts, asked, false, false, found).says;
     return {
       covered: false,
       shows,
-      card: { title, about, always, ...noToAllLikeIt(facts) },
+      card: { title, about, always, no: no() },
+      no,
       opens: () => undefined,
       ended: () => endedFor(facts, asked),
       unasked: (found) => unaskedFor(facts, asked, found),
-      asks: () => asksFor(facts, asked, false),
+      asks: (found) => asksFor(facts, asked, false, false, found),
     };
   }
   const addresses = pages.map(({ address }) => address);
@@ -127,6 +139,7 @@ export function answerToWeb(
     first("objectionToPage"),
     aboutAll(facts, pages),
     callId !== undefined && facts.replyOf(callId).filter(({ name }) => name === tool).length > 1,
+    addresses,
   );
 }
 
@@ -154,10 +167,11 @@ function answer(
   about?: AboutAddress | undefined,
   /** The same reply asks for more pages. */
   isOneOfMany = false,
+  addresses: readonly string[] = [],
 ): WebAnswer {
   const { facts } = answers;
   const isNamed = madeUp === undefined && objection === undefined;
-  const asked = { shows, objection, about, isSearch: card.about === "search" };
+  const asked = { shows, objection, about, isSearch: card.about === "search", addresses };
   const isForAll = facts.hasHelpers || facts.askedAboutWeb || (madeUp !== undefined && isOneOfMany);
   // The answer for the chat does not cover it, but one card for a team can still speak for the pages behind it. Given once, it is not offered again.
   const isFirstOfTeam =
@@ -166,26 +180,22 @@ function answer(
     about?.concern === "read" &&
     !about.isTyped &&
     facts.webAnswer !== "all";
+  const offersAll = (found?: WebConcern): boolean =>
+    found === undefined && (objection === undefined || isFirstOfTeam);
+  // A card about one address speaks for the pages alone, unless it asks whether to go on at all.
+  const isForWeb =
+    isForAll && (objection === undefined || isFirstOfTeam || about?.concern === "many");
+  const no = (found?: WebConcern): string =>
+    whatNoDoes(facts, asked, offersAll(found), isForWeb, found).says;
   const rest = {
     opens,
+    no,
     ended: () => endedFor(facts, asked),
     unasked: (found?: WebConcern) => unaskedFor(facts, asked, found),
-    asks: (found?: WebConcern) =>
-      asksFor(
-        facts,
-        asked,
-        found === undefined && (objection === undefined || isFirstOfTeam),
-        isForAll,
-        found,
-      ),
+    asks: (found?: WebConcern) => asksFor(facts, asked, offersAll(found), isForWeb, found),
   };
   if (objection !== undefined && !isFirstOfTeam)
-    return {
-      covered: false,
-      shows,
-      card: { ...card, because: objection, ...noToAllLikeIt(facts) },
-      ...rest,
-    };
+    return { covered: false, shows, card: { ...card, because: objection, no: no() }, ...rest };
   if (
     objection === undefined &&
     !isLeftOut(facts.webAnswer, asked) &&
@@ -217,10 +227,6 @@ function answer(
   };
 }
 
-/** While helpers work, a no to such an address holds for all like it in this message, and its line says so. */
-const noToAllLikeIt = (facts: CardFacts): Pick<CardYes, "no"> =>
-  facts.hasHelpers ? { no: "no, no address like this for this message" } : {};
-
 /** The person has said no for this message: that counts more than an earlier yes. */
 const isLeftOut = (last: CardFacts["webAnswer"], { isSearch }: Asked): boolean =>
   last === "no" || (last === "no page" && isSearch !== true);
@@ -232,39 +238,61 @@ function forAll(facts: CardFacts, { about }: CardYes, isNamed: boolean): Partial
     ...(facts.hasHelpers ? { who: "Omega and its helpers" } : {}),
     brief: facts.hasRead ? "searches and the pages they find" : "every public page",
     ...(isNamed ? {} : { once: about === "addresses" ? "yes, these pages" : "yes, this page" }),
-    no: "no, nothing else for this message",
+    no: NOTHING_ELSE,
   };
+}
+
+const NOTHING_ELSE = "no, nothing else for this message";
+type NoAnswer = Exclude<
+  Parameters<ReturnType<CardFacts["webCardOpens"]>>[0],
+  "all" | "once" | { readonly words: string }
+>;
+
+/**
+ * What a no to a card about the web holds for, until the person's next message, and the words of its line there. While helpers work,
+ * a no to an address that is asked about for itself is about such addresses: the others go on with what a search found. After a page
+ * and private data were read (`found` is "read") every one of their calls asks for the same reason, so it ends them all.
+ */
+function whatNoDoes(
+  facts: CardFacts,
+  { about, isSearch }: Asked,
+  offersAll: boolean,
+  isForAll: boolean,
+  found?: WebConcern,
+): { readonly says: string; readonly answer: NoAnswer } {
+  const concern = found ?? about?.concern;
+  const isSameForAll = facts.hasHelpers && found === "read";
+  if (
+    facts.hasHelpers &&
+    !isSameForAll &&
+    !offersAll &&
+    concern !== undefined &&
+    concern !== "many"
+  )
+    return { says: "no, no address like this for this message", answer: { noTo: concern } };
+  return isForAll || isSameForAll || isSearch === true
+    ? { says: NOTHING_ELSE, answer: "no" }
+    : { says: "no, no other page for this message", answer: "no page" };
 }
 
 /** `offersAll`: the answer for the chat stands on the card. */
 function asksFor(
   facts: CardFacts,
-  { about, isSearch }: Asked,
+  asked: Asked,
   offersAll: boolean,
   isForAll = false,
   found?: WebConcern,
 ): ReturnType<WebAnswer["asks"]> {
-  const concern = found ?? about?.concern;
+  const concern = found ?? asked.about?.concern;
   const isLimit = !offersAll && concern === "many";
-  const answered = facts.webCardOpens(offersAll || !(isLimit || about?.isTyped === true));
-  const isLastWord: Readonly<
-    Record<"kept" | "no", Parameters<ReturnType<CardFacts["webCardOpens"]>>[0] | undefined>
-  > = {
-    kept: "all",
-    // A no to an address that is asked about for itself is about such addresses; Omega alone may ask about the next one.
-    no:
-      offersAll || isLimit
-        ? isForAll || isSearch === true
-          ? "no"
-          : "no page"
-        : facts.hasHelpers && concern !== undefined
-          ? { noTo: concern }
-          : undefined,
-  };
+  const answered = facts.webCardOpens(
+    offersAll || !(isLimit || asked.about?.isTyped === true),
+    asked.addresses,
+  );
+  const { answer } = whatNoDoes(facts, asked, offersAll, isForAll, found);
   return (end) => {
-    // A plain yes is about its page: the next one asks again.
-    const answer = end === undefined || end === "once" ? undefined : isLastWord[end];
-    if (answer !== undefined) answered(answer);
+    if (end === undefined) return;
+    answered(end === "kept" ? "all" : end === "no" ? answer : end);
   };
 }
 
@@ -275,10 +303,8 @@ function asksFor(
 function unaskedFor(facts: CardFacts, asked: Asked, found?: WebConcern): Unasked | undefined {
   const { shows, objection, about, isSearch } = asked;
   const { webAnswer } = facts;
-  const refused = (person: string, model: string, end = ""): Unasked => ({
-    person: `Omega did not run it: ${person}.`,
-    model: `Not opened: ${redactApprovalVisibleText(shows).replaceAll("\n", ", ").slice(0, 1_000)}. ${model}. Nobody was asked again. Do not try other addresses in its place${end}. Go on with what is there, and say in one sentence of your answer what could not be read.`,
-  });
+  const refused = (person: string, model: string, end = ""): Unasked =>
+    leftOut(shows, person, model, end);
   if (webAnswer === "no")
     return refused(
       "you said no to the web for this message",
@@ -312,23 +338,41 @@ function unaskedFor(facts: CardFacts, asked: Asked, found?: WebConcern): Unasked
   return undefined;
 }
 
+/** The model has to say why a page is missing: nobody was asked about it, so the person cannot know. */
+const leftOut = (shows: string, person: string, model: string, end = ""): Unasked => ({
+  person: `Omega did not run it: ${person}.`,
+  model: `Not opened: ${redactApprovalVisibleText(shows).replaceAll("\n", ", ").slice(0, 1_000)}. ${model}. Nobody was asked again. Do not try other addresses in its place${end}. Go on with what is there, and say in one sentence of your answer what could not be read${person.startsWith("you ") ? ", that you left it out because of their answer to the question about the web, and that they only need to ask for it again" : ""}.`,
+});
+
 const endedFor = (facts: CardFacts, asked: Asked): Unasked | undefined =>
   facts.webIsOver ? unaskedFor(facts, asked) : undefined;
 
 /**
  * Omega's own browser goes to the web too. Whether it asks is decided elsewhere (browser-approval-posture.ts); here only the answer of
- * the person is kept: after a no it opens nothing else of the web for the message. A file, a page in their own network and what
- * they typed themselves open as before.
+ * the person is kept: after a no it opens nothing else of the web for the message, or nothing like what the no was about while helpers
+ * work. A file, a page in their own network and what they typed themselves open as before, but never the page that the no was about.
  */
 export function browserLeftOut(tool: string, args: unknown, facts: CardFacts): Unasked | undefined {
-  const last = facts.webAnswer;
-  if (tool !== "browser_open" || (last !== "no" && last !== "no page")) return undefined;
+  if (tool !== "browser_open") return undefined;
   const url = ownField((args ?? {}) as JsonObject, "url");
   if (typeof url !== "string" || !URL.canParse(url)) return undefined;
   const { protocol, href } = new URL(url);
-  if (protocol === "file:" || protocol === "about:" || isSurelyOwnAddress(href)) return undefined;
+  if (protocol === "file:" || protocol === "about:") return undefined;
+  const thisPage = facts.saidNoToPage(href)
+    ? leftOut(
+        href,
+        "you did not allow this page for this message",
+        "The person did not allow this page for this message",
+      )
+    : undefined;
+  if (isSurelyOwnAddress(href)) return thisPage;
   const about = facts.about(href, false);
-  return about.isTyped ? undefined : unaskedFor(facts, { shows: href, about });
+  if (about.isTyped) return thisPage;
+  const isOver = facts.webAnswer === "no" || facts.webAnswer === "no page";
+  const objection = facts.objectionToPage(href, false);
+  return isOver || (facts.hasHelpers && objection !== undefined && facts.saidNoTo(about.concern))
+    ? unaskedFor(facts, { shows: href, about, objection })
+    : thisPage;
 }
 
 /** Sends the calls that the answer for the message can leave out to the gate: a search in a trusted folder does not go there by itself. */

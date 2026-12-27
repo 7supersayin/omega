@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FIRST_REPEAT_MS, keyRuns, REPEAT_MS } from "./held-key.js";
+import { enterThrownAway, FIRST_REPEAT_MS, keyRuns, REPEAT_MS } from "./held-key.js";
+import { queryTerminalBackground } from "./terminal-background.js";
 
 const ENTER = "\r";
 
@@ -22,6 +23,35 @@ describe("which presses are one held key", () => {
     emitter.emit("input", ENTER);
     expect(seen).toEqual([1]);
     expect(emitter.listenerCount("input")).toBe(2);
+  });
+
+  it("knows an Enter that was read before anybody watched, once", () => {
+    enterThrownAway();
+    const { runs, press } = watch();
+    pass(700);
+    press(ENTER);
+    expect(runs.sinceSame).toBe(700);
+    const next = watch();
+    next.press(ENTER);
+    expect(next.runs.sinceSame).toBeUndefined();
+  });
+
+  it.each([
+    ["an Enter alone", "\r", 700],
+    ["an Enter before the answer", "\n\u001b[?62;22c", 700],
+    ["a letter", "x", undefined],
+    ["nothing", "", undefined],
+  ])("knows it from the question about the background: %s", async (_what, typed, since) => {
+    const asked = queryTerminalBackground({
+      isTTY: true,
+      write: () => undefined,
+      subscribe: (listener) => (listener(`${typed}\u001b[?62;22c`), () => undefined),
+    });
+    await asked;
+    const { runs, press } = watch();
+    pass(700);
+    press(ENTER);
+    expect(runs.sinceSame).toBe(since);
   });
 
   it("is one run from the press through every repeat, and ends with a pause", () => {

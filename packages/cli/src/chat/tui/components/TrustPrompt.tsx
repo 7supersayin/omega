@@ -198,7 +198,7 @@ export const TRUST_ENTER_SENDS = "Enter sends your message";
 /** Said when a number or a word has moved the mark: neither of them answers. */
 export const TRUST_ENTER_TAKES = "Press Enter to choose it.";
 /** At a start nothing that comes before the question has stood for this long (ms) is for it: people type into the box that was there. */
-const START_READABLE_MS = 1_200;
+const START_READABLE_MS = 600;
 /** A key that came before the card could be read. Fits the 40-column short card on one row. */
 export const TRUST_TOO_EARLY = "too early: press it again";
 /** What came later is only used after it could be read whole. */
@@ -206,7 +206,16 @@ export const TRUST_CAME_LATER_CUT = "Make the window larger to read all of it fi
 /** The same for a key that was typed while the chat was stopped from another window. */
 export const TRUST_AFTER_STOP = "the chat was stopped: press it again";
 /** The same for a key that was held down since before that. */
-export const TRUST_KEY_HELD = "let go, then press it again";
+export const TRUST_KEY_HELD = "let go for a second, then press it again";
+/** Said while an Enter behind one that did nothing waits whether it stays alone. */
+const TRUST_ALONE = "one moment ...";
+/**
+ * A key that is held down comes again within this time (ms), once it has begun to: Windows repeats twice a second at its slowest. So an
+ * Enter behind one that did nothing answers only when it has stayed alone for as long.
+ */
+export const ALONE_MS = 620;
+/** The first time it comes again after this long (ms) at the most. */
+const LONGEST_DELAY_MS = 2_000;
 /** Said while nothing is marked, in a row of its own: then Enter chooses nothing. */
 export const TRUST_CHOOSE = "Choose with Up or Down, then Enter.";
 /** The last line while an answer in words stands there. */
@@ -224,8 +233,6 @@ const TRUST_SAYS: Readonly<Record<FolderSays, (key: string) => string>> = {
   pasted: () => "part of your paste: choose again",
   "pasted-words": () => "part of your paste: press Enter again"
 };
-/** The same key again within this time (ms) is one that is held down. */
-const HELD_KEY_MS = 500;
 /** Keys that come this soon (ms) after a stop were typed at the shell. */
 const AFTER_STOP_MS = 300;
 /** The signal of a stop comes at most this long (ms) behind the keys typed meanwhile. */
@@ -299,9 +306,8 @@ export function TrustPrompt({ theme, ceremony, columns, rows, onDecide, onStrayI
   });
   /** Enter is held down, or it gave the answer to the question before this one. */
   const isSecondEnter = (): boolean => {
-    const since = clock.sinceSameKey();
     const shown = clock.shownMs();
-    return (since !== undefined && since < HELD_KEY_MS) || (shown < SAME_KEY_AGAIN_MS && lastAnsweringKey(shown + RIGHT_BEHIND_ANSWER_MS) === ENTER_KEY);
+    return enterRun.current === "held" || enterRun.current === "maybe" || (shown < SAME_KEY_AGAIN_MS && lastAnsweringKey(shown + RIGHT_BEHIND_ANSWER_MS) === ENTER_KEY);
   };
   /** A key came right behind a standstill. The word that the chat was stopped can still come: then it was typed at the shell. */
   const unsure = useRef<{ readonly before: FolderKeys; readonly then?: () => void }>(undefined);
@@ -320,11 +326,31 @@ export function TrustPrompt({ theme, ceremony, columns, rows, onDecide, onStrayI
     if (unsure.current === undefined) act();
     else unsure.current = { ...unsure.current, then: act };
   };
-  /** A "p" that waits to be alone. */
+  /**
+   * What the latest Enter is behind the one before it; undefined before the first one on this question. A key that is held down comes again
+   * after a pause the first time, and then in one rhythm. So behind one that came too `early`, or before this question, the next can be that
+   * first repeat (`maybe`) and answers nothing. The one behind that, after a pause as well, can be a hand that presses `again`: it answers
+   * when no other one follows within {@link ALONE_MS}.
+   */
+  /** At a start an Enter from before the question can still be held down, so it is one that came too early. `/trust` marks what is in force. */
+  const enterRun = useRef<"early" | "first" | "maybe" | "again" | "held" | undefined>(keysWereTaken ? "early" : undefined);
+  const entersInRead = useRef(0);
+  const followEnter = (): void => {
+    entersInRead.current += 1;
+    const since = clock.sinceSameKey() ?? Number.POSITIVE_INFINITY;
+    const before = enterRun.current;
+    const isRead = standsForMs() >= newForMs() && reading !== "reading" && reach !== "unread" && shownInThisSize();
+    enterRun.current = entersInRead.current > 1 || since < ALONE_MS ? "held"
+      : since >= (before === undefined ? FIRST_REPEAT_MS : LONGEST_DELAY_MS) ? (isRead ? "first" : "early")
+      : since >= FIRST_REPEAT_MS ? (isRead ? "again" : "early")
+      : before === undefined || before === "early" ? "maybe" : "again";
+  };
+  /** A "p", or such an Enter, that waits to be alone. */
   const waiter = useRef<ReturnType<typeof setTimeout>>(undefined);
   const latest = useRef<(part: FolderPart) => void>(() => {});
   const press = (part: FolderPart): void => {
     if (part.kind !== "alone") clearTimeout(waiter.current);
+    if (part.kind === "enter") followEnter();
     const at = facts(part);
     if (part.kind !== "alone" && part.kind !== "stopped" && !at.isFromShell && stops.mayHaveStopped()) waitForStop(keysRef.current, part);
     const step = pressed(keysRef.current, part, at);
@@ -367,7 +393,11 @@ export function TrustPrompt({ theme, ceremony, columns, rows, onDecide, onStrayI
         return onLeave?.();
       case "answer": {
         const answer = (): void => choose(act.at, act.isNamed ? rememberOnScreen() : answerOnScreen() === trustAnswer(act.at, rememberRef.current));
-        return answers[act.at]?.decision === "trusted" ? whenSure(answer) : answer();
+        const give = (): void => (answers[act.at]?.decision === "trusted" ? whenSure(answer) : answer());
+        if (enterRun.current !== "again") return give();
+        say(TRUST_ALONE);
+        waiter.current = setTimeout(() => setImmediate(() => { if (enterRun.current === "again" && !decisionPending.current) give(); }), ALONE_MS);
+        return;
       }
       case "show":
         return showOrHide();
@@ -395,6 +425,7 @@ export function TrustPrompt({ theme, ceremony, columns, rows, onDecide, onStrayI
       clock.tookKey();
       return say(current !== undefined ? "Ctrl+C again leaves · Esc changes nothing" : "Ctrl+C again leaves · Esc decides later");
     }
+    entersInRead.current = 0;
     for (const part of readOf(parts.current!, input, key, words().trim() !== "")) {
       if (decisionPending.current) return;
       latest.current(part);
@@ -828,6 +859,7 @@ import { CHOICE_HINT, markOf } from "./choice-hint.js";
 import { asAnswerKey, lastAnsweringKey } from "../terminal-input-guard.js";
 import { KEY_NOT_SHOWN, wordsToShow } from "../open-field.js";
 import { KEY_ALONE_MS } from "../typing-pause.js";
+import { FIRST_REPEAT_MS } from "../held-key.js";
 import { approvalTypedRow } from "./approval-card-text.js";
 import { folderInRows, outsideRows, printableName, textInRows, wrapOutside } from "../../../consent-text.js";
 import { maskForDisplay } from "../../../display-cut.js";

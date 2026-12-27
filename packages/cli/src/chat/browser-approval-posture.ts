@@ -147,3 +147,32 @@ export function browserConsequentialConfirmer(
 // Imported last (imports are hoisted) so the lines above keep their numbers.
 import type { ChatConfirmRequest } from "./types.js";
 import { goesOnInWords } from "./page-on-card.js";
+
+/** The fields in which a tool of the browser can take an address. */
+const ADDRESS_FIELDS = ["url", "href", "uri", "address"] as const;
+/** The address that a call names, wherever that goes. */
+export function addressIn(args: unknown): string | undefined {
+  if (typeof args !== "object" || args === null) return undefined;
+  for (const field of ADDRESS_FIELDS) {
+    const value: unknown = ownField(args as Readonly<Record<string, unknown>>, field);
+    if (typeof value === "string" && value.trim() !== "") return value.trim();
+  }
+  return undefined;
+}
+/** It is one of the web, in the field that web_fetch has too: then the card is the one of web_fetch. */
+export function opensWebAddress(args: unknown): boolean {
+  const url: unknown = typeof args === "object" && args !== null ? ownField(args as Readonly<Record<string, unknown>>, "url") : undefined;
+  return typeof url === "string" && URL.canParse(url) && ["http:", "https:"].includes(new URL(url).protocol);
+}
+/** A file, or a page of a server on this very computer: the address itself goes nowhere else. */
+export function staysHere(address: string): boolean {
+  // A browser takes `localhost:3000` for `http://localhost:3000`.
+  const whole = regExpTest(/^[a-z][a-z\d+.-]*:(?!\d)/iu, address) ? address : `http://${address}`;
+  if (!URL.canParse(whole)) return false;
+  const { protocol, hostname, pathname } = new URL(whole);
+  // `file:////server/share` names another computer in the path.
+  if (protocol === "file:") return hostname === "" && !regExpTest(/^\/(?:[\\/]|%2f|%5c)/iu, pathname);
+  return (protocol === "http:" || protocol === "https:") && isThisComputer(hostname);
+}
+import { ownField, regExpTest } from "../own-fields.js";
+import { isThisComputer } from "./yes-kinds.js";

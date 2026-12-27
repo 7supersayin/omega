@@ -127,6 +127,17 @@ function sameAddress(address: string): string | undefined {
   }
 }
 
+const asWords = (text: string): string => regExpReplace(text, /\s+/gu, " ").trim();
+
+/** The page without its `#part`; for a computer of the person's own network that computer. */
+function placesOf(address: string): readonly string[] {
+  const one = sameAddress(address);
+  if (one === undefined) return [];
+  const url = new URL(one);
+  url.hash = "";
+  return [ownNetworkHost(one) === undefined ? url.href : url.hostname];
+}
+
 /** An address with `%20` and the like as the characters they stand for, also when that was done twice. */
 function decoded(address: string): string {
   let text = address;
@@ -280,6 +291,13 @@ export class CardFacts {
   #sent = 0;
   /** What the person said no to for that message, apart from the web as a whole. */
   readonly #noTo = new Set<WebConcern>();
+  /** The very pages, and the computers of their own network, that no card of that message has opened. */
+  readonly #refused = new Set<string>();
+  /**
+   * Those of them where words stood in the place of an answer, with these words. They reach Omega as a message of the person, which
+   * can be noted before the card reports them, after it, or twice: that message is about these pages and opens none of them.
+   */
+  readonly #refusedInWords = new Map<string, string>();
   /** The number with which the free search refused, for that message; empty when it gave none. */
   #searchFailed: string | undefined;
   #reply: readonly ToolCall[] = [];
@@ -360,6 +378,10 @@ export class CardFacts {
     this.#webCards = 0;
     this.#webAnswer = undefined;
     this.#noTo.clear();
+    this.#refused.clear();
+    for (const [place, words] of this.#refusedInWords)
+      if (words === asWords(text)) this.#refused.add(place);
+      else this.#refusedInWords.delete(place);
     this.#searchFailed = undefined;
     this.#typedSigns += `${plain(text)} `;
     this.#noteTypedValues(regExpReplace(text, ADDRESS, " "));
@@ -600,12 +622,34 @@ export class CardFacts {
     return this.#noTo.has(concern);
   }
 
-  /** A card about the web is needed. The function takes the answer; without one the next call asks again. `counts`: it was Omega's idea. */
-  webCardOpens(counts: boolean): (answer: WebCardAnswer | { readonly noTo: WebConcern }) => void {
+  /** The last card about this very page did not open it, or the one about its computer when that is one of their own network. */
+  saidNoToPage(address: string): boolean {
+    return placesOf(address).some((place) => this.#refused.has(place));
+  }
+
+  /**
+   * A card about the web is needed, for these pages. The function takes the answer; without one the next call asks again. `counts`: it
+   * was Omega's idea.
+   */
+  webCardOpens(
+    counts: boolean,
+    pages: readonly string[] = [],
+  ): (
+    answer: WebCardAnswer | "once" | { readonly noTo: WebConcern } | { readonly words: string },
+  ) => void {
     if (counts) this.#webCards += 1;
     const message = this.#sent;
     return (answer) => {
-      if (message !== this.#sent) return;
+      const words = typeof answer === "object" && "words" in answer ? answer.words : undefined;
+      if (message !== this.#sent && words === undefined) return;
+      for (const place of pages.flatMap(placesOf)) {
+        if (answer === "all" || answer === "once") this.#refused.delete(place);
+        else this.#refused.add(place);
+        if (words === undefined) this.#refusedInWords.delete(place);
+        else this.#refusedInWords.set(place, asWords(words));
+      }
+      // They are about their page alone: the next one asks again.
+      if (answer === "once" || (typeof answer === "object" && "words" in answer)) return;
       if (typeof answer === "string") this.#webAnswer = answer;
       else this.#noTo.add(answer.noTo);
     };

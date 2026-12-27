@@ -31,7 +31,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-type Answer = "kept" | "once" | "no";
+type Answer = "kept" | "once" | "no" | "words";
 const page = (number: number): readonly [string, JsonObject] => [
   "web_fetch",
   { url: `https://made-up-${number}.example/a` },
@@ -39,17 +39,25 @@ const page = (number: number): readonly [string, JsonObject] => [
 const search = (query: string): readonly [string, JsonObject] => ["web_search", { query }];
 const browser = (url: string): readonly [string, JsonObject] => ["browser_open", { url }];
 
-function chat(who: "Omega" | "a helper") {
+/** `noted`: when the words on a card are noted as a message of the person. */
+function chat(
+  who: "Omega" | "a helper",
+  noted: readonly ("at once" | "with the next request")[] = [],
+) {
   const answers = new SessionToolApprovals();
   const cards: ChatConfirmRequest[] = [];
   const next: Answer[] = [];
   const done: string[] = [];
   let calls: (readonly [string, JsonObject])[] = [];
   let count = 0;
+  let words: string | undefined;
   const provider: ModelProvider = {
     id: "stand-in",
     supports: ["text"],
     generate: async () => {
+      // Words on a card go along with the next request, as a message that the person sent into the running answer.
+      if (words !== undefined) answers.facts.noteTyped(words);
+      words = undefined;
       const call = calls.shift();
       return call === undefined
         ? { content: "It is done." }
@@ -99,6 +107,11 @@ function chat(who: "Omega" | "a helper") {
       const answer = next.shift();
       if (answer === "kept") void card.onApprovalScope?.("session");
       if (answer === "no") card.reportDecline?.("denied");
+      if (answer === "words") {
+        card.reportDecline?.("denied", "use the notes only");
+        if (noted.includes("at once")) answers.facts.noteTyped("use the  notes only\n");
+        if (noted.includes("with the next request")) words = "use the notes only";
+      }
       return answer === "kept" || answer === "once";
     },
   };
@@ -259,11 +272,101 @@ describe("the answer for the whole message, where nothing was read", () => {
   it("a no to the card about one page ends the pages, not the searches, and the model reads just that", async () => {
     const { say, cards, done } = chat("Omega");
     const said = await say("which laptop is quiet", [page(1), search("laptops"), page(2)], ["no"]);
+    // Nobody was asked about the second page, so the answer has to say why it is missing and how they get it.
+    expect(said.at(-1)).toContain("that you left it out because of their answer");
+    expect(said.at(-1)).toContain("that they only need to ask for it again");
     expect(cards.map(({ yes }) => yes!.title)).toEqual(["read a web page"]);
     expect(done).toEqual(["search laptops"]);
     expect(said.at(-1)).toContain("The person said no to opening a page for this message");
     expect(said.join()).not.toContain("no to the web");
   });
+
+  it.each(["Omega", "a helper"] as const)(
+    "a no to a card with only Yes and No holds for the browser of %s too, and the next message begins anew",
+    async (who) => {
+      const { say, cards, done } = chat(who);
+      const port = (number: number): string => `https://made-up-${number}.example:8443/a`;
+      const stays = [`file://${root}/index.html`, "http://localhost:3000/", "http://192.168.1.4/"];
+      // An address that a helper made up in this way is refused at once; one that the person typed gets its card.
+      const work = [
+        ["web_fetch", { url: port(1) }] as const,
+        browser(port(2)),
+        ...stays.map(browser),
+        search("laptops"),
+      ];
+      await say(
+        `which laptop is quiet? See ${port(1)}`,
+        who === "Omega" ? [...work, page(3), browser("https://made-up-4.example/")] : work,
+        ["no"],
+      );
+      expect(cards[0]).toMatchObject({
+        grants: [],
+        yes: {
+          no: `no, no ${who === "Omega" ? "other page" : "address like this"} for this message`,
+        },
+      });
+      expect(done).toEqual([...stays.map((url) => `browser ${url}`), "search laptops"]);
+      expect(cards).toHaveLength(1);
+      await say("and the phones", [browser(port(2)), ["web_fetch", { url: port(1) }]], ["once"]);
+      expect(done).toEqual([`browser ${port(2)}`, "page made-up-1.example:8443"]);
+      expect(cards).toHaveLength(1);
+    },
+  );
+
+  it.each(["Omega", "a helper"] as const)(
+    "a page that the person said no to stays closed for the browser of %s, also when they had typed its address",
+    async (who) => {
+      const { say, cards, done } = chat(who);
+      const typed = "https://typed.example:8443/shop";
+      const router = "http://192.168.1.4/";
+      const fetches = (url: string) => ["web_fetch", { url }] as const;
+      await say(
+        `compare ${typed} and ${router}`,
+        [fetches(typed), browser(typed), browser(`${typed}#prices`), browser(router)],
+        ["no"],
+      );
+      expect(cards).toHaveLength(1);
+      expect(done).toEqual([`browser ${router}`]);
+      await say(
+        "and the router",
+        [
+          fetches(router),
+          browser(`${router}status`),
+          browser("http://192.168.1.4:8080/"),
+          browser(typed),
+        ],
+        ["no"],
+      );
+      expect(cards).toHaveLength(1);
+      expect(done).toEqual([`browser ${typed}`]);
+    },
+  );
+
+  it.each([
+    ["Omega", ["with the next request"]],
+    ["Omega", ["at once"]],
+    ["Omega", ["at once", "with the next request"]],
+    ["a helper", ["at once", "with the next request"]],
+  ] as const)(
+    "words in place of an answer leave the page of the card closed for the browser of %s, until a card opens it: noted %j",
+    async (who, noted) => {
+      const { say, cards, done } = chat(who, noted);
+      const typed = "https://typed.example:8443/shop";
+      const other = "https://other.example:8443/shop";
+      const fetches = (url: string) => ["web_fetch", { url }] as const;
+      await say(
+        `compare ${typed} and ${other}`,
+        [fetches(typed), browser(typed), browser(other), fetches(typed), browser(typed)],
+        ["words", "once"],
+      );
+      expect(cards).toHaveLength(2);
+      expect(done).toEqual([`browser ${other}`, "page typed.example:8443", `browser ${typed}`]);
+      // They are about the message in which they were said.
+      await say("compare again", [fetches(other)], ["words"]);
+      await say("and now both", [browser(other)], []);
+      expect(done).toEqual([`browser ${other}`]);
+    },
+  );
 
   it("the yes for the chat ends nothing", async () => {
     const { say, cards, done } = chat("a helper");

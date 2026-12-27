@@ -2,7 +2,7 @@ import { CONSENT_SHORTCUT_ARM_MS, QUESTION_NEW_MS } from "../consent-gesture.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "ink-testing-library";
 import {
-  TRUST_ENTER_SENDS, TRUST_ENTER_TAKES, TRUST_KEY_HELD, TRUST_MEANS, TRUST_TEXT_KEPT, TRUST_TOO_EARLY, TrustPrompt, trustCardOpensOn, trustCommandCard, type TrustPromptChoice, type TrustPromptProps
+  ALONE_MS, TRUST_ENTER_SENDS, TRUST_ENTER_TAKES, TRUST_KEY_HELD, TRUST_MEANS, TRUST_TEXT_KEPT, TRUST_TOO_EARLY, TrustPrompt, trustCardOpensOn, trustCommandCard, type TrustPromptChoice, type TrustPromptProps
 } from "./TrustPrompt.js";
 import { buildTrustCeremony } from "../../directory-trust.js";
 import type { DirectoryTrustInventory } from "../../directory-trust-inventory.js";
@@ -567,9 +567,9 @@ describe("TrustPrompt · a message typed at the question", () => {
     expect(card.box.text).toBe(message);
   });
 
-  it.each(["1", "1\r", "yes", "\r", "\r\r"])("%j in the first second behind a box that took keys decides nothing", async (keys) => {
+  it.each(["1", "1\r", "yes", "\r", "\r\r"])("%j in the first moment behind a box that took keys decides nothing", async (keys) => {
     const card = over("trusted", true);
-    await sleep(700);
+    await sleep(200);
     await type(card.stdin, keys);
     await sleep(300);
     expect(card.onDecide).not.toHaveBeenCalled();
@@ -645,7 +645,7 @@ describe("TrustPrompt · a message typed at the question", () => {
 
   it.each([["1", "1"], ["Up", UP], ["Space", " "], ["Backspace", "\u007f"], ["a number that is not there", "7"]])("behind %s that came too early nothing is marked, and no Enter answers until a key does", async (_name, key) => {
     const card = over("trusted", true);
-    await sleep(700);
+    await sleep(250);
     card.stdin.write(key);
     await sleep(SETTLE);
     expect(card.frame()).not.toContain("❯");
@@ -863,21 +863,81 @@ describe("TrustPrompt · a message typed at the question", () => {
     expect(card.onDecide.mock.calls).toEqual([[{ kind: "decide", decision: "trusted", remember: false }]]);
   });
 
-  it("behind an Enter that came too early none answers for a second, and who presses again gets through", async () => {
+  it.each([700, 800, 900, 1_000, 1_100, 1_300])("an ordinary Enter counts %i ms after the question at a start", async (moment) => {
     const card = over("trusted", true);
-    await sleep(900);
-    for (const rest of [0, 650]) {
-      await sleep(rest);
-      card.stdin.write("\r");
-    }
-    await sleep(100);
-    expect(card.onDecide).not.toHaveBeenCalled();
-    expect(card.frame()).toContain(TRUST_TOO_EARLY);
-    await sleep(600);
+    await sleep(moment);
     card.stdin.write("\r");
-    await alone();
+    await sleep(100);
     expect(card.onDecide.mock.calls).toEqual([[{ kind: "decide", decision: "trusted", remember: false }]]);
   });
+
+  it.each([[700, 100], [850, 100], [700, 500], [850, 500]])("who presses again every %i ms, the first time after %i ms, gets through", async (gap, begins) => {
+    const card = over("trusted", true);
+    await sleep(begins);
+    card.stdin.write("\r");
+    await sleep(30);
+    expect(card.frame()).toContain(TRUST_TOO_EARLY);
+    let presses = 1;
+    for (; presses < 13 && card.onDecide.mock.calls.length === 0; presses += 1) {
+      await sleep(gap);
+      card.stdin.write("\r");
+    }
+    expect(presses).toBeLessThanOrEqual(5);
+    await sleep(ALONE_MS + 100);
+    expect(card.onDecide.mock.calls).toEqual([[{ kind: "decide", decision: "trusted", remember: false }]]);
+  });
+
+  it.each([[[0, 650]], [[0, 389, 640]], [[0, 214, 465, 715, 966]], [[300, 950]], [[500, 900]], [Array.from({ length: 20 }, (_, repeat) => repeat * 250)]])("one long press that began too early gives no yes, however often it repeats: %j", async (moments) => {
+    const card = over("trusted", true);
+    let now = 0;
+    for (const moment of moments) {
+      await sleep(moment - now);
+      now = moment;
+      card.stdin.write("\r");
+    }
+    await sleep(1_000);
+    expect(card.onDecide).not.toHaveBeenCalled();
+    card.stdin.write("\r"); // let go, and pressed again
+    await sleep(30);
+    expect(card.frame()).toContain("one moment ...");
+    await sleep(ALONE_MS + 100);
+    expect(card.onDecide.mock.calls).toEqual([[{ kind: "decide", decision: "trusted", remember: false }]]);
+  }, 15_000);
+
+  it.each([
+    [250, 400], [500, 333], [500, 400], [500, 450], [500, 500], [500, 550], [900, 450], [1_000, 400], [1_800, 450],
+  ])("an Enter that is held down gives no yes where keys repeat slowly: after %i ms, then every %i ms", async (delay, rhythm) => {
+    for (const begins of [0, 400]) {
+      const card = over("trusted", true);
+      await sleep(begins);
+      card.stdin.write("\r");
+      await sleep(delay);
+      for (let repeat = 0; repeat < 8; repeat += 1) {
+        card.stdin.write("\r");
+        await sleep(rhythm);
+      }
+      await sleep(900 - rhythm);
+      expect(card.onDecide).not.toHaveBeenCalled();
+      expect(card.frame()).toContain(TRUST_KEY_HELD);
+      card.unmount();
+    }
+  }, 30_000);
+
+  it.each([[0, 500], [300, 250], [300, 500], [300, 900]])("an Enter that is held down since %i ms after the question, and repeats after %i ms, gives no yes, also when it is let go", async (begins, delay) => {
+    const card = over("trusted", true);
+    await sleep(begins);
+    card.stdin.write("\r");
+    await sleep(delay);
+    for (let repeat = 0; repeat < 60; repeat += 1) {
+      card.stdin.write("\r");
+      await sleep(33);
+    }
+    await sleep(900);
+    expect(card.onDecide).not.toHaveBeenCalled();
+    card.stdin.write("\r");
+    await sleep(ALONE_MS + 200);
+    expect(card.onDecide.mock.calls).toEqual([[{ kind: "decide", decision: "trusted", remember: false }]]);
+  }, 15_000);
 
   it("an Enter that is held down never answers, and one that is pressed after it does", async () => {
     const card = over("trusted", true);
@@ -888,7 +948,7 @@ describe("TrustPrompt · a message typed at the question", () => {
     expect(card.onDecide).not.toHaveBeenCalled();
     await sleep(1_100);
     card.stdin.write("\r");
-    await alone();
+    await sleep(ALONE_MS + 200);
     expect(card.onDecide.mock.calls).toEqual([[{ kind: "decide", decision: "trusted", remember: false }]]);
   }, 15_000);
 });
