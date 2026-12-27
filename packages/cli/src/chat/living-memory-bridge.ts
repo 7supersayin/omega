@@ -145,7 +145,7 @@ function isSubstantiveTaskTurn(input: CaptureTaskEpisodeInput): boolean {
 }
 
 function formatEpisodeContent(input: CaptureTaskEpisodeInput): string {
-  const cleanGoal = redactSensitiveText(input.goal).replace(/\s+/gu, " ").trim().slice(0, 160);
+  const cleanGoal = redactSensitiveText(input.goal).replace(/\s+/gu, " ").trim().slice(0, 300);
   const verdict = input.verifyVerdict ?? "unverified";
   const parts: string[] = [`Task [${input.status}|verify:${verdict}]: ${cleanGoal}`];
   const files = (input.filesChanged ?? []).slice(0, 5).map((f) => redactSensitiveText(f));
@@ -356,7 +356,7 @@ export function createLivingMemoryCoordinator(
         const header = "Relevant verified task episodes from project memory:\n";
         const budget = maxChars - header.length;
         for (const rec of matched) {
-          const line = `- ${cleanRecalledEpisodeText(redactSensitiveText(rec.content)).replace(/\s+/gu, " ").trim().slice(0, 240)}`;
+          const line = `- ${cleanRecalledEpisodeText(redactSensitiveText(rec.content)).replace(/\s+/gu, " ").trim().slice(0, 380)}`;
           const sep = lines.length > 0 ? 1 : 0;
           if (used + sep + line.length > budget) break;
           lines.push(line);

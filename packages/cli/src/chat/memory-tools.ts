@@ -375,7 +375,7 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
         // recall THAT?" has an answer at the surface rather than only in a core type. Absent when the
         // store reported none, so this can never invent an explanation for a ranking it did not see.
         const law = recallLaw(results); ids.forEach((id, i) => shown.add(id, memories[i]!));
-        return { ok: true, found: memories.length, memories, ...(memories.length > 0 ? { ids, correction: RECALL_CORRECTION_NOTE } : {}), ...(law !== undefined ? { law } : {}) };
+        return { ok: true, found: memories.length, memories, ...(memories.length > 0 ? { ids, correction: RECALL_CORRECTION_NOTE } : { note: "No match in this folder's project memory; facts saved in another folder stay in that folder — check session_search for earlier conversations." }), ...(law !== undefined ? { law } : {}) };
       }
     }),
     defineTool({

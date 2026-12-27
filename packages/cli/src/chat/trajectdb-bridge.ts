@@ -492,7 +492,7 @@ export function formatPriorTrajectoriesHint(
   let used = 0;
   for (const hit of hits.slice(0, MAX_PRIOR_TRAJECTORIES_K)) {
     const r = hit.record;
-    const goalPreview = r.goal.replace(/\s+/gu, " ").slice(0, 140);
+    const goalPreview = r.goal.replace(/\s+/gu, " ").slice(0, 320);
     const toolsPart = r.toolsUsed.length > 0 ? ` tools=[${r.toolsUsed.slice(0, 4).join(",")}]` : "";
     const filesPart = r.filesChanged.length > 0 ? ` files=[${r.filesChanged.slice(0, 3).join(",")}]` : "";
     const cleanLessons = filterUserFacingLessons(r.lessons);

@@ -190,4 +190,37 @@ describe("memory recall cleanup & TrajectDB overview recall", () => {
     expect(episodes.hint!).not.toContain("no passing test");
     expect(episodes.hint!).not.toContain("verify:warn");
   });
+
+  it("preserves full user notes longer than 140 chars in TrajectDB recall without premature truncation", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "omega-recall-long-"));
+    dirs.push(dir);
+    const bridge = createTrajectDbBridge({
+      workspaceRoot: dir,
+      storePath: path.join(dir, "trajectories.jsonl"),
+      autoDetect: false,
+      persistConfig: false,
+    });
+    const longGoal = "My cousin Marek runs a pierogi food truck in Cork, Ireland every weekend near Marina Market and also caters private events on Thursday nights — remember his Cork phone and tax residency details for our bookkeeping.";
+    await bridge.recordTurn({
+      workspace: dir,
+      model: "gpt-5",
+      goal: longGoal,
+      status: "completed",
+      toolsUsed: ["remember"],
+      filesChanged: [],
+      verifyVerdict: "skipped",
+      lessons: [],
+    });
+    const recalled = await bridge.recallForPrompt("What do you remember about my cousin Marek food truck in Cork?");
+    expect(recalled.hint).toContain("Marina Market");
+    expect(recalled.hint).toContain("bookkeeping");
+  });
+
+  it("recall returns an honest folder-scope note directing to session_search when 0 facts match", async () => {
+    const memory = new InMemoryMemoryStore();
+    const recall = createChatMemoryTools({ memory, workspaceId: "ws-bank-papers", agentId: "omega-chat" }).find((t) => t.name === "recall")!;
+    const out = (await recall.execute({ query: "Cork pierogi food truck" }, {} as never)) as { found: number; note?: string };
+    expect(out.found).toBe(0);
+    expect(out.note).toContain("session_search");
+  });
 });

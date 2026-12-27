@@ -29,8 +29,7 @@ import { chatSandboxPolicy } from "./sandbox-policy.js";
 import { teamWriting } from "./society-member-copies.js";
 import type { TeamPlaces } from "./team-folder.js";
 import { holdToolCallsToRules, toolRuleRequirement } from "./tool-rules-in-force.js";
-import type { TeamPlaces } from "./team-folder.js";
-import type { ChatConfirmRequest, ChatEditDelta, ChatEditReply } from "./types.js";
+import type { ChatConfirmRequest, ChatEditDelta } from "./types.js";
 
 export type Step = { readonly name: string; readonly arguments: JsonObject };
 export const write = (file: string, content = `// ${file}\n`): Step => ({
@@ -60,8 +59,6 @@ export interface Chat {
   /** The model of a part fails with this. */
   readonly fails?: (part: string) => string | undefined;
   readonly canWrite?: boolean;
-  readonly places?: TeamPlaces;
-  readonly reply?: ChatEditReply;
 }
 
 /** One call of the tool as the chat makes it. */
@@ -85,13 +82,9 @@ export function chatIn(
     tools: ruled,
     hasHooks = false,
     fails = () => undefined,
-    places,
-    reply,
   }: Chat = {},
 ) {
-  const files = (): string[] => {
-    try { return readdirSync(path.join(folder, "src")).sort(); } catch { return []; }
-  };
+  const files = (): string[] => readdirSync(path.join(folder, "src")).sort();
   const results: string[] = [];
   const cards: ChatConfirmRequest[] = [],
     said: string[] = [],
@@ -100,9 +93,7 @@ export function chatIn(
     offered = new Set<string>(),
     refusals: string[] = [];
   const undoStack: ChatEditDelta[] = [],
-    redoStack: ChatEditDelta[] = [],
-    defaultReply: ChatEditReply = reply ?? { turn: 1 },
-    history = { undoStack, redoStack, reply: () => defaultReply };
+    history = { undoStack, redoStack: [], reply: () => ({ turn: 1 }) };
   let working = 0,
     most = 0,
     before: string[] = [];
@@ -208,7 +199,6 @@ export function chatIn(
             tools,
             level: levelNow,
             history,
-            ...(places !== undefined ? { places } : {}),
             confirm,
             say: (line) => said.push(line),
             ...(places === undefined ? {} : { places }),
@@ -238,7 +228,6 @@ export function chatIn(
     /** What the agents read back, one for each request. */
     results,
     undoStack,
-    redoStack,
     most: () => most,
     before: () => before,
   };

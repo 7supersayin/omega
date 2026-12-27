@@ -18,7 +18,104 @@ import { createEditHistorySlashCommands } from "./edit-history-surface.js";
 import { TeamPlaces } from "./team-folder.js";
 import type { ChatEditDelta } from "./types.js";
 import { planUndo } from "./undo-plan.js";
-import { chatIn, write } from "./writing-team.test-helper.js";
+import {
+  type AgentSpec,
+  LocalSandbox,
+  type ModelRequest,
+  OmegaRuntime,
+  ProviderRegistry,
+  type ToolExecutionContext,
+  ToolRegistry,
+} from "@omega/core";
+import { functionModel } from "@omega/core/testing";
+import { chatTools } from "./agent-runtime.js";
+import { makeChatApproveTool } from "./approval-gate.js";
+import {
+  createCooperativeDelegateSocietyTool,
+  createDelegateSocietyWiring,
+} from "./delegate-society-wiring.js";
+import { copyPathMiddleware, levelInTheCopy } from "./in-the-copy.js";
+import type { ChatPermissionMode } from "./operator-state.js";
+import { chatSandboxPolicy } from "./sandbox-policy.js";
+import { teamWriting } from "./society-member-copies.js";
+import type { ChatConfirmRequest, ChatEditReply } from "./types.js";
+import { write, type Step } from "./writing-team.test-helper.js";
+
+function chatIn(
+  folder: string,
+  {
+    steps,
+    answers = () => true,
+    level = "default",
+    places,
+    reply,
+  }: {
+    readonly steps: (part: string, request: ModelRequest) => readonly Step[];
+    readonly answers?: (request: ChatConfirmRequest) => boolean;
+    readonly level?: ChatPermissionMode;
+    readonly places: TeamPlaces;
+    readonly reply: ChatEditReply;
+  },
+) {
+  const cards: ChatConfirmRequest[] = [];
+  const undoStack: ChatEditDelta[] = [];
+  const redoStack: ChatEditDelta[] = [];
+  const history = { undoStack, redoStack, reply: () => reply };
+  const model = functionModel({
+    id: "writers-undo",
+    async respond(request) {
+      await new Promise((done) => setTimeout(done, 10));
+      const text = JSON.stringify(request.messages);
+      const part = /Subtask contract:\\nid: ([\w-]+)/u.exec(text)?.[1] ?? "";
+      const seen = request.messages.filter(({ role }) => role === "tool");
+      const step = steps(part, request)[seen.length];
+      return step === undefined
+        ? "It is written."
+        : { content: "", toolCalls: [{ id: part + "-" + seen.length, ...step }] };
+    },
+  });
+  const sandbox = new LocalSandbox(chatSandboxPolicy(folder));
+  const levelNow = (): ChatPermissionMode => levelInTheCopy(level);
+  const confirm = async (request: ChatConfirmRequest): Promise<boolean> => {
+    cards.push(request);
+    return answers(request);
+  };
+  const tools = chatTools(model);
+  const registry = new ToolRegistry();
+  for (const t of tools) registry.register(t);
+  const runtime = new OmegaRuntime({
+    providers: new ProviderRegistry().register(model),
+    tools: registry,
+    middleware: [copyPathMiddleware(tools)],
+    sandboxFactory: () => new LocalSandbox(chatSandboxPolicy(folder)),
+    approveTool: makeChatApproveTool(
+      { confirm },
+      true,
+      sandbox,
+      false,
+      () => [],
+      undefined,
+      undefined,
+      levelNow,
+      () => [],
+      () => true,
+    ),
+  });
+  const baseAgent: AgentSpec = { id: "omega-chat", name: "Omega", instructions: "base", model: "writers-undo", tools: [] };
+  const wiring = createDelegateSocietyWiring();
+  wiring.attachMemberBinding({
+    runtime,
+    baseAgent,
+    tools,
+    sessionId: "s-undo",
+    workspaceId: "w-undo",
+    writing: teamWriting({ workspaceRoot: folder, tools, level: levelNow, history, places, confirm, say: () => {} }),
+  });
+  const tool = createCooperativeDelegateSocietyTool({ provider: model, wiring });
+  const callWith = async (args: JsonObject): Promise<JsonObject> =>
+    (await tool.execute(args, {} as ToolExecutionContext)) as JsonObject;
+  return { callWith, cards, undoStack, redoStack };
+}
 
 const MODIFIED_FILES = [
   "index.html",

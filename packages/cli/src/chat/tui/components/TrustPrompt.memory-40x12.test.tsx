@@ -26,7 +26,7 @@ describe("TrustPrompt memory notice at 40x12 and 80x24", () => {
     const waits = waitsForYes(project, env);
     expect(waits.memory).toBe(OTHERS_MEMORY);
 
-    const ceremony = buildTrustCeremony({ workspaceRoot: project, env });
+    const ceremony = buildTrustCeremony({ workspaceRoot: project, homeDir: root });
     const small = render(
       <TrustPrompt
         theme={resolveTuiTheme("dark")}
