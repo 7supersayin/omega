@@ -21,6 +21,7 @@ import {
 } from "../workflow-status-evidence.js";
 import { workflowTaskTreeParallelTeamExecutionsJson } from "../workflow-task-tree-parallel-team-executions.js";
 import { workflowTaskTreeParallelTeamRoutesJson } from "../workflow-task-tree-parallel-team-routes.js";
+import type { LiveTeamSnapshot } from "../live-team-snapshot.js";
 import type { SocietyLaneTree } from "../society-lane-tree.js";
 import { agentsInStatus, chosenRoutes } from "../agents-in-status.js";
 import { societyStatusNextActions } from "./actions.js";
@@ -46,6 +47,7 @@ interface SocietyStatusReceiptInput {
   readonly routing: SocietyStatusRoutingState;
   readonly backgroundTasks: readonly SocietyStatusBackgroundTask[];
   readonly societyLanes?: SocietyLaneTree;
+  readonly liveTeams?: LiveTeamSnapshot;
   readonly taskTreeReceiptCount: number;
   readonly lastWorkflowReceipt?: ReturnType<NonNullable<CreateSocietyStatusToolOptions["getLastWorkflowReceipt"]>>;
   readonly flags: SocietyStatusFlags;
@@ -100,6 +102,7 @@ export function societyStatusReceipt(input: SocietyStatusReceiptInput): SocietyS
     taskDistribution,
     background: backgroundStatus(input.backgroundTasks),
     ...(input.societyLanes === undefined ? {} : { lanes: societyLaneStatus(input.societyLanes) }),
+    ...(input.liveTeams === undefined ? {} : { live: input.liveTeams as unknown as JsonObject }),
     brain: input.brain === undefined
       ? {
           available: false,

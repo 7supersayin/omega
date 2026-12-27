@@ -5623,6 +5623,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           }),
           getBackgroundTasks: () => (backgroundRuntime?.tasks ?? []).filter(wordsOfChats.admitsHelper),
           getSocietyLanes: () => societyLaneTree,
+          getLiveTeams: () => swarm.liveSnapshot({ activeWritingClaims: writingClaims.active() }),
           getTaskTreeReceiptCount: () => taskTreeReceipts.length,
           getLastWorkflowReceipt: workflowForModel,
           getFlags: () => ({
@@ -7410,7 +7411,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         });
         void liveLivingMemory.refreshDreamHistory();
 
-        forgetStepsTakenBack = () => forgetEpisodes(omega.app.runtime.embodiment?.memory); const composition = createChatSlashComposition({ sayAtOnce: (line) => { if (stopped || handlers === undefined) return false; handlers.onMessage({ id: `notes-taken-${createIdentifierSuffix()}`, role: "system", text: line }); return true; }, anotherChat: () => { chatNumber += 1; wordsOfChats.anotherChat(); forgetEpisodes(omega.app.runtime.embodiment?.memory); }, chatOpened: wordsOfChats.chatOpened, savesRewound: () => !isReplacing, chatBranched: (from) => filesRead.branchedFrom(from), onChatDeleted: () => { goalCheckpointMeta = { filesChanged: [], stepsCompleted: 0 }; unfinishedTurn.wipe(); besideChat.forget(); for (const wipe of teamWipes) wipe(); }, forgetResults: (sessionId, deletedAt) => { filesRead.forget(sessionId); settledLanes.forget(sessionId, deletedAt); swarmResults.forget(sessionId, deletedAt); jobsForModel.forget(sessionId, deletedAt); runActivityLedger.forgetRequests(sessionId); replacedMessages.forget(); }, goalRun: goalLoop, forgottenRecords, getSocietyAuto: () => societyAutoMode, getHardBudget: () => tuiHardBudget, personTypes: () => true,
+        forgetStepsTakenBack = () => forgetEpisodes(omega.app.runtime.embodiment?.memory); const composition = createChatSlashComposition({ sayAtOnce: (line) => { if (stopped || handlers === undefined) return false; handlers.onMessage({ id: `notes-taken-${createIdentifierSuffix()}`, role: "system", text: line }); return true; }, anotherChat: () => { chatNumber += 1; wordsOfChats.anotherChat(); forgetEpisodes(omega.app.runtime.embodiment?.memory); }, chatOpened: wordsOfChats.chatOpened, savesRewound: () => !isReplacing, chatBranched: (from) => filesRead.branchedFrom(from), onChatDeleted: () => { goalCheckpointMeta = { filesChanged: [], stepsCompleted: 0 }; unfinishedTurn.wipe(); besideChat.forget(); for (const wipe of teamWipes) wipe(); }, forgetResults: (sessionId, deletedAt) => { filesRead.forget(sessionId); settledLanes.forget(sessionId, deletedAt); swarmResults.forget(sessionId, deletedAt); swarm.forget(sessionId); jobsForModel.forget(sessionId, deletedAt); runActivityLedger.forgetRequests(sessionId); replacedMessages.forget(); }, goalRun: goalLoop, forgottenRecords, getSocietyAuto: () => societyAutoMode, getHardBudget: () => tuiHardBudget, personTypes: () => true,
           args: options.args, cfgArgs, io: captureIo, promptIo: captureIo, json: false, isTty: true,
           // `/review --independent`: the fresh-context reviewer is not part of this build. The flag says so
           // and queues a normal review in this conversation. Its runner is ../independent-review-live.ts; to
@@ -9604,7 +9605,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           // printed success receipts but NEVER reached the model in the TUI. Wraps the fully-assembled
           // input (after @-mentions + memory recall) so both the single-agent turn and society members
           // inherit the posture. A no-op string passthrough when nothing is set (default posture).
-          modelInput = applyOperatorFrameFn(modelInput); const swarmWork = operatorTurn || text === SWARMS_HAVE_ENDED ? swarmResults.forTurn(currentSessionId(), (ranAt) => ranAt === undefined || wordsOfChats.admitsHelper({ ranAt })) : undefined; if (swarmWork?.hasRead === false) sharedFactsFn()?.noteSaid(swarmWork.text); const reportedWork = operatorTurn ? [swarmWork?.text, settledLanes.forModel(currentSessionId(), wordsOfChats.admitsHelper)].filter((one) => one !== undefined).join("\n\n") || undefined : swarmWork?.text; const endedWork = operatorTurn ? jobsForModel.forModel(sessionShellJobs.list(), reportedWork, currentSessionId()) : reportedWork; // outside text for the model: nothing below may judge it
+          modelInput = applyOperatorFrameFn(modelInput); const swarmWork = operatorTurn || text === SWARMS_HAVE_ENDED ? swarmResults.forTurn(currentSessionId(), (ranAt) => ranAt === undefined || wordsOfChats.admitsHelper({ ranAt })) : undefined; if (swarmWork?.hasRead === false) sharedFactsFn()?.noteSaid(swarmWork.text); const reportedWork = operatorTurn ? [swarmWork?.text, settledLanes.forModel(currentSessionId(), wordsOfChats.admitsHelper)].filter((one) => one !== undefined).join("\n\n") || undefined : swarmWork?.text; const liveTeamSnapshot = operatorTurn ? swarm.liveSnapshot({ activeWritingClaims: writingClaims.active() }) : undefined; const liveTeamStatusTurn = liveTeamSnapshot !== undefined && liveTeamSnapshot.totals.runningTeams > 0 && isTeamStatusQuestion(routeText); const liveTeamContext = shouldInjectLiveTeamContext(liveTeamSnapshot, routeText) ? formatLiveTeamContext(liveTeamSnapshot!) : undefined; if (liveTeamContext !== undefined) sharedFactsFn()?.noteSaid(liveTeamContext); const ownEndedWork = operatorTurn ? jobsForModel.forModel(sessionShellJobs.list(), reportedWork, currentSessionId()) : reportedWork; const endedWork = liveTeamContext === undefined ? ownEndedWork : [ownEndedWork, liveTeamContext].filter((one) => one !== undefined).join("\n\n"); // outside text for the model: nothing below may judge it
           // Society routing (Phase F): run the turn through the multi-agent society + live tree and settle the
           // ONE final answer through the SAME stream path (onStreamDelta → onStreamEnd) as a normal turn —
           // single in, single out. Members are still text-only (no tool execution), but both fixed and elastic
@@ -9661,7 +9662,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           let societyRoute: "fixed" | "elastic" = "fixed";
           let autoReason: string | undefined;
           let fanOutDeniedNotice: string | undefined;
-          if (societyTaskTreeEntry === undefined && societyEligible) {
+          if (societyTaskTreeEntry === undefined && societyEligible && !liveTeamStatusTurn) {
             const operatorWantsSociety = operatorWantsSocietyRoute;
             const autoWantsSociety = workflowRouteMode === "auto" && societyAutoMode;
             if (operatorWantsSociety || autoWantsSociety) {
@@ -10271,11 +10272,13 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             taskTreeEntry: societyTaskTreeEntry,
             text: routeText, workspaceRoot: options.workspaceRoot,
           });
-          const statusControl = resolveTuiWorkflowStatusControl({
-            routeControl,
-            // Words such as "running", "current" or "failed" stand in ordinary requests: they start this note only where the person let words choose the way.
-            ...(wordsMayRoute ? { text: routeText } : {}),
-          });
+          const statusControl = liveTeamStatusTurn
+            ? undefined
+            : resolveTuiWorkflowStatusControl({
+                routeControl,
+                // Words such as "running", "current" or "failed" stand in ordinary requests: they start this note only where the person let words choose the way.
+                ...(wordsMayRoute ? { text: routeText } : {}),
+              });
           const turnHistory = routeControl !== undefined ? [...priorHistory, routeControl] : priorHistory;
           const controlledHistory = [...turnHistory, ...(statusControl !== undefined ? [statusControl] : []), ...namesOfFiles, ...(isLeftOpen && !isTheirs && chatAtWorkElsewhere(currentSessionId(), options.io.env ?? process.env) !== undefined ? [GOES_ON_ELSEWHERE] : []), ...(isResumed && hasSteps(history, wordsOfChats.admitsHelper) ? [GOES_ON] : [])];
           const liveReceiptSession = sessionStore === undefined ? undefined : liveChatSessionRef(sessionStore);
@@ -13074,12 +13077,13 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
               // you're at the keyboard. The "✶ Omega — done" title is reset by the next input
               // (resetNotifiedTitle). W2-15: delivered through the router, so toggles + argv hook +
               // Telegram sink apply.
-              const turnNotification = turnAborted || stopped ? undefined : notifyRouter(
+              const swarmsStillWork = (swarm.liveSnapshot()?.totals.runningTeams ?? 0) > 0;
+              const turnNotification = turnAborted || stopped || (turnHeadline === undefined && swarmsStillWork) ? undefined : notifyRouter(
                 turnHeadline === undefined
                   ? {
                       kind: "turn-complete",
                       elapsedMs: turnElapsedMs,
-                      toolCalls: turnToolsUsed,
+                      toolCalls: text === SWARMS_HAVE_ENDED ? Math.max(1, turnToolsUsed) : turnToolsUsed,
                       // Reply preview only when THIS turn produced it (normal turns set it from turnAcc,
                       // society turns from society.text; unchanged = no text this turn, never a stale reply).
                       replyPreview: turnReplyPreview
@@ -15656,6 +15660,6 @@ import { appendTaskTreeReceiptsByResultIdentity, type TuiProviderOperationDeadli
 export { appendTaskTreeReceiptsByResultIdentity, type TuiProviderOperationDeadlinePolicy, resolveTuiProviderOperationDeadlinePolicy, OMEGA_BENCH_SOCIETY_ENV, shouldUseTuiRetryWindow } from "./controller-parts-start.js";
 import { SwarmsInLine } from "../swarms-in-line.js";
 import { SwarmControls } from "../swarm-controls.js";
-import { SWARM_TASK, SWARMS_HAVE_ENDED, SwarmResults } from "../swarm-results.js"; import { besideNow } from "../beside-scope.js"; import { ActiveWritingClaims } from "../active-writing-claims.js";
+import { SWARM_TASK, SWARMS_HAVE_ENDED, SwarmResults } from "../swarm-results.js"; import { besideNow } from "../beside-scope.js"; import { ActiveWritingClaims } from "../active-writing-claims.js"; import { formatLiveTeamContext, isTeamStatusQuestion, shouldInjectLiveTeamContext } from "../live-team-snapshot.js";
 import { readsOfTurnOf } from "../outside-text-of-chat.js";
 import { callsOfChat } from "../forget-calls.js"; import { besideTheTurns } from "../deleted-chat-memory.js";

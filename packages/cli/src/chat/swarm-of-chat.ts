@@ -21,6 +21,11 @@ import {
 } from "./swarm-numbers.js";
 import type { SwarmPrice } from "./swarm-question.js";
 import { TeamPlaces } from "./team-folder.js";
+import {
+  buildLiveTeamSnapshot,
+  type LiveTeamSnapshot,
+  type LiveTeamSnapshotOptions,
+} from "./live-team-snapshot.js";
 import { TeamBoards } from "./tui/team-boards.js";
 import { couldNotDo, firstSentence } from "./tui/team-words.js";
 import type { TuiEventHandlers } from "./tui/types.js";
@@ -42,7 +47,24 @@ const shorter = (text: string): string =>
 function lean(event: TeamWatchEvent): TeamWatchEvent | undefined {
   switch (event.kind) {
     case "step":
+      return {
+        ...event,
+        words: {
+          doing: event.words.doing.slice(0, 40),
+          did: event.words.did.slice(0, 40),
+          subject: event.words.subject.slice(0, 120),
+        },
+      };
     case "step-end":
+      return {
+        ...event,
+        words: {
+          doing: event.words.doing.slice(0, 40),
+          did: event.words.did.slice(0, 40),
+          subject: event.words.subject.slice(0, 120),
+        },
+        output: "",
+      };
     case "asks":
       return undefined;
     // Who waits for the answer of another agent does not work meanwhile.
@@ -105,8 +127,11 @@ export class SwarmOfChat {
    */
   messageBegan(text: string, chat?: string): void {
     const isAnother = chat !== this.chat;
-    // Another chat was opened: what was allowed in the one before is not allowed here.
-    if (isAnother) [this.allowed, this.allowedToWrite, this.allowedOnPlan] = [0, 0, 0];
+    // Another chat was opened: what was allowed or running in the one before is not carried here.
+    if (isAnother) {
+      [this.allowed, this.allowedToWrite, this.allowedOnPlan] = [0, 0, 0];
+      if (this.chat !== undefined) this.boards = this.newBoards();
+    }
     if (chat !== undefined) this.chat = chat;
     this.earlier = text === "" && !isAnother ? this.begun : 0;
     if (text !== "" || isAnother) this.personWrote(text);
@@ -166,6 +191,22 @@ export class SwarmOfChat {
   watch(event: TeamWatchEvent): void {
     const kept = lean(event);
     if (kept !== undefined) this.boards.watch(kept);
+  }
+
+  /** Bounded, sanitized snapshot of running and recently-ended teams in this chat. */
+  liveSnapshot(options?: LiveTeamSnapshotOptions): LiveTeamSnapshot | undefined {
+    return buildLiveTeamSnapshot(this.boards, options);
+  }
+
+  /** Forget team board state when a chat is deleted or reset. */
+  forget(chat?: string): void {
+    if (chat !== undefined && this.chat !== undefined && chat !== this.chat) return;
+    this.boards = this.newBoards();
+    this.starting.clear();
+    this.cut.clear();
+    [this.allowed, this.allowedToWrite] = [0, 0];
+    this.givenBefore = 0;
+    this.refused = Number.POSITIVE_INFINITY;
   }
 
   /** The agents of this message, or of the background tasks that still work; undefined while there are none. */
