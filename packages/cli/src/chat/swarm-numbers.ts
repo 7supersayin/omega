@@ -7,6 +7,7 @@
  */
 import type { JsonObject } from "@omega/core";
 import type { AgentsWished } from "./agents-wished.js";
+import { agentsOf, agentStateOf, doesAgain } from "./tui/agent-tries.js";
 import type { TeamBoardModel } from "./tui/team-rows.js";
 import { AGENT, countOf, money, plainNumber } from "./tui/team-words.js";
 
@@ -75,21 +76,23 @@ export function numbersOf(board: TeamBoardModel): SwarmNumbers {
 }
 
 function count(board: TeamBoardModel): SwarmNumbers {
-  const counts = board.counts();
+  // One for each part, whichever try it is of: what the first try has done still counts in a second one.
+  const agents = [...agentsOf(board)];
+  const counts = board.counts(agents);
   const begun = new Set<string>();
   for (const { team, memberId, end, queued } of board.helpers.values())
     if (queued !== true && end !== "not begun") begun.add(`${team.id} ${memberId}`);
   const isOver = board.endedAt !== undefined;
-  const queued = [...board.current()].filter((one) => one.queued === true).length;
+  const queued = agents.filter((one) => one.queued === true).length;
   const { tokens, atOnce, wished } = board;
   return {
     ...(wished === undefined ? {} : { wished }),
     agents: begun.size,
-    atWork: counts.working,
+    atWork: agents.filter((one) => agentStateOf(one) === "working").length,
     mostAtOnce: board.mostAtOnce,
     ...(atOnce === undefined ? {} : { allowedAtOnce: atOnce }),
     tasks: counts.all + board.toBegin,
-    done: counts.done,
+    done: counts.done + agents.filter(doesAgain).length,
     couldNot: counts.couldNot,
     noResult: counts.failed + counts.stopped,
     waitingForYou: counts.needsYou,

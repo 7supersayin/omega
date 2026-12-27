@@ -239,10 +239,98 @@ function allowed(name: string): string | undefined {
       : (
           plain.slice(0, NAME_CHARS + 1).match(/^(.{8,})\s/u)?.[1] ?? plain.slice(0, NAME_CHARS)
         ).trim();
-  const same = folded(short);
-  return RESERVED.has(same) || regExpTest(OMEGAS_NAME, same) || regExpTest(OMEGAS_SIGN, short)
-    ? undefined
-    : short;
+  return isReservedName(short) ? undefined : short;
+}
+
+/** Whether `name` could pass for Omega, for you or for the state of somebody. */
+export function isReservedName(name: string): boolean {
+  const same = folded(name);
+  return RESERVED.has(same) || regExpTest(OMEGAS_NAME, same) || regExpTest(OMEGAS_SIGN, name);
+}
+
+/** The longest name of a job where the window has 100 columns, and below that. */
+export const NAME_ROOM = 19;
+export const NAME_ROOM_NARROW = 15;
+
+/** The first words of `text` that have room, whole. Only a word that has no room by itself is cut. */
+export function shortName(text: string, room = NAME_ROOM): string {
+  const words = text.trim().replace(/\s+/gu, " ");
+  if (words.length <= room) return words;
+  const cut = words.slice(0, room + 1).lastIndexOf(" ");
+  if (cut <= 0)
+    return `${Array.from(words)
+      .slice(0, room - 1)
+      .join("")}…`;
+  return words
+    .slice(0, cut)
+    .replace(JOINING, "")
+    .replace(/[.,:;]$/u, "");
+}
+
+/** What a wish begins with before it says what it is about: `please`, `can you`, `use 200 agents and`. */
+const BEFORE_THE_JOB: readonly RegExp[] = [
+  /^(?:please|now|then|and|also|okay|ok|hey|hi|hello|can you|could you|would you|i want you to|i want to|let us|let's)\b[\s,:]*/iu,
+  /^(?:use|start|run|take|with|spawn|launch)\s+(?:[\p{L}\p{N},.]+\s+){0,3}(?:sub-?)?(?:agents?|helpers?|swarms?|teams?|society)\b(?:[\s,:]+(?:and|for|that|to|who)\b)?[\s,:]*/iu,
+];
+/** `look at the checkout` is about the checkout, `build the missing parts` about the parts. */
+const DOES_WITH: readonly RegExp[] = [
+  /^(?:look (?:at|for|into|over|through)|search for|find out (?:how|if|what|where|whether|which|who|why)|find(?= (?:all|every|my|our|the)\b)|go through|read through|read|check|review|inspect|examine|analy[sz]e|compare|study|investigate|audit)\s+(?:(?:my|our|that|the|these|this|those)\s+)*/iu,
+  /^(?:build|implement|write)\s+(?:an?|my|our|the)\s+/iu,
+];
+
+/** Where another sentence begins: a comma alone can stand in a list, `login, orders and search`. */
+const NEXT_CLAUSE =
+  /[.;:!?](?:\s|$)|\n| [-–—] |,\s+(?=(?:and\s+)?(?:be|but|do|please|run|so|start|tell|then|use|with|write)\b)/iu;
+
+/** `text` from where it says what it is about; as it was when nothing would be left. */
+function theThingIn(text: string): string {
+  const cut = (from: string, begins: RegExp): string => {
+    const rest = from.replace(begins, "");
+    return /\p{L}{2}/u.test(rest) ? rest : from;
+  };
+  let left = text.trim();
+  for (let round = 0; round < 3; round += 1)
+    for (const begins of BEFORE_THE_JOB) left = cut(left, begins);
+  for (const does of DOES_WITH) left = cut(left, does);
+  const [clause = ""] = left.split(NEXT_CLAUSE, 1);
+  return /\p{L}{2}/u.test(clause) ? clause : left;
+}
+
+/**
+ * What a job is called on the screen, in whole words: its first ones, from where they say what it is about, or the words
+ * the model chose for it (`isChosen`). Like the name of an agent it can never pass for Omega, for you or for a state;
+ * `otherwise` stands there when nothing else is left. `taken` are the names given already, each as {@link nameKey}.
+ */
+export function jobName(
+  text: string,
+  taken: ReadonlySet<string>,
+  otherwise: string,
+  isChosen = false,
+): string {
+  const words = (isChosen ? text : theThingIn(text)).trim().split(/\s+/u);
+  // A path that has no room is called by its end.
+  if (words[0] !== undefined && words[0].length > NAME_ROOM && words[0].includes("/"))
+    words[0] = words[0].split("/").at(-1) ?? "";
+  let name: string | undefined;
+  for (let from = 0; from < 4 && from < words.length && name === undefined; from += 1)
+    name = allowed(shortName(words.slice(from).join(" ")));
+  const base = name ?? otherwise;
+  if (name !== undefined && !taken.has(nameKey(name))) return name;
+  if (name === undefined && !taken.has(nameKey(base))) return base;
+  let number = 2;
+  while (taken.has(nameKey(`${base} ${number}`))) number += 1;
+  return `${base} ${number}`;
+}
+
+/** What a background task is called: by the file it names, else by its first words. */
+export function taskName(task: string, taken: ReadonlySet<string>): string {
+  const path = pathIn(task) ?? [];
+  if (path.length > 0 && isSurely(path))
+    for (const parts of [1, 2, 3]) {
+      const name = allowed(path.slice(-parts).join("/"));
+      if (name !== undefined && !taken.has(nameKey(name))) return name;
+    }
+  return jobName(task, taken, "Agent");
 }
 
 export interface NameWanted {
@@ -250,6 +338,8 @@ export interface NameWanted {
   /** The id of its part; one that the model chose names the part better than any word of the task. */
   readonly part?: string;
   readonly task: string;
+  /** The file its part names. */
+  readonly file?: string;
   /** The names under the same leader that are given already, each as {@link nameKey}, and the task of the helper before. */
   readonly taken: ReadonlySet<string>;
   readonly taskBefore?: string;
@@ -258,10 +348,10 @@ export interface NameWanted {
 }
 
 export function helperName(
-  { role, part, task, taken, taskBefore, leader }: NameWanted,
+  { role, part, task, file, taken, taskBefore, leader }: NameWanted,
   useRole = true,
 ): string {
-  const path = pathIn(task);
+  const path = pathIn(file ?? task);
   // Where the task before begins with the same word it is the head of a list: `laptop: HP Spectre`.
   const title =
     taskBefore !== undefined && titleIn(taskBefore) === titleIn(task) ? undefined : titleIn(task);

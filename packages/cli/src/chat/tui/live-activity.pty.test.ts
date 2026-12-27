@@ -473,11 +473,11 @@ describe.skipIf(process.platform === "win32")("live activity in a real terminal"
     const session = await chatAtComposer();
     try {
       await session.submit("/background BGTASK collect the release notes");
-      const works = /^ *Agent +Researcher works in the background · \d+s.* +\/team opens it *$/m;
+      const works = /^ *Agent +BGTASK collect works in the background · \d+s.* +\/team opens it *$/m;
       await session.until(works, "the background row", 60_000);
       // Said once: not below the input again.
       expect(await session.viewport()).not.toMatch(/[◦✓] task\s/);
-      const done = /^ *Agent +Researcher is done · \d+s +\/team shows it *$/m;
+      const done = /^ *Agent +BGTASK collect is done · \d+s +\/team shows it *$/m;
       await session.until(done, "the background finish", 120_000);
       // Idle: the row stands still, and nothing repaints.
       await sleep(9_000);

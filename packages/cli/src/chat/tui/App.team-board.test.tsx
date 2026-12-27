@@ -294,7 +294,7 @@ describe("finding the team", () => {
     await vi.waitFor(() => expect(frame()).toMatch(/ · 1 working · (?:2 running|a task of no board)/u), {
       timeout: 5_000,
     });
-    expect(frame()).toMatch(/Researcher +waiting +Begins when it is its turn/u);
+    expect(frame()).toMatch(/Dell XPS +waiting +Begins when it is its turn/u);
     expect(frame()).not.toMatch(/Look at the Dell XPS \d+s/u);
   }, 15_000);
 

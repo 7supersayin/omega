@@ -54,6 +54,10 @@ export class TeamBoards {
   ended?: TeamBoardModel;
   /** The team of the newest message, also when it has ended: Ctrl+O is its key until the next message is sent. */
   ofNewest?: TeamBoardModel;
+  /** The newest team of a chat that was opened again, until a message is sent. */
+  fromBefore?: TeamBoardModel;
+  /** What went up when a board came or went, beside the versions of the boards. */
+  private changes = 0;
   private answering = false;
   /** A message was sent while another one is answered. */
   private oneWaits = false;
@@ -79,6 +83,11 @@ export class TeamBoards {
     private readonly place?: TeamLogPlace,
   ) {
     place?.onDeleted?.(() => this.deleted());
+  }
+
+  /** Goes up with everything that a drawing of the teams could show; while it stays the same nothing has to be counted again. */
+  get version(): number {
+    return this.boards.reduce((sum, board) => sum + board.version, this.changes);
   }
 
   /** Whether the background task `id` stands on a board. */
@@ -121,15 +130,33 @@ export class TeamBoards {
    * once. Of a large one the rest is read between the keys, the newest team first, and `changed` is called after each part.
    */
   restore(changed: () => void = () => {}): void {
-    if (this.restored || this.place === undefined) return;
+    if (this.restored) return;
     this.restored = true;
+    this.read(changed, () => false);
+  }
+
+  /**
+   * The chat was opened: its newest team, so that what came out of it stands there again. Read as {@link restore} does, and that
+   * goes on from there. `changed` is called when it could not be read at once.
+   */
+  openedAgain(changed: () => void = () => {}): void {
+    if (this.restored || this.files !== undefined || this.ofNewest !== undefined) return;
+    this.mayStand = true;
+    // Once somebody has asked for all of them it does not stop at the newest.
+    this.read(changed, () => !this.restored && !this.mayStand);
+  }
+  /** No message was sent since the chat was opened. */
+  private mayStand = false;
+
+  private read(changed: () => void, isEnough: () => boolean): void {
+    if (this.place === undefined) return;
     const known = new Set(this.boards.map((board) => board.startedAt));
-    const files = readTeamLogs(this.place, BOARDS_KEPT - this.boards.length, known);
+    const files = this.files ?? readTeamLogs(this.place, BOARDS_KEPT - this.boards.length, known);
     this.files = files;
     let left = READ_AT_ONCE_BYTES;
     while (left > 0) {
       const bytes = this.readOn(files);
-      if (bytes === undefined) return;
+      if (bytes === undefined || isEnough()) return;
       left -= bytes;
     }
     const goOn = (): void => {
@@ -137,7 +164,8 @@ export class TeamBoards {
       if (this.files !== files) return;
       const until = performance.now() + READ_FOR_MS;
       let more = true;
-      while (more && performance.now() < until) more = this.readOn(files) !== undefined;
+      while (more && performance.now() < until)
+        more = this.readOn(files) !== undefined && !isEnough();
       changed();
       if (more) setImmediate(goOn).unref();
     };
@@ -148,13 +176,18 @@ export class TeamBoards {
   private readOn(files: ReturnType<typeof readTeamLogs>): number | undefined {
     const next = files.next();
     delete this.reading;
-    if (next.done === true) {
+    if (next.done === true || this.boards.length >= BOARDS_KEPT) {
       this.files = undefined;
       return undefined;
     }
     const { board, part, bytes } = next.value;
     if (board !== undefined && part < 1) this.reading = { board, part };
-    else if (board !== undefined) this.boards.unshift(board);
+    else if (board !== undefined) {
+      if (this.mayStand) this.fromBefore = board;
+      this.mayStand = false;
+      this.boards.unshift(board);
+      this.changes += 1;
+    }
     return bytes;
   }
 
@@ -168,7 +201,11 @@ export class TeamBoards {
   forget(): void {
     this.stopReading();
     const work = this.behind;
+    this.changes = this.version + 1;
     this.boards.splice(0, this.boards.length, ...work);
+    this.changes -= work.reduce((sum, board) => sum + board.version, 0);
+    delete this.fromBefore;
+    this.mayStand = false;
     this.leaveOut((board) => !work.includes(board));
     this.early.length = 0;
     delete this.ended;
@@ -183,7 +220,10 @@ export class TeamBoards {
   private deleted(): void {
     this.stopReading();
     for (const { writer } of this.logs.values()) writer?.discard();
+    this.changes = this.version + 1;
     this.boards.length = 0;
+    delete this.fromBefore;
+    this.mayStand = false;
     this.early.length = 0;
     this.runs.clear();
     this.lanes.clear();
@@ -319,6 +359,9 @@ export class TeamBoards {
     // One that is written while another is answered waits its turn: until then the row and the key stay with the team at work.
     this.oneWaits = this.answering;
     if (this.answering) return;
+    this.changes += 1;
+    delete this.fromBefore;
+    this.mayStand = false;
     delete this.ended;
     delete this.ofNewest;
   }
@@ -390,6 +433,7 @@ export class TeamBoards {
   }
 
   private add(board: TeamBoardModel): void {
+    this.changes += 1;
     this.boards.push(board);
     this.logs.set(board, { unwritten: [], cards: "" });
     this.log(board, {
@@ -412,7 +456,11 @@ export class TeamBoards {
 
   private drop(board: TeamBoardModel): void {
     const at = this.boards.indexOf(board);
-    if (at !== -1) this.boards.splice(at, 1);
+    if (at !== -1) {
+      this.changes += board.version + 1;
+      this.boards.splice(at, 1);
+    }
+    if (this.fromBefore === board) delete this.fromBefore;
     if (this.message === board) delete this.message;
     if (this.ofNewest === board) delete this.ofNewest;
     this.leaveOut((one) => one === board);
@@ -428,6 +476,7 @@ export class TeamBoards {
   private settled(board: TeamBoardModel): void {
     if (board.endedAt === undefined || this.shownEnd.has(board)) return;
     this.shownEnd.add(board);
+    this.changes += 1;
     this.ended = board;
   }
   private readonly shownEnd = new WeakSet<TeamBoardModel>();

@@ -83,7 +83,7 @@ The two sub-agents and their instructions are `CHAT_SUBAGENTS` (`packages/cli/sr
 | `/workflow-approve <task-id>` | [Decide a waiting approval](#decide-a-saved-workflow-approval-from-tasks). |
 | `/ps` | Show the foreground turn and every lane. |
 
-In the full-screen chat, running lanes stand in the row about the helpers above the input: `helper  Researcher works in the background · 1m 04s`. [`/team`](#see-who-does-what-team) opens them, and `x` stops one. Afterwards the row says how they ended. A tray above the status line lists the chat's own shell commands, MCP servers that are still connecting, and loading a session or connecting an MCP server once it takes more than a moment; what ends stays a few seconds as `✓ done after 1m 12s` or `✗ failed after 8s`. Its footer says how to stop one: `/ps` opens the process panel, where ↑ ↓ pick a row and `k` stops it.
+In the full-screen chat, running lanes stand in the row about the helpers above the input: `Agent   laptops works in the background · 1m 04s`. [`/team`](#see-who-does-what-team) opens them, and `x` stops one. Afterwards the row says how they ended. A tray above the status line lists the chat's own shell commands, MCP servers that are still connecting, and loading a session or connecting an MCP server once it takes more than a moment; what ends stays a few seconds as `✓ done after 1m 12s` or `✗ failed after 8s`. Its footer says how to stop one: `/ps` opens the process panel, where ↑ ↓ pick a row and `k` stops it.
 
 | When a lane is done or fails | What the chat does |
 | --- | --- |

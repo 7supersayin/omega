@@ -583,7 +583,7 @@ function partsTeller(watch: TeamWatch | undefined, input: unknown): (runId: stri
   let tasks = Array.isArray(parts) ? parts.length : 0;
   return (runId) => {
     if (tasks < 2) return;
-    tellTasks(watch, runId, tasks);
+    tellTasks(watch, runId, tasks, partsTold(input));
     tasks = 0;
   };
 }
@@ -619,3 +619,4 @@ export interface DelegateSocietyMemberBinding {
   /** What parts that write need. Absent: a call with such parts is refused, and nothing starts. */
   readonly writing?: TeamWriting;
 }
+import { partsTold } from "./parts-told.js";
