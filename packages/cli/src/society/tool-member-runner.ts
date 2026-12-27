@@ -796,7 +796,7 @@ import { societyProviderRefusal } from "./member-output-check.js";
 import { SocietySpendBudgetError } from "./society-usage-ledger.js";
 
 const NON_RECOVERABLE_MEMBER_ERROR =
-  /\b(429|too many requests|rate[- ]?limit|plan limit|usage limit|quota|insufficient_quota|billing|payment required|unauthorized|forbidden|invalid[_ ]api[_ ]key|authentication|budget exhausted|spend budget|tool call budget|aborted|cancelled|canceled|no progress)\b/iu;
+  /\b(4(?:0[01345]|22)|429|too many requests|rate[- ]?limit|plan limit|usage limit|quota|insufficient_quota|billing|payment required|credit balance|out of credits?|insufficient (?:credits?|balance|funds)|bad request|invalid_request|unauthorized|forbidden|invalid[_ -](?:x[_ -])?api[_ -]key|authentication|budget exhausted|spend budget|tool call budget|aborted|cancelled|canceled|no progress)\b/iu;
 
 const DOUBLE_STALL_MESSAGE = /model stream stalled.*(?:2 attempts|attempts,.*stalled)/iu;
 

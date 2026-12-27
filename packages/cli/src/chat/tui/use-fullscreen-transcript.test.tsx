@@ -220,7 +220,7 @@ describe("the upper edge of the chat", () => {
       120,
       40,
     );
-    expect(seen()[0]).toMatch(/^ +You {5}explain it +click or Shift\+Up: go to it$/u);
+    expect(seen()[0]).toMatch(/^ +You {5}explain it$/u);
     expect(seen()[1]).toBe("");
     const first = seen()
       .slice(2)
@@ -234,13 +234,13 @@ describe("the upper edge of the chat", () => {
     const wide = await open(messages, 120, 40, { busy: true });
     expect(wide.seen().find((row) => row.includes("Omega"))).toMatch(/^ *Omega {5}\S/u);
     const narrow = await open(messages, 60, 24);
-    expect(narrow.seen()[0]).toMatch(/^ {3}You {2}explain it +click or Shift\+Up$/u);
-    expect(narrow.seen().slice(1, 3)).toEqual(["", " ◆ Omega  begins further up"]);
+    expect(narrow.seen()[0]).toMatch(/^ {3}You {2}explain it$/u);
+    expect(narrow.seen().slice(1, 3)).toEqual(["", " ◆ Omega"]);
     // A low window gives no row for air.
     const low = await open(messages, 60, 20);
     expect(low.seen().slice(0, 2)).toEqual([
       expect.stringMatching(/^ {3}You {2}explain it/u),
-      " ◆ Omega  begins further up",
+      " ◆ Omega",
     ]);
   });
 
@@ -262,7 +262,7 @@ describe("the upper edge of the chat", () => {
         const name = seen().find((row) => row.includes("Omega"));
         const isThere = all.includes("http://localhost:8123");
         if (name !== undefined)
-          expect(name.includes("begins further up"), `${rows}, ${points}:\n${all}`).toBe(!isThere);
+          expect(name.trim(), `${rows}, ${points}:\n${all}`).toBe("◆ Omega");
         saw.add(isThere ? "there" : "cut");
         // Its row is the fifth of the chat: it goes when the person's own row, and in a high window the empty one below that, need the place.
         expect(isThere, `${rows}, ${points}:\n${all}`).toBe(points <= (rows === 24 ? 15 : 14));
@@ -292,7 +292,7 @@ describe("the upper edge of the chat", () => {
       const all = seen().join("\n");
       const isWhole = all.includes("What");
       starts.add(String(isWhole));
-      expect(all.includes("begins further up"), all).toBe(!isWhole);
+      expect(all.includes("◆ Omega"), all).toBe(true);
     }
     expect(starts).toEqual(new Set(["true", "false"]));
   }, 120_000);
@@ -401,14 +401,14 @@ describe("the scroll bar at the right of the chat", () => {
       const { seen, bar, api } = await open(messages, columns, rows);
       const rest = settled;
       expect(bar().filter((cell) => cell !== "")).toEqual([]);
-      const { dim, raised } = rolesOf(defaultTuiTheme);
-      const thumb = (): number => bar().indexOf(dim);
+      const { text, raised } = rolesOf(defaultTuiTheme);
+      const thumb = (): number => bar().indexOf(text);
       const places: number[] = [];
       for (let page = 0; page < 60 && places.at(-1) !== 0; page += 1) {
         api.now!.page("up");
         await rest();
         places.push(thumb());
-        expect(new Set(bar()), `page ${page}`).toEqual(new Set([dim, raised]));
+        expect(new Set(bar()), `page ${page}`).toEqual(new Set([text, raised]));
       }
       expect(places.at(-1)).toBe(0);
       expect(
