@@ -1,5 +1,5 @@
 import type { JsonObject } from "@omega/core";
-import { modelElasticConcurrency } from "./task-tree-elastic/input.js";
+import { usuallyAtOnce } from "../society/how-many-at-once.js";
 
 /** The routes that somebody chose with `/society` or `/workflow`. */
 interface ChosenRoutes {
@@ -23,14 +23,12 @@ export function agentsInStatus(
   { maxAgents }: ChosenRoutes = {},
   env: Env = process.env,
 ): JsonObject | undefined {
-  // `delegate_to_society` takes 12 agents at most, so a chat that has only that says nothing about any number.
-  if (!names.has("run_task_tree")) return undefined;
-  const usual = modelElasticConcurrency(undefined, env);
-  const most = modelElasticConcurrency(Number.MAX_SAFE_INTEGER, env);
+  if (!names.has("delegate_to_society")) return undefined;
+  const { atOnce, why } = usuallyAtOnce(env);
   return {
     howMany: "no fixed limit: as many as the work has parts",
-    atTheSameTime: usual === most ? most : `${usual}, up to ${most} with maxConcurrent`,
-    startWith: "run_task_tree with route elastic and maxMembers",
+    atTheSameTime: why === "set" ? atOnce : `${atOnce}, or the number that was asked for, with atOnce`,
+    startWith: "delegate_to_society with one entry in children for each agent",
     // Who has set a number for the team of a message knows that a few can be the most.
     tellThePerson: `how many work at the same time, and that the next ones start as places get free${maxAgents === undefined ? "; never that agents are off or that a few are the most" : ""}`,
   };

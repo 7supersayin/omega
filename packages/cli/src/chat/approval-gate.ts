@@ -834,7 +834,7 @@ function makeChatApproveToolBase(
       foregroundIo.swarm?.allow(Number.POSITIVE_INFINITY);
     }
     if (many !== undefined && canAsk && (isTaskTreeOrchestrationRequest(request) || mode === "full-access")) {
-      const said = await askBeforeMany(request, foregroundIo.swarm!, (question) => askedByRule(ruleSays, () => approveManyAgents(request, io, isTty, sandbox, question, foregroundIo.swarm!)));
+      if (!forcedAskByPolicy && builtInToolCallName(request) === "run_task_tree" && willBeHandedBack(request.callId, request.arguments)) return { approved: true, reason: "Nothing starts: a plan cannot give that many agents.", reviewerId: CHAT_CONFIRM_REVIEWER }; const said = await askBeforeMany(request, foregroundIo.swarm!, (question) => askedByRule(ruleSays, () => approveManyAgents(request, io, isTty, sandbox, question, foregroundIo.swarm!)));
       if (said !== undefined) return said;
     }
     if (mode === "full-access" && !keepsRule(request)) { // a rule that nobody typed is asked about there too: it holds in every later chat
@@ -993,7 +993,7 @@ function makeChatApproveToolBase(
       return approveOrchestrationScript(request, io, isTty, sandbox, getOrchestrationRoster, context);
     }
     if (isTaskTreeOrchestrationRequest(request)) {
-      return approveTaskTreeOrchestration(request, io, isTty, sandbox, {
+      if (!forcedAskByPolicy && builtInToolCallName(request) === "run_task_tree" && willBeHandedBack(request.callId, request.arguments)) return { approved: true, reason: "Nothing starts: a plan cannot give that many agents.", reviewerId: CHAT_CONFIRM_REVIEWER }; /* handed back by the tool: nobody has to decide */ return approveTaskTreeOrchestration(request, io, isTty, sandbox, {
         requested: !forcedAskByPolicy && lane === undefined && (orchestrationRequested?.(request) === true || foregroundIo.swarm?.saidYes === true),
         trusted: !forcedAskByPolicy && trustAllowsAutoApprovals?.() === true, // under a rule it asks each time, so its card offers no more
         // The yes "for this chat": it ends with the chat, also when the tools are made anew. Lanes' own edits and commands ask.
@@ -4449,3 +4449,4 @@ async function keepSearchesFromSecrets(sandbox: LocalSandbox, root: string | und
   if (inspection?.refusal === undefined) changeNextRun(sandbox, spawn, changed);
 }
 import { grepLeavesOut } from "./grep-leaves-out.js";
+import { willBeHandedBack } from "./many-agents-wish.js";

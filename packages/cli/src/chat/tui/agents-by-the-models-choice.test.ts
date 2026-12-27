@@ -181,7 +181,7 @@ describe("agents start by the model's choice in the full-screen chat", () => {
     const members = JSON.stringify(
       found.find((tool) => tool.name === "run_task_tree")?.inputSchema,
     );
-    expect(members).toContain("How many members the team may have. No limit");
+    expect(members).toContain("How many members the team of one step may have. No limit");
     expect(run.tools.some((tool) => tool.id === "order-2" && tool.state === "ok")).toBe(true);
   }, 240_000);
 });

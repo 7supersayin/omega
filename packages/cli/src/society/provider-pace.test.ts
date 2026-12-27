@@ -1,0 +1,340 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createRetryingModelProvider,
+  isModelTransportFinal,
+  ModelProviderHttpError,
+  type ModelProvider,
+  type ModelRequest,
+  type ModelResponse,
+  type ModelRetryOptions,
+  withRefusedRetry,
+} from "@omega/core";
+import { tellChatOfWaits } from "../chat/inner-waits.js";
+import { modelRetryOption } from "../chat/retry-policy.js";
+import { wrapCliModelRetry } from "../backend-provider.js";
+import { asksForLess, createProviderPace, withProviderPace } from "./provider-pace.js";
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => void vi.useRealTimers());
+
+const tooMany = (retryAfterMs?: number): ModelProviderHttpError =>
+  new ModelProviderHttpError("Rate limit reached, too many requests", 429, retryAfterMs);
+const ask = (signal?: AbortSignal): ModelRequest =>
+  ({
+    agent: { id: "helper" },
+    messages: [],
+    ...(signal === undefined ? {} : { signal }),
+  }) as unknown as ModelRequest;
+
+/** A provider that takes `msPerCall` for an answer; `refuses` decides with how many it has now and when they came. */
+function provider(
+  msPerCall: number,
+  refuses: (now: {
+    readonly asking: number;
+    readonly lastMinute: number;
+  }) => number | true | undefined,
+) {
+  const seen = { asking: 0, most: 0, sent: 0, refused: 0, answered: 0 };
+  const came: number[] = [];
+  const model: ModelProvider = {
+    id: "fixture",
+    supports: ["text"],
+    async generate(): Promise<ModelResponse> {
+      seen.sent += 1;
+      while (came.length > 0 && came[0]! <= Date.now() - 60_000) came.shift();
+      const no = refuses({ asking: seen.asking, lastMinute: came.length });
+      if (no !== undefined) {
+        seen.refused += 1;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        throw tooMany(no === true ? undefined : no);
+      }
+      came.push(Date.now());
+      seen.asking += 1;
+      seen.most = Math.max(seen.most, seen.asking);
+      await new Promise((resolve) => setTimeout(resolve, msPerCall));
+      seen.asking -= 1;
+      seen.answered += 1;
+      return { content: "answered" };
+    },
+  };
+  return { model, seen };
+}
+
+/** As the chat has it: the line stands below the retries. */
+/** What the line can do when the screen sets no bound: more than a chat lets work at once. */
+const widePace = () => createProviderPace({ first: 32, most: 1_000 });
+
+const asTheChat = (model: ModelProvider, pace = widePace()): ModelProvider =>
+  wrapCliModelRetry(
+    withProviderPace({ ...model }, () => true, {}, pace),
+    {},
+  );
+
+async function minutes(work: Promise<unknown>, most: number): Promise<number> {
+  const began = Date.now();
+  let over = false;
+  void work.finally(() => (over = true)).catch(() => undefined);
+  while (!over && Date.now() - began < most * 60_000) await vi.advanceTimersByTimeAsync(250);
+  expect(over, `not over after ${most} minutes`).toBe(true);
+  return (Date.now() - began) / 60_000;
+}
+
+describe("the pace of a team at its provider", () => {
+  it("begins with 32 and lets more ask with every round, until 200 ask at once", async () => {
+    const { model, seen } = provider(1_000, () => undefined);
+    const chat = asTheChat(model);
+    const team = async (): Promise<number> => {
+      seen.most = 0;
+      await minutes(Promise.all(Array.from({ length: 200 }, () => chat.generate(ask()))), 1);
+      return seen.most;
+    };
+    const first = chat.generate(ask());
+    void Array.from({ length: 199 }, () => chat.generate(ask()));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(seen.asking).toBe(32);
+    await minutes(first, 1);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(seen).toMatchObject({ answered: 200, refused: 0 });
+    for (let more = 0; more < 5; more += 1) await team();
+    expect(await team()).toBe(200);
+    expect(seen.refused).toBe(0);
+  });
+
+  it("does not wait for the end of long answers to let more ask", async () => {
+    let asking = 0;
+    const model: ModelProvider = {
+      ...provider(0, () => undefined).model,
+      async *stream() {
+        asking += 1;
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        yield { kind: "model.stream.delta", content: "It begins" } as const;
+        await new Promise((resolve) => setTimeout(resolve, 60_000));
+        asking -= 1;
+        yield { kind: "model.stream.completed", response: { content: "It begins" } } as const;
+      },
+    };
+    const chat = withProviderPace(model, () => true, {}, widePace());
+    const all = Promise.all(
+      Array.from({ length: 200 }, async () => {
+        for await (const _event of chat.stream!(ask()));
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(500);
+    expect(asking).toBe(32);
+    // At the most a second for each step: 40, 50, 63, 79, 99, 124, 155, 194, 200.
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(asking).toBe(200);
+    await minutes(all, 3);
+  });
+
+  it("never lets more than 32 ask at once in a chat", async () => {
+    const { model, seen } = provider(1_000, () => undefined);
+    const chat = asTheChat(model, createProviderPace());
+    const all = Promise.all(Array.from({ length: 400 }, () => chat.generate(ask())));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(seen.asking).toBe(32);
+    await minutes(all, 2);
+    expect(seen).toMatchObject({ most: 32, answered: 400, refused: 0 });
+  });
+
+  it("finds the number that the provider can take, and every one of 200 is answered", async () => {
+    // It takes 20 at a time and refuses every other one.
+    const { model, seen } = provider(2_000, ({ asking }) => (asking >= 20 ? true : undefined));
+    const chat = asTheChat(model);
+    const all = Promise.allSettled(Array.from({ length: 200 }, () => chat.generate(ask())));
+    const took = await minutes(all, 10);
+    expect((await all).filter((one) => one.status === "fulfilled")).toHaveLength(200);
+    // 200 answers, 20 at a time, 2 s each: 20 s at the best.
+    expect(took).toBeLessThan(1);
+    expect(seen.refused).toBeLessThan(30);
+  });
+
+  it("goes on after a minute that was full, and all 200 are answered in the minutes they need", async () => {
+    const { model, seen } = provider(1_000, ({ lastMinute }) =>
+      lastMinute >= 50 ? true : undefined,
+    );
+    const chat = asTheChat(model);
+    const all = Promise.allSettled(Array.from({ length: 200 }, () => chat.generate(ask())));
+    const took = await minutes(all, 20);
+    expect((await all).filter((one) => one.status === "fulfilled")).toHaveLength(200);
+    expect(took).toBeGreaterThan(3); // 50 in a minute: the last of 200 goes out after three
+    expect(took).toBeLessThan(6);
+    // Those that were on their way when the first minute was full, and hardly one after that.
+    expect(seen.refused).toBeLessThan(50);
+  });
+
+  it("waits as long as the provider says, and then goes faster again until nobody stands in line", async () => {
+    let full = true;
+    const { model, seen } = provider(500, () => (full ? 10_000 : undefined));
+    const pace = widePace();
+    const chat = asTheChat(model, pace);
+    const all = Promise.all(Array.from({ length: 100 }, () => chat.generate(ask())));
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(seen.sent).toBe(32); // each once, and none before the ten seconds are over
+    expect(pace.places()).toBe(16);
+    full = false;
+    await minutes(all, 2);
+    expect(seen.answered).toBe(100);
+    // The next team is as fast as before.
+    for (let round = 0; round < 80; round += 1)
+      await minutes(Promise.all(Array.from({ length: 100 }, () => chat.generate(ask()))), 1);
+    seen.most = 0;
+    await minutes(Promise.all(Array.from({ length: 100 }, () => chat.generate(ask()))), 1);
+    expect(seen.most).toBe(100);
+  });
+
+  it("tells all of them when the provider answers nobody for five minutes", async () => {
+    const { model, seen } = provider(500, () => true);
+    const chat = asTheChat(model);
+    const all = Promise.allSettled(Array.from({ length: 200 }, () => chat.generate(ask())));
+    const took = await minutes(all, 12);
+    expect(
+      (await all).every((one) => one.status === "rejected" && isModelTransportFinal(one.reason)),
+    ).toBe(true);
+    expect(took).toBeLessThan(8);
+    expect(seen.sent).toBeLessThan(500);
+  });
+
+  it("holds back the tries that a provider makes inside, which nobody above it hears of", async () => {
+    const { model, seen } = provider(1_000, ({ asking }) => (asking >= 10 ? true : undefined));
+    // As every provider of a chat is made (backend-resolution.ts): with a retry of its own, below everything else.
+    const own = createRetryingModelProvider(
+      model,
+      withRefusedRetry(modelRetryOption(undefined, {}, tellChatOfWaits).retry as ModelRetryOptions),
+    );
+    const opaque: ModelProvider = {
+      id: "fixture",
+      supports: ["text"],
+      generate: (request) => own.generate(request),
+      async *stream(request) {
+        yield { kind: "model.stream.completed", response: await own.generate(request) };
+      },
+    };
+    const chat = withProviderPace(opaque, () => true, {}, widePace());
+    const read = async (): Promise<string> => {
+      for await (const event of chat.stream!(ask()))
+        if (event.kind === "model.stream.completed") return String(event.response?.content);
+      return "";
+    };
+    const all = Promise.allSettled(
+      Array.from({ length: 100 }, (_, i) => (i % 2 === 0 ? read() : chat.generate(ask()))),
+    );
+    await minutes(all, 3);
+    expect((await all).every((one) => one.status === "fulfilled")).toBe(true);
+    expect(seen.most).toBe(10);
+    expect(seen.refused).toBeLessThan(40);
+  });
+
+  it("does not wait for the end of a long answer before the others go on", async () => {
+    let full = true;
+    const model: ModelProvider = {
+      ...provider(500, () => (full ? true : undefined)).model,
+      async *stream() {
+        if (full) throw tooMany();
+        yield { kind: "model.stream.delta", content: "It begins" } as const;
+        await new Promise((resolve) => setTimeout(resolve, 5 * 60_000));
+        yield { kind: "model.stream.completed", response: { content: "It begins" } } as const;
+      },
+    };
+    const pace = widePace();
+    const chat = withProviderPace(model, () => true, {}, pace);
+    await minutes(
+      chat.generate(ask()).catch(() => undefined),
+      1,
+    );
+    full = false;
+    const read = async (): Promise<void> => {
+      for await (const _event of chat.stream!(ask()));
+    };
+    const long = read();
+    const second = chat.generate(ask());
+    // One place, so the second waits for the first; what is said here is that one place is not held for the going ahead.
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(pace.asking()).toBe(1);
+    await minutes(Promise.all([long, second]), 7);
+    const more = [read(), read()];
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(pace.asking()).toBe(2);
+    await minutes(Promise.all(more), 7);
+  });
+
+  it("goes on after a wait of no time at all, and forgets a limit after a long pause", async () => {
+    let refusals = 3;
+    const model = {
+      ...provider(500, () => undefined).model,
+      generate: async (): Promise<ModelResponse> => {
+        if (refusals-- > 0) throw tooMany(0);
+        return { content: "answered" };
+      },
+    };
+    const pace = widePace();
+    const chat = asTheChat(model, pace);
+    const all = Promise.all(Array.from({ length: 5 }, () => chat.generate(ask())));
+    await minutes(all, 2);
+    expect(pace.places()).toBeLessThan(32);
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    await minutes(chat.generate(ask()), 1);
+    expect(pace.places()).toBe(32);
+    expect(pace.inAMinute()).toBeUndefined();
+    expect(pace.refusal()).toBeUndefined();
+  });
+
+  it("does not take one refusal of a small team for a limit by the minute", async () => {
+    let refuses = false;
+    const { model } = provider(500, () => (refuses ? 2_000 : undefined));
+    const chat = asTheChat(model);
+    await minutes(chat.generate(ask()), 1); // the planner
+    refuses = true;
+    const both = Promise.all([chat.generate(ask()), chat.generate(ask())]);
+    await vi.advanceTimersByTimeAsync(100);
+    refuses = false;
+    expect(await minutes(both, 2)).toBeLessThan(0.2);
+  });
+
+  it("lets a call that is ended leave the line, also the one that was to go ahead", async () => {
+    let full = true;
+    const { model } = provider(500, () => (full ? true : undefined));
+    const pace = widePace();
+    const chat = withProviderPace({ ...model }, () => true, {}, pace);
+    await expect(minutes(chat.generate(ask()), 1)).resolves.toBeLessThan(1);
+    const end = new AbortController();
+    const first = chat.generate(ask(end.signal));
+    const second = chat.generate(ask());
+    void first.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(pace.inLine()).toBe(2);
+    full = false;
+    end.abort(new Error("stopped"));
+    await expect(first).rejects.toThrow("stopped");
+    await minutes(second, 1);
+    await expect(second).resolves.toMatchObject({ content: "answered" });
+    expect(pace.asking()).toBe(0);
+  });
+
+  it("does not make the chat's own call wait, and slows nobody for another failure", async () => {
+    let own = true;
+    const { model } = provider(500, () => true);
+    const pace = widePace();
+    const chat = withProviderPace({ ...model }, () => !own, {}, pace);
+    await minutes(
+      chat.generate(ask()).catch(() => undefined),
+      1,
+    );
+    expect(pace.places()).toBe(32);
+    own = false;
+    await minutes(
+      chat.generate(ask()).catch(() => undefined),
+      1,
+    );
+    expect(pace.places()).toBe(1);
+    expect(asksForLess(tooMany())).toBe(true);
+    expect(asksForLess(new ModelProviderHttpError("Overloaded", 529))).toBe(true);
+    expect(asksForLess(new ModelProviderHttpError("Bad request", 400))).toBe(false);
+    expect(asksForLess(new ModelProviderHttpError("Internal error", 500))).toBe(false);
+    expect(
+      asksForLess(
+        new ModelProviderHttpError("You exceeded your current quota: insufficient_quota", 429),
+      ),
+    ).toBe(false);
+  });
+});

@@ -4175,7 +4175,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       try { if (call !== undefined) handlers?.onTeamWatch?.(teamUsage(call)); } catch { /* the screen counts nothing for this call */ }
     },
     onUnowned: (call) => sessionSpendFn()?.add(call.usage, "side", modelCallChild(call.agentId, call)),
-    onLeaf: (leaf) => { gatherPieces(leaf); fitOutputLimit(leaf, options.args, options.io.env ?? process.env, (line) => handlers?.onMessage({ id: `output-limit-${createIdentifierSuffix()}`, role: "system", text: line })); hearToolWriting(leaf, {
+    onLeaf: (leaf) => { gatherPieces(leaf); withProviderPace(leaf, () => isInsideSociety() && providerRetryMaxRetries !== 0, societyRetryWait); fitOutputLimit(leaf, options.args, options.io.env ?? process.env, (line) => handlers?.onMessage({ id: `output-limit-${createIdentifierSuffix()}`, role: "system", text: line })); hearToolWriting(leaf, {
       listens: (request) => options.headless !== true && typeof request.agent?.id === "string" && isForegroundRequest(request),
       writes: (writing) => handlers?.onToolWriting?.(writing),
       alive: () => handlers?.onStreamHeld?.(0),
@@ -5049,7 +5049,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           h.onSocietyBoardEvent?.(event as unknown as SocietyBoardEvent); // also after Esc and after the message: the board knows whose it is
         };
         delegateSocietyWiring.attachSocietyStreamSink(emitToolSocietyStreamEvent);
-        delegateSocietyWiring.attachMemberToolResultSink((event) => emitSocietyMemberToolResult(h, event)); delegateSocietyWiring.attachMoneyLimit(() => tuiHardBudget !== undefined);
+        delegateSocietyWiring.attachMemberToolResultSink((event) => emitSocietyMemberToolResult(h, event)); delegateSocietyWiring.attachMoneyLimit(() => tuiHardBudget?.budgetUsd !== undefined); delegateSocietyWiring.attachModelPlace(() => isPatientLocalProvider(liveInnerProvider));
         const watchTeam: TeamWatch = (event) => h.onTeamWatch?.(event); swarm.hasMoneyLimit = () => delegateSocietyWiring.hasMoneyLimit();
         delegateSocietyWiring.attachTeamWatchSink(watchTeam);
         // Esc/Ctrl-C on the foreground turn must abort a delegated society run too (all member lanes),
@@ -5062,7 +5062,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         delegateSocietyWiring.attachTaskTreeHooks(() => societyLaneTreeHooks);
         const autonomyTools = createChatAutonomyTools({
           provider: startupProvider, workspaceRoot: options.workspaceRoot,
-          getProvider: sessionProvider,
+          getProvider: sessionProvider, hasMoneyLimit: delegateSocietyWiring.hasMoneyLimit,
           mergeCoordinator: {
             getEditStackSize: () => structuredEditUndoStack.length,
             setPendingBackgroundMerge: (next) => {
@@ -15356,7 +15356,7 @@ import {
 } from "../durable-turn.js";
 import type { McpClient } from "@omega/core";
 import { createSocietyRetryWait } from "./society-retry-wait.js";
-import { retrySocietyCalls } from "../../society/society-model-retry.js";
+import { isInsideSociety, retrySocietyCalls } from "../../society/society-model-retry.js"; import { withProviderPace } from "../../society/provider-pace.js";
 import { createBedrockModelRow } from "../bedrock-backend.js";
 import { longerCutAnswer, putBackCutAnswer, type WithdrawnCutAnswer } from "../cut-answer.js";
 import { backgroundVerificationCommand } from "../package-scripts.js";
