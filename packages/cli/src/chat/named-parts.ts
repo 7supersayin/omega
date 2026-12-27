@@ -19,6 +19,7 @@ import {
 } from "../society/how-many-at-once.js";
 import { omegaWrote } from "./request-lines.js";
 import { isHomeFolder } from "./team-folder.js";
+import { TASK_CONTRACT_DESCRIPTION } from "./writing-team-guidance.js";
 
 
 /** What the agents of a team may do, for the model: in the description of the tool and in the facts about agents. */
@@ -30,7 +31,8 @@ export const theyRead = (): string =>
   (isHomeFolder()
     ? "The open folder is the person's home folder, and agents never write in it: they work in one folder below it. Name it, in " +
       "`folder` one that is there and that the person means, or in `newFolder` a new one after the work, such as `space-game`. " +
-      "`files` are paths from the top of that folder, and you work on in it afterwards. "
+      "`files` are paths from the top of that folder, and you work on in it afterwards. " +
+      "Do not list or scan the home folder or personal folders (such as Desktop, Documents, or Downloads) — go straight to that project subfolder and inspect only files inside it. "
     : "");
 
 const isObject = (value: unknown): value is JsonObject =>
@@ -91,10 +93,14 @@ export function schemaOfParts(
         : field,
     ]),
   );
+  const taskField = ownField(properties, "task");
   return {
     ...schema,
     properties: {
       ...properties,
+      ...(isObject(taskField)
+        ? { task: { ...taskField, description: TASK_CONTRACT_DESCRIPTION } }
+        : {}),
       children: {
         ...children,
         description:

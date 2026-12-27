@@ -1,6 +1,7 @@
 import { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV } from "@omega/core";
 import { MOST_AT_ONCE, usuallyAtOnce } from "../../society/how-many-at-once.js";
 import { theyRead } from "../named-parts.js";
+import { WRITING_TEAM_CRAFT_INSTRUCTIONS } from "../writing-team-guidance.js";
 import type { AvailableToolNames } from "./types.js";
 
 /**
@@ -34,5 +35,6 @@ export function agentWorkInstructions(names: AvailableToolNames): readonly strin
       `\`${OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV}=<n>\` before \`omega chat\` sets a fixed number at the same time. One agent ` +
       "that works while the chat goes on is `start_background_task`. Without a chat there is " +
       "`omega society run --goal <text> --route elastic --max-agents unlimited --max-concurrent-subtasks <n> --max-seconds <n>`.",
+    WRITING_TEAM_CRAFT_INSTRUCTIONS,
   ];
 }

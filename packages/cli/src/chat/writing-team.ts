@@ -74,6 +74,14 @@ import { stringifyTerminalSafeJson } from "./terminal-text-sanitizer.js";
 import { isInVain, NOT_WRITTEN } from "./tui/team-words.js";
 import type { ChatConfirmRequest } from "./types.js";
 import { countLines } from "./utils.js";
+import { auditWrittenFiles } from "./writing-team-audit.js";
+import {
+  PARTS_THAT_WRITE_GUIDANCE,
+  POST_SWARM_INTEGRATION_GUIDANCE,
+  siblingMapForWriter,
+  WRITER_QUALITY_NOTE,
+  WRITER_ROLE_GUIDANCE,
+} from "./writing-team-guidance.js";
 
 /** What the chat gives a team that writes. */
 export interface TeamWriting {
@@ -92,11 +100,7 @@ export interface TeamWriting {
 }
 
 /** What the model is told about parts that write. It stands in the description of `delegate_to_society`. */
-export const PARTS_THAT_WRITE =
-  "A part that names `files` writes them, side by side with the others; a part without `files` only reads. " +
-  "Cut the work so that no file stands in two parts, one file for each part where that is possible. What all of them have to know stands in `task`: " +
-  "also the names that each file offers to the others. Their files come into the folder together at the end. They run no commands: then it is your turn to " +
-  "connect the parts, run the tests and repair. ";
+export const PARTS_THAT_WRITE = PARTS_THAT_WRITE_GUIDANCE;
 
 /** What the model is told about `bringIn`. */
 export const BRING_IN =
@@ -507,8 +511,13 @@ export async function startWritingTeam(
   const begun = new Set<string>();
   let working = 0;
   let mostAtOnce = 0;
-  /** What all of them have to know stands above it (`isFor` of the runner). */
-  const workOf = (part: Part): string => part.goal;
+  const writers = parts.filter(isWriter);
+  /** What all of them have to know stands above it (`isFor` of the runner), plus sibling paths for parallel writers. */
+  const workOf = (part: Part): string => {
+    if (!isWriter(part)) return part.goal;
+    const siblings = siblingMapForWriter(part, writers);
+    return siblings === undefined ? part.goal : `${part.goal}\n\n${siblings}`;
+  };
   const held: { readonly file: string; readonly event: SocietyMemberToolEvent }[] = [];
 
   const toolsOf = (part: Part): readonly ToolDefinition[] =>
@@ -664,6 +673,8 @@ export async function startWritingTeam(
           files.every((file) => madeFiles.other(file, { ...NOBODY }) === undefined),
         )
         .map(({ id }) => id);
+      const integrationIssues =
+        came.inFolder > 0 ? auditWrittenFiles(folder, [...came.arrived]) : [];
       const said = isObject(answer) ? answer : {};
       // Without the receipts of the engine: for two hundred parts they are a hundred kilobytes that say what stands in `files`.
       return {
@@ -678,10 +689,27 @@ export async function startWritingTeam(
           ...(withoutChange.length > 0 ? { changedNothing: withoutChange } : {}),
           ...(again.size > 0 ? { neededASecondTry: [...again] } : {}),
         },
+        ...(integrationIssues.length > 0
+          ? {
+              integrationIssues: integrationIssues.map((issue) => ({
+                kind: issue.kind,
+                file: place === undefined ? issue.file : `${place.name}/${issue.file}`,
+                detail: issue.detail,
+              })),
+            }
+          : {}),
         next: [
           came.next,
           ...(came.inFolder > 0 && undone.length > 0
-            ? ["Do the parts in `notDone` yourself, or name them to the person."]
+            ? [
+                "Complete the parts in `notDone` yourself with real implementations (never stubs), or name them to the person.",
+              ]
+            : []),
+          ...(came.inFolder > 0 && withoutChange.length > 0
+            ? ["Inspect `changedNothing` and implement any missing work cleanly."]
+            : []),
+          ...(integrationIssues.length > 0
+            ? ["Fix every issue in `integrationIssues` before finishing."]
             : []),
           "Say numbers only as they stand here.",
         ].join(" "),
@@ -965,7 +993,7 @@ function whatNext(at: {
     return `No file was brought into the folder${at.isPlan ? ", because the person has set meanwhile that nothing is changed" : ""}. Say so${at.isPlan ? "" : ", and why"}.${again}`;
   }
   return [
-    `${at.stayedOut > 0 ? "The other files" : "The files"} are in the folder now, and nobody has run them yet. The rest is your work: look at how the parts fit together, connect them, run the project's tests and repair what fails.`,
+    `${at.stayedOut > 0 ? "The other files" : "The files"} are in the folder now, and nobody has run them yet. ${POST_SWARM_INTEGRATION_GUIDANCE}`,
     ...(at.stayedOut > 0
       ? [
           "Name the files in `notBroughtIn` to the person, with the reason. Theirs stay as they are: never overwrite them without being asked.",
@@ -1154,9 +1182,7 @@ export async function foldersGitIgnores(
   );
 }
 
-const WRITER =
-  "You are one of several agents who build something together, all at the same time. You write one part of it; the others write theirs. " +
-  "Do your part completely, and nothing else. When you are done, say in a few lines which files you wrote and what they offer to the others.";
+const WRITER = WRITER_ROLE_GUIDANCE;
 const READER_BESIDE_WRITERS =
   "You are one of several agents who work on something together. Your part is to read and to judge, not to change anything. " +
   "Return a short answer with what you found and where.";
@@ -1171,7 +1197,7 @@ const noteForWriter = (part: Part): string =>
           `Your files are ${firstOf(part.files, 40)}. No other agent writes them, and you write none of theirs. Files of the others appear while you work: do not wait for them.`,
         ]
       : []),
-    "Write whole files that work, with your file tools; text in your answer reaches nobody's folder. You cannot run commands: the tests run when all parts are together.",
+    WRITER_QUALITY_NOTE,
   ].join(" ");
 
 /** The one question for all files. */
