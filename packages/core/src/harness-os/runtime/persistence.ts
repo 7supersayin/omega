@@ -168,34 +168,27 @@ export function writeJsonAtomicSync(
 /**
  * THE atomic file writer (every store in the repo funnels here): write `data` to a private temp sibling, fsync when
  * durable, then rename over `filePath`. Callers needing text use `writeFileAtomicSync` (atomic-json-file.ts).
- * With `keepPreviousAs`, the file that is replaced stays on disk under that name. `tryFlush` waits for the disk as `durable`
- * does, but a flush that fails is no error: the write is done all the same. A write whose previous file could not be kept
- * waits as well. Returns whether the disk has it.
+ * With `keepPreviousAs`, the file that is replaced stays on disk under that name.
  */
 export function writeBytesAtomicSync(
   filePath: string,
   data: Buffer,
-  options: PersistenceWriteOptions & { readonly keepPreviousAs?: string; readonly tryFlush?: boolean } = {}
-): boolean {
+  options: PersistenceWriteOptions & { readonly keepPreviousAs?: string } = {}
+): void {
   ensureParentDir(filePath);
-  // First, so that the file that is there has its second name already when this write fails.
-  const isKept = options.keepPreviousAs === undefined || keepPreviousFile(filePath, options.keepPreviousAs);
   const io = persistenceSyncIo;
   const temp = openAtomicTempFile(filePath, io);
   let cleanupPath: string | undefined = temp.filePath;
-  let isFlushed = options.durable === true;
 
   try {
     withDescriptor(io, temp.fd, (fd) => {
       writeFully(io, fd, data);
       if (options.durable === true) io.fsyncSync(fd);
-      else if (options.tryFlush === true || !isKept) isFlushed = couldFlush(() => io.fsyncSync(fd));
     });
+    if (options.keepPreviousAs !== undefined) keepPreviousFile(filePath, options.keepPreviousAs);
     renameSyncWithRetry(temp.filePath, filePath, {}, io);
     cleanupPath = undefined;
     if (options.durable === true) syncParentDirectory(filePath, io);
-    else if (isFlushed) isFlushed = couldFlush(() => syncParentDirectory(filePath, io));
-    return isFlushed;
   } catch (error) {
     if (cleanupPath !== undefined) {
       try {
@@ -208,41 +201,23 @@ export function writeBytesAtomicSync(
   }
 }
 
-function couldFlush(flush: () => void): boolean {
-  try {
-    flush();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Waits until the disk has the file as it is now. False when there is none, or when the flush fails. */
-export function tryFlushFileSync(filePath: string): boolean {
-  if (!existsSync(filePath)) return false;
-  return couldFlush(() => syncJsonlDurabilitySync(filePath));
-}
-
 /**
  * Give the file a write is about to replace a second name. `filePath` itself stays where it is until the rename, so a
  * kill in here never leaves it missing. A hard link costs the same for a file of any size; a file system without hard
  * links gets a real copy. Both are made under a private name and then renamed: the older copy stays until the new one
  * is whole, and nothing writes into `keptPath`, which can be the very file another program reads as `filePath`.
- * When neither works the write goes on: the new state matters more than the old one. Returns false then.
+ * When neither works the write goes on: the new state matters more than the old one.
  */
-function keepPreviousFile(filePath: string, keptPath: string): boolean {
-  if (!existsSync(filePath)) return true;
-  let isKept = false;
+function keepPreviousFile(filePath: string, keptPath: string): void {
+  if (!existsSync(filePath)) return;
   const temp = `${keptPath}.tmp-${randomUUID()}`;
   try {
     try {
       linkSync(filePath, temp);
     } catch {
       copyFileSync(filePath, temp);
-      couldFlush(() => syncFile(temp, persistenceSyncIo)); // a second file, which the disk does not have yet
     }
     renameSync(temp, keptPath);
-    isKept = true;
   } catch {
     // No copy this time; the next write tries again.
   }
@@ -252,7 +227,6 @@ function keepPreviousFile(filePath: string, keptPath: string): boolean {
   } catch {
     // A private temp file does no harm.
   }
-  return isKept;
 }
 
 /** Read + parse a JSON file, or return undefined if it does not exist. Throws only on malformed JSON. */

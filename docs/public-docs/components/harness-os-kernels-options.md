@@ -407,7 +407,7 @@ The process table is in memory. A snapshot store keeps it: `createDurableProcess
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
 | `snapshotStore` | `AgentProcessKernelSnapshotStore` | none | Where snapshots are loaded from and saved to. |
-| `snapshotPath` | `string` | none | A JSON file to use as the store, written atomically, with an earlier version kept as `<snapshotPath>.bak`: the last one that is safely on the disk. Ignored when `snapshotStore` is set. |
+| `snapshotPath` | `string` | none | A JSON file to use as the store, written atomically, with the version before it kept as `<snapshotPath>.bak`. Ignored when `snapshotStore` is set. |
 | `now` | `() => number` | `Date.now` | The kernel's clock. |
 
 With a damaged file at `snapshotPath`, `loadProcessKernel` starts from the `.bak` copy, keeps the damaged file as `<snapshotPath>.corrupt-<time>-<id>` and writes one line to the console with the time of the copy. Changes made after that time, recorded spending among them, may be missing. With no good copy it throws an error that names the file and says what to do. A file from a newer version is not damaged: it is refused with `unsupported_snapshot_version` as before, and the error names the file. A `snapshotStore` you pass is read as it is.
@@ -431,7 +431,7 @@ A Postgres snapshot row holds the snapshot's header and its process ids; each pr
 
 <details><summary>Source</summary>
 
-`packages/core/src/harness-os/runtime/durable-process-kernel.ts:47-52`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:86-108`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:115-405`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:436-455`, `packages/core/src/harness-os/process/kernel.ts:85-111`.
+`packages/core/src/harness-os/runtime/durable-process-kernel.ts:47-52`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:86-108`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:115-337`, `packages/core/src/harness-os/runtime/durable-process-kernel.ts:368-387`, `packages/core/src/harness-os/process/kernel.ts:85-111`.
 
 </details>
 

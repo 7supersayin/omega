@@ -5,7 +5,7 @@
 // A throwing save is reconciled by reading storage: exactly staged bytes commit,
 // unchanged prior state rolls back, and an unreadable/unknown outcome quarantines
 // this wrapper until it is reopened. File-store publication uses temp+rename;
-// what a power cut can take from it stands at ProcessRecordFile.
+// these semantics are not a physical power-loss durability guarantee.
 
 import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
@@ -23,7 +23,7 @@ import type {
 } from "../../harness-os-process-kernel.js";
 import { AgentProcessError, createAgentProcessKernel, restoreAgentProcessKernel } from "../../harness-os-process-kernel.js";
 import { parseJsonOfFile } from "@omega/memory/json-fault";
-import { readJsonSync, tryFlushFileSync, writeBytesAtomicSync } from "./persistence.js";
+import { readJsonSync, writeBytesAtomicSync } from "./persistence.js";
 import { runPsqlStatement } from "./psql-bridge.js";
 
 /** Kernel methods that change state; each is followed by a snapshot write-through. */
@@ -212,6 +212,11 @@ function asPreemptible(kernel: AgentProcessKernel): PreemptibleProcessKernel {
   return extended as PreemptibleProcessKernel;
 }
 
+/** The copy every save keeps next to the process record: the record as it was one change earlier. */
+function processRecordCopy(file: string): string {
+  return `${file}.bak`;
+}
+
 function readProcessRecord(file: string, options: AgentProcessKernelOptions): { readonly text: string; readonly capturedAt: string; readonly kernel: AgentProcessKernel } {
   const text = readFileSync(file, "utf8");
   const snapshot = parseJsonOfFile(text, file) as AgentProcessKernelSnapshot; // its error names the place and quotes nothing
@@ -277,7 +282,7 @@ function openProcessRecord(file: string, options: AgentProcessKernelOptions): Ag
     const damaged = `${file}.corrupt-${stamp}`;
     try {
       copyFileSync(file, damaged);
-      writeBytesAtomicSync(file, Buffer.from(copy.text, "utf8"), { tryFlush: true });
+      writeBytesAtomicSync(file, Buffer.from(copy.text, "utf8"));
     } catch (problem) {
       rmSync(damaged, { force: true }); // The damaged file is still in its place. A server that starts again and again would fill the disk.
       throw damagedRecordError(
@@ -321,86 +326,13 @@ function damagedRecordError(file: string, error: Error, copyProblem: string, wha
     : new (error instanceof TypeError ? TypeError : SyntaxError)(message, { cause: error });
 }
 
-// How the process record reaches the disk.
-//
-// Every change is in the file at once, so an end of the program loses nothing. For a power cut a write also has to wait
-// until the disk has it, and that holds up the whole program for some milliseconds. So only these wait: the change of the
-// state of a process (a stop or a pause that a person gave is one), a process that is gone, and else one write in five
-// seconds. One that is new waits when it starts: until then it did nothing. After a power cut the last file can be empty.
-// Its copy never is: only a file that the disk has becomes the copy, so it is no older than the last such change.
-// While the copy cannot be replaced, every write waits. Heartbeats and spending after that can be missing. A flush that fails stops nothing: the write counts all the same.
-
-const FLUSH_EVERY_MS = 5_000;
-
-/** The copy that is kept next to the process record. */
-const processRecordCopy = (file: string): string => `${file}.bak`;
-
-/** The writes of one program to one process record. Two programs that write the same one know nothing of each other. */
-class ProcessRecordFile {
-  /** The state of each process in the last write that the disk has. Undefined before the first write of this program. */
-  #states: ReadonlyMap<string, string> | undefined;
-  #flushedAt = { clock: 0, captured: 0 };
-  /** The disk has the file that is there now. */
-  #isOnDisk = false;
-  /** Stays false where the file system cannot wait for the disk, such as some network folders. Then all goes as it did before. */
-  #canFlush = false;
-
-  constructor(private readonly file: string) {}
-
-  save(snapshot: AgentProcessKernelSnapshot): void {
-    // The record of the program before this one becomes the copy now: nobody knows whether the disk has it.
-    if (this.#states === undefined) this.#noteFlush(tryFlushFileSync(this.file));
-    const states = new Map<string, string>();
-    for (const { ref, status } of snapshot.processes) {
-      if (status !== "starting") states.set(ref.id, status);
-    }
-    const captured = Date.parse(snapshot.capturedAt);
-    const mustFlush = this.#isOld(captured) || !hasSameStates(this.#states, states);
-    const keepsPrevious = this.#isOnDisk || !this.#canFlush;
-    this.#isOnDisk = false; // also when this write fails half-way
-    const isFlushed = writeBytesAtomicSync(
-      this.file,
-      Buffer.from(`${JSON.stringify(snapshot)}\n`, "utf8"),
-      {
-        tryFlush: mustFlush,
-        ...(keepsPrevious ? { keepPreviousAs: processRecordCopy(this.file) } : {}),
-      },
-    );
-    this.#noteFlush(isFlushed);
-    if (!mustFlush) return;
-    this.#states = states;
-    this.#flushedAt = { clock: performance.now(), captured };
-  }
-
-  #noteFlush(isFlushed: boolean): void {
-    this.#isOnDisk = isFlushed;
-    this.#canFlush ||= isFlushed;
-  }
-
-  /** By the clock of the machine and by the one of the record: the one can stand still in a test, the other be set back. */
-  #isOld(captured: number): boolean {
-    return (
-      performance.now() - this.#flushedAt.clock >= FLUSH_EVERY_MS ||
-      Math.abs(captured - this.#flushedAt.captured) >= FLUSH_EVERY_MS
-    );
-  }
-}
-
-function hasSameStates(
-  before: ReadonlyMap<string, string> | undefined,
-  now: ReadonlyMap<string, string>,
-): boolean {
-  if (before?.size !== now.size) return false;
-  for (const [id, status] of now) if (before.get(id) !== status) return false;
-  return true;
-}
-
 /** File-backed snapshot store preserving the original `<rootDir>/process/kernel.snapshot.json` behavior. */
 export function createFileProcessKernelSnapshotStore(snapshotPath: string): AgentProcessKernelSnapshotStore {
-  const record = new ProcessRecordFile(snapshotPath);
   return {
     loadSnapshot: () => readJsonSync<AgentProcessKernelSnapshot>(snapshotPath),
-    saveSnapshot: (snapshot) => record.save(snapshot)
+    saveSnapshot: (snapshot) => writeBytesAtomicSync(snapshotPath, Buffer.from(`${JSON.stringify(snapshot)}\n`, "utf8"), {
+      keepPreviousAs: processRecordCopy(snapshotPath)
+    })
   };
 }
 
