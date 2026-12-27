@@ -3,11 +3,15 @@
  * that nobody can act on is left out. A script (`--json`, `-p`, a pipe) and `/verbose` keep every row of cost-surface.ts and
  * status-formatters.ts, byte for byte.
  */
+import { homedir } from "node:os";
+import { sep } from "node:path";
 import { wordToCopy } from "../copy-line.js";
 import { nameOnScreen } from "./terminal-text-sanitizer.js";
 import { contextLeft, contextShare } from "./context-left.js";
 import type { ChatCostSnapshot } from "./cost-surface.js";
+import { accountName, makerName } from "./ended-access.js";
 import { goOnCommand } from "./go-on-command.js";
+import { modelSaid } from "./model-name.js";
 import { effectiveChatEffort } from "./operator-effort.js";
 import { LEVEL_NAMES } from "./plain-mode-words.js";
 import type { ChatProjectInstructionStatus } from "./project-instructions.js";
@@ -239,51 +243,117 @@ export interface StatusForPerson {
   /** How much context is left, in the words of the row at the bottom. */
   readonly context?: string | undefined;
   readonly backgroundTasks: number;
+  readonly hasTeam?: boolean;
   /** The model has effort levels. Absent: nobody asked, and the level is named. */
   readonly hasEffort?: boolean;
+  /** Whose account answers, and whether it is a sign-in or a key. */
+  readonly account?:
+    | {
+        readonly vendor?: string | undefined;
+        readonly authMode?: string | undefined;
+      }
+    | undefined;
 }
 
-/** At most ten rows: what a person asks for. `/verbose` and a script show all of it (`formatStatusSurface`). */
+const NAMES_WIDTH = 16;
+const named = (name: string, value: string): string => `${name.padEnd(NAMES_WIDTH)}${value}`;
+
+/** What a person asks for, one thing a row. `/verbose` and a script show all of it (`formatStatusSurface`). */
 export function statusForPerson(status: ChatSessionStatus): string {
-  const { cost, forPerson, operator, profile, sandbox } = status;
+  const { forPerson, operator, profile, sandbox, trajectDb } = status;
   const goOn = goOnCommand();
-  const model = formatChatModelLabel(
-    status.model,
-    requestedModelName(status.model, status.requestedModel),
-  );
   const isUnconfined =
     sandbox !== undefined &&
     operator.permissionMode !== "plan" &&
     sandbox.shell.writeConfinement !== "enforced";
-  return block([
-    `model: ${model} from ${status.provider}${forPerson?.hasEffort === false ? "" : `, ${effectiveChatEffort(operator)} effort`}`,
-    `Omega ${LEVEL_NAMES[operator.permissionMode ?? "default"]} · /mode changes that`,
-    ...(isUnconfined ? ["Commands can change files outside this folder."] : []),
-    `folder: ${[
-      nameOnScreen(status.workspaceRoot),
-      ...(forPerson?.branch === undefined ? [] : [`branch ${nameOnScreen(forPerson.branch)}`]),
-      ...(forPerson?.isTrusted === false ? ["not trusted, /trust changes that"] : []),
-    ].join(", ")}`,
-    ...((forPerson?.context ?? "") === "" ? [] : [forPerson!.context!]),
-    `money: ${[
-      money(cost),
-      ...(status.monthlyQuota === undefined
-        ? []
-        : [
-            `$${status.monthlyQuota.remainingUsd.toFixed(2)} of $${status.monthlyQuota.ceilingUsd.toFixed(2)} left this month`,
-          ]),
-    ].join(" · ")}`,
+  const context = forPerson?.context ?? "";
+  const running = [
+    ...(forPerson?.hasTeam === true ? ["a team of agents, /team shows it"] : []),
     ...((forPerson?.backgroundTasks ?? 0) > 0
-      ? [`runs now: ${some(forPerson!.backgroundTasks, "background task")} · /tasks shows them`]
+      ? [
+          `${some(forPerson!.backgroundTasks, "background task")}, /tasks shows ${forPerson!.backgroundTasks === 1 ? "it" : "them"}`,
+        ]
       : []),
+  ];
+  return block([
+    ...modelRows(status),
+    named("Omega", `${LEVEL_NAMES[operator.permissionMode ?? "default"]} · /mode changes that`),
+    ...(isUnconfined ? [named("Commands", "can change files outside this folder")] : []),
+    named(
+      "Folder",
+      [
+        nameOnScreen(fromHome(status.workspaceRoot)),
+        ...(forPerson?.branch === undefined ? [] : [`branch ${nameOnScreen(forPerson.branch)}`]),
+        ...(forPerson?.isTrusted === false ? ["not trusted, /trust changes that"] : []),
+      ].join(", "),
+    ),
+    ...(context === "" ? [] : [named("Context left", context.replace(/ of context left$/u, ""))]),
+    ...(trajectDb === undefined ? [] : [named("Memory", memoryWords(trajectDb))]),
+    ...(running.length === 0 ? [] : [named("Running", running.join(" · "))]),
+    named("Cost", costWords(status)),
     ...(forPerson === undefined
       ? []
       : [
-          `Omega ${forPerson.version}${profile === undefined || profile.name === "default" ? "" : `, profile ${profile.name}`}`,
+          named(
+            "Version",
+            `Omega ${forPerson.version}${profile === undefined || profile.name === "default" ? "" : `, profile ${profile.name}`}`,
+          ),
         ]),
-    `to come back to the last chat here: ${goOn.command}`,
+    named("Continue later", goOn.command),
     ...(goOn.note === "" ? [] : [goOn.note]),
   ]);
+}
+
+function modelRows(status: ChatSessionStatus): readonly string[] {
+  const { forPerson, model, operator, provider } = status;
+  // The offline stand-in is no model, and the row at the bottom does not call it one.
+  if (provider === "echo")
+    return [named("Model", "none connected, a stand-in answers · /login connects one")];
+  const typed = formatChatModelLabel(model, requestedModelName(model, status.requestedModel));
+  const name = typed === model ? modelSaid(model) : typed;
+  const effort = forPerson?.hasEffort === false ? "" : `, ${effectiveChatEffort(operator)} effort`;
+  return [
+    named("Model", `${name}${effort}`),
+    named("Account", accountWords(forPerson?.account, provider)),
+  ];
+}
+
+/** How the person is connected. The key itself, and the variable that holds it, are never said. */
+function accountWords(account: StatusForPerson["account"], provider: string): string {
+  const vendor = account?.vendor ?? provider;
+  if (account?.authMode === "oauth") return `signed in to ${accountName(vendor)}`;
+  if (account?.authMode === "apiKey") return `${makerName(vendor)}, with an API key`;
+  return makerName(vendor);
+}
+
+function memoryWords({
+  connected,
+  recallEnabled,
+  totalTrajectories,
+}: NonNullable<ChatSessionStatus["trajectDb"]>): string {
+  if (!recallEnabled) return "off · /trajectdb recall on turns it on";
+  const place = connected ? "on your TrajectDB server" : "on this computer";
+  return totalTrajectories === 0
+    ? "on, nothing saved yet"
+    : `on, ${some(totalTrajectories, "earlier message")} saved ${place}`;
+}
+
+const fromHome = (folder: string): string => {
+  const home = homedir();
+  return folder === home
+    ? "~"
+    : folder.startsWith(home + sep)
+      ? `~${folder.slice(home.length)}`
+      : folder;
+};
+
+function costWords({ cost, monthlyQuota: month }: ChatSessionStatus): string {
+  return [
+    money(cost),
+    ...(month === undefined
+      ? []
+      : [`$${month.remainingUsd.toFixed(2)} of $${month.ceilingUsd.toFixed(2)} left this month`]),
+  ].join(" · ");
 }
 
 /** `about $0.0139 · 48,210 tokens in, 1,920 out`: what a person asks for first. */

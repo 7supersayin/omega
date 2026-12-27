@@ -487,7 +487,7 @@ function AuthMenu({
       title={CONNECT_TITLE}
       columns={columns}
       rows={terminalRows}
-      head={methods.length < room ? <ListNote theme={theme}>One of these is enough.</ListNote> : undefined}
+      head={methods.length < room ? <ListNote theme={theme}>{insideFrame(columns ?? stdout?.columns ?? 80) < CARD_NOTE.length ? NARROW_CARD_NOTE : CARD_NOTE}</ListNote> : undefined}
       foot={tooEarly === undefined
         ? <ChoiceHint theme={theme} text={insideFrame(columns ?? stdout?.columns ?? 80) < CARD_HINT.length ? NARROW_CARD_HINT : CARD_HINT} />
         : <Text color={rolesOf(theme).waits} wrap="truncate-end">{tooEarly}</Text>}
@@ -577,3 +577,7 @@ export function SubscriptionTermsCard({ theme, notice, vendor, onAccept, onDecli
   );
 }
 import { defaultOpenBrowser } from "../../../open-browser.js";
+
+/** Above the ways to connect; the narrow window keeps the sentence that helps to choose. At the end, so that the lines the docs cite stay. */
+const NARROW_CARD_NOTE = "One of these is enough.";
+const CARD_NOTE = `A model is the AI that answers you. ${NARROW_CARD_NOTE}`;

@@ -4,18 +4,13 @@
  * long forms. What is said about a command itself stands in plain-command-words.ts; `/cost`, `/context` and
  * `/status` stand in plain-status-words.ts.
  */
-import type { DoctorCheckResult } from "../doctor/checks.js";
 import { atMoment } from "./asked-wait.js";
 import type { ChatCostSnapshot } from "./cost-surface.js";
 import { effectiveChatEffort } from "./operator-effort.js";
 import { LEVEL_NAMES } from "./plain-mode-words.js";
 import { block } from "./plain-command-words.js";
 import { costForPerson } from "./plain-status-words.js";
-import type {
-  ChatConfigStatusInput,
-  ChatDoctorStatusInput,
-  ChatUsageStatusInput,
-} from "./status-formatters.js";
+import type { ChatConfigStatusInput, ChatUsageStatusInput } from "./status-formatters.js";
 import { nameOnScreen } from "./terminal-text-sanitizer.js";
 
 const count = (value: number): string => value.toLocaleString("en-US");
@@ -145,52 +140,5 @@ export function settingsForPerson(
     `MCP servers: ${input.mcpServerCount === 0 ? "none" : count(input.mcpServerCount)} · /mcp shows more`,
     `limit for this chat: ${limitWords({ tokens: input.sentinelTokenBudget, usd: input.sentinelCostBudgetUsd }) ?? "none"}`,
     allRows(command),
-  ]);
-}
-
-/** No fault, and still worth a word: a part that is not there. */
-const isMissing = (check: DoctorCheckResult): boolean =>
-  check.status === "ok" && check.measured.startsWith("not ready");
-
-const remedy = (check: DoctorCheckResult): string => {
-  const how = check.fixCommand ?? check.fixHint;
-  return how === undefined ? "" : ` · ${how} repairs it`;
-};
-
-/** `/doctor`: what needs the person, what is not there, and that the rest is in order. */
-export function doctorForPerson(
-  input: ChatDoctorStatusInput,
-  results: readonly DoctorCheckResult[],
-  notes: readonly string[] = [],
-): string {
-  const problems = results.filter((check) => check.status !== "ok");
-  const missing = results.filter(isMissing);
-  const rows = [
-    ...(input.shellReadinessFailure === undefined
-      ? []
-      : [`commands: ${input.shellReadinessFailure.reason}. ${input.shellReadinessFailure.hint}`]),
-    ...(input.toolCount > 0 ? [] : ["tools: none could be loaded"]),
-    ...input.mcpNotes
-      .filter((note) => note.includes("⚠"))
-      .map((note) => note.replace("⚠", "").trim()),
-    ...problems.map((check) => `${check.label}: ${check.measured}${remedy(check)}`),
-  ];
-  const fine = results.length - problems.length - missing.length;
-  return block([
-    rows.length === 0
-      ? "Everything works."
-      : rows.length === 1
-        ? "One thing needs a look:"
-        : `${count(rows.length)} things need a look:`,
-    ...rows.map((row) => `  ${row}`),
-    ...missing.map(
-      (check) => `not there: ${check.label}, ${check.measured.replace(/^not ready: /u, "")}`,
-    ),
-    ...(results.some((check) => check.fix !== undefined)
-      ? ["omega doctor --fix repairs what it can."]
-      : []),
-    `in order: ${count(fine)} other ${fine === 1 ? "check" : "checks"} of the model, this folder, the settings and MCP`,
-    ...notes,
-    allRows("/doctor"),
   ]);
 }

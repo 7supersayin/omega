@@ -26,6 +26,7 @@ import {
   displayChatCommandForHuman
 } from "./command-center.js";
 import { CHAT_FRAMEWORK_ORGAN_COMMANDS } from "./framework-organs.js";
+import { helpText } from "./help-groups.js";
 import { renderReleaseV1Quickstart } from "./release-quickstart.js";
 import { CHAT_SETUP_FIRST_RUN_LOCAL_COMMANDS } from "./setup-command-paths.js";
 import type { ChatCommandIo } from "./types.js";
@@ -312,47 +313,6 @@ export function createQuickstartSlashCommand<Ctx>(
   };
 }
 
-/** The one-screen user help: common tasks in plain words. The JSON shape stays the stable home contract. */
-const USER_HELP_SECTIONS: readonly {
-  readonly title: string;
-  readonly commands: readonly { readonly name: string; readonly hint: string }[];
-}[] = [
-  {
-    title: "Start",
-    commands: [
-      { name: "/model", hint: "choose which AI model or backend to use (also /backend)" },
-      { name: "/login", hint: "how to connect a provider (prints the omega login commands)" },
-      { name: "/new", hint: "start a fresh chat" },
-      { name: "/resume", hint: "pick up a past conversation" },
-      { name: "/tour", hint: "follow a guided path from first task to team work and lessons learned" }
-    ]
-  },
-  {
-    title: "Work with files & code",
-    commands: [
-      { name: "/undo", hint: "undo the file changes from the last reply" },
-      { name: "/diff", hint: "see what files were changed" },
-      { name: "/add <path>", hint: "share a file or folder with the chat" }
-    ]
-  },
-  {
-    title: "Agents & apps",
-    commands: [
-      { name: "/agents", hint: "see agents working for you in the background" },
-      { name: "/memory", hint: "project memory — /recall <q> searches · /remember <fact>" },
-      { name: "/connect", hint: "connect apps and tools" }
-    ]
-  },
-  {
-    title: "Control",
-    commands: [
-      { name: "/settings", hint: "show effective settings" },
-      { name: "/exit", hint: "leave (your chat is saved)" },
-      { name: "/stop", hint: "stop the current response" }
-    ]
-  }
-];
-
 /**
  * True when /help is running inside the startup-remediation shell (setup not finished), where most
  * of the normal core commands are not registered yet, so the default help must not promise them.
@@ -378,17 +338,16 @@ function paletteIsStartupBlocked(palette: readonly ChatSlashPaletteEntry[]): boo
 function renderStartupBlockedHelpHome(): string {
   return [
     "",
-    "  Omega — chat that can read files, run code, and work in the background.",
-    "  Setup isn't finished yet, so most commands are waiting until a model is connected.",
+    "  Setup isn't finished yet, so most commands have to wait.",
     "",
     "  Finish setup",
-    "    omega setup     connect a model — run this in another terminal (about a minute)",
+    "    omega setup     connect a model. Run this in another terminal",
     "    /retry-start    continue here once setup is done",
     "",
     "  Meanwhile",
     "    /status         see where startup stands",
     "    /setup          check setup progress",
-    "    /exit           leave — nothing is lost",
+    "    /exit           quit. Nothing is lost",
     "",
     "  More: /help all shows every command · /help <word> searches (e.g. /help setup)",
     ""
@@ -407,19 +366,7 @@ function renderHelpHome(
   if (paletteIsStartupBlocked(palette)) {
     return renderStartupBlockedHelpHome();
   }
-  const width = Math.max(...USER_HELP_SECTIONS.flatMap((section) => section.commands.map((command) => command.name.length)));
-  return [
-    "",
-    "  Omega — chat that can read files, run code, and work in the background.",
-    "  Just type what you want. Commands are optional shortcuts.",
-    "",
-    ...USER_HELP_SECTIONS.flatMap((section) => [
-      `  ${section.title}`,
-      ...section.commands.map((command) => `    ${command.name.padEnd(width)}  ${command.hint}`)
-    ]),
-    "  More: /help all shows every command · /help <word> searches (e.g. /help git)",
-    ""
-  ].join("\n");
+  return `\n${helpText().map((row) => (row === "" ? "" : `  ${row}`)).join("\n")}\n`;
 }
 
 /**

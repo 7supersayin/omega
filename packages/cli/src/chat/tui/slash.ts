@@ -1852,92 +1852,25 @@ function tuiNativeAcceptsArgs(name: string): boolean {
   ].includes(name);
 }
 
-interface TuiHelpSection {
-  readonly title: string;
-  readonly commands: readonly { readonly name: string; readonly hint: string }[];
-}
-
-/** `/help` on one screen: what people want to do, with the few commands for it. The full catalog stays behind `/help all`. */
-const TUI_HELP_SECTIONS: readonly TuiHelpSection[] = [
-  {
-    title: "Start",
-    commands: [
-      { name: "/model", hint: "choose which AI model to use" },
-      { name: "/login", hint: "connect an AI provider (sign in or paste a key)" },
-      { name: "/new", hint: "start a fresh chat" },
-      { name: "/resume", hint: "pick up a past conversation" },
-    ],
-  },
-  {
-    title: "Work with files & code",
-    commands: [
-      { name: "/undo", hint: "undo the file changes from the last reply" },
-      { name: "/diff", hint: "see what files were changed" },
-      { name: "/add <path>", hint: "share a file or folder with the chat" },
-    ],
-  },
-  {
-    title: "Agents & apps",
-    commands: [
-      { name: "/agents", hint: "see agents working for you in the background" },
-      { name: "/memory", hint: "project memory — /recall <q> searches · /remember <fact>" },
-      { name: "/connect", hint: "connect apps and tools" },
-    ],
-  },
-  {
-    title: "Control",
-    commands: [
-      { name: "/permissions", hint: "what Omega may do without asking (/trust: whether you trust this folder)" },
-      { name: "/settings", hint: "show effective settings" },
-      { name: "/exit", hint: "leave (your chat is saved)" },
-      { name: "/stop", hint: "stop the current response" },
-    ],
-  },
-];
-
-/** The groups of the `/help` list: the ones above, this project's own commands, and the ways to everything else. */
-export function tuiHelpSections(extra: readonly TuiSlashCommandInfo[] = []): readonly TuiHelpSection[] {
+const ownGroup = (extra: readonly TuiSlashCommandInfo[], before = ""): HelpGroup | undefined => {
   const own = extra.filter((entry) => entry.source === "project" && entry.isAlias !== true);
-  return [
-    ...TUI_HELP_SECTIONS,
-    ...(own.length > 0 ? [{ title: "Project commands", commands: own.map(({ name, summary }) => ({ name, hint: summary })) }] : []),
-    {
-      title: "More",
-      commands: [
-        { name: "/keys", hint: "keyboard shortcuts" },
-        { name: "/help all", hint: "every command" },
-        { name: "/help <word>", hint: "search the commands, for example /help git" },
-      ],
-    },
-  ];
+  return own.length === 0
+    ? undefined
+    : { title: "Project commands", commands: own.map(({ name, summary }) => ({ name, wish: `${before}${summary}` })) };
+};
+
+/** The groups of the `/help` list, with this project's own commands. */
+export function tuiHelpSections(extra: readonly TuiSlashCommandInfo[] = []): readonly HelpGroup[] {
+  const own = ownGroup(extra);
+  return [...HELP_GROUPS, ...(own === undefined ? [] : [own]), MORE_HELP];
 }
 
 /** Render the /help body shown in the transcript, including trusted project commands when present. */
 export function renderTuiHelp(extra: readonly TuiSlashCommandInfo[] = [], env: NodeJS.ProcessEnv = process.env): string {
-  const click = clickWords(env);
-  const projectCommands = extra.filter((entry) => entry.source === "project" && entry.isAlias !== true);
-  const nameWidth = Math.max(
-    ...TUI_HELP_SECTIONS.flatMap((section) => section.commands.map((command) => command.name.length)),
-    ...projectCommands.map((command) => command.name.length),
-  );
-  return [
-    "Omega — chat that can read files, run code, and work in the background.",
-    ["Just type what you want. Commands are optional shortcuts.", ...(click === undefined ? [] : [click])].join(" "),
-    "",
-    ...TUI_HELP_SECTIONS.flatMap((section) => [
-      section.title,
-      ...section.commands.map((command) => `  ${command.name.padEnd(nameWidth)}  ${command.hint}`),
-    ]),
-    ...(projectCommands.length > 0
-      ? [
-          "",
-          "Project commands",
-          ...projectCommands.map((command) => `  ${command.name.padEnd(nameWidth)}  [project] ${command.summary}`),
-        ]
-      : []),
-    "More: /help all shows every command · /help <word> searches (e.g. /help git)",
-  ].join("\n");
+  const own = ownGroup(extra, "[project] ");
+  return helpText({ click: clickWords(env), ...(own === undefined ? {} : { own }) }).join("\n");
 }
+import { HELP_GROUPS, helpText, MORE_HELP, type HelpGroup } from "../help-groups.js";
 
 /**
  * OT-FIX-TUI-2 — `/clear <word>`: the words line mode's `/clear` takes (clear-surface.ts). No word or a

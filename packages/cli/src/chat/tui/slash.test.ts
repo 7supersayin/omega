@@ -329,12 +329,12 @@ describe("resolveTuiSlash", () => {
   it("renderTuiHelp is a one-screen plain-language card (≤22 lines) with a layered escape hatch", () => {
     const help = renderTuiHelp();
     expect(help.split("\n").length).toBeLessThanOrEqual(22);
-    expect(help).toContain("Just type what you want. Commands are optional shortcuts.");
-    expect(help).toContain("Start");
+    expect(help).toContain("Just type what you want. These are shortcuts.");
+    expect(help).toContain("Work with agents");
     expect(help).toContain("/new");
-    expect(help).toContain("start a fresh chat");
+    expect(help).toContain("Start a new chat");
     expect(help).toContain("/model");
-    expect(help).toContain("choose which AI model to use");
+    expect(help).toContain("Choose a model");
     expect(help).toContain("/stop");
     expect(help).toContain("More: /help all shows every command · /help <word> searches");
     // The jargon walls are gone from the default help surface.

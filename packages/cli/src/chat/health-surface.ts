@@ -67,6 +67,8 @@ export interface ChatHealthSlashCommandInput {
   /** Local society lane counts for the `/framework` society line. Absent ⇒ the line is unchanged. */
   readonly getSocietyLanes?: () => SocietyLaneTreeSummary | undefined;
   readonly getMemoryStore: () => string;
+  /** Where the chat keeps what it remembers; for `/doctor`. */
+  readonly getTrajectDb?: () => import("./trajectdb-bridge.js").TrajectDbBridgeStatus | undefined;
   readonly getSessionStore: () => string;
   readonly getLastRunId: () => string | undefined;
   readonly getLastTraceEvents: () => number;
@@ -236,7 +238,15 @@ export function createHealthSlashCommands<Ctx>(
           return;
         }
         if (input.person?.() === true) {
-          writeOut(input.io, doctorForPerson(status, results, programNotes(input.workspaceRoot).slice(1).map((note) => note.trim())));
+          const env = input.io.env ?? process.env;
+          const [{ commandsCheck, doctorInChat }, { buildDoctorSandboxReport, checkHostSandbox }] = await Promise.all([import("../doctor/doctor-in-chat.js"), import("../doctor/sandbox-command.js")]);
+          writeOut(input.io, doctorInChat({
+            status, env,
+            results: [...results, ...commandsCheck(() => checkHostSandbox(buildDoctorSandboxReport(input.workspaceRoot, input.io), env))],
+            memory: input.getTrajectDb?.(),
+            hasAnswered: status.providerId !== "echo" && (input.getCost().outcomes?.completed ?? 0) > 0,
+            notes: programNotes(input.workspaceRoot).slice(1).map((note) => note.trim())
+          }));
           return;
         }
         writeOut(input.io, receipt);
@@ -373,4 +383,4 @@ function programNotes(workspaceRoot: string): readonly string[] {
   return ["  notes of the program:", ...warnings.map(({ code, text }) => `    ${code === LINUX_MOUNT_GROUP_EXPOSURE_WARNING_CODE && reach !== undefined ? reach : sanitizeExternalTerminalText(text)}`)];
 }
 const LINUX_MOUNT_GROUP_EXPOSURE_WARNING_CODE = "OMEGA_SANDBOX_LINUX_GROUPS_EXPOSED";
-import { doctorForPerson, usageForPerson, type ChatLimit } from "./plain-answers.js"; import { programWarnings } from "../exit-listeners.js"; import { chatSandboxReceipt, commandReach } from "./sandbox-policy.js"; import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
+import { usageForPerson, type ChatLimit } from "./plain-answers.js"; import { programWarnings } from "../exit-listeners.js"; import { chatSandboxReceipt, commandReach } from "./sandbox-policy.js"; import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";

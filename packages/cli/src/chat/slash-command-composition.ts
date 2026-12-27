@@ -520,7 +520,7 @@ export function createChatSlashComposition(
     ...(input.getShellReadinessFailure !== undefined ? { getShellReadinessFailure: input.getShellReadinessFailure } : {}),
     getTurn: input.getTurn,
     getHistoryMessages: () => input.history.length,
-    getCost: () => input.sessionCost,
+    getCost: () => input.sessionCost, getTrajectDb: () => input.trajectDb?.getStatus(),
     getSentinel: () => input.sentinel.status, limit: { tokens: input.sentinelTokenBudget, usd: input.sentinelCostBudgetUsd },
     getBackgroundTasks: () => input.backgroundTasks,
     ...(input.getProviderUsageStatus !== undefined ? { getProviderUsageStatus: input.getProviderUsageStatus } : {}),
@@ -2290,7 +2290,7 @@ export function createChatSlashComposition(
           ...(readsPlainly(input) ? { forPerson: {
             version: cliVersion(), branch: currentGitBranch(input.workspaceRoot), context: input.contextWords?.(),
             isTrusted: directoryTrustAllowsRelaxations({ workspaceRoot: input.workspaceRoot, env: io.env ?? process.env }),
-            backgroundTasks: input.backgroundTasks.filter(({ status }) => status === "running").length, hasEffort: hasEffortLevels(liveEffortRoute()),
+            backgroundTasks: input.backgroundTasks.filter(({ status }) => status === "running").length, hasEffort: hasEffortLevels(liveEffortRoute()), account: liveEffortRoute(), hasTeam: (input.getSocietyLanes?.()?.running ?? 0) > 0,
           } } : {}),
           ...(input.inputLayer === "ink" || speaksToPerson(input.io) ? { personRows: personStatusRows({
             plain: readsPlainly(input), workspaceRoot: input.workspaceRoot, env: io.env ?? process.env, mode: input.operatorState.permissionMode, platformNotes: input.platformNotes,

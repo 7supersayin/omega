@@ -452,10 +452,10 @@ describe("ChatApp (Ink integration)", () => {
     await vi.waitFor(() => {
       const frame = lastFrame() ?? "";
       // The curated one-screen help: plain-word sections with the everyday commands.
-      expect(frame).toContain("Start");
+      expect(frame).toContain("Work with agents");
+      expect(frame).toContain("/undo");
       expect(frame).toContain("/model");
       expect(frame).toContain("/login");
-      expect(frame).toContain("/resume");
     });
     for (let row = 0; row < 40 && !(lastFrame() ?? "").includes("/help all"); row += 1) {
       stdin.write("\u001b[B");
