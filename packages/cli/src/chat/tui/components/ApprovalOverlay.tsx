@@ -560,8 +560,6 @@ export function ApprovalOverlay({
   };
   /** In a closed card the choices came in the place of "Show the rest first" at this moment. */
   const changedAt = useRef(Number.NEGATIVE_INFINITY);
-  /** When an Enter came before anybody can have read the card. */
-  const cameEarly = useRef(Number.NEGATIVE_INFINITY);
   /** The person marked it, and not the card. */
   const chosenRef = useRef(false);
   const decisionPending = useRef(false);
@@ -594,9 +592,9 @@ export function ApprovalOverlay({
     begun: () => latest.current.begun(),
     sinceSameKey: clock.sinceSameKey,
     asksAgain: (text) => latest.current.asksAgain(text),
-    // At a card that needs care the key of the last answer waits longer, however long ago that was. A tapped digit is not
-    // heard sooner there, and one in a message that is being typed stays text: nobody can take that yes back.
-    answeredLast: (withinMs) => lastAnsweringKey(latest.current.needsCare ? Number.POSITIVE_INFINITY : withinMs),
+    // At a card that needs care a tapped digit is not heard sooner, and one in a message that is being typed stays text:
+    // nobody can take that yes back.
+    answeredLast: lastAnsweringKey,
     heardSooner: (key) => !latest.current.needsCare && latest.current.asksAgain(key),
     isKey: (key) => latest.current.isKey(key),
     answers: (key) => !latest.current.needsCare && latest.current.answers(key),
@@ -652,7 +650,6 @@ export function ApprovalOverlay({
     setSel(opensAt);
     changedAt.current = Number.NEGATIVE_INFINITY;
     chosenRef.current = false;
-    cameEarly.current = Number.NEGATIVE_INFINITY;
     markedByDigit.current = false;
     decisionPending.current = false;
     pagerUnderRef.current = coversPager;
@@ -900,17 +897,6 @@ export function ApprovalOverlay({
     if (!chosenRef.current && draftNow().trim().length > 0) return say(isQuestion ? TYPED_NOT_CHOSEN : keyNotUsedNotice(ENTER_KEY, "typing", keysInWords()));
     if (isQuestion) {
       if (line === "rest") return showRest();
-      // The mark is the card's own until the person moves it, and while the card is this new a second Enter of the message can still come.
-      // A yes for the whole chat waits that long in any case.
-      if (!chosenRef.current && marked !== SAFE_DECISION && clock.unchangedMs() < SEEN_MS && (marked !== "once" || msSince(lastKeyElsewhereAt()) < AFTER_MESSAGE_MS)) {
-        cameEarly.current = Date.now();
-        return say(WAIT_A_MOMENT);
-      }
-      // Who presses again because nothing happened has not read the card either.
-      if (!chosenRef.current && marked === "session" && msSince(cameEarly.current) < SEEN_MS) {
-        cameEarly.current = Date.now();
-        return say(WAIT_A_MOMENT);
-      }
       if (marked !== SAFE_DECISION) return allow(marked);
       return isForBefore() ? say(CAME_TOO_EARLY) : decide(marked);
     }
@@ -1026,8 +1012,6 @@ export function ApprovalOverlay({
         onStrayErase?.();
         return false;
       case "unused":
-        // An Enter that the question did not take has read nothing either: the wait begins anew.
-        if (input.key === ENTER_KEY) cameEarly.current = Date.now();
         // Who presses again at once is refused again, so the first moment of a question says what to do. Over another window it is a longer one.
         if (isQuestion && input.key === ENTER_KEY && input.why === "new" && newFor.current === QUESTION_NEW_MS && !chosenRef.current && draftNow().trim().length === 0) return say(WAIT_A_MOMENT);
         // Words stand in the box, and nobody has marked anything here: the card says how it is answered. An arrow that came too early hears the same.
@@ -1884,10 +1868,6 @@ const QUESTION_HINT = "Or write what it should do instead.";
 const TYPED_NOT_CHOSEN = "You were typing, so nothing was chosen. Up or Down, then Enter.";
 const WAIT_A_MOMENT = "Wait a moment, then press Enter once.";
 const CAME_TOO_EARLY = "The choices had only just changed: press it again in a moment.";
-/** So long after the last key for the message, the Enter that sent it included, another Enter can still be for that. */
-const AFTER_MESSAGE_MS = 3_000;
-/** But not once the card has stood there as it is for this long: whoever looks has seen it by then, and a finger on its way has stopped. */
-const SEEN_MS = 1_200;
 
 /** No digits stand on the lines of a question. */
 const forThisChat = (text: string): string => text.replace("With 2 it", "With the yes for this chat it");
@@ -2034,7 +2014,6 @@ import { CHOICE_HINT, markOf } from "./choice-hint.js";
 import { redactForCard } from "../../card-part-hidden.js";
 import { approvalRunsLines, lastAnswer, REACHES_OUTSIDE } from "../../approval-runs-lines.js";
 import type { CardYes } from "../../types.js";
-import { lastKeyElsewhereAt } from "../terminal-input-guard.js";
 import { msSince } from "../typing-pause.js";
 import { approvalScriptFooterHint } from "./approval-script-compact.js";
 import { asAnswerKey, lastAnsweringKey, missedAnswerKey } from "../terminal-input-guard.js";

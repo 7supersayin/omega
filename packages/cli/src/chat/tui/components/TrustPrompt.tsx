@@ -25,6 +25,7 @@ import {
   signsOf,
   ALONE_MS,
   enterBehind,
+  FIRST_REPEAT_MS,
   type EnterRun,
   type FolderAct,
   type FolderKey,
@@ -332,7 +333,8 @@ export function TrustPrompt({ theme, ceremony, columns, rows, onDecide, onStrayI
   const entersInRead = useRef(0);
   const followEnter = (): void => {
     entersInRead.current += 1;
-    const since = clock.sinceSameKey() ?? sinceEnterThere();
+    const same = clock.sinceSameKey();
+    const since = same === undefined ? sinceEnterThere() : Math.min(same, FIRST_REPEAT_MS);
     const isRead = isReadable() && shownInThisSize();
     enterRun.current = enterBehind(enterRun.current, entersInRead.current > 1 ? 0 : since, isRead);
   };

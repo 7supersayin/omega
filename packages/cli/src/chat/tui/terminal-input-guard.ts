@@ -1114,8 +1114,6 @@ function notePerson(event: string): void {
   quietBefore = now - lastInputAt;
   lastInputAt = now;
   typedBefore = typedAt;
-  boxBefore = boxAt;
-  boxAt = now;
   if (isEnterRun(event.slice(-1))) typedAt = Number.NEGATIVE_INFINITY;
   else if (!event.startsWith(ESC)) typedAt = now;
 }
@@ -1123,13 +1121,7 @@ function notePerson(event: string): void {
 /** The key that the handlers get now was for a question of Omega, not for a message. */
 export function questionTookKey(): void {
   typedAt = typedBefore;
-  boxAt = boxBefore;
 }
-
-/** When a key of any kind last went to something that is no question, the Enter that sent a message included. */
-let boxAt = Number.NEGATIVE_INFINITY;
-let boxBefore = boxAt;
-export const lastKeyElsewhereAt = (): number => boxAt;
 
 /** When text was last typed for something that is no question of Omega (`-Infinity`: that text was sent, or there is none). */
 export const typedElsewhereAt = (): number => typedAt;

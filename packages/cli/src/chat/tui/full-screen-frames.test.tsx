@@ -22,7 +22,7 @@ import { ChatApp } from "./App.js";
 import { buildTrustCeremony } from "../directory-trust.js";
 import { ApprovalOverlay } from "./components/ApprovalOverlay.js";
 import { TrustPrompt } from "./components/TrustPrompt.js";
-import { QUESTION_NEW_MS, SAME_KEY_AGAIN_MS } from "./consent-gesture.js";
+import { QUESTION_NEW_MS } from "./consent-gesture.js";
 import { keyAlone } from "./prompt-ready.test-helper.js";
 import { FIRST_REPEAT_MS } from "./held-key.js";
 import { suspendTuiToShell } from "./suspend-to-shell.js";
@@ -881,8 +881,8 @@ describe("consent cards on a slow screen", () => {
     // The screen rests after that frame: the next card must not wait for its turn, nor inherit the clock.
     screen.watch("touch /tmp/second");
     screen.instance.rerender(approval("second", second));
-    // The key that answered the first card answers the second one a little later.
-    await press(screen, second, offset < 0 ? QUESTION_NEW_MS : SAME_KEY_AGAIN_MS);
+    // The key that answered the first card answers the second one as soon as that can be read.
+    await press(screen, second);
   });
   it.each([
     ["no resize", []],

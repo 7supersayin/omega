@@ -130,7 +130,7 @@ const isP = (text: string): boolean => text === "p" || text === "P";
 const goesOn = ({ begun, begunAt }: FolderKeys, { now }: FolderNow): boolean =>
   begun !== "" && msSince(begunAt, now) < KEY_ALONE_MS;
 
-export { ALONE_MS, enterBehind, type EnterRun } from "./held-key.js";
+export { ALONE_MS, enterBehind, FIRST_REPEAT_MS, type EnterRun } from "./held-key.js";
 
 /** What is marked, and what Enter chooses when it is for the question. Undefined: nothing. */
 export function markedIn(

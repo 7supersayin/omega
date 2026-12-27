@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { soundsLikeYes } from "../../answer-words.js";
 import { buildTrustCeremony } from "../../directory-trust.js";
-import { QUESTION_NEW_MS, SAME_KEY_AGAIN_MS } from "../consent-gesture.js";
+import { QUESTION_NEW_MS } from "../consent-gesture.js";
 import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
 import { noAnswerBefore } from "../prompt-ready.test-helper.js";
 import { defaultTuiTheme } from "../theme.js";
@@ -348,17 +348,16 @@ describe("a key that still waited when the card ended", () => {
 });
 
 describe("several cards one after the other", () => {
-  it("the key that answered one answers the next one only after a while, and never locks it", async () => {
+  it("a second tap of the key that answered one says nothing to the next one, and never locks it", async () => {
     const { onDecide, press, next, frame } = await card();
     press("1");
-    await sleep(KEY_ALONE_MS + 100);
-    expect(onDecide).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(onDecide).toHaveBeenCalledTimes(1), { interval: 5, timeout: 2_000 });
     next();
-    await sleep(QUESTION_NEW_MS + 150);
+    await sleep(QUESTION_NEW_MS + 20);
     press("1");
     await sleep(100);
     expect(frame()).toContain("too early, this had only just opened: press 1 again");
-    await sleep(SAME_KEY_AGAIN_MS + KEY_ALONE_MS);
+    await sleep(2 * KEY_ALONE_MS);
     expect(onDecide).toHaveBeenCalledTimes(1);
     press("1");
     await sleep(KEY_ALONE_MS + 100);

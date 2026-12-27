@@ -1,5 +1,6 @@
 import { answerInWords, questionKey, saysNo, saysStop } from "../answer-words.js";
 import { QUESTION_NEW_MS } from "./question-times.js";
+import { LONGEST_DELAY_MS, SECOND_TAP_AT_MOST_MS } from "./held-key.js";
 import { KEY_ALONE_MS, msSince, TYPING_PAUSE_MS } from "./typing-pause.js";
 
 /**
@@ -11,9 +12,9 @@ import { KEY_ALONE_MS, msSince, TYPING_PAUSE_MS } from "./typing-pause.js";
  *     the question says so. No yes goes out before it has stood for two moments.
  *  2. Text that was being typed when the question came goes on into the message, until the person pauses
  *     ({@link TYPING_STOPS_MS}). A digit in it that is an answer on the approval card is one when it is pressed again.
- *  3. A key of the question (1, 2, 3) counts when nothing follows it for a moment. "1 more thing" is a sentence. The key
- *     that answered the question before waits a little longer ({@link SAME_KEY_AGAIN_MS}) when this one came right
- *     behind that answer.
+ *  3. A key of the question (1, 2, 3) counts when nothing follows it for a moment. "1 more thing" is a sentence. A second
+ *     tap of the key before, the one that sent the message or answered the last question, is none here: what tells it is
+ *     the time between the two presses ({@link SECOND_TAP_AT_MOST_MS}), never the age of the question.
  *  4. Any other text stands on the question itself, and Enter answers with it: "yes" is yes for this one time, "no" is
  *     no, a sentence is a no that Omega gets to read. While it stands there, no key but Esc answers.
  *  5. A key that is held down is one press. It counts where it began, and never at the question behind that one.
@@ -27,7 +28,7 @@ import { KEY_ALONE_MS, msSince, TYPING_PAUSE_MS } from "./typing-pause.js";
 export { QUESTION_NEW_MS };
 /** The same for a question that came up over another window of Omega. A digit picks a row there, and must not answer here. */
 export const QUESTION_OVER_WINDOW_MS = 1_500;
-/** The key that answered one question answers the next one only when that has stood this long (ms): nobody reads faster. */
+/** At the question about the folder: the key that answered one question answers the next one only when that has stood this long (ms). */
 export const SAME_KEY_AGAIN_MS = 800;
 /**
  * That holds for a question that came within this time (ms) behind the answer, where the key can be a second press of the
@@ -461,7 +462,7 @@ export class QuestionKeys {
     // key can still be down: then the next repeat says so.
     // The Enter that answers with what it gave before must not be that Enter, still down.
     const secondEnter = key === ENTER_KEY && this.asked !== undefined;
-    const mayBeHeld = last?.counts === true && !secondEnter ? goesOn && last.mayBeHeld : since < FIRST_REPEAT_MS;
+    const mayBeHeld = last?.counts === true && !secondEnter ? goesOn && last.mayBeHeld : since < (key === ENTER_KEY ? LONGEST_DELAY_MS : FIRST_REPEAT_MS);
     return { goesOn, mayBeHeld, sinceBefore: last === undefined ? mayBeHeld : goesOn && last.sinceBefore };
   }
 
@@ -562,9 +563,11 @@ export class QuestionKeys {
     const key = pressedKeyOf(part);
     // An Enter behind a word or a digit that was typed at this question is meant for it, whatever answered the last one.
     if (key === ENTER_KEY && (this.line.length > 0 || this.waiting !== undefined)) return false;
-    if (key === ENTER_KEY && !this.wasAimedAt && isOneSign(this.host.answeredLast?.(ENTER_OF_ANSWER_MS))) return true;
-    const shown = this.host.shownMs();
-    return key !== undefined && shown < SAME_KEY_AGAIN_MS && key === this.host.answeredLast?.(shown + RIGHT_BEHIND_ANSWER_MS);
+    if (key === undefined || this.wasAimedAt) return false;
+    if (key === ENTER_KEY && isOneSign(this.host.answeredLast?.(ENTER_OF_ANSWER_MS))) return true;
+    if (this.host.shownMs() >= SECOND_TAP_AT_MOST_MS) return false; // the key before went to something else, so it is longer ago
+    if (key === ENTER_KEY && (this.host.sinceSameKey() ?? Number.POSITIVE_INFINITY) < SECOND_TAP_AT_MOST_MS) return true;
+    return key === this.host.answeredLast?.(SECOND_TAP_AT_MOST_MS);
   }
 
   /** Nobody aimed it at this question. It changes nothing here, so the next key counts as ever. */
