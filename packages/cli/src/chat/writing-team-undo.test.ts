@@ -329,8 +329,9 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
     const reply = beginReply(3, "Bring in kept team files for ~/neon-district");
 
     let approve = false;
+    const places = placesNamingNeon(home);
     const { callWith, undoStack, redoStack } = chatIn(home, {
-      places: placesNamingNeon(home),
+      places,
       reply,
       answers: () => approve,
       steps: (id) => [
@@ -351,6 +352,7 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
     expect(undoStack).toHaveLength(0);
 
     approve = true;
+    places.resetBringInRefusal();
     const brought = await callWith({ bringIn: bringIn! });
     expect(brought).toMatchObject({ ok: true, files: { inTheFolder: 2 } });
     expect(readFileSync(path.join(neon, "game.js"), "utf8")).toBe("// from part1\n");

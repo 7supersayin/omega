@@ -59,6 +59,7 @@ export interface Chat {
   /** The model of a part fails with this. */
   readonly fails?: (part: string) => string | undefined;
   readonly canWrite?: boolean;
+  readonly places?: TeamPlaces;
 }
 
 /** One call of the tool as the chat makes it. */
@@ -82,6 +83,7 @@ export function chatIn(
     tools: ruled,
     hasHooks = false,
     fails = () => undefined,
+    places,
   }: Chat = {},
 ) {
   const files = (): string[] => readdirSync(path.join(folder, "src")).sort();

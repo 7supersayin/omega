@@ -8,7 +8,7 @@
 import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { SocietyWorkDirectorySnapshotEntry } from "@omega/core";
-import { ownField } from "../own-fields.js";
+import { ownField, regExpTest } from "../own-fields.js";
 import {
   type SocietyMemberCopiesRun,
   type SocietyMemberCopiesStart,
@@ -178,7 +178,7 @@ function keptIn(folder: string): readonly KeptRun[] {
   if (!realDirectory(copies)) return [];
   let names: string[];
   try {
-    names = readdirSync(copies).filter((name) => RUN_NAME.test(name));
+    names = readdirSync(copies).filter((name) => regExpTest(RUN_NAME, name));
   } catch {
     return [];
   }

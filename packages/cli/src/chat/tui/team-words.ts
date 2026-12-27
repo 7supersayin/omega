@@ -184,7 +184,7 @@ export function teamEndOf(
   // Nobody did anything wrong, and all others end for the same reason: that is a stop, not so many failures.
   if (isUsageLimitError(summary)) return { kind: "stopped", reason: planUsedUp(summary) };
   if (STALLED.test(summary)) return { kind: "failed", reason: "no answer from the model" };
-  if (WRONG_KEY.test(summary))
+  if (regExpTest(WRONG_KEY, summary))
     return { kind: "failed", reason: "the provider did not accept the key" };
   const fault = notWritten(summary) ?? FAULT_WORDS.find(([said]) => said.test(summary))?.[1];
   // Work that was cut off did not fail.

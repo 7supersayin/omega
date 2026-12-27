@@ -472,7 +472,7 @@ export function listUndoFiles(
       kind,
       fromTrack?.path,
     );
-    const outcome = stepGroup("undo", group, { workspaceRoot, wholeReply: true, force: false }, true);
+    const outcome = planGroup("undo", group, { workspaceRoot, wholeReply: true, force: false });
     const conflict =
       "left" in outcome
         ? { why: outcome.left.why, force: outcome.left.force, gone: outcome.left.gone }
