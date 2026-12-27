@@ -267,7 +267,7 @@ export const MANY_AGENTS_IN_WORDS =
   `get free. ${THEY_READ}When the work has ` +
   "fewer real parts than agents were asked for, name the parts it has and tell the person the number. Small work, and steps that wait " +
   "for each other, you do yourself. Without `children` two to five parts are thought up first, which takes longer. The " +
-  "result holds the answer of each part.";
+  "result holds the answer of each part. ";
 
 /**
  * In a larger team nobody asks another one. Each helper was told the names of all the others, twice, and no two of them the
