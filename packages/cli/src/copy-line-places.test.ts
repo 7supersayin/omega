@@ -64,6 +64,7 @@ const OTHER_VALUES: Readonly<Record<string, string>> = {
   "chat/git-programs.ts": "7 own text",
   "chat/go-on-command.ts": "8 own",
   "chat/hard-budget.ts": "1 own",
+  "chat/harmless-looks.ts": "1 text",
   "chat/home-entries.ts": "11 own",
   "chat/key-stores.ts": "1 own",
   "chat/lane-compose.ts": "4 own",

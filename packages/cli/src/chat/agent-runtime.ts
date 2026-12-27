@@ -46,7 +46,8 @@ import {
 import { createChatSessionBudgetedProvider, type ChatSessionSpend } from "./turn-cost.js";
 import { createChatVisualizationTool } from "./viz-tool.js";
 
-export const CHAT_AGENT_ID = "omega-chat";
+import { CHAT_AGENT_ID } from "./chat-agent-id.js";
+export { CHAT_AGENT_ID };
 export { chatCapabilityOperatingInstructions };
 export {
   resolveChatBackend,

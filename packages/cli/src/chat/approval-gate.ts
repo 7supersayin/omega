@@ -64,8 +64,11 @@ import { commandApprovalPrefix, commandMatchesApprovedPrefix, DEFAULT_CHAT_BROWS
 import type { ChatCommandIo, ChatConfirmDeclineCause, ChatConfirmRequest } from "./types.js";
 import { asksAsLane, currentLaneApprovalScope, laneAwareConfirm, laneLocalApprovalGrant } from "./lane-approval-origin.js"; import { commandAnswerKey, SessionToolApprovals } from "./session-tool-approvals.js"; import { approvalAlwaysLine, approvalRunsLines, approvalSessionLine, lastAnswer } from "./approval-runs-lines.js";
 import { safeReportText, safeTuiText } from "./tui/error-safety.js";
-import { callFile, checkManagedModePolicy, evaluateManagedToolPolicy, loadManagedSettings } from "./managed-settings.js"; import { commandsOfCall, commandsStartedByCall, isHeldUnattended, isOfCompany, profileRule, readRules, ruleForCall, ruleOnCall, type RulesOfChat } from "./tool-rule-commands.js"; import { closedOnCard, ownProfileInWords, refusedByProfile } from "./profile-rules.js"; import { askedByRule, besideRule, isAskedByRule, lookOffer, ranWithoutAnswer, RULE_NAMES_CALL, toolRuleRequirement, withAskingRuleOnCard } from "./tool-rules-in-force.js"; import { terminalExecPlanOf } from "./terminal-exec-plan.js"; import { FAR_ACT_FACTOR, farAct, mayActFar, whomItEnds } from "./far-acts.js"; import { farActOfScripts } from "./far-scripts.js";
-import { expandHomeToken, HOME_TOKEN_PREFIX, homePathPrefixes } from "./home-signs.js"; import { UNFINISHED_LINE_FACTOR, unfinishedLine, unfinishedLineRefusal, yesToUnfinishedLine } from "./unfinished-line.js";
+import { callFile, checkManagedModePolicy, evaluateManagedToolPolicy, loadManagedSettings } from "./managed-settings.js"; import { commandsOfCall, commandsStartedByCall, isHeldUnattended, isOfCompany, profileRule, readRules, ruleForCall, ruleOnCall, type RulesOfChat } from "./tool-rule-commands.js"; import { closedOnCard, ownProfileInWords, refusedByProfile } from "./profile-rules.js"; import { askedByRule, besideRule, isAskedByRule, lookOffer, ranWithoutAnswer, RULE_NAMES_CALL, toolRuleRequirement, withAskingRuleOnCard } from "./tool-rules-in-force.js"; import { terminalExecPlanOf } from "./terminal-exec-plan.js"; import { FAR_ACT_FACTOR, farAct, mayActFar, whomItEnds } from "./far-acts.js"; import { CHAT_AGENT_ID } from "./chat-agent-id.js";
+import { farActOfScripts } from "./far-scripts.js";
+import { withoutHarmlessLooks } from "./harmless-looks.js";
+import { expandHomeToken, HOME_TOKEN_PREFIX, homePathPrefixes } from "./home-signs.js";
+import { waysThatStay } from "./ways-back.js"; import { UNFINISHED_LINE_FACTOR, unfinishedLine, unfinishedLineRefusal, yesToUnfinishedLine } from "./unfinished-line.js";
 import { getTelemetryClient } from "../telemetry/index.js";
 import {
   commandLineFromArgs,
@@ -1091,11 +1094,11 @@ function makeChatApproveToolBase(
       // argument to a binary the sandbox execs directly — it redirects nothing, and prompting for it
       // would be a false alarm.
       return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers,
-        lane === undefined ? durableApprovalRules : undefined, trustAllowsAutoApprovals, { escalateFileWrites: true, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson });
+        lane === undefined ? durableApprovalRules : undefined, trustAllowsAutoApprovals, { escalateFileWrites: true, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson, ownChat: isChatItself(context) });
     }
     if (SHELL_LIKE_TOOL_NAMES.has(builtIn)) {
       return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers, lane === undefined ? durableApprovalRules : undefined, trustAllowsAutoApprovals, {
-        honorRememberedApprovals: false, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson,
+        honorRememberedApprovals: false, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson, ownChat: isChatItself(context),
         ...SHELL_LINE_ESCALATIONS
       });
     }
@@ -1323,7 +1326,7 @@ interface TerminalCommandApprovalOptions extends TerminalCommandEscalationOption
   /** Ask about the commands of far-acts.ts each time. Not in full access. */
   readonly asksFarActs?: boolean;
   /** The level is auto-edit: changes to files of the project run without a question. */
-  readonly editsRun?: boolean; /** What was allowed in the chat. A helper has no part in it, but it is not asked about a name in such a line either. */ readonly allowedByPerson?: AllowedByPerson;
+  readonly editsRun?: boolean; /** What was allowed in the chat. A helper has no part in it, but it is not asked about a name in such a line either. */ readonly allowedByPerson?: AllowedByPerson; /** True only when the main chat agent (`omega-chat`) itself asks, never a lane or `/delegate` helper. */ readonly ownChat?: boolean;
 }
 
 /** Which of the safety net's optional escalations apply — see {@link terminalCommandEscalation}. */
@@ -1385,7 +1388,7 @@ async function approveTerminalCommand(
 ): Promise<ToolApprovalDecision> {
   // where this host cannot confine chat's shell (no Linux mount namespace), the session is REDUCED
   // for commands: nothing runs unasked, and remembered grants re-prompt, whatever the directory's trust.
-  const held = describedOnce(sandbox), shellUnconfined = directoryTrustAllowsAutoApprovals?.() === true && chatShellUnconfined(held);
+  const held = describedOnce(sandbox), isConfined = chatShellConfined(held), shellUnconfined = directoryTrustAllowsAutoApprovals?.() === true && chatShellUnconfined(held);
   const trustAllowsAutoApprovals = shellUnconfined ? () => false : directoryTrustAllowsAutoApprovals;
   const trifectaEgress = request.reason.includes(TRIFECTA_EGRESS_REASON_PREFIX);
   // A remembered command approval predates this turn's data-flow evidence. Never replay it when
@@ -1405,7 +1408,8 @@ async function approveTerminalCommand(
   const behindCd = (): string | undefined => firstDefined(texts, (text) => placeBehindCd(text, cwd, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io)));
   // Files outside that the line writes: where a person can say yes to them, the yes opens exactly these for exactly this run.
   const opens = personAnswers(io, isTty) ? filesToOpen(rawCommand, cwd, held) : undefined;
-  const outsidePath = outsideWorkspacePathForCommand(request, sandbox, io) ?? (personAnswers(io, isTty) ? behindCd() : undefined) ?? await outsideAsTheShellReads(sandboxSpawnForRequest(request, sandbox), sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io)) ?? opens?.[0]?.file;
+  const stays = options.shellEvaluatesCommand === true && command === rawCommand && personAnswers(io, isTty) && isConfined && options.ownChat === true ? waysThatStay(sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), command, cwd) : undefined;
+  const outsidePath = outsideWorkspacePathForCommand(request, sandbox, io, stays) ?? (personAnswers(io, isTty) ? behindCd() : undefined) ?? (stays !== undefined && stays.size > 0 ? undefined : await outsideAsTheShellReads(sandboxSpawnForRequest(request, sandbox), sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io))) ?? opens?.[0]?.file;
   // The card names the first place that is one. What is only text of a program is passed over there, and asked about all the same.
   const namedPlace = outsidePath === undefined || !isTextOfProgram(command, outsidePath) ? outsidePath
     : outsideWorkspacePathForWorkspace(request, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), (place) => isTextOfProgram(command, place) || (place === "/" && !namesTheTop(command)));
@@ -1465,14 +1469,15 @@ async function approveTerminalCommand(
   const zshDivergence = spawn === undefined ? undefined : zshCommandLineDivergence([spawn.command, ...(spawn.args ?? [])]);
   // `npm install` that brings what the lock file names is rated like `npm ci`, in a trusted folder where commands are held.
   const asLockFileSays = (line: string): string | undefined => trustAllowsAutoApprovals?.() === true && chatShellConfined(held) ? asLocked(openFolder(sandboxScopeFromSandbox(sandbox) ?? "."), line, cwd, commandAnswers?.facts.knownSince) : undefined;
-  const { git, others } = readGitWork(inspection, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), personAnswers(io, isTty) ? besideTheFolder(request, sandbox, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), command) : undefined), found = git === undefined && trustAllowsAutoApprovals?.() === true ? await extractionsOfCall(sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), options.shellEvaluatesCommand === true ? command : answerLine, cwd) : undefined, extractions = personAnswers(io, isTty) ? askedAbout(found) : undefined, judged = git?.outline ?? ratedWithout(extractions) ?? dryClean(command) ?? asLockFileSays(command) ?? command, unresolved = others[0]
+  const light = options.shellEvaluatesCommand === true && command === rawCommand && personAnswers(io, isTty) && trustAllowsAutoApprovals?.() === true && isConfined && options.ownChat === true ? withoutHarmlessLooks(command, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), cwd) : undefined;
+  const { git, others } = readGitWork(inspection, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), personAnswers(io, isTty) ? besideTheFolder(request, sandbox, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), command) : undefined), found = git === undefined && trustAllowsAutoApprovals?.() === true ? await extractionsOfCall(sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), options.shellEvaluatesCommand === true ? command : answerLine, cwd) : undefined, extractions = personAnswers(io, isTty) ? askedAbout(found) : undefined, judged = git?.outline ?? ratedWithout(extractions) ?? dryClean(command) ?? asLockFileSays(command) ?? light ?? command, unresolved = (light === undefined || git !== undefined ? others : readGitWork(await inspectBeforeApproval(sandbox, { ...request, arguments: { ...request.arguments, command: light } }), sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io)).others)[0]
     ?? (zshDivergence !== undefined ? { factor: "unresolvable_shell_construct" as const, detail: zshDivergence } : undefined);
   // A program that an option of git names (`git clone --upload-pack=…`), as the sandbox's guard reads it.
   const gitStarts = (inspection?.unresolved ?? []).flatMap((entry) => entry.detail.startsWith("git starts ") ? [entry.detail] : []);
   const detail = [...named, ...gitStarts, ...detailLines].join("\n");
   // `rm` under kernel confinement: asked EVERY time, named as itself on the card, once/deny only.
   const confinedDelete = inspection?.unresolved.find((entry) => entry.factor === "confined_file_delete"), unfinished = unfinishedLine(inspection), sayYes = unfinished === undefined || spawn === undefined ? undefined : yesToUnfinishedLine(sandbox, spawn, io);
-  const isConfined = chatShellConfined(held), baseAssessment = rateLineWhereItRuns(isConfined, () => classifyOmegaCommandRisk(judged));
+  const baseAssessment = rateLineWhereItRuns(isConfined, () => classifyOmegaCommandRisk(judged));
   const hardenedAssessment = rateLineWhereItRuns(isConfined, () => classifyHardenedCommandRisk({
     command: judged,
     ...(stdin !== undefined ? { stdin } : {})
@@ -1494,7 +1499,7 @@ async function approveTerminalCommand(
   // users keep `/approve <prefix>` session approvals and the loud `/mode full-access` opt-out.
   const autoApprovable = assessment.level === "low";
   // A fence keeps files, not what is sent away: a command of that list asks a person each time. Where nobody can answer, it is decided as without the list.
-  const farLine = argvLine ?? command, asksPerson = io.nobodyAnswers !== true && (io.confirm !== undefined || hasInteractiveApprovalInput(io, isTty));
+  const farLine = argvLine ?? light ?? command, asksPerson = io.nobodyAnswers !== true && (io.confirm !== undefined || hasInteractiveApprovalInput(io, isTty));
   const readsIn = openFolder(sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io) ?? process.cwd()), privateFiles = readsIn === undefined ? [] : privateFilesOfLine(readsIn, farLine, cwd).filter((file) => commandAnswers?.allowsCommand(privateFileKey(file), { trustedFolder: directoryTrustAllowsAutoApprovals?.() === true, fenced: !chatShellUnconfined(held) }) !== true); const farRoot = sandboxScopeFromSandbox(sandbox), asksFar = options.asksFarActs === true && asksPerson;
   // The readers of far-acts.ts go into the line of a shell themselves, but not behind `wsl`.
   const farFolder = path.resolve(farRoot ?? process.cwd(), cwd ?? "."), behindWsl = inside !== undefined && /^\S*\bwsl\b/i.test(farLine) ? inside : undefined;
@@ -1551,7 +1556,7 @@ async function approveTerminalCommand(
   const answerText = evaluatedByShell ? command : answerLine; if (trifectaEgress && autoApprovable && escalation === undefined && !hiddenInput && stdin === undefined && outsidePath === undefined && far === undefined && gitStarts.length === 0 && directoryTrustAllowsAutoApprovals?.refused?.() !== true && personAnswers(io, isTty)
     && await runsLooking(sandbox, answersRoot, answerText, cwd, spawn, evaluatedByShell)) return { approved: true, reason: "This line only looks inside the open folder and sends nothing.", reviewerId: CHAT_CONFIRM_REVIEWER };
   const answerToLine = commandAnswers === undefined || answersRoot === undefined || !personAnswers(io, isTty) ? undefined : answerToCommand({
-    root: answersRoot, line: git?.outline ?? extractions?.line ?? answerText, writes: git?.commands, extractions: extractions?.all, leaves: git?.leaves, cwd, callId: String(request.callId), key: answerKey, answers: commandAnswers, standing, factor, ends, editsRun: options.editsRun === true,
+    root: answersRoot, line: git?.outline ?? extractions?.line ?? answerText, writes: git?.commands, extractions: extractions?.all, leaves: git?.leaves, cwd, callId: String(request.callId), key: answerKey, answers: commandAnswers, standing, factor, ends, editsRun: options.editsRun === true, looksHere: !isConfined || options.ownChat !== true || shellResolutionTarget(sandbox) !== "local" ? undefined : evaluatedByShell ? "signs" : "words",
     stopped: far !== undefined || trifectaEgress || hiddenInput || stdin !== undefined || outsidePath !== undefined || untrustedArtifactEscalated || confinedDelete !== undefined
       || unresolved !== undefined || gitStarts.length > 0 || directoryTrustAllowsAutoApprovals?.refused?.() === true,
     kept: () => keptFamilies(durableApprovalRules?.() ?? []),
@@ -2593,9 +2598,10 @@ function checkTokenOutsideWorkspace(
 export function outsideWorkspacePathForCommand(
   request: ToolApprovalRequest,
   sandbox: LocalSandbox,
-  io: ChatCommandIo
+  io: ChatCommandIo,
+  stays?: ReadonlySet<string>
 ): string | undefined {
-  return outsideWorkspacePathForWorkspace(request, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io));
+  return outsideWorkspacePathForWorkspace(request, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), (place) => stays?.has(place) === true);
 }
 
 /** `isNone`: what a card passes over, because it is no place. The gate itself asks about every one. */
@@ -4162,6 +4168,10 @@ function besideTheFolder(request: ToolApprovalRequest, sandbox: LocalSandbox, ro
   const spawn = root === undefined || !/\bgit\b/.test(line) ? undefined : sandboxSpawnForRequest(request, sandbox);
   return spawn === undefined || root === undefined ? undefined : { says: gitBelow([spawn.command, ...(spawn.args ?? [])], root, path.resolve(root, spawn.cwd ?? "."), isSecretForGit), line };
 }
+
+/** True only when the main chat agent (`omega-chat`) itself asks, never a lane or `/delegate` helper. */
+const isChatItself = (context: OrchestrationApprovalContext | undefined): boolean =>
+  !asksAsLane() && currentLaneApprovalScope() === undefined && context?.agent?.id === CHAT_AGENT_ID;
 
 /** What the card of an edit, a new file or a rename offers for the rest of the chat. */
 function editGrants(offer: EditAnswer | undefined): Pick<ChatConfirmRequest, "grants" | "onApprovalScope" | "yes"> {

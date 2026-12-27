@@ -55,6 +55,7 @@ import { CANNOT_SEE, type Extraction } from "./written-over.js";
 import { INSTRUCTION_FILE_NAMES } from "../instruction-files.js";
 import { pathFolders } from "../own-programs.js";
 import { objectionOnWindows } from "./windows-names.js";
+import { moreSigns } from "./more-looks.js";
 
 /** One command of a line, or one file it writes. */
 export type LineStep =
@@ -129,8 +130,9 @@ export function kindsOfLine(
   extractions: readonly Extraction[] = [],
   mayBeSkipped = false,
 ): LineKinds | undefined {
-  const commands = readPlainCommandLine(line);
-  if (commands === undefined) return kindsOfUnrolled(folder, line, cwd, isItsOutput);
+  const commands = readPlainCommandLine(line, folder.more === "signs" ? moreSigns() : undefined);
+  if (commands === undefined)
+    return folder.more !== undefined ? undefined : kindsOfUnrolled(folder, line, cwd, isItsOutput);
   const start = realPlace(path.resolve(folder.root, cwd));
   if (start === undefined || placeIn(folder.root, start) === undefined) return undefined;
   const steps: LineStep[] = [];
@@ -247,6 +249,21 @@ export function kindsOfLine(
 }
 
 /**
+ * Kinds of a line where every command is strictly read-only using the closed lists of more-looks.ts.
+ * Returns undefined for any line that writes, executes project code, or does anything beyond looking.
+ */
+export function linesThatLook(
+  folder: OpenFolder,
+  line: string,
+  cwd: string | undefined,
+  more: "signs" | "words",
+): LineKinds | undefined {
+  const kinds = kindsOfLine({ ...folder, more }, line, cwd);
+  const looks = kinds?.steps.every(({ kind }) => kind === "looks") === true;
+  return looks && kinds.steps.length > 0 ? kinds : undefined;
+}
+
+/**
  * Programs that only print what they read here, and can send it nowhere. Shorter than what {@link lookOf} knows: git, tests, builds and
  * type checks start programs that a project or a setting names.
  */
@@ -298,7 +315,8 @@ export function saysLeftOut(root: string, line: string, cwd = "."): string | und
   if (folder === undefined || start === undefined) return undefined;
   const names = new LeftOutNames(folder);
   let dir = start;
-  for (const command of readPlainCommandLine(line) ?? []) {
+  const commands = readPlainCommandLine(line) ?? readPlainCommandLine(line, moreSigns()) ?? [];
+  for (const command of commands) {
     const [program, ...rest] = command.words;
     if (program.text === "cd") dir = followCd(folder, command, dir) ?? dir;
     const isRg = program.text === "rg";
@@ -1031,7 +1049,10 @@ export function whyAlwaysAsked(
   )
     return whyNotRead(line);
   const form = unrolled(line);
-  const commands = readPlainCommandLine(line) ?? readPlainCommandLine(form?.form ?? NOT_READ);
+  const commands =
+    readPlainCommandLine(line) ??
+    readPlainCommandLine(form?.form ?? NOT_READ) ??
+    (kinds !== undefined && onlyLook(kinds) ? readPlainCommandLine(line, moreSigns()) : undefined);
   // `if curl …; then echo up; fi` asks because of its curl, and not because of its `if`.
   if (kinds === undefined && form !== undefined && commands !== undefined) {
     const inner = kindsOfForm(folder, line, form, ".");

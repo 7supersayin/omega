@@ -4,6 +4,8 @@
  * that is not read is asked about. It starts nothing and looks at no file.
  */
 
+import { homeSignAt, type CertainHomeSigns } from "./home-signs.js";
+
 export interface PlainWord {
   readonly text: string;
   readonly quoted: boolean;
@@ -41,8 +43,15 @@ const GRAMMAR = new Set(
   ),
 );
 
-/** The commands of `line`, or undefined when it holds anything this reader does not know. */
-export function readPlainCommandLine(line: string): readonly PlainCommand[] | undefined {
+/**
+ * The commands of `line`, or undefined when it holds anything this reader does not know. With `more` it recognizes
+ * certain home signs (`~`, `$HOME`, `${HOME}`, `~<own-user>`), backslash escapes in double quotes (`grep "a\|b"`),
+ * and `{}` for `find -exec` — only for read-only look lines.
+ */
+export function readPlainCommandLine(
+  line: string,
+  more?: CertainHomeSigns,
+): readonly PlainCommand[] | undefined {
   if (regExpTest(UNREADABLE, line)) return undefined;
   const commands: PlainCommand[] = [];
   let words: PlainWord[] = [];
@@ -111,9 +120,19 @@ export function readPlainCommandLine(line: string): readonly PlainCommand[] | un
       begin(i);
       let j = i + 1;
       for (; j < line.length && line[j] !== '"'; j += 1) {
+        const home = homeSignAt(more, line, j, true);
+        if (home !== undefined) {
+          text += home.text;
+          j += home.length - 1;
+          continue;
+        }
         if (line[j] === "`" || (line[j] === "$" && line[j + 1] !== "?")) return undefined;
         if (line[j] === "\\") {
-          if (line[j + 1] !== '"' && line[j + 1] !== "\\") return undefined;
+          const next = line[j + 1] ?? "";
+          if (next !== '"' && next !== "\\") {
+            if (more === undefined || ["$", "`", "\n", ""].includes(next)) return undefined;
+            text += "\\";
+          }
           j += 1;
         }
         text += line[j]!;
@@ -161,6 +180,19 @@ export function readPlainCommandLine(line: string): readonly PlainCommand[] | un
       begin(i);
       text += next;
       quoted = true;
+      i += 1;
+      continue;
+    }
+    const home = start < 0 ? homeSignAt(more, line, i, false) : undefined;
+    if (home !== undefined) {
+      begin(i);
+      text += home.text;
+      i += home.length - 1;
+      continue;
+    }
+    if (more !== undefined && start < 0 && regExpTest(/^\{\}(?=\s)/u, line.slice(i, i + 3))) {
+      begin(i);
+      text += two;
       i += 1;
       continue;
     }

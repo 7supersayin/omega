@@ -18,6 +18,7 @@ import { lookupSpelling } from "@omega/core";
 import { regExpExec, regExpReplace, regExpTest } from "../own-fields.js";
 import { NO_GIT_PROGRAMS } from "./git-programs.js";
 import { isCommit } from "./git-reads.js";
+import { isPlainVersion, MORE_LOOKERS, MORE_OF_RG, saysAboutFiles } from "./more-looks.js";
 import { placeElsewhere } from "./other-computer.js";
 import type { PlainCommand, PlainWord } from "./plain-command-line.js";
 
@@ -30,6 +31,8 @@ export interface OpenFolder {
   readonly searchPath: string;
   /** `cd name` can lead to a folder of that name somewhere else (CDPATH), so Omega cannot follow it. */
   readonly looksForFolders: boolean;
+  /** Enables the closed local read-only list of more-looks.ts; `signs` expands certain home signs. */
+  readonly more?: "signs" | "words";
 }
 
 /** The open folder as the shell of this process sees it; undefined where command lines are not read (Windows) or it cannot be found. */
@@ -81,6 +84,31 @@ export const holdsSecrets = (place: string): boolean =>
 const IN_SECRETS = /\/secrets\/(?:.*\/)?[^/]+$/iu;
 const PROGRAM_TEXT =
   /\.(?:[cm]?[jt]sx?|vue|svelte|py|go|rs|java|kts?|rb|php|cs|swift|scala|c|cc|cpp|h|hpp|sh|mdx?|html?|css)$/iu;
+/** History files can hold typed passwords or tokens. */
+const TYPED_BEFORE = /(?:^|\/)(?:\.[^/]*history|[^/]*[._]history)$/iu;
+/**
+ * Whether `place` is a personal dotfile, dot-directory (`.config`, `.ssh`, ...), `Library`, or history
+ * inside an open home folder. The home folder root itself (`.`) and ordinary project folders (`work/shop`)
+ * are not kept; dotfiles inside a project below home (`work/shop/.eslintrc`) are not home-root dotfiles.
+ */
+function isKeptAtHome(folder: OpenFolder, place: string): boolean {
+  if (!folder.home) return false;
+  const own = placeOnDisk(homedir());
+  const above = own === undefined ? undefined : placeIn(folder.root, own);
+  const from = above === undefined || above === "." ? "" : `${above}/`;
+  const way = place.startsWith(from) ? place.slice(from.length) : place;
+  return (
+    regExpTest(/^(?:\.[^/]|Library(?:\/|$))/iu, way) ||
+    regExpTest(TYPED_BEFORE, way) ||
+    isSecretForGit(place)
+  );
+}
+const KEPT_IN_THE_HOME = "it can inspect private settings or histories in your home folder";
+function holdsTheHome(folder: OpenFolder, target: string): boolean {
+  const real = folder.home ? realPlace(target) : undefined;
+  const own = placeOnDisk(homedir());
+  return real !== undefined && (own === undefined || placeIn(real, own) !== undefined);
+}
 /** Whether a person should know that git takes this file. */
 export const isSecretForGit = (place: string): boolean =>
   holdsSecrets(place) || (regExpTest(IN_SECRETS, `/${place}`) && !regExpTest(PROGRAM_TEXT, place));
@@ -297,6 +325,7 @@ export function objectionToPath(
     const real = realPlace(path.resolve(dir, text));
     const place = real === undefined ? undefined : placeIn(folder.root, real);
     if (place === undefined) return `${LEADS_OUTSIDE}: ${text}`;
+    if (isKeptAtHome(folder, place)) return NAMES_SECRETS;
     return holdsSecrets(place) ? NAMES_SECRETS : undefined;
   };
   if (!word.pattern) return one(word.text);
@@ -312,7 +341,7 @@ export function objectionToPath(
 }
 
 /** What may stand behind a program that only looks. */
-interface Looker {
+export interface Looker {
   readonly options: RegExp;
   /** Options that take the next word along. */
   readonly takesValue?: RegExp;
@@ -651,6 +680,7 @@ export function lookOf(folder: OpenFolder, command: PlainCommand, dir: string): 
       .every(({ text }) => regExpTest(/^(?:--depth(?:=\d+)?|\d+|-a|--all)$/u, text));
     return plain ? LOOKS : not("npm ls has an option Omega does not know");
   }
+  if (folder.more !== undefined && isPlainVersion(name, rest.map(({ text }) => text))) return LOOKS;
   if (name === "find") return lookOfFind(folder, rest, dir);
   if (name === "grep" || name === "rg")
     return lookOfSearch(folder, name, program, rest, command.afterPipe, dir);
@@ -661,6 +691,11 @@ export function lookOf(folder: OpenFolder, command: PlainCommand, dir: string): 
     const first = format < 0 ? rest : rest.slice(0, format + 1);
     if (first.some(({ pattern }) => pattern) || rest.some(({ text }) => !onlyPrints(text)))
       return not("printf does more than look here");
+  }
+  const longer = folder.more !== undefined ? MORE_LOOKERS.get(name) : undefined;
+  if (longer !== undefined) {
+    const found = lookOfPlain(folder, name, longer, rest, command.afterPipe, dir);
+    if (found.looks) return found;
   }
   const looker = LOOKERS.get(name);
   return looker === undefined
@@ -731,6 +766,8 @@ function lookOfPlain(
     }
     if (isOption) {
       if (!regExpTest(looker.options, word.text)) return not(`${name} has the option ${word.text}`);
+      if (folder.more !== undefined && looker.first !== undefined && !wantsFirst)
+        return not(`${name} has an option behind its first word`);
       if (looker.takesValue !== undefined && regExpTest(looker.takesValue, word.text)) {
         i += 1;
         const value = rest[i];
@@ -782,6 +819,20 @@ function lookOfFind(folder: OpenFolder, rest: readonly PlainWord[], dir: string)
         return not("find has an option without a plain value");
       const found = word.text === "-newer" ? objectionToPath(folder, dir, value) : undefined;
       if (found !== undefined) return not(found);
+      continue;
+    }
+    if (folder.more !== undefined && word.text === "-exec") {
+      const end = rest.findIndex(({ text }, at) => at > i && (text === ";" || text === "+"));
+      const started = rest.slice(i + 1, end);
+      if (
+        end < 0 ||
+        started.some(({ quoted, pattern }) => quoted || pattern) ||
+        !saysAboutFiles(started.map(({ text }) => text)) ||
+        programOfTheFolder(folder, started[0]!.text, dir)
+      )
+        return not("find starts a program for each file");
+      places = false;
+      i = end;
       continue;
     }
     if (word.text.startsWith("-") || !places) return not(`find has the option ${word.text}`);
@@ -844,7 +895,10 @@ function lookOfSearch(
       } else if (option === "-g") {
         if (!regExpTest(NAMED_ENDING, value()?.text ?? ""))
           return not("rg has a pattern that can name files with secrets");
-      } else if (!regExpTest(/^-[nilcwFSvosH]+$/u, option))
+      } else if (
+        !regExpTest(/^-[nilcwFSvosH]+$/u, option) &&
+        !(folder.more !== undefined && regExpTest(MORE_OF_RG, option))
+      )
         return not(`rg has the option ${option}`);
       continue;
     }
@@ -862,6 +916,9 @@ function lookOfSearch(
   if (!hasPattern && !listsFiles) return not(`${name} has nothing to search for`);
   if (files === 0 && !afterPipe && !wholeFolders) return not(`${name} would wait for input`);
   if (wholeFolders) {
+    // Recursive searches in the home folder still ask; behind a pipe `rg` reads only stdin.
+    const readsPipe = name === "rg" && afterPipe && files === 0 && !listsFiles;
+    if (folder.more !== undefined && folder.home && !readsPipe) return not(KEPT_IN_THE_HOME);
     // `--exclude-dir` also passes over a folder that the line names, and Omega names this one when it says where a long output stands.
     const isMeant = rest.some(({ text }) => regExpTest(/(?:^|\/)\.tool-output(?:\/|$)/u, text));
     const folders = SECRET_FOLDERS.filter((one) => one !== ".tool-output" || !isMeant);
@@ -915,6 +972,11 @@ function lookOfGit(
   const top = repositoryOf(folder.root, dir);
   if (top === undefined || !gitStartsNothing(top))
     return not("the git settings of this project can start a program");
+  if (
+    folder.more !== undefined &&
+    (holdsTheHome(folder, top) || isKeptAtHome(folder, placeIn(folder.root, top) ?? "."))
+  )
+    return not(KEPT_IN_THE_HOME);
   if ((what.startsWith("remote") || what === "config") && namesPassword(top))
     return not(NAMES_SECRETS);
   const names: PlainWord[] = [];
