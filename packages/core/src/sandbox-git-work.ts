@@ -946,7 +946,7 @@ function askGit(
   return good.includes(asked.status ?? -1) ? asked.stdout : undefined;
 }
 
-interface Setting {
+export interface Setting {
   readonly key: string;
   readonly value: string;
   /** It stands in the repository, and not in the settings of the person or the computer. */
@@ -954,7 +954,7 @@ interface Setting {
   /** It is one for this worktree alone. */
   readonly isOfWorktree: boolean;
 }
-function settingsOf(root: string): readonly Setting[] | undefined {
+export function settingsOf(root: string): readonly Setting[] | undefined {
   const said = ask(root, "config", "--list", "--show-scope", "-z");
   if (said === undefined) return undefined;
   const fields = said.split("\0");

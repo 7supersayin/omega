@@ -4,10 +4,11 @@
  * and nothing is refused: it is said what a person should read before a yes. An everyday `git add`, `git commit` or new branch says
  * nothing, unless it takes a file that holds secrets.
  */
+import { homedir } from "node:os";
 import path from "node:path";
 import { gitActOf, type GitWord, gitWord } from "./git-commands.js";
 import { storeOf } from "./git-store.js";
-import { regExpTest } from "./own-fields.js";
+import { regExpExec, regExpReplace, regExpTest } from "./own-fields.js";
 import {
   COULD_NOT_LOOK,
   GIT,
@@ -16,6 +17,7 @@ import {
   repositoryOf,
   secretsStaged,
   secretsTaken,
+  settingsOf,
   SHELL,
   someOf,
   stepsOf,
@@ -31,6 +33,7 @@ const SETTINGS_IN_FRONT = /^GIT_CONFIG\w*\+?=/;
 const PLACE_IN_FRONT = /^GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE)\+?=/;
 /** Commands that make a commit from others: signed only when the line says so. */
 const MAKES_COMMITS = /^(?:am|cherry-pick|commit-tree|merge|pull|rebase|revert)$/;
+const MAKES_REPOSITORY = /\bgit\b[^;&|\n]*\s(?:init|clone)\b/;
 /** Programs that only print or look for their words. */
 const ONLY_SPEAKS = /^(?:\[|cat|echo|grep|head|ls|man|printf|rg|tail|test|wc|which)$/;
 const GOES_ELSEWHERE = /^(?:cd|pushd|popd)$/;
@@ -42,8 +45,29 @@ const NOT_READ = "Omega cannot read which settings or signatures this line chang
 const SIGNS = "this signs with a key of yours";
 const NAMES_OTHERS = "this names another person or another time than git would";
 const MORE = "this has more than the usual options";
+/** Settings that name a program which `git add`, `git commit` or `git tag` starts. */
+const STARTS =
+  /^(?:core\.fsmonitor|filter\..+\.(?:clean|smudge|process)|trailer\..+\.(?:command|cmd))$/;
+/** Git opens an editor for a text that the line does not give. */
+const GIVES_TEXT = /^(?:-[a-zA-Z]*[mF]|--(?:message|file|no-edit)(?:=|$))/;
+/** The same, where git signs; and settings for one branch, of which nobody asked git what they hold. */
+const STARTS_TO_SIGN =
+  /^(?:gpg\.(?:.+\.)?program|gpg\.ssh\.defaultkeycommand|includeif\.onbranch:.*)$/;
+const SWITCHES_SIGNING_ON = /^(?:commit\.gpgsign|tag\.(?:gpgsign|forcesignannotated))$/;
+const IS_OFF = /^(?:|false|no|off|0)$/i;
+/** Not a program of the project: a switch for git's own, and what `git lfs install` writes. */
+const IS_USUAL =
+  /^(?:|true|false|yes|no|on|off|0|1|git-lfs (?:clean|smudge|filter-process)(?: --(?: %f)?)?)$/i;
 
 type Words = readonly (GitWord | undefined)[];
+/** A line on its way from command to command. */
+interface Line {
+  readonly text: string;
+  /** What a variable of the line may hold: `D=code/shop`, `for d in a b`. */
+  readonly holds: Map<string, readonly string[]>;
+  /** Every folder that it has been in: `cd -` and `popd` go back to one of them. */
+  readonly seen: Set<string>;
+}
 interface Found {
   readonly says: Set<string>;
   /** Whether a file, by its way from the top of its repository, holds secrets. */
@@ -77,7 +101,10 @@ export function gitBelow(
   const shell = argv[0]?.split(/[\\/]/).at(-1) ?? "";
   if (argv.length === 3 && regExpTest(SHELL, shell) && /^-l?c$/.test(argv[1]!))
     readLine(argv[2]!, top, places, found, 0);
-  else readCommand(argv.map(gitWord), top, places, found, 0);
+  else {
+    const line = { text: "", holds: new Map(), seen: new Set<string>() };
+    readCommand(argv.map(gitWord), argv, line, top, places, found, 0);
+  }
   return found.isBelow ? [...found.says] : [];
 }
 
@@ -91,44 +118,114 @@ function readLine(line: string, top: string, start: Places, found: Found, depth:
     return;
   }
   let places = start;
+  const all: Line = { text: line, holds: new Map(), seen: new Set(start.known) };
   for (const step of steps) {
     const isOne = step.commands.length === 1 && !step.odd && step.before !== "||";
-    for (const { words } of step.commands) {
-      const moved = placesAfter(words, places);
+    for (const { words, places: spans } of step.commands) {
+      const raws = spans.map(([from, to]) => line.slice(from, to));
+      noteVariables(words, raws, all);
+      const moved = placesAfter(words, raws, places, all);
       // In brackets, behind a pipe or a `||` the line may be back, or never have gone.
       if (moved !== undefined) places = isOne ? moved : bothOf(places, moved);
-      else readCommand(words, top, places, found, depth);
+      else readCommand(words, raws, all, top, places, found, depth);
+      for (const place of places.known) all.seen.add(place);
     }
   }
 }
+
+/** `D=code/shop` and `for d in a b`: what the variable may hold from then on. */
+function noteVariables(words: Words, raws: readonly string[], line: Line): void {
+  const note = (name: string, values: readonly (string | undefined)[]): void => {
+    const known = values.filter((value) => value !== undefined);
+    // One value that nobody knows, and the name says nothing any more.
+    if (known.length < values.length) line.holds.delete(name);
+    else line.holds.set(name, [...new Set([...(line.holds.get(name) ?? []), ...known])]);
+  };
+  const literal = (word: GitWord | undefined): string | undefined =>
+    word === undefined || /[*?[{]/.test(word.text) ? undefined : withHome(word.text);
+  const at = words[0]?.text === "for" ? 0 : words.findIndex((word) => word?.text === "for");
+  if (at >= 0 && words[at + 2]?.text === "in")
+    return note(words[at + 1]?.text ?? "", words.slice(at + 3).map(literal));
+  for (const [n, raw] of raws.entries()) {
+    const [, name] = regExpExec(/^(\w+)=/, raw) ?? [];
+    if (name === undefined) return;
+    const text = words[n]?.text;
+    const value = raw.slice(name.length + 1);
+    note(name, [text === undefined ? inHome(value) : withHome(text.slice(name.length + 1))]);
+  }
+}
+const withHome = (text: string): string =>
+  regExpReplace(text, /^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, () => homedir());
+/** `~/x`, `"$HOME/x"`: a word that only the shell knows, but for the home folder in front of it. */
+const inHome = (raw: string): string | undefined => {
+  const text = withHome(regExpReplace(raw, /["']/g, ""));
+  return path.isAbsolute(text) && !/[$`*?[{]/.test(text) ? text : undefined;
+};
+
+/** The folders that a word may name for a line in `dirs`. Undefined when only the shell knows. */
+function placesOf(
+  word: GitWord | undefined,
+  raw: string,
+  dirs: readonly string[],
+  line: Line,
+): readonly string[] | undefined {
+  const plain = regExpReplace(raw, /["']/g, "");
+  const [, name, rest = ""] =
+    word === undefined ? (regExpExec(/^\$\{?(\w+)\}?((?:\/.*)?)$/, plain) ?? []) : [];
+  let texts: readonly string[] | undefined;
+  if (word !== undefined) texts = [word.text, withHome(word.text)];
+  else if (/^\$\((?:git rev-parse --show-toplevel|pwd)\)$/.test(plain))
+    texts = plain.includes("pwd") ? dirs : dirs.map((dir) => repositoryAt(dir) ?? dir);
+  else if (inHome(raw) !== undefined) texts = [inHome(raw)!];
+  else if (name === "PWD") texts = dirs.map((dir) => `${dir}${rest}`);
+  else if (name !== undefined) texts = line.holds.get(name)?.map((value) => `${value}${rest}`);
+  if (texts === undefined || texts.some((text) => /[$`*?[]/.test(text))) return undefined;
+  // Behind a link `cd ..` goes back to where the link lies, and git looks from where it leads.
+  const all = dirs.flatMap((dir) =>
+    texts.flatMap((text) => {
+      const place = path.resolve(dir, text);
+      return [place, real(place) ?? place];
+    }),
+  );
+  return [...new Set(all)];
+}
+const repositoryAt = (dir: string): string | undefined => repositoryOf(path.parse(dir).root, dir);
 
 const bothOf = (one: Places, other: Places): Places => ({
   known: [...new Set([...one.known, ...other.known])],
   isLost: one.isLost || other.isLost,
 });
 /** Where the line is after `cd X`, whatever stands in front of it, such as `if`. Undefined for a command that goes nowhere. */
-function placesAfter(words: Words, { known, isLost }: Places): Places | undefined {
+function placesAfter(
+  words: Words,
+  raws: readonly string[],
+  { known, isLost }: Places,
+  line: Line,
+): Places | undefined {
   const at = words.findIndex((word) => word !== undefined && regExpTest(GOES_ELSEWHERE, word.text));
   if (at < 0 || words.slice(0, at).some((word) => word !== undefined && !isGrammar(word.text)))
     return undefined;
+  const verb = words[at]!.text;
   const [to, ...more] = words.slice(at + 1);
-  const isPlain =
-    words[at]!.text === "cd" &&
-    to !== undefined &&
-    more.length === 0 &&
-    !/^[-~]|[*?[]/.test(to.text);
-  if (!isPlain) return { known, isLost: true };
-  // Behind a link `cd ..` goes back to where the link lies, and git looks from where it leads.
-  const next = known.flatMap((dir) => {
-    const place = path.resolve(dir, to.text);
-    return [place, real(place) ?? place];
-  });
-  return { known: [...new Set(next)], isLost };
+  if (verb === "popd" || (more.length === 0 && to?.text === "-"))
+    return { known: [...line.seen], isLost };
+  if (words.length === at + 1) return verb === "cd" ? { known: [homedir()], isLost } : undefined;
+  const isPlain = more.length === 0 && to?.text.startsWith("-") !== true;
+  const next = isPlain ? placesOf(to, raws[at + 1] ?? "", known, line) : undefined;
+  return next === undefined ? { known, isLost: true } : { known: next, isLost };
 }
 const isGrammar = (word: string): boolean =>
   /^(?:if|then|elif|else|while|until|do|!|\{|command|builtin)$/.test(word);
 
-function readCommand(words: Words, top: string, places: Places, found: Found, depth: number): void {
+function readCommand(
+  words: Words,
+  raws: readonly string[],
+  line: Line,
+  top: string,
+  places: Places,
+  found: Found,
+  depth: number,
+): void {
   const has = (sets: RegExp): boolean =>
     words.some((word) => word !== undefined && regExpTest(sets, word.text));
   for (const [sets, says] of [
@@ -142,42 +239,78 @@ function readCommand(words: Words, top: string, places: Places, found: Found, de
   if (regExpTest(ONLY_SPEAKS, words[0]?.text ?? "")) return;
   const nested = words.findIndex((word) => regExpTest(/^-[a-z]*c$/, word?.text ?? ""));
   if (nested > 0 && words.slice(0, nested).some((word) => isShell(word))) {
-    const line = words[nested + 1]?.text;
-    if (line !== undefined) readLine(line, top, places, found, depth + 1);
+    const inside = words[nested + 1]?.text;
+    if (inside !== undefined) readLine(inside, top, places, found, depth + 1);
     return;
   }
   // Behind `env`, `timeout 5`, `then` or `xargs` it is git all the same.
   const from = words.findIndex((word) => word !== undefined && regExpTest(GIT, word.text));
   if (from < 0) return;
   const isElsewhere = has(PLACE_IN_FRONT);
-  const own = words.slice(from);
+  // `… | xargs git add`: the files come from the command before.
+  const isFed = words.slice(0, from).some((word) => word?.text === "xargs");
+  const own = [...words.slice(from), ...(isFed ? [undefined] : [])];
   const all = isElsewhere ? [undefined] : [...places.known, ...(places.isLost ? [undefined] : [])];
-  for (const dir of all) readGit(own, top, dir, found);
+  for (const dir of all) readGit(own, raws.slice(from), line, top, dir, found);
 }
 
 /** One git command that starts in `dir`; undefined where nobody can say which folder that is. */
-function readGit(words: Words, top: string, dir: string | undefined, found: Found): void {
+function readGit(
+  words: Words,
+  raws: readonly string[],
+  line: Line,
+  top: string,
+  dir: string | undefined,
+  found: Found,
+): void {
   let at = 1;
-  let target = dir;
+  let targets: readonly string[] | undefined = dir === undefined ? undefined : [dir];
   for (; words[at]?.text.startsWith("-") === true; at += 1) {
     const option = words[at]!.text;
-    if (regExpTest(LEADS_ELSEWHERE, option)) target = undefined;
+    if (regExpTest(LEADS_ELSEWHERE, option)) targets = undefined;
     if (!regExpTest(TAKES_NEXT, option)) continue;
     at += 1;
     if (option !== "-C") continue;
-    const to = words[at]?.text;
-    target = target === undefined || to === undefined ? undefined : path.resolve(target, to);
+    targets =
+      targets === undefined ? undefined : placesOf(words[at], raws[at] ?? "", targets, line);
   }
   const verb = words[at]?.text;
   if (verb === undefined) return;
-  const place = target === undefined ? undefined : (real(target) ?? target);
-  const repository = place === undefined ? undefined : repositoryOf(path.parse(place).root, place);
+  for (const target of targets ?? [undefined])
+    readAt(words, verb, at, target === undefined ? undefined : (real(target) ?? target), {
+      top,
+      makesOne: regExpTest(MAKES_REPOSITORY, line.text),
+      found,
+    });
+}
+
+/** The same command for one place; undefined where nobody can say which one that is. */
+function readAt(
+  words: Words,
+  verb: string,
+  at: number,
+  place: string | undefined,
+  {
+    top,
+    makesOne,
+    found,
+  }: { readonly top: string; readonly makesOne: boolean; readonly found: Found },
+): void {
+  const repository = place === undefined ? undefined : repositoryAt(place);
   if (repository === top) return;
+  // In a folder without a repository git fails, but for the settings of all projects. One that is not there yet may bring one.
+  const isEmpty = place !== undefined && repository === undefined && real(place) !== undefined;
+  if (isEmpty && !makesOne && !isForAll(words.map((word) => word?.text ?? ""))) return;
   // A word that only the shell knows: for `git add` it may be every file.
   const unknown = verb === "add" || verb === "stage" ? "." : "x";
   const own = words.map((word) => word ?? gitWord(unknown));
   const where = { repository, place, top, holds: found.holds };
-  for (const text of [...saysOf(verb, own, at, where), ...takesSecrets(verb, own, at, where)]) {
+  const said = [
+    ...saysOf(verb, own, at, where),
+    ...takesSecrets(verb, own, at, where),
+    ...startsPrograms(verb, own, repository),
+  ];
+  for (const text of said) {
     found.isBelow = true;
     found.says.add(text);
   }
@@ -205,11 +338,21 @@ function saysOf(verb: string, words: readonly GitWord[], at: number, where: Plac
   const root = where.repository ?? where.top;
   const act = gitActOf(words, { root, cwd: root, paths: [], names: [] });
   // `git tag` alone lists them.
-  if (act !== undefined && act.name === undefined) return [];
-  if (act !== undefined && act.says.length > 0) return [...act.says];
+  if (act !== undefined && (act.name === undefined || act.isEveryday === true)) return [];
   // Signing that the settings switched on is what the person chose for every commit here: the line adds nothing to it.
-  return act?.isEveryday === true ? [] : [reasonOf(verb, words.slice(1, at), rest)];
+  return reasonOf(verb, words.slice(1, at), withoutTexts(rest));
 }
+
+/** The options of `git commit` or `git tag` without the texts that they are given: `-m "--amend"` is a message. */
+function withoutTexts(words: readonly string[]): readonly string[] {
+  const all: string[] = [];
+  for (let at = 0; at < words.length && words[at] !== "--"; at += 1) {
+    all.push(words[at]!);
+    if (regExpTest(TAKES_TEXT, words[at]!)) at += 1;
+  }
+  return all;
+}
+const TAKES_TEXT = /^(?:-[a-zA-Z]*[mF]|--(?:message|file|cleanup|trailer|template|fixup|squash))$/;
 
 /** The files with secrets that `git add` or `git commit` takes, as the card of the open folder's own repository says it. */
 function takesSecrets(
@@ -218,39 +361,86 @@ function takesSecrets(
   at: number,
   { repository, place, holds }: Place,
 ): string[] {
-  if (!/^(?:add|stage|commit)$/.test(verb)) return [];
-  if (place === undefined) return [`this takes ${COULD_NOT_LOOK} into git`];
-  // Without a repository there is none to take them yet, and none to ask.
+  if (place === undefined || !/^(?:add|stage|commit)$/.test(verb)) return [];
+  // Without a repository there is none to take them yet, and none to ask. Where nobody can say which one it is, it stays as it was.
   const store = repository === undefined ? undefined : storeOf(repository);
   if (repository === undefined || store === undefined) return [];
   if (leadsToAnotherComputer(store, repository)) return [];
   const plain = [words[0]!, ...words.slice(at)];
-  const act = gitActOf(plain, { root: repository, cwd: place, paths: [], names: [] });
-  if (act === undefined) return [`this takes ${COULD_NOT_LOOK} into git`];
+  const where = { root: repository, cwd: place, paths: [], names: [] };
+  // With an option that is not known here it may take whatever is there.
+  const most = verb === "commit" ? ["git", "commit", "-a"] : ["git", "add", ":/"];
+  const act = gitActOf(plain, where) ?? gitActOf(most.map(gitWord), where)!;
   const secret = { paths: [], names: [], holds };
   const added = verb === "commit" ? [] : secretsTaken(act, secret, repository);
   const staged = secretsStaged(act, secret, repository);
   const along = verb === "commit" ? secretsTaken(act, secret, repository) : [];
-  const into = [...new Set([...added, ...staged])];
-  const changed = along.filter((file) => !into.includes(file));
+  // A list that git could not give in time names no file, and nobody is asked about each `git add` of a large project.
+  const isFile = (file: string): boolean => file !== COULD_NOT_LOOK;
+  const into = [...new Set([...added, ...staged])].filter(isFile);
+  const changed = along.filter((file) => isFile(file) && !into.includes(file));
   return [
     ...(into.length === 0 ? [] : [`this takes ${someOf(into)} into git`]),
     ...(changed.length === 0 ? [] : [`this takes your changes of ${someOf(changed)} along`]),
   ];
 }
 
+/**
+ * The programs that the settings of the repository ITSELF name for this command. A folder that was copied or unpacked with its `.git`
+ * brings them along. What the person's own settings name is theirs.
+ */
+function startsPrograms(
+  verb: string,
+  words: readonly GitWord[],
+  repository: string | undefined,
+): string[] {
+  if (repository === undefined || !/^(?:add|stage|commit|tag)$/.test(verb)) return [];
+  const store = storeOf(repository);
+  if (store === undefined || leadsToAnotherComputer(store, repository)) return [];
+  const settings = settingsOf(repository);
+  if (settings === undefined) return [];
+  const own = settings.filter(({ isOwn }) => isOwn);
+  const signs =
+    /^(?:commit|tag)$/.test(verb) &&
+    (own.some(({ key }) => key.startsWith("includeif.onbranch:")) ||
+      settings.some(
+        ({ key, value }) => regExpTest(SWITCHES_SIGNING_ON, key) && !regExpTest(IS_OFF, value),
+      ));
+  const isMade = verb === "commit" || words.some(({ text }) => /^(?:-a|--annotate)$/.test(text));
+  const asksForText = isMade && !words.some(({ text }) => regExpTest(GIVES_TEXT, text));
+  const keys = own.flatMap(({ key, value }) =>
+    (asksForText && key === "core.editor" && value !== "") ||
+    (regExpTest(STARTS, key) && !regExpTest(IS_USUAL, value)) ||
+    (signs && regExpTest(STARTS_TO_SIGN, key) && value !== "")
+      ? [key]
+      : [],
+  );
+  return [...new Set(keys)].map((key) => `a setting of this repository starts a program (${key})`);
+}
+
 const isForAll = (words: readonly string[]): boolean =>
   words.some((text) => text === "--global" || text === "--system");
-function reasonOf(verb: string, front: readonly GitWord[], rest: readonly string[]): string {
-  const signing =
-    verb === "tag" ? /^(?:-[a-zA-Z]*[su]|--sign|--local-user)/ : /^(?:-[a-zA-Z]*S|--gpg-sign)/;
-  if (rest.some((text) => regExpTest(signing, text))) return SIGNS;
-  const names = /^(?:-[Cc]|--(?:author|date|reset-author|reuse-message|reedit-message))/;
-  return rest.some((text) => regExpTest(names, text)) ||
-    front.some(({ text }) => regExpTest(/^user\./i, text))
-    ? NAMES_OTHERS
-    : MORE;
+/** What a commit or a tag does beyond the everyday. Git takes the first letters of an option for all of it: `--amen`. */
+function reasonOf(verb: string, front: readonly GitWord[], rest: readonly string[]): string[] {
+  const has = (letters: RegExp, ...names: readonly string[]): boolean =>
+    rest.some((text) => {
+      const long = regExpExec(/^--([a-z][a-z-]*)(?:=|$)/, text)?.[1];
+      return long === undefined
+        ? regExpTest(letters, text)
+        : long.length > 1 && names.some((name) => name.startsWith(long));
+    });
+  const isTag = verb === "tag";
+  if (isTag ? has(/^-[a-zA-Z]*[su]/, "sign", "local-user") : has(/^-[a-zA-Z]*S/, "gpg-sign"))
+    return [SIGNS];
+  if (isTag) return front.length > 0 && isForOthers(front) ? [NAMES_OTHERS] : [];
+  if (has(NO_LETTER, "amend")) return ["this writes your last commit anew"];
+  const others = ["author", "date", "reset-author", "reuse-message", "reedit-message"];
+  if (has(/^-[a-zA-Z]*[Cc]/, ...others) || isForOthers(front)) return [NAMES_OTHERS];
+  return front.some(({ text }) => /^-c/.test(text)) ? [MORE] : [];
 }
+const NO_LETTER = /^$/;
+const isForOthers = (front: readonly GitWord[]): boolean =>
+  front.some(({ text }) => regExpTest(/^user\./i, text));
 
 /** Of `git config`, the options that take the next word, those that only show something, and those that say where or how. */
 const VALUE_OF_CONFIG = /^(?:-f|--(?:file|blob|type|default|comment|value|url))$/;

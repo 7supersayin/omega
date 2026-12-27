@@ -104,8 +104,31 @@ const EVERYDAY: readonly string[] = [
   "cd code && cd shop && git commit -am x",
   "git -C code/shop commit -am x",
   "git -C code/shop status",
+  "cd ~/code/shop && git add -A && git commit -m x",
+  'cd "$HOME/code/shop" && git commit -am x',
+  "cd ${HOME}/code/shop && git add .",
+  "git -C ~/code/shop commit -am x",
+  "D=code/shop; cd $D && git add -A",
+  "D=~/code/shop; cd $D && git add -A",
+  'D="$HOME/code/shop" && git -C "$D" commit -am x',
+  "cd code/shop && git commit -s -am x",
+  "cd code/shop && git commit -n -am x",
+  "cd code/shop && git commit --signoff --no-verify -am x",
+  "cd code/shop && git commit -am x --template=a.txt",
+  "cd code/shop && git commit -am x -v",
+  'cd code/shop && git commit -a -m "--amend -S"',
+  "cd code/shop && git tag -d v0",
+  "cd code/shop; cd src; cd -; git add -A",
+  "cd code/shop && for f in *.txt; do git add $f; done",
+  "cd code/shop && git ls-files -m | xargs git add",
+  "[ -d code/shop ] && cd code/shop && git add -A",
+  "cd code/shop && git add -p",
+  "cd code/shop || exit 1; git add -A",
   "cd code/shop && git config --show-origin --get user.name",
   'echo "git config core.editor vim"',
+  "git tag -s v1 -m x",
+  "git commit --amend -m x",
+  "git config user.name Bob",
 ];
 const MORE: readonly (readonly [line: string, says: string])[] = [
   ["git config core.hooksPath hooks", "changes the settings of git"],
@@ -131,6 +154,9 @@ const MORE: readonly (readonly [line: string, says: string])[] = [
   ["GIT_AUTHOR_NAME=Bob git commit -am x", "names another person"],
   ["export GIT_COMMITTER_DATE=2020-01-01; git commit -am x", "names another person"],
   ["git commit --amend --no-edit", "last commit anew"],
+  ["git commit --amen --no-edit", "last commit anew"],
+  ["git commit --auth=Bob -am x", "names another person"],
+  ["git commit --gpg -am x --template=a.txt", "signs with a key"],
   ["git commit --amend -m x", "last commit anew"],
   ["env git commit --amend -m x", "last commit anew"],
   ["git add -A && git commit --amend -m x", "last commit anew"],
@@ -197,7 +223,20 @@ describe("git in a folder below the open one", () => {
         "git -C code/shop add pkg/prod.env",
         "cd code/shop/pkg && git add .",
         "pushd code/shop && git add -A",
+        "pushd code/shop && cd src && popd && cd - && git add -A",
         'for d in code/shop; do git -C "$d" add -A; done',
+        "cd ~/code/shop && git add -A",
+        'cd "$HOME/code/shop" && git add -A && git commit -m x',
+        "cd ${HOME}/code/shop && git add .",
+        "git -C ~/code/shop add -A",
+        "D=code/shop; cd $D && git add -A",
+        'D=~/code/shop && git -C "$D" add -A',
+        'cd code/shop/src && cd "$(git rev-parse --show-toplevel)" && git add -A',
+        "cd code/shop && for f in pkg/*; do git add $f; done",
+        "cd code/shop && git ls-files -o | xargs git add",
+        "[ -d code/shop ] && cd code/shop && git add -A",
+        "cd code/shop && git add -p",
+        "cd code/shop || exit 1; git add -A",
       ])
         expect((await said(line)).says, line).not.toBe("runs");
       git("add", "-A");
@@ -244,10 +283,24 @@ describe("git in a folder below the open one", () => {
       "timeout 5 git -C code/shop commit --amend -m x",
       "echo code/shop | xargs -I{} git -C {} config core.pager x",
       "git config --global core.pager x",
+      "mkdir new && cd new && git init && git config core.pager x",
+      "cp -r code/shop copy && cd copy && git commit --amend -m x",
       "cd code/shop && git config -f .git/config core.editor x",
       "cd code/shop && GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=Bob git commit -am x",
     ])
       expect((await said(line)).says, line).not.toBe("runs");
+  });
+  it("has nothing to say where the place is known and nothing is there", () => {
+    const top = 'cd code/shop/src && cd "$(git rev-parse --show-toplevel)" && git add -A';
+    const more = [
+      'cd code/shop && git add -A && git commit -m "$(date)"',
+      "cd code/shop; cd -; git add -A",
+    ];
+    for (const line of [top, ...more])
+      expect(
+        gitBelow(["bash", "-lc", line], home, home, (file) => file.endsWith(".env")),
+        line,
+      ).toEqual([]);
   });
   it("has nothing to say about a long message", () => {
     const line = "cd code/shop && git commit -am \"$(cat <<'EOF'\nlong message --amend\nEOF\n)\"";
@@ -267,6 +320,69 @@ describe("git in a folder below the open one", () => {
     for (const line of ["git commit -am x", "git add -A && git commit -m x", "git tag v1"])
       expect((await said(`cd code/shop && ${line}`)).says, line).toBe("runs");
     expect((await said("cd code/shop && git commit -S -am x")).says).toBe("asks");
+  });
+  describe("a program that the repository's own settings name", () => {
+    const COMMIT = "cd code/shop && git commit -am x";
+    const says = async (line: string): Promise<string> => {
+      const { says: answer, why } = await said(line);
+      return answer === "asks" ? (why ?? "") : answer;
+    };
+    it.each(["gpg.program", "gpg.ssh.program", "gpg.x509.program", "gpg.ssh.defaultKeyCommand"])(
+      "%s asks once signing is switched on, in the repository or by the person",
+      { timeout: 30_000 },
+      async (key) => {
+        git("config", key, "./sign.sh");
+        expect(await says(COMMIT)).toBe("runs");
+        git("config", "commit.gpgsign", "true");
+        for (const line of [
+          COMMIT,
+          "git -C code/shop commit -am x",
+          "(cd code/shop && git commit -am x)",
+        ])
+          expect(await says(line), line).toContain(`starts a program (${key.toLowerCase()})`);
+        git("config", "--unset", "commit.gpgsign");
+        writeFileSync(
+          path.join(home, ".gitconfig"),
+          "[commit]\n\tgpgsign = true\n[tag]\n\tgpgsign = true\n",
+        );
+        expect(await says(COMMIT)).toContain("starts a program");
+        expect(await says("cd code/shop && git tag v1")).toContain("starts a program");
+        expect(await says("cd code/shop && git add -A")).toBe("runs");
+      },
+    );
+    it.each([
+      ["core.fsmonitor", "./watch.sh"],
+      ["filter.x.clean", "./clean.sh"],
+      ["filter.x.process", "./filter.sh"],
+      ["trailer.x.command", "./who.sh"],
+    ])("%s asks for add and commit", { timeout: 30_000 }, async (key, value) => {
+      git("config", key, value);
+      for (const line of ["cd code/shop && git add -A", COMMIT])
+        expect(await says(line), line).toContain(`starts a program (${key})`);
+    });
+    it("asks nothing where it is the person's own, or git's", { timeout: 30_000 }, async () => {
+      writeFileSync(
+        path.join(home, ".gitconfig"),
+        "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = gpg2\n[core]\n\tfsmonitor = ./mine.sh\n",
+      );
+      git("config", "commit.gpgsign", "true");
+      git("config", "core.fsmonitor", "true");
+      git("config", "filter.lfs.clean", "git-lfs clean -- %f");
+      git("config", "filter.lfs.process", "git-lfs filter-process");
+      for (const line of [COMMIT, "cd code/shop && git add -A && git commit -m x"])
+        expect(await says(line), line).toBe("runs");
+    });
+    it("core.editor asks where git would open it", { timeout: 30_000 }, async () => {
+      git("config", "core.editor", "./edit.sh");
+      expect(await says("cd code/shop && git commit -a")).toContain("(core.editor)");
+      expect(await says("cd code/shop && git tag -a v1")).toContain("(core.editor)");
+      for (const line of [COMMIT, "cd code/shop && git tag v1", "cd code/shop && git add -A"])
+        expect(await says(line), line).toBe("runs");
+    });
+    it("asks where a branch may bring such settings", { timeout: 30_000 }, async () => {
+      git("config", "includeIf.onbranch:n.path", "../sign.conf");
+      expect(await says(COMMIT)).toContain("starts a program");
+    });
   });
   it("is as before where nobody can answer", { timeout: 30_000 }, async () => {
     for (const line of ["git commit --amend -m x", "git config user.name Bob"])

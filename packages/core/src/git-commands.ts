@@ -166,7 +166,7 @@ const EVERYDAY: Readonly<Record<string, ReadonlySet<string>>> = Object.fromEntri
     branch: "quiet verbose no-track",
     checkout: "quiet b",
     commit:
-      "quiet verbose all only include message file signoff no-signoff no-verify verify edit no-edit no-gpg-sign cleanup allow-empty allow-empty-message dry-run short long porcelain status no-status trailer fixup squash",
+      "quiet verbose all only include message file s n e signoff no-signoff no-verify verify edit no-edit no-gpg-sign cleanup allow-empty allow-empty-message dry-run short long porcelain status no-status trailer fixup squash",
     switch: "quiet create",
     tag: "annotate no-sign message file cleanup create-reflog",
   }).map(([verb, names]) => [verb, new Set(names.split(" "))]),
