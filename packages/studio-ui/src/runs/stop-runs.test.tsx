@@ -93,6 +93,23 @@ describe("stopRuns", () => {
     );
   });
 
+  it("asks once when the refusal says what came of every run", async () => {
+    const cancelRuns = vi.fn(async (_: { readonly runIds: readonly string[] }) => {
+      throw new StudioClientError(409, "run_not_cancellable", "Run b is executing elsewhere.", {
+        status: "running",
+        cancelled: ["a", "c"],
+        skipped: ["d"],
+        failed: [{ runId: "b", message: "Run b is executing elsewhere." }],
+      });
+    });
+    const result = await stopRuns({ cancelRuns }, ["a", "b", "c", "d"]);
+    expect(cancelRuns).toHaveBeenCalledTimes(1);
+    expect([result.stopped, result.finished, [...result.failed.keys()]]).toEqual([2, 1, ["b"]]);
+    expect(stopResultWords(result)).toBe(
+      "Stopped 2 runs. 1 run had already ended. Couldn't stop 1 run: Run b is executing elsewhere.",
+    );
+  });
+
   it("does not go on where no run can be stopped by this caller", async () => {
     const server = new Server(new Map(ids(3).map((id) => [id, "refused-caller"])));
     const result = await stopRuns(server, ids(3));

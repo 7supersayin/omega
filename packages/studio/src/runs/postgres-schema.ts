@@ -14,6 +14,7 @@ import { RECEIPT_OUTBOX_MIGRATION } from "./postgres-receipt-outbox-schema.js";
 import { RECORDS_MIGRATION } from "./postgres-records-schema.js";
 import { RUN_EVALUATIONS_MIGRATION } from "./postgres-run-evaluations-schema.js";
 import { RUN_FEEDBACK_TABLE } from "./postgres-run-feedback.js";
+import { RUN_WISHES_TABLE } from "./run-wishes.js";
 import { ANNOTATION_QUEUE_TABLES } from "../annotation-queues/postgres-store.js";
 import { RUN_PROJECTS_MIGRATION } from "./postgres-run-projects.js";
 import { RUN_POLICIES_MIGRATION } from "./postgres-run-policies-schema.js";
@@ -151,6 +152,7 @@ export async function migratePostgresRunStore(pool: PostgresPool, schema: string
       await client.query(RUN_FEEDBACK_TABLE);
       await client.query(ANNOTATION_QUEUE_TABLES);
       await client.query(RUN_CHECKPOINTS_TABLE_SQL);
+      await client.query(RUN_WISHES_TABLE);
       await client.query("COMMIT");
     } catch (failure) {
       await client.query("ROLLBACK").catch(() => { broken = true; });

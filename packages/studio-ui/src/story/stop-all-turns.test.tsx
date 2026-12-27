@@ -94,4 +94,15 @@ describe("Stop all turns", () => {
     expect(changed).toHaveBeenCalled();
     expect(controls(h.tree, "stop-all-turns")).toHaveLength(1);
   });
+
+  it("a Stop all that could not stop every turn says how many it stopped and why the other goes on", async () => {
+    have("running", "queued", "running");
+    api.cancelRuns.mockRejectedValue(Object.assign(new Error("Run r3 is executing in another omega dev process (pid 7); cancel it there."),
+      { details: { cancelled: ["r1", "r2"], skipped: [], failed: [{ runId: "r3", message: "no" }] } }));
+    const h = mount();
+    click(h, "stop-all-turns");
+    await h.settle();
+    expect(text(h, "stop-all-problem")).toContain("Stopped 2 of 3. Run r3 is executing in another omega dev process (pid 7); cancel it there.<");
+    expect(changed).toHaveBeenCalled();
+  });
 });

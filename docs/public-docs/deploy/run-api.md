@@ -7,7 +7,7 @@ The captures below come from `omega serve` on loopback, with a bearer token read
 
 <details><summary>Source</summary>
 
-- Route table: `packages/studio/src/routes/runs.ts:473` (`POST /studio/v1/runs`) and `packages/studio/src/routes/runs.ts:492` (`POST /studio/v1/runs/{runId}/cancel`).
+- Route table: `packages/studio/src/routes/runs.ts:474` (`POST /studio/v1/runs`) and `packages/studio/src/routes/runs.ts:493` (`POST /studio/v1/runs/{runId}/cancel`).
 - Request parser: `packages/studio-protocol/src/thread.ts:507-555`; run request type: `packages/studio-protocol/src/thread.ts:381-443`; parser allowlist and policy keys: `packages/studio-protocol/src/thread.ts:519-524` and `packages/studio-protocol/src/stream-modes.ts:149`.
 - Run record type: `packages/studio-protocol/src/thread.ts:308-340`.
 
@@ -285,6 +285,14 @@ The cancel path does not branch on `workflow` against `agent`. The code treats t
 
 With `?wait=false` the server answers 202 with the run as it was when it was signalled, still `running`, plus a `studio-receipt-id` header. The run reaches `cancelled` afterwards; read it with `GET /studio/v1/runs/{runId}`.
 
+### A run another server executes
+
+Servers on one store (two `omega dev` in one folder, or several `omega serve` with the same `--run-store-url`) stop each other's runs. The server you ask writes the stop into the store, and the server that executes the run takes it within about a second and stops the run. You get the same answer as for a run of the server you asked, and the run names you as the one who stopped it.
+
+If that server is gone, the run ends as `cancelled` too: at once when both run on one machine, and with a run store URL when its lease ends, at most 30 seconds later. A server of an earlier release does not look for stops. The run then goes on, and you get 409 `run_not_cancellable` after 25 seconds (31 with a run store URL): `Run {id} is executing in another omega dev process (pid {pid}); cancel it there.` `action=rollback` is always refused this way, at once.
+
+`POST /studio/v1/runs/cancel` with several runs goes on when it cannot stop one of them. It then answers with that run's error, whose `details` lists the `cancelled`, `skipped` and `failed` runs. A rollback of several runs ends at the first run it cannot roll back.
+
 ### Cancel errors
 
 | Status | `code` | When | Captured body |
@@ -298,12 +306,12 @@ Cancelling a run that is already `cancelled` answers 200 with its record again a
 
 <details><summary>Source</summary>
 
-- Handler, query parsing, body drained, `wait=false` 202: `packages/studio/src/routes/runs.ts:243-273`.
+- Handler, query parsing, body drained, `wait=false` 202: `packages/studio/src/routes/runs.ts:243-274`.
 - `action` and `wait` parsing and defaults: `packages/studio-protocol/src/stream-modes.ts:265-289`.
-- Abort and wait for the step: `packages/studio/src/runs/cancel.ts:103-136`; the 30 second deadline and 503: `packages/studio/src/runs/cancel.ts:89` and `packages/studio/src/runs/cancel.ts:183-189`.
-- A run already `cancelled` returns without error: `packages/studio/src/runs/cancel.ts:143`; an ended run is 409: `packages/studio/src/runs/cancel.ts:148`; the end-before-cancel 409: `packages/studio/src/runs/cancel.ts:232`.
-- Rollback and entry-kind refusals: `packages/studio/src/runs/cancel.ts:204-210`; the rollback delete and tombstone: `packages/studio/src/runs/cancel.ts:313-321`.
-- Unknown run: 404 `not_found` from reading the run first, `packages/studio/src/runs/cancel.ts:218`.
+- Abort and wait for the step: `packages/studio/src/runs/cancel.ts:107-140`; the 30 second deadline and 503: `packages/studio/src/runs/cancel.ts:91` and `packages/studio/src/runs/cancel.ts:195-200`.
+- A run already `cancelled` returns without error: `packages/studio/src/runs/cancel.ts:152`; an ended run is 409: `packages/studio/src/runs/cancel.ts:157`; the end-before-cancel 409: `packages/studio/src/runs/cancel.ts:245`.
+- Rollback and entry-kind refusals: `packages/studio/src/runs/cancel.ts:216-222`; the rollback delete and tombstone: `packages/studio/src/runs/cancel.ts:326-334`.
+- Unknown run: 404 `not_found` from reading the run first, `packages/studio/src/runs/cancel.ts:230`.
 
 </details>
 
