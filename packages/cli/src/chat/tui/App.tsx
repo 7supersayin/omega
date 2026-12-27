@@ -2731,7 +2731,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           return;
         }
         const stateChange = changesTheState(status);
-        if (stateChange) flushStream();
+        if (stateChange || typeof status.statusLabel === "string") flushStream();
         if (typeof status.statusLabel === "string") {
           liveStreamStore.setStatusLabel(status.statusLabel);
         }
@@ -2780,11 +2780,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         const archiveBackground = todo !== undefined && previous?.background === true && !previous.steps.some(step => step.state === "running" || step.state === "pending");
         const nextTodo = todo !== undefined ? annotateTodoChanges(todo, previous?.background === true ? undefined : previous) : undefined;
         const todoChanged = nextTodo !== undefined && !sameTodoModel(previous, nextTodo);
-        if (activeChanged || archiveBackground || todoChanged) streamBatcher.flush();
-        if (activeChanged) {
-          societyTreeActiveRef.current = isActive;
-          dispatch({ type: "societyTree", tree });
-        }
+        societyTreeActiveRef.current = isActive;
+        streamBatcher.flush();
+        dispatch({ type: "societyTree", tree });
         if (archiveBackground && previous !== undefined) {
           dispatch({ type: "system", text: formatTodoArchiveLine(previous) });
           retireLiveTaskTreeTodo(controller, previous);

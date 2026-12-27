@@ -119,7 +119,7 @@ export class TeamLogWriter {
   private left?: { messages: number; steps: number; readonly usage: Map<string, Usage> };
   /** Set when a line could not be written: the disk is full, or the folder is not ours. Nothing is written after it. */
   failed = false;
-  private readonly redactionMemo = createRedactionMemo();
+  private redactionMemo = createRedactionMemo();
 
   constructor(
     private readonly place: TeamLogPlace,
@@ -133,7 +133,7 @@ export class TeamLogWriter {
     if (this.bytes > TEAM_BYTES && !this.keepsRoom(entry)) return;
     if (entry.k === "end") this.closeGap(entry.at);
     this.add(this.lineOf(entry));
-    if (entry.k === "end" || entry.k === "closed") this.flush();
+    if (entry.k === "end" || entry.k === "closed") { this.flush(); this.redactionMemo = createRedactionMemo(); }
   }
 
   /** Whether `entry` is written although the file is full: how somebody ended always is. */
@@ -256,6 +256,7 @@ export class TeamLogWriter {
 
   /** The chat is deleted: what was not written yet never is, and nothing comes after it. */
   discard(): void {
+    this.redactionMemo = createRedactionMemo();
     clearTimeout(this.timer);
     this.waiting.length = 0;
     this.failed = true;

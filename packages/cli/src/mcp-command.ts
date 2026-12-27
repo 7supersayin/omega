@@ -5,7 +5,7 @@ import path from "node:path";
 import type { McpClient } from "@omega/core";
 import type { McpProbeTarget } from "./chat/mcp-probe.js";
 import { connectHomeDir } from "./connect/store.js";
-import { defaultOpenBrowser } from "./auth-command.js";
+import { defaultOpenBrowser } from "./open-browser.js";
 import { forgetEarlierMcpServer, holdBackMcpServerChanges, recordEarlierMcpServers } from "./chat/mcp-earlier-servers.js";
 import { acceptMcpSurface, repinMcpSurfaceAfterApproval } from "./chat/mcp-surface.js";
 import { mergePluginMcpServers } from "./chat/plugin-mcp-servers.js";

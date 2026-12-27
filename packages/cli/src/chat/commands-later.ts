@@ -11,6 +11,19 @@ import type { ExternalPlatformSlashCommandInput } from "./external-platform-surf
 import type { ReadinessSlashCommandInput } from "./readiness-surface.js";
 import type { RealtimeSlashCommandInput } from "./realtime-surface.js";
 import type { WorkflowGuideSlashCommandInput } from "./workflow-guide-surface.js";
+import type { ConfigSafetySlashCommandInput } from "./config-surface.js";
+import type { ContextSlashCommandsInput, ContextTurnContext } from "./context-surface.js";
+import { bindLiveChatSession } from "./session-switch.js";
+import type { SessionLifecycleSlashCommandInput } from "./session-lifecycle-surface.js";
+import type { TeamSlashCommandInput, TeamSlashCommands } from "./team-surface.js";
+import type { DreamSlashCommandInput } from "./dream-slash-command.js";
+import type { EvalSlashCommandInput } from "./eval-surface.js";
+import type { EvolveSlashCommandInput } from "./evolve-slash-command.js";
+import type { LocalWorkflowSlashCommandsInput } from "./local-workflow-surface.js";
+import type { PromptWorkflowSlashCommandInput, PromptWorkflowSlashContext } from "./prompt-workflow-surface.js";
+import type { TourSlashCommandInput } from "./tour-surface.js";
+import type { WorkflowModeSlashCommandInput, WorkflowModeSlashContext } from "./workflow-mode-surface.js";
+import type { WorkflowRouteSlashCommandInput } from "./workflow-route-surface.js";
 
 type Listed = Omit<ChatSlashCommand<never>, "run" | "match">;
 
@@ -508,6 +521,417 @@ const WORKFLOW_GUIDE: Listed = {
   name: "/workflow",
   aliases: ["/recipe", "/first-task", "/acceptance"],
   summary: "show reproducible terminal workflow recipes - /workflow [context-diff|m1]",
+  acceptsArgs: true,
+  source: "builtin",
+};
+
+
+export function sessionLifecycleCommandsLater<Ctx>(
+  input: SessionLifecycleSlashCommandInput,
+): readonly ChatSlashCommand<Ctx>[] {
+  bindLiveChatSession(input.sessionStore, {
+    sessionId: input.sessionId,
+    recordId: input.sessionRecordId,
+  });
+  const load = async (): Promise<readonly ChatSlashCommand<Ctx>[]> =>
+    (await import("./session-lifecycle-surface.js")).createSessionLifecycleSlashCommands<Ctx>(input);
+  return SESSION_LIFECYCLE.map((listed) => later<Ctx>(listed, load));
+}
+
+export function teamCommandsLater<Ctx>(
+  input: TeamSlashCommandInput,
+): TeamSlashCommands<Ctx> {
+  const load = async (): Promise<readonly ChatSlashCommand<Ctx>[]> => {
+    const all = (await import("./team-surface.js")).createTeamSlashCommands<Ctx>(input);
+    return [...all.roster, all.delegate];
+  };
+  return {
+    roster: [later<Ctx>(TEAM_AGENTS, load), later<Ctx>(TEAM_SOCIETY, load)],
+    delegate: later<Ctx>(TEAM_DELEGATE, load),
+  };
+}
+
+export function contextCommandsLater<Ctx extends ContextTurnContext>(
+  input: ContextSlashCommandsInput,
+): readonly ChatSlashCommand<Ctx>[] {
+  const load = async (): Promise<readonly ChatSlashCommand<Ctx>[]> =>
+    (await import("./context-surface.js")).createContextSlashCommands<Ctx>(input);
+  return CONTEXT_COMMANDS.map((listed) => later<Ctx>(listed, load));
+}
+
+export function configSafetyCommandsLater<Ctx>(
+  input: ConfigSafetySlashCommandInput,
+): readonly ChatSlashCommand<Ctx>[] {
+  const load = async (): Promise<readonly ChatSlashCommand<Ctx>[]> =>
+    (await import("./config-surface.js")).createConfigSafetySlashCommands<Ctx>(input);
+  return CONFIG_SAFETY.map((listed) => later<Ctx>(listed, load));
+}
+
+const SESSION_LIFECYCLE: readonly Listed[] = [
+  {
+    name: "/fork",
+    summary: "go on in a chat of its own, with what was said so far - /fork [name] [turn]",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/archive",
+    summary: "archive/checkpoint this session transcript",
+    source: "builtin",
+  },
+  {
+    name: "/delete",
+    summary: "clear this session transcript - requires /delete confirm",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/resume",
+    aliases: ["/continue"],
+    summary:
+      "switch to a saved session by number (from /sessions, newest first) or id — new turns save there - /resume <n|session-id>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/history",
+    aliases: ["/transcript", "/search", "/find"],
+    summary:
+      "search or inspect this transcript - /history [query] · /history --all <query> searches every session",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/export",
+    summary: "export the current transcript - /export [file]",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/offload",
+    aliases: ["/cloud"],
+    summary:
+      "queue a task to run without a terminal (/cloud: in an E2B or Daytona sandbox); this version has no runner, so it stays queued — /offload <task> | /cloud <task> | confirm | list | review [id]",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+];
+
+const TEAM_AGENTS: Listed = {
+  name: "/agents",
+  summary: "agent/subagent roster, scopes, and delegation routes",
+  source: "builtin",
+};
+
+const TEAM_SOCIETY: Listed = {
+  name: "/society",
+  summary: "society/subagent capability surface and read-only team plans",
+  acceptsArgs: true,
+  source: "builtin",
+};
+
+const TEAM_DELEGATE: Listed = {
+  name: "/delegate",
+  summary: "hand a task to a focused sub-agent \u2014 /delegate <researcher|coder> <task>",
+  acceptsArgs: true,
+  source: "builtin",
+};
+
+const CONTEXT_COMMANDS: readonly Listed[] = [
+  {
+    name: "/context",
+    summary: "show current chat context snapshot",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/copy-context",
+    summary: "copy current chat context snapshot",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/add",
+    summary: "pin workspace file/dir into future turns \u2014 /add <path...>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/mention",
+    summary: "pin mentioned workspace file/dir as read-only context \u2014 /mention <path...>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/read-only",
+    aliases: ["/readonly"],
+    summary: "pin file/dir as read-only context \u2014 /read-only <path...>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/drop",
+    summary: "remove pinned context \u2014 /drop <path|all>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/map",
+    summary: "show workspace file + symbol map",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/map-refresh",
+    summary: "refresh and show workspace file + symbol map",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/load",
+    summary: "load a workspace file as the next prompt \u2014 /load <path>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/save",
+    summary: "save latest assistant reply \u2014 /save <path> [--force]",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/import",
+    summary:
+      "import a workspace file, or inspect Claude/Codex/AGENTS import setup - /import <path|status|claude|codex|agents>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+];
+
+const CONFIG_SAFETY: readonly Listed[] = [
+  {
+    name: "/config",
+    summary: "show effective non-secret chat config",
+    source: "builtin",
+    acceptsArgs: true,
+  },
+  {
+    name: "/settings",
+    summary: "show effective settings (alias of /config)",
+    source: "builtin",
+    acceptsArgs: true,
+  },
+  {
+    name: "/debug-config",
+    summary: "structured config/debug settings snapshot",
+    source: "builtin",
+    acceptsArgs: true,
+  },
+  {
+    name: "/language",
+    aliases: ["/lang", "/locale"],
+    summary: "choose the chat language — /language auto|en|es|fr|de|pt-BR|ja|zh-CN",
+    source: "builtin",
+    acceptsArgs: true,
+  },
+  {
+    name: "/permissions",
+    aliases: ["/allowed-tools"],
+    summary: "show sandbox, approval, and tool permission posture",
+    source: "builtin",
+  },
+  {
+    name: "/sandbox",
+    summary: "show active workspace sandbox status - /sandbox [status|on|off]",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+];
+
+
+export const dreamCommandLater = <Ctx>(input: DreamSlashCommandInput): ChatSlashCommand<Ctx> =>
+  later<Ctx>(DREAM, async () => [(await import("./dream-slash-command.js")).createDreamSlashCommand<Ctx>(input)]);
+
+export const evolveCommandLater = <Ctx>(input: EvolveSlashCommandInput): ChatSlashCommand<Ctx> =>
+  later<Ctx>(EVOLVE, async () => [(await import("./evolve-slash-command.js")).createEvolveSlashCommand<Ctx>(input)]);
+
+export function evalCommandsLater<Ctx>(input: EvalSlashCommandInput): readonly ChatSlashCommand<Ctx>[] {
+  return EVAL_COMMANDS.map((listed) =>
+    later<Ctx>(listed, async () => (await import("./eval-surface.js")).createEvalSlashCommands<Ctx>(input)),
+  );
+}
+
+export function tourCommandsLater<Ctx>(input: TourSlashCommandInput): readonly ChatSlashCommand<Ctx>[] {
+  return TOUR_COMMANDS.map((listed) =>
+    later<Ctx>(listed, async () => (await import("./tour-surface.js")).createTourSlashCommands<Ctx>(input)),
+  );
+}
+
+export function localWorkflowCommandsLater<Ctx>(
+  input: LocalWorkflowSlashCommandsInput,
+): readonly ChatSlashCommand<Ctx>[] {
+  const load = async (): Promise<readonly ChatSlashCommand<Ctx>[]> =>
+    (await import("./local-workflow-surface.js")).createLocalWorkflowSlashCommands<Ctx>(input);
+  return LOCAL_WORKFLOW.map((listed) => later<Ctx>(listed, load));
+}
+
+export function promptWorkflowCommandsLater<Ctx extends PromptWorkflowSlashContext>(
+  input: PromptWorkflowSlashCommandInput,
+): readonly ChatSlashCommand<Ctx>[] {
+  const load = async (): Promise<readonly ChatSlashCommand<Ctx>[]> =>
+    (await import("./prompt-workflow-surface.js")).createPromptWorkflowSlashCommands<Ctx>(input);
+  return PROMPT_WORKFLOW(input.independentReviewer !== undefined).map((listed) => later<Ctx>(listed, load));
+}
+
+export function workflowModeCommandsLater<Ctx extends WorkflowModeSlashContext>(
+  input: WorkflowModeSlashCommandInput,
+): readonly ChatSlashCommand<Ctx>[] {
+  const load = async (): Promise<readonly ChatSlashCommand<Ctx>[]> =>
+    (await import("./workflow-mode-surface.js")).createWorkflowModeSlashCommands<Ctx>(input);
+  return WORKFLOW_MODE.map((listed) => later<Ctx>(listed, load));
+}
+
+export const workflowRouteCommandLater = <Ctx>(
+  input: WorkflowRouteSlashCommandInput,
+): ChatSlashCommand<Ctx> =>
+  later<Ctx>(WORKFLOW_ROUTE, async () => [
+    (await import("./workflow-route-surface.js")).createWorkflowRouteSlashCommand<Ctx>(input),
+  ]);
+
+const DREAM: Listed = {
+  name: "/dream",
+  summary:
+    "run or preview a 4-phase memory sleep consolidation cycle (/dream [--dry-run|status|history|rollback <id>])",
+  acceptsArgs: true,
+  source: "builtin",
+};
+
+const EVOLVE: Listed = {
+  name: "/evolve",
+  summary:
+    "run or preview a governed self-improvement & living memory reconciliation cycle (/evolve [--dry-run|--apply|status])",
+  acceptsArgs: true,
+  source: "builtin",
+};
+
+const EVAL_COMMANDS: readonly Listed[] = [
+  {
+    name: "/eval",
+    summary: "score the last reply against a deterministic judge — /eval <contains|exact|regex> <text>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+];
+
+const TOUR_COMMANDS: readonly Listed[] = [
+  {
+    name: "/tour",
+    summary: "take a 2-minute guided tour of what omega can do — /tour [step]",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+];
+
+const LOCAL_WORKFLOW: readonly Listed[] = [
+  {
+    name: "/ls",
+    summary: "list files through the chat sandbox \u2014 /ls [path]",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/run",
+    summary: "run a governed shell command \u2014 /run <command>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/test",
+    summary: "run tests through the sandbox \u2014 /test [command]",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/lint",
+    summary: "run lint through the sandbox \u2014 /lint [command]",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/git",
+    summary: "run a governed git command \u2014 /git <args>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+];
+
+const PROMPT_WORKFLOW = (hasIndependent: boolean): readonly Listed[] => [
+  {
+    name: "/commit",
+    summary: "ask agent to prepare a governed git commit \u2014 /commit [message]",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/branch",
+    summary:
+      "ask the agent to create/switch a governed git branch \u2014 /branch <name> (to branch this conversation, use /fork)",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/review",
+    summary: hasIndependent
+      ? "code-review a diff \u2014 /review [--independent] [--rubric <file>] [--uncommitted|--staged|--base [ref]|--commit <ref>|scope]"
+      : "code-review a diff \u2014 /review [--uncommitted|--staged|--base [ref]|--commit <ref>|scope]",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/code-review",
+    summary: "code-review a diff \u2014 /code-review [--uncommitted|--staged|--base [ref]|--commit <ref>|scope]",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/security-review",
+    summary: "security-review a diff \u2014 /security-review [--uncommitted|--staged|--base [ref]|--commit <ref>|scope]",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/simplify",
+    summary: "simplify code with a governed cleanup workflow \u2014 /simplify [target]",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+];
+
+const WORKFLOW_MODE: readonly Listed[] = [
+  {
+    name: "/ask",
+    summary: "ask/read-only mode prompt \u2014 /ask <question>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/code",
+    summary: "implementation mode prompt \u2014 /code <task>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/architect",
+    summary: "architecture/planning prompt \u2014 /architect <problem>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+];
+
+const WORKFLOW_ROUTE: Listed = {
+  name: "/route",
+  aliases: ["/routing", "/workflow-mode", "/society-mode"],
+  summary: "inspect/override chat route - elastic|auto|direct|organism|society|last (also /society-mode)",
   acceptsArgs: true,
   source: "builtin",
 };

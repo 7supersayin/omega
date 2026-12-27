@@ -214,10 +214,7 @@ import {
   normalizeCompletionContract,
   type CompletionContractEvaluation
 } from "./runtime-completion-contract.js";
-import {
-  OMEGA_EXECUTED_SPEC_VERIFIER_AGENT_ID,
-  createExecutedAdversarialVerifier
-} from "./spec-grounded-verify.js";
+const OMEGA_EXECUTED_SPEC_VERIFIER_AGENT_ID = "omega-executed-spec-verifier" as const;
 import { ToolRegistry, annotationsToJson, type ToolErrorPolicy, type ToolMediaAdmissionLimits, type ToolRetryOptions } from "./tools.js";
 import { createRunToolMediaWindow, resolveToolMediaBudget } from "./tool-media-window.js";
 import { InMemoryTraceSink, traceEvent } from "./tracing.js";
@@ -4264,7 +4261,10 @@ export class OmegaRuntime {
                       return unavailableExecutedVerificationVerdict(executedVerificationIsolationPolicy);
                     }
                   }
-                : createExecutedAdversarialVerifier({
+                : {
+                    async verify(verifyInput) {
+                      const { createExecutedAdversarialVerifier } = await import("./spec-grounded-verify.js");
+                      return createExecutedAdversarialVerifier({
                     generate: async (messages) => {
                       const response = await generateViaStream(runProvider, {
                         agent: executedSpecVerifierAgent(agent),
@@ -4328,7 +4328,9 @@ export class OmegaRuntime {
                     ...(runAdversarialVerify.onError !== undefined
                       ? { onError: runAdversarialVerify.onError }
                       : {})
-                  })
+                  }).verify(verifyInput);
+                    }
+                  }
             }
           : {
               mode: "injected",

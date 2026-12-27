@@ -637,14 +637,14 @@ export class FileSubagentSessionStore implements SubagentSessionStore {
         throw error;
       }
     }
-    return (await this.readLockOwner())?.token === token;
+    return ownField(await this.readLockOwner(), "token") === token;
   }
 
   /** Signs a lock its maker left unsigned. The folder stays in place, so of several waiters and a slow maker only one can sign it. */
   private async takeOverUnsignedFileLock(token: string): Promise<boolean> {
     const owner = await this.readLockOwner();
     if (owner) {
-      return owner.token === token;
+      return ownField(owner, "token") === token;
     }
     try {
       if (Date.now() - (await stat(this.lockPath)).mtimeMs < SUBAGENT_STORE_LOCK_UNSIGNED_MS) {
@@ -713,7 +713,7 @@ export class FileSubagentSessionStore implements SubagentSessionStore {
       const raw = JSON.parse(await readFile(ownerPath, "utf8")) as unknown;
       const object = unknownObject(raw);
       const pid = numberValue(object?.pid);
-      const token = stringValue(object?.token);
+      const token = stringValue(ownField(object, "token"));
       return pid !== undefined ? { pid, ...(token !== undefined ? { token } : {}) } : undefined;
     } catch (error) {
       if (isNodeErrorCode(error, "ENOENT") || error instanceof SyntaxError) {

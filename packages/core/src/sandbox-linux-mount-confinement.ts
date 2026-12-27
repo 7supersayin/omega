@@ -194,6 +194,7 @@ function readPasswdHomesCache(): typeof passwdHomesCache {
   }
   if (passwdHomesCache?.stamp === stamp) return passwdHomesCache;
   const byUid = new Map<number, string[]>();
+  let passwdOk = false;
   try {
     for (const line of readFileSync("/etc/passwd", "utf8").split("\n")) {
       const fields = line.split(":");
@@ -209,11 +210,14 @@ function readPasswdHomesCache(): typeof passwdHomesCache {
         }
       }
     }
+    passwdOk = true;
   } catch { /* no passwd file */ }
   let ownAccountHome: string | undefined;
-  try { ownAccountHome = userInfo().homedir; } catch { /* no passwd entry */ }
-  passwdHomesCache = { stamp, byUid, ownAccountHome };
-  return passwdHomesCache;
+  let userInfoOk = false;
+  try { ownAccountHome = userInfo().homedir; userInfoOk = true; } catch { /* no passwd entry */ }
+  const entry = { stamp, byUid, ownAccountHome };
+  if (passwdOk && userInfoOk) passwdHomesCache = entry;
+  return entry;
 }
 
 /** The home directories of `uid`: its passwd entry's, and `$HOME` and the account's own when it is this process's uid. */

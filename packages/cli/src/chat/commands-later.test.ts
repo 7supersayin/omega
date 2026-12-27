@@ -1,7 +1,31 @@
 import { expect, it } from "vitest";
 import { createCapabilitySlashCommands } from "./capability-surface.js";
+import { createConfigSafetySlashCommands } from "./config-surface.js";
+import { createContextSlashCommands } from "./context-surface.js";
+import { createSessionLifecycleSlashCommands } from "./session-lifecycle-surface.js";
+import { createTeamSlashCommands } from "./team-surface.js";
+import { createDreamSlashCommand } from "./dream-slash-command.js";
+import { createEvalSlashCommands } from "./eval-surface.js";
+import { createEvolveSlashCommand } from "./evolve-slash-command.js";
+import { createLocalWorkflowSlashCommands } from "./local-workflow-surface.js";
+import { createPromptWorkflowSlashCommands } from "./prompt-workflow-surface.js";
+import { createTourSlashCommands } from "./tour-surface.js";
+import { createWorkflowModeSlashCommands } from "./workflow-mode-surface.js";
+import { createWorkflowRouteSlashCommand } from "./workflow-route-surface.js";
 import {
   capabilityCommandsLater,
+  configSafetyCommandsLater,
+  contextCommandsLater,
+  sessionLifecycleCommandsLater,
+  dreamCommandLater,
+  evalCommandsLater,
+  evolveCommandLater,
+  localWorkflowCommandsLater,
+  promptWorkflowCommandsLater,
+  teamCommandsLater,
+  tourCommandsLater,
+  workflowModeCommandsLater,
+  workflowRouteCommandLater,
   externalPlatformCommandsLater,
   readinessCommandsLater,
   realtimeCommandLater,
@@ -20,6 +44,9 @@ const words: string[] = [];
 const input = {
   json: false,
   io: { stdout: { write: (text: string) => words.push(text) } },
+  sessionStore: {},
+  sessionId: "test-session",
+  sessionRecordId: "test-record",
 } as never;
 /** A list as the chat shows it. A function counts by being there. */
 const shown = (commands: unknown): unknown =>
@@ -51,6 +78,30 @@ it("lists each command as its module does", () => {
   expect(shown(workflowsCommandLater(input))).toEqual(shown(createWorkflowsSlashCommand(input)));
   expect(shown(workflowGuideCommandLater(input))).toEqual(
     shown(createWorkflowGuideSlashCommand(input)),
+  );
+  expect(shown(sessionLifecycleCommandsLater(input))).toEqual(
+    shown(createSessionLifecycleSlashCommands(input)),
+  );
+  expect(shown(teamCommandsLater(input))).toEqual(shown(createTeamSlashCommands(input)));
+  expect(shown(contextCommandsLater(input))).toEqual(shown(createContextSlashCommands(input)));
+  expect(shown(configSafetyCommandsLater(input))).toEqual(
+    shown(createConfigSafetySlashCommands(input)),
+  );
+  expect(shown(dreamCommandLater(input))).toEqual(shown(createDreamSlashCommand(input)));
+  expect(shown(evolveCommandLater(input))).toEqual(shown(createEvolveSlashCommand(input)));
+  expect(shown(evalCommandsLater(input))).toEqual(shown(createEvalSlashCommands(input)));
+  expect(shown(tourCommandsLater(input))).toEqual(shown(createTourSlashCommands(input)));
+  expect(shown(localWorkflowCommandsLater(input))).toEqual(
+    shown(createLocalWorkflowSlashCommands(input)),
+  );
+  expect(shown(promptWorkflowCommandsLater(input))).toEqual(
+    shown(createPromptWorkflowSlashCommands(input)),
+  );
+  expect(shown(workflowModeCommandsLater(input))).toEqual(
+    shown(createWorkflowModeSlashCommands(input)),
+  );
+  expect(shown(workflowRouteCommandLater(input))).toEqual(
+    shown(createWorkflowRouteSlashCommand(input)),
   );
 });
 

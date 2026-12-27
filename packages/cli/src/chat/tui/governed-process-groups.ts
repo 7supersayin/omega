@@ -461,8 +461,10 @@ async function readLinuxProcSnapshotAsync(): Promise<GovernedProcessLifetimeRow[
     let stat: string;
     try {
       stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    } catch {
-      continue;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === "ENOENT" || code === "ESRCH") continue;
+      return undefined;
     }
     const open = stat.indexOf("(");
     const close = stat.lastIndexOf(")");

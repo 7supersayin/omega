@@ -1,3 +1,5 @@
+import { regExpReplace } from "../own-fields.js";
+
 /**
  * Keeps TrajectDB trajectory recall and episode recall personal, safe at prompt boundaries, and free
  * of internal harness check jargon. Internal verification bookkeeping (such as `missing-verification-signal`
@@ -32,13 +34,14 @@ export function filterUserFacingLessons(lessons: readonly string[]): string[] {
  * sequences into model prompts.
  */
 export function sanitizeRecallText(text: string): string {
-  return text
-    .replace(/[\r\n\t]+/gu, " ")
-    .replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "")
-    .replace(/</gu, "&lt;")
-    .replace(/>/gu, "&gt;")
-    .replace(/\s+/gu, " ")
-    .trim();
+  const withoutBreaks = regExpReplace(text, /[\r\n\t]+/gu, " ");
+  const withoutControls = regExpReplace(
+    withoutBreaks,
+    /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu,
+    "",
+  );
+  const escaped = withoutControls.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  return regExpReplace(escaped, /\s+/gu, " ").trim();
 }
 
 /**
