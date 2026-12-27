@@ -7255,6 +7255,16 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
 
   /** `/access on`: a screen reader reads the chat out. */
   const isRead = accessProfileIsOn({ motion: motionLevel, theme: themeName, skin: skinName });
+  const chatPictures = useChatPictures({
+    enabled: workspaceRoot !== undefined && remoteIdentity === undefined && !isRead,
+    env: env ?? process.env,
+    colorCapability,
+    isPlain: plain === true || isRead,
+    stdout,
+    theme,
+    window: { columns: cols, rows },
+    busy: state.status.busy,
+  });
   waysDown.current = { hasKeys: !overlayActive && slashQuestion === undefined && !isSearching, escStops: state.status.busy, hasMouse: chatHasMouse };
   const beginsOmegaHere = useMemo(() => !isRead && omegaIsNext(state.messages, (message) => !hasNoRow(message)), [state.messages, isRead]);
 
@@ -7270,7 +7280,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         recoverOnce
         {...(onRenderCrash !== undefined ? { onCrash: onRenderCrash } : {})}
       >
-        <KeepsPaste.Provider value={keepPaste}>
+        <KeepsPaste.Provider value={keepPaste}><ChatPictures.Provider value={chatPictures}>
         <Box ref={liveBudget.rootRef} flexDirection="column">
           {fullscreen ? null : (
             <Transcript
@@ -7294,7 +7304,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           ) : null}
           {teamPhase === "view" && boardHasBar ? <BottomRows draftStore={composerDraft} offersList={false} theme={theme} status={effectiveStatus} columns={cols} rows={1} motion={motionLevel} {...bottom} /> : null}
         </Box>
-        </KeepsPaste.Provider>
+        </ChatPictures.Provider></KeepsPaste.Provider>
       </TuiCrashBoundary>
     );
   }
@@ -7394,7 +7404,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   if (chatPhase === "between") {
     return (
       <TuiCrashBoundary recoverOnce {...(onRenderCrash !== undefined ? { onCrash: onRenderCrash } : {})}>
-        <KeepsPaste.Provider value={keepPaste}>
+        <KeepsPaste.Provider value={keepPaste}><ChatPictures.Provider value={chatPictures}>
         <Box ref={liveBudget.rootRef} flexDirection="column">
           {printed.current === undefined ? null : (
             <Transcript
@@ -7409,7 +7419,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
             />
           )}
         </Box>
-        </KeepsPaste.Provider>
+        </ChatPictures.Provider></KeepsPaste.Provider>
       </TuiCrashBoundary>
     );
   }
@@ -7443,7 +7453,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       recoverOnce
       {...(onRenderCrash !== undefined ? { onCrash: onRenderCrash } : {})}
     >
-      <KeepsPaste.Provider value={keepPaste}>
+      <KeepsPaste.Provider value={keepPaste}><ChatPictures.Provider value={chatPictures}>
       {/* R3 — full-screen app mode: a fixed-height root with a bounded auto-scroll transcript (justifyContent
           flex-end + overflow hidden clips the OLDEST and pins the newest at the bottom — the live region + composer
           + status stay pinned below). Default (scrollback) keeps the proven Ink <Static> native-scrollback transcript. */}
@@ -8875,7 +8885,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       />}
       </Box>{/* end of the chrome group below the live block */}
       </Box>
-      </KeepsPaste.Provider>
+      </ChatPictures.Provider></KeepsPaste.Provider>
     </TuiCrashBoundary>
   );
 }
@@ -9018,6 +9028,8 @@ import { VIM_KEYS } from "./vim-mode.js";
 import { StepsView, stepsRequest, type StepsRequest } from "./components/StepsView.js";
 import { useOverTheChat } from "./use-over-the-chat.js"; import { questionAbove, useQuestionUnderList } from "./use-question-under-list.js"; import { oneLine } from "./step-words.js"; import { YouRow } from "./components/surface/YouBlock.js";
 import { DiffView } from "./components/DiffView.js";
+import { ChatPictures } from "./components/Picture.js";
+import { useChatPictures } from "./inline-media.js";
 import { changesInWords, fitsWindow } from "./diff-rows.js";
 import { changesTheState, createStatusFrames } from "./status-frames.js";
 import { savedLine } from "./left-out-of-memory.js"; import { shortOnScreen } from "./resumed-transcript.js"; import { isClosingRow, textInRow } from "./terminal-row.js"; import { workBelowAnswer } from "./work-below-answer.js";

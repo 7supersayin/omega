@@ -6,6 +6,8 @@ import { Box, Text } from "ink";
 import { summarizeToolProgressGroup } from "../tool-progress.js";
 import type { TuiMessage, WithTheme } from "../types.js";
 import { Markdown } from "./Markdown.js";
+import { MessageMedia } from "./Picture.js";
+import { extractToolImagePaths, extractUserImagePaths } from "../inline-media.js";
 import { osc8Link, looksLikeDiff, summarizeDiff, diffFileStateLabel, prepareToolDiff, type DiffSummary, type DiffAnnotatedLine, type DiffFileState, type DiffFileSummary } from "../markdown-format.js";
 import { DiffLines } from "./DiffView.js"; import { CARD_SIDES, changedFiles, comparedInWords, diffRows, isWholeFile, plainRows, stateColor, type DiffRow } from "../diff-rows.js"; import { BETWEEN_PLACES, ChangedLine, Counts } from "./ChangedLine.js"; import { plural } from "../step-words.js";
 import { drawsNothing, oldFailure, screenFailure, screenToolDetail, screenToolLine, screenToolName, screenToolOutcome, type ScreenToolLine } from "../plain-screen.js";
@@ -242,10 +244,12 @@ function statusToolBoardTitle(name: string): string {
 }
 
 /** One call as one line without a box: what it does, how it ended, how long it took. */
-function ToolLine({ theme, tool, line }: WithTheme & { readonly tool: NonNullable<TuiMessage["tool"]>; readonly line: ScreenToolLine }) {
+function ToolLine({ theme, tool, line, columns }: WithTheme & { readonly tool: NonNullable<TuiMessage["tool"]>; readonly line: ScreenToolLine; readonly columns?: number }) {
   const state = cardState(tool), failed = state === "failed";
+  const media = useMemo(() => extractToolImagePaths(tool), [tool]);
+  const files = media.length > 0 ? fileFinder() : undefined;
   return (
-    <Box>
+    <Box flexDirection="column">
       <Text wrap="wrap">
         <Text color={failed ? theme.danger : state === "unclear" ? theme.warn : theme.success} bold>{failed ? "✗ " : state === "unclear" ? "· " : "✓ "}</Text>
         <Text color={theme.accent} bold>{screenToolName(tool.name)}</Text>
@@ -254,6 +258,7 @@ function ToolLine({ theme, tool, line }: WithTheme & { readonly tool: NonNullabl
         {tool.elapsedMs !== undefined ? <Text color={theme.dim}>{`  ${fmtElapsed(tool.elapsedMs)}`}</Text> : null}
         {tool.executionTarget !== undefined ? <Text color={theme.dim}>{` · on remote workspace ${tool.executionTarget}`}</Text> : null}
       </Text>
+      {media.length > 0 ? <MessageMedia theme={theme} refs={media} files={files} columns={columns ?? 80} indent={OUTPUT_INDENT} /> : null}
     </Box>
   );
 }
@@ -426,11 +431,20 @@ const needsRowBelowName = (message: TuiMessage): boolean =>
 export const MessageLine = memo(function MessageLine({ message: given, columns, beginsOmega = false, isLow = false, ...rest }: MessageLineProps) {
   const message = useMemo(() => unmarked(given), [given]);
   const saysWho = rest.saysWho === true;
-  if (message.role === "user") return (
-    <Box marginTop={1} flexDirection="column">
-      <YouBlock theme={rest.theme} columns={columns} text={message.text} time={timeSaid(message.at)} isLow={isLow} saysWho={saysWho} />
-    </Box>
-  );
+  if (message.role === "user") {
+    const media = extractUserImagePaths(message.text);
+    const files = media.length > 0 && !saysWho ? fileFinder() : undefined;
+    return (
+      <Box marginTop={1} flexDirection="column">
+        <YouBlock theme={rest.theme} columns={columns} text={message.text} time={timeSaid(message.at)} isLow={isLow} saysWho={saysWho} />
+        {media.length > 0 && files !== undefined ? (
+          <Box flexDirection="column" {...(columns === undefined ? {} : { width: columns })} {...wordMargins(columns)}>
+            <MessageMedia theme={rest.theme} refs={media} files={files} columns={insideMargins(columns ?? 80)} />
+          </Box>
+        ) : null}
+      </Box>
+    );
+  }
   // A chat that is read aloud says the name in words before every answer.
   const hasName = beginsOmega && !saysWho;
   const isOnSurface = hasName && (message.role === "system" ? noticeHasSurface(message, (rest.outputMax ?? TOOL_OUTPUT_MAX) > TOOL_OUTPUT_MAX) : message.role === "assistant" && /^\s*(?:```|~~~)/u.test(message.text) && (message.reasoning ?? "") === "");
@@ -554,7 +568,7 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
     const statusColor = failed ? theme.danger : refused || state === "unclear" ? theme.warn : theme.success;
     const verboseCard = outputMax > TOOL_OUTPUT_MAX;
     const line = verboseCard || refused ? undefined : screenToolLine(message.tool);
-    if (line !== undefined) return <ToolLine theme={theme} tool={message.tool} line={line} />;
+    if (line !== undefined) return <ToolLine theme={theme} tool={message.tool} line={line} {...(columns !== undefined ? { columns } : {})} />;
     const rawOutput = message.tool.output ?? "";
     // D — the FULL receipt when the controller condensed the body; the body itself otherwise (and for
     // every transcript written before `raw` existed, so resumed sessions render exactly as before).
@@ -693,6 +707,13 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
               ) : null}
             </>
           )}
+          {(() => {
+            const media = extractToolImagePaths(message.tool);
+            const files = media.length > 0 ? fileFinder() : undefined;
+            return media.length > 0 && files !== undefined ? (
+              <MessageMedia theme={theme} refs={media} files={files} columns={columns ?? 80} indent={OUTPUT_INDENT} />
+            ) : null;
+          })()}
         </Box>
       </Box>
     );

@@ -19,6 +19,7 @@ import type { AnswerLink } from "./answer-links.js";
 import { safeTuiText } from "./error-safety.js";
 import { openAsked, openFound, openWeb, type Note, type OpenSeams } from "./open-file.js";
 import { editorChosen, namesAnEditor } from "./editor-links.js";
+import { expandIterm2Pictures } from "./pictures-here.js";
 
 export interface ClickSeams extends OpenSeams {
   /** Where files are looked up; without it where the names of the answers are. */
@@ -134,7 +135,7 @@ function useOnlyTerminalAddresses(): void {
     const before = stdout.write;
     const write = ((text: unknown, ...more: never[]): boolean =>
       Reflect.apply(before, stdout, [
-        typeof text === "string" ? forTerminal(text) : text,
+        typeof text === "string" ? expandIterm2Pictures(forTerminal(text)) : text,
         ...more,
       ])) as typeof stdout.write;
     stdout.write = write;

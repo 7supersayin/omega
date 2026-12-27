@@ -14,11 +14,25 @@ const WORD_FROM = 16;
 /** What is known of the file of a picture: nothing, or that it is not there. */
 export type PictureFact = "gone" | undefined;
 
+/** File size in kB or MB (GUIDE.md W13: never raw B or KiB). */
+export function formatPictureSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 kB";
+  if (bytes < 10_000) return `${Math.max(0.1, Math.round(bytes / 100) / 10).toFixed(1)} kB`;
+  if (bytes < 1_000_000) return `${Math.round(bytes / 1_000)} kB`;
+  return `${(bytes / 1_000_000).toFixed(1)} MB`;
+}
+
+/** Crisp dimensions and optional file size, e.g. `1280×800 · 47 kB`. */
+export function pictureMeta(head: { readonly width: number; readonly height: number; readonly size?: number }): string {
+  const dims = `${head.width}×${head.height}`;
+  return head.size !== undefined && head.size > 0 ? `${dims} · ${formatPictureSize(head.size)}` : dims;
+}
+
 /**
  * A picture in one row of words, at most `width` cells: `Picture: Sales last week · out/sales.png`, or `There is no file out/sales.png.` when
  * somebody has looked and it is not there. The file keeps its start and its end. Both come from the model: they are only words here.
  */
-export function pictureRow(title: string, file: string, width: number, fact?: PictureFact): string {
+export function pictureRow(title: string, file: string, width: number, fact?: PictureFact, meta?: string): string {
   const room = Math.max(1, Math.floor(width));
   const written = pictureWords(file).trim();
   const data = /^data:[^,]*/iu.exec(written);
@@ -31,12 +45,20 @@ export function pictureRow(title: string, file: string, width: number, fact?: Pi
     if (space < BOTH_FROM) return cutToCells(`Not there: ${middleOut(where, room - 11)}`, room);
     return `${words}${middleOut(where, space)}.`;
   }
+  const tail = meta !== undefined && meta !== "" ? ` · ${pictureWords(meta).trim()}` : "";
+  const tailWidth = cellWidth(tail);
   const name = pictureWords(title).replace(/\s+/gu, " ").trim();
   const free = room - cellWidth("Picture:  · ");
-  if (name === "" || free < BOTH_FROM)
-    return `Picture: ${middleOut(where, room - cellWidth("Picture: "))}`;
-  const shown = cutToCells(name, Math.max(Math.floor(free / 2), free - cellWidth(where)));
-  return `Picture: ${shown} · ${middleOut(where, free - cellWidth(shown))}`;
+  if (name === "" || free < BOTH_FROM) {
+    const pathRoom = room - cellWidth("Picture: ");
+    if (tail !== "" && pathRoom - tailWidth >= BOTH_FROM)
+      return `Picture: ${middleOut(where, pathRoom - tailWidth)}${tail}`;
+    return `Picture: ${middleOut(where, pathRoom)}`;
+  }
+  const suffix = tail !== "" && free - tailWidth >= BOTH_FROM ? tail : "";
+  const bodyRoom = free - cellWidth(suffix);
+  const shown = cutToCells(name, Math.max(Math.floor(bodyRoom / 2), bodyRoom - cellWidth(where)));
+  return `Picture: ${shown} · ${middleOut(where, bodyRoom - cellWidth(shown))}${suffix}`;
 }
 
 /** Text without control signs and without signs that nobody sees or that turn it round, on one line. */

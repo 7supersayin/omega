@@ -12,7 +12,7 @@ import { bidiLtrText, bidiVisualText } from "../bidi.js";
 import { INLINE_MARKS_AND_LINKS, MARK_BEGINS } from "../inline-marks.js";
 import { foldCode } from "../live-viewport.js";
 import { rolesOf } from "../theme.js";
-import { fileOfAddress, isGone, webAddress, withFiles, type FindFile } from "../answer-files.js"; import { pictureRow } from "../picture-row.js";
+import { fileOfAddress, isGone, webAddress, withFiles, type FindFile } from "../answer-files.js"; import { pictureRow } from "../picture-row.js"; import { InlineMarkdownPicture } from "./Picture.js";
 import { ANSWER_TONES, CodeCard, codePieces, CodeWord, DrawnTableRow, FilledRow, type Marks, oneByOne, RowOfLine } from "./surface/AnswerParts.js";
 import { fillOf, InWords, usePlace, type Fill } from "./surface/place.js";
 import { tableLook } from "./surface/TableRow.js";
@@ -180,21 +180,30 @@ function renderInlineMath(ink: Ink, text: string): ReactNode {
  * its description and path, or that it is not there: nothing is opened for it by itself. The row of one that is there opens it with a click.
  */
 function renderWithPictures({ theme, on, files }: Ink, line: string, width: number, prose: (text: string) => ReactNode): ReactNode {
-  const addressOf = (source: string): string | undefined => {
-    const file = fileOfAddress(source);
-    return file === undefined ? undefined : files?.(file)?.href;
-  };
-  const segments = splitPictures(line, width, (title, written, room) => pictureRow(title, written, room, isGone(written, files) ? "gone" : undefined));
+  const titles: string[] = [];
+  const segments = splitPictures(line, width, (title, written, room) => {
+    titles.push(title);
+    return pictureRow(title, written, room, isGone(written, files) ? "gone" : undefined);
+  });
   if (segments === undefined) return prose(line);
+  let pictureIndex = 0;
   return (
     <Box flexDirection="column">
       {segments.map((segment, k) => {
         if (segment.kind === "text") return <Fragment key={k}>{prose(segment.text)}</Fragment>;
-        const href = addressOf(segment.source ?? "");
-        const row = bidiLtrText(segment.text);
-        return href === undefined
-          ? <Text key={k} color={toneColour(theme, "muted", on)} wrap="truncate-end">{row}</Text>
-          : <Text key={k} color={toneColour(theme, ANSWER_TONES.opens, on)} underline={!rolesOf(theme).hasColour} wrap="truncate-end">{osc8Link(row, href)}</Text>;
+        const title = titles[pictureIndex++] ?? "";
+        return (
+          <InlineMarkdownPicture
+            key={k}
+            theme={theme}
+            on={on}
+            files={files}
+            title={title}
+            source={segment.source ?? ""}
+            fallbackText={segment.text}
+            width={width}
+          />
+        );
       })}
     </Box>
   );
