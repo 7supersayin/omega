@@ -707,6 +707,7 @@ function safeTeamHandlers(handlers: TuiEventHandlers): Pick<TuiEventHandlers, "o
 
 /** What the run of a helper reports, with its texts cleaned; ids stay, they are only compared. */
 function safeTeamWatch(event: TeamWatchEvent): TeamWatchEvent {
+  if (event.kind === "job") return safeJob(event);
   if (event.kind === "forming" || event.kind === "forming-over" || event.kind === "tasks" || event.kind === "lane-turn") return event;
   if (event.kind === "lane") return { ...event, role: teamRow(teamText(event.role), TREE_ROW_CHARS), task: teamText(event.task) };
   if (event.kind === "lane-end") return { ...event, text: teamText(event.text) };
@@ -741,6 +742,26 @@ function withCleanNames(event: TeamWatchEvent): TeamWatchEvent {
   };
 }
 import type { TeamWatchEvent } from "../../society/member-watch.js";
+
+const safeRow = (text: string): string => teamRow(teamText(text), TREE_ROW_CHARS);
+
+/** The names of its steps come from a file, a script or the model; their ids are only compared. */
+function safeJob(event: Extract<TeamWatchEvent, { readonly kind: "job" }>): TeamWatchEvent {
+  const { name, about, stage, steps, end } = event;
+  return {
+    ...event,
+    ...(name === undefined ? {} : { name: safeRow(name) }),
+    ...(about === undefined ? {} : { about: safeRow(about) }),
+    ...(stage === undefined ? {} : { stage: safeRow(stage) }),
+    ...(end === undefined ? {} : { end: { ...end, text: safeRow(end.text) } }),
+    steps: steps.map((step) => ({
+      ...step,
+      ...(step.name === undefined ? {} : { name: safeRow(step.name) }),
+      ...(step.found === undefined ? {} : { found: safeRow(step.found) }),
+      ...(step.asks === undefined ? {} : { asks: { text: safeRow(step.asks.text), command: safeRow(step.asks.command) } }),
+    })),
+  };
+}
 
 /**
  * {@link safeTuiText} for a piece of an answer that is still being written: its layout stays. A piece can be a whole row of JSON, such as

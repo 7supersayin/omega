@@ -322,8 +322,12 @@ export function createLiveTaskTreeTodoReader(
     if (key !== currentKey) {
       currentKey = key;
       owned = new Set([...nodeIdsOf(record.receipt, "started", "nodeId").values()].filter((id): id is string => id !== undefined));
-      // Other lanes already present at first observation belong to earlier dispatches, even when
-      // their root text and node ids coincide. Only fresh continuation launches may join this tree.
+      // Lanes that stand before the first one of this dispatch belong to earlier ones, even when their root text and node
+      // ids coincide. One tool call can take the whole tree through before anybody looks: those behind the first one are its own.
+      const root = parseTaskTreeDispatchReceipt(record.receipt)?.task;
+      const first = lanes.findIndex(lane => owned.has(lane.id));
+      if (first !== -1 && root !== undefined)
+        for (const lane of lanes.slice(first)) if (lane.origin?.source === "dispatch_task_tree" && lane.origin.rootTask === root) owned.add(lane.id);
       seen = new Set(lanes.map(lane => lane.id));
     } else {
       const parsed = parseTaskTreeDispatchReceipt(record.receipt);

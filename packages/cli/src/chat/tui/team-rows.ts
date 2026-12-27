@@ -18,6 +18,7 @@ import {
   type WatchedHelper,
 } from "../../society/member-watch.js";
 import type { SocietyTree } from "../../society/contract.js";
+import { BoardJobs } from "./board-jobs.js";
 import { TeamFeed, type TeamMessage, type TeamParty } from "./team-feed.js";
 import { helperName, jobName, nameKey, roleOfId, taskName } from "./team-names.js";
 import { ownField } from "../../own-fields.js";
@@ -280,6 +281,10 @@ export class TeamBoardModel {
   planPays = false;
   /** Counts every change, so a drawing knows when it is old. */
   version = 0;
+  /** Its workflows, plans and scripts, with their steps. */
+  readonly jobs = new BoardJobs((what, name) =>
+    what === "plan" ? this.planName : this.jobCalled(name, "Script", true),
+  );
 
   private readonly groups = new Map<string, TeamGroup>();
   private readonly groupById = new Map<TeamParty, TeamGroup>();
@@ -386,6 +391,11 @@ export class TeamBoardModel {
 
   helper(id: TeamParty): TeamHelper | undefined {
     return this.helpers.get(id);
+  }
+
+  /** The announcement that a team came from. */
+  wayOf({ runId }: TeamGroup): string | undefined {
+    return this.runWays.get(runId)?.way;
   }
 
   /** Whether the helper of a run stands here. */
@@ -516,7 +526,14 @@ export class TeamBoardModel {
   /** What the runs of the helpers themselves report. */
   watch(event: TeamWatchEvent): void {
     this.version += 1;
+    if (event.kind === "job") {
+      this.jobs.tell(event);
+      if (event.end !== undefined)
+        this.closeWhenDone(event.at, event.end.how === "stopped" ? "stopped by you" : "ended");
+      return;
+    }
     if (event.kind === "forming") {
+      this.jobs.teamBegins(event.way, event.node, event.at);
       if (event.lane === undefined) this.formingAt ??= event.at;
       this.heardAt = Math.max(this.heardAt ?? 0, event.at);
       this.ways.push(event);
@@ -525,6 +542,7 @@ export class TeamBoardModel {
       return;
     }
     if (event.kind === "forming-over") {
+      this.jobs.teamOver(event.way);
       const at = this.ways.findIndex((one) => one.way === event.way);
       if (at === -1) {
         for (const [runId, way] of this.runWays)
@@ -567,11 +585,14 @@ export class TeamBoardModel {
         memberId: event.id,
         objective: event.task,
         role: event.role,
-        lane: event.id,
+        lane: event.within ?? event.id,
         called: event.name,
       });
       const row = this.newest.get(key);
-      if (row !== undefined) row.queued = true;
+      if (row !== undefined) {
+        row.queued = true;
+        this.jobs.joins(row, event);
+      }
       return;
     }
     if (event.kind === "lane-turn") {
@@ -687,6 +708,8 @@ export class TeamBoardModel {
 
   /** What the work right below Omega is called, from its first moment on. */
   private nameOfRoot(runId: string, about: string, job: LaneGroup | undefined): string {
+    const known = this.jobs.get(job?.id ?? "");
+    if (known !== undefined) return known.name;
     if (job?.kind === "plan") {
       this.planCalled ??= this.jobCalled(job.name ?? (this.byHand ? "" : this.job), "Plan");
       return this.planCalled;
@@ -797,6 +820,7 @@ export class TeamBoardModel {
       if (how === "stopped by you" && row.lane === undefined && row.reason === IT_WAS_STOPPED)
         row.reason = YOU_STOPPED;
     }
+    this.jobs.messageEnded(at, how);
     if (answer !== undefined && answer !== "") {
       this.answer = teamRow(firstSentence(answer), LINE_CHARS);
       const [, notice = ""] = /^\s*(_[^_\n]+_)[ \t]*\n/u.exec(answer) ?? [];
@@ -825,12 +849,13 @@ export class TeamBoardModel {
     delete this.omegaAsks;
     this.over ??= { at, how: "closed" };
     for (const row of this.helpers.values()) this.settle(row, at, "closed");
+    this.jobs.close(at);
     this.closeWhenDone(at, "closed");
   }
 
   /** The team ends with its last helper once the message is over. */
   private closeWhenDone(at: number, how: TeamEndHow): void {
-    if (this.over === undefined || this.endedAt !== undefined) return;
+    if (this.over === undefined || this.endedAt !== undefined || this.jobs.goOn) return;
     for (const row of this.helpers.values()) if (row.end === undefined) return;
     this.endedAt = Math.max(at, this.over.at);
     this.endedHow = how;
@@ -1194,7 +1219,7 @@ export class TeamBoardModel {
     // Its name was given when its part was told, and a background task is called by its task: neither ever gets another one.
     const told =
       partId === undefined ? undefined : this.runsTold.get(team.runId)?.parts.get(partId);
-    const isTask = lane === memberId;
+    const isTask = lane === memberId || called !== undefined;
     // Several of one role at the same moment: all of them are called by what they work on.
     const twins =
       !isTask &&

@@ -219,7 +219,7 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
     });
     const laneHooks = options.getSocietyTaskTreeHooks?.();
     const spend = options.getSessionSpend?.()?.society({ live: true, childPrefix: `task-tree:${input.node.id}` });
-    const teamOver = announceTeam(options.onTeamWatch, { ...teamForming(false, options.getSocietyMemberCopies?.()?.memberCopies === true), planned: true });
+    const teamOver = announceTeam(options.onTeamWatch, { ...teamForming(false, options.getSocietyMemberCopies?.()?.memberCopies === true), planned: true, node: input.node.id });
     const result = await runSocietyChatTurn({
       text: input.task,
       successCriteria: input.node.successCriteria,
@@ -282,6 +282,7 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
   };
   const runTaskTreeElastic = async (input: {
     readonly text: string;
+    readonly nodeId?: string;
     readonly maxMembers?: number;
     readonly maxConcurrent?: number;
   }) => {
@@ -304,7 +305,7 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
       try { void Promise.resolve(options.onSocietyTree?.(tree)).catch(() => undefined); } catch { /* presentation only */ }
     };
     const spend = options.getSessionSpend?.()?.society({ live: true, childPrefix: "task-tree:elastic" });
-    const teamOver = announceTeam(options.onTeamWatch, { ...teamForming(true), planned: true, ...(streamEvents !== undefined ? { runId: streamEvents.runId } : {}) });
+    const teamOver = announceTeam(options.onTeamWatch, { ...teamForming(true), planned: true, ...(input.nodeId !== undefined ? { node: input.nodeId } : {}), ...(streamEvents !== undefined ? { runId: streamEvents.runId } : {}) });
     const result = await runElasticSocietyChatTurn({
       text: input.text,
       provider: budgetedProvider,
@@ -350,11 +351,11 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
   const runTaskTreeDirect = async (input: {
     readonly task: string;
     readonly node: ChatTaskPlanNode;
-  }) => await runTaskTreeDirectWithProvider({
+  }) => (tellPlanStep(options.onTeamWatch, input.node, "working"), await runTaskTreeDirectWithProvider({
     provider: directLaneProvider(input.node),
     task: input.task,
     node: input.node,
-  });
+  }));
 
   let tools: readonly ToolDefinition[] = [];
   tools = [
@@ -486,7 +487,7 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
     }),
   ];
   const orchestration = options.orchestrationScripts;
-  const orchestrationRuns = orchestration?.enabled === true ? createOrchestrationRunRegistry() : undefined;
+  const orchestrationRuns = orchestration?.enabled === true ? createOrchestrationRunRegistry() : undefined; if (orchestrationRuns !== undefined) tellScripts(options.onTeamWatch, orchestrationRuns);
   if (orchestration?.enabled === true) {
     tools = [...tools, createOrchestrationScriptTool({
       getLauncher: (lanes) => backgroundRuntime === undefined ? undefined : createBackgroundLaneLauncher(backgroundRuntime, lanes),
@@ -539,6 +540,7 @@ export interface CreateChatAutonomyToolsOptions {
 }
 import { announceTeam, type TeamWatch } from "../society/member-watch.js";
 import { teamForming } from "../society/run-society.js";
+import { tellPlanStep, tellScripts } from "./workflow-job.js";
 import { isWithoutWords, TREE_STAYS_THERE } from "./words-of-chats.js"; import type { TaskTreeStatusDispatchResolver } from "./task-tree-status/types.js"; import type { TaskTreeReceiptSelector } from "./task-tree-receipts/types.js";
 
 // Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.

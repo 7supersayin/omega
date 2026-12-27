@@ -1101,7 +1101,8 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
         if (s.run === undefined && s.busy && s.side === undefined) begin();
         const { id, chars } = writing;
         const since = s.call?.id === id ? s.call.since : now();
-        s.call = { id, chars, since, what: writtenCall(writing.name, writing.file) };
+        const { parts } = writing;
+        s.call = { id, chars, since, what: writtenCall(writing.name, writing.file), ...(parts === undefined ? {} : { parts }) };
         s.heardAt = now();
       }
       changed();

@@ -42,6 +42,7 @@ import { commandAtStart, whyFailed } from "./run-tested.js";
 import type { ModelSigns } from "../held-request.js";
 import { stepName, stepPhrase } from "./step-names.js";
 import { hasOwnTime } from "./elapsed-words.js";
+import { namingWords, ONE_FOR_EACH } from "./parts-named.js";
 import {
   capital,
   cells,
@@ -584,6 +585,7 @@ export function createRunBlock(
       const what = isFirst ? "Nothing has come back yet" : `Nothing has come for ${silent}`;
       return oneOf([`${what}. Esc stops, then Up and Enter ask again`, `${what}. Esc stops`]);
     }
+    if (s.call?.parts !== undefined && s.running.size === 0) return ONE_FOR_EACH;
     if (s.running.size > 0 || s.written.chars > 0 || s.call !== undefined) return "";
     if (model()?.thinks === true && (thought?.text ?? "") !== "") return thought!.text;
     // Slow and dead must not look the same: this one is there.
@@ -629,11 +631,12 @@ export function createRunBlock(
 
   /** The call that is written, once that takes longer than a moment. */
   const callBeingWritten = (): WrittenCall | undefined =>
-    s.call !== undefined && s.call.what !== NEXT_STEP && now() - s.call.since >= LIVE_MS
+    s.call !== undefined && (s.call.what !== NEXT_STEP || s.call.parts !== undefined) && now() - s.call.since >= LIVE_MS
       ? s.call
       : undefined;
   /** `Writing index.html, 12,000 characters`: a long path gives way, the number does not. A command is short. */
-  const callWords = ({ what, chars }: WrittenCall, end: string): string => {
+  const callWords = ({ what, chars, parts }: WrittenCall, end: string): string => {
+    if (parts !== undefined) return namingWords({ parts, wished: s.facts.wished }, width() - cells(end));
     const much = chars === 0 || what === A_COMMAND ? "" : `, ${plural(chars, "character")}`;
     const room = width() - cells(`Writing ${much}${end}`);
     return `Writing ${fit(what, Math.max(4, room))}${much}`;

@@ -22,6 +22,8 @@ export interface TaskTreeElasticRunInput {
   readonly text: string;
   readonly maxMembers?: number;
   readonly maxConcurrent?: number;
+  /** The task of the plan that the team works on. */
+  readonly nodeId?: string;
 }
 
 export interface TaskTreeElasticRunResult {

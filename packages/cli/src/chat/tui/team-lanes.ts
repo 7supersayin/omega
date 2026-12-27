@@ -12,10 +12,20 @@ import {
 } from "../../society/member-watch.js";
 import type { ChatBackgroundTask } from "../background-tasks.js";
 import type { ChatTaskPlan } from "../task-tree-tool.js";
+import { tellPlanJob } from "../workflow-job.js";
 
 type Lane = Pick<
   ChatBackgroundTask,
-  "id" | "target" | "task" | "status" | "startedAt" | "result" | "error" | "origin" | "scriptLane"
+  | "id"
+  | "target"
+  | "task"
+  | "status"
+  | "startedAt"
+  | "result"
+  | "error"
+  | "origin"
+  | "scriptLane"
+  | "workflowRun"
 >;
 
 /** The script or the plan that has started a task; a task that stands for itself has none. */
@@ -44,11 +54,19 @@ export function tellPlan(tell: TeamWatch, plan: ChatTaskPlan): void {
   if (plan.mode !== "tree") return;
   const tasks = plan.nodes.filter(({ lane }) => lane !== "direct").length;
   tell({ kind: "tasks", at: Date.now(), runId: PLAN_RUN, tasks });
+  tellPlanJob(tell, plan);
 }
 
 /** Whose run it is, for everything that happens in the run of a background task. */
 export function laneHelper(task: Pick<Lane, "id" | "task" | "origin">): WatchedHelper {
   return { memberId: task.id, lane: task.id, task: jobOf(task) };
+}
+
+/** The step of the plan that it does, or what the script calls it. */
+function stepOf({ scriptLane, origin }: Pick<Lane, "scriptLane" | "origin">) {
+  if (scriptLane !== undefined)
+    return scriptLane.label === undefined ? {} : { name: scriptLane.label };
+  return origin === undefined ? {} : { node: origin.node.id, name: origin.node.title };
 }
 
 export class LaneReports {
@@ -61,6 +79,8 @@ export class LaneReports {
   ) {}
 
   began(task: Lane, by: "you" | "omega"): void {
+    // A saved workflow is a job with steps and no agent: its own run tells it (workflow-job.ts).
+    if (task.workflowRun !== undefined) return;
     this.open.add(task.id);
     const at = Date.parse(task.startedAt);
     const group = groupOf(task);
@@ -72,6 +92,7 @@ export class LaneReports {
       task: jobOf(task),
       by,
       ...(group !== undefined ? { group } : {}),
+      ...stepOf(task),
     });
   }
 

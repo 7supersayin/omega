@@ -2510,7 +2510,7 @@ export function createChatSlashComposition(
       // The runtime's own seams, with the task list read the same way the lane commands above read it, so a
       // runtime double without `getBackgroundTasks` still answers `/workflow-approve <id>` with `not_found`.
       backgroundRuntime: {
-        startExternalLane: (spec) => input.backgroundRuntime.startExternalLane(spec),
+        startExternalLane: (spec) => input.backgroundRuntime.startExternalLane(spec), ...(input.backgroundRuntime.showsJobs === true ? { showsJobs: true as const } : {}),
         getBackgroundTasks: () =>
           typeof input.backgroundRuntime.getBackgroundTasks === "function"
             ? input.backgroundRuntime.getBackgroundTasks()
