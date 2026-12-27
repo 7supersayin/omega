@@ -779,8 +779,8 @@ export async function runsRemoteCommand(args: readonly string[], stdout: (text: 
       return 0;
     }
     if (action === "cancel") {
-      // One POST, not retried: the body carries the reason when one is given, and Studio answers with the cancelled run.
-      // Wait past the server's 30 s cancel deadline (31 s across servers on a run store URL) so its 200, 409 or 503 reaches the caller.
+      // One POST, not retried: sends the optional reason and waits 45 s (past the server's 30 s cancel deadline,
+      // or 31 s across servers on a run store URL) so 200, 409 (with the server's owner message) or 503 reaches the caller.
       url.pathname = `${runPath}/cancel`;
       const answer = await named(() => request(url, token, { body: controlBody(controlReason), respondAsync: false, errorMessage: true, timeoutMs: 45_000 }),
         `Run ${id} has already ended, or it executes in another omega dev process (HTTP 409).`);

@@ -18,7 +18,11 @@ export function devCatchUp(): StreamCatchUp {
   const kept: StudioSseFrame[] = [];
   let replayed = false;
   return {
-    push: (frame) => { if (frame.event === "studio.replayed") replayed = true; else if (kept.push(frame) > 200) kept.shift(); },
+    push: (frame) => {
+      if (frame.event === "studio.replayed") { replayed = true; return; }
+      if (frame.id !== undefined && kept.some((k) => k.id === frame.id)) return;
+      if (kept.push(frame) > 200) kept.shift();
+    },
     frames: () => replayed ? [...kept, { id: undefined, event: "studio.replayed", data: "{}" }] : [...kept],
   };
 }

@@ -113,12 +113,35 @@ describe("shared /studio/v1/dev/stream across tabs", () => {
       { gen: 4, live: true },
     ]);
 
-    // Leader leaves: t2 takes leadership from lastEventId "3".
+    // Leader leaves: t2 takes leadership from lastEventId "3", and server sends only studio.replayed (no older history).
     t1.leave();
     await settle();
     expect(opened).toHaveLength(2);
     expect(opened[1]!.handlers.lastEventId).toBe("3");
+    opened[1]!.send(replayed);
+    await settle();
+
+    // A fourth tab (t4) joining AFTER handover still gets full catch-up history (1, 2, 3) from t2, not just studio.replayed!
+    const t4 = join();
+    await settle();
+    expect(opened).toHaveLength(2);
+    expect(t4.whole()).toBe(true);
+    expect(t4.seen).toEqual([
+      { gen: 2, live: false },
+      { gen: 3, live: false },
+      { gen: 4, live: false },
+    ]);
+
+    // Subsequent live reload from new leader reaches t2, t3, and t4 as live: true.
+    opened[1]!.send(reloadedFrame(4, 5));
+    await settle();
+    expect([t2.seen.at(-1), t3.seen.at(-1), t4.seen.at(-1)]).toEqual([
+      { gen: 5, live: true },
+      { gen: 5, live: true },
+      { gen: 5, live: true },
+    ]);
     t2.leave();
     t3.leave();
+    t4.leave();
   });
 });
