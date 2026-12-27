@@ -501,10 +501,14 @@ interface Columns {
   readonly state: number;
   readonly does: number;
 }
-function columnsIn(columns: number): Columns {
+function columnsIn(columns: number, longest: number): Columns {
   if (columns >= FROM_COLUMNS.wide) return { name: NAME_ROOM, kind: 21, state: 37, does: 50 };
+  // `Make the checkout` has no room in the usual column, and `Make` says nothing: then all rows of the picture stand further to the right.
+  if (longest > NAME_ROOM_NARROW && columns >= NAMES_FROM) return { name: NAME_ROOM, kind: undefined, state: 21, does: 33 };
   return { name: NAME_ROOM_NARROW, kind: undefined, state: 17, does: 29 };
 }
+/** Below this the state and the numbers need the room more than a name. */
+const NAMES_FROM = 60;
 const BELOW_BY = 2;
 /** Between what it does and how far it is. */
 const APART = 2;
@@ -542,13 +546,18 @@ const LOOSE_END = /(?:\s(?:a|an|and|as|at|by|for|from|in|into|of|on|or|that|the|
 const LEAST_ABOUT = 16;
 function doesInRoom({ does, isAbout }: AgentRow, room: number): string {
   const text = inRoom(does, room);
-  return isAbout === true && text !== does[0] && text.length < LEAST_ABOUT ? "" : text;
+  if (isAbout === true) return text !== does[0] && text.length < LEAST_ABOUT ? "" : text;
+  // One word of a sentence says nothing.
+  return does.includes(text) || text.includes(" ") ? text : "";
 }
 
-/** One row laid out for a window of so many columns, without the sign before it. */
-export function rowPieces(row: AgentRow, columns: number): readonly At[] {
+/** The longest name of a job in this picture. */
+export const longestName = (rows: readonly AgentRow[]): number => rows.reduce((most, { name, isBelow }) => (isBelow ? most : Math.max(most, cells(name))), 0);
+
+/** One row laid out for a window of so many columns, without the sign before it. `longest`: {@link longestName} of the picture. */
+export function rowPieces(row: AgentRow, columns: number, longest = 0): readonly At[] {
   const room = insideMargins(columns);
-  const at = columnsIn(columns);
+  const at = columnsIn(columns, longest);
   const indent = row.isBelow ? BELOW_BY : 0;
   const isMore = row.state === undefined;
   const name = fit(inRoom([row.name], at.name - indent) || row.name, at.name - indent);

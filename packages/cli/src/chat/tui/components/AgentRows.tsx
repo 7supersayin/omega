@@ -4,7 +4,7 @@
  */
 import { Box, type DOMElement } from "ink";
 import { memo, type RefObject, useSyncExternalStore } from "react";
-import { laidRow, rowPieces } from "../agent-rows.js";
+import { laidRow, longestName, rowPieces } from "../agent-rows.js";
 import type { MotionLevel } from "../motion.js";
 import type { RowsBelow } from "../rows-below.js";
 import type { RowLook } from "../team-table.js";
@@ -62,7 +62,7 @@ export const AgentRows = memo(function AgentRows({
       <LaidRows
         theme={theme}
         columns={columns}
-        rows={rows.map((row) => laidRow(rowPieces(row, columns)))}
+        rows={rows.map((row) => laidRow(rowPieces(row, columns, longestName(rows))))}
         looks={rows.map(({ id }) => (id === marked ? MARKED : BESIDE))}
       />
     </Box>

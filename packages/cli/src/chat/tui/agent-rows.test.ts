@@ -15,6 +15,7 @@ import {
   inRoom,
   laidRow,
   liveWords,
+  longestName,
   rowPieces,
   rowsKept,
   type RowsAsked,
@@ -32,8 +33,8 @@ const asked = (jobs: readonly Job[], most: number, more: Partial<RowsAsked> = {}
   hasRightSide: false,
   ...more,
 });
-const words = (row: AgentRow, columns: number): string =>
-  laidRow(rowPieces(row, columns))
+const words = (row: AgentRow, columns: number, longest = 0): string =>
+  laidRow(rowPieces(row, columns, longest))
     .map(({ text }) => text)
     .join("");
 const draw = (
@@ -176,6 +177,16 @@ describe("which rows stand there", () => {
       expect(agent).toMatch(
         /^ {2}security +needs you +Wants to open example\.com\/price-rules +12s$/u,
       );
+    }
+  });
+
+  it("keeps the name of a swarm whole at 80 and 60 columns, and what it does gives way", () => {
+    const jobs = scene("two swarms").jobs.map((job, at) => (at === 0 ? { ...job, name: "Make the checkout" } : job));
+    for (const columns of [80, 60]) {
+      const { rows } = chooseRows(asked(jobs, 3));
+      const lines = rows.map((row) => words(row, columns, longestName(rows)));
+      expect(lines[0]).toMatch(/^Make the checkout +4 working/u);
+      for (const line of lines) expect(cells(line)).toBeLessThanOrEqual(columns);
     }
   });
 
