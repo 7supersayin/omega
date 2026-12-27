@@ -201,7 +201,7 @@ export function summarizeToolResult(name: string, content: unknown, ok = true): 
     const told = (content.agents as { readonly tellThePerson?: unknown } | null | undefined)?.tellThePerson;
     const begun = content.started === true && typeof content.agents === "number" ? `${count(content.agents, "agent")} ${content.agents === 1 ? "has" : "have"} begun` : undefined;
     const msg = begun !== undefined ? begun : typeof told === "string" ? told : typeof content.message === "string" ? content.message : typeof content.summary === "string" ? content.summary : typeof content.status === "string" ? content.status : undefined;
-    if (msg !== undefined) return firstLine(msg, 60);
+    if (msg !== undefined) return firstLine(msg, msg === told ? 200 : 60);
     return content.ok === false ? "failed" : "done"; // never the raw object
   }
   if (typeof content === "string") {
