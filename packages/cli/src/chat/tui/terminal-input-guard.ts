@@ -727,7 +727,7 @@ export function installTerminalInputGuard(
       // It was no Esc: the reads go on as they came, a sequence that was cut in one piece.
       const whole = reads.length === 1 || isBegun(text) ? [text] : parts;
       for (const [at, part] of whole.entries()) {
-        if (at === 0) for (const piece of asInkGives(part)) deliverWhole(piece);
+        if (at === 0 && !isEscKey(part)) for (const piece of asInkGives(part)) deliverWhole(piece);
         else takeIn(part);
         if (rowBehindEsc() !== undefined) return void rowBehindEsc()!.reads.push(...whole.slice(at + 1));
       }
@@ -762,7 +762,7 @@ export function installTerminalInputGuard(
     if (read.startsWith(ESC) || read.includes("\u0007")) isAnswerOpen = false;
     if (isEnd) return deliverWhole(read);
     if (guard.paste.isOpen() || !read.startsWith(ESC) || !guard.isAsked()) return deliverWhole(read);
-    if (regExpTest(BEGINS_SEQUENCE, read)) {
+    if (regExpTest(BEGINS_SEQUENCE, read) || isBegun(read)) {
       waitBehindEsc([read], true);
       return true;
     }

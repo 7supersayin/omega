@@ -315,6 +315,24 @@ it("one more Esc behind the last question goes to the chat, which stops the work
   end();
 });
 
+it("an Esc of the newer codes that is cut itself is that Esc, wherever it was cut", async () => {
+  for (const escape of [`${ESC}[27u`, `${ESC}[27;129u`, `${ESC}[27;1;27~`])
+    for (let cut = 2; cut < escape.length; cut += 1)
+      for (const [behind, enter] of [
+        [BEHIND.Down, "\r"],
+        ["", "\r"],
+        ["\n", "\r"],
+        [`${ESC}OA`, "\r"],
+      ] as const)
+        for (const gapMs of [0, 4]) {
+          const { emitter, heard, end } = questions(2);
+          await send(emitter, [escape.slice(0, cut), escape.slice(cut) + behind, enter], gapMs);
+          await vi.advanceTimersByTimeAsync(1_000);
+          expect(heard, JSON.stringify([escape, cut, behind, gapMs])).toEqual([asHeard(escape)]);
+          end();
+        }
+});
+
 it("letting the Esc go is no Esc, and does not end the wait behind it", async () => {
   for (const locks of ["1", "129", "65"]) {
     const { emitter, heard, end } = questions(2);
