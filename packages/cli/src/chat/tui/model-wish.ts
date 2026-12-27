@@ -13,14 +13,18 @@ const MODELS = "(?:ai |language )?models?";
 const HERE = "(?: (?:for this chat|in this chat|here|now|please|instead|then))*";
 const END = "[ .!?…]*$";
 
-const WISHES: readonly RegExp[] = [
+const WISHES = [
   `${POLITE}${I_WANT}(?:please )?(?:${CHANGE}(?:${WHICH})?|${USE_ANOTHER})${MODELS}${HERE}${END}`,
   `${POLITE}(?:i (?:want|need) )?(?:an?other|a different|some other) ${MODELS}${HERE}${END}`,
   `${POLITE}(?:(?:show|list|see) (?:me )?|open )(?:the |all |your |my )?(?:list of )?(?:ai |language )?models${HERE}${END}`,
   `${POLITE}(?:which|what) (?:other )?models (?:can i (?:use|choose|pick)|are there|are available|do you have|does omega have)${HERE}${END}`,
-].map((form) => new RegExp(`^${form}`, "iu"));
+];
+/** Made for the first message, not at each start. */
+let wishes: readonly RegExp[] | undefined;
 
 export function wantsAnotherModel(message: string): boolean {
   const words = message.trim().replace(/[’`]/gu, "'").replace(/\s+/gu, " ");
-  return words.length <= 100 && WISHES.some((form) => form.test(words));
+  if (words.length > 100) return false;
+  wishes ??= WISHES.map((form) => new RegExp(`^${form}`, "iu"));
+  return wishes.some((form) => form.test(words));
 }

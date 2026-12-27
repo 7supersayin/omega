@@ -27,7 +27,7 @@
       "packages/cli/src/chat/tui/live-controller.ts:1224": [{ "text": "export const TUI_STARTUP_TIMEOUT_MS = 30_000;", "sha": "a4eb519e8a29" }],
       "packages/cli/src/chat/tui/live-controller.ts:1226": [{ "text": "export const TUI_MCP_STARTUP_WAIT_MS = 5_000;", "sha": "de5631ce2df0" }],
       "packages/cli/src/chat/tui/live-controller.ts:1228-1239": [{ "text": "function resolveTuiStartupTimeoutMs(", "sha": "12479a2bffb8" }],
-      "packages/cli/src/chat/tui/live-controller.ts:15201-15215": [{ "text": "/** A start with quick MCP servers says nothing about them; one that is still waiting after this long says so. */", "sha": "9d6c6072948f" }],
+      "packages/cli/src/chat/tui/live-controller.ts:15202-15216": [{ "text": "/** A start with quick MCP servers says nothing about them; one that is still waiting after this long says so. */", "sha": "9d6c6072948f" }],
       "packages/cli/src/chat/tui/live-controller.ts:4880-4897": [{ "text": "const onStartupTimeout = (): void => {", "sha": "9a6780772039" }],
       "packages/cli/src/chat/tui/live-controller.ts:4906-4917": [{ "text": "const loadStartupMcpTools: typeof loadChatMcpTools = async (servers, io, bridgeOptions) => {", "sha": "55bcb7546bb4" }],
       "packages/cli/src/chat/tui/live-controller.ts:5848": [{ "text": "fromLocalGate: approvalFromLocalGate(request),", "sha": "8bc785ac4c40" }],

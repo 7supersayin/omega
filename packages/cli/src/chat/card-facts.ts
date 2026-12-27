@@ -15,7 +15,7 @@ import { bringsOutsideText, isSettledResultsRow } from "./settled-lane-results.j
 import { typedWords } from "./steer-delivery.js";
 import { addressHoldsSecret } from "./web-fetch-egress-gate.js";
 import { contentToText } from "./utils.js";
-import { inOwnNetwork } from "./yes-kinds.js";
+import { inOwnNetwork, isSurelyOwn } from "./yes-kinds.js";
 
 /**
  * Sites with documentation and packages. What stands in their addresses is seen by the site alone, not by whoever wrote
@@ -748,6 +748,18 @@ export function ownNetworkHost(address: string): string | undefined {
   const host = one === undefined ? undefined : new URL(one).hostname;
   return host !== undefined && inOwnNetwork(host) ? host : undefined;
 }
+
+/** The same for what is open without a question: the whole host name or number decides. */
+export function isSurelyOwnAddress(address: string): boolean {
+  const host = ownNetworkHost(address);
+  return host !== undefined && isSurelyOwn(host);
+}
+
+/** Whether a page has sent the browser on to this computer or into the person's own network. */
+export const hasLedHome = (asked: string, opened: string): boolean =>
+  isSurelyOwnAddress(opened)
+    ? !isSurelyOwnAddress(asked)
+    : ownNetworkHost(opened) !== undefined && ownNetworkHost(asked) === undefined;
 
 /** Every text in the arguments of a call. */
 function* textsIn(value: unknown): Generator<string> {

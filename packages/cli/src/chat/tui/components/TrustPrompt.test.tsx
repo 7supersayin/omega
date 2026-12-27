@@ -215,6 +215,62 @@ describe("TrustPrompt render", () => {
     }
   }, 30_000);
 
+  it.each([
+    [80, 14, true], [60, 16, true], [40, 20, true], [40, 12, true], [34, 12, true], [30, 10, false], [24, 8, false],
+  ])("shows all of what the folder's own level does and of what a yes means, or waits for a larger window: %d columns, %d rows", async (columns, rows, isRoomy) => {
+    const level = "But this project sets by itself that Omega edits without asking.";
+    for (const loosens of [level, `${level} It has more that Omega uses after a yes: a file of commands, a place for worktrees and 4 more.`]) {
+      noAnswerBefore();
+      const onDecide = vi.fn<(choice: TrustPromptChoice) => void>();
+      const { stdin, lastFrame, unmount } = render(<TrustPrompt theme={defaultTuiTheme} ceremony={CEREMONY_PLAIN} columns={columns} rows={rows} onDecide={onDecide} loosens={loosens} level={level} opensOn="trusted" />);
+      await promptTakesEnter();
+      const frame = lastFrame() ?? "";
+      expect(frame.split("\n").length, frame).toBeLessThanOrEqual(rows);
+      stdin.write("\r");
+      await alone();
+      const saidYes = onDecide.mock.calls.some(([choice]) => choice.kind === "decide" && choice.decision === "trusted");
+      expect(saidYes, frame).toBe(isRoomy);
+      const read = flatten(frame);
+      expect(!saidYes || (read.includes(level) && read.includes(TRUST_MEANS.free.join(" "))), frame).toBe(true);
+      unmount();
+    }
+  });
+
+  it.each([[60, 20], [40, 18], [40, 12], [30, 10]])("keeps a yes that holds already, in a small window too: %d columns, %d rows", async (columns, rows) => {
+    const level = "But this project sets by itself that Omega edits without asking.";
+    const answers = [
+      { words: "Yes, use it too", decision: "trusted" as const },
+      { words: "Yes, but leave out what is new", decision: "trusted" as const, id: "leave-out" },
+      { words: "No, do not trust this folder", decision: "reduced" as const },
+    ];
+    for (const came of [{}, { answers, marks: "leave-out", leftOut: 'New in this project since you said yes, and left out: "a hook", when a chat starts (.omega/hooks.json).' }]) {
+      noAnswerBefore();
+      const onDecide = vi.fn<(choice: TrustPromptChoice) => void>();
+      const { stdin, lastFrame, unmount } = render(<TrustPrompt theme={defaultTuiTheme} ceremony={CEREMONY_PLAIN} columns={columns} rows={rows} onDecide={onDecide} loosens={level} level={level} current="Now: yes." opensOn="trusted" saved="trusted" {...came} />);
+      await promptTakesEnter();
+      const frame = lastFrame() ?? "";
+      stdin.write("\r");
+      await alone();
+      expect(onDecide.mock.calls.map(([choice]) => choice.kind === "decide" && choice.decision), frame).toEqual(["trusted"]);
+      unmount();
+    }
+  });
+
+  it("stays within its window with a long line about what the folder sets, also where no yes counts", async () => {
+    const level = "But this project sets by itself that Omega rarely asks.";
+    const loosens = `${level} It has more that Omega uses after a yes: a file of commands, a place for worktrees, a setup command for each new worktree and 4 more.`;
+    const tall: string[] = [];
+    for (const columns of [20, 24, 30, 40])
+      for (const rows of [18, 20, 22]) {
+        const { lastFrame, unmount } = render(<TrustPrompt theme={defaultTuiTheme} ceremony={CEREMONY_ESCALATED} columns={columns} rows={rows} onDecide={() => {}} loosens={loosens} level={level} opensOn="trusted" />);
+        await sleep(SETTLE);
+        const lines = (lastFrame() ?? "").split("\n").length;
+        if (lines > rows) tall.push(`${columns}x${rows}: ${lines}`);
+        unmount();
+      }
+    expect(tall).toEqual([]);
+  });
+
   it("where something came into a trusted folder later, yes in words means the answer that leaves it out, and a number the one it stands for", async () => {
     const answers = [
       { words: "Yes, use it", decision: "trusted" as const },

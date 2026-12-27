@@ -1589,7 +1589,7 @@ export async function createChatToolRuntime(options: CreateChatToolRuntimeOption
         const maxChars = browserOptions?.maxChars ?? 8_000;
         const openedUrl = Object.hasOwn(result, "url") && typeof result["url"] === "string" ? String(result["url"]) : url;
         // A page can send the browser on. One that ends on this computer or in the person's own network was not asked for: the text read without the browser stays.
-        if (ownNetworkHost(openedUrl) !== undefined && ownNetworkHost(url) === undefined) throw new Error("The page led to an address in the person's own network.");
+        if (hasLedHome(url, openedUrl)) throw new Error("The page led to an address in the person's own network.");
         const title = typeof result["title"] === "string" ? String(result["title"]) : openedUrl;
         return {
           url: openedUrl,
@@ -1873,7 +1873,7 @@ import { browserConsequentialConfirmer } from "./browser-approval-posture.js";
 import { browserCdpEndpointFromConfig, browserOriginPolicyFromConfig, browserPolicyOptions, type ChatBrowserOriginPolicy } from "./browser-origin-policy.js";
 import { isIsolatedLinuxContainer } from "./sandbox-policy.js";
 import { keepsPagesWithCaller, makeFetchedPageFolder } from "./fetched-page-save-consent.js";
-import { ownNetworkHost } from "./card-facts.js";
+import { hasLedHome } from "./card-facts.js";
 
 export interface CreateChatToolRuntimeOptions {
   /** True only when the operator explicitly requested full-access (`--dangerously-allow-all-tools`). */

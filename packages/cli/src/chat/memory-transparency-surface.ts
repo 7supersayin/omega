@@ -1644,6 +1644,7 @@ function formatForgetReceipt(input: {
     return [
       "",
       `  Nothing matching “${truncateText(input.query, 80)}” in remembered user-facts.`,
+      ...(input.leftLines ?? []).map((line) => `  ${line}`),
       ...namedUsers, ...chatsWithWordsLines(input.ofChats, input.query).map((line) => `  ${line}`),
       "  Try: /memory",
       ""

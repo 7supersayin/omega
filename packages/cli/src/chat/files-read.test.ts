@@ -22,11 +22,18 @@ import {
   createEditHistoryMiddleware,
   type ChatEditHistory,
 } from "./edit-history-recorder.js";
-import { FilesRead } from "./files-read.js";
+import { FilesReadInWindow } from "./files-read.js";
 import { ownWords } from "./recalled-facts.js";
 
 let shop: string;
-let filesRead: FilesRead;
+let filesRead: FilesReadInWindow;
+/** The chat that is open, and the one that the run names. */
+let open = "first";
+let asks = "first";
+const message = (chat: string, isFirst = false): void => {
+  open = asks = chat;
+  filesRead.messageBegins(isFirst);
+};
 let history: ChatEditHistory;
 let calls = 0;
 let clock = 1_700_000_000;
@@ -38,7 +45,8 @@ const save = (name: string, text: string): void => {
 };
 beforeEach(() => {
   shop = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-files-read-")));
-  filesRead = new FilesRead();
+  filesRead = new FilesReadInWindow(() => open);
+  message("first", true);
   const reply = beginReply(1, "look");
   history = { undoStack: [], redoStack: [], reply: () => reply, filesRead };
   for (const name of ["prices.json", "teams.txt", "other.txt"]) save(name, `${name} before\n`);
@@ -55,7 +63,10 @@ async function run(
 ) {
   const { first, last } = createEditHistoryMiddleware({ workspaceRoot: shop, history });
   const call: ToolCall = { id: `call-${(calls += 1)}`, name, arguments: args };
-  const context = { tool: { name, annotations: withBuiltInToolIdentity(name, {}) } } as never;
+  const context = {
+    sessionId: asks,
+    tool: { name, annotations: withBuiltInToolIdentity(name, {}) },
+  } as never;
   const tool = async (): Promise<ToolResult> => {
     act();
     return { id: call.id, name, ok, content: { ok } };
@@ -69,9 +80,9 @@ const write = (name: string, text: string) =>
   run("file_write", { path: name, content: text }, () => save(name, text));
 const edit = (name: string, text: string) =>
   run("edit_file", { path: name, oldString: "a", newString: "b" }, () => save(name, text));
-const row = (): string => filesRead.changedRow(shop);
+const row = (): string => filesRead.messageBegins(false).changedRow(shop);
 const named = (names: string): string =>
-  `Changed since you read them in this chat: ${names}. Read them again before you answer from them.\n\n`;
+  `Changed since you read them in this chat: ${names}. If your answer depends on them, read them again first; otherwise do not mention this.\n\n`;
 
 describe("the row about changed files", () => {
   it("names the files that changed or are gone since they were read, until they are read again", async () => {
@@ -121,10 +132,10 @@ describe("the row about changed files", () => {
     expect(row()).toBe(named("prices.json"));
   });
 
-  it("names nothing in another conversation, nothing outside the folder, and no failed read", async () => {
+  it("names nothing after the chat was emptied, nothing outside the folder, and no failed read", async () => {
     await read("prices.json");
     save("prices.json", "new\n");
-    filesRead.clear();
+    message("first", true);
     expect(row()).toBe("");
     const outside = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-files-elsewhere-")));
     writeFileSync(path.join(outside, "a.txt"), "a\n");
@@ -132,6 +143,71 @@ describe("the row about changed files", () => {
     rmSync(outside, { recursive: true });
     await run("file_read", { path: "teams.txt" }, () => {}, false);
     save("teams.txt", "new\n");
+    expect(row()).toBe("");
+  });
+
+  it("stays with the chat that read them, and is there when it is opened again", async () => {
+    await read("prices.json");
+    await write("made.txt", "made\n");
+    message("second");
+    save("prices.json", "new\n");
+    save("made.txt", "new\n");
+    expect(row()).toBe("");
+    await read("teams.txt");
+    save("teams.txt", "new\n");
+    expect(row()).toBe(named("teams.txt"));
+    message("first");
+    expect(row()).toBe(named("made.txt, prices.json"));
+    message("third");
+    filesRead.forget("first");
+    message("first");
+    expect(row()).toBe("");
+  });
+
+  it("notes a turn that goes on after another chat was opened in its own chat", async () => {
+    // One tool ran already, the other one begins now.
+    await run("file_read", { path: "prices.json" }, () => (open = "second"));
+    await run("file_write", { path: "teams.txt", content: "x" }, () => save("teams.txt", "x\n"));
+    // A run that the turn begins now names the chat that is open.
+    asks = "second";
+    await read("other.txt");
+    for (const name of ["prices.json", "teams.txt", "other.txt"]) save(name, "new\n");
+    message("second");
+    expect(row()).toBe("");
+    message("first");
+    expect(row()).toBe(named("teams.txt, prices.json"));
+  });
+
+  it("is gone with a deleted chat, also when its turn still runs", async () => {
+    await run("file_read", { path: "prices.json" }, () => filesRead.forget("first"));
+    await read("teams.txt");
+    save("prices.json", "new\n");
+    save("teams.txt", "new\n");
+    message("first");
+    expect(row()).toBe("");
+  });
+
+  it("is copied for a branch of the chat", async () => {
+    await read("prices.json");
+    open = "branch";
+    filesRead.branchedFrom("first");
+    message("branch");
+    save("prices.json", "new\n");
+    expect(row()).toBe(named("prices.json"));
+    await read("prices.json");
+    expect(row()).toBe("");
+    message("first");
+    expect(row()).toBe(named("prices.json"));
+  });
+
+  it("is kept for the 20 chats that were open last", async () => {
+    await read("prices.json");
+    save("prices.json", "new\n");
+    for (let index = 0; index < 19; index += 1) message(`chat ${index}`);
+    message("first");
+    expect(row()).toBe(named("prices.json"));
+    for (let index = 0; index < 20; index += 1) message(`other ${index}`);
+    message("first");
     expect(row()).toBe("");
   });
 
@@ -144,7 +220,7 @@ describe("the row about changed files", () => {
       save(name, "22\n");
     }
     expect(row()).toMatch(
-      /^Changed since you read them in this chat: a\/11\.txt, .*a\/2\.txt and 3 more\. Read/u,
+      /^Changed since you read them in this chat: a\/11\.txt, .*a\/2\.txt and 3 more\. If your/u,
     );
     await read("prices.json");
     for (let index = 0; index < 12; index += 1) await read(`a/${index}.txt`);
@@ -154,7 +230,7 @@ describe("the row about changed files", () => {
   it("looks at 200 files in no time", async () => {
     for (let index = 0; index < 220; index += 1) {
       save(`${index}.txt`, "1\n");
-      filesRead.note(at(`${index}.txt`));
+      filesRead.ofRun("first")!.note(at(`${index}.txt`));
     }
     const from = performance.now();
     expect(row()).toBe("");

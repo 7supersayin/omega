@@ -701,7 +701,7 @@ import {
   turnMadeProgress,
   usageTokenCount,
 } from "../stream-records.js";
-import { charsForSteps, createFailedTurnRecord, endedTurnRow, failedTurnMessage, nextWithFewerSteps, stepRows, withNext, withTurnSteps, type EndedTurnSteps } from "../turn-checkpoint.js"; import { onlyReadsOf } from "../finished-steps.js"; import { TURN_AT_LIMIT, TURN_LOST, TURN_STOPPED, withoutWorkList, cutText } from "../turn-work-done.js"; import { createUnfinishedTurn, STEPS_NOT_KEPT } from "../unfinished-turn.js"; import { keepsInterruptedTurn, lastTurnRows, turnToGoOn } from "../../chat-steering.js"; import { answerRow, dropAnsweredTurnWork, dropTurnWork, GOES_ON, hasSteps, historyWithTurnWork, roomFor, withoutTurnWork, turnWorkOf } from "../turn-work.js";
+import { charsForSteps, createFailedTurnRecord, endedTurnRow, failedTurnMessage, nextWithFewerSteps, stepRows, withNext, withTurnSteps, type EndedTurnSteps } from "../turn-checkpoint.js"; import { didBefore, onlyReadsOf } from "../finished-steps.js"; import { TURN_AT_LIMIT, TURN_LOST, TURN_STOPPED, withoutWorkList, cutText } from "../turn-work-done.js"; import { createUnfinishedTurn, STEPS_NOT_KEPT } from "../unfinished-turn.js"; import { keepsInterruptedTurn, lastTurnRows, turnToGoOn } from "../../chat-steering.js"; import { answerRow, dropAnsweredTurnWork, dropTurnWork, GOES_ON, hasSteps, historyWithTurnWork, roomFor, withoutTurnWork, turnWorkOf } from "../turn-work.js";
 import { assertChatSpendCapsUnset } from "../spend-cap-guard.js";
 import { CHAT_SUBAGENTS } from "../subagents.js";
 import {
@@ -3401,7 +3401,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   let uiSettledLen = 0;
   // `/rewind` runs in the backend chat. Its backup is in this store, so /redo asks here when no /undo is left to redo.
   let rewindCheckpoints: RewindCheckpointStore | undefined;
-  const structuredEditUndoStack: ChatEditDelta[] = [], filesRead = new FilesRead();
+  const structuredEditUndoStack: ChatEditDelta[] = [], filesRead = new FilesReadInWindow(() => currentSessionId());
   const structuredEditRedoStack: ChatEditDelta[] = [];
   /** The answer that is running, or that a command started: /undo takes all its file changes back at once. */
   let editReply: ChatEditReply = { turn: 1 }; let lastMessage: ChatEditReply | undefined; const messageReplies: ChatEditReply[] = [];
@@ -7260,7 +7260,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         });
         void liveLivingMemory.refreshDreamHistory();
 
-        const composition = createChatSlashComposition({ anotherChat: () => { wordsOfChats.anotherChat(); forgetEpisodes(omega.app.runtime.embodiment?.memory); }, chatOpened: wordsOfChats.chatOpened, onChatDeleted: () => { unfinishedTurn.wipe(); besideChat.forget(); for (const wipe of teamWipes) wipe(); }, forgetResults: (sessionId, deletedAt) => { settledLanes.forget(sessionId, deletedAt); jobsForModel.forget(sessionId, deletedAt); }, goalRun: goalLoop, getSocietyAuto: () => societyAutoMode, getHardBudget: () => tuiHardBudget,
+        const composition = createChatSlashComposition({ anotherChat: () => { wordsOfChats.anotherChat(); forgetEpisodes(omega.app.runtime.embodiment?.memory); }, chatOpened: wordsOfChats.chatOpened, chatBranched: (from) => filesRead.branchedFrom(from), onChatDeleted: () => { unfinishedTurn.wipe(); besideChat.forget(); for (const wipe of teamWipes) wipe(); }, forgetResults: (sessionId, deletedAt) => { filesRead.forget(sessionId); settledLanes.forget(sessionId, deletedAt); jobsForModel.forget(sessionId, deletedAt); }, goalRun: goalLoop, getSocietyAuto: () => societyAutoMode, getHardBudget: () => tuiHardBudget,
           args: options.args, cfgArgs, io: captureIo, promptIo: captureIo, json: false, isTty: true,
           // `/review --independent`: the fresh-context reviewer is not part of this build. The flag says so
           // and queues a normal review in this conversation. Its runner is ../independent-review-live.ts; to
@@ -7349,7 +7349,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           rsiEnabled: liveRsiEnabled, flagshipOrgans: omega.flagshipOrgans, forgeEnabled: omega.forgeEnabled, forgeTools: omega.forgeTools,
           preactionDeny: omega.preactionDeny, editUndoStack: structuredEditUndoStack, editRedoStack: structuredEditRedoStack,
           getEditStackSize: () => structuredEditUndoStack.length,
-          onClearEditUndoStack: () => { shellWriteTurns.length = 0; filesRead.clear(); },
+          onClearEditUndoStack: () => { shellWriteTurns.length = 0; },
           ...(omega.rewindCheckpoints !== undefined ? { rewindCheckpoints: omega.rewindCheckpoints } : {}),
           invalidateContextLedger: () => { contextLedger.invalidateReportedPromptTokens(); },
           onRewind: ({ remainingTurns, filesRestored }) => {
@@ -9353,9 +9353,10 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             } catch { /* recall is best-effort */ }
           }
           if (modelInput === asWritten && (wishes !== "" || fewSaved.length > 0)) { liveTurnFront = `${wishes}${fewSaved.length === 0 ? "" : recalledFactsBlock(fewSaved)}`; modelInput = `${liveTurnFront}${asWritten}`; } // "Thanks!" is not searched for, and a search can fail
-          if (history.every((message) => message === turnRow)) filesRead.clear();
-          const changedFiles = isOwn ? filesRead.changedRow(options.workspaceRoot) : ""; // the last of these rows, right before the message
-          if (changedFiles !== "") { liveTurnFront = `${modelInput.slice(0, modelInput.length - asWritten.length)}${changedFiles}`; modelInput = `${liveTurnFront}${asWritten}`; }
+          const filesOfChat = filesRead.messageBegins(history.every((message) => message === turnRow));
+          const changedFiles = isOwn ? filesOfChat.changedRow(options.workspaceRoot) : ""; // the last of these rows, right before the message
+          const whatWasDone = didBefore(history); // first of these rows
+          if (changedFiles !== "" || whatWasDone !== "") { liveTurnFront = `${whatWasDone}${modelInput.slice(0, modelInput.length - asWritten.length)}${changedFiles}`; modelInput = `${liveTurnFront}${asWritten}`; }
           liveChatBefore = strictTaskToolCap ? undefined : await chatBefore.lineFor(currentSessionId(), history.every((message) => message === turnRow), wordsOfChats, options.io.env ?? process.env, listSessionsFn);
           // Closed-loop pre-turn trajectory recall (TrajectDB / local JSONL store, bounded <= 1,500 chars).
           // Injected as turn system instructions (never mutating user prompt text or history).
@@ -12965,7 +12966,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         turn = countTurns(history);
         return { ok: false, reason: persisted.warning ?? "the edited branch could not be saved; the original branch is still intact." };
       }
-      switchLiveChatSession(store, { sessionId: fork.sessionId, recordId: fork.durableRunId }); chatAnswersFn(fork.durableRunId);
+      switchLiveChatSession(store, { sessionId: fork.sessionId, recordId: fork.durableRunId }); filesRead.branchedFrom(live.sessionId); chatAnswersFn(fork.durableRunId);
       handlers?.onTranscriptLoad?.(resumedTranscriptMessages(history));
       handlers?.onStatus({ turn });
       return { ok: true, text };
@@ -15366,7 +15367,7 @@ import { checkSignIn, commandSignInRefusal, permittedInUse, signInAllowedCandida
 import { resolveLaunchReasoningEffort } from "../atif-trajectory.js";
 import { leftSavedProviderLine, leftSignInLine, signInElsewhereLine } from "../saved-payer.js";
 import { leaveTroubledVendor, VendorTrouble } from "./leave-troubled-vendor.js"; import { automaticPin, isChosenStart, typedBackend } from "../kept-backend.js";
-import { namedUserRecordsLine, withChatUserBrain, withChatUserMemory } from "../chat-user-memory.js"; import { withRankedRecall } from "../ranked-recall.js"; import { FilesRead } from "../files-read.js"; import { withOwnWordsOnly } from "../own-words-memory.js"; import { brainWithoutDeletedChats, forgetsTurnsOfDeletedChats, memoryWorkBegins, pastTurnsWithoutDeletedChats, withoutDeletedChats } from "../deleted-chat-memory.js"; import { PLAYBOOKS_HEADING, lastingWishesBlock, recalledFactsBlock, textToSearchWith, withoutFront } from "../recalled-facts.js"; import { FACTS_BEFORE_A_MESSAGE, searchFactsOfTurn, turnRecallQuery } from "../turn-recall-query.js"; import { asksAboutThePerson, FACTS_ABOUT_THE_PERSON } from "../about-the-person.js";
+import { namedUserRecordsLine, withChatUserBrain, withChatUserMemory } from "../chat-user-memory.js"; import { withRankedRecall } from "../ranked-recall.js"; import { FilesReadInWindow } from "../files-read.js"; import { withOwnWordsOnly } from "../own-words-memory.js"; import { brainWithoutDeletedChats, forgetsTurnsOfDeletedChats, memoryWorkBegins, pastTurnsWithoutDeletedChats, withoutDeletedChats } from "../deleted-chat-memory.js"; import { PLAYBOOKS_HEADING, lastingWishesBlock, recalledFactsBlock, textToSearchWith, withoutFront } from "../recalled-facts.js"; import { FACTS_BEFORE_A_MESSAGE, searchFactsOfTurn, turnRecallQuery } from "../turn-recall-query.js"; import { asksAboutThePerson, FACTS_ABOUT_THE_PERSON } from "../about-the-person.js";
 import { countForgetMatchesOfNamedUsers } from "../memory-operator.js";
 import { signInFailureLine } from "../../connect/sign-in-failure-words.js";
 import { keyNotCheckedNote } from "../../providers/live-key-check.js";

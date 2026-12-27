@@ -217,6 +217,22 @@ describe("typed /resume and /rewind keep the visible transcript in step with the
     expect(controller.dispatched).toEqual(["/resume s-old"]);
   });
 
+  it("a click on a chat in the list switches in the same way", async () => {
+    const controller = scriptedController({
+      sessions: [
+        { id: "s-now", turns: 1, createdAt: "2026-09-23T10:00:00Z", current: true },
+        { id: "s-old", turns: 2, createdAt: "2026-09-22T10:00:00Z", current: false }
+      ]
+    });
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={140} />);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
+    await submitLine(stdin, lastFrame, "/resume");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Open a saved chat"));
+    await settleInkInput();
+    stdin.write("\x1b[<0;5;3M");
+    await vi.waitFor(() => expect(controller.dispatched).toEqual(["/resume s-old"]));
+  });
+
   it("/resume shows the chat when it is the open one, and leaves the screen as it is when it stays closed", async () => {
     const store = {};
     bindLiveChatSession(store, { sessionId: "s-now", recordId: "r-now" });

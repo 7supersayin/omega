@@ -40,6 +40,8 @@ export interface FolderBrings {
   readonly mayMarkYes: boolean;
   /** One line about a setting of the folder that loosens Omega's questions. */
   readonly loosens?: string;
+  /** The part of it that says what the folder's own permission mode does: a yes counts only where all of it is shown. */
+  readonly level?: string;
 }
 
 const READING: FolderBrings = { state: "reading", mayMarkYes: false };
@@ -83,6 +85,7 @@ export function useFolderBrings(ceremony: TrustCeremonyModel | undefined, env: N
           review,
           mayMarkYes: !isLate && !ceremony.escalation.escalated && yesMayBeMarked(ceremony.directory, inventory, env),
           ...(says.length > 0 ? { loosens: says.join(" ") } : {}),
+          ...(level !== undefined ? { level: says[0]! } : {}),
         });
       })
       .catch(() => {

@@ -81,7 +81,7 @@ describe.each<[string, Person, Person]>([
     expect(answer).toMatchObject({ ok: true, playbooksErased: 1 });
     expect(asked.indexOf(made)).toBeGreaterThanOrEqual(0);
     expect(asked.indexOf(made)).toBeLessThan(asked.indexOf(mine));
-    expect(JSON.stringify(answer)).not.toContain("9902");
+    expect(JSON.stringify(answer)).not.toMatch(/green|code[ -]9902/); // a random sum can hold the digits alone
     const left = (await stored()).map(({ content }) => content).join("\n");
     expect(left).not.toContain("4417");
     expect(left).toContain("9902");

@@ -12,6 +12,7 @@ import {
 } from "@omega/core";
 import { heldSecretValuesNow, stringifyRedacted } from "../connect/known-secret-values.js";
 import { ownField, regExpTest } from "../own-fields.js";
+import { DID_BEFORE, omegaWrote } from "./request-lines.js";
 
 /** Core reads this key (context-dropped-digest.ts); finished-steps.test.ts holds the two spellings together. */
 export const FINISHED_STEPS_METADATA_KEY = "omegaFinishedSteps";
@@ -286,10 +287,10 @@ function shortArguments(given: JsonObject): JsonObject {
 export const withFinishedSteps = (row: Message, steps: FinishedSteps | undefined): Message =>
   steps === undefined
     ? row
-    : {
+    : didAsWell(row, {
         ...row,
         metadata: { ...row.metadata, [FINISHED_STEPS_METADATA_KEY]: steps as unknown as JsonValue },
-      };
+      });
 
 export function finishedStepsIn(row: Message): FinishedSteps | undefined {
   return row.metadata === undefined
@@ -422,4 +423,135 @@ export function restoredFinishedSteps(
       : { older: Object.fromEntries(counted) as Record<string, number> }),
     ...(typeof ranAt === "string" ? { ranAt } : {}),
   };
+}
+
+/*
+ * That something was done at all. The conversation has the answer "I ran it, the test passes" and no trace of the call, and a model that
+ * is told to claim nothing without evidence took its own true report back. So the next requests say which tools ran for the messages
+ * before and how they ended: names only, no command, no file and no result.
+ */
+
+/** So many messages and so many tools of one message are told, the newest ones. */
+const MOST_TOLD = 10;
+const MOST_TOOLS_TOLD = 8;
+/** They look for a tool or keep the model's own list: nothing that a person was told of. */
+const NOT_TOLD = new Set(["tool_search", "todo_write", "update_plan"]);
+/** What one of them could not write, another one can have written. */
+const WRITES = new Set([
+  ...["write", "edit", "file_write", "edit_file", "file_edit", "multi_edit", "apply_patch"],
+]);
+
+/** By the row of the answer, a line for each message that it stands for. Only in memory: it is in no saved chat and in no trace. */
+const didBy = new WeakMap<Message, readonly string[]>();
+
+function didAsWell(from: Message, to: Message): Message {
+  const lines = didBy.get(from);
+  if (lines !== undefined) didBy.set(to, lines);
+  return to;
+}
+
+const NOT_SEEN = "not known how it ended";
+/** The first line of what a command gave back, where the model reads it as a text and not as fields (`--no-tui`). */
+const EXIT_LINE = /^exitCode=(-?\d+)( timedOut=true)?(?:\n|$)/u;
+
+/** The same as a field of an answer that was cut, so that it is no whole JSON. A quote in what was printed has a backslash before it. */
+const EXIT_FIELD = /[{,]\s*"exitCode"\s*:\s*(-?\d+)\s*(?=[,}])/u;
+const TIMED_OUT_FIELD = /[{,]\s*"timedOut"\s*:\s*true\b/u;
+
+/** The exit code of a command; undefined when it ran out of time, still runs, or does not say. */
+function exitCodeIn(answer: string, said: Fields | undefined): number | undefined {
+  if (said !== undefined) {
+    const code = ownField(said, "exitCode");
+    return typeof code === "number" && ownField(said, "timedOut") !== true ? code : undefined;
+  }
+  const isCutFields = regExpTest(/^\s*\{/u, answer);
+  const [, code, isTimedOut] = (isCutFields ? EXIT_FIELD : EXIT_LINE).exec(answer) ?? [];
+  if (code === undefined || isTimedOut !== undefined) return undefined;
+  return isCutFields && regExpTest(TIMED_OUT_FIELD, answer) ? undefined : Number(code);
+}
+
+function endInWords(answer: string | undefined, isCommand: boolean): string | undefined {
+  if (answer === undefined) return NOT_SEEN;
+  const said = fieldsIn(answer);
+  if (said !== undefined && ownField(said, "repeated") === true) return undefined; // answered without making the call
+  if (said !== undefined && ownField(said, "approval") === "rejected") return "refused, not run";
+  const end = endOfStep(answer);
+  if (!isCommand) return end === "done" ? "ok" : end === "none" ? "failed" : NOT_SEEN;
+  // What a command prints can read as anything: only its exit code says that it went well.
+  const code = exitCodeIn(answer, said);
+  if (code !== undefined && code !== 0) return `ended with exit code ${code}`;
+  return end === "none" ? "failed" : code === 0 ? "ok" : NOT_SEEN;
+}
+
+/** What a call was about, to tell a second try from another call; undefined for a command, which can fail for any reason. */
+function subjectOf(given: JsonObject | undefined): string | undefined {
+  if (given === undefined || ownField(given, "command") !== undefined) return undefined;
+  const file = ownField(given, "path") ?? ownField(given, "file_path");
+  return JSON.stringify(file ?? given);
+}
+
+/**
+ * `row`, with the names of the tools that `steps` called and how each ended. A failed try is left out when the same was done well after
+ * it: the same tool, or another one that writes, with the same file. A command that failed always stays.
+ */
+export function withWhatItDid(row: Message, steps: readonly Message[]): Message {
+  const ends: {
+    readonly tool: string;
+    readonly end: string;
+    readonly subject: string | undefined;
+  }[] = [];
+  steps.forEach((step, at) => {
+    for (const { id, name, arguments: given } of step.role === "assistant"
+      ? (step.toolCalls ?? [])
+      : []) {
+      const isCommand = given !== undefined && ownField(given, "command") !== undefined;
+      const end = NOT_TOLD.has(name) ? undefined : endInWords(answerOf(steps, at, id), isCommand);
+      if (end !== undefined) ends.push({ tool: name, end, subject: subjectOf(given) });
+    }
+  });
+  const isMadeGood = ({ tool, end, subject }: (typeof ends)[number], at: number): boolean =>
+    end !== "ok" &&
+    subject !== undefined &&
+    ends
+      .slice(at + 1)
+      .some(
+        (next) =>
+          next.end === "ok" &&
+          next.subject === subject &&
+          (next.tool === tool || (WRITES.has(tool) && WRITES.has(next.tool))),
+      );
+  const times = new Map<string, number>();
+  for (const { tool, end } of ends.filter((one, at) => !isMadeGood(one, at))) {
+    const text = `${tool}: ${end}`;
+    times.set(text, (times.get(text) ?? 0) + 1);
+  }
+  if (times.size === 0) return row;
+  const told = [...times].map(([text, count]) => (count === 1 ? text : `${text} (${count} times)`));
+  const left = told.length - MOST_TOOLS_TOLD;
+  didBy.set(row, [
+    `- ${told.slice(-MOST_TOOLS_TOLD).join(", ")}${left > 0 ? `, and ${left} more` : ""}`,
+  ]);
+  return row;
+}
+
+/** The row that takes the place of `rows` (`/compact`) has what they did. */
+export function didInTheirPlace(row: Message, rows: readonly Message[]): Message {
+  const lines = rows.flatMap((one) => didBy.get(one) ?? []);
+  if (lines.length > 0) didBy.set(row, lines);
+  return row;
+}
+
+/** What a request says of the earlier messages of its chat, with an empty line behind it; "" when nothing was done for them. */
+export function didBefore(history: readonly Message[]): string {
+  const lines = history.flatMap((row) => didBy.get(row) ?? []);
+  if (lines.length === 0) return "";
+  const left = lines.length - MOST_TOLD;
+  const rows = omegaWrote(
+    [
+      DID_BEFORE,
+      ...(left > 0 ? [`- (tools ran for ${left} older message${left === 1 ? "" : "s"}, too)`] : []),
+      ...lines.slice(-MOST_TOLD),
+    ].join("\n"),
+  );
+  return `${rows}\n\n`;
 }

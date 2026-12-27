@@ -361,6 +361,8 @@ export interface ChatSlashCompositionInput {
   readonly anotherChat?: () => void;
   /** What a saved chat had left is in the window again. */
   readonly chatOpened?: () => void;
+  /** The chat that is open now is a branch of `from`. */
+  readonly chatBranched?: (from: string) => void;
   /** See `WordsOfChats.personMoves`. */
   readonly personMoves?: () => () => boolean;
   readonly switchModel?: (target: string) => Promise<ChatModelSwitchResult>;
@@ -1242,7 +1244,7 @@ export function createChatSlashComposition(
   const { tasksWithMessagesOf, stopTasks, chatWasDeleted } = input.backgroundRuntime, goalAndNotes = goalAndSideNotes(input.operatorState, input.goalRun);
   /** Another window deleted the chat, though one here still worked with its messages: it can have begun in that moment. */ const stopThoseOf = async (sessionId: string, deletedAt: string): Promise<void> => { const began = ({ startedAt }: { readonly startedAt: string }): boolean => Date.parse(startedAt) <= Date.parse(deletedAt); await stopTasks?.((await tasksWithMessagesOf?.(sessionId) ?? []).filter((task) => task.elsewhere !== true && began(task))); };
   const chatMemory = { isDeleted: (sessionId: string) => chatIsDeleted(input.memory, sessionId), forget: (sessionId: string, deletedAt: string, isWhole: boolean) => forgetChat(input.memory, { sessionId, projectId: input.projectId, userId: ownField(input, "userId") }, deletedAt, isWhole ? undefined : 1_500, (end) => { if (end.left !== 0) noteMemoryLeft(input.sessionStore, liveChatSessionRef(input.sessionStore)?.recordId ?? input.sessionRecord.id, memoryLeftNotice(end)); }) }; followDeletion(input.sessionStore, input.history, (deletedAt) => { forgetForModel(deletedAt); if (deletedAt !== undefined) void stopThoseOf(liveSessionId(), deletedAt).catch(() => undefined); input.invalidateContextLedger?.(); historyCharCount.replace(input.history); rewindCheckpoints?.clear(); input.setLastAssistantMessage(latestAssistantMessageText(input.history)); }, async ({ sessionId, deletedAt, isNews }) => { if (isNews) { chatMemory.isDeleted(sessionId); noteWentToo(input.sessionStore, goalAndNotes.forget()?.line); } const came = await chatMemory.forget(sessionId, deletedAt, false); return came.left !== 0 ? "left" : came.going > 0 ? "going" : "gone"; }); forgetsEpisodesOfDeletedChats(input.memory, input.app.runtime.embodiment?.memory); goesWithDeletedChats(input.memory, () => { if (Array.isArray(input.taskTreeReceipts)) (input.taskTreeReceipts as ChatTaskTreeReceiptRecord[]).length = 0; }); forgetDeletedChatsLater(input.memory, input.sessionStore, { projectId: input.projectId, sessionId: liveSessionId }, io.env); const sessionLifecycleSlashCommands = createSessionLifecycleSlashCommands<ChatSlashContext>({
-    ...(input.anotherChat !== undefined ? { anotherChat: input.anotherChat } : {}), afterSwitchToFork: () => void otherChatIsOpen(),
+    ...(input.anotherChat !== undefined ? { anotherChat: input.anotherChat } : {}), afterSwitchToFork: (from) => { otherChatIsOpen(); input.chatBranched?.(from); },
     recordFileUndo, ...(input.goOnWithRoute !== undefined ? { goOnWithRoute: input.goOnWithRoute } : {}), ...(input.openWhereItRan !== undefined ? { openWhereItRan: input.openWhereItRan } : {}),
     io: io,
     json: input.json, forPerson: !input.json && (input.inputLayer === "ink" || (input.isTty && personTypesLines(input.promptIo))),
@@ -2203,7 +2205,7 @@ export function createChatSlashComposition(
           return foldedNothing("refused", "the summary came back empty — try /compact again or switch model");
         }
         // W2-01 — anti-stale framing: the summary is REFERENCE, never fresher than the live turn.
-        const summaryMessage = { role: "user" as const, content: `${COMPACT_SUMMARY_HEADER}\n${COMPACT_SUMMARY_FENCE_HEADER}\n${fencedJsonString(summary)}`, metadata: { ...compactionSummaryMetadata(plan.toSummarize), omegaSyntheticTurn: "compact-summary" } }; // fenced: it can repeat quoted or tool text
+        const summaryMessage = didInTheirPlace({ role: "user" as const, content: `${COMPACT_SUMMARY_HEADER}\n${COMPACT_SUMMARY_FENCE_HEADER}\n${fencedJsonString(summary)}`, metadata: { ...compactionSummaryMetadata(plan.toSummarize), omegaSyntheticTurn: "compact-summary" } }, plan.toSummarize); // fenced: it can repeat quoted or tool text
         // Messages that arrived while the summary ran (a turn streaming beside /compact) are kept. If
         // something REWROTE the transcript meanwhile (/clear, /new, a rewind), the plan no longer
         // describes it, and folding would resurrect or drop the wrong messages: fold nothing.
@@ -3020,3 +3022,4 @@ import { goesAlongLine, providerName } from "./words-of-chats.js";
 import { dropTurnWork } from "./turn-work.js"; import { forgetCalls } from "./forget-calls.js";
 import { chatFileOf, endKeptAnswers, leaveKeptAnswers, removeKeptAnswers, reopenKeptAnswers } from "./session-tool-approvals.js";
 import type { ChatRules } from "./rules.js"; import type { SortSaid } from "./sort-said.js"; import { goalAndSideNotes } from "./goal-and-side-notes.js"; import type { GoalLoop } from "./goal-loop.js"; import { noteWentToo } from "./shared-session.js";
+import { didInTheirPlace } from "./finished-steps.js"; // last, so no line above moves

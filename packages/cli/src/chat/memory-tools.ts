@@ -364,13 +364,13 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
     defineTool({
       name: "forget",
       description:
-        "VERIFIABLY delete remembered facts that match a query, when the user asks you to forget something. Unlike a " +
-        "plain delete, this proves removal: it cascades the record's links, erases it, re-reads the store to confirm " +
-        "it's gone, and returns a content HASH as proof (the content itself is redacted from the audit). Use ONLY on " +
-        "an explicit 'forget …' / erasure request.",
+        "VERIFIABLY delete remembered facts when the user asks you to forget something. Only a fact that has EVERY word of " +
+        "the query goes, so give the whole text of the fact. Unlike a plain delete, this proves removal: it cascades the " +
+        "record's links, erases it, re-reads the store to confirm it's gone, and returns a content HASH as proof. " +
+        "`erased` has the texts that are gone: tell the user. Use ONLY on an explicit 'forget …' / erasure request.",
       inputSchema: {
         type: "object",
-        properties: { query: { type: "string", description: "What to forget (matches stored facts by content)." } },
+        properties: { query: { type: "string", description: "The whole text of the fact to forget, or its id." } },
         required: ["query"],
         additionalProperties: false
       },
@@ -387,14 +387,8 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
       execute: async (input) => withRulesLeft(deps.keptRules === undefined ? undefined : rulesAt(deps.keptRules.place), ownField(input, "query"), await asThePerson(async () => {
         const query = requiredStringArg(input, "query");
         turnAsksToForget(deps.memory);
-        // `"off"` — PINNED, and the one call in this file that is. This is a DESTRUCTIVE selection made
-        // from a RANKING: the cap below erases the top 5 hits, so the law that orders them decides which
-        // of the user's facts are destroyed. Flipping the product default to a selected law is safe
-        // everywhere it only changes what a reader sees FIRST; here it would silently change what gets
-        // ERASED, on a path whose whole justification is that the user asked for something specific to
-        // go. So `forget` keeps the ranking it was written and tested against, and any future change to
-        // which records it destroys has to be made here, deliberately, rather than inherited from a
-        // constant in another package.
+        // What goes is decided by the words, never by a ranking (named-facts.ts). The search only finds what memory kept
+        // besides the facts, such as a message with the same words. `"off"` stays PINNED: a new default changes nothing here.
         // A search that fails (e.g. a refused read of a hard-linked document) is NOT an empty match list: the facts may
         // still be stored. The note is fixed and value-free (no error text, path or id).
         let hits: unknown[];
@@ -403,8 +397,6 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
         } catch (error) {
           return { ok: false, forgotten: 0, proof: [], note: memoryFileProblem(error)?.text ?? "could not read memory; nothing was forgotten" };
         }
-        // Cap at the top matches so a fuzzy query can't wipe the whole store in one call.
-        const ids = (hits as unknown[]).map(resultId).filter((id): id is string => id !== undefined).slice(0, 5);
         let forgotten: { hash: string; verified: boolean }[] = []; const unverified = new Set<ForgetUnverifiedCause>(); // the value-free causes of the receipts that are not verified
         const store = unfilteredChatMemory(deps.memory);
         let stored: readonly MemoryRecord[];
@@ -413,9 +405,15 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
         } catch (error) {
           return { ok: false, forgotten: 0, proof: [], note: memoryFileProblem(error)?.text ?? "could not read memory; nothing was forgotten" };
         }
+        const user = chatUserId(deps), where = { projectId: deps.workspaceId, ...(user !== undefined ? { userId: user } : {}) }, asked = deps.factNamed?.(query) ?? query;
+        const facts = (): Promise<readonly MemoryRecord[]> => savedFacts(deps.memory, { ...where, agentId: deps.agentId, sessionId: activeSessionId(deps) ?? "" });
+        const known = await facts(), named = namedFacts(known, asked, true).taken.map(({ id }) => id);
+        const kept = (hits as unknown[]).filter((hit) => hasAskedWords(resultContent(hit), asked)).map(resultId).filter((id): id is string => id !== undefined && !known.some((fact) => fact.id === id));
+        // Cap at a few so that one call can't wipe the whole store.
+        const ids = [...new Set([...named, ...kept])].slice(0, FORGET_MAX_MATCHES);
         const matched = ids.flatMap((id) => stored.filter((record) => record.id === id));
         // A fact can also be in what memory kept of a message, in any chat of the project. The facts first: whatever stops this, they are gone.
-        const user = chatUserId(deps), where = { projectId: deps.workspaceId, ...(user !== undefined ? { userId: user } : {}) }, readable = new Set((await deps.memory.list().catch(() => [])).map(({ id }) => id));
+        const readable = new Set((await deps.memory.list().catch(() => [])).map(({ id }) => id));
         const copies = copiesToForget(stored, matched.filter(isUserFactRecord), query, readable, where), isNew = ({ id }: MemoryRecord): boolean => !ids.includes(id);
         const mine = stored.filter(({ id }) => readable.has(id)), saidNow = copies.said.filter(isNew), said = [...saidNow, ...notesOfFacts(mine, matched.filter(isUserFactRecord), query, where).filter((note) => isNew(note) && !saidNow.includes(note))], reason = `user 'forget' request: ${query}`, until = Date.now() + FORGET_TOOL_MS;
         const done = await eraseFacts(store, matched, said, reason, stored, until), taken = await takeOutOfMessages(store, copies.messages.filter(isNew), reason, until);
@@ -437,16 +435,22 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
           return {
             ok: false,
             forgotten: forgotten.length,
-            proof: forgotten, ...more,
+            erased: textsOf(erased), proof: forgotten, ...more,
             failed,
             note: `${failed.length} matching fact(s) are STILL STORED: the delete failed. Do not say they were forgotten.${rest}`
           };
         }
-        return { ok: true, forgotten: forgotten.length, proof: forgotten, ...more, note: forgotten.length > 0 ? `${forgetErasedNote(unverified)}${rest}` : "nothing matched" };
+        const stay = stayLines(namedFacts((await facts()).filter(({ id }) => !erased.some((one) => one.id === id)), asked, true)).join(" ");
+        return { ok: true, forgotten: forgotten.length, ...(erased.length > 0 ? { erased: textsOf(erased) } : {}), proof: forgotten, ...more, note: `${forgotten.length > 0 ? forgetErasedNote(unverified) : NOTHING_NAMED}${rest}`.replace(/(?<![.])$/u, stay === "" ? "" : ".") + (stay === "" ? "" : ` ${stay}`) };
       }))
     })
   ];
 }
+
+/** The saved facts that are gone, or without one what memory had kept with these words. So much of each as says which it was. */
+const textsOf = (gone: readonly MemoryRecord[]): string[] =>
+  (gone.some(savedOnPurpose) ? gone.filter(savedOnPurpose) : gone).map(({ content }) => (content.length <= 300 ? content : `${content.slice(0, 299)}…`));
+const NOTHING_NAMED = "Nothing was erased: no saved fact has all of these words. Look it up with recall, and call forget with the whole text of the fact.";
 
 /** How long the tool takes at most, with a turn waiting for it. The next request to forget goes on. */
 const FORGET_TOOL_MS = 10_000;
@@ -492,7 +496,8 @@ import { backupCopiesLeft } from "../memory-backup-copies.js";
 import { turnAsksToForget } from "./deleted-chat-memory.js";
 import { eraseFacts, forgetForTeams, takeOutOfMessages } from "./erase-records.js";
 import { keepTurnsOut, turnsStillGiven } from "./forgotten-turns.js";
-import { copiesToForget, factsLeft, isUserFactRecord, notesOfFacts, savedOnPurpose, turnsOfFacts } from "./memory-operator.js";
+import { copiesToForget, factsLeft, isUserFactRecord, notesOfFacts, savedFacts, savedOnPurpose, turnsOfFacts } from "./memory-operator.js";
+import { FORGET_MAX_MATCHES, hasAskedWords, namedFacts, stayLines } from "./named-facts.js";
 
 /** What recall tells the model when it found facts: how to correct one (a tool result, not the system prompt). */
 export const RECALL_CORRECTION_NOTE = "To correct one of these facts, call remember with the new fact and its id in replaces. An empty id: this was only said, there is nothing to replace.";

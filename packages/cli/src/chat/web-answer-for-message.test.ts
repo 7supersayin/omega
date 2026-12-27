@@ -192,7 +192,18 @@ describe("the answer for the whole message, where nothing was read", () => {
   it.each(["Omega", "a helper"] as const)("a no holds for the browser of %s too", async (who) => {
     const { say, cards, done } = chat(who);
     const typed = "https://typed.example/laptops";
-    const stays = [`file://${root}/index.html`, "http://localhost:3000/", typed];
+    const stays = [
+      `file://${root}/index.html`,
+      "http://localhost:3000/",
+      "http://127.0.0.2:8080/a",
+      "http://[::1]:5173/",
+      "http://shop.localhost/",
+      "http://localhost.localdomain:3000/",
+      "http://host.docker.internal:3000/",
+      "http://192.168.1.4/",
+      typed,
+    ];
+    const elsewhere = ["http://localhost.shop.example/", "http://127.0.0.1.shop.example/a"];
     const said = await say(
       `which of these laptops is quiet? See ${typed}`,
       [
@@ -202,6 +213,7 @@ describe("the answer for the whole message, where nothing was read", () => {
         browser("https://user@made-up-3.example/"),
         browser("view-source:https://made-up-3.example/"),
         ...stays.map(browser),
+        ...elsewhere.map(browser),
         browser("https://made-up-2.example/a"),
       ],
       who === "Omega" ? ["once", "no"] : ["no"],
@@ -213,7 +225,7 @@ describe("the answer for the whole message, where nothing was read", () => {
       ...stays.map((url) => `browser ${url}`),
     ]);
     const word = "The person said no to the web for this message";
-    expect(said.filter((one) => one.includes(word))).toHaveLength(4);
+    expect(said.filter((one) => one.includes(word))).toHaveLength(4 + elsewhere.length);
     // The next message begins anew.
     await say("and which of the phones", [browser("https://made-up-3.example/shop")], []);
     expect(done).toEqual(["browser https://made-up-3.example/shop"]);

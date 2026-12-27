@@ -81,8 +81,14 @@ it("forgets one whole fact and no other one that has its words, and brings it ba
   expect(await facts()).toEqual(["I like tea with milk"]);
   await restoreForgottenRecords(store, report.snapshots ?? [], nobody);
   expect(await facts()).toEqual(["I like tea", "I like tea with milk"]);
+  // Typed, the exact fact goes alone, too. The same words name the other one after that, and the answer says that it is there.
+  const typed = await forgetUserFactsReport(store, "I like tea", nobody);
+  expect(await facts()).toEqual(["I like tea with milk"]);
+  expect(typed.leftLines).toEqual([
+    "1 more memory has the same words and is still stored. Run the same /forget again, or look with /memory.",
+  ]);
   await forgetUserFactsReport(store, "I like tea", nobody);
-  expect(await facts()).toEqual([]); // typed, it is a search, and the preview shows both
+  expect(await facts()).toEqual([]);
 });
 
 it("finds the one whole fact among many that share its words", async () => {

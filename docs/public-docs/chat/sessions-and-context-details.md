@@ -77,7 +77,7 @@ At a terminal `/context` names the project's memory blocks only when it has some
 
 <details><summary>Source</summary>
 
-`/add`, `@path` and `/learn` are registry commands ([Slash commands](slash-commands.md)); the `@` prefix is `packages/cli/src/chat/tui/keybindings.ts:77-93`. The memory store path is `packages/cli/src/chat-command.ts:1164-1192`. The `/memory` record states the scope and `"isolation": "fail-closed"` (`omega-chat-memory-transparency/v0`), which `context.test.ts` pins. The `workspace` to `project` label is `MemoryScopeStatus` and `scopeLabel` in `packages/cli/src/chat/memory-transparency-surface.ts:110-116`, `:951-955` and `:1949-1952`; the `scope` object is at `:1096-1103`.
+`/add`, `@path` and `/learn` are registry commands ([Slash commands](slash-commands.md)); the `@` prefix is `packages/cli/src/chat/tui/keybindings.ts:77-93`. The memory store path is `packages/cli/src/chat-command.ts:1164-1192`. The `/memory` record states the scope and `"isolation": "fail-closed"` (`omega-chat-memory-transparency/v0`), which `context.test.ts` pins. The `workspace` to `project` label is `MemoryScopeStatus` and `scopeLabel` in `packages/cli/src/chat/memory-transparency-surface.ts:110-116`, `:951-955` and `:1950-1953`; the `scope` object is at `:1096-1103`.
 
 </details>
 
@@ -183,7 +183,7 @@ To remove the first two, close every chat and delete that folder and that file.
 
 ## What /forget erases
 
-`/forget <words>` shows what it found, and `/forget confirm` erases it:
+`/forget <words>` shows the saved facts that have every word you typed, at most five at once, and `/forget confirm` erases them. A fact with exactly the words you typed goes alone; signs such as `+` and `#` do not count, so "I write C++" also finds "I write C#". When no fact has all the words, nothing is erased. The same holds when you ask Omega in the chat to forget something. With a fact goes:
 
 - **The fact,** with its copies in what memory kept of messages, in every chat of the project. Your own words in these messages stay.
 - **What has it in your own words,** from memory only: a message in which you wrote it, and the note of a task with it.

@@ -1072,7 +1072,7 @@ async function runChatCommand(
   };
   const reasoningProvider = decorateReasoningProvider(startupProvider);
   activeProvider = reasoningProvider; const showDebugReceiptLines = (): boolean => debugReceiptLinesEnabled({ verbose: operatorState.verboseMode, env: io.env ?? process.env }); if (!json) io = withDebugReceiptFilter(io, showDebugReceiptLines); // receipt lines only under /verbose or OMEGA_DEBUG; --json keeps every field.
-  const editUndoStack: ChatEditDelta[] = [], filesRead = new FilesRead(); const askedEdits = new AskedEdits();
+  const editUndoStack: ChatEditDelta[] = [], filesRead = new FilesReadInWindow(() => liveChatSessionRef(sessionStore)?.sessionId ?? sessionId); const askedEdits = new AskedEdits();
   const editRedoStack: ChatEditDelta[] = []; let editReply: ChatEditReply = { turn: 0 }; // the newest message
   let pendingBackgroundMerge: ChatPendingBackgroundMerge | undefined;
   let sharedSocietyBrain: SocietyBrain | undefined;
@@ -2170,7 +2170,7 @@ async function runChatCommand(
     registry: slashRegistry,
     completionNames,
     emptyLineWizardCommand
-  } = createChatSlashComposition({ forgetResults: (id, deletedAt) => settledLanes?.forget(id, deletedAt), anotherChat: () => { wordsOfChats.anotherChat(); forgetEpisodes(app.runtime.embodiment?.memory); }, chatOpened: wordsOfChats.chatOpened, personMoves: wordsOfChats.personMoves, getHardBudget: () => hardBudget,
+  } = createChatSlashComposition({ forgetResults: (id, deletedAt) => { filesRead.forget(id); settledLanes?.forget(id, deletedAt); }, anotherChat: () => { wordsOfChats.anotherChat(); forgetEpisodes(app.runtime.embodiment?.memory); }, chatOpened: wordsOfChats.chatOpened, chatBranched: (from) => filesRead.branchedFrom(from), personMoves: wordsOfChats.personMoves, getHardBudget: () => hardBudget,
     ...(oneShot || !stdinIsTerminal ? { sayMemoryUnusable } : {}), keptRules: chatRules(io.env ?? process.env, workspaceRoot, userId), getSessionSpend: () => sessionSpend, // an automatic fold's helper call counts toward /cost and the budgets
     getEgressHosts: () => [...sessionEgressHostSources.keys()].sort(),
     getEgressHostEntries: () => snapshotEgressHostEntries(sessionEgressHostSources),
@@ -2242,7 +2242,7 @@ async function runChatCommand(
     flagshipOrgans,
     forgeEnabled, forgeTools,
     preactionDeny,
-    editUndoStack, onClearEditUndoStack: () => filesRead.clear(), getLastMessage: () => editReply, learnedSkillRows: () => learnedSkillRows(learnedSkills), // SW-TOOLS-11: line-mode /skills lists the learned set
+    editUndoStack, getLastMessage: () => editReply, learnedSkillRows: () => learnedSkillRows(learnedSkills), // SW-TOOLS-11: line-mode /skills lists the learned set
     editRedoStack,
     backgroundRuntime,
     getOrchestrationRuns: () => autonomyTools.orchestrationRuns, // /scripts
@@ -3006,9 +3006,9 @@ async function runChatCommand(
     if (!json && fileLines !== foreseenFileLines) writeOut(io, `${autoModelMode ? "  " : ""}${fileLines}`); // the choice stands on a line of its own
     if (!personReads) for (const line of files.notSent) (io.stderr ?? process.stderr).write(`omega: ${line}\n`);
     const turnParts = [...launchAttachmentResult.parts, ...files.parts], asWritten = `${operatorModelInput}${files.forModel}`;
-    if (history.length === 0) filesRead.clear();
+    const filesOfChat = filesRead.messageBegins(history.length === 0);
     // Behind the message where the vendor caches, in front of it everywhere else; the instructions stay as they are.
-    const keepsPrompt = !oneShot && io.oneShot !== true && toolSurface.mode !== "lean" && keepsOneSystemPrompt(lineInnerProvider, io.env ?? process.env), changedFiles = filesRead.changedRow(workspaceRoot);
+    const keepsPrompt = !oneShot && io.oneShot !== true && toolSurface.mode !== "lean" && keepsOneSystemPrompt(lineInnerProvider, io.env ?? process.env), changedFiles = `${didBefore(history)}${filesOfChat.changedRow(workspaceRoot)}`;
     const front = keepsPrompt ? "" : changedFiles, askedText = `${front}${asWritten}`;
     const turnInput: RunInput["input"] = turnParts.length > 0 ? [{ type: "text", text: askedText }, ...turnParts] : askedText;
     const endedWork = operatorInput ? settledLanes?.forModel(liveSessionId, wordsOfChats.admitsHelper) : undefined; const workflowRun = buildChatWorkflowRunInput({
@@ -4175,7 +4175,7 @@ async function resolveContinueWord(
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { chatContinueWord, chatContinueWordIndex, formatContinueWordRefusal, resolveContinueWordAsTitle, withoutLaterContinueWords } from "./chat/session-switch.js";
 import { maskEchoedSpan, maskEchoedField } from "./environment-variable-name.js";
-import { changedFilesRow } from "./chat/undo-plan.js"; import { FilesRead } from "./chat/files-read.js"; import { textToSearchWith } from "./chat/recalled-facts.js"; import { turnRecallQuery } from "./chat/turn-recall-query.js"; import { beginReply, undoKeepsDeletedFile } from "./chat/edit-history-recorder.js"; import { mergedEdits } from "./chat/background-merge-receipt.js";
+import { changedFilesRow } from "./chat/undo-plan.js"; import { FilesReadInWindow } from "./chat/files-read.js"; import { didBefore } from "./chat/finished-steps.js"; import { textToSearchWith } from "./chat/recalled-facts.js"; import { turnRecallQuery } from "./chat/turn-recall-query.js"; import { beginReply, undoKeepsDeletedFile } from "./chat/edit-history-recorder.js"; import { mergedEdits } from "./chat/background-merge-receipt.js";
 // (S4): the project's memory blocks in each turn's prompt (fenced, capped; --no-memory-blocks turns it off). Appended so no line above moves.
 import { withChatMemoryBlockSection } from "./chat/memory-block-send.js"; import { standingSectionReader } from "./chat/standing-section.js"; import { fewFacts, openingOf, withoutFactsInBlock } from "./chat/few-facts.js"; import { chatRules } from "./chat/rules.js";  import { resolveChatMemoryBlockSend } from "./chat/memory-block-flag.js";
 import { chatHeadlessVerifyGateOption, chatVerifyGateLaunchError, chatVerifyGateSetting } from "./chat/headless-verify-gate.js"; // appended so no line above moves

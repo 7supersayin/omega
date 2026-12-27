@@ -557,6 +557,27 @@ describe("why a line is asked about each time", () => {
       "this address is on this computer (localhost)",
     ],
     ["curl http://192.168.1.4/", "network_fetch", "this address is inside your own network"],
+    ["curl http://printer.local/", "network_fetch", "this address is inside your own network"],
+    [
+      "curl http://host.docker.internal:8080/",
+      "network_fetch",
+      "this address is inside your own network",
+    ],
+    [
+      "curl -L http://127.0.0.1:3000",
+      "network_fetch",
+      "this address is on this computer (127.0.0.1)",
+    ],
+    [
+      "curl http://localhost.shop.example/",
+      "network_fetch",
+      "this address is on another computer, although it begins like one of yours (localhost.shop.example)",
+    ],
+    [
+      "curl http://127.0.0.1.shop.example/",
+      "network_fetch",
+      "this address is on another computer, although it begins like one of yours (127.0.0.1.shop.example)",
+    ],
     ["while :; do cat a; done", undefined, "Omega cannot read everything this line will run"],
     [
       "if curl -fsS http://localhost:3000/; then echo up; else echo down; fi",

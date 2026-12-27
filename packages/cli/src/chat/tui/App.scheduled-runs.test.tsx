@@ -304,7 +304,11 @@ it("asks again in one other window when a window was killed at the card, and the
     () => expect(readFileSync(path.join(root, "out.txt"), "utf8")).toBe("written\n"),
     WAIT,
   );
-  await vi.waitFor(() => expect(asking.sent().at(-1)).toBe("Describe fixture after."), WAIT);
+  // In front of it stands what was done for the first one.
+  await vi.waitFor(
+    () => expect(asking.sent().at(-1)).toMatch(/\n\nDescribe fixture after\.$/u),
+    WAIT,
+  );
   await vi.waitFor(() => expect(saved("after")).not.toHaveProperty("takenBy"), WAIT);
   expect(saved("one")).toMatchObject({ status: "fired", fireCount: 1 });
   expect(saved("after")).toMatchObject({ status: "fired", fireCount: 1 });

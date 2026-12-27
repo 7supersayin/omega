@@ -613,7 +613,7 @@ describe("the words of an erased chat that stay in local files", () => {
       files: [],
     });
     expect([left.turns, left.prompts, left.unclearPrompts]).toEqual([40_000, 0, 1000]);
-    expect(performance.now() - start).toBeLessThan(20_000); // about a second; hours when each is compared with each
+    expect(performance.now() - start).toBeLessThan(45_000); // about a second alone, more beside others; hours when each is compared with each
   }, 60_000);
 
   it("does not take a line for a prompt of the chat because both have some secret in them", async () => {

@@ -25,6 +25,7 @@ import {
   onlyCounted,
   ROOM_OF_FINISHED_STEPS,
   withFinishedSteps,
+  withWhatItDid,
 } from "./finished-steps.js";
 import { isQuestionOnlyUserInput } from "./question-only.js";
 import { onlyNamesAndEnds, saysTurnEnded } from "./turn-work-done.js";
@@ -255,9 +256,12 @@ export const answerRow = (
   steps: Pick<TurnWork, "rows" | "ranAt">,
   onlyReads: (tool: string) => boolean,
 ): Message =>
-  withFinishedSteps(
-    { role: "assistant", content },
-    finishedStepsOf(steps.rows, onlyReads, ownField(steps, "ranAt")),
+  withWhatItDid(
+    withFinishedSteps(
+      { role: "assistant", content },
+      finishedStepsOf(steps.rows, onlyReads, ownField(steps, "ranAt")),
+    ),
+    steps.rows,
   );
 
 function withoutAnswered(row: Message, onlyReads: (tool: string) => boolean): Message {

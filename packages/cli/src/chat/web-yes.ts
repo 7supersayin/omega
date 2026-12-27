@@ -9,6 +9,7 @@
 import { webFetchRequestUrl, type JsonObject, type ToolCall } from "@omega/core";
 import { ownField } from "../own-fields.js";
 import {
+  isSurelyOwnAddress,
   ownNetworkHost,
   type AboutAddress,
   type CardFacts,
@@ -95,8 +96,7 @@ export function answerToWeb(
     .map(({ address }) => ownNetworkHost(address))
     .find((host) => host !== undefined);
   if (own !== undefined) {
-    const here = /^(?:localhost|127\.|\[?::1|0\.)/u.test(own);
-    const always = `this address is ${here ? `on this computer (${own})` : "inside your own network"}`;
+    const always = `this address is ${whereOwnHostIs(own)}`;
     const asked = { shows, objection: always, about: aboutAll(facts, pages) };
     return {
       covered: false,
@@ -326,8 +326,7 @@ export function browserLeftOut(tool: string, args: unknown, facts: CardFacts): U
   const url = ownField((args ?? {}) as JsonObject, "url");
   if (typeof url !== "string" || !URL.canParse(url)) return undefined;
   const { protocol, href } = new URL(url);
-  if (protocol === "file:" || protocol === "about:" || ownNetworkHost(href) !== undefined)
-    return undefined;
+  if (protocol === "file:" || protocol === "about:" || isSurelyOwnAddress(href)) return undefined;
   const about = facts.about(href, false);
   return about.isTyped ? undefined : unaskedFor(facts, { shows: href, about });
 }
@@ -389,3 +388,4 @@ function pageOf(args: JsonObject): Page | undefined {
   }
 }
 import { UNTIL_CLOSED } from "./kept-families.js";
+import { whereOwnHostIs } from "./yes-kinds.js";

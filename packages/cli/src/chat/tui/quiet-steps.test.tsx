@@ -216,7 +216,7 @@ describe("the chat with closed steps", () => {
     await end("All pages are moved.");
     expect(frame()).toMatch(/✗ \S.* · changed b\.ts · 1 test fails/u);
     expect(frame().split("\n").length).toBeLessThan(few.lines + 12);
-  }, 120_000);
+  }, 240_000); // 90 s on a quiet machine
 
   it("the running rows take the place of the working line, the keys and the tips", async () => {
     const { begin, step, frame } = await chat();

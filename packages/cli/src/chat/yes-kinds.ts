@@ -5,7 +5,7 @@
  */
 import { accessSync, constants } from "node:fs";
 import path from "node:path";
-import { regExpTest } from "../own-fields.js";
+import { regExpExec, regExpTest } from "../own-fields.js";
 import { describeApprovalFactor } from "./approval-risk-gloss.js";
 import {
   PLAIN_VARIABLE,
@@ -719,6 +719,29 @@ const OWN_NETWORK =
   /^(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|169\.254\.|0\.|\[?::(?:1|ffff:|\])|\[?f[cd][0-9a-f]{2}:|\[?fe80:)|\.(?:local|localhost|internal|lan|home\.arpa)$/iu;
 export const inOwnNetwork = (host: string): boolean => regExpTest(OWN_NETWORK, host.toLowerCase());
 
+/** With the names that some systems give it in /etc/hosts: `localhost.localdomain`, `localhost4`, `localhost6`. */
+const THIS_COMPUTER =
+  /^(?:(?:.+\.)?localhost|localhost\.localdomain|localhost4(?:\.localdomain4)?|localhost6(?:\.localdomain6)?|(?:127|0)(?:\.\d+)*|\[?::1?\]?)\.?$/iu;
+const NEAR = /^[\d.]+$|^\[?(?:f[cd][0-9a-f]{2}|fe80):|\.(?:local|internal|lan|home\.arpa)$/iu;
+/** An IPv4 address in the form of IPv6, as `new URL` writes it. */
+const IPV4_IN_IPV6 = /^\[?::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]?$/iu;
+
+/** Whether a host is on this computer or in the person's own network: the whole host name or number decides. */
+export function isSurelyOwn(host: string): boolean {
+  if (!inOwnNetwork(host)) return false;
+  const pair = regExpExec(IPV4_IN_IPV6, host)?.slice(1).map((part) => Number.parseInt(part, 16));
+  return pair === undefined
+    ? regExpTest(THIS_COMPUTER, host) || regExpTest(NEAR, host)
+    : inOwnNetwork(pair.flatMap((part) => [part >> 8, part & 255]).join("."));
+}
+
+/** Where a host is, for the card. */
+export function whereOwnHostIs(host: string): string {
+  if (!isSurelyOwn(host))
+    return `on another computer, although it begins like one of yours (${host})`;
+  return regExpTest(THIS_COMPUTER, host) ? `on this computer (${host})` : "inside your own network";
+}
+
 /** What each stop of the gate means in a sentence that begins with "Always asks: ". */
 const BY_FACTOR: ReadonlyMap<string, string> = new Map([
   ["recursive_force_remove", "this deletes files"],
@@ -874,8 +897,7 @@ export function whyAlwaysAsked(
     if (words[0].text !== "curl" && words[0].text !== "wget") continue;
     const rest = words.slice(1).map(({ text }) => text);
     const host = rest.map(hostOf).find((one) => one !== undefined && inOwnNetwork(one));
-    if (host !== undefined)
-      return `this address is ${regExpTest(/^(?:localhost|127\.|\[?::1|0\.)/u, host) ? `on this computer (${host})` : "inside your own network"}`;
+    if (host !== undefined) return `this address is ${whereOwnHostIs(host)}`;
     if (
       !rest.every(
         (one) =>

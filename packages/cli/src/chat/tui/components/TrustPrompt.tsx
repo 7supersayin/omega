@@ -113,7 +113,7 @@ export interface TrustPromptProps extends WithTheme {
   /** Whether the list of what the folder brings is there. While it is read nothing is marked, and no yes counts. `late`: the card says that it could not be read. */
   readonly folder?: "reading" | "read" | "late";
   /** One line more when the folder brings a setting that loosens Omega's questions. */
-  readonly loosens?: string | undefined;
+  readonly loosens?: string | undefined; /** The part of it about the folder's own permission mode: all of it is shown, or there is no yes. */ readonly level?: string | undefined;
   /** The answers, in their order; at least one that trusts and one that does not. */
   readonly answers?: readonly TrustAnswer[];
   /** The `id` of the answer that is marked, where more than one of them trusts. The word "yes" means it as well. Absent ⇒ {@link opensOn}. */
@@ -231,7 +231,7 @@ const AFTER_STOP_MS = 300;
 /** The signal of a stop comes at most this long (ms) behind the keys typed meanwhile. */
 const STOP_SIGNAL_MS = 500;
 
-export function TrustPrompt({ theme, ceremony, columns, rows, onDecide, onStrayInput, onStrayErase, draft, onLeave, onSent, waiting, current, now = Date.now, opensOn, saved, inventory, maxInventoryRows, keysWereTaken = false, keepsAnswer = false, notKept, neverKept = false, reach = "free", folder: reading = "read", loosens, answers = TRUST_ANSWERS, marks, leftOut }: TrustPromptProps) {
+export function TrustPrompt({ theme, ceremony, columns, rows, onDecide, onStrayInput, onStrayErase, draft, onLeave, onSent, waiting, current, now = Date.now, opensOn, saved, inventory, maxInventoryRows, keysWereTaken = false, keepsAnswer = false, notKept, neverKept = false, reach = "free", folder: reading = "read", loosens, level, answers = TRUST_ANSWERS, marks, leftOut }: TrustPromptProps) {
   const opening = indexOfMarked(answers, marks, opensOn);
   /** At a start nothing is marked before the folder is read. `/trust` marks what is in force, which is known. */
   const own = reading === "reading" && current === undefined ? undefined : opening;
@@ -456,22 +456,22 @@ export function TrustPrompt({ theme, ceremony, columns, rows, onDecide, onStrayI
   const rememberText = remember ? (keepsAnswer ? "" : across < 40 ? "Kept for the next time." : "This answer is kept for the next time.")
     : notKept !== undefined && (!short || notKept.length <= across) ? notKept : across < 40 ? "For this chat only."
     : `This answer counts for this chat only.${keepsAnswer && across >= 60 ? " Space keeps it." : ""}`; // Space has set it
-  const rememberRows = short ? 0 : rowsOf(rememberText);
-  const shareIn = (noticeRows: number, withRemember: boolean) => shareRows(room.left === undefined ? undefined : room.left - (withRemember ? rememberRows : 0), [
+  const rememberRows = short ? 0 : rowsOf(rememberText), given = current !== undefined && opensOn === "trusted" ? undefined : level; const leastStarts = fewestRows(starts, given, inner), leastRisk = given === undefined ? 1 : rowsOf(risk); // what the folder's own level does, and what a yes means then, stand there whole, or there is no yes; not where it holds already: `/trust` gives nothing then
+  const shareIn = (noticeRows: number, withRemember: boolean, forTrust = true) => shareRows(room.left === undefined ? undefined : room.left - (withRemember ? rememberRows : 0), [
     [noticeRows, noticeRows],
     [0, hasLine ? 1 : rowsOf(notice)], // the typed text is one row, and made safe already: the sign in front of it is ours
     [2, listLines(maxInventoryRows).length],
     [1, allPathRows],
     [1, 1],
-    [1, rowsOf(risk)],
+    [forTrust ? leastRisk : 1, rowsOf(risk)],
     [1, short || reasonText === "" ? 0 : outsideRows(reasonText, across)],
     [1, rowsOf(nowText)],
     [1, rowsOf(warning)],
     [2, previewLines.length],
     [0, Math.min(2, rowsOf(brings))],
-    [1, rowsOf(starts)]
+    [forTrust ? leastStarts : 1, rowsOf(starts)]
   ]);
-  const shortWith = (small: boolean, forTrust = true) => shortCardRows(room.left, { small, forTrust, notice: notice !== undefined, wider: reasonText !== "", starts: starts !== "", brings: brings !== "", remember: rememberText !== "", path: allPathRows, risk: rowsOf(risk), warning: rowsOf(warning) });
+  const shortWith = (small: boolean, forTrust = true) => shortCardRows(room.left, { small, forTrust, notice: notice !== undefined, wider: reasonText !== "", starts: starts === "" ? 0 : forTrust ? leastStarts : 1, riskLeast: forTrust ? leastRisk : 1, brings: brings !== "", remember: rememberText !== "", path: allPathRows, risk: rowsOf(risk), warning: rowsOf(warning) });
   const approvable = (share: ReturnType<typeof shareRows>): readonly ProjectProviderEntry[] =>
     share.short || listed === undefined ? [] : trustCardShownProviders(listed, width, compact, share.rows[2]);
   const wanted = inventory?.providers?.length ?? 0;
@@ -492,7 +492,7 @@ export function TrustPrompt({ theme, ceremony, columns, rows, onDecide, onStrayI
   const tooSmall = approvable(roomy).length < wanted;
   const size = `${columns}x${rows}`;
   const small = tooSmall || takenBack === size || !holds(false);
-  const share = small ? shareWith(1) : roomy;
+  const share = !small ? roomy : holds(true) ? shareWith(1) : shareIn(1, rememberShown, false); // no yes counts: the rows it needed are given back, so that the card fits
   const drawnProviders = approvable(share);
   const [, noticeRows = 1, listRows = 2, , , riskRows = 1, reasonRows = 1, nowRows = 1, warningRows = 1, previewRows = 2, bringsRows = 1, startsRows = 1] = share.rows;
   /** Whether every word about what came later is on the screen. */
@@ -565,7 +565,7 @@ export function TrustPrompt({ theme, ceremony, columns, rows, onDecide, onStrayI
         <Box ref={room.part(3)}>{shortRows.reason > 0 && reasonText !== "" ? <Text color={theme.warn}>{cardLine(reasonText, inner)}</Text> : null}</Box>
         <Box ref={room.part(4)}>{hidden ? <Text color={theme.warn}>{startInRows(warning, inner, shortRows.warning)}</Text> : null}</Box>
         <Box ref={room.part(5)}>{shortRows.risk > 0 ? <Text color={theme.text}>{startInRows(risk, inner, shortRows.risk)}</Text> : null}</Box>
-        <Box ref={room.part(9)}>{shortRows.starts > 0 && starts !== "" ? <Text color={theme.warn}>{cardLine(starts, inner)}</Text> : null}</Box>
+        <Box ref={room.part(9)}>{shortRows.starts > 0 && starts !== "" ? <Text color={theme.warn}>{startInRows(starts, inner, shortRows.starts)}</Text> : null}</Box>
         <Box ref={room.part(10)}>{shortRows.brings > 0 && brings !== "" ? <Text color={theme.muted}>{cardLine(brings, inner)}</Text> : null}</Box>
         {choices}
         <Box ref={room.part(6)}>{shortRows.remember > 0 && rememberText !== "" ? <Text color={theme.muted} wrap="truncate-end">{rememberText}</Text> : null}</Box>
@@ -728,25 +728,25 @@ function rowsAbove(card: DOMElement | null): number {
 
 /**
  * The rows of the short card's parts. `forTrust`: the title, the folder and the risk have one each, or trust is refused
- * (`short`), and so has what would start by itself. Once it is refused, the title and the risk give way too. The two rows of the choices are always drawn. The card's own keys are the first to be left out.
+ * (`short`), and what would start by itself or sets the level has the rows it needs (`starts`), as the risk has then (`riskLeast`). Once it is refused, the title and the risk give way too. The two rows of the choices are always drawn. The card's own keys are the first to be left out.
  * Without a row for Remember, the answers say themselves what differs. A scope `wider` than the folder comes before more of the path.
  */
 function shortCardRows(
   left: number | undefined,
-  all: { readonly small: boolean; readonly forTrust: boolean; readonly notice: boolean; readonly wider: boolean; readonly starts: boolean; readonly brings: boolean; readonly remember: boolean; readonly path: number; readonly risk: number; readonly warning: number }
+  all: { readonly small: boolean; readonly forTrust: boolean; readonly notice: boolean; readonly wider: boolean; readonly starts: number; readonly riskLeast: number; readonly brings: boolean; readonly remember: boolean; readonly path: number; readonly risk: number; readonly warning: number }
 ) {
   const share = shareRows(left, [
     [1, all.small ? 1 : 0],
     [1, 1],
     [all.forTrust ? 1 : 0, 1],
-    [all.forTrust ? 1 : 0, 1],
+    [all.forTrust ? all.riskLeast : 0, all.riskLeast],
     [0, all.notice ? 1 : 0],
     [0, all.wider ? 1 : 0],
-    [all.forTrust && all.starts ? 1 : 0, all.starts ? 1 : 0],
+    [all.forTrust ? all.starts : 0, all.starts],
     [0, all.brings ? 1 : 0],
     [0, all.remember ? 1 : 0],
     [0, Math.min(all.path, 3) - 1], // three rows hold both ends of any name at 24 columns
-    [0, all.risk - 1],
+    [0, all.risk - all.riskLeast],
     [1, all.warning],
     [0, 1],
     [0, Math.max(0, all.path - 3)]
@@ -798,6 +798,14 @@ function cardLine(text: string, width: number | undefined): string {
   const line = cardText(text, undefined).replaceAll("\n", " ");
   const fits = width === undefined || wrapWords(line, width).length === 1;
   return fits ? line : `${wrapWords(line, Math.max(1, width - 2))[0]}…`;
+}
+
+/** The fewest rows in which `text`, cut at its end, still shows all of `part`. */
+function fewestRows(text: string, part: string | undefined, width: number | undefined): number {
+  const [most, words] = [cardText(text, width).split("\n").length, part === undefined ? "" : cardText(part, undefined)];
+  let rows = 1;
+  while (rows < most && !startInRows(text, width, rows).replaceAll("\n", " ").includes(words)) rows += 1;
+  return rows;
 }
 
 /** The same for words of the person, cut where the row ends: a text without blanks shows its beginning too. */

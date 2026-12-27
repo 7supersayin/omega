@@ -319,12 +319,21 @@ export const answerEpisode = (turn: number, answer: string): string =>
 const TOOLS = ". Tools: ";
 const ANSWER_EPISODE = /^Turn \d+ \(terminal\): (.*)$/su;
 
+/** With these words a program tells itself which tools ran for the earlier messages (`omega chat`: chat/finished-steps.ts). */
+const DID_BEFORE =
+  "What you did for the earlier messages of this chat (Omega's record; the calls themselves are not shown above):";
+
 /**
- * Tells which episodes of a run's turns `request` has no need of: an answer that stands in it, also out of another memory, a step
- * whose calls stand in it with their results, and one without words in which all went well.
+ * Tells which episodes of a run's turns `request` has no need of: an answer that stands in it, also out of another memory, and a step
+ * whose calls stand in it with their results. A step of an earlier run stays, also when it says no more than that a tool worked: the
+ * conversation has the answers of those runs and not their calls, and a model that finds no trace of a step takes its own report of
+ * it back. Where the program tells of those steps itself, the ones without words go.
  */
 export function episodesIn(request: readonly Message[]): (episode: Noted) => boolean {
   const isQuoted = quotedIn(request);
+  const isTold = request.some(
+    ({ role, content }) => role !== "assistant" && textOf(content).includes(DID_BEFORE),
+  );
   const answers = new Set<string>();
   const calls = new Set<string>();
   const results = new Set<string>();
@@ -342,7 +351,7 @@ export function episodesIn(request: readonly Message[]): (episode: Noted) => boo
     if (opening === undefined || at < opening.length || !content.endsWith(".")) return false;
     const [said, tools] = [content.slice(opening.length, at), content.slice(at + TOOLS.length, -1)];
     if (tools.includes("\n")) return false;
-    if (said.trim() === "" && !tools.includes(":fail")) return true; // no words, and only that some tools worked
+    if (said.trim() === "" && isTold) return true; // no words, and the program says itself what was done
     const ids = listOf(field(metadata, "toolCallIds"));
     const hasResults = ids.every((id) => typeof id === "string" && results.has(id));
     return ids.length > 0 && hasResults && calls.has(JSON.stringify([said, ...ids]));

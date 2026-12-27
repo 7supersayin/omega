@@ -58,8 +58,8 @@ export interface OpenedWhereItRan {
 export interface SessionLifecycleSlashCommandInput {
   /** Called before the window goes on with another chat (words-of-chats.ts). */
   readonly anotherChat?: () => void;
-  /** A copy of the chat is open now. */
-  readonly afterSwitchToFork?: () => void;
+  /** A copy of the chat `from` is open now. */
+  readonly afterSwitchToFork?: (from: string) => void;
   readonly io: ChatCommandIo;
   readonly json: boolean;
   /** Somebody sits in front of the chat and types: `/export` writes a file and names it, in place of printing the chat. */
@@ -177,7 +177,7 @@ function createForkSlashCommand<Ctx>(input: SessionLifecycleSlashCommandInput): 
       if (switched) {
         await keepSessionRouteInFork(input.sessionStore, base.recordId, fork.durableRunId!, runningChatEnvironment(input.workspaceRoot, input.io));
         switchLiveChatSession(input.sessionStore, { sessionId: fork.sessionId, recordId: fork.durableRunId! });
-        input.afterSwitchToFork?.();
+        input.afterSwitchToFork?.(base.sessionId);
         if (requestedTurn !== undefined) {
           input.history.splice(0, input.history.length, ...forkHistory);
           await input.afterFork?.(countTurns(forkHistory));

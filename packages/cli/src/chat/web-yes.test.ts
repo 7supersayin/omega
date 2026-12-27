@@ -462,6 +462,27 @@ it.each([
   }
 });
 
+it.each([
+  ["http://localhost:3000/", "on this computer (localhost)"],
+  ["http://shop.localhost/", "on this computer (shop.localhost)"],
+  ["http://localhost.localdomain/", "on this computer (localhost.localdomain)"],
+  ["http://127.0.0.2:8080/", "on this computer (127.0.0.2)"],
+  ["http://[::1]:5173/", "on this computer ([::1])"],
+  ["http://host.docker.internal/", "inside your own network"],
+  ["http://192.168.1.4/", "inside your own network"],
+  [
+    "http://localhost.shop.example/",
+    "on another computer, although it begins like one of yours (localhost.shop.example)",
+  ],
+  [
+    "http://127.0.0.1.shop.example/",
+    "on another computer, although it begins like one of yours (127.0.0.1.shop.example)",
+  ],
+])("the card says where %s is", async (url, where) => {
+  expect(await page(url)).toBe(true);
+  expect(cards.at(-1)!.yes!.always).toBe(`this address is ${where}`);
+});
+
 it("asks each time after a secret was read together with pages, whatever was answered before", async () => {
   await page("https://one.example/a");
   state.reason =

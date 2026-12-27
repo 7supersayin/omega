@@ -45,6 +45,14 @@ export function omegaWrote(text: string): string {
   return text;
 }
 
+/**
+ * Above the names of the tools that ran for the earlier messages (finished-steps.ts). Core knows the row by these words
+ * (turn-recall-query.ts): its own notes on earlier steps say the same once more.
+ */
+export const DID_BEFORE = omegaWrote(
+  "What you did for the earlier messages of this chat (Omega's record; the calls themselves are not shown above):",
+);
+
 /** The letters and digits of a text, small: `Summer!Rain` and `summer-rain` are the same. */
 export const plain = (text: string): string =>
   regExpReplace(text.toLowerCase(), /[^\p{L}\p{N}]+/gu, "");

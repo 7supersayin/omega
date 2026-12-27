@@ -116,19 +116,62 @@ describe("what a run keeps of its turns", () => {
     expect(times(requests.at(-1), "Tools: look:ok")).toBe(3);
   });
 
-  it("is given for a step without words only when something went wrong", async () => {
+  it("is given for a step without words, too: the answer that stands there does not show that the step was done", async () => {
+    const calls = (...ids: readonly string[]): ModelResponse => ({
+      content: "",
+      toolCalls: ids.map((id) => ({ id, name: "look", arguments: {} })),
+    });
+    const { requests, run } = chat(
+      [calls("a"), { content: "I looked at the shelf." }, calls("b", "c"), { content: "Done." }],
+      embodied(),
+    );
+    const talk = [said("Look at the shelf."), answered("I looked at the shelf.")];
+    await run("Look at the shelf.");
+    // In its own run the step stands there with its result.
+    expect(times(requests[1], "Tools: look:ok")).toBe(0);
+    await run("What's next?", talk);
+    expect(times(requests[2], "Turn 0: . Tools: look:ok.")).toBe(1);
+    expect(times(requests[2], "I looked at the shelf.")).toBe(1);
+    // The two of this run stand there already, the one of the run before does not.
+    expect(times(requests[3], "Turn 0: . Tools: look:ok.")).toBe(1);
+    expect(times(requests[3], "look:ok, look:ok")).toBe(0);
+  });
+
+  it("does not name a failed step alone when a later one put it right", async () => {
     const profile = embodied();
     const context = {
       query: "the shelf",
       signal: { novelty: 0.5, confidence: 0.5, risk: "low" as const },
     };
-    for (const [n, tools] of ["look:ok, look:ok", "look:ok, move:fail"].entries())
+    for (const [n, tools] of ["look:ok, move:fail", "move:ok"].entries())
       await profile.afterTurn(context, {
         episode: { content: `Turn ${n}: . Tools: ${tools}.`, tags: [], importance: 0.4 },
       });
     const { recallAddendum } = await profile.beforeTurn(turnOfRequest({ ...context }, []));
-    expect(recallAddendum).toContain("move:fail");
-    expect(recallAddendum).toContain("[1/1 |");
+    expect(recallAddendum).toContain("Turn 0: . Tools: look:ok, move:fail.");
+    expect(recallAddendum).toContain("Turn 1: . Tools: move:ok.");
+  });
+
+  it("is not given for a step without words where the program tells itself what was done", async () => {
+    const profile = embodied();
+    const context = {
+      query: "the shelf",
+      signal: { novelty: 0.5, confidence: 0.5, risk: "low" as const },
+    };
+    const tells =
+      "What you did for the earlier messages of this chat (Omega's record; the calls themselves are not shown above):\n- move: ok";
+    for (const [n, episode] of [". Tools: move:fail.", "Let me see. Tools: look:ok."].entries())
+      await profile.afterTurn(context, {
+        episode: { content: `Turn ${n}: ${episode}`, tags: [], importance: 0.4 },
+      });
+    for (const message of [
+      { role: "system" as const, content: tells },
+      { role: "user" as const, content: `${tells}\n\nWhat's next?` },
+    ]) {
+      const { recallAddendum } = await profile.beforeTurn(turnOfRequest({ ...context }, [message]));
+      expect(recallAddendum).not.toContain("move:fail");
+      expect(recallAddendum).toContain("Let me see. Tools: look:ok.");
+    }
   });
 
   it.each([{}, { layeredMemory: { enabled: true } }])(

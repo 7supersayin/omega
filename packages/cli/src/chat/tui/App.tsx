@@ -6912,7 +6912,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         <TrustPrompt
           theme={theme}
           key={trustCommand?.leftOut?.says ?? "folder" /* a question that follows another is a new card: the first one has its answer and hears no key */}
-          ceremony={trustCeremony} rows={rows} inventory={folderBrings.inventory} folder={folderBrings.state} loosens={folderBrings.loosens} maxInventoryRows={Math.max(2, rows - 17)}
+          ceremony={trustCeremony} rows={rows} inventory={folderBrings.inventory} folder={folderBrings.state} loosens={folderBrings.loosens} level={folderBrings.level} maxInventoryRows={Math.max(2, rows - 17)}
           columns={cols}
           onDecide={(...answer) => {
             if (autoOpenLoginMenu && state.onboarding) takeEarlyKey(); // the ways to connect come next

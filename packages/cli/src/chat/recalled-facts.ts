@@ -4,6 +4,7 @@
  * together with them, so a memory file can hold a fact a second time, in the messages of the chats that used it. Here are the
  * blocks, and what tells them from the person's own words.
  */
+import { DID_BEFORE } from "./request-lines.js";
 import type { ContentPart } from "@omega/core";
 import { regExpTest } from "../own-fields.js";
 import { MESSAGE_COMES_FIRST, RULES_HEADER, rulesIn } from "./rules-text.js";
@@ -42,7 +43,7 @@ export function changedFilesRow(names: readonly string[]): string {
     .slice(0, FILES_NAMED)
     .map((name) => (regExpTest(PLAIN_NAME, name) ? name : quoted(name)));
   const more = names.length > FILES_NAMED ? ` and ${names.length - FILES_NAMED} more` : "";
-  return `Changed since you read them in this chat: ${shown.join(", ")}${more}. Read them again before you answer from them.\n\n`;
+  return `Changed since you read them in this chat: ${shown.join(", ")}${more}. If your answer depends on them, read them again first; otherwise do not mention this.\n\n`;
 }
 const CHANGED_FILES = /^Changed since you read them in this chat: [^\n]*\n\n/mu;
 
@@ -61,7 +62,7 @@ export const hasRecalledBlock = (text: string): boolean => text.includes(FACTS);
 /** `text` without what a chat had recalled for it; `text` itself when it has no such block. */
 export function ownWords(text: string): string {
   let words = text.replace(CHANGED_FILES, "");
-  for (const heading of [CAUTIONS_HEADING, PLAYBOOKS_HEADING, RULES_HEADER, FACTS]) {
+  for (const heading of [DID_BEFORE, CAUTIONS_HEADING, PLAYBOOKS_HEADING, RULES_HEADER, FACTS]) {
     const block = blockIn(words, heading);
     if (block !== undefined) words = words.slice(0, block[0]) + words.slice(block[1]);
   }
@@ -129,7 +130,7 @@ export const sameWords = (one: string, other: string): boolean => plain(one) ===
 
 const LETTER = /[\p{L}\p{M}\p{N}]/u;
 /** Scripts that write their words without a space between them. */
-const UNSPACED =
+export const UNSPACED =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 
 /** Whether one word goes on from `before` to `after`, the characters on both sides of a place in a text. */

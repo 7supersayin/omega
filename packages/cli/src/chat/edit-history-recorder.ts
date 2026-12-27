@@ -19,7 +19,7 @@ import { ownField } from "../own-fields.js";
 import { editRequestsFromArguments } from "./approval-edit-preview.js";
 import { realExistingPrefix } from "./approval-write-scope.js";
 import { NOT_IN_WORKSPACE, landsInWorkspace } from "./edit-undo-copy.js";
-import { lookAt, type FilesRead } from "./files-read.js";
+import { lookAt, type FilesReadInWindow } from "./files-read.js";
 import { asksAsLane } from "./lane-approval-origin.js";
 import { placeElsewhere } from "./other-computer.js";
 import { OUTSIDE_FILE } from "./outside-files.js";
@@ -56,7 +56,7 @@ export interface ChatEditHistory {
   /** The answer that is running. All its changes carry this same object. */
   readonly reply: () => ChatEditReply;
   /** The files that the model has read in this chat. */
-  readonly filesRead?: FilesRead;
+  readonly filesRead?: FilesReadInWindow;
 }
 
 /** What /undo keeps in memory at most, for all changes of a chat together; also the largest file it keeps. */
@@ -197,18 +197,16 @@ export function createEditHistoryMiddleware(options: {
         bringsBack(changesOf(history, workspaceRoot, files[at]!, reply), reply, next),
     );
   };
-  /** Files that a call of Omega has changed and that count as read, by its id. */
-  const known = new Map<string, readonly string[]>();
-  const noteAll = (files: readonly string[]): void =>
-    files.forEach((file) => history.filesRead?.note(file));
+  /** Notes the files that a call of Omega has changed as read, once more after the hooks. By its id. */
+  const noteAgain = new Map<string, () => void>();
   let unsettled: { readonly callId: string | undefined; readonly edit: ChatEditDelta }[] = [];
   return {
     first: {
       name: "edit-history-settle",
       editsArguments: false,
       afterTool(result) {
-        noteAll(known.get(result.id) ?? []);
-        known.delete(result.id);
+        noteAgain.get(result.id)?.();
+        noteAgain.delete(result.id);
         const its = unsettled.filter((entry) => entry.callId === result.id);
         if (its.length === 0) return;
         unsettled = unsettled.filter((entry) => !its.includes(entry));
@@ -248,7 +246,8 @@ export function createEditHistoryMiddleware(options: {
           commandsRun.set(reply, [...commandsOfReply(reply), command]);
         }
         if (!isLane) toolRuns(history.reply(), history.undoStack.length, name, command);
-        if (name === "file_read" && history.filesRead !== undefined) {
+        const filesRead = history.filesRead?.ofRun(context.sessionId);
+        if (name === "file_read" && filesRead !== undefined) {
           const file = realFile(
             path.resolve(workspaceRoot, String(field(call.arguments, "path"))),
             false,
@@ -256,9 +255,9 @@ export function createEditHistoryMiddleware(options: {
           // Before the tool reads: what is saved in between counts as a change.
           const look = file === undefined ? undefined : lookAt(file);
           // The model hears now that it is gone, and need not hear it with each message.
-          if (file !== undefined && look === undefined) history.filesRead.forget(file);
+          if (file !== undefined && look === undefined) filesRead.forget(file);
           const read = await next();
-          if (look !== undefined && didIt(read)) history.filesRead.note(file!, look);
+          if (look !== undefined && didIt(read)) filesRead.note(file!, look);
           return read;
         }
         if (targets.length === 0) return await next();
@@ -274,7 +273,7 @@ export function createEditHistoryMiddleware(options: {
         const real = files.map((file) => realFile(file, itself));
         const before = read();
         // An edit shows the model nothing of the rest of the file, so a change that it has not seen stays one.
-        const wasAsRead = real[0] !== undefined && history.filesRead?.isAsRead(real[0]) === true;
+        const wasAsRead = real[0] !== undefined && filesRead?.isAsRead(real[0]) === true;
         const isOwnText =
           name === "file_delete" ||
           (name === "file_write" && field(call.arguments, "mode") !== "append");
@@ -283,11 +282,10 @@ export function createEditHistoryMiddleware(options: {
           return (result = await next());
         } finally {
           if (wasAsRead || (isOwnText && didIt(result))) {
-            known.set(
-              call.id,
-              real.filter((file) => file !== undefined),
-            );
-            noteAll(known.get(call.id)!);
+            const noteAll = (): void =>
+              real.forEach((file) => file !== undefined && filesRead?.note(file));
+            noteAgain.set(call.id, noteAll);
+            noteAll();
           }
           // Also after a call that failed: it can have changed a file before it did.
           const sides = targets.map((target, at) => ({

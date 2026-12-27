@@ -194,23 +194,20 @@ class HangingSearchMemory extends InMemoryMemoryStore {
 }
 
 /**
- * A memory store that is really broken: its search hangs until released and then fails, and its
- * `list()` (the fallback `/forget` scans) throws EACCES — a failure that has nothing to do with Esc.
+ * A memory store that is really broken: its `list()`, which `/forget` reads, hangs until released and then
+ * throws EACCES — a failure that has nothing to do with Esc.
  */
 class BrokenMemory extends InMemoryMemoryStore {
   broken = false;
-  searching = false;
-  private releaseSearch: () => void = () => {};
-  release(): void { this.releaseSearch(); }
-  override async search(...args: Parameters<InMemoryMemoryStore["search"]>): ReturnType<InMemoryMemoryStore["search"]> {
-    if (!this.broken) return super.search(...args);
-    this.searching = true;
-    await new Promise<void>((resolve) => { this.releaseSearch = resolve; });
-    throw new Error("search backend down");
-  }
+  reading = false;
+  private releaseRead: () => void = () => {};
+  private readonly gate = new Promise<void>((resolve) => { this.releaseRead = resolve; });
+  release(): void { this.releaseRead(); }
   override async list(...args: Parameters<InMemoryMemoryStore["list"]>): ReturnType<InMemoryMemoryStore["list"]> {
-    if (this.broken) throw Object.assign(new Error("EACCES: permission denied, open 'memory.db'"), { code: "EACCES" });
-    return super.list(...args);
+    if (!this.broken) return super.list(...args);
+    this.reading = true;
+    await this.gate;
+    throw Object.assign(new Error("EACCES: permission denied, open 'memory.db'"), { code: "EACCES" });
   }
 }
 
@@ -427,7 +424,7 @@ describe("live TUI controller — Esc/Ctrl-C/stop reach backend slash commands",
     await controller.start(c.handlers);
     memory.broken = true;
     controller.dispatchSlash!("/forget my old address");
-    await vi.waitFor(() => expect(memory.searching).toBe(true), { timeout: 5_000 });
+    await vi.waitFor(() => expect(memory.reading).toBe(true), { timeout: 5_000 });
     const messageFloor = c.messages.length;
     controller.interrupt();
     await vi.waitFor(() => expect(lastStatus(c.status)).toMatchObject({ busy: false, statusLabel: "interrupted" }), { timeout: 1_000 });

@@ -48,7 +48,7 @@ const ENGLISH = [
   String.raw`(?:i['’]?d\s+like|i\s+(?:want|need))\s+${NUMBER}\s+${KIND}(?:agents|helpers)\b${ON_THIS}`,
   // "society" in the spellings of those who know it from Omega
   String.raw`(?:use|launch)\s+(?:a\s+|the\s+)?(?:swarm|soci\w*t\w*)\b(?=\s*${END}|\s+to\s+(?:fan\s+out|${DO})|\s+for\s+${THIS}\b)`,
-].map((pattern) => new RegExp(FIRST + pattern, "iu"));
+];
 
 /**
  * The same shape in other languages: put to work, a number, agents, side by side at the beginning. Where a language says it
@@ -80,11 +80,19 @@ const OTHERS = [
   String.raw`エージェントを\s*(?:\d+|[二三四五六七八九十]+)\s*(?:つ|人|個|体)?\s*(?:使って|使い|起動)`,
   String.raw`에이전트(?:를)?\s*(?:\d+|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*(?:개|명)(?:를)?\s*(?:써서|써\s|사용해|투입해)`,
   String.raw`(?:ช่วย)?ใช้เอเจนต์\s*(?:\d+|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ)\s*ตัว`,
-].map((pattern) => new RegExp(BEGIN + pattern, "iu"));
+];
+
+/** Made for the first message, not at each start. */
+let patterns: { readonly english: readonly RegExp[]; readonly others: readonly RegExp[] } | undefined;
+const requests = (): NonNullable<typeof patterns> =>
+  (patterns ??= {
+    english: ENGLISH.map((pattern) => new RegExp(FIRST + pattern, "iu")),
+    others: OTHERS.map((pattern) => new RegExp(BEGIN + pattern, "iu")),
+  });
 
 /** `asked` is the part of `sentence` before a word that rules something out in English. */
 export function sentenceAsksForHelpers(asked: string, sentence: string): boolean {
-  const found = ENGLISH.map((pattern) => pattern.exec(asked)).find((match) => match !== null);
+  const found = requests().english.map((pattern) => pattern.exec(asked)).find((match) => match !== null);
   if (found !== undefined && found !== null) {
     // "Use two helpers instead of the long function" speaks of a program.
     if (/^\s*instead\b/iu.test(sentence.slice(asked.length))) return false;
@@ -94,7 +102,7 @@ export function sentenceAsksForHelpers(asked: string, sentence: string): boolean
   }
   return sentence
     .split(/(?<=[。！？؟।])/u)
-    .some((part) => !/[?？؟]/u.test(part) && OTHERS.some((pattern) => pattern.test(part)));
+    .some((part) => !/[?？؟]/u.test(part) && requests().others.some((pattern) => pattern.test(part)));
 }
 
 export function mayAskForHelpers(message: string): boolean {

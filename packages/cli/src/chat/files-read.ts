@@ -49,9 +49,10 @@ export class FilesRead {
     return look !== undefined && isSame(look, lookAt(file));
   }
 
-  /** Another conversation: the model has read none of them there. */
-  clear(): void {
-    this.looks.clear();
+  copy(): FilesRead {
+    const other = new FilesRead();
+    for (const [file, look] of this.looks) other.looks.set(file, look);
+    return other;
   }
 
   /** The row before a message, or "" when every file is as it was read. */
@@ -64,6 +65,55 @@ export class FilesRead {
       if (landsInWorkspace(workspaceRoot, file)) names.push(nameIn(workspaceRoot, file));
     }
     return names.length === 0 ? "" : changedFilesRow(names);
+  }
+}
+
+/** The records of so many chats are kept for a window. */
+const MOST_CHATS = 20;
+
+/** What a chat has read stays with that chat, also when several are opened in a window one after the other. */
+export class FilesReadInWindow {
+  /** By the ids of the chats, the one that was open last at the end. */
+  private readonly chats = new Map<string, FilesRead>();
+  /** The chat of the message that runs. */
+  private asking: string | undefined;
+
+  /** `openChat`: the id of the chat that is open now. */
+  constructor(private readonly openChat: () => string) {}
+
+  /** A message of the open chat begins. When it is the first one there, the model has read nothing yet. */
+  messageBegins(isFirst: boolean): FilesRead {
+    this.asking = this.openChat();
+    if (isFirst) this.chats.delete(this.asking);
+    return this.of(this.asking);
+  }
+
+  /**
+   * For a tool, before it runs; `chat` is the one that its run names. A turn can go on after another chat was opened: its tools note in
+   * the record of its own chat. A run that names another chat than the message has none, and neither has a deleted chat.
+   */
+  ofRun(chat: string): FilesRead | undefined {
+    return chat === this.asking ? this.of(chat) : undefined;
+  }
+
+  /** The open chat is a branch of `chat`: the same earlier messages are in it. */
+  branchedFrom(chat: string): void {
+    const files = this.chats.get(chat);
+    if (files !== undefined) this.chats.set(this.openChat(), files.copy());
+  }
+
+  /** The chat was deleted. */
+  forget(chat: string): void {
+    this.chats.delete(chat);
+    if (chat === this.asking) this.asking = undefined;
+  }
+
+  private of(chat: string): FilesRead {
+    const files = this.chats.get(chat) ?? new FilesRead();
+    this.chats.delete(chat);
+    this.chats.set(chat, files);
+    if (this.chats.size > MOST_CHATS) this.chats.delete(this.chats.keys().next().value!);
+    return files;
   }
 }
 

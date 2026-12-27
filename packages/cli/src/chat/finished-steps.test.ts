@@ -8,6 +8,8 @@ import {
 } from "@omega/core";
 import { describe, expect, it } from "vitest";
 import {
+  didBefore,
+  didInTheirPlace,
   endOfStep,
   FINISHED_STEPS_METADATA_KEY,
   finishedStepsIn,
@@ -18,6 +20,7 @@ import {
   restoredFinishedSteps,
   savedFinishedSteps,
   withFinishedSteps,
+  withWhatItDid,
 } from "./finished-steps.js";
 import { endedTurnRow } from "./turn-checkpoint.js";
 import {
@@ -462,5 +465,109 @@ describe("the list in the row of a stopped message", () => {
     expect(String(history[1]!.content)).toContain('- file_read {"path":"notes.txt"}: finished');
     expect(String(history[1]!.content)).not.toContain("taken out");
     expect(JSON.stringify(history)).not.toMatch(/shop\.test|mailbox/u);
+  });
+});
+
+describe("what the next requests say of the earlier messages", () => {
+  const did = (...steps: Message[]): Message =>
+    withWhatItDid({ role: "assistant", content: "I did it." }, steps);
+  const lines = (...rows: Message[]): readonly string[] =>
+    didBefore(rows).trimEnd().split("\n").slice(1);
+  const shell = (exitCode: number): Message[] =>
+    step("shell", { command: "npm test" }, JSON.stringify({ ok: true, exitCode, stdout: "" }));
+
+  it("is nothing without a step, and a line for each message with one", () => {
+    expect(didBefore([{ role: "user", content: "Hello" }, did()])).toBe("");
+    expect(didBefore([did(...step("tool_search", {}, "found"))])).toBe("");
+    const rows = [
+      did(...step("file_read", { path: "a.js" }), ...step("file_read", { path: "b.js" })),
+      did(),
+      did(...shell(0)),
+    ];
+    expect(lines(...rows)).toEqual(["- file_read: ok (2 times)", "- shell: ok"]);
+    expect(didBefore(rows)).toMatch(
+      /^What you did for the earlier messages of this chat .*:\n- [^]*\n\n$/u,
+    );
+  });
+
+  it("says ok only of what ended well, and leaves out a try that was made good", () => {
+    expect(lines(did(...shell(1)))).toEqual(["- shell: ended with exit code 1"]);
+    // A command that failed stays, whatever ran after it: nobody can tell whether that put it right.
+    expect(lines(did(...shell(1), ...shell(0)))).toEqual([
+      "- shell: ended with exit code 1, shell: ok",
+    ]);
+    expect(lines(did(...shell(0), ...shell(1)))).toEqual([
+      "- shell: ok, shell: ended with exit code 1",
+    ]);
+    const failed = JSON.stringify({ ok: false, error: "no such text" });
+    expect(lines(did(...step("edit_file", {}, failed)))).toEqual(["- edit_file: failed"]);
+    const [a, b] = [{ path: "a.js" }, { path: "b.js" }];
+    const tries = (tool: string, file: JsonObject, next: string, other: JsonObject) =>
+      lines(did(...step(tool, file, failed), ...step(next, other, '{"ok":true}')));
+    expect(tries("edit_file", a, "file_write", a)).toEqual(["- file_write: ok"]);
+    expect(tries("file_read", a, "file_read", a)).toEqual(["- file_read: ok"]);
+    // Another file, or only a look at it, makes nothing good.
+    expect(tries("edit_file", a, "file_write", b)).toEqual(["- edit_file: failed, file_write: ok"]);
+    expect(tries("file_read", a, "file_read", b)).toEqual(["- file_read: failed, file_read: ok"]);
+    expect(tries("edit_file", a, "file_read", a)).toEqual(["- edit_file: failed, file_read: ok"]);
+    const refused = JSON.stringify({ approval: "rejected", ok: false });
+    expect(lines(did(...step("shell", { command: "ls" }, refused)))).toEqual([
+      "- shell: refused, not run",
+    ]);
+  });
+
+  it.each([
+    ["exitCode=0\n1 passed", "ok"],
+    ["exitCode=0", "ok"],
+    ["exitCode=3\nexitCode=0", "ended with exit code 3"],
+    ["exitCode=-1\n[stderr]\nkilled", "ended with exit code -1"],
+    ["exitCode=0 timedOut=true\nhalf of it", "not known how it ended"],
+    ["exitCode=1 timedOut=true", "not known how it ended"],
+    ["1 passed", "not known how it ended"],
+    ["[cut]\nexitCode=0", "not known how it ended"],
+    ["", "not known how it ended"],
+    ['{"ok":true,"exitCode":0,"stdout":""}', "ok"],
+    ['{"ok":true,"exitCode":3,"stdout":"exitCode=0"}', "ended with exit code 3"],
+    ['{"ok":true,"exitCode":0,"timedOut":true}', "not known how it ended"],
+    ['{"ok":true,"id":"job-1","status":"running"}', "not known how it ended"],
+    // A long output was cut, so it is no whole JSON any more.
+    ['{"ok":true,"exitCode":0,"stdout":"1\\n2 … cut', "ok"],
+    ['{"exitCode":3,"stdout":"{\\"exitCode\\":0} … cut', "ended with exit code 3"],
+    ['{"stdout":"{\\"exitCode\\":0} … cut', "not known how it ended"],
+    ['{"exitCode":0,"timedOut":true,"stdout":"1 … cut', "not known how it ended"],
+    ['{"ok":false,"error":"timed out","timedOut":true}', "not known how it ended"],
+    ['{"ok":false,"error":"this folder is closed"}', "failed"],
+  ])("a command that gave back %j is told as: %s", (given, end) => {
+    expect(lines(did(...step("shell", { command: "npm test" }, given)))).toEqual([
+      `- shell: ${end}`,
+    ]);
+  });
+
+  it("holds no word of a command, a file or a result", () => {
+    const secret = step(
+      "shell",
+      { command: "deploy --to heron" },
+      '{"exitCode":0,"stdout":"heron is up"}',
+    );
+    const row = did(...secret, ...step("file_write", { path: "heron.txt", content: "heron" }));
+    expect(didBefore([row])).not.toContain("heron");
+    expect(JSON.stringify(row)).toBe('{"role":"assistant","content":"I did it."}');
+  });
+
+  it("stays short, however much was done", () => {
+    const many = Array.from({ length: 40 }, (_, at) => did(...step(`tool_${at}`, {}, "done")));
+    expect(lines(...many)).toHaveLength(11);
+    expect(lines(...many)[0]).toBe("- (tools ran for 30 older messages, too)");
+    expect(lines(...many).at(-1)).toBe("- tool_39: ok");
+    const all = Array.from({ length: 30 }, (_, at) => step(`tool_${at}`, {}, "done")).flat();
+    expect(lines(did(...all))[0]).toMatch(/^- tool_22: ok, .*tool_29: ok, and 22 more$/u);
+  });
+
+  it("goes on with the row that takes the place of others, and with a row that is made anew", () => {
+    const row = did(...shell(0));
+    const summary = didInTheirPlace({ role: "user", content: "Summary" }, [row, did()]);
+    expect(lines(summary)).toEqual(["- shell: ok"]);
+    const mails = withWhatItDid(answer(mail("ada")), mail("ada"));
+    expect(lines(onlyCounted(mails))).toEqual(["- send_mail: ok"]);
   });
 });

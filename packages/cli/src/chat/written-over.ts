@@ -288,6 +288,32 @@ export async function extractionsOf(
   }
   return all.length === 0 ? undefined : { line: plain, all };
 }
+/** Options of `tar` that write no file and start no program, beside one that lists or compares. The last two take the next word. */
+const LISTS =
+  /^--(?:list|diff|compare|test-label|verbose|gzip|gunzip|ungzip|bzip2|xz|lzma|lzip|zstd|auto-compress|wildcards|no-wildcards|wildcards-match-slash|no-wildcards-match-slash|anchored|no-anchored|ignore-case|no-ignore-case|ignore-zeros|full-time|utc|numeric-owner|no-recursion|totals|occurrence(?:=\d+)?|block-number|show-omitted-dirs|show-stored-names|show-transformed-names|force-local|strip-components=\d+|(?:exclude|warning|file|directory)=.*|exclude|directory|file)$/s;
+const LISTS_SHORT = /^-(?:[tdvzjJaiRpnS]*f?|C)$/;
+const LISTS_FIRST = /^[tdvzjJaiRpnS]*f?[tdvzjJaiRpnS]*$/;
+/** `tar -tf a.tar notes.txt` only reads the archive. With a word that is not known here it counts as one that is written. */
+function onlyLists(texts: readonly string[]): boolean {
+  const isOption = (text: string, at: number): boolean => at === 0 || text.startsWith("-");
+  const options = texts.filter(isOption);
+  return (
+    options.every(
+      (text, at) =>
+        regExpTest(LISTS, text) ||
+        regExpTest(LISTS_SHORT, text) ||
+        (at === 0 && regExpTest(LISTS_FIRST, text)),
+    ) &&
+    options.some((text, at) =>
+      regExpTest(
+        at === 0
+          ? /^(?:-?(?!-)[A-Za-z]*[td]|--(?:list|diff|compare|test-label)$)/
+          : /^(?:-(?!-)[A-Za-z]*[td]|--(?:list|diff|compare|test-label)$)/,
+        text,
+      ),
+    )
+  );
+}
 /** `tar -czf notes.txt src` writes over notes.txt as `cp` does. Undefined where git gives that file back, or does not count it. */
 async function lostToArchive(
   { words }: PlainCommand,
@@ -301,6 +327,7 @@ async function lostToArchive(
     return { loses: "this has tar start another program" };
   if (texts.some((text) => regExpTest(/^--rem[a-z-]*$/, text)))
     return { loses: "this deletes the files that go into the archive" };
+  if (onlyLists(texts)) return undefined;
   let file: string | undefined;
   for (const [at, text] of texts.entries()) {
     const long = regExpExec(/^--file(?:=(.*))?$/, text);
@@ -566,13 +593,29 @@ const VALUED = "BdDFgiprVxYz";
 /** The words behind which nothing but an option or a file can stand. */
 const NO_VALUE =
   /^--(?:dry-run|check|version|help|reverse|silent|quiet|verbose|forward|backup|batch|force|posix|binary|merge|unified|context|normal|ed|ignore-whitespace|no-backup-if-mismatch|backup-if-mismatch|remove-empty-files|follow-symlinks|set-time|set-utc)$/;
+/** The words that take the next one with them. A short form of one does too. */
+const LONG_VALUED =
+  "strip fuzz input output directory prefix suffix basename-prefix ifdef get reject-file reject-format read-only quoting-style version-control".split(
+    " ",
+  );
 const TAKES_NEXT = new RegExp(`^-[^-${VALUED}o]*[${VALUED}o]$`);
+/** Whether the word at `at` is a file, and neither an option nor the value of one. */
+const isName = (texts: readonly string[], at: number): boolean => {
+  const before = texts[at - 1] ?? "";
+  if (regExpTest(/^-./, texts[at]!) || regExpTest(TAKES_NEXT, before)) return false;
+  return !(
+    before.startsWith("--") &&
+    before !== "--" &&
+    LONG_VALUED.some((one) => `--${one}`.startsWith(before))
+  );
+};
 const TRIES = new RegExp(`^(?:--dr[a-z-]*|--(?:check|version|help)|-v|-[^-${VALUED}o]*C.*)$`);
 const PUTS_OUT = new RegExp(`^(?:--o[a-z]*(?:=(?<long>.*))?|-[^-${VALUED}o]*o(?<short>.*))$`, "s");
-/** `patch --dry-run` writes no file, whatever stands beside it, but for the one behind `-o`. */
+/** `patch --dry-run` writes no file, whatever stands behind it, but for the one behind `-o`. An option counts only in front of the files. */
 function onlyTries(texts: readonly string[]): boolean {
   const tries = texts.some((text, at) => {
     if (!regExpTest(TRIES, text) || texts.slice(0, at).includes("--")) return false;
+    if (texts.slice(0, at).some((_word, index) => isName(texts, index))) return false;
     // `-D --dry-run` gives a name to -D, and tries nothing.
     const before = texts[at - 1] ?? "";
     return before.startsWith("--")

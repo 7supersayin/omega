@@ -433,7 +433,7 @@ export interface SecretTextRedactionOptions {
  * placeholder such as `your-key-here`, a type or a look-up in code (secret-text-values.ts).
  */
 export function redactSecretsInText(text: string, options: SecretTextRedactionOptions = {}): string {
-  let out = maskQuotedValues(text, REDACTED_PLACEHOLDER);
+  let out = text;
   const values = [...new Set(ownField(options, "values") ?? [])]
     .filter((value) => value.length >= 8)
     .sort((a, b) => b.length - a.length);
@@ -502,7 +502,7 @@ import { regExpExec, regExpMatchAll, regExpReplace, regExpTester } from "./own-f
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { ownField } from "./own-fields.js";
-import { isPlainUserinfo, maskPlacedSecrets, maskQuotedValues, maskValue } from "./secret-text-values.js";
+import { isPlainUserinfo, maskPlacedSecrets, maskValue } from "./secret-text-values.js";
 
 const maskNamedValue = (match: string): string => maskValue(match, REDACTED_PLACEHOLDER);
 

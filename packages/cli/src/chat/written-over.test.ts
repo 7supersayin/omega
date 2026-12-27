@@ -580,6 +580,39 @@ describe("the same behind another program, and an archive in the place of a file
       expect(await losesOf(line), line).toBe("nothing");
   });
 
+  it("tar that lists or compares some of the files writes no archive", async () => {
+    writeFileSync(path.join(root, "a.tar"), tar(["new.txt"]));
+    for (const line of [
+      "tar -tf a.tar new.txt",
+      "tar tvf a.tar new.txt",
+      "tar --list --file=a.tar new.txt",
+      "tar -tf a.tar --wildcards '*.txt'",
+      "tar -tf a.tar --exclude=deep",
+      "tar -df a.tar new.txt",
+      "tar -f a.tar -t new.txt",
+    ])
+      expect(await losesOf(line), line).toBe("other");
+    // A list that goes into a file, a program that is started, and what is not known.
+    write("mine.txt", "mine\n");
+    for (const line of [
+      "tar -tf a.tar new.txt --index-file=mine.txt",
+      "tar -tf a.tar new.txt --index mine.txt",
+      "tar -tf a.tar -I ./x.sh new.txt",
+      "tar -tf a.tar --use-compress-program=./x.sh new.txt",
+      "tar -tMf a.tar -F ./x.sh new.txt",
+      "tar -tf a.tar -T names",
+      "tar tfI a.tar ./x.sh new.txt",
+      "tar -tf a.tar --unheard-of new.txt",
+    ])
+      expect(await losesOf(line), line).toMatch(/this writes over a\.tar/u);
+    for (const line of [
+      "tar -f a.tar -c same.txt",
+      "tar -f a.tar --append same.txt",
+      "tar uf a.tar same.txt",
+    ])
+      expect(await losesOf(line), line).toMatch(/this writes over a\.tar/u);
+  });
+
   it("an archive is written over a file as cp writes one", async () => {
     for (const line of [
       "tar -cf new.txt same.txt",
@@ -661,6 +694,16 @@ describe("what only looks like a look", () => {
       "tar --test-label -f a.tar",
     ])
       expect(["nothing", "other"], line).toContain(await losesOf(line));
+    // An option counts only in front of the files.
+    for (const line of [
+      "patch new.txt --dry-run -i fix.diff",
+      "patch new.txt fix.diff --dry-run",
+      "patch --verbose new.txt --dry-run",
+      "patch -p1 new.txt -C",
+    ])
+      expect(await losesOf(line), line).toContain("an option or a word");
+    for (const line of ["patch --strip 1 --dry-run -i fix.diff", "patch -p 1 --inp fix.diff -C"])
+      expect(await losesOf(line), line).toBe("nothing");
     // Without the dry run each of them would lose the file.
     expect(await losesOf("patch -p1 --verbose -i fix.diff")).toBe(OVER("new.txt"));
     expect(await losesOf("patch -p1 -b -i fix.diff")).toContain("an option or a word");
