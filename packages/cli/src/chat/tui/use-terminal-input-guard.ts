@@ -39,6 +39,8 @@ export interface TerminalInputGuardHookOptions {
   readonly find?: NonNullable<TerminalInputGuardOptions["find"]>;
   /** Would Alt+`ch` act right now? False splits a merged ESC + `ch` into Esc then `ch` (rule 6). */
   readonly metaChordIsLive?: (ch: string) => boolean;
+  /** See {@link TerminalInputGuardOptions.isAsked}. */
+  readonly isAsked?: () => boolean;
   /** See {@link TerminalInputGuardOptions.takesText}. */
   readonly takesText?: () => boolean;
   /** An Enter right behind the answer to a question was not used: it did not send what stands in the message box. */
@@ -95,6 +97,7 @@ export function useTerminalInputGuard(options: TerminalInputGuardHookOptions): T
       onOwnMessage: (direction) => latest.current.onOwnMessage?.(direction) === true,
       metaChordIsLive: (ch) => latest.current.metaChordIsLive?.(ch) ?? true,
       takesText: () => latest.current.takesText?.() === true,
+      isAsked: () => latest.current.isAsked?.() === true,
       ...(latest.current.find !== undefined ? { find: latest.current.find } : {}),
     });
     installed.current = guard;

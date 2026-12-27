@@ -258,7 +258,7 @@ import type { ChatTuiController, TuiApprovalDecision, TuiApprovalDenyCause, TuiA
 import { TranscriptPager } from "./components/TranscriptPager.js";
 import { MARKING_DISABLE, MARKING_ENABLE, MOUSE_ENABLE, MOUSE_DISABLE, parseMouseButton, parseMouseEvent } from "./mouse.js";
 import { useTerminalInputGuard } from "./use-terminal-input-guard.js";
-import { questionIsOnScreen } from "./terminal-input-guard.js";
+
 import { YesNoQuestion } from "./components/YesNoQuestion.js";
 import { resolveTypedModelTarget } from "./model-query.js";
 import { vendorForBackend } from "../../connect/vendor-metadata.js";
@@ -3359,8 +3359,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     // Esc and the next key read as one Alt+key event stay Alt+key only when that chord acts;
     // otherwise the guard delivers Esc, then the key. The LIVE draft decides (a submit in the same read
     // has already emptied it before React repaints).
-    // At a question Esc and a digit in one read are Option and that digit, and no answer.
-    metaChordIsLive: (ch) => (questionIsOnScreen() && /\d/u.test(ch)) || metaChordActs(ch, { composerFocused: !overlayActive, draft: liveInput(), keymap: resolvedKeymap }), takesText: () => !overlayActive,
+    // At a question it is always Esc: that is No, and what stands behind it answers nothing (behind-esc.ts).
+    isAsked: () => overlayActive || slashQuestion !== undefined,
+    metaChordIsLive: (ch) => metaChordActs(ch, { composerFocused: !overlayActive, draft: liveInput(), keymap: resolvedKeymap }), takesText: () => !overlayActive,
     onListenerError: (error) => {
       const text = safeTuiError("TUI-INPUT-001", "Handling that key", error);
       if (reportedInputErrorsRef.current.has(text)) { return; }

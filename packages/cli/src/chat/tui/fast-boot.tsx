@@ -577,6 +577,7 @@ function BootableChatRoot({
     isActive: prepared === undefined,
     exitWindowMs: 1500,
     takesText: () => hydrationFailure === undefined,
+    isAsked: () => isAsking,
     onExit: () => {
       if (clearDraftOnCtrlC()) return;
       leaveNow();

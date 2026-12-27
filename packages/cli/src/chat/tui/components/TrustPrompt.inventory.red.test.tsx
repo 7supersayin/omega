@@ -9,7 +9,6 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { noAnswerBefore, promptTakesEnter } from "../prompt-ready.test-helper.js";
-import { render } from "ink-testing-library";
 import { TRUST_MEANS, TrustPrompt, type TrustPromptChoice } from "./TrustPrompt.js";
 import { ChatApp } from "../App.js";
 import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
@@ -22,7 +21,8 @@ import { OMEGA_TOOL_CALL_ENV, type ProcessEntry } from "../../tool-call-ancestry
 import { defaultTuiTheme } from "../theme.js";
 import { INVENTORY_SECRET_MARKERS, inventoryFixture, type InventoryFixture } from "../../directory-trust-inventory.test-helper.js";
 
-const { render: renderApp, cleanup } = createTrackedInkRenderer();
+// A card that stays mounted would be a question on the screen for the test behind it.
+const { render, cleanup } = createTrackedInkRenderer(), renderApp = render;
 const fixtures: InventoryFixture[] = [];
 afterEach(() => {
   cleanup();

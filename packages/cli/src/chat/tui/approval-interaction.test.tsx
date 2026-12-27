@@ -568,7 +568,7 @@ describe("ChatApp approval one-key answers (F24/F20)", () => {
   });
 
   // ESC + `1` in one read is Option and 1 on a terminal that sends Option as Esc: no yes and no no.
-  it("Esc merged with `1` is Option+1: it answers nothing and says so, also over another window", async () => {
+  it("Esc merged with `1` is that Esc: over another window it brings the card the keys, and the 1 answers nothing", async () => {
     const harness = approvalHarness(() => Promise.resolve());
     const { lastFrame, stdin } = render(
       <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
@@ -583,7 +583,6 @@ describe("ChatApp approval one-key answers (F24/F20)", () => {
     stdin.write(`${ESC}1`);
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(harness.resolveApproval).not.toHaveBeenCalled();
-    expect(lastFrame() ?? "").toContain("Alt+1 is no answer");
     expect(lastFrame() ?? "").toContain("rm -rf tmp");
 
     stdin.write(ESC); // the card is still answerable, and Esc still denies it

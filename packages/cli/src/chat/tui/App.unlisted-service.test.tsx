@@ -218,6 +218,7 @@ describe("a chat on an address that was saved without a model", () => {
     await sees("Which model does this server have?");
     stdin.write("\u001b");
     await sees("Choose a model");
+    await new Promise((resolve) => setTimeout(resolve, 60)); // what comes in the very moment of an Esc was typed before this could be seen
     stdin.write("\u001b");
     await sees("First choose a model: /model");
   }, 60_000);

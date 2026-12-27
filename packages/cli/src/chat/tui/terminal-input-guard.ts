@@ -51,7 +51,7 @@
  */
 
 import { type ChatForWheel, WheelByKeys } from "./wheel-by-keys.js"; import { ReportPieces } from "./mouse.js";
-import { FIRST_REPEAT_MS, isEnterRun, pressedKey } from "./held-key.js";
+import { FIRST_REPEAT_MS, isEnterRun, pressedKey } from "./held-key.js"; import { asInkGives, BEGINS_SEQUENCE, goesOn, isAltMove, isAnswerBegun, isAnswerWhole, isBegun, isTextForBox, isWhole, partsOf } from "./behind-esc.js";
 import { COMPOSER_ALT_ENTER_MS, createPasteHold, createTerminalReplyFilter, type GivenPaste, type PasteHold, type TerminalReplyFilter, withoutAnswers } from "./terminal-input.js";
 
 const ESC = "\u001b";
@@ -72,6 +72,13 @@ export const PASTE_STALE_MS = 1_000;
 
 /** Alt+[ in an old terminal, or the beginning of a mark that was cut between two reads: what comes next tells. */
 const CUT_MARK = `${ESC}[`;
+
+/** A timer that comes later than this (ms) was held up, and so was the reading of keys. */
+const LATE_MS = 5;
+/** On a machine that is always late the keys behind an Esc wait no longer than this many times. */
+const MOST_WAITS = 20;
+/** And no longer than this (ms) for the next piece: a key that is held down would never end. */
+const LONGEST_ROW_MS = 700;
 
 /** A paste that is on its way for longer than this (ms) is one the person waits for. */
 const SLOW_PASTE_MS = 700;
@@ -313,6 +320,8 @@ export interface TerminalInputGuardOptions {
   readonly find?: Pick<FindDoor, "isHere" | "takes">;
   /** Injectable clock; defaults to `Date.now`, read at each event (so a mocked clock is honoured). */
   readonly now?: () => number;
+  /** Whether something else than the message box takes the keys, where {@link questionIsOnScreen} does not know it. */
+  readonly isAsked?: () => boolean;
   /** Takes the terminal's replies out of the events; one for every screen of a start that asked (background-question.ts). */
   readonly replies?: TerminalReplyFilter;
   /** The paste that is on its way; one for every screen of a start, because the screen can change in the middle of it. */
@@ -329,6 +338,8 @@ export interface TerminalInputGuard {
   isForFind(pasted: string): boolean;
   /** The paste that is on its way. */
   readonly paste: PasteHold;
+  /** A question, or a list that takes the keys, is on the screen. */
+  isAsked(): boolean;
   /**
    * Forget the armed Ctrl-C. A handler calls this when the press it just saw did something ELSE —
    * idle Ctrl-C with a draft clears the draft — so the next press is a first press again and cannot
@@ -348,8 +359,10 @@ export function createTerminalInputGuard(options: TerminalInputGuardOptions): Te
   let isMarkBegun = false;
   let escTakenAt: number | undefined;
 
+  const isAsked = (): boolean => questionIsOnScreen() || options.isAsked?.() === true;
   return {
     paste,
+    isAsked,
     isForFind: (pasted) => options.find?.takes(pasted, true) === true,
     separate(event) {
       // Esc and Ctrl+F in one read are two keys: what is typed behind them is for the search.
@@ -421,6 +434,7 @@ export function createTerminalInputGuard(options: TerminalInputGuardOptions): Te
         return undefined;
       }
       const normalized = modifyOtherKeysAsKitty(event) ?? normalizeKeypad(event) ?? event;
+      if (isAltMove(normalized) && isAsked()) return undefined;
 
       if (isCtrlCEvent(normalized)) {
         if (options.onCopy?.() === true) return undefined;
@@ -663,7 +677,11 @@ export function installTerminalInputGuard(
     if (char === undefined && queue[0] === CUT_MARK && /^<\d/u.test(queue[1] ?? "")) queue.splice(0, 2, `${CUT_MARK}${queue[1]!}`);
     if (char === undefined && queue[0] === CUT_MARK && /^20[01]~/u.test(queue[1] ?? "")) queue.splice(0, 2, `${CUT_MARK}${queue[1]!}`);
     while (queue.length > 0) {
-      deliverWhole(queue.shift()!);
+      takeIn(queue.shift()!);
+      if (behindEsc !== undefined) {
+        behindEsc.reads.push(...queue.splice(0));
+        return;
+      }
       const next = currentHold();
       if (next !== undefined) {
         // A queued event split again: what is left waits behind ITS character, still in order.
@@ -681,20 +699,109 @@ export function installTerminalInputGuard(
     for (const one of pieces.take(read)) sent = wheel?.takes(one) === true || deliver(one);
     return sent;
   };
+  /**
+   * What came behind an Esc at a question (behind-esc.ts), until all that was typed by then has been read: a timer that comes in time says
+   * so. `isOpen`: `ESC [` or its like, of which nobody knows yet whether the Esc was a key.
+   */
+  let behindEsc: { readonly timer: ReturnType<typeof setTimeout>; readonly reads: string[]; readonly isOpen: boolean; readonly wait: () => void } | undefined;
+  /** An answer of the terminal is on its way, and its end `ESC \\` is no Esc. */
+  let isAnswerOpen = false;
+  const rowBehindEsc = (): typeof behindEsc => behindEsc; // read after a call that may have begun a new one
+  const waitBehindEsc = (reads: string[], isOpen: boolean, again = MOST_WAITS, since = performance.now()): void => {
+    const due = performance.now() + ESC_SPLIT_CHAR_DELAY_MS;
+    const timer = setTimeout(() => {
+      if (again > 0 && performance.now() > due + LATE_MS) waitBehindEsc(reads, isOpen, again - 1, since);
+      else endBehindEsc(reads, isOpen);
+    }, ESC_SPLIT_CHAR_DELAY_MS);
+    // Pieces of one row of keys come close behind each other: the wait begins anew with each, for a while.
+    const wait = (): void => {
+      if (performance.now() - since > LONGEST_ROW_MS) return;
+      clearTimeout(timer);
+      waitBehindEsc(reads, isOpen, again, since);
+    };
+    behindEsc = { timer, reads, isOpen, wait };
+  };
+  const endBehindEsc = (reads: readonly string[], isOpen: boolean): void => {
+    behindEsc = undefined;
+    const text = reads.join("");
+    const parts = [...partsOf(reads)];
+    if (isOpen && ((reads.length === 1 && text !== `${ESC}O`) || isBegun(text) || isWhole(parts[0] ?? ""))) {
+      // It was no Esc: the reads go on as they came, a sequence that was cut in one piece.
+      const whole = reads.length === 1 || isBegun(text) ? [text] : parts;
+      for (const [at, part] of whole.entries()) {
+        if (at === 0) for (const piece of asInkGives(part)) deliverWhole(piece);
+        else takeIn(part);
+        if (rowBehindEsc() !== undefined) return void rowBehindEsc()!.reads.push(...whole.slice(at + 1));
+      }
+      return;
+    }
+    if (isOpen) {
+      deliver(ESC);
+      return waitBehindEsc([text.slice(1)], false);
+    }
+    let isText = false;
+    for (const [at, part] of parts.entries()) {
+      const rest = goesOn(part, { isAsked: guard.isAsked(), isQuestion: questionIsOnScreen(), isText });
+      if (rest === "") {
+        seen(part); // held down, it is still the same press
+        continue;
+      }
+      const given = asInkGives(rest);
+      if (given.length > 1) {
+        for (const piece of given) deliver(piece);
+        continue;
+      }
+      isText ||= isTextForBox(rest);
+      takeIn(rest);
+      if (rowBehindEsc() !== undefined) return void rowBehindEsc()!.reads.push(...parts.slice(at + 1));
+    }
+  };
+  /** An Esc at a question is that key, whatever was read together with it. */
+  const takeIn = (read: string): boolean => {
+    const isEnd = isAnswerOpen && read === `${ESC}\\`;
+    if (read.startsWith(ESC) || read.includes("\u0007")) isAnswerOpen = false;
+    if (isEnd) return deliverWhole(read);
+    if (guard.paste.isOpen() || !read.startsWith(ESC) || !guard.isAsked()) return deliverWhole(read);
+    if (regExpTest(BEGINS_SEQUENCE, read)) {
+      waitBehindEsc([read], true);
+      return true;
+    }
+    const isEsc = regExpTest(LONE_ESC, read);
+    if (!isEsc && !read.startsWith(ESC + ESC) && !(read.length === 2 || regExpTest(/^\u001b.$/u, read))) return deliverWhole(read);
+    const sent = deliver(isEsc ? read : ESC);
+    waitBehindEsc(isEsc ? [] : [read.slice(1)], false);
+    return sent;
+  };
   const guardedEmit = function (this: GuardableEmitter, event: string | symbol, ...args: unknown[]): boolean {
     if (event !== "input") {
       return originalEmit.call(this, event, ...args);
     }
     const raw = typeof args[0] === "string" ? args[0] : String(args[0] ?? "");
+    if (behindEsc !== undefined) {
+      // A wheel that still runs is no key somebody typed: letters do not wait for its end, and at a question it does nothing.
+      if (!behindEsc.isOpen && regExpTest(SGR_MOUSE_EVENT, raw)) return guard.isAsked() || deliverWhole(raw);
+      const { reads, isOpen, timer, wait } = behindEsc;
+      reads.push(raw);
+      if (isOpen && isAnswerBegun(reads.join(""))) {
+        // The terminal answers: that is no key, and the start may be waiting for it.
+        clearTimeout(timer);
+        behindEsc = undefined;
+        for (const read of reads) deliverWhole(read);
+        isAnswerOpen = !isAnswerWhole(reads.join(""));
+        return true;
+      }
+      wait();
+      return true;
+    }
     if (held !== undefined) {
       held.queue.push(raw);
       return true;
     }
-    if (raw === CUT_MARK && !guard.paste.isOpen()) {
+    if (raw === CUT_MARK && !guard.paste.isOpen() && !guard.isAsked()) {
       hold(undefined, [raw]);
       return true;
     }
-    return deliverWhole(raw);
+    return takeIn(raw);
   };
   emitter.emit = guardedEmit;
   watchPaste(); // one that began on the screen before
@@ -707,6 +814,8 @@ export function installTerminalInputGuard(
     clearTimeout(waiting?.timer);
     waiting = undefined;
     if (dropWaiting === dropWaitingKey) dropWaiting = undefined;
+    clearTimeout(behindEsc?.timer);
+    behindEsc = undefined;
     if (held !== undefined) {
       clearTimeout(held.timer);
       held = undefined;
@@ -921,7 +1030,7 @@ export function splitCoalescedEscape(event: string): string | undefined {
 }
 
 // Imported last (imports are hoisted) so the lines above keep the numbers the docs cite.
-import { regExpExec } from "../../own-fields.js";
+import { regExpExec, regExpTest } from "../../own-fields.js";
 import { questionKey } from "../answer-words.js";
 import type { FindDoor } from "./find-door.js";
 import { HELD_ENTER_MS, isEnterPress, isOneKey, isOnePress, keyRuns, REPEAT_MS, SECOND_TAP_MS, sincePressed } from "./held-key.js";

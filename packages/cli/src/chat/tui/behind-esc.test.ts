@@ -1,0 +1,348 @@
+import { EventEmitter } from "node:events";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createInputParser } from "./ink-input-parser.test-helper.js";
+import { goesOn, isAltMove, partsOf } from "./behind-esc.js";
+import {
+  createTerminalInputGuard,
+  installTerminalInputGuard,
+  questionOnScreen,
+} from "./terminal-input-guard.js";
+
+const ESC = "\u001b";
+const ESCAPES = { "an old terminal": ESC, "a new one": `${ESC}[27u` } as const;
+/** Everything that moves a mark or answers, as terminals send it. */
+const BEHIND = {
+  Down: `${ESC}[B`,
+  Up: `${ESC}[A`,
+  Right: `${ESC}[C`,
+  Left: `${ESC}[D`,
+  "Down of the number pad": `${ESC}OB`,
+  "Up of the number pad": `${ESC}OA`,
+  "Shift+Down": `${ESC}[1;2B`,
+  Tab: "\t",
+  "Shift+Tab": `${ESC}[Z`,
+  Home: `${ESC}[H`,
+  End: `${ESC}[F`,
+  PageUp: `${ESC}[5~`,
+  PageDown: `${ESC}[6~`,
+  "a click": `${ESC}[<0;5;7M`,
+  "1": "1",
+  y: "y",
+  yes: "yes",
+  p: "p",
+  Space: " ",
+  "Esc again": ESC,
+  O: "O",
+  "[": "[",
+  "]": "]",
+  "\\": "\\",
+  nothing: "",
+} as const;
+
+/** What Ink makes of a read: a cut sequence waits, and stands alone when nothing follows it at once. */
+async function send(emitter: EventEmitter, reads: readonly string[], gapMs = 0): Promise<void> {
+  const parser = createInputParser();
+  for (const read of reads) {
+    for (const event of parser.push(read)) emitter.emit("input", event);
+    if (gapMs > 0) {
+      await vi.advanceTimersByTimeAsync(0);
+      const left = parser.flushPendingEscape();
+      if (left !== undefined) emitter.emit("input", left);
+      await vi.advanceTimersByTimeAsync(gapMs);
+    }
+  }
+  const left = parser.flushPendingEscape();
+  if (left !== undefined) emitter.emit("input", left);
+}
+
+/** What is still on the screen when a test fails. */
+const ends: (() => void)[] = [];
+/** Questions one behind the other, as they stand in the chat: a key goes to the one that is on the screen, and an Esc closes it at once. */
+function questions(count: number, isKnown = true) {
+  const emitter = new EventEmitter();
+  const heard: string[] = [];
+  let left = count;
+  let close = count > 0 && isKnown ? questionOnScreen() : () => {};
+  const toBox: string[] = [];
+  emitter.on("input", (event: string) => {
+    if (left === 0) return void toBox.push(event);
+    heard.push(event);
+    if (event !== ESC && event !== `${ESC}[27u`) return;
+    close();
+    left -= 1;
+    close = left > 0 && isKnown ? questionOnScreen() : () => {};
+  });
+  const guard = createTerminalInputGuard({
+    exitWindowMs: 1_500,
+    onExit: () => {},
+    metaChordIsLive: () => false,
+    takesText: () => left === 0,
+    isAsked: () => !isKnown && left > 0,
+  });
+  const uninstall = installTerminalInputGuard(emitter, guard, (error) => {
+    throw error;
+  });
+  const end = (): void => {
+    uninstall();
+    close();
+    close = () => {};
+  };
+  ends.push(end);
+  return { emitter, heard, toBox, end };
+}
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => {
+  for (const end of ends.splice(0)) end();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+describe.each(Object.entries(ESCAPES))("an Esc at a question, from %s", (_terminal, escape) => {
+  it.each(Object.entries(BEHIND))(
+    "is all that counts of one read with %s and Enter behind it",
+    async (_key, key) => {
+      for (const isKnown of [true, false])
+        for (const enter of ["\r", "\n", `${ESC}[13u`, "\r\r", ""])
+          for (const more of ["", BEHIND.Down, BEHIND.Up]) {
+            const { emitter, heard, toBox, end } = questions(2, isKnown);
+            await send(emitter, [escape + key + more + enter]);
+            await vi.advanceTimersByTimeAsync(1_000);
+            // One more Esc closes the list behind the first one. A question behind it gets no answer.
+            const closes = key === ESC && !isKnown ? [escape, ESC] : [escape];
+            // The beginning of a sequence alone can be a report of the mouse that was cut there: it answers nothing.
+            const isCut = escape === ESC && /^[[\]]$/u.test(key + more + enter);
+            expect(
+              heard.filter((event) => !isCut || event !== ESC + key),
+              JSON.stringify(escape + key + more + enter),
+            ).toEqual(isCut ? [] : closes);
+            expect(toBox).toEqual([]);
+            end();
+          }
+    },
+  );
+
+  it.each([0, 1, 12])("wherever the read is cut, with %i ms between the pieces", async (gapMs) => {
+    for (const key of [
+      BEHIND.Down,
+      BEHIND.Up,
+      BEHIND["Down of the number pad"],
+      BEHIND.PageDown,
+      "1",
+      "y",
+    ]) {
+      const all = `${escape}${key}\r`;
+      // An Esc of three bytes that is cut itself is none: only what stands behind it is cut.
+      const cuts = Array.from(
+        { length: all.length - escape.length },
+        (_, at) => at + escape.length,
+      );
+      const pieces = [
+        ...cuts.map((at) => [all.slice(0, at), all.slice(at)]),
+        [escape, ...all.slice(escape.length)],
+      ];
+      for (const reads of pieces) {
+        const { emitter, heard, end } = questions(2);
+        await send(emitter, reads, gapMs);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(heard, JSON.stringify(reads)).toEqual([escape]);
+        end();
+      }
+    }
+  });
+});
+
+it("reads on behind an Esc for as long as the program is held up", async () => {
+  const { emitter, heard, end } = questions(2);
+  const clock = vi.spyOn(performance, "now");
+  let now = 1_000;
+  clock.mockImplementation(() => now);
+  emitter.emit("input", ESC);
+  for (const event of [BEHIND.Down, BEHIND.Down, "\r"]) {
+    now += 250; // the timer that comes now is late: more can still be unread
+    await vi.advanceTimersByTimeAsync(35);
+    emitter.emit("input", event);
+  }
+  now += 35;
+  await vi.advanceTimersByTimeAsync(35);
+  now += 35;
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(heard).toEqual([ESC]);
+  end();
+});
+
+it("keeps every ordinary answer, also typed fast", async () => {
+  for (const keys of [
+    ["\r"],
+    [BEHIND.Down, "\r"],
+    [BEHIND.Down, BEHIND.Down, "\r"],
+    ["y"],
+    ["1"],
+    ["1", "\r"],
+    [BEHIND["Up of the number pad"], "\r"],
+  ]) {
+    const { emitter, heard, end } = questions(1);
+    for (const event of keys) emitter.emit("input", event);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(heard).toEqual(keys);
+    end();
+  }
+});
+
+it("takes keys again a moment after an Esc", async () => {
+  const { emitter, heard, end } = questions(2);
+  emitter.emit("input", ESC);
+  await vi.advanceTimersByTimeAsync(60);
+  emitter.emit("input", BEHIND.Down);
+  emitter.emit("input", "\r");
+  expect(heard).toEqual([ESC, BEHIND.Down, "\r"]);
+  end();
+});
+
+it("gives a text behind the last question to the box, with its Enter, and no key before it", async () => {
+  const { emitter, heard, toBox, end } = questions(1);
+  await send(emitter, [`${ESC}${BEHIND.Down}\rhello`, BEHIND.Left, "\r"]);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(heard).toEqual([ESC]);
+  expect(toBox).toEqual(["hello", BEHIND.Left, "\r"]);
+  end();
+});
+
+it("lets Ctrl+C, a paste and the answers of the terminal through", () => {
+  for (const part of [
+    "\u0003",
+    `${ESC}[99;5u`,
+    `${ESC}[200~yes\r${ESC}[201~`,
+    `${ESC}[?62;22c`,
+    `${ESC}[12;40R`,
+    `${ESC}[I`,
+    `${ESC}]11;rgb:0/0/0\u0007`,
+  ])
+    for (const isAsked of [true, false])
+      expect(goesOn(part, { isAsked, isText: false })).toBe(part);
+  expect(goesOn("yes\u0003", { isAsked: true, isText: false })).toBe("\u0003");
+});
+
+it("keeps a paste behind an Esc whole, and it answers nothing", async () => {
+  for (const count of [1, 2]) {
+    const { emitter, heard, toBox, end } = questions(count);
+    await send(emitter, [`${ESC}${BEHIND.Down}${ESC}[200~yes\r1\r${ESC}[201~\r`]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const got = count === 1 ? toBox : heard.slice(1);
+    expect(got.slice(0, 3)).toEqual([`${ESC}[200~`, "yes\r1\r", `${ESC}[201~`]);
+    expect(got.slice(3)).toEqual([]);
+    end();
+  }
+});
+
+it("types nothing of a report of the mouse that was cut behind its first sign", async () => {
+  for (const reads of [["[<0;5;7M"], ["[<0;5", ";7M"], ["[<0;5;7M", "\r"]]) {
+    const { emitter, heard, toBox, end } = questions(1);
+    emitter.emit("input", ESC);
+    for (const read of reads) emitter.emit("input", read);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(heard).toEqual([ESC]);
+    expect(toBox).toEqual([`${ESC}[<0;5;7M`]); // the chat hears of the click, as without a question
+    end();
+  }
+});
+
+it("does not wait for a wheel that still runs", async () => {
+  const report = `${ESC}[<64;5;7M`;
+  for (const count of [1, 2]) {
+    const { emitter, heard, toBox, end } = questions(count);
+    emitter.emit("input", ESC);
+    emitter.emit("input", "hi");
+    for (let turn = 0; turn < 10; turn += 1) {
+      emitter.emit("input", report);
+      await vi.advanceTimersByTimeAsync(8);
+    }
+    // A turn behind that is one like any other.
+    expect(heard.filter((event) => event !== report)).toEqual([ESC]);
+    expect(heard[1] ?? "").not.toBe("hi");
+    expect(toBox.filter((event) => event !== report)).toEqual(count === 1 ? ["hi"] : []);
+    end();
+  }
+});
+
+it.each([
+  ["alone", ""],
+  ["behind an Esc", ESC],
+])("gives an answer of the terminal on as Ink does, %s", async (_where, before) => {
+  for (const [answer, events] of [
+    [`${ESC}]11;rgb:ffff/ffff/ffff\u0007`, [`${ESC}]`, "11;rgb:ffff/ffff/ffff\u0007"]],
+    [`${ESC}]11;rgb:ffff/ffff/ffff${ESC}\\`, [`${ESC}]`, "11;rgb:ffff/ffff/ffff", `${ESC}\\`]],
+  ] as const) {
+    const heardByFilter: string[] = [];
+    const emitter = new EventEmitter();
+    const close = questionOnScreen();
+    const replies = {
+      filter: (event: string) => (heardByFilter.push(event), event === ESC ? event : undefined),
+    };
+    const guard = createTerminalInputGuard({ exitWindowMs: 1_500, onExit: () => {}, replies });
+    const uninstall = installTerminalInputGuard(emitter, guard, () => {});
+    await send(emitter, [before + answer]);
+    if (before === "") expect(heardByFilter).toEqual(events); // at once: the start may be waiting for it
+    await vi.advanceTimersByTimeAsync(100);
+    expect(heardByFilter).toEqual([...(before === "" ? [] : [ESC]), ...events]);
+    uninstall();
+    close();
+  }
+});
+
+it("one more Esc behind the last question goes to the chat, which stops the work with it", async () => {
+  const { emitter, heard, toBox, end } = questions(1);
+  await send(emitter, [`${ESC}${ESC}${BEHIND.Down}\r`]);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(heard).toEqual([ESC]);
+  expect(toBox).toEqual([ESC]);
+  end();
+});
+
+it("puts together what was cut between two reads", () => {
+  expect(partsOf([`${ESC}[`, "B", "\r"])).toEqual([`${ESC}[B`, "\r"]);
+  expect(partsOf([ESC, "[", "<0;1", ";2M", "x"])).toEqual([`${ESC}[<0;1;2M`, "x"]);
+});
+
+describe("Alt and an arrow in one code", () => {
+  const ALT = [
+    `${ESC}[1;3B`,
+    `${ESC}[1;3A`,
+    `${ESC}[1;3:1B`,
+    `${ESC}[1;4B`,
+    `${ESC}[1;7A`,
+    `${ESC}[5;3~`,
+    `${ESC}[9;3u`,
+    `${ESC}[57420;3u`,
+  ];
+  it("moves and answers nothing at a question", async () => {
+    const { emitter, heard, end } = questions(1);
+    for (const event of ALT) emitter.emit("input", event);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(heard).toEqual([]);
+    end();
+  });
+
+  it("is what it was everywhere else, and Shift or Ctrl are no Alt", () => {
+    const { emitter, toBox, end } = questions(0);
+    for (const event of ALT) emitter.emit("input", event);
+    expect(toBox).toHaveLength(ALT.length);
+    end();
+    for (const event of [`${ESC}[1;2B`, `${ESC}[1;5A`, `${ESC}[B`, `${ESC}[5~`, `${ESC}[1;65B`])
+      expect(isAltMove(event)).toBe(false);
+  });
+});
+
+it("an arrow that is cut between two reads is that arrow, and no Esc", async () => {
+  for (const [begun, rest] of [
+    [`${ESC}[`, "B"],
+    [`${ESC}O`, "B"],
+  ] as const) {
+    const { emitter, heard, end } = questions(1);
+    emitter.emit("input", begun);
+    emitter.emit("input", rest);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(heard).toEqual([begun + rest]);
+    end();
+  }
+});
