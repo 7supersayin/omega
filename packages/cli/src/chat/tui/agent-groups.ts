@@ -5,14 +5,13 @@
  * numbers and their words for a state from here, so that no two places can say two numbers.
  */
 import { PLAN_JOB, PLAN_RUN, type StepWords } from "../../society/member-watch.js";
+import { type AgentState, agentStateOf, doesAgain, newestFirst, withTeams } from "./agent-tries.js";
 import type { TrayEntry } from "./background-tray.js";
 import type { TeamBoards } from "./team-boards.js";
 import type { TeamParty } from "./team-feed.js";
 import { foldersIn, isReservedName, roleName, shortName } from "./team-names.js";
 import {
-  type HelperState,
   lastOf,
-  stateOf,
   type TeamBoardModel,
   type TeamGroup,
   type TeamHelper,
@@ -20,11 +19,9 @@ import {
 } from "./team-rows.js";
 import { AGENT, countOf, plainNumber, teamClock } from "./team-words.js";
 
-export type JobKind = "swarm" | "workflow" | "plan" | "agent" | "command";
+export { type AgentState, agentStateOf } from "./agent-tries.js";
 
-/** The seven states of an agent and of a step. Each is the word that stands on the screen. */
-export type AgentState =
-  "needs you" | "failed" | "working" | "stopping" | "waiting" | "done" | "stopped";
+export type JobKind = "swarm" | "workflow" | "plan" | "agent" | "command";
 
 /**
  * How many agents of a job are in each state; `all` is the sum of the seven. Agents that nobody has begun yet are counted
@@ -45,6 +42,8 @@ export interface JobNumbers {
   readonly atOnce?: number;
   /** Why fewer work than the person asked for: a whole sentence, shown as it is. */
   readonly whyFewer?: string;
+  /** In a second try: of those `done` so many are done once more now. They work too, and the words of a state count them. */
+  readonly again?: number;
 }
 
 /** One step of a workflow or a plan. */
@@ -134,32 +133,6 @@ export type JobPage =
 
 // ---- States and their words
 
-const STATES: Readonly<Record<HelperState, AgentState>> = {
-  "needs you": "needs you",
-  working: "working",
-  waiting: "waiting",
-  done: "done",
-  // Its page says that Omega could not check the result.
-  unconfirmed: "done",
-  "could not": "failed",
-  failed: "failed",
-  stopped: "stopped",
-  "no end": "stopped",
-  "not begun": "stopped",
-};
-
-/** The one state of an agent, everywhere. Who waits for agents of its own does not work, and is counted as waiting. */
-export function agentStateOf(helper: TeamHelper): AgentState {
-  const state = STATES[stateOf(helper)];
-  if (helper.end !== undefined || state === "needs you") return state;
-  if (helper.stoppedBy !== undefined) return "stopping";
-  return helper.teams.some(goesOn) ? "waiting" : state;
-}
-
-function goesOn(group: TeamGroup): boolean {
-  return group.helpers.some(({ end }) => end === undefined) || group.teams.some(goesOn);
-}
-
 const FIELDS = {
   "needs you": "needsYou",
   failed: "failed",
@@ -192,6 +165,9 @@ const URGENT: readonly AgentState[] = [
   "done",
 ];
 
+/** Everybody who works, also at a part that has a result already. */
+const atWork = ({ working, again = 0 }: JobNumbers): number => working + again;
+
 export interface StateWords {
   /** For the colour. */
   readonly is: AgentState;
@@ -203,7 +179,8 @@ export interface StateWords {
  * `needsYouBelow` whoever needs you has a row directly below, and the job says how many others work.
  */
 export function jobStateWords(job: Job, needsYouBelow = false): StateWords {
-  const { numbers, kind, steps = [], endedAt } = job;
+  const { kind, steps = [], endedAt } = job;
+  const numbers = { ...job.numbers, working: atWork(job.numbers) };
   const has = (state: AgentState): boolean =>
     numbers[FIELDS[state]] > 0 || (numbers.all === 0 && steps.some((one) => one.state === state));
   let is = URGENT.find(has) ?? (endedAt === undefined ? "waiting" : "done");
@@ -277,7 +254,8 @@ export function sumWords({
   numbers,
   goOn = 0,
 }: JobsSum): SumWords {
-  const { all, needsYou, working, stopping, waiting, done, failed, stopped } = numbers;
+  const { all, needsYou, stopping, waiting, done, failed, stopped } = numbers;
+  const working = atWork(numbers);
   const nobodyWorks = needsYou + working + stopping + waiting === 0;
   const isOver = nobodyWorks && goOn === 0;
   const named = [
@@ -381,6 +359,7 @@ function factsOf(
   let lost: TeamHelper | undefined;
   let usd: number | undefined;
   let hasPrice = true;
+  let again = 0;
   for (const helper of agents) {
     // Nobody has it yet, so nothing else is known of it.
     if (helper.memberId === "") {
@@ -390,7 +369,10 @@ function factsOf(
     }
     const state = agentStateOf(helper);
     count.all += 1;
-    count[FIELDS[state]] += 1;
+    // Who needs you is never hidden behind a result of before.
+    const isAgain = state !== "needs you" && doesAgain(helper);
+    count[isAgain ? "done" : FIELDS[state]] += 1;
+    if (isAgain) again += 1;
     if (helper.tokens !== undefined) {
       if (helper.tokens.usd === undefined || helper.tokens.unknown > 0) hasPrice = false;
       else usd = (usd ?? 0) + helper.tokens.usd;
@@ -408,6 +390,7 @@ function factsOf(
   const isEnded =
     isOver &&
     count.all > 0 &&
+    again === 0 &&
     count.needsYou + count.working + count.stopping + count.waiting === 0;
   const does = newest === undefined ? undefined : agentNow(newest.helper);
   const told = lost ?? last;
@@ -418,7 +401,7 @@ function factsOf(
         ? (told.sentence ?? told.reason)
         : (told.reason ?? told.sentence);
   return {
-    numbers: count,
+    numbers: again === 0 ? count : { ...count, again },
     ...(isEnded ? { endedAt } : {}),
     ...(newest !== undefined && does !== undefined
       ? { now: { who: newest.helper.name, does } }
@@ -436,6 +419,7 @@ export function sumOf(jobs: readonly Job[]): JobsSum {
   const withAgents = jobs.filter(({ kind }) => kind !== "command");
   for (const job of withAgents)
     for (const key of Object.keys(NONE) as (keyof typeof NONE)[]) numbers[key] += job.numbers[key];
+  const again = withAgents.reduce((sum, { numbers: one }) => sum + (one.again ?? 0), 0);
   const goOn = withAgents.filter(({ endedAt }) => endedAt === undefined);
   const counted = goOn.length > 0 ? goOn : withAgents;
   const of = (kind: JobKind): number => counted.filter((job) => job.kind === kind).length;
@@ -446,72 +430,12 @@ export function sumOf(jobs: readonly Job[]): JobsSum {
     agents: of("agent"),
     commands: jobs.filter(({ kind, endedAt }) => kind === "command" && endedAt === undefined)
       .length,
-    numbers,
+    numbers: again === 0 ? numbers : { ...numbers, again },
     goOn: goOn.length,
   };
 }
 
 // ---- From the teams of the chat to jobs
-
-/** Newest handed first, without a copy: who leads a team stands before the team. */
-function* newestFirst(groups: readonly TeamGroup[]): Generator<TeamHelper> {
-  for (let at = groups.length - 1; at >= 0; at -= 1) {
-    const group = groups[at]!;
-    if (group.before === undefined) yield* ofOneTry(group);
-    else yield* ofAllTries(group);
-  }
-}
-
-function* ofOneTry({ helpers, teams }: TeamGroup): Generator<TeamHelper> {
-  if (teams.length > 0) yield* newestFirst(teams);
-  for (let index = helpers.length - 1; index >= 0; index -= 1) yield* withTeams(helpers[index]!);
-}
-
-function* withTeams(helper: TeamHelper): Generator<TeamHelper> {
-  yield helper;
-  if (helper.teams.length > 0) yield* newestFirst(helper.teams);
-}
-
-const hasResult = ({ end }: TeamHelper): boolean => end === "done" || end === "unconfirmed";
-
-/**
- * One agent for each part, whichever try it is of. A part that has a result counts as done although a later try does it once
- * more, and one that only an earlier try had is not forgotten: so neither the whole nor what is done ever becomes less.
- */
-function ofAllTries(newest: TeamGroup): readonly TeamHelper[] {
-  const shown = [...ofOneTry(newest)];
-  for (let earlier = newest.before; earlier !== undefined; earlier = earlier.before) {
-    const free = new Map<string, number[]>();
-    const keysOf = ({ partId, memberId, task }: TeamHelper): readonly string[] => [
-      `${partId ?? memberId}\n${task}`,
-      partId ?? memberId,
-    ];
-    // From the end on, so that `pop` gives the first one.
-    for (let at = shown.length - 1; at >= 0; at -= 1)
-      for (const key of keysOf(shown[at]!)) {
-        const places = free.get(key);
-        if (places === undefined) free.set(key, [at]);
-        else places.push(at);
-      }
-    const taken = new Set<number>();
-    const place = (key: string): number | undefined => {
-      const places = free.get(key) ?? [];
-      for (let at = places.pop(); at !== undefined; at = places.pop())
-        if (!taken.has(at)) return at;
-      return undefined;
-    };
-    for (const helper of [...ofOneTry(earlier)]) {
-      const [same, samePart] = keysOf(helper);
-      const at = place(same!) ?? place(samePart!);
-      if (at === undefined) shown.push(helper);
-      else {
-        taken.add(at);
-        if (hasResult(helper) && !hasResult(shown[at]!)) shown[at] = helper;
-      }
-    }
-  }
-  return shown;
-}
 
 /** The first try of a team: its id is the id of the job, whatever try is under way. */
 function firstTry(group: TeamGroup): TeamGroup {

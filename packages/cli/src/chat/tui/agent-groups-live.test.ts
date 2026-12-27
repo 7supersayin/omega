@@ -263,14 +263,20 @@ describe("numbers", () => {
     expect(sumWords(between.sum).forms[0]).toBe("1 swarm, 2 agents done");
     hand("a", "Read a.js", again);
     hand("b", "Read b.js", again);
-    expect(now().jobs[0]).toMatchObject({
-      numbers: { all: 3, done: 2, working: 1, failed: 0 },
+    const { jobs, sum } = now();
+    expect(jobs[0]).toMatchObject({
+      numbers: { all: 3, done: 2, working: 1, failed: 0, again: 1 },
       isSecondTry: true,
       tryNumber: 2,
     });
+    // Two are at work now, one of them at a part that has a result: nobody who works is left out of the words.
+    expect(jobStateWords(jobs[0]!).words).toBe("2 working");
+    expect(sumWords(sum).forms[0]).toBe("1 swarm, 2 agents working");
+    expect([...jobs[0]!.agents()].map(agentStateOf)).toEqual(["working", "working", "done"]);
     ends("a", "executor-error:a:agent-a-explore:no answer", false, again);
     ends("b", "Fine.", true, again);
     expect(now().jobs[0]!.numbers).toMatchObject({ all: 3, done: 3 });
+    expect(now().jobs[0]!.numbers.again).toBeUndefined();
     boards.messageEnded("ended", "Done.");
     expect(now().jobs[0]!.endedAt).toBeGreaterThan(0);
     expect(sumWords(now().sum).forms[0]).toBe("1 swarm ended");
@@ -548,7 +554,7 @@ describe("time", () => {
     tell("agent.society.expanded", { parentId: "n1", trigger: "grow-on-struggle" }, again);
     for (const [id, name] of all) hand(id, name, again);
     const [job] = now().jobs;
-    expect(job!.numbers).toMatchObject({ all: 1000, done: 666, working: 334 });
+    expect(job!.numbers).toMatchObject({ all: 1000, done: 666, working: 334, again: 666 });
     expect(job!.parts).toHaveLength(4);
     const spent = workOf(() => {
       for (let round = 0; round < 50; round += 1) {
