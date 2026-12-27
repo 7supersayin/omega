@@ -424,8 +424,10 @@ import { maskKnownCredentialValues } from "./provider-secret-mask.js";
  * @internal The limits of silence in one call that nobody chose. The answer has not begun as long as the service sends nothing, or only
  * says that its model thinks: then the longer first-byte limit holds in place of a shorter default. A limit that a person set stays.
  */
-export function silenceBeforeAnswer(options: ModelStreamStallOptions & { readonly timeoutMs?: number }, limits: ModelStreamStallLimits): { readonly call: number; readonly stream: number } {
-  const wait = limits.firstByteMs ?? 0;
+export function silenceBeforeAnswer(options: ModelStreamStallOptions & { readonly timeoutMs?: number }, limits: ModelStreamStallLimits, streaming = false): { readonly call: number; readonly stream: number } {
+  const firstByteSetting = options.firstByteTimeoutMs ?? envMs(MODEL_FIRST_BYTE_TIMEOUT_ENV);
+  const firstByteOff = streaming && typeof firstByteSetting === "number" && firstByteSetting <= 0;
+  const wait = limits.firstByteMs ?? (firstByteOff ? Number.POSITIVE_INFINITY : 0);
   const isStreamLimitSet = options.streamIdleTimeoutMs !== undefined || envMs(MODEL_STREAM_IDLE_TIMEOUT_ENV) !== undefined;
   return { call: options.timeoutMs === undefined ? wait : 0, stream: isStreamLimitSet ? 0 : wait };
 }

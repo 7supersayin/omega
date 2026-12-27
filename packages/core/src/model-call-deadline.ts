@@ -94,7 +94,7 @@ export function modelCall(
   const idleMs = limit(options.timeoutMs ?? defaultTimeoutMs);
   const total = resolveModelTotalTimeoutMs(options.totalTimeoutMs), totalMs = limit(total); const line = stream !== undefined && stream.firstByteOnly !== true ? answerLine() : undefined; if (total !== undefined) noteOwnLimit(line);
   const resolvedStall = stream !== undefined ? resolveModelStreamStallLimits(options, stream) : { firstByteMs: undefined, idleMs: undefined };
-  const stall = stream?.firstByteOnly === true ? { firstByteMs: resolvedStall.firstByteMs, idleMs: undefined } : resolvedStall; const before = silenceBeforeAnswer(options, stall);
+  const stall = stream?.firstByteOnly === true ? { firstByteMs: resolvedStall.firstByteMs, idleMs: undefined } : resolvedStall; const before = silenceBeforeAnswer(options, stall, stream !== undefined && stream.firstByteOnly !== true);
   if (idleMs === undefined && totalMs === undefined && stall.firstByteMs === undefined && stall.idleMs === undefined) return { fetch: insideModelAttempt() ? trackedFetch(fetchImpl) : fetchImpl, signal: callerSignal };
 
   const controller = new AbortController();
@@ -142,7 +142,9 @@ export function modelCall(
     const start = (wait: number, afterMs: number): void => {
       timer = setTimeout(() => {
         stallTimers.delete(timer);
-        if (longer() > afterMs) start(longer() - afterMs, longer());
+        const next = longer();
+        if (next === Number.POSITIVE_INFINITY) return;
+        if (next > afterMs) start(next - afterMs, next);
         else abortWith(new ModelStreamStalledError({ phase, afterMs, ...(stream?.providerId !== undefined ? { providerId: stream.providerId } : {}) }));
       }, wait);
       unref(timer);
@@ -161,8 +163,17 @@ export function modelCall(
       clearIdle();
       const start = (wait: number, afterMs: number): void => {
         idleTimer = setTimeout(() => {
-          if (isBefore() && before.call > afterMs) start(before.call - afterMs, before.call);
-          else fail(`The operation was aborted due to timeout: the model call received nothing for ${afterMs} ms (timeoutMs, the idle limit). To wait longer, pass a larger timeoutMs, or 0 to turn this limit off${totalMs !== undefined ? `; totalTimeoutMs, ${totalMs} ms, still bounds the whole call` : ""}.`);
+          if (isBefore()) {
+            if (before.call === Number.POSITIVE_INFINITY) return;
+            // Give the armed stream-stall guard a clear margin so the unset default idle limit never races
+            // and fires a non-stall TimeoutError at the exact same millisecond.
+            const target = stallTimers.size > 0 && before.call > 0 ? before.call + 1_000 : before.call;
+            if (target > afterMs) {
+              start(target - afterMs, target);
+              return;
+            }
+          }
+          fail(`The operation was aborted due to timeout: the model call received nothing for ${afterMs} ms (timeoutMs, the idle limit). To wait longer, pass a larger timeoutMs, or 0 to turn this limit off${totalMs !== undefined ? `; totalTimeoutMs, ${totalMs} ms, still bounds the whole call` : ""}.`);
         }, wait);
         unref(idleTimer);
       };
