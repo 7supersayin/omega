@@ -302,7 +302,7 @@ describe("ChatApp (Ink integration)", () => {
     expect(frame).toContain("What should we do?");       // composer placeholder
   });
 
-  it("shows ONE plain settled line for a routed turn by default — the full run report stays behind /verbose", async () => {
+  it("shows ONE plain settled line for a routed turn, with /verbose too", async () => {
     const controller = createMockTuiController({ schedule: (fn) => { fn(); } });
     const { lastFrame, stdin } = render(
       <ChatApp
@@ -314,21 +314,16 @@ describe("ChatApp (Ink integration)", () => {
     const frame = lastFrame() ?? "";
     // Default: no ops-console panel under the reply — just one plain line with one next command.
     expect(frame).not.toContain("◇ how this ran");
-    expect(frame).toContain("the plan is not finished yet · /verbose for the full report");
+    expect(frame).toContain("the plan is not finished yet");
     expect(frame).not.toContain("task-tree");
     expect(frame).not.toContain("classifier");
 
-    // /verbose opts into the full panel (plain labels, no organism/lane vocabulary).
-    // ("/verbose on", not bare "/verbose": the settled line itself says "/verbose for the full
-    //  report", which would defeat submitSlashLine's typed-text synchronization.)
+    // No box of routes and receipts comes in its place: what ran stands in the rows below the message box.
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await submitSlashLine(stdin, lastFrame, "/verbose on");
-    await vi.waitFor(() => {
-      const verboseFrame = lastFrame() ?? "";
-      expect(verboseFrame).toContain("◇ how this ran");
-      expect(verboseFrame).toContain("plan       called · route auto (compat) · drive · background-started");
-      expect(verboseFrame).toContain("readiness  /workflow elastic");
-    });
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("output mode: verbose"));
+    expect(lastFrame() ?? "").not.toContain("how this ran");
+    expect(lastFrame() ?? "").toContain("the plan is not finished yet");
   });
 
   it("does not draw the settled line of an earlier plan under a message that failed", async () => {
@@ -1214,8 +1209,8 @@ describe("ChatApp — society mode (Phase F)", () => {
     expect(lastFrame() ?? "").toContain("task distribution: /task-tree run <task> --route elastic");
   });
 
-  /** The row about the team: `Team: 2 work` or, with one, `Helper: Web scout works`. */
-  const TEAM_WORKS = /\bworks? on it\b/u;
+  /** The live row: `The swarm shop is working · 0 of 2 done` or, with one, `Web scout is working`. */
+  const TEAM_WORKS = /\b(?:is|are) working\b/u;
 
   it("renders the live society BOARD during a society turn, then settles ONE final answer", async () => {
     // A queued scheduler so we can pause BEFORE the final event and observe the live board.

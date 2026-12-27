@@ -123,8 +123,10 @@ const TIMER_ALLOWLIST: readonly string[] = [
   // Non-animation: the live society tree's rate limit. Its trailing flush forwards the newest tree
   // (a member that just started) and must fire with motion off, or the team stands there without its newest helper.
   "society-tree-throttle.ts",
-  // Non-animation: the team board draws at most about eight times a second however many events come.
+  // Non-animation: for the events of a team the chat is drawn once a second however many of them come.
   "use-team-board.ts",
+  // Non-animation: an event of an agent is looked at a moment later for what is urgent, at most five times a second; with motion off too.
+  "use-agent-rows.ts",
   // Non-animation: what happens in a team is collected for a moment and then written in one go.
   "team-log.ts",
   // Non-animation: the rate limit of the words about waiting requests. Forty refused calls are one update, which must also come with

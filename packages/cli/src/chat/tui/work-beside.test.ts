@@ -1,3 +1,4 @@
+import { sumOf, sumWords } from "./agent-groups.js";
 import { expect, it } from "vitest";
 import { formatBackgroundTasks } from "../background-tasks.js";
 import {
@@ -9,6 +10,9 @@ import {
 import { advanceTray, EMPTY_TRAY, trayEntriesFromProcesses } from "./background-tray.js";
 import { NOTHING_RUNS, runningNow } from "./bottom-rows.js";
 import { commandsForTasks, endLine, stoppedWithChat } from "./work-beside.js";
+
+/** No agent works. */
+const NOBODY = sumOf([]);
 
 const NOW = Date.parse("2026-12-26T12:00:00Z");
 const ago = (seconds: number): string => new Date(NOW - seconds * 1_000).toISOString();
@@ -90,7 +94,8 @@ it("the row, /tasks and the goodbye name the same commands", () => {
   const { works } = runningNow({
     tray,
     onBoard: () => false,
-    helpers: 0,
+    numbers: NOBODY.numbers,
+    sum: sumWords(NOBODY),
     teams: [],
     cardsHidden: 0,
     cardShown: false,

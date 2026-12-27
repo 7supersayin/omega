@@ -591,8 +591,12 @@ export interface ComposerProps extends WithTheme {
   readonly onEscapeConsumed?: () => void;
   /** Down below the last line of the message, with no older message shown: what stands under the box. */
   readonly onBelow?: () => void;
-  /** Up, Down, Enter and Esc belong to rows above the box for now: it shows no cursor. Every letter comes here and gives them back. */
+  /** Up, Down, Enter and Esc belong to rows above or below the box for now: it shows no cursor. Every letter comes here and gives them back. */
   readonly isAside?: boolean;
+  /** What stands in the empty box waits for a key of the person now: it is said as a question, not as a quiet hint. */
+  readonly isAsked?: boolean;
+  /** Asked before each key, for several of them can come before the box is drawn again: this one is for the rows below the box (use-agent-rows.ts). */
+  readonly isForRows?: (key: Key) => boolean;
   /** Return true when plain Ctrl-Z suspended the terminal; otherwise it undoes, as Ctrl-Shift-Z always does. */
   readonly onSuspend?: () => boolean;
   /**
@@ -1237,6 +1241,8 @@ export const Composer = memo(function Composer({
   onEscapeConsumed,
   onBelow,
   isAside = false,
+  isForRows,
+  isAsked = false,
   onSuspend,
   sendWaitingEnter,
   settleDueEscape, takeWaiting,
@@ -2436,6 +2442,9 @@ export const Composer = memo(function Composer({
     if (key.eventType === "release") {
       return;
     }
+    if (isForRows?.(key as Key) === true) {
+      return;
+    }
     // POSIX terminals deliver Ctrl-Z to raw-mode programs as input. Let the App hand it to the
     // shell; standalone Composer mounts without this callback and retain their editing behavior.
     if (key.ctrl && !key.meta && !key.shift && input === "z" && onSuspend?.() === true) {
@@ -2713,7 +2722,7 @@ export const Composer = memo(function Composer({
               <Box key={index}>
                 <Text wrap="truncate-end">
                   {drawsCursor && !isAside ? <ComposerCaret color={blockColor} blinking={blinking} lastEditAtRef={lastEditAtRef} wakeRef={wakeCaretRef} /> : " "}
-                  <Text color={inBox("dim")}>{page === undefined ? placeholder : placeholderIn(placeholder, textWidth)}</Text>
+                  <Text color={inBox(isAsked ? "waits" : "dim")} bold={isAsked}>{page === undefined ? placeholder : placeholderIn(placeholder, textWidth)}</Text>
                 </Text>
               </Box>
             );

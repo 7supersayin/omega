@@ -375,7 +375,7 @@ Down, then *Files of this chat*, has "Open in Cursor, line 12" as well, also whe
 | The line animates at no more than 10 frames a second, the tools above it and the answer's cursor stay still while it is up, and nothing repaints while the chat is idle. It fits one row at any width: the token count, then the summary, then the hint give way first. |
 | Shell commands and connecting MCP servers show in a tray above the status line, background lanes in the row about the helpers ([Run work in the background](background-tasks.md#run-work-in-the-background)). |
 
-The activity line of `/verbose`, the tray and the settled summary are `packages/cli/src/chat/tui/live-activity.ts`, `packages/cli/src/chat/tui/background-tray.ts` and `packages/cli/src/chat/tui/use-live-activity.ts`, painted by `packages/cli/src/chat/tui/components/WorkingIndicator.tsx` and `packages/cli/src/chat/tui/components/BackgroundTray.tsx`.
+The activity line of `/verbose`, the tray and the settled summary are `packages/cli/src/chat/tui/live-activity.ts`, `packages/cli/src/chat/tui/background-tray.ts` and `packages/cli/src/chat/tui/use-live-activity.ts`, painted by `packages/cli/src/chat/tui/components/WorkingIndicator.tsx` and `packages/cli/src/chat/tui/components/StatusBar.tsx`.
 
 ## Options
 

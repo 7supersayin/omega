@@ -505,7 +505,7 @@ describe("--fullscreen settled transcript (F35)", () => {
           metadata: { memberId, subtaskId: memberId, objective: "Read a file" },
         } as Parameters<NonNullable<TuiEventHandlers["onSocietyBoardEvent"]>>[0]);
       }
-      await vi.waitFor(() => expect(screen(harness.terminal).join("\n")).toMatch(/2 agents work on it/u));
+      await vi.waitFor(() => expect(screen(harness.terminal).join("\n")).toMatch(/is working · 0 of 2 done/u));
       await pause(200);
       for (let press = 0; isFurtherUp && press < 3; press += 1) { harness.stdin.type(PAGE_UP); await pause(100); }
       const place = shownParagraphs(harness);

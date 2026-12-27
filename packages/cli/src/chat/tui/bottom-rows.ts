@@ -13,6 +13,7 @@ import { withoutPartHiddenFront } from "../terminal-text-sanitizer.js";
 import { formatActivityElapsed } from "./elapsed-words.js";
 import { contextLeft, contextShare } from "../context-left.js";
 import { goesOnRow } from "../limit-wait.js";
+import type { JobNumbers, SumWords } from "./agent-groups.js"; // only the types: the first screen loads this file
 import type { TrayEntry, TrayState } from "./background-tray.js";
 import type { TuiStatus } from "./types.js";
 
@@ -264,18 +265,20 @@ export function levelPart({
 
 /** What runs beside the answer, and what waits for the person. */
 export interface RunningNow {
-  /** Helpers that work, of every team of the chat. */
+  /** Agents that have not ended, of every job of the chat. */
   readonly helpers: number;
-  /** The name of the one, when it is only one. */
-  readonly helper?: string | undefined;
+  /** `2 swarms, 1 workflow, 13 agents working`: all jobs, as the rows below the message box say them. */
+  readonly sum?: SumWords | undefined;
   /** Background tasks, commands and connections, the oldest first. */
-  readonly works: readonly { readonly label: string; readonly since: number }[];
+  readonly works: readonly { readonly label: string; readonly since: number; readonly isCommand?: true }[];
   /** What ended a moment ago. */
   readonly ended?:
     | { readonly label: string; readonly words: string; readonly tone: "danger" | "quiet" }
     | undefined;
   /** Questions that are not on the screen. */
   readonly needsYou: number;
+  /** One stands on the screen and waits. */
+  readonly isAsked?: boolean;
   readonly toLookAt: number;
   readonly scheduled: number;
   /** Connected tools that do not answer. */
@@ -295,9 +298,10 @@ export interface RunningSources {
   readonly tray: TrayState;
   /** Whether a background task stands on the board of a team, where its helpers are counted. */
   readonly onBoard: (task: string) => boolean;
-  readonly helpers: number;
-  readonly helper?: string | undefined;
-  /** When each team began of which no helper works at the moment. */
+  /** All agents of all jobs, and the same in words: the one picture of rows-below.ts. */
+  readonly numbers: JobNumbers;
+  readonly sum: SumWords;
+  /** When each team began that is still being put together: none of its agents is there yet. */
   readonly teams: readonly number[];
   /** Cards that wait and are not on the screen. */
   readonly cardsHidden: number;
@@ -335,8 +339,8 @@ function endOf({
 export function runningNow({
   tray,
   onBoard,
-  helpers,
-  helper,
+  numbers,
+  sum,
   teams,
   cardsHidden,
   cardShown,
@@ -348,16 +352,17 @@ export function runningNow({
     .filter((entry) => entry.status !== "running")
     .sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0))[0];
   return {
-    helpers,
-    helper,
+    helpers: numbers.needsYou + numbers.working + numbers.stopping + numbers.waiting,
+    ...(numbers.all === 0 ? {} : { sum }),
     works: [
       ...rest
         .filter((entry) => entry.status === "running")
-        .map(({ label, since }) => ({ label, since })),
+        .map(({ label, since, kind }) => ({ label, since, ...(kind === "shell" ? { isCommand: true as const } : {}) })),
       ...teams.map((since) => ({ label: "team", since })),
     ].sort((a, b) => a.since - b.since),
     ...(ended === undefined ? {} : { ended: endOf(ended) }),
-    needsYou: Math.max(cardsHidden, (tray.attention?.needsYou ?? 0) - (cardShown ? 1 : 0), 0),
+    needsYou: Math.max(cardsHidden, Math.max(tray.attention?.needsYou ?? 0, numbers.needsYou) - (cardShown ? 1 : 0), 0),
+    isAsked: cardShown,
     toLookAt: tray.attention?.readyToReview ?? 0,
     scheduled,
     broken,
@@ -386,16 +391,19 @@ function runsFor(ms: number): string {
 }
 
 export function runningParts(running: RunningNow, now: number): readonly BottomPart[] {
-  const { helpers, works, ended, needsYou, toLookAt, scheduled } = running;
+  const { sum, works, ended, needsYou, isAsked = false, toLookAt, scheduled } = running;
+  const isOver = running.helpers === 0;
   const parts: BottomPart[] = [];
   const add = (id: string, tone: BottomTone, forms: BottomPart["forms"], bold = false): void => {
     parts.push({ id, tone, forms, bold });
   };
-  if (needsYou > 0) add("needs", "warn", [[needsYouWords(needsYou), STAYS]], true);
+  // The question itself stands above, so in a very narrow window these words can go.
+  if (isAsked) add("asked", "warn", [["waiting for your answer", 68], [needsYouWords(1), 69]], true);
+  if (needsYou > 0) add("needs", "warn", [[isAsked ? `${needsYou} more` : needsYouWords(needsYou), STAYS]], true);
   // Each command by its name as long as there is room for it, else how many there are.
   const named = works.map(({ label, since }) => `${oneLine(label)}, ${runsFor(now - since)}`);
   // Of one alone it also says that a part of it is hidden, where there is room.
-  const front = works.length === 1 && helpers === 0 ? frontOf(works[0]!.label) : "";
+  const front = works.length === 1 && isOver ? frontOf(works[0]!.label) : "";
   const commands: BottomPart["forms"] =
     works.length === 0
       ? []
@@ -403,23 +411,21 @@ export function runningParts(running: RunningNow, now: number): readonly BottomP
           ...(front === "" ? [] : [[`${front}${named[0]}`, 25] as const]),
           ...(works.length > 2 ? [] : [[named.join(BETWEEN), works.length === 1 ? 55 : 53] as const]),
           ...(works.length === 1 ? [] : [[`${oneLine(works[0]!.label)} and ${works.length - 1} more`, 54] as const]),
-          [`${works.length} running`, helpers > 0 ? 56 : STAYS],
+          [`${works.length} running`, STAYS],
         ];
-  // Helpers work, commands run: each counted for itself, and together only where there is no room for both.
-  const working = `${helpers} working`;
-  if (helpers === 0 && works.length > 0) add("running", "runs", commands, true);
-  if (helpers > 0)
-    add(
-      "running",
-      "runs",
-      works.length === 0
-        ? [[working, STAYS]]
-        : [
-            ...commands.map(([words, givesWay]) => [`${working}${BETWEEN}${words}`, givesWay] as const),
-            [`${helpers + works.length} running`, STAYS],
-          ],
-      true,
-    );
+  // What the rows below the box say, in one sentence. The kinds and the word "agents" give way; how many work never does.
+  if (sum !== undefined && sum.forms.length > 0) {
+    const last = sum.forms.length - 1;
+    add("jobs", "runs", sum.forms.map((words, at) => [words, at === last ? STAYS : 64 + at / 10] as const), true);
+    if (sum.failed !== undefined) add("failed", "danger", [[sum.failed, STAYS]]);
+    if (sum.stopped !== undefined) add("stopped", "quiet", [[sum.stopped, 40]]);
+  }
+  // While agents work the commands are only counted: each has a row of its own, or stands in the list behind the rows.
+  if (works.length > 0 && !isOver)
+    add("running", "strong", [
+      [works.every(({ isCommand }) => isCommand === true) ? `${works.length} command${works.length === 1 ? "" : "s"}` : works.length === 1 ? named[0]! : `${works.length} more running`, 22],
+    ]);
+  else if (works.length > 0) add("running", "runs", commands, true);
   if (ended !== undefined)
     add("ended", ended.tone, [[`${oneLine(ended.label)} ${ended.words}`, 30]]);
   if (toLookAt > 0)
@@ -576,31 +582,20 @@ const shortCount = (tokens: number): string =>
       : `${Math.round(tokens)}`;
 
 /**
- * One sentence at the beginning of the second row, when something waits for the person: a question they do not see, a
- * connected tool that does not answer, or credit that is nearly gone.
+ * One sentence at the beginning of the second row, when something waits for the person: a connected tool that does not answer, or
+ * credit that is nearly gone. Who needs them stands in the first row.
  */
 export function needsSentence(
   running: RunningNow,
   credit: string | undefined,
 ): BottomPart | undefined {
-  const { needsYou, broken } = running;
+  const { broken } = running;
   const part = (forms: BottomPart["forms"], bold: boolean): BottomPart => ({
     id: "sentence",
     tone: "warn",
     bold,
     forms,
   });
-  if (needsYou > 0)
-    return part(
-      [
-        [
-          `${needsYou === 1 ? "1 question waits" : `${needsYou} questions wait`} for your answer`,
-          70,
-        ],
-        [needsYouWords(needsYou), 72],
-      ],
-      true,
-    );
   if (broken.length > 0)
     return part(
       [

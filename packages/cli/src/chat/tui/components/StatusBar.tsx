@@ -158,11 +158,11 @@ const TONES: Readonly<Record<Exclude<BottomTone, "context">, Tone>> = {
 const WITH_TIMES = /(, (?:\d+h )?\d+[smh](?: \d+s)?)(?= · |$)/u;
 const quietTimes = (words: string): readonly Word[] =>
   words.split(WITH_TIMES).map((text, index) => (index % 2 === 0 ? { text } : { text, tone: "muted", bold: false }));
-/** `5 working · npm run dev, 12m`: helpers in the colour of Omega, commands in that of what runs. */
+/** `npm run dev, 12m · npm test, 4s`. */
 const runWords = (words: string): readonly Word[] =>
   words.split(BETWEEN).flatMap((part, index): readonly Word[] => [
     ...(index === 0 ? [] : [{ text: BETWEEN, tone: "dim", bold: false } as const]),
-    ...(/^\d+ working$/u.test(part) ? [{ text: part, tone: "omega" } as const] : quietTimes(part)),
+    ...quietTimes(part),
   ]);
 
 /** Behind these the model and what it cost stand at the right end of the second row. */
@@ -359,8 +359,8 @@ export const StatusBar = memo(function StatusBar({
   const low = rows !== undefined && rows < TWO_ROWS_FROM;
   const first = firstBottomRow({
     ...status,
-    // The second row says it in a sentence when it is there.
-    running: low || keys !== undefined ? running : { ...running, needsYou: 0 },
+    // In one row the question above says itself that it waits, and the model needs the room.
+    running: low ? { ...running, isAsked: false } : running,
     context: context === undefined ? undefined : contextPart(context, details),
     signIn: signIn?.(now),
     goesOnAt,
@@ -374,7 +374,7 @@ export const StatusBar = memo(function StatusBar({
         <Box marginLeft={marginOf(width)} width={room}><Text wrap="wrap" color={rolesOf(theme).muted}>{keys}</Text></Box>
       </Box>
     );
-  const second = secondBottomRow({ status, details, columns: room, settle, cacheWarning, running: low ? { ...running, needsYou: 0 } : running });
+  const second = secondBottomRow({ status, details, columns: room, settle, cacheWarning, running });
   const listBelow = opens !== undefined ? [opensBelow(opens)] : more ? [LIST_BELOW] : [];
   // In one row the model and the chat give way before anything of the first row but its long words.
   if (low)
