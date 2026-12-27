@@ -184,7 +184,7 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
   const lastSent = useRef(wish?.id);
   if (lastSent.current !== wish?.id) {
     lastSent.current = wish?.id;
-    if (wish !== undefined && store.sent(wish.text)) isChanged = true;
+    if (wish !== undefined && !wish.id.startsWith("resumed-") && store.sent(wish.text)) isChanged = true;
   }
   useLayoutEffect(() => {
     if (isChanged) store.tell();

@@ -625,7 +625,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
   const lastSent = useRef(wish);
   if (lastSent.current !== wish) {
     lastSent.current = wish;
-    handle.boards.sent();
+    if (wish === undefined || !FROM_BEFORE.test(wish)) handle.boards.sent();
   }
   const { boards } = handle;
   const board = boards.ofNewest?.exists === true ? boards.ofNewest : undefined;
