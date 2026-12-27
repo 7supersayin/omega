@@ -16,6 +16,10 @@ What changed in Omega, newest first. Releases from `v1.0.0` onward are grouped b
 
 ## Highlights
 
+### v1.15.2 (2026-12-27)
+
+- **Omega 1.15.2.** 6 changes, with no breaking changes to stable exports. See the [Omega 1.15.2 release notes](docs/public-docs/releases/1.15.2.md).
+
 ### v1.15.1 (2026-12-27)
 
 - **Omega 1.15.1.** 7 changes, with no breaking changes to stable exports. See the [Omega 1.15.1 release notes](docs/public-docs/releases/1.15.1.md).
@@ -212,6 +216,22 @@ omega provider catalog --json
 ### Docs
 
 - Future AGI tracing sends no prompts, answers or tool input and output unless `OMEGA_FI_CAPTURE_CONTENT=true`. Up to `v1.0.1` content was sent by default; the default is off from `v1.1.0` (`1.2.0` was the first npm release with it off). Upgrade: set `OMEGA_FI_CAPTURE_CONTENT=true` to keep sending content to Future AGI Observe. [Upgrading](docs/public-docs/help/upgrading.md#future-agi-traces-carry-no-content-unless-you-turn-it-on)
+
+## v1.15.2 (2026-12-27)
+
+A patch release on the `1.x` line with no breaking changes to stable exports. See the [Omega 1.15.2 release notes](docs/public-docs/releases/1.15.2.md).
+
+### Changed
+
+- in a folder that you have not trusted, the question about a command says so when that is the only reason for it, and names `/trust`. The answers and their keys stay the same. (@future-agi/omega)
+- while you read further up in the full-screen chat, which on Windows is the chat started with `--fullscreen`, a thin bar at the right edge shows where in the whole chat you are. The row below the text says "Scrolled up", how many lines stand below, and how many new messages came. While Omega writes, it says instead that newer text stands below. The bar can be held with the mouse. A click on that row, or Esc, goes to the newest line, as before. In a very small window and with `/access on` there is no bar. (@future-agi/omega)
+- in the chat with the message box, while the model is awaited, the row above the box says what goes on: "Asking Opus 5.6", "Opus 5.6 works on your message", "Thinking", "Writing, 340 words". When a service that sends its answers in pieces has sent nothing for ten seconds, it says so: "No answer from Opus 5.6 for 12s, still waiting". A light goes over the words and stands still when nothing has come for ten seconds. The seconds begin with the third one, with `/verbose` on at once. (@future-agi/omega)
+
+### Fixed
+
+- a yes until you close Omega for a script in another project below the open folder, such as `node shop/test.js` in your home folder, was not kept, and the same command asked again. It now counts for that script. (@future-agi/omega)
+- while you scroll in the full-screen chat, the whole screen is no longer worked out again for each step of the wheel. And Omega no longer checks every saved answer about trusted folders again each time it looks at one of them. (@future-agi/omega)
+- in the full-screen chat, a report of the wheel or of two fingers on a trackpad moves the text one row. Before it was three, so a small movement jumped. On Windows and in VS Code it stays three, because one report stands for a whole notch there; over SSH from there it is one. The number of rows can be set: `"scrollSpeed"`, 1 to 10, in `~/.omega/tui-preferences.json` on the computer where Omega runs; whoever has a wheel with notches may want 3. A report that arrived in two halves no longer leaves signs in the message box. (@future-agi/omega)
 
 ## v1.15.1 (2026-12-27)
 
