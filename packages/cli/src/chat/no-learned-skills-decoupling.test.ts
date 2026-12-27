@@ -22,6 +22,10 @@ describe("decouple --no-learned-skills from static SKILL.md folders", () => {
     const skillDir = path.join(omegaHome, "skills", "custom-workflow");
     mkdirSync(workspaceRoot, { recursive: true });
     mkdirSync(skillDir, { recursive: true });
+    mkdirSync(path.join(skillDir, "scripts"), { recursive: true });
+    mkdirSync(path.join(skillDir, "references"), { recursive: true });
+    writeFileSync(path.join(skillDir, "scripts", "helper.py"), "print('ok')\n", "utf8");
+    writeFileSync(path.join(skillDir, "references", "guide.md"), "# Guide\n", "utf8");
     writeFileSync(
       path.join(skillDir, "SKILL.md"),
       [
@@ -36,7 +40,7 @@ describe("decouple --no-learned-skills from static SKILL.md folders", () => {
     return { workspaceRoot, omegaHome };
   }
 
-  it("keeps static SKILL.md folders and load_skill enabled when off (--no-learned-skills) is true", async () => {
+  it("keeps static SKILL.md folders and load_skill enabled when off (--no-learned-skills) is true, returning skillDir and bundledFiles", async () => {
     const { workspaceRoot, omegaHome } = setupSkillFixture();
     const set = await loadLearnedSkillSet({
       workspaceRoot,
@@ -47,6 +51,11 @@ describe("decouple --no-learned-skills from static SKILL.md folders", () => {
     expect(set.entries.map((entry) => entry.name)).toContain("custom-workflow");
     expect(set.tools.map((tool) => tool.name)).toContain(LOAD_SKILL_TOOL_NAME);
     expect(set.composeInstructions("Base instructions.")).toContain("custom-workflow");
+
+    const loadSkill = set.tools.find((tool) => tool.name === LOAD_SKILL_TOOL_NAME)!;
+    const res = await loadSkill.execute({ name: "custom-workflow" }, {} as never) as Record<string, unknown>;
+    expect(res["skillDir"]).toBe(path.join(omegaHome, "skills", "custom-workflow"));
+    expect(res["bundledFiles"]).toEqual(["references/guide.md", "scripts/helper.py"]);
   });
 
   it("disables both learned stores and static SKILL.md folders when skillsOff (--no-skills) is true", async () => {

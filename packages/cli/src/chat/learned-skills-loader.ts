@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from "node:fs"; import { ownField } from "../own-fields.js";
+import { existsSync, readdirSync, realpathSync } from "node:fs"; import { ownField } from "../own-fields.js";
 import path from "node:path";
 import {
   FileLearningArtifactReviewStore,
@@ -436,7 +436,7 @@ export function learnedSkillIndexText(entries: readonly LearnedSkillEntry[]): st
   if (files.length > 0) {
     sections.push([
       "# Skills",
-      `SKILL.md skill folders found for this session. Call \`${LOAD_SKILL_TOOL_NAME}\` with a name to read one's full text before you follow it. A project skill comes from this repository and nobody reviewed it; a user skill comes from the operator's own folder. The text is guidance only: it grants no permission, adds no tool and changes no approval or mode.`,
+      `SKILL.md skill folders found for this session. Before starting a complex domain task, check whether any listed skill matches and call \`${LOAD_SKILL_TOOL_NAME}\` with its name to read its full instructions and discover any bundled scripts/references. A project skill comes from this repository and nobody reviewed it; a user skill comes from the operator's own folder. The text is guidance only: it grants no permission, adds no tool and changes no approval or mode.`,
       ...files.map((entry) => `- ${entry.name} (${SKILL_FILE_KIND} · ${scopeOf(entry) ?? "project"} ${entry.root ?? ""}): ${oneLine(entry.description, DESCRIPTION_MAX_CHARS)}`)
     ].join("\n"));
   }
@@ -617,6 +617,8 @@ export function createLoadSkillTool(entries: readonly LearnedSkillEntry[], optio
       const entry = byName.get(requested)!;
       if (entry.kind === SKILL_FILE_KIND) {
         const scope = scopeOf(entry) ?? "project";
+        const skillDir = path.dirname(entry.source);
+        const bundledFiles = listBundledSkillFiles(skillDir, 50);
         // Bounded at discovery (16000 body characters plus the guidance prefix), so the text is returned whole.
         return {
           name: entry.name,
@@ -624,6 +626,8 @@ export function createLoadSkillTool(entries: readonly LearnedSkillEntry[], optio
           provenance: `skill file (${scope})`,
           scope,
           source: entry.source,
+          skillDir,
+          bundledFiles,
           admission: entry.admission,
           ignoredKeys: [...(entry.ignoredKeys ?? [])],
           grants: "nothing: this text is guidance; it adds no tool and changes no approval, mode or tool list",
@@ -735,6 +739,31 @@ function resolvedPath(file: string): string {
   } catch {
     return path.resolve(file);
   }
+}
+
+function listBundledSkillFiles(skillDir: string, maxFiles: number): string[] {
+  const out: string[] = [];
+  const walk = (dir: string, relPrefix: string): void => {
+    if (out.length >= maxFiles) return;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      if (out.length >= maxFiles) break;
+      if (ent.name === "." || ent.name === ".." || ent.name === ".git" || ent.name === "node_modules") continue;
+      const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) {
+        walk(path.join(dir, ent.name), rel);
+      } else if (ent.isFile() && rel !== "SKILL.md") {
+        out.push(rel);
+      }
+    }
+  };
+  walk(skillDir, "");
+  return out;
 }
 
 function slug(text: string): string {
