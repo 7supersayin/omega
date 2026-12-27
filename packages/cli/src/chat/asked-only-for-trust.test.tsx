@@ -42,7 +42,7 @@ beforeAll(() => {
       scripts: { test: "vitest run", build: "tsc", deploy: "node work.js" },
     }),
   );
-  writeFileSync(path.join(folder, "run.sh"), "#!/bin/sh\necho work\n", { mode: 0o755 });
+  writeFileSync(path.join(folder, "deploy.sh"), "#!/bin/sh\necho work\n", { mode: 0o755 });
 });
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
@@ -141,7 +141,7 @@ const LINES = [
   "docker ps",
   "python3 -c 'print(1)'",
   "npm run deploy",
-  "./run.sh --deploy production",
+  "./deploy.sh production",
 ] as const;
 
 const offersChat = (card: ChatConfirmRequest): boolean =>

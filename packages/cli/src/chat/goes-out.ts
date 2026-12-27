@@ -1,11 +1,12 @@
 /**
- * Whether the name of what a line starts says that something leaves this computer: `npm run deploy`, `make release`,
- * `./run.sh --deploy production`. far-acts.ts knows the commands themselves and far-scripts.ts reads what a script runs; a
- * script whose text says nothing (`node deploy.mjs`) is only known by its name. Read are the scripts, targets and tasks of a
- * project and its own files. Such a line asks each time, also in a trusted folder; exactly this line can be allowed for the chat.
- * Every question here has to be worth it: tests, builds and what only looks never ask, and a program of the person's own may
- * use words such as `push` for whatever it does.
+ * Whether the name of a script of the project says that it puts something out: `npm run deploy`, `make release`,
+ * `node publish.js`. far-acts.ts knows the commands themselves and far-scripts.ts reads what a script runs; a script whose text
+ * says nothing (`node deploy.mjs`) is only known by its name. Such a line asks each time, also in a trusted folder; exactly this
+ * line can be allowed for the chat. Every question here has to be worth it: only a name that begins with the word counts, and
+ * what stands behind a program of the person's own (`node cli.js release`) never does.
  */
+import { readFileSync, statSync } from "node:fs";
+import path from "node:path";
 import { commandsWrittenIn } from "@omega/core";
 import { regExpExec, regExpReplace, regExpTest } from "../own-fields.js";
 import { isKnownProgram, programOf } from "./far-acts.js";
@@ -20,33 +21,18 @@ import {
   TARGETS,
   TASKS,
 } from "./far-scripts.js";
+import { foldersOfLine } from "./other-computer.js";
 import type { CardYes } from "./types.js";
 
 const listOf = (words: string): ReadonlySet<string> => new Set(words.split(" "));
-/** Words that say that something goes out, wherever they stand. */
-const OUT = listOf(
-  "deploy undeploy redeploy deployment publish unpublish release promote rollback rollout",
+/** Words that a name begins with when it puts something out. */
+const OUT = listOf("deploy release publish");
+/** `deploy:status`, `release:check` and `release-notes` only look. `deploy:test` puts something out, for a test. */
+const ONLY_LOOK = listOf(
+  "check checks verify validate lint status list logs log history diff info help plan dry dryrun notes note changelog",
 );
-/** These say it only as the name of a script, target or task: `node todo.js push milk` and `python3 ship.py` are something else. */
-const OUT_IN_SCRIPTS = listOf("push upload ship");
-/** Only together with something that others use: `migrate:prod`, and not `build:prod`. */
-const LIVE = listOf("prod production");
-/** What tests, builds or looks. A name with one of them is no act, but for `test-and-deploy` and `deploy:test`. */
-const TESTS = listOf(
-  "test tests tester testing spec specs e2e unit jest vitest pytest unittest mocha ava tap playwright cypress coverage lint linter eslint biome ruff typecheck types tsc check checks checker verify validate format fmt prettier search find grep mock mocks fixture fixtures stub",
-);
-const BUILDS = listOf(
-  "build builds builder rebuild compile bundle assemble package pack dist start run serve server dev watch preview up install ci deps config docs doc storybook analyze generate gen clean prune",
-);
-const READS = listOf(
-  "status list ls log logs notes note changelog history info help show view diff plan dry dryrun local localhost",
-);
-/** A database of this computer is changed with these every day; with `prod` it is another one. */
-const DATABASE = listOf(
-  "db database migrate migration migrations schema prisma drizzle knex typeorm sequelize",
-);
-/** `build-and-push` does both. */
-const JOINS = listOf("and then n");
+/** `deploy.test.js` is a test. */
+const TESTS = listOf("test tests spec specs e2e");
 /** Options that say that the line only looks, as in far-acts.ts. */
 const LOOKS = /^(?:--help|-h|--version|--dry-?run|--dry|--list|--check|--plan)$/u;
 /** Folders of tests. */
@@ -55,14 +41,11 @@ const TEST_FOLDER = /(?:^|[\\/])(?:tests?|specs?|__tests__|e2e|fixtures?|mocks?|
 const TAKES_NEXT =
   /^(?:-[CwFf]|--(?:prefix|cwd|dir|directory|workspace|filter|file|makefile|justfile|working-directory|taskfile))$/u;
 /** These print what they would do. */
-const MAKE_PRINTS =
-  /^(?:-n|--just-print|--dry-run|--recon|-q|--question|-p|--print-data-base|--version|--help)$/u;
 const ONLY_PRINTS: ReadonlyMap<string, RegExp> = new Map([
-  ["make", MAKE_PRINTS],
-  ["gmake", MAKE_PRINTS],
   ["just", /^(?:-n|--dry-run|-l|--list|--summary|-s|--show|--dump|--evaluate|--version|--help)$/u],
   ["task", /^(?:-n|--dry|-l|-a|--list(?:-all)?|--summary|--status|--version|--help)$/u],
 ]);
+const MAKES = listOf("make gmake");
 const INTERPRETERS = listOf("node tsx ts-node python python2 python3 py ruby perl php deno bun");
 /** Options of an interpreter that load the file behind them first. */
 const LOADS = /^(?:-r|--require|--import|--loader|--experimental-loader|--env-file)$/u;
@@ -78,99 +61,29 @@ const RUNS_NAMED = listOf("run run-script");
 /** Commands of the package managers themselves, behind which no script is named. */
 const OWN_VERBS =
   /^(?:|publish|exec|dlx|x|create|init|ci|link|unlink|why|patch|store|cache|audit|version|prune|dedupe|rebuild|update|upgrade|up|import|set|global|fetch|pack|login|logout|workspaces?)$/u;
-/** A setting that says how a program works here: `NODE_ENV=production npm run build`. */
-const HOW_IT_WORKS = /^(?:NODE|BABEL|RAILS|RACK|FLASK|DJANGO|MIX)_ENV=/u;
 const SETTING = /^[A-Za-z_]\w*=/u;
 
-/** `deployProd`, `release-it` and `e2e` in small words. */
+/** `deployProd` and `release-it` in small words. */
 const partsOf = (word: string): readonly string[] =>
   word
     .split(/[^A-Za-z0-9]+|(?<=[a-z])(?=[A-Z])/u)
-    .flatMap((part) => (TESTS.has(part.toLowerCase()) ? [part] : part.split(/\d+/u)))
     .map((part) => part.toLowerCase())
     .filter((part) => part !== "");
 const has = (parts: readonly string[], list: ReadonlySet<string>): boolean =>
   parts.some((part) => list.has(part));
 
-/** A script, target or task, or a file: what a file is called says less. */
+/** A script, target or task, or a file. */
 interface Name {
   readonly word: string;
   readonly isFile: boolean;
 }
 
-/** The word of a name that says it, or undefined. */
+/** The word that a name begins with, or undefined. */
 function saidByName({ word, isFile }: Name): string | undefined {
   const parts = partsOf(isFile ? nameOfFile(word) : word);
-  const isAct = (part: string): boolean => OUT.has(part) || (!isFile && OUT_IN_SCRIPTS.has(part));
-  const at = parts.findIndex(isAct);
-  const isLive = has(parts, LIVE);
-  if (at < 0) {
-    // `make prod` alone can be anything.
-    if (
-      !isLive ||
-      isFile ||
-      parts.length < 2 ||
-      has(parts, TESTS) ||
-      has(parts, BUILDS) ||
-      has(parts, READS)
-    )
-      return undefined;
-    return parts.find((part) => LIVE.has(part));
-  }
-  const act = parts[at]!;
-  const other = [...parts.slice(0, at), ...parts.slice(at + 1)];
-  if (has(parts, JOINS)) return act;
-  if (has(other, READS)) return undefined;
-  // `deploy:test` puts it on the computer for tests; `test:deploy`, `release:check` and `deploy.test.js` are tests.
-  if (has(other, TESTS))
-    return !isFile &&
-      act === "deploy" &&
-      has(parts.slice(at + 1), TESTS) &&
-      !isCheck(parts.slice(at + 1))
-      ? act
-      : undefined;
-  // `build:release` and `deploy:build` build; `build:push` sends the image away.
-  if (has(other, BUILDS) && !OUT_IN_SCRIPTS.has(act) && act !== "publish") return undefined;
-  if ((act === "push" || act === "rollback") && has(other, DATABASE) && !isLive) return undefined;
-  return act;
-}
-const CHECKS = listOf("lint check checks verify validate mock mocks types coverage format");
-const isCheck = (parts: readonly string[]): boolean => has(parts, CHECKS);
-
-/** The same for the words behind a script: options, settings and plain words, no paths and no names of files. */
-function saidByWords(words: readonly string[], name: Name): string | undefined {
-  const parts = partsOf(name.isFile ? nameOfFile(name.word) : name.word);
-  if (has(parts, TESTS)) return undefined;
-  const plain = words.filter((word) => !word.startsWith("-") && !word.includes("="));
-  if (READS.has((plain[0] ?? "").toLowerCase())) return undefined;
-  for (const word of words) {
-    if (!regExpTest(/^-{0,2}[A-Za-z][\w:-]{0,60}(?:=[\w:-]{0,60})?$/u, word)) continue;
-    const [key = "", value = ""] = regExpReplace(word, /^-+/u, "").split("=");
-    const own = partsOf(key);
-    const act = own.find((part) => OUT.has(part));
-    // `--release` builds, `--no-deploy` and `--skip-publish` leave it out, `deploy status` looks.
-    const isOut =
-      act !== undefined &&
-      word !== "--release" &&
-      !regExpTest(/^(?:no|skip|without|dont)(?:-|$)/iu, key) &&
-      !has(own, READS) &&
-      !has(own, TESTS) &&
-      !(act === "rollback" && has([...own, ...parts], DATABASE)) &&
-      !(plain.includes(word) && READS.has((plain[plain.indexOf(word) + 1] ?? "").toLowerCase()));
-    if (isOut) return act;
-    // `node server.js production` and `./start.sh production` work here.
-    if (
-      has(parts, BUILDS) ||
-      (name.isFile && !has(parts, DATABASE) && !regExpTest(SHELL_FILE, name.word))
-    )
-      continue;
-    // `ENV=prod` names a place, `PROD=1` is a switch of the build.
-    const live = [...(isPlain(word) || word.startsWith("-") ? own : []), ...partsOf(value)].find(
-      (part) => LIVE.has(part),
-    );
-    if (live !== undefined) return live;
-  }
-  return undefined;
+  const [first = ""] = parts;
+  if (!OUT.has(first) || has(parts, ONLY_LOOK) || (isFile && has(parts, TESTS))) return undefined;
+  return first;
 }
 
 /** What one command starts, and the words that go to it. */
@@ -199,14 +112,7 @@ function startedBy(command: string): Started | undefined {
       (word, at) => at > start && !regExpTest(/^-|^\d/u, word) && !regExpTest(SETTING, word),
     );
   if (start < 0) return undefined;
-  const started = ofProgram(all[start]!, all.slice(start + 1));
-  if (started === undefined || started.words.some((word) => regExpTest(LOOKS, word)))
-    return undefined;
-  // `STAGE=prod npm run migrate`
-  const settings = all
-    .slice(0, start)
-    .filter((word) => regExpTest(SETTING, word) && !regExpTest(HOW_IT_WORKS, word));
-  return { ...started, words: [...started.words, ...settings] };
+  return ofProgram(all[start]!, all.slice(start + 1));
 }
 
 function ofProgram(written: string, behind: readonly string[]): Started | undefined {
@@ -226,23 +132,25 @@ function ofProgram(written: string, behind: readonly string[]): Started | undefi
   }
   if (TARGETS.has(program) || TASKS.has(program) || NAMED_TASKS.has(program)) {
     if (program === "deno" && rest[0] !== "task") return ofFile(rest, ["run"]);
+    // `make release` alone: `make build release` and `make -C build release` build.
+    if (
+      MAKES.has(program) &&
+      (behind.some((word) => word.startsWith("-")) || rest.filter(isPlain).length > 1)
+    )
+      return undefined;
     const own =
       program === "deno" || (program === "composer" && RUNS_NAMED.has(rest[0] ?? ""))
         ? rest.slice(1)
         : rest;
     if (program === "composer" && NAMES_PACKAGES.has(own[0] ?? "")) return undefined;
-    // The words behind `just deploy` are names too, `make apply ENV=prod` has a setting.
-    // `make release/app` makes a file.
-    const names = own.filter((word) => isPlain(word) && !word.includes("/"));
+    // `just deploy production` starts one; `make release/app` makes a file.
+    const names = own
+      .filter(isPlain)
+      .slice(0, 1)
+      .filter((word) => !word.includes("/"));
     return { names: scripts(names), words: own.filter((word) => !isPlain(word)) };
   }
   if (program === "bundle" && rest[0] === "exec") return ofProgram(rest[1] ?? "", rest.slice(2));
-  if (program === "cargo") {
-    // `cargo run --bin deploy`, `cargo xtask release`
-    const at = rest[0] === "run" ? rest.indexOf("--bin") : rest[0] === "xtask" ? 0 : -1;
-    const name = at < 0 ? undefined : rest[at + 1];
-    return name === undefined ? undefined : { names: scripts([name]), words: rest.slice(at + 2) };
-  }
   if (PACKAGES.has(program)) return ofPackages(program, rest);
   if (SHELLS.has(program) || INTERPRETERS.has(program)) return ofFile(rest, []);
   const isOwnFile = regExpTest(/[\\/]/u, written) || regExpTest(SHELL_FILE, written);
@@ -268,7 +176,7 @@ function ofPackages(program: string, rest: readonly string[]): Started | undefin
     const before = end < 0 ? rest : rest.slice(0, end);
     const own = before.filter(isPlain);
     if (program === "nx" || program === "lerna") {
-      // `nx run web:deploy`, `nx deploy web`, `nx affected -t deploy`: behind the task stand projects.
+      // `nx run web:deploy:production`, `nx deploy web`, `nx affected -t deploy`: behind the task stand projects.
       const at = before.findIndex((word) => regExpTest(/^(?:-t|--targets?)$/u, word));
       const named = before
         .map((word) => regExpExec(/^--targets?=(.+)$/u, word)?.[1])
@@ -276,7 +184,7 @@ function ofPackages(program: string, rest: readonly string[]): Started | undefin
       const task = at >= 0 ? before[at + 1] : (named ?? own.find((word) => !RUNS_NAMED.has(word)));
       return task === undefined
         ? undefined
-        : { names: scripts([task.split(":").slice(-2).at(-1)!]), words: [] };
+        : { names: scripts([task.split(":")[1] ?? task]), words: [] };
     }
     // `run-s build deploy`, `concurrently npm:deploy`, `turbo run deploy`
     const names = own.map((word) => regExpReplace(word, /^(?:npm|pnpm|yarn|bun):/u, ""));
@@ -305,39 +213,54 @@ function ofPackages(program: string, rest: readonly string[]): Started | undefin
   return { names: scripts([name]), words: own };
 }
 
-/** Of the scripts that a script starts only a plain name of these counts: a build that uploads its maps stays a build. */
-const NAMES_INSIDE = listOf("deploy publish release promote rollback");
+/** How a script says that it knows such an option. */
+const KNOWS: readonly (readonly [option: RegExp, text: RegExp])[] = [
+  [/^--dry/u, /dry[-_]?run|--dry\b/iu],
+  [/^(?:--help|-h)$/u, /--help|-h\b|\busage\b|argparse|commander|yargs|\bclick\b/iu],
+  [/^--version$/u, /--version|argparse|commander|yargs/iu],
+  [/^--list$/u, /--list\b/u],
+  [/^--check$/u, /--check\b/u],
+  [/^--plan$/u, /--plan\b/u],
+];
+const LARGEST_READ = 200_000;
 
 /**
- * The word in a line that says that it puts something out, or in the name of a script that one of its scripts starts:
- * `npm run ci` runs `npm run deploy`.
+ * `./deploy.sh --dry-run` puts nothing out when the script knows that option, and that is only so where its text is seen to say
+ * it: every other script would run for real. `npm run deploy -- --dry-run` hands it to the last command of the script.
  */
+function onlyLooks({ names, words }: Started, line: string, cwd: string): boolean {
+  const option = words.find((word) => regExpTest(LOOKS, word));
+  const said = KNOWS.find(([one]) => option !== undefined && regExpTest(one, option))?.[1];
+  if (said === undefined) return false;
+  const last =
+    names[0]?.isFile === true
+      ? names[0]
+      : startedBy(commandsOfScripts(line, cwd).at(-1) ?? "")?.names[0];
+  if (last?.isFile !== true || regExpTest(/^[\\/]{2}/u, last.word)) return false;
+  return [cwd, ...foldersOfLine(line, cwd)].some((folder) => {
+    const file = path.resolve(folder, last.word);
+    try {
+      return statSync(file).size <= LARGEST_READ && regExpTest(said, readFileSync(file, "utf8"));
+    } catch {
+      return false; // it does not lie there
+    }
+  });
+}
+
+/** The word that the name of a script in this line begins with, when that says that it puts something out. */
 export function wordThatGoesOut(line: string, cwd: string): string | undefined {
-  // The commands come without their settings, so a part that begins with one is read as it stands too.
-  const withSettings = line
-    .split(/&&|\|\||[;|&\n]/u)
-    .filter((part) => regExpTest(/^\s*[A-Za-z_]\w*=/u, part));
-  for (const command of [...commandsWrittenIn(line).commands, ...withSettings]) {
+  for (const command of commandsWrittenIn(line).commands) {
     const started = startedBy(command);
     if (started === undefined) continue;
-    const { names, words } = started;
-    const found =
-      names.map(saidByName).find((word) => word !== undefined) ??
-      (names[0] === undefined ? undefined : saidByWords(words, names[0]));
-    if (found !== undefined) return found;
-  }
-  for (const command of commandsOfScripts(line, cwd)) {
-    const found = startedBy(command)
-      ?.names.map(saidByName)
-      .find((word) => word !== undefined && NAMES_INSIDE.has(word));
-    if (found !== undefined) return found;
+    const found = started.names.map(saidByName).find((word) => word !== undefined);
+    if (found !== undefined && !onlyLooks(started, line, cwd)) return found;
   }
   return undefined;
 }
 
 /** The sentence for the card, as it stands there in a folder that is not trusted. */
 export const goesOutInWords = (word: string): string =>
-  regExpTest(/^(?:(?:un)?publish|release|upload|push|ship)$/u, word)
+  word !== "deploy"
     ? `this publishes something (${word})`
     : `this can change things outside this computer (${word})`;
 
