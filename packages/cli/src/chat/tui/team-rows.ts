@@ -133,6 +133,8 @@ export interface TeamHelper {
   stoppedBy?: string;
   /** Its newest words, in a chat that is sent the tree of the team only. */
   says?: string;
+  /** Clean live status text from `agent.task.progress`, cleared when a real step starts or the helper ends. */
+  activity?: { readonly text: string; readonly at: number };
   /** Its question to you that is open. */
   needs?: { readonly id: string; readonly what: string; readonly at: number };
   /** How long its questions to you were open in all: meanwhile it did nothing. */
@@ -564,10 +566,13 @@ export class TeamBoardModel {
           );
         return;
       case "agent.task.progress": {
-        // The words in it can be pieces, the name of a tool, or an answer that another helper asked for: a sign of life only.
         const row =
           memberId === undefined ? undefined : this.openRow(event, memberId, text("subtaskId"));
-        if (row !== undefined) row.heardAt = Math.max(row.heardAt, at);
+        if (row !== undefined) {
+          row.heardAt = Math.max(row.heardAt, at);
+          const line = progressActivity(text("text") ?? text("detail") ?? text("line"));
+          if (line !== undefined) row.activity = { text: line, at };
+        }
         return;
       }
       case "agent.task.completed": {
@@ -791,6 +796,7 @@ export class TeamBoardModel {
       });
     const file = event.file === undefined ? undefined : teamRow(event.file, LINE_CHARS);
     if (event.kind === "step") {
+      delete row.activity;
       if (file !== undefined) this.writersOf(file).add(row);
       return;
     }
@@ -1392,11 +1398,13 @@ export class TeamBoardModel {
       part: string | undefined,
       useRole: boolean,
       other = before?.task,
+      file?: string,
     ): string => {
       const name = helperName(
         {
           task,
           ...(part !== undefined ? { part: teamText(part) } : {}),
+          ...(file !== undefined ? { file } : {}),
           taken: team.names,
           ...(ownRole !== undefined ? { role: ownRole } : {}),
           ...(other !== undefined ? { taskBefore: other } : {}),
@@ -1417,7 +1425,7 @@ export class TeamBoardModel {
         ? called === undefined
           ? taskName(authored, team.names)
           : jobName(called, team.names, "Agent", true)
-        : named(authored, partId, !twins && !team.roles.has(ownRole ?? "")));
+        : named(authored, partId, !twins && !team.roles.has(ownRole ?? ""), before?.task, told?.file));
     team.names.add(nameKey(name));
     const beside = this.runWays.get(team.runId)?.beside;
     const row: TeamHelper = {
@@ -1510,6 +1518,7 @@ export class TeamBoardModel {
         ? row.whole.trim()
         : withoutReceipt(summary);
     delete row.whole;
+    delete row.activity;
     const stoppedBy =
       kind === "failed" || reason === IT_WAS_STOPPED
         ? (this.stopperOf(row) ??
@@ -1789,6 +1798,16 @@ function tryAgain(row: TeamHelper, at: number, taskId: string | undefined): void
   delete row.whole;
   delete row.asks;
   delete row.askedSince;
+}
+
+/** Human-readable status text from `agent.task.progress`; ignores raw JSON, tiny fragments, and bare internal tool ids. */
+function progressActivity(raw: string | undefined): string | undefined {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed === "" || trimmed.startsWith("{") || trimmed.startsWith("[")) return undefined;
+  if (/^[a-z][a-z0-9_.-]*$/u.test(trimmed)) return undefined;
+  const line = teamRow(firstSentence(trimmed), LINE_CHARS);
+  return /[\p{L}]{3}/u.test(line) ? line : undefined;
 }
 
 function added(

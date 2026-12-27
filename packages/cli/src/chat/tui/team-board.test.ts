@@ -3004,6 +3004,66 @@ describe("the row in the chat", () => {
     expect(row(192_000)).toMatch(/1 done.* · waits for the model, 5\ds/u);
   });
 
+  it("turns a part file into a human role name while keeping generic filenames and task paths intact", () => {
+    const taken = new Set<string>();
+    const named = (file: string, task: string): string => {
+      const name = helperName({ file, task, taken });
+      taken.add(nameKey(name));
+      return name;
+    };
+    expect(named("neon-district/physics.js", "Build car physics")).toBe("Physics");
+    expect(named("neon-district/lights.js", "Street lights, night and day")).toBe("Lights");
+    expect(named("src/vehiclePhysics.ts", "Vehicle handling")).toBe("Vehicle physics");
+    expect(named("neon-district/index.html", "Entry HTML")).toBe("index.html");
+  });
+
+  it("keeps sanitized live progress activity and clears it when a step starts or the agent finishes", () => {
+    const made = team(START);
+    made.to.onSocietyBoardEvent({
+      protocol: "omega-society-tree-event/v0",
+      runId: "prog-1",
+      sequence: 1,
+      timestamp: new Date(START + 1_000).toISOString(),
+      kind: "agent.task.delegated",
+      nodeId: "root",
+      metadata: { memberId: "m1", subtaskId: "p1", objective: "Build physics module" },
+    });
+    made.to.onSocietyBoardEvent({
+      protocol: "omega-society-tree-event/v0",
+      runId: "prog-1",
+      sequence: 2,
+      timestamp: new Date(START + 2_000).toISOString(),
+      kind: "agent.task.progress",
+      nodeId: "root",
+      metadata: { memberId: "m1", subtaskId: "p1", text: "Checking collision bounds for vehicles" },
+    });
+    const [helper] = [...made.board().current()];
+    expect(helper!.activity).toEqual({
+      text: "Checking collision bounds for vehicles",
+      at: START + 2_000,
+    });
+    // Raw JSON or bare tool ids never overwrite clean activity.
+    made.to.onSocietyBoardEvent({
+      protocol: "omega-society-tree-event/v0",
+      runId: "prog-1",
+      sequence: 3,
+      timestamp: new Date(START + 2_500).toISOString(),
+      kind: "agent.task.progress",
+      nodeId: "root",
+      metadata: { memberId: "m1", subtaskId: "p1", text: "{"partial":true}" },
+    });
+    expect(helper!.activity?.text).toBe("Checking collision bounds for vehicles");
+    // Starting a real step clears live progress activity.
+    made.to.onTeamWatch({
+      kind: "step",
+      at: START + 3_000,
+      of: { runId: "prog-1", memberId: "m1", partId: "p1" },
+      id: "s1",
+      words: { doing: "reading", did: "read", subject: "game.js" },
+    });
+    expect(helper!.activity).toBeUndefined();
+  });
+
   it("names the one helper there is, says when the team is being put together, and has only numbers for many", () => {
     const one = many(1, 0);
     expect(rowOf(one.boards, one.board(), one.now)).toContain("Agent   Mover works");

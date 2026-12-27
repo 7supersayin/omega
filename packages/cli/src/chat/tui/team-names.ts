@@ -347,6 +347,24 @@ export interface NameWanted {
   readonly leader?: string;
 }
 
+/** Files whose name says nothing of what they are for. */
+const NO_SUBJECT =
+  /^(?:app|config|constants|helpers?|index|init|lib|main|mod|page|readme|route|styles?|test|types?|utils?)$/iu;
+
+/** A human role name from a part file (`neon-district/physics.js` → `Physics`), skipping generic filenames. */
+export function subjectOf(file: string | undefined): string | undefined {
+  const stem = file
+    ?.split(/[\\/]/u)
+    .at(-1)
+    ?.replace(/(?:\.(?:test|spec|d))?\.[a-z][a-z0-9]{0,7}$/iu, "")
+    .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")
+    .replace(/[-_.]+/gu, " ")
+    .trim()
+    .toLowerCase();
+  if (stem === undefined || !/\p{L}{3}/u.test(stem) || NO_SUBJECT.test(stem)) return undefined;
+  return `${stem.charAt(0).toUpperCase()}${stem.slice(1)}`;
+}
+
 export function helperName(
   { role, part, task, file, taken, taskBefore, leader }: NameWanted,
   useRole = true,
@@ -361,6 +379,7 @@ export function helperName(
     partName(part),
     useRole ? roleName(role) : undefined,
     title,
+    subjectOf(file),
     ...(path !== undefined && isSurely(path) ? [...paths, ...words] : [...words, ...paths]),
   ];
   const above = leader === undefined ? undefined : nameKey(leader);
