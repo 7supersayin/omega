@@ -43,7 +43,6 @@ import { manyAgentsInWords, MOST_WHO_ASK_EACH_OTHER } from "./named-parts.js";
 import { atOnceSetOrFew, howManyAtOnce } from "../society/how-many-at-once.js";
 import { answersByPart, askedAtOnce, schemaOfParts, whatItIsFor, withoutGoodLists, withWholeParts } from "./named-parts.js";
 import type { SocietyEvent, SocietyTree } from "../society/contract.js";
-import { isConversationalTurn } from "../society/engagement-gate.js";
 import { createSocietyTreeFold } from "../society/fold-tree.js";
 import {
   createToolCapableSocietyMemberRunner,
@@ -444,13 +443,7 @@ export function createCooperativeDelegateSocietyTool(
       // DEFECT A, model-invoked leak. The tool stays MOUNTED (every surface-parity/composition
       // attestation keys on its presence); only its EXECUTION is gated, by the SAME conversational
       // floor the routed fan-out uses — one rule, not a second heuristic.
-      // Who names two parts or more does not chat, however short the task beside them is.
-      if (partGoals(input).length < 2 && typeof rawTask === "string" && isConversationalTurn(rawTask)) {
-        return {
-          ok: false,
-          error: "This is a conversational turn — answer it directly. delegate_to_society is for decomposable multi-lane work.",
-        };
-      }
+      // It is asked above, in the words of `whyNobodyStarts`, which the gate asks too before it shows a card.
       const rootTitle = typeof rawTask === "string" && rawTask.trim().length > 0
         ? rawTask.trim().slice(0, 80)
         : "delegated task";

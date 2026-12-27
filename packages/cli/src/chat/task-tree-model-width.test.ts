@@ -22,8 +22,24 @@ describe("a model's elastic width", () => {
     expect(modelElasticConcurrency(undefined, { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "2" })).toBe(2);
   });
 
-  it("takes any whole host width, 33 included, and ignores a value that is not one: the variable never makes a call throw", () => {
-    expect(modelElasticConcurrency(10_000, { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "33" })).toBe(33);
+  it("is the width of every other team: at most 32 when more is set, few under a limit of money and on this computer", () => {
+    for (const set of ["33", "200"])
+      for (const asked of [undefined, 10_000])
+        expect(modelElasticConcurrency(asked, { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: set })).toBe(32);
+    expect(modelElasticConcurrency(undefined, {}, { hasMoneyLimit: true })).toBe(4);
+    expect(modelElasticConcurrency(undefined, {}, { isOnThisComputer: true })).toBe(4);
+    expect(modelElasticConcurrency(20, {}, { isOnThisComputer: true })).toBe(20);
+    // A width that was set holds, for a named team and for the team of a step.
+    expect(
+      modelElasticConcurrency(
+        undefined,
+        { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "8" },
+        { hasMoneyLimit: true },
+      ),
+    ).toBe(8);
+  });
+
+  it("ignores a value that is no whole number: the variable never makes a call throw", () => {
     for (const bad of ["lots", "0", "-2", "1.5", "4x"])
       expect(modelElasticConcurrency(4, { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: bad })).toBe(4);
     expect(modelElasticConcurrency(10_000, { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "lots" })).toBe(32);

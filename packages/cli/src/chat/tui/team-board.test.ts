@@ -2980,6 +2980,16 @@ describe("the row in the chat", () => {
     );
     expect(row(165_000)).not.toContain("the model");
     expect(row(180_000)).toContain("2 work · 3m 00s · all wait for the model, 40s");
+    // The provider refused calls, and the first one is held back: it does not work, until its request goes out.
+    const asks = (ms: number, is: "in line" | "sent"): void =>
+      to.onTeamWatch({ kind: "asks", at: START + ms, of: helpers[0]!, is });
+    asks(181_000, "in line");
+    expect(board().counts()).toMatchObject({ working: 1, waiting: 1 });
+    expect(row(182_000)).toContain("1 works, 1 waits");
+    expect(linesOf(screenOf(board(), START + 182_000)).join("\n")).toContain("until the provider takes more requests");
+    asks(183_000, "sent");
+    expect(board().counts()).toMatchObject({ working: 2, waiting: 0 });
+    asks(130_000, "sent");
     // One of them is done. Of the other one nobody says that all wait.
     const { memberId, partId } = helpers[0]!;
     to.onSocietyBoardEvent({

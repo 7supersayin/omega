@@ -168,14 +168,14 @@ export type TeamWatchEvent =
       readonly text: string;
     }
   /**
-   * Where its request to the model is: `sent`, and no word has come back yet; `answers`, words come in, told every few seconds;
+   * Where its request to the model is: `in line`, held back because the provider wants fewer; `sent`, and no word has come back yet; `answers`, words come in, told every few seconds;
    * `over`. Never kept: afterwards nobody asks.
    */
   | {
       readonly kind: "asks";
       readonly at: number;
       readonly of: WatchedHelper;
-      readonly is: "sent" | "answers" | "over";
+      readonly is: "in line" | "sent" | "answers" | "over";
     }
   /** What the provider reported for one request; without `of` it was one of Omega itself. */
   | {

@@ -28,6 +28,7 @@ export const ORGANISM_ENTRY_MAX_STEPS = 6 as const;
 // refused-answer.ts has to know them too. Imported here so that the lines below keep the numbers that the docs cite.
 import { DUPLICATE_DRIVE_TASK_TREE_MESSAGE, DUPLICATE_RUN_TASK_TREE_MESSAGE, TEAM_FOUND, TEAM_WITHOUT_ANSWER } from "./task-tree-reminder.js";
 import { teamAnswer } from "./team-results.js";
+import { judgePlans, planHasRun } from "./many-agents-wish.js";
 
 function textOf(content: string | readonly ContentPart[]): string {
   if (typeof content === "string") {
@@ -80,6 +81,13 @@ function hasRunTaskTreeAlready(request: ModelRequest): boolean {
   return hasToolAlready(request, "run_task_tree");
 }
 
+/** Whether another call of this tool would do the same once more. A plan that was handed back has not run (many-agents-wish.ts). */
+function ranAlready(request: ModelRequest, name: "run_task_tree" | "drive_task_tree"): boolean {
+  if (name !== "run_task_tree") return hasToolAlready(request, name);
+  const messages = entryMessages(request);
+  return planHasRun(messages.slice(latestUserMessageIndex(messages) + 1));
+}
+
 function hasOrganismStatusAlready(request: ModelRequest): boolean {
   return hasToolAlready(request, "organism_status");
 }
@@ -109,11 +117,12 @@ function responseAfterOrganismEntry(request: ModelRequest, response: ModelRespon
   if (response.toolCalls === undefined) {
     return response;
   }
+  judgePlans(entryMessages(request), response.toolCalls);
   const suppress = new Set<"run_task_tree" | "drive_task_tree">();
-  if (hasToolAlready(request, "run_task_tree")) {
+  if (ranAlready(request, "run_task_tree")) {
     suppress.add("run_task_tree");
   }
-  if (hasToolAlready(request, "drive_task_tree")) {
+  if (ranAlready(request, "drive_task_tree")) {
     suppress.add("drive_task_tree");
   }
   if (suppress.size === 0) {
@@ -292,6 +301,7 @@ export function createWorkflowOrganismEntryProvider(provider: ModelProvider): Mo
             }
             if (event.kind === "model.stream.tool_call") {
               emittedToolCall = true;
+              if (event.toolCall !== undefined) judgePlans(entryMessages(request), [event.toolCall]);
               yield event;
               continue;
             }
@@ -336,7 +346,7 @@ export function createWorkflowOrganismEntryProvider(provider: ModelProvider): Mo
 
 /** Whether a call starts or drives a tree that already ran in this turn. */
 function isSecondStart(request: ModelRequest, name: string | undefined): boolean {
-  return (name === "run_task_tree" || name === "drive_task_tree") && hasToolAlready(request, name);
+  return (name === "run_task_tree" || name === "drive_task_tree") && ranAlready(request, name);
 }
 
 /** The response starts the same tree again and says nothing else: there is no answer in it for anybody. */
@@ -351,7 +361,7 @@ function isOnlySecondStart(response: ModelResponse, passed: ModelResponse): bool
  */
 function requestWithoutSecondStart(request: ModelRequest): ModelRequest {
   const tools = request.tools.filter((tool) => !isSecondStart(request, tool.name));
-  const line = hasRunTaskTreeAlready(request) ? DUPLICATE_RUN_TASK_TREE_MESSAGE : DUPLICATE_DRIVE_TASK_TREE_MESSAGE;
+  const line = ranAlready(request, "run_task_tree") ? DUPLICATE_RUN_TASK_TREE_MESSAGE : DUPLICATE_DRIVE_TASK_TREE_MESSAGE;
   const last = request.messages.at(-1);
   const messages: Message[] = last?.role === "tool"
     ? [...request.messages.slice(0, -1), { ...last, content: typeof last.content === "string" ? `${last.content}\n\n[${line}]` : [...last.content, { type: "text", text: `[${line}]` }] }]

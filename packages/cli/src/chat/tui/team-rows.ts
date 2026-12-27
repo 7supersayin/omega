@@ -163,7 +163,7 @@ export interface TeamHelper {
   /** All of its result, when its run handed it over. */
   whole?: string;
   /** Its request to the model is open: since when, or when the last words of the answer came. */
-  asks?: { readonly is: "sent" | "answers"; readonly at: number };
+  asks?: { readonly is: "in line" | "sent" | "answers"; readonly at: number };
   /** Its open questions to others, by step. */
   readonly asking: Map<
     string,
@@ -731,7 +731,7 @@ export class TeamBoardModel {
       if (event.is === "over") delete row.asks;
       else row.asks = { is: event.is, at: event.at };
       // That a request goes out is nothing that was heard of the helper.
-      if (event.is === "sent") return;
+      if (event.is === "sent" || event.is === "in line") return;
     }
     row.heardAt = Math.max(row.heardAt, event.at);
     if (event.kind === "asks") return;
@@ -1819,7 +1819,10 @@ function purposeOf(goal: string): string {
 function mayOf(added: string): string | undefined {
   const scope = /Authorized scope:\s*(.*?)\.?\s*(?:\n|$)/u.exec(added)?.[1];
   if (scope === undefined) return undefined;
-  return `${/Read-only lane:/u.test(added) ? "only read, " : ""}in ${scope}`;
+  const onlyReads = /Read-only lane:/u.test(added);
+  // A part without files has its own number there (named-parts.ts), which tells a person nothing.
+  if (/^part-\d+(?:-b)*$/u.test(scope)) return onlyReads ? "only read" : undefined;
+  return `${onlyReads ? "only read, " : ""}in ${scope}`;
 }
 
 /** With a checker core writes about its receipt in front of the helper's own words, which then are not all there. */
@@ -1851,7 +1854,7 @@ function waitedForYou({ needs, unanswered }: TeamHelper, at: number): boolean {
 export function stateOf(helper: TeamHelper): HelperState {
   if (helper.end !== undefined) return helper.end;
   if (helper.needs !== undefined) return "needs you";
-  if (helper.queued === true) return "waiting";
+  if (helper.queued === true || helper.asks?.is === "in line") return "waiting";
   return helper.asking.size > 0 && helper.steps.every((step) => step.endedAt !== undefined)
     ? "waiting"
     : "working";
@@ -2029,6 +2032,7 @@ function doingNowOf(board: TeamBoardModel, helper: TeamHelper, now: number): str
   switch (stateOf(helper)) {
     case "waiting": {
       if (helper.queued === true) return "for its turn, one begins after another";
+      if (helper.asks?.is === "in line") return `until the provider takes more requests${tail}`;
       const [question] = helper.asking.values();
       return question === undefined
         ? tail

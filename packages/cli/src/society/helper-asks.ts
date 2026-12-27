@@ -16,7 +16,13 @@ const WORDS: ReadonlySet<ModelStreamEvent["kind"]> = new Set([
   "model.stream.tool_call",
 ]);
 
-type Tell = (is: "sent" | "answers" | "over") => void;
+type Tell = (is: "in line" | "sent" | "answers" | "over") => void;
+
+/** For the pace of the provider: a helper whose request it holds back does not work, and works again when it goes out. */
+export const tellsInLine =
+  (watch: TeamWatch) =>
+  (request: ModelRequest, waits: boolean): void =>
+    tellOf(helperOfRequest(request.agent.id), watch)?.(waits ? "in line" : "sent");
 
 /** `provider`, whose calls for a helper are told to `watch`. It must be a wrapper of the chat's own: its calls are replaced. */
 export function tellWhereItIs(

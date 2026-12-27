@@ -29,7 +29,7 @@ export function parseTaskTreeElasticInput(rawInput: JsonValue | undefined): Pars
       waitMs: parsed.request.waitMs,
       ...(parsed.request.nodeId !== undefined ? { nodeId: parsed.request.nodeId } : {}),
       maxMembers: boundedNumber(input.maxMembers, 6, Number.POSITIVE_INFINITY), // any count: the run-wide member limit and budgets bound it
-      maxConcurrent: modelElasticConcurrency(input.maxConcurrent), // at most the host's width: a model never sets its own
+      ...namedWidth(input.maxConcurrent), // at most the host's width: a model never sets its own
     },
   };
 }
@@ -44,17 +44,25 @@ export function parseTaskTreeElasticInput(rawInput: JsonValue | undefined): Pars
 export function modelElasticConcurrency(
   value: unknown,
   env: Readonly<Record<string, string | undefined>> = process.env,
+  chat: Pick<TeamToSeat, "hasMoneyLimit" | "isOnThisComputer"> = {},
 ): number {
-  const raw = (env[OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV] ?? "").trim();
-  const isSet = /^[1-9][0-9]*$/u.test(raw) && Number.isSafeInteger(Number(raw));
-  return isSet
-    ? boundedNumber(value, Number(raw), Number(raw))
-    : boundedNumber(value, USUAL_AT_ONCE, MOST_AT_ONCE);
+  const asked = typeof value === "number" ? value : undefined;
+  const { atOnce } = (() => {
+    try {
+      return howManyAtOnce({ ...chat, asked }, env);
+    } catch {
+      return howManyAtOnce({ ...chat, asked }, {});
+    }
+  })();
+  return asked === undefined || !Number.isFinite(asked) ? atOnce : Math.max(1, Math.min(atOnce, Math.floor(asked)));
 }
 
+/** The width that a call names for the team of a step. Without one the chat decides when the team begins: it knows its limit and its model. */
+export const namedWidth = (value: unknown): { readonly maxConcurrent?: number } =>
+  typeof value === "number" && Number.isFinite(value) ? { maxConcurrent: modelElasticConcurrency(value) } : {};
+
 // Imports for the host's width, here so the lines above do not move.
-import { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV } from "@omega/core";
-import { MOST_AT_ONCE, USUAL_AT_ONCE } from "../../society/how-many-at-once.js";
+import { howManyAtOnce, MOST_AT_ONCE, USUAL_AT_ONCE, type TeamToSeat } from "../../society/how-many-at-once.js";
 
 /** For the model, on every tool that takes the number for the team of a step. */
 export const AGENTS_AT_ONCE = `How many of that team's agents work at the same time: ${USUAL_AT_ONCE} unless set, or the number the person named, up to ${MOST_AT_ONCE}.`;

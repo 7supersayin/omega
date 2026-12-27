@@ -1058,7 +1058,7 @@ async function runChatCommand(
     getContext: () => ({ providerId: activeProviderId, model, route: activeProvider.route, endpoint: endpointInUse() }), prepare: (pricing) => hardBudget.prepare(pricing),
     beforeCall: (pricing) => hardBudget.beforeCall(pricing),
     onCall: (call, pricing) => hardBudget.recordCall(call, pricing),
-    onUnowned: (call) => countUnownedCall?.(call), onLeaf: (leaf) => { fitOutputLimit(leaf, args, io.env ?? process.env, io.oneShot === true ? undefined : (line) => { const goOn = pauseChatActivity(io); process.stderr.write(`omega chat: ${line}\n`); goOn(); }); sendOnceAfterText(leaf); withProviderPace(leaf, () => isInsideSociety() && resolveExplicitMaxRetries(cfgArgs, io.env ?? process.env) !== 0); },
+    onUnowned: (call) => countUnownedCall?.(call), onLeaf: (leaf) => { fitOutputLimit(leaf, args, io.env ?? process.env, io.oneShot === true ? undefined : (line) => { const goOn = pauseChatActivity(io); process.stderr.write(`omega chat: ${line}\n`); goOn(); }); sendOnceAfterText(leaf); withProviderPace(leaf, () => isInsideSociety() && resolveExplicitMaxRetries(cfgArgs, io.env ?? process.env) !== 0, { onRetry: sayLongPause() }); },
   });
   const turnResends = createTurnResends((request) => request.agent.id === agent.spec.id); const saidElsewhere = new Set<string>(); const decorateReasoningProvider = (nextProvider: ModelProvider): ModelProvider => {
     const elsewhere = signInElsewhereLine(nextProvider, io.env ?? process.env);
@@ -1101,7 +1101,7 @@ async function runChatCommand(
   const laneReports = new LaneReports((event) => swarm.watch(event), () => tasksBehind()); let tasksBehind = (): Parameters<typeof LaneReports.prototype.began>[0][] => [];
   const getSubagents = () => chatSubagentsFor(workspaceRoot, { env: io.env ?? process.env });
   const autonomyTools = createChatAutonomyTools({
-    provider: reasoningProvider, workspaceRoot, hasMoneyLimit: memberToolBridge.delegateSociety.hasMoneyLimit,
+    provider: reasoningProvider, workspaceRoot, hasMoneyLimit: memberToolBridge.delegateSociety.hasMoneyLimit, isOnThisComputer: memberToolBridge.delegateSociety.isOnThisComputer, isTeamClosed: () => teamIsClosed(companyToolRules(io.env ?? process.env), promptIo.getPermissionProfile()?.tools),
     getProvider: () => activeProvider,
     mergeCoordinator: {
       getEditStackSize: () => editUndoStack.length,
@@ -4420,7 +4420,7 @@ function withEarlierAttemptUsage(output: RunOutput, earlier: readonly RunOutput[
 }
 import { GO_ON, notFinished } from "./chat/last-answer.js"; import { HostRejectedAnswerError } from "./chat/tui/turn-failure-disposition.js";
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { isInsideSociety, societyCallProvider } from "./society/society-model-retry.js"; import { withProviderPace } from "./society/provider-pace.js"; import { isPatientLocalProvider } from "./connect/local-server-patience.js";
+import { isInsideSociety, societyCallProvider } from "./society/society-model-retry.js"; import { withProviderPace } from "./society/provider-pace.js"; import { sayLongPause } from "./chat/inner-waits.js"; import { teamIsClosed } from "./chat/why-nobody-starts.js"; import { companyToolRules } from "./chat/tool-rules-in-force.js"; import { isPatientLocalProvider } from "./connect/local-server-patience.js";
 import { createTurnResends, sendOnceAfterText, withLineModelRetry, withResendLimit } from "./chat/chat-model-retry.js";
 import { isAnswerCutError } from "./chat/cut-answer.js";
 

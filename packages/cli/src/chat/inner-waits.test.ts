@@ -8,7 +8,7 @@ import {
 } from "@omega/core";
 import { afterEach, expect, it, vi } from "vitest";
 import { wrapCliModelRetry } from "../backend-provider.js";
-import { hearInnerWaits, sayProviderPause, tellChatOfWaits } from "./inner-waits.js";
+import { hearInnerWaits, sayLongPause, sayProviderPause, tellChatOfWaits } from "./inner-waits.js";
 
 const request = { messages: [], tools: [] } as unknown as ModelRequest;
 
@@ -101,5 +101,29 @@ it("says one line at a time, however many calls wait, and nothing about other fa
   expect(said).toEqual([
     "omega: The provider asks for a pause; trying again in 12 s.\n",
     "omega: The provider is overloaded; trying again in 20 s.\n",
+  ]);
+});
+
+it("says one line for one wait, whether the retry layer or the line of the pace tells of it", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const said: string[] = [];
+  const write = (text: string): number => said.push(text);
+  const error = Object.assign(new Error("429 Too Many Requests"), { status: 429 });
+  const [retry, line] = [sayProviderPause(write), sayLongPause(sayProviderPause(write))];
+  const wait = (say: typeof retry, delayMs: number): void =>
+    say({ attempt: 1, delayMs, error, request: {} as ModelRequest });
+  wait(retry, 1_000);
+  await vi.waitFor(() => expect(said).toHaveLength(1));
+  // It has learned that the provider counts by the minute, and says so when the first line is over.
+  vi.setSystemTime(Date.now() + 1_100);
+  wait(line, 48_000);
+  await vi.waitFor(() => expect(said).toHaveLength(2));
+  wait(retry, 2_000);
+  vi.setSystemTime(Date.now() + 48_100);
+  wait(line, 600);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(said).toEqual([
+    "omega: The provider asks for a pause; trying again in 1 s.\n",
+    "omega: The provider asks for a pause; trying again in 48 s.\n",
   ]);
 });

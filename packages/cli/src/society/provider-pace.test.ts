@@ -12,6 +12,7 @@ import {
 import { tellChatOfWaits } from "../chat/inner-waits.js";
 import { modelRetryOption } from "../chat/retry-policy.js";
 import { wrapCliModelRetry } from "../backend-provider.js";
+import { createSocietyRetryWait, type SocietyRetryWait } from "../chat/tui/society-retry-wait.js";
 import { asksForLess, createProviderPace, withProviderPace } from "./provider-pace.js";
 
 beforeEach(() => void vi.useFakeTimers());
@@ -171,7 +172,7 @@ describe("the pace of a team at its provider", () => {
     const all = Promise.all(Array.from({ length: 100 }, () => chat.generate(ask())));
     await vi.advanceTimersByTimeAsync(9_000);
     expect(seen.sent).toBe(32); // each once, and none before the ten seconds are over
-    expect(pace.places()).toBe(16);
+    expect(pace.places()).toBe(4); // it took nobody: so many ask afterwards, as without this, and then more with every round
     full = false;
     await minutes(all, 2);
     expect(seen.answered).toBe(100);
@@ -291,6 +292,156 @@ describe("the pace of a team at its provider", () => {
     expect(await minutes(both, 2)).toBeLessThan(0.2);
   });
 
+  /** 200 helpers with three calls each: `width` at the same time, with the pace or without it. In seconds. */
+  const team = async (
+    refuses: (nth: number, now: { asking: number; lastMinute: number }) => true | undefined,
+    width: number,
+    paced: boolean,
+  ) => {
+    let nth = 0;
+    const { model, seen } = provider(3_000, (now) => refuses((nth += 1), now));
+    const pace = createProviderPace();
+    const chat = paced ? asTheChat(model, pace) : wrapCliModelRetry({ ...model }, {});
+    let begun = 0;
+    const all = Promise.all(
+      Array.from({ length: width }, async () => {
+        while (begun < 200) {
+          begun += 1;
+          for (let call = 0; call < 3; call += 1) await chat.generate(ask());
+        }
+      }),
+    );
+    return { seconds: 60 * (await minutes(all, 30)), pace, seen };
+  };
+
+  it.each([100, 20, 12])(
+    "is much faster than four at a time when the provider refuses every %ith call",
+    { timeout: 60_000 },
+    async (every) => {
+      const now = await team((nth) => (nth % every === 0 ? true : undefined), 32, true);
+      const four = await team((nth) => (nth % every === 0 ? true : undefined), 4, false);
+      expect(now.seconds).toBeLessThan(four.seconds / 2);
+      expect(now.pace.inAMinute()).toBeUndefined(); // a refusal now and then says nothing about a minute
+    },
+  );
+
+  it("is not slower than four at a time when it refuses every eighth call", {
+    timeout: 60_000,
+  }, async () => {
+    const rule = (nth: number): true | undefined => (nth % 8 === 0 ? true : undefined);
+    const four = await team(rule, 4, false);
+    expect((await team(rule, 32, true)).seconds).toBeLessThan(four.seconds * 1.05);
+  });
+
+  it("lets a limit by the minute hold a team, with few refusals", { timeout: 60_000 }, async () => {
+    const { seconds, pace, seen } = await team(
+      (_nth, { lastMinute }) => (lastMinute >= 100 ? true : undefined),
+      32,
+      true,
+    );
+    expect(seconds).toBeLessThan(345); // 600 calls, 100 in a minute: the last ones go out after 300 s
+    expect(pace.inAMinute()).toBeGreaterThanOrEqual(99);
+    expect(seen.refused / seen.sent).toBeLessThan(0.08);
+  });
+
+  it("is as fast as before for the next team when one of the last calls of a small one was refused", async () => {
+    let refusesOne = false;
+    const { model } = provider(3_000, () => {
+      if (!refusesOne) return undefined;
+      refusesOne = false;
+      return true;
+    });
+    const chat = asTheChat(model, createProviderPace());
+    const calls = (many: number): Promise<unknown> =>
+      Promise.all(Array.from({ length: many }, () => chat.generate(ask())));
+    await minutes(calls(48), 2);
+    refusesOne = true;
+    await minutes(calls(2), 1);
+    // 600 calls of 3 s, 32 at a time: 57 s at the best. Four hundred seconds and more before.
+    expect(await minutes(calls(600), 10)).toBeLessThan(75 / 60);
+  });
+
+  it("does not let a call that is out without a word hold up all the others", async () => {
+    let nth = 0;
+    const model: ModelProvider = {
+      ...provider(0, () => undefined).model,
+      async generate() {
+        nth += 1;
+        if (nth <= 32) throw tooMany();
+        // The one that goes ahead thinks for five minutes.
+        await new Promise((resolve) => setTimeout(resolve, nth === 33 ? 5 * 60_000 : 1_000));
+        return { content: "answered" };
+      },
+    };
+    const chat = asTheChat(model, createProviderPace());
+    let done = 0;
+    for (let call = 0; call < 32; call += 1) void chat.generate(ask()).then(() => (done += 1));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(done).toBe(31);
+  });
+
+  it("does not count it against a call that it was sent ahead and refused", async () => {
+    // Refused for a minute and a half. With two tries allowed and nobody else, such a call gave up after some seconds.
+    const until = Date.now() + 90_000;
+    const { model } = provider(500, () => (Date.now() < until ? true : undefined));
+    const chat = wrapCliModelRetry(
+      withProviderPace({ ...model }, () => true, {}),
+      {},
+      2,
+    );
+    const all = Promise.allSettled(Array.from({ length: 12 }, () => chat.generate(ask())));
+    await minutes(all, 4);
+    expect((await all).map((one) => one.status)).toEqual(
+      Array.from({ length: 12 }, () => "fulfilled"),
+    );
+  });
+
+  it("tells the true time of the next try, also when it learns only later that a minute counts", async () => {
+    const { model } = provider(1_000, ({ lastMinute }) => (lastMinute >= 30 ? true : undefined));
+    let shown: SocietyRetryWait | undefined;
+    const inLine = new Set<ModelRequest>();
+    const sentAt: number[] = [];
+    const counted: ModelProvider = {
+      ...model,
+      generate: (request) => {
+        sentAt.push(Date.now());
+        return model.generate(request);
+      },
+    };
+    const wait = createSocietyRetryWait((now) => (shown = now));
+    const onLine = (request: ModelRequest, waits: boolean): void =>
+      void (waits ? inLine.add(request) : inLine.delete(request));
+    const chat = createRetryingModelProvider(
+      withProviderPace(counted, () => true, { ...wait, onLine }),
+      withRefusedRetry(modelRetryOption(undefined, {}, wait).retry as ModelRetryOptions),
+    );
+    let over = false;
+    void Promise.all(
+      Array.from({ length: 20 }, async () => {
+        for (let call = 0; call < 3; call += 1) await chat.generate(ask());
+      }),
+    ).then(() => (over = true));
+    const told: { readonly at: number; readonly next: number }[] = [];
+    let mostInLine = 0;
+    while (!over) {
+      await vi.advanceTimersByTimeAsync(500);
+      mostInLine = Math.max(mostInLine, inLine.size);
+      if (shown !== undefined && shown.nextAtMs > Date.now() + 1_000)
+        told.push({ at: Date.now(), next: shown.nextAtMs });
+      // For seconds nothing goes out: then it is said that they wait.
+      if (Date.now() - (sentAt.at(-1) ?? Date.now()) > 5_000 && !over) expect(shown).toBeDefined();
+    }
+    expect(mostInLine).toBeGreaterThan(10);
+    expect(inLine.size).toBe(0);
+    expect(shown).toBeUndefined();
+    // Whatever time was told: the next request really went out then, and not a minute later.
+    expect(told.length).toBeGreaterThan(5);
+    for (const { at, next } of told) {
+      const went = sentAt.find((one) => one >= at);
+      expect(Math.abs((went ?? next) - next), `told at ${at}`).toBeLessThanOrEqual(1_500);
+    }
+  });
+
   it("lets a call that is ended leave the line, also the one that was to go ahead", async () => {
     let full = true;
     const { model } = provider(500, () => (full ? true : undefined));
@@ -326,7 +477,7 @@ describe("the pace of a team at its provider", () => {
       chat.generate(ask()).catch(() => undefined),
       1,
     );
-    expect(pace.places()).toBe(1);
+    expect(pace.places()).toBe(4);
     expect(asksForLess(tooMany())).toBe(true);
     expect(asksForLess(new ModelProviderHttpError("Overloaded", 529))).toBe(true);
     expect(asksForLess(new ModelProviderHttpError("Bad request", 400))).toBe(false);

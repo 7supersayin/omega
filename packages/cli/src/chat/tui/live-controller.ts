@@ -4178,7 +4178,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       try { if (call !== undefined) handlers?.onTeamWatch?.(teamUsage(call)); } catch { /* the screen counts nothing for this call */ }
     },
     onUnowned: (call) => sessionSpendFn()?.add(call.usage, "side", modelCallChild(call.agentId, call)),
-    onLeaf: (leaf) => { gatherPieces(leaf); withProviderPace(leaf, () => isInsideSociety() && providerRetryMaxRetries !== 0, societyRetryWait); fitOutputLimit(leaf, options.args, options.io.env ?? process.env, (line) => handlers?.onMessage({ id: `output-limit-${createIdentifierSuffix()}`, role: "system", text: line })); hearToolWriting(leaf, {
+    onLeaf: (leaf) => { gatherPieces(leaf); withProviderPace(leaf, () => isInsideSociety() && providerRetryMaxRetries !== 0, { ...societyRetryWait, onLine: tellsInLine((event) => handlers?.onTeamWatch?.(event)) }); fitOutputLimit(leaf, options.args, options.io.env ?? process.env, (line) => handlers?.onMessage({ id: `output-limit-${createIdentifierSuffix()}`, role: "system", text: line })); hearToolWriting(leaf, {
       listens: (request) => options.headless !== true && typeof request.agent?.id === "string" && isForegroundRequest(request),
       writes: (writing) => handlers?.onToolWriting?.(writing),
       alive: () => handlers?.onStreamHeld?.(0),
@@ -5071,7 +5071,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         delegateSocietyWiring.attachTaskTreeHooks(() => societyLaneTreeHooks);
         const autonomyTools = createChatAutonomyTools({
           provider: startupProvider, workspaceRoot: options.workspaceRoot,
-          getProvider: sessionProvider, hasMoneyLimit: delegateSocietyWiring.hasMoneyLimit,
+          getProvider: sessionProvider, hasMoneyLimit: delegateSocietyWiring.hasMoneyLimit, isOnThisComputer: delegateSocietyWiring.isOnThisComputer, isTeamClosed: () => teamIsClosed(companyToolRules(options.io.env ?? process.env), captureIo.getPermissionProfile?.()?.tools),
           mergeCoordinator: {
             getEditStackSize: () => structuredEditUndoStack.length,
             setPendingBackgroundMerge: (next) => {
@@ -15412,7 +15412,7 @@ import { factsOf } from "../made-pages.js";
 import { createTypedFolder } from "../typed-folder.js";
 import { announceTeam, currentHelper, helperAsksModel, untilHelperEnds, type TeamWatch } from "../../society/member-watch.js";
 
-import { teamForming } from "../../society/run-society.js"; import { tellWhereItIs } from "../../society/helper-asks.js";
+import { teamForming } from "../../society/run-society.js"; import { tellsInLine, tellWhereItIs } from "../../society/helper-asks.js"; import { teamIsClosed } from "../why-nobody-starts.js"; import { companyToolRules } from "../tool-rules-in-force.js";
 import { SwarmOfChat } from "../swarm-of-chat.js";
 import { maskedTexts, type TeamLogPlace } from "./team-log.js"; import { createBranchShown } from "./branch-shown.js"; import { createSharedLook } from "./shared-look.js"; import { forgetPrinted, isCommandTool, keepPrinted, takeHeard, takePrinted, type PrintedOutput } from "../printed-output.js"; import { OUTPUT_CHARS_KEPT, liveLines, moreOfIt, outputEnds, type OutputEnds, pause, type WholeOutput, wholeOutput } from "./whole-output.js";
 import { LaneReports, tellPlan } from "./team-lanes.js";

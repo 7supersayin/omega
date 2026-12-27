@@ -292,6 +292,7 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
       deliverable: false,
       deferredReason: "tool_budget_exhausted" as const,
     };
+    const atOnce = modelElasticConcurrency(input.maxConcurrent, process.env, { hasMoneyLimit: options.hasMoneyLimit?.() === true, isOnThisComputer: options.isOnThisComputer?.() === true });
     const signal = options.getElasticRunSignal?.();
     const streamEvents = options.onSocietyStreamEvent !== undefined ? elasticStreamEvents(options.onSocietyStreamEvent) : undefined;
     const memberRunner = options.createElasticMemberRunner?.({
@@ -313,7 +314,7 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
       ...(signal !== undefined ? { signal } : {}),
       ...(toolCallBudget !== undefined ? { toolCallBudget } : {}),
       ...(input.maxMembers !== undefined ? { maxMembers: input.maxMembers } : {}),
-      ...(input.maxConcurrent !== undefined ? { maxConcurrent: underALimit(input.maxConcurrent, options.hasMoneyLimit?.() === true) } : {}),
+      maxConcurrent: atOnce,
       ...(brain !== undefined ? { brain } : {}),
       ...(sessionId !== undefined ? { sessionId } : {}),
       ...(verifyNode !== undefined ? { verifyNode } : {}),
@@ -373,7 +374,7 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
       ...(claims !== undefined ? { claims } : {}),
     }),
     createTaskTreeRunTool({
-      manyAgentsElsewhere: true, // every chat has `delegate_to_society` beside these tools (agent-runtime.ts)
+      manyAgentsElsewhere: () => options.isTeamClosed?.() !== true, // every chat has `delegate_to_society` beside these tools (agent-runtime.ts)
       provider: laneProvider,
       getTasks: () => backgroundRuntime?.getBackgroundTasks(),
       getTools: () => tools,
@@ -552,5 +553,9 @@ import { cutBeforeKey } from "./shown-secrets.js";
 export interface CreateChatAutonomyToolsOptions {
   /** Whether this chat has a limit of money, read for each team: then few of its agents work at the same time. */
   readonly hasMoneyLimit?: () => boolean;
+  /** Whether the model runs on this computer, which answers a few at a time. */
+  readonly isOnThisComputer?: () => boolean;
+  /** Whether a rule of the company or the profile closes `delegate_to_society`: then a plan is the only way to several agents. */
+  readonly isTeamClosed?: () => boolean;
 }
-import { underALimit } from "../society/how-many-at-once.js";
+import { modelElasticConcurrency } from "./task-tree-elastic/input.js";

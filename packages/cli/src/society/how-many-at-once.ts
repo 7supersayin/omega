@@ -80,10 +80,6 @@ export function howManyAtOnce(team: TeamToSeat, env: Env = process.env): AtOnce 
   return { atOnce: most, why: (team.asked ?? 0) > MOST_AT_ONCE ? "most" : "asked" };
 }
 
-/** The width that a call names for the team of a step, in a chat that may have a limit of money. */
-export const underALimit = (atOnce: number, hasMoneyLimit: boolean): number =>
-  hasMoneyLimit ? Math.min(atOnce, AT_ONCE_UNDER_A_LIMIT) : atOnce;
-
 /** The same without a team, for a text about agents: a wrong number in the environment does not stop a text. */
 export function usuallyAtOnce(env: Env = process.env): AtOnce {
   try {

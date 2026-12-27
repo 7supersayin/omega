@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ModelProvider, ModelRequest, ModelStreamEvent } from "@omega/core";
-import { tellWhereItIs } from "./helper-asks.js";
+import { tellsInLine, tellWhereItIs } from "./helper-asks.js";
 import { asHelper, type TeamWatchEvent } from "./member-watch.js";
 
 const OF = { teamId: "t", memberId: "m1", partId: "p1", task: "Read a file" };
@@ -47,6 +47,20 @@ describe("where the request of a helper is", () => {
     // Not each piece: a thousand helpers write many.
     expect(answers.words()).toEqual(["sent", "answers", "over"]);
     expect(answers.told[0]).toMatchObject({ kind: "asks", of: OF });
+  });
+
+  it("is in line while the provider wants fewer calls, and the call of the chat itself is none of a helper", async () => {
+    const told: TeamWatchEvent[] = [];
+    const onLine = tellsInLine((event) => void told.push(event));
+    await asHelper(OF, async () => {
+      onLine(REQUEST, true);
+      onLine(REQUEST, false);
+    });
+    onLine(REQUEST, true);
+    expect(told).toMatchObject([
+      { kind: "asks", of: OF, is: "in line" },
+      { kind: "asks", of: OF, is: "sent" },
+    ]);
   });
 
   it("hears a thought and a call, too, and again after some seconds", async () => {

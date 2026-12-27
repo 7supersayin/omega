@@ -99,6 +99,6 @@ export interface CreateTaskTreeRunToolOptions {
 
 /** Merged into the `CreateTaskTreeRunToolOptions` declared above (declared here so the lines above keep their numbers). */
 export interface CreateTaskTreeRunToolOptions {
-  /** The chat has `delegate_to_society` beside this tool: a plan that was asked for many agents is handed back (many-agents-wish.ts). */
-  readonly manyAgentsElsewhere?: boolean;
+  /** Whether the chat may use `delegate_to_society` now: then a plan that was asked for many agents is handed back once (many-agents-wish.ts). */
+  readonly manyAgentsElsewhere?: () => boolean;
 }

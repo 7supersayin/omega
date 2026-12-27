@@ -1,8 +1,12 @@
 import { expect, it } from "vitest";
-import type { Message } from "@omega/core";
+import type { JsonObject, Message } from "@omega/core";
 import {
   asksAPlanForMany,
   insteadOfAPlan,
+  isHandedBack,
+  judgePlans,
+  planHasRun,
+  planRuns,
   wantsManyAgents,
   willBeHandedBack,
 } from "./many-agents-wish.js";
@@ -21,6 +25,15 @@ const MANY = [
   "nimm 100 Agenten und prüfe jede Datei",
   "usa 30 agentes para esto",
   "用50个智能体检查",
+  "use ten agents",
+  "use fifteen agents for this",
+  "use many agents",
+  "use a lot of agents",
+  "use 200 AI's",
+  "I have a plan: use 200 agents to build it",
+  "use 200 agents to build what is in PLAN.md",
+  "build it with 40 agents",
+  "Look for bugs. Use a swarm",
 ];
 const NOT = [
   "use three agents",
@@ -34,6 +47,18 @@ const NOT = [
   "what is an agent?",
   "the agent table has 9 columns",
   "fix the 404 on the agenda page",
+  "There are 25 agents in agents.csv. Add a phone column, write the import and test it",
+  "We have 200 workers in our plant, make the shift table",
+  "our app shows 300 helpers, fix the list",
+  "add 20 workers to the pool in config.ts",
+  "build a job queue with 16 workers and tests",
+  "use docker swarm to run the three services",
+  "deploy with swarm",
+  "set up a docker swarm",
+  "write a support desk app for 40 agents",
+  "start a swarm of drones in the game",
+  "delete the 50 oldest agents in the db",
+  "kill the 10 stuck worker processes",
 ];
 
 it("knows a wish for many agents, also with the typing errors of a hurry", () => {
@@ -42,43 +67,73 @@ it("knows a wish for many agents, also with the typing errors of a hurry", () =>
   expect(wantsManyAgents(`use 200 agents ${"x ".repeat(3_000)}`)).toBe(false);
 });
 
-it("lets the gate pass a call only when the tool then hands it back", () => {
-  const call = { task: "Build all of it", maxMembers: 200 };
-  expect(willBeHandedBack("call-1", { task: "Build it" })).toBe(false);
-  expect(willBeHandedBack("call-1", call)).toBe(true);
-  // Nobody was asked about it, so it starts nothing, also when one was handed back before in this message.
-  const before = {
+const said = (content: string, ...more: Message[]): Message[] => [
+  { role: "user", content },
+  ...more,
+];
+/** Judges one call of a plan, and gives what the tool then answers. */
+const answer = (messages: Message[], args: JsonObject = { task: "Create the game" }, id = "c1") => {
+  judgePlans(messages, [{ id, name: "run_task_tree", arguments: args }]);
+  return { atTheGate: willBeHandedBack(id), back: insteadOfAPlan(id) };
+};
+
+it("hands a plan back once for a message, as a choice, and the gate knows it before", () => {
+  const { atTheGate, back } = answer(said(MANY[0]!));
+  expect(atTheGate).toBe(true);
+  expect(isHandedBack(JSON.stringify(back))).toBe(true);
+  // A result that says "error" or "ok: false" is noted as a tool that tends to fail.
+  expect(back).toMatchObject({ started: false });
+  expect(back).not.toHaveProperty("error");
+  expect(String((back as JsonObject)["choice"])).toMatch(
+    /`delegate_to_society` once.*`run_task_tree` again: then it runs/su,
+  );
+  expect(insteadOfAPlan("c1"), "read once").toBeUndefined();
+
+  const calls: Message = {
+    role: "assistant",
+    content: "",
+    toolCalls: [{ id: "c1", name: "run_task_tree", arguments: { task: "Create the game" } }],
+  };
+  const result: Message = {
     role: "tool",
-    content: "Nothing was started. A plan has 2 to 8 steps",
-  } as Message;
-  const messages = [{ role: "user", content: "go" } as Message, before];
-  expect(insteadOfAPlan(call, { toolCallId: "call-1", messages })).toMatch(/^Nothing was started/u);
-  // The same words once more: the person is asked, and the plan runs.
-  expect(willBeHandedBack("call-2", call)).toBe(false);
-  expect(insteadOfAPlan(call, { toolCallId: "call-2", messages })).toBeUndefined();
+    name: "run_task_tree",
+    toolCallId: "c1",
+    content: JSON.stringify(back),
+  };
+  expect(planHasRun([calls, result])).toBe(false);
+  expect(planHasRun([calls])).toBe(true);
+  expect(planHasRun([calls, { ...result, content: '{"ok":true}' }])).toBe(true);
+  // The second call of the message runs, with the same id too. In the next message it is asked once more.
+  expect(answer(said(MANY[0]!, calls, result)).back).toBeUndefined();
+  expect(
+    answer(said(MANY[0]!, calls, result, { role: "user", content: MANY[0]! })).back,
+  ).toBeDefined();
 });
 
-it("hands a plan back that was asked for many agents, and says the way that can do it", () => {
-  const said = (content: string, ...more: Message[]) => ({
-    messages: [{ role: "user", content }, ...more] as Message[],
-  });
+it("takes the number in the call too, and lets a plan run that was wished for", () => {
   expect(asksAPlanForMany({ task: "Build it", maxMembers: 200 })).toBe(true);
   expect(asksAPlanForMany({ task: "Build it", maxMembers: 6 })).toBe(false);
   expect(asksAPlanForMany({ task: "Use a task tree", maxMembers: 200 })).toBe(false);
-  const back = insteadOfAPlan({ task: "Create the game" }, said(MANY[0]!));
-  expect(back).toMatch(/^Nothing was started\./u);
-  expect(back).toContain("`delegate_to_society`");
-  expect(insteadOfAPlan({ task: "Create the game" }, said("create the game"))).toBeUndefined();
-  // Once for a message: a model that calls it again gets its plan.
-  const answer = { role: "tool", content: JSON.stringify({ ok: false, error: back }) } as Message;
-  expect(insteadOfAPlan({ task: "Create the game" }, said(MANY[0]!, answer))).toBeUndefined();
-  const next = said(MANY[0]!, answer, { role: "user", content: MANY[0]! });
-  expect(insteadOfAPlan({ task: "Create the game" }, next)).toBe(back);
+  expect(answer(said("yes, do it"), { task: "Build it", maxMembers: 200 }).back).toBeDefined();
+  expect(
+    answer(said("make a plan and work through it"), { task: "Build it", maxMembers: 12 }).back,
+  ).toBeUndefined();
+  expect(answer(said("create the game")).back).toBeUndefined();
   // Words that Omega put beside the message are not the person's.
-  const note = "create the game\n<system-reminder>200 agents may work</system-reminder>";
-  expect(insteadOfAPlan({ task: "Create the game" }, said(note))).toBeUndefined();
+  const note = "create the game\n<system-reminder>use 200 agents</system-reminder>";
+  expect(answer(said(note)).back).toBeUndefined();
   // With a route that was chosen before, the plan runs.
   expect(
-    insteadOfAPlan({ task: "x", planningIntent: "organism_entry" }, said(MANY[0]!)),
+    answer(said(MANY[0]!), { task: "x", planningIntent: "organism_entry" }).back,
   ).toBeUndefined();
+});
+
+it("never hands a call back that the gate asked about, nor another one with the same id", () => {
+  judgePlans(said(MANY[0]!), [{ id: "tool_0", name: "run_task_tree", arguments: {} }]);
+  expect(planRuns("tool_0")).toBe(false);
+  expect(insteadOfAPlan("tool_0")).toBeUndefined();
+  // Handed back and never read, because the person stopped it. Then the same id comes for a plan that is wished for.
+  answer(said(MANY[0]!), {}, "tool_1");
+  judgePlans(said(MANY[0]!), [{ id: "tool_1", name: "run_task_tree", arguments: {} }]);
+  expect(answer(said("work through the parts"), {}, "tool_1").back).toBeUndefined();
 });

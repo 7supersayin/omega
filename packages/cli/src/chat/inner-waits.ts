@@ -95,24 +95,34 @@ export function ownCopyOf(provider: ModelProvider): ModelProvider {
   return linkWrappedProviderForDetection(copy, provider);
 }
 
+const toStderr = (text: string): unknown => process.stderr.write(text);
+/** Until when the last line of each writer holds: a call can wait in the retry layer and in the line of the pace, and that is one wait. */
+const quietUntil = new WeakMap<(text: string) => unknown, number>();
+
 /**
  * For commands that have no chat to show it in: tells on stderr how long a call waits for a limit or an overload of the
  * provider to pass. However many calls wait at once, one line stands until its own wait is over.
  */
 export function sayProviderPause(
-  write: (text: string) => unknown = (text) => process.stderr.write(text),
+  write: (text: string) => unknown = toStderr,
 ): NonNullable<ModelRetryOptions["onRetry"]> {
-  let quietUntil = 0;
   return ({ error, delayMs }) => {
     const now = Date.now();
     void Promise.all([import("./turn-retry-reason.js"), import("./asked-wait.js")]).then(
       ([{ providerPause }, { waitInWords }]) => {
         const pause = providerPause(error);
-        if (pause === undefined || now < quietUntil) return;
-        quietUntil = now + delayMs;
+        if (pause === undefined || now < (quietUntil.get(write) ?? 0)) return;
+        quietUntil.set(write, now + delayMs);
         write(`omega: ${pause}; trying again in ${waitInWords(delayMs)}.\n`);
       },
       () => undefined, // the call waits without the line
     );
+  };
+}
+
+/** The same for the line in which the helpers of a chat stand (provider-pace.ts): there a call goes out every moment. */
+export function sayLongPause(say = sayProviderPause()): NonNullable<ModelRetryOptions["onRetry"]> {
+  return (info) => {
+    if (info.delayMs >= 2_000) say(info);
   };
 }

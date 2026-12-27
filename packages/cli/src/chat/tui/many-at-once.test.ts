@@ -224,7 +224,8 @@ describe("helpers at the same time in the full-screen chat", () => {
   }, 120_000);
 
   it("starts no plan that nobody said yes to, however often the model asks for one", async () => {
-    const wish = `${ASK}. use 200 agents`;
+    // Typed in a hurry. Who writes "use 200 agents" has asked for agents, and gets a plan without a card, as before.
+    const wish = `${ASK}. use 200s of aghent`;
     const calls: JsonObject[] = [
       { task: "Look at the files", route: "elastic", maxMembers: 200 },
       // Not the words of the person, and no number: only their message says that many are wanted.
@@ -283,7 +284,9 @@ describe("helpers at the same time in the full-screen chat", () => {
     expect(all.asked.length).toBe(
       all.results.filter((one) => !one.includes("Nothing was started")).length,
     );
+    expect(all.asked.length).toBeGreaterThan(0);
     const plain = await run(1);
+    expect(plain.results[0]).toContain("Nothing was started");
     expect(plain.planned).toEqual([]);
   }, 120_000);
 
