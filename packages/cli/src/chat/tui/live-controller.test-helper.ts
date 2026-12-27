@@ -4710,11 +4710,12 @@ export class RunTaskTreeToolProvider implements ModelProvider {
     this.mainCalls += 1;
     // The main agent starts a tree only for the user's own request. A merge-review or
     // background-continuation turn works on the existing receipt and never replans.
+    // Omega's own rows can stand in front of the message.
     const lastUser = request.messages.filter((message) => message.role === "user").at(-1);
     const lastUserText = typeof lastUser?.content === "string" ? lastUser.content : "";
     const followUpTurn =
-      lastUserText.startsWith("Review this background-lane artifact") ||
-      lastUserText.startsWith("Continue the latest Omega task tree");
+      lastUserText.includes("Review this background-lane artifact") ||
+      lastUserText.includes("Continue the latest Omega task tree");
     if (this.mainCalls === 1 && !followUpTurn) {
       return {
         content: "",

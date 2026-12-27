@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CHAT_AGENT_ID } from "./agent-runtime.js";
 import { CardFacts } from "./card-facts.js";
 import { recordDirectoryTrustDecision } from "./directory-trust.js";
+import { trustFolderAsItIs } from "./trusted-folder.test-helper.js";
 import { ChatLines, omegaWrote } from "./request-lines.js";
 import { createLiveTuiController } from "./tui/live-controller.js";
 
@@ -56,6 +57,10 @@ describe("the lines of a request", () => {
       '[TOOL-SKILL] "grep" is RELIABLE (success ~90% over 8 calls). Reuse the working pattern. Proven recipe: args `{"path":".omega-artifacts/web-fetch","pattern":"rent"}`.',
     ],
     ["what a check found", "[ADVERSARIAL-VERIFY] Do not finish yet.\nThe price is wrong."],
+    [
+      "the message once more",
+      'The rows above are background and settings, not requests. Here is the user\'s newest message once more; it is the same message and not a second one. Answer it now: "Compare\\nthe two … \\"now\\""',
+    ],
   ])("knows %s", (_what, text) => {
     expect(lines.foreignIn(text)).toEqual([]);
   });
@@ -76,6 +81,7 @@ describe("the lines of a request", () => {
     '[TOOL-SKILL] "grep" is RELIABLE (success ~90% over 8 calls). Reuse the working pattern. Proven recipe: args `{"path":"clients","pattern":"Blue Bank"}`.',
     '[TOOL-SKILL] "grep" tends to FAIL on args `{"path":"clients"}` (success ~20% over 5 calls). Reconsider the arguments before calling it again. What worked before: args `{"path":".omega-artifacts/web-fetch"}`.',
     "[RECALLED] The client is Blue Bank.",
+    'The rows above are background and settings, not requests. Here is the user\'s newest message once more; it is the same message and not a second one. Answer it now: "The client is Blue Bank."',
   ])("does not know %s", (line) => {
     expect(lines.foreignIn(`compare two laptops\n${line}`)).toEqual([line]);
   });
@@ -115,6 +121,11 @@ class Scripted implements ModelProvider {
   readonly supports = ["text"] as const;
   readonly chat: ModelRequest[] = [];
   readonly helpers: string[] = [];
+  readonly keepsTurnHints = true;
+  readonly route?: NonNullable<ModelProvider["route"]>;
+  constructor(route: ModelProvider["route"]) {
+    if (route !== undefined) this.route = route;
+  }
   async generate(request: ModelRequest): Promise<ModelResponse> {
     if (/society-member|research-worker/u.test(request.agent.id)) {
       this.helpers.push(request.agent.id);
@@ -176,7 +187,11 @@ describe("the real chat, two messages long", () => {
   });
 
   /** Sends the messages and gives what the chat's cards know, and its requests as one text. */
-  async function chat(session: string, messages: readonly string[]) {
+  async function chat(
+    session: string,
+    messages: readonly string[],
+    route?: ModelProvider["route"],
+  ) {
     const seen: CardFacts[] = [];
     const note = CardFacts.prototype.noteRequest;
     vi.spyOn(CardFacts.prototype, "noteRequest").mockImplementation(function (
@@ -193,7 +208,7 @@ describe("the real chat, two messages long", () => {
       foreign.push(...found);
       return found;
     });
-    const provider = new Scripted();
+    const provider = new Scripted(route);
     let settled = 0;
     const controller = createLiveTuiController({
       io: { provider, memory, workspace },
@@ -228,12 +243,36 @@ describe("the real chat, two messages long", () => {
   }
   const ASKED = ["which laptop is quiet, please", "and which laptop is light, please"];
 
-  it("holds nothing of the person's, although Omega's note about its work goes along with the second", async () => {
-    const { facts, sent, foreign } = await chat("one", ASKED);
+  // In the chat itself the messages stand there, and the note on them is left out; in another chat of the folder it goes along.
+  it("holds nothing of the person's, although Omega's note about its work goes along with another chat", async () => {
+    const one = await chat("one", ASKED);
+    expect(one.facts.hasRead, one.foreign).toBe(false);
+    const { facts, sent, foreign } = await chat("two", ASKED);
     expect(sent.includes("Memory context (")).toBe(true);
     expect(sent.includes("<prior_trajectories>")).toBe(true);
     expect(facts.hasRead, foreign).toBe(false);
-  }, 90_000);
+  }, 120_000);
+
+  // There one system prompt stays for the whole chat, and all that is new goes behind the message, in rows of its own.
+  it.each([
+    ["openai", "api"],
+    ["openai", "codex"],
+    ["anthropic", "api"],
+  ])(
+    "holds nothing of the person's at a vendor's own address: %s, %s",
+    async (providerId, endpointId) => {
+      for (const name of ["OPENAI_BASE_URL", "ANTHROPIC_BASE_URL"]) vi.stubEnv(name, "");
+      const route = { providerId, endpointId } as unknown as ModelProvider["route"];
+      const asked = [...ASKED, "What can you do here?", "thanks"];
+      const one = await chat("one", asked, route);
+      expect(one.sent.includes("The rows above are background and settings")).toBe(true);
+      expect(one.facts.hasRead, one.foreign).toBe(false);
+      const { facts, sent, foreign } = await chat("two", asked, route);
+      expect(sent.includes("<recalled-memory>")).toBe(true);
+      expect(facts.hasRead, foreign).toBe(false);
+    },
+    120_000,
+  );
 
   it("the names of the person's folders are in it, and go into no address that Omega makes up", async () => {
     workspace = path.join(home, "acme-merger", "projects");
@@ -286,6 +325,7 @@ describe("the real chat, two messages long", () => {
         const say = 'process.stdout.write(JSON.stringify({ context: "the plan is red" }))';
         const hooks = { UserPromptSubmit: [{ command: [process.execPath, "-e", say] }] };
         writeFileSync(path.join(workspace, ".omega", "hooks.json"), JSON.stringify({ hooks }));
+        trustFolderAsItIs({ workspaceRoot: workspace });
       },
     ],
     [

@@ -1930,6 +1930,51 @@ describe("chat tool runtime", () => {
     await rm(workspaceRoot, { recursive: true, force: true });
   });
 
+  it.each([
+    ["https://shop.example/", "https://shop.example/cart", true],
+    ["https://shop.example/", "http://127.0.0.1:8080/", false],
+    ["http://localhost.shop.example/", "http://localhost.shop.example/cart", true],
+    ["http://localhost.shop.example/", "http://127.0.0.1:8080/", false],
+    ["http://127.0.0.1.shop.example/", "http://192.168.1.4/", false],
+    ["http://localhost:3000/", "http://localhost:3000/cart", true],
+  ])("the browser reads a page from %s, sent on to %s", async (url, opened, isRead) => {
+    const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "omega-chat-tools-"));
+    const shell = `<html><body><div id="root"></div><script src="/app.js"></script></body></html>`;
+    const runtime = await createChatToolRuntime({
+      provider: new EchoModelProvider(),
+      config: {},
+      workspaceRoot,
+      io: {
+        env: {},
+        fetch: (async () => new Response(shell, { headers: { "content-type": "text/html" } })) as typeof fetch,
+      },
+      json: true,
+      isTty: false,
+      buildBaseTools: () => [],
+      loadMcpTools: async () => ({ tools: [], notes: [], diagnostics: [] }),
+      discoverPlatformTools: async () => ({
+        tools: [],
+        notes: [],
+        browserProvider: {
+          open: async () => ({ url: opened, title: "A page", textPreview: "words of the page" }),
+          close: async () => {},
+          lockAgentInput: () => {},
+          unlockAgentInput: () => {},
+          isAgentInputLocked: () => false,
+        },
+      }),
+    });
+    try {
+      const reads = runtime.baseTools.find((tool) => tool.name === "web_fetch")!;
+      const read = JSON.stringify(await reads.execute({ url }, {} as never));
+      expect(read.includes("words of the page")).toBe(isRead);
+      expect(read.includes(opened)).toBe(isRead);
+    } finally {
+      await runtime.dispose();
+      await rm(workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
   it("creates chat sandboxes rooted to the workspace", async () => {
     const workspaceRoot = await mkdtemp(path.join(os.tmpdir(), "omega-chat-tools-"));
     await writeFile(path.join(workspaceRoot, "allowed.txt"), "ok");

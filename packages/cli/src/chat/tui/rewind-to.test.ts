@@ -26,7 +26,7 @@ class Model implements ModelProvider {
     const asked = request.messages.map(({ role }) => role).lastIndexOf("user");
     const said = String(request.messages[asked]?.content);
     const isWritten = request.messages.slice(asked + 1).some(({ role }) => role === "tool");
-    const order = /write (\S+): (\w+)/u.exec(/^go on/u.test(said) ? (model.next ?? "") : said);
+    const order = /write (\S+): (\w+)/u.exec(/(?:^|\n\n)go on/u.test(said) ? (model.next ?? "") : said);
     if (order !== null && !isWritten)
       return {
         content: "",

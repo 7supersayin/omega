@@ -41,7 +41,10 @@ function scripted() {
   const answer = async (request: ModelRequest): Promise<ModelResponse> => {
     if (CHECKERS.includes(request.agent.id)) return { content: "VERDICT: CORRECT\n{}" };
     // What was asked for, not what the memory recalls of earlier messages.
-    const asked = JSON.stringify(request.messages.filter(({ role }) => role === "user"));
+    const asked = request.messages
+      .filter(({ role }) => role === "user")
+      .map(({ content }) => (typeof content === "string" ? content : JSON.stringify(content)))
+      .join("\n");
     const word = /.*\b((?:circle|fails|empty(?:-says)?|long)-\w+)/su.exec(asked)?.[1];
     if (word === undefined) return { content: "Hello." };
     if (request.toolChoice === "none") return { content: LAST };

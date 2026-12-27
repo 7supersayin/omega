@@ -12,7 +12,7 @@
  * refused to forward control chars into its OSC payloads; line mode now shares the same core.
  */
 
-import { ownField, regExpMatch, regExpReplace } from "../own-fields.js";
+import { ownField, regExpMatch, regExpReplace, regExpTest } from "../own-fields.js";
 export { redactApprovalTextWithCount } from "./sensitive-text-redaction.js";
 
 /** CSI and short ESC sequences; string sequences are handled by the linear scan below. */
@@ -223,10 +223,14 @@ const SPELLING = [
   "(?<=\\p{Script=Mong})[\\u180b-\\u180e]",
 ].join("|");
 
-const UNSEEN_CHARACTER = new RegExp(
-  `(?!${SPELLING})[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}\\u2800]`,
-  "gu",
-);
+let unseen: RegExp | undefined;
+/** Made when it is first needed: it takes Node 10 ms, and plain text has no such character ({@link PLAIN_TEXT}). */
+const unseenCharacter = (): RegExp =>
+  (unseen ??= new RegExp(
+    `(?!${SPELLING})[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}\\u2800]`,
+    "gu",
+  ));
+const PLAIN_TEXT = /^[\x20-\x7e]*$/u;
 
 /**
  * Outside text as one printable line with nothing dropped: a control character (escape sequences and line breaks included),
@@ -236,7 +240,8 @@ const UNSEEN_CHARACTER = new RegExp(
  * shown through it is the whole command. Screens use it through `printableName` and `laidOutLine` (consent-text.ts).
  */
 export function printableLine(name: string): string {
-  return regExpReplace(name, UNSEEN_CHARACTER, (character) => {
+  if (regExpTest(PLAIN_TEXT, name)) return name;
+  return regExpReplace(name, unseenCharacter(), (character) => {
     const code = character.codePointAt(0)!.toString(16);
     return code.length <= 4 ? `\\u${code.padStart(4, "0")}` : `\\u{${code}}`;
   });
@@ -254,7 +259,8 @@ export function stringifyJsonLine(value: unknown): string {
 
 /** `text` without the characters a terminal draws as nothing (line breaks and tabs stay), and with two marks on a letter at most. */
 export function withoutUnseenCharacters(text: string): string {
-  const seen = regExpReplace(text, UNSEEN_CHARACTER, (character) => (character === "\n" || character === "\t" ? character : ""));
+  if (regExpTest(PLAIN_TEXT, text)) return text;
+  const seen = regExpReplace(text, unseenCharacter(), (character) => (character === "\n" || character === "\t" ? character : ""));
   return regExpReplace(seen, /(\p{M}{2})\p{M}+/gu, "$1");
 }
 

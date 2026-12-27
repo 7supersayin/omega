@@ -53,6 +53,9 @@ export interface ChatMemoryToolsDeps {
    * skips the brain copy (it holds no owner); recall and forget search user scope too, as this owner.
    */
   readonly userId?: string;
+  /** Where rules are kept, and what the person typed for the turn that runs. Without it, `remember` saves facts only. */
+  /** In place of `keptRules` where nobody can answer: facts are saved as before, and `say` hears of the first one that the full screen would ask about. */ readonly unasked?: { readonly typedHere: () => string; readonly say: () => void };
+  readonly keptRules?: { readonly place: RulePlace; readonly typedNow: () => string | undefined; readonly typedHere?: () => string; readonly onlyAsWhole?: boolean }; /** The id of the fact that the model's instructions call by a short name (few-facts.ts). */ readonly factNamed?: (name: string) => string | undefined;
 }
 export const ASSISTANT_REMEMBER_ORIGIN = "assistant-remember-tool";
 const AUTO_EVENT_TIME_WARNING = "OMEGA_MEMORY_AUTO_EVENT_TIME_UNRECOGNISED";
@@ -190,20 +193,21 @@ function resultId(r: unknown): string | undefined {
 export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition[] {
   let warnedUnrecognised = false;
   return [
-    defineTool({
+    Object.assign(defineTool({
       name: "remember",
       description:
         "Save a project-scoped fact the user asks you to remember (their name, preferences, project details). It is " +
         "written to Omega's project memory; the result reports the storage check, not a guarantee of later use. " +
         "Use it whenever the user says 'remember …' or states a lasting fact about themselves. " +
-        "Do NOT write memory files by hand.",
+        "Do NOT write memory files by hand." + (deps.keptRules === undefined ? "" : RULE_DESCRIPTION),
       inputSchema: {
         type: "object",
         properties: {
           fact: {
             type: "string",
             description: "A clear standalone sentence."
-          }, replaces: { type: "array", items: { type: "string" } } // the ids, from recall, of the facts this one corrects
+          }, replaces: { type: "array", items: { type: "string" } }, // the ids, from recall, of the facts this one corrects
+          ...(deps.keptRules === undefined ? {} : RULE_FIELDS)
         },
         required: ["fact"],
         additionalProperties: false
@@ -219,6 +223,7 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
         provenance: { kind: "local", source: "@omega/cli/chat/memory-tools" }
       },
       async execute(input) {
+        const asFact = deps.keptRules !== undefined && isRule(input) && staysFact(deps.keptRules, input); if (deps.keptRules !== undefined && isRule(input) && !asFact) return keepRule(deps.keptRules, input);
         const fact = requiredStringArg(input, "fact"), replaced = await ownReplacedFacts(deps, input); if (replaced === undefined) return replacesRefusal();
         const sessionId = activeSessionId(deps);
         const callerMetadata = ownField(deps, "rememberMetadata");
@@ -304,15 +309,16 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
           note: userId !== undefined ? rememberUserNote(deps.workspaceId, userId, durability.checkedAgainst) : // whose memory
             durability.checkedAgainst === "disk"
               ? "stored and read back from disk — project memory; view with /memory"
-              : "stored (this store cannot verify durability past its own cache) — project memory; view with /memory"
+              : "stored (this store cannot verify durability past its own cache) — project memory; view with /memory",
+          ...(deps.keptRules === undefined ? {} : { use: asFact ? FACT_NOT_RULE : FACT_USE })
         };
       }
-    }),
+    }), deps.keptRules === undefined ? deps.unasked === undefined ? {} : { [NEEDS_YES]: saysInsteadOfAsking(deps.unasked.typedHere, deps.unasked.say) } : { [NEEDS_YES]: needsYesFor(deps.keptRules) }),
     defineTool({
       name: "recall",
       description:
         "Search stored facts about the user or project in Omega's memory. Results depend on the query and scope; " +
-        "use this to look for something specific, without a guarantee of a match.",
+        "use this to look for something specific, without a guarantee of a match." + (deps.factNamed === undefined ? "" : " Facts are often saved in English: give the words of the question and the same words in English in one query."),
       inputSchema: {
         type: "object",
         properties: {
@@ -346,7 +352,7 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
         const results = await deps.memory
           .search(scopedRecallQuery(deps, query, undefined))
           .catch((error: unknown) => memoryFileProblem(error) ?? ([] as MemorySearchResult[])); if ("text" in results) return { ok: false, found: 0, reason: results.reason, detail: results.text }; // the file could not be read: not "nothing found"
-        const kept = (results as unknown[]).filter((r) => resultContent(r).length > 0).slice(0, 5), memories = kept.map(resultContent), ids = kept.map((r) => resultId(r) ?? "");
+        const kept = (results as unknown[]).filter((r) => resultContent(r).length > 0).slice(0, 5), memories = kept.map(resultContent), ids = kept.map((r) => (isReplaceable(deps, r) ? resultId(r) ?? "" : "")); // an id only for what `remember` accepts in `replaces`
         // NAME THE LAW IN THE RESULT. A ranking the user cannot interrogate is the thing a flat menu of
         // search types already gives them; the tool card and the model both read this, so "why did it
         // recall THAT?" has an answer at the surface rather than only in a core type. Absent when the
@@ -358,13 +364,13 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
     defineTool({
       name: "forget",
       description:
-        "VERIFIABLY delete remembered facts that match a query, when the user asks you to forget something. Unlike a " +
-        "plain delete, this proves removal: it cascades the record's links, erases it, re-reads the store to confirm " +
-        "it's gone, and returns a content HASH as proof (the content itself is redacted from the audit). Use ONLY on " +
-        "an explicit 'forget …' / erasure request.",
+        "VERIFIABLY delete remembered facts when the user asks you to forget something. Only a fact that has EVERY word of " +
+        "the query goes, so give the whole text of the fact. Unlike a plain delete, this proves removal: it cascades the " +
+        "record's links, erases it, re-reads the store to confirm it's gone, and returns a content HASH as proof. " +
+        "`erased` has the texts that are gone: tell the user. Use ONLY on an explicit 'forget …' / erasure request.",
       inputSchema: {
         type: "object",
-        properties: { query: { type: "string", description: "What to forget (matches stored facts by content)." } },
+        properties: { query: { type: "string", description: "The whole text of the fact to forget, or its id." } },
         required: ["query"],
         additionalProperties: false
       },
@@ -378,17 +384,11 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
         approval: { mode: "never", reason: "Erases the user's OWN local memory at their explicit request (no shell/file/network)." },
         provenance: { kind: "local", source: "@omega/cli/chat/memory-tools" }
       },
-      execute: (input) => asThePerson(async () => {
+      execute: async (input) => withRulesLeft(deps.keptRules === undefined ? undefined : rulesAt(deps.keptRules.place), ownField(input, "query"), await asThePerson(async () => {
         const query = requiredStringArg(input, "query");
         turnAsksToForget(deps.memory);
-        // `"off"` — PINNED, and the one call in this file that is. This is a DESTRUCTIVE selection made
-        // from a RANKING: the cap below erases the top 5 hits, so the law that orders them decides which
-        // of the user's facts are destroyed. Flipping the product default to a selected law is safe
-        // everywhere it only changes what a reader sees FIRST; here it would silently change what gets
-        // ERASED, on a path whose whole justification is that the user asked for something specific to
-        // go. So `forget` keeps the ranking it was written and tested against, and any future change to
-        // which records it destroys has to be made here, deliberately, rather than inherited from a
-        // constant in another package.
+        // What goes is decided by the words, never by a ranking (named-facts.ts). The search only finds what memory kept
+        // besides the facts, such as a message with the same words. `"off"` stays PINNED: a new default changes nothing here.
         // A search that fails (e.g. a refused read of a hard-linked document) is NOT an empty match list: the facts may
         // still be stored. The note is fixed and value-free (no error text, path or id).
         let hits: unknown[];
@@ -397,8 +397,6 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
         } catch (error) {
           return { ok: false, forgotten: 0, proof: [], note: memoryFileProblem(error)?.text ?? "could not read memory; nothing was forgotten" };
         }
-        // Cap at the top matches so a fuzzy query can't wipe the whole store in one call.
-        const ids = (hits as unknown[]).map(resultId).filter((id): id is string => id !== undefined).slice(0, 5);
         let forgotten: { hash: string; verified: boolean }[] = []; const unverified = new Set<ForgetUnverifiedCause>(); // the value-free causes of the receipts that are not verified
         const store = unfilteredChatMemory(deps.memory);
         let stored: readonly MemoryRecord[];
@@ -407,9 +405,15 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
         } catch (error) {
           return { ok: false, forgotten: 0, proof: [], note: memoryFileProblem(error)?.text ?? "could not read memory; nothing was forgotten" };
         }
+        const user = chatUserId(deps), where = { projectId: deps.workspaceId, ...(user !== undefined ? { userId: user } : {}) }, asked = deps.factNamed?.(query) ?? query;
+        const facts = (): Promise<readonly MemoryRecord[]> => savedFacts(deps.memory, { ...where, agentId: deps.agentId, sessionId: activeSessionId(deps) ?? "" });
+        const known = await facts(), named = namedFacts(known, asked, true).taken.map(({ id }) => id);
+        const kept = (hits as unknown[]).filter((hit) => hasAskedWords(resultContent(hit), asked)).map(resultId).filter((id): id is string => id !== undefined && !known.some((fact) => fact.id === id));
+        // Cap at a few so that one call can't wipe the whole store.
+        const ids = [...new Set([...named, ...kept])].slice(0, FORGET_MAX_MATCHES);
         const matched = ids.flatMap((id) => stored.filter((record) => record.id === id));
         // A fact can also be in what memory kept of a message, in any chat of the project. The facts first: whatever stops this, they are gone.
-        const user = chatUserId(deps), where = { projectId: deps.workspaceId, ...(user !== undefined ? { userId: user } : {}) }, readable = new Set((await deps.memory.list().catch(() => [])).map(({ id }) => id));
+        const readable = new Set((await deps.memory.list().catch(() => [])).map(({ id }) => id));
         const copies = copiesToForget(stored, matched.filter(isUserFactRecord), query, readable, where), isNew = ({ id }: MemoryRecord): boolean => !ids.includes(id);
         const mine = stored.filter(({ id }) => readable.has(id)), saidNow = copies.said.filter(isNew), said = [...saidNow, ...notesOfFacts(mine, matched.filter(isUserFactRecord), query, where).filter((note) => isNew(note) && !saidNow.includes(note))], reason = `user 'forget' request: ${query}`, until = Date.now() + FORGET_TOOL_MS;
         const done = await eraseFacts(store, matched, said, reason, stored, until), taken = await takeOutOfMessages(store, copies.messages.filter(isNew), reason, until);
@@ -431,16 +435,22 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
           return {
             ok: false,
             forgotten: forgotten.length,
-            proof: forgotten, ...more,
+            erased: textsOf(erased), proof: forgotten, ...more,
             failed,
             note: `${failed.length} matching fact(s) are STILL STORED: the delete failed. Do not say they were forgotten.${rest}`
           };
         }
-        return { ok: true, forgotten: forgotten.length, proof: forgotten, ...more, note: forgotten.length > 0 ? `${forgetErasedNote(unverified)}${rest}` : "nothing matched" };
-      })
+        const stay = stayLines(namedFacts((await facts()).filter(({ id }) => !erased.some((one) => one.id === id)), asked, true)).join(" ");
+        return { ok: true, forgotten: forgotten.length, ...(erased.length > 0 ? { erased: textsOf(erased) } : {}), proof: forgotten, ...more, note: `${forgotten.length > 0 ? forgetErasedNote(unverified) : NOTHING_NAMED}${rest}`.replace(/(?<![.])$/u, stay === "" ? "" : ".") + (stay === "" ? "" : ` ${stay}`) };
+      }))
     })
   ];
 }
+
+/** The saved facts that are gone, or without one what memory had kept with these words. So much of each as says which it was. */
+const textsOf = (gone: readonly MemoryRecord[]): string[] =>
+  (gone.some(savedOnPurpose) ? gone.filter(savedOnPurpose) : gone).map(({ content }) => (content.length <= 300 ? content : `${content.slice(0, 299)}…`));
+const NOTHING_NAMED = "Nothing was erased: no saved fact has all of these words. Look it up with recall, and call forget with the whole text of the fact.";
 
 /** How long the tool takes at most, with a turn waiting for it. The next request to forget goes on. */
 const FORGET_TOOL_MS = 10_000;
@@ -486,10 +496,11 @@ import { backupCopiesLeft } from "../memory-backup-copies.js";
 import { turnAsksToForget } from "./deleted-chat-memory.js";
 import { eraseFacts, forgetForTeams, takeOutOfMessages } from "./erase-records.js";
 import { keepTurnsOut, turnsStillGiven } from "./forgotten-turns.js";
-import { copiesToForget, factsLeft, isUserFactRecord, notesOfFacts, savedOnPurpose, turnsOfFacts } from "./memory-operator.js";
+import { copiesToForget, factsLeft, isUserFactRecord, notesOfFacts, savedFacts, savedOnPurpose, turnsOfFacts } from "./memory-operator.js";
+import { FORGET_MAX_MATCHES, hasAskedWords, namedFacts, stayLines } from "./named-facts.js";
 
 /** What recall tells the model when it found facts: how to correct one (a tool result, not the system prompt). */
-export const RECALL_CORRECTION_NOTE = "To correct one of these facts, call remember with the new fact and its id in replaces.";
+export const RECALL_CORRECTION_NOTE = "To correct one of these facts, call remember with the new fact and its id in replaces. An empty id: this was only said, there is nothing to replace.";
 /** The refusal of a `replaces` id that names no fact of this user in this project. */
 export const MEMORY_REPLACES_NOT_FOUND = "MEMORY_REPLACES_NOT_FOUND" as const;
 
@@ -502,13 +513,23 @@ async function ownReplacedFacts(deps: ChatMemoryToolsDeps, input: unknown): Prom
   const given = input !== null && typeof input === "object" && Object.hasOwn(input, "replaces") ? (input as { replaces: unknown }).replaces : undefined;
   if (given === undefined) return [];
   if (!Array.isArray(given) || given.some((id) => typeof id !== "string" || id.length === 0)) return undefined;
-  const ids = [...new Set(given as string[])];
+  const ids = [...new Set((given as string[]).map((id) => deps.factNamed?.(id) ?? id))];
   if (ids.length === 0) return [];
   const userId = chatUserId(deps), scope = userId !== undefined ? "user" : "workspace";
-  const mine = new Set((await deps.memory.list(scope)).filter((record) => record.scope === scope && ownField(record, "ownerId") === userId &&
-    ownField(record, "workspaceId") === deps.workspaceId && ownField(record, "agentId") === deps.agentId && ownField(record, "orgId") === undefined)
-    .map((record) => record.id));
+  const mine = new Set((await deps.memory.list(scope)).filter((record) => isOwnFact(deps, record)).map((record) => record.id));
   return ids.every((id) => mine.has(id)) ? ids : undefined;
+}
+
+/** Whether `remember` wrote this record, for this user in this project: its scope, owner, workspace and agent, and no organization. */
+function isOwnFact(deps: ChatMemoryToolsDeps, record: Partial<MemoryRecord>): boolean {
+  const userId = chatUserId(deps);
+  return ownField(record, "scope") === (userId !== undefined ? "user" : "workspace") && ownField(record, "ownerId") === userId &&
+    ownField(record, "workspaceId") === deps.workspaceId && ownField(record, "agentId") === deps.agentId && ownField(record, "orgId") === undefined;
+}
+/** The same for what a search found. */
+function isReplaceable(deps: ChatMemoryToolsDeps, hit: unknown): boolean {
+  const record = hit !== null && typeof hit === "object" ? (ownField(hit, "record") ?? hit) : undefined;
+  return record !== undefined && record !== null && typeof record === "object" && isOwnFact(deps, record as Partial<MemoryRecord>);
 }
 
 /** remember's answer to a `replaces` id that names no fact of this user: the refusal envelope, and nothing stored. */
@@ -571,6 +592,12 @@ function foldedChatFact(text: unknown): string | undefined {
   return typeof text === "string" ? regExpReplace(text, /\s+/gu, " ").trim().toLowerCase() : undefined;
 }
 
+/** The facts that hold now: not replaced by another one, withdrawn or out of date. */
+export function liveFacts(records: readonly MemoryRecord[]): readonly MemoryRecord[] {
+  const replaced = supersededMemoryIds(records), now = Date.now();
+  return records.filter((record) => !replaced.has(record.id) && liveChatFact(record, now));
+}
+
 /** Whether a stored record is a live fact: not expired, and no successor or retraction in its metadata. */
 function liveChatFact(record: MemoryRecord, checkedAtMs: number): boolean {
   const metadata: unknown = ownField(record, "metadata");
@@ -584,3 +611,7 @@ function liveChatFact(record: MemoryRecord, checkedAtMs: number): boolean {
   return !(validity !== null && typeof validity === "object" && ownField(validity, "supersededBy") !== undefined);
 }
 import { asThePerson } from "./places-of-words.js";
+import { FACT_NOT_RULE, FACT_USE, isRule, keepRule, needsYesFor, saysInsteadOfAsking, staysFact, RULE_DESCRIPTION, RULE_FIELDS } from "./rule-tool.js";
+import type { RulePlace } from "./rules.js";
+import { NEEDS_YES } from "./rules-said.js";
+import { withRulesLeft } from "./remember-said.js"; import { rulesAt } from "./rules.js";

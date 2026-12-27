@@ -103,7 +103,7 @@ export function secretValueShape(text: string): SecretShapeClass | undefined {
     if (match === null) continue;
     return shape === "openai-key" && match[0].startsWith("sk-ant-") ? "anthropic-key" : shape;
   }
-  return undefined;
+  return KEY_STARTS.find(({ start, pattern, shape }) => shape !== undefined && text.includes(start) && regExpExec(new RegExp(pattern), text) !== null)?.shape as SecretShapeClass | undefined;
 }
 
 /** Global copies of `SECRET_VALUE_PATTERNS` for `String.replace`, which resets their `lastIndex`. */
