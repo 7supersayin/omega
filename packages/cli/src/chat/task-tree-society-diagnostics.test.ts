@@ -42,8 +42,8 @@ describe("task-tree society execution diagnostics", () => {
     }, {} as never);
     await vi.advanceTimersByTimeAsync(0);
     expect(completed).toEqual(["inspect"]);
-    // The chat society gives each member 60 s (its perSubtaskMs backstop), well inside the turn's 30-minute total.
-    await vi.advanceTimersByTimeAsync(60_000);
+    // The chat society gives each member 20 minutes (its perSubtaskMs backstop), well inside the turn's 30-minute total.
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
     const result = await pending as JsonObject;
     expect(result).toMatchObject({ ok: false, reason: "node_result_not_deliverable" });
     expect(result.delegateResult).not.toHaveProperty("execution");

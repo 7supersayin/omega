@@ -464,7 +464,7 @@ function buildTransport(input: {
   const copilotExchangeFetch = useCopilotExchange
     ? createCopilotOAuthFetch({
         tokenManager: signIn ?? storedGitHubTokenSource(material),
-        baseFetch: input.fetch ?? fetch,
+        baseFetch: modelRequestFetch(input.fetch),
         compatBaseUrl: copilotBaseUrl ?? "",
         enterpriseHost,
         env
@@ -481,7 +481,7 @@ function buildTransport(input: {
               ensureFresh: async () => undefined,
               refreshOnUnauthorized: async () => false
             },
-        baseFetch: input.fetch ?? fetch,
+        baseFetch: modelRequestFetch(input.fetch),
         compatBaseUrl: gitlabBaseUrl ?? "",
         instanceUrl: input.meta?.gitlabInstanceUrl?.trim() || env["GITLAB_INSTANCE_URL"]?.trim() || "https://gitlab.com"
       })
@@ -827,3 +827,4 @@ import { withShippedModelLimits } from "@omega/core";
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { gatewayRouteReadsImages } from "@omega/core";
 import { toolPictures } from "../connect/tool-pictures.js";
+import { modelRequestFetch } from "../connect/model-request-fetch.js";

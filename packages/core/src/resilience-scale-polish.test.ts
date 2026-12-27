@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   ChatCompletionsCompatibleProvider,
   createRetryingModelProvider,
-  HOSTED_MODEL_FIRST_BYTE_TIMEOUT_MS,
   InMemoryOmegaDurableTaskJournalStore,
   ModelStreamStalledError,
   OMEGA_RUN_IN_PROGRESS_ERROR_CODE,
@@ -16,6 +15,7 @@ import {
   type ModelRequest,
   type ModelResponse,
 } from "./index.js";
+import { HOSTED_MODEL_FIRST_BYTE_TIMEOUT_MS } from "./model-stream-stall.js";
 
 describe("runtime resilience polish: duplicate-run typed error & Chat Completions first-byte timeout", () => {
   it("maps concurrent duplicate journaled runs on the same runId to OmegaRunInProgressError (OMEGA_RUN_IN_PROGRESS)", async () => {

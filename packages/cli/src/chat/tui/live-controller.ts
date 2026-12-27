@@ -4319,7 +4319,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     const noted = noteHeldRequests(retrying, isForegroundRequest, () => providerCredential(given)?.vendor ?? activeProvider);
     return providerDeadlinePolicy.providerOperationDeadlineMs === undefined || isPatientLocalProvider(given)
       ? noted
-      : withModelProviderOperationDeadline(endingOnlySilence(noted), providerDeadlinePolicy.providerOperationDeadlineMs);
+      : withModelProviderOperationDeadline(endingOnlySilence(noted), CHAT_SILENCE_LIMIT_MS);
   };
   /** The question to the managed settings about `rebind`, with what the chat uses at the moment it is taken. */
   const rebindCheck = (rebind: TuiResolvedProviderRebind, typed?: string) => {
@@ -7811,7 +7811,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             societyRoutingActive: false,
             trace,
             ...(providerDeadlinePolicy.providerOperationDeadlineMs !== undefined && !isPatientLocalProvider(liveInnerProvider)
-              ? { providerDeadlineMs: providerDeadlinePolicy.providerOperationDeadlineMs }
+              ? { providerDeadlineMs: CHAT_SILENCE_LIMIT_MS }
               : {}),
             toolTimeoutMs: toolRuntime.terminalToolTimeoutMs,
             modelRoute: {
@@ -15406,7 +15406,7 @@ import { createDefaultModelWayOut, endedModelQuestion, type RefusedDefault } fro
 import { noAnswerFrom, ownServerName } from "../own-server.js";
 import { deprecatedModelNote } from "../deprecated-model.js";
 import { notFinishedRow } from "../last-answer.js";
-import { noteAnswerCheck, SHOWN_BEFORE_CHECK } from "../answer-check-wait.js"; import { noteHeldRequests } from "../held-request.js"; import { endingOnlySilence } from "../../model-total-timeout.js"; import { keptInChat, keptLine } from "../kept-files.js";
+import { noteAnswerCheck, SHOWN_BEFORE_CHECK } from "../answer-check-wait.js"; import { noteHeldRequests } from "../held-request.js"; import { CHAT_SILENCE_LIMIT_MS, endingOnlySilence } from "../../model-total-timeout.js"; import { keptInChat, keptLine } from "../kept-files.js";
 import { SettledLaneResults, settledResultsRow } from "../settled-lane-results.js";
 import { factsOf } from "../made-pages.js";
 import { createTypedFolder } from "../typed-folder.js";
