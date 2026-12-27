@@ -60,7 +60,7 @@ export class ActionIntentVerifier {
   private readonly mode: "flag" | "block";
 
   constructor(options?: { readonly mode?: "flag" | "block" }) {
-    this.mode = options?.mode ?? "block";
+    this.mode = options?.mode ?? "flag";
   }
 
   verify(

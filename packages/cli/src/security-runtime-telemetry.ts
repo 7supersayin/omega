@@ -5,6 +5,7 @@
 export type SecurityRuntimeEventType =
   | "security:untrusted_wrapped"
   | "security:intent_verified"
+  | "security:intent_flagged"
   | "security:intent_blocked";
 
 export interface SecurityRuntimeTelemetryEvent {
@@ -24,6 +25,11 @@ export interface SecurityRuntimeTelemetryBridge {
   emitIntentVerified(payload: {
     readonly toolName: string;
     readonly decision: "allow" | "flag";
+  }): void;
+  emitIntentFlagged(payload: {
+    readonly toolName: string;
+    readonly untrustedOnlyValues: readonly string[];
+    readonly reason: string;
   }): void;
   emitIntentBlocked(payload: {
     readonly toolName: string;
@@ -59,6 +65,9 @@ export function createSecurityRuntimeTelemetryBridge(maxBuffer = 100): SecurityR
     },
     emitIntentVerified(payload) {
       emit("security:intent_verified", payload);
+    },
+    emitIntentFlagged(payload) {
+      emit("security:intent_flagged", payload);
     },
     emitIntentBlocked(payload) {
       emit("security:intent_blocked", payload);
