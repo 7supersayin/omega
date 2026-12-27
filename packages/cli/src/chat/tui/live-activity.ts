@@ -426,6 +426,9 @@ export const WAITING_PHASE = "waiting for provider";
 export const INTERRUPT_HINT = "esc to interrupt";
 /** The hint over a stalled stream. Both keys in order: a message sent again without Esc is a second question. */
 export const STALLED_HINT = "esc to stop, then ↑ to resend";
+/** Quiet waiting sentence shown after 3 minutes of pre-answer silence. */
+const LONG_THOUGHT_ADVICE_MS = 180_000;
+const LONG_THOUGHT_ADVICE = "A long thought can take minutes. Esc stops.";
 
 /** Decide what the activity line says right now. Pure; call it on every tick with the current time. */
 export function describeLiveActivity(input: LiveActivityInput): LiveActivityView {
@@ -445,14 +448,16 @@ export function describeLiveActivity(input: LiveActivityInput): LiveActivityView
 
   // The next try is under way: how that one goes says more than how the last one ended.
   if (input.aboutModel !== undefined && input.waitingFor === undefined && /, try \d+\b/u.test(input.aboutModel) && !GENERIC_BUSY_LABELS.has(label.toLowerCase()) && isAboutTries(label)) {
-    const isDead = input.awaitsFirstWord !== true && hasOwnTime(input.aboutModel) && now - input.lastDataAt >= stallAfter;
+    const quietTry = Math.max(0, now - input.lastDataAt);
+    const isDead = input.awaitsFirstWord !== true && hasOwnTime(input.aboutModel) && quietTry >= stallAfter;
+    const isLongWait = !isDead && !input.answerStreaming && !hasOwnTime(input.aboutModel) && quietTry >= LONG_THOUGHT_ADVICE_MS;
     return {
       ...base,
       tone: isDead ? "stalled" : "quiet",
       phase: input.aboutModel,
       ...ownTime(input.aboutModel),
-      ...resting(input.aboutModel),
-      hint: isDead ? STALLED_HINT : INTERRUPT_HINT,
+      ...(resting(input.aboutModel).rests === true || (!isDead && quietTry >= 60_000) ? { rests: true as const } : {}),
+      hint: isDead ? STALLED_HINT : isLongWait ? LONG_THOUGHT_ADVICE : INTERRUPT_HINT,
     };
   }
 
@@ -577,7 +582,22 @@ export function describeLiveActivity(input: LiveActivityInput): LiveActivityView
   // Omega's own work and a provider that shows it is there are something to wait for, not a stall.
   const isSilent = input.waitingFor === undefined && input.awaitsFirstWord !== true && (late === undefined || late.kind === "silent");
   const wait = late !== undefined ? { answerWait: late } : {};
-  if (input.aboutModel !== undefined && input.waitingFor === undefined && (generic || labelIsReasoning) && late?.kind !== "own")
+  if (input.aboutModel !== undefined && input.waitingFor === undefined && (generic || labelIsReasoning) && late?.kind !== "own") {
+    const hasEmbeddedTime = hasOwnTime(input.aboutModel);
+    if (!input.answerStreaming && !hasEmbeddedTime) {
+      const isLongWait = quiet >= LONG_THOUGHT_ADVICE_MS;
+      const rests = resting(input.aboutModel).rests === true || quiet >= 60_000;
+      return {
+        ...base,
+        ...wait,
+        tone: failoverSummary !== undefined ? "retry" : rests ? "quiet" : "working",
+        phase: input.aboutModel,
+        ...(rests ? { rests: true as const } : {}),
+        ...(thinks ? { thinks } : {}),
+        ...(summary !== undefined ? { summary } : {}),
+        hint: isLongWait ? LONG_THOUGHT_ADVICE : INTERRUPT_HINT,
+      };
+    }
     return {
       ...base,
       ...wait,
@@ -589,6 +609,7 @@ export function describeLiveActivity(input: LiveActivityInput): LiveActivityView
       ...(summary !== undefined ? { summary } : {}),
       hint: quiet >= stallAfter && isSilent ? STALLED_HINT : INTERRUPT_HINT,
     };
+  }
   if (quiet >= stallAfter && isSilent) {
     return {
       ...base,
