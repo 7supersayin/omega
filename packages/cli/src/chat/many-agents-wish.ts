@@ -145,7 +145,7 @@ function isAChoice(input: JsonValue | undefined, messages: readonly Message[]): 
 }
 
 /** For the gate: whether this call starts nothing, so that nobody has to decide about it. */
-export function willBeHandedBack(callId: string, _input?: JsonValue): boolean {
+export function willBeHandedBack(callId: string): boolean {
   return handedBack.has(callId);
 }
 

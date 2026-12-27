@@ -538,19 +538,12 @@ export async function startWritingTeam(
                     String(ownField(own.args, "content") ?? ""),
                   )
                 : undefined;
-            if (tooLong !== undefined) {
-              own.giveBack();
-              return { ok: false, error: tooLong };
+            if (tooLong !== undefined) return { ok: false, error: tooLong };
+            const result = await tool.execute(own.args, context);
+            if (!(isObject(result) && ownField(result, "ok") === false)) {
+              for (const file of own.changes) noteMade(copies.runDirectory, file);
             }
-            try {
-              const result = await tool.execute(own.args, context);
-              if (isObject(result) && ownField(result, "ok") === false) own.giveBack();
-              else for (const file of own.changes) noteMade(copies.runDirectory, file);
-              return result;
-            } catch (error) {
-              own.giveBack();
-              throw error;
-            }
+            return result;
           },
         }),
       );
@@ -1033,11 +1026,9 @@ function inItsOwnFiles(
 ): {
   readonly args: JsonObject;
   readonly changes: readonly string[];
-  readonly giveBack: () => void;
 } {
   const next: Record<string, JsonValue> = { ...args };
   const changes: string[] = [];
-  const giveBack = (): void => {};
   if (ownField(args, "operations") !== undefined) throw new Error("One file for each call here.");
   for (const name of ["path", "from", "to"]) {
     const value = ownField(args, name);
@@ -1067,7 +1058,7 @@ function inItsOwnFiles(
     }
     changes.push(plain);
   }
-  return { args: next, changes, giveBack };
+  return { args: next, changes };
 }
 
 /** The call with the files of each part from the top of the folder that the team works in. */

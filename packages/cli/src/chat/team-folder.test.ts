@@ -201,12 +201,18 @@ describe("the folder in which a team writes", () => {
     const customDir = path.join(home, "my-tools", "scripts");
     mkdirSync(customDir, { recursive: true });
     process.env["PATH"] = `${customDir}${path.delimiter}${prev ?? ""}`;
+    mkdirSync(path.join(home, "my-tools", "scripts", "sub"), { recursive: true });
+    mkdirSync(path.join(home, "projects", "library"), { recursive: true });
     try {
       expect(refused(call(["a.js"], { folder: "my-tools/scripts" }))).toMatch(/PATH/u);
-      expect(refused(call(["a.js"], { folder: "my-tools" }))).toMatch(/PATH/u);
+      expect(refused(call(["a.js"], { folder: "my-tools/scripts/sub" }))).toMatch(/PATH/u);
+      // A project folder that merely contains a PATH subdir, or a nested `library` folder, is allowed.
+      expect(taken(call(["a.js"], { folder: "my-tools" }))).toMatchObject({ name: "my-tools" });
+      expect(taken(call(["a.js"], { folder: "projects/library" }))).toMatchObject({ name: "projects/library" });
     } finally {
       if (prev === undefined) delete process.env["PATH"];
       else process.env["PATH"] = prev;
     }
   });
 });
+

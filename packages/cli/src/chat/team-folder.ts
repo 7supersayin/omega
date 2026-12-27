@@ -45,7 +45,7 @@ const HERE =
 
 /** Of the system and of installed programs, on any of the three systems, and what the shell finds programs in. */
 const NOT_THE_PERSONS =
-  /(?:^|\/)(?:library|applications|appdata|application data|local settings|scoop|snap|bin|sbin|node_modules)(?:\/|$)/iu;
+  /^(?:library|applications|appdata|application data|local settings|scoop|snap)(?:\/|$)|(?:^|\/)(?:bin|sbin|node_modules)(?:\/|$)/iu;
 /** Folders that hold all of something. One below them is fine. */
 const HOLDS_EVERYTHING =
   /^(?:desktop|documents|downloads|music|movies|pictures|videos|public|templates|onedrive[^/]*|dropbox|google drive|icloud drive|creative cloud files)$/iu;
@@ -125,14 +125,6 @@ function isPathDirectory(real: string, realHome: string, env: NodeJS.ProcessEnv 
     const relToPath = path.relative(resolved, real).split(path.sep).join("/");
     if (relToPath === "" || (relToPath !== ".." && !relToPath.startsWith("../") && !path.isAbsolute(relToPath)))
       return true;
-    const pathInHome = path.relative(realHome, resolved).split(path.sep).join("/");
-    const isBelowHome =
-      pathInHome !== "" && pathInHome !== ".." && !pathInHome.startsWith("../") && !path.isAbsolute(pathInHome);
-    if (isBelowHome) {
-      const pathInCandidate = path.relative(real, resolved).split(path.sep).join("/");
-      if (pathInCandidate === "" || (pathInCandidate !== ".." && !pathInCandidate.startsWith("../") && !path.isAbsolute(pathInCandidate)))
-        return true;
-    }
   }
   return false;
 }
