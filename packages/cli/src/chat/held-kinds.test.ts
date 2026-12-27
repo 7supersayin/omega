@@ -385,12 +385,8 @@ describe("the switch of each kind of yes", () => {
     expect(await cardOf("shell", { command: "git stash" }, false)).toBeDefined();
     writeFileSync(path.join(root, "notes.txt"), "mine\n");
     writeFileSync(path.join(root, "more.txt"), "mine\n");
-    for (const command of lines.filter((line) => !line.startsWith("git stash")))
+    for (const command of lines.filter((line) => line !== "git stash pop"))
       expect(await cardOf("shell", { command }, true), command).toBeDefined();
-    // The yes above was for git commands that lose nothing, and putting changes aside is one of them.
-    expect(await cardOf("shell", { command: "git stash" }, true)).toBeUndefined();
-    answers = new SessionToolApprovals();
-    expect(await cardOf("shell", { command: "git stash" }, true)).toBeDefined();
   });
 
   describe("a command that writes a file, wherever it stands in the line", () => {

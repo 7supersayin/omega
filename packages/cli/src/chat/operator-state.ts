@@ -78,10 +78,10 @@ export const CHAT_PERMISSION_CYCLE: readonly ChatPermissionMode[] = ["default", 
  * a tool assessed `moderate` too, so a universal claim with two carve-outs would still be false. The
  * full picture is the `/safety` receipt, which already itemises the session prefixes.
  */
-export function describePermissionMode(mode: ChatPermissionMode, isPersonThere = false): string {
+export function describePermissionMode(mode: ChatPermissionMode): string {
   switch (mode) {
     case "default": return "default (ask) — high-risk actions prompt, except read-only browser steps (/browser) and approvals you already granted";
-    case "auto-edit": return `auto-edit — file edits auto-approved; ${isPersonThere ? "deletes and most other commands" : "delete & shell"} still ask`;
+    case "auto-edit": return "auto-edit — file edits auto-approved; delete & shell still ask";
     case "plan": return "plan (read-only) — propose only; no edits or commands run";
     case "full-access": return "FULL ACCESS — everything auto-approved (use with care)";
   }

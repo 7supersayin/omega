@@ -25,7 +25,7 @@ export function safetyStatusReceipt(input: SafetyStatusReceiptInput): SafetyStat
     capability: "approval/sandbox safety",
     permission: {
       mode,
-      description: describePermissionMode(mode, true),
+      description: describePermissionMode(mode),
       sessionApprovedShellPrefixes: {
         count: allowedCommands.length,
         prefixes: allowedCommands,

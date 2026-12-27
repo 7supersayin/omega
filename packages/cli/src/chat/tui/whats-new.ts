@@ -10,7 +10,7 @@ import { isNewerRelease } from "../../cli-version.js";
  */
 export const WHATS_NEW: Readonly<Record<string, readonly string[]>> = {
   "1.15.4": [
-    "Edits without asking: git commits run too",
+    "End and Esc hold while a swipe runs on",
     "Omega asks before scripts named deploy",
     "/scroll-speed sets how far the chat scrolls",
   ],

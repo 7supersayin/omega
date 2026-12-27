@@ -19,7 +19,6 @@ const LEAVES = "git leaves out: ";
 const OUTLINE = "git commands of the line: ";
 const BESIDE = "beside git the line runs: ";
 const PUTS = "git puts a file in place: ";
-const ASKS = "git, for a person to decide: ";
 
 /** What the sandbox read in a line of git commands that change the repository. */
 export interface GitWorkOnCard {
@@ -29,8 +28,6 @@ export interface GitWorkOnCard {
   readonly says: readonly string[];
   /** What would run with them in a terminal, and does not here: the project's own checks. One yes can cover that as well. */
   readonly leaves: readonly string[];
-  /** Why it is more than the everyday form of these commands: a signature, another name, a rarer option. */
-  readonly more?: readonly string[];
   /** The line with each git command by its name alone. */
   readonly outline: string;
   /** What it runs beside git. */
@@ -75,12 +72,11 @@ export function readGitWork(
   const [commands] = texts(CHANGES);
   if (commands === undefined) return { others: all };
   const isGits = ({ detail }: Entry): boolean =>
-    [CHANGES, SAYS, LEAVES, OUTLINE, BESIDE, PUTS, ASKS].some((start) => detail.startsWith(start));
+    [CHANGES, SAYS, LEAVES, OUTLINE, BESIDE, PUTS].some((start) => detail.startsWith(start));
   const git = {
     commands: commands.split(", "),
     says: [...texts(SAYS), ...objectionsToPuts(root, texts(PUTS))],
     leaves: texts(LEAVES),
-    ...(texts(ASKS).length === 0 ? {} : { more: texts(ASKS) }),
     outline: texts(OUTLINE)[0] ?? "",
     beside: texts(BESIDE)[0] ?? "",
   };
@@ -93,9 +89,6 @@ export function readGitWork(
   };
 }
 
-/** It loses nothing, and the sentence says how it comes back: a yes for the chat covers it. */
-const PUTS_ASIDE =
-  /^this puts (?:the changes of .+ aside; `git stash pop` brings them back|nothing aside, because nothing is changed)$/su;
 const loses = (git: GitWorkOnCard | undefined): boolean =>
   git?.says.some((text) => text.startsWith("this can lose ")) === true;
 
@@ -104,11 +97,7 @@ export const canLoseWork = (inspection: Inspection): boolean => loses(readGitWor
 
 /** Why the gate asks about such a line when nothing else speaks against it. Where there is nothing to do, nobody is asked. */
 export const factorOfGitWork = (git: GitWorkOnCard | undefined): string | undefined =>
-  git === undefined || findsNothing(git)
-    ? undefined
-    : loses(git)
-      ? "git_destructive_local"
-      : GIT_WORK_FACTOR;
+  git === undefined || findsNothing(git) ? undefined : loses(git) ? "git_destructive_local" : GIT_WORK_FACTOR;
 
 /** Ratings of the gate that say no more than which git command it is. */
 const SAID_BY_GIT: ReadonlySet<string> = new Set(["git_destructive_local", "git_network"]);
@@ -129,7 +118,7 @@ export function ratingBesideGit(
 export const yesToGit = (place: string): Pick<CardYes, "again" | "brief" | "note"> => ({
   again: `don't ask again for git commands that lose nothing in ${place}, ${UNTIL_CLOSED}`,
   brief: "git commands that lose nothing",
-  note: "Covered: add and taking it back, commit, mv, a new branch, tag, stash and fetch. A push, another branch, files that hold secrets, and whatever can lose work still ask each time.",
+  note: "Covered: add and taking it back, commit, mv, a new branch, tag and fetch. A push, another branch, files that hold secrets, and whatever can lose work still ask each time.",
 });
 
 /** Everything a person should read before a yes to this line. */
@@ -151,8 +140,6 @@ export function answerForGitWork(
   const label = line.length > 60 ? `${line.slice(0, 57)}...` : line;
   const no = { keys: [key], label, line: { key, label } };
   if (git.says.length === 0) return { ...answer, no };
-  if (git.says.every((text) => PUTS_ASIDE.test(text)))
-    return { ...answer, card: { ...answer.card, because: allSaid(git) }, no };
   const { place } = answer.card;
   return {
     changes: [],

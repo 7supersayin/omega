@@ -689,7 +689,7 @@ export function approvalKindGloss(kind: ApprovalCardKind, option: TuiApprovalDec
     return "run it, and stop asking before it splits work into tasks and starts agents for them until you close Omega — the agents' file edits and shell commands stay behind the approval gate";
   }
   if (kind === "file_edit" && option === "session") {
-    return "make this change, then stop asking about edits, new files and renames in this folder until you start a new chat or close Omega; deletes and most other commands still ask, /mode default asks again";
+    return "make this change, then stop asking about edits, new files and renames in this folder until you start a new chat or close Omega; deletes and shell commands still ask, /mode default asks again";
   }
   return approvalScriptGloss(kind, option);
 }

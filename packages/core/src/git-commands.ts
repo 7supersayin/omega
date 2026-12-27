@@ -51,8 +51,6 @@ export interface GitAct {
   readonly never?: string;
   /** It changes nothing, and still runs with the words written here. */
   readonly shows?: boolean;
-  /** Each of its options is one of {@link EVERYDAY}, and it sets nothing for itself with `-c`. */
-  readonly isEveryday?: true;
   /** The remote that it makes or changes, and its address from then on. */
   readonly remote?: readonly [name: string, address: string];
 }
@@ -156,21 +154,6 @@ function specsOf(verb: string): ReadonlyMap<string, Spec> | undefined {
   return made;
 }
 
-/**
- * The options with which a command does what it does every day. Not among them: whatever signs with a key, names another person or
- * another time, takes files that git ignores, or writes over something.
- */
-const EVERYDAY: Readonly<Record<string, ReadonlySet<string>>> = Object.fromEntries(
-  Object.entries({
-    add: "all no-all update dry-run verbose intent-to-add refresh ignore-errors ignore-missing renormalize chmod",
-    branch: "quiet verbose no-track",
-    checkout: "quiet b",
-    commit:
-      "quiet verbose all only include message file signoff no-signoff no-verify verify edit no-edit no-gpg-sign cleanup allow-empty allow-empty-message dry-run short long porcelain status no-status trailer fixup squash",
-    switch: "quiet create",
-    tag: "annotate no-sign message file cleanup create-reflog",
-  }).map(([verb, names]) => [verb, new Set(names.split(" "))]),
-);
 const STRATEGY = /^(?:octopus|ort|ours|recursive|resolve|subtree)$/;
 
 interface Read {
@@ -610,11 +593,6 @@ export function gitActOf(words: readonly GitWord[], place: GitPlace): GitAct | u
   const takesAll = done.takesAll === true;
   const files = done.plain ?? found.plain;
   const isFiles = takesAll || done.asFiles === true;
-  const everyday = Object.hasOwn(EVERYDAY, verb) ? EVERYDAY[verb] : undefined;
-  const isEveryday =
-    everyday !== undefined &&
-    [...found.given.keys()].every((name) => everyday.has(name)) &&
-    words.slice(1, at).every(({ text }) => !text.startsWith("-c"));
   const isBranch =
     done.way === undefined &&
     done.brings === true &&
@@ -653,7 +631,6 @@ export function gitActOf(words: readonly GitWord[], place: GitPlace): GitAct | u
     ...(done.remote === undefined ? {} : { remote: done.remote }),
     ...(done.never === undefined ? {} : { never: done.never }),
     ...(done.shows === true ? { shows: true } : {}),
-    ...(isEveryday ? { isEveryday } : {}),
     words: takesAll ? all : bare,
     bare,
   };

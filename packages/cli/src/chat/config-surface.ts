@@ -223,7 +223,7 @@ export function createConfigSafetySlashCommands<Ctx>(
           ...configSafetyWorkflowCockpit(input)
         };
         if (parsed.action === "status") {
-          writeOut(input.io, formatPermissionsStatus({ ...permissionsStatus, isPersonThere: speaksToPerson(input.io) }));
+          writeOut(input.io, formatPermissionsStatus(permissionsStatus));
           return;
         }
         writeOut(input.io, await formatPermissionsReadOnlyBridge(permissionsStatus, parsed.action, line.trim()));
@@ -1383,4 +1383,3 @@ function shellArg(value: string): string {
 // The report's own `network`, never one `Object.prototype` holds. Imports are hoisted; this one sits here so the change
 // leaves every earlier line where it was.
 import { ownField } from "../own-fields.js"; import { beginningWithoutSecrets, cutBeforeKey } from "./shown-secrets.js";
-import { speaksToPerson } from "./terminal-io.js"; // last, so the lines above keep their numbers

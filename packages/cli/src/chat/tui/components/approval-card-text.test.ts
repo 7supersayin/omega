@@ -104,7 +104,7 @@ describe("the edit card's session answer (X07)", () => {
     expect(approvalOptionLabel("file_edit", "session")).toBe("allow edits this session");
     expect(approvalOptionLabel("file_edit", "once")).toBeUndefined();
     expect(approvalOptionLabel("command", "session")).toBeUndefined();
-    expect(approvalKindGloss("file_edit", "session")).toBe("make this change, then stop asking about edits, new files and renames in this folder until you start a new chat or close Omega; deletes and most other commands still ask, /mode default asks again");
+    expect(approvalKindGloss("file_edit", "session")).toBe("make this change, then stop asking about edits, new files and renames in this folder until you start a new chat or close Omega; deletes and shell commands still ask, /mode default asks again");
     expect(approvalKindGloss("file_edit", "once")).toBeUndefined();
   });
 

@@ -51,8 +51,6 @@ export interface CommandQuestion {
   readonly cwd: string | undefined;
   /** The git commands of the line that write the repository; they stand in it by their name alone. */
   readonly writes?: readonly string[] | undefined;
-  /** They are more than the everyday form of these commands, so no level answers for the person. */
-  readonly isMoreThanEveryday?: boolean | undefined;
   /** The commands of the line that take files out of an archive or a patch, already looked at. */
   readonly extractions?: readonly Extraction[] | undefined;
   /** What does not run here with these git commands, such as the project's own checks. A yes covers it once it stood on the card. */
@@ -70,10 +68,6 @@ export interface CommandQuestion {
   readonly ends?: string | undefined;
   /** Changes to files of the project run without a question now: the level is auto-edit. */
   readonly editsRun?: boolean;
-  /** The same for this very chat, and not for a helper of it: what a line changes here is what a file tool would change. */
-  readonly levelRuns?: boolean;
-  /** The name of a script in the line says that something goes out, and nobody allowed it: no part of the line runs unasked because of the level or of trust. */
-  readonly goesOut?: boolean;
   /** The scripts and tools whose yes was kept after an earlier chat. */
   readonly kept: () => readonly AllowedFamily[];
   /** What the gate has against a line by its text alone: undefined when it is harmless, else its factor or level. */
@@ -112,11 +106,6 @@ type Judged = Omit<CommandAnswer, "no" | "starts" | "forOnce"> & {
 const NAMES_A_FILE = /^(?:\.\/|(?:node|tsx|ts-node|python3|ruby|php) (?!--test$))/u;
 /** A script or a tool that runs the tests of a project. */
 const RUNS_TESTS = /\b(?:tests?|vitest|jest|mocha|pytest|rspec|phpunit)\b/iu;
-/**
- * Git work that stays in this project, replaces nothing and can be taken back: where edits run without a question, this does too. It is the work
- * and not only the word: whatever such a command could lose, replace or bring here stands on the card as a sentence, and then it is asked about.
- */
-const LOCAL_GIT = /^git (?:add|commit|branch|checkout|switch|tag)$/u;
 /** The rating of a line that makes a new file and is harmless otherwise. */
 const WRITES = "writes_workspace_file";
 
@@ -290,18 +279,6 @@ function judge(
         ? question.kept()
         : []),
     ].filter(holds);
-    const writes = question.writes ?? [];
-    const isAtHome =
-      standing.trustedFolder && standing.fenced && writes.length > 0 && question.goesOut !== true;
-    // What git leaves out here, such as the project's own checks, has to be read once.
-    const localGit =
-      isAtHome &&
-      question.levelRuns === true &&
-      leaves === "" &&
-      question.isMoreThanEveryday !== true &&
-      writes.every((one) => regExpTest(LOCAL_GIT, one));
-    // Without the git commands the rest of the line would run by itself here.
-    const besideGit = isAtHome && rating === undefined;
     const open: AllowedFamily[] = [];
     const files: string[] = [];
     let other = false;
@@ -323,7 +300,6 @@ function judge(
         files.push(...step.files);
       if (step.kind !== "runs") continue;
       const isGit = step.family.name === GIT_COMMANDS;
-      if (isGit ? localGit : besideGit) continue;
       // A yes to git covers what stood on its card: the first line that leaves something else out asks once more.
       const family = isGit && leaves !== "" ? { ...step.family, print: leaves } : step.family;
       const given =
@@ -364,9 +340,7 @@ function judge(
     const harmless = !other && does && (rating === undefined || (rating === WRITES && makes));
     if (harmless && open.length === 0 && files.length === 0)
       return {
-        covered: localGit
-          ? "This level makes changes here without a question, and this git work loses nothing"
-          : `Session approval matched ${coveredBy(kinds)}`,
+        covered: `Session approval matched ${coveredBy(kinds)}`,
         ...(kinds.steps.some((step) => step.kind === "looks" && step.changed)
           ? { needsChanges: true }
           : {}),
