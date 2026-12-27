@@ -285,7 +285,7 @@ function packageScripts(
 ): readonly Script[] {
   const written = own.find((word) => !word.startsWith("-")) ?? "";
   const isManager = regExpTest(/^(?:npm|pnpm|yarn|bun)$/u, program);
-  const verb = isManager ? (OTHER_NAMES[written] ?? written) : written;
+  const verb = isManager && Object.hasOwn(OTHER_NAMES, written) ? OTHER_NAMES[written]! : written;
   if (isManager && regExpTest(/^(?:|install|i|ci|clean-install)$/u, verb))
     return [...dirs, ...foldersNamed(dirs, own)].flatMap((place) => {
       const at = nearestPackage(place);
