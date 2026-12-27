@@ -1094,7 +1094,7 @@ async function runChatCommand(
   let sharedSocietyBrain: SocietyBrain | undefined;
   let activeElasticSessionId: string | undefined;
   let elasticVerifyNode: ReturnType<typeof createExecutionVerifier> | undefined;
-  const memberToolBridge = createChatCommandMemberToolBridge(); memberToolBridge.delegateSociety.attachMoneyLimit(() => hardBudget !== undefined);
+  const memberToolBridge = createChatCommandMemberToolBridge(); memberToolBridge.delegateSociety.attachMoneyLimit(() => hardBudget.budgetUsd !== undefined);
   const getSubagents = () => chatSubagentsFor(workspaceRoot, { env: io.env ?? process.env });
   const autonomyTools = createChatAutonomyTools({
     provider: reasoningProvider, workspaceRoot,

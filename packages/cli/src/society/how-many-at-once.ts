@@ -1,0 +1,82 @@
+/**
+ * How many agents of one team work at the same time, and why that many. The one place for every team of a chat: the parts
+ * that Omega names itself, and the team of a step of a plan. The number of agents has no limit here; those beyond the
+ * width begin as places get free, and `provider-pace.ts` slows all of them down when the provider asks for it.
+ */
+import { OMEGA_FAN_OUT_DEFAULT_CONCURRENCY, OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV } from "@omega/core";
+
+/** Without a wish of the person. */
+export const USUAL_AT_ONCE = 32;
+/** What one process still does well: each has a request of its own under way. */
+export const MOST_AT_ONCE = 1_000;
+/** Under a limit of money: what the calls under way will cost is known only when they are over. */
+export const AT_ONCE_UNDER_A_LIMIT = OMEGA_FAN_OUT_DEFAULT_CONCURRENCY;
+/** A model on this computer answers a few at a time; the others would stand in its queue. */
+export const AT_ONCE_ON_THIS_COMPUTER = 4;
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+/**
+ * - `all`: every part has its place from the beginning.
+ * - `asked`: so many were asked for.
+ * - `usual`: nobody asked for a number.
+ * - `set`: the person set it before the chat began.
+ * - `money`: the chat has a limit of money.
+ * - `computer`: the model runs on this computer.
+ */
+export type WhyAtOnce = "all" | "asked" | "usual" | "set" | "money" | "computer";
+
+export interface AtOnce {
+  readonly atOnce: number;
+  readonly why: WhyAtOnce;
+}
+
+export interface TeamToSeat {
+  /** How many parts are named; 0 when they are still to be found. */
+  readonly parts?: number;
+  /** How many the person wants to work at the same time. */
+  readonly asked?: number | undefined;
+  readonly hasMoneyLimit?: boolean;
+  readonly isOnThisComputer?: boolean;
+}
+
+/**
+ * The width set in the environment, a whole number from 1 to {@link MOST_AT_ONCE}, or undefined. It holds whatever the
+ * model asks for.
+ *
+ * @throws RangeError - When it is set to anything else. The chat then does not start, as before.
+ */
+export function atOnceSet(env: Env = process.env): number | undefined {
+  const raw = env[OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV];
+  if (raw === undefined) return undefined;
+  const set = Number(raw);
+  if (!Number.isSafeInteger(set) || set < 1 || set > MOST_AT_ONCE)
+    throw new RangeError(
+      `${OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV} must be an integer between 1 and ${MOST_AT_ONCE}, got ${raw}.`,
+    );
+  return set;
+}
+
+/** A team whose way has a width of its own (4), unless one was set in the environment. */
+export const atOnceSetOrFew = (env: Env = process.env): number =>
+  atOnceSet(env) ?? OMEGA_FAN_OUT_DEFAULT_CONCURRENCY;
+
+export function howManyAtOnce(team: TeamToSeat, env: Env = process.env): AtOnce {
+  const set = atOnceSet(env);
+  if (set !== undefined) return { atOnce: set, why: "set" };
+  const parts = Math.max(0, team.parts ?? 0);
+  const asked = wholeNumber(team.asked);
+  const most = asked ?? USUAL_AT_ONCE;
+  if (team.hasMoneyLimit === true && most > AT_ONCE_UNDER_A_LIMIT)
+    return { atOnce: AT_ONCE_UNDER_A_LIMIT, why: "money" };
+  if (asked === undefined && team.isOnThisComputer === true)
+    return { atOnce: AT_ONCE_ON_THIS_COMPUTER, why: "computer" };
+  if (parts > 0 && parts <= most) return { atOnce: parts, why: "all" };
+  return { atOnce: most, why: asked === undefined ? "usual" : "asked" };
+}
+
+function wholeNumber(value: number | undefined): number | undefined {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(1, Math.min(Math.floor(value), MOST_AT_ONCE))
+    : undefined;
+}

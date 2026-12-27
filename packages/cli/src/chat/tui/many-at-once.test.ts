@@ -1,0 +1,197 @@
+/**
+ * How many helpers of one team ask their model at the same time, through the real full-screen chat and the real line chat.
+ * Both always have a counter of money, and a counter alone is no limit: with it 200 parts went four at a time.
+ */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  InMemoryDurableRunStore,
+  InMemoryMemoryStore,
+  type JsonObject,
+  type ModelProvider,
+  type ModelRequest,
+  type ModelResponse,
+  type ModelStreamEvent,
+} from "@omega/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { chatCommand } from "../../chat-command.js";
+import { recordDirectoryTrustDecision } from "../directory-trust.js";
+import { createLiveTuiController } from "./live-controller.js";
+import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "./types.js";
+
+/** A model with a price, so that a limit of money can hold it. */
+const MODEL = "gpt-4.1-mini";
+const ASK = "Look at each of these files with a helper of its own";
+
+/** The chat calls the tool once; each helper takes 300 ms, and the most of them at once is counted. */
+class Counting implements ModelProvider {
+  readonly id = MODEL;
+  readonly supports = ["text", "tools"] as const;
+  helpers = 0;
+  most = 0;
+  private atWork = 0;
+  private asked = 0;
+  constructor(private readonly call: (nth: number) => JsonObject) {}
+  async generate(request: ModelRequest): Promise<ModelResponse> {
+    const usage = { inputTokens: 100, outputTokens: 10, totalTokens: 110 };
+    if (request.agent.id === "chat-society-member") {
+      this.helpers += 1;
+      this.atWork += 1;
+      this.most = Math.max(this.most, this.atWork);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      this.atWork -= 1;
+      return { content: "Looked at it. All is well.", usage };
+    }
+    const asked = request.messages.findLastIndex((one) => JSON.stringify(one.content).includes(ASK));
+    if (request.agent.id !== "omega-chat" || asked < 0)
+      return { content: "VERDICT: CORRECT", usage };
+    if (request.messages.slice(asked).some((one) => one.role === "tool"))
+      return { content: "The helpers are done.", usage };
+    this.asked += 1;
+    return {
+      content: "",
+      toolCalls: [
+        { id: `team-${this.asked}`, name: "delegate_to_society", arguments: this.call(this.asked) },
+      ],
+      usage,
+    };
+  }
+  async *stream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
+    const response = await this.generate(request);
+    for (const toolCall of response.toolCalls ?? [])
+      yield { kind: "model.stream.tool_call", toolCall };
+    if (response.content !== "")
+      yield { kind: "model.stream.delta", content: String(response.content) };
+    yield { kind: "model.stream.completed", response };
+  }
+}
+
+const files = (count: number): JsonObject => ({
+  task: "Look at the files",
+  children: Array.from({ length: count }, (_, i) => ({
+    id: `file-${i}`,
+    goal: `Look at src/file-${i}.ts`,
+    role: "explore",
+    independent: true,
+    scope: [`src/file-${i}.ts`],
+    successCriterion: "answered",
+  })),
+});
+
+const folders: string[] = [];
+const controllers: ChatTuiController[] = [];
+afterEach(async () => {
+  for (const controller of controllers.splice(0))
+    await (controller.shutdown?.() ?? controller.stop());
+  vi.unstubAllEnvs();
+  for (const folder of folders.splice(0))
+    rmSync(folder, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
+});
+const folder = (): string => {
+  const made = mkdtempSync(path.join(tmpdir(), "omega-many-at-once-"));
+  folders.push(made);
+  return made;
+};
+
+/** A full-screen chat; `say` sends a message and waits until its answer is there. */
+async function screen(provider: ModelProvider, args: readonly string[] = []) {
+  const [workspace, home] = [folder(), folder()];
+  vi.stubEnv("OMEGA_HOME", home);
+  vi.stubEnv("OMEGA_BRAIN_DIR", path.join(home, "brain"));
+  recordDirectoryTrustDecision({
+    workspaceRoot: workspace,
+    decision: "trusted",
+    sessionId: "fixture-trusted",
+    env: process.env,
+  });
+  let settled = 0;
+  const said: string[] = [];
+  const controller = createLiveTuiController({
+    io: { provider, memory: new InMemoryMemoryStore(), workspace },
+    args: ["--model", MODEL, "--no-society-auto", "--no-learning", ...args],
+    workspaceRoot: workspace,
+  });
+  controllers.push(controller);
+  const handlers: TuiEventHandlers = {
+    onMessage: (message) => said.push(message.text),
+    onStreamDelta: () => {},
+    onStreamEnd: () => {},
+    onTool: () => {},
+    onThinking: () => {},
+    onStatus: (status: Partial<TuiStatus>) => {
+      if (status.settledTurn === true) settled += 1;
+    },
+    onApproval: (request) => void controller.resolveApproval(request.id, "once"),
+    onModelOptions: () => {},
+    onSocietyTree: () => {},
+    onExit: () => {},
+  };
+  await controller.start(handlers);
+  const say = async (text: string): Promise<void> => {
+    const before = settled;
+    controller.submit(text);
+    await vi.waitFor(() => expect(settled).toBeGreaterThan(before), { timeout: 60_000 });
+  };
+  return { controller, said, say };
+}
+
+describe("helpers at the same time in the full-screen chat", () => {
+  it("lets every one of 20 parts work at once, and few under a limit of money", async () => {
+    const free = new Counting(() => files(20));
+    await (await screen(free)).say(ASK);
+    expect(free.helpers).toBe(20);
+    expect(free.most).toBe(20);
+
+    const limited = new Counting(() => files(20));
+    await (await screen(limited, ["--max-budget-usd", "50"])).say(ASK);
+    expect(limited.helpers).toBe(20);
+    expect(limited.most).toBe(4);
+  }, 120_000);
+
+  it("keeps few at work once a limit was set in the open chat", async () => {
+    const provider = new Counting(() => files(12));
+    const chat = await screen(provider);
+    await chat.say(ASK);
+    expect(provider.most).toBe(12);
+    provider.most = 0;
+    chat.controller.raiseLimit!(50);
+    await vi.waitFor(() => expect(chat.said.join("\n")).toContain("up to $50.00"), { timeout: 20_000 });
+    await chat.say(`${ASK}, once more`);
+    expect(provider.helpers).toBe(24);
+    expect(provider.most).toBe(4);
+  }, 120_000);
+});
+
+describe("helpers at the same time in the line chat", () => {
+  const line = async (provider: ModelProvider, args: readonly string[] = []): Promise<number> => {
+    const [workspace, home] = [folder(), folder()];
+    return chatCommand(
+      ["--dangerously-allow-all-tools", "--model", MODEL, "--session", "many", ...args, ASK],
+      {
+        stdout: { write: () => true },
+        isTty: false,
+        color: false,
+        env: {
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+          HOME: home,
+          OMEGA_HOME: path.join(home, ".omega"),
+          OMEGA_BRAIN_DIR: path.join(home, "brain"),
+          OMEGA_NO_UPDATE_CHECK: "1",
+        },
+        workspace,
+        memory: new InMemoryMemoryStore(),
+        sessionStore: new InMemoryDurableRunStore(),
+        provider,
+      },
+    );
+  };
+  it("lets every one of 20 parts work at once, and few under a limit of money", async () => {
+    const free = new Counting(() => files(20));
+    expect(await line(free)).toBe(0);
+    expect([free.helpers, free.most]).toEqual([20, 20]);
+    const limited = new Counting(() => files(20));
+    expect(await line(limited, ["--max-budget-usd", "50"])).toBe(0);
+    expect([limited.helpers, limited.most]).toEqual([20, 4]);
+  }, 120_000);
+});
