@@ -100,7 +100,7 @@ function chat({ trusted = true, isHeld = true, person = true, prefixes = [] }: P
     answer = next;
     calls += 1;
     const before = cards.length;
-    const [command, ...args] = line.split(" ");
+    const [command = "", ...args] = line.split(" ");
     const said = await approve(
       asBuiltInCall({
         id: "a",
@@ -146,6 +146,8 @@ const GOES_OUT = [
   "node scripts/deploy.mjs",
   "python3 scripts/release.py",
   "./build.sh --push",
+  "TARGET=production ./run.sh",
+  "node -r dotenv/config scripts/deploy.js",
 ] as const;
 const STAYS_HERE = [
   "npm test",

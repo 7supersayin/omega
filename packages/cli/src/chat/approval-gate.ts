@@ -3983,7 +3983,7 @@ function refuseTooLongCommand(request: ToolApprovalRequest, builtIn: string, san
 }
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { whyWithoutTrust, SAVED_ANSWER_NEEDS_TRUST, withWordsOfPerson } from "./approval-decline-copy.js"; import { aboutRefusedFiles, heldAfterARefusedWrite, isAboutRefusedFiles, namesRefusedFile, type TrustOrRefusal } from "./declined-write-gate.js";
-import { goesOutInWords, wordThatGoesOut } from "./goes-out.js"; import { asLocked, bringsPrograms } from "./brought-programs.js"; import { answerToCommand, asksForLine, onlyRunsTheProject, SAME_COMMAND } from "./command-yes.js"; import { dryClean, lookFor } from "./git-work-card.js"; import { type Extractions, extractionsOfCall, ratedWithout } from "./written-over.js"; import { HELD } from "./held-kinds.js"; import { allSaid, answerForGitWork, canLoseWork, factorOfGitWork, ratingBesideGit, readGitWork, saysMore } from "./git-work-card.js";
+import { goesOutInWords, withoutAnswers, wordThatGoesOut } from "./goes-out.js"; import { asLocked, bringsPrograms } from "./brought-programs.js"; import { answerToCommand, asksForLine, onlyRunsTheProject, SAME_COMMAND } from "./command-yes.js"; import { dryClean, lookFor } from "./git-work-card.js"; import { type Extractions, extractionsOfCall, ratedWithout } from "./written-over.js"; import { HELD } from "./held-kinds.js"; import { allSaid, answerForGitWork, canLoseWork, factorOfGitWork, ratingBesideGit, readGitWork, saysMore } from "./git-work-card.js";
 import { answerToEdit, answerToMoves, isOwnFileMove, type EditAnswer, type EditAnswers, type MoveCall } from "./edit-yes.js"; import { saidWithOthers, severalNewFiles, type SeveralNewFiles } from "./several-new-files.js"; import { outsideFolderRefusal, realFolder } from "./outside-folder-refusal.js"; import { outsideChange, type OutsideChange } from "./outside-file-yes.js";
 import { browserAsksLikeFetch, answerToWeb, type WebAnswer } from "./web-yes.js"; import { isShellBracket, LONGEST_RATED_LINE, lineOfShell } from "./line-of-shell.js";
 import { bringsOutsideText } from "./settled-lane-results.js"; import { refuseTooManyWords } from "./too-many-words.js";
@@ -4399,6 +4399,3 @@ async function keepSearchesFromSecrets(sandbox: LocalSandbox, root: string | und
   if (inspection?.refusal === undefined) changeNextRun(sandbox, spawn, changed);
 }
 import { grepLeavesOut } from "./grep-leaves-out.js";
-
-/** What a line does, without the answers that its scripts would have. */
-const withoutAnswers = ({ always: _always, because: _because, again: _again, brief: _brief, note: _note, chatFirst: _chatFirst, alsoAfter: _alsoAfter, lasting: _lasting, ...card }: CardYes): CardYes => card;

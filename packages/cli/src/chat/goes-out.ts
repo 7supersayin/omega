@@ -6,6 +6,7 @@
  */
 import { commandsWrittenIn } from "@omega/core";
 import { regExpReplace, regExpTest } from "../own-fields.js";
+import type { CardYes } from "./types.js";
 import { isKnownProgram, programOf } from "./far-acts.js";
 import {
   BEFORE,
@@ -59,6 +60,8 @@ const ONLY_PRINTS: ReadonlyMap<string, RegExp> = new Map([
 const INTERPRETERS = listOf("node tsx ts-node python python2 python3 py ruby perl php deno bun");
 /** Files that start a tool with words of its own; far-acts.ts knows those. */
 const WRAPPERS = listOf("gradlew mvnw mvnd rebar3 configure");
+/** Options of an interpreter that load the file behind them first. */
+const LOADS = /^(?:-r|--require|--import|--loader|--experimental-loader|--env-file)$/u;
 const RUNS_NAMED = listOf("run run-script");
 
 /** `deployProd` and `release-it` in small words. `prepublishOnly` and `predeploy` run before it and build; `postpublish` goes on with it. */
@@ -163,11 +166,19 @@ function startedBy(command: string): Started | undefined {
   if (SHELLS.has(program) || INTERPRETERS.has(program)) return ofFile(rest, []);
   const isOwnFile = regExpTest(/[\\/]/u, written) || regExpTest(SHELL_FILE, written);
   if (!isOwnFile || isKnownProgram(program) || WRAPPERS.has(program)) return undefined;
-  return { names: [nameOfFile(written)], words: rest };
+  // `TARGET=production ./run.sh`; NODE_ENV says how a program works here.
+  const settings = all
+    .slice(0, start)
+    .filter((word) => regExpTest(/^(?!NODE_ENV=|BABEL_ENV=)[A-Za-z_]\w*=/u, word));
+  return { names: [nameOfFile(written)], words: [...rest, ...settings] };
 }
 
 /** `node scripts/deploy.js production`; behind `-e` and `-c` stands a program and no file. */
-function ofFile(words: readonly string[], verbs: readonly string[]): Started | undefined {
+function ofFile(all: readonly string[], verbs: readonly string[]): Started | undefined {
+  // `node -r dotenv/config deploy.js`
+  const words = all.filter(
+    (word, at) => !regExpTest(LOADS, word) && !regExpTest(LOADS, all[at - 1] ?? ""),
+  );
   const at = words.findIndex((word) => !word.startsWith("-") && !verbs.includes(word));
   if (
     at < 0 ||
@@ -236,7 +247,9 @@ const NAMES_INSIDE = listOf("deploy publish release ship promote rollback");
 
 /** The word in a line, or in the name of a script that one of its scripts starts: `npm run ci` runs `npm run deploy`. */
 export function wordThatGoesOut(line: string, cwd: string): string | undefined {
-  const own = saysItGoesOut(commandsWrittenIn(line).commands);
+  // The commands come without their settings, so a line that begins with one is read as it stands too.
+  const first = regExpTest(/^\s*[A-Za-z_]\w*=/u, line) ? [line.split(/[;&|\n]/u)[0]!] : [];
+  const own = saysItGoesOut([...commandsWrittenIn(line).commands, ...first]);
   if (own !== undefined) return own;
   for (const command of commandsOfScripts(line, cwd)) {
     const names = startedBy(command)?.names.map(partsOf) ?? [];
@@ -247,3 +260,16 @@ export function wordThatGoesOut(line: string, cwd: string): string | undefined {
   }
   return undefined;
 }
+
+/** What a line does, without the answers that its scripts would have. */
+export const withoutAnswers = ({
+  always: _always,
+  because: _because,
+  again: _again,
+  brief: _brief,
+  note: _note,
+  chatFirst: _chatFirst,
+  alsoAfter: _alsoAfter,
+  lasting: _lasting,
+  ...card
+}: CardYes): CardYes => card;
