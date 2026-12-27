@@ -628,11 +628,13 @@ const goOnBeside = (screen: PageScreen, job: Job): readonly Job[] =>
 /** The background tasks in which all of `agents` work that have not ended; undefined when one of them works for the message itself. */
 export function lanesOf(agents: Iterable<TeamHelper>): ReadonlySet<string> | undefined {
   const lanes = new Set<string>();
-  for (const { end, lane, memberId } of agents) {
+  for (const { end, lane, beside, memberId } of agents) {
     // A part that nobody has yet begins, if at all, where the others work.
     if (end !== undefined || memberId === "") continue;
-    if (lane === undefined) return undefined;
-    lanes.add(lane);
+    // All agents of a swarm beside the chat are held by one task.
+    const task = beside ?? lane;
+    if (task === undefined) return undefined;
+    lanes.add(task);
   }
   return lanes;
 }

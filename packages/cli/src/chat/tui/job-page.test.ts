@@ -488,6 +488,20 @@ describe("what one can do with an agent", () => {
     });
     expect(view.question?.stops?.lanes).toEqual(["task-7"]);
   });
+  it("a swarm that goes on beside the chat is stopped by the one task that holds it", () => {
+    const now = madeUpJobs("two swarms");
+    const [checkout] = now.jobs;
+    for (const agent of checkout!.agents()) Object.assign(agent, { beside: "bg-9" });
+    const boards = teamOf([{ name: "x", task: "x" }]);
+    const page = after(
+      screenOf({ ...pagesOf(now), board: () => boards.boards[0] }, pageFor(pageAt(checkout!.open))),
+      UP,
+    );
+    expect(markedLine(page)).toMatch(
+      /^Stop checkout +Omega asks you first\. All others keep running$/u,
+    );
+    expect(pressJobPage(page, "", ENTER).view.question?.stops?.lanes).toEqual(["bg-9"]);
+  });
   it("a workflow that waits between two steps can be stopped, too, and only it", () => {
     const now = madeUpJobs("two swarms");
     const check = now.jobs.find(({ name }) => name === "release check")!;
