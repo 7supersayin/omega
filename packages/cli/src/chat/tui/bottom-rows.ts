@@ -270,7 +270,7 @@ export interface RunningNow {
   /** `2 swarms, 1 workflow, 13 agents working`: all jobs, as the rows below the message box say them. */
   readonly sum?: SumWords | undefined;
   /** When true, the right-side live panel already carries swarm identity and ended summaries. */
-  readonly hasRightSide?: boolean;
+  readonly hasRightSide?: boolean | undefined;
   /** Background tasks, commands and connections, the oldest first. */
   readonly works: readonly { readonly label: string; readonly since: number; readonly isCommand?: true }[];
   /** What ended a moment ago. */
@@ -304,7 +304,7 @@ export interface RunningSources {
   readonly numbers: JobNumbers;
   readonly sum: SumWords;
   /** Whether the wide right-side live panel is showing the swarm details. */
-  readonly hasRightSide?: boolean;
+  readonly hasRightSide?: boolean | undefined;
   /** When each team began that is still being put together: none of its agents is there yet. */
   readonly teams: readonly number[];
   /** Cards that wait and are not on the screen. */

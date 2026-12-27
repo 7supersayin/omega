@@ -510,11 +510,11 @@ describe("human role names, live activity, and adaptive height", () => {
 
   it("shows Thinking during an open model request instead of a stale finished step", () => {
     const [sample] = jobs[0]!.agents();
+    const { end: _end, endedAt: _endedAt, ...running } = sample!;
     const thinking = {
-      ...sample!,
-      end: undefined,
+      ...running,
       asks: { is: "sent" as const, at: MADE_UP_AT - 12_000 },
-      steps: sample!.steps.map((step) => ({ ...step, endedAt: MADE_UP_AT - 40_000 })),
+      steps: running.steps.map((step) => ({ ...step, endedAt: MADE_UP_AT - 40_000 })),
     };
     expect(agentDoes(thinking, MADE_UP_AT)[0]).toBe("Thinking");
   });

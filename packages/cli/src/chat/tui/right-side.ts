@@ -117,8 +117,14 @@ const FILE_STEP =
 /** `Reading src/text/de.json` without the folders; a command, a search and an address stay as they are. */
 const withoutFolders = (does: string): string => does.replace(FILE_STEP, "$1");
 
+function pageKey(page: JobPage | undefined): string {
+  if (page === undefined) return "";
+  if ("task" in page) return `t:${page.task}`;
+  if ("all" in page) return "all";
+  return `b:${page.board}:${page.group}:${page.agent ?? ""}`;
+}
 const samePage = (one: JobPage | undefined, other: JobPage | undefined): boolean =>
-  one === other || (one !== undefined && other !== undefined && JSON.stringify(one) === JSON.stringify(other));
+  one === other || (one !== undefined && other !== undefined && pageKey(one) === pageKey(other));
 
 /** Elapsed time and token usage of one agent, for the right side. */
 function metaOf(
@@ -924,8 +930,8 @@ export class RightSide {
       shown.jobs,
       shown.onTop?.join(),
       secondOf(shown.at),
-      shown.open === undefined ? undefined : JSON.stringify(shown.open),
-      shown.marked === undefined ? undefined : JSON.stringify(shown.marked),
+      pageKey(shown.open),
+      pageKey(shown.marked),
       columns,
       lines.length,
       theme,

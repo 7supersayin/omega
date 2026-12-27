@@ -31,27 +31,27 @@ import type { At } from "./team-table.js";
 import { countOf, plainNumber, teamClock } from "./team-words.js";
 
 /** File stems that say nothing of what an agent is for. */
-const NO_SUBJECT =
+const NO_SUBJECT_RE =
   /^(?:app|config|constants|helpers?|index|init|lib|main|mod|page|readme|route|styles?|test|types?|utils?)$/iu;
 
 /** Bare code filename pattern (`physics.js`, `src/vehicle-dynamics.ts`, `src/auth/index.ts`). */
-const CODE_FILE =
+const CODE_FILE_RE =
   /^(?:.*[\\/])?([\p{L}\p{N}_-]+)(?:\.(?:test|spec|d))?\.(?:[jt]sx?|mjs|cjs|py|rs|go|rb|css|scss|html|json|yaml|yml|md|sh|sql|java|cpp|c|h|swift|kt)$/iu;
 
 /** Human role name for an agent: turns bare filenames like `physics.js` into `Physics`, leaves non-filenames as they are. */
 export function humanAgentName(name: string): string {
   const trimmed = name.trim();
-  if (!CODE_FILE.test(trimmed)) return name;
+  if (!CODE_FILE_RE.test(trimmed)) return name;
   const parts = trimmed.split(/[\\/]/u).filter((part) => part !== "" && part !== "." && part !== "..");
   if (parts.length === 0) return name;
   const raw = parts.at(-1)!.replace(/(?:\.(?:test|spec|d))?\.[a-z][a-z0-9]{0,7}$/iu, "");
   const tidy = (value: string): string =>
     value.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/[-_.]+/gu, " ").trim();
   let words = tidy(raw);
-  if ((!/\p{L}{2}/u.test(words) || NO_SUBJECT.test(words)) && parts.length > 1) {
+  if ((!/\p{L}{2}/u.test(words) || NO_SUBJECT_RE.test(words)) && parts.length > 1) {
     words = tidy(parts.at(-2)!);
   }
-  if (!/\p{L}{2}/u.test(words) || NO_SUBJECT.test(words)) return name;
+  if (!/\p{L}{2}/u.test(words) || NO_SUBJECT_RE.test(words)) return name;
   if (/^[A-Z0-9]{2,6}$/u.test(words)) return words;
   const lower = words.toLowerCase();
   return `${lower.charAt(0).toUpperCase()}${lower.slice(1)}`;

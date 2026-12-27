@@ -378,17 +378,16 @@ describe("world-class live right side", () => {
   it("shows human names, elapsed time, tokens, thinking, and failed reason below failed agent", async () => {
     const [checkout] = madeUpJobs("two swarms").jobs;
     const [sample] = checkout!.agents();
+    const { end: _end, endedAt: _endedAt, ...running } = sample!;
     const now = 2_000_000;
     const helpers: TeamHelper[] = [
       {
-        ...sample!,
+        ...running,
         id: "h1",
         name: "physics.js",
         begunAt: now - 42_000,
-        endedAt: undefined,
-        end: undefined,
         asks: { is: "sent", at: now - 15_000 },
-        steps: sample!.steps.map((st) => ({ ...st, endedAt: now - 30_000 })),
+        steps: running.steps.map((st) => ({ ...st, endedAt: now - 30_000 })),
         tokens: { input: 12_000, output: 2_000, cached: 0, unknown: 0, usd: 0.05 },
       },
       {

@@ -14,7 +14,7 @@ export interface BottomSources {
   /** The one picture of all jobs: these rows and those below the message box change together. */
   readonly below: RowsBelow;
   readonly cardShown: boolean;
-  readonly hasRightSide?: boolean;
+  readonly hasRightSide?: boolean | undefined;
 }
 
 /**

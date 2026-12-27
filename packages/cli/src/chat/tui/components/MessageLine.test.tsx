@@ -887,7 +887,7 @@ describe("Commit 3: answer-first endings, quiet failures, clickable steps, and r
           id: "t-fail",
           role: "tool",
           text: "",
-          tool: { id: "t1", name: "shell_exec", detail: "cp game.js /tmp", state: "failed", output: wall },
+          tool: { name: "shell_exec", detail: "cp game.js /tmp", state: "failed", output: wall },
         }}
       />,
     );
@@ -920,7 +920,7 @@ describe("Commit 3: answer-first endings, quiet failures, clickable steps, and r
           id: "t-skill",
           role: "tool",
           text: "",
-          tool: { id: "t2", name: "load_skill", detail: "omega-workforce", state: "ok", summary: "loaded" },
+          tool: { name: "load_skill", detail: "omega-workforce", state: "ok", summary: "loaded" },
         }}
       />,
     );
@@ -937,8 +937,8 @@ describe("Commit 3: answer-first endings, quiet failures, clickable steps, and r
           role: "tool",
           text: "",
           toolGroup: [
-            { id: "r1", name: "file_read", detail: "game.js", state: "ok", summary: "56 lines", output: "const a = 1;" },
-            { id: "r2", name: "file_read", detail: "index.html", state: "ok", summary: "20 lines", output: "<html></html>" },
+            { name: "file_read", detail: "game.js", state: "ok", summary: "56 lines", output: "const a = 1;" },
+            { name: "file_read", detail: "index.html", state: "ok", summary: "20 lines", output: "<html></html>" },
           ],
         }}
       />,
@@ -949,7 +949,7 @@ describe("Commit 3: answer-first endings, quiet failures, clickable steps, and r
 
   it("renders 1-line RunRow closing strip with /undo hint and suppresses >4-file vertical wall in fullscreen", () => {
     const files = Array.from({ length: 6 }, (_, i) => ({ name: `f${i}.js`, path: `/work/f${i}.js` }));
-    const changes = { files: files.map((f) => ({ path: f.path, added: 10, removed: 2, state: "edited" as const })), most: 12 };
+    const changes = { files: files.map((f) => ({ name: f.name, path: f.path, added: 10, removed: 2 })), most: 12 };
     const closing = render(
       <MessageLine
         theme={defaultTuiTheme}
