@@ -404,8 +404,7 @@ describe("before many agents start", () => {
     await gate(request("drive_task_tree", { latest: true, ...args }));
     expect(cards.map(({ yes }) => yes)).toMatchObject([
       {
-        // The first call for a plan gets it back: a team gives more agents (many-agents-wish.ts).
-        title: "go on with the plan, up to 200 agents for one task",
+        title: "split this up into at most 8 tasks for agents",
         because: expect.stringMatching(
           /^one task can get up to 200 agents, and 8 agents may cost about \$/u,
         ) as string,
