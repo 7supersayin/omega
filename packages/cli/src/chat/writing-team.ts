@@ -68,23 +68,30 @@ const isObject = (value: unknown): value is JsonObject =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
 /** The schema of the call with the short form of a part that writes: its goal and its files. */
-export function schemaWithFiles(schema: ToolDefinition["inputSchema"]): ToolDefinition["inputSchema"] {
+export function schemaWithFiles(
+  schema: ToolDefinition["inputSchema"],
+): ToolDefinition["inputSchema"] {
   const properties = ownField(schema, "properties");
   const children = isObject(properties) ? ownField(properties, "children") : undefined;
   const items = isObject(children) ? ownField(children, "items") : undefined;
   const fields = isObject(items) ? ownField(items, "properties") : undefined;
-  if (!isObject(properties) || !isObject(children) || !isObject(items) || !isObject(fields)) return schema;
+  if (!isObject(properties) || !isObject(children) || !isObject(items) || !isObject(fields))
+    return schema;
   const files = {
     type: "array",
     minItems: 1,
     items: { type: "string", minLength: 1 },
-    description: "The paths of the files that this agent writes, and no other one. With `goal` it is all that such a part needs. Without it the agent only reads.",
+    description:
+      "The paths of the files that this agent writes, and no other one. With `goal` it is all that such a part needs. Without it the agent only reads.",
   };
   return {
     ...schema,
     properties: {
       ...properties,
-      children: { ...children, items: { ...items, properties: { ...fields, files }, required: ["goal"] } },
+      children: {
+        ...children,
+        items: { ...items, properties: { ...fields, files }, required: ["goal"] },
+      },
     },
   };
 }
@@ -105,7 +112,9 @@ export function withNamedFiles(input: JsonObject): JsonObject {
     children: children.map((part, place): JsonValue => {
       if (!isObject(part)) return part;
       const { files, ...rest } = part;
-      const paths = list(files).filter((file): file is string => typeof file === "string" && file.trim() !== "");
+      const paths = list(files).filter(
+        (file): file is string => typeof file === "string" && file.trim() !== "",
+      );
       if (paths.length === 0) return rest;
       const waits = list(ownField(part, "dependsOn")).length > 0;
       return {
@@ -154,7 +163,8 @@ interface Part {
 }
 
 /** `src/map`, `index.html`, `Makefile`; not `Zenbook`, which is a path only where the folder has it. */
-const LOOKS_LIKE_A_PATH = /[/\\]|\.[a-z][a-z0-9]{0,11}$|^\.\w|^(?:make|docker|gem|rake|proc|brew|just)file$|^(?:licen[cs]e|readme|changelog|codeowners)$/iu;
+const LOOKS_LIKE_A_PATH =
+  /[/\\]|\.[a-z][a-z0-9]{0,11}$|^\.\w|^(?:make|docker|gem|rake|proc|brew|just)file$|^(?:licen[cs]e|readme|changelog|codeowners)$/iu;
 
 const count = (n: number, one: string): string =>
   `${n.toLocaleString("en-US")} ${n === 1 ? one : `${one}s`}`;
@@ -174,8 +184,16 @@ export function fileOfScope(entry: string, folder: string): string | undefined {
     .replace(/(?:\/\*{1,2})+$/u, "");
   if (bare === "" || /\s|[*?]|:\/\//u.test(bare)) return undefined;
   const relative = path.relative(folder, path.resolve(folder, bare)).split(path.sep).join("/");
-  if (relative === "" || relative === ".." || relative.startsWith("../") || path.isAbsolute(relative)) return undefined;
-  return LOOKS_LIKE_A_PATH.test(bare) || existsSync(path.join(folder, relative)) ? relative : undefined;
+  if (
+    relative === "" ||
+    relative === ".." ||
+    relative.startsWith("../") ||
+    path.isAbsolute(relative)
+  )
+    return undefined;
+  return LOOKS_LIKE_A_PATH.test(bare) || existsSync(path.join(folder, relative))
+    ? relative
+    : undefined;
 }
 
 function childrenOf(input: unknown): readonly object[] {
@@ -210,9 +228,18 @@ export const asksForWriters = (input: unknown, folder: string): boolean =>
 
 /** What is said beside the answer of agents who were called writers and named no file: they could only read. */
 export function withoutFiles(input: unknown, answer: JsonValue): JsonValue {
-  const isCalledWriter = childrenOf(input).some((child) => WRITING_ROLE.test(text(ownField(child, "role"))));
-  if (!isCalledWriter || answer === null || typeof answer !== "object" || Array.isArray(answer)) return answer;
-  return { ...answer, files: { madeByAgents: 0, why: "These agents could only read. A part that writes names them in `files`." } };
+  const isCalledWriter = childrenOf(input).some((child) =>
+    WRITING_ROLE.test(text(ownField(child, "role"))),
+  );
+  if (!isCalledWriter || answer === null || typeof answer !== "object" || Array.isArray(answer))
+    return answer;
+  return {
+    ...answer,
+    files: {
+      madeByAgents: 0,
+      why: "These agents could only read. A part that writes names them in `files`.",
+    },
+  };
 }
 
 /** Who writes which file. */
@@ -323,11 +350,15 @@ export async function startWritingTeam(
 ): Promise<WritingTeam | NotStarted | undefined> {
   if (!asksForWriters(given, writing?.copyTools.workspaceRoot ?? process.cwd())) return undefined;
   if (writing === undefined) {
-    return notStarted("Agents that write cannot be started from here. Write the files yourself, or start parts that only read (without `files`).");
+    return notStarted(
+      "Agents that write cannot be started from here. Write the files yourself, or start parts that only read (without `files`).",
+    );
   }
   const edits = writing.edits();
   if (edits === "refused") {
-    return notStarted("The person has set that nothing is changed now. Plan the work, or start parts that only read (without `files`).");
+    return notStarted(
+      "The person has set that nothing is changed now. Plan the work, or start parts that only read (without `files`).",
+    );
   }
   if (edits === "asked" && writing.confirm === undefined) {
     return notStarted("Files need a yes of the person here, and nobody can answer.");
@@ -346,24 +377,31 @@ export async function startWritingTeam(
     });
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
-    return notStarted(`The agents write into a copy of the folder first, and it could not be made: ${why}. Nothing has changed. Write the files yourself, or work in a smaller folder.`);
+    return notStarted(
+      `The agents write into a copy of the folder first, and it could not be made: ${why}. Nothing has changed. Write the files yourself, or work in a smaller folder.`,
+    );
   }
   const byId = new Map(parts.map((part) => [part.id, part]));
   const owners = new Owners(parts.filter(isWriter));
   const again = new Set<string>();
   const wish = text(ownField(given, "task"));
   /** What all of them have to know stands once in the call, and each agent reads it. */
-  const workOf = (part: Part): string => (wish === "" ? part.goal : `For all parts:\n${wish}\n\nYour part:\n${part.goal}`);
+  const workOf = (part: Part): string =>
+    wish === "" ? part.goal : `For all parts:\n${wish}\n\nYour part:\n${part.goal}`;
   const held: { readonly file: string; readonly event: SocietyMemberToolEvent }[] = [];
 
   const toolsOf = (part: Part): readonly ToolDefinition[] =>
     copyTools.tools
-      .filter(({ name }) => ONLY_READS.has(name) || (MAY_WRITE.test(part.role) && CHANGES.has(name)))
-      .map((tool): ToolDefinition => ({
-        ...tool,
-        execute: async (args, context) =>
-          tool.execute(inItsOwnFiles(tool.name, args, part, owners, copies), context),
-      }));
+      .filter(
+        ({ name }) => ONLY_READS.has(name) || (MAY_WRITE.test(part.role) && CHANGES.has(name)),
+      )
+      .map(
+        (tool): ToolDefinition => ({
+          ...tool,
+          execute: async (args, context) =>
+            tool.execute(inItsOwnFiles(tool.name, args, part, owners, copies), context),
+        }),
+      );
 
   return {
     input: {
@@ -389,7 +427,8 @@ export async function startWritingTeam(
         return edits === "asked" ? askedAtTheEnd.run(true, work) : work();
       };
       if (!isWriter(part)) return run(workOf(part));
-      const files = async (): Promise<readonly string[]> => missingIn(copies.stagingRoot, part.files);
+      const files = async (): Promise<readonly string[]> =>
+        missingIn(copies.stagingRoot, part.files);
       const notThereBefore = new Set(await files());
       const missing = async (): Promise<readonly string[]> =>
         (await files()).filter((file) => notThereBefore.has(file));
@@ -416,7 +455,10 @@ export async function startWritingTeam(
     tells: ({ result, ...event }) => {
       if (result.ok !== true || !CHANGES.has(result.name)) return true;
       const file = text(ownField(result.content, "path")) || text(ownField(result.content, "to"));
-      held.push({ file: path.posix.normalize(file.split(path.sep).join("/")), event: { ...event, result } });
+      held.push({
+        file: path.posix.normalize(file.split(path.sep).join("/")),
+        event: { ...event, result },
+      });
       return false;
     },
     settle: async (answer, stopped, tell) => {
@@ -459,7 +501,8 @@ export async function startWritingTeam(
         .filter(({ files }) => files.every((file) => madeFiles.other(file, nobody) === undefined))
         .map(({ id }) => id);
       const inFolder = outcome.applied.length;
-      const said = answer !== null && typeof answer === "object" && !Array.isArray(answer) ? answer : {};
+      const said =
+        answer !== null && typeof answer === "object" && !Array.isArray(answer) ? answer : {};
       // Without the receipts of the engine: for two hundred parts they are a hundred kilobytes that say what stands in `files`.
       return {
         ok: inFolder > 0 && undone.length === 0 && notIn.length === 0,
@@ -470,7 +513,11 @@ export async function startWritingTeam(
           ...(changed.length > 0 ? { changed: shown(changed) } : {}),
           ...(removed.length > 0 ? { deleted: shown(removed) } : {}),
           ...(notIn.length > 0
-            ? { notBroughtIn: notIn.slice(0, PATHS_SHOWN).map(({ path: file, reason }) => ({ file, why: reason })) }
+            ? {
+                notBroughtIn: notIn
+                  .slice(0, PATHS_SHOWN)
+                  .map(({ path: file, reason }) => ({ file, why: reason })),
+              }
             : {}),
           ...(outcome.kept !== undefined ? { keptIn: place } : {}),
         },
@@ -483,7 +530,9 @@ export async function startWritingTeam(
         },
         next: whatNext({ stopped, isRefused, made, inFolder, undone: undone.length }),
         ...(typeof said["message"] === "string" ? { error: said["message"] } : {}),
-        ...(typeof said["mergedArtifact"] === "string" ? { mergedArtifact: said["mergedArtifact"] } : {}),
+        ...(typeof said["mergedArtifact"] === "string"
+          ? { mergedArtifact: said["mergedArtifact"] }
+          : {}),
         ...(typeof said["runId"] === "string" ? { runId: said["runId"] } : {}),
       };
     },
@@ -516,11 +565,19 @@ function whatNext(at: {
 }
 
 /** The parts that failed, and those that never ran. */
-function partsNotDone(parts: readonly Part[], answer: JsonValue): { readonly part: string; readonly why: string }[] {
-  const said = answer !== null && typeof answer === "object" ? ownField(answer, "completedMemberResults") : undefined;
+function partsNotDone(
+  parts: readonly Part[],
+  answer: JsonValue,
+): { readonly part: string; readonly why: string }[] {
+  const said =
+    answer !== null && typeof answer === "object"
+      ? ownField(answer, "completedMemberResults")
+      : undefined;
   const members = new Map(
     list(said).flatMap((member): [string, object][] =>
-      member !== null && typeof member === "object" ? [[text(ownField(member, "subtaskId")), member]] : [],
+      member !== null && typeof member === "object"
+        ? [[text(ownField(member, "subtaskId")), member]]
+        : [],
     ),
   );
   return parts.flatMap(({ id }) => {
@@ -607,16 +664,28 @@ export async function foldersGitIgnores(
         [...NO_GIT_PROGRAMS, "-C", folder, "ls-files", "-z", "--exclude-standard", ...args],
         { timeout: 20_000, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, ...NO_GIT_FETCH } },
         (error, stdout) => {
-          resolve(error === null ? String(stdout).split("\0").filter((line) => line !== "") : []);
+          resolve(
+            error === null
+              ? String(stdout)
+                  .split("\0")
+                  .filter((line) => line !== "")
+              : [],
+          );
         },
       );
     });
-  const ignored = (await git("--others", "--ignored", "--directory")).filter((name) => name.endsWith("/"));
+  const ignored = (await git("--others", "--ignored", "--directory")).filter((name) =>
+    name.endsWith("/"),
+  );
   if (ignored.length === 0) return [];
   const kept = new Set([".omega", ".git", "node_modules"]);
-  for (const file of await git("--cached", "--others")) for (const name of file.split("/")) kept.add(name);
-  for (const part of parts) for (const file of part.files) for (const name of file.split("/")) kept.add(name);
-  return [...new Set(ignored.map((name) => path.posix.basename(name)))].filter((name) => !kept.has(name));
+  for (const file of await git("--cached", "--others"))
+    for (const name of file.split("/")) kept.add(name);
+  for (const part of parts)
+    for (const file of part.files) for (const name of file.split("/")) kept.add(name);
+  return [...new Set(ignored.map((name) => path.posix.basename(name)))].filter(
+    (name) => !kept.has(name),
+  );
 }
 
 const WRITER =
@@ -657,21 +726,31 @@ function cardForAllFiles(
   ].join(" and ");
   const after = (file: string): string | undefined => textIn(copies.stagingRoot, bareName(file));
   const before = (file: string): string | undefined => textIn(copies.workspaceRoot, bareName(file));
-  const files = [...added, ...changed].map((name) => ({ name, was: before(name), is: after(name) }));
+  const files = [...added, ...changed].map((name) => ({
+    name,
+    was: before(name),
+    is: after(name),
+  }));
   const isShort =
     total <= FILES_WITH_TEXT &&
     files.every(({ is }) => is !== undefined) &&
     files.reduce((sum, { is }) => sum + countLines(is ?? ""), 0) <= LINES_WITH_TEXT &&
     textTooLongToShow("", undefined, files.map(({ is }) => is).join("\n")) === undefined;
   const names = [
-    ...files.map(({ name, was, is }) => `+${name} (${was === undefined ? "new" : "changed"}${is === undefined ? "" : `, ${count(countLines(is), "line")}`})`),
+    ...files.map(
+      ({ name, was, is }) =>
+        `+${name} (${was === undefined ? "new" : "changed"}${is === undefined ? "" : `, ${count(countLines(is), "line")}`})`,
+    ),
     ...removed.map((name) => `-${name} (deleted)`),
   ];
   const lacking = [...blocked, ...leftOut].map((one) => safeName(one.path));
   const detail = [
     ...(isShort
       ? [
-          ...files.map(({ name, was, is }) => `@@ ${name} · ${was === undefined ? "new" : "changed"} @@\n${withoutHead(writeApprovalPreviewWithCount(name, was, is ?? "", Number.POSITIVE_INFINITY).text)}`),
+          ...files.map(
+            ({ name, was, is }) =>
+              `@@ ${name} · ${was === undefined ? "new" : "changed"} @@\n${withoutHead(writeApprovalPreviewWithCount(name, was, is ?? "", Number.POSITIVE_INFINITY).text)}`,
+          ),
           ...removed.map((name) => `@@ ${name} · deleted @@`),
         ]
       : [
@@ -679,14 +758,19 @@ function cardForAllFiles(
           ...(names.length > PATHS_SHOWN ? [` and ${names.length - PATHS_SHOWN} more`] : []),
           ` To read them first: ${path.relative(copies.workspaceRoot, copies.stagingRoot)}`,
         ]),
-    ...(lacking.length > 0 ? [` Not among them, because they cannot be brought in: ${firstOf(lacking)}`] : []),
+    ...(lacking.length > 0
+      ? [` Not among them, because they cannot be brought in: ${firstOf(lacking)}`]
+      : []),
   ].join("\n");
   // The mark stands on the yes for a few plain files. A long list, a deletion, and a file that programs or Omega load by themselves is looked at first.
   const marksYes =
     isShort &&
     total <= FILES_FOR_AN_ENTER &&
     removed.length === 0 &&
-    files.every(({ name }) => bareName(name) === name && !isReadBeforeYes(path.join(copies.stagingRoot, name)));
+    files.every(
+      ({ name }) =>
+        bareName(name) === name && !isReadBeforeYes(path.join(copies.stagingRoot, name)),
+    );
   return {
     command: title,
     risk: "high",
@@ -722,7 +806,8 @@ function textIn(root: string, name: string): string | undefined {
 }
 
 /** The name in a list of changes without what stands behind it. */
-const bareName = (name: string): string => name.replace(/ \((?:executable|symbolic link to .*)\)$/u, "");
+const bareName = (name: string): string =>
+  name.replace(/ \((?:executable|symbolic link to .*)\)$/u, "");
 
 const safeName = (name: string): string =>
   /[\p{Cc}\p{Cf}]/u.test(name) ? stringifyTerminalSafeJson(name) : name;

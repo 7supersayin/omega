@@ -443,6 +443,10 @@ A member's `FORGED_TOOL:` tool is saved after its offline, read-only tests pass 
 
 Teams recall prior verified solutions and save newly verified ones. Runnable code blocks are checked by exit code rather than model judgment: `node` runs confined, while `bash` and `python` require `OMEGA_SOCIETY_VERIFY_UNCONFINED` (below). Failed results are not saved; unchecked answers (no runnable code, or unrun `python`/`node` on Linux) stay unverified hints. A team without a usable plan says so and saves nothing (`brainContribution` records why).
 
+### Agents that write files
+
+In `delegate_to_society`, a part that names `files` writes them, in a copy of the folder. No file belongs to two parts. Where edits ask, one question names every file before your folder changes; tool rules apply to each. These agents run no commands: the chat runs the tests. `/undo` takes all files back.
+
 ### See who does what: `/team`
 
 `/team` opens the team board. Up and Down move, Enter opens, Esc goes back.

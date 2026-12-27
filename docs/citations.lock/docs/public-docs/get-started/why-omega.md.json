@@ -4,7 +4,7 @@
   "docs": {
     "docs/public-docs/get-started/why-omega.md": {
       "packages/agent-harness/src/agent/profiles.ts:153-182": [{ "text": "/** Switches that turn each component on or off: `false` leaves the component out, and an object turns it on with those settings. */", "sha": "8fc1c94cf855" }],
-      "packages/cli/src/chat/delegate-society-wiring.ts:405-539": [{ "text": "/**", "sha": "96503b4bde12" }],
+      "packages/cli/src/chat/delegate-society-wiring.ts:405-539": [{ "text": "/**", "sha": "472b186fcdd1" }],
       "packages/cli/src/chat/subagents.ts:33-51": [{ "text": "export const CHAT_SUBAGENTS: readonly ChatSubAgentDescriptor[] = [", "sha": "a952bc3305b4" }],
       "packages/cli/src/chat/tui/live-controller.ts:1014-1017": [{ "text": "// the campaign declares the requested route; the resolved provider identity rides along in the", "sha": "cf511685ddfe" }],
       "packages/core/src/a2a-client.ts:901": [{ "text": "const maxAge = directives.find((value) => value.split(\"=\", 1)[0]?.trim() === \"max-age\");", "sha": "3038a7e96364" }],
