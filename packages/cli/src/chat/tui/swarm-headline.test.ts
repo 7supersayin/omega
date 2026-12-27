@@ -2,7 +2,7 @@
 import type { SocietyBoardEvent } from "@omega/studio-protocol";
 import { expect, it } from "vitest";
 import { TeamBoards } from "./team-boards.js";
-import { teamChatRow, teamInRun, teamName } from "./team-draw.js";
+import { teamBlock, teamChatRow, teamInRun, teamName } from "./team-draw.js";
 
 const AT = Date.parse("2026-12-27T12:00:00Z");
 
@@ -71,7 +71,7 @@ it("says while they work, and at the end, that the person asked for more", () =>
   const { boards, board, begins, ends } = message("use 200s of agents to create fast", 5);
   begins(1);
   expect(teamInRun(board(), () => ({}), false).fewer).toBe(
-    "You asked for 200 agents: the work was split into 5 tasks",
+    "You asked for 200 agents: up to now the work is split into 5 tasks",
   );
   for (let part = 1; part <= 5; part += 1) {
     if (part > 1) begins(part);
@@ -103,6 +103,54 @@ it("tasks of a plan that was laid aside are not to come", () => {
   expect(planned.message!.inHand).toEqual(["n1"]);
   planned.watch({ kind: "forming-over", at: AT, way: "own" });
   expect(planned.message!.inHand).toEqual([]);
+});
+
+it("a plan and the team that takes over from it are no sum", () => {
+  const { boards, board, begins, ends, headline } = message(
+    "use 200s of agents to create fast",
+    12,
+  );
+  // As the owner's sentence went: a plan of five, one agent of it worked, then a team of twelve.
+  const own = new TeamBoards(() => ({ text: "use 200s of agents to create fast", at: AT }));
+  own.messageBegan();
+  own.watch({ kind: "tasks", at: AT, runId: "background", tasks: 5 });
+  own.watch({ kind: "lane", at: AT, id: "bg-1", role: "researcher", task: "Look", by: "omega" });
+  own.watch({ kind: "lane-end", at: AT + 1, id: "bg-1", how: "done", text: "Looked." });
+  expect(own.message!.toBegin).toBe(4);
+  own.watch({ kind: "forming", at: AT + 2, way: "w", talk: true });
+  own.watch({ kind: "tasks", at: AT + 2, runId: "run", tasks: 12 });
+  expect(own.message!.toBegin).toBe(12);
+  expect(teamInRun(own.message!, () => ({}), false).fewer).toBe(
+    "You asked for 200 agents: up to now the work is split into 13 tasks",
+  );
+  // The plan is taken up again.
+  own.watch({ kind: "forming", at: AT + 3, way: "p", talk: true, planned: true, node: "n2" });
+  expect(own.message!.toBegin).toBe(15);
+  // A no is a reason, and it is the person's own.
+  begins(1);
+  boards.watch({ kind: "said-no", at: AT });
+  expect(teamInRun(board(), () => ({}), false).fewer).toBe(
+    "You asked for 200 agents and said no to more",
+  );
+  ends(1);
+  expect(headline()).toMatch(/1 done, 11 to come$/u);
+});
+
+it("once the last background task of an answered message is done, nothing of the plan is to come", () => {
+  const boards = new TeamBoards(() => ({ text: "use 200 agents for this", at: AT }));
+  boards.messageBegan();
+  boards.watch({ kind: "tasks", at: AT, runId: "background", tasks: 4 });
+  boards.watch({ kind: "lane", at: AT, id: "bg-1", role: "researcher", task: "Look", by: "omega" });
+  const board = boards.message!;
+  const table = (): string =>
+    teamBlock(board, AT + 5, { columns: 120, rows: 40 }, "Ctrl+O")
+      .map(({ row }) => (row ?? []).map(({ text }) => text).join(""))
+      .join("\n");
+  expect(table()).toContain("3 to come");
+  boards.messageEnded("ended", "It works in the background.");
+  boards.watch({ kind: "lane-end", at: AT + 1, id: "bg-1", how: "done", text: "Looked." });
+  expect(table()).toContain("3 not begun");
+  expect(table()).not.toContain("to come");
 });
 
 it("an ordinary team has no word about a wish", () => {

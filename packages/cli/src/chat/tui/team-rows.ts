@@ -304,6 +304,8 @@ export class TeamBoardModel {
   atOnce?: number;
   /** The person let only the first ones start, of so many. */
   firstOf?: number;
+  /** They said no to agents, or to more of them. */
+  saidNo = false;
   private readonly openRows = new Set<TeamHelper>();
   /** Its workflows, plans and scripts, with their steps. */
   readonly jobs = new BoardJobs((what, name) =>
@@ -352,6 +354,8 @@ export class TeamBoardModel {
   private planCalled?: string;
   /** The runs whose work is over: no second try comes any more. */
   private readonly runsOver = new Set<string>();
+  /** The plan that Omega laid aside for another team. It counts again when somebody works on it again. */
+  private aside?: { readonly tasks: number; readonly begun: Set<string> };
   /** Parts of a run that began before it said how many there are. */
   private readonly early = new Map<string, Set<string>>();
   /** The try that is under way, with the number of its message in the feed. */
@@ -612,10 +616,17 @@ export class TeamBoardModel {
       if (event.beside !== undefined && event.way !== undefined) this.besides.set(event.way, event);
       if (event.atOnce !== undefined) this.atOnce = event.atOnce;
       if (event.node !== undefined && event.way !== undefined) this.planned.set(event.way, event.node);
+      if (event.planned === true && this.aside !== undefined && !this.hasPlan) {
+        this.plans.set(PLAN_RUN, this.aside);
+        delete this.aside;
+      }
       const plan = this.plans.get(PLAN_RUN);
       if (event.planned === true) plan?.begun.add(`${A_TEAM}${plan.begun.size}`);
-      // Another team begins and nothing of the plan has: Omega has laid it aside, and nobody will come for its tasks.
-      else if (event.lane === undefined && plan?.begun.size === 0) this.plans.delete(PLAN_RUN);
+      // Another team begins: Omega has laid its plan aside, and nobody comes for the tasks of it that are left.
+      else if (event.lane === undefined && plan !== undefined) {
+        this.aside = plan;
+        this.plans.delete(PLAN_RUN);
+      }
       return;
     }
     if (event.kind === "first-only") {
@@ -638,6 +649,10 @@ export class TeamBoardModel {
       // Its row stays until its first agent takes the place.
       if (event.begins) this.inLine[at]!.begins = true;
       else this.inLine.splice(at, 1);
+      return;
+    }
+    if (event.kind === "said-no") {
+      this.saidNo = true;
       return;
     }
     if (event.kind === "forming-over") {

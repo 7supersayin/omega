@@ -9,7 +9,7 @@ import {
   type ToolDefinition,
 } from "@omega/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { makeChatApproveTool } from "./approval-gate.js";
+import { makeChatApproveTool, renderConfirmGate } from "./approval-gate.js";
 import { DELEGATE_SOCIETY_TOOL_PROVENANCE_SOURCE } from "./approval-orchestration.js";
 import { createBackgroundTaskTool } from "./background-task-tool.js";
 import type { ChatPermissionMode } from "./operator-state.js";
@@ -76,12 +76,13 @@ function chat(
     trusted = true,
     yes = true,
     some = false,
+    message = "use 200 agents for this",
     io = {} as Partial<ChatCommandIo>,
   } = {},
 ) {
   const cards: ChatConfirmRequest[] = [];
   const swarm = new SwarmOfChat(opus);
-  swarm.messageBegan("use 200 agents for this");
+  swarm.messageBegan(message);
   const gate = makeChatApproveTool(
     {
       swarm,
@@ -165,7 +166,13 @@ describe("before many agents start", () => {
       const { gate, cards, swarm } = chat(mode, { yes: false });
       expect((await gate(teamOf(200))).approved).toBe(false);
       const others = [
-        ...Array.from({ length: 3 }, () => request("start_background_task", { task: "Look" }, "@omega/cli/chat/background-task-tool")),
+        ...Array.from({ length: 3 }, () =>
+          request(
+            "start_background_task",
+            { task: "Look" },
+            "@omega/cli/chat/background-task-tool",
+          ),
+        ),
         teamOf(3),
         teamOf(8),
         request("run_task_tree", { goal: "Look", maxMembers: 200 }),
@@ -200,13 +207,21 @@ describe("before many agents start", () => {
       } as unknown as ToolDefinition,
     ]);
     const result = (await tool!.execute!({}, { callId: call.callId } as never)) as JsonObject;
-    expect((result["agents"] as JsonObject)["firstOnly"]).toMatch(
-      /only the first ones of 200 start/u,
+    expect((result["agents"] as JsonObject)["theirAnswer"]).toMatch(
+      /only the first 10 of 200 agents start/u,
     );
     expect(told).toMatchObject([{ kind: "first-only", asked: 200 }]);
     // The others are asked about again.
     await gate(teamOf(190));
     expect(cards).toHaveLength(2);
+  });
+
+  it("in the chat without the full screen the smaller answer is not called one for the session", async () => {
+    const { gate, cards } = chat("full-access");
+    await gate(teamOf(200));
+    const card = renderConfirmGate(cards[0]!, { columns: 100 });
+    expect(card).toContain("[o] all / [s] fewer / [d] none");
+    expect(card).toMatch(/fewer +: start with 10 first\./u);
   });
 
   it("a part that waits for one that is left out is left out too", () => {
@@ -229,12 +244,14 @@ describe("before many agents start", () => {
     expect(cards).toHaveLength(0);
     await gate(teamOf(6));
     expect(cards.map(({ yes }) => yes?.title)).toEqual([
-      "start 6 more agents for this, all at the same time",
+      "start 6 more agents for this, 20 in all at most",
     ]);
     swarm.messageBegan("and the tests");
     await gate(teamOf(12));
     expect(cards).toHaveLength(1);
     await gate(teamOf(2));
+    expect(cards).toHaveLength(1);
+    await gate(teamOf(9));
     expect(cards).toHaveLength(2);
     // Another chat was opened: nothing is allowed there yet.
     swarm.messageBegan("hello", "another chat");
@@ -242,20 +259,22 @@ describe("before many agents start", () => {
     expect(cards).toHaveLength(3);
   });
 
-  it("after that yes the plan goes on in this message without a second question", async () => {
-    const { gate, cards, swarm } = chat("default", { asked: false });
-    await gate(teamOf(40));
-    expect((await gate(request("drive_task_tree", { latest: true }))).approved).toBe(true);
-    expect(cards).toHaveLength(1);
-    swarm.messageBegan("and now?");
-    await gate(request("drive_task_tree", { latest: true }));
-    expect(cards).toHaveLength(2);
-    // In a folder that is not trusted no yes counts for more than its own call.
-    const strange = chat("default", { asked: false, trusted: false });
-    await strange.gate(teamOf(40));
-    await strange.gate(request("drive_task_tree", { latest: true }));
-    expect(strange.cards).toHaveLength(2);
-  });
+  it.each([false, true])(
+    "a yes to a team covers no plan, whether all or the first ten start (first ten: %s)",
+    async (some) => {
+      for (const name of [
+        "run_task_tree",
+        "dispatch_task_tree",
+        "drive_task_tree",
+        "continue_task_tree",
+      ]) {
+        const { gate, cards } = chat("default", { asked: false, some, message: "look at my page" });
+        await gate(teamOf(40));
+        await gate(request(name, { latest: true }));
+        expect(cards, name).toHaveLength(2);
+      }
+    },
+  );
 
   it("a yes to agents that read is none to agents that write, and one to those holds for both", async () => {
     // Also at the level that rarely asks. `asks`: how many cards the call brought.
@@ -374,25 +393,41 @@ describe("before many agents start", () => {
       expect(cards).toHaveLength(1);
       expect(answers.filter(({ approved }) => approved)).toHaveLength(yes ? 18 : 10);
       swarm.messageBegan("once more");
-      expect(swarm.isRefused(1_000)).toBe(false);
+      expect(swarm.saidNo).toBe(false);
     }
   });
 
-  it("a plan is asked about once, with its limit called a limit", async () => {
+  it("a plan is asked about once, with the most tasks it can have and no sum that nobody knows", async () => {
     const { gate, cards } = chat("full-access");
     const args = { task: "x", route: "elastic", maxMembers: 200 };
     await gate(request("run_task_tree", args));
     await gate(request("drive_task_tree", { latest: true, ...args }));
     expect(cards.map(({ yes }) => yes)).toMatchObject([
       {
-        // The width that was set for these tests.
-        title: "split this up for agents, 200 at most, 32 at the same time",
+        // The first call for a plan gets it back: a team gives more agents (many-agents-wish.ts).
+        title: "go on with the plan, up to 200 agents for one task",
         because: expect.stringMatching(
-          /^how many start is only known once it is split, and 200 agents may cost about \$/u,
+          /^one task can get up to 200 agents, and 8 agents may cost about \$/u,
         ) as string,
-        onlySome: "start with 10 at most",
+        onlySome: "at most 10 agents for a task",
       },
     ]);
+    // It allowed that plan in that message, and no team of two hundred.
+    await gate(teamOf(200));
+    expect(cards).toHaveLength(2);
+  });
+
+  it("a plan with small teams only says so to the model, with the number that was wanted", async () => {
+    const { gate, swarm } = chat("full-access", { some: true });
+    const call = request("run_task_tree", { task: "x", route: "elastic", maxMembers: 200 });
+    expect((await gate(call)).arguments).toMatchObject({ maxMembers: 10 });
+    const [tool] = swarm.tellsIn([
+      { name: "run_task_tree", execute: async () => ({ ok: true }) } as unknown as ToolDefinition,
+    ]);
+    const result = (await tool!.execute!({}, { callId: call.callId } as never)) as JsonObject;
+    expect((result["agents"] as JsonObject)["theirAnswer"]).toBe(
+      "The person allowed at most 10 agents for one task of this plan, not 200. Ask them before you give a task more.",
+    );
   });
 
   it("of a tool of somebody else with the same name nothing is asked here", () => {
@@ -418,6 +453,180 @@ describe("before many agents start", () => {
     expect(lines).toEqual([
       "omega chat: starts 200 agents, 32 at the same time. No limit of money is set, --max-budget-usd sets one.\n",
     ]);
+  });
+
+  it("a call whose card waits behind another one is asked about when its turn comes", async () => {
+    // As the full screen does it: whoever waited is looked at again before its card is drawn.
+    let shown = 0;
+    const { gate, swarm } = chat("default", {
+      asked: false,
+      io: {
+        confirm: async (card) => {
+          const settled = await card.settledMeanwhile?.();
+          shown += 1;
+          return settled ?? true;
+        },
+      },
+    });
+    expect((await gate(teamOf(40))).approved).toBe(true);
+    expect(shown).toBe(1);
+    // That look is no answer of the person.
+    expect(swarm.saidNo).toBe(false);
+  }, 10_000);
+
+  it("a no to a small team is a no to every other way too, and a script is one of them", async () => {
+    const { gate, cards, swarm } = chat("default", {
+      yes: false,
+      asked: false,
+      message: "use as many swarms as you can",
+    });
+    expect((await gate(teamOf(5))).approved).toBe(false);
+    const { annotations } = createBackgroundTaskTool(async () => ({ ok: true }) as never);
+    const script = {
+      ...request("run_orchestration_script", { script: "return await agent('look');" }),
+      annotations: {
+        risk: "high",
+        provenance: { kind: "local", source: "@omega/cli/chat/orchestration-script-tool" },
+      },
+    } as unknown as ToolApprovalRequest;
+    const others = [
+      teamOf(5),
+      teamOf(3),
+      { ...request("start_background_task", { task: "look" }), annotations: annotations! },
+      script,
+      request("run_task_tree", { task: "x" }),
+    ];
+    for (const call of others) expect((await gate(call)).approved).toBe(false);
+    expect(cards).toHaveLength(1);
+    // A turn that Omega sends itself, for a goal or a schedule, is no word of the person.
+    swarm.messageBegan("");
+    for (const call of others) expect((await gate(call)).approved).toBe(false);
+    expect(cards).toHaveLength(1);
+    // What the person writes while Omega works is.
+    swarm.personWrote("ok, use three agents then");
+    await gate(teamOf(3));
+    expect(cards).toHaveLength(2);
+  });
+
+  it("words on the card are a new order and no no", async () => {
+    let words: string | undefined = "use 20 agents";
+    const seen: ChatConfirmRequest[] = [];
+    const { gate, swarm } = chat("full-access", {
+      io: {
+        confirm: async (card) => {
+          seen.push(card);
+          if (words === undefined) return true;
+          card.reportDecline?.("denied", words);
+          words = undefined;
+          return false;
+        },
+      },
+    });
+    expect((await gate(teamOf(200))).approved).toBe(false);
+    expect(swarm.saidNo).toBe(false);
+    expect((await gate(teamOf(20))).approved).toBe(true);
+    expect(seen.map(({ yes }) => [yes?.title, yes?.enterStarts])).toEqual([
+      ["start 200 agents for this, 32 at the same time", true],
+      ["start 20 agents for this, all at the same time", true],
+    ]);
+  });
+
+  it("a card that was only cut off is no answer", async () => {
+    const { gate, swarm } = chat("full-access", {
+      io: {
+        confirm: async (card) => {
+          card.reportDecline?.("interrupted");
+          return false;
+        },
+      },
+    });
+    expect((await gate(teamOf(200))).approved).toBe(false);
+    expect(swarm.saidNo).toBe(false);
+  });
+
+  it("Enter starts them only where the person asked for so many", async () => {
+    const enter = async (
+      message: string,
+      asked: boolean,
+      parts: number,
+      mode: ChatPermissionMode = "default",
+    ): Promise<string> => {
+      const { gate, cards } = chat(mode, { message, asked });
+      await gate(teamOf(parts));
+      return approvalEnterDefault({ ...cards[0]!, fromLocalGate: true } as never);
+    };
+    expect(await enter("use 200 agents for this", true, 200)).toBe("once");
+    // Known as a number, though the words are no ordinary request.
+    expect(await enter("use 200s of aghent to create fast", false, 200)).toBe("once");
+    expect(await enter("use agents for this", true, 40)).toBe("once");
+    expect(await enter("what stands in src/note.txt?", false, 40)).toBe("deny");
+    expect(await enter("what stands in src/note.txt?", false, 40, "full-access")).toBe("deny");
+    expect(await enter("can you use 1,000 agents?", false, 40)).toBe("deny");
+    // A page made more of it than the person said.
+    expect(await enter("use 12 agents for this", true, 400)).toBe("deny");
+  });
+
+  it("whoever was not let start is not counted, and is no reason for a question", async () => {
+    let yes = false;
+    const { gate, cards } = chat("default", {
+      asked: false,
+      message: "look at my page",
+      io: {
+        confirm: async (card) => {
+          cards.push(card);
+          if (!yes) card.reportDecline?.("denied", "smaller please");
+          return yes;
+        },
+      },
+    });
+    await gate(teamOf(8));
+    yes = true;
+    await gate(teamOf(3));
+    expect(cards.map(({ yes: card }) => card?.title)).toEqual([
+      "let 8 agents work on this",
+      "let 3 agents work on this",
+    ]);
+  });
+
+  it("agents of the turns that Omega sends itself add up until the person writes", async () => {
+    const { gate, cards, swarm } = chat("full-access");
+    for (let turn = 0; turn < 3; turn += 1) {
+      if (turn > 0) swarm.messageBegan("");
+      await gate(teamOf(5));
+    }
+    expect(cards.map(({ yes }) => yes?.title)).toEqual([
+      "start 5 more agents for this, 30 in all at most",
+    ]);
+    swarm.messageBegan("and the tests");
+    await gate(teamOf(5));
+    expect(cards).toHaveLength(1);
+  });
+
+  it("does not say that agents have begun which still wait", async () => {
+    const { gate, cards, swarm } = chat("full-access");
+    const { annotations } = createBackgroundTaskTool(async () => ({ ok: true }) as never);
+    const one = (index: number) => ({
+      ...request("start_background_task", { task: `look ${index}` }),
+      annotations: annotations!,
+    });
+    for (let index = 0; index < FEW_AGENTS; index += 1) {
+      const call = one(index);
+      await gate(call);
+      swarm.watch({
+        kind: "lane",
+        at: index,
+        id: `bg-${index}`,
+        role: "researcher",
+        task: "look",
+        by: "omega",
+      });
+      swarm.decided(call.callId, false);
+    }
+    swarm.watch({ kind: "lane-turn", at: 20, id: "bg-0" });
+    await gate(one(10));
+    expect(cards[0]!.yes?.because).toMatch(
+      /^10 are started or wait for their turn, and 20 agents may cost about \$/u,
+    );
   });
 
   it("the level that only plans starts nobody", async () => {
@@ -450,7 +659,7 @@ describe("what it costs", () => {
       costReason(200, { costOf: () => ({ unpricedReason: CHAT_PLAN_BILLED_REASON }) }, undefined),
     ).toBe("your plan pays for them, and 200 agents use a lot of it");
     expect(costReason(200, undefined, undefined)).toBe(
-      "200 agents cost more than one, and the cost is not known for this model",
+      "the cost of 200 agents is not known for this model",
     );
   });
 

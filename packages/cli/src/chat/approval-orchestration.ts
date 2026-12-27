@@ -300,7 +300,7 @@ const LONGEST_WISH = 1_500;
 export function agentsWished(message: string): AgentsWished | undefined {
   if (message.length > LONGEST_WISH || !mayNameNumber(message)) return undefined;
   let wished: AgentsWished | undefined;
-  anySentenceAsks(message, (asked) => (wished = agentsWishedIn(asked)) !== undefined);
+  anySentenceAsks(message, (asked, sentence) => (wished = agentsWishedIn(asked, sentence)) !== undefined);
   return wished;
 }
 

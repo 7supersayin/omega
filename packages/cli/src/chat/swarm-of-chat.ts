@@ -3,22 +3,22 @@
  * same reports as the board on the screen and counts them with the same rows (`tui/team-boards.ts`), without the texts: a
  * chat in lines has no board, and the board of the screen is not there yet when a tool answers.
  */
-import type {
-  JsonObject,
-  JsonValue,
-  OmegaRuntime,
-  RunOutput,
-  SocietyTreeStreamEvent,
-  ToolDefinition,
-} from "@omega/core";
+import type { JsonObject, JsonValue, SocietyTreeStreamEvent, ToolDefinition } from "@omega/core";
 import type { SocietyBoardEvent } from "@omega/studio-protocol";
 import { ownField } from "../own-fields.js";
-import { currentHelper, type TeamWatchEvent } from "../society/member-watch.js";
+import type { TeamWatchEvent } from "../society/member-watch.js";
 import { agentsNamedIn } from "./agents-wished.js";
 import { agentsWished, TASK_TREE_ORCHESTRATION_TOOL_NAMES } from "./approval-orchestration.js";
 import { widthForParts } from "./delegate-society-wiring.js";
-import { agentsWrite } from "./named-parts.js";
-import { NOBODY, numbersOf, swarmForModel, swarmTold, type SwarmNumbers } from "./swarm-numbers.js";
+import { agentsWrite, askedAtOnce } from "./named-parts.js";
+import {
+  NOBODY,
+  numbersOf,
+  swarmAfter,
+  swarmForModel,
+  swarmSentence,
+  type SwarmNumbers,
+} from "./swarm-numbers.js";
 import type { SwarmPrice } from "./swarm-question.js";
 import { TeamPlaces } from "./team-folder.js";
 import { TeamBoards } from "./tui/team-boards.js";
@@ -66,54 +66,76 @@ export class SwarmOfChat {
   constructor(readonly price?: SwarmPrice) {}
   /** Whether a team works under a limit of money: then fewer of them work at the same time. The team's own answer to it. */
   hasMoneyLimit: () => boolean = () => false;
+  /** Whether the model runs on this computer: then few of them work at the same time. */
+  isOnThisComputer: () => boolean = () => false;
   /** Whether agents of a team called with these arguments change files. */
   agentsWrite: (args: JsonObject) => boolean = agentsWrite;
   /** The folders in which agents write when the chat was started in the home folder. */
-  readonly places = new TeamPlaces(() => this.personSaid);
+  readonly places = new TeamPlaces(() => this.said);
   /** Whether the person is asked about files before they come into a folder. */
   filesAsk = true;
 
   private wish = { text: "", at: 0 };
-  /** What the person wrote last. A turn that Omega takes by itself goes on with it. */
-  private personSaid = "";
-  /** The agents of that message which began before such a turn. */
-  private givenBefore = 0;
   private boards = this.newBoards();
+  /** What the person wrote last, also while Omega answered. */
+  private said = "";
   /** What the person has said yes to in this chat: so many agents for one message. */
   private allowed = 0;
   /** The same for agents that write files: a yes to some that only read is none for them. */
   private allowedToWrite = 0;
+  /** So many agents for one task of a plan have they said yes to, for this message. */
+  private allowedOnPlan = 0;
   private chat?: string;
-  /** Whether they said it for this message. */
-  saidYes = false;
-  /** Calls of which the person let only the first ten agents start, with the number that was asked for. */
-  private readonly cut = new Map<string, number>();
-  /** Agents of calls that were allowed and have not answered yet, by call. */
-  private readonly starting = new Map<string, number>();
+  /** Calls of which the person let only some agents start, with what the model hears of it. */
+  private readonly cut = new Map<string, string>();
+  /** Agents of calls that have not answered yet, by call. One that still waits for a yes has started nobody. */
+  private readonly starting = new Map<string, { readonly agents: number; isAllowed: boolean }>();
+  /** Agents of this message when the first of these calls came. */
+  private before = 0;
+  /** Agents of the turns that Omega has begun itself since the person wrote. */
+  private earlier = 0;
 
   private newBoards(): TeamBoards {
     return new TeamBoards(() => this.wish);
   }
 
-  /** A message is sent. `text` is what the person wrote, empty for one that Omega sends itself. */
+  /**
+   * A message is sent. `text` is what the person wrote, empty for one that Omega sends itself: such a turn goes on with what
+   * the person said last, so a no still holds, and its agents are counted with those before.
+   */
   messageBegan(text: string, chat?: string): void {
+    const isAnother = chat !== this.chat;
     // Another chat was opened: what was allowed in the one before is not allowed here.
-    if (chat !== this.chat) [this.allowed, this.allowedToWrite] = [0, 0];
+    if (isAnother) [this.allowed, this.allowedToWrite, this.allowedOnPlan] = [0, 0, 0];
     if (chat !== undefined) this.chat = chat;
-    // When a swarm ends Omega goes on by itself: what the person said to agents holds until they write again, and so does the count.
-    if (text === "") this.givenBefore = this.withMore(0);
-    else {
-      this.givenBefore = 0;
-      this.personSaid = text;
-      this.refused = Number.POSITIVE_INFINITY;
-    }
+    this.earlier = text === "" && !isAnother ? this.begun : 0;
+    if (text !== "" || isAnother) this.personWrote(text);
     this.boards.messageEnded("ended", undefined);
     this.boards.sent();
     this.wish = { text, at: Date.now() };
-    this.saidYes = false;
+
     this.starting.clear();
+    this.before = 0;
     this.cut.clear();
     this.boards.messageBegan();
+  }
+
+  /** The person wrote something, a message or a word while Omega answers: a no before it does not hold any more. */
+  personWrote(text: string): void {
+    this.said = text;
+    this.saidNo = false;
+    this.allowedOnPlan = 0;
+  }
+
+  /**
+   * Whether the person's own words ask for so many agents. `requested`: they ask for some, as the chat reads it; undefined where
+   * a rule asks, whatever they wrote. Where they named a number, a call for more is not what they asked for.
+   */
+  isAskedFor(agents: number, requested: boolean | undefined): boolean {
+    if (requested === undefined) return false;
+    const wished = agentsWished(this.said);
+    if (wished === undefined) return requested;
+    return agents <= wished.count || wished.words.endsWith(" of");
   }
 
   private tellScreen?: (event: TeamWatchEvent) => void;
@@ -170,38 +192,60 @@ export class SwarmOfChat {
    * How many of `parts` agents of one call would work at the same time now. It has to be the function that the team itself
    * uses: the question says this number before they start. `args` is the call.
    */
-  widthOf: (parts: number, args: JsonObject) => number = (parts) =>
-    widthForParts(parts, this.hasMoneyLimit());
+  widthOf: (parts: number, args: JsonObject) => number = (parts, args) =>
+    widthForParts(
+      parts,
+      this.hasMoneyLimit(),
+      process.env,
+      askedAtOnce(args),
+      this.isOnThisComputer(),
+    );
 
-  /** How many agents this message has once `more` have begun: what is under way counts, or two calls at once count as one. */
-  withMore(more: number): number {
-    const starting = [...this.starting.values()].reduce((sum, one) => sum + one, 0);
-    return this.givenBefore + this.given + starting + more;
+  /** How many agents there are once `more` have begun: what is under way counts, or two calls at once count as one. */
+  withMore(more: number, call?: string): number {
+    let starting = 0;
+    for (const [id, { agents }] of this.starting) if (id !== call) starting += agents;
+    return this.earlier + Math.max(this.given, this.before + starting) + more;
   }
 
-  /** The agents of this message that have a task, those too that wait for their turn. */
-  get given(): number {
-    return this.boards.message?.helpers.size ?? 0;
+  /** The agents since the person wrote that were given a task, those too that wait for their turn. No call that waits for a yes. */
+  get begun(): number {
+    let starting = 0;
+    for (const { agents, isAllowed } of this.starting.values()) if (isAllowed) starting += agents;
+    return this.earlier + Math.max(this.given, this.before + starting);
+  }
+
+  /** Whether some of them still wait for their turn, or have not said yet that they work. */
+  get someWait(): boolean {
+    for (const { isAllowed } of this.starting.values()) if (isAllowed) return true;
+    for (const { queued } of this.boards.message?.helpers.values() ?? [])
+      if (queued === true) return true;
+    return false;
+  }
+
+  /** The agents of this message that have a task. One that tries again is no second one. */
+  private get given(): number {
+    const agents = new Set<string>();
+    for (const { team, memberId } of this.boards.message?.helpers.values() ?? [])
+      agents.add(`${team.id} ${memberId}`);
+    return agents.size;
   }
 
   isAllowed(agents: number, isToWrite = false): boolean {
     return agents <= (isToWrite ? this.allowedToWrite : Math.max(this.allowed, this.allowedToWrite));
   }
 
-  /** The person said no to so many agents for this message, or to more of them. */
-  refuse(agents: number): void {
-    this.refused = Math.min(this.refused, agents);
+  isAllowedOnPlan(agents: number): boolean {
+    return agents <= this.allowedOnPlan;
   }
 
-  /** Whether they said no to agents for this message at all. */
-  get saidNo(): boolean {
-    return this.refused !== Number.POSITIVE_INFINITY;
+  /** The person said no to agents. It holds for every way to start some, until they write again. */
+  refuse(): void {
+    if (this.saidNo) return;
+    this.saidNo = true;
+    this.tell({ kind: "said-no", at: Date.now() });
   }
-
-  isRefused(agents: number): boolean {
-    return agents >= this.refused;
-  }
-  private refused = Number.POSITIVE_INFINITY;
+  saidNo = false;
 
   /**
    * One question at a time: several calls of one answer come at once, and what is said to the first one decides about the
@@ -224,21 +268,58 @@ export class SwarmOfChat {
   allow(agents: number, isToWrite = false): void {
     if (isToWrite) this.allowedToWrite = Math.max(this.allowedToWrite, agents);
     else this.allowed = Math.max(this.allowed, agents);
-    this.saidYes = true;
   }
 
-  /** The person let only the first agents of the call `id` start, of `asked` in all. */
-  startsSome(id: string | undefined, asked: number): void {
-    if (id !== undefined) this.cut.set(id, asked);
-    this.saidYes = true;
-    const event: TeamWatchEvent = { kind: "first-only", at: Date.now(), asked };
+  /** The person said yes to a plan whose tasks may have so many agents each. */
+  allowOnPlan(agents: number): void {
+    this.allowedOnPlan = Math.max(this.allowedOnPlan, agents);
+  }
+
+  /** The person let only the first `few` agents of the call `id` start, of `asked` in all. */
+  startsSome(id: string | undefined, few: number, asked: number): void {
+    if (id !== undefined)
+      this.cut.set(
+        id,
+        `The person let only the first ${few} of ${asked} agents start. Tell them what these found and cost, and ask before you start the others.`,
+      );
+    this.tell({ kind: "first-only", at: Date.now(), asked });
+  }
+
+  /** The person let a plan start with at most `few` agents for one task, where `asked` were wanted. */
+  startsSmallPlan(id: string | undefined, few: number, asked: number): void {
+    if (id !== undefined)
+      this.cut.set(
+        id,
+        `The person allowed at most ${few} agents for one task of this plan, not ${asked}. Ask them before you give a task more.`,
+      );
+  }
+
+  private tell(event: TeamWatchEvent): void {
     this.watch(event);
     this.tellScreen?.(event);
   }
 
-  /** The call `id` may start `agents` now. */
-  starts(id: string | undefined, agents: number): void {
-    if (id !== undefined) this.starting.set(id, agents);
+  /** The call `id` is to start `agents`. They count from now on, or several calls at once count as one. */
+  starts(id: string | undefined, agents: number, isAllowed = false): void {
+    if (id === undefined) return;
+    if (this.starting.size === 0) this.before = this.given;
+    this.starting.set(id, { agents, isAllowed });
+  }
+
+  /** What was decided about the call `id` in the end: whoever was not let start does not count. */
+  decided(id: string | undefined, isApproved: boolean): void {
+    const call = id === undefined ? undefined : this.starting.get(id);
+    if (call === undefined) return;
+    if (isApproved) call.isAllowed = true;
+    else this.starting.delete(id!);
+  }
+
+  /** The call `id` has answered: from now on its agents count as they were reported. */
+  private answered(id: string): void {
+    const call = this.starting.get(id);
+    if (call === undefined) return;
+    this.starting.delete(id);
+    this.before = this.starting.size === 0 ? this.given : this.before + call.agents;
   }
 
   /** It was allowed here and then refused: none of its agents begins. */
@@ -262,22 +343,22 @@ export class SwarmOfChat {
             id === undefined ? undefined : this.cut.get(id),
           );
         } finally {
-          if (id !== undefined) this.starting.delete(id);
+          if (id !== undefined) this.answered(id);
         }
       },
     };
   }
 
-  private withNumbers(result: JsonValue, asked?: number): JsonValue {
+  private withNumbers(result: JsonValue, some?: string): JsonValue {
     if (result === null || typeof result !== "object" || Array.isArray(result)) return result;
-    const some =
-      asked === undefined
-        ? {}
-        : {
-            firstOnly: `The person let only the first ones of ${asked} start. Tell them what these found and cost, and ask before you start the others.`,
-          };
     // First: a long result is cut at its end. A call that started nobody says that too.
-    return { agents: { ...swarmForModel(this.numbers ?? this.nobody), ...some }, ...result };
+    return {
+      agents: {
+        ...swarmForModel(this.numbers ?? this.nobody),
+        ...(some === undefined ? {} : { theirAnswer: some }),
+      },
+      ...result,
+    };
   }
 
   private get nobody(): SwarmNumbers {
@@ -285,26 +366,22 @@ export class SwarmOfChat {
     return wished === undefined ? NOBODY : { ...NOBODY, wished };
   }
 
-  /** One true line under an answer that names more agents than there were. */
-  endsTrue(runtime: OmegaRuntime): void {
-    const run = runtime.run.bind(runtime);
-    runtime.run = async (agent, input, options) => {
-      const output = await run(agent, input, options);
-      return currentHelper() === undefined ? this.withTrueLine(output) : output;
-    };
-  }
-
-  withTrueLine<Output extends Pick<RunOutput, "content">>(output: Output): Output {
-    const { content } = output;
-    // An answer in JSON is for a program.
-    if (typeof content !== "string" || /^\s*[{[]/u.test(content)) return output;
+  /**
+   * The message is answered: what Omega itself says of its agents then, below the answer and never as a part of it. The model
+   * does not read it as its own words. `hasRow`: the chat shows a team in a row of its own (`tui/team-draw.ts`), and says it there.
+   */
+  afterAnswer(answer: string, hasRow: boolean): string | undefined {
     const board = this.boards.message;
-    const { nobody } = this;
-    const line = trueLine(
-      content,
-      board?.exists === true ? numbersOf(board) : nobody.wished === undefined ? undefined : nobody,
-    );
-    return line === undefined ? output : { ...output, content: `${content.trimEnd()}\n\n${line}` };
+    // A turn that Omega sends itself goes on counting from here.
+    this.earlier = this.begun;
+    this.starting.clear();
+    this.before = 0;
+    // Whoever has reported no end by now will not any more, and nobody comes for a task that is left. Background tasks go on.
+    this.boards.messageEnded("ended", undefined);
+    if (board !== undefined && board.helpers.size > 0)
+      return hasRow ? undefined : swarmAfter(numbersOf(board));
+    // Nobody worked because the person said no: then no agents did what the answer tells of them.
+    return this.saidNo && tellsOfAgents(answer) ? swarmSentence(NOBODY) : undefined;
   }
 }
 
@@ -316,22 +393,16 @@ function callIdOf(input: unknown, context: unknown): string | undefined {
   return undefined;
 }
 
-/** Words with which an answer says of agents that they worked. */
-const HAVE_WORKED =
-  /\b(?:used|using|ran|running|launched|started|spawned|deployed|sent|work(?:s|ed|ing)?|completed|finished|coordinated|budget)\b/iu;
-/** The sentence says itself that this many were only asked for. */
+/** The sentence says itself that this many were only asked for, or that none came. */
 const ONLY_ASKED =
-  /\b(?:asked|requested|wanted|instead|not|couldn['’]t|cannot|can['’]t|rather|only|but|up to|limit)\b/iu;
+  /\b(?:asked|requested|wanted|want|instead|no|not|none|without|\w+n['’]t|cannot|can|could|would|if|rather|only|but|up to|limit)\b/iu;
 
-/** What stands under `answer` when it names more agents than worked on this message. */
-export function trueLine(answer: string, numbers: SwarmNumbers | undefined): string | undefined {
-  if (numbers === undefined) return undefined;
-  // Who has not begun yet comes too, as long as the message goes on.
-  const some = numbers.agents + numbers.toCome;
+/** Whether an answer says of agents, with their number, that they did something. */
+export function tellsOfAgents(answer: string): boolean {
+  // An answer in JSON is for a program.
+  if (/^\s*[{[]/u.test(answer)) return false;
   const said = answer.replace(/^\s*(```|~~~)[\s\S]*?^\s*\1/gmu, "");
-  const isUntrue = said.split(/(?<=[.!?])\s|\n/u).some((sentence) => {
-    if (!agentsNamedIn(sentence).some((count) => count > some)) return false;
-    return HAVE_WORKED.test(sentence) && !ONLY_ASKED.test(sentence.replace(/\bbudget\b.*/iu, ""));
-  });
-  return isUntrue ? `What really ran: ${swarmTold(numbers)}` : undefined;
+  return said
+    .split(/(?<=[.!?])\s|\n/u)
+    .some((sentence) => agentsNamedIn(sentence).length > 0 && !ONLY_ASKED.test(sentence));
 }

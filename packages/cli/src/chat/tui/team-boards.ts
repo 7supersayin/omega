@@ -310,6 +310,7 @@ export class TeamBoards {
       case "forming-over":
         return this.boards.find((board) => board.isMade(event.way)) ?? this.message;
       case "in-line-over":
+      case "said-no":
         return this.message;
       case "first-only":
         return this.begun();

@@ -88,6 +88,7 @@ const PLACES: readonly (readonly [string, RowPlace])[] = [
   ["replaced-change-", "replaced"],
   ["wrote-over-", "other"],
   ["normal-turn-goal-open-", "after"],
+  ["agents-", "after"], // no agent has worked, though the answer above tells of some
   ["normal-turn-goal-continuation-", "note"],
   ["normal-turn-goal-continuation-failed-", "other"],
 

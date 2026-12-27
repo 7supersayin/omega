@@ -1,6 +1,6 @@
 /**
- * The one question before many agents start: how many, how many at the same time, about what they may cost. Enter starts
- * them, Esc does not. A few agents start as the level allows, without it.
+ * The one question before many agents start: how many, how many at the same time, about what they may cost. Where the person
+ * asked for them Enter starts them, Esc does not. A few agents start as the level allows, without it.
  *
  * It is asked at every level, also at the one that rarely asks: that level allows what Omega does on this computer, and
  * this is about money. A yes counts in this chat, up to the number that stood in the question. Where nobody can answer
@@ -16,7 +16,7 @@ import { ownField } from "../own-fields.js";
 import { partGoals } from "./delegate-parts.js";
 import type { SwarmOfChat } from "./swarm-of-chat.js";
 import { type TeamFolder, whatTheyDo } from "./team-folder.js";
-import { modelElasticConcurrency } from "./task-tree-elastic/input.js";
+import { DEFAULT_MAX_NODES } from "./task-tree-tool.js";
 import { AGENT, countOf, money, plainNumber } from "./tui/team-words.js";
 import { CHAT_PLAN_BILLED_REASON, type ChatTurnCost, type TurnUsageTokens } from "./turn-cost.js";
 import type { CardYes } from "./types.js";
@@ -31,7 +31,7 @@ export interface SwarmPrice {
   readonly limitUsd?: () => number | undefined;
 }
 
-/** What a call can start. `isMost`: the number is a limit, because the work is only split later. */
+/** What a call can start. `isMost`: so many may work on one task of a plan, and nobody knows yet how many tasks there are. */
 export interface AgentsOfCall {
   readonly agents: number;
   readonly isMost: boolean;
@@ -50,17 +50,23 @@ const TEAM_ON_A_PLAN: ReadonlySet<string> = new Set([
   "run_task_tree_elastic",
 ]);
 
-/** Omega's own tool for a task in the background. It carries no built-in identity, so its place in Omega names it. */
-function isBackgroundTask(request: Partial<ToolApprovalRequest>): boolean {
+/** The place in Omega of the tool that is called; undefined for a tool of somebody else. */
+function placeInOmega(request: Partial<ToolApprovalRequest>): string | undefined {
   const annotations = ownField(request, "annotations");
   const provenance = annotations && ownField(annotations, "provenance");
-  return (
-    ownField(request, "toolName") === "start_background_task" &&
-    provenance !== undefined &&
+  const source = provenance && ownField(provenance, "source");
+  return provenance !== undefined &&
     ownField(provenance, "kind") === "local" &&
-    ownField(provenance, "source") === "@omega/cli/chat/background-task-tool"
-  );
+    typeof source === "string" &&
+    source.startsWith("@omega/")
+    ? source
+    : undefined;
 }
+
+/** Omega's own tool for a task in the background. It carries no built-in identity, so its place in Omega names it. */
+const isBackgroundTask = (request: Partial<ToolApprovalRequest>): boolean =>
+  ownField(request, "toolName") === "start_background_task" &&
+  placeInOmega(request) === "@omega/cli/chat/background-task-tool";
 
 /** How many agents this call can start, as far as the call itself says it. */
 export function agentsOfCall(
@@ -83,29 +89,25 @@ export function agentsOfCall(
   if (isBackgroundTask(request)) return { agents: 1, isMost: false, atOnce: undefined };
   if (name === undefined || !TEAM_ON_A_PLAN.has(name)) return undefined;
   const agents = count(ownField(args, "maxMembers"));
-  return agents === 0
-    ? undefined
-    : {
-        agents,
-        isMost: true,
-        atOnce: Math.min(agents, modelElasticConcurrency(ownField(args, "maxConcurrent"))),
-      };
+  return agents === 0 ? undefined : { agents, isMost: true, atOnce: undefined };
 }
 
 /**
- * What one agent uses, where this chat has not seen three of them yet: a guess with two ends. The first request of an agent
- * has about 21,000 tokens (56 kB with its 33 tools, played on 27 Dec 2026). A small task is taken as 3 requests, one with
- * files to write and commands to run as 15; what was sent before is taken from the cache.
+ * What one agent uses, where this chat has not seen three of them yet. Measured on 27 Dec 2026: twelve agents with
+ * claude-opus-5-6 that each wrote one file of a small game and its test, 40 requests in all. These are the one that used least
+ * (2 requests) and the one that used most (6). Most of the money is for what is sent the first time.
  */
 const SMALL_TASK: TurnUsageTokens = {
-  inputTokens: 63_000,
-  cacheReadInputTokens: 42_000,
-  outputTokens: 1_500,
+  inputTokens: 45_554,
+  cacheReadInputTokens: 21_274,
+  cacheWriteInputTokens: 24_276,
+  outputTokens: 3_422,
 };
 const LARGE_TASK: TurnUsageTokens = {
-  inputTokens: 480_000,
-  cacheReadInputTokens: 440_000,
-  outputTokens: 10_000,
+  inputTokens: 214_257,
+  cacheReadInputTokens: 167_644,
+  cacheWriteInputTokens: 46_601,
+  outputTokens: 24_226,
 };
 
 /** To the first figure, the second only as a half: a guess must not look like a measurement. */
@@ -148,7 +150,7 @@ function costWords(
     return `${many} may cost about ${dollars(agents * usedByOne.usd)}, as much for each as the ones before in this chat`;
   if (small?.usd !== undefined && large?.usd !== undefined && large.usd > 0)
     return `${many} may cost about ${between(dollars(agents * small.usd), dollars(agents * large.usd))}`;
-  return `${many} cost more than one, and the cost is not known for this model`;
+  return `the cost of ${many} is not known for this model`;
 }
 
 /** The same call with its first ten agents only: parts that wait for one that is left out are left out too. */
@@ -189,107 +191,178 @@ function paceOf(agents: number, atOnce: number | undefined): string {
 }
 
 export interface SwarmQuestion {
-  /** The agents of this message, once those of this call have begun. */
+  /** The agents since the person wrote, once a yes to this is used up. */
   readonly inAll: number;
-  /** Those of this call. */
+  /** Those of this call. Of a plan: how many may work on one task of it. */
   readonly agents: number;
   /** They write files: a yes to agents that only read is none to these. */
   readonly writes?: true;
+  readonly isPlan?: true;
+  /** What starts, for a line of its own. */
+  readonly what: string;
   readonly yes: CardYes;
 }
 
 /** For a run that nobody can answer: one line on its error channel, because its bill can be a large one. */
-export function manyStart({ yes }: SwarmQuestion, price: SwarmPrice | undefined): string {
+export function manyStart({ what }: SwarmQuestion, price: SwarmPrice | undefined): string {
   const limit = price?.limitUsd?.();
-  const what = (yes.title ?? "")
-    .replace(/^start (.*) for this/u, "$1")
-    .replace(/^split this up for agents/u, "agents")
-    .replace(/^let (.*) write in .*$/u, "$1");
+
   return `omega chat: starts ${what}. ${limit === undefined ? "No limit of money is set, --max-budget-usd sets one." : `All stop at the limit of ${money(limit)}.`}\n`;
 }
 
-/** What to ask before this call starts its agents; undefined for a few, and for as many as the person has allowed. */
+/**
+ * What to ask before this call starts its agents; undefined for a few, and for as many as the person has allowed. It changes
+ * nothing. `requested`: the person's own words ask for agents; undefined where a rule asks. Only where they do the card opens
+ * on the yes: a call that a page or a file has led to is never one habitual Enter away.
+ */
 export function swarmQuestion(
   request: ToolApprovalRequest,
   swarm: SwarmOfChat | undefined,
+  requested: boolean | undefined = false,
 ): SwarmQuestion | undefined {
   if (swarm === undefined) return undefined;
   const call = agentsOfCall(request, swarm.widthOf);
   if (call === undefined) return undefined;
   const { agents, isMost, atOnce } = call;
-  if (isBackgroundTask(request)) return oneByOne(swarm, request);
-  // A number that is a limit is no number of agents: it is one yes for the plan, and it holds until more have begun.
-  const inThisMessage = isMost ? Math.max(agents, swarm.withMore(1)) : swarm.withMore(agents);
+  if (isMost && agents > FEW_AGENTS)
+    return swarm.isAllowedOnPlan(agents)
+      ? undefined
+      : aboutPlan(request, agents, swarm, swarm.isAskedFor(agents, requested));
+  const some = isMost ? 1 : agents;
+  const inAll = swarm.withMore(some, request.callId);
   const writers = isMost ? undefined : writersOf(request, swarm);
-  if (inThisMessage <= FEW_AGENTS || swarm.isAllowed(inThisMessage, writers !== undefined)) {
+  if (inAll <= FEW_AGENTS || swarm.isAllowed(inAll, writers !== undefined)) {
     // A folder of the person that they did not name is never taken without a word.
     if (writers?.place?.isKnown === false)
-      return aboutTheFolder(writers.place, writers.do, inThisMessage, agents);
-    if (!isMost) swarm.starts(request.callId, agents);
+      return aboutTheFolder(writers.place, writers.do, inAll, agents);
     return undefined;
   }
-  const more = inThisMessage > agents && !isMost ? "more " : "";
-  const cost = costReason(agents, swarm.price, swarm.usedByOne);
-  const what = `${plainNumber(agents)} ${more}${agents === 1 ? AGENT : `${AGENT}s`}`;
-  const isTeam = !isMost;
+  const isAsked = swarm.isAskedFor(inAll, requested);
+  if (agents <= FEW_AGENTS)
+    return aboutSomeMore(isMost || isBackgroundTask(request) ? undefined : agents, inAll, swarm, {
+      isAsked,
+      writes: writers !== undefined,
+      does: isMost || isBackgroundTask(request) ? undefined : { warns: writers?.do ?? ONLY_READ },
+    });
+  const what = `${plainNumber(agents)} ${swarm.begun > 0 ? "more " : ""}${AGENT}s`;
   return {
-    inAll: inThisMessage,
-    agents: isMost ? 0 : agents,
+    inAll,
+    agents,
     ...(writers === undefined ? {} : { writes: true as const }),
+    what: `${what}${paceOf(agents, atOnce)}`,
     yes: {
-      title: isMost
-        ? `split this up for agents, ${plainNumber(agents)} at most${paceOf(agents, atOnce)}`
-        : `start ${what} for this${paceOf(agents, atOnce)}`,
+      title: `start ${what} for this${paceOf(agents, atOnce)}`,
       about: "task",
-      because: isMost ? `how many start is only known once it is split, and ${cost}` : cost,
-      ...(isTeam ? { warns: writers?.do ?? ONLY_READ } : {}),
-      ...(isTeam ? { once: `start ${what}` } : {}),
-      ...(agents > FEW_AGENTS
-        ? { onlySome: `start with ${FEW_AGENTS}${isMost ? " at most" : " first"}` }
-        : {}),
+      because: costReason(agents, swarm.price, swarm.usedByOne),
+      warns: writers?.do ?? ONLY_READ,
+      once: `start ${what}`,
+      onlySome: `start with ${FEW_AGENTS} first`,
       inBothChats: true,
-      enterStarts: true,
+      ...(isAsked ? { enterStarts: true as const } : {}),
     },
   };
 }
-/**
- * Tasks in the background come one by one, and nobody knows how many there will be: a yes is one for twice as many as there
- * are, so that a person is not asked about each.
- */
-function oneByOne(swarm: SwarmOfChat, request: ToolApprovalRequest): SwarmQuestion | undefined {
-  const inThisMessage = swarm.withMore(1);
-  if (inThisMessage <= FEW_AGENTS || swarm.isAllowed(inThisMessage)) {
-    swarm.starts(request.callId, 1);
-    return undefined;
-  }
-  let inAll = FEW_AGENTS;
-  while (inAll < inThisMessage) inAll *= 2;
+
+/** Nobody knows yet how many tasks the plan will have, and a task can have a team of its own: both are said, and no sum. */
+function aboutPlan(
+  request: ToolApprovalRequest,
+  agents: number,
+  swarm: SwarmOfChat,
+  isAsked: boolean,
+): SwarmQuestion {
+  const most = plainNumber(agents);
+  const isNew = builtInToolCallName(request) === "run_task_tree";
   return {
-    inAll,
-    agents: 1,
+    inAll: agents,
+    agents,
+    isPlan: true,
+    what: `a plan of at most ${DEFAULT_MAX_NODES} tasks, up to ${most} agents for one of them`,
     yes: {
-      title: `start more agents for this, ${plainNumber(inAll)} in all at most`,
+      title: isNew
+        ? `split this up into at most ${DEFAULT_MAX_NODES} tasks for agents`
+        : `go on with the plan, up to ${most} agents for one task`,
       about: "task",
-      because: `${plainNumber(inThisMessage - 1)} have begun, and ${costReason(inAll, swarm.price, swarm.usedByOne)}`,
+      because: `one task can get up to ${most} agents, and ${costReason(DEFAULT_MAX_NODES, swarm.price, swarm.usedByOne)}`,
+      onlySome: `at most ${FEW_AGENTS} agents for a task`,
       inBothChats: true,
-      enterStarts: true,
+      ...(isAsked ? { enterStarts: true as const } : {}),
     },
   };
+}
+
+/** How many more than were counted a yes to a few covers, so that a person is not asked about each. */
+const ROOM = 20;
+
+/**
+ * Tasks in the background and small teams come one after the other, and nobody knows how many there will be: a yes to them
+ * is one for some more. `agents` is how many this call names.
+ */
+function aboutSomeMore(
+  agents: number | undefined,
+  counted: number,
+  swarm: SwarmOfChat,
+  { isAsked, writes = false, does = {} }: { readonly isAsked: boolean; readonly writes?: boolean; readonly does?: Pick<CardYes, "warns"> | undefined },
+): SwarmQuestion {
+  const inAll =
+    Math.ceil((counted + Math.min(Math.floor(counted / 2), ROOM)) / FEW_AGENTS) * FEW_AGENTS;
+  const { begun } = swarm;
+  const more = begun > 0 ? " more" : "";
+  const what =
+    agents === undefined
+      ? `${more.trim()} agents`.trim()
+      : `${agents}${more} ${agents === 1 ? AGENT : `${AGENT}s`}`;
+  const one = begun === 1;
+  const before =
+    begun === 0
+      ? ""
+      : swarm.someWait
+        ? `${plainNumber(begun)} ${one ? "is" : "are"} started or ${one ? "waits for its" : "wait for their"} turn, and `
+        : `${plainNumber(begun)} ${one ? "has" : "have"} begun, and `;
+  return {
+    inAll,
+    agents: agents ?? 1,
+    ...(writes ? { writes: true as const } : {}),
+    what: `${what}, ${plainNumber(inAll)} in all at most`,
+    yes: {
+      title: `start ${what} for this, ${plainNumber(inAll)} in all at most`,
+      about: "task",
+      because: `${before}${costReason(inAll, swarm.price, swarm.usedByOne)}`,
+      ...does,
+      inBothChats: true,
+      ...(isAsked ? { enterStarts: true as const } : {}),
+    },
+  };
+}
+
+/** Counts the agents of this call from now on: another call that comes meanwhile has to know of them. */
+export function countCall(
+  request: ToolApprovalRequest,
+  swarm: SwarmOfChat,
+  isAllowed = false,
+): void {
+  const call = agentsOfCall(request, (parts) => parts);
+  if (call !== undefined && !call.isMost) swarm.starts(request.callId, call.agents, isAllowed);
 }
 
 /**
  * Asks before this call starts many agents. Undefined: nothing has to be asked, or not any more, because what the person
  * said to another call of the same answer covers this one.
+ *
+ * `isLook`: only whether a card is needed is asked, for a call whose card waits behind another one. It waits for nobody: the
+ * question that is open then can be its own.
  */
 export async function askBeforeMany(
   request: ToolApprovalRequest,
   swarm: SwarmOfChat,
+  { requested, isLook }: { readonly requested: boolean | undefined; readonly isLook: boolean },
   ask: (question: SwarmQuestion) => Promise<ToolApprovalDecision>,
 ): Promise<ToolApprovalDecision | undefined> {
-  while (swarm.question !== undefined) await swarm.question;
-  const question = swarmQuestion(request, swarm);
+  while (!isLook && swarm.question !== undefined) await swarm.question;
+  const none = noneAfterANo(request, swarm);
+  if (none !== undefined) return { approved: false, reason: none };
+  const question = swarmQuestion(request, swarm, requested);
   if (question === undefined) return undefined;
-  if (swarm.isRefused(question.inAll)) return { approved: false, reason: saidNo(question) };
+  if (isLook) return ask(question);
   const isOver = swarm.asksNow();
   try {
     return await ask(question);
@@ -320,6 +393,7 @@ function aboutTheFolder({ name }: TeamFolder, does: string, inAll: number, agent
     inAll,
     agents,
     writes: true,
+    what: agents === 1 ? "an agent" : countOf(agents, AGENT),
     yes: {
       title: `let ${agents === 1 ? "an agent" : countOf(agents, AGENT)} write in your folder ~/${name}`,
       about: "task",
@@ -345,6 +419,13 @@ const STARTS_AGENTS: ReadonlySet<string> = new Set([
   "run_orchestration_script",
 ]);
 
+/** Whether this call puts agents to work. Some of these tools carry no built-in identity: there their place in Omega counts. */
+export function startsAgents(request: ToolApprovalRequest): boolean {
+  const name = builtInToolCallName(request) ?? String(request.toolName);
+  if (!STARTS_AGENTS.has(name)) return false;
+  return builtInToolCallName(request) !== undefined || placeInOmega(request) !== undefined;
+}
+
 /**
  * A no to agents holds for the whole message: no other way starts some, not few of them, not one by one, not on a plan or in a
  * script, and nobody is asked a second time. The next message of the person begins anew. Undefined: nothing speaks against it.
@@ -353,8 +434,6 @@ export function noneAfterANo(
   request: ToolApprovalRequest,
   swarm: SwarmOfChat | undefined,
 ): string | undefined {
-  if (swarm?.saidNo !== true) return undefined;
-  const name = builtInToolCallName(request);
-  if (!isBackgroundTask(request) && (name === undefined || !STARTS_AGENTS.has(name))) return undefined;
+  if (swarm?.saidNo !== true || !startsAgents(request)) return undefined;
   return "Declined: the operator said no to agents for this message, and that holds for every way to start them. No agent has begun. Do the work yourself, or ask how many agents they want.";
 }

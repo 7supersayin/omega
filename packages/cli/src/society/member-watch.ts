@@ -113,6 +113,8 @@ export type TeamWatchEvent =
     }
   /** The person let only the first agents of a team start, of `asked` in all (chat/swarm-question.ts). */
   | { readonly kind: "first-only"; readonly at: number; readonly asked: number }
+  /** The person said no to agents, or to more of them. */
+  | { readonly kind: "said-no"; readonly at: number }
   /** The work announced as `way` is over: a team that has not begun by now never will, and its limits are nobody's. */
   | { readonly kind: "forming-over"; readonly at: number; readonly way: string }
   /** A run has cut its job into this many tasks; a new cut takes the place of the one before. {@link PLAN_RUN} for a plan. */

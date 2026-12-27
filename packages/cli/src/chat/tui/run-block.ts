@@ -428,8 +428,8 @@ export function createRunBlock(
   const planRows = (): readonly BlockRow[] => {
     const { plan } = s.facts;
     if (plan === undefined || plan.total < 2) return [];
-    // A list that nobody works on, beside a team that does something else, says nothing about this message.
-    if (s.facts.team?.hasPlan === false && (plan.steps ?? []).every(({ state }) => state === "pending")) return [];
+    // A list that nobody works on, beside a team that does something else: Omega has laid it aside.
+    if (s.facts.team?.hasPlan === false && (plan.steps ?? []).every(({ state }) => state !== "running")) return [];
     const head =
       plan.done >= plan.total
         ? `Plan, all ${count(plan.total)} tasks done`

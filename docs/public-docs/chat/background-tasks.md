@@ -439,7 +439,7 @@ Include "use the team", "fan this out", "in parallel" or "split this up" to lift
 
 Through `delegate_to_society`, each part the model names gets an agent with read-only tools. 16 work at the same time, up to 32 when you ask for more, 4 under a cost limit. They slow down together when the provider refuses calls. Up to 8 can call `ask_member`. Unrequested delegation asks first ("Delegate this to a team of agents: …") and declines in piped or `--json` sessions outside `full-access`. Member tool calls use the same approvals.
 
-Before more than 10 agents start for one message, chat asks once, except at the level that only plans: how many, how many at the same time, and the cost where the price is known. Start all, start with 10 first, or say no. A run nobody can answer goes on and says so on stderr.
+Before one call, or several small ones since your last message, start more than 10 agents, chat asks: how many, how many at the same time, and the cost where the price is known. Start all, start with 10 first, or say no; a no holds for every way of starting agents until you write again. Under `full-access`, scripts and `wide_research` start without it; where each background task is asked about, that stays. A run nobody can answer goes on and says so on stderr.
 
 A member's `FORGED_TOOL:` tool is saved after its offline, read-only tests pass and any approval card settles ([team tools](mcp-plugins-and-skills.md#let-the-agent-build-its-own-tools)).
 

@@ -707,7 +707,7 @@ function safeTeamHandlers(handlers: TuiEventHandlers): Pick<TuiEventHandlers, "o
 
 /** What the run of a helper reports, with its texts cleaned; ids stay, they are only compared. */
 function safeTeamWatch(event: TeamWatchEvent): TeamWatchEvent {
-  if (event.kind === "first-only") return event;
+  if (event.kind === "first-only" || event.kind === "said-no") return event;
   if (event.kind === "job") return safeJob(event);
   if (event.kind === "forming" || event.kind === "forming-over" || event.kind === "tasks" || event.kind === "lane-turn" || event.kind === "in-line-over") return event;
   if (event.kind === "in-line") return { ...event, about: teamText(event.about), ...(event.name === undefined ? {} : { name: teamRow(teamText(event.name), TREE_ROW_CHARS) }) };

@@ -44,7 +44,7 @@ import { assessWebFetchEgress, isWebFetchToolName, webFetchEgressApprovalRequire
 import { matchApprovalRule, type ApprovalRule } from "./approval-rules.js";
 import { APPROVAL_PREVIEW_MAX_LINES, editApprovalPreview, editRequestsFromArguments, textTooLongToShow, writeApprovalPreviewWithCount } from "./approval-edit-preview.js"; import { askAboutTheFileAsItIs } from "./change-on-card.js";
 import { isTaskTreeOrchestrationRequest, helpersCard, taskTreeOrchestrationSummary } from "./approval-orchestration.js";
-import { writersOf, noneAfterANo, askBeforeMany, firstOnly, manyStart, saidNo, swarmQuestion, type SwarmQuestion } from "./swarm-question.js"; import { whyNobodyStarts } from "./why-nobody-starts.js"; 
+import { writersOf, askBeforeMany, countCall, FEW_AGENTS, firstOnly, manyStart, noneAfterANo, saidNo, startsAgents, swarmQuestion, type SwarmQuestion } from "./swarm-question.js"; import { whyNobodyStarts } from "./why-nobody-starts.js";
 import type { SwarmOfChat } from "./swarm-of-chat.js";
 import { buildOrchestrationScriptCard, escapeOrchestrationAgentId, orchestrationScriptApprovalFactor, renderOrchestrationScriptCard } from "./orchestration-script-card.js";
 import { loadOrchestrationScriptParser, orchestrationNetworkScanError, scanOrchestrationScript } from "./orchestration-script-scan.js";
@@ -549,16 +549,16 @@ async function approveTaskTreeOrchestration(
     };
 }
 
-/** Before many agents start, at every level: one question, answered with Enter or Esc. A yes counts for this message. */
+/** Before many agents start, at every level: one question, answered with Enter or Esc. */
 async function approveManyAgents(
   request: ToolApprovalRequest,
   io: ChatCommandIo,
   isTty: boolean,
   sandbox: LocalSandbox,
-  { inAll, agents, yes, writes }: SwarmQuestion,
+  question: SwarmQuestion,
   swarm: SwarmOfChat
 ): Promise<ToolApprovalDecision> {
-  const summary = taskTreeOrchestrationSummary(request);
+  const summary = taskTreeOrchestrationSummary(request), { inAll, agents, isPlan = false, writes, yes } = question;
   let onlySome = false;
   const { approved, cause } = await requestChatConfirmationOutcome(ioWithSandboxScope(io, sandbox), isTty, {
     command: summary,
@@ -571,18 +571,22 @@ async function approveManyAgents(
     ...(yes.onlySome === undefined ? { grants: [] } : { grants: ["session"] as const, onApprovalScope: (scope) => { onlySome = scope === "session"; } })
   });
   if (approved && onlySome) {
-    swarm.startsSome(request.callId, agents); swarm.places.isAllowed(request.arguments); swarm.places.isShown(request.arguments);
+    if (isPlan) swarm.startsSmallPlan(request.callId, FEW_AGENTS, agents);
+    else { swarm.startsSome(request.callId, FEW_AGENTS, agents); swarm.starts(request.callId, FEW_AGENTS, true); }
+    if (writes === true) { swarm.places.isAllowed(request.arguments); swarm.places.isShown(request.arguments); }
     return { approved: true, arguments: firstOnly(request.arguments), reason: `Confirmed by operator (${yes.onlySome}).`, reviewerId: CHAT_CONFIRM_REVIEWER };
   }
   if (approved) {
-    swarm.allow(inAll, writes); swarm.places.isAllowed(request.arguments); swarm.places.isShown(request.arguments);
-    swarm.starts(request.callId, agents);
+    if (isPlan) swarm.allowOnPlan(agents);
+    else swarm.allow(inAll, writes === true);
+    if (writes === true) { swarm.places.isAllowed(request.arguments); swarm.places.isShown(request.arguments); }
+    countCall(request, swarm, true);
     return { approved: true, reason: `Confirmed by operator (${yes.title}).`, reviewerId: CHAT_CONFIRM_REVIEWER };
   }
-  swarm.refuse(inAll);
+  if (secondLook.getStore()?.saidNo === true) swarm.refuse(); // at once: other calls of this answer wait for it
   return {
     approved: false,
-    reason: approvalDeclineReason(`to ${yes.title}`, cause, saidNo({ inAll, agents, yes })),
+    reason: approvalDeclineReason(`to ${yes.title}`, cause, saidNo(question)),
     reviewerId: CHAT_CONFIRM_REVIEWER,
     ...approvalDeclineMetadata(cause)
   };
@@ -829,15 +833,16 @@ function makeChatApproveToolBase(
       };
     }
     const never = ["path", "from", "to"].map((name) => neverByAgents(stringField(request.arguments, name))).find((one) => one !== undefined); if (never !== undefined && !vouchedReadOnly(request)) return { approved: false, reason: never, reviewerId: CHAT_CONFIRM_REVIEWER }; const none = lane === undefined ? noneAfterANo(request, foregroundIo.swarm) : undefined; if (none !== undefined) return { approved: false, reason: none, reviewerId: CHAT_CONFIRM_REVIEWER };
-    if (lane === undefined && foregroundIo.swarm !== undefined) { foregroundIo.swarm.places.open = sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io) ?? process.cwd(); foregroundIo.swarm.filesAsk = mode === "default"; } const many = lane === undefined ? swarmQuestion(request, foregroundIo.swarm) : undefined; const startsNobody = !forcedAskByPolicy && builtInToolCallName(request) === "delegate_to_society" && whyNobodyStarts(request.arguments, foregroundIo.swarm?.places) !== undefined; if (startsNobody) return { approved: true, reason: "Nothing starts: the tool answers why.", reviewerId: CHAT_CONFIRM_REVIEWER };
+    if (lane === undefined && foregroundIo.swarm !== undefined) { foregroundIo.swarm.places.open = sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io) ?? process.cwd(); foregroundIo.swarm.filesAsk = mode === "default"; } const wantsAgents = forcedAskByPolicy ? undefined : orchestrationRequested?.(request) === true, many = lane === undefined ? swarmQuestion(request, foregroundIo.swarm, wantsAgents) : undefined; const startsNobody = !forcedAskByPolicy && builtInToolCallName(request) === "delegate_to_society" && whyNobodyStarts(request.arguments, foregroundIo.swarm?.places) !== undefined; if (startsNobody) return { approved: true, reason: "Nothing starts: the tool answers why.", reviewerId: CHAT_CONFIRM_REVIEWER };
     if (many !== undefined && !canAsk && mode === "full-access") { // nobody is there: it goes on as it always did, and says so once
       (io.stderr ?? process.stderr).write(manyStart(many, foregroundIo.swarm?.price));
-      foregroundIo.swarm?.allow(Number.POSITIVE_INFINITY, many.writes);
+      foregroundIo.swarm?.allow(Number.POSITIVE_INFINITY, many.writes === true); foregroundIo.swarm?.allowOnPlan(Number.POSITIVE_INFINITY);
     }
     if (many !== undefined && canAsk && (isTaskTreeOrchestrationRequest(request) || mode === "full-access")) {
-      if (builtInToolCallName(request) === "run_task_tree" && (forcedAskByPolicy || teamIsClosed(managedSettings.tools, activeProfile?.tools) ? planRuns(request.callId) : willBeHandedBack(request.callId))) return { approved: true, reason: "Nothing starts: a plan cannot give that many agents.", reviewerId: CHAT_CONFIRM_REVIEWER }; const said = await askBeforeMany(request, foregroundIo.swarm!, (question) => askedByRule(ruleSays, () => approveManyAgents(request, io, isTty, sandbox, question, foregroundIo.swarm!)));
+      if (builtInToolCallName(request) === "run_task_tree" && (forcedAskByPolicy || teamIsClosed(managedSettings.tools, activeProfile?.tools) ? planRuns(request.callId) : willBeHandedBack(request.callId))) return { approved: true, reason: "Nothing starts: a plan cannot give that many agents.", reviewerId: CHAT_CONFIRM_REVIEWER }; const said = await askBeforeMany(request, foregroundIo.swarm!, { requested: wantsAgents, isLook: secondLook.getStore()?.asked !== undefined }, (question) => askedByRule(ruleSays, () => approveManyAgents(request, io, isTty, sandbox, question, foregroundIo.swarm!)));
       if (said !== undefined) return said;
     }
+    if (lane === undefined && foregroundIo.swarm !== undefined) countCall(request, foregroundIo.swarm);
     if (mode === "full-access" && !keepsRule(request)) { // a rule that nobody typed is asked about there too: it holds in every later chat
       // `rm` under kernel confinement asks every time a person is there (refused where the gate cannot ask them); headless, full access approves it (confinement keeps it in the workspace). A line not checked to its end is asked about too, and refused where nobody can be asked.
       if (builtIn === "" && await isAskedEveryTime(sandbox, request)) return approveToolNotOmegas(request, io, isTty, sandbox); // lead ruling 152: not Omega's own, the same line asks
@@ -994,12 +999,12 @@ function makeChatApproveToolBase(
       return approveOrchestrationScript(request, io, isTty, sandbox, getOrchestrationRoster, context);
     }
     if (isTaskTreeOrchestrationRequest(request)) { if (!forcedAskByPolicy && keptRunIn(request.arguments) !== undefined) return { approved: true, reason: "No agent starts: the person sees kept files again.", reviewerId: CHAT_CONFIRM_REVIEWER };
-      if (builtInToolCallName(request) === "run_task_tree" && (forcedAskByPolicy || teamIsClosed(managedSettings.tools, activeProfile?.tools) ? planRuns(request.callId) : willBeHandedBack(request.callId))) return { approved: true, reason: "Nothing starts: a plan cannot give that many agents.", reviewerId: CHAT_CONFIRM_REVIEWER }; /* handed back by the tool: nobody has to decide */ const said = await approveTaskTreeOrchestration(request, io, isTty, sandbox, {
-        requested: !forcedAskByPolicy && lane === undefined && (orchestrationRequested?.(request) === true || foregroundIo.swarm?.saidYes === true),
+      if (builtInToolCallName(request) === "run_task_tree" && (forcedAskByPolicy || teamIsClosed(managedSettings.tools, activeProfile?.tools) ? planRuns(request.callId) : willBeHandedBack(request.callId))) return { approved: true, reason: "Nothing starts: a plan cannot give that many agents.", reviewerId: CHAT_CONFIRM_REVIEWER }; /* handed back by the tool: nobody has to decide */ return approveTaskTreeOrchestration(request, io, isTty, sandbox, {
+        requested: !forcedAskByPolicy && lane === undefined && orchestrationRequested?.(request) === true,
         trusted: !forcedAskByPolicy && trustAllowsAutoApprovals?.() === true, // under a rule it asks each time, so its card offers no more
         // The yes "for this chat": it ends with the chat, also when the tools are made anew. Lanes' own edits and commands ask.
         session: lane?.orchestration ?? chatToolApprovals.helpersThat(writersOf(request, foregroundIo.swarm) !== undefined), teamsMayGrow: chatToolApprovals.sources.teamsMayGrow?.() === true, writers: writersOf(request, foregroundIo.swarm)?.do, wasRead: () => foregroundIo.swarm?.places.isShown(request.arguments)
-      }); if (!said.approved) foregroundIo.swarm?.startsNone(request.callId); return said;
+      });
     }
     // B4 — `terminal_exec` and the shell-like tools (`shell` and its aliases, SHELL_LIKE_TOOL_NAMES)
     // BOTH carry a real command line and both get the SAME content-based risk classification below, so
@@ -1118,7 +1123,14 @@ function makeChatApproveToolBase(
       const line = commandLineFromArgs(request.arguments) ?? stringField(request.arguments, "path");
       return (await requestChatConfirmationOutcome(foregroundIo, foregroundIsTty, { command: line ?? String(request.toolName), risk: "high", factor: "place_of_a_rule", tool: String(request.toolName), yes: { title: `use ${request.toolName}` } })).approved;
     });
-    return look.settled ?? withWordsOfPerson(rule === undefined ? decision : withRuleNamed(decision, rule), look.words);
+    const said = look.settled ?? withWordsOfPerson(rule === undefined ? decision : withRuleNamed(decision, rule), look.words), { swarm } = foregroundIo;
+    if (swarm !== undefined && currentLaneApprovalScope() === undefined) {
+      // A no to one way of starting agents is a no to all of them. What the person wrote on the card in its place is a new order.
+      if (!said.approved && look.saidNo === true && startsAgents(request)) swarm.refuse();
+      else if (look.words !== undefined && startsAgents(request)) swarm.personWrote(look.words);
+      swarm.decided(request.callId, said.approved);
+    }
+    return said;
   };
 }
 
@@ -1130,6 +1142,8 @@ interface SecondLook {
   settled?: ToolApprovalDecision;
   /** What the person wrote on the card in place of a yes. */
   words?: string | undefined;
+  /** The person was asked and said no, without words of their own. */
+  saidNo?: boolean;
 }
 
 /**
@@ -2752,6 +2766,7 @@ async function confirmOutcome(
         request.reportDecline?.(reported, words);
       }
     })) === true; if (!savedRule && look?.settled === undefined && cause !== "no_interactive_channel") noteAnswer(question, approved || cause === undefined || cause === "denied" ? approved : undefined);
+    if (look !== undefined && !approved && request.refusalReason === undefined) look.saidNo = look.settled === undefined && look.words === undefined && (cause === undefined || cause === "denied") && signal?.aborted !== true;
     return approved ? { approved: true } : { approved: false, ...(cause !== undefined ? { cause } : {}) };
   } catch {
     return { approved: false };
@@ -2852,6 +2867,7 @@ export async function requestChatConfirmationOutcome(io: ChatCommandIo, isTty: b
           writeOut(io, explanation);
         }
       }, decideConfirmChoice, request.kind === "file_edit" || request.yes?.chatFirst === true ? EDIT_QUICK_PICK_QUESTION : QUICK_PICK_QUESTION, () => { saidNo = true; });
+      const look = secondLook.getStore(); if (look !== undefined && !approved && (request.signal ?? io.getControlPromptSignal?.())?.aborted !== true) look.saidNo = true;
       return { approved, ...(saidNo && !approved ? { saidNo } : {}) };
     }
     // Non-interactive with no handler: fail-closed deny. A high/critical command never runs unattended.
@@ -2939,7 +2955,7 @@ export function renderConfirmGate(
     ? confirmFactorReason(request.factor)
     : "no specific factor supplied; gated conservatively";
   const sandboxScope = options.sandboxScope?.trim();
-  const choices = !offersLineSessionGrant(request) ? CONFIRM_ONCE_ONLY_CHOICES : CONFIRM_QUICK_PICK_CHOICES;
+  const choices = !offersLineSessionGrant(request) ? CONFIRM_ONCE_ONLY_CHOICES : request.yes?.onlySome !== undefined ? "[o] all / [s] fewer / [d] none" : CONFIRM_QUICK_PICK_CHOICES;
   const hidden = request.hasHiddenControlCharacters === true || hasHiddenApprovalText([
     request.command, request.tool, request.detail, request.risk, request.factor, request.kind, request.origin, request.yes?.shows,
     reason, options.sandboxScope
@@ -2967,7 +2983,7 @@ export function renderConfirmGate(
     ...(request.yes === undefined ? [] : approvalRunsLines(request.yes).flatMap((line, at) => renderSafetyCardField(at === 0 ? "runs" : "", line))),
     ...(request.yes?.always === undefined ? request.yes?.warns === undefined || request.yes.inBothChats === true ? [] : renderSafetyCardField("why", request.yes.warns) : renderSafetyCardField("why", approvalAlwaysLine(request.yes))),
     ...(request.yes?.once === undefined ? [] : renderSafetyCardField("once", `${request.yes.once}${request.yes.brief === undefined || request.yes.chatFirst === true || request.yes.coversMessage === true ? "" : `: ${request.yes.brief}, until your next message`}.`)), ...(request.yes?.no === undefined ? [] : renderSafetyCardField("no", `${request.yes.no}.`)),
-    ...(request.yes?.onlySome === undefined ? [] : renderSafetyCardField("session", `${request.yes.onlySome}.`)), ...(request.yes?.again === undefined || !offersLineSessionGrant(request) ? [] : renderSafetyCardField("session", approvalSessionLine(request.yes), undefined, true, request.yes.inBothChats === true ? options.columns ?? 80 : undefined)),
+    ...(request.yes?.onlySome === undefined ? [] : renderSafetyCardField("fewer", `${request.yes.onlySome}.`)), ...(request.yes?.again === undefined || !offersLineSessionGrant(request) ? [] : renderSafetyCardField("session", approvalSessionLine(request.yes), undefined, true, request.yes.inBothChats === true ? options.columns ?? 80 : undefined)),
     ...renderSafetyCardField("choices", choices)
   ];
   return [

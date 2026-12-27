@@ -1095,7 +1095,7 @@ async function runChatCommand(
   let activeElasticSessionId: string | undefined;
   let elasticVerifyNode: ReturnType<typeof createExecutionVerifier> | undefined;
   const memberToolBridge = createChatCommandMemberToolBridge(); memberToolBridge.delegateSociety.attachMoneyLimit(() => hardBudget.budgetUsd !== undefined); memberToolBridge.delegateSociety.attachModelPlace(() => isPatientLocalProvider(lineInnerProvider));
-  const swarm = new SwarmOfChat({ costOf: (usage) => priceChatTurn({ providerId: activeProviderId, usage, model, route: activeProvider.route }), limitUsd: () => hardBudget.budgetUsd }); swarm.hasMoneyLimit = () => memberToolBridge.delegateSociety.hasMoneyLimit(); void import("./chat/team-copies-tidy.js").then(({ tidyCopies }) => tidyCopies(io.env ?? process.env)).catch(() => {});
+  const swarm = new SwarmOfChat({ costOf: (usage) => priceChatTurn({ providerId: activeProviderId, usage, model, route: activeProvider.route }), limitUsd: () => hardBudget.budgetUsd }); swarm.hasMoneyLimit = () => memberToolBridge.delegateSociety.hasMoneyLimit(); swarm.isOnThisComputer = () => memberToolBridge.delegateSociety.isOnThisComputer(); void import("./chat/team-copies-tidy.js").then(({ tidyCopies }) => tidyCopies(io.env ?? process.env)).catch(() => {});
   memberToolBridge.delegateSociety.attachSocietyStreamSink((event) => swarm.event(event));
   memberToolBridge.delegateSociety.attachTeamWatchSink((event) => swarm.watch(event));
   const laneReports = new LaneReports((event) => swarm.watch(event), () => tasksBehind()); let tasksBehind = (): Parameters<typeof LaneReports.prototype.began>[0][] => [];
@@ -1742,7 +1742,6 @@ async function runChatCommand(
     json, ...chatReducedRunStopOption(io, isTty, workspaceRoot), // nobody can answer: a reduced directory stops the run at its first command or network tool
     onLifecycleHookAudit: createFolderWarner({ workspaceRoot, env: io.env ?? process.env }, (line) => { beside.say(`omega chat: ${line}\n`); }, (line) => { (io.stderr ?? process.stderr).write(`omega chat: ${line}\n`); }), io: { ...io, getPermissionProfile: promptIo.getPermissionProfile } // skipped .omega/hooks.json entries, once per error set
   });
-  swarm.endsTrue(app.runtime);
   runtimeFlagshipOrgans = flagshipOrgans;
   runtimeForgeEnabled = forgeEnabled;
   runtimePreactionDeny = preactionDeny;
@@ -3928,6 +3927,8 @@ async function runChatCommand(
       writeOut(io, `  ${capturedEpisode.dreamNotice}\n`);
     }
 
+    const ofAgents = json ? undefined : swarm.afterAnswer(content, false); // below the answer; a script finds it on the error channel
+    if (ofAgents !== undefined) { if (person) writeOut(io, `  ${ofAgents}\n`); else (io.stderr ?? process.stderr).write(`omega chat: ${ofAgents}\n`); }
     if (!json) await settleMerge();
     const mergeNotice = formatChatBackgroundMergeReceiptNotice(mergeArtifact);
     if (!json && mergeNotice !== undefined) writeOut(io, `  ${mergeNotice.replaceAll("\n", "\n  ")}\n`);

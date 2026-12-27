@@ -2628,7 +2628,12 @@ export function teamBlock(
   const rest = all.filter((helper) => !chosen.has(helper));
   const air = isLow ? [] : [AIR];
   const [only] = all.length === 1 ? all : [];
-  const others = restWords(board, rest, board.toBegin);
+  // The message is over and so is everybody: nobody comes any more.
+  const isOver = board.endedAt !== undefined && board.toBegin > 0;
+  const others = [
+    ...[restWords(board, rest, isOver ? 0 : board.toBegin)].filter((words) => words !== ""),
+    ...(isOver ? [`${plainNumber(board.toBegin)} not begun`] : []),
+  ].join(", ");
   const more = rest.length === 0 ? others : `and ${plainNumber(rest.length + board.toBegin)} more`;
   return [
     ...(isLow ? [] : [AIR, tableHead(columns)]),

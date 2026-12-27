@@ -34,6 +34,10 @@ export interface SwarmNumbers {
   /** Tasks that nobody has begun and nobody will. */
   readonly notBegun: number;
   readonly isStopped: boolean;
+  /** The message is not answered yet: more agents can come. */
+  readonly goesOn: boolean;
+  /** The person said no to agents, or to more of them. */
+  readonly saidNo: boolean;
   /** The person let only the first ones start, of so many. */
   readonly firstOf?: number;
   /** Omega has made a plan: some of its tasks can be Omega's own, and those are not counted here. */
@@ -57,6 +61,8 @@ export const NOBODY: SwarmNumbers = {
   toCome: 0,
   notBegun: 0,
   isStopped: false,
+  goesOn: false,
+  saidNo: false,
   isPlan: false,
   planPays: false,
 };
@@ -101,6 +107,8 @@ function count(board: TeamBoardModel): SwarmNumbers {
     ...(board.firstOf === undefined ? {} : { firstOf: board.firstOf }),
     isPlan: board.hasPlan,
     isStopped: board.over?.how === "stopped by you",
+    goesOn: board.over === undefined,
+    saidNo: board.saidNo,
     ...(tokens === undefined ? {} : { tokens: tokens.input + tokens.output }),
     ...(tokens?.usd === undefined ? {} : { usd: tokens.usd }),
     planPays: board.planPays,
@@ -156,6 +164,8 @@ export function whyFewer({
   tasks,
   toCome,
   isStopped,
+  goesOn,
+  saidNo,
   isPlan,
   firstOf,
 }: SwarmNumbers): string | undefined {
@@ -169,10 +179,26 @@ export function whyFewer({
     return `${asked}: ${isStopped ? "you stopped it before the others began" : "the others did not begin"}`;
   }
   if (tasks === 0) return agents === 0 ? undefined : asked;
-  if (isPlan) return `${asked}: the plan has work for ${plainNumber(tasks)}`;
+  if (saidNo) return `${asked} and said no to more`;
+  if (isPlan) return `${asked}: the plan has ${countOf(tasks, "task")} for agents`;
+  // Omega can still start others, so this is no reason yet.
+  const now = goesOn ? "up to now " : "";
   return tasks === 1
-    ? `${asked}: the work is one task`
-    : `${asked}: the work was split into ${countOf(tasks, "task")}`;
+    ? `${asked}: ${now}the work is one task`
+    : `${asked}: ${now}the work ${goesOn ? "is" : "was"} split into ${countOf(tasks, "task")}`;
+}
+
+/**
+ * Once the message is answered, for a chat without rows. Agents beside the chat go on: how far they are is untrue a moment
+ * later, so only how many there are is said.
+ */
+export function swarmAfter(numbers: SwarmNumbers): string {
+  const { agents, atWork, waitingForYou, toCome } = numbers;
+  const goOn = atWork + waitingForYou + toCome;
+  if (goOn === 0) return swarmTold(numbers);
+  const all = agents + toCome;
+  const why = whyFewer({ ...numbers, agents: all });
+  return `${goOn === all ? `${countOf(all, AGENT)} ${all === 1 ? "goes" : "go"} on beside this chat.` : `${countOf(all, AGENT)} were given a task, and ${goOn === 1 ? "one goes" : "some go"} on beside this chat.`}${why === undefined ? "" : ` ${why}.`}`;
 }
 
 function costWords({ usd, planPays, tokens }: SwarmNumbers): string | undefined {
@@ -216,6 +242,6 @@ export function swarmForModel(numbers: SwarmNumbers): JsonObject {
     noResult,
     notBegun: toCome + notBegun,
     ...(waitingForYou > 0 ? { waitForThePerson: waitingForYou } : {}),
-    rule: "These are the only numbers of agents you may say. What was asked for, maxMembers, a limit or a budget is not a number of agents.",
+    rule: `These are the only numbers of agents you may say. What was asked for, maxMembers, a limit or a budget is not a number of agents.${numbers.goesOn ? ' Once you start no more, leave out "up to now".' : ""}`,
   };
 }

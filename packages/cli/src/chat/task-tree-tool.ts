@@ -88,7 +88,7 @@ export interface TaskTreePlannerToolInput extends JsonObject {
 }
 
 const COORDINATOR_ID = "agent:omega-chat-coordinator";
-const DEFAULT_MAX_NODES = 8;
+export const DEFAULT_MAX_NODES = 8;
 const VALID_ROLES = new Set<ChatTaskPlanRole>([
   "researcher",
   "coder",

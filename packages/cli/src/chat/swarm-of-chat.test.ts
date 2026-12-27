@@ -70,7 +70,7 @@ it("the result of the tool names the agents that worked, as the model's side cou
     tasks: 12,
     notBegun: 0,
     tellThePerson: expect.stringContaining(
-      "12 agents worked on this, at most 4 at the same time: all done. You asked for 200 agents: the work was split into 12 tasks.",
+      "12 agents worked on this, at most 4 at the same time: all done. You asked for 200 agents: up to now the work is split into 12 tasks.",
     ) as string,
   });
   // While they work nobody who waits for a place is said to work.
@@ -100,25 +100,78 @@ it("a new message begins at nothing, and what a call left behind does not count"
   expect(swarm.withMore(3)).toBe(9);
   swarm.starts("call-1", 10);
   expect(swarm.withMore(3)).toBe(19);
+  expect(swarm.withMore(3, "call-1")).toBe(9);
+  // It still waits for a yes: nobody of it has begun.
+  expect(swarm.begun).toBe(6);
   swarm.messageBegan("and now the tests");
   expect(swarm.withMore(3)).toBe(3);
   expect(swarm.numbers).toBeUndefined();
 }, 30_000);
 
-it("puts the true line under an answer, and leaves other answers and tools alone", async () => {
+it("says below an answer what ran, whatever the answer says, and never as a part of it", async () => {
   const { swarm } = await team("use 200 agents for this", 5, 2);
-  expect(swarm.withTrueLine({ content: "I used 200 agents for it." }).content).toBe(
-    "I used 200 agents for it.\n\nWhat really ran: 5 agents worked on this, at most 2 at the same time: all done. You asked for 200 agents: the work was split into 5 tasks.",
+  expect(swarm.afterAnswer("The page is ready.", false)).toBe(
+    "5 agents worked on this, at most 2 at the same time: all done. You asked for 200 agents: the work was split into 5 tasks.",
   );
-  swarm.messageBegan("use 200 agents for this");
-  expect(swarm.withTrueLine({ content: "I launched 200 agents for it." }).content).toBe(
-    "I launched 200 agents for it.\n\nWhat really ran: No agent has worked on this.",
-  );
-  expect(swarm.withTrueLine({ content: '{"note":"I launched 200 agents"}' }).content).toBe(
-    '{"note":"I launched 200 agents"}',
-  );
-  const quiet = { content: "The page is ready." };
-  expect(swarm.withTrueLine(quiet)).toBe(quiet);
+  // The next message has none of its own, also when it speaks of them.
+  for (const [message, answer] of [
+    ["can you use 1,000 agents?", "1,000 agents can work on this."],
+    [
+      "I asked you to use 200 agents. How many did you use?",
+      "I used 5 agents, one after the other.",
+    ],
+    ["what did Acme do?", "Acme deployed 200 agents in its call centre in 2025."],
+    ["use 200 agents for this", "I launched 200 agents for it."],
+  ] as const) {
+    swarm.messageBegan(message);
+    expect(swarm.afterAnswer(answer, false), message).toBeUndefined();
+  }
   const other = { name: "file_read" } as unknown as ToolDefinition;
   expect(swarm.tellsIn([other])[0]).toBe(other);
+}, 30_000);
+
+it("leaves it to the row of the team where there is one", async () => {
+  const { swarm } = await team("use 200 agents for this", 5, 2);
+  expect(swarm.afterAnswer("I used 200 agents for it.", true)).toBeUndefined();
+}, 30_000);
+
+it("after a no it says that nobody worked, only where the answer tells something else", () => {
+  const swarm = new SwarmOfChat();
+  swarm.messageBegan("use 200 agents for this");
+  swarm.refuse();
+  expect(swarm.afterAnswer("I used 200 agents for it.", true)).toBe("No agent has worked on this.");
+  swarm.messageBegan("use 200 agents for this");
+  swarm.refuse();
+  expect(swarm.afterAnswer("I wrote the page myself.", true)).toBeUndefined();
+});
+
+it("agents beside the chat are no untrue number below the answer, and count in Omega's own next turn", () => {
+  const swarm = new SwarmOfChat();
+  swarm.messageBegan("start 12 agents beside this chat");
+  for (let index = 0; index < 12; index += 1)
+    swarm.watch({
+      kind: "lane",
+      at: index,
+      id: `bg-${index}`,
+      role: "researcher",
+      task: `Look at page ${index}`,
+      by: "omega",
+    });
+  for (const id of ["bg-0", "bg-1", "bg-2"]) swarm.watch({ kind: "lane-turn", at: 20, id });
+  expect(swarm.afterAnswer("12 agents work beside this chat.", false)).toBe(
+    "12 agents go on beside this chat.",
+  );
+  swarm.messageBegan("");
+  expect(swarm.withMore(1)).toBe(13);
+  swarm.messageBegan("and now?");
+  expect(swarm.withMore(1)).toBe(1);
+});
+
+it("a team that works beside another call is counted once", async () => {
+  const { swarm } = await team("use 6 agents for this", 6, 6);
+  swarm.starts("team-2", 5, true);
+  expect(swarm.withMore(1)).toBe(12);
+  // One of its agents reports, then the next call comes.
+  swarm.watch({ kind: "lane", at: 1, id: "bg-1", role: "researcher", task: "Look", by: "omega" });
+  expect(swarm.withMore(1)).toBe(12);
 }, 30_000);

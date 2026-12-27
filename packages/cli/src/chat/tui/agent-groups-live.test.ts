@@ -683,7 +683,7 @@ describe("the numbers of the answer and of the screen", () => {
       all: 24,
       asked: 200,
       atOnce: 32,
-      whyFewer: "You asked for 200 agents: the work was split into 24 tasks",
+      whyFewer: "You asked for 200 agents: up to now the work is split into 24 tasks",
     });
   });
 });

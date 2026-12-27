@@ -4022,7 +4022,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   const deliverSteersToHistory = (deliveries: readonly SteerDeliveryRecord[]): readonly Message[] | undefined => {
     const h = handlers;
     const injected: Message[] = [];
-    if (deliveries.length > 0) personWrote(editReply, structuredEditUndoStack.length);
+    if (deliveries.length > 0) { personWrote(editReply, structuredEditUndoStack.length); swarm.personWrote(deliveries.at(-1)!.steer.text); }
     for (const delivery of deliveries) {
       appendHistory(withChatTurnAuthor(delivery.historyMessage, userId));
       injected.push(asSaidMeanwhile(delivery)); typedInTurn.push(delivery.steer);
@@ -5053,7 +5053,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         };
         delegateSocietyWiring.attachSocietyStreamSink(emitToolSocietyStreamEvent);
         delegateSocietyWiring.attachMemberToolResultSink((event) => emitSocietyMemberToolResult(h, event)); delegateSocietyWiring.attachMoneyLimit(() => tuiHardBudget?.budgetUsd !== undefined); delegateSocietyWiring.attachModelPlace(() => isPatientLocalProvider(liveInnerProvider));
-        const watchTeam: TeamWatch = (event) => h.onTeamWatch?.(event); swarm.hasMoneyLimit = () => delegateSocietyWiring.hasMoneyLimit();
+        const watchTeam: TeamWatch = (event) => h.onTeamWatch?.(event); swarm.hasMoneyLimit = () => delegateSocietyWiring.hasMoneyLimit(); swarm.isOnThisComputer = () => delegateSocietyWiring.isOnThisComputer();
         delegateSocietyWiring.attachTeamWatchSink(watchTeam); const swarmsInLine = new SwarmsInLine(watchTeam); let readsOfTurn: ReturnType<typeof readsOfTurnOf>;
         // Esc/Ctrl-C on the foreground turn must abort a delegated society run too (all member lanes),
         // not just detach the UI. Gated on modelTurnActive: `abort` outlives its turn, so an idle or
@@ -6034,7 +6034,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           };
           omega.app.runtime.tools.register(submissionBroker);
         }
-        bindExecutedVerifierEligibilityGoal = omega.bindExecutedVerifierEligibilityGoal; swarm.endsTrue(omega.app.runtime);
+        bindExecutedVerifierEligibilityGoal = omega.bindExecutedVerifierEligibilityGoal;
         emitLifecycle("runtime.provider-deadline", providerDeadlinePolicy.providerOperationDeadline);
         runtimeFlagshipOrgans = omega.flagshipOrgans;
         runtimeForgeEnabled = omega.forgeEnabled;
@@ -12082,6 +12082,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             // cannot accidentally promote narration or a draft response into the final answer.
             const ownStop = ownStopWords(perTurnTraceSink(liveRuntimeTrace, turnTraceStart, { anchor: turnTraceAnchor, ...(out?.traceId !== undefined ? { traceId: out.traceId } : {}) }).events, out?.traceId);
             h.onMessage({ id: `a-final-${turn}-${createIdentifierSuffix()}`, role: "assistant", text: withOutputTruncationNotice(finalText, out || undefined), ...(ownStop !== undefined ? { ownStop } : {}), ...(saysStillOpen(out || undefined) ? { stillOpen: true as const } : {}), ...settledReasoning() });
+            const ofAgents = swarm.afterAnswer(finalText, true);
+            if (ofAgents !== undefined) h.onMessage({ id: `agents-${turn}-${createIdentifierSuffix()}`, role: "system", text: ofAgents });
             if (out !== undefined) {
               const completionFileReceipt = chatCompletionFileCheck(
                 out,
