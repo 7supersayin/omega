@@ -230,7 +230,6 @@ describe("the last chats on the first screen", () => {
     await vi.waitFor(() => expect(rows().join("\n")).toContain("All steps of this chat"));
     await press(ESC);
     await vi.waitFor(() => expect(rows().join("\n")).toContain("Recent chats"));
-    await wait(60); // what comes in the very moment of an Esc was typed before this could be seen
     await press(DOWN, DOWN);
     await vi.waitFor(() => expect(marked()).toContain("All chats"));
     await press("\r");

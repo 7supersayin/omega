@@ -118,23 +118,20 @@ describe.each(Object.entries(ESCAPES))("an Esc at a question, from %s", (_termin
   it.each(Object.entries(BEHIND))(
     "is all that counts of one read with %s and Enter behind it",
     async (_key, key) => {
-      for (const isKnown of [true, false])
-        for (const enter of ["\r", "\n", `${ESC}[13u`, "\r\r", ""])
-          for (const more of ["", BEHIND.Down, BEHIND.Up]) {
-            const { emitter, heard, toBox, end } = questions(2, isKnown);
-            await send(emitter, [escape + key + more + enter]);
-            await vi.advanceTimersByTimeAsync(1_000);
-            // One more Esc closes the list behind the first one. A question behind it gets no answer.
-            const closes = key === ESC && !isKnown ? [escape, ESC] : [escape];
-            // The beginning of a sequence alone can be a report of the mouse that was cut there: it answers nothing.
-            const isCut = escape === ESC && /^[[\]]$/u.test(key + more + enter);
-            expect(
-              heard.filter((event) => !isCut || event !== ESC + key),
-              JSON.stringify(escape + key + more + enter),
-            ).toEqual(isCut ? [] : closes.map(asHeard));
-            expect(toBox).toEqual([]);
-            end();
-          }
+      for (const enter of ["\r", "\n", `${ESC}[13u`, "\r\r", ""])
+        for (const more of ["", BEHIND.Down, BEHIND.Up]) {
+          const { emitter, heard, toBox, end } = questions(2);
+          await send(emitter, [escape + key + more + enter]);
+          await vi.advanceTimersByTimeAsync(1_000);
+          // The beginning of a sequence alone can be a report of the mouse that was cut there: it answers nothing.
+          const isCut = escape === ESC && /^[[\]]$/u.test(key + more + enter);
+          expect(
+            heard.filter((event) => !isCut || event !== ESC + key),
+            JSON.stringify(escape + key + more + enter),
+          ).toEqual(isCut ? [] : [asHeard(escape)]);
+          expect(toBox).toEqual([]);
+          end();
+        }
     },
   );
 
@@ -331,6 +328,60 @@ it("an Esc of the newer codes that is cut itself is that Esc, wherever it was cu
           expect(heard, JSON.stringify([escape, cut, behind, gapMs])).toEqual([asHeard(escape)]);
           end();
         }
+});
+
+describe("behind an Esc that closes a list", () => {
+  it.each([
+    ["an arrow", BEHIND.Down, [BEHIND.Down]],
+    ["two arrows", BEHIND.Down + BEHIND.Up, [BEHIND.Down, BEHIND.Up]],
+    ["PageDown", BEHIND.PageDown, [BEHIND.PageDown]],
+    ["a digit", "3", ["3"]],
+    ["words", "3 bugs", ["3 bugs"]],
+    ["one more Esc", ESC, [ESC]],
+    ["a click", BEHIND["a click"], []],
+    ["nothing", "", []],
+  ])("%s goes on, and an Enter chooses nothing", async (_name, keys, goOn) => {
+    for (const enter of ["\r", "\n", `${ESC}[13u`, ""])
+      for (const gapMs of [0, 12]) {
+        const { emitter, heard, toBox, end } = questions(2, false);
+        await send(
+          emitter,
+          gapMs === 0 ? [ESC + keys + enter] : [ESC, keys, enter].filter((read) => read !== ""),
+          gapMs,
+        );
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect([...heard, ...toBox], JSON.stringify([keys, enter, gapMs])).toEqual([ESC, ...goOn]);
+        end();
+      }
+  });
+
+  it("nothing goes on to a question that has come meanwhile", async () => {
+    const { emitter, heard, end } = questions(2, false);
+    emitter.emit("input", ESC);
+    const close = questionOnScreen();
+    for (const event of [BEHIND.Down, "1", "\r"]) emitter.emit("input", event);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(heard).toEqual([ESC]);
+    close();
+    end();
+  });
+
+  it("a key that comes while the program is held up is late and not lost", async () => {
+    const { emitter, heard, end } = questions(2, false);
+    const clock = vi.spyOn(performance, "now");
+    let now = 1_000;
+    clock.mockImplementation(() => now);
+    emitter.emit("input", ESC);
+    now += 60; // the wait would be over, and its timer comes late
+    await vi.advanceTimersByTimeAsync(35);
+    emitter.emit("input", BEHIND.Down);
+    for (let turn = 0; turn < 10; turn += 1) {
+      now += 35;
+      await vi.advanceTimersByTimeAsync(35);
+    }
+    expect(heard).toEqual([ESC, BEHIND.Down]);
+    end();
+  });
 });
 
 it("letting the Esc go is no Esc, and does not end the wait behind it", async () => {

@@ -67,9 +67,13 @@ function isCtrlC(part: string): boolean {
 export const isEscKey = (event: string): boolean =>
   regExpTest(/^\u001b(?:\[27(?::\d*)*(?:;\d*(?::[12]?)?(?:;[\d:]*)?)?u|\[27;\d+;27~)?$/u, event);
 
+/** A key that only moves: a mark, a page or the cursor. */
+const MOVES = /^\u001b(?:O[A-DFH]|\[(?:1;\d+(?::[12])?)?[A-DFH]|\[[1-8](?:;\d+(?::[12])?)?~)$/u;
+
 /**
  * What goes on of a part that came behind the Esc. `isAsked`: a question or a list stands there now, `isQuestion`: it is a question.
- * `isText`: a text for the box has begun, so the keys behind it belong to that text.
+ * `isText`: a text for the box has begun, so the keys behind it belong to that text. `isFromList`: the Esc closed a list and no question.
+ * Then a key that moves and what is typed go on, only later, and an Enter still chooses nothing.
  */
 export function goesOn(
   part: string,
@@ -77,14 +81,23 @@ export function goesOn(
     isAsked,
     isQuestion = isAsked,
     isText,
-  }: { readonly isAsked: boolean; readonly isQuestion?: boolean; readonly isText: boolean },
+    isFromList = false,
+  }: {
+    readonly isAsked: boolean;
+    readonly isQuestion?: boolean;
+    readonly isText: boolean;
+    readonly isFromList?: boolean;
+  },
 ): string {
   // One more Esc closes the next list or stops the work, as always. A question that nobody has read gets no answer, a No neither.
   if (isEscKey(part)) return isQuestion ? "" : part;
   // Ctrl+C stops and leaves: it says yes to nothing. The text of a paste is no key anywhere.
   if (isCtrlC(part) || part.startsWith("\u001b[200~") || regExpTest(SAID_BY_TERMINAL, part))
     return part;
+  if (isFromList && !isQuestion && regExpTest(MOVES, part)) return part;
   if (part.startsWith(ESC)) return isText && !isAsked ? part : "";
+  if (isFromList && isAsked && !isQuestion)
+    return part.replace(/[\u0000-\u0002\u0005-\u001f\u007f]+/gu, "");
   if (isAsked) return part.includes("\u0003") ? "\u0003" : "";
   return isText ? part : part.replace(/^[\u0000-\u0002\u0005-\u001f\u007f]+/u, "");
 }

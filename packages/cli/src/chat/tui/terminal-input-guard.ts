@@ -705,21 +705,21 @@ export function installTerminalInputGuard(
   /** An answer of the terminal is on its way, and its end `ESC \\` is no Esc. */
   let isAnswerOpen = false;
   const rowBehindEsc = (): typeof behindEsc => behindEsc; // read after a call that may have begun a new one
-  const waitBehindEsc = (reads: string[], isOpen: boolean, again = MOST_WAITS, since = performance.now()): void => {
+  const waitBehindEsc = (reads: string[], isOpen: boolean, isFromList: boolean, again = MOST_WAITS, since = performance.now()): void => {
     const due = performance.now() + ESC_SPLIT_CHAR_DELAY_MS;
     const timer = setTimeout(() => {
-      if (again > 0 && performance.now() > due + LATE_MS) waitBehindEsc(reads, isOpen, again - 1, since);
-      else endBehindEsc(reads, isOpen);
+      if (again > 0 && performance.now() > due + LATE_MS) waitBehindEsc(reads, isOpen, isFromList, again - 1, since);
+      else endBehindEsc(reads, isOpen, isFromList);
     }, ESC_SPLIT_CHAR_DELAY_MS);
     // Pieces of one row of keys come close behind each other: the wait begins anew with each, for a while.
     const wait = (): void => {
       if (performance.now() - since > LONGEST_ROW_MS) return;
       clearTimeout(timer);
-      waitBehindEsc(reads, isOpen, again, since);
+      waitBehindEsc(reads, isOpen, isFromList, again, since);
     };
     behindEsc = { timer, reads, isOpen, wait };
   };
-  const endBehindEsc = (reads: readonly string[], isOpen: boolean): void => {
+  const endBehindEsc = (reads: readonly string[], isOpen: boolean, isFromList: boolean): void => {
     behindEsc = undefined;
     const text = reads.join("");
     const parts = partsOf(reads).map(asKey).filter((part) => part !== "");
@@ -734,12 +734,13 @@ export function installTerminalInputGuard(
       return;
     }
     if (isOpen) {
+      const isList = !questionIsOnScreen();
       deliver(ESC);
-      return waitBehindEsc([text.slice(1)], false);
+      return waitBehindEsc([text.slice(1)], false, isList);
     }
     let isText = false;
     for (const [at, part] of parts.entries()) {
-      const rest = goesOn(part, { isAsked: guard.isAsked(), isQuestion: questionIsOnScreen(), isText });
+      const rest = goesOn(part, { isAsked: guard.isAsked(), isQuestion: questionIsOnScreen(), isText, isFromList });
       if (rest === "") {
         seen(part); // held down, it is still the same press
         continue;
@@ -763,14 +764,15 @@ export function installTerminalInputGuard(
     if (isEnd) return deliverWhole(read);
     if (guard.paste.isOpen() || !read.startsWith(ESC) || !guard.isAsked()) return deliverWhole(read);
     if (regExpTest(BEGINS_SEQUENCE, read) || isBegun(read)) {
-      waitBehindEsc([read], true);
+      waitBehindEsc([read], true, false);
       return true;
     }
     const isEsc = isEscKey(asKey(read));
     if (!isEsc && !read.startsWith(ESC + ESC) && !(read.length === 2 || regExpTest(/^\u001b.$/u, read))) return deliverWhole(read);
+    const isList = !questionIsOnScreen();
     // With the other signs of the key in it, Ink knows none of these codes.
     const sent = deliver(isEsc && !read.startsWith(`${ESC}[27:`) ? read : ESC);
-    waitBehindEsc(isEsc ? [] : [read.slice(1)], false);
+    waitBehindEsc(isEsc ? [] : [read.slice(1)], false, isList);
     return sent;
   };
   const guardedEmit = function (this: GuardableEmitter, event: string | symbol, ...args: unknown[]): boolean {
