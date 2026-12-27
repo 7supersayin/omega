@@ -15413,7 +15413,8 @@ import { factsOf } from "../made-pages.js";
 import { createTypedFolder } from "../typed-folder.js";
 import { announceTeam, currentHelper, helperAsksModel, untilHelperEnds, type TeamWatch } from "../../society/member-watch.js";
 
-import { teamForming } from "../../society/run-society.js"; import { tellWhereItIs } from "../../society/helper-asks.js"; import { SwarmOfChat } from "../swarm-of-chat.js";
+import { teamForming } from "../../society/run-society.js"; import { tellWhereItIs } from "../../society/helper-asks.js";
+import { SwarmOfChat } from "../swarm-of-chat.js";
 import { maskedTexts, type TeamLogPlace } from "./team-log.js"; import { createBranchShown } from "./branch-shown.js"; import { forgetPrinted, isCommandTool, keepPrinted, takeHeard, takePrinted, type PrintedOutput } from "../printed-output.js"; import { OUTPUT_CHARS_KEPT, liveLines, moreOfIt, outputEnds, type OutputEnds, pause, type WholeOutput, wholeOutput } from "./whole-output.js";
 import { LaneReports, tellPlan } from "./team-lanes.js";
 import { toolOutputSessionDirectory } from "./tool-output-artifacts.js";

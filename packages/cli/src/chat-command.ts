@@ -4292,7 +4292,8 @@ import { requestLedgerFromCalls, type ChatLedgerCall } from "./chat/request-ledg
 import { ModelCallAccount, type ModelCallRecord } from "./chat/model-call-account.js";
 import { priceModelCalls } from "./chat/model-call-cost.js";
 import { createModelCallMeter } from "./chat/model-call-meter.js";
-import { SwarmOfChat } from "./chat/swarm-of-chat.js"; import { LaneReports, tellPlan } from "./chat/tui/team-lanes.js";
+import { SwarmOfChat } from "./chat/swarm-of-chat.js";
+import { LaneReports, tellPlan } from "./chat/tui/team-lanes.js";
 import { ownField } from "./own-fields.js";
 import { normalizeChatEffortMode } from "./chat/operator-effort.js";
 import {
