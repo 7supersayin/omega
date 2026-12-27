@@ -65,7 +65,7 @@ The first row begins with what Omega may do:
 | --- | --- |
 | `asks first` | asks before edits and commands |
 | `asks before commands` | asked first, and you allowed all edits for this chat |
-| `edits without asking` | edits files, in a folder you trust also adds and commits with git, and asks before deletions and most other commands |
+| `edits without asking` | edits files, in a folder you trust it can also add and commit with git, and asks before deletions and most other commands |
 | `only plans` | reads and plans, and changes nothing |
 | `rarely asks` | asks only before a few steps that cannot be undone (`/mode full-access`) |
 

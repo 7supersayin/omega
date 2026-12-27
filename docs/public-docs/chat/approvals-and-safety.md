@@ -132,7 +132,7 @@ The modes and their descriptions: `packages/cli/src/chat/operator-state.ts:28-10
 | Mode | What it does | How you reach it |
 | --- | --- | --- |
 | `default` | High-risk actions ask, except read-only browser steps and approvals you already granted | Every new session |
-| `auto-edit` | File edits in the workspace run, and in a trusted directory with someone at the chat also [local git work that loses nothing](what-a-yes-covers.md#git-commands); deletes and other shell commands still ask | `/mode auto-edit`, or ⇧⇥ |
+| `auto-edit` | File edits in the workspace run, and in a trusted directory with someone at the chat [local git work that loses nothing](what-a-yes-covers.md#git-commands) can run too; deletes and other shell commands still ask | `/mode auto-edit`, or ⇧⇥ |
 | `plan` | Read-only: only tools that declare themselves read-only run, and an MCP, forged or team-written tool's own claim does not count, so the agent reads, searches and proposes | `/mode plan`, or ⇧⇥ |
 | `full-access` | Everything runs without a card, except `rm` in a confined shell and a git command that can lose work, such as `git clean -f` or `git branch -D`, which ask when someone can answer (a headless run goes on without asking), and a line that cannot be fully checked, which asks and is refused when nobody can answer | `/mode full-access`, or `--dangerously-allow-all-tools`, which prints a warning at launch |
 
