@@ -18,6 +18,10 @@ const NAMES_A_FILE = [
   "targetPath",
   "destination",
 ];
+/** The chat waits meanwhile, and a script in a command can have thousands of words. Behind these limits the warning stays. */
+const MOST_LOOKS = 200;
+const MOST_WORDS = 500;
+const LONGEST_TEXT = 20_000;
 /** What stands around a path in a command. */
 const AROUND_A_PATH = /[\s'"`=:;,()<>|&]+/u;
 
@@ -36,27 +40,23 @@ export function fileCheckLines(
 ): readonly string[] {
   const lines = check.notice?.split("\n") ?? [];
   if (check.unchecked.length === 0) return lines;
-  const worked = new Set(turn.results.filter(wentThrough).map(({ id }) => id));
-  const named = turn.calls
-    .filter(({ id }) => id !== undefined && worked.has(id))
-    .flatMap((call) => {
-      const given = ownField(call, "arguments");
-      return hasFields(given) ? NAMES_A_FILE.map((key) => ownField(given, key) as unknown) : [];
-    })
-    .flatMap((text) => (typeof text === "string" ? text.split(AROUND_A_PATH) : []))
-    .concat(check.written)
-    .map(slashed);
+  const written = check.written.map(slashed);
+  const words = wordsOf(turn);
+  let looks = MOST_LOOKS;
+  const isThere = (file: string): boolean => looks > 0 && (looks--, nonEmptyRegularFile(file));
   const open = check.unchecked.filter((file) => {
-    if (nonEmptyRegularFile(file)) return false;
     const asNamed = slashed(path.relative(workspaceRoot, file));
+    if (written.some((one) => one.endsWith(`/${asNamed}`)) || nonEmptyRegularFile(file))
+      return false;
     // Named is not enough: a command also names a file that it looked for in vain, or removed.
-    return !named.some((one) => {
+    return !words.some((one) => {
+      if (looks === 0) return false;
       const place = path.resolve(workspaceRoot, one.replace(/^~(?=\/|$)/u, homedir()));
       const inside = path.relative(workspaceRoot, place);
       if (inside.startsWith("..") || path.isAbsolute(inside)) return false;
       return (
-        (`/${slashed(place)}`.endsWith(`/${asNamed}`) && nonEmptyRegularFile(place)) ||
-        nonEmptyRegularFile(path.join(place, asNamed))
+        (`/${slashed(place)}`.endsWith(`/${asNamed}`) && isThere(place)) ||
+        isThere(path.join(place, asNamed))
       );
     });
   });
@@ -69,6 +69,33 @@ export function fileCheckLines(
           `File check could not complete: ${printableNames(open.map((file) => path.relative(workspaceRoot, file)))}`,
         ]),
   ];
+}
+
+/** The words of the calls that went through, each once and those of the newest call first: what was just worked on counts most. */
+function wordsOf({ calls, results }: Parameters<typeof fileCheckLines>[2]): readonly string[] {
+  const worked = new Set(results.filter(wentThrough).map(({ id }) => id));
+  const words = new Set<string>();
+  for (const call of [...calls].reverse()) {
+    if (call.id === undefined || !worked.has(call.id)) continue;
+    const given = ownField(call, "arguments");
+    if (!hasFields(given)) continue;
+    for (const key of NAMES_A_FILE) {
+      const text = ownField(given, key) as unknown;
+      if (typeof text !== "string") continue;
+      for (const word of withoutHereText(text.slice(0, LONGEST_TEXT)).split(AROUND_A_PATH)) {
+        if (word !== "") words.add(slashed(word));
+        if (words.size >= MOST_WORDS) return [...words];
+      }
+    }
+  }
+  return [...words];
+}
+
+/** Behind `<<EOF` stands what is written, and not the names of files: it is left out from the next line on. */
+function withoutHereText(command: string): string {
+  const here = /<<-?\s*['"\\]?\w/u.exec(command);
+  const end = here === null ? -1 : command.indexOf("\n", here.index);
+  return end === -1 ? command : command.slice(0, end);
 }
 
 const slashed = (file: string): string => file.replaceAll("\\", "/");

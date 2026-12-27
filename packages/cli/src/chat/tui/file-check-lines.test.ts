@@ -65,6 +65,26 @@ describe("what the chat says of the files that an answer names", () => {
     ]);
   });
 
+  it("looks at the newest call first, and at what is written into a file not at all", () => {
+    const old = Array.from({ length: 30 }, (_, i) =>
+      shell(`echo ${Array.from({ length: 40 }, (_, k) => `old${i}x${k}`).join(" ")}`),
+    );
+    const work = "cd shop && sed -i 's|a|b|' src/price.js";
+    expect(lines(["src/price.js"], [...old, shell(work)])).toEqual([]);
+    const text = Array.from({ length: 900 }, (_, i) => `line${i}`).join("\n");
+    expect(
+      lines(["src/price.js"], [shell(work), shell(`cat > notes.md <<'EOF'\n${text}\nEOF`)]),
+    ).toEqual([]);
+  });
+
+  it("does not take long for a turn with very long commands", () => {
+    const words = Array.from({ length: 20_000 }, (_, i) => `word${i}`).join(" ");
+    const calls = Array.from({ length: 200 }, () => shell(`cd shop && echo ${words}`));
+    const began = performance.now();
+    expect(lines(["src/new.js", "src/other.js"], calls)).toHaveLength(1);
+    expect(performance.now() - began).toBeLessThan(400);
+  });
+
   it("stands a call whose arguments nobody kept", () => {
     const check = chatCompletionFileCheck(
       {
