@@ -321,7 +321,7 @@ import {
   responseScopeFidelityRevisionInstruction,
 } from "../response-scope-fidelity.js";
 import { withHostMemoryWrites, withMaskedMemoryWrites } from "../memory-masked-notice.js"; import { takeToolSecretNotice } from "../tool-secret-notice.js";
-import { personWrote } from "../undo-once.js"; import { howFilesAreLeft } from "../undo-plan.js"; import { beginReply, undoKeeps } from "../edit-history-recorder.js"; import { describeEditStep, named, stepEditHistory } from "../edit-history-step.js"; import { UNDO_PLAN_CHANGED, isSameUndoPlan, isSaidWithFiles, nameOfPassed, notesOnCommands, notesOnPassed, onOneLine, planUndo, type UndoPlan } from "../undo-plan.js"; import { PassedMessages } from "../passed-messages.js"; import { takeHelperNotice } from "../helper-notice.js"; import { leftOutOfFacts, leftOutOfTurn, savedLine, savedInTurn } from "./left-out-of-memory.js";
+import { personWrote } from "../undo-once.js"; import { howFilesAreLeft } from "../undo-plan.js"; import { beginReply, undoKeeps } from "../edit-history-recorder.js"; import { describeEditStep, fileUndoState, named, stepEditHistory, stepSingleFile } from "../edit-history-step.js"; import { UNDO_PLAN_CHANGED, isSameUndoPlan, isSaidWithFiles, nameOfPassed, notesOnCommands, notesOnPassed, onOneLine, planUndo, type UndoPlan } from "../undo-plan.js"; import { PassedMessages } from "../passed-messages.js"; import { takeHelperNotice } from "../helper-notice.js"; import { leftOutOfFacts, leftOutOfTurn, savedLine, savedInTurn } from "./left-out-of-memory.js";
 import { SchedulerService, nextFireOf, scheduledLineRefusal, scheduledPromptRefusal, scheduledWorkflowLine, waitingWorkflowNotice, waitsForItsWorkflow, type ScheduledTask, type ScheduledWorkflowTarget, type ScheduleTrigger } from "../scheduler.js";
 import { resolvesToSavedWorkflow } from "../saved-workflow-lane.js";
 import { setMcpSecret } from "../mcp-secrets.js";
@@ -14274,6 +14274,30 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       for (const entry of byShell) entry.named = true;
       if (step.written.length + step.removed.length > 0) passedMessages.tellFrom(step.reply?.nth ?? 0);
       say(onOneLine([describeEditStep("undo", step, plan !== undefined), ...(plan !== undefined ? [] : [...passed, ...notesOnCommands(step, byShell.flatMap((entry) => entry.paths))])].join(" · ")));
+    },
+    undoFile(filePath: string, force = false) {
+      const step = stepSingleFile("undo", { undoStack: structuredEditUndoStack, redoStack: structuredEditRedoStack }, options.workspaceRoot, filePath, force);
+      if (step === undefined) return { ok: false, note: `No undoable edit found for ${filePath}.` };
+      const doneCount = step.written.length + step.removed.length;
+      if (doneCount > 0) {
+        if (noteTakenBack(history, "undo", [...step.written, ...step.removed])) void queueTranscriptSave();
+        return { ok: true, note: onOneLine(describeEditStep("undo", step, true)) };
+      }
+      const needsForce = step.left.some((entry) => entry.force);
+      return { ok: false, needsForce, note: onOneLine(describeEditStep("undo", step)) };
+    },
+    redoFile(filePath: string) {
+      const step = stepSingleFile("redo", { undoStack: structuredEditUndoStack, redoStack: structuredEditRedoStack }, options.workspaceRoot, filePath, false);
+      if (step === undefined) return { ok: false, note: `No undone edit found for ${filePath}.` };
+      const doneCount = step.written.length + step.removed.length;
+      if (doneCount > 0) {
+        if (noteTakenBack(history, "redo", [...step.written, ...step.removed])) void queueTranscriptSave();
+        return { ok: true, note: onOneLine(describeEditStep("redo", step, true)) };
+      }
+      return { ok: false, note: onOneLine(describeEditStep("redo", step)) };
+    },
+    canUndoFile(filePath: string) {
+      return fileUndoState({ undoStack: structuredEditUndoStack, redoStack: structuredEditRedoStack }, options.workspaceRoot, filePath);
     },
     redoEdits(force = false) {
       const say = (text: string): void => handlers?.onMessage({ id: `redo-${createIdentifierSuffix()}`, role: "system", text });

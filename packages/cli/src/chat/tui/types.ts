@@ -814,6 +814,12 @@ export interface ChatTuiController {
   undoPlan?(): UndoPlan | undefined;
   /** UI-G1 — `/undo`: takes back the file changes of the last message. `plan`: what the person said yes to; when it is no longer so, nothing changes. */
   undoEdits?(force?: boolean, plan?: UndoPlan): void;
+  /** Selectively undo a single changed file while keeping all other edited files intact. */
+  undoFile?(filePath: string, force?: boolean): { readonly ok: boolean; readonly note: string; readonly needsForce?: boolean };
+  /** Re-apply a single previously undone file. */
+  redoFile?(filePath: string): { readonly ok: boolean; readonly note: string };
+  /** Whether a file currently has an entry to undo or redo in this chat's edit history. */
+  canUndoFile?(filePath: string): "undo" | "redo" | undefined;
   /** UI-G1 — `/redo`: re-apply the last undone turn's file edits. */
   redoEdits?(force?: boolean): void;
   /**

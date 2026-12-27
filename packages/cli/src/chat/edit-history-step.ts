@@ -24,6 +24,7 @@ import {
   keptCopyNote,
   landsInWorkspace,
 } from "./edit-undo-copy.js";
+import { computeLineDiff } from "./edit-diff.js";
 import { changePinned, NotChanged } from "./pinned-file.js";
 import type { ChatEditDelta, ChatEditReply, ChatEditSide } from "./types.js";
 
@@ -67,6 +68,27 @@ interface StepOptions {
   readonly workspaceRoot: string;
   readonly wholeReply: boolean;
   readonly force: boolean;
+  /** Optional path filter: when set, undo/redo ONLY the file group(s) matching these paths, leaving all other files intact. */
+  readonly paths?: readonly string[] | undefined;
+}
+
+/** One undoable file (or move pair) in a reply, ready for per-file inspection and selective `/undo`. */
+export interface UndoFileItem {
+  /** Workspace-relative display name (or `old → new` for moves). */
+  readonly path: string;
+  /** Canonical display paths in this atomic group (2 for moves, 1 otherwise). */
+  readonly paths: readonly string[];
+  readonly kind: "changed" | "new" | "deleted" | "moved";
+  readonly added: number;
+  readonly removed: number;
+  /** Compact unified diff preview of what Omega changed in this file. */
+  readonly diff: string;
+  /** Present when this file cannot be cleanly undone without `--force` (or cannot be undone at all). */
+  readonly conflict?: {
+    readonly why: string;
+    readonly force: boolean;
+    readonly gone: boolean;
+  };
 }
 
 /** What /undo would take back now, all of one answer. Nothing changes. */
@@ -118,6 +140,30 @@ export function stepEditHistory(
 }
 
 /** `later`: the changes that stay on their stack, on top of it. */
+/** Match a target path passed by a user or UI against an edit side (accepts relative, `./`, or absolute paths). */
+function matchesTargetPath(workspaceRoot: string, side: ChatEditSide, targets: ReadonlySet<string>): boolean {
+  const abs = path.normalize(fileOf(workspaceRoot, side));
+  if (targets.has(abs)) return true;
+  const shown = shownName(workspaceRoot, side).replace(/^\.\//u, "");
+  return targets.has(shown);
+}
+
+function buildTargetSet(workspaceRoot: string, paths: readonly string[]): Set<string> {
+  const out = new Set<string>();
+  for (const raw of paths) {
+    const trimmed = raw.trim();
+    if (trimmed === "") continue;
+    // Support `old → new` display strings by indexing both ends cleanly.
+    for (const part of trimmed.split(" → ")) {
+      const clean = part.trim().replace(/^\.\//u, "");
+      if (clean === "") continue;
+      out.add(clean);
+      out.add(path.normalize(path.resolve(workspaceRoot, clean)));
+    }
+  }
+  return out;
+}
+
 function stepOnce(
   command: "undo" | "redo",
   history: Pick<ChatEditHistory, "undoStack" | "redoStack">,
@@ -128,8 +174,35 @@ function stepOnce(
     command === "undo"
       ? [history.undoStack, history.redoStack]
       : [history.redoStack, history.undoStack];
-  const reply = source.at(-1)?.reply;
   if (source.length === 0) return { step: undefined, later: [] };
+
+  const targets =
+    options.paths !== undefined && options.paths.length > 0
+      ? buildTargetSet(options.workspaceRoot, options.paths)
+      : undefined;
+
+  // When targeting specific file(s), locate the newest reply on `source` that touched them
+  // while leaving any newer unrelated replies untouched in `afterReply`.
+  let endIndex = source.length;
+  if (targets !== undefined) {
+    let found = -1;
+    for (let i = source.length - 1; i >= 0; i -= 1) {
+      if (sidesOf(source[i]!).some((side) => matchesTargetPath(options.workspaceRoot, side, targets))) {
+        found = i;
+        break;
+      }
+    }
+    if (found < 0) return { step: undefined, later: [] };
+    const matchedReply = source[found]!.reply;
+    // Advance endIndex to the end of `matchedReply` so the full reply is grouped atomically.
+    endIndex = found + 1;
+    while (options.wholeReply && matchedReply !== undefined && endIndex < source.length && source[endIndex]?.reply === matchedReply) {
+      endIndex += 1;
+    }
+  }
+
+  const afterReply = endIndex < source.length ? source.splice(endIndex) : [];
+  const reply = source.at(-1)?.reply;
   let count = 1;
   while (options.wholeReply && reply !== undefined && source.at(-1 - count)?.reply === reply)
     count += 1;
@@ -141,7 +214,15 @@ function stepOnce(
   const kinds = { changed: 0, new: 0, deleted: 0, moved: 0 };
   const done = new Set<ChatEditDelta>();
   const retry = new Set<ChatEditDelta>();
+  const untouched = new Set<ChatEditDelta>();
   for (const group of groupsOfOneFile(edits, options.workspaceRoot)) {
+    if (
+      targets !== undefined &&
+      !group.some((edit) => sidesOf(edit).some((side) => matchesTargetPath(options.workspaceRoot, side, targets)))
+    ) {
+      for (const edit of group) untouched.add(edit);
+      continue;
+    }
     const outcome = stepGroup(command, group, options, dryRun);
     if ("left" in outcome) {
       step.left.push(outcome.left);
@@ -159,8 +240,183 @@ function stepOnce(
   }
   target.push(...edits.filter((edit) => done.has(edit)));
   const later = edits.filter((edit) => retry.has(edit)).reverse();
-  source.push(...later);
+  const kept = edits.filter((edit) => untouched.has(edit)).reverse();
+  // Preserve chronological order on `source`: untouched files from this reply + retriable ones + newer replies.
+  source.push(...kept, ...later, ...afterReply);
   return { step: { ...step, reply, kinds }, later };
+}
+
+/** Undo or redo a single file (or move pair) cleanly without disturbing any other edited files. */
+export const stepSingleFile = (
+  command: "undo" | "redo",
+  history: Pick<ChatEditHistory, "undoStack" | "redoStack">,
+  workspaceRoot: string,
+  filePath: string,
+  force = false,
+): EditStep | undefined =>
+  stepEditHistory(command, history, { workspaceRoot, wholeReply: true, force, paths: [filePath] });
+
+/** Whether `filePath` currently has an entry available to undo or redo. */
+export function fileUndoState(
+  history: Pick<ChatEditHistory, "undoStack" | "redoStack">,
+  workspaceRoot: string,
+  filePath: string,
+): "undo" | "redo" | undefined {
+  const targets = buildTargetSet(workspaceRoot, [filePath]);
+  if (targets.size === 0) return undefined;
+  const hasIn = (stack: readonly ChatEditDelta[]): boolean =>
+    stack.some((edit) => sidesOf(edit).some((side) => matchesTargetPath(workspaceRoot, side, targets)));
+  if (hasIn(history.undoStack)) return "undo";
+  if (hasIn(history.redoStack)) return "redo";
+  return undefined;
+}
+
+const PREVIEW_MAX_LINES = 60;
+
+/** Compact unified diff preview for one file group's before→after change (bounded for fast rendering). */
+function buildGroupDiff(
+  displayPath: string,
+  before: Content,
+  after: Content,
+  kind: UndoFileItem["kind"],
+  oldPath?: string,
+): { readonly diff: string; readonly added: number; readonly removed: number } {
+  const isBinary =
+    (before.bytes !== null && typeof before.bytes !== "string") ||
+    (after.bytes !== null && typeof after.bytes !== "string");
+  if (isBinary) {
+    return {
+      diff: `diff --git a/${displayPath} b/${displayPath}\nBinary files a/${displayPath} and b/${displayPath} differ\n`,
+      added: 0,
+      removed: 0,
+    };
+  }
+  const beforeText = (before.bytes as string | null) ?? "";
+  const afterText = (after.bytes as string | null) ?? "";
+  const header =
+    kind === "moved" && oldPath !== undefined
+      ? [
+          `diff --git a/${oldPath} b/${displayPath}`,
+          `rename from ${oldPath}`,
+          `rename to ${displayPath}`,
+          `--- a/${oldPath}`,
+          `+++ b/${displayPath}`,
+        ]
+      : kind === "new"
+        ? [
+            `diff --git a/${displayPath} b/${displayPath}`,
+            "new file mode 100644",
+            "--- /dev/null",
+            `+++ b/${displayPath}`,
+          ]
+        : kind === "deleted"
+          ? [
+              `diff --git a/${displayPath} b/${displayPath}`,
+              "deleted file mode 100644",
+              `--- a/${displayPath}`,
+              "+++ /dev/null",
+            ]
+          : [
+              `diff --git a/${displayPath} b/${displayPath}`,
+              `--- a/${displayPath}`,
+              `+++ b/${displayPath}`,
+            ];
+  if (beforeText === afterText) {
+    return { diff: `${header.join("\n")}\n`, added: 0, removed: 0 };
+  }
+  const { removed, added } = computeLineDiff(beforeText, afterText);
+  const oldLines = beforeText.length > 0 ? beforeText.split("\n") : [];
+  const newLines = afterText.length > 0 ? afterText.split("\n") : [];
+  // Find first differing line for accurate hunk start line numbers.
+  let prefix = 0;
+  const minLen = Math.min(oldLines.length, newLines.length);
+  while (prefix < minLen && oldLines[prefix] === newLines[prefix]) prefix += 1;
+  const ctxStart = Math.max(0, prefix - 2);
+  const ctxBefore = oldLines.slice(ctxStart, prefix);
+  const ctxAfterStart = prefix + removed.length;
+  const ctxAfter = oldLines.slice(ctxAfterStart, Math.min(oldLines.length, ctxAfterStart + 2));
+  const hunkLines = [
+    ...ctxBefore.map((l) => ` ${l}`),
+    ...removed.slice(0, PREVIEW_MAX_LINES).map((l) => `-${l}`),
+    ...added.slice(0, PREVIEW_MAX_LINES).map((l) => `+${l}`),
+    ...ctxAfter.map((l) => ` ${l}`),
+  ];
+  const oldStart = oldLines.length === 0 ? 0 : ctxStart + 1;
+  const newStart = newLines.length === 0 ? 0 : ctxStart + 1;
+  const oldCount = ctxBefore.length + removed.length + ctxAfter.length;
+  const newCount = ctxBefore.length + added.length + ctxAfter.length;
+  const hunk = `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`;
+  return {
+    diff: [...header, hunk, ...hunkLines, ""].join("\n"),
+    added: added.length,
+    removed: removed.length,
+  };
+}
+
+/**
+ * Inspects every file changed in the top undoable reply (dry-run, zero disk mutation) so `/undo`
+ * can present a scannable per-file selector with live diff previews and conflict indicators.
+ */
+export function listUndoFiles(
+  history: Pick<ChatEditHistory, "undoStack">,
+  workspaceRoot: string,
+): readonly UndoFileItem[] {
+  const source = history.undoStack;
+  if (source.length === 0) return [];
+  const reply = source.at(-1)?.reply;
+  let count = 1;
+  while (reply !== undefined && source.at(-1 - count)?.reply === reply) count += 1;
+  const edits = source.slice(-count).reverse();
+  const items: UndoFileItem[] = [];
+  for (const group of groupsOfOneFile(edits, workspaceRoot)) {
+    const tracks = new Map<string, { readonly path: string; readonly first: Content; last: Content }>();
+    for (const side of group.flatMap(sidesOf)) {
+      const file = fileOf(workspaceRoot, side);
+      const from = contentOf(side, true);
+      const to = contentOf(side, false);
+      const existing = tracks.get(file);
+      if (existing === undefined) {
+        tracks.set(file, { path: shownName(workspaceRoot, side), first: from, last: to });
+      } else {
+        existing.last = to;
+      }
+    }
+    const list = [...tracks.values()];
+    if (list.length === 0) continue;
+    const kinds = kindsOf(list.map((t) => [t.last, t.first]));
+    const kind: UndoFileItem["kind"] =
+      kinds.moved > 0 ? "moved" : kinds.new > 0 ? "new" : kinds.deleted > 0 ? "deleted" : "changed";
+    const fromTrack = list.find((t) => t.last.bytes !== null && t.first.bytes === null);
+    const toTrack = list.find((t) => t.first.bytes !== null) ?? list[0]!;
+    const displayPath =
+      kind === "moved" && fromTrack !== undefined && fromTrack.path !== toTrack.path
+        ? `${fromTrack.path} → ${toTrack.path}`
+        : toTrack.path;
+    const beforeContent = kind === "moved" && fromTrack !== undefined ? fromTrack.last : toTrack.last;
+    const afterContent = toTrack.first;
+    const { diff, added, removed } = buildGroupDiff(
+      toTrack.path,
+      beforeContent,
+      afterContent,
+      kind,
+      fromTrack?.path,
+    );
+    const outcome = stepGroup("undo", group, { workspaceRoot, wholeReply: true, force: false }, true);
+    const conflict =
+      "left" in outcome
+        ? { why: outcome.left.why, force: outcome.left.force, gone: outcome.left.gone }
+        : undefined;
+    items.push({
+      path: displayPath,
+      paths: list.map((t) => t.path),
+      kind,
+      added,
+      removed,
+      diff,
+      ...(conflict !== undefined ? { conflict } : {}),
+    });
+  }
+  return items;
 }
 
 /** The changes in groups, each with all changes to its files; a move ties its two files together. */

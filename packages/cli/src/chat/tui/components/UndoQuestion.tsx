@@ -1,12 +1,23 @@
 import { Box, Text } from "ink";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { answerInWords, mayBecomeAnswer } from "../../answer-words.js";
+import type { UndoFileItem } from "../../edit-history-step.js";
+import { nameOnScreen } from "../../terminal-text-sanitizer.js";
 import type { UndoPlan } from "../../undo-plan.js";
+import { changedFiles, diffRows, plainRows } from "../diff-rows.js";
+import { useLiveState } from "../live-state.js";
+import { usePickerInput } from "../picker-input.js";
+import { cells, count, plural } from "../step-words.js";
 import { rolesOf } from "../theme.js";
 import type { WithTheme } from "../types.js";
 import { ENTER_KEY } from "../consent-gesture.js";
-import { keyArrivedNotice, keyNotUsedNotice } from "./approval-keys.js";
 import { wrapWords } from "./approval-card-text.js";
+import { keyArrivedNotice, keyNotUsedNotice } from "./approval-keys.js";
+import { Counts } from "./ChangedLine.js";
+import { ChoiceHint } from "./choice-hint.js";
+import { DiffLines } from "./DiffView.js";
+import { insideFrame, ListFrame, ListRow } from "./ListFrame.js";
+import { truncatePathMiddle } from "./SlashMenu.js";
 import { cardWordsWidth } from "./surface/card-words.js";
 import { choiceIndent, ChoiceRow } from "./surface/ChoiceRow.js";
 import { HintRow } from "./surface/index.js";
@@ -14,17 +25,27 @@ import { Answers, QuestionCard } from "./surface/QuestionCard.js";
 import { useQuestionKeys } from "./use-question-keys.js";
 import { usePaintAtOnce } from "./use-shown-ms.js";
 
-/** `anyway`: also the files that changed since. `message`: no answer, the person began a message. */
-export type UndoAnswer = "take" | "anyway" | "leave" | "message";
-type Choice = Exclude<UndoAnswer, "message">;
+/** `anyway`: also the files that changed since. `message`: no answer, the person began a message. `picked`: user selectively undid individual files. */
+export type UndoAnswer = "take" | "anyway" | "leave" | "message" | "picked";
+type Choice = "take" | "anyway" | "leave" | "pick";
+
+export interface UndoFileActionResult {
+  readonly ok: boolean;
+  readonly note: string;
+  readonly needsForce?: boolean;
+}
 
 export interface UndoQuestionProps extends WithTheme {
   readonly plan: UndoPlan;
-  readonly onAnswer: (answer: UndoAnswer) => void;
+  readonly onAnswer: (answer: UndoAnswer, undoneFiles?: readonly string[]) => void;
   /** Anything but an answer is the start of a message: nothing is taken back, and the message box gets it. */
   readonly onStrayInput: (text: string) => void;
   /** What stands in the message box. */
   readonly draft: () => string;
+  /** Selectively undo a single file from the current undo plan. When provided for 2+ files, enables "Choose specific files". */
+  readonly onUndoFile?: ((filePath: string, force: boolean) => UndoFileActionResult) | undefined;
+  /** Bring back a file that was just undone inside the per-file picker. */
+  readonly onRedoFile?: ((filePath: string) => UndoFileActionResult) | undefined;
   /** Of the window; without them the terminal is asked. */
   readonly columns?: number;
   readonly rows?: number;
@@ -33,25 +54,49 @@ export interface UndoQuestionProps extends WithTheme {
 const HINT = "Enter chooses · Esc no";
 
 /**
- * From the top down, in the order of every question: yes, no, and below them the yes that takes back more. Without a plain
- * yes `anyway` is a whole answer: `yes (a copy is kept)`.
+ * From the top down, in the order of every question: yes, no, and below them the yes that takes back more,
+ * followed by per-file selection when 2+ files can be inspected individually.
  */
-const choicesOf = ({ takes, anyway }: UndoPlan): readonly (readonly [Choice, string])[] => {
+const choicesOf = (
+  { takes, anyway, files }: UndoPlan,
+  canPick: boolean,
+): readonly (readonly [Choice, string])[] => {
   const no = ["leave", "No"] as const;
-  if (anyway === undefined) return takes ? [["take", "Yes"], no] : [no];
+  const pick =
+    canPick && files !== undefined && files.length >= 2
+      ? ([["pick", `Choose specific files (${files.length})`]] as const)
+      : ([] as const);
+  if (anyway === undefined) return takes ? [["take", "Yes"], no, ...pick] : [no, ...pick];
   return takes
-    ? [["take", "Yes"], no, ["anyway", `Yes, ${anyway}`]]
-    : [["anyway", `Y${anyway.slice(1)}`], no];
+    ? [["take", "Yes"], no, ["anyway", `Yes, ${anyway}`], ...pick]
+    : [["anyway", `Y${anyway.slice(1)}`], no, ...pick];
 };
 
 /**
- * The question before /undo: what it takes back, what stays as it is, and the choices below each other. "Yes" is marked,
- * because /redo brings the files back; files that changed since are only taken by a choice of the person. "No" is marked when
- * it passes over a newer message whose commands did something: the person may have meant that one. Its keys follow
- * the rules of every question (consent-gesture.ts). Only a message that begins here closes it at once: nothing is lost by
- * that, and the box has the text.
+ * The question before /undo: undo the whole batch, keep everything, or inspect changed files one by one
+ * with live compact diff previews and selective per-file undo/redo using only Up, Down, Enter, and Esc.
  */
-export function UndoQuestion({
+export function UndoQuestion(props: UndoQuestionProps) {
+  const [picking, setPicking] = useState(false);
+  const files = props.plan.files;
+  if (picking && files !== undefined && files.length > 0 && props.onUndoFile !== undefined) {
+    return (
+      <UndoFilePicker
+        theme={props.theme}
+        files={files}
+        columns={props.columns ?? 80}
+        rows={props.rows ?? 24}
+        onUndoFile={props.onUndoFile}
+        onRedoFile={props.onRedoFile}
+        onBack={() => setPicking(false)}
+        onDone={(undone) => props.onAnswer("picked", undone)}
+      />
+    );
+  }
+  return <UndoAsk {...props} onPick={() => setPicking(true)} />;
+}
+
+function UndoAsk({
   theme,
   plan,
   columns = 80,
@@ -59,8 +104,10 @@ export function UndoQuestion({
   onAnswer,
   onStrayInput,
   draft,
-}: UndoQuestionProps) {
-  const choices = choicesOf(plan);
+  onUndoFile,
+  onPick,
+}: UndoQuestionProps & { readonly onPick: () => void }) {
+  const choices = choicesOf(plan, onUndoFile !== undefined);
   const yes: Choice = plan.takes ? "take" : "anyway";
   const [mark, setMark] = useState<Choice>(
     plan.takes && plan.passesOver !== true ? "take" : "leave",
@@ -84,8 +131,12 @@ export function UndoQuestion({
     const text = choices.find(([one]) => one === choice)?.[1] ?? "";
     return `${text.charAt(0).toLowerCase()}${text.slice(1)}`;
   };
-  const answer = (what: UndoAnswer): true => {
+  const answer = (what: Choice | "message"): true => {
     clock.answered();
+    if (what === "pick") {
+      onPick();
+      return true;
+    }
     onAnswer(what);
     return true;
   };
@@ -174,14 +225,14 @@ export function UndoQuestion({
         ))}
         <Box flexDirection="column" marginTop={plan.notes.length > 0 || !roles.hasSurfaces ? 1 : 0}>
           <Answers theme={theme}>
-          {choices.map(([choice, text]) => (
-            <ChoiceRow
-              key={choice}
-              theme={theme}
-              rows={wrapWords(text, wide - choiceIndent(columns))}
-              isMarked={choice === marked}
-            />
-          ))}
+            {choices.map(([choice, text]) => (
+              <ChoiceRow
+                key={choice}
+                theme={theme}
+                rows={wrapWords(text, wide - choiceIndent(columns))}
+                isMarked={choice === marked}
+              />
+            ))}
           </Answers>
         </Box>
         <Box flexDirection="column" marginTop={1}>
@@ -194,5 +245,220 @@ export function UndoQuestion({
         </Box>
       </QuestionCard>
     </Box>
+  );
+}
+
+/**
+ * Interactive per-file `/undo` selector: Up/Down moves across changed files with a live compact diff preview
+ * underneath; Enter undoes the highlighted file (or brings it back if already undone); Esc goes back cleanly.
+ */
+function UndoFilePicker({
+  theme,
+  files,
+  columns,
+  rows,
+  onUndoFile,
+  onRedoFile,
+  onBack,
+  onDone,
+}: WithTheme & {
+  readonly files: readonly UndoFileItem[];
+  readonly columns: number;
+  readonly rows: number;
+  readonly onUndoFile: (filePath: string, force: boolean) => UndoFileActionResult;
+  readonly onRedoFile?: ((filePath: string) => UndoFileActionResult) | undefined;
+  readonly onBack: () => void;
+  readonly onDone: (undoneFiles: readonly string[]) => void;
+}) {
+  const [at, setAt, liveAt] = useLiveState(0);
+  const [undone, setUndone] = useState<readonly string[]>([]);
+  const undoneRef = useRef(undone);
+  undoneRef.current = undone;
+  const [note, setNote] = useState<string | undefined>(undefined);
+  /** Inline 2-choice confirm when a file changed since Omega edited it (`No, keep it` marked by default). */
+  const [confirmForce, setConfirmForce] = useState<
+    { readonly file: UndoFileItem; readonly markYes: boolean } | undefined
+  >(undefined);
+  const confirmRef = useRef(confirmForce);
+  confirmRef.current = confirmForce;
+
+  const width = insideFrame(columns);
+  const cardRows = Math.max(10, rows - 6);
+  const listRows = Math.min(files.length, Math.max(2, Math.min(7, Math.floor(cardRows / 2))));
+  const previewRows = Math.max(2, Math.min(8, cardRows - listRows - 5));
+  const selected = files[at]!;
+  const isSelectedUndone = undone.includes(selected.path);
+
+  const preview = useMemo(() => {
+    const parsed = changedFiles(selected.diff);
+    return parsed.length > 0 ? plainRows(diffRows(parsed, width)) : [];
+  }, [selected, width]);
+
+  const applyUndo = (item: UndoFileItem, force: boolean): void => {
+    const res = onUndoFile(item.path, force);
+    if (res.needsForce === true && !force) {
+      setConfirmForce({ file: item, markYes: false });
+      setNote(undefined);
+      return;
+    }
+    if (res.ok) {
+      setUndone((prev) => (prev.includes(item.path) ? prev : [...prev, item.path]));
+      setNote(`Undone ${nameOnScreen(item.path)} · Enter brings it back`);
+    } else {
+      setNote(res.note);
+    }
+  };
+
+  usePickerInput((ch, key) => {
+    const pending = confirmRef.current;
+    if (pending !== undefined) {
+      if (key.upArrow || key.downArrow) {
+        setConfirmForce({ ...pending, markYes: !pending.markYes });
+        return;
+      }
+      if (key.escape || (key.ctrl && ch === "c")) {
+        setConfirmForce(undefined);
+        return;
+      }
+      if (key.return) {
+        setConfirmForce(undefined);
+        if (pending.markYes) applyUndo(pending.file, true);
+        else setNote(`Kept ${nameOnScreen(pending.file.path)}`);
+        return;
+      }
+      return;
+    }
+
+    if (key.upArrow) {
+      setAt((liveAt() - 1 + files.length) % files.length);
+      setNote(undefined);
+      return;
+    }
+    if (key.downArrow) {
+      setAt((liveAt() + 1) % files.length);
+      setNote(undefined);
+      return;
+    }
+    if (key.escape || (key.ctrl && ch === "c")) {
+      if (undoneRef.current.length > 0) onDone(undoneRef.current);
+      else onBack();
+      return "closed";
+    }
+    if (key.return) {
+      const item = files[liveAt()]!;
+      if (undoneRef.current.includes(item.path)) {
+        if (onRedoFile === undefined) return;
+        const res = onRedoFile(item.path);
+        if (res.ok) {
+          setUndone((prev) => prev.filter((p) => p !== item.path));
+          setNote(`Brought back ${nameOnScreen(item.path)}`);
+        } else {
+          setNote(res.note);
+        }
+        return;
+      }
+      if (item.conflict !== undefined) {
+        if (item.conflict.force) {
+          setConfirmForce({ file: item, markYes: false });
+          setNote(undefined);
+        } else {
+          setNote(item.conflict.why);
+        }
+        return;
+      }
+      applyUndo(item, false);
+    }
+  });
+
+  const top = Math.min(Math.max(0, at - Math.floor(listRows / 2)), Math.max(0, files.length - listRows));
+  const shown = files.slice(top, top + listRows);
+  const nameRoom = Math.max(12, Math.min(54, width - 26));
+  const roles = rolesOf(theme);
+  const title =
+    undone.length > 0
+      ? `Undo changes · ${count(undone.length)} undone, ${plural(files.length - undone.length, "file")} left`
+      : `Undo changes — choose a file (${count(at + 1)} of ${count(files.length)})`;
+
+  if (confirmForce !== undefined) {
+    const fileLabel = nameOnScreen(confirmForce.file.path);
+    const keepCopy = confirmForce.file.conflict?.gone !== true;
+    const yesText = keepCopy ? "Yes, undo anyway (a copy is kept)" : "Yes, undo anyway";
+    return (
+      <ListFrame
+        theme={theme}
+        title={`${fileLabel} changed since Omega edited it`}
+        columns={columns}
+        rows={cardRows}
+        foot={<ChoiceHint theme={theme} text="Up and Down move · Enter chooses · Esc back" />}
+      >
+        <ListRow theme={theme} isMarked={!confirmForce.markYes} words="No, keep it" />
+        <ListRow theme={theme} isMarked={confirmForce.markYes} words={yesText} />
+      </ListFrame>
+    );
+  }
+
+  const actionHint = isSelectedUndone
+    ? "Up and Down move · Enter brings it back · Esc done"
+    : "Up and Down move · Enter undoes this file · Esc back";
+  return (
+    <ListFrame
+      theme={theme}
+      title={title}
+      columns={columns}
+      rows={cardRows}
+      foot={<ChoiceHint theme={theme} text={note ?? actionHint} />}
+    >
+      <Box flexDirection="column">
+        {shown.map((item, idx) => {
+          const index = top + idx;
+          const isUndone = undone.includes(item.path);
+          const label = truncatePathMiddle(nameOnScreen(item.path), nameRoom);
+          const badge = isUndone
+            ? "undone"
+            : item.conflict !== undefined
+              ? "changed since"
+              : item.kind !== "changed"
+                ? item.kind
+                : "";
+          const badgeColor = isUndone
+            ? roles.good
+            : item.conflict !== undefined
+              ? roles.waits
+              : roles.muted;
+          return (
+            <ListRow
+              key={item.path}
+              theme={theme}
+              isMarked={index === at}
+              words={label + " ".repeat(Math.max(0, nameRoom - cells(label)))}
+              more={
+                <>
+                  {item.added > 0 || item.removed > 0 ? (
+                    <Counts theme={theme} added={item.added} removed={item.removed} />
+                  ) : null}
+                  {badge !== "" ? <Text color={badgeColor}>{`  ${badge}`}</Text> : null}
+                </>
+              }
+            />
+          );
+        })}
+      </Box>
+      <Text> </Text>
+      <Box flexDirection="column" height={previewRows}>
+        {preview.length > 0 ? (
+          <DiffLines
+            theme={theme}
+            rows={preview.slice(0, previewRows)}
+            width={width}
+            indent={0}
+            file={selected.paths[0]}
+          />
+        ) : (
+          <Text color={roles.muted}>
+            {selected.kind === "moved" ? "Moved without text changes." : "No text diff preview."}
+          </Text>
+        )}
+      </Box>
+    </ListFrame>
   );
 }

@@ -110,7 +110,7 @@ export type TuiSlashAction =
   | { readonly kind: "schedule"; readonly argv: readonly string[] }
   | { readonly kind: "import"; readonly tool?: string }
   | { readonly kind: "diff"; readonly argv: readonly string[] }
-  | { readonly kind: "undo"; readonly force?: true }
+  | { readonly kind: "undo"; readonly force?: true; readonly file?: string }
   /** TUI-B08 — `/trust` opens the directory trust card; `/trust reset` forgets a saved `trusted`. */
   | { readonly kind: "trust"; readonly reset?: true }
   | { readonly kind: "redo"; readonly force?: true }
@@ -320,7 +320,11 @@ export function sessionMutationCommandOf(line: string): string | undefined {
     case "resumeSession":
       return "/resume";
     case "undo":
-      return action.force === true ? "/undo --force" : "/undo";
+      return [
+        "/undo",
+        ...(action.force === true ? ["--force"] : []),
+        ...(action.file !== undefined ? [action.file] : []),
+      ].join(" ");
     case "redo":
       return action.force === true ? "/redo --force" : "/redo";
     case "transcriptRewrite": {
@@ -1129,6 +1133,15 @@ function resolveBuiltinTuiSlash(line: string): TuiSlashAction {
       if (words.length === 0) return { kind: "undo" };
       if (words.every((w) => w === "--force")) return { kind: "undo", force: true };
       if (words.every((w) => w === "--json")) return { kind: "passthrough", text: trimmed };
+      const flags = words.filter((w) => w.startsWith("-"));
+      const files = words.filter((w) => !w.startsWith("-"));
+      if (flags.every((w) => w === "--force") && files.length === 1) {
+        return {
+          kind: "undo",
+          ...(flags.includes("--force") ? { force: true as const } : {}),
+          file: files[0]!,
+        };
+      }
       return usageAction("/undo", trimmed);
     }
     case "/redo": {
@@ -1299,7 +1312,7 @@ export interface TuiSubmitHandlers {
   /** UI-G4 — `/diff [--staged|--base [ref]|--commit <ref>]`: render the working-tree diff into the transcript. */
   readonly diff: (argv: readonly string[]) => void;
   /** UI-G1 — `/undo` / `/redo`: revert / re-apply the last turn's file changes. */
-  readonly undo: (force?: boolean) => void;
+  readonly undo: (force?: boolean, file?: string) => void;
   /** TUI-B08 — `/trust` (open the trust card) and `/trust reset` (forget a saved `trusted`). Absent ⇒ inert. */
   readonly trust?: (reset: boolean) => void;
   readonly redo: (force?: boolean) => void;
@@ -1409,7 +1422,7 @@ export function routeChatSubmit(line: string, handlers: TuiSubmitHandlers): TuiS
     case "schedule": handlers.schedule(action.argv); return "schedule";
     case "import": handlers.importConfig(action.tool); return "import";
     case "diff": handlers.diff(action.argv); return "diff";
-    case "undo": handlers.undo(action.force === true); return "undo";
+    case "undo": handlers.undo(action.force === true, action.file); return "undo";
     case "trust": handlers.trust?.(action.reset === true); return "trust";
     case "redo": handlers.redo(action.force === true); return "redo";
     case "processes": handlers.processes(); return "processes";

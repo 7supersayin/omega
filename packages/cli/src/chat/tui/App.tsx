@@ -6861,10 +6861,16 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           return true;
         });
       },
-      undo: (force = false) => {
-        dispatch({ type: "localEcho", text: force ? "/undo --force" : "/undo" });
+      undo: (force = false, file?: string) => {
+        const echo = ["/undo", ...(force ? ["--force"] : []), ...(file !== undefined ? [file] : [])].join(" ");
+        dispatch({ type: "localEcho", text: echo });
         // Reverting files the running turn is still writing races it; stop the turn first.
         if (refuseSessionMutationWhileBusy("/undo")) { return; }
+        if (file !== undefined && controller.undoFile !== undefined) {
+          const result = controller.undoFile(file, force);
+          dispatch({ type: "system", text: result.note });
+          return;
+        }
         if (controller.undoEdits === undefined) { dispatch({ type: "system", text: "undo isn't available yet (still starting up)." }); return; }
         const plan = force ? undefined : controller.undoPlan?.();
         if (plan?.asks === true) { setUndoQuestion(plan); return; }
@@ -8693,13 +8699,26 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           plan={undoQuestion}
           columns={cols}
           rows={rows}
-          onAnswer={(answer) => {
+          onAnswer={(answer, undoneFiles) => {
             setUndoQuestion(undefined);
+            if (answer === "picked") {
+              const count = undoneFiles?.length ?? 0;
+              const remaining = controller.undoPlan?.()?.files?.length ?? 0;
+              dispatch({
+                type: "system",
+                text: count > 0
+                  ? `Undone: ${undoneFiles!.join(", ")}${remaining > 0 ? ` · ${remaining} ${remaining === 1 ? "file" : "files"} remaining` : ""}`
+                  : UNDO_LEFT,
+              });
+              return;
+            }
             if (answer === "leave" || answer === "message") { dispatch({ type: "system", text: answer === "leave" ? UNDO_LEFT : UNDO_LEFT_FOR_MESSAGE }); return; }
             // A scheduled message can have begun meanwhile.
             if (refuseSessionMutationWhileBusy("/undo")) { return; }
             controller.undoEdits?.(answer === "anyway", undoQuestion);
           }}
+          {...(controller.undoFile !== undefined ? { onUndoFile: (filePath: string, force: boolean) => controller.undoFile!(filePath, force) } : {})}
+          {...(controller.redoFile !== undefined ? { onRedoFile: (filePath: string) => controller.redoFile!(filePath) } : {})}
           onStrayInput={addStray}
           draft={composerDraft.read}
         />
