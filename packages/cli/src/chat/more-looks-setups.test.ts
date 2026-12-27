@@ -50,6 +50,7 @@ const WHO = {
   "a background agent": ["chat-sub-coder", true, false],
   "chat agent inside a lane": ["omega-chat", true, false],
   "no agent context": [undefined, false, false],
+  "background own copy (no sessionToolApprovals)": ["omega-chat", false, false],
 } as const;
 
 const SAFE_LOOKS = [
@@ -163,7 +164,7 @@ async function said(
   const approve = makeChatApproveTool(
     {
       stdout: { write: () => true },
-      sessionToolApprovals: new SessionToolApprovals(),
+      ...(who === "background own copy (no sessionToolApprovals)" ? {} : { sessionToolApprovals: new SessionToolApprovals() }),
       confirm: async () => {
         cards += 1;
         return true;

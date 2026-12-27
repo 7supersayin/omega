@@ -62,7 +62,8 @@ import { browserAutonomyAutoApproveReason } from "./browser-approval-posture.js"
 import { askedOnlyForStartedNames, chatShellConfined, chatShellUnconfined, describedOnce, rateLineWhereItRuns } from "./shell-confinement-posture.js";
 import { commandApprovalPrefix, commandMatchesApprovedPrefix, DEFAULT_CHAT_BROWSER_AUTONOMY, PLAN_MODE_REFUSAL_PREFIX, type ChatBrowserAutonomy, type ChatPermissionMode } from "./operator-state.js";
 import type { ChatCommandIo, ChatConfirmDeclineCause, ChatConfirmRequest } from "./types.js";
-import { asksAsLane, currentLaneApprovalScope, laneAwareConfirm, laneLocalApprovalGrant } from "./lane-approval-origin.js"; import { commandAnswerKey, SessionToolApprovals } from "./session-tool-approvals.js"; import { approvalAlwaysLine, approvalRunsLines, approvalSessionLine, lastAnswer } from "./approval-runs-lines.js";
+import { asksAsLane, currentLaneApprovalScope, laneAwareConfirm, laneLocalApprovalGrant } from "./lane-approval-origin.js";
+import { insideBackgroundLane } from "./reduced-run-stop.js"; import { commandAnswerKey, SessionToolApprovals } from "./session-tool-approvals.js"; import { approvalAlwaysLine, approvalRunsLines, approvalSessionLine, lastAnswer } from "./approval-runs-lines.js";
 import { safeReportText, safeTuiText } from "./tui/error-safety.js";
 import { callFile, checkManagedModePolicy, evaluateManagedToolPolicy, loadManagedSettings } from "./managed-settings.js"; import { commandsOfCall, commandsStartedByCall, isHeldUnattended, isOfCompany, profileRule, readRules, ruleForCall, ruleOnCall, type RulesOfChat } from "./tool-rule-commands.js"; import { closedOnCard, ownProfileInWords, refusedByProfile } from "./profile-rules.js"; import { askedByRule, besideRule, isAskedByRule, lookOffer, ranWithoutAnswer, RULE_NAMES_CALL, toolRuleRequirement, withAskingRuleOnCard } from "./tool-rules-in-force.js"; import { terminalExecPlanOf } from "./terminal-exec-plan.js"; import { FAR_ACT_FACTOR, farAct, mayActFar, whomItEnds } from "./far-acts.js"; import { CHAT_AGENT_ID } from "./chat-agent-id.js";
 import { farActOfScripts } from "./far-scripts.js";
@@ -1094,11 +1095,11 @@ function makeChatApproveToolBase(
       // argument to a binary the sandbox execs directly — it redirects nothing, and prompting for it
       // would be a false alarm.
       return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers,
-        lane === undefined ? durableApprovalRules : undefined, trustAllowsAutoApprovals, { escalateFileWrites: true, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson, ownChat: isChatItself(context) });
+        lane === undefined ? durableApprovalRules : undefined, trustAllowsAutoApprovals, { escalateFileWrites: true, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson, ownChat: isChatItself(context, io) });
     }
     if (SHELL_LIKE_TOOL_NAMES.has(builtIn)) {
       return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers, lane === undefined ? durableApprovalRules : undefined, trustAllowsAutoApprovals, {
-        honorRememberedApprovals: false, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson, ownChat: isChatItself(context),
+        honorRememberedApprovals: false, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson, ownChat: isChatItself(context, io),
         ...SHELL_LINE_ESCALATIONS
       });
     }
@@ -4172,8 +4173,8 @@ function besideTheFolder(request: ToolApprovalRequest, sandbox: LocalSandbox, ro
 }
 
 /** True only when the main chat agent (`omega-chat`) itself asks, never a lane or `/delegate` helper. */
-const isChatItself = (context: OrchestrationApprovalContext | undefined): boolean =>
-  !asksAsLane() && currentLaneApprovalScope() === undefined && context?.agent?.id === CHAT_AGENT_ID;
+const isChatItself = (context: OrchestrationApprovalContext | undefined, io: ChatCommandIo): boolean =>
+  !asksAsLane() && currentLaneApprovalScope() === undefined && io.sessionToolApprovals !== undefined && context?.agent?.id === CHAT_AGENT_ID;
 
 /** What the card of an edit, a new file or a rename offers for the rest of the chat. */
 function editGrants(offer: EditAnswer | undefined): Pick<ChatConfirmRequest, "grants" | "onApprovalScope" | "yes"> {
@@ -4282,7 +4283,7 @@ const attachedPaths = (words: readonly string[]): string[] => words.flatMap((wor
     const value = word.slice(index + 2);
     if (value === "" || SYSTEM_FOLDER.test(value)) return [];
     // Any option may name a place that leads up. `cut -d/usr` splits at a sign.
-    return /^(?:\.\.(?:[\\/]|$))/.test(value) || HOME_TOKEN_PREFIX.test(value) || (regExpTest(TAKES_PATH, letter) && value.trim() !== "/") ? [value] : [];
+    return regExpTest(/^(?:\.\.(?:[\\/]|$))/, value) || regExpTest(HOME_TOKEN_PREFIX, value) || (regExpTest(TAKES_PATH, letter) && value.trim() !== "/") ? [value] : [];
   });
 });
 

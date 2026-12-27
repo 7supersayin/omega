@@ -145,7 +145,7 @@ export function expandHomeInCommand(command: string, env?: NodeJS.ProcessEnv): s
       continue;
     }
     const prev = i === 0 ? "" : command[i - 1]!;
-    const atBoundary = prev === "" || /[\s"'=(;|&:]/u.test(prev);
+    const atBoundary = prev === "" || regExpTest(/[\s"'=(;|&:]/u, prev);
     if (home !== undefined && (quote === '"' || atBoundary)) {
       const envMatch = regExpExec(
         /^(?:\$HOME|\$\{HOME\})(?=[\s"')\\/;|&:]|$)/u,
@@ -167,7 +167,7 @@ export function expandHomeInCommand(command: string, env?: NodeJS.ProcessEnv): s
         const prefix = `~${user.username}`;
         if (
           rest.startsWith(prefix) &&
-          (rest.length === prefix.length || /[\s"')\\/;|&:]/u.test(rest[prefix.length]!))
+          (rest.length === prefix.length || regExpTest(/[\s"')\\/;|&:]/u, rest[prefix.length]!))
         ) {
           out += user.homedir;
           i += prefix.length - 1;
@@ -221,7 +221,7 @@ export function homeSignAt(
   if (!inQuotes && signs.ownUser !== undefined && line[at] === "~") {
     const prefix = `~${signs.ownUser}`;
     const after = line[at + prefix.length] ?? "";
-    if (line.startsWith(prefix, at) && (after === "" || /[/\s;|&]/u.test(after))) {
+    if (line.startsWith(prefix, at) && (after === "" || regExpTest(/[/\s;|&]/u, after))) {
       return { text: signs.home, length: prefix.length };
     }
   }
