@@ -8,6 +8,11 @@ import {
   DEFAULT_TRAJECTDB_LOOPBACK_URL,
   type TrajectDbBridgeStatus,
 } from "../chat/trajectdb-bridge.js";
+import {
+  receiptCellWidth,
+  receiptHangingIndent,
+  wrapReceiptText,
+} from "../chat/tui/receipt-layout.js";
 import { ownField } from "../own-fields.js";
 import type { DoctorCheckResult } from "./checks.js";
 import { DOCTOR_HOST_SANDBOX_ID } from "./sandbox-command.js";
@@ -34,6 +39,8 @@ export interface DoctorInChat {
   readonly hasAnswered: boolean;
   readonly env: NodeJS.ProcessEnv;
   readonly notes?: readonly string[];
+  /** Of the terminal; no row is wider. `Infinity` where the place that shows the answer breaks its rows itself. */
+  readonly columns?: number | undefined;
 }
 
 /** What a command could reach on this computer. When the look at it fails, `/doctor` says so and goes on, as `omega doctor` does. */
@@ -99,6 +106,12 @@ function memoryCheck(memory: ChatMemory | undefined): readonly SaidCheck[] {
 
 /** What a window of 80 columns shows in one row. A longer command gets a row of its own, so that it can be copied whole. */
 const WHOLE_IN_80 = 72;
+/** For a terminal that does not say how wide it is. */
+const USUAL_COLUMNS = 78;
+/** `block` sets every row in by so many. */
+const BLOCK_INDENT = 2;
+/** In less than this no row is broken any more. */
+const LEAST_ROOM = 8;
 
 /** In a chat one signs in without leaving it. */
 const typedHere = (command: string): string =>
@@ -111,7 +124,10 @@ export function doctorInChat({
   hasAnswered,
   env,
   notes = [],
+  columns,
 }: DoctorInChat): string {
+  // Some terminals say 0 when they do not know.
+  const room = Math.max(LEAST_ROOM, (columns || USUAL_COLUMNS) - BLOCK_INDENT);
   const checks = [
     ...toolChecks(status),
     ...results.map(saidCheck),
@@ -126,14 +142,14 @@ export function doctorInChat({
     const said = `  ${thing.padEnd(width)}   ${words}`;
     if (command === undefined) return [said];
     const beside = `${said} · ${typedHere(command)}`;
-    return beside.length <= WHOLE_IN_80
+    return receiptCellWidth(beside) <= Math.min(WHOLE_IN_80, room)
       ? [beside]
-      : [said, `${" ".repeat(width + 5)}${typedHere(command)}`];
+      : [said, `${" ".repeat(receiptHangingIndent(said, room))}${typedHere(command)}`];
   };
   const isUntried = isUntested(results) && !hasAnswered;
   const fine = fineThings(checks);
   const isAllFine = broken.length + toDo.length + wanted.length === 0;
-  return block([
+  const rows = [
     broken.length > 0
       ? `${things(broken.length)} ${broken.length === 1 ? "is" : "are"} broken`
       : toDo.length > 0
@@ -148,5 +164,6 @@ export function doctorInChat({
     ...(fine === "" ? [] : [`Fine: ${fine}`]),
     ...(isAllFine ? [] : ["Every check: omega doctor --verbose"]),
     ...notes,
-  ]);
+  ];
+  return block(rows.flatMap((row) => wrapReceiptText(row, room)));
 }

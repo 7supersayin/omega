@@ -489,7 +489,7 @@ export function createChatSlashComposition(
   };
 
   const healthSlashCommands = createHealthSlashCommands<ChatSlashContext>({
-    io: io, person: () => readsPlainly(input),
+    io: io, person: () => readsPlainly(input), columns: input.inputLayer === "ink" ? Infinity : undefined,
     json: input.json,
     cfgArgs: input.cfgArgs,
     workspaceRoot: input.workspaceRoot,

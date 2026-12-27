@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_TRAJECTDB_LOOPBACK_URL } from "../chat/trajectdb-bridge.js";
+import { receiptCellWidth } from "../chat/tui/receipt-layout.js";
 import { checkBrowser, type DoctorCheckResult } from "./checks.js";
 import { commandsCheck, doctorInChat, type DoctorInChat } from "./doctor-in-chat.js";
 import { networkCheck } from "./doctor-words.js";
@@ -139,5 +140,58 @@ describe("/doctor for a person", () => {
       "1 thing is broken",
       "Model   Anthropic does not accept your key · /login",
     ]);
+  });
+
+  describe("in the width of the terminal", () => {
+    const long: DoctorInChat = {
+      status: { toolCount: 5, mcpNotes: ["⚠ jira did not start"] },
+      results: [
+        node,
+        key,
+        check("mcp-config"),
+        check("user-config"),
+        check("update-cache"),
+        checkBrowser({ playwrightVersion: "1.65.1" }),
+      ],
+      memory: { connected: false, droppedRemoteRecords: 1 },
+      hasAnswered: false,
+      env: {},
+      notes: [
+        "A folder is open to a group of this computer: 日本語 and /a/very/long/path".repeat(2),
+      ],
+    };
+    // Not trimmed: the blanks in front take room too.
+    const rowsAt = (columns?: number): readonly string[] =>
+      doctorInChat({ ...long, columns }).split("\n");
+    const letters = (rows: readonly string[]): string => rows.join("").replace(/\s/gu, "");
+
+    it.each([
+      [80, 80],
+      [40, 40],
+      [undefined, 78],
+      [0, 78],
+    ])("keeps every row of a terminal of %s columns within %s", (columns, most) => {
+      const rows = rowsAt(columns);
+      expect(rows.filter((row) => receiptCellWidth(row) > most)).toEqual([]);
+      expect(letters(rows)).toBe(letters(rowsAt(Infinity)));
+    });
+
+    it("breaks the warning of TrajectDB between words, below its own words", () => {
+      const at80 = rowsAt(80);
+      const first = at80.findIndex((row) => row.includes("Your TrajectDB server"));
+      const column = at80[first]!.indexOf("Your");
+      expect(at80[first + 1]).toBe(`${" ".repeat(column)}computer`);
+      expect(at80[first + 2]).toBe(`${" ".repeat(column)}/trajectdb`);
+    });
+
+    it("leaves a command whole in a narrow terminal", () => {
+      expect(rowsAt(40)).toContain("    /trajectdb");
+    });
+
+    it("leaves the rows whole for a place that breaks them itself", () => {
+      expect(rowsAt(Infinity).join("\n")).toContain(
+        "Your TrajectDB server does not answer. Omega saves on this computer\n",
+      );
+    });
   });
 });

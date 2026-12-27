@@ -35,7 +35,7 @@ export interface ChatHealthSlashCommands<Ctx> {
 export interface ChatHealthSlashCommandInput {
   readonly io: ChatCommandIo;
   /** Whether a person reads the answer; a script and `/verbose` get every row. */
-  readonly person?: () => boolean;
+  readonly person?: () => boolean; /** For rows that a person reads: `Infinity` where the full screen breaks them itself. Absent: as wide as the terminal. */ readonly columns?: number | undefined;
   readonly json: boolean;
   readonly cfgArgs: readonly string[];
   readonly workspaceRoot: string;
@@ -241,7 +241,7 @@ export function createHealthSlashCommands<Ctx>(
           const env = input.io.env ?? process.env;
           const [{ commandsCheck, doctorInChat }, { buildDoctorSandboxReport, checkHostSandbox }] = await Promise.all([import("../doctor/doctor-in-chat.js"), import("../doctor/sandbox-command.js")]);
           writeOut(input.io, doctorInChat({
-            status, env,
+            status, env, columns: input.columns ?? chatOutputColumns(input.io),
             results: [...results, ...commandsCheck(() => checkHostSandbox(buildDoctorSandboxReport(input.workspaceRoot, input.io), env))],
             memory: input.getTrajectDb?.(),
             hasAnswered: status.providerId !== "echo" && (input.getCost().outcomes?.completed ?? 0) > 0,
@@ -383,4 +383,4 @@ function programNotes(workspaceRoot: string): readonly string[] {
   return ["  notes of the program:", ...warnings.map(({ code, text }) => `    ${code === LINUX_MOUNT_GROUP_EXPOSURE_WARNING_CODE && reach !== undefined ? reach : sanitizeExternalTerminalText(text)}`)];
 }
 const LINUX_MOUNT_GROUP_EXPOSURE_WARNING_CODE = "OMEGA_SANDBOX_LINUX_GROUPS_EXPOSED";
-import { usageForPerson, type ChatLimit } from "./plain-answers.js"; import { programWarnings } from "../exit-listeners.js"; import { chatSandboxReceipt, commandReach } from "./sandbox-policy.js"; import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
+import { usageForPerson, type ChatLimit } from "./plain-answers.js"; import { programWarnings } from "../exit-listeners.js"; import { chatSandboxReceipt, commandReach } from "./sandbox-policy.js"; import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js"; import { chatOutputColumns } from "./terminal-io.js";
