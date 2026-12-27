@@ -89,7 +89,7 @@ describe("a long run of steps in the full screen", () => {
     ): string | undefined => {
       scroll.setMessages(messages, 100, key);
       const drawn: DrawnItem[] = messages.map(({ id }, at) => ({ id, top: at * rows, rows }));
-      const top = scroll.layout(drawn, messages.length * rows, 20, 20);
+      const top = scroll.layout(drawn, messages.length * rows, 20);
       return drawn.find((item) => item.top + item.rows + top > 0)?.id;
     };
     show(open, "verbose", 30);

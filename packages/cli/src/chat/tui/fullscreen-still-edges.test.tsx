@@ -84,13 +84,12 @@ function Chat({
   readonly api: { now?: Transcript };
 }) {
   const regionRef = useRef<DOMElement | null>(null);
+  const boxRef = useRef<DOMElement | null>(null);
   const liveRef = useRef<DOMElement | null>(null);
   const waysDown = useRef<WaysDown>({
     hasKeys: true,
-    escGoesDown: true,
     escStops: false,
     hasMouse: true,
-    findKey: undefined,
   });
   const chat = useFullscreenTranscript({
     enabled: true,
@@ -99,7 +98,7 @@ function Chat({
     layoutKey: "",
     fallbackViewportRows: rows - 6,
     windowHeight: rows,
-    regionRef,
+    boxRef,
     liveRef,
     theme: defaultTuiTheme,
     isRead: false,
@@ -115,7 +114,6 @@ function Chat({
         theme={defaultTuiTheme}
         messages={chat.visible}
         gap={chat.gap}
-        below={chat.below}
         regionRef={regionRef}
         viewportRef={chat.viewportRef}
         contentRef={chat.contentRef}
@@ -136,10 +134,9 @@ const cleanups: (() => void)[] = [];
 afterEach(() => cleanups.splice(0).forEach((cleanup) => cleanup()));
 
 type Picture = readonly string[];
-const LOW = /\bScrolled up\b|\blines? below\b/u;
-const lowRow = (picture: Picture): number => picture.findIndex((row) => LOW.test(row));
-const linesBelow = (picture: Picture): number =>
-  Number(/([\d,]+) lines? below/u.exec(picture[lowRow(picture)] ?? "")?.[1]?.replaceAll(",", ""));
+/** The pictures with a scroll bar: there one reads further up. */
+const withBar = new WeakSet<Picture>();
+const isUp = (picture: Picture): boolean => withBar.has(picture);
 
 /** `asked`: the height that the program is told, by which it decides whether surfaces have edges. */
 async function open(
@@ -152,17 +149,15 @@ async function open(
   const pictures: Picture[] = [];
   const read = (): Picture => {
     const { active } = terminal.buffer;
-    const all = Array.from(
+    const painted = Array.from(
       { length: rows },
-      (_, at) =>
-        active
-          .getLine(active.baseY + at)
-          ?.translateToString(true)
-          .replace(/\u2590$/u, "")
-          .trimEnd() ?? "",
+      (_, at) => active.getLine(active.baseY + at)?.translateToString(true) ?? "",
     );
+    const all = painted.map((row) => row.replace(/\u2590$/u, "").trimEnd());
     const end = all.findIndex((row) => row.trim() === "under the chat");
-    return end < 0 ? [] : all.slice(0, end);
+    const picture = end < 0 ? [] : all.slice(0, end);
+    if (painted.some((row) => row.endsWith("\u2590"))) withBar.add(picture);
+    return picture;
   };
   const stdout = Object.assign(new EventEmitter(), {
     isTTY: true,
@@ -191,7 +186,7 @@ async function open(
   const last = messages.at(-1)!.text;
   const end = [...last.matchAll(/\bq\d{5}\b/gu)].at(-1)![0];
   const isAtEnd = (picture: Picture | undefined): boolean =>
-    picture?.some((row) => row.includes(end)) === true && lowRow(picture) < 0;
+    picture?.some((row) => row.includes(end)) === true && !isUp(picture);
   const until = async (isThere: (picture: Picture) => boolean, what: string): Promise<Picture> =>
     vi.waitFor(
       () => {
@@ -258,17 +253,15 @@ function topOf(picture: Picture, whole: Whole): number | undefined {
 /** What is wrong in a picture further up: a row that is not the text of the chat, a name in a wrong row or at words that are not its own. */
 function wrongIn(picture: Picture, whole: Whole, hangs: boolean): readonly string[] {
   const top = topOf(picture, whole);
-  const low = lowRow(picture);
   if (top === undefined) return ["no row of the chat is there"];
-  if (low < 0) return ["no row about the lines below"];
+  if (!isUp(picture)) return ["no scroll bar"];
   const wrong: string[] = [];
   const hasOwn = picture[0]!.includes("Shift+Up");
   // The own message and the empty row below it, unless the next one begins right there.
   const from = !hasOwn ? 0 : words(picture[1]!) === "" ? 2 : 1;
-  if (picture[low - 1]!.trim() !== "") wrong.push(`row ${low - 1} is not empty`);
   /** The one row in which a name may stand that the chat itself does not have there. */
   const stands = !hasOwn ? -1 : hangs ? from : from === 2 ? 1 : -1;
-  for (let at = hasOwn ? 1 : 0; at < low - 1; at += 1) {
+  for (let at = hasOwn ? 1 : 0; at < picture.length; at += 1) {
     const row = picture[at]!;
     const inChat = at < from ? "" : (whole.rows[top + at] ?? "");
     if (words(row) !== words(inChat)) wrong.push(`row ${at}: "${row}" for "${inChat}"`);
@@ -289,7 +282,7 @@ const isAt = (top: number, whole: Whole) => (picture: Picture) => topOf(picture,
 /** Once up to the first row and back: then every message was drawn, and no height is a guess. */
 async function drawnOnce(chat: Opened, whole: Whole): Promise<void> {
   chat.api.now!.scrollBy(1);
-  await chat.until((picture) => lowRow(picture) >= 0, "the end is left");
+  await chat.until(isUp, "the end is left");
   for (let top = whole.rows.length; top > 0; ) {
     chat.api.now!.scrollBy(8);
     const was = top;
@@ -305,28 +298,25 @@ describe.each([
   [80, 24],
   [200, 50],
 ])("reading further up in a window of %i by %i", (columns, rows) => {
-  it("each row up moves the text by one row and nothing else, and the lines below are one more", async () => {
+  it("each row up moves the text by one row and nothing else, down to the last row of the window", async () => {
     const messages = turns(5);
     const whole = await wholeOf(messages, columns, rows);
     const hangs = !whole.rows.some((row) => /^ *◆ Omega$/u.test(row));
     const chat = await open(messages, columns, rows);
     await drawnOnce(chat, whole);
     chat.api.now!.scrollBy(1);
-    let last = await chat.until((picture) => lowRow(picture) >= 0, "the end is left");
+    const last = await chat.until(isUp, "the end is left");
     let top = topOf(last, whole)!;
     const wrong: string[] = [];
     chat.pictures.length = 0;
     for (const by of [...Array<number>(60).fill(1), ...Array<number>(40).fill(-1)]) {
       chat.api.now!.scrollBy(by);
       const next = await chat.until(isAt(top - by, whole), `${by} from ${top}`);
-      if (linesBelow(next) !== linesBelow(last) + by)
-        wrong.push(`${top}: ${linesBelow(last)} lines below, then ${linesBelow(next)}`);
       for (const picture of chat.pictures.splice(0, Infinity))
         wrong.push(
           ...wrongIn(picture, whole, hangs).map((one) => `${topOf(picture, whole)}, ${one}`),
         );
       chat.pictures.push(next);
-      last = next;
       top -= by;
     }
     expect(wrong.slice(0, 12), `${wrong.length} things`).toEqual([]);
@@ -379,7 +369,7 @@ it("a button that is pressed at the newest line leaves the name of Omega where i
   selection.mouse({ kind: "drag", button: "left", col: 30, row: 14 });
   selection.mouse({ kind: "release", button: "left", col: 30, row: 14 });
   chat.api.now!.scrollBy(1);
-  await chat.until((picture) => lowRow(picture) >= 0, "the end is left");
-  for (const picture of chat.pictures.filter((one) => lowRow(one) < 0))
+  await chat.until(isUp, "the end is left");
+  for (const picture of chat.pictures.filter((one) => !isUp(one)))
     expect(nameRow(picture), picture.join("\n")).toBe(nameRow(before));
 });

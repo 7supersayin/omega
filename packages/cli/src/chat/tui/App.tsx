@@ -3274,7 +3274,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // Where every step is drawn, a long run of them is drawn in pieces.
   const isOpenRun = fullscreen && !focusMode && (verbose || !progressGrouping), ownScreenMessages = useMemo(() => (isOpenRun ? inPieces(drawnMessages) : fullscreen && focusMode ? focusedMessages : drawnMessages), [isOpenRun, drawnMessages, focusedMessages, fullscreen, focusMode]);
   const omegaRows = useMemo(() => (fullscreen ? omegaBegins(ownScreenMessages, (message) => isRaw || !hasNoRow(message)) : undefined), [ownScreenMessages, fullscreen, isRaw]);
-  const waysDown = useRef<WaysDown>({ hasKeys: false, escGoesDown: false, escStops: false, hasMouse: false, findKey: undefined }); // written below, where the keys are known
+  const waysDown = useRef<WaysDown>({ hasKeys: false, escStops: false, hasMouse: false }); // written below, where the keys are known
   const liveBlockRef = useRef<DOMElement | null>(null);
   /** How high the message box is, as long as it has the keys: on a page it stays as high. */
   const boxInChat = useRef<DOMElement | null>(null), boxHeight = useRef(4);
@@ -3285,7 +3285,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     columns: cols,
     layoutKey: `${verbose ? "verbose" : "compact"}${isLowWindow(rows) ? " low" : ""}`,
     fallbackViewportRows: rows - (overlayActive ? 16 : 10),
-    regionRef: liveBudget.windowRef, windowHeight: rows, liveRef: liveBlockRef,
+    boxRef: boxInChat, windowHeight: rows, liveRef: liveBlockRef,
     theme, waysDown, motion: motionLevel, isRead: accessProfileIsOn({ motion: motionLevel, theme: themeName, skin: skinName }),
     copy: (text) => {
       const delivery = deliverCopy(text);
@@ -4314,7 +4314,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       if (state.status.busy || pendingTurnSubmitRef.current || controllerBusyRef.current) {
         lastEscRef.current = 0;
         const escAt = Date.now();
-        // Further up in the chat the first one goes to the newest line, and the next one stops: the row above the message box says so.
+        // Further up in the chat the first one goes to the newest line, and the next one stops.
         if (fullscreen && !vimEnabled && !fsTranscript.atEnd()) {
           const goDown = (): boolean => {
             cancelIdleEscClear();
@@ -7248,7 +7248,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
 
   /** `/access on`: a screen reader reads the chat out. */
   const isRead = accessProfileIsOn({ motion: motionLevel, theme: themeName, skin: skinName });
-  waysDown.current = { hasKeys: !overlayActive && slashQuestion === undefined && !isSearching, escGoesDown: !vimEnabled, escStops: state.status.busy, hasMouse: chatHasMouse, findKey: findKey ? "Ctrl+F" : undefined };
+  waysDown.current = { hasKeys: !overlayActive && slashQuestion === undefined && !isSearching, escStops: state.status.busy, hasMouse: chatHasMouse };
   const beginsOmegaHere = useMemo(() => !isRead && omegaIsNext(state.messages, (message) => !hasNoRow(message)), [state.messages, isRead]);
 
   // W4-02 — the open configurator's built props (theme/skin/spinner picker), or undefined when none is
@@ -7459,7 +7459,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         <>
           {/* The transcript is BOTTOM-aligned so the conversation grows up from just above the composer — real
               chat-app behavior. The alt-screen has no native scrollback, so PageUp/PageDown and the wheel scroll it
-              a row at a time; the hints show how much is hidden above/below. */}
+              a row at a time; the bar at the right edge shows where one is. */}
           {focusMode ? (
             <Box paddingLeft={2} flexShrink={0}>
               <Text color={theme.accent} bold>focus · latest turn · /focus off restores the full transcript</Text>
@@ -7478,7 +7478,6 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
             messages={fsTranscript.visible}
             begins={omegaRows}
             gap={fsTranscript.gap}
-            below={fsTranscript.below}
             regionRef={liveBudget.windowRef}
             viewportRef={fsTranscript.viewportRef}
             contentRef={fsTranscript.contentRef}

@@ -104,7 +104,7 @@ function scrollingChat(rows: readonly (readonly string[])[], view: number) {
     }
     height += gap;
     drawn.push({ id: RUNNING_ANSWER, top: height, rows: 0 });
-    top = scroll.layout(drawn, height, view, scroll.atEnd ? view : view - 1);
+    top = scroll.layout(drawn, height, view);
     if (find.isOpen) {
       scroll.hold(true);
       find.placed();
@@ -149,11 +149,11 @@ function scrollingChat(rows: readonly (readonly string[])[], view: number) {
     },
   });
   frame();
-  /** The row of the window in which the place stands. The last one says what is below, when something is. */
+  /** The row of the window in which the place stands. */
   const rowOfPlace = (): number | undefined => {
     const item = drawn.find(({ id }) => id === place?.id);
     const row = item === undefined ? -1 : top + item.top + place!.row;
-    return row >= 0 && row < (scroll.atEnd || scroll.isStill ? view : view - 1) ? row : undefined;
+    return row >= 0 && row < view ? row : undefined;
   };
   const rest = async (): Promise<void> => {
     for (let i = 0; i < 300; i += 1) await Promise.resolve();

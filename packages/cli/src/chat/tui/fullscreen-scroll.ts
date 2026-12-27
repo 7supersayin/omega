@@ -10,7 +10,7 @@
  * it is painted (`layout`); a height that is not known yet is estimated, and only decides how many messages are drawn.
  */
 import { opensNoTurn } from "../begins-with-file.js";
-import type { NewerText, PlaceInChat } from "./scroll-rows.js";
+import type { PlaceInChat } from "./scroll-rows.js";
 import type { TuiMessage } from "./types.js";
 
 /** Rows of a text, roughly, and no more than `most`. It is asked of every message below the window, so the text is not taken apart. */
@@ -86,9 +86,6 @@ interface ReadingPlace {
   readonly isGoal?: true;
 }
 
-/** From this height on one row above the line about newer text is left empty (use-fullscreen-transcript.ts). */
-const WINDOW_WITH_AIR = 8;
-
 /** What stands below the chat while Omega works: the live row, with the steps or the helpers under it. */
 export interface LiveBlock {
   readonly rows: number;
@@ -127,24 +124,17 @@ function rowsSince(before: ReadonlyMap<string, number>, now: ReadonlyMap<string,
   return undefined;
 }
 
-/** Messages whose heights are added up together. */
-const BLOCK = 256;
-
 export class ChatScroll {
   private messages: readonly TuiMessage[] = [];
   private index = new Map<string, number>();
   /** The places of the person's own messages, in order. */
   private own: readonly number[] = [];
   private readonly heights = new Map<string, { readonly key: string; readonly rows: number; readonly of?: TuiMessage }>();
-  /** The sums of these heights, a block at a time: what is below the window is asked for in every frame, also in a chat of 10,000 steps. */
-  private blocks: ({ readonly rows: number; readonly isAbout: boolean } | undefined)[] = [];
-  /** Rows of the window without the line below it, in the last frame. */
-  private free = 0;
   private key = "";
   private columns = 80;
   private place: ReadingPlace | undefined;
-  /** What was there when the end was left: messages, and rows of the running answer. */
-  private left = { messages: 0, running: 0 };
+  /** What was there when the end was left: messages, those that were known by then, and rows of the running answer. */
+  private left: { readonly messages: number; readonly known: ReadonlyMap<string, number>; readonly running: number } = { messages: 0, known: new Map(), running: 0 };
   /** While somebody marks with the mouse nothing moves, also at the end. */
   private held:
     | { readonly fromEnd: boolean; readonly isByHand?: boolean; readonly isResting?: boolean }
@@ -168,7 +158,7 @@ export class ChatScroll {
   /** `view`: rows of the window, until the first layout says it. */
   constructor(private view: number, private readonly onFinished: (id: string) => void = () => {}) {}
 
-  /** The height of the window and the line below it. */
+  /** The height of the window. */
   get rows(): number {
     return this.view;
   }
@@ -181,7 +171,7 @@ export class ChatScroll {
     this.columns = columns;
     const key = `${columns}:${layoutKey}`;
     if (key !== this.key) this.barRows.clear();
-    if (key !== this.key || messages !== this.messages) [this.blocks, this.barSums] = [[], undefined];
+    if (key !== this.key || messages !== this.messages) this.barSums = undefined;
     this.key = key;
     if (messages === this.messages) return;
     const before = this.messages;
@@ -207,34 +197,7 @@ export class ChatScroll {
   }
 
   private measured(id: string, rows: number): void {
-    const known = this.heights.get(id);
-    if (known?.rows !== rows || known.of !== undefined || known.key !== this.key) this.blocks[Math.floor((this.index.get(id) ?? -1) / BLOCK)] = undefined;
     this.heights.set(id, { key: this.key, rows });
-  }
-
-  /** Whether this message was drawn at this width. */
-  private isMeasured(at: number): boolean {
-    const known = this.heights.get(this.messages[at]!.id);
-    return known?.key === this.key && known.of === undefined;
-  }
-
-  /** The rows of the messages from this one on, and whether some of them are a guess. */
-  private rowsFrom(at: number): { readonly rows: number; readonly isAbout: boolean } {
-    let [rows, isAbout] = [0, false];
-    for (let i = at; i < this.messages.length; ) {
-      const isWhole = i % BLOCK === 0;
-      const to = Math.min(this.messages.length, (Math.floor(i / BLOCK) + 1) * BLOCK);
-      let sum = isWhole ? this.blocks[i / BLOCK] : undefined;
-      if (sum === undefined) {
-        sum = { rows: 0, isAbout: false };
-        for (let one = i; one < to; one += 1) sum = { rows: sum.rows + this.rowsAt(one), isAbout: sum.isAbout || !this.isMeasured(one) };
-        if (isWhole) this.blocks[i / BLOCK] = sum;
-      }
-      rows += sum.rows;
-      isAbout ||= sum.isAbout;
-      i = to;
-    }
-    return { rows, isAbout };
   }
 
   private indexOf(id: string): number {
@@ -249,6 +212,10 @@ export class ChatScroll {
       if (rows > this.view) return false;
     }
     return true;
+  }
+
+  private leaveEnd(): void {
+    this.left = { messages: this.messages.length, known: this.index, running: this.rowsAt(this.messages.length) };
   }
 
   /** Scroll by `rows`, positive toward older messages. False when there was nowhere to go. */
@@ -268,7 +235,7 @@ export class ChatScroll {
       while (at > 0 && shown < this.view) shown += this.rowsAt((at -= 1));
       cut = shown - this.view;
       if (cut < 0) return overEmpty > 0; // the whole chat fits
-      this.left = { messages: end, running: this.rowsAt(end) };
+      this.leaveEnd();
     } else {
       at = this.indexOf(this.place.id);
       cut = this.place.cut;
@@ -292,9 +259,9 @@ export class ChatScroll {
     if (this.place === undefined && this.below !== undefined) this.below = { ...this.below, empty: 0 };
   }
 
-  /** `covered`: rows of the window in which something else stands while one reads further up. The last row says what is below, and one more stays, so that nobody loses the place. */
+  /** `covered`: rows of the window in which something else stands than the text. One more stays, so that nobody loses the place. */
   page(direction: "up" | "down", covered: number): void {
-    const rows = fullscreenPageStep(this.view, covered + 2);
+    const rows = fullscreenPageStep(this.view, covered + 1);
     this.scrollBy(direction === "up" ? rows : -rows);
   }
 
@@ -307,10 +274,10 @@ export class ChatScroll {
     const seen = this.shown.drawn.find((item) => item.id === id);
     if (!this.isMoving && seen !== undefined && row < seen.rows) {
       const at = this.shown.top + seen.top + row;
-      if (at >= Math.max(1, covered) && at < this.view - (this.view >= WINDOW_WITH_AIR ? 3 : 2)) return true; // the last ones say what is below
+      if (at >= Math.max(1, covered) && at < this.view - 1) return true;
     }
     const before = this.place;
-    if (this.place === undefined) this.left = { messages: this.messages.length, running: this.rowsAt(this.messages.length) };
+    if (this.place === undefined) this.leaveEnd();
     let at = this.indexOf(id);
     let cut = row - Math.floor(this.view / 3);
     while (cut < 0 && at > 0) cut += this.rowsAt((at -= 1));
@@ -323,13 +290,6 @@ export class ChatScroll {
     const isSame = this.place?.id === before?.id && this.place?.cut === before?.cut;
     this.isMoving ||= !isSame;
     return isSame;
-  }
-
-  /** The window is held at the end, and what has come since puts the line about newer text over this row, or leaves it out above that. */
-  isCovered(id: string, row: number): boolean {
-    if (this.held?.fromEnd !== true || !this.saysNewer) return false;
-    const seen = this.shown.drawn.find((item) => item.id === id);
-    return seen !== undefined && this.shown.top + seen.top + row >= this.view - (this.view >= WINDOW_WITH_AIR ? 3 : 1);
   }
 
   /**
@@ -385,7 +345,7 @@ export class ChatScroll {
 
   /** A message with its first row in the first row of the window. */
   private goTo(at: number): void {
-    if (this.place === undefined) this.left = { messages: this.messages.length, running: this.rowsAt(this.messages.length) };
+    if (this.place === undefined) this.leaveEnd();
     this.isMoving = true;
     this.place = this.isEnd(at, 0) ? undefined : { id: this.messages[at]?.id ?? RUNNING_ANSWER, cut: 0, of: this.rowsAt(at), key: this.key, isGoal: true };
     this.givesRowsBack();
@@ -434,7 +394,7 @@ export class ChatScroll {
     const { drawn, top } = this.shown;
     const first = drawn.filter((item) => item.top + top <= 0 && item.rows > 0).at(-1) ?? drawn[0];
     if (first === undefined) return;
-    this.left = { messages: this.messages.length, running: this.rowsAt(this.messages.length) };
+    this.leaveEnd();
     this.place = { id: first.id, cut: -(first.top + top), of: first.rows, key: this.key };
   }
 
@@ -445,7 +405,7 @@ export class ChatScroll {
 
   /**
    * The pointer rests while the button is held, or moves again. A button can have come up where nobody told the chat, over another window: so
-   * after a while the row below says that there is newer text. Returns whether that is new.
+   * after a while a line says that there is a new message. Returns whether that is new.
    */
   rest(isResting: boolean): boolean {
     if (this.held === undefined || !this.isHeldByHand || (this.held.isResting ?? false) === isResting) return false;
@@ -508,9 +468,14 @@ export class ChatScroll {
     return this.isHeldByHand || (this.held?.fromEnd === true && this.newRows() === 0);
   }
 
-  /** Whether a row below the window says what stands further down. */
-  get saysNewer(): boolean {
+  /** Whether the window stands further up than the end, as one sees it: the scroll bar is there, and only the text moves. */
+  get isUp(): boolean {
     return this.isFurtherUp || (this.held?.isResting === true && this.newRows() > 0);
+  }
+
+  /** Whether a line says that there is a new message. */
+  get saysNews(): boolean {
+    return this.isUp && this.firstNews() !== undefined;
   }
 
   /** Whether somebody reads further up. */
@@ -518,14 +483,28 @@ export class ChatScroll {
     return !this.atEnd && !this.isStill;
   }
 
-  /** What stands below the window; what was said since the end was left, by whom ever; and whether an answer is being written. */
-  newer(): NewerText {
-    const running = this.rowsAt(this.messages.length);
-    const { place } = this;
-    if (place === undefined) return { rows: 0, isAbout: false, messages: 0, isWriting: running > 0, hasCome: false };
-    const { rows, isAbout } = this.rowsFrom(this.indexOf(place.id));
-    const said = this.messages.slice(this.left.messages).filter((message) => message.role === "assistant" || isOwnMessage(message));
-    return { rows: Math.max(0, rows + running - place.cut - this.free), isAbout, messages: said.length, isWriting: running > 0, hasCome: this.newRows() > 0 };
+  /**
+   * The first thing that Omega said since the end was left: an answer that is finished, or one that began. Not one that only grows, no steps, and
+   * nothing that the person wrote.
+   */
+  private firstNews(): string | undefined {
+    const { known, running } = this.left;
+    let first = running === 0 && this.rowsAt(this.messages.length) > 0 ? RUNNING_ANSWER : undefined;
+    // What came since stands at the end. In a chat of 10,000 steps nothing before that is asked.
+    for (let at = this.messages.length - 1; at >= 0; at -= 1) {
+      const { id, role, text, failedTurn, trouble } = this.messages[at]!;
+      if (known.has(id)) break;
+      if ((role === "assistant" && text.trim() !== "") || failedTurn !== undefined || trouble !== undefined) first = id;
+    }
+    return first;
+  }
+
+  /** Whose beginning stands in the window or above it is read already: that is not new any more. */
+  private seeNews(): void {
+    if (!this.isFurtherUp || this.held !== undefined) return;
+    const id = this.firstNews();
+    const item = id === undefined ? undefined : this.shown.drawn.find((one) => one.id === id && one.rows > 0);
+    if (item !== undefined && this.beginOf(item) < this.view) this.leaveEnd();
   }
 
   /** The rows above each message as they count on the scroll bar. */
@@ -548,15 +527,15 @@ export class ChatScroll {
     const all = sums.at(-1)! + running;
     // Within a message by its share: so the bar goes on evenly through one that was guessed wrong.
     const part = Math.min(1, place.cut / Math.max(1, this.rowsAt(at)));
-    return { above: sums[at]! + part * ((sums[at + 1] ?? all) - sums[at]!), all, seen: this.free };
+    return { above: sums[at]! + part * ((sums[at + 1] ?? all) - sums[at]!), all, seen: this.view };
   }
 
   /** Goes to this part of the way from the beginning (0) to the end (1), as the scroll bar counts it. */
   toPart(part: number): void {
     if (part >= 1) return this.toEnd();
-    if (this.place === undefined) this.left = { messages: this.messages.length, running: this.rowsAt(this.messages.length) };
+    if (this.place === undefined) this.leaveEnd();
     const sums = this.sumsOfBar();
-    const above = part * Math.max(0, sums.at(-1)! + this.rowsAt(this.messages.length) - this.free);
+    const above = part * Math.max(0, sums.at(-1)! + this.rowsAt(this.messages.length) - this.view);
     let [at, to] = [0, this.messages.length];
     while (at < to) {
       const middle = (at + to + 1) >> 1;
@@ -582,15 +561,14 @@ export class ChatScroll {
   }
 
   /**
-   * What the frame really drew, before it is painted. `view` is the height of the window without the line below it,
-   * `free` what is left of it now. `live` is what stands below it; without that the chat takes every row at once. Returns the row at which
-   * the column has to begin, counted from the window's top.
+   * What the frame really drew, before it is painted. `view` is the height of the window. `live` is what stands below it; without that the chat
+   * takes every row at once. Returns the row at which the column has to begin, counted from the window's top.
    */
-  layout(drawn: readonly DrawnItem[], columnRows: number, view: number, free: number, live?: LiveBlock): number {
-    const top = this.topOf(drawn, columnRows, view, free, live);
+  layout(drawn: readonly DrawnItem[], columnRows: number, view: number, live?: LiveBlock): number {
+    const top = this.topOf(drawn, columnRows, view, live);
     this.shown = { drawn, top };
-    this.free = free;
     this.isMoving = false;
+    this.seeNews();
     // Nobody sees the bar now, so the next one may begin with better numbers.
     if (this.place === undefined && this.barRows.size > 0) {
       this.barSums = undefined;
@@ -640,16 +618,16 @@ export class ChatScroll {
     this.below = { of, live: live.rows, toEnd, rows, taken, empty, most, bottom };
   }
 
-  private topOf(drawn: readonly DrawnItem[], columnRows: number, view: number, free: number, live: LiveBlock | undefined): number {
+  private topOf(drawn: readonly DrawnItem[], columnRows: number, view: number, live: LiveBlock | undefined): number {
     const runningBefore = this.rowsAt(this.messages.length);
     for (const { id, rows } of drawn) this.measured(id, rows);
     this.view = Math.max(1, view);
-    this.keepRows(drawn, columnRows, free, live, this.followTheFinishedAnswer(runningBefore));
+    this.keepRows(drawn, columnRows, view, live, this.followTheFinishedAnswer(runningBefore));
     if (this.rowsAt(this.messages.length) > 0) this.messagesWhileRunning = this.messages.length;
     const { place } = this;
-    if (place === undefined) return this.endOf(drawn, columnRows, free);
+    if (place === undefined) return this.endOf(drawn, columnRows, view);
     let at = drawn.findIndex((item) => item.id === place.id);
-    if (at < 0) return this.endOf(drawn, columnRows, free); // the next frame draws it
+    if (at < 0) return this.endOf(drawn, columnRows, view); // the next frame draws it
     let item = drawn[at]!;
     let cut = place.isGoal === true ? (item.above ?? 0) : place.key === this.key || place.of === 0 ? place.cut : Math.round((place.cut * item.rows) / place.of);
     while (cut >= item.rows && at + 1 < drawn.length) {
@@ -658,7 +636,7 @@ export class ChatScroll {
     }
     if (this.held === undefined && this.isEnd(this.indexOf(item.id), cut)) {
       this.place = undefined;
-      return this.endOf(drawn, columnRows, free);
+      return this.endOf(drawn, columnRows, view);
     }
     this.place = { id: item.id, cut, of: item.rows, key: this.key };
     return -(item.top + cut);
@@ -682,8 +660,7 @@ export class ChatScroll {
 
 /**
  * Rows PageUp and PageDown move. A view of three rows has no room for the usual overlap: a page moved
- * one row there, the same as an arrow key. It keeps one row instead, which is the row the note about
- * the newer lines may stand on, so no line of the conversation is passed over.
+ * one row there, the same as an arrow key. It keeps one row instead.
  */
 export function fullscreenPageStep(viewRows: number, overlap: number): number {
   return Math.max(1, viewRows - (viewRows <= overlap + 1 ? 1 : overlap));

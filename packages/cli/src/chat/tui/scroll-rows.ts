@@ -1,7 +1,7 @@
 /**
  * The rows that stand while one scrolls through the chat: at its top the person's own message to which the text below it belongs, below that
- * Omega's name at the first words that one sees, and above the message box how much stands further down. At the right of the chat a thin
- * bar shows where in the whole chat that is. Their words and their look are in this file and nowhere else. They are painted into the finished picture (use-fullscreen-transcript.ts): for a scrolled row nothing is laid
+ * Omega's name at the first words that one sees, and above the message box a word when something new was said further down. At the right of
+ * the chat a thin bar shows where in the whole chat that is. Their words and their look are in this file and nowhere else. They are painted into the finished picture (use-fullscreen-transcript.ts): for a scrolled row nothing is laid
  * out or drawn again.
  */
 import { stripVTControlCharacters } from "node:util";
@@ -111,14 +111,6 @@ function band(
     write(blank(columns - edge - surfaceWidth(columns)), ""),
   ].join("");
 }
-
-const KEYS = /(\bclick\b|Shift\+Up|Ctrl\+F|\bEsc\b|\bEnd\b)/u;
-/** The keys in a hint stand out from its other words. */
-const hintOf = (hint: string, bright: string, quiet: string): readonly Part[] =>
-  hint
-    .split(KEYS)
-    .filter((text) => text !== "")
-    .map((text) => ({ text, colour: KEYS.test(text) ? bright : quiet }));
 
 export interface OwnMessageRow {
   readonly text: string;
@@ -301,116 +293,27 @@ export function withBar(row: string, column: number, theme: TuiTheme, isThumb: b
 /** The last column is free of words from this width on. */
 export const hasBarColumn = (columns: number): boolean => surfacePad(columns) > 0;
 
-/** What stands below the window, and what came while one reads further up. */
-export interface NewerText {
-  readonly rows: number;
-  /** Not all of it was drawn yet, so its height is a guess. */
-  readonly isAbout: boolean;
-  readonly messages: number;
-  readonly isWriting: boolean;
-  /** Whether rows came since the end was left. */
-  readonly hasCome: boolean;
-}
-
-/** What goes to the newest line now. At a question no key goes there: it is answered. */
+/** What the keys and the mouse do now. */
 export interface WaysDown {
   /** False while a question or a list has the keys. */
   readonly hasKeys: boolean;
   /** A list, a page or a question stands below the chat: only whole things stand above it. Not while words are searched in the chat. */
   readonly hasCard?: boolean;
-  /** Esc belongs to the message box in its vim mode. */
-  readonly escGoesDown: boolean;
-  /** Something runs: the first Esc goes down, and the next one stops it. */
+  /** Something runs, and Esc stops it. */
   readonly escStops: boolean;
   readonly hasMouse: boolean;
-  /** The key that finds words in the chat, unless it was given to something else: who scrolls up looks for something. */
-  readonly findKey: string | undefined;
 }
 
-export interface NewerRow extends NewerText {
-  readonly ways: WaysDown;
-  readonly columns: number;
-  readonly theme: TuiTheme;
-  /** `/access on`: a reader says every row that changes, so this one names no number that changes with each step, and has no band. */
-  readonly isRead: boolean;
-}
-
-const countOf = (count: number, one: string): string =>
-  `${count.toLocaleString("en")} ${one}${count === 1 ? "" : "s"}`;
-/** Where one is. It also holds within the newest answer. */
-const SCROLLED_UP = "Scrolled up \u00b7 ";
-/** Two digits of a guess are enough: `about 2,300`. */
-const guessOf = (rows: number): number => {
-  const step = 10 ** Math.max(1, Math.floor(Math.log10(Math.max(1, rows))) - 1);
-  return Math.max(step, Math.round(rows / step) * step);
-};
+const NEW_MESSAGE = "New message";
 
 /**
- * `Scrolled up · 33 lines below`, and at the right the way back. While Omega writes no number stands there: it would change with
- * every line. In a narrow window the words at its ends give way, first those that say where one is: the lines below say it too.
+ * Said right above the message box when Omega said something new below what one reads; a click on it goes there. In the middle, for in the column
+ * of the text it would read as the last line of the answer above it.
  */
-export function drawNewer({
-  rows,
-  isAbout,
-  messages,
-  isWriting,
-  hasCome,
-  ways,
-  columns,
-  theme,
-  isRead,
-}: NewerRow): string {
-  const { hasKeys, escGoesDown, escStops, hasMouse, findKey } = ways;
-  const { surface, bright, dim, accent } = rolesOf(theme);
-  const key = !hasKeys ? "" : escGoesDown ? "Esc" : "End";
-  const stops = key === "Esc" && escStops;
-  const by = [hasMouse ? "click" : "", key].filter((one) => one !== "").join(" or ");
-  const way = by === "" ? "" : `${by}: go to the newest line${stops ? " · Esc again: stop" : ""}`;
-  const short =
-    by === "" ? "" : stops ? "Esc: newest line \u00b7 Esc again: stop" : `${by}: newest line`;
-  const news = !isWriting && messages > 0 ? ` · ${countOf(messages, "new message")}` : "";
-  if (isRead)
-    return cutToCells(
-      `${" ".repeat(marginOf(columns))}${["Newer text below", way].filter((part) => part !== "").join(" · ")}`,
-      columns,
-    );
-  const what = isWriting
-    ? hasCome
-      ? "new text below"
-      : "newer text below"
-    : `${isAbout ? "about " : ""}${countOf(isAbout ? guessOf(rows) : rows, "line")} below`;
-  const find = findKey === undefined || !hasKeys ? "" : `${findKey}: find words · `;
-  const shortest = key === "" ? short : `${key}: newest line`;
-  const forms = [
-    [SCROLLED_UP, news, find + way],
-    [SCROLLED_UP, news, way],
-    [SCROLLED_UP, news, short],
-    ...(stops ? [] : ([[SCROLLED_UP, news, shortest]] as const)),
-    ["", news, short],
-    ...(stops ? [] : ([["", news, shortest]] as const)),
-    ["", "", short],
-    ["", "", shortest],
-    ["", "", ""],
-  ] as const;
-  const room = insideMargins(columns);
-  const [where, also, hint] =
-    forms.find((form) => cellWidth(what + form.join("")) + 2 <= room) ?? forms.at(-1)!;
-  // What came since is the one thing here that asks to be seen.
-  const told = where === "" ? bright : dim;
-  return band(
-    columns,
-    surface,
-    [
-      { text: where, colour: bright, isBold: !hasBand(surface) },
-      {
-        text: cutToCells(what, Math.max(1, room)),
-        colour: isWriting && hasCome ? accent : told,
-        isBold: where === "" && !hasBand(surface),
-      },
-      { text: also, colour: accent },
-    ],
-    hintOf(hint, bright, dim),
-  );
+export function drawNews(columns: number, theme: TuiTheme): string {
+  const width = cellWidth(NEW_MESSAGE);
+  const before = surfaceEdge(columns) + Math.max(0, (surfaceWidth(columns) - width) >> 1);
+  return `${RESET}${" ".repeat(before)}${BOLD}${inColour(rolesOf(theme).accent, false) ?? ""}${NEW_MESSAGE}${RESET}${" ".repeat(Math.max(0, columns - before - width))}`;
 }
 
 /** A colour between two; one of the fixed ones is only the first or the second. */

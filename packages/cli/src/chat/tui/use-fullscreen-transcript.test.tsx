@@ -103,13 +103,12 @@ function Chat({
   const { paintPending } = useStdout();
   drawing.paint = paintPending;
   const regionRef = useRef<DOMElement | null>(null);
+  const boxRef = useRef<DOMElement | null>(null);
   const liveRef = useRef<DOMElement | null>(null);
   const waysDown = useRef<WaysDown>({
     hasKeys: true,
-    escGoesDown: true,
     escStops: false,
     hasMouse: true,
-    findKey: undefined,
   });
   waysDown.current = {
     ...waysDown.current,
@@ -124,7 +123,7 @@ function Chat({
     layoutKey: "",
     fallbackViewportRows: rows - 6,
     windowHeight: rows,
-    regionRef,
+    boxRef,
     liveRef,
     theme: defaultTuiTheme,
     isRead: false,
@@ -140,7 +139,6 @@ function Chat({
         theme={defaultTuiTheme}
         messages={chat.visible}
         gap={chat.gap}
-        below={chat.below}
         regionRef={regionRef}
         viewportRef={chat.viewportRef}
         contentRef={chat.contentRef}
@@ -410,15 +408,14 @@ describe("the scroll bar at the right of the chat", () => {
         api.now!.page("up");
         await rest();
         places.push(thumb());
-        expect(new Set(bar().slice(0, -1)), `page ${page}`).toEqual(new Set([dim, raised]));
-        expect(bar().at(-1), "beside the line below the chat there is no bar").toBe("");
+        expect(new Set(bar()), `page ${page}`).toEqual(new Set([dim, raised]));
       }
       expect(places.at(-1)).toBe(0);
       expect(
         places.every((at, i) => i === 0 || at <= places[i - 1]!),
         places.join(" "),
       ).toBe(true);
-      expect(seen().at(-1)).toMatch(/lines below/u);
+      expect(seen().join("\n")).not.toMatch(/New message|below|newest/u);
       api.now!.toLatest();
       await rest();
       expect(bar().filter((cell) => cell !== "")).toEqual([]);
@@ -467,7 +464,7 @@ describe("a turn of the wheel", () => {
 
   it("puts what is drawn already to another row, and does not draw the App for that", async () => {
     const { seen, api } = await open(long, 100, 40);
-    api.now!.scrollBy(3); // the end is left: the line about newer text comes, and the App has to know
+    api.now!.scrollBy(3); // the end is left: the App has to know
     await settled();
     const before = seen();
     const drawn = api.drawn!;

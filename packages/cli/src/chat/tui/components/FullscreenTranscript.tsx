@@ -9,9 +9,7 @@ export interface FullscreenTranscriptProps extends WithTheme {
   readonly messages: readonly TuiMessage[];
   /** Rows between them and the running answer, which then stands out of sight. */
   readonly gap: number;
-  /** Leaves an empty row below the window for the line about newer text, which is painted into the finished picture (scroll-rows.ts). */
-  readonly below: boolean;
-  /** The window and the line below it: the live block's budget treats it as not-chrome. */
+  /** The box around the window: the live block's budget treats it as not-chrome. */
   readonly regionRef: RefObject<DOMElement | null>;
   /** The window (its measured height is the page size). */
   readonly viewportRef: RefObject<DOMElement | null>;
@@ -44,7 +42,7 @@ export interface FullscreenTranscriptProps extends WithTheme {
  * innermost clip. And nothing here may be lower than its content (a fixed height, `flexShrink`): what stands above the
  * window by its own height is not drawn at all, also when its text ran down into the window.
  */
-export const FullscreenTranscript = memo(function FullscreenTranscript({ theme, messages, gap, below, regionRef, viewportRef, contentRef, columns, outputMax, plain = false, progressGrouping = true, saysWho = false, isLow = false, begins, start, children }: FullscreenTranscriptProps) {
+export const FullscreenTranscript = memo(function FullscreenTranscript({ theme, messages, gap, regionRef, viewportRef, contentRef, columns, outputMax, plain = false, progressGrouping = true, saysWho = false, isLow = false, begins, start, children }: FullscreenTranscriptProps) {
   // The first picture is not measured yet: the start stands at its place in that one too.
   const isStartAlone = messages.length === 1 && messages[0] === CHAT_START;
   return (
@@ -60,7 +58,6 @@ export const FullscreenTranscript = memo(function FullscreenTranscript({ theme, 
           <Box key="running-answer" flexDirection="column" flexShrink={0}>{children}</Box>
         </Box>
       </Box>
-      {below ? <Box height={1} flexShrink={0} /> : null}
     </Box>
   );
 });
