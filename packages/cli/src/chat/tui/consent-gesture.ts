@@ -35,6 +35,11 @@ export const SAME_KEY_AGAIN_MS = 800;
  */
 export const RIGHT_BEHIND_ANSWER_MS = 1_000;
 /**
+ * A digit or a letter answers alone, and many press Enter behind it all the same. For so long (ms) behind such an answer the first Enter
+ * belongs to it and not to the next question. Any other key, and one more Enter, are for the question that stands there.
+ */
+export const ENTER_OF_ANSWER_MS = 2_000;
+/**
  * Somebody who presses a digit again because nothing happens yet does not start its time again: it counts once nothing
  * followed for this long (ms). "111 lines" at an ordinary speed stays a sentence. Typed slower than that nothing tells it
  * from tapping, and it is a key. Only for a digit that the question names in {@link QuestionHost.heardSooner}: every other one
@@ -236,6 +241,8 @@ export class QuestionKeys {
   private inMessage: { readonly key: string; readonly at: number } | undefined;
   private readonly parts = new KeyParts();
   private answered = false;
+  /** A key was pressed here that can only be meant for this question. */
+  private wasAimedAt = false;
 
   constructor(private readonly host: QuestionHost) {}
 
@@ -275,6 +282,7 @@ export class QuestionKeys {
     this.inMessage = undefined;
     this.parts.clear();
     this.answered = false;
+    this.wasAimedAt = false;
     return text;
   }
 
@@ -302,7 +310,11 @@ export class QuestionKeys {
     }
     const again = this.meantHere(part);
     const isNew = this.host.shownMs() < this.host.newForMs();
-    if (!again && (isNew || this.stillAtWindow(part) || this.answeredAnother(part))) return this.tooEarly(part, !isNew && this.stillAtWindow(part) ? "pause" : "new");
+    if (!again && (isNew || this.stillAtWindow(part) || this.answeredAnother(part))) {
+      this.wasAimedAt ||= !isNew; // an Enter that is not used here says so, and the next one is meant
+      return this.tooEarly(part, !isNew && this.stillAtWindow(part) ? "pause" : "new");
+    }
+    this.wasAimedAt = true;
     this.forWindow = undefined;
     if (part.kind === "esc") {
       this.stopWaiting();
@@ -550,6 +562,7 @@ export class QuestionKeys {
     const key = pressedKeyOf(part);
     // An Enter behind a word or a digit that was typed at this question is meant for it, whatever answered the last one.
     if (key === ENTER_KEY && (this.line.length > 0 || this.waiting !== undefined)) return false;
+    if (key === ENTER_KEY && !this.wasAimedAt && isOneSign(this.host.answeredLast?.(ENTER_OF_ANSWER_MS))) return true;
     const shown = this.host.shownMs();
     return key !== undefined && shown < SAME_KEY_AGAIN_MS && key === this.host.answeredLast?.(shown + RIGHT_BEHIND_ANSWER_MS);
   }
@@ -689,6 +702,9 @@ function isText(part: Part): part is Extract<Part, { readonly text: string }> {
 function pressedKeyOf(part: Part): string | undefined {
   return part.kind === "press" ? part.key : part.kind === "enter" ? ENTER_KEY : undefined;
 }
+
+/** A key that writes a sign, as an answer: `1` or `y`, and not Enter or Esc. */
+const isOneSign = (key: string | undefined): boolean => key !== undefined && Array.from(key).length === 1 && printableRun(key) !== undefined;
 
 function* textPart(raw: string, kind: "text" | "paste"): Generator<Part> {
   const text = printableRun(raw);
