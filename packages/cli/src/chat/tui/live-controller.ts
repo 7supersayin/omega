@@ -158,7 +158,7 @@ import {
   chatOwnShell, chatSandboxNetworkHost, chatSessionSandboxStartLine,
   resolveChatShellConfinement, unknownShellConfinementNotice,
 } from "../sandbox-policy.js"; import { guardCompileCacheFrom } from "../compile-cache-guard.js";
-import { assembleTuiTurnSurface } from "./tui-surface-binding.js";
+import { assembleTuiTurnSurface, toolsLeftOutLine } from "./tui-surface-binding.js";
 import {
   asksForAnswerWhenFull, computeCoverageAdvisoryPolicy,
   isRetrievalDeadlineEnforced,
@@ -3402,7 +3402,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // `/rewind` runs in the backend chat. Its backup is in this store, so /redo asks here when no /undo is left to redo.
   let rewindCheckpoints: RewindCheckpointStore | undefined;
   const structuredEditUndoStack: ChatEditDelta[] = [], filesRead = new FilesReadInWindow(() => currentSessionId());
-  const structuredEditRedoStack: ChatEditDelta[] = [];
+  const structuredEditRedoStack: ChatEditDelta[] = []; /** Of these the person has read already that they are left out. */ const toolsLeftOut = new Set<string>();
   /** The answer that is running, or that a command started: /undo takes all its file changes back at once. */
   let editReply: ChatEditReply = { turn: 1 }; let lastMessage: ChatEditReply | undefined; const messageReplies: ChatEditReply[] = [];
   /** The answer of each row of the open chat. A chat that is opened has new rows, so this never reaches into another one. */
@@ -4390,7 +4390,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
               onRetry: transportRetryHud.onRetry,
               onRetryResume: transportRetryHud.onRetryResume,
             }, given),
-          ), { ...societyRetryWait, maxRetries: providerRetryMaxRetries });
+          ), { ...societyRetryWait, maxRetries: providerRetryMaxRetries }); tellWhereItIs(retrying, (event) => handlers?.onTeamWatch?.(event));
     return providerDeadlinePolicy.providerOperationDeadlineMs === undefined || isPatientLocalProvider(given)
       ? retrying
       : withModelProviderOperationDeadline(endingOnlySilence(noteHeldRequests(retrying, isForegroundRequest)), providerDeadlinePolicy.providerOperationDeadlineMs);
@@ -7893,6 +7893,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           await observeAndPersistExecutionCompositionAttestation(
             turnSurface.executionComposition
           );
+          const newlyLeftOut = turnSurface.leftOut.filter(({ tool }) => !toolsLeftOut.has(tool)); for (const { tool } of newlyLeftOut) toolsLeftOut.add(tool);
+          if (newlyLeftOut.length > 0) handlers?.onMessage({ id: `mcp-warning-${createIdentifierSuffix()}`, role: "system", text: toolsLeftOutLine(newlyLeftOut) });
           foregroundTurnRunInputs.add(input); foregroundTurnRunInputs.add(sentInput);
           // Settled before any tool can run: a turn that commits must still be diffed from its start.
           await turnBaseRevision;
@@ -7903,7 +7905,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           ];
           const ownOutputLimit = outputLimit.tokens(outputLimitInUse());
           const output = await omega.app.controller.run(
-            dispatchAgent,
+            turnSurface.agentSpec,
             sentInput,
             {
             signal,
@@ -15389,7 +15391,7 @@ import { factsOf } from "../made-pages.js";
 import { createTypedFolder } from "../typed-folder.js";
 import { announceTeam, currentHelper, helperOfRequest, untilHelperEnds, type TeamWatch, type TeamWatchEvent } from "../../society/member-watch.js";
 import { CHAT_PLAN_BILLED_REASON } from "../turn-cost.js";
-import { teamForming } from "../../society/run-society.js";
+import { teamForming } from "../../society/run-society.js"; import { tellWhereItIs } from "../../society/helper-asks.js";
 
 /** One request for the screen: whose it was and what the provider reported for it. */
 function teamUsage(call: ModelCallRecord): TeamWatchEvent {

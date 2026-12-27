@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { briefArguments, briefStep } from "./brief-step.js";
 import { ProviderRegistry } from "./models.js";
+import { RuntimeContextManager } from "./runtime-context-manager.js";
 import { RuntimeCuriosity } from "./runtime-curiosity.js";
 import { RuntimeToolSkill } from "./runtime-tool-skill.js";
 import { OmegaRuntime, type OmegaRuntimeOptions } from "./runtime.js";
@@ -60,6 +61,62 @@ describe("the name of a step", () => {
   });
 });
 
+describe("arguments that are left out", () => {
+  const made = "madeUp4711x";
+  const name = "send (left out: they can hold a secret)";
+  const rest = "word ".repeat(100);
+
+  it.each<[string, JsonObject]>([
+    ["behind a name", { command: `export DB_PASSWORD=${made}; npm start` }],
+    ["behind an option", { command: `deploy --password ${made}` }],
+    ["behind an option of its own", { command: "deploy", args: ["--password", made] }],
+    [
+      "where a program takes one",
+      { args: ["-u", `anna:${made}`, "https://a.example"], command: "curl" },
+    ],
+    ["in quotes behind a name", { command: `DB_PASSWORD="two ${made} words" npm start` }],
+    ["in quotes behind any name", { command: "sudo PASS='two words' python app.py" }],
+    ["in quotes behind an option", { command: 'deploy --password "two words"' }],
+    ["with blanks, as a word", { command: "deploy", args: ["--password", "two words"] }],
+    ["of a login", { command: "docker login -u anna -p short" }],
+    ["piped into sudo", { command: "echo short | sudo -u root -S apt update" }],
+    ["piped into a program that takes it", { command: "echo short | passwd --stdin anna" }],
+    ["piped into a login", { command: "echo short | docker login -u anna --password-stdin" }],
+    ["given as a line", { command: "su-exec anna <<< short" }],
+    ["in a field with such a name", { user: "anna", password: made }],
+    ["in a field further in", { login: { user: "anna", password: made } }],
+    ["in an address", { url: `https://anna:${made}@a.example/list` }],
+    ["in a long command", { command: `PGPASSWORD=${made} psql -c "${rest}"` }],
+    ["in a long command, a word long", { command: "curl", args: ["-u", `anna:${made}`, rest] }],
+  ])("are not said, %s", (_, args) => {
+    expect(named(call("send", args))).toBe(name);
+    expect(briefArguments(JSON.stringify(args), args)).toBe(name.slice("send ".length));
+  });
+
+  it("are not said beside the other calls of the step", () => {
+    const step = [call("file_read", { path: "a.txt" }), call("send", { password: made })];
+    expect(named(...step)).toBe(`file_read:{"path":"a.txt"}|${name}`);
+  });
+
+  it.each<[string, JsonObject]>([
+    ["a variable", { command: "curl -u $NAME:$PASSWORD https://a.example" }],
+    ["a variable in an option", { command: 'deploy --token "$TOKEN" --password $PASSWORD' }],
+    ["a count of tokens", { maxTokens: 400, text: "a" }],
+    ["an option of another program", { command: "sudo pacman -S vim && cat /etc/passwd" }],
+    ["a text in quotes", { command: 'git commit -m "count the tokens"' }],
+    ["a search for the word", { command: 'grep -rn "password" src/login.ts' }],
+    ["a word about a password", { query: "how to change a password" }],
+    ["the name of a file", { path: "docs/password-reset.md" }],
+  ])("are said when they only seem to hold one: %s", (_, args) => {
+    expect(briefArguments(JSON.stringify(args), args)).toBe(JSON.stringify(args));
+  });
+
+  it("a file is named, whatever is written into it", () => {
+    const args = { content: `PASSWORD=${made}\n${long}`, path: "docs/a.md" };
+    expect(named(call("file_write", args))).toMatch(/^file_write docs\/a\.md \(\d+ characters\)$/u);
+  });
+});
+
 /** The requests of a run whose model makes these calls, one in each step. A write below `docs/` fails. */
 async function requestsOf(
   steps: readonly ToolCall[],
@@ -107,6 +164,52 @@ async function requestsOf(
   );
   return requests;
 }
+
+describe("a hint about such a call", () => {
+  const made = "madeUp4711x";
+  const write = (path: string): ToolCall => call("file_write", { path, password: made });
+  const hintsIn = (requests: readonly string[], sign: string): string[] =>
+    requests.flatMap((request) =>
+      (JSON.parse(request) as Message[]).flatMap(({ role, content }) =>
+        role === "system" && typeof content === "string" && content.startsWith(sign)
+          ? [content]
+          : [],
+      ),
+    );
+
+  it.each<[string, string, Partial<OmegaRuntimeOptions>, string]>([
+    ["that failed", "[TOOL-SKILL]", { toolSkill: new RuntimeToolSkill() }, "docs/a.md"],
+    ["that worked", "[TOOL-SKILL]", { toolSkill: new RuntimeToolSkill() }, "a.md"],
+    [
+      "made again and again",
+      "[CURIOSITY]",
+      { curiosity: new RuntimeCuriosity({ baseSeed: 1 }) },
+      "docs/a.md",
+    ],
+  ])("%s holds none of its arguments (%s)", async (_, sign, maker, path) => {
+    const steps = Array.from({ length: 8 }, () => write(path));
+    const hints = hintsIn(await requestsOf(steps, maker), sign);
+    expect(hints.length).toBeGreaterThan(0);
+    expect(hints.some((hint) => hint.includes("(left out: they can hold a secret)"))).toBe(true);
+    for (const hint of hints) expect(hint).not.toContain(made);
+  });
+
+  it("the note after an attempt that went round in a circle holds none of its arguments", async () => {
+    const thresholds = {
+      ...{ compactAtTokenFraction: 0.9, consolidateAtEpisodicPressure: 1_000, stuckRepeatCount: 3 },
+      ...{ stallTurns: 1_000, maxFreshStarts: 1 },
+    };
+    const contextManager = new RuntimeContextManager({ thresholds, windowMax: 200_000 });
+    const steps = Array.from({ length: 4 }, () => write("docs/a.md"));
+    const requests = await requestsOf(steps, { contextManager });
+    const noted = requests.filter((request) => request.includes("previous attempt stuck"));
+    expect(noted.length).toBeGreaterThan(0);
+    expect(noted[0]).toContain(
+      "Tool 'file_write (left out: they can hold a secret)' repeated 3 times",
+    );
+    expect(noted[0]).not.toContain(made);
+  });
+});
 
 describe("a request behind a long call that failed", () => {
   const write = (path: string): ToolCall => call("file_write", { content: long, path });

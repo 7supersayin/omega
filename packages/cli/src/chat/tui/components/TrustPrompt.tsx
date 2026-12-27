@@ -333,7 +333,7 @@ export function TrustPrompt({ theme, ceremony, columns, rows, onDecide, onStrayI
    * when no other one follows within {@link ALONE_MS}.
    */
   /** At a start an Enter from before the question can still be held down, so it is one that came too early. `/trust` marks what is in force. */
-  const enterRun = useRef<"early" | "first" | "maybe" | "again" | "held" | undefined>(keysWereTaken ? "early" : undefined);
+  const enterRun = useRef<"early" | "first" | "maybe" | "again" | "held" | undefined>(current === undefined ? "early" : undefined);
   const entersInRead = useRef(0);
   const followEnter = (): void => {
     entersInRead.current += 1;

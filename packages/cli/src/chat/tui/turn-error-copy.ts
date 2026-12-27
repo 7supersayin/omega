@@ -74,6 +74,8 @@ const ENGINE_FAULT =
 /** Whether the program broke, and nobody else said anything: a fault in the code, or the card builder's refusal. */
 export function isOwnFault(error: unknown): boolean {
   if (error instanceof DecisionProjectionError) return true;
+  // The record of what the message is sent with could not be made (tui-surface-binding.ts): nothing went to a model.
+  if (error instanceof Error && error.message.startsWith("The local TUI could not seal")) return true;
   const isKind = [TypeError, RangeError, ReferenceError].some((kind) => error instanceof kind);
   if (!isKind) return false;
   const { cause, code, message } = error as Error & { readonly code?: unknown };

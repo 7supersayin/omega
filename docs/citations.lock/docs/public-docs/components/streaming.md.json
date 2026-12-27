@@ -54,7 +54,7 @@
       "packages/core/src/runtime.ts:6027-6046": [{ "text": "// dispatched or final, or that carries the remote-MCP mark (`errorForbidsModelResend`); that failure is rethrown as it is. An undispatched generic failure allows a repeat.", "sha": "72014f988bd1" }],
       "packages/core/src/runtime.ts:6067-6068": [{ "text": "throw error;", "sha": "50e543a16353" }],
       "packages/core/src/runtime.ts:7406": [{ "text": "...(deferral ? { error: text, metadata: { runtimeCompletionAuditDeferred: true } } : {})", "sha": "c02b2b844b40" }],
-      "packages/core/src/runtime.ts:9724-9762": [{ "text": "lastAction: (responseToolCalls(response, capturedResponseHandoffs) ?? []).map((call) => call.name).join(\", \") || \"model response\",", "sha": "0cedc413991a" }],
+      "packages/core/src/runtime.ts:9724-9762": [{ "text": "lastAction: (responseToolCalls(response, capturedResponseHandoffs) ?? []).map((call) => call.name).join(\", \") || \"model response\",", "sha": "e2c27575510f" }],
       "packages/core/src/runtime.ts:9850-9867": [{ "text": ".filter((o) => o.toolResult !== undefined && o.toolResult.ok)", "sha": "cbd25206bf68" }],
       "packages/core/src/society-runtime.ts:2135": [{ "text": "*/", "sha": "ed9623369ff0" }],
       "packages/core/src/society-runtime.ts:8554-8577": [{ "text": "* contract refuses (absolute, `..`) fails the check with the contract's reason.", "sha": "ce8d723569ec" }],

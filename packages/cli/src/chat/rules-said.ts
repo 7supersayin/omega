@@ -9,17 +9,25 @@ import type { Rule } from "./rules.js";
 
 /** On the save tool: why this call needs a yes, or undefined. It travels with every copy of the tool. */
 export const NEEDS_YES: unique symbol = Symbol("omega.chat.ruleNeedsYes");
-export type NeedsYes = (args: unknown, hasOutsideText: () => boolean) => string | undefined;
+export type NeedsYes = (
+  args: unknown,
+  /** Text from outside has come into this chat, now or earlier. */
+  hasOutsideText: () => boolean,
+  /** It came in while Omega works on this very message. */
+  isReadNow?: () => boolean,
+) => string | undefined;
 
 /** Why saving this call's rule needs a yes; undefined for a fact, and for what the person typed. */
 export function ruleNeedsYes(
   tool: ToolDefinition | undefined,
   args: unknown,
   hasOutsideText: () => boolean,
+  isReadNow?: () => boolean,
 ): string | undefined {
   return (tool as { readonly [NEEDS_YES]?: NeedsYes } | undefined)?.[NEEDS_YES]?.(
     args,
     hasOutsideText,
+    isReadNow,
   );
 }
 

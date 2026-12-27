@@ -6,6 +6,7 @@ import {
 } from "./TrustPrompt.js";
 import { buildTrustCeremony } from "../../directory-trust.js";
 import type { DirectoryTrustInventory } from "../../directory-trust-inventory.js";
+import { enterThrownAway } from "../held-key.js";
 import { noAnswerBefore, promptTakesEnter } from "../prompt-ready.test-helper.js";
 import { defaultTuiTheme } from "../theme.js";
 import { KEY_ALONE_MS, TYPING_PAUSE_MS } from "../typing-pause.js";
@@ -922,6 +923,32 @@ describe("TrustPrompt · a message typed at the question", () => {
       card.unmount();
     }
   }, 30_000);
+
+  it.each([[1_200, 33], [1_800, 450]])("the same at a start where the chat asks: keys from before the question, again after %i ms and then every %i ms", async (delay, rhythm) => {
+    enterThrownAway();
+    const card = over("trusted");
+    await sleep(delay);
+    for (let repeat = 0; repeat < 2_000 / rhythm; repeat += 1) {
+      card.stdin.write("\r");
+      await sleep(rhythm);
+    }
+    await sleep(900 - rhythm);
+    expect(card.onDecide).not.toHaveBeenCalled();
+  });
+
+  it("an Enter there counts at once, and behind one from before the question when it stays alone", async () => {
+    for (const isBehind of [false, true]) {
+      if (isBehind) enterThrownAway();
+      const card = over("trusted");
+      await sleep(1_200);
+      card.stdin.write("\r");
+      await sleep(100);
+      expect(card.onDecide).toHaveBeenCalledTimes(isBehind ? 0 : 1);
+      await sleep(ALONE_MS + 100);
+      expect(card.onDecide.mock.calls).toEqual([[{ kind: "decide", decision: "trusted", remember: false }]]);
+      card.unmount();
+    }
+  });
 
   it.each([[0, 500], [300, 250], [300, 500], [300, 900]])("an Enter that is held down since %i ms after the question, and repeats after %i ms, gives no yes, also when it is let go", async (begins, delay) => {
     const card = over("trusted", true);

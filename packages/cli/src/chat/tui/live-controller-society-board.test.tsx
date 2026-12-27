@@ -21,6 +21,7 @@ import { createLiveTuiController } from "./live-controller.js";
 import { tuiSocietyControlOf } from "./society-control.js";
 import { TeamBoards } from "./team-boards.js";
 import { drawTeam, FIRST_VIEW, openHelpers } from "./team-draw.js";
+import { doingOf } from "./team-rows.js";
 import { teamLogPlaceOf } from "./use-team-board.js";
 import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "./types.js";
 
@@ -373,9 +374,14 @@ describe("the team board holds every helper, on every route", () => {
       ["globex", undefined],
     ]);
     expect(board.toBegin).toBe(1);
+    // Their requests are out. In a minute the row of each says so.
+    const inAMinute = Date.now() + 60_000;
+    for (const helper of read)
+      expect(doingOf(board, helper, inAMinute)).toMatch(/^waits for the model, (?:59s|1m 0)/u);
     things.open();
     await vi.waitFor(() => expect(board.endedAt).toBeDefined(), { timeout: 20_000 });
     expect(board.counts()).toMatchObject({ all: 4, done: 4 });
+    expect([...board.helpers.values()].filter(({ asks }) => asks !== undefined)).toEqual([]);
     expect(lane?.sentence).toBe("All three are good.");
     expect(lane?.tokens).toMatchObject({ input: 700, output: 30 });
     expect(lane?.steps.map((step) => step.words.doing)).toEqual(["answering many things from what the model knows"]);

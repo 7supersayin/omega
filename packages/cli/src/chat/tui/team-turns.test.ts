@@ -127,10 +127,10 @@ describe("a background task that has not had its turn", () => {
       const later = drawn(board, {}, Date.now() + 65_000);
       expect(later).toMatch(/In the background · 0 done so far · 1 works · 4 wait/u);
       expect(later).toMatch(/MacBook Air M4 +● working +1m 05s +–/u);
-      expect(later).toMatch(/nothing new for 1m 05s/u);
+      expect(later).toMatch(/no word for 1m 05s/u);
       expect(later.match(/○ waiting +– +–/gu)).toHaveLength(4);
       expect(later.match(/for its turn, one begins after another/gu)).toHaveLength(4);
-      expect(later.match(/nothing new/gu)).toHaveLength(1);
+      expect(later.match(/no word/gu)).toHaveLength(1);
       expect(rowOf(board)).toMatch(/team +1 works, 4 wait in the background/u);
       // The first answer: the next one has its turn, and only from now on its clock runs.
       const [, second] = [...board.helpers.values()];

@@ -10,7 +10,7 @@
       "examples/docs/deploy/docker/image.docker.test.ts:187-193": [{ "text": "test(\"the page's omega web command answers on a published loopback port, and docker stop ends it with exit 0\", { skip }, async () => {", "sha": "a154785cceee" }],
       "examples/docs/deploy/docker/image.docker.test.ts:35": [{ "text": "const openai = process.env.OMEGA_DOCS_LIVE === \"1\" && (process.env.OPENAI_API_KEY ?? \"\") !== \"\";", "sha": "748efa5526c1" }],
       "examples/docs/deploy/docker/image.docker.test.ts:65-72": [{ "text": "/** The page's state command with this test's substitutions, so it can run here. */", "sha": "c17079d6dda4" }],
-      "packages/cli/src/chat-command/update-notice.ts:12-42": [{ "text": "export async function maybeShowChatUpdateNotice(", "sha": "fe19252fc6e5" }],
+      "packages/cli/src/chat-command/update-notice.ts:12-42": [{ "text": "export async function maybeShowChatUpdateNotice(", "sha": "727c57120b24" }],
       "packages/cli/src/chat/backend-resolution.ts:439-447": [{ "text": "//", "sha": "58dbcb30440a" }],
       "packages/cli/src/chat/config.ts:568": [{ "text": "return path.join(connectHomeDir(env), \"config.json\");", "sha": "0cf327496e75" }],
       "packages/cli/src/chat/custom-providers/path.ts:9": [{ "text": "return path.join(connectHomeDir(env), \"providers.json\");", "sha": "f3f08f6f9ae7" }],

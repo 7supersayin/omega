@@ -235,7 +235,7 @@ export class TeamBoards {
     }
     if (event.kind === "lane") this.lanes.set(event.id, board);
     board.watch(event);
-    this.log(board, { k: "watch", w: keptOf(event) });
+    if (event.kind !== "asks") this.log(board, { k: "watch", w: keptOf(event) });
     this.settled(board);
   }
 

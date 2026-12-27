@@ -533,7 +533,38 @@ describe("what a team is shown to do", () => {
     const { board, now } = played("team5", 90_000);
     const silent = [...board().current()].find((helper) => helper.name === "Search reader")!;
     expect(stateOf(silent)).toBe("working");
-    expect(doingOf(board(), silent, now)).toBe("nothing new for 1m 29s · ends in 1m 30s");
+    expect(doingOf(board(), silent, now)).toBe("no word for 1m 29s · ends in 1m 30s");
+  });
+
+  it("says that a helper waits for the model, and for how long, never that nothing is new", () => {
+    const { boards, board, now } = played("team5", 90_000);
+    const helper = [...board().current()].find(({ name }) => name === "Search reader")!;
+    const of = { memberId: helper.memberId, partId: helper.partId!, task: "" };
+    const asks = (at: number, is: "sent" | "answers" | "over"): void =>
+      boards.watch({ kind: "asks", at, of, is });
+    const doing = (at: number): string => doingOf(board(), helper, at).split(" · ends in")[0]!;
+    const details = (at: number): string =>
+      linesOf(screenOf(board(), at, { chosen: helper.id })).join("\n");
+    const { heardAt } = helper;
+    asks(now, "sent");
+    // It has said nothing by that, so the time until Omega ends it is counted as before.
+    expect(helper.heardAt).toBe(heardAt);
+    expect(doing(now + 29_000)).not.toMatch(/model|word/u);
+    expect(doing(now + 98_000)).toBe("waits for the model, 1m 38s");
+    asks(now + 100_000, "answers");
+    expect(doing(now + 110_000)).not.toMatch(/model|word/u);
+    expect(doing(now + 140_000)).toBe("no word from the model for 40s");
+    expect(helper.heardAt).toBe(now + 100_000);
+    // A step that runs is what the row is about, whatever else is open.
+    const step = { of, id: "s", words: { doing: "running", did: "ran", subject: "npm test" } };
+    boards.watch({ kind: "step", at: now + 141_000, ...step });
+    expect(doing(now + 190_000)).toMatch(/^running “npm test”/u);
+    boards.watch({ kind: "step-end", at: now + 191_000, ...step, ok: true, output: "" });
+    asks(now + 192_000, "over");
+    expect(doing(now + 193_000)).not.toMatch(/model|word/u);
+    boards.watch({ kind: "result", at: now + 194_000, of, text: "Found it." });
+    expect(doing(now + 234_000)).toBe("Omega checks its result · 40s");
+    expect(details(now + 234_000)).toMatch(/Waits +Omega checks its result/u);
   });
 
   it("says whom a helper waits for while its question is open", () => {
@@ -2795,7 +2826,7 @@ describe("the row in the chat", () => {
     );
   });
 
-  it("says after half a minute that nothing new came, not that the model is silent, and takes it back with the first word", () => {
+  it("says after half a minute that no word came, and of the model only what is known, and takes it back with the first word", () => {
     const { boards, to, board } = team();
     const row = (ms: number): string => rowOf(boards, board(), START + ms, 160);
     const usage = (ms: number, of?: object): void =>
@@ -2809,11 +2840,11 @@ describe("the row in the chat", () => {
         ...(of !== undefined ? { of } : {}),
       } as TeamWatchEvent);
     to.onTeamWatch({ kind: "forming", at: START, talk: true });
-    expect(row(29_000)).not.toContain("nothing new");
-    expect(row(40_000)).toContain("is being put together · 40s · nothing new for 40s");
+    expect(row(29_000)).not.toContain("no word");
+    expect(row(40_000)).toContain("is being put together · 40s · no word for 40s");
     usage(41_000);
-    expect(row(60_000)).not.toContain("nothing new");
-    expect(row(75_000)).toContain("nothing new for 34s");
+    expect(row(60_000)).not.toContain("no word");
+    expect(row(75_000)).toContain("no word for 34s");
     // Two begin at the same moment, and neither hears anything.
     const helpers = ["login", "mail"].map((name, sequence) => {
       const memberId = `candidate-${sequence}-${name}-reader`;
@@ -2828,15 +2859,33 @@ describe("the row in the chat", () => {
       });
       return { runId: "r", memberId, partId: `subtask-${sequence + 1}`, task: "" };
     });
-    expect(row(125_000)).toMatch(/2 work · 2m 05s · nothing new for 45s/u);
-    expect(linesOf(screenOf(board(), START + 125_000)).join("\n")).toMatch(/nothing new for 45s/u);
-    // A long answer may be on its way to them. Its pieces are not told, so nothing here may say that there is none.
+    expect(row(125_000)).toMatch(/2 work · 2m 05s · no word for 45s/u);
+    expect(linesOf(screenOf(board(), START + 125_000)).join("\n")).toMatch(/no word for 45s/u);
+    // Nobody has told that they ask the model, so nothing here may say that it does not answer.
     for (const said of [row(125_000), linesOf(screenOf(board(), START + 125_000)).join("\n")])
-      expect(said).not.toMatch(/no answer|model for|silent/u);
+      expect(said).not.toMatch(/answered|the model|silent/u);
     // One of them gets an answer: the team as a whole does not wait any more.
     usage(126_000, helpers[0]);
-    expect(row(127_000)).not.toContain("nothing new");
-    expect(linesOf(screenOf(board(), START + 127_000)).join("\n")).toMatch(/nothing new for 47s/u);
+    expect(row(127_000)).not.toContain("no word");
+    expect(linesOf(screenOf(board(), START + 127_000)).join("\n")).toMatch(/no word for 47s/u);
+    // Both ask the model. The row counts from the one that asked last.
+    helpers.forEach((of, index) =>
+      to.onTeamWatch({ kind: "asks", at: START + 130_000 + index * 10_000, of, is: "sent" }),
+    );
+    expect(row(165_000)).not.toContain("the model");
+    expect(row(180_000)).toContain("2 work · 3m 00s · all wait for the model, 40s");
+    // One of them is done. Of the other one nobody says that all wait.
+    const { memberId, partId } = helpers[0]!;
+    to.onSocietyBoardEvent({
+      protocol: "omega-society-tree-event/v0",
+      runId: "r",
+      sequence: 9,
+      timestamp: new Date(START + 191_000).toISOString(),
+      kind: "agent.task.completed",
+      nodeId: "n",
+      metadata: { memberId, subtaskId: partId, ok: true, summary: "Read login.ts." },
+    });
+    expect(row(192_000)).toMatch(/1 done.* · waits for the model, 5\ds/u);
   });
 
   it("names the one helper there is, says when the team is being put together, and has only numbers for many", () => {
