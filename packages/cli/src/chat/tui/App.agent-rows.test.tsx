@@ -278,6 +278,19 @@ async function open({ columns = 120, rows = 34, verbose = true }: Opened = {}) {
 }
 
 describe("the rows of the agents below the message box", () => {
+  it("leave the steps of an agent to its page, with verbose on too; Omega's own steps stand in the chat", async () => {
+    const { work, rowsAreThere, handlers, frame } = await open();
+    await work();
+    await rowsAreThere();
+    const step = (id: string, name: string, detail: string): void => {
+      handlers().onTool({ id, name, state: "running", detail });
+      handlers().onTool({ id, name, state: "ok", detail, output: `what ${detail} holds` });
+    };
+    step("m1", "society:file_read", "src/of-an-agent.js");
+    step("t1", "file_read", "src/own.js");
+    await vi.waitFor(() => expect(frame()).toContain("src/own.js"));
+    expect(frame()).not.toMatch(/of-an-agent|Team read/u);
+  });
   it("name every job with verbose on, and all numbers of the picture are the same", async () => {
     const { work, rowsAreThere, below, frame, screen } = await open();
     await work();
