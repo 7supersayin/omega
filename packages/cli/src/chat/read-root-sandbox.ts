@@ -13,6 +13,8 @@ import { SPAWN_OBSERVER, type ObservedCommand } from "../second-signal.js";
 import { keepingResult } from "./kept-result.js"; import { withWordsForModel } from "./refusal-words.js"; import { chatSandboxPolicy, type ChatSandboxPolicyOptions } from "./sandbox-policy.js";
 import { startToolWait } from "./tool-wait.js";
 import { saysLeftOut } from "./yes-kinds.js";
+import type { SandboxRunCommand } from "@omega/core";
+import { commandApprovalPrefix } from "./operator-state.js";
 import { withChangedRun } from "./changed-run.js";
 import { withOpenedFiles } from "./opened-files.js";
 import { hasYesToLine, withYesToLine } from "./unfinished-line.js";
@@ -86,7 +88,7 @@ export class ReadRootSandbox extends LocalSandbox {
     };
     const result = await withYesToLine(this, command, () => keepingResult(() => withOpenedFiles(this, command, observed, (opened) => super.run(opened)))).catch(throwWithWayToRead).finally(() => endWait());
     // Only what Omega itself put into the line keeps files out of a search. Beside the errors, so that the model and the step say the same.
-    const says = started === command || result.exitCode === 127 ? undefined : saysLeftOut(this.primaryRoot, command.args?.at(-1) ?? "", command.cwd);
+    const says = started === command || result.exitCode === 127 ? undefined : saysLeftOut(this.primaryRoot, lineOf(command), command.cwd);
     if (says !== undefined) stderr?.push(`${says}\n`);
     await Promise.all([stdout?.flush(), stderr?.flush()]);
     return { ...result, stdout: maskSecretValues(result.stdout, values), stderr: maskSecretValues(says === undefined ? result.stderr : `${result.stderr}${result.stderr === "" || result.stderr.endsWith("\n") ? "" : "\n"}${says}\n`, values) };
@@ -391,6 +393,12 @@ export class ReadRootSandbox extends LocalSandbox {
     }
     return roots;
   }
+}
+
+/** The line that `command` runs: what a shell gets, or a program with its words as the gate writes them. */
+function lineOf({ command, args = [] }: Pick<SandboxRunCommand, "command" | "args">): string {
+  const isShell = /(?:^|[\\/])(?:ba|z|da|k)?sh(?:\.exe)?$/iu.test(command) && /^-\w*c$/u.test(args.at(-2) ?? "");
+  return isShell ? args.at(-1)! : commandApprovalPrefix([command, ...args]);
 }
 
 /** The refusal of an `.ssh` folder below the root, with the way to read it. A person has to type it, so nothing is opened by saying so. */

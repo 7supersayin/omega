@@ -3,10 +3,14 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { JsonObject, ToolApprovalRequest } from "@omega/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { makeChatApproveTool } from "./approval-gate.js";
+import { asBuiltInCall } from "./built-in-request.test-helper.js";
 import { grepLeavesOut } from "./grep-leaves-out.js";
 import { holdsSecrets } from "./looking-commands.js";
 import { withReplacedParts } from "./plain-command-line.js";
+import { ReadRootSandbox } from "./read-root-sandbox.js";
 import { changesOfSearches, saysLeftOut } from "./yes-kinds.js";
 
 const TEMPLATES = [".env.example", ".env.sample", ".env.template", ".env.dist", ".ENV.Example"];
@@ -118,6 +122,62 @@ describe("a search that Omega runs by itself", () => {
       expect(stdout).toContain(".env.example:1:MARK");
       expect(stdout).not.toContain(".env:1");
     }
+  });
+});
+
+describe("a search that a tool of the chat runs", () => {
+  /** What the model gets, when the gate lets the call run without a question. */
+  async function run(
+    toolName: string,
+    given: JsonObject,
+  ): Promise<{ stdout: string; stderr: string }> {
+    const sandbox = new ReadRootSandbox({
+      primaryRoot: root,
+      policyOptions: { confineShell: "off" },
+    });
+    const approve = makeChatApproveTool(
+      { stdout: { write: () => true }, env: {}, confirm: async () => false },
+      true,
+      sandbox,
+      false,
+      () => [],
+      undefined,
+      true,
+      () => "default",
+      () => [],
+      () => true,
+    );
+    const request = { id: "r", callId: "c", toolName, arguments: given, reason: "asks" };
+    const { approved } = await approve(asBuiltInCall(request as unknown as ToolApprovalRequest));
+    expect(approved).toBe(true);
+    const words = [given.command as string, ...((given.args as string[] | undefined) ?? [])];
+    const [command, ...args] = toolName === "shell" ? ["bash", "-lc", words[0]!] : words;
+    const result = await sandbox.run({ command: command!, args, cwd: "." });
+    await sandbox.dispose();
+    return result;
+  }
+  it.each([
+    ["shell", { command: "grep -rn MARK ." }],
+    ["terminal_exec", { command: "grep", args: ["-rn", "MARK", "."] }],
+    ["shell", { command: "grep -rn 'MARK it' 'my folder'" }],
+    ["terminal_exec", { command: "grep", args: ["-rn", "MARK it", "my folder"] }],
+  ])("says what it left out: %s %j", async (tool, given) => {
+    mkdirSync(path.join(root, "my folder"), { recursive: true });
+    mkdirSync(path.join(root, "src"), { recursive: true });
+    writeFileSync(path.join(root, "my folder/live.env"), "MARK it\n");
+    writeFileSync(path.join(root, "my folder/a.txt"), "MARK it\n");
+    const { stdout, stderr } = await run(tool, given);
+    expect(stdout).not.toContain("live.env");
+    expect(stderr).toMatch(/^Not searched: \S/u);
+    if (JSON.stringify(given).includes("my folder"))
+      expect(stderr).toContain("Not searched: my folder/live.env.");
+  });
+  it("says nothing where it left nothing out", async () => {
+    mkdirSync(path.join(root, "clean one"), { recursive: true });
+    writeFileSync(path.join(root, "clean one/a.txt"), "MARK\n");
+    const given = { command: "grep", args: ["-rn", "MARK", "clean one"] };
+    expect((await run("terminal_exec", given)).stderr).toBe("");
+    expect((await run("terminal_exec", { command: "ls", args: ["my folder"] })).stderr).toBe("");
   });
 });
 
