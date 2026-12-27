@@ -241,6 +241,7 @@ export function createProviderPace({
         isOver = true;
         clearTimeout(notRefused);
         if (isAnswered) answering -= 1;
+        if (isTry && !isTaken) isTrying = false;
         if (error !== undefined && asksForLess(error)) {
           lastError = error;
           const place = sent.lastIndexOf(began);
@@ -252,11 +253,7 @@ export function createProviderPace({
           });
         } else if (error === undefined) {
           if (!isAnswered) hears();
-        } else if (!isTaken) {
-          // It was ended or broke off, and says nothing about the rate.
-          if (goesAhead) ahead = "next";
-          if (isTry) isTrying = false;
-        }
+        } else if (!isTaken && goesAhead) ahead = "next"; // it was ended or broke off, and says nothing about the rate
         asking -= 1;
         overAt = now();
         move();
@@ -306,7 +303,6 @@ export function createProviderPace({
       const isLong = (asked ?? 0) >= A_LONG_WAIT_MS;
       if (modelErrorHttpStatus(error) === 429 && aheadRefused >= (isLong ? 1 : 3)) learnsMinute();
     } else if (wasTry) {
-      isTrying = false;
       tryWins = 1;
       tryGapMs = Math.min(LONGEST_TRY_MS, tryGapMs * 2);
       tryAt = now() + tryGapMs;

@@ -344,6 +344,20 @@ describe("the pace of a team at its provider", () => {
     expect(seen.refused / seen.sent).toBeLessThan(0.08);
   });
 
+  it("goes fast again within seconds when the limit by the minute is gone", {
+    timeout: 60_000,
+  }, async () => {
+    const lifted = Date.now() + 150_000;
+    const { seconds, pace } = await team(
+      (_nth, { lastMinute }) => (Date.now() < lifted && lastMinute >= 30 ? true : undefined),
+      32,
+      true,
+    );
+    // Thirty in each of three minutes, and then the other 500 of them, 32 at a time: that needs 47 s at the best.
+    expect(seconds).toBeLessThan(150 + 47 + 60);
+    expect(pace.inAMinute()).toBeGreaterThan(300);
+  });
+
   it("is as fast as before for the next team when one of the last calls of a small one was refused", async () => {
     let refusesOne = false;
     const { model } = provider(3_000, () => {
