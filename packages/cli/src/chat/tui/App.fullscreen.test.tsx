@@ -1356,6 +1356,8 @@ describe("--fullscreen settled transcript (F35)", () => {
       await vi.waitFor(() => expect(text(harness)).toContain("point 89"));
       return harness;
     };
+    /** The wheel has to rest before it counts again behind a key that set the place (wheel-step.ts); longer than there, for a busy machine. */
+    const wheelRests = (): Promise<void> => pause(500);
     const oneReport = async (harness: Harness): Promise<number> => {
       const was = below(harness);
       harness.stdin.type(mouse(64, 10, 5));
@@ -1379,12 +1381,14 @@ describe("--fullscreen settled transcript (F35)", () => {
       harness.stdin.type("\r");
       await vi.waitFor(() => expect(text(harness)).toContain("The chat now moves 6 rows for a step of the wheel: you set it"));
       expect(text(harness), "where one was before").toContain("point 89");
+      await wheelRests();
       harness.stdin.type(mouse(64, 10, 5));
       await vi.waitFor(() => expect(below(harness)).toBeGreaterThan(0));
       expect(await oneReport(harness)).toBe(6);
       harness.stdin.type(END);
       await command(harness, "/scroll-speed usual");
       await vi.waitFor(() => expect(text(harness)).toContain("the usual for this terminal"));
+      await wheelRests();
       harness.stdin.type(mouse(64, 10, 5));
       await vi.waitFor(() => expect(below(harness)).toBeGreaterThan(0));
       expect(await oneReport(harness)).toBe(usual);
@@ -1440,10 +1444,32 @@ describe("--fullscreen settled transcript (F35)", () => {
       harness.stdin.type(ESC);
       await vi.waitFor(() => expect(text(harness)).not.toContain("Turn the wheel"));
       await vi.waitFor(() => expect(text(harness)).toContain("point 89"));
+      await wheelRests();
       harness.stdin.type(mouse(64, 10, 5));
       await vi.waitFor(() => expect(below(harness)).toBeGreaterThan(0));
       expect(await oneReport(harness)).toBe(usualRows({}, process.platform, onlyWheelsHere));
       expect(text(harness)).not.toMatch(/\[<|64;10|now moves/u);
+    }, 30_000);
+
+    it.each([["Enter", "\r"], ["Esc", ESC]])("a swipe that runs on behind %s does not take the chat away from the newest line, and the next one counts", async (_name, key) => {
+      const harness = await chat();
+      await command(harness, "/scroll-speed");
+      await vi.waitFor(() => expect(text(harness)).toContain("Turn the wheel"));
+      await pause(300);
+      harness.stdin.type("5");
+      await vi.waitFor(() => expect(text(harness)).toContain("❯ 5 rows"));
+      const swipe = async (count: number): Promise<void> => { for (let at = 0; at < count; at += 1) { harness.stdin.type(mouse(64, 10, 5)); await pause(15); } };
+      await swipe(6);
+      expect(below(harness)).toBeGreaterThan(0);
+      harness.stdin.type(key);
+      await swipe(20);
+      await vi.waitFor(() => expect(text(harness)).not.toContain("Turn the wheel"));
+      expect(text(harness)).toContain("point 89");
+      expect(below(harness)).toBe(0);
+      await wheelRests();
+      harness.stdin.type(mouse(64, 10, 5));
+      await vi.waitFor(() => expect(below(harness)).toBeGreaterThan(0));
+      expect(await oneReport(harness)).toBe(key === ESC ? usualRows({}, process.platform, onlyWheelsHere) : 5);
     }, 30_000);
 
     it("says where it counts when the terminal scrolls the chat", async () => {
