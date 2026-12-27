@@ -6,8 +6,7 @@
  * the person's folder in one go at the end. One copy, and not one for each: a copy of a project with 3,000 files takes most
  * of a second, so two hundred of them would be minutes before the last agent begins.
  *
- * - Nobody writes a file of somebody else, so nothing is lost and nothing has to be merged. Parts that name the same file are sent back before anything starts. A file that nobody has named belongs to the
- *   first agent that writes it. The file tools refuse a file of another part, and say whose it is.
+ * - Each writing agent may change only the files or folders assigned to its part, so nothing is lost and nothing has to be merged. Parts that name the same file are sent back before anything starts. The file tools refuse any file belonging to another part or not assigned to this part.
  * - The agents have no tool that runs a command: a command could write anywhere, and would run what nobody has seen yet. The
  *   chat runs the tests when all parts are together.
  * - The person is asked as before, once instead of file by file. Where edits ask when the agents are done, one card with every
@@ -353,21 +352,22 @@ class Owners {
     return [...(this.inside.get(key) ?? [])].find((one) => one !== part);
   }
 
+  /** Whether this path, or an assigned folder above it, belongs to `part` (and no other part owns anything inside it). */
+  belongsTo(file: string, part: Part): boolean {
+    if (this.other(file, part) !== undefined) return false;
+    const key = this.key(file);
+    for (let at = key; at !== "." && at !== "/"; at = path.posix.dirname(at)) {
+      const found = this.owner.get(at);
+      if (found !== undefined) return found === part;
+    }
+    return false;
+  }
+
   /** The path is this part's from now on; the part it belongs to already, if that is another one. */
   take(file: string, part: Part): Part | undefined {
     const other = this.other(file, part);
     if (other === undefined) this.give(file, part);
     return other;
-  }
-
-  /** The path itself has no owner yet. */
-  isFree(file: string): boolean {
-    return !this.owner.has(this.key(file));
-  }
-
-  /** Nothing came of it: the path belongs to nobody again. */
-  leave(file: string): void {
-    this.owner.delete(this.key(file));
   }
 }
 
@@ -1006,40 +1006,35 @@ function inItsOwnFiles(
 } {
   const next: Record<string, JsonValue> = { ...args };
   const changes: string[] = [];
-  const taken: string[] = [];
-  const giveBack = (): void => taken.splice(0).forEach((file) => owners.leave(file));
+  const giveBack = (): void => {};
   if (ownField(args, "operations") !== undefined) throw new Error("One file for each call here.");
-  try {
-    for (const name of ["path", "from", "to"]) {
-      const value = ownField(args, name);
-      if (typeof value !== "string") continue;
-      const file = fromTheTop(value, copy);
-      const isOfFolder =
-        path.isAbsolute(value) && fromTheTop(value, { ...copy, root: copy.folder }) === file;
-      if (file !== value && !isOfFolder)
-        throw new Error(`Give the path from the top of the folder: ${file}`);
-      const never = ONLY_READS.has(tool) ? undefined : neverByAgents(file);
-      if (never !== undefined) throw new Error(never);
-      if (!leadsToTheSame(file, copy))
-        throw new Error(
-          `${file} is a link now that leads somewhere else than in the person's folder. Name the file itself.`,
-        );
-      next[name] = file;
-      if (ONLY_READS.has(tool) || (name === "from" && ownField(args, "copy") === true)) continue;
-      const plain = plainName(file);
-      const isFree = owners.isFree(plain);
-      const other = owners.take(plain, part);
-      if (other !== undefined) {
-        throw new Error(
-          `${file} belongs to another agent (${other.id}). Leave it as it is, and say in your answer what your part needs from it.`,
-        );
-      }
-      if (isFree) taken.push(plain);
-      changes.push(plain);
+  for (const name of ["path", "from", "to"]) {
+    const value = ownField(args, name);
+    if (typeof value !== "string") continue;
+    const file = fromTheTop(value, copy);
+    const isOfFolder =
+      path.isAbsolute(value) && fromTheTop(value, { ...copy, root: copy.folder }) === file;
+    if (file !== value && !isOfFolder)
+      throw new Error(`Give the path from the top of the folder: ${file}`);
+    const never = ONLY_READS.has(tool) ? undefined : neverByAgents(file);
+    if (never !== undefined) throw new Error(never);
+    if (!leadsToTheSame(file, copy))
+      throw new Error(
+        `${file} is a link now that leads somewhere else than in the person's folder. Name the file itself.`,
+      );
+    next[name] = file;
+    if (ONLY_READS.has(tool) || (name === "from" && ownField(args, "copy") === true)) continue;
+    const plain = plainName(file);
+    const other = owners.other(plain, part);
+    if (other !== undefined) {
+      throw new Error(
+        `${file} belongs to another agent (${other.id}). Leave it as it is, and say in your answer what your part needs from it.`,
+      );
     }
-  } catch (error) {
-    giveBack();
-    throw error;
+    if (!owners.belongsTo(plain, part)) {
+      throw new Error(`${file} was not assigned to this agent. Leave it out.`);
+    }
+    changes.push(plain);
   }
   return { args: next, changes, giveBack };
 }

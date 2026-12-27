@@ -116,7 +116,9 @@ it("lets an agent edit, move and delete the files it has made, at the level that
       step("edit_file", { path: "src/main.js", oldString: "start = 2", newString: "start = 3" }),
     ],
   });
-  expect(await call([writer("a"), looks])).toMatchObject({ ok: true, files: { madeByAgents: 2 } });
+  expect(
+    await call([writer("a", { files: ["src/a.js", "src/tmp.js", "src/other.js", "src/main.js"] }), looks]),
+  ).toMatchObject({ ok: true, files: { madeByAgents: 2 } });
   expect(results.join("\n")).not.toMatch(/No such file|not found/u);
   expect(files()).toEqual(["a.js", "main.js"]);
   expect(readFileSync(at("src/a.js"), "utf8")).toBe("export const a = 2;\n");
@@ -374,20 +376,22 @@ describe("names of files", () => {
     expect(readFileSync(at("target.js"), "utf8")).toBe("// target.js\n");
   });
 
-  it("belong to nobody when a write came to nothing", async () => {
+  it("refuses writes to any unassigned path and allows files inside an assigned folder", async () => {
     const { call, refusals } = chat({
       steps: (part) =>
         part === "a"
-          ? [write("src/shared.js", "x".repeat(1_000_000)), write("src/a.js")]
-          : [
-              write("src/b.js"),
-              step("file_list", { path: "." }),
-              step("file_list", { path: "src" }),
-              write("src/shared.js"),
-            ],
+          ? [write("src/sub/one.js"), write("src/sub/two.js"), write("src/app.js")]
+          : [write("src/b.js"), write("AGENTS.md")],
     });
-    expect(await call([writer("a"), writer("b")])).toMatchObject({ files: { inTheFolder: 3 } });
-    expect(refusals).toEqual([]);
+    expect(
+      await call([writer("a", { files: ["src/sub"] }), writer("b")]),
+    ).toMatchObject({ files: { inTheFolder: 3 } });
+    expect(existsSync(at("src/sub/one.js"))).toBe(true);
+    expect(existsSync(at("src/sub/two.js"))).toBe(true);
+    expect(existsSync(at("src/app.js"))).toBe(false);
+    expect(existsSync(at("AGENTS.md"))).toBe(false);
+    expect(refusals.join()).toContain("src/app.js was not assigned to this agent");
+    expect(refusals.join()).toContain("AGENTS.md was not assigned to this agent");
   });
 });
 

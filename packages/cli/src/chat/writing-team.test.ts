@@ -144,11 +144,11 @@ it("sends parts back that name the same file, before anybody starts", async () =
   expect(most()).toBe(0);
 });
 
-it("keeps an agent out of the files of the others, also of one that nobody had named", async () => {
+it("keeps an agent out of the files of the others and out of unassigned files", async () => {
   const { call, refusals } = chat({
     steps: (part) =>
       part === "a"
-        ? [write("src/a.js"), write("src/shared.js", "of a\n")]
+        ? [write("src/a.js"), write("src/shared.js", "of a\n"), write("AGENTS.md", "of a\n")]
         : [
             write("src/b.js"),
             { name: "file_list", arguments: { path: "src" } },
@@ -158,11 +158,13 @@ it("keeps an agent out of the files of the others, also of one that nobody had n
             { name: "file_delete", arguments: { path: "src" } },
           ],
   });
-  expect(await call([writer("a"), writer("b")])).toMatchObject({ files: { inTheFolder: 3 } });
+  expect(await call([writer("a"), writer("b")])).toMatchObject({ files: { inTheFolder: 2 } });
   expect(readFileSync(path.join(folder, "src/a.js"), "utf8")).toBe("// src/a.js\n");
-  expect(readFileSync(path.join(folder, "src/shared.js"), "utf8")).toBe("of a\n");
+  expect(existsSync(path.join(folder, "src/shared.js"))).toBe(false);
+  expect(existsSync(path.join(folder, "AGENTS.md"))).toBe(false);
   expect(refusals.join()).toContain("src/a.js belongs to another agent (a)");
-  expect(refusals.join()).toContain("src/shared.js belongs to another agent (a)");
+  expect(refusals.join()).toContain("src/shared.js was not assigned to this agent");
+  expect(refusals.join()).toContain("AGENTS.md was not assigned to this agent");
 });
 
 it("sends an agent that only says it has written once more, and names its part when the file is still missing", async () => {
