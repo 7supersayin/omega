@@ -8,9 +8,12 @@ import {
   type ModelStreamEvent,
 } from "@omega/core";
 import {
+  DEFAULT_INITIAL_NETWORK_RECONNECT_MAX_ATTEMPTS,
   NETWORK_RECONNECT_DELAYS_MS,
   formatNetworkReconnectStatus,
   formatSleepRecoveryNotice,
+  hasLoopbackProviderTarget,
+  isLoopbackTarget,
   isNetworkDisconnectError,
   isNetworkReconnectProbe,
   networkReconnectDelayMs,
@@ -27,9 +30,9 @@ function makeRequest(signal?: AbortSignal, agentId = "omega-chat"): ModelRequest
   };
 }
 
-function networkDrop(code = "ENOTFOUND"): Error {
+function networkDrop(code = "ENETUNREACH", host = "api.anthropic.com"): Error {
   return Object.assign(new TypeError("fetch failed"), {
-    cause: Object.assign(new Error(`getaddrinfo ${code} api.anthropic.com`), { code }),
+    cause: Object.assign(new Error(`network error ${code} ${host}`), { code, hostname: host }),
   });
 }
 
@@ -41,15 +44,106 @@ describe("network-reconnect", () => {
     ]);
   });
 
-  it("classifies pure network disconnect errors while rejecting HTTP, auth, abort, timeout, and dispatched errors", () => {
-    expect(isNetworkDisconnectError(networkDrop("ENOTFOUND"))).toBe(true);
-    expect(isNetworkDisconnectError(networkDrop("EAI_AGAIN"))).toBe(true);
-    expect(isNetworkDisconnectError(networkDrop("ENETUNREACH"))).toBe(true);
-    expect(isNetworkDisconnectError(networkDrop("ECONNREFUSED"))).toBe(true);
-    expect(isNetworkDisconnectError(networkDrop("ECONNRESET"))).toBe(true);
-    expect(isNetworkDisconnectError(new TypeError("fetch failed"))).toBe(true);
+  it("classifies strictly by verified network error codes and vetoes loose fetch failed, TLS, read timeouts, ECONNREFUSED, and loopback hosts", () => {
+    // Verified allowlisted network-loss codes
+    for (const code of [
+      "ECONNRESET",
+      "ETIMEDOUT",
+      "ENETUNREACH",
+      "ENETDOWN",
+      "EHOSTUNREACH",
+      "EHOSTDOWN",
+      "EAI_AGAIN",
+      "ENOTFOUND",
+      "UND_ERR_CONNECT_TIMEOUT",
+      "EPIPE",
+    ]) {
+      expect(isNetworkDisconnectError(networkDrop(code)), code).toBe(true);
+    }
 
-    // Vetoes: HTTP status, auth, rate limit, abort, timeout, stall, replaySafe:false, dispatched:true
+    // Loose TypeError("fetch failed") without a verified network error code must NOT match
+    expect(isNetworkDisconnectError(new TypeError("fetch failed"))).toBe(false);
+
+    // TLS / certificate failures wrapped in TypeError("fetch failed") must be vetoed
+    for (const code of [
+      "CERT_HAS_EXPIRED",
+      "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+      "DEPTH_ZERO_SELF_SIGNED_CERT",
+      "SELF_SIGNED_CERT_IN_CHAIN",
+      "ERR_TLS_CERT_ALTNAME_INVALID",
+      "ERR_SSL_WRONG_VERSION_NUMBER",
+      "HOSTNAME_MISMATCH",
+    ]) {
+      expect(
+        isNetworkDisconnectError(
+          Object.assign(new TypeError("fetch failed"), {
+            cause: Object.assign(new Error("TLS failure"), { code }),
+          }),
+        ),
+        code,
+      ).toBe(false);
+    }
+    expect(
+      isNetworkDisconnectError(
+        Object.assign(new TypeError("fetch failed"), {
+          cause: Object.assign(new Error("self-signed certificate in certificate chain"), {
+            code: "ECONNRESET",
+          }),
+        }),
+      ),
+    ).toBe(false);
+
+    // Header/body read timeouts (request may already have been billed) must be vetoed
+    for (const code of [
+      "UND_ERR_HEADERS_TIMEOUT",
+      "UND_ERR_BODY_TIMEOUT",
+      "UND_ERR_RESPONSE_STATUS_CODE",
+      "TIMEOUT_ERR",
+    ]) {
+      expect(
+        isNetworkDisconnectError(
+          Object.assign(new TypeError("fetch failed"), {
+            cause: Object.assign(new Error("read timeout"), { code }),
+          }),
+        ),
+        code,
+      ).toBe(false);
+    }
+
+    // ECONNREFUSED and loopback hosts must be excluded from infinite reconnect
+    expect(isNetworkDisconnectError(networkDrop("ECONNREFUSED", "api.anthropic.com"))).toBe(false);
+    expect(
+      isNetworkDisconnectError(
+        Object.assign(new TypeError("fetch failed"), {
+          cause: Object.assign(new Error("connect ECONNRESET 127.0.0.1:11434"), {
+            code: "ECONNRESET",
+            address: "127.0.0.1",
+          }),
+        }),
+      ),
+    ).toBe(false);
+    expect(isNetworkDisconnectError(networkDrop("ECONNRESET", "localhost"))).toBe(false);
+    expect(isNetworkDisconnectError(networkDrop("ECONNRESET", "::1"))).toBe(false);
+    expect(isNetworkDisconnectError(networkDrop("ENOTFOUND", "127.0.0.1"))).toBe(false);
+    expect(isLoopbackTarget("http://127.0.0.1:11434/v1")).toBe(true);
+    expect(isLoopbackTarget("http://[::1]:8080/v1")).toBe(true);
+    expect(isLoopbackTarget("http://localhost:11434")).toBe(true);
+    expect(isLoopbackTarget("https://api.anthropic.com/v1")).toBe(false);
+    expect(isLoopbackTarget("https://203.0.113.127/v1")).toBe(false);
+    expect(
+      hasLoopbackProviderTarget(
+        {
+          id: "local",
+          supports: ["text"],
+          async generate() {
+            return { content: "" };
+          },
+        },
+        { OMEGA_BASE_URL: "http://127.0.0.1:11434/v1" },
+      ),
+    ).toBe(true);
+
+    // HTTP status, auth, rate limit, abort, timeout, stall, replaySafe:false, dispatched:true
     expect(
       isNetworkDisconnectError(Object.assign(new Error("Unauthorized"), { status: 401 })),
     ).toBe(false);
@@ -85,7 +179,31 @@ describe("network-reconnect", () => {
     );
   });
 
-  it("survives a multi-attempt (>2s) network outage on stream and recovers cleanly with calm status lines", async () => {
+  it("bounds ENOTFOUND retries before first successful call so invalid hosts fail promptly", async () => {
+    let calls = 0;
+    const delays: number[] = [];
+    const inner: ModelProvider = {
+      id: "anthropic",
+      supports: ["text"],
+      async generate(): Promise<ModelResponse> {
+        calls += 1;
+        throw networkDrop("ENOTFOUND", "nonexistent.invalid");
+      },
+    };
+
+    const provider = withNetworkReconnect(inner, {
+      shouldReconnect: () => true,
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
+    });
+
+    await expect(provider.generate(makeRequest())).rejects.toThrow("fetch failed");
+    expect(calls).toBe(DEFAULT_INITIAL_NETWORK_RECONNECT_MAX_ATTEMPTS + 1);
+    expect(delays).toEqual([1_000, 2_000, 4_000]);
+  });
+
+  it("survives an overnight multi-attempt (>2s) network outage on stream after first success and recovers cleanly", async () => {
     let calls = 0;
     const probeFlags: boolean[] = [];
     const inner: ModelProvider = {
@@ -96,8 +214,13 @@ describe("network-reconnect", () => {
       },
       async *stream(): AsyncIterable<ModelStreamEvent> {
         calls += 1;
+        if (calls === 1) {
+          yield { kind: "model.stream.delta", content: "Initial turn ok." };
+          yield { kind: "model.stream.completed", response: { content: "Initial turn ok." } };
+          return;
+        }
         probeFlags.push(isNetworkReconnectProbe());
-        if (calls <= 6) {
+        if (calls <= 7) {
           throw networkDrop(calls % 2 === 0 ? "ENETUNREACH" : "ENOTFOUND");
         }
         yield { kind: "model.stream.delta", content: "Recovered cleanly." };
@@ -117,16 +240,24 @@ describe("network-reconnect", () => {
       onRecovered: ({ attempt }) => recovered.push(attempt),
     });
 
+    // Establish first successful turn on this provider.
+    const firstStream = provider.stream?.(makeRequest());
+    if (firstStream === undefined) throw new Error("expected stream");
+    for await (const _ of firstStream) {
+      // consume
+    }
+
     const chunks: string[] = [];
-    const stream = provider.stream?.(makeRequest());
-    if (stream === undefined) throw new Error("expected stream");
-    for await (const event of stream) {
-      if (event.kind === "model.stream.delta" && typeof event.content === "string")
+    const secondStream = provider.stream?.(makeRequest());
+    if (secondStream === undefined) throw new Error("expected stream");
+    for await (const event of secondStream) {
+      if (event.kind === "model.stream.delta" && typeof event.content === "string") {
         chunks.push(event.content);
+      }
     }
 
     expect(chunks.join("")).toBe("Recovered cleanly.");
-    expect(calls).toBe(7);
+    expect(calls).toBe(8);
     expect(probeFlags).toEqual([false, true, true, true, true, true, true]);
     expect(waits.map((w) => w.delayMs)).toEqual([1_000, 2_000, 4_000, 8_000, 15_000, 30_000]);
     expect(waits[1]?.line).toBe("Reconnecting · try 2… (next try in 2s · Esc stops)");
@@ -146,7 +277,8 @@ describe("network-reconnect", () => {
       supports: ["text"],
       async generate(): Promise<ModelResponse> {
         calls += 1;
-        if (calls <= 5) throw networkDrop("EAI_AGAIN");
+        if (calls === 1) return { content: "Initial ok." };
+        if (calls <= 6) throw networkDrop("EAI_AGAIN");
         return { content: "Resumed after wake." };
       },
     };
@@ -166,6 +298,7 @@ describe("network-reconnect", () => {
       onSleepDetected: ({ sleptMs }) => sleepsDetected.push(formatSleepRecoveryNotice(sleptMs)),
     });
 
+    await provider.generate(makeRequest());
     const response = await provider.generate(makeRequest());
     expect(response.content).toBe("Resumed after wake.");
     // Backoff before sleep: 1s, 2s, 4s -> lid slept 7h 10m -> resets to 1s, 2s!
@@ -246,8 +379,9 @@ describe("network-reconnect", () => {
       const stream = provider.stream?.(makeRequest());
       if (stream === undefined) throw new Error("expected stream");
       for await (const event of stream) {
-        if (event.kind === "model.stream.delta" && typeof event.content === "string")
+        if (event.kind === "model.stream.delta" && typeof event.content === "string") {
           chunks.push(event.content);
+        }
       }
     };
 

@@ -581,14 +581,15 @@ import {
 } from "../goal-loop-format.js";
 import {
   CHAT_GOAL_CHECKPOINT_PROTOCOL,
+  cleanGoalSummaryText,
   formatGoalReopenSummary,
-  isResumableGoalCheckpoint,
   normalizeGoalFilesChanged,
   summarizeGoalReply,
   type PersistedSessionGoalState,
 } from "../goal-checkpoint.js";
 import {
   createNetworkReconnectHud,
+  hasLoopbackProviderTarget,
   isBesideTheWorkAgent,
   isNetworkDisconnectError,
   isNetworkReconnectProbe,
@@ -4360,6 +4361,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         providerRetryMaxRetries === undefined &&
         options.headless !== true &&
         (options.io.env ?? process.env).OMEGA_OFFLINE !== "1" &&
+        !isPatientLocalProvider(given) &&
+        !hasLoopbackProviderTarget(given, options.io.env ?? process.env) &&
         !isBesideTheWorkAgent(request.agent.id) &&
         !(isForegroundRequest(request) && otherVendorNext?.(error) === true),
       maxWaitMs: resolveNetworkReconnectMaxWaitMs(options.io.env ?? process.env),
@@ -4746,7 +4749,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     const paths: string[] = [];
     for (const call of stepsOfTurn().calls) {
       if (!editTools.has(call.name)) continue;
-      const args = call.arguments;
+      const args = ownField(call, "arguments");
       if (args === null || typeof args !== "object") continue;
       const raw = ownField(args, "path") ?? ownField(args, "file_path") ?? ownField(args, "filePath");
       if (typeof raw === "string" && raw.trim().length > 0) paths.push(raw.trim());
@@ -13245,6 +13248,9 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         }
         return;
       }
+      if (trimmedSlash === "/continue" && !keylessFallback && resumableInput() === undefined && controller.resumeGoalCheckpoint?.() === true) {
+        return;
+      }
       resetNotifiedTitle(); // W1-04 — user input: a "done" notification title is stale now
       const h = handlers;
       if (h === undefined) { return; }
@@ -13806,21 +13812,6 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         }
         return true;
       }
-      if (!keylessFallback && hasResumableGoalCheckpoint()) {
-        if (controller.workElsewhere?.() !== undefined) return false;
-        const snap = goalLoop.snapshot();
-        if (goalLoop.resume(goalLoopSessionTokens())) {
-          noProgress = createNoProgressWatch();
-          goalNews = 0;
-          handlers?.onMessage({
-            id: `goal-continue-${createIdentifierSuffix()}`,
-            role: "system",
-            text: `Continuing where you left off — Goal: ${snap.objective}`,
-          });
-          submitNextGoalIteration();
-          return true;
-        }
-      }
       if (!keylessFallback && heldKeylessTasks.length > 0) {
         const held = heldKeylessTasks.shift()!;
         controller.submit(held);
@@ -13829,9 +13820,27 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       return false;
     },
 
-    /** RESUME-AFTER-CANCEL (or paused goal / held keyless task after model bind): is there work `/continue` can run? */
+    /** Explicit `/continue` continuation for a paused long-horizon goal checkpoint (never auto-invoked). */
+    resumeGoalCheckpoint(): boolean {
+      if (stopped || !ready || runTurn === undefined || keylessFallback || modelTurnActive) return false;
+      if (!hasResumableGoalCheckpoint()) return false;
+      if (controller.workElsewhere?.() !== undefined) return false;
+      const snap = goalLoop.snapshot();
+      if (!goalLoop.resume(goalLoopSessionTokens())) return false;
+      noProgress = createNoProgressWatch();
+      goalNews = 0;
+      handlers?.onMessage({
+        id: `goal-continue-${createIdentifierSuffix()}`,
+        role: "system",
+        text: `Continuing where you left off — Goal: ${cleanGoalSummaryText(snap.objective, 240)}`,
+      });
+      submitNextGoalIteration();
+      return true;
+    },
+
+    /** RESUME-AFTER-CANCEL (or held keyless task after model bind): is there work `/continue` can run? */
     hasInterruptedTurn(): boolean {
-      return resumableInput() !== undefined || (!keylessFallback && hasResumableGoalCheckpoint()) || (!keylessFallback && heldKeylessTasks.length > 0);
+      return resumableInput() !== undefined || (!keylessFallback && heldKeylessTasks.length > 0);
     },
 
     agreeToOther(vendor: string): void {

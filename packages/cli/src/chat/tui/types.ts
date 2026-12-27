@@ -647,6 +647,8 @@ export interface ChatTuiController {
    *  Returns true when there was cancelled work to resume; false so the caller can fall back (e.g. to
    *  the session picker). Local-only; remote/managed controllers omit it. */
   resumeInterrupted?(): boolean;
+  /** Explicit `/continue` continuation for a paused long-horizon goal checkpoint (never auto-invoked). */
+  resumeGoalCheckpoint?(): boolean;
   /** Another window works on the last message of this chat, and for how long. */
   workElsewhere?(): { readonly lasts?: string; readonly waits?: true } | undefined;
   /** RESUME-AFTER-CANCEL: whether a cancelled turn is available for `/continue` to pick up. */

@@ -5840,7 +5840,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         // or long turn stopped by Esc). If nothing is pending, fall back to the session picker — the
         // D5 behavior — so `/continue` is never a dead end.
         if (verbose || controller.hasInterruptedTurn?.() !== true) dispatch({ type: "localEcho", text: line });
-        const resumed = controller.resumeInterrupted?.() ?? false;
+        const resumed = (controller.resumeInterrupted?.() ?? false) || (controller.resumeGoalCheckpoint?.() ?? false);
         if (!resumed) {
           const work = remoteIdentity === undefined ? controller.workElsewhere?.() ?? chatAtWorkElsewhere(draftSessionId, env ?? process.env) : undefined;
           if (work === undefined) { openSessionPicker(); return; }

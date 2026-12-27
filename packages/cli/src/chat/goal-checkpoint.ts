@@ -14,7 +14,7 @@ import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
 export const CHAT_GOAL_CHECKPOINT_METADATA_KEY = "chatGoalCheckpoint" as const;
 export const CHAT_GOAL_CHECKPOINT_PROTOCOL = "omega-chat-goal-checkpoint/v1" as const;
 
-const MAX_GOAL_CHARS = 240;
+const MAX_DISPLAY_GOAL_CHARS = 240;
 const MAX_SUMMARY_CHARS = 280;
 const MAX_SIDE_NOTES = 12;
 const MAX_FILES_CHANGED = 50;
@@ -84,12 +84,17 @@ export function isResumableGoalCheckpoint(
   );
 }
 
-/** Clean, bounded one-line text stripped of terminal controls and internal goal sentinels. */
-export function cleanGoalSummaryText(text: string, maxChars = MAX_SUMMARY_CHARS): string {
-  const cleaned = sanitizeExternalTerminalText(text)
+/** Strip terminal control sequences and internal goal sentinels without truncating instructions. */
+export function cleanGoalInstructionText(text: string): string {
+  return sanitizeExternalTerminalText(text)
     .replace(/\[\[goal-(?:met|blocked)\]\]/giu, "")
     .replace(/\s+/gu, " ")
     .trim();
+}
+
+/** Clean, bounded one-line text for display summaries (never used to truncate stored goals/rules). */
+export function cleanGoalSummaryText(text: string, maxChars = MAX_SUMMARY_CHARS): string {
+  const cleaned = cleanGoalInstructionText(text);
   if (cleaned.length <= maxChars) return cleaned;
   return `${cleaned.slice(0, Math.max(0, maxChars - 1)).trimEnd()}…`;
 }
@@ -128,57 +133,61 @@ export function serializeSessionGoalState(
     protocol: CHAT_GOAL_CHECKPOINT_PROTOCOL,
   };
   if (state.passiveGoal !== undefined && state.passiveGoal.length > 0) {
-    out.passiveGoal = cleanGoalSummaryText(state.passiveGoal, MAX_GOAL_CHARS);
+    const passiveGoal = cleanGoalInstructionText(state.passiveGoal);
+    if (passiveGoal.length > 0) out.passiveGoal = passiveGoal;
   }
   if (state.sideNotes !== undefined && state.sideNotes.length > 0) {
     const notes = state.sideNotes
-      .map((note) => cleanGoalSummaryText(note, MAX_GOAL_CHARS))
+      .map((note) => cleanGoalInstructionText(note))
       .filter((note) => note.length > 0)
       .slice(0, MAX_SIDE_NOTES);
     if (notes.length > 0) out.sideNotes = notes;
   }
   if (state.loop !== undefined && state.loop.objective.trim().length > 0) {
-    const budget: Record<string, JsonValue> = {};
-    if (
-      typeof state.loop.budget.maxIterations === "number" &&
-      Number.isFinite(state.loop.budget.maxIterations)
-    ) {
-      budget.maxIterations = Math.max(1, Math.floor(state.loop.budget.maxIterations));
+    const objective = cleanGoalInstructionText(state.loop.objective);
+    if (objective.length > 0) {
+      const budget: Record<string, JsonValue> = {};
+      if (
+        typeof state.loop.budget.maxIterations === "number" &&
+        Number.isFinite(state.loop.budget.maxIterations)
+      ) {
+        budget.maxIterations = Math.max(1, Math.floor(state.loop.budget.maxIterations));
+      }
+      if (
+        typeof state.loop.budget.maxTokens === "number" &&
+        Number.isFinite(state.loop.budget.maxTokens)
+      ) {
+        budget.maxTokens = Math.max(1, Math.floor(state.loop.budget.maxTokens));
+      }
+      const loopObj: Record<string, JsonValue> = {
+        objective,
+        budget,
+        iterationsCompleted: Math.max(0, Math.floor(state.loop.iterationsCompleted)),
+        tokensSpent: Math.max(0, Math.floor(state.loop.tokensSpent)),
+        status: state.loop.status,
+        stopReason: state.loop.stopReason,
+        updatedAt: state.loop.updatedAt,
+      };
+      if (state.loop.startedAt !== undefined) loopObj.startedAt = state.loop.startedAt;
+      if (state.loop.completedWork !== undefined && state.loop.completedWork.length > 0) {
+        loopObj.completedWork = cleanGoalSummaryText(state.loop.completedWork, MAX_SUMMARY_CHARS);
+      }
+      if (state.loop.remainingWork !== undefined && state.loop.remainingWork.length > 0) {
+        loopObj.remainingWork = cleanGoalSummaryText(state.loop.remainingWork, MAX_SUMMARY_CHARS);
+      }
+      if (state.loop.filesChanged !== undefined && state.loop.filesChanged.length > 0) {
+        const files = normalizeGoalFilesChanged(state.loop.filesChanged);
+        if (files.length > 0) loopObj.filesChanged = [...files];
+      }
+      if (
+        typeof state.loop.stepsCompleted === "number" &&
+        Number.isFinite(state.loop.stepsCompleted) &&
+        state.loop.stepsCompleted >= 0
+      ) {
+        loopObj.stepsCompleted = Math.floor(state.loop.stepsCompleted);
+      }
+      out.loop = loopObj;
     }
-    if (
-      typeof state.loop.budget.maxTokens === "number" &&
-      Number.isFinite(state.loop.budget.maxTokens)
-    ) {
-      budget.maxTokens = Math.max(1, Math.floor(state.loop.budget.maxTokens));
-    }
-    const loopObj: Record<string, JsonValue> = {
-      objective: cleanGoalSummaryText(state.loop.objective, MAX_GOAL_CHARS),
-      budget,
-      iterationsCompleted: Math.max(0, Math.floor(state.loop.iterationsCompleted)),
-      tokensSpent: Math.max(0, Math.floor(state.loop.tokensSpent)),
-      status: state.loop.status,
-      stopReason: state.loop.stopReason,
-      updatedAt: state.loop.updatedAt,
-    };
-    if (state.loop.startedAt !== undefined) loopObj.startedAt = state.loop.startedAt;
-    if (state.loop.completedWork !== undefined && state.loop.completedWork.length > 0) {
-      loopObj.completedWork = cleanGoalSummaryText(state.loop.completedWork, MAX_SUMMARY_CHARS);
-    }
-    if (state.loop.remainingWork !== undefined && state.loop.remainingWork.length > 0) {
-      loopObj.remainingWork = cleanGoalSummaryText(state.loop.remainingWork, MAX_SUMMARY_CHARS);
-    }
-    if (state.loop.filesChanged !== undefined && state.loop.filesChanged.length > 0) {
-      const files = normalizeGoalFilesChanged(state.loop.filesChanged);
-      if (files.length > 0) loopObj.filesChanged = [...files];
-    }
-    if (
-      typeof state.loop.stepsCompleted === "number" &&
-      Number.isFinite(state.loop.stepsCompleted) &&
-      state.loop.stepsCompleted >= 0
-    ) {
-      loopObj.stepsCompleted = Math.floor(state.loop.stepsCompleted);
-    }
-    out.loop = loopObj;
   }
   return Object.keys(out).length <= 1 ? null : out;
 }
@@ -187,16 +196,14 @@ export function serializeSessionGoalState(
 export function parseSessionGoalState(raw: unknown): PersistedSessionGoalState | undefined {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const passiveRaw = ownField(raw, "passiveGoal");
-  const passiveGoal =
-    typeof passiveRaw === "string" && cleanGoalSummaryText(passiveRaw, MAX_GOAL_CHARS).length > 0
-      ? cleanGoalSummaryText(passiveRaw, MAX_GOAL_CHARS)
-      : undefined;
+  const passiveCleaned = typeof passiveRaw === "string" ? cleanGoalInstructionText(passiveRaw) : "";
+  const passiveGoal = passiveCleaned.length > 0 ? passiveCleaned : undefined;
 
   const notesRaw = ownField(raw, "sideNotes");
   const sideNotes = Array.isArray(notesRaw)
     ? notesRaw
         .filter((entry): entry is string => typeof entry === "string")
-        .map((entry) => cleanGoalSummaryText(entry, MAX_GOAL_CHARS))
+        .map((entry) => cleanGoalInstructionText(entry))
         .filter((entry) => entry.length > 0)
         .slice(0, MAX_SIDE_NOTES)
     : undefined;
@@ -215,7 +222,7 @@ function parseGoalLoopCheckpoint(raw: unknown): PersistedGoalLoopCheckpoint | un
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const objectiveRaw = ownField(raw, "objective");
   if (typeof objectiveRaw !== "string") return undefined;
-  const objective = cleanGoalSummaryText(objectiveRaw, MAX_GOAL_CHARS);
+  const objective = cleanGoalInstructionText(objectiveRaw);
   if (objective.length === 0) return undefined;
 
   const budgetRaw = ownField(raw, "budget");
@@ -308,7 +315,7 @@ export function formatGoalReopenSummary(
 
   if (state.loop !== undefined) {
     const { loop } = state;
-    lines.push(`Goal: ${loop.objective}`);
+    lines.push(`Goal: ${cleanGoalSummaryText(loop.objective, MAX_DISPLAY_GOAL_CHARS)}`);
 
     const progressParts: string[] = [];
     const roundsLabel = `${loop.iterationsCompleted} ${loop.iterationsCompleted === 1 ? "round" : "rounds"}`;
@@ -339,15 +346,18 @@ export function formatGoalReopenSummary(
       lines.push(`Remaining: ${remaining}`);
     }
   } else if (state.passiveGoal !== undefined) {
-    lines.push(`Goal: ${state.passiveGoal}`);
+    lines.push(`Goal: ${cleanGoalSummaryText(state.passiveGoal, MAX_DISPLAY_GOAL_CHARS)}`);
   }
 
   if (state.sideNotes !== undefined && state.sideNotes.length > 0) {
-    lines.push(`Rules kept: ${state.sideNotes.join(" · ")}`);
+    const shownNotes = state.sideNotes.map((note) =>
+      cleanGoalSummaryText(note, MAX_DISPLAY_GOAL_CHARS),
+    );
+    lines.push(`Rules kept: ${shownNotes.join(" · ")}`);
   }
 
   if (isResumableGoalCheckpoint(state.loop) && options.isOpenElsewhere !== true) {
-    lines.push("Continue where you left off: press Enter or run /goal resume (or /continue).");
+    lines.push("Continue where you left off: run /goal resume or /continue.");
   }
 
   return lines.join("\n");
@@ -362,7 +372,8 @@ export function formatGoalExitLine(
     ? state.loop.objective
     : state.passiveGoal;
   if (objective === undefined || objective.length === 0) return undefined;
-  return `Goal saved: ${objective} — reopen with omega --continue to pick up where you left off.\n`;
+  const shown = cleanGoalSummaryText(objective, MAX_DISPLAY_GOAL_CHARS);
+  return `Goal saved: ${shown} — reopen with omega --continue to pick up where you left off.\n`;
 }
 
 function defaultRemainingPhrase(reason: GoalLoopStopReason): string {

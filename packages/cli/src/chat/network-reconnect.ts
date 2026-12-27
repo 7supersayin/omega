@@ -25,10 +25,13 @@ import { noteFailedTry } from "./held-request.js";
 import { tellAgentOfResume, tellAgentOfWait } from "./lane-waits.js";
 import { abortableSleep } from "./tui/turn-retry.js";
 
-/** Backoff curve for pure no-connection probes (LONG.md D9): 1, 2, 4, 8, 15s, then every 30s. */
+/** Backoff curve for pure no-connection probes: 1, 2, 4, 8, 15s, then every 30s. */
 export const NETWORK_RECONNECT_DELAYS_MS: readonly number[] = Object.freeze([
   1_000, 2_000, 4_000, 8_000, 15_000, 30_000,
 ]);
+
+/** Max reconnect probes before the first successful call on a provider (~7s: 1s, 2s, 4s). */
+export const DEFAULT_INITIAL_NETWORK_RECONNECT_MAX_ATTEMPTS = 3;
 
 /** A wall-clock jump larger than expected delay + this gap indicates laptop sleep/suspend. */
 export const SLEEP_DETECT_GAP_MS = 15_000;
@@ -46,26 +49,53 @@ const BESIDE_THE_WORK: ReadonlySet<string> = new Set([
 
 const ABORT_CODES: ReadonlySet<string> = new Set(["ABORT_ERR", "ERR_ABORTED", "UND_ERR_ABORTED"]);
 
+/** Codes that must NEVER enter long-horizon reconnect (local dead server, timeouts, bad URLs). */
+const VETO_CODES: ReadonlySet<string> = new Set([
+  "ECONNREFUSED",
+  "TIMEOUT_ERR",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_RESPONSE_STATUS_CODE",
+  "UND_ERR_INVALID_ARG",
+  "UND_ERR_INVALID_RETURN_VALUE",
+  "ERR_INVALID_URL",
+  "HOSTNAME_MISMATCH",
+  MODEL_STREAM_STALLED_ERROR_CODE,
+  MODEL_PROVIDER_OPERATION_DEADLINE_ERROR_CODE,
+]);
+
+const TLS_CERT_CODE_PREFIXES: readonly string[] = [
+  "CERT_",
+  "ERR_TLS_",
+  "ERR_SSL_",
+  "DEPTH_ZERO_",
+  "SELF_SIGNED_",
+  "UNABLE_TO_VERIFY_",
+  "UNABLE_TO_GET_ISSUER_CERT",
+];
+
+const TLS_CERT_MESSAGE =
+  /\b(?:certificate|self[- ]signed|unable to verify|cert has expired|tls|ssl)\b/iu;
+
+const LOOPBACK_HOST_PATTERN =
+  /^(?:localhost|(?:[a-z0-9-]+\.)+localhost|127(?:\.\d{1,3}){3}|\[?::1\]?|::ffff:127(?:\.\d{1,3}){3}|0\.0\.0\.0)$/iu;
+
+const LOOPBACK_IN_TEXT_PATTERN =
+  /(?:^|[\s/@([,])(?:localhost|(?:[a-z0-9-]+\.)+localhost|127(?:\.\d{1,3}){3}|\[?::1\]?|::ffff:127(?:\.\d{1,3}){3}|0\.0\.0\.0)(?:$|[\s:/)\],])/iu;
+
+/** Strictly allowlisted verified network-loss error codes (never loose `fetch failed` text). */
 const NETWORK_DISCONNECT_CODES: ReadonlySet<string> = new Set([
-  "ENOTFOUND",
-  "EAI_AGAIN",
+  "ECONNRESET",
+  "ETIMEDOUT",
   "ENETUNREACH",
   "ENETDOWN",
   "EHOSTUNREACH",
   "EHOSTDOWN",
-  "ECONNREFUSED",
-  "ECONNRESET",
-  "ECONNABORTED",
-  "EPIPE",
-  "ERR_NETWORK",
-  "ERR_SOCKET_CLOSED",
-  "UND_ERR_CONNECT",
+  "EAI_AGAIN",
+  "ENOTFOUND",
   "UND_ERR_CONNECT_TIMEOUT",
-  "UND_ERR_SOCKET",
+  "EPIPE",
 ]);
-
-const NETWORK_DISCONNECT_MESSAGE =
-  /\bfetch failed\b|getaddrinfo\s+(?:ENOTFOUND|EAI_AGAIN)|network(?: is)? (?:unreachable|down|offline)|socket hang up|\b(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|ENETDOWN|EHOSTUNREACH|EHOSTDOWN|ERR_NETWORK)\b|connection (?:refused|reset|lost|closed)/iu;
 
 const NON_OUTPUT_STREAM_KINDS: ReadonlySet<ModelStreamEvent["kind"]> = new Set([
   "model.stream.started",
@@ -83,6 +113,44 @@ export function isBesideTheWorkAgent(agentId: string): boolean {
   return BESIDE_THE_WORK.has(agentId);
 }
 
+/** True when a hostname, IP address, URL, or error text targets loopback (`127.0.0.1`, `::1`, `localhost`). */
+export function isLoopbackTarget(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return false;
+  if (/^https?:\/\//iu.test(trimmed)) {
+    try {
+      const host = new URL(trimmed).hostname;
+      if (LOOPBACK_HOST_PATTERN.test(host)) return true;
+    } catch {
+      // Fall through to text check on malformed URLs.
+    }
+  }
+  return LOOPBACK_HOST_PATTERN.test(trimmed) || LOOPBACK_IN_TEXT_PATTERN.test(trimmed);
+}
+
+/** True when the provider or env configures a loopback endpoint that should fail fast instead of waiting forever. */
+export function hasLoopbackProviderTarget(
+  provider: ModelProvider,
+  env: Readonly<Record<string, string | undefined>> | undefined,
+): boolean {
+  if (
+    isLoopbackTarget(ownField(provider, "baseUrl")) ||
+    isLoopbackTarget(ownField(provider, "endpoint"))
+  ) {
+    return true;
+  }
+  if (env !== undefined) {
+    if (
+      isLoopbackTarget(ownField(env, "OMEGA_BASE_URL")) ||
+      isLoopbackTarget(ownField(env, "AGENTCC_BASE_URL"))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** 1-based exponential backoff delay: 1s, 2s, 4s, 8s, 15s, then 30s. */
 export function networkReconnectDelayMs(attempt: number): number {
   const index = Math.max(
@@ -93,15 +161,16 @@ export function networkReconnectDelayMs(attempt: number): number {
 }
 
 /**
- * True ONLY for pure network-loss / unreachable errors that are replay-safe before any model output.
- * Never matches HTTP responses (4xx/5xx/429), auth failures, aborts, timeouts, stalls, or dispatched calls.
+ * True ONLY for verified, replay-safe network-loss error codes before any model output.
+ * Vetoes HTTP responses (1xx–5xx), auth/plan refusals, TLS/cert failures, aborts, header/body read
+ * timeouts, `ECONNREFUSED`, loopback hosts, stalls, and dispatched calls.
  */
 export function isNetworkDisconnectError(error: unknown): boolean {
   if (error === null || error === undefined) return false;
   if (isProviderMaskRefusal(error) || isPlanUsedUp(error)) return false;
 
   const chain = walkErrorChain(error);
-  let matchedNetwork = false;
+  let matchedNetworkCode = false;
 
   for (const node of chain) {
     if (node !== null && typeof node === "object") {
@@ -110,29 +179,28 @@ export function isNetworkDisconnectError(error: unknown): boolean {
       const name = ownField(node, "name");
       const code = ownField(node, "code");
       const codeStr = typeof code === "string" ? code.toUpperCase() : undefined;
+      const message = ownField(node, "message");
+      const messageStr = typeof message === "string" ? message : undefined;
+
       if (
         name === "AbortError" ||
         name === "TimeoutError" ||
-        codeStr === "TIMEOUT_ERR" ||
-        codeStr === MODEL_STREAM_STALLED_ERROR_CODE ||
-        codeStr === MODEL_PROVIDER_OPERATION_DEADLINE_ERROR_CODE ||
-        (codeStr !== undefined && ABORT_CODES.has(codeStr))
+        (codeStr !== undefined && (ABORT_CODES.has(codeStr) || VETO_CODES.has(codeStr)))
       ) {
         return false;
       }
+      if (isTlsOrCertFailure(codeStr, messageStr)) return false;
       if (httpStatusOf(node) !== undefined) return false;
+      if (hasLoopbackField(node, messageStr)) return false;
+
       if (codeStr !== undefined && NETWORK_DISCONNECT_CODES.has(codeStr)) {
-        matchedNetwork = true;
+        matchedNetworkCode = true;
       }
-      const message = ownField(node, "message");
-      if (typeof message === "string" && NETWORK_DISCONNECT_MESSAGE.test(message)) {
-        matchedNetwork = true;
-      }
-    } else if (typeof node === "string" && NETWORK_DISCONNECT_MESSAGE.test(node)) {
-      matchedNetwork = true;
+    } else if (typeof node === "string") {
+      if (TLS_CERT_MESSAGE.test(node) || isLoopbackTarget(node)) return false;
     }
   }
-  return matchedNetwork;
+  return matchedNetworkCode;
 }
 
 export interface NetworkReconnectWait {
@@ -163,6 +231,8 @@ export interface NetworkReconnectOptions {
     readonly sleptMs: number;
     readonly request: ModelRequest;
   }) => void;
+  /** Max reconnect probes before the first successful call on this provider (default: 3, ~7s). */
+  readonly initialMaxAttempts?: number;
   /** Optional cumulative wait cap in ms; `Infinity` (default) survives overnight outages. */
   readonly maxWaitMs?: number;
   /** Injectable delay function for deterministic tests. */
@@ -175,7 +245,7 @@ export interface NetworkReconnectOptions {
   readonly sleepGapMs?: number;
 }
 
-/** Calm, honest HUD status text during network reconnection (matches LONG.md & GUIDE.md). */
+/** Calm, honest HUD status text during network reconnection. */
 export function formatNetworkReconnectStatus(info: {
   readonly attempt: number;
   readonly delayMs?: number;
@@ -201,6 +271,10 @@ export function resolveNetworkReconnectMaxWaitMs(
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : Number.POSITIVE_INFINITY;
 }
 
+interface ReconnectSessionState {
+  succeededOnce: boolean;
+}
+
 /**
  * Wraps `inner` so pure network-loss failures (before any output) wait with exponential backoff
  * and reconnect automatically, while preserving all provider metadata, capabilities, and physical maps.
@@ -209,11 +283,23 @@ export function withNetworkReconnect(
   inner: ModelProvider,
   options: NetworkReconnectOptions,
 ): ModelProvider {
+  return wrapWithNetworkReconnect(inner, options, { succeededOnce: false });
+}
+
+function wrapWithNetworkReconnect(
+  inner: ModelProvider,
+  options: NetworkReconnectOptions,
+  sessionState: ReconnectSessionState,
+): ModelProvider {
   const sleepFn = options.sleep ?? abortableSleep;
   const nowFn = options.now ?? Date.now;
   const delayFor = options.delayFor ?? networkReconnectDelayMs;
   const maxWaitMs = options.maxWaitMs ?? Number.POSITIVE_INFINITY;
   const sleepGapMs = options.sleepGapMs ?? SLEEP_DETECT_GAP_MS;
+  const initialMaxAttempts = Math.max(
+    0,
+    Math.floor(options.initialMaxAttempts ?? DEFAULT_INITIAL_NETWORK_RECONNECT_MAX_ATTEMPTS),
+  );
 
   const waitBeforeProbe = async (
     request: ModelRequest,
@@ -222,6 +308,7 @@ export function withNetworkReconnect(
   ): Promise<boolean> => {
     if (request.signal?.aborted === true) return false;
     if (!isNetworkDisconnectError(error) || !options.shouldReconnect(request, error)) return false;
+    if (!sessionState.succeededOnce && state.attempt >= initialMaxAttempts) return false;
 
     const nextBackoff = state.backoffIndex + 1;
     const delayMs = Math.max(0, delayFor(nextBackoff));
@@ -260,6 +347,7 @@ export function withNetworkReconnect(
           state.attempt === 0
             ? await inner.generate(request)
             : await reconnectProbeScope.run(true, () => inner.generate(request));
+        sessionState.succeededOnce = true;
         if (state.attempt > 0) {
           options.onRecovered?.({ attempt: state.attempt, request });
         }
@@ -289,6 +377,7 @@ export function withNetworkReconnect(
           for await (const event of stream) {
             if (!NON_OUTPUT_STREAM_KINDS.has(event.kind)) {
               emittedOutput = true;
+              sessionState.succeededOnce = true;
               if (state.attempt > 0 && !notifiedRecovery) {
                 notifiedRecovery = true;
                 options.onRecovered?.({ attempt: state.attempt, request });
@@ -296,6 +385,7 @@ export function withNetworkReconnect(
             }
             yield event;
           }
+          sessionState.succeededOnce = true;
           if (state.attempt > 0 && !notifiedRecovery) {
             notifiedRecovery = true;
             options.onRecovered?.({ attempt: state.attempt, request });
@@ -319,7 +409,7 @@ export function withNetworkReconnect(
       configurable: true,
       enumerable: false,
       value: (map: (physical: ModelProvider) => ModelProvider): ModelProvider =>
-        withNetworkReconnect(mapFn(map), options),
+        wrapWithNetworkReconnect(mapFn(map), options, sessionState),
     });
   }
 
@@ -410,6 +500,27 @@ export function createNetworkReconnectHud(
       }
     },
   };
+}
+
+function isTlsOrCertFailure(codeStr: string | undefined, messageStr: string | undefined): boolean {
+  if (codeStr !== undefined) {
+    for (const prefix of TLS_CERT_CODE_PREFIXES) {
+      if (codeStr.startsWith(prefix)) return true;
+    }
+  }
+  return messageStr !== undefined && TLS_CERT_MESSAGE.test(messageStr);
+}
+
+function hasLoopbackField(node: object, messageStr: string | undefined): boolean {
+  if (
+    isLoopbackTarget(ownField(node, "address")) ||
+    isLoopbackTarget(ownField(node, "hostname")) ||
+    isLoopbackTarget(ownField(node, "host")) ||
+    isLoopbackTarget(ownField(node, "url"))
+  ) {
+    return true;
+  }
+  return messageStr !== undefined && isLoopbackTarget(messageStr);
 }
 
 function isDispatchedNode(node: object): boolean {

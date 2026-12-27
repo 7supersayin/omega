@@ -11,16 +11,16 @@ import {
 } from "./goal-checkpoint.js";
 
 describe("goal-checkpoint", () => {
-  it("round-trips passive goal, side notes, and loop checkpoint through JSON metadata", () => {
+  it("round-trips passive goal, side notes, and long-horizon checkpoint metadata cleanly", () => {
     const state: PersistedSessionGoalState = {
       protocol: CHAT_GOAL_CHECKPOINT_PROTOCOL,
-      passiveGoal: "move all 40 pages to the new cart",
-      sideNotes: ["never touch prices.js", "keep existing URLs"],
+      passiveGoal: "Migrate all 40 checkout pages to the new cart API",
+      sideNotes: ["never touch prices.js", "keep all existing URL routes"],
       loop: {
         objective: "move all 40 pages to the new cart",
-        budget: { maxIterations: 20, maxTokens: 500_000 },
-        iterationsCompleted: 4,
-        tokensSpent: 120_000,
+        budget: { maxIterations: 50 },
+        iterationsCompleted: 12,
+        tokensSpent: 145_000,
         status: "paused",
         stopReason: "interrupted",
         startedAt: "2026-12-27T22:38:00.000Z",
@@ -39,7 +39,47 @@ describe("goal-checkpoint", () => {
     expect(isResumableGoalCheckpoint(restored?.loop)).toBe(true);
   });
 
-  it("renders a crisp reopen summary with goal, progress, completed vs remaining, rules, and Continue where you left off", () => {
+  it("preserves full 500+ character goals and rules verbatim on disk without truncating trailing instructions", () => {
+    const longObjective =
+      "Migrate every single checkout, billing, subscription, invoice, receipt, refund, tax-calculation, shipping-estimator, promo-code, gift-card, wallet, saved-cards, address-book, and order-history page across packages/web and packages/mobile to the v2 cart API, keeping backwards-compatible telemetry events, zero regression in accessibility roles, full snapshot coverage, and passing end-to-end integration tests across all 40 routes. CRITICAL SAFETY CONSTRAINT: DO NOT deploy to production.";
+    const longRule =
+      "Never alter legacy pricing tables, tax brackets, currency rounding rules, or webhook signature checks anywhere in packages/billing, packages/payments, or packages/checkout regardless of lint suggestions, and verify every modified file with strict unit tests before moving on — DO NOT push or deploy.";
+    expect(longObjective.length).toBeGreaterThan(450);
+    expect(longRule.length).toBeGreaterThan(280);
+
+    const state: PersistedSessionGoalState = {
+      protocol: CHAT_GOAL_CHECKPOINT_PROTOCOL,
+      passiveGoal: longObjective,
+      sideNotes: [longRule],
+      loop: {
+        objective: longObjective,
+        budget: {},
+        iterationsCompleted: 4,
+        tokensSpent: 50_000,
+        status: "paused",
+        stopReason: "stopped",
+        updatedAt: "2026-12-28T03:12:00.000Z",
+      },
+    };
+
+    const serialized = serializeSessionGoalState(state);
+    const restored = parseSessionGoalState(JSON.parse(JSON.stringify(serialized)));
+    expect(restored?.passiveGoal).toBe(longObjective);
+    expect(restored?.passiveGoal).toContain("DO NOT deploy to production.");
+    expect(restored?.loop?.objective).toBe(longObjective);
+    expect(restored?.loop?.objective).toContain("DO NOT deploy to production.");
+    expect(restored?.sideNotes?.[0]).toBe(longRule);
+    expect(restored?.sideNotes?.[0]).toContain("DO NOT push or deploy.");
+
+    // Display summary truncates cleanly for readability while stored state remains full.
+    const summary = formatGoalReopenSummary(restored);
+    expect(summary).toContain("Goal: Migrate every single checkout");
+    expect(summary).toContain("…");
+    expect(summary).toContain("Continue where you left off: run /goal resume or /continue.");
+    expect(summary).not.toContain("press Enter");
+  });
+
+  it("renders a crisp reopen summary with goal, progress, completed vs remaining, rules, and accurate continuation hint", () => {
     const summary = formatGoalReopenSummary({
       protocol: CHAT_GOAL_CHECKPOINT_PROTOCOL,
       sideNotes: ["never touch prices.js"],
@@ -65,7 +105,8 @@ describe("goal-checkpoint", () => {
     expect(summary).toContain("Completed: Migrated 23 of 40 pages.");
     expect(summary).toContain("Remaining: 17 pages left to migrate.");
     expect(summary).toContain("Rules kept: never touch prices.js");
-    expect(summary).toContain("Continue where you left off");
+    expect(summary).toContain("Continue where you left off: run /goal resume or /continue.");
+    expect(summary).not.toContain("press Enter");
   });
 
   it("omits continuation prompt for completed overnight runs and when open in another window", () => {
