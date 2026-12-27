@@ -15,7 +15,7 @@ import { createBackgroundTaskTool } from "./background-task-tool.js";
 import type { ChatPermissionMode } from "./operator-state.js";
 import type { TeamWatchEvent } from "../society/member-watch.js";
 import { SwarmOfChat } from "./swarm-of-chat.js";
-import { agentsOfCall, costReason, FEW_AGENTS, firstOnly } from "./swarm-question.js";
+import { agentsOfCall, costReason, FEW_AGENTS, firstOnly, OFFER_ONLY_SOME_FROM, swarmQuestion } from "./swarm-question.js";
 import { CHAT_PLAN_BILLED_REASON, priceChatTurn } from "./turn-cost.js";
 import { approvalEnterDefault } from "./tui/components/approval-default-tier.js";
 import type { ChatCommandIo, ChatConfirmRequest } from "./types.js";
@@ -671,5 +671,16 @@ describe("what it costs", () => {
     expect(costReason(100, opus, { tokens: 50_000, usd: 0.1 })).toBe(
       "100 agents may cost about $10, as much for each as the ones before in this chat",
     );
+  });
+});
+
+describe("onlySome threshold (Point 10 / #19.4)", () => {
+  it("omits \"start with 10 first\" for 12 and 20 agents, and offers it from 21 agents upward", () => {
+    expect(OFFER_ONLY_SOME_FROM).toBe(21);
+    const ask = (count: number) => swarmQuestion(teamOf(count), new SwarmOfChat(opus));
+    expect(ask(12)?.yes.title).toContain("12 agents");
+    expect(ask(12)?.yes.onlySome).toBeUndefined();
+    expect(ask(20)?.yes.onlySome).toBeUndefined();
+    expect(ask(21)?.yes.onlySome).toBe("start with 10 first");
   });
 });

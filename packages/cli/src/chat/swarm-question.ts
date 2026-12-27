@@ -23,6 +23,8 @@ import type { CardYes } from "./types.js";
 
 /** So many agents of one message start without this question. */
 export const FEW_AGENTS = 10;
+/** Only offer "start with 10 first" when asking for more than twice that many (never for 12 agents). */
+export const OFFER_ONLY_SOME_FROM = 2 * FEW_AGENTS + 1;
 
 /** What the chat knows about its model: what so many tokens cost. */
 export interface SwarmPrice {
@@ -256,7 +258,7 @@ export function swarmQuestion(
       because: costReason(agents, swarm.price, swarm.usedByOne),
       warns: writers?.do ?? ONLY_READ,
       once: `start ${what}`,
-      onlySome: `start with ${FEW_AGENTS} first`,
+      ...(agents >= OFFER_ONLY_SOME_FROM ? { onlySome: `start with ${FEW_AGENTS} first` } : {}),
       inBothChats: true,
       ...(isAsked ? { enterStarts: true as const } : {}),
     },
