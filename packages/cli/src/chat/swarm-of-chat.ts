@@ -204,9 +204,10 @@ export class SwarmOfChat {
     this.boards = this.newBoards();
     this.starting.clear();
     this.cut.clear();
-    [this.allowed, this.allowedToWrite] = [0, 0];
-    this.givenBefore = 0;
-    this.refused = Number.POSITIVE_INFINITY;
+    [this.allowed, this.allowedToWrite, this.allowedOnPlan] = [0, 0, 0];
+    this.earlier = 0;
+    this.before = 0;
+    this.personWrote("");
   }
 
   /** The agents of this message, or of the background tasks that still work; undefined while there are none. */

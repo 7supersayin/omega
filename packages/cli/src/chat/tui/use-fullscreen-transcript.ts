@@ -493,7 +493,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     }
     if (found !== undefined) {
       // Only where nothing else stands between the chat and them. One row stays empty above them, as it does below the chat.
-      const from = windowRows().top, height = region.getComputedHeight(), end = top + columnRows;
+      const from = windowRows().top, height = free, end = top + columnRows;
       const isBelowChat = steps !== undefined && screenRow(found.box) + stepsPlace.upOf(found.box) === from + height + 1;
       if (stepsPlace.put(found.box, isBelowChat && end < free ? height - end : 0)) layout();
       scroll.wordsStandAt(steps?.words === undefined ? undefined : screenRow(steps.words) - from);
