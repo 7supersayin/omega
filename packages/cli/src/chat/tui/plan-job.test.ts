@@ -10,6 +10,7 @@ import {
   type ModelResponse,
   type ModelStreamEvent,
 } from "@omega/core";
+import type { SocietyBoardEvent } from "@omega/studio-protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TeamWatchEvent, ToldStep } from "../../society/member-watch.js";
 import { recordDirectoryTrustDecision } from "../directory-trust.js";
@@ -280,6 +281,60 @@ describe("the steps of a plan, told one by one", () => {
     expect(plan().steps?.[0]).toMatchObject({ state: "working" });
     expect(plan().steps?.[0]?.found).toBeUndefined();
     expect(plan().steps?.[0]?.endedAt).toBeUndefined();
+  });
+
+  it("goes on while its team does a finished part once more, and does not say that this one works after you stopped it", () => {
+    const { boards, tell, plan } = board();
+    let sequence = 0;
+    const team = (kind: string, nodeId: string, metadata: Record<string, unknown>): void => {
+      sequence += 1;
+      boards.event({
+        protocol: "omega-society-tree-event/v0",
+        runId: "r",
+        sequence,
+        timestamp: new Date(at + 60_000 + sequence * 1_000).toISOString(),
+        kind,
+        nodeId,
+        metadata,
+      } as unknown as SocietyBoardEvent);
+    };
+    const hand = (nodeId: string): void =>
+      team("agent.task.delegated", nodeId, {
+        memberId: "agent-a-explore",
+        subtaskId: "a",
+        objective: "Read a.js",
+      });
+    tell(step("look", "done", "There is a map."));
+    tell({ kind: "forming", talk: false, planned: true, way: "w1", node: "decide", runId: "r" });
+    team("agent.society.expanded", "n1", { goal: "Decide how to build it" });
+    hand("n1");
+    team("agent.task.completed", "n1", {
+      memberId: "agent-a-explore",
+      subtaskId: "a",
+      ok: true,
+      summary: "Three files.",
+    });
+    team("agent.society.expanded", "n2", {
+      goal: "Decide how to build it",
+      parentId: "n1",
+      trigger: "grow-on-struggle",
+    });
+    hand("n2");
+    expect(plan()).toMatchObject({
+      numbers: { working: 0, done: 1, again: 1 },
+      isSecondTry: true,
+      tryNumber: 2,
+    });
+    expect(plan().steps?.[1]).toMatchObject({ state: "working" });
+    expect(jobStateWords(plan()).words).toBe("1 working");
+    // Nobody but the one who does it again is open: the plan has not ended all the same.
+    for (const id of ["decide", "join"]) tell(step(id, "done", "Fine."));
+    expect(plan().endedAt).toBeUndefined();
+    expect(jobStateWords(plan()).words).toBe("1 working");
+    boards.boards[0]!.jobs.stopping("plan");
+    boards.boards[0]!.version += 1;
+    expect(plan().numbers.again).toBeUndefined();
+    expect(jobStateWords(plan()).words).not.toContain("working");
   });
 
   it("a script is a workflow with its agents, whichever of the two is told first", () => {

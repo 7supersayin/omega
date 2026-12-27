@@ -12,6 +12,7 @@ import {
   partsOf,
 } from "./agent-groups.js";
 import { type AgentState, agentStateOf, newestFirst } from "./agent-tries.js";
+import { PLAN_RUN } from "../../society/member-watch.js";
 import { agentOfStep, type BoardJob, type BoardStep, stepNow } from "./board-jobs.js";
 import type { TeamBoardModel, TeamGroup, TeamHelper } from "./team-rows.js";
 
@@ -40,8 +41,9 @@ export function toldJob(board: TeamBoardModel, job: BoardJob, groups: readonly T
     endedAt: lastAgent,
     ...facts
   } = factsOf(agents(), { isOver: groups.every((group) => board.isOver(group)) });
-  // Its agents go on after its end, or after the answer: then so does the job.
-  const hasOpenAgent = counted.needsYou + counted.working + counted.stopping + counted.waiting > 0;
+  // Its agents go on after its end, or after the answer: then so does the job. Also those that do a finished part once more.
+  const { needsYou, working, stopping: beingStopped, waiting, again = 0 } = counted;
+  const hasOpenAgent = needsYou + working + beingStopped + waiting + again > 0;
   const lastEnd = Math.max(job.startedAt, ...steps.map(({ endedAt = 0 }) => endedAt));
   const endedAt = hasOpenAgent
     ? undefined
@@ -77,6 +79,11 @@ export function toldJob(board: TeamBoardModel, job: BoardJob, groups: readonly T
   };
   const parts =
     counted.all >= PARTS_FROM ? partsOf(board, job.id, agents, endedAt !== undefined) : undefined;
+  // As for every other job: a team of it that tries again makes it a second try.
+  const tryNumber = Math.max(
+    job.tryNumber,
+    ...groups.filter(({ runId }) => runId !== PLAN_RUN).map(({ attempt }) => attempt),
+  );
   const stands = nowOf(shown, now);
   const outcome =
     endedAt === undefined
@@ -98,15 +105,15 @@ export function toldJob(board: TeamBoardModel, job: BoardJob, groups: readonly T
     ...(outcome === undefined ? {} : { outcome }),
     ...(steps.length === 0 ? {} : { steps: shown.map(({ drawn }) => drawn) }),
     ...(parts === undefined ? {} : { parts }),
-    tryNumber: job.tryNumber,
-    ...(job.tryNumber > 1 ? { isSecondTry: true as const } : {}),
+    tryNumber,
+    ...(tryNumber > 1 ? { isSecondTry: true as const } : {}),
     agents,
     open: { board: board.startedAt, group: job.id },
   };
 }
 
-/** You have asked to stop it: whoever still works is being stopped. */
-const stopping = (numbers: JobNumbers): JobNumbers => ({
+/** You have asked to stop it: whoever still works is being stopped. A part that has a result stays done. */
+const stopping = ({ again: _again, ...numbers }: JobNumbers): JobNumbers => ({
   ...numbers,
   working: 0,
   needsYou: 0,
