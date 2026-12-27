@@ -6,6 +6,7 @@
 import { redactFindings, scanSecretsAndPii } from "@omega/memory";
 import type { OutputListener, PrintedOutput } from "../printed-output.js";
 import { lastReasonIn, reasonIn } from "./failure-reason.js";
+import { apart } from "./less-memory.js";
 import { failureLines, lastLines, linesOf, plural } from "./step-words.js";
 
 /** What the rows say about an output without reading it again. */
@@ -95,11 +96,11 @@ function shortOutput(
 ): WholeOutput | undefined {
   if (raw === "") return undefined;
   const text = mask(raw);
-  const facts = {
+  const facts = keptFacts({
     ...factsOf(text, options.failed, linesOf(text).all),
     ...lastReason(text, options.failed),
     ...errorsOf(stderr, reasonIn(stderr), options.failed, mask),
-  };
+  });
   if (text.length <= options.cardChars) return { output: text, facts, saved: Promise.resolve() };
   const file = options.open(text, text.length);
   file?.end();
@@ -128,10 +129,10 @@ async function longOutput(
     first += next.value;
     await pause();
   }
-  const found = {
+  const found = keptFacts({
     ...(await longFacts(raw, mask, options.failed)),
     ...errorsOf(printed.stderr, await reasonAt(printed.stderr), options.failed, mask),
-  };
+  });
   const facts =
     printed.lines === undefined || printed.lines <= found.lines
       ? found
@@ -305,6 +306,15 @@ function factsOf(text: string, failed: boolean, lines: number, at?: number): Out
   const { lines: end, why } = failureLines(text, at);
   return { lines, end, ...(why === undefined ? {} : { why }) };
 }
+
+/** They stand with their row as long as the chat is open, and the output does not. */
+const keptFacts = ({ end, why, lastWhy, errors, ...facts }: OutputFacts): OutputFacts => ({
+  ...facts,
+  end: end.map(apart),
+  ...(why === undefined ? {} : { why: apart(why) }),
+  ...(lastWhy === undefined ? {} : { lastWhy: apart(lastWhy) }),
+  ...(errors === undefined ? {} : { errors: apart(errors) }),
+});
 
 async function longFacts(
   raw: string,

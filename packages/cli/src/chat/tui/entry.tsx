@@ -1,5 +1,5 @@
 import { createTuiExitText } from "./exit-epilogue.js"; import { knowKeys, leaveUnsentWords, wordsBelongTo } from "./unsent-words.js"; import { inputTurn } from "./load-app.js"; import { asItIsKept } from "./kept-words.js"; import { terminalGuard } from "./terminal-guard.js"; import { messageBoxAtBottom } from "./message-box.js"; import { sessionLineOnExit } from "../session-saves.js"; import { currentLiveChatSessionRef } from "../session-switch.js";
-import { startNews } from "./start-news.js";
+import { startNews } from "./start-news.js"; import { keepMemorySmall } from "./less-memory.js";
 import { writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { render } from "ink"; import { inkCountsWideSigns } from "./ink-widths.js"; import { askingWidthsToo, expectWideSigns, startAsksWidths } from "./sign-widths.js";
@@ -628,7 +628,7 @@ export async function prepareChatTuiLaunch(
   io: ChatCommandIo = {},
   hooks?: PrepareChatTuiHooks,
 ): Promise<PreparedChatTuiLaunch> {
-  knowKeys(asItIsKept); const whose = parseChatUserId(args); wordsBelongTo(whose.ok ? whose.userId : undefined); makeRoomForExitListeners(); keepProgramWarnings(true); // here too: a plain start does not come through chat-command.ts
+  keepMemorySmall(); knowKeys(asItIsKept); const whose = parseChatUserId(args); wordsBelongTo(whose.ok ? whose.userId : undefined); makeRoomForExitListeners(); keepProgramWarnings(true); // here too: a plain start does not come through chat-command.ts
   if (hooks?.typedArgs !== undefined) rememberLaunch(hooks.typedArgs, io.env ?? process.env); chatBegins(io.env); // A floating promise that rejects after its caller moved on must not take the session down with
   // Node's default crash dump — log the legible redacted line and keep running (audit finding).
   const disposeRejectionHandler = installTuiUnhandledRejectionHandler();
