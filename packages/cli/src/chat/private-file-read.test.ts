@@ -34,6 +34,7 @@ beforeAll(() => {
       ".env",
       "id_rsa",
       "id_rsa.pub",
+      "a.pem",
       "src/credentials.ts",
       "notes.txt",
       ".aws/credentials",
@@ -108,7 +109,19 @@ describe("lines that print one", () => {
     "cat .env.example .env.test notes.txt",
     "cat .env.staging",
     "cat config/app.json",
-    "git diff .env.local",
+    "git diff --stat .env.local",
+    "git diff --name-only .env.local",
+    "git log .env.local",
+    "cat < notes.txt",
+    "cat < .env.local > other.txt",
+    "F=notes.txt; cat $F",
+    "cat {notes.txt,config/app.json}",
+    "openssl rand -out .env.local 32",
+    "find src -type f -exec cat {} +",
+    "find . -name '*.ts' | xargs cat",
+    "echo hi &",
+    "cat notes.txt 1>&2",
+    "cat\u00a0notes.txt",
   ])("not %s", (line) => expect(privateFilesOfLine(folder(), line)).toEqual([]));
 });
 
@@ -126,8 +139,10 @@ describe("calls of Omega's own tools", () => {
     ["grep", { pattern: "KEY", path: "." }, []],
   ] as const)("%s %j", (tool, args, files) => {
     expect(privateFilesOfCall(folder(), tool, args)).toEqual(files);
-    if (files.length > 0 && args.path !== "settings")
-      expect(readsPrivateFile(tool, args)).toBe(true);
+    if (files.length > 0) {
+      expect(readsPrivateFile(tool, args, root)).toBe(true);
+      if (args.path !== "settings") expect(readsPrivateFile(tool, args)).toBe(true);
+    }
   });
 });
 
@@ -233,5 +248,78 @@ describe("the question", () => {
       expect(await ask("shell", { command: `cat ${file}` }), file).toBe(true);
     }
     expect(cards).toEqual([]);
+  });
+});
+
+describe("wrappers, redirections, globs, braces, vars, git forms, extra readers, find -exec, and xargs", () => {
+  it.each([
+    // Wrappers (withoutWrapper + wrapper options)
+    ["command cat config/.env.production", ["config/.env.production"]],
+    ["command -p cat .env.local", [".env.local"]],
+    ["env cat .env.local", [".env.local"]],
+    ["env FOO=1 cat config/credentials.json", ["config/credentials.json"]],
+    ["env -C config cat .env.production", ["config/.env.production"]],
+    ["nice -n 5 head -3 .env.local", [".env.local"]],
+    ["timeout 10 tail id_rsa", ["id_rsa"]],
+    ["time cat .env.local", [".env.local"]],
+    ["nohup cat .env.local", [".env.local"]],
+    // /dev/stdout & /dev/stderr redirection still prints
+    ["cat .env.local > /dev/stdout", [".env.local"]],
+    ["cat .env.local > /dev/stderr", [".env.local"]],
+    ["cat config/.env.production >> /dev/stdout", ["config/.env.production"]],
+    ["cat .env.local >&2", [".env.local"]],
+    ["echo hi & cat .env.local", [".env.local"]],
+    // Stdin redirection
+    ["cat < config/.env.production", ["config/.env.production"]],
+    ["< .env.local head -n 5", [".env.local"]],
+    ["openssl x509 -text < a.pem", ["a.pem"]],
+    // Multi-segment globs, bracket globs, brace expansion, variable expansion
+    ["cat conf*/.env.production", ["config/.env.production"]],
+    ["cat a.pe[m]", ["a.pem"]],
+    ["cat {config/.env.production,notes.txt}", ["config/.env.production"]],
+    ["cat config/{.env.production,app.json}", ["config/.env.production"]],
+    ["F=config/.env.production; cat $F", ["config/.env.production"]],
+    ['D=config; cat "$D/.env.production"', ["config/.env.production"]],
+    // Unparseable shell lines naming a private file
+    ["bash -c 'cat .env.local'", [".env.local"]],
+    ['cat "$(echo .env.local)"', [".env.local"]],
+    ["cat config/\\.env.production", ["config/.env.production"]],
+    // Git global options + log -p, blame, diff, diff --no-index
+    ["git --no-pager show HEAD:config/.env.production", ["config/.env.production"]],
+    ["git -C config show HEAD:.env.production", ["config/.env.production"]],
+    ["git -c color.ui=false cat-file -p HEAD:.env.local", [".env.local"]],
+    ["git log -p .env.local", [".env.local"]],
+    ["git --no-pager log --patch -- config/.env.production", ["config/.env.production"]],
+    ["git blame config/.env.production", ["config/.env.production"]],
+    ["git diff .env.local", [".env.local"]],
+    ["git diff --no-index /dev/null config/.env.production", ["config/.env.production"]],
+    // Extended reader programs
+    ["openssl x509 -in a.pem -text", ["a.pem"]],
+    ["openssl rsa -in=id_rsa -text", ["id_rsa"]],
+    ["pr .env.local", [".env.local"]],
+    ["expand config/.env.production", ["config/.env.production"]],
+    ["comm notes.txt .env.local", [".env.local"]],
+    ["look KEY .env.local", [".env.local"]],
+    // find -exec / -execdir and xargs
+    ["find config/.env.production -exec cat {} \\;", ["config/.env.production"]],
+    ["find config -name '.env*' -exec cat {} +", ["config/.env.production"]],
+    ["find config -name 'credentials.json' -execdir head -n 5 {} \\;", ["config/credentials.json"]],
+    ["echo config/.env.production | xargs cat", ["config/.env.production"]],
+    ["printf '%s\\n' .env.local | xargs -I{} head -n 5 {}", [".env.local"]],
+    ["find config -name '.env*' | xargs cat", ["config/.env.production"]],
+  ])("asks on %s", (line, files) => {
+    expect(privateFilesOfLine(folder(), line)).toEqual(files);
+  });
+
+  it("gates file_read through a symlink to a private file end-to-end", async () => {
+    const denied = chat("no");
+    expect(await denied.ask("file_read", { path: "settings" })).toBe(false);
+    expect(denied.cards.map(({ factor, yes }) => [factor, yes?.because])).toEqual([
+      [NAMES_PRIVATE_FILE, "config/.env.production can hold secrets"],
+    ]);
+    const allowed = chat("chat");
+    expect(await allowed.ask("file_read", { path: "settings" })).toBe(true);
+    expect(await allowed.ask("file_read", { path: "config/.env.production" })).toBe(true);
+    expect(allowed.cards).toHaveLength(1);
   });
 });

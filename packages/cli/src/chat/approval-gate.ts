@@ -3242,7 +3242,7 @@ export function chatApprovalRequirement(
   );
   const rememberSupersession = rememberSupersessionApprovalRequirement(options.hasUntrustedTurnRead, options.hasOutsideText);
   // Last: the gate has to know when only a rule brings the call there.
-  return firstApprovalRequirement(planMode, reducedNetwork, trifectaEgress, webFetchEgress, rememberSupersession, (tool, call) => permissionMode() !== "full-access" && tool !== undefined && readsPrivateFile(call.name, call.arguments) ? NAMES_PRIVATE_FILE : undefined, inPlaceOfRule, toolRuleRequirement(options.env as NodeJS.ProcessEnv | undefined ?? process.env, options.profile ?? (() => undefined), options.root));
+  return firstApprovalRequirement(planMode, reducedNetwork, trifectaEgress, webFetchEgress, rememberSupersession, (tool, call) => permissionMode() !== "full-access" && tool !== undefined && readsPrivateFile(call.name, call.arguments, options.root?.()) ? NAMES_PRIVATE_FILE : undefined, inPlaceOfRule, toolRuleRequirement(options.env as NodeJS.ProcessEnv | undefined ?? process.env, options.profile ?? (() => undefined), options.root));
 }
 
 /** The factor a command card names when the only reason it asks is a REDUCED directory. */
