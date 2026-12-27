@@ -36,7 +36,57 @@ function piecesOf(run: TuiMessage): readonly TuiMessage[] {
   return pieces;
 }
 
+const inPiecesCache = new WeakMap<readonly TuiMessage[], readonly TuiMessage[]>();
+let lastInputRef: WeakRef<readonly TuiMessage[]> | undefined;
+let lastOutputRef: WeakRef<readonly TuiMessage[]> | undefined;
+
 /** The messages with every long run in pieces; the same list when there is none. */
 export function inPieces(messages: readonly TuiMessage[]): readonly TuiMessage[] {
-  return messages.some(isLongRun) ? messages.flatMap(piecesOf) : messages;
+  const cached = inPiecesCache.get(messages);
+  if (cached !== undefined) return cached;
+  const prevIn = lastInputRef?.deref();
+  const prevOut = lastOutputRef?.deref();
+  if (prevIn !== undefined && prevOut !== undefined && messages.length >= prevIn.length) {
+    let samePrefix = true;
+    for (let i = 0; i < prevIn.length; i += 1) {
+      if (messages[i] !== prevIn[i]) {
+        samePrefix = false;
+        break;
+      }
+    }
+    if (samePrefix) {
+      let result: readonly TuiMessage[];
+      if (messages.length === prevIn.length) {
+        result = prevOut === prevIn ? messages : prevOut;
+      } else {
+        let tailHasLong = false;
+        for (let i = prevIn.length; i < messages.length; i += 1) {
+          if (isLongRun(messages[i]!)) {
+            tailHasLong = true;
+            break;
+          }
+        }
+        if (prevOut === prevIn && !tailHasLong) {
+          result = messages;
+        } else {
+          const out = [...prevOut];
+          for (let i = prevIn.length; i < messages.length; i += 1) {
+            const msg = messages[i]!;
+            if (isLongRun(msg)) out.push(...piecesOf(msg));
+            else out.push(msg);
+          }
+          result = out;
+        }
+      }
+      inPiecesCache.set(messages, result);
+      lastInputRef = new WeakRef(messages);
+      lastOutputRef = new WeakRef(result);
+      return result;
+    }
+  }
+  const result = messages.some(isLongRun) ? messages.flatMap(piecesOf) : messages;
+  inPiecesCache.set(messages, result);
+  lastInputRef = new WeakRef(messages);
+  lastOutputRef = new WeakRef(result);
+  return result;
 }

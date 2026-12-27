@@ -104,4 +104,19 @@ describe("a long run of steps in the full screen", () => {
     expect(show(closed, "compact", 3)).toBe("run");
     expect(show(inPieces(closed), "verbose", 30)).toBe("run");
   });
+
+  it("reuses prior prefix pieces when messages are appended", () => {
+    const longMsg = run(32);
+    const first = [said("a"), longMsg];
+    const firstPieces = inPieces(first);
+    expect(inPieces(first)).toBe(firstPieces);
+    const second = [...first, said("b")];
+    const secondPieces = inPieces(second);
+    expect(secondPieces.slice(0, firstPieces.length)).toEqual(firstPieces);
+    expect(secondPieces.at(-1)).toBe(second.at(-1));
+    const plain = [said("x"), said("y")];
+    const plainNext = [...plain, said("z")];
+    expect(inPieces(plain)).toBe(plain);
+    expect(inPieces(plainNext)).toBe(plainNext);
+  });
 });

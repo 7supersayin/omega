@@ -497,8 +497,23 @@ export function laterIn(
   return { named, unnamed };
 }
 
-/** Jobs that a run of agents makes. */
+const jobsByBoardVersion = new WeakMap<
+  TeamBoardModel,
+  { readonly version: number; readonly jobs: readonly Job[] }
+>();
+
+/** Jobs that a run of agents makes, memoized per board.version so unchanged boards stay O(1). */
 export function jobsOf(board: TeamBoardModel): Job[] {
+  const cached = jobsByBoardVersion.get(board);
+  if (cached !== undefined && cached.version === board.version) {
+    return [...cached.jobs];
+  }
+  const built = buildJobsOf(board);
+  jobsByBoardVersion.set(board, { version: board.version, jobs: built });
+  return [...built];
+}
+
+function buildJobsOf(board: TeamBoardModel): Job[] {
   const jobs: Job[] = [];
   const isLeft = board.endedAt !== undefined;
   const planLeft = board.toBeginOf(PLAN_RUN);
@@ -530,10 +545,9 @@ export function jobsOf(board: TeamBoardModel): Job[] {
     const isRun = !isPlan && root !== undefined && root.job === undefined;
     const runs = groups.filter(({ runId }) => runId !== PLAN_RUN);
     const later = laterIn(board, groups, seen);
-    const agents = function* (): Generator<TeamHelper> {
-      yield* newestFirst(groups);
-      yield* later.named;
-    };
+    let orderedAgents: readonly TeamHelper[] | undefined;
+    const agents = (): readonly TeamHelper[] =>
+      (orderedAgents ??= [...newestFirst(groups), ...later.named]);
     const { numbers, ...facts } = factsOf(agents(), {
       toBegin: later.unnamed + (isPlan ? planLeft : 0),
       isLeft,
@@ -715,7 +729,8 @@ export function partsOf(
   agents: () => Iterable<TeamHelper>,
   isLeft: boolean,
 ): readonly JobPart[] | undefined {
-  const all = [...agents()];
+  const iter = agents();
+  const all = Array.isArray(iter) ? (iter as readonly TeamHelper[]) : [...iter];
   const known = parted.get(board) ?? new Map<string, Parted>();
   parted.set(board, known);
   let { count, names } = known.get(key) ?? { count: 0, names: undefined };
@@ -780,7 +795,49 @@ function commandJob({ id, label, line, detail, since, status, endedAt, reason }:
   };
 }
 
-const kept = new WeakMap<TeamBoards, { readonly stamp: string; readonly now: JobsNow }>();
+interface KeptJobsNow {
+  readonly boards: readonly TeamBoardModel[];
+  readonly versions: readonly number[];
+  readonly commands: readonly TrayEntry[];
+  readonly now: JobsNow;
+}
+
+const kept = new WeakMap<TeamBoards, KeptJobsNow>();
+
+function sameKeptJobs(
+  before: KeptJobsNow | undefined,
+  shown: readonly TeamBoardModel[],
+  commands: readonly TrayEntry[],
+): boolean {
+  if (
+    before === undefined ||
+    before.boards.length !== shown.length ||
+    before.commands.length !== commands.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < shown.length; i += 1) {
+    if (before.boards[i] !== shown[i] || before.versions[i] !== shown[i]!.version) return false;
+  }
+  for (let i = 0; i < commands.length; i += 1) {
+    const a = before.commands[i]!;
+    const b = commands[i]!;
+    if (
+      a !== b &&
+      (a.id !== b.id ||
+        a.status !== b.status ||
+        a.label !== b.label ||
+        a.line !== b.line ||
+        a.detail !== b.detail ||
+        a.since !== b.since ||
+        a.endedAt !== b.endedAt ||
+        a.reason !== b.reason)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /**
  * What runs in the chat, and the teams that have ended since the last message was sent. Counted once for each change: as long as
@@ -796,16 +853,17 @@ export function jobsNow(boards: TeamBoards, tray: readonly TrayEntry[], _now: nu
         board === boards.fromBefore),
   );
   const commands = tray.filter(({ kind }) => kind === "shell");
-  const stamp = JSON.stringify([
-    shown.map(({ startedAt, version }) => [startedAt, version]),
-    commands,
-  ]);
   const before = kept.get(boards);
-  if (before?.stamp === stamp) return before.now;
+  if (sameKeptJobs(before, shown, commands)) return before!.now;
   const inOrder = (jobs: Job[]): Job[] => jobs.sort((a, b) => a.startedAt - b.startedAt);
   const jobs = [...inOrder(shown.flatMap(jobsOf)), ...inOrder(commands.map(commandJob))];
   const now = { version: (before?.now.version ?? 0) + 1, jobs, sum: sumOf(jobs) };
-  kept.set(boards, { stamp, now });
+  kept.set(boards, {
+    boards: shown,
+    versions: shown.map(({ version }) => version),
+    commands,
+    now,
+  });
   return now;
 }
 
