@@ -511,21 +511,8 @@ export interface RightSideInput {
   readonly onOpen: (page: JobPage) => void;
 }
 
-/** Numbers and words change together, once in this time (ms); who needs you, a failure and an end come at once. */
-const BEAT_MS = 1_000;
-/** The beat of the rows below is the same. A change that comes with theirs, a little early, is not held back for a second more. */
-const NEARLY_MS = 100;
 /** So long after the last report of a wheel its words stand still (ms). */
 const WHEEL_RESTS_MS = 150;
-
-/** What must be seen at once. */
-const urgentOf = (now: SideNow | undefined): string => {
-  if (now === undefined) return "";
-  const { jobs, sum } = now.jobs;
-  const { needsYou, failed } = sum.numbers;
-  const ended = jobs.map(({ id, endedAt }) => [id, endedAt !== undefined]);
-  return JSON.stringify([now.open ?? null, now.onTop ?? [], needsYou, failed, ended]);
-};
 
 const isSame = (one: SideNow | undefined, other: SideNow | undefined): boolean =>
   one?.jobs === other?.jobs &&
@@ -558,8 +545,6 @@ export class RightSide {
   private input: RightSideInput | undefined;
 
   private shown: SideNow | undefined;
-
-  private shownAt = Number.NEGATIVE_INFINITY;
 
   private wheelAt = Number.NEGATIVE_INFINITY;
 
@@ -650,28 +635,19 @@ export class RightSide {
   }
 
   /**
-   * Takes what the rows below show now. A change that has to wait asks for a picture of its own when its time has come; all
-   * others come with a picture that is drawn anyway.
+   * Takes what the rows below show now, in the same picture: how often that changes is their rule. Only while the wheel turns
+   * it waits, and then asks for a picture of its own.
    */
   private follow(): void {
     const next = this.input?.current();
     if (isSame(next, this.shown)) return;
     this.stop();
-    const wait = this.waitFor(next);
-    if (wait > 0) {
-      this.timer = setTimeout(() => this.repaint(), Math.ceil(wait));
-      return;
-    }
-    this.shown = next;
-    this.shownAt = this.now();
-  }
-
-  private waitFor(next: SideNow | undefined): number {
-    if (next === undefined || this.shown === undefined) return 0;
-    const now = this.now();
-    const isUrgent = urgentOf(next) !== urgentOf(this.shown);
-    const beat = isUrgent ? 0 : this.shownAt + BEAT_MS - NEARLY_MS - now;
-    return Math.max(beat, this.wheelAt + WHEEL_RESTS_MS - now);
+    const wait =
+      next === undefined || this.shown === undefined
+        ? 0
+        : this.wheelAt + WHEEL_RESTS_MS - this.now();
+    if (wait > 0) this.timer = setTimeout(() => this.repaint(), Math.ceil(wait));
+    else this.shown = next;
   }
 
   /** Nearly all rows of a picture stood in the last one, so only new ones are measured. */

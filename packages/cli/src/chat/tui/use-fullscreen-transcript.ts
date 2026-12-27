@@ -339,7 +339,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
       if (thumb !== undefined) {
         const column = barColumn(width);
         paintedBar.current = { column, top: from, rows: high, ...thumb };
-        for (let row = 0; row < high; row += 1) lines[from + row] = withBar(lines[from + row]!, column, colours, row >= thumb.from && row < thumb.to);
+        for (let row = 0; row < high; row += 1) lines[from + row] = withBar(lines[from + row]!, column + 1, colours, row >= thumb.from && row < thumb.to);
       }
       lines[newerAt] = drawNewer({ ...newer, rows: newer.rows + leftOut.current, ways, columns: width, theme: colours, isRead: isHeard });
     }

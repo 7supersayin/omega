@@ -20,6 +20,7 @@ import { Terminal } from "@xterm/headless";
 import { Box, render, Text, type DOMElement } from "ink";
 import { cloneElement, useRef } from "react";
 import { FullscreenTranscript } from "./components/FullscreenTranscript.js";
+import { barColumn } from "./page.js";
 import type { WaysDown } from "./scroll-rows.js";
 import { defaultTuiTheme, rolesOf } from "./theme.js";
 import type { TuiMessage } from "./types.js";
@@ -182,12 +183,12 @@ async function open(
   };
   await vi.waitFor(() => expect(seen().join("")).not.toBe(""));
   await new Promise((resolve) => setTimeout(resolve, 60));
-  /** The last column of these rows: the scroll bar, and its colour. */
+  /** The column of the scroll bar in these rows, and its colour: the last one, or beside the chat in a wide window. */
   const bar = (): readonly string[] =>
     Array.from({ length: seen().length }, (_, at) => {
       const cell = terminal.buffer.active
         .getLine(terminal.buffer.active.baseY + at)
-        ?.getCell(columns - 1);
+        ?.getCell(barColumn(columns));
       return cell?.getChars() === "\u2590" ? `#${cell.getFgColor().toString(16)}` : "";
     });
   return { seen, bar, api, again: () => instance.rerender(cloneElement(chat)) };
@@ -366,7 +367,7 @@ describe("the upper edge of the chat", () => {
   }, 30_000);
 });
 
-describe("the scroll bar at the right edge", () => {
+describe("the scroll bar at the right of the chat", () => {
   it.each([
     [80, 24],
     [120, 40],

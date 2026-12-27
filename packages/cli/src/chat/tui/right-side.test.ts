@@ -291,30 +291,14 @@ describe("when it changes", () => {
     return { list, paints, opened, paint, set: (now: SideNow | undefined) => (current = now) };
   }
 
-  it("words change once a second, and a picture is asked for only when one waited", () => {
+  it("what the rows below show stands here in the same picture, and no picture is asked for", () => {
     const { paint, set, paints } = side();
-    vi.advanceTimersByTime(300);
     set({ jobs: after });
-    expect(paint()).toContain("two");
-    expect(paint()).not.toContain("three");
-    vi.advanceTimersByTime(599);
-    expect(paints).toHaveLength(0);
-    vi.advanceTimersByTime(2);
-    expect(paints).toHaveLength(1);
-    expect(paints[0]).toContain("three");
-    vi.advanceTimersByTime(5_000);
-    expect(paints).toHaveLength(1);
-  });
-
-  it("who needs you and an end come at once", () => {
-    const { paint, set } = side();
-    const [job] = after.jobs;
-    set({ jobs: only([{ ...job!, numbers: { ...job!.numbers, working: 1, needsYou: 1 } }]) });
-    expect(paint()).toContain("1 agent working");
-    set({ jobs: only([{ ...job!, endedAt: 1 }]) });
-    expect(paint()).toContain("2 agents working");
+    expect(paint()).toContain("three");
     set(undefined);
     expect(paint()).toBe(picture);
+    vi.advanceTimersByTime(5_000);
+    expect(paints).toEqual([]);
   });
 
   it("nothing changes while the wheel turns, also not who needs you", () => {
@@ -329,7 +313,9 @@ describe("when it changes", () => {
       vi.advanceTimersByTime(16);
       expect(paint()).toBe(stood);
     }
-    vi.advanceTimersByTime(140);
+    vi.advanceTimersByTime(133);
+    expect(paints).toHaveLength(0);
+    vi.advanceTimersByTime(2);
     expect(paints).toHaveLength(1);
     expect(paints[0]).toContain("1 agent working");
   });

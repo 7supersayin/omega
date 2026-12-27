@@ -298,7 +298,7 @@ export function thumbOf(
 const BAR = "\u2590";
 
 /**
- * A painted row with its part of the scroll bar in this column, counted from 0, where no words stand. The terminal is told the column, so the bar is
+ * A painted row with its part of the scroll bar in this column, where no words stand. The terminal is told the column, so the bar is
  * straight also beside a sign that it draws wider or narrower than was counted. Where no surface can be drawn only the thumb stands there,
  * and faint: in the terminal's own colour it would be the brightest thing in the window.
  */
@@ -306,7 +306,7 @@ export function withBar(row: string, column: number, theme: TuiTheme, isThumb: b
   const { raised, dim } = rolesOf(theme);
   const track = inColour(raised, false);
   const colour = isThumb ? ((track && inColour(dim, false)) ?? FAINT) : track;
-  return colour === undefined ? row : `${row}${RESET}\u001B[${column + 1}G${colour}${BAR}${RESET}`;
+  return colour === undefined ? row : `${row}${RESET}\u001B[${column}G${colour}${BAR}${RESET}`;
 }
 
 /** The last column is free of words from this width on. */
