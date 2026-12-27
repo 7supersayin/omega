@@ -109,4 +109,20 @@ describe("what a chat is called by", () => {
       expect(chatSessionLastMessage(none)).toBeUndefined();
     }
   });
+
+  it("extracts the clean goal objective and skips internal unbounded goal-round rows", () => {
+    const transcript = [
+      {
+        role: "user",
+        content: "Standing objective: move all 40 pages to the new cart\n\nThis is autonomous iteration 1. Work steadily.",
+      },
+      { role: "assistant", content: "Done batch 1." },
+      {
+        role: "user",
+        content: "Continue the standing objective: move all 40 pages to the new cart\n\nThis is autonomous iteration 2. Work steadily.",
+      },
+    ];
+    expect(chatSessionFirstMessage(transcript)).toBe("move all 40 pages to the new cart");
+    expect(chatSessionLastMessage(transcript)).toBe("move all 40 pages to the new cart");
+  });
 });
