@@ -288,6 +288,46 @@ function readQuarantineNotices(value: unknown, env: NodeJS.ProcessEnv): Director
  */
 let verifiedLog: { readonly read: FileRead; readonly key: Buffer; readonly entries: readonly DirectoryTrustEntry[]; readonly quarantined: unknown } | undefined;
 
+/** Latest entry per directory key for a verified, frozen log array (preserves last-match order in O(1)). */
+const latestByDirOf = new WeakMap<
+  readonly DirectoryTrustEntry[],
+  ReadonlyMap<string, { readonly index: number; readonly entry: DirectoryTrustEntry }>
+>();
+
+function indexLatestByDir(entries: readonly DirectoryTrustEntry[]): void {
+  const byDir = new Map<string, { readonly index: number; readonly entry: DirectoryTrustEntry }>();
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index]!;
+    byDir.set(entry.dir, { index, entry });
+  }
+  latestByDirOf.set(entries, byDir);
+}
+
+function latestEntryForKeys(
+  entries: readonly DirectoryTrustEntry[],
+  lookupKeys: readonly string[]
+): DirectoryTrustEntry | undefined {
+  const byDir = latestByDirOf.get(entries);
+  if (byDir !== undefined) {
+    let best: { readonly index: number; readonly entry: DirectoryTrustEntry } | undefined;
+    for (const key of lookupKeys) {
+      const hit = byDir.get(key);
+      if (hit !== undefined && (best === undefined || hit.index > best.index)) {
+        best = hit;
+      }
+    }
+    return best?.entry;
+  }
+  const keys = new Set(lookupKeys);
+  let winner: DirectoryTrustEntry | undefined;
+  for (const entry of entries) {
+    if (keys.has(entry.dir)) {
+      winner = entry;
+    }
+  }
+  return winner;
+}
+
 /** Load + verify the log. Missing file ⇒ empty, and trustworthy ONLY on a machine that has never
  *  recorded a decision (see `emptyStoreIsFreshInstall`). Unparseable JSON / invalid entries ⇒
  *  whatever survives parsing is returned for LISTING with `chainOk: false` (fail-closed). */
@@ -327,7 +367,9 @@ export function loadDirectoryTrustLog(env: NodeJS.ProcessEnv = process.env): Dir
   if (chainOk && key !== undefined) {
     // The same entries answer every later question, so nobody who gets them can change one.
     for (const entry of entries) Object.freeze(entry);
-    verifiedLog = { read, key, entries: Object.freeze(entries), quarantined: container.quarantined };
+    const frozenEntries = Object.freeze(entries);
+    indexLatestByDir(frozenEntries);
+    verifiedLog = { read, key, entries: frozenEntries, quarantined: container.quarantined };
   }
   return {
     entries,
@@ -366,13 +408,7 @@ export function resolveDirectoryTrust(input: {
   if (!log.chainOk) {
     return held !== undefined && !held.recorded ? inHandResolution(held) : { posture: "reduced", chainOk: false };
   }
-  const keys = new Set(lookupKeys);
-  let winner: DirectoryTrustEntry | undefined;
-  for (const entry of log.entries) {
-    if (keys.has(entry.dir)) {
-      winner = entry; // entries are append-only in seq order; the last match is the current decision
-    }
-  }
+  const winner = latestEntryForKeys(log.entries, lookupKeys);
   if (winner === undefined) {
     return held !== undefined ? inHandResolution(held) : { posture: "reduced", chainOk: true };
   }
@@ -529,7 +565,7 @@ export function directoryTrustAutoApprovalGate(input: {
   return () => directoryTrustAllowsRelaxations({
     workspaceRoot: input.workspaceRoot,
     env: input.env ?? process.env
-  }) && !isGuardMissing(input);
+  }) && guardsInForce?.(input.workspaceRoot, input.env ?? process.env) !== false;
 }
 
 /** "full" only when the directory's latest verified decision is `trusted`; every other state is "reduced". */
@@ -772,12 +808,7 @@ export function describeDirectoryTrustNow(resolution: DirectoryTrustResolution, 
 export function savedDirectoryTrustDecision(input: { readonly workspaceRoot: string; readonly env?: NodeJS.ProcessEnv }): DirectoryTrustDecision | undefined {
   const log = loadDirectoryTrustLog(input.env ?? process.env);
   if (!log.chainOk) return undefined;
-  const keys = new Set(directoryTrustLookupKeys(input.workspaceRoot));
-  let saved: DirectoryTrustDecision | undefined;
-  for (const entry of log.entries) {
-    if (keys.has(entry.dir)) saved = entry.decision;
-  }
-  return saved;
+  return latestEntryForKeys(log.entries, directoryTrustLookupKeys(input.workspaceRoot))?.decision;
 }
 
 /**

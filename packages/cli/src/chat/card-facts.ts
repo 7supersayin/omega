@@ -494,6 +494,7 @@ export class CardFacts {
   >();
   readonly #phrases = new Set<string>();
   readonly #numbers = new Set<string>();
+  readonly #notedReadDigests = new Set<string>();
   /** What the texts that were read can tell by their words. */
   readonly #wordsRead = new WordsRead();
   /** Words of them that stood in addresses which Omega made up and opened for the person's last message. */
@@ -1076,10 +1077,24 @@ export class CardFacts {
     this.#read = true;
     if (site === undefined) this.#readElsewhere = true;
     else this.#sitesRead.add(site);
-    const words = wordsOf(text.slice(0, 2_000_000));
-    for (let at = 0; at + REPEATED_WORDS <= words.length; at += 1)
-      this.#phrases.add(words.slice(at, at + REPEATED_WORDS).join(" "));
-    for (const word of words) if (holdsLongNumber(word)) this.#numbers.add(word);
+    const bounded = text.length > 2_000_000 ? text.slice(0, 2_000_000) : text;
+    if (bounded.length >= 64) {
+      const digest = createHash("sha256").update(bounded).digest("base64");
+      if (this.#notedReadDigests.has(digest)) return;
+      if (this.#notedReadDigests.size >= 512) {
+        const oldest = this.#notedReadDigests.values().next().value;
+        if (oldest !== undefined) this.#notedReadDigests.delete(oldest);
+      }
+      this.#notedReadDigests.add(digest);
+    }
+    const words = wordsOf(bounded);
+    const limit = words.length - REPEATED_WORDS;
+    for (let at = 0; at <= limit; at += 1) {
+      this.#phrases.add(
+        `${words[at]!} ${words[at + 1]!} ${words[at + 2]!} ${words[at + 3]!} ${words[at + 4]!}`,
+      );
+    }
+    for (const word of words) if (word.length >= 6 && holdsLongNumber(word)) this.#numbers.add(word);
   }
 
   /** False in a chat that was opened again, or whose answers were taken back: what was read before that stands here in no list. */
