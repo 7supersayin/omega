@@ -615,7 +615,8 @@ export class FileSubagentSessionStore implements SubagentSessionStore {
   }
 
   private async removeFileLockIfOwned(token: string): Promise<void> {
-    if ((await this.readLockOwner())?.token !== token) return;
+    const owner = await this.readLockOwner();
+    if (owner === undefined || ownField(owner, "token") !== token) return;
     await rm(this.lockPath, { recursive: true, force: true });
   }
 
@@ -637,7 +638,8 @@ export class FileSubagentSessionStore implements SubagentSessionStore {
         throw error;
       }
     }
-    return ownField(await this.readLockOwner(), "token") === token;
+    const owner = await this.readLockOwner();
+    return owner !== undefined && ownField(owner, "token") === token;
   }
 
   /** Signs a lock its maker left unsigned. The folder stays in place, so of several waiters and a slow maker only one can sign it. */
@@ -713,7 +715,7 @@ export class FileSubagentSessionStore implements SubagentSessionStore {
       const raw = JSON.parse(await readFile(ownerPath, "utf8")) as unknown;
       const object = unknownObject(raw);
       const pid = numberValue(object?.pid);
-      const token = stringValue(ownField(object, "token"));
+      const token = stringValue(object === undefined ? undefined : ownField(object, "token"));
       return pid !== undefined ? { pid, ...(token !== undefined ? { token } : {}) } : undefined;
     } catch (error) {
       if (isNodeErrorCode(error, "ENOENT") || error instanceof SyntaxError) {

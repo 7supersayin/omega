@@ -1,3 +1,4 @@
+import { regExpTest } from "./own-fields.js";
 /**
  * Glob file-pattern matching (`omega-glob-match/v0`).
  *
@@ -165,7 +166,7 @@ function matchesTokens(tokens: readonly GlobToken[], value: string): boolean {
     } else if (token.kind === "one") {
       result = valueAt < value.length && value[valueAt] !== "/" && visit(tokenAt + 1, valueAt + 1);
     } else if (token.kind === "class") {
-      result = valueAt < value.length && token.matcher.test(value[valueAt] as string) && visit(tokenAt + 1, valueAt + 1);
+      result = valueAt < value.length && regExpTest(token.matcher, value[valueAt] as string) && visit(tokenAt + 1, valueAt + 1);
     } else if (token.kind === "star") {
       result = visit(tokenAt + 1, valueAt) ||
         (valueAt < value.length && value[valueAt] !== "/" && visit(tokenAt, valueAt + 1));

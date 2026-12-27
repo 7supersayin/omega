@@ -210,7 +210,7 @@ A height of 0 is not recorded, and a directory that cannot be written returns `u
 
 <details><summary>Source</summary>
 
-`packages/core/src/declined-write-ledger.ts:129-141`, `packages/core/src/declined-write-ledger.ts:229-270`, `packages/core/src/secret-redaction.ts:18-35`, `packages/core/src/secret-redaction.ts:200-211`, `packages/core/src/audit-chain-anchor.ts:40-67`, `packages/core/src/audit-chain-anchor.ts:115-171`, `packages/core/src/audit-chain-anchor-offsite-witness.ts:38-49`, `packages/core/src/audit-chain-anchor-offsite-witness.ts:78-118`.
+`packages/core/src/declined-write-ledger.ts:129-141`, `packages/core/src/declined-write-ledger.ts:229-270`, `packages/core/src/secret-redaction.ts:18-35`, `packages/core/src/secret-redaction.ts:200-211`, `packages/core/src/audit-chain-anchor.ts:40-67`, `packages/core/src/audit-chain-anchor.ts:116-167`, `packages/core/src/audit-chain-anchor-offsite-witness.ts:38-49`, `packages/core/src/audit-chain-anchor-offsite-witness.ts:78-118`.
 
 </details>
 
