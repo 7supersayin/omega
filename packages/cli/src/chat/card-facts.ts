@@ -1365,7 +1365,7 @@ const isMoreThanText = (named: string): boolean =>
   regExpTest(INTO_MEMORY, named) || regExpTest(HAS_NO_TEXT, named);
 
 /** A call with wrong arguments, or one that a person or a rule kept from running: its result holds only Omega's words. */
-function didNotRun({ ok, error, metadata }: ToolResult): boolean {
+export function didNotRun({ ok, error, metadata }: ToolResult): boolean {
   if (ok) return false;
   const approval = metadata === undefined ? undefined : ownField(metadata, "approval");
   const refused =

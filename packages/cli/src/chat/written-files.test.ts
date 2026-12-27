@@ -67,6 +67,7 @@ describe("the files a turn reports as written", () => {
     ok?: string,
     provider: ModelProvider = new FileCallsProvider(ok),
     ready = "Displayed code is a suggestion.",
+    says: "session" | "deny" = "session",
   ): Promise<string> {
     const said: string[] = [];
     const handlers: TuiEventHandlers = {
@@ -76,7 +77,7 @@ describe("the files a turn reports as written", () => {
       onTool: () => {},
       onThinking: () => {},
       onStatus: () => {},
-      onApproval: ({ id }) => controller?.resolveApproval(id, "session"),
+      onApproval: ({ id }) => controller?.resolveApproval(id, says),
       onModelOptions: () => {},
       onSocietyTree: () => {},
       onExit: () => {},
@@ -87,7 +88,7 @@ describe("the files a turn reports as written", () => {
       workspaceRoot: root,
     });
     await controller.start(handlers);
-    controller.setPermissionMode?.("full-access");
+    if (says === "session") controller.setPermissionMode?.("full-access");
     controller.setWorkflowMode?.("direct");
     controller.submit("change the files");
     await vi.waitFor(() => expect(said.join("\n")).toContain(ready), {
@@ -127,6 +128,22 @@ describe("the files a turn reports as written", () => {
     },
     60_000,
   );
+
+  it("say that nothing was changed when the person declined the command, in the full screen", async () => {
+    const arguments_ = { command: "echo new > edit.txt" };
+    const provider: ModelProvider = {
+      id: "fixture",
+      supports: ["text"],
+      generate: async ({ messages }) =>
+        messages.some(({ role }) => role === "tool")
+          ? { content: "Put this in:\n```js\nnew\n```\nThat is all." }
+          : { content: "", toolCalls: [{ id: "c1", name: "shell", arguments: arguments_ }] },
+    };
+    const text = await screen(undefined, provider, "That is all.", "deny");
+    await controller?.shutdown?.();
+    await untouched();
+    expect(text).toContain("No applied edits recorded.");
+  }, 60_000);
 
   it("are only the ones that were written, in the full screen", async () => {
     const text = await screen("good.txt");

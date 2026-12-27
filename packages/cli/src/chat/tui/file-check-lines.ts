@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import path from "node:path";
 import type { ToolResult } from "@omega/core";
 import { printableNames } from "../../consent-text.js";
@@ -45,7 +46,16 @@ export function fileCheckLines(
   const open = check.unchecked.filter((file) => {
     if (nonEmptyRegularFile(file)) return false;
     const asNamed = slashed(path.relative(workspaceRoot, file));
-    return !named.some((one) => one === asNamed || one.endsWith(`/${asNamed}`));
+    // Named is not enough: a command also names a file that it looked for in vain, or removed.
+    return !named.some((one) => {
+      const place = path.resolve(workspaceRoot, one.replace(/^~(?=\/|$)/u, homedir()));
+      const inside = path.relative(workspaceRoot, place);
+      if (inside.startsWith("..") || path.isAbsolute(inside)) return false;
+      return (
+        (`/${slashed(place)}`.endsWith(`/${asNamed}`) && nonEmptyRegularFile(place)) ||
+        nonEmptyRegularFile(path.join(place, asNamed))
+      );
+    });
   });
   // The notice ends with the names that could not be looked up.
   return [

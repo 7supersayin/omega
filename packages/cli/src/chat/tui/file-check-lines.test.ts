@@ -54,14 +54,25 @@ const shell = (command: string, exitCode = 0) => ({
 describe("what the chat says of the files that an answer names", () => {
   it("says nothing of a file that a command has just worked on in another folder", () => {
     expect(
-      lines(["src/price.js"], [shell("cd ~/shop && sed -i 's|a|b|' src/price.js && npm test")]),
+      lines(["src/price.js"], [shell("cd shop && sed -i 's|a|b|' src/price.js && npm test")]),
     ).toEqual([]);
-    expect(lines(["src/price.js"], [shell("cat ~/shop/src/price.js")])).toEqual([]);
+    expect(lines(["src/price.js"], [shell("cat shop/src/price.js")])).toEqual([]);
   });
 
   it("names a file that was written once, and by its real path", () => {
     expect(lines(["src/price.js"], [], ["shop/src/price.js"])).toEqual([
       `Files written and checked: ${path.join(home, "shop/src/price.js")}`,
+    ]);
+  });
+
+  it.each([
+    "ls shop/src/new.js 2>/dev/null || true",
+    "cd shop && test ! -f src/new.js",
+    "cd shop && touch src/new.js && rm src/new.js",
+    "cd shop && (false && echo x > src/new.js; true)",
+  ])("still warns of a file that a command only named and that is not there: %s", (command) => {
+    expect(lines(["src/new.js"], [shell(command)])).toEqual([
+      "File check could not complete: src/new.js",
     ]);
   });
 
