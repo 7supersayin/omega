@@ -1553,10 +1553,11 @@ async function approveTerminalCommand(
     const levels = [classifyOmegaCommandRisk, (line: string) => classifyHardenedCommandRisk({ command: line })].map((classify) => rateLineWhereItRuns(isConfined, () => classify(text)).level);
     return levels.some((one) => one !== "low") ? "rated" : rateLineWhereItRuns(isConfined, () => terminalCommandEscalation(text, { ...options, isHeld: isConfined, ...(cwd !== undefined ? { cwd } : {}) }));
   };
-  const answerText = evaluatedByShell ? command : answerLine; if (trifectaEgress && autoApprovable && escalation === undefined && !hiddenInput && stdin === undefined && outsidePath === undefined && far === undefined && gitStarts.length === 0 && directoryTrustAllowsAutoApprovals?.refused?.() !== true && personAnswers(io, isTty)
-    && await runsLooking(sandbox, answersRoot, answerText, cwd, spawn, evaluatedByShell)) return { approved: true, reason: "This line only looks inside the open folder and sends nothing.", reviewerId: CHAT_CONFIRM_REVIEWER };
+  const answerText = evaluatedByShell ? command : answerLine; const looksHere = !isConfined || options.ownChat !== true || shellResolutionTarget(sandbox) !== "local" ? undefined : evaluatedByShell ? "signs" : "words";
+  if (trifectaEgress && autoApprovable && escalation === undefined && !hiddenInput && stdin === undefined && outsidePath === undefined && far === undefined && gitStarts.length === 0 && directoryTrustAllowsAutoApprovals?.refused?.() !== true && personAnswers(io, isTty)
+    && await runsLooking(sandbox, answersRoot, answerText, cwd, spawn, evaluatedByShell, looksHere)) return { approved: true, reason: "This line only looks inside the open folder and sends nothing.", reviewerId: CHAT_CONFIRM_REVIEWER };
   const answerToLine = commandAnswers === undefined || answersRoot === undefined || !personAnswers(io, isTty) ? undefined : answerToCommand({
-    root: answersRoot, line: git?.outline ?? extractions?.line ?? answerText, writes: git?.commands, extractions: extractions?.all, leaves: git?.leaves, cwd, callId: String(request.callId), key: answerKey, answers: commandAnswers, standing, factor, ends, editsRun: options.editsRun === true, looksHere: !isConfined || options.ownChat !== true || shellResolutionTarget(sandbox) !== "local" ? undefined : evaluatedByShell ? "signs" : "words",
+    root: answersRoot, line: git?.outline ?? extractions?.line ?? answerText, writes: git?.commands, extractions: extractions?.all, leaves: git?.leaves, cwd, callId: String(request.callId), key: answerKey, answers: commandAnswers, standing, factor, ends, editsRun: options.editsRun === true, looksHere,
     stopped: far !== undefined || trifectaEgress || hiddenInput || stdin !== undefined || outsidePath !== undefined || untrustedArtifactEscalated || confinedDelete !== undefined
       || unresolved !== undefined || gitStarts.length > 0 || directoryTrustAllowsAutoApprovals?.refused?.() === true,
     kept: () => keptFamilies(durableApprovalRules?.() ?? []),
@@ -4521,9 +4522,9 @@ import { hasUsualNames, withoutSigns } from "./slash-as-sign.js";
  * looks inside the open folder: with Omega's changes in it, so that a search leaves out the files with secrets. A sandbox that cannot take
  * the changes, or refuses the changed line, has the person asked.
  */
-async function runsLooking(sandbox: LocalSandbox, root: string | undefined, line: string, cwd: string | undefined, spawn: SandboxRunCommand | undefined, evaluatedByShell: boolean): Promise<boolean> {
+async function runsLooking(sandbox: LocalSandbox, root: string | undefined, line: string, cwd: string | undefined, spawn: SandboxRunCommand | undefined, evaluatedByShell: boolean, more?: "signs" | "words"): Promise<boolean> {
   const folder = root === undefined || !HELD.looking ? undefined : openFolder(root);
-  const changes = folder === undefined || spawn === undefined ? undefined : looksAndSendsNothing(folder, line, cwd);
+  const changes = folder === undefined || spawn === undefined ? undefined : looksAndSendsNothing(folder, line, cwd, more);
   if (changes === undefined || spawn === undefined) return false;
   if (changes.length === 0) return true;
   const changed = changedSpawn(spawn, line, changes, evaluatedByShell);

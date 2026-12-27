@@ -272,6 +272,17 @@ const SENDS_NOTHING: ReadonlySet<string> = new Set(
     " ",
   ),
 );
+/** Pure file-reading local filters added ONLY when the shell is confined and main chat asks. Reveals no host info. */
+const MORE_SENDS_NOTHING: ReadonlySet<string> = new Set([
+  ...SENDS_NOTHING,
+  "awk",
+  "column",
+  "jq",
+  "md5",
+  "md5sum",
+  "sha256sum",
+  "shasum",
+]);
 
 /**
  * What Omega changes in `line` when it runs, if each of its commands only looks inside the open folder and can send nothing. Undefined
@@ -281,11 +292,24 @@ export function looksAndSendsNothing(
   folder: OpenFolder,
   line: string,
   cwd?: string,
+  more?: "signs" | "words",
 ): readonly LineChange[] | undefined {
-  const programs = readPlainCommandLine(line)?.map(({ words }) => words[0]);
-  if (programs?.every(({ text, quoted }) => !quoted && SENDS_NOTHING.has(text)) !== true)
+  const commands = readPlainCommandLine(line) ?? (more === "signs" ? readPlainCommandLine(line, moreSigns()) : undefined);
+  if (commands === undefined) return undefined;
+  const allowed = more === undefined ? SENDS_NOTHING : MORE_SENDS_NOTHING;
+  const programs = commands.map(({ words }) => words[0]);
+  if (programs.every(({ text, quoted }) => !quoted && allowed.has(text)) !== true)
     return undefined;
-  const kinds = kindsOfLine(folder, line, cwd);
+  // Never allow `find -exec`/`-execdir` after reading untrusted + sensitive data.
+  if (
+    commands.some(
+      ({ words }) =>
+        words[0].text === "find" &&
+        words.some(({ text }) => text === "-exec" || text === "-execdir"),
+    )
+  )
+    return undefined;
+  const kinds = kindsOfLine(more === undefined ? folder : { ...folder, more }, line, cwd);
   if (kinds?.steps.every(({ kind }) => kind === "looks") !== true) return undefined;
   // `rg` takes options from a file that RIPGREP_CONFIG_PATH names, and `--pre` there starts a program for each file.
   const withoutSettings = programs.flatMap(({ text, end }) =>

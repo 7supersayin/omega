@@ -766,3 +766,42 @@ describe("M10K-007 quoted data heredoc bodies do not trigger false shell risk fa
     expect(classifyOmegaCommandRisk(trailing).factors).toContain("network_fetch");
   });
 });
+
+describe("read-only search pattern literals in risk classification", () => {
+  it.each([
+    "grep -niE 'shutdown|crash|error' token-issuer.log",
+    "grep -niE \"shutdown|reboot|halt|poweroff\" broker.log | head -n 50",
+    "egrep -i 'reboot|halt' app.log | wc -l",
+    "fgrep 'poweroff' app.log",
+    "rg -n 'shutdown|reboot' logs/ | sort | uniq -c",
+    "sed -n '/shutdown/p' app.log",
+    "sed -n '/shutdown|reboot/,+5p' app.log",
+    "awk '/shutdown|reboot/{print $1, $2}' app.log",
+    "cd logs && grep -niE 'shutdown|crash' broker.log 2>/dev/null",
+  ])("rates pure read-only search with quoted keyword as low risk: %s", (command) => {
+    const risk = classifyOmegaCommandRisk(command);
+    expect(risk.level, command).toBe("low");
+    expect(risk.factors, command).not.toContain("host_power_control");
+  });
+
+  it.each([
+    ["shutdown -h now", "host_power_control"],
+    ["sudo reboot", "host_power_control"],
+    ["poweroff", "host_power_control"],
+    ["halt", "host_power_control"],
+    ["echo 'sudo reboot' > run.sh", "host_power_control"],
+    ["grep 'reboot' a.log > run.sh", "host_power_control"],
+    ["grep 'reboot' a.log | bash", "host_power_control"],
+    ["grep 'foo' a.log && reboot", "host_power_control"],
+    ["grep \"$(reboot)\" a.log", "host_power_control"],
+    ["sed -i 's/a/reboot/' f", "host_power_control"],
+    ["sed 's/a/reboot/e' f", "host_power_control"],
+    ["awk 'BEGIN{system(\"reboot\")}'", "host_power_control"],
+    ["rg --pre 'reboot' foo", "host_power_control"],
+    ["'reboot'", "host_power_control"],
+  ])("keeps real commands, writers, pipes-to-shell, and exec flags critical: %s", (command, factor) => {
+    const risk = classifyOmegaCommandRisk(command);
+    expect(risk.level, command).toBe("critical");
+    expect(risk.factors, command).toContain(factor);
+  });
+});

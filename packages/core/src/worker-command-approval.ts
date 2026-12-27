@@ -595,6 +595,176 @@ export function stripQuotedDataHeredocBodies(command: string): string {
   return out.join("\n");
 }
 
+
+const READ_ONLY_SEARCH_PROGS = new Set(["grep", "egrep", "fgrep", "rg", "awk", "sed"]);
+const READ_ONLY_SEARCH_PIPE_PROGS = new Set([
+  ...READ_ONLY_SEARCH_PROGS,
+  "head", "tail", "wc", "sort", "uniq", "cut", "tr", "nl", "cat", "column", "cd"
+]);
+const PURE_SED_PRINT_SCRIPT =
+  /^\s*(?:\/[^/\\\n]+\/|\d+|\$)(?:\s*,\s*(?:\/[^/\\\n]+\/|[+-]?\d+|\$))?\s*p\s*(?:;\s*(?:\/[^/\\\n]+\/|\d+|\$)(?:\s*,\s*(?:\/[^/\\\n]+\/|[+-]?\d+|\$))?\s*p\s*)*$/u;
+
+function isSafeReadOnlySearchCommand(prog: string, cmd: OmegaShellCommandWordDetails): boolean {
+  const args = cmd.texts.slice(1);
+  if (prog === "grep" || prog === "egrep" || prog === "fgrep") {
+    return !args.some((word) => /^-(?:[A-Za-z]*f|-file(?:=|$))/u.test(word));
+  }
+  if (prog === "rg") {
+    return !args.some((word) => /^-(?:[A-Za-z]*f|-(?:file|pre|pre-glob|hostname-bin)(?:=|$))/u.test(word));
+  }
+  if (prog === "sed") {
+    let hasQuiet = false;
+    let expectExpr = false;
+    const scripts: string[] = [];
+    for (const word of args) {
+      if (expectExpr) {
+        scripts.push(word);
+        expectExpr = false;
+        continue;
+      }
+      if (/^-(?:[A-Za-z]*[if]|-(?:in-place|file)(?:=|$))/u.test(word)) return false;
+      if (word === "-e" || word === "--expression") {
+        expectExpr = true;
+        continue;
+      }
+      if (word.startsWith("--expression=")) {
+        scripts.push(word.slice("--expression=".length));
+        continue;
+      }
+      if (word === "--quiet" || word === "--silent" || /^-[nEr]+$/u.test(word)) {
+        if (word === "--quiet" || word === "--silent" || word.includes("n")) hasQuiet = true;
+        continue;
+      }
+      if (word === "--regexp-extended" || word === "--posix") continue;
+      if (word.startsWith("-")) return false;
+      if (scripts.length === 0) scripts.push(word);
+    }
+    if (expectExpr || !hasQuiet || scripts.length === 0) return false;
+    return scripts.every((script) => PURE_SED_PRINT_SCRIPT.test(script));
+  }
+  if (prog === "awk") {
+    let expectFieldSep = false;
+    let program: string | undefined;
+    for (const word of args) {
+      if (expectFieldSep) {
+        expectFieldSep = false;
+        continue;
+      }
+      if (/^-(?:[A-Za-z]*[fil]|-(?:file|include|load|source|assign)(?:=|$))/u.test(word)) return false;
+      if (word === "-F") {
+        expectFieldSep = true;
+        continue;
+      }
+      if (word.startsWith("-F")) continue;
+      if (word.startsWith("-")) return false;
+      if (program === undefined) program = word;
+    }
+    if (expectFieldSep || program === undefined) return false;
+    if (/\b(?:system|getline|close|fflush)\b|\/inet\//iu.test(program)) return false;
+    const withoutRegex = program.replace(/\/[^/\\\n]*\//gu, "//").replace(/\|\|/gu, "");
+    return !/[|><]/u.test(withoutRegex);
+  }
+  if (prog === "sort") {
+    return !args.some((word) => /^-(?:[A-Za-z]*[oT]|-(?:output|compress-program|temporary-directory)(?:=|$))/u.test(word));
+  }
+  if (prog === "uniq") {
+    const positionals = args.filter((word) => !word.startsWith("-"));
+    return positionals.length <= 1;
+  }
+  if (prog === "tail") {
+    return !args.some((word) => /^-(?:[A-Za-z]*[fF]|-follow(?:=|$))/u.test(word));
+  }
+  if (prog === "cd") {
+    return !args.some((word) => word.startsWith("-"));
+  }
+  return true;
+}
+
+/**
+ * Masks quoted literal pattern arguments of verified pure read-only search commands (`grep`, `rg`, `sed -n`, `awk`)
+ * so text patterns like `grep -niE 'shutdown|crash' app.log` are not misclassified as host commands.
+ * Any redirection (other than `2>/dev/null`), substitution, script writer, or exec/write flag returns `command` untouched.
+ */
+export function stripReadOnlySearchLiterals(command: string): string {
+  if (!command.includes("'") && !command.includes("\"")) return command;
+  if (/\$\(|`|<\(|>\(/u.test(command)) return command;
+  const reading = readShellLineAtAnyDepth(command);
+  if (reading.tooDeep || reading.notCertain) return command;
+  if (reading.redirects.some((redir) => !((redir.op === ">" || redir.op === "2>") && redir.target === "/dev/null"))) {
+    return command;
+  }
+  const details = omegaShellCommandWordDetails(command);
+  if (details.anomalies || details.commands.length === 0) return command;
+  let hasSearchReader = false;
+  for (const cmd of details.commands) {
+    if (cmd.assignments.length > 0) return command;
+    const rawProg = cmd.literals[0];
+    if (rawProg === undefined) return command;
+    const prog = baseName(rawProg);
+    if (!READ_ONLY_SEARCH_PIPE_PROGS.has(prog)) return command;
+    if (!isSafeReadOnlySearchCommand(prog, cmd)) return command;
+    if (READ_ONLY_SEARCH_PROGS.has(prog)) hasSearchReader = true;
+  }
+  if (!hasSearchReader) return command;
+
+  // Mask quoted non-expanding arguments that follow a verified search-reader command word.
+  let out = "";
+  let i = 0;
+  let atCommandStart = true;
+  let inSearchArgs = false;
+  while (i < command.length) {
+    const ch = command[i]!;
+    if (ch === " " || ch === "\t") {
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === "|" || ch === ";" || ch === "\n" || (ch === "&" && command[i + 1] === "&")) {
+      const step = (ch === "|" && command[i + 1] === "|") || (ch === "&" && command[i + 1] === "&") ? 2 : 1;
+      out += command.slice(i, i + step);
+      i += step;
+      atCommandStart = true;
+      inSearchArgs = false;
+      continue;
+    }
+    if (atCommandStart) {
+      let end = i;
+      while (end < command.length && !/[\s|;&\n'"]/u.test(command[end]!)) end += 1;
+      if (end === i) return command;
+      const word = command.slice(i, end);
+      out += word;
+      i = end;
+      atCommandStart = false;
+      inSearchArgs = READ_ONLY_SEARCH_PROGS.has(baseName(word));
+      continue;
+    }
+    if (ch === "'") {
+      const close = command.indexOf("'", i + 1);
+      if (close < 0) return command;
+      out += inSearchArgs ? "''" : command.slice(i, close + 1);
+      i = close + 1;
+      continue;
+    }
+    if (ch === "\"") {
+      let end = i + 1;
+      let plain = true;
+      while (end < command.length && command[end] !== "\"") {
+        const inner = command[end]!;
+        if (inner === "$" || inner === "`" || inner === "\\") plain = false;
+        if (inner === "\\" && end + 1 < command.length) end += 2;
+        else end += 1;
+      }
+      if (end >= command.length) return command;
+      out += inSearchArgs && plain ? "''" : command.slice(i, end + 1);
+      i = end + 1;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
 /**
  * Classify a command's risk using the built-in heuristic rules. Pure + deterministic. The rules read
  * the line as written (with quoted data-only heredoc bodies stripped so file contents don't masquerade
@@ -616,8 +786,10 @@ function classifyInBothSpellings(rawCommand: string): OmegaCommandRiskAssessment
     if (!factors.includes(TOO_LARGE_TO_GRADE)) factors.push(TOO_LARGE_TO_GRADE);
     level = "high";
   }
+  const ruleCommand = stripReadOnlySearchLiterals(command);
+  const ruleTexts = ruleCommand === command ? texts : [ruleCommand, ...(commandsWrittenOut(ruleCommand, 4) ?? [])];
   for (const rule of BUILTIN_RISK_RULES) {
-    if (texts.some((text) => regExpTest(rule.pattern, text)) || removeShapeMatches(rule.factor, command)) {
+    if (ruleTexts.some((text) => regExpTest(rule.pattern, text)) || removeShapeMatches(rule.factor, command)) {
       factors.push(rule.factor);
       if (RISK_ORDER[rule.level] > RISK_ORDER[level]) level = rule.level;
     }

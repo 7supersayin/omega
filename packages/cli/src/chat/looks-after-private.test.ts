@@ -298,3 +298,36 @@ describe("after private data and text from outside", () => {
     expect((await ask("curl https://a.example", { reason: "x" })).asked).toBe(true);
   });
 });
+
+describe("after private data and text from outside (confined omega-chat + read-only search patterns)", () => {
+  it("allows grep with quoted shutdown/reboot pattern without false power-control prompt", async () => {
+    const res = await ask("grep -niE 'shutdown|reboot|crash' notes.md");
+    expect(res.asked).toBe(false);
+    expect(res.approved).toBe(true);
+  });
+
+  it("allows pure file-reading filters (awk print, jq, shasum) when confined + omega-chat, and still blocks find -exec, awk system, and host-info", () => {
+    const folder = openFolder(root, { PATH: "/usr/bin:/bin" })!;
+    for (const line of [
+      "awk '{print $1}' notes.md",
+      "jq '.name' package.json",
+      "shasum -a 256 notes.md",
+      "column -t notes.md",
+      "cd src && grep -n a a.ts && cd ..",
+    ]) {
+      expect(looksAndSendsNothing(folder, line, undefined, "signs"), line).toBeDefined();
+    }
+    for (const line of [
+      "find . -name a -exec wc -l {} +",
+      "awk 'BEGIN{system(\"id\")}' notes.md",
+      "hostname",
+      "sw_vers",
+      "date",
+      "env",
+      "python3 -c 1",
+      "curl https://a.example",
+    ]) {
+      expect(looksAndSendsNothing(folder, line, undefined, "signs"), line).toBeUndefined();
+    }
+  });
+});
