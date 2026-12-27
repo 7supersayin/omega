@@ -319,5 +319,9 @@ function notWritten(summary: string): string | undefined {
 /** What a second try of the same work cannot heal: the sign-in, an empty account, a request that the provider does not take. */
 export function isInVain(error: string): boolean {
   const [signIn, tooMany, usedUp, , refused] = FAULT_WORDS;
-  return !tooMany![0].test(error) && [signIn!, usedUp!, refused!].some(([said]) => said.test(error));
+  return (
+    !regExpTest(tooMany![0], error) &&
+    [signIn!, usedUp!, refused!].some(([said]) => regExpTest(said, error))
+  );
 }
+import { regExpTest } from "../../own-fields.js";
