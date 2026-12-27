@@ -122,11 +122,12 @@ class ScriptedModel implements ModelProvider {
   }
 
   async generate(request: ModelRequest): Promise<ModelResponse> {
-    return this.response(request);
+    // A chat with a limit of money sends nothing more to a model that does not say what it used.
+    return { usage: { inputTokens: 100, outputTokens: 10 }, ...(await this.response(request)) };
   }
 
   async *stream(request: ModelRequest): AsyncIterable<ModelStreamEvent> {
-    const response = await this.response(request);
+    const response = await this.generate(request);
     for (const toolCall of response.toolCalls ?? [])
       yield { kind: "model.stream.tool_call", toolCall };
     if (response.content.length > 0)
@@ -147,6 +148,8 @@ export interface SwarmChat {
   readonly workspace: string;
   /** The cards that are open. */
   readonly cards: TuiApprovalRequest[];
+  /** The person answers the card that is open. */
+  readonly answer: (decision: "once" | "session" | "deny") => Promise<void>;
   /** Every card there was. */
   readonly asked: TuiApprovalRequest[];
   readonly send: (text: string) => void;
@@ -156,22 +159,27 @@ export interface SwarmChat {
   readonly jobs: () => readonly Job[];
   readonly answers: () => string;
   readonly until: (holds: () => boolean, ms?: number) => Promise<void>;
-  readonly close: () => Promise<void>;
+  /** `keep`: the folders stay, for a chat that is opened again. */
+  readonly close: (how?: { readonly keep: true }) => Promise<void>;
 }
 
 export async function openSwarmChat(options: {
   readonly replies: readonly Reply[];
   readonly args?: readonly string[];
+  /** The folder of a chat that was closed with `keep`: its last chat is opened again. */
+  readonly reopen?: string;
   readonly env?: Readonly<Record<string, string>>;
   /** What an agent answers; undefined: it waits at the gate of its part and then reports. */
   readonly member?: (request: ModelRequest, goal: string) => MemberReply | undefined;
   readonly files?: Readonly<Record<string, string>>;
+  /** As `--max-budget-usd 50`, for a model whose price is known. */
+  readonly hasMoneyLimit?: true;
   /** What happens to a card; undefined: it stays open, but the one about beginning is answered with yes. */
   readonly onCard?: (card: TuiApprovalRequest) => "once" | "session" | "deny" | undefined;
 }): Promise<SwarmChat> {
-  const workspace = mkdtempSync(path.join(tmpdir(), "omega-swarm-chat-"));
-  const home = mkdtempSync(path.join(tmpdir(), "omega-swarm-chat-home-"));
-  mkdirSync(path.join(workspace, "src"));
+  const workspace = options.reopen ?? mkdtempSync(path.join(tmpdir(), "omega-swarm-chat-"));
+  const home = `${workspace}-home`;
+  for (const folder of [home, path.join(workspace, "src")]) mkdirSync(folder, { recursive: true });
   for (const [file, text] of Object.entries({
     "src/a.js": "export const a = 1;\n",
     ...options.files,
@@ -199,7 +207,13 @@ export async function openSwarmChat(options: {
   let isAnswering = false;
   const controller = createLiveTuiController({
     io: { provider: model, memory: new InMemoryMemoryStore(), workspace },
-    args: ["--model", "fixture", ...(options.args ?? [])],
+    args: [
+      "--model",
+      ...(options.hasMoneyLimit === true ? ["gpt-4o-mini", "--max-budget-usd", "50"] : ["fixture"]),
+      "--session",
+      "swarm-chat",
+      ...(options.args ?? []),
+    ],
     workspaceRoot: workspace,
   });
   const handlers: TuiEventHandlers = {
@@ -227,11 +241,11 @@ export async function openSwarmChat(options: {
     onExit: () => {},
     onApproval: (card) => {
       asked.push(card);
-      cards.push(card);
       // The question whether agents may begin is not what these tests are about.
       const answer =
         options.onCard?.(card) ?? (/team of agents/u.test(card.command) ? "once" : undefined);
-      if (answer !== undefined) void controller.resolveApproval(card.id, answer);
+      if (answer === undefined) cards.push(card);
+      else void controller.resolveApproval(card.id, answer);
     },
     onApprovalResolved: (id) => {
       const at = cards.findIndex((card) => card.id === id);
@@ -252,6 +266,10 @@ export async function openSwarmChat(options: {
       sent = { text, at: Date.now() };
       controller.submit(text);
     },
+    answer: async (decision) => {
+      const card = cards.shift();
+      if (card !== undefined) await controller.resolveApproval(card.id, decision);
+    },
     atWork: (goal) => model.open.has(goal),
     release: (...goals) => model.release(goals),
     jobs: () => jobsNow(boards, [], Date.now()).jobs,
@@ -259,13 +277,17 @@ export async function openSwarmChat(options: {
     until: (holds, ms = 20_000) =>
       vi.waitFor(
         () => {
-          if (!holds()) throw new Error("not yet");
+          if (!holds())
+            throw new Error(
+              `not yet: ${JSON.stringify({ open: [...model.open.keys()], cards: cards.map(({ command }) => command), requests: model.chat.length, busy: status.busy, last: textOf({ messages: model.chat.at(-1)?.messages.slice(-2) ?? [] } as unknown as ModelRequest).slice(0, 700), messages: messages.slice(-4).map(({ text }) => text.slice(0, 200)) })}`,
+            );
         },
         { timeout: ms, interval: 10 },
       ),
-    close: async () => {
+    close: async (how) => {
       await (controller.shutdown?.() ?? controller.stop());
       vi.unstubAllEnvs();
+      if (how?.keep === true) return;
       for (const folder of [workspace, home])
         await rm(folder, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 });
     },

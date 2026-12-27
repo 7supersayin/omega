@@ -182,7 +182,7 @@ describe("the team board holds every helper, on every route", () => {
         ).toBe(true),
       { timeout: 45_000 },
     );
-    return { boards, board: boards.running!, inTrees, controls: [...controls] };
+    return { boards, board: boards.running ?? boards.newest!, inTrees, controls: [...controls] };
   }
 
   const COMPARE = "compare three caching strategies, then draft a plan, then list the risks";
@@ -216,6 +216,7 @@ describe("the team board holds every helper, on every route", () => {
       prompt: `Call delegate_to_society for this: ${COMPARE}`,
       call: { name: "delegate_to_society", arguments: { task: COMPARE } },
       controlled: true,
+      beside: true,
     },
     {
       // Parts of one role go to one member, and the first begins with the first thing the board hears of the run.
@@ -224,6 +225,7 @@ describe("the team board holds every helper, on every route", () => {
       prompt: `Call delegate_to_society for this: ${COMPARE}`,
       call: { name: "delegate_to_society", arguments: { task: COMPARE, children: FIVE_PARTS } },
       controlled: true,
+      beside: true,
     },
     {
       route: "a task tree's society nodes",
@@ -241,13 +243,24 @@ describe("the team board holds every helper, on every route", () => {
     },
   ])(
     "$route",
-    async ({ mode, prompt, call, controlled }) => {
-      const { board, inTrees, controls } = await turn(new RouteProvider(call), mode, prompt);
-      expect(inTrees.size).toBeGreaterThan(0);
+    async ({ mode, prompt, call, controlled, beside }) => {
+      // A swarm beside the chat is on the board alone: the tree belongs to the answer, which does not wait for it.
+      const isOver = (boards: TeamBoards): boolean => {
+        const helpers = [...(boards.newest?.helpers.values() ?? [])];
+        return boards.message === undefined && helpers.length > 0 && helpers.every(({ end }) => end !== undefined);
+      };
+      const { board, inTrees, controls } = await turn(
+        new RouteProvider(call),
+        mode,
+        prompt,
+        undefined,
+        beside === true ? isOver : undefined,
+      );
+      expect(inTrees.size > 0).toBe(beside !== true);
       const helpers = [...board.helpers.values()];
       // The other parts of a task tree are background tasks: no team has them, so they are in no tree.
       const inTeams = helpers.filter((helper) => helper.lane === undefined);
-      expect(new Set(inTeams.map((helper) => helper.memberId))).toEqual(inTrees);
+      if (beside !== true) expect(new Set(inTeams.map((helper) => helper.memberId))).toEqual(inTrees);
       if (call?.name !== "run_task_tree") expect(inTeams).toHaveLength(helpers.length);
       // The last task of the plan waits for one that Omega does itself, and does not begin in this message.
       const left = call?.name === "run_task_tree" ? 1 : 0;

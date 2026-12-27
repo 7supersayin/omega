@@ -27,6 +27,8 @@ const ROW_TAG = "omegaSyntheticTurn";
 const RESULTS_ROW = "background-results";
 /** On a row that holds only Omega's own list of running commands (tui/jobs-for-model.ts). */
 const OWN_LIST = "omegaOwnList";
+/** On a row whose agents read a secret: a turn that takes it along counts as one that has read it. */
+const READ_SECRETS = "omegaReadSecrets";
 
 /** Whether the chat's model may be given what a task ended with (words-of-chats.ts). */
 type MayGo = (task: HelperWork) => boolean;
@@ -175,12 +177,18 @@ function endsForModel(printed: string, { top, end, chars }: OutputEnds): string 
 }
 
 /** The row in front of the person's message that takes `results` to the model. `outside`: a task reported some of it. */
-export function settledResultsRow(results: string, outside = true): Message {
+export function settledResultsRow(results: string, outside = true, secrets?: string): Message {
   return {
     role: "user",
     content: `${results} The user's message follows.`,
-    metadata: { [ROW_TAG]: RESULTS_ROW, ...(outside ? {} : { [OWN_LIST]: true }) },
+    metadata: { [ROW_TAG]: RESULTS_ROW, ...(outside ? {} : { [OWN_LIST]: true }), ...(secrets === undefined ? {} : { [READ_SECRETS]: secrets }) },
   };
+}
+
+/** What the agents that reported in this row have read of the person's secrets; undefined when they have not. */
+export function secretsReadIn(message: Message): string | undefined {
+  const source = isSettledResultsRow(message) ? ownField(message.metadata!, READ_SECRETS) : undefined;
+  return typeof source === "string" ? source : undefined;
 }
 
 export function isSettledResultsRow(message: Message): boolean {
@@ -197,6 +205,7 @@ function reportsElsewhere(task: ChatBackgroundTask): boolean {
   return (
     task.origin?.source === "dispatch_task_tree" ||
     task.scriptLane !== undefined ||
+    task.target === SWARM_TASK ||
     task.bestOf?.role === "attempt"
   );
 }
@@ -216,3 +225,4 @@ import type { HelperWork } from "./words-of-chats.js";
 import { withoutPasted } from "./hidden-keys.js";
 import { redactSensitiveText } from "./local-diagnostics.js";
 import { redactSecretSpans } from "./tool-secret-notice.js";
+import { SWARM_TASK } from "./swarm-results.js";

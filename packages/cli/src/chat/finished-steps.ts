@@ -93,7 +93,7 @@ export function finishedStepsOf(
     for (const call of calls) {
       const answer = answerOf(rows, index, call.id);
       const end = answer === undefined ? "none" : endOfStep(answer);
-      if (end === "none") continue;
+      if (end === "none" || goesOnBeside(call.name, answer)) continue;
       if (held === undefined) {
         counted.set(call.name, (counted.get(call.name) ?? 0) + 1);
         continue;
@@ -127,6 +127,13 @@ export function finishedStepsOf(
     },
     MOST_CHAT_CHARS,
   );
+}
+
+/** A swarm that goes on beside the chat (swarm-beside.ts): it was started, and is no step that is done. */
+function goesOnBeside(tool: string, answer: string | undefined): boolean {
+  const said =
+    tool !== "delegate_to_society" || answer === undefined ? undefined : fieldsIn(answer);
+  return said !== undefined && ownField(said, "started") === true;
 }
 
 /** The keys that this process holds. Undefined once one of them was refused: what cannot be masked for certain is only counted then. */
@@ -443,6 +450,7 @@ function endInWords(
   if (said !== undefined && ownField(said, "approval") === "rejected") return "refused, not run";
   const end = endOfStep(answer);
   if (line === undefined) {
+    if (goesOnBeside(tool, answer)) return STARTED;
     if (end !== "done") return end === "none" ? "failed" : NOT_SEEN;
     if (isOwn(tool)) return "ok";
     const isYet = ["status", "state"].some((name) =>

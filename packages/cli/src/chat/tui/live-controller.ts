@@ -1048,7 +1048,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     return isAsked ? {} : undefined;
   };
   /** Not the turn of a goal, a schedule or a workflow: nobody has to be at the chat then, so it waits for its own provider. */
-  const isPersonsTurn = (): boolean => activeTurnOrigin === "operator" && activeTurnInput !== undefined && goalLoop.workflowRouteTextFor(activeTurnInput) === undefined;
+  const isPersonsTurn = (): boolean => activeTurnOrigin === "operator" && activeTurnInput !== undefined && goalLoop.workflowRouteTextFor(activeTurnInput) === undefined && activeTurnInput !== SWARMS_HAVE_ENDED;
   /** The providers that the question offers when this one does not answer. */
   const goesOnWith = (): readonly string[] =>
     accessChoices({ vendor: vendorInUse(), why: "no answer", sentence: "", short: "" }, providerCredential(liveInnerProvider), modelOptions(), options.io.env ?? process.env).flatMap((choice) => choice.kind === "go-on" ? [choice.vendor] : []);
@@ -2377,7 +2377,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // Phase Y — named permission mode get/set, bound to the live operator state in start(); until then, what the user chose.
   const startupPermissions = createStartupPermissions(options.args, { workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env, getLastWorkflowReceipt: () => lastWorkflowReceipt }, () => turnQueue, (text) => { handlers?.onMessage({ id: `mode-${createIdentifierSuffix()}`, role: "system", text }); }, () => handlers?.onTextReturned); let permissionModeFn: () => ChatPermissionMode = startupPermissions.mode;
   let keepChosenLevel: (level: ChatPermissionMode) => void = () => {}; let chosenBeforeReady: ChatPermissionMode | undefined;
-  let setPermissionModeImpl: (mode: ChatPermissionMode, byPerson?: boolean) => void = () => {}; let endEditAnswersFn: () => void = () => {};
+  let setPermissionModeImpl: (mode: ChatPermissionMode, byPerson?: boolean) => void = () => {}; let endEditAnswersFn: () => void = () => {}; let sharedFactsFn: () => { noteSaid(text: string): void } | undefined = () => undefined;
   // Browser autonomy uses the same live operator state as approval posture. It remains auto unless
   // explicitly changed through `/browser` or `--browser-approve`.
   let browserAutonomyFn: () => "auto" | "approve" = startupPermissions.browser;
@@ -3119,6 +3119,9 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // A background lane outlives the scheduled turn that launched it. Remember that causal edge
   // until settlement so its later background:* event cannot restart the same coordination cycle.
   const scheduledBackgroundTaskIds = new Set<string>(); const settledLanes = new SettledLaneResults(); // results for the person's next message
+  const swarmResults = new SwarmResults({ chat: () => currentSessionId(), send: (text, line) => { handlers?.onMessage({ id: `swarms-${createIdentifierSuffix()}`, role: "system", text: line }); controller.submit(text); },
+    told: (id) => { const tasks = (backgroundRuntime?.tasks ?? []) as ChatBackgroundRuntime["tasks"][number][], at = tasks.findIndex((task) => task.id === id); if (at !== -1) { tasks.splice(at, 1); void backgroundRuntime?.checkpointBackgroundTasks().catch(() => undefined); } },
+    isFree: () => queueCanRun() && turnQueue.waiting().length === 0 && pendingApprovals.size === 0 && accessQuestion === undefined && !goalLoop.isActive() && !limitWaiting.isOffered && heldKeylessTasks.length === 0 && !keylessFallback });
   const suppressScheduledCoordinationEvent = (scheduler: SchedulerService, event: string, causedByScheduledWork = false): boolean => {
     if ((!causedByScheduledWork && activeTurnOrigin !== "scheduled") || !scheduler.list().some((task) => (
       task.status === "waiting" && task.trigger.kind === "event" && task.trigger.event === event
@@ -5048,10 +5051,16 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         delegateSocietyWiring.attachSocietyStreamSink(emitToolSocietyStreamEvent);
         delegateSocietyWiring.attachMemberToolResultSink((event) => emitSocietyMemberToolResult(h, event)); delegateSocietyWiring.attachMoneyLimit(() => tuiHardBudget !== undefined);
         const watchTeam: TeamWatch = (event) => h.onTeamWatch?.(event);
-        delegateSocietyWiring.attachTeamWatchSink(watchTeam); const swarmsInLine = new SwarmsInLine(watchTeam);
+        delegateSocietyWiring.attachTeamWatchSink(watchTeam); const swarmsInLine = new SwarmsInLine(watchTeam); let readsOfTurn: ReturnType<typeof readsOfTurnOf>;
         // Esc/Ctrl-C on the foreground turn must abort a delegated society run too (all member lanes),
         // not just detach the UI. Gated on modelTurnActive: `abort` outlives its turn, so an idle or
         // background-lane delegate call must never inherit a stale (possibly already-aborted) signal.
+        if (options.headless !== true) delegateSocietyWiring.attachBeside({
+          mayBegin: isPersonsTurn, isLimited: () => tuiHardBudget?.budgetUsd !== undefined, asWorkOf: (chat, work) => callsOfChat(chat, () => besideTheTurns(memory, () => wordsOfChats.atOnePlace(work))), place: wordsOfChats.goesTo,
+          start: async (spec) => backgroundRuntime === undefined ? { ok: false, reason: "starting" } : backgroundRuntime.startExternalLane(spec), results: swarmResults,
+          level: () => refusedTeamChanges.permissionMode(operatorState.permissionMode), isTrusted: refusedTeamChanges.trust(directoryTrustAutoApprovalGate({ workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env })),
+          keepers: () => [operatorState.approvedToolCalls, ...(readsOfTurn === undefined ? [] : [readsOfTurn.keeper])], reads: () => { const secrets = readsOfTurn?.turnReadEvidence().sensitiveSource; return { hasRead: operatorState.approvedToolCalls.facts.hasRead, ...(secrets === undefined ? {} : { secrets }) }; },
+        });
         delegateSocietyWiring.attachSignal(() => (modelTurnActive ? abort?.signal : undefined));
         // Deliberately NOT gated on modelTurnActive the way the signal is: there is no stale-identity
         // hazard in RECORDING a lane, and gating would silently drop every lane opened by a background
@@ -5294,7 +5303,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         // HUD mode tag (Phase Y) = the named permission posture. Source of truth is operatorState.permissionMode
         // (set by /mode + Shift+Tab); NO longer derived from approvedCommandPrefixes (which misleadingly flipped to
         // "auto-edit" the moment any shell command was session-approved).
-        modeFn = () => operatorState.permissionMode; answersFn = () => operatorState;
+        modeFn = () => operatorState.permissionMode; answersFn = () => operatorState; sharedFactsFn = () => operatorState.approvedToolCalls.facts;
         localePreferenceFn = () => operatorState.locale;
         extraReadDirsFn = () => operatorState.extraReadDirs;
         extraWritableDirsFn = () => operatorState.extraWritableDirs ?? [];
@@ -5661,7 +5670,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             process.stdout.isTTY === true ? { writeEscape: (sequence: string) => { process.stdout.write(sequence); } } : {}
           ),
           withControlPrompt: withSlashQuestionSession,
-          getControlPromptSignal: () => commandScopes.current()?.signal ?? (modelTurnActive ? abort?.signal : undefined),
+          getControlPromptSignal: () => besideNow()?.signal ?? commandScopes.current()?.signal ?? (modelTurnActive ? abort?.signal : undefined),
           getPermissionProfile: (): PermissionProfile | undefined => {
             if (operatorState.permissionProfile === undefined) return activeTuiProfileCache;
             if (activeTuiProfileCache?.name.toLowerCase() === operatorState.permissionProfile.toLowerCase()) return activeTuiProfileCache;
@@ -5675,7 +5684,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             else if (ev.outcome === "denied") tuiTurnApprovalsDenied += 1;
           },
           confirm: async (request: ChatConfirmRequest) => {
-            const owner = untilHelperEnds(request.signal ?? commandScopes.current()?.signal ?? (modelTurnActive ? abort?.signal : undefined));
+            const owner = untilHelperEnds(request.signal ?? besideNow()?.signal ?? commandScopes.current()?.signal ?? (modelTurnActive ? abort?.signal : undefined));
             // Another card may be on the screen: what the person answers there, or a mode they pick, can settle this one.
             const cardsBefore = approvalSeq, waits = pendingApprovals.size > 0;
             const decision = await controlPrompts.run(owner, async (signal) => (waits || approvalSeq !== cardsBefore ? await request.settledMeanwhile?.() : undefined) ?? await new Promise<boolean>((resolve) => {
@@ -5965,7 +5974,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           unboundedTurns: runtimeUnbounded,
           hardIsolationProven: toolRuntime.hardIsolationProven,
           executedVerifierSandboxFactory: toolRuntime.executedVerifierSandboxFactory,
-        });
+        }); readsOfTurn = readsOfTurnOf(omega.app);
         benchmarkChat = benchmark !== undefined || strictTaskToolCap;
         completionAudit = resolveChatCompletionAudit({
           env: options.io.env ?? process.env,
@@ -6930,6 +6939,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             // W4-09 — a lane settled: release the sleep hold once the last running lane drains (and,
             // if a turn is still active, this is a no-op — the turn keeps the hold).
             refreshSleepInhibitor();
+            if (event.task.target === SWARM_TASK) return; // it tells what it found in a turn of its own (swarm-results.ts)
             // W2-15 — route the settled lane through the notification policy; done work parked in a
             // worktree ALSO raises merge-pending (its result hasn't landed — /merge-task reviews it).
             notifyRouter({ kind: "lane-settled", laneId: event.task.id, status: event.status, task: event.task.task });
@@ -6948,7 +6958,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           ...(omega.preActionAuthorizer !== undefined ? { preActionAuthorizer: omega.preActionAuthorizer } : {})
         }));
         if (background === undefined) return;
-        backgroundRuntime = background;
+        backgroundRuntime = background; for (const { id, target, status, task, error } of background.tasks) if (target === SWARM_TASK && (status === "stale" || (status === "cancelled" && /shutdown/u.test(error ?? "")))) swarmResults.closed({ chat: currentSessionId(), id, job: task });
         bindLiveTaskTreeTodoSource(controller, createLiveTaskTreeTodoReader(() => taskTreeReceipts.at(-1), () => background.tasks, taskTreeReceipts.at(-1)?.id));
         if (stopped) {
           // A signal can land while startup awaits provider/session setup. Do not continue wiring a
@@ -7241,7 +7251,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         });
         void liveLivingMemory.refreshDreamHistory();
 
-        forgetStepsTakenBack = () => forgetEpisodes(omega.app.runtime.embodiment?.memory); const composition = createChatSlashComposition({ sayAtOnce: (line) => { if (stopped || handlers === undefined) return false; handlers.onMessage({ id: `notes-taken-${createIdentifierSuffix()}`, role: "system", text: line }); return true; }, anotherChat: () => { chatNumber += 1; wordsOfChats.anotherChat(); forgetEpisodes(omega.app.runtime.embodiment?.memory); }, chatOpened: wordsOfChats.chatOpened, savesRewound: () => !isReplacing, chatBranched: (from) => filesRead.branchedFrom(from), onChatDeleted: () => { unfinishedTurn.wipe(); besideChat.forget(); for (const wipe of teamWipes) wipe(); }, forgetResults: (sessionId, deletedAt) => { filesRead.forget(sessionId); settledLanes.forget(sessionId, deletedAt); jobsForModel.forget(sessionId, deletedAt); runActivityLedger.forgetRequests(sessionId); replacedMessages.forget(); }, goalRun: goalLoop, forgottenRecords, getSocietyAuto: () => societyAutoMode, getHardBudget: () => tuiHardBudget, personTypes: () => true,
+        forgetStepsTakenBack = () => forgetEpisodes(omega.app.runtime.embodiment?.memory); const composition = createChatSlashComposition({ sayAtOnce: (line) => { if (stopped || handlers === undefined) return false; handlers.onMessage({ id: `notes-taken-${createIdentifierSuffix()}`, role: "system", text: line }); return true; }, anotherChat: () => { chatNumber += 1; wordsOfChats.anotherChat(); forgetEpisodes(omega.app.runtime.embodiment?.memory); }, chatOpened: wordsOfChats.chatOpened, savesRewound: () => !isReplacing, chatBranched: (from) => filesRead.branchedFrom(from), onChatDeleted: () => { unfinishedTurn.wipe(); besideChat.forget(); for (const wipe of teamWipes) wipe(); }, forgetResults: (sessionId, deletedAt) => { filesRead.forget(sessionId); settledLanes.forget(sessionId, deletedAt); swarmResults.forget(sessionId, deletedAt); jobsForModel.forget(sessionId, deletedAt); runActivityLedger.forgetRequests(sessionId); replacedMessages.forget(); }, goalRun: goalLoop, forgottenRecords, getSocietyAuto: () => societyAutoMode, getHardBudget: () => tuiHardBudget, personTypes: () => true,
           args: options.args, cfgArgs, io: captureIo, promptIo: captureIo, json: false, isTty: true,
           // `/review --independent`: the fresh-context reviewer is not part of this build. The flag says so
           // and queues a normal review in this conversation. Its runner is ../independent-review-live.ts; to
@@ -8862,7 +8872,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       if (handedOver.length > ownRuns) scheduledTurnInputs.set(text.trim(), handedOver.slice(ownRuns));
       else scheduledTurnInputs.delete(text.trim());
       // The operator typed this turn (not a scheduled task, a `/goal` iteration or a workflow route).
-      const operatorTurn = turnOrigin === "operator" && goalLoop.workflowRouteTextFor(text) === undefined; const typedForTurn = sentByCommand?.prompt === text ? sentByCommand.line : text; sentByCommand = undefined;
+      const operatorTurn = turnOrigin === "operator" && goalLoop.workflowRouteTextFor(text) === undefined && text !== SWARMS_HAVE_ENDED; const typedForTurn = sentByCommand?.prompt === text ? sentByCommand.line : text; sentByCommand = undefined;
       if (operatorTurn) {
         liftDeclinedWritesFn(text);
       }
@@ -9424,7 +9434,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           // printed success receipts but NEVER reached the model in the TUI. Wraps the fully-assembled
           // input (after @-mentions + memory recall) so both the single-agent turn and society members
           // inherit the posture. A no-op string passthrough when nothing is set (default posture).
-          modelInput = applyOperatorFrameFn(modelInput); const reportedWork = operatorTurn ? settledLanes.forModel(currentSessionId(), wordsOfChats.admitsHelper) : undefined; const endedWork = operatorTurn ? jobsForModel.forModel(sessionShellJobs.list(), reportedWork, currentSessionId()) : undefined; // outside text for the model: nothing below may judge it
+          modelInput = applyOperatorFrameFn(modelInput); const swarmWork = operatorTurn || text === SWARMS_HAVE_ENDED ? swarmResults.forTurn(currentSessionId(), (ranAt) => ranAt === undefined || wordsOfChats.admitsHelper({ ranAt })) : undefined; if (swarmWork?.hasRead === false) sharedFactsFn()?.noteSaid(swarmWork.text); const reportedWork = operatorTurn ? [swarmWork?.text, settledLanes.forModel(currentSessionId(), wordsOfChats.admitsHelper)].filter((one) => one !== undefined).join("\n\n") || undefined : swarmWork?.text; const endedWork = operatorTurn ? jobsForModel.forModel(sessionShellJobs.list(), reportedWork, currentSessionId()) : reportedWork; // outside text for the model: nothing below may judge it
           // Society routing (Phase F): run the turn through the multi-agent society + live tree and settle the
           // ONE final answer through the SAME stream path (onStreamDelta → onStreamEnd) as a normal turn —
           // single in, single out. Members are still text-only (no tool execution), but both fixed and elastic
@@ -10084,7 +10094,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             parts.push(...imageParts);
             turnInput = parts;
           }
-          const priorHistory = [...(directContinuationHistory ?? historyWithTurnWork(conversationToSend(h), roomFor(text, isResumed || isAgain, charsForSteps(history, model)), wordsOfChats.admitsHelper)), ...(endedWork !== undefined ? [settledResultsRow(endedWork, reportedWork !== undefined)] : [])];
+          const priorHistory = [...(directContinuationHistory ?? historyWithTurnWork(conversationToSend(h), roomFor(text, isResumed || isAgain, charsForSteps(history, model)), wordsOfChats.admitsHelper)), ...(endedWork !== undefined ? [settledResultsRow(endedWork, reportedWork !== undefined, swarmWork?.secrets)] : [])];
           const routeControl = resolveTuiWorkflowRouteControl({
             route: workflowTurnRoute,
             choice: workflowChoice,
@@ -12861,7 +12871,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                 h.onMessage({ id: `worked-${turn}-${createIdentifierSuffix()}`, role: "system", text: workedSeparator });
               }
             }
-            if (operatorTurn && turnError === undefined && !signal.aborted) { settledLanes.delivered(currentSessionId()); jobsForModel.delivered(); besideChat.known(); } else besideChat.keep(); turnToolCalls = 0; // finding 11 — a settled turn's tool tally must not leak into a later salvage note
+            swarmResults.settled(currentSessionId(), turnError === undefined && !signal.aborted); if (operatorTurn && turnError === undefined && !signal.aborted) { settledLanes.delivered(currentSessionId()); jobsForModel.delivered(); besideChat.known(); } else besideChat.keep(); turnToolCalls = 0; // finding 11 — a settled turn's tool tally must not leak into a later salvage note
             inFlightShellCommands.clear(); // W2-05 — a settled turn's shell hints must not leak into a later Esc
             // W4-04 — a standing `/goal` loop advances on the same genuine settle the queue drain keys
             // on (this whole block is `ownsTurn()`-guarded, and an interrupted turn never reaches it
@@ -15016,7 +15026,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     stop() {
       if (stopped) { return; }
       besideChat.keep(true); // before anything ends: what runs now ends with this window
-      stopped = true; limitWaiting.close();
+      stopped = true; limitWaiting.close(); swarmResults.stop();
       memorySettled();
       controlPrompts.close();
       rollbackActiveAutomaticFailover(false);
@@ -15430,3 +15440,6 @@ import { appendTaskTreeReceiptsByResultIdentity, type TuiProviderOperationDeadli
 export { appendTaskTreeReceiptsByResultIdentity, type TuiProviderOperationDeadlinePolicy, resolveTuiProviderOperationDeadlinePolicy, OMEGA_BENCH_SOCIETY_ENV, shouldUseTuiRetryWindow } from "./controller-parts-start.js";
 import { SwarmsInLine } from "../swarms-in-line.js";
 import { SwarmControls } from "../swarm-controls.js";
+import { SWARM_TASK, SWARMS_HAVE_ENDED, SwarmResults } from "../swarm-results.js"; import { besideNow } from "../beside-scope.js";
+import { readsOfTurnOf } from "../outside-text-of-chat.js";
+import { callsOfChat } from "../forget-calls.js"; import { besideTheTurns } from "../deleted-chat-memory.js";

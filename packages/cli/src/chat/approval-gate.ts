@@ -3405,7 +3405,7 @@ export interface UntrustedTurnReadTracker {
   readonly turnReadEvidence: () => TurnReadEvidence;
   readonly middleware: RuntimeMiddleware;
   readonly markUntrustedRead: (source?: string) => void;
-  readonly reset: () => void; /** For the commands that change the chat of the window: see outside-text-of-chat.ts. */ readonly chatIsNew: () => void; readonly chatIsOpened: () => void;
+  readonly reset: () => void; /** For a swarm that goes on beside the chat. */ readonly keeper: KeepsForMessage; /** For the commands that change the chat of the window: see outside-text-of-chat.ts. */ readonly chatIsNew: () => void; readonly chatIsOpened: () => void;
 }
 
 const UNTRUSTED_READ_TOOL_NAMES = new Set([
@@ -3653,6 +3653,23 @@ function holdsSecret(content: JsonValue): boolean {
   }
 }
 
+/** What the turn of the chat has read so far. */
+interface TurnReadState {
+  readonly taintedRuns: Set<string>;
+  readonly sensitiveRuns: Set<string>;
+  readonly untrustedSources: Map<string, string>;
+  readonly sensitiveSources: Map<string, string>;
+  readonly activeRunStack: string[];
+  orphanTaintedRunId: string | undefined;
+  manualTaint: boolean;
+  outsideText: boolean;
+  everOutside: boolean;
+}
+const noTurnReads = (): TurnReadState => ({
+  taintedRuns: new Set(), sensitiveRuns: new Set(), untrustedSources: new Map(), sensitiveSources: new Map(), activeRunStack: [],
+  orphanTaintedRunId: undefined, manualTaint: false, outsideText: false, everOutside: false
+});
+
 /**
  * Tracks whether the active foreground turn has consumed untrusted tool output so `remember`
  * requires explicit operator approval before persisting facts after untrusted reads.
@@ -3666,26 +3683,48 @@ export function createUntrustedTurnReadTracker(
     toolByName.set(tool.name, tool);
   }
   const activeToolRootRun = new AsyncScope<string>();
-  const taintedRuns = new Set<string>();
-  const sensitiveRuns = new Set<string>();
-  const untrustedSources = new Map<string, string>();
-  const sensitiveSources = new Map<string, string>();
-  const activeRunStack: string[] = [];
-  let orphanTaintedRunId: string | undefined;
-  let manualTaint = false;
-  let outsideText = false, everOutside = false;
+  let chat = noTurnReads();
+  // A swarm that goes on beside the chat keeps what its own message had read (beside-scope.ts): the end of that answer, and the next one, do not make it forget.
+  const heldReads = new Map<TurnReadState, number>();
+  const inBeside = (): boolean => heldFor(keeper) !== undefined;
+  const now = (): TurnReadState => heldFor<TurnReadState>(keeper) ?? chat;
+  const keeper: KeepsForMessage = {
+    hold: () => {
+      const held = now();
+      heldReads.set(held, (heldReads.get(held) ?? 0) + 1);
+      let isHeld = true;
+      return { held, release: () => {
+        if (!isHeld) return;
+        isHeld = false;
+        const left = (heldReads.get(held) ?? 1) - 1;
+        if (left === 0) heldReads.delete(held); else heldReads.set(held, left);
+      } };
+    }
+  };
+  /** The turn of the chat is over, or a new one begins. */
+  const forgetTurn = (): void => {
+    const { outsideText, everOutside } = chat;
+    if (heldReads.has(chat)) { chat = { ...noTurnReads(), outsideText, everOutside }; return; }
+    chat.activeRunStack.length = 0;
+    chat.taintedRuns.clear();
+    chat.sensitiveRuns.clear();
+    chat.untrustedSources.clear();
+    chat.sensitiveSources.clear();
+    chat.orphanTaintedRunId = undefined;
+    chat.manualTaint = false;
+  };
   const isExcluded = (agentId: string): boolean => options.excludedAgentIds?.has(agentId) === true;
   const outermostRunId = (): string | undefined =>
-    activeToolRootRun.getStore() ?? activeRunStack[0] ?? orphanTaintedRunId;
+    activeToolRootRun.getStore() ?? now().activeRunStack[0] ?? now().orphanTaintedRunId;
   const markEvidence = (runId: string, kind: "untrusted" | "sensitive", source: string): void => {
-    const runs = new Set([runId, activeToolRootRun.getStore(), activeRunStack[0]].filter((id): id is string => id !== undefined));
+    const runs = new Set([runId, activeToolRootRun.getStore(), now().activeRunStack[0]].filter((id): id is string => id !== undefined));
     for (const id of runs) {
       if (kind === "untrusted") {
-        taintedRuns.add(id);
-        if (!untrustedSources.has(id)) untrustedSources.set(id, source);
+        now().taintedRuns.add(id);
+        if (!now().untrustedSources.has(id)) now().untrustedSources.set(id, source);
       } else {
-        sensitiveRuns.add(id);
-        if (!sensitiveSources.has(id)) sensitiveSources.set(id, source);
+        now().sensitiveRuns.add(id);
+        if (!now().sensitiveSources.has(id)) now().sensitiveSources.set(id, source);
       }
     }
   };
@@ -3696,27 +3735,23 @@ export function createUntrustedTurnReadTracker(
       if (isExcluded(agentId)) return undefined;
       const enclosingRoot = activeToolRootRun.getStore();
       if (enclosingRoot === undefined) {
-        activeRunStack.length = 0;
-        taintedRuns.clear();
-        sensitiveRuns.clear();
-        untrustedSources.clear();
-        sensitiveSources.clear();
-        orphanTaintedRunId = undefined;
-        manualTaint = false;
-        activeRunStack.push(context.runId);
+        if (!inBeside()) forgetTurn();
+        now().activeRunStack.push(context.runId);
       } else {
-        if (!activeRunStack.includes(enclosingRoot)) activeRunStack.unshift(enclosingRoot);
-        activeRunStack.push(context.runId);
+        if (!now().activeRunStack.includes(enclosingRoot)) now().activeRunStack.unshift(enclosingRoot);
+        now().activeRunStack.push(context.runId);
       }
       return undefined;
     },
     beforeModel(request, context) {
       if (!isExcluded(context.agent.id) && request.messages.some(bringsOutsideText)) {
-        outsideText = true;
+        now().outsideText = true;
         markEvidence(context.runId, "untrusted", "the result of a background task");
+        const secret = request.messages.map(secretsReadIn).find((source) => source !== undefined);
+        if (secret !== undefined) markEvidence(context.runId, "sensitive", secret);
       }
       // A chat that was opened again brings its earlier steps along.
-      outsideText ||= request.messages.some(({ toolCalls }) => toolCalls?.some(({ name }) => bringsFromOutside(name)) === true);
+      now().outsideText ||= request.messages.some(({ toolCalls }) => toolCalls?.some(({ name }) => bringsFromOutside(name)) === true);
       return undefined;
     },
     beforeTool(call, context) {
@@ -3727,7 +3762,7 @@ export function createUntrustedTurnReadTracker(
     },
     wrapToolCall(call, next, context) {
       if (isExcluded(context.agent.id) || options.isFetchedPage?.(call) === true) return next();
-      const rootRunId = activeToolRootRun.getStore() ?? activeRunStack[0] ?? context.runId;
+      const rootRunId = activeToolRootRun.getStore() ?? now().activeRunStack[0] ?? context.runId;
       return activeToolRootRun.run(rootRunId, async () => {
         const result = await next();
         try {
@@ -3746,34 +3781,32 @@ export function createUntrustedTurnReadTracker(
       const hasUntrustedMetadata =
         result.metadata !== undefined && ownField(result.metadata, "untrustedContent") !== undefined;
       if (hasUntrustedMetadata || isUntrustedTurnReadTool(tool, result.name)) {
-        if (options.isFetchedPage?.(context.call, result.content) === true || (everOutside && result.name.trim() === "shell_output")) outsideText = true; /* a command of the chat before this one can still run */ else if (!READS_OWN_FILES.has(result.name.trim())) outsideText ||= hasUntrustedMetadata || !COMMAND_TOOLS.has(result.name.trim()) || options.isOwnText?.(context.call, result.content) !== true;
+        if (options.isFetchedPage?.(context.call, result.content) === true || (now().everOutside && result.name.trim() === "shell_output")) now().outsideText = true; /* a command of the chat before this one can still run */ else if (!READS_OWN_FILES.has(result.name.trim())) now().outsideText ||= hasUntrustedMetadata || !COMMAND_TOOLS.has(result.name.trim()) || options.isOwnText?.(context.call, result.content) !== true;
         markEvidence(context.runId, "untrusted", sourceForUntrustedCall(context.call));
-        if (activeRunStack.length === 0 && activeToolRootRun.getStore() === undefined) {
-          orphanTaintedRunId = context.runId;
+        if (now().activeRunStack.length === 0 && activeToolRootRun.getStore() === undefined) {
+          now().orphanTaintedRunId = context.runId;
         }
       }
       return undefined;
     },
     afterAgent({ agentId, context }) {
       if (isExcluded(agentId)) return undefined;
-      taintedRuns.delete(context.runId);
-      sensitiveRuns.delete(context.runId);
-      untrustedSources.delete(context.runId);
-      sensitiveSources.delete(context.runId);
-      if (orphanTaintedRunId === context.runId) orphanTaintedRunId = undefined;
-      const idx = activeRunStack.lastIndexOf(context.runId);
-      if (idx === 0) {
-        activeRunStack.length = 0;
-        taintedRuns.clear();
-        sensitiveRuns.clear();
-        untrustedSources.clear();
-        sensitiveSources.clear();
-        manualTaint = false;
-      } else if (idx > 0) {
-        activeRunStack.splice(idx, 1);
+      const idx = now().activeRunStack.lastIndexOf(context.runId);
+      if (idx === 0 && !inBeside()) {
+        // The whole turn is over. Nothing is taken out of what a swarm of it holds, so this comes before anything else is forgotten.
+        const { orphanTaintedRunId } = chat;
+        forgetTurn();
+        if (orphanTaintedRunId !== context.runId) chat.orphanTaintedRunId = orphanTaintedRunId;
+        return undefined;
       }
-      if (activeRunStack.length === 0 && activeToolRootRun.getStore() === undefined) {
-        manualTaint = false;
+      now().taintedRuns.delete(context.runId);
+      now().sensitiveRuns.delete(context.runId);
+      now().untrustedSources.delete(context.runId);
+      now().sensitiveSources.delete(context.runId);
+      if (now().orphanTaintedRunId === context.runId) now().orphanTaintedRunId = undefined;
+      if (idx > 0) now().activeRunStack.splice(idx, 1);
+      if (now().activeRunStack.length === 0 && activeToolRootRun.getStore() === undefined && !inBeside()) {
+        now().manualTaint = false;
       }
       return undefined;
     }
@@ -3781,40 +3814,33 @@ export function createUntrustedTurnReadTracker(
 
   return {
     hasUntrustedTurnRead: () => {
-      if (manualTaint) return true;
+      if (now().manualTaint) return true;
       const root = outermostRunId();
-      return root !== undefined && taintedRuns.has(root);
+      return root !== undefined && now().taintedRuns.has(root);
     },
-    hasOutsideText: () => outsideText, chatIsOpened: () => { outsideText ||= everOutside; }, chatIsNew: () => { if (!outsideText) return; everOutside = true; outsideText = false; for (const runId of [...activeRunStack]) markEvidence(runId, "untrusted", "an earlier step of its chat"); },
+    hasOutsideText: () => now().outsideText, chatIsOpened: () => { now().outsideText ||= now().everOutside; }, chatIsNew: () => { if (!now().outsideText) return; now().everOutside = true; now().outsideText = false; for (const runId of [...now().activeRunStack]) markEvidence(runId, "untrusted", "an earlier step of its chat"); },
     hasSensitiveTurnRead: () => {
       const root = outermostRunId();
-      return root !== undefined && sensitiveRuns.has(root);
+      return root !== undefined && now().sensitiveRuns.has(root);
     },
     turnReadEvidence: () => {
       const root = outermostRunId();
       return root === undefined
         ? {}
         : {
-            ...(untrustedSources.get(root) !== undefined ? { untrustedSource: untrustedSources.get(root)! } : {}),
-            ...(sensitiveSources.get(root) !== undefined ? { sensitiveSource: sensitiveSources.get(root)! } : {})
+            ...(now().untrustedSources.get(root) !== undefined ? { untrustedSource: now().untrustedSources.get(root)! } : {}),
+            ...(now().sensitiveSources.get(root) !== undefined ? { sensitiveSource: now().sensitiveSources.get(root)! } : {})
           };
     },
     middleware,
     markUntrustedRead: (source = "untrusted tool output") => {
-      manualTaint = true;
+      now().manualTaint = true;
       const root = outermostRunId();
-      if (root !== undefined && !untrustedSources.has(root)) untrustedSources.set(root, source);
-      outsideText = true;
+      if (root !== undefined && !now().untrustedSources.has(root)) now().untrustedSources.set(root, source);
+      now().outsideText = true;
     },
-    reset: () => {
-      taintedRuns.clear();
-      sensitiveRuns.clear();
-      untrustedSources.clear();
-      sensitiveSources.clear();
-      activeRunStack.length = 0;
-      orphanTaintedRunId = undefined;
-      manualTaint = false;
-    }
+    reset: forgetTurn,
+    keeper,
   };
 }
 
@@ -4384,3 +4410,4 @@ const isHeldOrUnread: typeof isHeldUnattended = (...given) => {
 };
 import { readingRules, RuleNotRead } from "./tool-rule-commands.js"; // last, so the lines above keep their numbers
 import { refusalOfNotRead } from "./rule-not-read.js";
+import { heldFor, type KeepsForMessage } from "./beside-scope.js"; import { secretsReadIn } from "./settled-lane-results.js";

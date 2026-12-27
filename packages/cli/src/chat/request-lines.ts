@@ -30,6 +30,11 @@ class Lines {
     return this.#byBeginning.get(line.slice(0, BEGINNING))?.has(line) === true;
   }
 
+  into(other: Lines): void {
+    for (const [beginning, lines] of this.#byBeginning)
+      other.#byBeginning.set(beginning, new Set(lines));
+  }
+
   /** The lines that may stand at the beginning of this one, or this one at the beginning of them. */
   *beginAlike(line: string): Generator<string> {
     for (let signs = 1; signs <= Math.min(BEGINNING, line.length); signs += 1)
@@ -132,6 +137,12 @@ const MESSAGE_ONCE_MORE =
 /** The lines that were said in one chat. */
 export class ChatLines {
   readonly #said = new Lines();
+
+  copy(): ChatLines {
+    const copy = new ChatLines();
+    this.#said.into(copy.#said);
+    return copy;
+  }
 
   say(text: string): void {
     this.#said.add(text);

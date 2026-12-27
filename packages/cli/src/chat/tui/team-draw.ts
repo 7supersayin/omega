@@ -67,6 +67,7 @@ import {
   type TeamListChoice,
 } from "./team-list.js";
 import {
+  goesOnAlone,
   countedTokens,
   doingOf,
   endsIn,
@@ -2674,7 +2675,7 @@ export function openHelpers(
 ): number {
   let open = 0;
   for (const helper of board.current())
-    if (helper.end === undefined && (which === "all" || helper.lane === undefined)) open += 1;
+    if (helper.end === undefined && (which === "all" || !goesOnAlone(helper))) open += 1;
   return open;
 }
 
@@ -2885,7 +2886,7 @@ export function teamInRun(
     if (helper.needs !== undefined) asking.push(helper);
     if (helper.end !== undefined) continue;
     open += 1;
-    if (helper.lane === undefined) openOfMessage += 1;
+    if (!goesOnAlone(helper)) openOfMessage += 1;
   }
   return {
     words: (room) => {

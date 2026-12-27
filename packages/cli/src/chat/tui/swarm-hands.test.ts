@@ -19,6 +19,7 @@ describe("one agent of a swarm", () => {
     chat = await openSwarmChat({
       replies: [
         { calls: [swarmCall("call-1", "make the checkout fast", FIVE)] },
+        { text: "A swarm looks at it." },
         { text: "Four of five are done." },
       ],
       env: { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "5" },
@@ -48,6 +49,7 @@ describe("one agent of a swarm", () => {
     chat = await openSwarmChat({
       replies: [
         { calls: [swarmCall("call-1", "make the checkout fast", FIVE.slice(0, 2))] },
+        { text: "A swarm looks at it." },
         { text: "Both are done." },
       ],
       member: (request, goal) =>

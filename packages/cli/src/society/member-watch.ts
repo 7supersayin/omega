@@ -74,6 +74,8 @@ export type TeamWatchEvent =
       readonly lane?: string;
       /** It does one task of a plan. */
       readonly planned?: true;
+      /** It goes on beside the chat when its message is over: the id of the background task that holds it. */
+      readonly beside?: string;
     }
   /** The work announced as `way` is over: a team that has not begun by now never will, and its limits are nobody's. */
   | { readonly kind: "forming-over"; readonly at: number; readonly way: string }
@@ -84,6 +86,8 @@ export type TeamWatchEvent =
       readonly runId: string;
       readonly tasks: number;
       readonly lane?: string;
+      /** As in `forming`. */
+      readonly beside?: string;
     }
   /** A background task begins, or begins again. It goes on when the message that started it has ended. */
   | {

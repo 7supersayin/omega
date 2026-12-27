@@ -204,6 +204,9 @@ export interface ChatDelegateSocietyWiring {
   teamWatchSink(): TeamWatch | undefined;
   signal(): AbortSignal | undefined;
   taskTreeHooks(): SocietyLaneTreeHooks | undefined; readonly controls: SwarmControls;
+  /** Lets a swarm go on beside the chat; unset, every swarm holds the answer. */
+  attachBeside(beside: BesideTheChat): void;
+  beside(): BesideTheChat | undefined;
 }
 
 export function createDelegateSocietyWiring(controls = new SwarmControls()): ChatDelegateSocietyWiring {
@@ -215,7 +218,7 @@ export function createDelegateSocietyWiring(controls = new SwarmControls()): Cha
   let teamWatchSink: TeamWatch | undefined;
   let signal: (() => AbortSignal | undefined) | undefined;
   let taskTreeHooks: (() => SocietyLaneTreeHooks | undefined) | undefined;
-  let moneyLimit: (() => boolean) | undefined;
+  let moneyLimit: (() => boolean) | undefined; let beside: BesideTheChat | undefined;
   return {
     attachMemberBinding(next) { binding = next; },
     attachSocietyTreeSink(next, due) { treeSink = next; treeDue = due; },
@@ -233,7 +236,7 @@ export function createDelegateSocietyWiring(controls = new SwarmControls()): Cha
     memberToolResultSink: () => toolResultSink,
     teamWatchSink: () => teamWatchSink,
     signal: () => signal?.(),
-    taskTreeHooks: () => taskTreeHooks?.(), controls,
+    taskTreeHooks: () => taskTreeHooks?.(), controls, attachBeside(next) { beside = next; }, beside: () => beside,
   };
 }
 
@@ -434,7 +437,7 @@ export function createCooperativeDelegateSocietyTool(
           error: "delegate_to_society is refused inside a background lane: it uses foreground chat bindings.",
         };
       }
-      const wiring = options.wiring;
+      const wiring = wiringBeside(options.wiring);
       const sink = wiring?.societyTreeSink();
       const rawTask = (input as Record<string, JsonValue> | null | undefined)?.["task"];
       // DEFECT A, model-invoked leak. The tool stays MOUNTED (every surface-parity/composition
@@ -535,7 +538,7 @@ export function createCooperativeDelegateSocietyTool(
       return fitTeamResult(result, roomForTeamAnswer(options.provider), async (whole) => savedAnswer(context, whole));
     },
   };
-  return tool;
+  return options.goesBeside === true ? new SwarmsBeside().around(tool, options.wiring) : tool;
 }
 
 /** `requireChainReason`, merged into the `CooperativeDelegateSocietyToolOptions` declared above (declared here so the cited lines keep their numbers). */
@@ -546,6 +549,8 @@ export interface CooperativeDelegateSocietyToolOptions {
    * `chain-without-reason` diagnostic. `false` runs such a chain as planned.
    */
   readonly requireChainReason?: DelegateSocietyOptions["requireChainReason"];
+  /** The tool that the chat's own model calls: where the chat allows it, a swarm that only reads does not hold the answer. */
+  readonly goesBeside?: true;
 }
 
 /** Nesting, merged into the `DelegateSocietyMemberBinding` declared above (declared here so the cited lines keep their numbers). */
@@ -596,3 +601,4 @@ import { STARTS_AGENTS } from "./tool-surface.js";
 import { createTeamStarts } from "../society/team-starts.js";
 import { announceTeam, tellTasks, type TeamWatch } from "../society/member-watch.js";
 import { SwarmControls } from "./swarm-controls.js";
+import { type BesideTheChat, SwarmsBeside, wiringBeside } from "./swarm-beside.js";

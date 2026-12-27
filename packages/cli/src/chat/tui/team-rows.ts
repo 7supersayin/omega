@@ -142,6 +142,8 @@ export interface TeamHelper {
   unanswered?: number;
   /** The background task in whose run it works; that task itself has it too. It goes on when the message has ended. */
   readonly lane: string | undefined;
+  /** The background task of its swarm, when that goes on beside the chat after its message has ended. */
+  readonly beside?: string;
   /** The helpers this one put to work. */
   readonly teams: TeamGroup[];
   /** How often its task was given to it, once that was more than once, and since when the newest try runs. */
@@ -300,6 +302,8 @@ export class TeamBoardModel {
   >();
   private readonly ways: Way[] = [];
   private readonly runWays = new Map<string, Way | undefined>();
+  /** The ways of swarms that go on beside the chat and are not over. */
+  private readonly besides = new Map<string, Way>();
   /** Into how many tasks a run has cut its job, and the helpers that began one. */
   private readonly plans = new Map<
     string,
@@ -335,6 +339,16 @@ export class TeamBoardModel {
     let left = 0;
     for (const { tasks, begun } of this.plans.values()) left += Math.max(0, tasks - begun.size);
     return left;
+  }
+
+  /** Whether a swarm of it goes on beside the chat. */
+  get goesOnBeside(): boolean {
+    return this.besides.size > 0;
+  }
+
+  /** Whether the team announced as `way` belongs here. */
+  isMade(way: string): boolean {
+    return this.besides.has(way);
   }
 
   helper(id: TeamParty): TeamHelper | undefined {
@@ -399,8 +413,13 @@ export class TeamBoardModel {
     };
     const memberId = text("memberId");
     const lane = text("lane");
-    // After the message only its background tasks can give out work.
-    if (this.over !== undefined && lane === undefined && event.kind === "agent.task.delegated")
+    // After the message only its background tasks and the swarms beside the chat can give out work.
+    if (
+      this.over !== undefined &&
+      lane === undefined &&
+      text("beside") === undefined &&
+      event.kind === "agent.task.delegated"
+    )
       return;
     switch (event.kind) {
       case "agent.society.expanded":
@@ -473,6 +492,7 @@ export class TeamBoardModel {
       if (event.lane === undefined) this.formingAt ??= event.at;
       this.heardAt = Math.max(this.heardAt ?? 0, event.at);
       this.ways.push(event);
+      if (event.beside !== undefined && event.way !== undefined) this.besides.set(event.way, event);
       const plan = event.planned === true ? this.plans.get(PLAN_RUN) : undefined;
       plan?.begun.add(`${A_TEAM}${plan.begun.size}`);
       return;
@@ -496,6 +516,7 @@ export class TeamBoardModel {
       return;
     }
     if (event.kind === "forming-over") {
+      this.besides.delete(event.way);
       const at = this.ways.findIndex((one) => one.way === event.way);
       if (at === -1) {
         // It did come to be. Whoever of it has reported no end by now will not any more.
@@ -509,6 +530,7 @@ export class TeamBoardModel {
       this.ways.splice(at, 1);
       this.nextIsHere();
       if (this.helpers.size === 0 && this.ways.length === 0) delete this.formingAt;
+      this.closeWhenDone(event.at, "ended");
       return;
     }
     if (event.kind === "tasks") {
@@ -693,10 +715,10 @@ export class TeamBoardModel {
       )
         this.plans.delete(PLAN_RUN);
     for (const row of this.helpers.values()) {
-      if (row.lane === undefined) this.settle(row, at, how);
+      if (goesOnAlone(row)) continue;
+      this.settle(row, at, how);
       // It ended with the stop a moment before the message did.
-      if (how === "stopped by you" && row.lane === undefined && row.reason === IT_WAS_STOPPED)
-        row.reason = YOU_STOPPED;
+      if (how === "stopped by you" && row.reason === IT_WAS_STOPPED) row.reason = YOU_STOPPED;
     }
     if (answer !== undefined && answer !== "") {
       this.answer = teamRow(firstSentence(answer), LINE_CHARS);
@@ -725,13 +747,14 @@ export class TeamBoardModel {
     this.version += 1;
     delete this.omegaAsks;
     this.over ??= { at, how: "closed" };
+    this.besides.clear();
     for (const row of this.helpers.values()) this.settle(row, at, "closed");
     this.closeWhenDone(at, "closed");
   }
 
   /** The team ends with its last helper once the message is over. */
   private closeWhenDone(at: number, how: TeamEndHow): void {
-    if (this.over === undefined || this.endedAt !== undefined) return;
+    if (this.over === undefined || this.endedAt !== undefined || this.goesOnBeside) return;
     for (const row of this.helpers.values()) if (row.end === undefined) return;
     this.endedAt = Math.max(at, this.over.at);
     this.endedHow = how;
@@ -1109,7 +1132,9 @@ export class TeamBoardModel {
       team.names.delete(nameKey(before.name));
       before.name = named(before.task, before.partId, false, authored);
     }
+    const beside = this.runWays.get(team.runId)?.beside;
     const row: TeamHelper = {
+      ...(beside === undefined ? {} : { beside }),
       id: `h${this.helpers.size + 1}`,
       team,
       memberId,
@@ -1200,9 +1225,7 @@ export class TeamBoardModel {
     const stoppedBy =
       kind === "failed" || reason === IT_WAS_STOPPED
         ? (this.stopperOf(row) ??
-          (reason === IT_WAS_STOPPED &&
-          row.lane === undefined &&
-          this.over?.how === "stopped by you"
+          (reason === IT_WAS_STOPPED && !goesOnAlone(row) && this.over?.how === "stopped by you"
             ? YOU_STOPPED
             : undefined))
         : undefined;
@@ -1759,4 +1782,9 @@ function doingNowOf(board: TeamBoardModel, helper: TeamHelper, now: number): str
     default:
       return helper.reason ?? "";
   }
+}
+
+/** Whether it goes on when its message is over: a background task, or an agent of a swarm beside the chat. */
+export function goesOnAlone({ lane, beside }: TeamHelper): boolean {
+  return lane !== undefined || beside !== undefined;
 }

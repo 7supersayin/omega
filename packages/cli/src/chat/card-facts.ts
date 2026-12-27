@@ -290,6 +290,10 @@ const BETWEEN_GROUPS = /^(?:[ ()./-]+|[,'’\u00a0\u202f])$/u;
 const GOES_ON = /^[ \t,)]*[ \t]$|^[-_.'’]$/u;
 
 /** What a text can tell by its words: names, codes and numbers, of which one is enough, and other words of some length. */
+const copyOf = <T>(from: ReadonlySet<T>, to: Set<T>): void => {
+  for (const one of from) to.add(one);
+};
+
 class WordsRead {
   /** Names inside a sentence, and words with a number in them. */
   readonly #telling = new Set<string>();
@@ -300,6 +304,14 @@ class WordsRead {
   readonly #codes = new Set<string>();
   /** The long ones in a row, to find a piece of them. */
   #longCodes = "";
+
+  into(other: WordsRead): void {
+    copyOf(this.#telling, other.#telling);
+    copyOf(this.#begins, other.#begins);
+    copyOf(this.#others, other.#others);
+    copyOf(this.#codes, other.#codes);
+    other.#longCodes = this.#longCodes;
+  }
 
   note(whole: string): void {
     const text = whole.slice(0, 2_000_000);
@@ -493,14 +505,14 @@ export class CardFacts {
   /** The beginnings of the messages that the person sent here, as Omega notes them. */
   readonly #messages = new Set<string>();
   /** What was said here, line by line. */
-  readonly #lines = new ChatLines();
+  #lines = new ChatLines();
   /** The messages that were looked at, long ones by their sum: each stands in every later request again. */
   readonly #seen = new Set<string>();
   /** A request of the chat was seen since these facts began. */
   #began = false;
   #read = false;
   /** When these facts began: with the chat. */
-  readonly #since = Date.now();
+  #since = Date.now();
   /** How many pages were open for this question when the person said yes the last time. */
   #openedAtYes = 0;
   /** The runs of the helpers of this question. */
@@ -573,6 +585,66 @@ export class CardFacts {
   #isWhole = false;
   /** The person has sent a message since these facts began. */
   #hasMessage = false;
+
+  /**
+   * The same facts once more. A swarm of the message before still works with these, so the chat goes on with the copy: from
+   * here on nothing that is typed, answered or read for the one counts for the other.
+   */
+  copy(): CardFacts {
+    const copy = new CardFacts();
+    copyOf(this.#named, copy.#named);
+    copyOf(this.#namedHosts, copy.#namedHosts);
+    copyOf(this.#typedHere, copy.#typedHere);
+    copyOf(this.#links, copy.#links);
+    copyOf(this.#phrases, copy.#phrases);
+    copyOf(this.#numbers, copy.#numbers);
+    copyOf(this.#gone, copy.#gone);
+    copyOf(this.#typed, copy.#typed);
+    copyOf(this.#typedPhrases, copy.#typedPhrases);
+    copyOf(this.#messages, copy.#messages);
+    copyOf(this.#seen, copy.#seen);
+    copyOf(this.#helpers, copy.#helpers);
+    copyOf(this.#typedWords, copy.#typedWords);
+    copyOf(this.#sitesRead, copy.#sitesRead);
+    copyOf(this.#steps, copy.#steps);
+    copyOf(this.#noTo, copy.#noTo);
+    copyOf(this.#refused, copy.#refused);
+    copyOf(this.#stood, copy.#stood);
+    copyOf(this.#ownHosts, copy.#ownHosts);
+    copyOf(this.#stoodHosts, copy.#stoodHosts);
+    copyOf(this.#hostWords, copy.#hostWords);
+    copyOf(this.#letIn, copy.#letIn);
+    copyOf(this.#plainIn, copy.#plainIn);
+    copyOf(this.#repositories, copy.#repositories);
+    for (const [key, value] of this.#outputs) copy.#outputs.set(key, value);
+    for (const [key, value] of this.#rules) copy.#rules.set(key, value);
+    for (const [key, value] of this.#refusedInWords) copy.#refusedInWords.set(key, value);
+    copy.#opened.push(...this.#opened);
+    this.#wordsRead.into(copy.#wordsRead);
+    copy.#lines = this.#lines.copy();
+    copy.#began = this.#began;
+    copy.#read = this.#read;
+    copy.#since = this.#since;
+    copy.#openedAtYes = this.#openedAtYes;
+    copy.#typedSigns = this.#typedSigns;
+    copy.#page = this.#page;
+    copy.#stepsOnPage = this.#stepsOnPage;
+    copy.#readElsewhere = this.#readElsewhere;
+    copy.#titled = this.#titled;
+    copy.#browser = this.#browser;
+    copy.#webCards = this.#webCards;
+    copy.#webAnswer = this.#webAnswer;
+    copy.#sent = this.#sent;
+    copy.#searchFailed = this.#searchFailed;
+    copy.#reply = this.#reply;
+    copy.#outside = this.#outside;
+    copy.#fromTheNet = this.#fromTheNet;
+    copy.#knowsWhatWasRead = this.#knowsWhatWasRead;
+    copy.#holdsMore = this.#holdsMore;
+    copy.#isWhole = this.#isWhole;
+    copy.#hasMessage = this.#hasMessage;
+    return copy;
+  }
 
   /** The person sends a message. With the first one of a chat nothing else stands there yet ({@link noteRequest}). */
   noteTurn(): void {
