@@ -151,22 +151,25 @@ export function embeddingSimilarityPort(embedder: MemoryEmbedder): BrainSimilari
  * semantic one — and is exactly why the brain backend TIES (does not beat) the
  * dense vector baseline on pure-paraphrase queries when no embedder is injected.
  */
+function jaccardSets(a: ReadonlySet<string>, b: ReadonlySet<string>): number {
+  if (a.size === 0 || b.size === 0) {
+    return 0;
+  }
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+  let intersection = 0;
+  for (const t of small) {
+    if (large.has(t)) {
+      intersection += 1;
+    }
+  }
+  const union = a.size + b.size - intersection;
+  return union === 0 ? 0 : intersection / union;
+}
+
 export const lexicalSimilarityPort: BrainSimilarityPort = {
   id: "brain.lexical-similarity",
   similarity(query: string, itemText: string): number {
-    const q = new Set(tokenize(query));
-    const d = new Set(tokenize(itemText));
-    if (q.size === 0 || d.size === 0) {
-      return 0;
-    }
-    let intersection = 0;
-    for (const t of q) {
-      if (d.has(t)) {
-        intersection += 1;
-      }
-    }
-    const union = q.size + d.size - intersection;
-    return union === 0 ? 0 : intersection / union;
+    return jaccardSets(new Set(tokenize(query)), new Set(tokenize(itemText)));
   }
 };
 
@@ -254,6 +257,8 @@ interface BrainEntry {
   readonly tags: ReadonlySet<string>;
   /** Lower-cased token set of content+tags (used for the lexical relevance default). */
   readonly text: string;
+  /** Pre-tokenized set of content+tags so repeated lexical retrievals never re-tokenize unchanged entries. */
+  readonly tokens: ReadonlySet<string>;
   /**
    * The use log: epoch-ms timestamps of the write + every reinforcement. ACT-R
    * base-level is computed as ln(Σ (now - t)^-d) over this log — this is what
@@ -488,11 +493,13 @@ export class BrainMemoryBackend implements OmegaMemoryBackend {
     this.removeEntry(record.id);
 
     const tagSet = new Set(tags.map((t) => t.toLowerCase()));
+    const entryTokens = tokenize([record.content, ...record.tags].join(" "));
     const entry: BrainEntry = {
       record,
       tier,
       tags: tagSet,
-      text: tokenize([record.content, ...record.tags].join(" ")).join(" "),
+      text: entryTokens.join(" "),
+      tokens: new Set(entryTokens),
       // First use-event = the write itself (encoding is a retrieval-able event).
       useLog: [nowMs],
       // Importance (amygdala tagging) seeds encoding strength: salient items start
@@ -562,13 +569,15 @@ export class BrainMemoryBackend implements OmegaMemoryBackend {
   /** The `most` entries with the highest score, best first; the smaller id first when two are equal. */
   private best(query: string, most: number, nowMs: number): MemoryBackendHit[] {
     if (!(most > 0)) return [];
-    const sources = this.sourcesOf(query);
+    const queryTokens = new Set(tokenize(query));
+    const sources = this.sourcesOf(queryTokens);
+    const useLexicalTokens = this.similarity === lexicalSimilarityPort;
     const kept: { readonly entry: BrainEntry; readonly parts: ScoreParts }[] = [];
     // The newest first: they score highest as a rule, so that the many older ones are left at one comparison.
     const entries = [...this.entries.values()];
     for (let at = entries.length - 1; at >= 0; at -= 1) {
       const entry = entries[at]!;
-      const parts = this.scoreOf(entry, query, sources, nowMs);
+      const parts = this.scoreOf(entry, query, queryTokens, sources, nowMs, useLexicalTokens);
       if (parts.score <= this.tau) continue; // THRESHOLD-GATE at tau.
       let place = kept.length;
       while (place > 0 && isBefore(entry, parts.score, kept[place - 1]!)) place -= 1;
@@ -581,8 +590,7 @@ export class BrainMemoryBackend implements OmegaMemoryBackend {
     return kept.map(({ entry, parts }) => this.hitOf(entry, parts));
   }
 
-  private sourcesOf(query: string): ReadonlyMap<string, number> {
-    const queryTags = new Set(tokenize(query));
+  private sourcesOf(queryTags: ReadonlySet<string>): ReadonlyMap<string, number> {
     // Spreading-activation sources: items whose sparse address (tags) overlaps the
     // query terms. These are the "active context elements" that pump activation
     // along the association graph to associatively-linked items.
@@ -601,13 +609,25 @@ export class BrainMemoryBackend implements OmegaMemoryBackend {
     return sources;
   }
 
-  private scoreOf(entry: BrainEntry, query: string, sources: ReadonlyMap<string, number>, nowMs: number): ScoreParts {
+  private scoreOf(
+    entry: BrainEntry,
+    query: string,
+    queryTokens: ReadonlySet<string>,
+    sources: ReadonlyMap<string, number>,
+    nowMs: number,
+    useLexicalTokens: boolean
+  ): ScoreParts {
     const baseLevel = this.baseLevel(entry, nowMs);
     const spreading = this.spreading(entry, sources);
-    if (entry.fits?.query !== query) {
-      entry.fits = { query, relevance: this.similarity.similarity(query, entry.record.content + " " + [...entry.tags].join(" ")) };
+    let relevance: number;
+    if (useLexicalTokens) {
+      relevance = jaccardSets(queryTokens, entry.tokens);
+    } else {
+      if (entry.fits?.query !== query) {
+        entry.fits = { query, relevance: this.similarity.similarity(query, entry.record.content + " " + [...entry.tags].join(" ")) };
+      }
+      relevance = entry.fits.relevance;
     }
-    const relevance = entry.fits.relevance;
     const composite =
       this.weights.wBase * baseLevel +
       this.weights.wSpread * spreading +
@@ -903,11 +923,13 @@ export class BrainMemoryBackend implements OmegaMemoryBackend {
   private insertEntry(es: BrainEntryState): void {
     const record = cloneRecord(es.record);
     const tags = record.tags ? new Set(record.tags.map((t) => t.toLowerCase())) : new Set<string>();
+    const entryTokens = tokenize([record.content, ...record.tags].join(" "));
     const entry: BrainEntry = {
       record,
       tier: es.tier,
       tags,
-      text: tokenize([record.content, ...record.tags].join(" ")).join(" "),
+      text: entryTokens.join(" "),
+      tokens: new Set(entryTokens),
       useLog: [...es.useLog],
       strength: es.strength,
       assoc: new Map<string, number>()

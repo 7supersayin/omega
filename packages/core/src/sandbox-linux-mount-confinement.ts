@@ -23,7 +23,7 @@ import { spawnSync } from "./own-programs.js";
 import { accessSync, constants as fsConstants, lstatSync, readFileSync, readdirSync, realpathSync, statSync, watch, type Dirent } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import path from "node:path";
-import { SANDBOX_DEFAULT_HOME_SECRET_PATHS } from "./sandbox-shell-confinement.js"; import { isNotThere, linuxClosedFolderRefusal, linuxOthersLinkRefusal, LinuxPathUnsettledError, linuxStorePaths, lookUntilSettled, lookUpLinuxPath, mayBeLinuxSocket, movableFoldersAbove, realLinuxPath } from "./sandbox-linux-hidden-folders.js"; import { linuxLinkedStores, type LinuxLinkedStoresReport } from "./sandbox-linux-linked-stores.js";
+import { SANDBOX_DEFAULT_HOME_SECRET_PATHS } from "./sandbox-shell-confinement.js"; import { isNotThere, linuxClosedFolderRefusal, type LinuxLstatMemo, linuxOthersLinkRefusal, LinuxPathUnsettledError, linuxStorePaths, lookUntilSettled, lookUpLinuxPath, mayBeLinuxSocket, movableFoldersAbove, realLinuxPath } from "./sandbox-linux-hidden-folders.js"; import { linuxLinkedStores, type LinuxLinkedStoresReport } from "./sandbox-linux-linked-stores.js";
 
 /**
  * The home directory's credential stores, relative to it: the full shared list
@@ -177,18 +177,66 @@ export function linuxMountSocketParentFacts(parent: string, uid: number): LinuxM
   return { ...(parentUid === undefined ? {} : { parentUid }), symlinked, ownerHomes: homesOf(uid) };
 }
 
-/** The home directories of `uid`: its passwd entry's, and `$HOME` and the account's own when it is this process's uid. */
-function homesOf(uid: number): string[] {
-  const homes = new Set<string>();
+let passwdHomesCache: {
+  readonly stamp: string;
+  readonly byUid: ReadonlyMap<number, readonly string[]>;
+  readonly ownAccountHome: string | undefined;
+} | undefined;
+
+function readPasswdHomesCache(): typeof passwdHomesCache {
+  let stamp: string;
+  try {
+    const st = statSync("/etc/passwd", { bigint: true });
+    stamp = `${st.dev} ${st.ino} ${st.size} ${st.mtimeNs} ${st.ctimeNs}`;
+  } catch {
+    passwdHomesCache = undefined;
+    return undefined;
+  }
+  if (passwdHomesCache?.stamp === stamp) return passwdHomesCache;
+  const byUid = new Map<number, string[]>();
   try {
     for (const line of readFileSync("/etc/passwd", "utf8").split("\n")) {
       const fields = line.split(":");
-      if (fields.length >= 7 && fields[2] === String(uid) && fields[5] !== undefined && fields[5] !== "") homes.add(fields[5]);
+      if (fields.length >= 7 && fields[2] !== undefined && fields[5] !== undefined && fields[5] !== "") {
+        const parsedUid = Number(fields[2]);
+        if (Number.isInteger(parsedUid) && String(parsedUid) === fields[2]) {
+          let list = byUid.get(parsedUid);
+          if (list === undefined) {
+            list = [];
+            byUid.set(parsedUid, list);
+          }
+          list.push(fields[5]);
+        }
+      }
     }
   } catch { /* no passwd file */ }
+  let ownAccountHome: string | undefined;
+  try { ownAccountHome = userInfo().homedir; } catch { /* no passwd entry */ }
+  passwdHomesCache = { stamp, byUid, ownAccountHome };
+  return passwdHomesCache;
+}
+
+/** The home directories of `uid`: its passwd entry's, and `$HOME` and the account's own when it is this process's uid. */
+function homesOf(uid: number): string[] {
+  const homes = new Set<string>();
+  const cached = readPasswdHomesCache();
+  if (cached !== undefined) {
+    for (const entry of cached.byUid.get(uid) ?? []) homes.add(entry);
+  } else {
+    try {
+      for (const line of readFileSync("/etc/passwd", "utf8").split("\n")) {
+        const fields = line.split(":");
+        if (fields.length >= 7 && fields[2] === String(uid) && fields[5] !== undefined && fields[5] !== "") homes.add(fields[5]);
+      }
+    } catch { /* no passwd file */ }
+  }
   if (process.getuid !== undefined && process.getuid() === uid) {
     try { homes.add(homedir()); } catch { /* no $HOME */ }
-    try { homes.add(userInfo().homedir); } catch { /* no passwd entry */ }
+    if (cached !== undefined) {
+      if (cached.ownAccountHome !== undefined) homes.add(cached.ownAccountHome);
+    } else {
+      try { homes.add(userInfo().homedir); } catch { /* no passwd entry */ }
+    }
   }
   return [...homes].filter((home) => path.isAbsolute(home));
 }
@@ -351,9 +399,10 @@ export function planLinuxMountConfinement(input: LinuxMountPlanInput): LinuxMoun
   if (input.hideHomeSecrets === true) {
     // Both homes count: a changed $HOME must not leave the account's own stores readable.
     const homes = callerHomes(input.homeDirectories);
+    const storeLstatMemo: LinuxLstatMemo = new Map();
     for (const home of new Set(homes.filter((entry) => path.isAbsolute(entry)))) {
       for (const store of LINUX_MOUNT_HOME_SECRET_PATHS) {
-        const absolute = path.join(home, store), found = linuxStorePaths(absolute); // none for a store the user never made
+        const absolute = path.join(home, store), found = linuxStorePaths(absolute, storeLstatMemo); // none for a store the user never made
         refusal ??= found.refusal;
         for (const place of found.paths) add(hidden, absolute, place, "the credential store");
       }
@@ -361,7 +410,7 @@ export function planLinuxMountConfinement(input: LinuxMountPlanInput): LinuxMoun
     if (input.homeDirectories === undefined && Object.hasOwn(process.env, "OMEGA_HOME")) {
       const omegaHome = process.env.OMEGA_HOME?.trim();
       if (omegaHome !== undefined && omegaHome.length > 0) {
-        const absolute = path.resolve(omegaHome), found = linuxStorePaths(absolute);
+        const absolute = path.resolve(omegaHome), found = linuxStorePaths(absolute, storeLstatMemo);
         refusal ??= found.refusal;
         for (const place of found.paths) add(hidden, absolute, place, "the credential store");
         // The store itself, or the closed folder it is below.
@@ -488,11 +537,20 @@ export function planLinuxMountConfinement(input: LinuxMountPlanInput): LinuxMoun
   // Per socket: an empty read-only tmpfs over its dedicated directory, else today's `/dev/null` bind over the socket.
   const socketParents = new Set<string>();
   const socketMechanisms: Record<string, LinuxMountSocketMechanism> = {};
+  const parentFactsCache = new Map<string, LinuxMountSocketParentFacts>();
   for (const socket of sockets) {
     const parent = path.dirname(socket);
     let owner: number | undefined;
     try { owner = lstatSync(socket).uid; } catch { /* gone: keep the bind, the script skips what is gone */ }
-    if (owner !== undefined && parent !== root && !contains(parent, root) && isLinuxMountDedicatedSocketParent(parent, owner, linuxMountSocketParentFacts(parent, owner))) {
+    const factsKey = owner === undefined ? undefined : `${owner}\0${parent}`;
+    let parentFacts = factsKey === undefined ? undefined : parentFactsCache.get(factsKey);
+    if (owner !== undefined && parent !== root && !contains(parent, root)) {
+      if (parentFacts === undefined && factsKey !== undefined) {
+        parentFacts = linuxMountSocketParentFacts(parent, owner);
+        parentFactsCache.set(factsKey, parentFacts);
+      }
+    }
+    if (owner !== undefined && parentFacts !== undefined && parent !== root && !contains(parent, root) && isLinuxMountDedicatedSocketParent(parent, owner, parentFacts)) {
       socketMechanisms[socket] = "tmpfs-parent";
       socketParents.add(parent);
       const identity = identityOf(parent);
@@ -1998,7 +2056,12 @@ function callerHomes(given: readonly string[] | undefined): readonly string[] {
   if (given !== undefined) return given;
   const found: string[] = [];
   try { found.push(homedir()); } catch { /* no $HOME; the account's own may answer */ }
-  try { found.push(userInfo().homedir); } catch { /* no passwd entry */ }
+  const cached = readPasswdHomesCache();
+  if (cached !== undefined) {
+    if (cached.ownAccountHome !== undefined) found.push(cached.ownAccountHome);
+  } else {
+    try { found.push(userInfo().homedir); } catch { /* no passwd entry */ }
+  }
   return found;
 }
 type LinkedStoresInput = Pick<LinuxMountPlanInput, "root" | "homeDirectories">;
@@ -2018,7 +2081,8 @@ function linkedStoresOf(homes: readonly string[], input: LinkedStoresInput, reme
 export function rememberLinuxLinkedStores(input: LinkedStoresInput): void {
   try {
     const homes = callerHomes(input.homeDirectories).filter((home) => path.isAbsolute(home));
-    for (const home of homes) for (const store of LINUX_MOUNT_HOME_SECRET_PATHS) linuxStorePaths(path.join(home, store));
+    const storeLstatMemo: LinuxLstatMemo = new Map();
+    for (const home of homes) for (const store of LINUX_MOUNT_HOME_SECRET_PATHS) linuxStorePaths(path.join(home, store), storeLstatMemo);
     linkedStoresOf(homes, input, true);
   } catch (error) {
     if (!(error instanceof LinuxPathUnsettledError)) throw error; // the plan meets it again, and refuses the command
