@@ -504,6 +504,7 @@ export async function startWritingTeam(
   /** The parts whose last change Omega, a rule or the person has refused, with the reason, and those that have changed something. */
   const refused = new Map<string, string>();
   const hasWritten = new Set<string>();
+  const begun = new Set<string>();
   let working = 0;
   let mostAtOnce = 0;
   /** What all of them have to know stands above it (`isFor` of the runner). */
@@ -607,6 +608,7 @@ export async function startWritingTeam(
     inTheCopy: (runner) => async (input) => {
       const part = byId.get(input.subtaskId);
       if (part === undefined) return runner(input);
+      begun.add(part.id);
       working += 1;
       mostAtOnce = Math.max(mostAtOnce, working);
       try {
@@ -670,6 +672,7 @@ export async function startWritingTeam(
         parts: {
           asked: parts.length,
           done: parts.length - undone.length,
+          worked: begun.size,
           mostAtTheSameTime: mostAtOnce,
           ...(undone.length > 0 ? { notDone: undone.map((one) => ({ ...one })) } : {}),
           ...(withoutChange.length > 0 ? { changedNothing: withoutChange } : {}),

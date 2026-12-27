@@ -587,6 +587,25 @@ export function commandInShort(command: string): string {
 const nameOf = (file: string, held: readonly string[]): string =>
   `"${ends(masked(file, held).replace(/[\p{Cc}\p{Zl}\p{Zp}"`]+/gu, " "), MOST_NAME_CHARS - 4)}"`;
 
+/**
+ * How many agents of a team worked, and how many at the same time, as the program counted them (swarm-numbers.ts, writing-team.ts).
+ * Asked about it in the next message, a model that was not told said the numbers of a setting.
+ */
+function teamInShort(answer: string | undefined): string {
+  const said = answer === undefined ? undefined : fieldsIn(answer);
+  for (const name of ["agents", "parts"]) {
+    const counted = said === undefined ? undefined : ownField(said, name);
+    if (counted === null || typeof counted !== "object") continue;
+    const [worked, most] = ["worked", "mostAtTheSameTime"].map((field) =>
+      ownField(counted as Fields, field),
+    );
+    if (isCount(worked) && isCount(most) && worked > 0)
+      return `\`${worked} agent${worked === 1 ? "" : "s"} worked; at most ${most} at the same time\``;
+  }
+  return "";
+}
+const TEAM_IN_SHORT = /^`\d+ agents? worked; at most \d+ at the same time`$/u;
+
 /** What a step was about in a few words, or "": the file, or what the command was to do. */
 function aboutOf(
   given: JsonObject | undefined,
@@ -614,6 +633,7 @@ export function withWhatItDid(row: Message, steps: readonly Message[]): Message 
     readonly subject: string | undefined;
     readonly given: JsonObject | undefined;
     readonly isCommand: boolean;
+    readonly team: string;
   }[] = [];
   steps.forEach((step, at) => {
     for (const { id, name, arguments: given } of step.role === "assistant"
@@ -625,7 +645,14 @@ export function withWhatItDid(row: Message, steps: readonly Message[]): Message 
       const end = endInWords(name, answer, line);
       const isCommand = line !== undefined;
       if (end !== undefined)
-        ended.push({ tool: name, end, subject: subjectOf(given, isCommand), given, isCommand });
+        ended.push({
+          tool: name,
+          end,
+          subject: subjectOf(given, isCommand),
+          given,
+          isCommand,
+          team: name === "delegate_to_society" ? teamInShort(answer) : "",
+        });
     }
   });
   if (ended.length === 0) return row;
@@ -643,10 +670,12 @@ export function withWhatItDid(row: Message, steps: readonly Message[]): Message 
   const held = heldNow();
   // The kind that came last stands last: "ok" behind "exit code 1" says that the second try went well.
   const kinds = new Map<string, { tool: string; end: string; times: number; names: string[] }>();
-  for (const { tool, end, given, isCommand } of ended.filter((one, at) => !isMadeGood(one, at))) {
+  for (const { tool, end, given, isCommand, team } of ended.filter(
+    (one, at) => !isMadeGood(one, at),
+  )) {
     const key = JSON.stringify([tool, end]);
     const kind = kinds.get(key) ?? { tool, end, times: 0, names: [] };
-    const name = aboutOf(given, held, isCommand);
+    const name = team || aboutOf(given, held, isCommand);
     kinds.delete(key);
     kinds.set(key, {
       ...kind,
@@ -785,7 +814,9 @@ export function didBefore(history: readonly Message[]): string {
   const left = done.length - MOST_TOLD;
   // A name comes from outside: from the person, a repository or a mail. So a row with one is not marked as Omega's own words.
   const rowOf = (one: DoneFor): string =>
-    one.steps.every(({ about }) => about.length === 0) ? omegaWrote(lineOf(one)) : lineOf(one);
+    one.steps.every(({ about }) => about.every((name) => regExpTest(TEAM_IN_SHORT, name)))
+      ? omegaWrote(lineOf(one))
+      : lineOf(one);
   const older = `- (tools ran for ${left} older message${left === 1 ? "" : "s"}, too)`;
   const rows = [
     DID_BEFORE,

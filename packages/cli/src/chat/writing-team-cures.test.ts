@@ -15,9 +15,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { ModelRequest } from "@omega/core";
+import type { Message, ModelRequest } from "@omega/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { keptForModel, keptForPerson, keptRuns } from "./files-for-later.js";
+import { didBefore, savedWhatItDid, withSavedDeeds, withWhatItDid } from "./finished-steps.js";
 import type { ChatPermissionMode } from "./operator-state.js";
 import { type Chat, chatIn, looks, type Step, write, writer } from "./writing-team.test-helper.js";
 
@@ -374,27 +375,18 @@ describe("names of files", () => {
   });
 
   it("belong to nobody when a write came to nothing", async () => {
-    let first = true;
     const { call, refusals } = chat({
       steps: (part) =>
         part === "a"
-          ? [
-              step("edit_file", { path: "src/shared.js", oldString: "x", newString: "y" }),
-              write("src/a.js"),
-            ]
+          ? [write("src/shared.js", "x".repeat(1_000_000)), write("src/a.js")]
           : [
               write("src/b.js"),
               step("file_list", { path: "." }),
               step("file_list", { path: "src" }),
               write("src/shared.js"),
             ],
-      fails: () => {
-        first = false;
-        return undefined;
-      },
     });
     expect(await call([writer("a"), writer("b")])).toMatchObject({ files: { inTheFolder: 3 } });
-    expect(first).toBe(false);
     expect(refusals).toEqual([]);
   });
 });
@@ -402,8 +394,23 @@ describe("names of files", () => {
 describe("the numbers", () => {
   it("say how many agents worked at the same time", async () => {
     expect(await chat().call(["a", "b", "c"].map((name) => writer(name)))).toMatchObject({
-      parts: { asked: 3, done: 3, mostAtTheSameTime: 3 },
+      parts: { asked: 3, done: 3, worked: 3, mostAtTheSameTime: 3 },
     });
+  });
+
+  // Asked "how many agents worked on this, and how many at the same time?", real Claude said "at most 6, the default is 3" of 4.
+  it("are there in the next message too, and in a chat that is opened again", async () => {
+    const answer = await chat().call(["a", "b", "c"].map((name) => writer(name)));
+    const row: Message = { role: "assistant", content: "It is done." };
+    const toolCalls = [{ id: "1", name: "delegate_to_society", arguments: { task: "Build it" } }];
+    const line = "- delegate_to_society `3 agents worked; at most 3 at the same time`: ok\n";
+    const done = withWhatItDid(row, [
+      { role: "assistant", content: "", toolCalls },
+      { role: "tool", toolCallId: "1", content: JSON.stringify(answer) },
+    ]);
+    expect(didBefore([done])).toContain(line);
+    const saved = JSON.parse(JSON.stringify(savedWhatItDid(done))) as unknown;
+    expect(didBefore([withSavedDeeds({ ...row }, saved)])).toContain(line);
   });
 
   it("count no folder as a file", async () => {
