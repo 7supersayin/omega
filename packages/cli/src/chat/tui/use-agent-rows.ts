@@ -21,8 +21,7 @@ import {
   boxSays,
   boxSaysOfMarked,
   liveWords,
-  RIGHT_SIDE,
-  rowsKept,
+    rowsKept,
   whoNeedsYou,
 } from "./agent-rows.js";
 import { type Job, type JobPage, jobsNow } from "./agent-groups.js";
@@ -170,8 +169,7 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
       : wanted !== undefined && !("task" in wanted) && wanted.board === board.startedAt
         ? wanted
         : group;
-  const hasRightSide =
-    RIGHT_SIDE.isIn && isOwnScreen && columns >= RIGHT_SIDE.columns && rows >= RIGHT_SIDE.rows;
+  const hasRightSide = isOwnScreen && !isRead && sideRoom(columns, rows) !== undefined;
   const most = rowsKept(rows, isOwnScreen);
   let isChanged = store.resize({ most, hasRightSide, opened });
 
@@ -397,3 +395,4 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
     boxRef,
   };
 }
+import { sideRoom } from "./right-side.js";

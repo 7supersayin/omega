@@ -439,6 +439,9 @@ export class TeamBoardModel {
   isOver({ runId, job }: Pick<TeamGroup, "runId" | "job">): boolean {
     if (this.endedAt !== undefined) return true;
     if (job?.kind === "plan") return this.over !== undefined && this.toBeginOf(PLAN_RUN) === 0;
+    // A swarm beside the chat is over when its own run is, not with the message.
+    const way = this.runWays.get(runId);
+    if (way?.beside !== undefined && way.way !== undefined && this.besides.has(way.way)) return this.runsOver.has(runId);
     return this.over !== undefined || this.runsOver.has(runId);
   }
 

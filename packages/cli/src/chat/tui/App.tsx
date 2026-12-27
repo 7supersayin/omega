@@ -1756,7 +1756,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // The team of a message: who works for whom, what each one does and what they say (/team, use-team-board.ts).
   const teamMessagesRef = useRef(state.messages);
   teamMessagesRef.current = state.messages;
+  const rowsNow = useRef<(() => JobsNow) | undefined>(undefined);
   const team = useTeamBoard({
+    get jobs() { return rowsNow.current; }, openTask: (id) => { openJob({ task: id }); },
     chat: () => draftSessionId,
     place: teamLogPlaceOf(controller),
     messages: () => teamMessagesRef.current,
@@ -3281,6 +3283,10 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     },
     copySaid: (word) => { if (word.includes(" · ") && preferencesRef.current?.ownMarkingSaid !== true) persistPreference({ ownMarkingSaid: true }); },
     open: (address) => clicks.open(address), opensNow: () => !approvalShown, // while Omega asks, the mouse opens nothing
+    rightSide: {
+      current: () => { if (!agentRows.below.isThere()) return undefined; const page = team.openPage(); return { jobs: agentRows.below.current(), onTop: agentRows.below.onTop(), open: page === "everything" ? undefined : page }; },
+      onOpen: (page) => openJob(page),
+    },
   });
   // Whatever comes meanwhile waits behind the search: a letter that was meant for it must never answer a question.
   const findIsOpen = fullscreen && bottomPage?.kind === "find", [findWaits, setFindWaits] = useState(false), openFindRef = useRef<() => FindAnswer>(() => "not here");
@@ -3411,6 +3417,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     boards: team.boards, heard: team.heard, gone: team.gone, tray: liveActivity.tray, chat: draftSessionId, messages: state.messages, draft: composerDraft, columns: cols, rows, isOwnScreen: fullscreen, motion: motionLevel,
     isCovered: approvalShown || slashQuestion !== undefined || (overlayActive && !pageInPlace), board: pageInPlace ? team.board : undefined, isRead: accessProfileIsOn({ motion: motionLevel, theme: themeName, skin: skinName }),
   });
+  rowsNow.current = agentRows.below.current;
   /** The question of Omega is drawn, where the message box was. */
   const cardIsDrawn = approvalShown && activeApproval !== undefined && keyQuestion.question === undefined;
   /** The messages that wait keep one row then, below it. */
@@ -7449,7 +7456,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           {pageInPlace ? (
             <Box flexDirection="column" flexShrink={0} height={pageRows} overflow="hidden">
               <TeamBoard
-                theme={theme} board={team.board!} view={team.view} columns={cols} rows={pageRows + 1} motion={motionLevel}
+                theme={theme} board={team.board!} view={team.view} columns={cols} rows={rows} height={pageRows} top={focusMode ? 1 : 0} motion={motionLevel}
                 model={state.status.model} others={team.boards.boards.length - 1} elsewhere={team.elsewhere} part={team.part}
                 controls={() => societyControl?.available?.() === true} onEffect={team.onEffect}
               />
@@ -9020,3 +9027,4 @@ import { wayWithoutKey } from "../ways-without-key.js";
 import { enterScreen, groundBackAfterCrash, leaveScreen } from "./own-ground.js";
 import { useOwnGround } from "./use-own-ground.js";
 import { GO_ON } from "../trouble.js";
+import type { JobsNow } from "./agent-groups.js";
