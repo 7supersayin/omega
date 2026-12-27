@@ -66,7 +66,13 @@ export const TOKEN_ROLES: Readonly<Record<string, Role>> = {
   ctxWarn: "word",
   ctxBad: "word",
   activeBadge: "word",
+  signature: "word",
   code: "word",
+  codeKeyword: "word",
+  codeCall: "word",
+  codeString: "word",
+  codeNumber: "word",
+  codePunctuation: "hint",
   border: "frame",
   glow: "frame",
   modalBorder: "frame",
@@ -372,6 +378,7 @@ function sixteenColour(token: string, hues: (typeof SIXTEEN)["dark"]): string {
   switch (token) {
     case "warn":
     case "ctxWarn":
+    case "codeNumber":
       return hues.warn;
     case "danger":
     case "ctxBad":
@@ -379,12 +386,16 @@ function sixteenColour(token: string, hues: (typeof SIXTEEN)["dark"]): string {
     case "success":
     case "ctxGood":
     case "activeBadge":
+    case "codeString":
       return hues.success;
     case "highlight":
+    case "codeKeyword":
       return hues.highlight;
     case "accent":
     case "accentBright":
+    case "signature":
     case "code":
+    case "codeCall":
     case "glow":
     case "modalBorder":
       return hues.accent;
@@ -433,7 +444,7 @@ export function readablePalette(
   if (depth === "ansi16" || terminal.background === undefined || terminal.background !== own)
     for (const token of BAND_TOKENS) delete next[token];
   // The default look is drawn on a ground of its own. On that of the terminal its surfaces are the same steps.
-  if (own !== undefined && half === own && depth !== "ansi16" && palette.panel === TOKENS.surface[own]) {
+  if (own !== undefined && half === own && depth !== "ansi16" && palette.panel === TOKENS.surface[own] && !Object.hasOwn(palette, "id")) {
     const page = terminal.isLooks === true ? undefined : (terminal.colour?.toLowerCase() ?? USUAL_PAGE[own]);
     delete next.ground;
     const on = surfacesOn(page, own, depth);
