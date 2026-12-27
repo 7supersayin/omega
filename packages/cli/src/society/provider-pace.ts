@@ -35,6 +35,8 @@ const LONGEST_ASKED_MS = 60_000;
 const MINUTE_MS = 61_000;
 /** So much more ask with every round that is answered: twice as many would be refused together at the limit. */
 const FASTER = 1.25;
+/** With fewer than this at the same time a refusal says nothing about a minute. */
+const A_FEW = 4;
 /** The others have just asked, and wait for the first word. */
 const NEARLY_ALL = 0.75;
 /** When the provider answered nobody for so long, those in line are told, and the team ends with what it has. */
@@ -221,7 +223,7 @@ export function createProviderPace(now: () => number = Date.now): ProviderPace {
       if (inAMinute !== undefined) {
         // It was tried with more, or the provider takes fewer than it did in the first minute.
         inAMinute = Math.max(1, tried > 0 ? inAMinute - tried : Math.floor(inAMinute * 0.85));
-      } else if (among !== undefined && tookMore > 0 && among <= Math.max(1, tookMore / 2)) {
+      } else if (among !== undefined && tookMore >= A_FEW && among <= tookMore / 2) {
         countsByMinute = "learns";
       } else {
         const were = Math.min(places, asking);

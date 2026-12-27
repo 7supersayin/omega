@@ -266,6 +266,18 @@ describe("the pace of a team at its provider", () => {
     expect(pace.refusal()).toBeUndefined();
   });
 
+  it("does not take one refusal of a small team for a limit by the minute", async () => {
+    let refuses = false;
+    const { model } = provider(500, () => (refuses ? 2_000 : undefined));
+    const chat = asTheChat(model);
+    await minutes(chat.generate(ask()), 1); // the planner
+    refuses = true;
+    const both = Promise.all([chat.generate(ask()), chat.generate(ask())]);
+    await vi.advanceTimersByTimeAsync(100);
+    refuses = false;
+    expect(await minutes(both, 2)).toBeLessThan(0.2);
+  });
+
   it("lets a call that is ended leave the line, also the one that was to go ahead", async () => {
     let full = true;
     const { model } = provider(500, () => (full ? true : undefined));
