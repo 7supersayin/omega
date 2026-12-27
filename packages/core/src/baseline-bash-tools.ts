@@ -391,7 +391,7 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
         };
         // The walk also leaves out the Windows mounts below the search path.
         const left = searchWithoutWslMounts(protection, wsl, searchPathFromRoot(baseCwd, searchPath), context.sandbox.root);
-        const plan = buildGrepArgs(request, left === undefined ? undefined : { ripgrepGlobs: protectedRipgrepGlobs(left, baseCwd), grepOptions: protectedGrepOptions(left) });
+        const leftOut = leftOutOf(protection), plan = buildGrepArgs(request, left === undefined ? undefined : { ripgrepGlobs: [...protectedRipgrepGlobs(left, baseCwd), ...(leftOut?.ripgrepGlobs ?? [])], grepOptions: [...protectedGrepOptions(left), ...(leftOut?.grepOptions ?? [])] });
         const cap = String(Math.max(1, optNumber(input, "maxMatches") ?? 500));
         // $1 is the line cap; everything after it is the searcher's own argv, passed positionally so
         // no pattern, glob or path is ever interpolated into a shell string. Preserve real searcher
@@ -428,8 +428,8 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
         }
         const printed = result.stdout.split("\n").filter((line) => line.length > 0).length;
         // Checked again here by resolved path, whatever the engine printed.
-        const matches = left === undefined ? result.stdout : await allowedGrepOutput(result.stdout, request.mode ?? "content", searchPath, async (file) => skipped === undefined || await skipped.allows(file), result.truncated === true);
-        const matchCount = matches.split("\n").filter((line) => line.length > 0).length;
+        const matches = left === undefined ? result.stdout : await allowedGrepOutput(result.stdout, request.mode ?? "content", searchPath, async (file) => leftOut?.hides(fromSearched(baseCwd, searchPath, file)) !== true && (skipped === undefined || await skipped.allows(file)), result.truncated === true);
+        const notSearched = leftOut?.says({ hidden: engine === "grep" || request.includeHidden === true, ...(request.glob === undefined ? {} : { glob: request.glob }) }), matchCount = matches.split("\n").filter((line) => line.length > 0).length;
         const exitCode = engine === "grep" && left !== undefined ? posixGrepExitCode(result.exitCode, printed >= Number(cap)) : result.exitCode;
         // A searcher that failed (a bad pattern, a file it could not read) and shows nothing may have missed a match:
         // say so, so the result never reads as a clean "nothing found". Matches printed before a failure still count.
@@ -440,7 +440,7 @@ export function createBaselineBashTools(options: BaselineBashToolOptions = {}): 
           engine,
           matches: truncate(withoutKeysCutBySearch(matches), maxOut),
           matchCount,
-          truncated: printed >= Number(cap), ...skipped?.field(),
+          truncated: printed >= Number(cap), ...skipped?.field(), ...(notSearched === undefined ? {} : { notSearched }),
           ...notice,
           ...(wsl.skippedMounts.length > 0 ? { skippedMounts: wsl.skippedMounts, hint: wslMountSkipHint() } : {}),
           ...(engine === "grep" && plan.posixDropped.length > 0
@@ -859,7 +859,7 @@ async function applyMultiFilePatch(input: JsonObject, context: ToolExecutionCont
 }
 
 // Background shell jobs. At the end so that no line above it moves (the docs cite this file by line number).
-import { createShellJobTools, observeBlockingShell, startBackgroundShell } from "./shell-background-jobs.js";
+import { createShellJobTools, observeBlockingShell, startBackgroundShell } from "./shell-background-jobs.js"; import { fromSearched, leftOutOf } from "./left-out-of-searches.js";
 // Kept to the bare schema: the chat's lean core surface carries `shell` on every request; `shell_output` describes the jobs.
 const SHELL_BACKGROUND_PROPERTIES = {
   background: { type: "boolean" },

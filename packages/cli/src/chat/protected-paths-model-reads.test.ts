@@ -128,17 +128,16 @@ describe("chat's search tools and protected paths", () => {
         .split("\n")
         .sort();
     };
-    // Only the root's `.env` is protected too: a project's other env files are its own.
-    const ENV_FILES = ["./pkg/.env.example:1:MARK example", "./pkg/.env:1:MARK nested"];
-    expect(await shown()).toEqual(
-      ["./.env.local:1:MARK local", "./app.ts:1:MARK app", ...ENV_FILES, CODE].sort(),
-    );
-    // The names as a glob: the search runs and never shows the root's `.env`.
+    // A search passes over every file that can hold secrets. A template is not one.
+    const ENV_FILES = ["./pkg/.env.example:1:MARK example"];
+    expect(await shown()).toEqual(["./app.ts:1:MARK app", ...ENV_FILES, CODE].sort());
     for (const glob of [".env*", "**/.env"]) {
       const found = await run("grep", { pattern: "MARK", glob, ...ALL }, sandbox);
-      expect(String(found["matches"]), glob).toContain("MARK nested");
-      expect(String(found["matches"]), glob).not.toContain("MARK env");
+      expect(String(found["matches"]), glob).not.toMatch(/MARK (?:env|nested|local)/u);
+      expect(found["notSearched"], glob).toContain("Not searched: .env, .env.local");
     }
+    // Only the root's `.env` is closed: a project's other env files are its own, and whoever names one reads it.
+    expect(await shown("pkg/.env")).toEqual(["1:MARK nested"]);
     for (const file of ["pkg/.env", ".env.local"]) {
       const text = await sandbox.readFileBytes(file);
       expect(Buffer.from(text).toString(), file).toContain("MARK");
@@ -155,7 +154,6 @@ describe("chat's search tools and protected paths", () => {
     expect(await shown("pkg/.ssh")).toEqual(["pkg/.ssh/b.txt:1:MARK b"]);
     expect(await shown()).toEqual(
       [
-        "./.env.local:1:MARK local",
         "./app.ts:1:MARK app",
         ...ENV_FILES,
         "./pkg/.ssh/b.txt:1:MARK b",
@@ -186,8 +184,9 @@ describe("chat's search tools and protected paths", () => {
     const added = createReadRootSandbox({ primaryRoot: root, getExtraReadDirs: () => ["secrets"] });
     const beside = await run("grep", { pattern: "MARK", path: "sub/.git", ...ALL }, added);
     expect(beside["matches"]).toBe("sub/.git/HEAD:1:ref: MARK\n");
+    // Only whoever names it searches it.
     const whole = await run("grep", { pattern: "ref: MARK", ...ALL }, sandbox);
-    expect(whole["matches"]).toBe("./sub/.git/HEAD:1:ref: MARK\n");
+    expect(whole["matches"]).toBe("");
     // The workspace's own stays closed.
     await expect(sandbox.readFile(".git/HEAD")).rejects.toThrow("read of protected path: .git");
     await expect(sandbox.run(cat(".git/HEAD"))).rejects.toThrow("protected path: .git");

@@ -15,7 +15,7 @@ import { startToolWait } from "./tool-wait.js";
 import { saysLeftOut } from "./yes-kinds.js";
 import type { SandboxRunCommand } from "@omega/core";
 import { commandApprovalPrefix } from "./operator-state.js";
-import { withChangedRun } from "./changed-run.js";
+import { withChangedRun } from "./changed-run.js"; import { LEFT_OUT_OF_SEARCHES, searchesLeaveOut } from "./searches-leave-out.js";
 import { withOpenedFiles } from "./opened-files.js";
 import { hasYesToLine, withYesToLine } from "./unfinished-line.js";
 
@@ -325,7 +325,7 @@ export class ReadRootSandbox extends LocalSandbox {
     const rule = primary.protectedPathOf;
     const onTheWay = new Set(allowed.flatMap(({ root }) => path.relative(this.primaryRoot, root).toLowerCase().split(path.sep)));
     return {
-      // An entry that holds an allowed dir is walked; the check of each result decides what is shown from it.
+      ...(this.containerFullAccess ? {} : { [LEFT_OUT_OF_SEARCHES]: searchesLeaveOut(this.primaryRoot, allowed.map(({ root }) => root))(path.relative(this.primaryRoot, resolvedSearch)) }), // An entry that holds an allowed dir is walked; the check of each result decides what is shown from it.
       ...(primary.excludedNames !== undefined ? { excludedNames: primary.excludedNames.filter((name) => !onTheWay.has(name.toLowerCase())) } : {}),
       ...(primary.readAllowed === true ? { readAllowed: true } : {}),
       excluded: primary.excluded.filter((entry) => !allowed.some(({ root }) => isPathInsideRoot(path.join(this.primaryRoot, entry.fromRoot), root))),

@@ -3,8 +3,7 @@
  * covers it. The kinds: it only looks; it runs a script or tool of the project ({@link CommandFamily}); it makes new
  * files. Everything else is allowed word for word or asked about each time. Nothing here runs a command of the line.
  */
-import { printableName } from "../consent-text.js";
-import { readdirSync, type Dirent, accessSync, constants } from "node:fs";
+import { accessSync, constants } from "node:fs";
 import path from "node:path";
 import { regExpExec, regExpTest } from "../own-fields.js";
 import { describeApprovalFactor } from "./approval-risk-gloss.js";
@@ -45,6 +44,7 @@ import {
   type PlainCommand,
   type PlainWord,
 } from "./plain-command-line.js";
+import { LeftOutNames } from "./left-out-names.js";
 import { farAct } from "./far-acts.js";
 import { goesOnFile } from "./goes-on.js";
 import { curlHere, isYesToThisComputer } from "./curl-here.js";
@@ -288,12 +288,6 @@ export function changesOfSearches(
   return folder === undefined ? [] : (kindsOfLine(folder, line, cwd)?.searches ?? []);
 }
 
-/** So many names of a folder are looked at, and so many files are named. */
-const MOST_NAMES = 5_000;
-const MOST_NAMED = 3;
-/** Folders in which nobody looks for a file of their own. `.git` and `.omega` are left out of every search. */
-const NOT_NAMED = /^(?:\.git|\.omega|node_modules)$/u;
-
 /**
  * What a search through folders in `line` says about the files that Omega kept out of it, because they can hold secrets. Undefined when it
  * kept none out. Without it "found nothing" would read as "stands nowhere".
@@ -302,10 +296,8 @@ export function saysLeftOut(root: string, line: string, cwd = "."): string | und
   const folder = openFolder(root);
   const start = folder === undefined ? undefined : realPlace(path.resolve(folder.root, cwd));
   if (folder === undefined || start === undefined) return undefined;
-  const found = new Set<string>();
-  const leavesSecrets = exists(path.join(folder.root, "secrets"));
+  const names = new LeftOutNames(folder);
   let dir = start;
-  let left = MOST_NAMES;
   for (const command of readPlainCommandLine(line) ?? []) {
     const [program, ...rest] = command.words;
     if (program.text === "cd") dir = followCd(folder, command, dir) ?? dir;
@@ -327,43 +319,14 @@ export function saysLeftOut(root: string, line: string, cwd = "."): string | und
     // A file that the line itself names is passed over, too.
     for (const one of named)
       if (!places.includes(one) && isPassedOver(path.basename(one), false) && exists(one))
-        found.add(path.relative(folder.root, one));
+        names.add(one);
     // Only files were named: nothing else is searched.
     const isOnlyFiles = places.length === 0 && named.slice(1).some(exists);
     const folders = places.length > 0 ? places : isOnlyFiles ? [] : [dir];
-    for (const place of folders) {
-      if (left < 0) break;
-      for (const entry of entriesOf(place)) {
-        left -= 1;
-        if (left < 0) break;
-        // `rg` passes over names with a dot in front by itself.
-        if (regExpTest(NOT_NAMED, entry.name) || (isRg && entry.name.startsWith("."))) continue;
-        const file = path.join(place, entry.name);
-        const name = path.relative(folder.root, file);
-        if (
-          holdsSecrets(name) ||
-          isPassedOver(entry.name, entry.isDirectory()) ||
-          (leavesSecrets && regExpTest(/^secrets$/iu, entry.name) && entry.isDirectory())
-        ) {
-          if (endings.length === 0 || endings.some((one) => name.endsWith(one))) found.add(name);
-        } else if (entry.isDirectory()) folders.push(file);
-      }
-    }
+    // `rg` passes over names with a dot in front by itself.
+    names.addBelow(folders, { withDots: !isRg, endings });
   }
-  if (found.size === 0) return undefined;
-  const names = [...found].sort();
-  const more = names.length - MOST_NAMED;
-  // The names do not stand behind "secrets:", where the screen would take the first one for a secret and hide it.
-  const others = left < 0 ? " and more" : more > 0 ? ` and ${more} more` : "";
-  return `Not searched: ${names.slice(0, MOST_NAMED).map(printableName).join(", ")}${others}. ${names.length === 1 && others === "" ? "It" : "They"} can hold secrets; the person can look there.`;
-}
-
-function entriesOf(folder: string): readonly Dirent[] {
-  try {
-    return readdirSync(folder, { withFileTypes: true });
-  } catch {
-    return [];
-  }
+  return names.sentence();
 }
 
 /** A line that {@link readPlainCommandLine} does not read. */

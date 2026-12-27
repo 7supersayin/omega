@@ -140,37 +140,35 @@ const SECRET_FOLDERS = [
 /** `.env.example` and its like are written to be read: everybody commits them. */
 const TEMPLATES = ["example", "sample", "template", "dist"];
 /**
- * Patterns for each name that begins with `.env`, but for `.env.example` and the other templates. `grep` has no "but": so they say, sign
- * by sign, where a name stops being one of these. A later `--include` would do on Linux; the `grep` of a Mac then searches nothing else.
+ * Patterns for each name that begins with `.env`, but for a template: `.env.example`, `.env.local.example`. `grep` has no "but": so they
+ * say, sign by sign from the end, where a name stops being one. A later `--include` would do on Linux; the `grep` of a Mac then searches
+ * nothing else.
  */
 const ENV_FILES: readonly string[] = (() => {
-  const all = [".env", ".env[!.]*"];
-  const longest = Math.max(...TEMPLATES.map((word) => word.length));
-  for (let length = 0; length <= longest; length += 1) {
-    const starts = [
-      ...new Set(TEMPLATES.filter((word) => word.length > length).map((w) => w.slice(0, length))),
-    ];
-    // The name ends here. Where no template has this length, one pattern is enough.
-    if (!TEMPLATES.some((word) => word.length === length)) all.push(`.env.${"?".repeat(length)}`);
-    else all.push(...starts.map((start) => `.env.${start}`));
-    // It goes on with another sign than any template.
-    for (const start of starts) {
-      const next = TEMPLATES.filter((word) => word.startsWith(start) && word.length > length);
-      all.push(`.env.${start}[!${[...new Set(next.map((word) => word[length]))].join("")}]*`);
-    }
-  }
-  return [...all, ...TEMPLATES.map((word) => `.env.${word}?*`)];
+  const words = TEMPLATES.map((word) => `.${word}`);
+  const ends = new Set(words.flatMap((word) => [...word].map((_, at) => word.slice(at + 1))));
+  return [
+    ".env",
+    ".env[!.]*",
+    ...[...ends].map((end) => {
+      const before = words
+        .filter((word) => word.endsWith(end))
+        .map((word) => word.at(-end.length - 1));
+      return `.env*[!${[...new Set(before)].join("")}]${end}`;
+    }),
+  ];
 })();
 const asExpression = (pattern: string): string =>
   regExpReplace(pattern, /[.*]/gu, (sign) => (sign === "*" ? ".*" : "\\."));
-const LEFT_OUT_FILE = new RegExp(`^(?:${SECRET_FILES.map(asExpression).join("|")})$`, "iu");
-const LEFT_OUT_FOLDER = new RegExp(`^(?:${SECRET_FOLDERS.map(asExpression).join("|")})$`, "iu");
-const TEMPLATE = new RegExp(`^\\.env\\.(?:${TEMPLATES.join("|")})$`, "iu");
+const LEFT_OUT_FILE = new RegExp(`^(?:${SECRET_FILES.map(asExpression).join("|")})$`, "isu");
+const LEFT_OUT_FOLDER = new RegExp(`^(?:${SECRET_FOLDERS.map(asExpression).join("|")})$`, "isu");
+const TEMPLATE = new RegExp(`^\\.env(?:\\..+)?\\.(?:${TEMPLATES.join("|")})$`, "iu");
+export const isTemplate = (name: string): boolean => regExpTest(TEMPLATE, name);
 /** Whether a search that Omega changed passes over an entry of this name, also where nothing private has to stand in it. */
 export const isPassedOver = (name: string, isDirectory: boolean): boolean =>
   isDirectory
     ? regExpTest(LEFT_OUT_FOLDER, name)
-    : regExpTest(LEFT_OUT_FILE, name) && !regExpTest(TEMPLATE, name);
+    : regExpTest(LEFT_OUT_FILE, name) && !isTemplate(name);
 /** The same for git, which is told to leave them out. No name stands there in full: the sandbox refuses a line that names one. */
 const LEFT_OUT_OF_GIT = [
   ...SECRET_FILES,
@@ -191,6 +189,19 @@ const asPattern = (name: string): string =>
       ? `[${part}${part.toUpperCase()}]`
       : `[!${[...new Set([...part.slice(2, -1), ...part.slice(2, -1).toUpperCase()])].join("")}]`,
   );
+
+/**
+ * Every name that a search of Omega passes over, as `grep` and `rg` take it, but for folders with one of the names in `opened`. The folder
+ * `secrets` is not among them: the sandbox closes the one of the workspace, and further down it is often program text.
+ */
+export const leftOutPatterns = (
+  opened: readonly string[] = [],
+): { readonly files: readonly string[]; readonly folders: readonly string[] } => ({
+  files: [...ENV_FILES, ...SECRET_FILES.filter((one) => one !== ".env*")].map(asPattern),
+  folders: SECRET_FOLDERS.filter((one) => !opened.some((name) => name.toLowerCase() === one)).map(
+    asPattern,
+  ),
+});
 
 /** `target` with links followed, also when its last parts do not exist yet; undefined for a link that leads nowhere. */
 export function realPlace(
