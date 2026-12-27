@@ -271,6 +271,20 @@ export class SessionToolApprovals implements KeepsForMessage {
     for (const [key, { label }] of this.#noes) if (text.includes(label)) this.#noes.delete(key);
   }
 
+  /**
+   * Omega takes a turn by itself, because a swarm has ended. It begins with what others have written, so a yes that was given for the
+   * message of the person does not reach it. A no does: only their next message lifts that.
+   */
+  ownTurn(): void {
+    if (this.#held.has(this.#chat)) {
+      const { message, madeUp, facts } = this.#chat;
+      this.#chat = { ...ofFirstMessage(), message, madeUp, facts: facts.copy() };
+    }
+    this.#chat.together.clear();
+    this.#chat.files.clear();
+    this.#outside.nextMessage();
+  }
+
   /** For the message that is answered now, or for that of the swarm that asks. */
   get #own(): OfMessage {
     return heldFor<OfMessage>(this) ?? this.#chat;

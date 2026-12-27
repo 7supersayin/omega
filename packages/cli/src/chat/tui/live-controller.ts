@@ -2379,7 +2379,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // Phase Y — named permission mode get/set, bound to the live operator state in start(); until then, what the user chose.
   const startupPermissions = createStartupPermissions(options.args, { workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env, getLastWorkflowReceipt: () => lastWorkflowReceipt }, () => turnQueue, (text) => { handlers?.onMessage({ id: `mode-${createIdentifierSuffix()}`, role: "system", text }); }, () => handlers?.onTextReturned); let permissionModeFn: () => ChatPermissionMode = startupPermissions.mode;
   let keepChosenLevel: (level: ChatPermissionMode) => void = () => {}; let chosenBeforeReady: ChatPermissionMode | undefined;
-  let setPermissionModeImpl: (mode: ChatPermissionMode, byPerson?: boolean) => void = () => {}; let endEditAnswersFn: () => void = () => {}; let sharedFactsFn: () => { noteSaid(text: string): void } | undefined = () => undefined;
+  let setPermissionModeImpl: (mode: ChatPermissionMode, byPerson?: boolean) => void = () => {}; let endEditAnswersFn: () => void = () => {}, endYesesFn: () => void = () => {}; let sharedFactsFn: () => { noteSaid(text: string): void } | undefined = () => undefined;
   // Browser autonomy uses the same live operator state as approval posture. It remains auto unless
   // explicitly changed through `/browser` or `--browser-approve`.
   let browserAutonomyFn: () => "auto" | "approve" = startupPermissions.browser;
@@ -5302,7 +5302,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         ) {
           societyAutoMode = rt.config.societyAuto;
         }
-        liftDeclinedWritesFn = (message) => { liftDeclinedWritesForNewUserTurn(operatorState.declinedWritePaths); refusedTeamChanges.lift(); operatorState.approvedToolCalls.nextMessage(message); };
+        liftDeclinedWritesFn = (message) => { liftDeclinedWritesForNewUserTurn(operatorState.declinedWritePaths); refusedTeamChanges.lift(); operatorState.approvedToolCalls.nextMessage(message); }; endYesesFn = () => operatorState.approvedToolCalls.ownTurn();
         // HUD mode tag (Phase Y) = the named permission posture. Source of truth is operatorState.permissionMode
         // (set by /mode + Shift+Tab); NO longer derived from approvedCommandPrefixes (which misleadingly flipped to
         // "auto-edit" the moment any shell command was session-approved).
@@ -8878,7 +8878,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       const operatorTurn = turnOrigin === "operator" && goalLoop.workflowRouteTextFor(text) === undefined && text !== SWARMS_HAVE_ENDED; const typedForTurn = sentByCommand?.prompt === text ? sentByCommand.line : text; sentByCommand = undefined;
       if (operatorTurn) {
         liftDeclinedWritesFn(text);
-      }
+      } else if (text === SWARMS_HAVE_ENDED) endYesesFn();
       // RESUME-AFTER-CANCEL: this turn's input is what a later interrupt would remember; a fresh submit
       // also supersedes any previously-cancelled turn (that resumable is now stale — the user moved on).
       activeTurnInput = text; const isResumed = resumingInterruptedTurn, isAgain = turnToGoOn(history)?.message === text;
