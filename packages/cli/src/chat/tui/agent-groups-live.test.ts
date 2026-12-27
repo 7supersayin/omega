@@ -303,6 +303,42 @@ const manyParts = (count: number) =>
     return [`part-${index + 1}`, `Say what is wrong in src/${folder}/f${index}.js`] as const;
   });
 
+describe("a team that an agent has started", () => {
+  it("counts its parts that nobody has begun at the job of that agent", () => {
+    const { to, task, now, tell, settle } = chat();
+    const lane = task("bg-1", "Look at the docs");
+    to.onTeamWatch({ kind: "lane-turn", at: START, id: "bg-1" });
+    const names = ["one", "two", "three"].map((id) => ({ id, name: `Read docs/${id}.md` }));
+    to.onTeamWatch({ kind: "tasks", at: START, runId: "r", tasks: 3, lane: "bg-1", names });
+    const given = { memberId: "agent-0-x", subtaskId: "one", objective: "Read docs/one.md" };
+    tell("agent.task.delegated", { ...given, lane: "bg-1" });
+    const [job] = now().jobs;
+    expect(now().jobs).toHaveLength(1);
+    expect(job).toMatchObject({ kind: "swarm", numbers: { all: 4, working: 1, waiting: 3 } });
+    expect(agentNames(job!)).toEqual(["docs", "One", "Two", "Three"]);
+    settle(lane, "done");
+    expect(now().jobs[0]!.numbers).toMatchObject({ all: 4, waiting: 0, stopped: 3 });
+    expect(now().jobs[0]!.endedAt).toBeGreaterThan(0);
+  });
+
+  it("says stopping of one that is stopped while it does a finished part once more", () => {
+    const { boards, tell, hand, ends, now } = chat();
+    boards.messageBegan();
+    hand("a", "Read a.js");
+    ends("a");
+    const again = { nodeId: "n2" };
+    tell("agent.society.expanded", { parentId: "n1", trigger: "grow-on-struggle" }, again);
+    hand("a", "Read a.js", again);
+    expect(jobStateWords(now().jobs[0]!).words).toBe("working");
+    const board = boards.boards[0]!;
+    board.stopping([...board.current()][0]!);
+    expect(now().jobs[0]!.numbers).toMatchObject({ all: 1, stopping: 1, done: 0 });
+    expect(jobStateWords(now().jobs[0]!).words).toBe("stopping");
+    ends("a", "executor-error:cancelled", false, again);
+    expect(now().jobs[0]!.numbers).toMatchObject({ all: 1, stopping: 0, done: 1 });
+  });
+});
+
 describe("the parts of a swarm", () => {
   it("knows all of 200 parts while ten have begun, and which folder each belongs to", () => {
     const { boards, parts, hand, ends, now } = chat();

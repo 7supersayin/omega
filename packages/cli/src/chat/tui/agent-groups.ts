@@ -378,6 +378,7 @@ export function factsOf(
   let usd: number | undefined;
   let hasPrice = true;
   let again = 0;
+  let goesOn = false;
   for (const helper of agents) {
     // Nobody has it yet, so nothing else is known of it.
     if (helper.memberId === "") {
@@ -389,7 +390,8 @@ export function factsOf(
     count.all += 1;
     const isAgain = doesAgain(helper);
     count[isAgain ? "done" : FIELDS[state]] += 1;
-    if (isAgain) again += 1;
+    if (isAgain) goesOn = true;
+    if (isAgain && state === "working") again += 1;
     if (helper.tokens !== undefined) {
       if (helper.tokens.usd === undefined || helper.tokens.unknown > 0) hasPrice = false;
       else usd = (usd ?? 0) + helper.tokens.usd;
@@ -407,7 +409,7 @@ export function factsOf(
   const isEnded =
     isOver &&
     count.all > 0 &&
-    again === 0 &&
+    !goesOn &&
     count.needsYou + count.working + count.stopping + count.waiting === 0;
   const does = newest === undefined ? undefined : agentNow(newest.helper);
   const told = lost ?? last;
@@ -467,6 +469,34 @@ const keyOf = (group: TeamGroup): string => group.job?.id ?? firstTry(group).id;
 /** A job of its own is each background task that belongs to no script and no plan. */
 const isSingles = ({ runId, job }: TeamGroup): boolean => runId === PLAN_RUN && job === undefined;
 
+/** The tasks that nobody has begun, of every run at work in `groups`, also of a team that one of the agents has started. */
+function laterIn(
+  board: TeamBoardModel,
+  groups: readonly TeamGroup[],
+  seen: Set<string>,
+): { readonly named: readonly TeamHelper[]; readonly unnamed: number } {
+  const named: TeamHelper[] = [];
+  let unnamed = 0;
+  const look = (some: readonly TeamGroup[]): void => {
+    for (const group of some) {
+      const { runId, helpers, teams, before } = group;
+      if (runId !== PLAN_RUN && !seen.has(runId)) {
+        seen.add(runId);
+        const left = board.toBeginOf(runId);
+        // Somebody may have begun something that was not told: never more wait than there are tasks left.
+        const told = left === 0 ? [] : [...board.waitingIn(group)].slice(0, left);
+        named.push(...told);
+        unnamed += left - told.length;
+      }
+      for (const { teams: below } of helpers) if (below.length > 0) look(below);
+      if (teams.length > 0) look(teams);
+      if (before !== undefined) look([before]);
+    }
+  };
+  look(groups);
+  return { named, unnamed };
+}
+
 /** Jobs that a run of agents makes. */
 export function jobsOf(board: TeamBoardModel): Job[] {
   const jobs: Job[] = [];
@@ -474,9 +504,11 @@ export function jobsOf(board: TeamBoardModel): Job[] {
   const planLeft = board.toBeginOf(PLAN_RUN);
   // Workflows, plans and scripts were told with their steps (`told-jobs.ts`), also before anybody works on them.
   const together = new Map<string, TeamGroup[]>([...board.jobs.all()].map(({ id }) => [id, []]));
+  /** The runs whose tasks to come are counted already: each stands at one job. */
+  const seen = new Set<string>();
   for (const group of board.roots) {
     if (isSingles(group)) {
-      for (const helper of group.helpers) jobs.push(singleJob(board, group, helper));
+      for (const helper of group.helpers) jobs.push(singleJob(board, group, helper, seen));
       continue;
     }
     const key = keyOf(group);
@@ -497,15 +529,13 @@ export function jobsOf(board: TeamBoardModel): Job[] {
     const isPlan = key === PLAN_JOB;
     const isRun = !isPlan && root !== undefined && root.job === undefined;
     const runs = groups.filter(({ runId }) => runId !== PLAN_RUN);
-    const left = isPlan ? planLeft : isRun ? board.toBeginOf(root.runId) : 0;
-    // Somebody may have begun something that was not told: never more wait than there are tasks left.
-    const waiting = isRun ? [...board.waitingIn(root)].slice(0, left) : [];
+    const later = laterIn(board, groups, seen);
     const agents = function* (): Generator<TeamHelper> {
       yield* newestFirst(groups);
-      yield* waiting;
+      yield* later.named;
     };
     const { numbers, ...facts } = factsOf(agents(), {
-      toBegin: left - waiting.length,
+      toBegin: later.unnamed + (isPlan ? planLeft : 0),
       isLeft,
       isOver: root === undefined ? isLeft : groups.every((group) => board.isOver(group)),
     });
@@ -575,9 +605,19 @@ function wishOf(board: TeamBoardModel): Pick<JobNumbers, "asked" | "atOnce" | "w
   };
 }
 
-function singleJob(board: TeamBoardModel, group: TeamGroup, helper: TeamHelper): Job {
-  const agents = (): Iterable<TeamHelper> => withTeams(helper);
-  const { numbers, ...facts } = factsOf(agents());
+function singleJob(
+  board: TeamBoardModel,
+  group: TeamGroup,
+  helper: TeamHelper,
+  seen: Set<string>,
+): Job {
+  const later = laterIn(board, helper.teams, seen);
+  const agents = function* (): Generator<TeamHelper> {
+    yield* withTeams(helper);
+    yield* later.named;
+  };
+  const isLeft = helper.end !== undefined || board.endedAt !== undefined;
+  const { numbers, ...facts } = factsOf(agents(), { toBegin: later.unnamed, isLeft });
   const tryNumber = helper.tries ?? 1;
   return {
     id: `${board.startedAt}/${group.id}/${helper.id}`,

@@ -66,10 +66,11 @@ const again = new WeakSet<TeamHelper>();
 
 /**
  * Whether `helper` is at a part that is done: the part counts as done, and who does it again is at work all the same. Who
- * needs you is never hidden behind a result of before.
+ * needs you, or is being stopped, is never hidden behind a result of before.
  */
 export function doesAgain(helper: TeamHelper): boolean {
-  return helper.end === undefined && helper.needs === undefined && again.has(helper);
+  const { end, needs, stoppedBy } = helper;
+  return end === undefined && needs === undefined && stoppedBy === undefined && again.has(helper);
 }
 
 /** Who has had one part, the newest try first. */
