@@ -28,7 +28,7 @@ import { cellWidth, followWideSigns, headOf, laidOut, widthMayVary } from "../ce
 import { fileOfAddress } from "./answer-files.js";
 import { CODE_NAME_ROWS } from "./components/surface/AnswerParts.js";
 import { receiptCellWidth } from "./receipt-layout.js";
-import { BOX_DRAWING_RE, codeBlockGaps, codeFile, codeHang, codeLinesWrap, codeWithoutTabs, fenceBareJson, isDiffFence, isMatchingFenceClose, isThematicBreak, layTable, numberedDiff, parseFenceOpen, parseListItem, parseTableAt, SET_IN, splitPictures, unwrapMarkdownFence, withEvenGaps, withoutCodeMarks, type LaidTable } from "./markdown-format.js"; import { pictureRow } from "./picture-row.js";
+import { BOX_DRAWING_RE, codeBlockGaps, codeFile, codeHang, codeLanguageLabel, codeLinesWrap, codeWithoutTabs, fenceBareJson, isDiffFence, isMatchingFenceClose, isThematicBreak, layTable, numberedDiff, parseFenceOpen, parseListItem, parseTableAt, SET_IN, splitPictures, unwrapMarkdownFence, withEvenGaps, withoutCodeMarks, type LaidTable } from "./markdown-format.js"; import { pictureRow } from "./picture-row.js";
 import { INLINE_MARKS_AND_LINKS, MARK_BEGINS } from "./inline-marks.js";
 import { hasInlineMath, parseBlockMathAt, splitInlineMath } from "./math-format.js";
 
@@ -331,7 +331,8 @@ export function markdownBlocks(lines: readonly string[], width: number, columns:
         continue;
       }
       const gaps = codeBlockGaps(lines, start, i);
-      const gapRows = gaps.before + gaps.after + (codeFile(lang) === undefined ? 0 : CODE_NAME_ROWS) + 2 * air;
+      const hasHeader = codeFile(lang) !== undefined || (air > 0 && codeLanguageLabel(lang) !== undefined);
+      const gapRows = gaps.before + gaps.after + (hasHeader ? CODE_NAME_ROWS : 0) + 2 * air;
       blocks.push({ start, end: i, rows: (most = Infinity) => gapRows + Math.max(1, codeBodyRows(lang, lines.slice(bodyStart, bodyEnd), innerCodeWidth, most)), fence: { bodyStart, bodyEnd, closed, lang, gapRows } });
       continue;
     }

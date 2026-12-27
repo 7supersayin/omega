@@ -15,7 +15,7 @@ import { toneColour, type Tone } from "./Words.js";
 
 /** The jobs of the words in an answer. A look that wants another one changes it here. */
 export const ANSWER_TONES = {
-  heading: "ice",
+  heading: "bright",
   /** The number or the sign before an entry of a list. */
   number: "muted",
   done: "good",
@@ -63,24 +63,37 @@ export const codePieces = (
 /** The rows of a {@link CodeCard} above its lines when it names a file. The rows of a running answer are counted with it (live-viewport.ts). */
 export const CODE_NAME_ROWS = 2;
 
-/** The lines of a block of code on their surface, under the name of their file when there is one. */
+/** The lines of a block of code on their surface, under the file name or a quiet language label. */
 export function CodeCard({
   theme,
   file,
+  label,
   isTight,
   children,
 }: WithTheme & {
   readonly file: string | undefined;
+  /** Readable language label shown softly when no file name is given and the block stands on a surface. */
+  readonly label?: string | undefined;
   /** Without the empty rows above and below. */
   readonly isTight: boolean;
   readonly children: ReactNode;
 }) {
+  const heading =
+    file !== undefined
+      ? { text: file, tone: "bright" as const, bold: true }
+      : label !== undefined && !isTight && rolesOf(theme).hasSurfaces
+        ? { text: label, tone: "muted" as const, bold: false }
+        : undefined;
   return (
     <Surface theme={theme} isTight={isTight}>
-      {file === undefined ? null : (
+      {heading === undefined ? null : (
         <Box flexDirection="column">
-          <Text bold color={toneColour(theme, "bright", "surface")} wrap="truncate-end">
-            {file}
+          <Text
+            bold={heading.bold}
+            color={toneColour(theme, heading.tone, "surface")}
+            wrap="truncate-end"
+          >
+            {heading.text}
           </Text>
           <Text> </Text>
         </Box>

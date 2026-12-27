@@ -383,12 +383,28 @@ describe("Markdown: a block of code", () => {
   it("goes on in the next row, set in by two, with nothing cut", () => {
     const line = `  if (${"value && ".repeat(9)}done) return;`;
     const { lastFrame, unmount } = render(<Markdown theme={defaultTuiTheme} text={`\`\`\`js\n${line}\n\`\`\``} columns={50} />);
-    const rows = cells(lastFrame() ?? "").split("\n").map((row) => row.trimEnd()).filter((row) => !/^(?:▄*|▀*)$/u.test(row));
-    expect(rows.length).toBeGreaterThan(1);
-    expect(rows[0]).toMatch(/^ {2}if \(value/u);
-    for (const row of rows.slice(1)) expect(row).toMatch(/^ {4}\S/u);
-    expect(rows.map((row) => row.trim()).join(" ")).toBe(line.trim());
+    const rows = cells(lastFrame() ?? "").split("\n").map((row) => row.trimEnd()).filter((row) => !/^(?:▄+|▀+)$/u.test(row));
+    expect(rows.slice(0, 2)).toEqual(["JavaScript", ""]);
+    const codeRows = rows.slice(2);
+    expect(codeRows.length).toBeGreaterThan(1);
+    expect(codeRows[0]).toMatch(/^ {2}if \(value/u);
+    for (const row of codeRows.slice(1)) expect(row).toMatch(/^ {4}\S/u);
+    expect(codeRows.map((row) => row.trim()).join(" ")).toBe(line.trim());
     unmount();
+  });
+
+  it("shows a soft language label on surfaced code fences without a file name, and omits it on diff fences", () => {
+    const cmd = render(<Markdown theme={defaultTuiTheme} text={"```bash\npnpm test\n```"} columns={60} />);
+    const cmdRows = cells(cmd.lastFrame() ?? "").split("\n").map((r) => r.trimEnd()).filter((r) => !/^(?:▄+|▀+)$/u.test(r));
+    expect(cmdRows).toEqual(["Command", "", "pnpm test"]);
+    cmd.unmount();
+
+    const diff = render(<Markdown theme={defaultTuiTheme} text={"```diff\n--- a/app.ts\n+++ b/app.ts\n@@ -1,1 +1,1 @@\n-const port = 3000;\n+const port = 8080;\n```"} columns={60} />);
+    const diffPlain = cells(diff.lastFrame() ?? "");
+    expect(diffPlain).not.toContain("Diff");
+    expect(diffPlain).toContain("-const port = 3000;");
+    expect(diffPlain).toContain("+const port = 8080;");
+    diff.unmount();
   });
 
   it("never breaks between two brackets, and breaks behind a comma", () => {

@@ -140,7 +140,7 @@ describe("live-viewport: fitting the body", () => {
     expect(fit.rows).toBe(9);
     expect(fit.hiddenLines).toBe(2 + 1 + 21); // "Here is code:" + blank, the fence opener, 21 code lines
     const airy = fitLiveBody({ stable: `Here is code:\n\n\`\`\`js\n${code.join("\n")}`, air: 1, width: 80, columns: 80, maxRows: 10 });
-    expect(airy.stable.split("\n")).toEqual(["```js", ...code.slice(-7)]);
+    expect(airy.stable.split("\n")).toEqual(["```js", ...code.slice(-5)]);
     expect(airy.rows).toBe(paintedRows(airy.stable, 80, defaultTuiTheme));
   });
 

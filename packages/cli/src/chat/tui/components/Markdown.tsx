@@ -3,9 +3,10 @@ import { cellWidth, widthMayVary } from "../../cell-width.js";
 import { Fragment, memo, type ReactNode } from "react";
 import type { WithTheme } from "../types.js";
 import { codeWithoutMark, insideMargins, isLowWindow, marginOf, windowAround, withoutLooseSpace, withoutMark } from "../page.js";
-import { BOX_DRAWING_RE, codeBlockGaps, codeHang, codeLinesWrap, codeFile, codeWithoutTabs, fenceBareJson, isDiffFence, isMatchingFenceClose, isThematicBreak, layTable, numberedDiff, osc8Link, parseFenceOpen, parseListItem, parseTableAt, sanitizeLinkUrl, SET_IN, splitPictures, unwrapMarkdownFence, withEvenGaps, type DiffLineKind, type LaidRow } from "../markdown-format.js";
+import { BOX_DRAWING_RE, codeBlockGaps, codeHang, codeLanguageLabel, codeLinesWrap, codeFile, codeWithoutTabs, diffHeaderPath, fenceBareJson, isDiffFence, isMatchingFenceClose, isThematicBreak, layTable, numberedDiff, osc8Link, parseFenceOpen, parseListItem, parseTableAt, sanitizeLinkUrl, SET_IN, splitPictures, unwrapMarkdownFence, withEvenGaps, type DiffLineKind, type LaidRow } from "../markdown-format.js";
 import { linkCheck, matchesOf } from "../../../forward-match.js";
-import { guessLanguage, highlightLines, type SyntaxToken } from "../syntax-highlight.js";
+import { guessLanguage, highlightLines, languageOfFile, type SyntaxToken } from "../syntax-highlight.js";
+import { changedWords, type Span } from "./changed-words.js";
 import { splitInlineMath, parseBlockMathAt, hasInlineMath } from "../math-format.js";
 import { bidiLtrText, bidiVisualText } from "../bidi.js";
 import { INLINE_MARKS_AND_LINKS, MARK_BEGINS } from "../inline-marks.js";
@@ -211,25 +212,42 @@ interface CodePiece {
   readonly text: string;
   readonly color?: string;
   readonly bold?: boolean;
+  readonly backgroundColor?: string;
+  readonly underline?: boolean;
 }
 
 /** The letters from one place to another, each with its colour. */
-function piecesBetween(pieces: readonly CodePiece[], from: number, to: number): ReactNode {
+function piecesBetween(pieces: readonly CodePiece[], from: number, to: number, rowFill?: string): ReactNode {
   let at = 0;
   return pieces.map((piece, k) => {
     const [start, end] = [Math.max(0, from - at), Math.min(piece.text.length, to - at)];
     at += piece.text.length;
     if (end <= start) return null;
     const text = piece.text.slice(start, end);
-    return piece.color === undefined ? <Fragment key={k}>{text}</Fragment> : <Text key={k} color={piece.color} bold={piece.bold === true}>{text}</Text>;
+    const bg = piece.backgroundColor ?? rowFill;
+    if (piece.color === undefined && piece.bold !== true && piece.underline !== true && bg === undefined) {
+      return <Fragment key={k}>{text}</Fragment>;
+    }
+    return (
+      <Text
+        key={k}
+        {...(piece.color === undefined ? {} : { color: piece.color })}
+        bold={piece.bold === true}
+        {...(piece.underline === true ? { underline: true } : {})}
+        {...(bg === undefined ? {} : { backgroundColor: bg })}
+      >
+        {text}
+      </Text>
+    );
   });
 }
 
 /** One line of code or of a change on its surface. A line that is too long goes on in the next rows, set in; copied it is one line. */
-function CodeText({ line, pieces, room, wraps, color }: { readonly line: string; readonly pieces: readonly CodePiece[]; readonly room: number; readonly wraps: boolean; readonly color: string }) {
-  if (line === "") return <Text> </Text>;
+function CodeText({ line, pieces, room, wraps, color, rowFill }: { readonly line: string; readonly pieces: readonly CodePiece[]; readonly room: number; readonly wraps: boolean; readonly color: string; readonly rowFill?: string }) {
+  const on = rowFill === undefined ? {} : { backgroundColor: rowFill };
+  if (line === "") return <Text {...on}> </Text>;
   const rows = wraps ? foldCode(line, room) : [line];
-  if (rows.length === 1) return <Text color={color} wrap="truncate-end">{piecesBetween(pieces, 0, line.length)}</Text>;
+  if (rows.length === 1) return <Text color={color} wrap="truncate-end" {...on}>{piecesBetween(pieces, 0, line.length, rowFill)}</Text>;
   const hang = codeHang(line, room);
   let from = 0;
   return (
@@ -240,7 +258,7 @@ function CodeText({ line, pieces, room, wraps, color }: { readonly line: string;
         const shown = row.trimEnd();
         return (
           <RowOfLine key={k} setIn={k === 0 ? 0 : hang} {...(k === rows.length - 1 ? {} : { goesOnWith: row.slice(shown.length) })}>
-            <Text color={color} wrap="truncate-end">{shown === "" ? " " : piecesBetween(pieces, start, start + shown.length)}</Text>
+            <Text color={color} wrap="truncate-end" {...on}>{shown === "" ? " " : piecesBetween(pieces, start, start + shown.length, rowFill)}</Text>
           </RowOfLine>
         );
       })}
@@ -271,17 +289,79 @@ function changeLook(theme: WithTheme["theme"], kind: DiffLineKind): { readonly f
 const lineNumbers = ({ oldNo, newNo }: { readonly oldNo?: number; readonly newNo?: number }, digits: number): string =>
   digits === 0 ? "" : `${String(oldNo ?? "").padStart(digits)} ${String(newNo ?? "").padStart(digits)}  `;
 
-function DiffLines({ theme, body, room }: WithTheme & { readonly body: readonly string[]; readonly room: number }) {
+const LONGEST_DIFF_SYNTAX = 600;
+
+/** Syntax + changed-word pieces for one diff line body (after its sign, if any). */
+function diffCodePieces(
+  theme: WithTheme["theme"],
+  code: string,
+  file: string | undefined,
+  span: Span | undefined,
+  wordFill: string | undefined,
+  baseColor: string,
+  fill: Fill,
+): readonly CodePiece[] {
+  const roles = rolesOf(theme);
+  const language = roles.hasSurfaces && file !== undefined && code.length <= LONGEST_DIFF_SYNTAX ? languageOfFile(file) : undefined;
+  const tokens = language === undefined ? [{ text: code, kind: "plain" as const }] : highlightLines([code], language)[0]!;
+  const [from, to]: Span = span ?? [code.length, code.length];
+  const isOnTint = wordFill?.startsWith("#") === true;
+  let at = 0;
+  return codePieces(tokens, language !== undefined).flatMap(({ text, tone }) => {
+    const [start, end] = [at, (at += text.length)];
+    const edges = [start, Math.min(end, Math.max(start, from)), Math.min(end, Math.max(start, to)), end];
+    const own = tone === "text" ? baseColor : toneColour(theme, tone, fill);
+    return [false, true, false].flatMap((isChanged, part): readonly CodePiece[] => {
+      const segment = code.slice(edges[part], edges[part + 1]);
+      if (segment === "") return [];
+      if (!isChanged) return [{ text: segment, ...(own === baseColor ? {} : { color: own }) }];
+      return [{
+        text: segment,
+        color: wordFill === undefined || isOnTint ? own : roles.bright,
+        ...(!isOnTint ? { bold: true } : {}),
+        ...(wordFill === undefined ? { underline: true } : { backgroundColor: wordFill }),
+      }];
+    });
+  });
+}
+
+function DiffLines({ theme, info, body, room }: WithTheme & { readonly info: string; readonly body: readonly string[]; readonly room: number }) {
   const { lines, digits, cells } = numberedDiff(body);
+  const roles = rolesOf(theme);
+  const spans = changedWords(lines.map((line) => (line.kind === "add" || line.kind === "del" ? line.text : "")));
+  const wraps = codeLinesWrap(body);
+  let activeFile = codeFile(info);
   return (
     <>
       {lines.map((line, k) => {
+        if (line.kind === "file") {
+          const named = diffHeaderPath(line.text);
+          if (named !== undefined) activeFile = named;
+        }
         const { fill, words: colour, sign } = changeLook(theme, line.kind);
-        const isSigned = (line.kind === "add" || line.kind === "del") && line.text.length > 0;
+        const rowBg = fillOf(roles, fill);
+        const isChange = (line.kind === "add" || line.kind === "del") && line.text.length > 0;
+        const gutterColor = isChange && rowBg !== undefined ? sign : toneColour(theme, "dim", fill);
+        const rawSpan = spans[k];
+        const bodySpan: Span | undefined = rawSpan === undefined ? undefined : [Math.max(0, rawSpan[0] - 1), Math.max(0, rawSpan[1] - 1)];
+        const wordFill = line.kind === "add" ? roles.addedWords : line.kind === "del" ? roles.removedWords : undefined;
+        let pieces: readonly CodePiece[];
+        if (isChange) {
+          pieces = [
+            { text: line.text[0]!, color: sign, bold: true },
+            ...diffCodePieces(theme, line.text.slice(1), activeFile, bodySpan, wordFill, colour, fill),
+          ];
+        } else if (line.kind === "context" && activeFile !== undefined && roles.hasSurfaces) {
+          pieces = diffCodePieces(theme, line.text, activeFile, undefined, undefined, colour, fill);
+        } else if (line.kind === "file") {
+          pieces = [{ text: line.text, color: toneColour(theme, "bright", fill), bold: true }];
+        } else {
+          pieces = [{ text: line.text }];
+        }
         return (
           <FilledRow key={k} theme={theme} fill={fill}>
-            {cells === 0 ? null : <Box flexShrink={0} width={cells}><Text color={toneColour(theme, "dim", fill)}>{lineNumbers(line, digits)}</Text></Box>}
-            <CodeText line={line.text} pieces={isSigned ? [{ text: line.text[0]!, color: sign, bold: true }, { text: line.text.slice(1) }] : [{ text: line.text }]} room={room - cells} wraps={codeLinesWrap(body)} color={colour} />
+            {cells === 0 ? null : <Box flexShrink={0} width={cells}><Text color={gutterColor} {...(rowBg === undefined ? {} : { backgroundColor: rowBg })}>{lineNumbers(line, digits)}</Text></Box>}
+            <CodeText line={line.text} pieces={pieces} room={room - cells} wraps={wraps} color={colour} {...(rowBg === undefined ? {} : { rowFill: rowBg })} />
           </FilledRow>
         );
       })}
@@ -310,9 +390,9 @@ function CodeBlock({ theme, info, body: written, whole, air }: WithTheme & { rea
   const language = guessLanguage(info);
   const lines = isDiffFence(info) ? undefined : highlightLines(body.length === 0 ? [""] : body, language);
   return (
-    <CodeCard theme={theme} file={codeFile(info)} isTight={air === 0}>
+    <CodeCard theme={theme} file={codeFile(info)} label={codeLanguageLabel(info)} isTight={air === 0}>
       {lines === undefined
-        ? <DiffLines theme={theme} body={body} room={room} />
+        ? <DiffLines theme={theme} info={info} body={body} room={room} />
         : lines.map((tokens, k) => <CodeLine key={k} theme={theme} line={body[k] ?? ""} tokens={tokens} isKnown={language !== "generic"} kinds={kindsOf(tokens)} room={room} wraps={wraps} />)}
     </CodeCard>
   );
@@ -435,9 +515,11 @@ export const Markdown = memo(function Markdown({ theme, text, columns, files, wh
     // ── Heading ────────────────────────────────────────────────────────
     const heading = line.match(HEADING_RE);
     if (heading) {
+      const level = heading[1]?.length ?? 1;
+      const tone: Tone = level <= 2 ? ANSWER_TONES.heading : level === 3 ? "text" : "muted";
       add((key) => (
         <Box key={key} width={page}>
-          {renderWithPictures(ink, heading[2] ?? "", page, (prose) => <Prose ink={ink} tone={ANSWER_TONES.heading} bold>{prose}</Prose>)}
+          {renderWithPictures(ink, heading[2] ?? "", page, (prose) => <Prose ink={ink} tone={tone} bold>{prose}</Prose>)}
         </Box>
       ));
       i += 1;

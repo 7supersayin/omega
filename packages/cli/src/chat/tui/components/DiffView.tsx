@@ -22,6 +22,7 @@ import { cells, count, countsInWords, plural } from "../step-words.js";
 import { writeTtyControlSequence } from "../terminal-input.js";
 import { clickedRow, CURSOR_REPORT_RE, type ClickTarget } from "../terminal-row.js";
 import type { WithTheme } from "../types.js";
+import { changedWords, spanInPiece, type Span } from "./changed-words.js";
 import { ChangedLine, Counts } from "./ChangedLine.js";
 import { ChoiceHint } from "./choice-hint.js";
 import { insideFrame, ListFrame, ListRow } from "./ListFrame.js";
@@ -257,6 +258,34 @@ function linesIn({ text }: ChangedFile): number {
   return from < 0 ? 1 : text.slice(from).trimEnd().split("\n").length - 1;
 }
 
+/** Changed-word spans mapped back onto wrapped {@link DiffRow} pieces. */
+function rowChangedSpans(rows: readonly DiffRow[]): readonly (Span | undefined)[] {
+  const logical: { text: string; readonly pieces: { readonly index: number; readonly offset: number; readonly length: number }[] }[] = [];
+  rows.forEach((row, index) => {
+    const isComparable = (row.kind === "add" || row.kind === "del") && row.isWholeFile !== true;
+    if (row.goesOn === true && logical.length > 0 && logical.at(-1)!.text !== "") {
+      const last = logical.at(-1)!;
+      last.pieces.push({ index, offset: last.text.length, length: row.text.length });
+      last.text += row.text;
+    } else {
+      logical.push({
+        text: isComparable ? row.text : "",
+        pieces: [{ index, offset: 0, length: row.text.length }],
+      });
+    }
+  });
+  const spans = changedWords(logical.map((entry) => entry.text));
+  const out: (Span | undefined)[] = rows.map(() => undefined);
+  logical.forEach((entry, at) => {
+    const span = spans[at];
+    if (span === undefined) return;
+    for (const piece of entry.pieces) {
+      out[piece.index] = spanInPiece(span, piece.offset, piece.length);
+    }
+  });
+  return out;
+}
+
 /** Changed lines with their numbers, as in the card in the chat. `width`: the one that the rows were made for. */
 export function DiffLines({
   theme,
@@ -271,6 +300,7 @@ export function DiffLines({
   /** The file that the first lines belong to; with several each begins with a row of its name. */
   readonly file?: string | undefined;
 }) {
+  const spans = rowChangedSpans(rows);
   let name = file;
   return rows.map((row, index) => {
     if (row.kind === "file") name = row.text;
@@ -283,6 +313,7 @@ export function DiffLines({
           text={row.text}
           width={width}
           file={name}
+          changed={spans[index]}
           {...(row.goesOn === true ? { goesOn: true } : {})}
           {...(row.isWholeFile === true ? { isWholeFile: true } : {})}
         />

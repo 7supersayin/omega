@@ -710,6 +710,34 @@ export function codeFile(info: string): string | undefined {
   return name === undefined ? undefined : cutToCells(name, 64);
 }
 
+const CODE_LANGUAGE_LABELS: Readonly<Record<string, string>> = {
+  js: "JavaScript", javascript: "JavaScript", mjs: "JavaScript", cjs: "JavaScript",
+  ts: "TypeScript", typescript: "TypeScript", mts: "TypeScript", cts: "TypeScript",
+  tsx: "TSX", jsx: "JSX",
+  py: "Python", python: "Python", python3: "Python",
+  sh: "Command", bash: "Command", zsh: "Command", shell: "Command", fish: "Command", console: "Command",
+  json: "JSON", jsonc: "JSON", json5: "JSON",
+  go: "Go", golang: "Go", rs: "Rust", rust: "Rust",
+  sql: "SQL", postgres: "SQL", postgresql: "SQL", sqlite: "SQL", mysql: "SQL",
+  html: "HTML", htm: "HTML", css: "CSS", scss: "SCSS", sass: "SCSS",
+  yaml: "YAML", yml: "YAML", toml: "TOML", md: "Markdown", markdown: "Markdown",
+  c: "C", cpp: "C++", "c++": "C++", cc: "C++", cxx: "C++", hpp: "C++",
+  cs: "C#", csharp: "C#", "c#": "C#",
+  java: "Java", kt: "Kotlin", kotlin: "Kotlin", swift: "Swift",
+  rb: "Ruby", ruby: "Ruby", php: "PHP", xml: "XML", svg: "XML",
+  graphql: "GraphQL", gql: "GraphQL",
+  dockerfile: "Dockerfile", docker: "Dockerfile", makefile: "Makefile", make: "Makefile",
+  lua: "Lua", zig: "Zig", elixir: "Elixir", ex: "Elixir", r: "R",
+};
+
+/** Readable label for a fenced code block language (`js` → `JavaScript`, `bash` → `Command`), when no file name stands above it. */
+export function codeLanguageLabel(info: string): string | undefined {
+  const raw = info.trim().split(/[\s{:]/u, 1)[0]?.toLowerCase() ?? "";
+  if (raw === "" || isDiffFence(raw)) return undefined;
+  if (/^python3(?:\.\d+)*$/u.test(raw)) return "Python";
+  return CODE_LANGUAGE_LABELS[raw];
+}
+
 const HEADING_LINE = /^\s{0,3}#{1,6}\s/u;
 /** Only the sign of a heading or of a point: without the blank behind it, it would be something else. */
 const ONLY_A_SIGN = /^\s*(?:#{1,6}|[-*+>]|\d+[.)])(?:\s+\[[ xX]\])?$/u;
@@ -1166,13 +1194,17 @@ export function layTable(source: ParsedTable, room: number, words?: PictureWords
   };
   const rows = [...rowsOf(table.headers, true)];
   let isTall = false;
+  let tallest = 1;
   table.rows.forEach((cells, index) => {
     const laid = rowsOf(cells, false);
+    if (laid.length > tallest) tallest = laid.length;
     // A row that goes over more lines has room round it, or nobody sees where the next one begins.
     if (index > 0 && (isTall || laid.length > 1)) rows.push({ isHead: false, pieces: [blanks(total())] });
     isTall = laid.length > 1;
     rows.push(...laid);
   });
+  // A multi-column table squeezed so thin that a cell wraps into 3+ rows reads much better as stacked entries.
+  if (folds && widths.length > 2 && tallest >= 3) return { rows: entriesOf(table, width), cells: undefined };
   return { rows, cells: total() };
 }
 
