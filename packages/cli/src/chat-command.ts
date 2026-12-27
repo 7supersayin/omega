@@ -1095,7 +1095,7 @@ async function runChatCommand(
   let activeElasticSessionId: string | undefined;
   let elasticVerifyNode: ReturnType<typeof createExecutionVerifier> | undefined;
   const memberToolBridge = createChatCommandMemberToolBridge(); memberToolBridge.delegateSociety.attachMoneyLimit(() => hardBudget.budgetUsd !== undefined); memberToolBridge.delegateSociety.attachModelPlace(() => isPatientLocalProvider(lineInnerProvider));
-  const swarm = new SwarmOfChat({ costOf: (usage) => priceChatTurn({ providerId: activeProviderId, usage, model, route: activeProvider.route }), limitUsd: () => hardBudget.budgetUsd }); swarm.hasMoneyLimit = () => memberToolBridge.delegateSociety.hasMoneyLimit();
+  const swarm = new SwarmOfChat({ costOf: (usage) => priceChatTurn({ providerId: activeProviderId, usage, model, route: activeProvider.route }), limitUsd: () => hardBudget.budgetUsd }); swarm.hasMoneyLimit = () => memberToolBridge.delegateSociety.hasMoneyLimit(); void import("./chat/team-copies-tidy.js").then(({ tidyCopies }) => tidyCopies(io.env ?? process.env)).catch(() => {});
   memberToolBridge.delegateSociety.attachSocietyStreamSink((event) => swarm.event(event));
   memberToolBridge.delegateSociety.attachTeamWatchSink((event) => swarm.watch(event));
   const laneReports = new LaneReports((event) => swarm.watch(event), () => tasksBehind()); let tasksBehind = (): Parameters<typeof LaneReports.prototype.began>[0][] => [];
@@ -1966,7 +1966,7 @@ async function runChatCommand(
       tools,
       sessionId,
       workspaceId: projectId,
-      ...(userId !== undefined ? { userId } : {}), ...(resolveSocietyMemberCopiesFromArgs(cfgArgs) ? { memberCopies: chatSocietyMemberCopyTools({ workspaceRoot, tools }) } : {}), writing: teamWriting({ workspaceRoot, tools, level: runtimePermissionMode, history: { undoStack: editUndoStack, redoStack: editRedoStack, reply: () => editReply }, ...(isTty && io.nobodyAnswers !== true ? { confirm: refusedTeamChanges.watch((request) => requestChatConfirmation(promptIo, isTty, request)) } : {}), say: (line) => { process.stderr.write(`\n${line}\n`); } }),
+      ...(userId !== undefined ? { userId } : {}), ...(resolveSocietyMemberCopiesFromArgs(cfgArgs) ? { memberCopies: chatSocietyMemberCopyTools({ workspaceRoot, tools }) } : {}), writing: teamWriting({ workspaceRoot, tools, places: swarm.places, level: runtimePermissionMode, history: { undoStack: editUndoStack, redoStack: editRedoStack, reply: () => editReply }, ...(isTty && io.nobodyAnswers !== true ? { confirm: refusedTeamChanges.watch((request) => requestChatConfirmation(promptIo, isTty, request)) } : {}), say: (line) => { process.stderr.write(`\n${line}\n`); } }),
     });
   };
   const goOnWith = (nextProvider: ModelProvider, nextModel: string | undefined): void => {

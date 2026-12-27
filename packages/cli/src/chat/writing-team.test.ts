@@ -77,6 +77,7 @@ it("changes nothing after a no, and says where the files are", async () => {
     next: expect.stringContaining("has not taken the files"),
   });
   expect(said).toEqual([
+    "They work in a copy. You see their changes before they come into your folder.",
     expect.stringMatching(
       /^Your folder is as it was\. .* kept in \.omega\/society-copies\/.*\/root\. Write "bring them in" to see them again\.$/u,
     ),
@@ -206,7 +207,7 @@ it("ends with the person's stop: no card, nothing in the folder", async () => {
   );
   expect(cards).toEqual([]);
   expect(files()).toEqual(["main.js"]);
-  expect(said.every((line) => line.startsWith("Stopped. "))).toBe(true);
+  expect(said.slice(1).every((line) => line.startsWith("Stopped. "))).toBe(true);
 });
 
 it("does not overwrite what the person changes while the agents work", async () => {

@@ -1,6 +1,6 @@
 import { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV } from "@omega/core";
 import { MOST_AT_ONCE, usuallyAtOnce } from "../../society/how-many-at-once.js";
-import { THEY_READ } from "../named-parts.js";
+import { theyRead } from "../named-parts.js";
 import type { AvailableToolNames } from "./types.js";
 
 /**
@@ -29,7 +29,7 @@ export function agentWorkInstructions(names: AvailableToolNames): readonly strin
         ? ", as set before the start"
         : `, more when the person asks for more (up to ${MOST_AT_ONCE.toLocaleString("en-US")}), fewer under a cost limit`) +
       "; the next ones begin as places get free, and all of them slow down by themselves while the provider refuses calls. " +
-      THEY_READ +
+      theyRead() +
       "Tell the person only numbers that the result gives: how many worked, and how many at the same time. " +
       `\`${OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV}=<n>\` before \`omega chat\` sets a fixed number at the same time. One agent ` +
       "that works while the chat goes on is `start_background_task`. Without a chat there is " +

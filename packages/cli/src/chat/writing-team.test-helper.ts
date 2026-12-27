@@ -88,6 +88,7 @@ export function chatIn(
   const cards: ChatConfirmRequest[] = [],
     said: string[] = [],
     told: string[] = [],
+    changed: unknown[] = [],
     offered = new Set<string>(),
     refusals: string[] = [];
   const undoStack: ChatEditDelta[] = [],
@@ -180,7 +181,10 @@ export function chatIn(
     tools: [],
   };
   const wiring = createDelegateSocietyWiring();
-  wiring.attachMemberToolResultSink(({ result }) => told.push(result.name));
+  wiring.attachMemberToolResultSink(({ result }) => {
+    told.push(result.name);
+    changed.push(result.content);
+  });
   wiring.attachMemberBinding({
     runtime,
     baseAgent,
@@ -216,6 +220,7 @@ export function chatIn(
     cards,
     said,
     told,
+    changed,
     offered,
     refusals,
     /** What the agents read back, one for each request. */

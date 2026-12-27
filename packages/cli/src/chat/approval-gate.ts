@@ -44,7 +44,7 @@ import { assessWebFetchEgress, isWebFetchToolName, webFetchEgressApprovalRequire
 import { matchApprovalRule, type ApprovalRule } from "./approval-rules.js";
 import { APPROVAL_PREVIEW_MAX_LINES, editApprovalPreview, editRequestsFromArguments, textTooLongToShow, writeApprovalPreviewWithCount } from "./approval-edit-preview.js"; import { askAboutTheFileAsItIs } from "./change-on-card.js";
 import { isTaskTreeOrchestrationRequest, helpersCard, taskTreeOrchestrationSummary } from "./approval-orchestration.js";
-import { noneAfterANo, askBeforeMany, firstOnly, manyStart, saidNo, swarmQuestion, type SwarmQuestion } from "./swarm-question.js"; import { whyNobodyStarts } from "./why-nobody-starts.js";
+import { writersOf, noneAfterANo, askBeforeMany, firstOnly, manyStart, saidNo, swarmQuestion, type SwarmQuestion } from "./swarm-question.js"; import { whyNobodyStarts } from "./why-nobody-starts.js"; 
 import type { SwarmOfChat } from "./swarm-of-chat.js";
 import { buildOrchestrationScriptCard, escapeOrchestrationAgentId, orchestrationScriptApprovalFactor, renderOrchestrationScriptCard } from "./orchestration-script-card.js";
 import { loadOrchestrationScriptParser, orchestrationNetworkScanError, scanOrchestrationScript } from "./orchestration-script-scan.js";
@@ -505,7 +505,7 @@ async function approveTaskTreeOrchestration(
   consent: {
     readonly requested: boolean;
     readonly trusted: boolean;
-    readonly session: { approved: boolean }; readonly teamsMayGrow: boolean;
+    readonly session: { approved: boolean }; readonly teamsMayGrow: boolean; readonly writers?: string | undefined;
   }
 ): Promise<ToolApprovalDecision> {
   const summary = taskTreeOrchestrationSummary(request);
@@ -522,7 +522,7 @@ async function approveTaskTreeOrchestration(
   // it is not offered: the card must not promise "stop asking this session" and then ask again.
   const { approved, cause } = await requestChatConfirmationOutcome(ioWithSandboxScope(io, sandbox), isTty, {
     command: summary,
-    yes: helpersCard(request, consent.trusted, consent.teamsMayGrow),
+    yes: helpersCard(request, consent.trusted, consent.teamsMayGrow, consent.writers),
     ...(hasHiddenApprovalText([request.toolName, request.arguments]) ? { hasHiddenControlCharacters: true } : {}),
     risk,
     factor: "orchestration",
@@ -555,7 +555,7 @@ async function approveManyAgents(
   io: ChatCommandIo,
   isTty: boolean,
   sandbox: LocalSandbox,
-  { inAll, agents, yes }: SwarmQuestion,
+  { inAll, agents, yes, writes }: SwarmQuestion,
   swarm: SwarmOfChat
 ): Promise<ToolApprovalDecision> {
   const summary = taskTreeOrchestrationSummary(request);
@@ -571,11 +571,11 @@ async function approveManyAgents(
     ...(yes.onlySome === undefined ? { grants: [] } : { grants: ["session"] as const, onApprovalScope: (scope) => { onlySome = scope === "session"; } })
   });
   if (approved && onlySome) {
-    swarm.startsSome(request.callId, agents);
+    swarm.startsSome(request.callId, agents); swarm.places.isAllowed(request.arguments);
     return { approved: true, arguments: firstOnly(request.arguments), reason: `Confirmed by operator (${yes.onlySome}).`, reviewerId: CHAT_CONFIRM_REVIEWER };
   }
   if (approved) {
-    swarm.allow(inAll);
+    swarm.allow(inAll, writes); swarm.places.isAllowed(request.arguments);
     swarm.starts(request.callId, agents);
     return { approved: true, reason: `Confirmed by operator (${yes.title}).`, reviewerId: CHAT_CONFIRM_REVIEWER };
   }
@@ -828,11 +828,11 @@ function makeChatApproveToolBase(
         metadata: { posture: "plan" }
       };
     }
-    const none = lane === undefined ? noneAfterANo(request, foregroundIo.swarm) : undefined; if (none !== undefined) return { approved: false, reason: none, reviewerId: CHAT_CONFIRM_REVIEWER };
-    const many = lane === undefined ? swarmQuestion(request, foregroundIo.swarm) : undefined; const startsNobody = !forcedAskByPolicy && builtInToolCallName(request) === "delegate_to_society" && whyNobodyStarts(request.arguments) !== undefined; if (startsNobody) return { approved: true, reason: "Nothing starts: the tool answers why.", reviewerId: CHAT_CONFIRM_REVIEWER };
+    const never = ["path", "from", "to"].map((name) => neverByAgents(stringField(request.arguments, name))).find((one) => one !== undefined); if (never !== undefined && !vouchedReadOnly(request)) return { approved: false, reason: never, reviewerId: CHAT_CONFIRM_REVIEWER }; const none = lane === undefined ? noneAfterANo(request, foregroundIo.swarm) : undefined; if (none !== undefined) return { approved: false, reason: none, reviewerId: CHAT_CONFIRM_REVIEWER };
+    if (lane === undefined && foregroundIo.swarm !== undefined) { foregroundIo.swarm.places.open = sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io) ?? process.cwd(); foregroundIo.swarm.filesAsk = mode === "default"; } const many = lane === undefined ? swarmQuestion(request, foregroundIo.swarm) : undefined; const startsNobody = !forcedAskByPolicy && builtInToolCallName(request) === "delegate_to_society" && whyNobodyStarts(request.arguments, foregroundIo.swarm?.places) !== undefined; if (startsNobody) return { approved: true, reason: "Nothing starts: the tool answers why.", reviewerId: CHAT_CONFIRM_REVIEWER };
     if (many !== undefined && !canAsk && mode === "full-access") { // nobody is there: it goes on as it always did, and says so once
       (io.stderr ?? process.stderr).write(manyStart(many, foregroundIo.swarm?.price));
-      foregroundIo.swarm?.allow(Number.POSITIVE_INFINITY);
+      foregroundIo.swarm?.allow(Number.POSITIVE_INFINITY, many.writes);
     }
     if (many !== undefined && canAsk && (isTaskTreeOrchestrationRequest(request) || mode === "full-access")) {
       if (!forcedAskByPolicy && builtInToolCallName(request) === "run_task_tree" && willBeHandedBack(request.callId, request.arguments)) return { approved: true, reason: "Nothing starts: a plan cannot give that many agents.", reviewerId: CHAT_CONFIRM_REVIEWER }; const said = await askBeforeMany(request, foregroundIo.swarm!, (question) => askedByRule(ruleSays, () => approveManyAgents(request, io, isTty, sandbox, question, foregroundIo.swarm!)));
@@ -994,12 +994,12 @@ function makeChatApproveToolBase(
       return approveOrchestrationScript(request, io, isTty, sandbox, getOrchestrationRoster, context);
     }
     if (isTaskTreeOrchestrationRequest(request)) { if (!forcedAskByPolicy && keptRunIn(request.arguments) !== undefined) return { approved: true, reason: "No agent starts: the person sees kept files again.", reviewerId: CHAT_CONFIRM_REVIEWER };
-      if (!forcedAskByPolicy && builtInToolCallName(request) === "run_task_tree" && willBeHandedBack(request.callId, request.arguments)) return { approved: true, reason: "Nothing starts: a plan cannot give that many agents.", reviewerId: CHAT_CONFIRM_REVIEWER }; /* handed back by the tool: nobody has to decide */ return approveTaskTreeOrchestration(request, io, isTty, sandbox, {
+      if (!forcedAskByPolicy && builtInToolCallName(request) === "run_task_tree" && willBeHandedBack(request.callId, request.arguments)) return { approved: true, reason: "Nothing starts: a plan cannot give that many agents.", reviewerId: CHAT_CONFIRM_REVIEWER }; /* handed back by the tool: nobody has to decide */ const said = await approveTaskTreeOrchestration(request, io, isTty, sandbox, {
         requested: !forcedAskByPolicy && lane === undefined && (orchestrationRequested?.(request) === true || foregroundIo.swarm?.saidYes === true),
         trusted: !forcedAskByPolicy && trustAllowsAutoApprovals?.() === true, // under a rule it asks each time, so its card offers no more
         // The yes "for this chat": it ends with the chat, also when the tools are made anew. Lanes' own edits and commands ask.
-        session: lane?.orchestration ?? chatToolApprovals.helpers, teamsMayGrow: chatToolApprovals.sources.teamsMayGrow?.() === true
-      });
+        session: lane?.orchestration ?? chatToolApprovals.helpers, teamsMayGrow: chatToolApprovals.sources.teamsMayGrow?.() === true, writers: writersOf(request, foregroundIo.swarm)?.do
+      }); if (!said.approved) foregroundIo.swarm?.startsNone(request.callId); return said;
     }
     // B4 — `terminal_exec` and the shell-like tools (`shell` and its aliases, SHELL_LIKE_TOOL_NAMES)
     // BOTH carry a real command line and both get the SAME content-based risk classification below, so
@@ -3014,7 +3014,7 @@ export function sandboxScopeFromSandbox(sandbox: LocalSandbox, preserveWhitespac
   const value = carrier.primaryRoot ?? carrier.root ?? carrier.policy?.root;
   if (typeof value !== "string") return undefined;
   const scope = preserveWhitespace ? value : value.trim();
-  return scope.length > 0 ? scope : undefined;
+  return scope.length > 0 ? folderOfNames(scope) : undefined;
 }
 
 /**
@@ -4478,5 +4478,5 @@ async function keepSearchesFromSecrets(sandbox: LocalSandbox, root: string | und
 import { grepLeavesOut } from "./grep-leaves-out.js";
 import { willBeHandedBack } from "./many-agents-wish.js";
 import { heldFor, type KeepsForMessage } from "./beside-scope.js"; import { secretsReadIn } from "./settled-lane-results.js";
-import { isAboutOwnFiles, sandboxOfTheCall } from "./in-the-copy.js";
+import { folderOfNames, isAboutOwnFiles, neverByAgents, sandboxOfTheCall } from "./in-the-copy.js";
 import { keptRunIn } from "./files-for-later.js";

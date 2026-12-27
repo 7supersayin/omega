@@ -1,5 +1,4 @@
 import { partGoals } from "./delegate-parts.js";
-import { AGENTS_WRITE } from "./named-parts.js";
 import { builtInToolCallName, type JsonObject, type ToolApprovalRequest } from "@omega/core";
 import { ownField } from "../own-fields.js";
 import { OMEGA_TASK_TREE_ORGANISM_ENTRYPOINT_TOOLS } from "./task-tree-core-catalog.js";
@@ -146,7 +145,7 @@ export function taskTreeOrchestrationSummary(request: ToolApprovalRequest): stri
 const GOES_ON: ReadonlySet<string> = new Set(["drive_task_tree", "advance_task_tree", "continue_task_tree"]);
 
 /** The card when nobody asked for helpers. `forTheChat`: a yes for the whole chat can be given here. */
-export function helpersCard(request: ToolApprovalRequest, forTheChat: boolean, /** An agent of a team may start a team of its own. */ mayGrow = false): CardYes {
+export function helpersCard(request: ToolApprovalRequest, forTheChat: boolean, /** An agent of a team may start a team of its own. */ mayGrow = false, /** What they do when they write files. */ writers?: string): CardYes {
   // The number stands here only when no more than that can start: a team whose parts this call names, one agent for each. Any other plan is made later, or grows.
   const named = builtInToolCallName(request) === "delegate_to_society" && !mayGrow ? ownField(request.arguments, "children") : undefined;
   const count = Array.isArray(named) ? named.length : 0;
@@ -157,7 +156,8 @@ export function helpersCard(request: ToolApprovalRequest, forTheChat: boolean, /
     title: goesOn ? `go on with ${part === undefined ? "the next parts" : `the part "${clipAtWord(part, 40)}"`} of its plan` : `let ${agents} work on this`,
     ...(goesOn ? { isSaid: true as const, ...(besides === "" ? {} : { fields: besides }) } : {}),
     about: "task",
-    because: AGENTS_WRITE ? "agents cost more than Omega alone" : "agents cost more than Omega alone. Here, in your home folder, they only read: open a project folder and they can build",
+    because: "agents cost more than Omega alone",
+    ...(writers === undefined ? {} : { warns: writers }),
     inBothChats: true as const,
     ...(forTheChat
       ? {

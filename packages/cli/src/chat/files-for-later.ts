@@ -14,7 +14,9 @@ import {
   type SocietyMemberCopiesStart,
   SOCIETY_COPIES_DIRECTORY,
 } from "../society/member-copies.js";
+import { notes } from "./copies-noted.js";
 import { omegaWrote } from "./request-lines.js";
+import { isHomeFolder } from "./team-folder.js";
 
 const PROTOCOL = "omega-kept-files/v1";
 /** What the folder held when the copy was made: large, and read only to bring files in. */
@@ -29,6 +31,8 @@ const MOST_TOLD = 3;
 
 export interface KeptRun {
   readonly run: string;
+  /** The folder that the files belong into. */
+  readonly folder: string;
   readonly files: number;
   /** When its agents began, in milliseconds. */
   readonly at: number;
@@ -124,7 +128,11 @@ function readState(
   return { at, ...(isCount(pid) ? { pid } : {}), ...(isCount(files) ? { files } : {}) };
 }
 
-function isAlive(pid: number): boolean {
+/** The files of this run wait for the person. */
+export const isKept = (runDirectory: string): boolean =>
+  (readState(runDirectory)?.files ?? 0) > 0;
+
+export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -151,7 +159,15 @@ export function filesMade(runDirectory: string): readonly string[] {
 
 /** The runs whose files wait for the person, the newest first. */
 export function keptRuns(workspaceRoot: string): readonly KeptRun[] {
-  const copies = path.join(workspaceRoot, SOCIETY_COPIES_DIRECTORY);
+  // In the home folder a team works in a folder below it (team-folder.ts).
+  if (!isHomeFolder(workspaceRoot)) return keptIn(workspaceRoot);
+  return [...new Set(notes().map(({ folder }) => folder))]
+    .flatMap(keptIn)
+    .sort((a, b) => (a.run < b.run ? 1 : -1));
+}
+
+function keptIn(folder: string): readonly KeptRun[] {
+  const copies = path.join(folder, SOCIETY_COPIES_DIRECTORY);
   let names: string[];
   try {
     names = readdirSync(copies).filter((name) => RUN_NAME.test(name));
@@ -171,7 +187,7 @@ export function keptRuns(workspaceRoot: string): readonly KeptRun[] {
       if (files === undefined && pid !== undefined && pid !== process.pid && isAlive(pid))
         return [];
       const made = files ?? filesMade(directory).length;
-      return made === 0 ? [] : [{ run, files: made, at }];
+      return made === 0 ? [] : [{ run, folder, files: made, at }];
     });
 }
 
@@ -186,8 +202,8 @@ export function keptForModel(workspaceRoot: string | undefined): string {
     [
       "Finished files of agents that are kept and NOT in the folder, because the person has not taken them yet:",
       ...kept.map(
-        ({ run, files, at }) =>
-          `- ${filesOf(files)}, made ${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC: bringIn "${run}"`,
+        ({ run, folder, files, at }) =>
+          `- ${filesOf(files)}${folder === workspaceRoot || workspaceRoot === undefined ? "" : ` for ${JSON.stringify(path.relative(workspaceRoot, folder))}`}, made ${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC: bringIn "${run}"`,
       ),
       "When the person wants them, call delegate_to_society with only `bringIn`: they see these files again and no agent starts. They are not lost, and nobody has to make them again. Say nothing of them unless it matters for the message.",
     ].join("\n"),
@@ -199,7 +215,13 @@ export function keptForPerson(workspaceRoot: string): string | undefined {
   const [newest, ...others] = keptRuns(workspaceRoot);
   if (newest === undefined) return undefined;
   const all = [newest, ...others].reduce((sum, { files }) => sum + files, 0);
-  return `${filesOf(all)} of agents ${all === 1 ? "is" : "are"} finished and not in this folder yet. ${BRING_THEM_IN}`;
+  const isHere = newest.folder === workspaceRoot;
+  const place = isHere
+    ? "this folder"
+    : others.every(({ folder }) => folder === newest.folder)
+      ? `~/${path.relative(workspaceRoot, newest.folder).split(path.sep).join("/")}`
+      : "their folders";
+  return `${filesOf(all)} of agents ${all === 1 ? "is" : "are"} finished and not in ${place} yet. ${BRING_THEM_IN}`;
 }
 
 /** The way back, in the words that the person can write. */
@@ -212,13 +234,15 @@ export function startOfKept(
 ):
   | {
       readonly runId: string;
+      readonly folder: string;
       readonly start: SocietyMemberCopiesStart;
       /** The folders that the copy links, by name. */
       readonly linkedNames: readonly string[];
     }
   | undefined {
-  if (!keptRuns(workspaceRoot).some((one) => one.run === run)) return undefined;
-  const runDirectory = path.join(workspaceRoot, SOCIETY_COPIES_DIRECTORY, run);
+  const folder = keptRuns(workspaceRoot).find((one) => one.run === run)?.folder;
+  if (folder === undefined) return undefined;
+  const runDirectory = path.join(folder, SOCIETY_COPIES_DIRECTORY, run);
   const saved = read(path.join(runDirectory, START));
   if (!isObject(saved) || ownField(saved, "protocol") !== PROTOCOL) return undefined;
   const entries = entriesIn(ownField(saved, "entries"));
@@ -230,9 +254,10 @@ export function startOfKept(
   if (linkedNames.some((name) => String(name).includes("/"))) return undefined;
   return {
     runId: run,
+    folder,
     linkedNames: linkedNames as string[],
     start: {
-      snapshot: { root: path.resolve(workspaceRoot), entries, skipped },
+      snapshot: { root: path.resolve(folder), entries, skipped },
       staging: { path: path.join(runDirectory, "root"), given },
     },
   };

@@ -257,6 +257,62 @@ describe("before many agents start", () => {
     expect(strange.cards).toHaveLength(2);
   });
 
+  it("a yes to agents that read is none to agents that write, and one to those holds for both", async () => {
+    // Also at the level that rarely asks. `asks`: how many cards the call brought.
+    const { gate, cards, swarm } = chat("full-access");
+    const asks = async (count: number, files: boolean): Promise<number> => {
+      swarm.messageBegan("go on with many agents");
+      const before = cards.length;
+      const given = teamOf(count);
+      const children = (given.arguments["children"] as JsonObject[]).map((part, at) => ({
+        ...part,
+        ...(files ? { files: [`src/part${at}.js`] } : {}),
+      }));
+      await gate({ ...given, arguments: { ...given.arguments, children } }, {} as never);
+      return cards.length - before;
+    };
+    expect(await asks(12, false)).toBe(1);
+    expect(await asks(12, false)).toBe(0);
+    expect(await asks(12, true)).toBe(1);
+    expect(cards.at(-1)?.yes?.warns).toBe("They write straight into your folder.");
+    expect([await asks(12, true), await asks(11, true)]).toEqual([0, 0]);
+    expect(await asks(20, true)).toBe(1);
+    expect(await asks(20, false)).toBe(0);
+  });
+
+  it("a no holds until the person writes again, also when Omega goes on by itself", async () => {
+    const { gate, cards, swarm } = chat("full-access", { yes: false });
+    expect(await gate(teamOf(200), {} as never)).toMatchObject({ approved: false });
+    // A swarm has ended, and Omega takes a turn of its own.
+    swarm.messageBegan("");
+    expect(await gate(teamOf(4), {} as never)).toMatchObject({ approved: false });
+    expect(cards).toHaveLength(1);
+    swarm.messageBegan("use three");
+    expect(await gate(teamOf(3), {} as never)).toMatchObject({ approved: true });
+  });
+
+  it("ten without a question are ten for the message of the person, over all turns that Omega takes for it", async () => {
+    const { gate, cards, swarm } = chat("full-access");
+    await gate(teamOf(6), {} as never);
+    expect(cards).toHaveLength(0);
+    swarm.messageBegan("");
+    expect(swarm.withMore(0)).toBe(6);
+    await gate(teamOf(6), {} as never);
+    expect(cards).toHaveLength(1);
+    swarm.messageBegan("go on");
+    expect(swarm.withMore(0)).toBe(0);
+  });
+
+  it("agents that a small card refused are not counted", async () => {
+    const { gate, cards } = chat("default", { asked: false, yes: false });
+    await gate(teamOf(3), {} as never);
+    await gate(teamOf(200), {} as never);
+    expect(cards.map(({ yes }) => yes?.title)).toEqual([
+      "let 3 agents work on this",
+      expect.stringMatching(/^start 200 agents for this/u),
+    ]);
+  });
+
   it("agents in the background count one by one", async () => {
     const { gate, cards } = chat("full-access");
     // As the tool itself is made: it has no built-in identity.

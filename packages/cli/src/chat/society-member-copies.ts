@@ -44,14 +44,16 @@ export function teamWriting(input: {
   readonly wrap?: (sandbox: Sandbox) => Sandbox;
   readonly level: () => ChatPermissionMode;
   readonly history: Parameters<typeof noteFilesThatCome>[0];
+  readonly places?: TeamWriting["places"];
   readonly confirm?: TeamWriting["confirm"];
   readonly say?: TeamWriting["say"];
 }): TeamWriting {
-  const { workspaceRoot, tools, wrap, level, history, confirm, say } = input;
+  const { workspaceRoot, tools, wrap, level, history, places, confirm, say } = input;
   return {
     copyTools: chatSocietyMemberCopyTools({ workspaceRoot, tools, ...(wrap !== undefined ? { wrap } : {}) }),
     edits: () => (level() === "plan" ? "refused" : level() === "default" ? "asked" : "allowed"),
     keepForUndo: (files) => noteFilesThatCome(history, workspaceRoot, files),
+    ...(places !== undefined ? { places } : {}),
     ...(confirm !== undefined ? { confirm } : {}),
     ...(say !== undefined ? { say } : {}),
   };

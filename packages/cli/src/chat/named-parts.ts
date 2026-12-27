@@ -3,8 +3,6 @@
  * an id, a role, a scope and a criterion each are more than ten thousand words, and nobody works while they are written.
  * What is missing is filled in here, before the plan is checked, and the answers come back under the names of their parts.
  */
-import { realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import {
   societyCriterionIsMachineCheckable,
   type JsonObject,
@@ -20,29 +18,20 @@ import {
   type TeamToSeat,
 } from "../society/how-many-at-once.js";
 import { omegaWrote } from "./request-lines.js";
+import { isHomeFolder } from "./team-folder.js";
 
-/**
- * Whether a part that names `files` gets a copy of the folder and writes them. Until then such a part is not started, and
- * the model hears why ({@link cannotWriteYet}).
- */
-export const AGENTS_WRITE: boolean = !isTheHomeFolder();
-
-/** In the home folder agents only read: a copy of it would have to hold everything that a person owns. */
-function isTheHomeFolder(): boolean {
-  try {
-    return realpathSync(process.cwd()) === realpathSync(homedir());
-  } catch {
-    return false;
-  }
-}
 
 /** What the agents of a team may do, for the model: in the description of the tool and in the facts about agents. */
-export const THEY_READ =
+export const theyRead = (): string =>
   "They read files, search the folder and the web, compare and answer" +
-  (AGENTS_WRITE
-    ? ". A part that names `files` writes them: all at the same time, no file in two parts, and the person says yes once to " +
-      "all files at the end; then you connect the parts, run the tests and repair. "
-    : "; they change no files and run no commands, so what has to be written you write yourself from their answers. ");
+  ". A part that names `files` writes them: all at the same time, no file in two parts, and the person says yes once to " +
+  "all files at the end; then you connect the parts, run the tests and repair. " +
+  // A copy of the home folder would have to hold everything that a person owns (team-folder.ts).
+  (isHomeFolder()
+    ? "The open folder is the person's home folder, and agents never write in it: they work in one folder below it. Name it, in " +
+      "`folder` one that is there and that the person means, or in `newFolder` a new one after the work, such as `space-game`. " +
+      "`files` are paths from the top of that folder, and you work on in it afterwards. "
+    : "");
 
 const isObject = (value: unknown): value is JsonObject =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -64,6 +53,20 @@ const PART_FIELDS: Readonly<Record<string, string>> = {
     'Leave it out, or the word "exactly" and the words in quotes that must stand in the answer.',
 };
 
+/** Only for a chat that was started in the home folder. */
+const FOLDER_FIELDS: JsonObject = {
+  folder: {
+    type: "string",
+    description:
+      "For agents that write: the folder below the home folder that is there already and that the person means, such as `work/shop`.",
+  },
+  newFolder: {
+    type: "string",
+    description:
+      "For agents that write, when the work is new: the name of a new folder for it, two or three words after what is made, such as `space-game`.",
+  },
+};
+
 /** The schema of the call with parts that need nothing but their goal, and with the number of agents at the same time. */
 export function schemaOfParts(
   schema: ToolDefinition["inputSchema"],
@@ -77,9 +80,8 @@ export function schemaOfParts(
   const files: JsonObject = {
     type: "array",
     items: { type: "string", minLength: 1 },
-    description: AGENTS_WRITE
-      ? "The files that this agent writes, and no other one. Without it the agent only reads."
-      : "Leave it out: agents of a team cannot write files yet.",
+    description:
+      "The files that this agent writes, and no other one. Without it the agent only reads.",
   };
   const described = Object.fromEntries(
     Object.entries(fields).map(([name, field]) => [
@@ -105,6 +107,7 @@ export function schemaOfParts(
         minimum: 1,
         description: `The number of agents that the person named (200 for "use 200 agents"); up to ${MOST_AT_ONCE} of them then work at the same time. Without one leave it out.`,
       },
+      ...(isHomeFolder() ? FOLDER_FIELDS : {}),
       name: {
         type: "string",
         maxLength: 60,
@@ -196,20 +199,7 @@ const filesOf = (part: JsonObject): string[] => {
 /** Whether an agent of this call writes files. */
 export function agentsWrite(given: JsonObject): boolean {
   const parts = ownField(given, "children");
-  return AGENTS_WRITE && Array.isArray(parts) && parts.some((part) => isObject(part) && filesOf(part).length > 0);
-}
-
-/** Why nothing is started: parts are to write files, and no agent of a team can. Undefined when none is. */
-export function cannotWriteYet(given: JsonObject): string | undefined {
-  const parts = ownField(given, "children");
-  const writers = (Array.isArray(parts) ? parts : []).filter(
-    (part) => isObject(part) && filesOf(part).length > 0,
-  ).length;
-  if (AGENTS_WRITE || writers === 0) return undefined;
-  return (
-    `Nothing was started. ${writers} of the ${(parts as readonly unknown[]).length} parts name files to write, and agents of a team ` +
-    "cannot write yet. Give each part something to read, compare or work out, without `files`, and write the files yourself."
-  );
+  return Array.isArray(parts) && parts.some((part) => isObject(part) && filesOf(part).length > 0);
 }
 
 /** What a helper reads above its own part: a short goal says little without what all the parts are for. */
@@ -276,12 +266,12 @@ export function withoutGoodLists(result: JsonValue): JsonValue {
 }
 
 /** Behind the first words of the tool's description: when to use it, and how the parts are named. */
-export const MANY_AGENTS_IN_WORDS =
+export const manyAgentsInWords = (): string =>
   "When the person asks for a number of agents, for as many as possible, for a swarm, " +
   "or names the things to look at, name one part for each agent in `children`. Only `goal` is needed, one short line; what all of " +
   "them have to know stands once in `task`. " +
   `Each part gets an agent of its own. ${USUAL_AT_ONCE} work at the same time, up to ${MOST_AT_ONCE} with \`atOnce\`: the number the person named. The next ones begin as places ` +
-  `get free. ${THEY_READ}When the work has ` +
+  `get free. ${theyRead()}When the work has ` +
   "fewer real parts than agents were asked for, name the parts it has and tell the person the number. Small work, and steps that wait " +
   "for each other, you do yourself. Without `children` two to five parts are thought up first, which takes longer. The " +
   "result holds the answer of each part. ";

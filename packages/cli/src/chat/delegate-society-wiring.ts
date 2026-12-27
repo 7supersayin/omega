@@ -39,9 +39,9 @@ import {
   type ToolDefinition,
   type ToolExecutionContext,
 } from "@omega/core";
-import { MANY_AGENTS_IN_WORDS, MOST_WHO_ASK_EACH_OTHER } from "./named-parts.js";
+import { manyAgentsInWords, MOST_WHO_ASK_EACH_OTHER } from "./named-parts.js";
 import { atOnceSetOrFew, howManyAtOnce } from "../society/how-many-at-once.js";
-import { AGENTS_WRITE, answersByPart, askedAtOnce, cannotWriteYet, schemaOfParts, whatItIsFor, withoutGoodLists, withWholeParts } from "./named-parts.js";
+import { answersByPart, askedAtOnce, schemaOfParts, whatItIsFor, withoutGoodLists, withWholeParts } from "./named-parts.js";
 import type { SocietyEvent, SocietyTree } from "../society/contract.js";
 import { isConversationalTurn } from "../society/engagement-gate.js";
 import { createSocietyTreeFold } from "../society/fold-tree.js";
@@ -144,9 +144,9 @@ function withTask(input: JsonObject): JsonObject {
 }
 
 /** With a task alone the team is thought up by the model first: its roles, then a plan. That takes a minute. */
-const NAME_THE_PARTS =
+const nameTheParts = (): string =>
   "Many agents side by side: 5, 200 or 2,000. " +
-  MANY_AGENTS_IN_WORDS;
+  manyAgentsInWords();
 /** No limit a person meets: a call with more parts than this is a mistake. Those beyond the width wait for a free place. */
 const PARTS_AT_MOST = 10_000;
 
@@ -421,7 +421,7 @@ export function createCooperativeDelegateSocietyTool(
   // when the operator asked for a team) instead of the generic tool card: the tool asks at the default
   // threshold (risk "high"), and its members' own tool calls still reach the same gate.
   const identity: ToolDefinition = {
-    ...engineIdentity, description: STARTS_AGENTS + NAME_THE_PARTS + (AGENTS_WRITE ? PARTS_THAT_WRITE : ""), inputSchema: withKeptFiles(schemaOfParts(withoutTask(engineIdentity.inputSchema))),
+    ...engineIdentity, description: STARTS_AGENTS + nameTheParts() + PARTS_THAT_WRITE, inputSchema: withKeptFiles(schemaOfParts(withoutTask(engineIdentity.inputSchema))),
     annotations: withBuiltInToolIdentity("delegate_to_society", {
       ...engineIdentity.annotations,
       provenance: { kind: "local", source: DELEGATE_SOCIETY_TOOL_PROVENANCE_SOURCE },
@@ -430,7 +430,7 @@ export function createCooperativeDelegateSocietyTool(
   const tool: ToolDefinition = {
     ...identity,
     async execute(given, context) {
-      const kept = await bringKeptFilesIn(given, insideBackgroundLane() ? undefined : options.wiring?.memberBinding()?.writing); if (kept !== undefined) return kept; const nobody = whyNobodyStarts(given); if (nobody !== undefined) return { ok: false, error: nobody }; let input = withWholeParts(withTask(withNamedFiles(given))); const isFor = whatItIsFor(given), answers = new Map<string, string>();
+      const kept = await bringKeptFilesIn(given, insideBackgroundLane() ? undefined : options.wiring?.memberBinding()?.writing); if (kept !== undefined) return kept; const nobody = whyNobodyStarts(given, options.wiring?.memberBinding()?.writing?.places); if (nobody !== undefined) return { ok: false, error: nobody }; let input = withWholeParts(withTask(withNamedFiles(given))); const isFor = whatItIsFor(given), answers = new Map<string, string>();
       if (insideBackgroundLane()) {
         return {
           ok: false,
@@ -473,7 +473,7 @@ export function createCooperativeDelegateSocietyTool(
         parts,
         wiring?.hasMoneyLimit() === true || spendBudgetLedgerForProvider(options.provider) !== undefined, process.env, askedAtOnce(given), wiring?.isOnThisComputer?.() === true,
       ));
-      const writing = await startWritingTeam(input, (delegationLevel.getStore() ?? 0) > 0 ? undefined : wiring?.memberBinding()?.writing); if (writing !== undefined && "refused" in writing) return writing.refused; if (writing !== undefined) input = writing.input; const termination = timeForParts(options.termination, Math.max(Math.ceil(parts / width), longestWait(input)));
+      const writing = await startWritingTeam(input, (delegationLevel.getStore() ?? 0) > 0 ? undefined : wiring?.memberBinding()?.writing, given); if (writing !== undefined && "refused" in writing) return writing.refused; if (writing !== undefined) input = writing.input; const termination = timeForParts(options.termination, Math.max(Math.ceil(parts / width), longestWait(input)));
       const helperLimitMs = termination?.perSubtaskMs, teamLimitMs = termination?.maxWallClockMs;
       const tellParts = partsTeller(watch, input); const teamOver = announceTeam(watch, { kind: "forming", at: Date.now(), talk: true, atOnce: width, ...(helperLimitMs !== undefined ? { helperLimitMs } : {}), ...(teamLimitMs !== undefined ? { teamLimitMs } : {}) });
       const starts = createTeamStarts(); const hands = wiring?.controls.begin();

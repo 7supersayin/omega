@@ -19,7 +19,7 @@
  * - The numbers in the answer come from the disk, not from what the agents say.
  */
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
-import { lstat, rm } from "node:fs/promises";
+import { lstat, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import type {
   JsonObject,
@@ -43,6 +43,7 @@ import type {
   SocietyMemberToolEvent,
 } from "../society/tool-member-runner.js";
 import { textTooLongToShow, writeApprovalPreviewWithCount } from "./approval-edit-preview.js";
+import { leaveNothingEmpty, noteCopies } from "./copies-noted.js";
 import { NO_GIT_FETCH, NO_GIT_PROGRAMS } from "./git-programs.js";
 import {
   asTheChat,
@@ -50,6 +51,7 @@ import {
   fromTheTop,
   inTheCopy,
   leadsToTheSame,
+  neverByAgents,
   plainName,
   realNameIn,
 } from "./in-the-copy.js";
@@ -64,8 +66,11 @@ import {
   noteTaken,
   startOfKept,
 } from "./files-for-later.js";
+import { placeOnDisk } from "./looking-commands.js";
+import { ensureOmegaDirGitignore } from "./omega-dir-gitignore.js";
 import { isReadBeforeYes } from "./read-before-yes.js";
 import { protectedFileRefusal } from "./refused-anyway.js";
+import { type TeamFolder, TeamPlaces, whatTheyDo } from "./team-folder.js";
 import { stringifyTerminalSafeJson } from "./terminal-text-sanitizer.js";
 import { isInVain, NOT_WRITTEN } from "./tui/team-words.js";
 import type { ChatConfirmRequest } from "./types.js";
@@ -75,6 +80,8 @@ import { countLines } from "./utils.js";
 export interface TeamWriting {
   /** The chat's file tools and how a sandbox around the copy is made. */
   readonly copyTools: SocietyMemberCopyTools;
+  /** The folders that agents write in when the open folder is the home folder. */
+  readonly places?: TeamPlaces;
   /** What an edit does in this chat now: it is refused (plan mode), asks the person, or runs. */
   readonly edits: () => "refused" | "asked" | "allowed";
   /** Shows the card with all files. Absent: nobody can answer. */
@@ -422,10 +429,12 @@ const messageOf = (error: unknown): string =>
 
 /** Makes the copy for a team that writes; undefined when no part of this call writes. */
 export async function startWritingTeam(
-  given: JsonObject,
+  asked: JsonObject,
   writing: TeamWriting | undefined,
+  /** The call as the model wrote it: by it the question before the start named the folder. */
+  asWritten: JsonObject = asked,
 ): Promise<WritingTeam | NotStarted | undefined> {
-  if (!asksForWriters(given, writing?.copyTools.workspaceRoot ?? process.cwd())) return undefined;
+  if (!asksForWriters(asked, writing?.copyTools.workspaceRoot ?? process.cwd())) return undefined;
   if (writing === undefined) {
     return notStarted(
       "Agents that write cannot be started from here. Write the files yourself, or start parts that only read (without `files`).",
@@ -438,13 +447,27 @@ export async function startWritingTeam(
     );
   }
   if (edits === "asked" && writing.confirm === undefined) return notStarted(NOBODY_ANSWERS);
-  const { copyTools } = writing;
-  const folder = copyTools.workspaceRoot;
+  const open = writing.copyTools.workspaceRoot;
+  const places = writing.places ?? new TeamPlaces();
+  places.open = open;
+  const place = places.of(asWritten);
+  if (place !== undefined && "why" in place) return notStarted(place.why);
+  if (place?.isKnown === false) {
+    return notStarted(
+      `~/${place.name} is a folder of the person that they did not name, and nobody could ask them about it. Ask whether the agents may write there, or name a new folder in \`newFolder\`.`,
+    );
+  }
+  const folder = place?.folder ?? open;
+  const copyTools = { ...writing.copyTools, workspaceRoot: folder };
+  const given = place === undefined ? asked : namedFromItsTop(asked, place);
   const parts = partsOf(given, folder);
   const collision = whyPartsCollide(parts, folder);
   if (collision !== undefined) return notStarted(collision);
   let copies: SocietyMemberCopiesRun;
+  const made = { isNewFolder: !existsSync(folder), isNewState: !existsSync(path.join(folder, ".omega")) };
+  let isOver = (): void => {};
   try {
+    if (place !== undefined) await makeFolder(place, open);
     const linkedNames = await foldersGitIgnores(folder, parts);
     copies = await startSocietyMemberCopies({
       workspaceRoot: folder,
@@ -454,15 +477,24 @@ export async function startWritingTeam(
     const closed = await closedFiles(parts, copies, copyTools);
     if (closed !== undefined) {
       await rm(copies.runDirectory, { recursive: true, force: true });
+      if (place !== undefined) leaveNothingEmpty({ folder, ...made });
       return notStarted(closed);
     }
     noteBegin(copies, linkedNames);
+    if (place !== undefined) isOver = noteCopies({ runDirectory: copies.runDirectory, folder, ...made });
   } catch (error) {
+    if (place !== undefined) leaveNothingEmpty({ folder, ...made });
     return notStarted(
       `The agents write into a copy of the folder first, and it could not be made: ${messageOf(error)}. Nothing has changed. Write the files yourself, or work in a smaller folder.`,
     );
   }
-  const copy: CopyOfFolder = { root: copies.stagingRoot, folder };
+  if (place !== undefined) places.worksIn(place);
+  if (!places.wasShown(asWritten)) writing.say?.(whatTheyDo(place, edits === "asked"));
+  const copy: CopyOfFolder = {
+    root: copies.stagingRoot,
+    folder,
+    ...(place === undefined ? {} : { name: place.name }),
+  };
   const work = inTheCopy(copy);
   const byId = new Map(parts.map((part) => [part.id, part]));
   const owners = new Owners(parts.filter(isWriter), copies.stagingRoot);
@@ -608,11 +640,16 @@ export async function startWritingTeam(
     },
     settle: async (answer, stopped, tell) => {
       const came = await bringTheFilesIn(copies, writing, {
+        name: place?.name,
         stopped,
         whose: (file) => owners.other(file, NOBODY)?.id,
         arrived: work.arrived,
       });
-      for (const { file, event } of held) if (came.arrived.has(file)) tell?.(event);
+      isOver();
+      places.isOver(asWritten);
+      for (const { file, event } of held)
+        if (came.arrived.has(file))
+          tell?.(place === undefined ? event : withNames(event, (one) => `${place.name}/${one}`));
       const undone = parts.flatMap(({ id }) => {
         const why = ended.has(id) ? ended.get(id) : STOPPED;
         return why === undefined ? [] : [{ part: id, why }];
@@ -720,16 +757,20 @@ async function bringTheFilesIn(
   copies: SocietyMemberCopiesRun,
   writing: TeamWriting,
   {
+    name,
     stopped = false,
     whose = () => undefined,
     arrived: runWhatWaited,
   }: {
+    /** The folder from the open one, when it is not that one itself. */
+    readonly name?: string | undefined;
     readonly stopped?: boolean;
     readonly whose?: (file: string) => string | undefined;
     readonly arrived?: (files: ReadonlySet<string>) => Promise<void>;
   },
 ): Promise<Arrival> {
   const folder = copies.workspaceRoot;
+  const asOpened = (file: string): string => (name === undefined ? file : `${name}/${file}`);
   // As the person has set it now: they can have changed it while the agents worked.
   const edits = writing.edits();
   const confirm =
@@ -745,8 +786,10 @@ async function bringTheFilesIn(
       reports: [],
       card: (facts) => {
         const { added, changed, removed } = facts.diff;
-        noteForUndo = writing.keepForUndo?.([...added, ...changed, ...removed].map(bareName));
-        return cardForAllFiles(facts, copies);
+        noteForUndo = writing.keepForUndo?.(
+          [...added, ...changed, ...removed].map((file) => asOpened(bareName(file))),
+        );
+        return cardForAllFiles(facts, copies, asOpened);
       },
       ...(confirm === undefined ? {} : { confirm }),
     })
@@ -782,7 +825,7 @@ async function bringTheFilesIn(
           ]),
         ]
       : filesMade(copies.runDirectory);
-  const place = path.relative(folder, copies.stagingRoot).split(path.sep).join("/");
+  const place = asOpened(path.relative(folder, copies.stagingRoot).split(path.sep).join("/"));
   const isRefused = outcome.asked && !outcome.approved && !stopped;
   const waits =
     made.length > 0 && arrived.size === 0 && outcome.kept !== undefined && notIn.length === 0;
@@ -807,9 +850,11 @@ async function bringTheFilesIn(
       `${firstOf(names)} ${notIn.length === 1 ? "is" : "are"} not in your folder: ${notIn[0]!.reason.replace("in your tree during the run", "while the agents worked")}. What the agents wrote is kept in ${place}.`,
     );
   }
+  if (name !== undefined && arrived.size > 0) writing.say?.(`It is in ~/${name}.`);
   const bringIn = waits ? { bringIn: copies.runId } : {};
   return {
     files: {
+      ...(name !== undefined ? { folder: `~/${name}` } : {}),
       madeByAgents: made.length,
       inTheFolder: arrived.size,
       ...(added.length > 0 ? { new: shown(added) } : {}),
@@ -830,6 +875,7 @@ async function bringTheFilesIn(
     inFolder: arrived.size,
     isWell: !stopped && notIn.length === 0 && (arrived.size > 0 || (isRefused && waits)),
     next: whatNext({
+      name,
       stopped,
       isRefused,
       isPlan: edits === "refused",
@@ -854,20 +900,23 @@ export async function bringKeptFilesIn(
   const edits = writing.edits();
   if (edits === "refused") return no(`${ONLY_PLANS} The files stay kept.`);
   if (edits === "asked" && writing.confirm === undefined) return no(NOBODY_ANSWERS);
-  const folder = writing.copyTools.workspaceRoot;
-  const kept = startOfKept(folder, run);
+  const open = writing.copyTools.workspaceRoot;
+  const kept = startOfKept(open, run);
   if (kept === undefined)
     return no(`No finished files are kept under the name ${JSON.stringify(run.slice(0, 80))}.`);
   try {
     const copies = await startSocietyMemberCopies({
-      workspaceRoot: folder,
+      workspaceRoot: kept.folder,
       runId: kept.runId,
       limits: FOLDER_LIMITS,
       linkedNames: kept.linkedNames,
       start: kept.start,
     });
     noteOpenAgain(copies);
-    const { files, isWell, next } = await bringTheFilesIn(copies, writing, {});
+    const name = path.relative(open, kept.folder).split(path.sep).join("/");
+    const { files, isWell, next } = await bringTheFilesIn(copies, writing, {
+      name: name === "" ? undefined : name,
+    });
     return { ok: isWell, agentsStarted: 0, files, next };
   } catch (error) {
     return no(`The kept files could not be read: ${messageOf(error)}.`);
@@ -880,6 +929,7 @@ const shown = (files: readonly string[]): JsonValue =>
     : [...files.slice(0, PATHS_SHOWN), `and ${files.length - PATHS_SHOWN} more`];
 
 function whatNext(at: {
+  readonly name: string | undefined;
   readonly stopped: boolean;
   readonly isRefused: boolean;
   readonly isPlan: boolean;
@@ -910,6 +960,11 @@ function whatNext(at: {
     ...(at.stayedOut > 0
       ? [
           "Name the files in `notBroughtIn` to the person, with the reason. Theirs stay as they are: never overwrite them without being asked.",
+        ]
+      : []),
+    ...(at.name !== undefined
+      ? [
+          `The names here are from the top of ~/${at.name}, a folder below the open one: work on in it, and tell the person that it is there.`,
         ]
       : []),
   ].join(" ");
@@ -957,6 +1012,8 @@ function inItsOwnFiles(
         path.isAbsolute(value) && fromTheTop(value, { ...copy, root: copy.folder }) === file;
       if (file !== value && !isOfFolder)
         throw new Error(`Give the path from the top of the folder: ${file}`);
+      const never = ONLY_READS.has(tool) ? undefined : neverByAgents(file);
+      if (never !== undefined) throw new Error(never);
       if (!leadsToTheSame(file, copy))
         throw new Error(
           `${file} is a link now that leads somewhere else than in the person's folder. Name the file itself.`,
@@ -979,6 +1036,68 @@ function inItsOwnFiles(
     throw error;
   }
   return { args: next, changes, giveBack };
+}
+
+/** The call with the files of each part from the top of the folder that the team works in. */
+function namedFromItsTop(asked: JsonObject, { inside }: TeamFolder): JsonObject {
+  const { folder: _folder, newFolder: _newFolder, ...call } = asked;
+  return {
+    ...call,
+    children: childrenOf(asked).map((part) => ({
+      ...part,
+      ...Object.fromEntries(
+        ["scope", "files"].flatMap((name) => {
+          const entries = ownField(part, name as never) as unknown;
+          return Array.isArray(entries)
+            ? [[name, entries.map((one) => (typeof one === "string" ? inside(one) : one))]]
+            : [];
+        }),
+      ),
+    })) as JsonValue[],
+  };
+}
+
+/** Makes the folder, and looks once more where it lies: something could have come there since the question. */
+async function makeFolder({ folder, name }: TeamFolder, open: string): Promise<void> {
+  await mkdir(folder, { recursive: true });
+  const [real, top] = [placeOnDisk(folder), placeOnDisk(open)];
+  const own = real === undefined || top === undefined ? "" : path.relative(top, real);
+  if (own === "" || own.split(path.sep)[0] === ".." || path.isAbsolute(own))
+    throw new Error(`~/${name} does not lie below the home folder`);
+  ensureOmegaDirGitignore(path.join(folder, ".omega"));
+}
+
+/** The step of an agent with the names that its files have in the open folder. */
+function withNames(event: SocietyMemberToolEvent, asOpened: (file: string) => string): SocietyMemberToolEvent {
+  const named = (fields: JsonObject): JsonObject => ({
+    ...fields,
+    ...Object.fromEntries(
+      ["path", "from", "to"].flatMap((name) => {
+        const file = text(ownField(fields, name));
+        return file === "" || path.isAbsolute(file) ? [] : [[name, asOpened(file)]];
+      }),
+    ),
+  });
+  // Only the head of a diff names files: a line behind it can look the same and is text of the file.
+  const headNamed = (diff: string): string => {
+    const at = diff.indexOf("\n@@");
+    const head = at < 0 ? diff : diff.slice(0, at);
+    return (
+      head
+        .replace(/^diff --git a\/(.+) b\/(.+)$/gmu, (_all, a: string, b: string) => `diff --git a/${asOpened(a)} b/${asOpened(b)}`)
+        .replace(/^(--- a\/|\+\+\+ b\/|rename from |rename to )(.+)$/gmu, (_all, what: string, file: string) => what + asOpened(file)) +
+      diff.slice(head.length)
+    );
+  };
+  const { content } = event.result;
+  if (!isObject(content)) return event;
+  const evidence = ownField(content, "evidence");
+  const withDiff = (fields: JsonObject): JsonObject => {
+    const diff = ownField(fields, "diff");
+    return { ...named(fields), ...(typeof diff === "string" ? { diff: headNamed(diff) } : {}) };
+  };
+  const all = { ...named(content), ...(isObject(evidence) ? { evidence: withDiff(evidence) } : {}) };
+  return { ...event, result: { ...event.result, content: all } };
 }
 
 async function missingIn(root: string, files: readonly string[]): Promise<readonly string[]> {
@@ -1055,6 +1174,7 @@ const noteForWriter = (part: Part): string =>
 function cardForAllFiles(
   { diff, blocked, leftOut }: SocietyMemberCopiesCardFacts,
   copies: SocietyMemberCopiesRun,
+  asOpened: (file: string) => string,
 ): ChatConfirmRequest {
   const { changed, removed } = diff;
   const added = diff.added.filter((name) => !name.endsWith("/"));
@@ -1109,7 +1229,9 @@ function cardForAllFiles(
     ...names.slice(0, PATHS_SHOWN),
     ...(names.length > PATHS_SHOWN ? [` and ${names.length - PATHS_SHOWN} more`] : []),
     ...(names.length > removed.length
-      ? [` To read them first: ${path.relative(copies.workspaceRoot, copies.stagingRoot)}`]
+      ? [
+          ` To read them first: ${asOpened(path.relative(copies.workspaceRoot, copies.stagingRoot))}`,
+        ]
       : []),
     ...(lacking.length > 0
       ? [` Not among them, because they cannot be brought in: ${firstOf(lacking)}`]

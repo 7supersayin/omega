@@ -170,7 +170,7 @@ function runGit(cwd: string, args: readonly string[]): Promise<void> {
 }
 
 /** Removes a run's folder, read-only folders in it included; false when some of it is left. Never throws. */
-async function removeRunDirectory(runDirectory: string): Promise<boolean> {
+export async function removeRunDirectory(runDirectory: string): Promise<boolean> {
   await removeSocietyWorkDirectoryCopy({ path: runDirectory, given: new Map() });
   return lstat(runDirectory).then(() => false, () => true);
 }

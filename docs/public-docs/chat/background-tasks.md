@@ -453,6 +453,7 @@ In `delegate_to_society`, a part that names `files` writes them, in a copy of th
 - `PreToolUse` hooks run before each write, when the file is not in your folder yet. `PostToolUse` and `FileChanged` hooks run once for each file, when it has arrived.
 - These agents run no commands: the chat runs the tests. `/undo` takes all files back.
 - Files that you do not take are kept in `.omega/society-copies`, also after Esc or a crash. Write "bring them in" to see them again: no agent starts. Delete the folder of a run when you no longer want its files.
+- A chat started in your home folder never copies that folder: such a team works in one folder below it, the one you name or a new one after the work, such as `~/space-game`. The question before the start names it, and a folder of yours that you did not name is always asked about. The home folder itself, hidden folders, folders of the system and files that a shell or the computer starts by itself are out of reach.
 
 ### See who does what: `/team`
 

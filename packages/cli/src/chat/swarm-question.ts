@@ -14,8 +14,8 @@ import {
 } from "@omega/core";
 import { ownField } from "../own-fields.js";
 import { partGoals } from "./delegate-parts.js";
-import { AGENTS_WRITE } from "./named-parts.js";
 import type { SwarmOfChat } from "./swarm-of-chat.js";
+import { type TeamFolder, whatTheyDo } from "./team-folder.js";
 import { modelElasticConcurrency } from "./task-tree-elastic/input.js";
 import { AGENT, countOf, money, plainNumber } from "./tui/team-words.js";
 import { CHAT_PLAN_BILLED_REASON, type ChatTurnCost, type TurnUsageTokens } from "./turn-cost.js";
@@ -193,6 +193,8 @@ export interface SwarmQuestion {
   readonly inAll: number;
   /** Those of this call. */
   readonly agents: number;
+  /** They write files: a yes to agents that only read is none to these. */
+  readonly writes?: true;
   readonly yes: CardYes;
 }
 
@@ -201,7 +203,8 @@ export function manyStart({ yes }: SwarmQuestion, price: SwarmPrice | undefined)
   const limit = price?.limitUsd?.();
   const what = (yes.title ?? "")
     .replace(/^start (.*) for this/u, "$1")
-    .replace(/^split this up for agents/u, "agents");
+    .replace(/^split this up for agents/u, "agents")
+    .replace(/^let (.*) write in .*$/u, "$1");
   return `omega chat: starts ${what}. ${limit === undefined ? "No limit of money is set, --max-budget-usd sets one." : `All stop at the limit of ${money(limit)}.`}\n`;
 }
 
@@ -217,7 +220,11 @@ export function swarmQuestion(
   if (isBackgroundTask(request)) return oneByOne(swarm, request);
   // A number that is a limit is no number of agents: it is one yes for the plan, and it holds until more have begun.
   const inThisMessage = isMost ? Math.max(agents, swarm.given + 1) : swarm.withMore(agents);
-  if (inThisMessage <= FEW_AGENTS || swarm.isAllowed(inThisMessage)) {
+  const writers = isMost ? undefined : writersOf(request, swarm);
+  if (inThisMessage <= FEW_AGENTS || swarm.isAllowed(inThisMessage, writers !== undefined)) {
+    // A folder of the person that they did not name is never taken without a word.
+    if (writers?.place?.isKnown === false)
+      return aboutTheFolder(writers.place, writers.do, inThisMessage, agents);
     if (!isMost) swarm.starts(request.callId, agents);
     return undefined;
   }
@@ -228,13 +235,14 @@ export function swarmQuestion(
   return {
     inAll: inThisMessage,
     agents: isMost ? 0 : agents,
+    ...(writers === undefined ? {} : { writes: true as const }),
     yes: {
       title: isMost
         ? `split this up for agents, ${plainNumber(agents)} at most${paceOf(agents, atOnce)}`
         : `start ${what} for this${paceOf(agents, atOnce)}`,
       about: "task",
       because: isMost ? `how many start is only known once it is split, and ${cost}` : cost,
-      ...(isTeam ? { warns: swarm.agentsWrite(request.arguments) ? THEY_WRITE : AGENTS_WRITE ? ONLY_READ : ONLY_READ_AT_HOME } : {}),
+      ...(isTeam ? { warns: writers?.do ?? ONLY_READ } : {}),
       ...(isTeam ? { once: `start ${what}` } : {}),
       ...(agents > FEW_AGENTS
         ? { onlySome: `start with ${FEW_AGENTS}${isMost ? " at most" : " first"}` }
@@ -295,8 +303,33 @@ export const saidNo = ({ yes }: SwarmQuestion): string =>
   `Declined: the operator does not want Omega to ${yes.title}. No agent of this call has begun. Do the work yourself, or ask how many agents they want.`;
 
 const ONLY_READ = "They read and look things up. Omega writes the files itself.";
-const ONLY_READ_AT_HOME = "Here, in your home folder, they only read. Open a project folder and they can build.";
-const THEY_WRITE = "They write in a copy. You say yes once more before their files come into your folder.";
+/** What the agents of this call do when they write files; undefined when none does. The person has read it then. */
+export function writersOf(
+  request: ToolApprovalRequest,
+  swarm: SwarmOfChat | undefined,
+): { readonly place: TeamFolder | undefined; readonly do: string } | undefined {
+  if (swarm === undefined || builtInToolCallName(request) !== "delegate_to_society") return undefined;
+  if (!swarm.agentsWrite(request.arguments)) return undefined;
+  const found = swarm.places.of(request.arguments);
+  const place = found !== undefined && "why" in found ? undefined : found;
+  swarm.places.isShown(request.arguments);
+  return { place, do: whatTheyDo(place, swarm.filesAsk) };
+}
+
+function aboutTheFolder({ name }: TeamFolder, does: string, inAll: number, agents: number): SwarmQuestion {
+  return {
+    inAll,
+    agents,
+    writes: true,
+    yes: {
+      title: `let ${agents === 1 ? "an agent" : countOf(agents, AGENT)} write in your folder ~/${name}`,
+      about: "task",
+      because: "you did not name this folder",
+      warns: does,
+      inBothChats: true,
+    },
+  };
+}
 
 /** Calls that put agents to work, whatever they say about how many. */
 const STARTS_AGENTS: ReadonlySet<string> = new Set([

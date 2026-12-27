@@ -20,6 +20,7 @@ import { widthForParts } from "./delegate-society-wiring.js";
 import { agentsWrite } from "./named-parts.js";
 import { NOBODY, numbersOf, swarmForModel, swarmTold, type SwarmNumbers } from "./swarm-numbers.js";
 import type { SwarmPrice } from "./swarm-question.js";
+import { TeamPlaces } from "./team-folder.js";
 import { TeamBoards } from "./tui/team-boards.js";
 import { couldNotDo, firstSentence } from "./tui/team-words.js";
 import type { TuiEventHandlers } from "./tui/types.js";
@@ -67,11 +68,21 @@ export class SwarmOfChat {
   hasMoneyLimit: () => boolean = () => false;
   /** Whether agents of a team called with these arguments change files. */
   agentsWrite: (args: JsonObject) => boolean = agentsWrite;
+  /** The folders in which agents write when the chat was started in the home folder. */
+  readonly places = new TeamPlaces(() => this.personSaid);
+  /** Whether the person is asked about files before they come into a folder. */
+  filesAsk = true;
 
   private wish = { text: "", at: 0 };
+  /** What the person wrote last. A turn that Omega takes by itself goes on with it. */
+  private personSaid = "";
+  /** The agents of that message which began before such a turn. */
+  private givenBefore = 0;
   private boards = this.newBoards();
   /** What the person has said yes to in this chat: so many agents for one message. */
   private allowed = 0;
+  /** The same for agents that write files: a yes to some that only read is none for them. */
+  private allowedToWrite = 0;
   private chat?: string;
   /** Whether they said it for this message. */
   saidYes = false;
@@ -87,13 +98,19 @@ export class SwarmOfChat {
   /** A message is sent. `text` is what the person wrote, empty for one that Omega sends itself. */
   messageBegan(text: string, chat?: string): void {
     // Another chat was opened: what was allowed in the one before is not allowed here.
-    if (chat !== this.chat) this.allowed = 0;
+    if (chat !== this.chat) [this.allowed, this.allowedToWrite] = [0, 0];
     if (chat !== undefined) this.chat = chat;
+    // When a swarm ends Omega goes on by itself: what the person said to agents holds until they write again, and so does the count.
+    if (text === "") this.givenBefore = this.withMore(0);
+    else {
+      this.givenBefore = 0;
+      this.personSaid = text;
+      this.refused = Number.POSITIVE_INFINITY;
+    }
     this.boards.messageEnded("ended", undefined);
     this.boards.sent();
     this.wish = { text, at: Date.now() };
     this.saidYes = false;
-    this.refused = Number.POSITIVE_INFINITY;
     this.starting.clear();
     this.cut.clear();
     this.boards.messageBegan();
@@ -159,7 +176,7 @@ export class SwarmOfChat {
   /** How many agents this message has once `more` have begun: what is under way counts, or two calls at once count as one. */
   withMore(more: number): number {
     const starting = [...this.starting.values()].reduce((sum, one) => sum + one, 0);
-    return this.given + starting + more;
+    return this.givenBefore + this.given + starting + more;
   }
 
   /** The agents of this message that have a task, those too that wait for their turn. */
@@ -167,8 +184,8 @@ export class SwarmOfChat {
     return this.boards.message?.helpers.size ?? 0;
   }
 
-  isAllowed(agents: number): boolean {
-    return agents <= this.allowed;
+  isAllowed(agents: number, isToWrite = false): boolean {
+    return agents <= (isToWrite ? this.allowedToWrite : Math.max(this.allowed, this.allowedToWrite));
   }
 
   /** The person said no to so many agents for this message, or to more of them. */
@@ -204,8 +221,9 @@ export class SwarmOfChat {
   question: Promise<void> | undefined;
 
   /** The person said yes to so many agents in all. */
-  allow(agents: number): void {
-    this.allowed = Math.max(this.allowed, agents);
+  allow(agents: number, isToWrite = false): void {
+    if (isToWrite) this.allowedToWrite = Math.max(this.allowedToWrite, agents);
+    else this.allowed = Math.max(this.allowed, agents);
     this.saidYes = true;
   }
 
@@ -221,6 +239,11 @@ export class SwarmOfChat {
   /** The call `id` may start `agents` now. */
   starts(id: string | undefined, agents: number): void {
     if (id !== undefined) this.starting.set(id, agents);
+  }
+
+  /** It was allowed here and then refused: none of its agents begins. */
+  startsNone(id: string | undefined): void {
+    if (id !== undefined) this.starting.delete(id);
   }
 
   /** `tools` as they are; those that start agents say first in their answer how many worked. */

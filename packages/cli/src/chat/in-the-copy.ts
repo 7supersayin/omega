@@ -8,6 +8,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { lstatSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import {
   builtInToolIdentity,
@@ -17,6 +18,7 @@ import {
   type ToolDefinition,
 } from "@omega/core";
 import { ownField } from "../own-fields.js";
+import { goesOnFrom } from "./goes-on.js";
 import { createReadRootSandbox } from "./read-root-sandbox.js";
 
 /** The copy that a team works in. */
@@ -25,6 +27,8 @@ export interface CopyOfFolder {
   readonly root: string;
   /** The person's folder that it is a copy of. */
   readonly folder: string;
+  /** Its name in the open folder, `space-game`, when it is not the open one (team-folder.ts). */
+  readonly name?: string;
 }
 
 /** What a hook wants to do for a file that has changed, once that file is in the person's folder. */
@@ -46,7 +50,7 @@ export function inTheCopy(copy: CopyOfFolder): {
   /** Runs what waited for these files, the newest call for each of them. */
   readonly arrived: (files: ReadonlySet<string>) => Promise<void>;
 } {
-  const work: Work = { root: copy.root, folder: copy.folder, later: [] };
+  const work: Work = { ...copy, later: [] };
   return {
     run: async (task) => atWork.run(work, task),
     arrived: async (files) => {
@@ -70,6 +74,18 @@ export const levelInTheCopy = <Level extends string>(level: Level): Level | "aut
 
 /** Asks something as the chat itself, also in the middle of an agent's step. */
 export const asTheChat = <Result>(ask: () => Result): Result => atWork.exit(ask);
+
+/** Where the names of the call that is judged now count from: the person's folder that the copy is of, else `root`. */
+export const folderOfNames = (root: string): string => atWork.getStore()?.folder ?? root;
+
+/** Why an agent in a copy never writes this file: it would start by itself. The person is not asked, for no yes would hold. */
+export function neverByAgents(file: string | undefined): string | undefined {
+  const folder = atWork.getStore()?.folder;
+  const starts = folder === undefined ? undefined : goesOnFrom(folder, file);
+  return starts === undefined
+    ? undefined
+    : `Agents do not write ${file}: ${starts}. Say in your answer what has to stand in it; Omega asks the person about such a file by itself.`;
+}
 
 /** Where the file tools of the call that is judged now will look: the copy while an agent works in it, else `chats`. */
 export function sandboxOfTheCall(chats: LocalSandbox): LocalSandbox {
@@ -155,8 +171,14 @@ const isPlain = (written: string): boolean =>
   !path.isAbsolute(written) && !/^\.\.(?:\/|$)/u.test(plainName(written));
 
 /** A place in the copy or in the person's folder, however it is written, as a path from the top. Any other place as it is written. */
-export function fromTheTop(written: string, { root, folder }: CopyOfFolder): string {
-  if (isPlain(written)) return written;
+export function fromTheTop(asWritten: string, { root, folder, name }: CopyOfFolder): string {
+  const written = /^~[/\\]/u.test(asWritten) ? path.join(homedir(), asWritten.slice(2)) : asWritten;
+  if (isPlain(written)) {
+    // `space-game/a.js`, as the chat itself names it from the home folder. A project can hold a folder of its own name.
+    const plain = plainName(written);
+    const isFromAbove = name !== undefined && plain.startsWith(`${name}/`) && !isThere(path.join(root, name));
+    return isFromAbove ? plain.slice(name.length + 1) : written;
+  }
   const place = path.resolve(root, written);
   return (
     insideOf(root, place) ??

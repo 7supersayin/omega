@@ -432,7 +432,7 @@ describe("the numbers", () => {
       next: expect.stringContaining("notBroughtIn"),
     });
     expect(answer["parts"]).not.toHaveProperty("changedNothing");
-    expect(said.join()).toMatch(
+    expect(said.slice(1).join()).toMatch(
       /^src\/two\.js is not in your folder: it changed while the agents worked\./u,
     );
     expect(readFileSync(at("src/two.js"), "utf8")).toBe("// of the person\n");
