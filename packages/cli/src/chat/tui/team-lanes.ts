@@ -13,6 +13,7 @@ import {
 import type { ChatBackgroundTask } from "../background-tasks.js";
 import type { ChatTaskPlan } from "../task-tree-tool.js";
 import { tellPlanJob } from "../workflow-job.js";
+import { theThingIn } from "./team-names.js";
 
 type Lane = Pick<
   ChatBackgroundTask,
@@ -66,8 +67,13 @@ export function laneHelper(task: Pick<Lane, "id" | "task" | "origin">): WatchedH
 function stepOf({ scriptLane, origin }: Pick<Lane, "scriptLane" | "origin">) {
   if (scriptLane !== undefined)
     return scriptLane.label === undefined ? {} : { name: scriptLane.label };
-  return origin === undefined ? {} : { node: origin.node.id, name: origin.node.title };
+  if (origin === undefined) return {};
+  const { id, title } = origin.node;
+  const thing = theThingIn(title);
+  return { node: id, name: ONLY_POINTS.test(thing) ? title : thing };
 }
+/** `Check it` is not called `it`. */
+const ONLY_POINTS = /^(?:it|them|this|that|these|those|all|everything)$/iu;
 
 export class LaneReports {
   private readonly open = new Set<string>();

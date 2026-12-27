@@ -13,6 +13,7 @@ import {
 import type { SocietyBoardEvent } from "@omega/studio-protocol";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TeamWatchEvent, ToldStep } from "../../society/member-watch.js";
+import type { ChatBackgroundTask } from "../background-tasks.js";
 import { recordDirectoryTrustDecision } from "../directory-trust.js";
 import { tellPlanJob } from "../workflow-job.js";
 import {
@@ -26,6 +27,7 @@ import {
 } from "./agent-groups.js";
 import { createLiveTuiController } from "./live-controller.js";
 import { TeamBoards } from "./team-boards.js";
+import { LaneReports } from "./team-lanes.js";
 import { playedLog } from "./team-recorded.test-helper.js";
 import type { ChatTuiController } from "./types.js";
 
@@ -282,6 +284,40 @@ describe("the steps of a plan, told one by one", () => {
     expect(plan().steps?.[0]).toMatchObject({ state: "working" });
     expect(plan().steps?.[0]?.found).toBeUndefined();
     expect(plan().steps?.[0]?.endedAt).toBeUndefined();
+  });
+
+  it("calls the agent of a step by what the step is about, and keeps the whole title on the step", () => {
+    const { tell, plan } = board();
+    const titles = [
+      ["look", "Look at the MacBook Air M4", "MacBook Air M4"],
+      ["decide", "Audit authentication", "authentication"],
+      // Nothing is left of it without its verb.
+      ["join", "Check it", "Check it"],
+    ] as const;
+    const lanes = new LaneReports(
+      (event) => tell({ ...event }),
+      () => [],
+    );
+    for (const [id, title] of titles)
+      lanes.began(
+        {
+          id: `bg-${id}`,
+          target: "Researcher",
+          task: "Do it well.",
+          status: "running",
+          startedAt: new Date(at).toISOString(),
+          origin: { rootTask: WISH, node: { id, title } },
+        } as unknown as ChatBackgroundTask,
+        "omega",
+      );
+    expect([...plan().agents()].map(({ name }) => name).reverse()).toEqual(
+      titles.map(([, , name]) => name),
+    );
+    expect(plan().steps?.map(({ name }) => name)).toEqual([
+      "Look at what is there",
+      "Decide how to build it",
+      "Bring it together",
+    ]);
   });
 
   it("goes on while its team does a finished part once more, and does not say that this one works after you stopped it", () => {

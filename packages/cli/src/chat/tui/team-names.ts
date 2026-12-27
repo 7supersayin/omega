@@ -281,7 +281,7 @@ const NEXT_CLAUSE =
   /[.;:!?](?:\s|$)|\n| [-–—] |,\s+(?=(?:and\s+)?(?:be|but|do|please|run|so|start|tell|then|use|with|write)\b)/iu;
 
 /** `text` from where it says what it is about; as it was when nothing would be left. */
-function theThingIn(text: string): string {
+export function theThingIn(text: string): string {
   const cut = (from: string, begins: RegExp): string => {
     const rest = from.replace(begins, "");
     return /\p{L}{2}/u.test(rest) ? rest : from;
