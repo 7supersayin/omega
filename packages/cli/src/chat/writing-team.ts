@@ -886,6 +886,9 @@ async function bringTheFilesIn(
       : edits === "allowed"
         ? async () => true
         : writing.confirm;
+  const isFolder = (name: string): boolean =>
+    copies.start.snapshot.entries.get(name)?.kind === "directory" ||
+    lstatSync(path.join(folder, name), { throwIfNoEntry: false })?.isDirectory() === true;
   let noteForUndo: (() => void) | undefined;
   let fault: string | undefined;
   const outcome = await copies
@@ -894,7 +897,9 @@ async function bringTheFilesIn(
       card: (facts) => {
         const { added, changed, removed } = facts.diff;
         noteForUndo = writing.keepForUndo?.(
-          [...added, ...changed, ...removed].map((file) => asOpened(bareName(file))),
+          [...added, ...changed, ...removed]
+            .filter((file) => !file.endsWith("/") && !isFolder(bareName(file)))
+            .map((file) => asOpened(bareName(file))),
         );
         return cardForAllFiles(facts, copies, asOpened);
       },
@@ -904,13 +909,13 @@ async function bringTheFilesIn(
       fault = messageOf(error);
       return copies.abandon(error);
     });
-  const isFolder = (name: string): boolean =>
-    copies.start.snapshot.entries.get(name)?.kind === "directory" ||
-    lstatSync(path.join(folder, name), { throwIfNoEntry: false })?.isDirectory() === true;
   const arrived = new Set(outcome.applied.filter((name) => !isFolder(name)));
   if (arrived.size > 0) {
-    await runWhatWaited?.(arrived);
-    noteForUndo?.();
+    try {
+      await runWhatWaited?.(arrived);
+    } finally {
+      noteForUndo?.();
+    }
   }
   const [added, changed, removed] = [
     outcome.diff.added,

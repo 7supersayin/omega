@@ -646,7 +646,7 @@ export function noteFilesThatCome(
   names: readonly string[],
 ): () => void {
   const reply = history.reply();
-  const files = names.map((name) => {
+  const files = [...new Set(names)].map((name) => {
     const file = path.resolve(workspaceRoot, name);
     return { name, file, before: readNow(file, true) };
   });
@@ -654,6 +654,11 @@ export function noteFilesThatCome(
     for (const { name, file, before } of files) {
       const after = readNow(file, true);
       if (isSame(before, after)) continue;
+      if (
+        (before.kind === "none" && after.kind === "other" && after.why === "it is a folder") ||
+        (before.kind === "other" && before.why === "it is a folder" && after.kind === "none")
+      )
+        continue;
       const its = side({ path: name, real: realFile(file, true) ?? file }, before, after);
       const odd = [before, after].find((now) => now.kind === "other");
       recordEdit(history, {

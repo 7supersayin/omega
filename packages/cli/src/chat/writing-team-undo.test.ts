@@ -1,0 +1,275 @@
+/** End-to-end proof that /undo cleanly and atomically restores every modified file and removes every newly created file written by a 12-agent writing team in ~/neon-district. */
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { JsonObject } from "@omega/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ChatSlashRegistry } from "../chat-slash-registry.js";
+import { beginReply, noteFilesThatCome } from "./edit-history-recorder.js";
+import { createEditHistorySlashCommands } from "./edit-history-surface.js";
+import { TeamPlaces } from "./team-folder.js";
+import type { ChatEditDelta } from "./types.js";
+import { planUndo } from "./undo-plan.js";
+import { chatIn, write } from "./writing-team.test-helper.js";
+
+const MODIFIED_FILES = [
+  "index.html",
+  "game.js",
+  "style.css",
+  "physics.js",
+  "input.js",
+  "audio.js",
+] as const;
+
+const NEW_FILES = [
+  "src/vehicles.js",
+  "src/pedestrians.js",
+  "src/police.js",
+  "src/weather.js",
+  "src/lighting.js",
+  "src/hud.js",
+] as const;
+
+function seedNeonDistrict(home: string): Record<string, string> {
+  const neon = path.join(home, "neon-district");
+  mkdirSync(neon, { recursive: true });
+  writeFileSync(path.join(home, ".zshrc"), "export PATH=$PATH\n");
+  writeFileSync(path.join(neon, "README.md"), "# Neon District original readme\n");
+  const originals: Record<string, string> = {};
+  for (const name of MODIFIED_FILES) {
+    const content = `// original ${name} v1\nexport const file = ${JSON.stringify(name)};\n`;
+    originals[name] = content;
+    writeFileSync(path.join(neon, name), content);
+  }
+  return originals;
+}
+
+function twelveParts() {
+  return [
+    ...MODIFIED_FILES.map((file, idx) => ({
+      id: `mod-${idx + 1}`,
+      goal: `Upgrade ${file}`,
+      files: [file],
+    })),
+    ...NEW_FILES.map((file, idx) => ({
+      id: `new-${idx + 1}`,
+      goal: `Create ${file}`,
+      files: [file],
+    })),
+  ];
+}
+
+function placesNamingNeon(home: string): TeamPlaces {
+  const places = new TeamPlaces(() => "Upgrade ~/neon-district with 12 agents");
+  places.open = home;
+  return places;
+}
+
+function runSlash(
+  workspaceRoot: string,
+  undoStack: ChatEditDelta[],
+  redoStack: ChatEditDelta[],
+  lastMessage: ReturnType<typeof beginReply>,
+  command: string,
+  answer = "1",
+): Promise<{ readonly out: string; readonly asked: string[] }> {
+  let out = "";
+  const asked: string[] = [];
+  const registry = new ChatSlashRegistry<undefined>();
+  for (const cmd of createEditHistorySlashCommands({
+    workspaceRoot,
+    undoStack,
+    redoStack,
+    getLastMessage: () => lastMessage,
+    ask: async (prompt) => {
+      asked.push(prompt);
+      return answer;
+    },
+    io: { stdout: { write: (chunk: string) => { out += chunk; return true; } } as NodeJS.WriteStream },
+    json: false,
+  })) {
+    registry.register(cmd);
+  }
+  return registry.dispatch(command, undefined).then(() => ({ out, asked }));
+}
+
+describe("12-agent writing team /undo in ~/neon-district", () => {
+  let home = "";
+  let state = "";
+
+  beforeEach(() => {
+    home = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-team-undo-home-")));
+    state = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-team-undo-state-")));
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+    vi.stubEnv("OMEGA_HOME", state);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+    rmSync(state, { recursive: true, force: true });
+  });
+
+  it("atomically restores all 6 modified files and removes all 6 newly created files after a 12-agent team run (default mode)", async () => {
+    const originals = seedNeonDistrict(home);
+    const neon = path.join(home, "neon-district");
+    const parts = twelveParts();
+    const reply = beginReply(1, "Upgrade ~/neon-district with 12 agents");
+
+    const { callWith, cards, undoStack, redoStack } = chatIn(home, {
+      places: placesNamingNeon(home),
+      reply,
+      steps: (id) => {
+        const part = parts.find((p) => p.id === id)!;
+        const target = part.files[0]!;
+        return [write(target, `// upgraded by ${id}\nexport const upgraded = ${JSON.stringify(target)};\n`)];
+      },
+    });
+
+    const res = await callWith({
+      task: "Upgrade neon-district with 12 agents",
+      folder: "neon-district",
+      children: parts,
+    } as unknown as JsonObject);
+
+    expect(res).toMatchObject({
+      ok: true,
+      files: { folder: "~/neon-district", inTheFolder: 12 },
+      parts: { asked: 12, done: 12 },
+    });
+    expect(cards).toHaveLength(1);
+
+    for (const file of MODIFIED_FILES) {
+      expect(readFileSync(path.join(neon, file), "utf8")).toContain("upgraded by");
+    }
+    for (const file of NEW_FILES) {
+      expect(existsSync(path.join(neon, file))).toBe(true);
+    }
+
+    // Confirm planUndo sees all 12 files cleanly with zero directory/cannotUndo errors
+    const plan = planUndo({ undoStack }, { workspaceRoot: home, lastMessage: reply, replies: [reply] });
+    expect(plan).toBeDefined();
+    expect(plan!.takes).toBe(true);
+    expect(plan!.asks).toBe(true);
+    expect(plan!.question).toBe("Take back 12 files of your last message: 6 changed, 6 new?");
+    expect(plan!.notes.join("\n")).not.toContain("it is a folder");
+
+    // Run real /undo command and confirm yes
+    const undone = await runSlash(home, undoStack, redoStack, reply, "/undo", "yes");
+    expect(undone.asked).toHaveLength(1);
+    expect(undone.out).not.toContain("it is a folder");
+
+    // Every modified file is restored byte-for-byte
+    for (const file of MODIFIED_FILES) {
+      expect(readFileSync(path.join(neon, file), "utf8")).toBe(originals[file]);
+    }
+    // Every newly created file is completely removed
+    for (const file of NEW_FILES) {
+      expect(existsSync(path.join(neon, file))).toBe(false);
+    }
+    // Untouched files in ~/neon-district and HOME stay intact
+    expect(readFileSync(path.join(neon, "README.md"), "utf8")).toBe("# Neon District original readme\n");
+    expect(readFileSync(path.join(home, ".zshrc"), "utf8")).toBe("export PATH=$PATH\n");
+
+    // /redo brings all 12 files back cleanly
+    const redone = await runSlash(home, undoStack, redoStack, reply, "/redo");
+    expect(redone.out).not.toContain("nothing to redo");
+    for (const file of MODIFIED_FILES) {
+      expect(readFileSync(path.join(neon, file), "utf8")).toContain("upgraded by");
+    }
+    for (const file of NEW_FILES) {
+      expect(existsSync(path.join(neon, file))).toBe(true);
+    }
+  });
+
+  it("works identically in auto-edit mode (no arrival card) with 12 agents writing into ~/neon-district", async () => {
+    const originals = seedNeonDistrict(home);
+    const neon = path.join(home, "neon-district");
+    const parts = twelveParts();
+    const reply = beginReply(2, "Build ~/neon-district fast");
+
+    const { callWith, cards, undoStack, redoStack } = chatIn(home, {
+      level: "auto-edit",
+      places: placesNamingNeon(home),
+      reply,
+      steps: (id) => {
+        const part = parts.find((p) => p.id === id)!;
+        const target = part.files[0]!;
+        return [write(target, `// auto-edit ${id}\n`)];
+      },
+    });
+
+    const res = await callWith({
+      task: "Build neon-district fast",
+      folder: "neon-district",
+      children: parts,
+    } as unknown as JsonObject);
+    expect(res).toMatchObject({ ok: true, files: { inTheFolder: 12 }, parts: { done: 12 } });
+    expect(cards).toHaveLength(0);
+
+    await runSlash(home, undoStack, redoStack, reply, "/undo", "1");
+    for (const file of MODIFIED_FILES) {
+      expect(readFileSync(path.join(neon, file), "utf8")).toBe(originals[file]);
+    }
+    for (const file of NEW_FILES) {
+      expect(existsSync(path.join(neon, file))).toBe(false);
+    }
+  });
+
+  it("restores kept files brought in later via bringIn and ignores pure directory entries in noteFilesThatCome", async () => {
+    const originals = seedNeonDistrict(home);
+    const neon = path.join(home, "neon-district");
+    const reply = beginReply(3, "Bring in kept team files for ~/neon-district");
+
+    let approve = false;
+    const { callWith, undoStack, redoStack } = chatIn(home, {
+      places: placesNamingNeon(home),
+      reply,
+      answers: () => approve,
+      steps: (id) => [
+        write(id === "part1" ? "game.js" : "src/new-feature.js", `// from ${id}\n`),
+      ],
+    });
+
+    const declined = await callWith({
+      task: "Update game",
+      folder: "neon-district",
+      children: [
+        { id: "part1", goal: "Update game.js", files: ["game.js"] },
+        { id: "part2", goal: "Create new feature", files: ["src/new-feature.js"] },
+      ],
+    } as unknown as JsonObject);
+    const { bringIn } = (declined["files"] ?? {}) as { bringIn?: string };
+    expect(bringIn).toBeDefined();
+    expect(undoStack).toHaveLength(0);
+
+    approve = true;
+    const brought = await callWith({ bringIn: bringIn! });
+    expect(brought).toMatchObject({ ok: true, files: { inTheFolder: 2 } });
+    expect(readFileSync(path.join(neon, "game.js"), "utf8")).toBe("// from part1\n");
+    expect(existsSync(path.join(neon, "src/new-feature.js"))).toBe(true);
+
+    // Also test noteFilesThatCome ignores newly created empty directories and duplicate names
+    const finishDir = noteFilesThatCome(
+      { undoStack, redoStack, reply: () => reply },
+      home,
+      ["neon-district/empty-dir", "neon-district/empty-dir"],
+    );
+    mkdirSync(path.join(neon, "empty-dir"), { recursive: true });
+    finishDir();
+    expect(undoStack.some((d) => d.cannotUndo !== undefined)).toBe(false);
+
+    await runSlash(home, undoStack, redoStack, reply, "/undo", "yes");
+    expect(readFileSync(path.join(neon, "game.js"), "utf8")).toBe(originals["game.js"]);
+    expect(existsSync(path.join(neon, "src/new-feature.js"))).toBe(false);
+  });
+});
