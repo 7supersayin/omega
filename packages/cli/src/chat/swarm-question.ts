@@ -14,6 +14,7 @@ import {
 } from "@omega/core";
 import { ownField } from "../own-fields.js";
 import { partGoals } from "./delegate-parts.js";
+import { AGENTS_WRITE } from "./named-parts.js";
 import type { SwarmOfChat } from "./swarm-of-chat.js";
 import { modelElasticConcurrency } from "./task-tree-elastic/input.js";
 import { AGENT, countOf, money, plainNumber } from "./tui/team-words.js";
@@ -233,7 +234,7 @@ export function swarmQuestion(
         : `start ${what} for this${paceOf(agents, atOnce)}`,
       about: "task",
       because: isMost ? `how many start is only known once it is split, and ${cost}` : cost,
-      ...(isTeam && !swarm.agentsWrite(request.arguments) ? { warns: ONLY_READ } : {}),
+      ...(isTeam ? { warns: swarm.agentsWrite(request.arguments) ? THEY_WRITE : AGENTS_WRITE ? ONLY_READ : ONLY_READ_AT_HOME } : {}),
       ...(isTeam ? { once: `start ${what}` } : {}),
       ...(agents > FEW_AGENTS
         ? { onlySome: `start with ${FEW_AGENTS}${isMost ? " at most" : " first"}` }
@@ -294,6 +295,8 @@ export const saidNo = ({ yes }: SwarmQuestion): string =>
   `Declined: the operator does not want Omega to ${yes.title}. No agent of this call has begun. Do the work yourself, or ask how many agents they want.`;
 
 const ONLY_READ = "They read and look things up. Omega writes the files itself.";
+const ONLY_READ_AT_HOME = "Here, in your home folder, they only read. Open a project folder and they can build.";
+const THEY_WRITE = "They write in a copy. You say yes once more before their files come into your folder.";
 
 /** Calls that put agents to work, whatever they say about how many. */
 const STARTS_AGENTS: ReadonlySet<string> = new Set([

@@ -17,6 +17,7 @@ import { currentHelper, type TeamWatchEvent } from "../society/member-watch.js";
 import { agentsNamedIn } from "./agents-wished.js";
 import { agentsWished, TASK_TREE_ORCHESTRATION_TOOL_NAMES } from "./approval-orchestration.js";
 import { widthForParts } from "./delegate-society-wiring.js";
+import { agentsWrite } from "./named-parts.js";
 import { NOBODY, numbersOf, swarmForModel, swarmTold, type SwarmNumbers } from "./swarm-numbers.js";
 import type { SwarmPrice } from "./swarm-question.js";
 import { TeamBoards } from "./tui/team-boards.js";
@@ -65,7 +66,7 @@ export class SwarmOfChat {
   /** Whether a team works under a limit of money: then fewer of them work at the same time. The team's own answer to it. */
   hasMoneyLimit: () => boolean = () => false;
   /** Whether agents of a team called with these arguments change files. */
-  agentsWrite: (args: JsonObject) => boolean = () => false;
+  agentsWrite: (args: JsonObject) => boolean = agentsWrite;
 
   private wish = { text: "", at: 0 };
   private boards = this.newBoards();

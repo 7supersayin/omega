@@ -193,6 +193,12 @@ const filesOf = (part: JsonObject): string[] => {
   );
 };
 
+/** Whether an agent of this call writes files. */
+export function agentsWrite(given: JsonObject): boolean {
+  const parts = ownField(given, "children");
+  return AGENTS_WRITE && Array.isArray(parts) && parts.some((part) => isObject(part) && filesOf(part).length > 0);
+}
+
 /** Why nothing is started: parts are to write files, and no agent of a team can. Undefined when none is. */
 export function cannotWriteYet(given: JsonObject): string | undefined {
   const parts = ownField(given, "children");

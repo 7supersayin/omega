@@ -1,4 +1,5 @@
 import { partGoals } from "./delegate-parts.js";
+import { AGENTS_WRITE } from "./named-parts.js";
 import { builtInToolCallName, type JsonObject, type ToolApprovalRequest } from "@omega/core";
 import { ownField } from "../own-fields.js";
 import { OMEGA_TASK_TREE_ORGANISM_ENTRYPOINT_TOOLS } from "./task-tree-core-catalog.js";
@@ -156,7 +157,7 @@ export function helpersCard(request: ToolApprovalRequest, forTheChat: boolean, /
     title: goesOn ? `go on with ${part === undefined ? "the next parts" : `the part "${clipAtWord(part, 40)}"`} of its plan` : `let ${agents} work on this`,
     ...(goesOn ? { isSaid: true as const, ...(besides === "" ? {} : { fields: besides }) } : {}),
     about: "task",
-    because: "agents cost more than Omega alone",
+    because: AGENTS_WRITE ? "agents cost more than Omega alone" : "agents cost more than Omega alone. Here, in your home folder, they only read: open a project folder and they can build",
     inBothChats: true as const,
     ...(forTheChat
       ? {
