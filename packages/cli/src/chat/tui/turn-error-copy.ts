@@ -514,7 +514,7 @@ export function formatTuiToolNotRun(toolName: string, error: string, content?: u
       safeTuiDetailText(scriptRefusal.message, Number.POSITIVE_INFINITY)
     ].join("\n");
   }
-  return undefined;
+  return runtimeNotRunTurnCard(error);
 }
 
 /**
@@ -670,4 +670,22 @@ import { changeThatDidNotHappen, type NosOfPerson } from "./no-of-person.js";
 export function wayOutOnCard(card: string): readonly string[] {
   const [first = "", ...rest] = card.split("\n");
   return first.startsWith("Not run: you said no to ") || Object.values(LIMIT_NOT_HELD).some((words) => first.includes(words)) ? rest : [];
+}
+
+/** A tool call the runtime held back because the model hit its output limit or declined the turn (core/runtime-not-run-tool-turn.ts). */
+function runtimeNotRunTurnCard(error: string): string | undefined {
+  if (error.startsWith("not run: the provider stopped this turn at its output limit (")) {
+    return [
+      "Not run: the model hit its output limit before finishing this tool call.",
+      "The model hit its output limit before finishing this tool call.",
+      "Nothing ran and nothing was changed; Omega will ask the model to retry in smaller steps."
+    ].join("\n");
+  }
+  if (error === "not run: the provider declined this turn") {
+    return [
+      "Not run: the model declined this turn.",
+      "Nothing ran and nothing was changed."
+    ].join("\n");
+  }
+  return undefined;
 }
