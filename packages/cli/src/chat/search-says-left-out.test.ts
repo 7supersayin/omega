@@ -104,6 +104,18 @@ describe("a search that runs", () => {
     expect(stderr).toBe(`${LEFT}config/server.key. ${FOUND_ONLY_ELSEWHERE}\n`);
   });
 
+  it("leaves out a name in capital letters, too", async () => {
+    put(root, {
+      "loud/.ENV.Prod": "PASSWORD\n",
+      "loud/Server.PEM": "PASSWORD\n",
+      "loud/.Omega/a": "PASSWORD\n",
+    });
+    const { stdout, chunks } = await run("grep -rn PASSWORD loud", true);
+    expect(stdout).toBe("");
+    expect(chunks).toContain("loud/.ENV.Prod");
+    rmSync(path.join(root, "loud"), { recursive: true });
+  });
+
   it("says nothing when the line ran as it was written", async () => {
     const { stdout, stderr } = await run("grep -rn PASSWORD config", false);
     expect(stdout).toContain("server.key:1:PASSWORD");

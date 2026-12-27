@@ -148,11 +148,11 @@ const LEFT_OUT_OF_GIT = [
   .concat("':(top,exclude,icase,glob)secret[s]/**'")
   .join(" ");
 /**
- * `.gi[t]` for `.git`: the same name to `grep` and `rg`, and no path to the sandbox, which refuses a line that names a
- * protected one, also where the line leaves it out.
+ * `.[gG][iI][tT]` for `.git`: the same name to `grep` and `rg`, and no path to the sandbox, which refuses a line that names a
+ * protected one, also where the line leaves it out. With both forms of a letter `.ENV` is meant, too: on a Mac it is the same file.
  */
 const asPattern = (name: string): string =>
-  name.includes("*") ? name : `${name.slice(0, -1)}[${name.at(-1)}]`;
+  regExpReplace(name, /[a-z]/gu, (letter) => `[${letter}${letter.toUpperCase()}]`);
 
 /** `target` with links followed, also when its last parts do not exist yet; undefined for a link that leads nowhere. */
 export function realPlace(

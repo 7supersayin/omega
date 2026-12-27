@@ -274,11 +274,11 @@ describe("after private data and text from outside", () => {
   it("a search through folders leaves out the files with secrets, and rg reads no settings", async () => {
     const { asked, runs } = await ask("grep -rn KEY .");
     expect(asked).toBe(false);
-    expect(runs).toContain("'--exclude=.env*'");
+    expect(runs).toContain("'--exclude=.[eE][nN][vV]*'");
     const ripgrep = await ask("rg -n KEY");
     expect(ripgrep.asked).toBe(false);
     expect(ripgrep.runs).toContain("rg --no-config");
-    expect(ripgrep.runs).toContain("-g '!.env*'");
+    expect(ripgrep.runs).toContain("-g '!.[eE][nN][vV]*'");
     expect((await ask("cat notes.md | rg two")).runs).toContain("rg --no-config");
   });
 
