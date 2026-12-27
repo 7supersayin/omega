@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { changeNextRun } from "./changed-run.js";
 import { openFolder } from "./looking-commands.js";
 import { ReadRootSandbox } from "./read-root-sandbox.js";
-import { looksAndSendsNothing, saysLeftOut } from "./yes-kinds.js";
+import { FOUND_ONLY_ELSEWHERE, looksAndSendsNothing, saysLeftOut } from "./yes-kinds.js";
 
 const put = (root: string, files: Readonly<Record<string, string>>): void => {
   for (const [name, text] of Object.entries(files)) {
@@ -100,8 +100,8 @@ describe("a search that runs", () => {
   it("finds nothing in such a file, and says so beside the errors and while it runs", async () => {
     const { stdout, stderr, chunks } = await run("grep -rn PASSWORD config", true);
     expect(stdout).toBe("");
-    expect(stderr).toBe(`${LEFT}config/server.key.\n`);
-    expect(chunks).toBe(stderr);
+    expect(chunks).toBe(`${LEFT}config/server.key.\n`);
+    expect(stderr).toBe(`${LEFT}config/server.key. ${FOUND_ONLY_ELSEWHERE}\n`);
   });
 
   it("says nothing when the line ran as it was written", async () => {

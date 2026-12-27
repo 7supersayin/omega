@@ -77,6 +77,8 @@ export interface LineKinds {
   readonly steps: readonly LineStep[];
   /** What Omega changes in the line when it runs because of its kind. */
   readonly changes: readonly LineChange[];
+  /** Of these, what keeps a search with `grep` or `rg` away from the files that can hold secrets. */
+  readonly searches?: readonly LineChange[];
   /** The line the risk is judged by: `npx vitest` starts an installed program, so it is judged as `vitest`. */
   readonly ratedLine: string;
   /** The real folder the line has reached when its first command that does more than look runs. */
@@ -132,6 +134,7 @@ export function kindsOfLine(
   const steps: LineStep[] = [];
   const changes: LineChange[] = [];
   const unrated: LineChange[] = [];
+  const searches: LineChange[] = [];
   let dir = start;
   let place: string | undefined;
   let before = ";";
@@ -193,6 +196,7 @@ export function kindsOfLine(
     if (look.looks && !isWriting && pause <= LONGEST_PAUSE_S) {
       steps.push({ kind: "looks", changed: look.changes.length > 0 });
       changes.push(...look.changes);
+      if (regExpTest(/^(?:grep|rg)$/u, program.text)) searches.push(...look.changes);
       continue;
     }
     const own = withoutWrapper(rest);
@@ -231,7 +235,13 @@ export function kindsOfLine(
     });
     place ??= dir;
   }
-  return { steps, changes, ratedLine: withReplacedParts(line, unrated), place: place ?? dir };
+  return {
+    steps,
+    changes,
+    searches,
+    ratedLine: withReplacedParts(line, unrated),
+    place: place ?? dir,
+  };
 }
 
 /**
@@ -263,6 +273,17 @@ export function looksAndSendsNothing(
     text === "rg" ? [{ start: end, end, text: " --no-config" }] : [],
   );
   return [...withoutSettings, ...kinds.changes];
+}
+
+/** What Omega puts into the searches of `line`, whatever else the line does, so that they leave out the files that can hold secrets. */
+export function changesOfSearches(
+  root: string | undefined,
+  line: string,
+  cwd: string | undefined,
+): readonly LineChange[] {
+  if (root === undefined || !regExpTest(/\b(?:grep|rg)\b/u, line)) return [];
+  const folder = openFolder(root);
+  return folder === undefined ? [] : (kindsOfLine(folder, line, cwd)?.searches ?? []);
 }
 
 /** So many names of a folder are looked at, and so many files are named. */
@@ -321,6 +342,9 @@ export function saysLeftOut(root: string, line: string, cwd = "."): string | und
   const more = names.length - MOST_NAMED;
   return `Left out, because they can hold secrets: ${names.slice(0, MOST_NAMED).map(printableName).join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
 }
+/** Behind that sentence for the model, so that it does not take "found nothing" for "stands nowhere". */
+export const FOUND_ONLY_ELSEWHERE =
+  "What stands only there was not found. The person can look there without Omega.";
 
 function entriesOf(folder: string): readonly Dirent[] {
   try {

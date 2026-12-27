@@ -97,6 +97,30 @@ async function ask(
   await sandbox.dispose();
   return { asked: cards.length > 0, approved, runs: run.args.join(" ") };
 }
+describe("a search that runs without a question in a trusted folder", () => {
+  it.each([
+    "grep -rn two .",
+    "grep -rn two . --include='*.ts' | head -20",
+    "grep -R two src .",
+    "rg -n two",
+    "cat package.json; ls; grep -rn two . --exclude-dir=node_modules",
+    "cd src && grep -rn a .",
+    "node --version && grep -rn two .",
+  ])("leaves out the files with secrets: %s", async (line) => {
+    for (const nobody of [false, true]) {
+      const { asked, approved, runs } = await ask(line, { reason: "asks", nobody });
+      expect([asked, approved], `nobody ${nobody}`).toEqual([false, true]);
+      expect(runs).toMatch(
+        line.includes("rg ") ? /-g '!\.(?:e|\[eE\])/u : /'--exclude=\.(?:e|\[eE\])/u,
+      );
+    }
+  });
+  it.each(["grep -n two notes.md", "cat notes.md | grep two", "ls -la", "node --version"])(
+    "runs as it was written when it is none through folders: %s",
+    async (line) => expect((await ask(line, { reason: "asks" })).runs).toBe(`-lc ${line}`),
+  );
+});
+
 const kindOf = (line: string, cwd?: string) =>
   looksAndSendsNothing(openFolder(root, { PATH: "/usr/bin:/bin" })!, line, cwd);
 

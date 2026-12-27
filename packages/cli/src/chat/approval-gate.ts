@@ -1441,10 +1441,13 @@ async function approveTerminalCommand(
       ?? unresolved?.factor ?? factorOfGitWork(git) ?? (extractions?.all.some(({ loses, makes }) => loses !== undefined || makes !== undefined) === true ? "writes_workspace_file" : undefined)
     : undefined;
   const escalation = lineEscalation ?? (far !== undefined && autoApprovable ? FAR_ACT_FACTOR : undefined);
+  // What runs without a question searches without the files that can hold secrets, in a trusted folder too.
+  const keepSecretsOut = () => keepSearchesFromSecrets(sandbox, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), options.shellEvaluatesCommand === true ? command : answerLine, cwd, spawn, options.shellEvaluatesCommand === true);
   // §6.1 auto-run tiers: a low command runs without a confirmation prompt UNLESS the safety net flagged it, or
   // the directory is REDUCED, where no command runs unasked. The sandbox denylist/anti-leak still
   // governs at execution time (1B), so auto-approve is not a free pass.
   if (!trifectaEgress && !hiddenInput && autoApprovable && escalation === undefined && trustAllowsAutoApprovals?.() === true) {
+    await keepSecretsOut();
     if (!personAnswers(io, isTty)) tellWhatRuns(io, command, found); return { approved: true, reason: `Risk ${assessment.level}; within auto-approve limit.` };
   }
   // Where a command cannot end what another one started, a yes to a line that only does that would end nothing.
@@ -1509,6 +1512,7 @@ async function approveTerminalCommand(
       : approvedCommandPrefixes().find((prefix) => commandMatchesApprovedPrefix(canonicalArgv, prefix));
     // "session" on a card: exactly the line that stood on it, also one that is asked about each time where nothing is trusted.
     if (far === undefined && answer?.forOnce !== true && autoApprovalsAllowed && unresolved === undefined && commandAnswers?.allowsCommand(answerKey, standing) === true) {
+      await keepSecretsOut();
       return {
         approved: true,
         reason: `Session approval matched '${answerLine}' (risk ${level}${factor !== undefined ? `, ${factor}` : ""}).`,
@@ -1518,6 +1522,7 @@ async function approveTerminalCommand(
     // A session grant, like a saved rule below, never covers a call the sandbox guard could not check in
     // advance: `/approve nice` must not let a later structured `nice sh -c <anything>` skip the card.
     if (autoApprovalsAllowed && approvedPrefix !== undefined && unresolved === undefined) {
+      await keepSecretsOut();
       return {
         approved: true,
         reason: `Session approval matched '${approvedPrefix}' (risk ${level}${factor !== undefined ? `, ${factor}` : ""}).`,
@@ -1533,6 +1538,7 @@ async function approveTerminalCommand(
     if (autoApprovalsAllowed && durableApprovalRules !== undefined && unresolved === undefined && !looksUnclassifiedDestructive(command) && !rateAskedLine(() => looksOpaqueOrEgressCapable(command))) {
       const rule = matchApprovalRule(durableApprovalRules(), command);
       if (rule !== undefined) {
+        await keepSecretsOut();
         return {
           approved: true,
           reason: `Saved approval rule #${rule.id} matched '${rule.pattern}' (risk ${level}${factor !== undefined ? `, ${factor}` : ""}); prompt skipped — sandbox policy still applies at execution.`,
@@ -3987,7 +3993,7 @@ import { keptFamilies, UNTIL_CLOSED } from "./kept-families.js";
 import { withoutSearchPatterns } from "./search-patterns.js";
 import { withReplacedParts } from "./plain-command-line.js"; import { startsReplacingPush } from "./replacing-push.js";
 import { openFolder, type LineChange } from "./looking-commands.js";
-import { kindsOfLine, looksAndSendsNothing, outsideBehindCd, whyAlwaysAsked, whyAsked } from "./yes-kinds.js";
+import { changesOfSearches, kindsOfLine, looksAndSendsNothing, outsideBehindCd, whyAlwaysAsked, whyAsked } from "./yes-kinds.js";
 import type { CardYes } from "./types.js"; import { cardOfOwnTool, type CardSources, withoutTyped } from "./own-tool-cards.js"; import { chatOutputColumns } from "./terminal-io.js"; import { inPieces, rowsInWords } from "./card-in-line-chat.js";
 import { isOpenFolder, isTextOfProgram, namesTheTop } from "./place-on-card.js";
 import { plainCall } from "./plain-tool-card.js";
@@ -4384,3 +4390,11 @@ const isHeldOrUnread: typeof isHeldUnattended = (...given) => {
 };
 import { readingRules, RuleNotRead } from "./tool-rule-commands.js"; // last, so the lines above keep their numbers
 import { refusalOfNotRead } from "./rule-not-read.js";
+/** The next run of `line` with Omega's own exclusions in its searches. Where they cannot be put in, it runs as it was written. */
+async function keepSearchesFromSecrets(sandbox: LocalSandbox, root: string | undefined, line: string, cwd: string | undefined, spawn: SandboxRunCommand | undefined, evaluatedByShell: boolean): Promise<void> {
+  const changes = spawn === undefined ? [] : changesOfSearches(root, line, cwd);
+  if (spawn === undefined || changes.length === 0) return;
+  const changed = changedSpawn(spawn, line, changes, evaluatedByShell);
+  const inspection = await sandbox.inspectCommand?.({ ...spawn, command: changed.command, args: [...changed.args] });
+  if (inspection?.refusal === undefined) changeNextRun(sandbox, spawn, changed);
+}
