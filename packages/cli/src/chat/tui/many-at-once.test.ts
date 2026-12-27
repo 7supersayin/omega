@@ -181,11 +181,16 @@ async function screen(
   return { controller, said, asked, say };
 }
 
+/** A swarm whose agents only read goes on beside the chat when the answer is there. */
+const allCame = async (provider: Counting, many: number): Promise<void> => {
+  await vi.waitFor(() => expect(provider.helpers).toBe(many), { timeout: 60_000 });
+};
+
 describe("helpers at the same time in the full-screen chat", () => {
   it("lets every one of 20 parts work at once, and few under a limit of money", async () => {
     const free = new Counting(() => files(20));
     await (await screen(free)).say(ASK);
-    expect(free.helpers).toBe(20);
+    await allCame(free, 20);
     // One asks first, the others when its answer is there (team-first-call.ts).
     expect(free.most).toBe(19);
 
@@ -214,7 +219,8 @@ describe("helpers at the same time in the full-screen chat", () => {
       baseUrl: "http://127.0.0.1:11434/v1",
     });
     await (await screen(local)).say(ASK);
-    expect([provider.helpers, provider.most]).toEqual([12, 4]);
+    await allCame(provider, 12);
+    expect(provider.most).toBe(4);
   }, 120_000);
 
   it("starts no plan that nobody said yes to, however often the model asks for one", async () => {
@@ -284,7 +290,7 @@ describe("helpers at the same time in the full-screen chat", () => {
   it("goes on more slowly when the provider refuses, and every part is done", async () => {
     const provider = new Counting(() => files(40), 10);
     await (await screen(provider)).say(ASK);
-    expect(provider.helpers).toBe(40);
+    await allCame(provider, 40);
     expect(provider.most).toBe(10);
     // 40 begin, 10 are taken: without the pace the other 30 came back again and again.
     expect(provider.refused).toBeLessThan(60);
@@ -292,7 +298,8 @@ describe("helpers at the same time in the full-screen chat", () => {
 
   it("ends all of them with one stop, those at work and those in line", async () => {
     const provider = new Counting(() => files(60), 5);
-    const chat = await screen(provider);
+    // Under a limit of money the answer waits for the swarm; without one it goes on beside the chat and has a stop of its own.
+    const chat = await screen(provider, ["--max-budget-usd", "50"]);
     chat.controller.submit(ASK);
     await vi.waitFor(() => expect(provider.helpers).toBeGreaterThan(5), { timeout: 30_000 });
     await chat.controller.interrupt();
@@ -307,6 +314,7 @@ describe("helpers at the same time in the full-screen chat", () => {
     const provider = new Counting(() => files(12));
     const chat = await screen(provider);
     await chat.say(ASK);
+    await allCame(provider, 12);
     expect(provider.most).toBe(11);
     provider.most = 0;
     chat.controller.raiseLimit!(50);

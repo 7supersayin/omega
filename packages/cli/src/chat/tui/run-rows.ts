@@ -59,6 +59,7 @@ const PLACES: readonly (readonly [string, RowPlace])[] = [
   ["unsaved-sign-in-", "account"],
   ["omega-withheld-", "account"],
   ["team-files-", "always"],
+  ["swarms-", "always"], // why Omega speaks now: a swarm beside the chat has ended
 
   ["soc-plan-", "note"],
   ["soc-start-", "note"],

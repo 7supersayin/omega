@@ -296,7 +296,8 @@ describe("before many agents start", () => {
     await gate(request("drive_task_tree", { latest: true, ...args }));
     expect(cards.map(({ yes }) => yes)).toMatchObject([
       {
-        title: "split this up for agents, 200 at most, 16 at the same time",
+        // The width that was set for these tests.
+        title: "split this up for agents, 200 at most, 32 at the same time",
         because: expect.stringMatching(
           /^how many start is only known once it is split, and 200 agents may cost about \$/u,
         ) as string,

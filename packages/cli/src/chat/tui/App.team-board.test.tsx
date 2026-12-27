@@ -567,7 +567,7 @@ describe("finding the team", () => {
     for (const id of ["bg-1", "bg-2"])
       handlers.onTeamWatch?.({ kind: "lane-turn", at: Date.now(), id });
     await vi.waitFor(() => expect(frame()).toMatch(/2 agents are working/u));
-    // Its question names it with the words that a background task always had.
+    // Its question calls it by the name of its row.
     handlers.onApproval({
       id: "c1",
       command: "npm run probe",
@@ -575,10 +575,10 @@ describe("finding the team", () => {
       origin: "bg-1 · Researcher",
       askedBy: { memberId: "bg-1", lane: "bg-1", task: "Look at the MacBook Air" },
     } as Parameters<TuiEventHandlers["onApproval"]>[0]);
-    await vi.waitFor(() => expect(frame()).toContain("bg-1 · Researcher asks."));
-    expect(frame()).not.toContain("one of your 2 agents");
+    await vi.waitFor(() => expect(frame()).toContain("MacBook Air, one of your 2 agents, asks."));
+    expect(frame()).not.toContain("bg-1 ·");
     await vi.waitFor(() =>
-      expect(frame()).toMatch(/MacBook Air waits for your answer|bg-1 · Researcher asks/u),
+      expect(frame()).toMatch(/MacBook Air waits for your answer|MacBook Air, one of your 2 agents, asks/u),
     );
     handlers.onApprovalResolved?.("c1");
     await vi.waitFor(() => expect(frame()).not.toContain("bg-1 · Researcher asks."));
