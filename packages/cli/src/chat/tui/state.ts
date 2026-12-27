@@ -214,9 +214,26 @@ export function applyTuiEvent(state: TuiAppState, event: TuiEvent): TuiAppState 
         : [];
       return { ...state, ...placeTuiMessage(state, [...flushed.messages, ...folded], event.message), toolRun: [], streaming: "", thinking: undefined };
     }
-    case "loadTranscript":
-      // Replace the transcript wholesale (resume reload, SE1b). Caller bumps the Static reset key.
-      return { ...state, messages: dedupeTuiMessages([...event.messages, ...saidAfter(state.messages, event.after)]), toolRun: [], streaming: "", tools: [], thinking: undefined, societyTree: undefined };
+    case "loadTranscript": {
+      // Replace the transcript wholesale (resume reload, SE1b). Carry any pending busy echoes so waiting/steering user rows never vanish before delivery.
+      const base = dedupeTuiMessages([...event.messages, ...saidAfter(state.messages, event.after)]);
+      const seenEchoIds = new Set(base.map((row) => row.echoId).filter((id): id is string => id !== undefined));
+      const pendingEchoes = state.messages.filter(
+        (row) =>
+          row.echoId !== undefined &&
+          (row.delivery === "waiting" || row.delivery === "steering") &&
+          !seenEchoIds.has(row.echoId),
+      );
+      return {
+        ...state,
+        messages: pendingEchoes.length > 0 ? [...base, ...pendingEchoes] : base,
+        toolRun: [],
+        streaming: "",
+        tools: [],
+        thinking: undefined,
+        societyTree: undefined,
+      };
+    }
     case "streamDelta":
       return { ...state, streaming: state.streaming + event.text };
     case "streamEnd": {

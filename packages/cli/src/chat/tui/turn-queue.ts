@@ -122,6 +122,8 @@ export interface TuiTurnQueue {
   readonly echoIdOf?: (id: number) => string | undefined;
   /** True when `id` left the queue via `shiftNext()` (drained to run) rather than remove/pop/clear. */
   readonly isDrained?: (id: number) => boolean;
+  /** True when `id` was discarded via `remove()` or `clear()` (not popped back into the composer). */
+  readonly isRemoved?: (id: number) => boolean;
   /**
    * Remove + return everything that waits to run, oldest first. Items held from an earlier session
    * stay: they were not sent in this one. `keepFirst` leaves the items added with `first` or `choice`
@@ -184,6 +186,14 @@ export function createTuiTurnQueue(): TuiTurnQueue {
   const suppressDrainEcho = new Set<number>();
   const echoIds = new Map<number, string>();
   const drainedIds = new Set<number>();
+  const removedIds = new Set<number>();
+  const rememberExit = (set: Set<number>, id: number): void => {
+    set.add(id);
+    if (set.size > 128) {
+      const oldest = set.values().next().value;
+      if (oldest !== undefined) set.delete(oldest);
+    }
+  };
   // Restored prompts from an earlier session wait for the operator instead of draining on the
   // next settle; an explicit /queue edit or /queue move releases one.
   const held = new Set<number>();
@@ -326,11 +336,7 @@ export function createTuiTurnQueue(): TuiTurnQueue {
       const echoId = echoIds.get(item.id);
       const run = commands.get(item.id);
       drained = run === "slash" ? item.input : undefined;
-      drainedIds.add(item.id);
-      if (drainedIds.size > 128) {
-        const oldest = drainedIds.values().next().value;
-        if (oldest !== undefined) drainedIds.delete(oldest);
-      }
+      rememberExit(drainedIds, item.id);
       forget(item.id);
       notify();
       return {
@@ -371,6 +377,9 @@ export function createTuiTurnQueue(): TuiTurnQueue {
     isDrained(id) {
       return drainedIds.has(id);
     },
+    isRemoved(id) {
+      return removedIds.has(id);
+    },
     takeWaiting(options) {
       const end = items.findIndex((item) => item.id === options?.before);
       const inReach = end < 0 ? items : items.slice(0, end);
@@ -410,6 +419,7 @@ export function createTuiTurnQueue(): TuiTurnQueue {
       }
       const removed = items.splice(index, 1);
       queuedPayloadBytes -= utf8ByteLength(removed[0]?.input ?? "");
+      rememberExit(removedIds, id);
       forget(id);
       const out = receipt({ action: "remove", status: "removed", requestedId: id, removed, before });
       notify();
@@ -480,6 +490,7 @@ export function createTuiTurnQueue(): TuiTurnQueue {
     clear() {
       const before = snapshot().totals;
       const removed = items.splice(0, items.length);
+      for (const item of removed) rememberExit(removedIds, item.id);
       queuedPayloadBytes = 0;
       displays.clear();
       suppressDrainEcho.clear();

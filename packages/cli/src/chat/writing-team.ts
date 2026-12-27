@@ -524,6 +524,7 @@ export async function startWritingTeam(
   if (frozen !== undefined && writing.claims !== undefined) {
     const claimed = writing.claims.acquire({
       id: frozen.id,
+      ...(frozen.chatId !== undefined ? { chatId: frozen.chatId } : {}),
       folder,
       files: parts.filter(isWriter).flatMap((part) => part.files),
       job: text(ownField(asked, "task")) || parts.map((p) => p.goal).join("; "),

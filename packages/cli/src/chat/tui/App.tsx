@@ -1693,7 +1693,13 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       const item = liveById.get(id);
       if (item === undefined) {
         queueEchoIdsRef.current.delete(id);
-        dispatch({ type: "updateLocalEcho", echoId: tracked.echoId, delivery: turnQueue.isDrained?.(id) === true ? "delivered" : "restored" });
+        const delivery =
+          turnQueue.isDrained?.(id) === true
+            ? "delivered"
+            : turnQueue.isRemoved?.(id) === true
+              ? "refused"
+              : "restored";
+        dispatch({ type: "updateLocalEcho", echoId: tracked.echoId, delivery });
       } else if (item.input !== tracked.input) {
         queueEchoIdsRef.current.set(id, { echoId: tracked.echoId, input: item.input });
         dispatch({ type: "updateLocalEcho", echoId: tracked.echoId, delivery: "waiting", text: item.input });
@@ -2786,8 +2792,14 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         if (typingReplaces.current || (hasFailed === true && (before.trim() === "" || refusedMessage.shows(before)))) holdRefused();
       }), onModelRefused: (refused) => modelRefusedRef.current(refused),
       onLocalEchoUpdate: (echoId, delivery, text) => {
-        if (delivery === "delivered" || delivery === "restored" || delivery === "refused") {
+        if (delivery === "waiting" || delivery === "delivered" || delivery === "restored" || delivery === "refused") {
           pendingSteerEchoIdsRef.current = pendingSteerEchoIdsRef.current.filter((one) => one.echoId !== echoId);
+        }
+        if (delivery === "waiting") {
+          const queuedMatch = turnQueue.snapshot().items.find((item) => turnQueue.echoIdOf?.(item.id) === echoId);
+          if (queuedMatch !== undefined) {
+            queueEchoIdsRef.current.set(queuedMatch.id, { echoId, input: queuedMatch.input });
+          }
         }
         dispatch({ type: "updateLocalEcho", echoId, delivery, ...(text !== undefined ? { text } : {}) });
       },

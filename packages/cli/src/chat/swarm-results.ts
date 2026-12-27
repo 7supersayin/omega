@@ -123,6 +123,11 @@ export class SwarmResults {
     };
   }
 
+  /** True while any beside swarm result of `chat` is still queued to trigger its follow-up answer turn. */
+  hasPending(chat: string): boolean {
+    return this.waiting.some((one) => one.chat === chat && one.tried !== true && one.sent !== true);
+  }
+
   /** The turn that carried them is over. Those of a turn that was stopped or failed wait for the person's next message. */
   settled(chat: string, isAnswered: boolean): void {
     this.waiting = this.waiting.filter((one) => {

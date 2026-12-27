@@ -21,6 +21,16 @@ import {
 } from "@omega/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordDirectoryTrustDecision } from "../directory-trust.js";
+const notifiedDecisions: { readonly message: string; readonly title?: string }[] = [];
+vi.mock("./notify.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./notify.js")>();
+  return {
+    ...actual,
+    notifyTerminal: (decision: { readonly message: string; readonly title?: string }) => {
+      notifiedDecisions.push(decision);
+    },
+  };
+});
 import { createLiveTuiController } from "./live-controller.js";
 import type { ChatTuiController, TuiApprovalRequest, TuiEventHandlers } from "./types.js";
 
@@ -55,16 +65,22 @@ class GatedWritingModel implements ModelProvider {
   private readonly released = new Set<string>();
   private readonly failFiles: ReadonlySet<string>;
   private readonly tryMainCollision: boolean;
+  private readonly gateTurn1AfterStart: boolean;
+  private readonly autoReleaseMembers: boolean;
   private readonly files: readonly string[];
 
   constructor(options: {
     readonly files: readonly string[];
     readonly failFiles?: readonly string[];
     readonly tryMainCollision?: boolean;
+    readonly gateTurn1AfterStart?: boolean;
+    readonly autoReleaseMembers?: boolean;
   }) {
     this.files = options.files;
     this.failFiles = new Set(options.failFiles ?? []);
     this.tryMainCollision = options.tryMainCollision === true;
+    this.gateTurn1AfterStart = options.gateTurn1AfterStart === true;
+    this.autoReleaseMembers = options.autoReleaseMembers === true;
   }
 
   release(...names: string[]): void {
@@ -114,7 +130,9 @@ class GatedWritingModel implements ModelProvider {
         };
       }
       // Hold this writing agent open at a gate after writing in its copy so mid-swarm messages run while it works.
-      await this.gate(`done:${base}`, request.signal);
+      if (!this.autoReleaseMembers) {
+        await this.gate(`done:${base}`, request.signal);
+      }
       return { content: `Wrote ${file}.` };
     }
 
@@ -180,6 +198,9 @@ class GatedWritingModel implements ModelProvider {
 
     const lastTool = JSON.stringify(toolMsgs.at(-1)!.content);
     this.toolResults.push(lastTool);
+    if (this.gateTurn1AfterStart) {
+      await this.gate("turn1:finish", request.signal);
+    }
     return { content: "Writing swarm started beside the chat — keep talking meanwhile." };
   }
 
@@ -201,6 +222,7 @@ describe("Beside-chat writing swarms, live board Q&A, frozen scope, and collisio
   let controller: ChatTuiController | undefined;
 
   beforeEach(() => {
+    notifiedDecisions.length = 0;
     workspace = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-live-write-")));
     omegaHome = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-live-home-")));
     mkdirSync(path.join(workspace, "src"), { recursive: true });
@@ -409,5 +431,44 @@ describe("Beside-chat writing swarms, live board Q&A, frozen scope, and collisio
       { timeout: 60_000 },
     );
     expect(readFileSync(path.join(workspace, "src/physics.js"), "utf8")).toContain("built physics.js");
+  });
+
+  it("suppresses turn-complete even if a fast beside swarm finishes before Turn 1 settles, firing ONCE on SWARMS_HAVE_ENDED", async () => {
+    const provider = new GatedWritingModel({
+      files: ["physics.js", "audio.js"],
+      autoReleaseMembers: true,
+      gateTurn1AfterStart: true,
+    });
+    const chat = await boot(provider, "auto-edit");
+
+    controller!.submit("Build physics and audio, use 2 agents");
+    // Wait until Turn 1 is paused at its closing prose gate AND the fast beside swarm has ALREADY finished & landed its files!
+    await vi.waitFor(
+      () => {
+        expect(provider.openGates.has("turn1:finish")).toBe(true);
+        expect(existsSync(path.join(workspace, "src/physics.js"))).toBe(true);
+        expect(existsSync(path.join(workspace, "src/audio.js"))).toBe(true);
+      },
+      { timeout: 60_000 },
+    );
+
+    // Release Turn 1 AFTER the fast swarm already ended (runningTeams is now 0, results are pending in SwarmResults!).
+    provider.release("turn1:finish");
+    await vi.waitFor(
+      () => expect(chat.answers.some((a) => a.includes("Writing swarm started beside the chat"))).toBe(true),
+      { timeout: 30_000 },
+    );
+    // Turn 1 MUST NOT fire a premature "Omega — finished" notification!
+    expect(notifiedDecisions.filter((d) => d.message.includes("finished"))).toHaveLength(0);
+
+    // Once SWARMS_HAVE_ENDED settles, "Omega — finished" fires EXACTLY ONCE!
+    await vi.waitFor(
+      () => expect(chat.answers).toContain("All finished writing agents settled cleanly."),
+      { timeout: 60_000 },
+    );
+    await vi.waitFor(
+      () => expect(notifiedDecisions.filter((d) => d.message.includes("finished"))).toHaveLength(1),
+      { timeout: 10_000 },
+    );
   });
 });

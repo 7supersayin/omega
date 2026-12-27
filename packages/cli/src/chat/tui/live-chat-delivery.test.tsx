@@ -10,6 +10,7 @@ import {
   type TuiSteerAck,
 } from "../steer-delivery.js";
 import { applyTuiEvent, initialTuiState } from "./state.js";
+import { questionAbove } from "./use-question-under-list.js";
 import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "./types.js";
 
 vi.mock("../reusable-login.js", async (importOriginal) => ({
@@ -338,5 +339,163 @@ describe("Live busy chat message delivery (Section 3.1)", () => {
     expect(state.messages).toHaveLength(2);
     expect(state.messages[1]!.role).toBe("assistant");
     expect(state.messages[1]!.text).toContain("police.js");
+  });
+
+  it("loadTranscript preserves pending waiting and steering local echoes without duplicating delivered ones", () => {
+    let state = initialTuiState(READY_STATUS);
+    state = applyTuiEvent(state, {
+      type: "localEcho",
+      text: "already sent",
+      echoId: "echo-done",
+      delivery: "delivered",
+    });
+    state = applyTuiEvent(state, {
+      type: "localEcho",
+      text: "waiting question",
+      echoId: "echo-wait",
+      delivery: "waiting",
+    });
+    state = applyTuiEvent(state, {
+      type: "localEcho",
+      text: "live steer note",
+      echoId: "echo-steer",
+      delivery: "steering",
+      steered: true,
+    });
+
+    state = applyTuiEvent(state, {
+      type: "loadTranscript",
+      messages: [
+        { id: "s-1", role: "user", text: "already sent" },
+        { id: "s-2", role: "assistant", text: "Working on it." },
+      ],
+    });
+    expect(state.messages.map((m) => m.text)).toEqual([
+      "already sent",
+      "Working on it.",
+      "waiting question",
+      "live steer note",
+    ]);
+    expect(state.messages.find((m) => m.echoId === "echo-wait")?.delivery).toBe("waiting");
+    expect(state.messages.find((m) => m.echoId === "echo-steer")?.delivery).toBe("steering");
+  });
+
+  it("questionAbove excludes queued waiting rows so the active running question stays pinned", () => {
+    const pinned = questionAbove(
+      [
+        { id: "u-1", role: "user", text: "build the game", delivery: "delivered" },
+        { id: "u-2", role: "user", text: "queued follow-up", delivery: "waiting" },
+        { id: "u-3", role: "user", text: "cancelled", delivery: "restored" },
+        { id: "u-4", role: "user", text: "removed", delivery: "refused" },
+      ],
+      80,
+    );
+    expect(pinned?.text).toBe("build the game");
+  });
+
+  it("/queue remove and /queue clear mark echoed waiting rows `not sent` instead of `back in the box`", async () => {
+    const queue = createTuiTurnQueue();
+    const harness = createHarnessController(queue);
+    const app = render(
+      <ChatApp controller={harness.controller} initialStatus={READY_STATUS} fullscreen />,
+    );
+    await tick();
+
+    app.stdin.write("active work");
+    await tick();
+    app.stdin.write("\r");
+    await vi.waitFor(() => expect(harness.submitted).toEqual(["active work"]));
+
+    app.stdin.write("drop one");
+    await tick();
+    app.stdin.write("\r");
+    await vi.waitFor(() => expect(queue.size()).toBe(1));
+
+    app.stdin.write("drop two");
+    await tick();
+    app.stdin.write("\r");
+    await vi.waitFor(() => expect(queue.size()).toBe(2));
+
+    const [first] = queue.snapshot().items;
+    expect(first).toBeDefined();
+    queue.remove(first!.id);
+    await vi.waitFor(() => {
+      const frame = stripAnsi(app.lastFrame() ?? "");
+      expect(frame).toContain("drop one");
+      expect(frame).toContain("not sent");
+      expect(frame).not.toContain("back in the box");
+    });
+
+    queue.clear();
+    await vi.waitFor(() => {
+      const frame = stripAnsi(app.lastFrame() ?? "");
+      expect(frame).toContain("drop two");
+      expect(frame.match(/not sent/gu) ?? []).toHaveLength(2);
+      expect(frame).not.toContain("back in the box");
+    });
+  });
+
+  it("late steer deferred to queue stays `waits` across earlier turn settle until actually drained", async () => {
+    const queue = createTuiTurnQueue();
+    const harness = createHarnessController(queue, { steerable: () => true });
+    const app = render(
+      <ChatApp controller={harness.controller} initialStatus={READY_STATUS} fullscreen />,
+    );
+    await tick();
+
+    // Turn 1 starts busy.
+    app.stdin.write("turn one");
+    await tick();
+    app.stdin.write("\r");
+    await vi.waitFor(() => expect(harness.submitted).toEqual(["turn one"]));
+
+    // Queue an earlier message ahead of the late steer.
+    app.stdin.write("queued first");
+    await tick();
+    app.stdin.write("\r");
+    await vi.waitFor(() => expect(queue.size()).toBe(1));
+
+    // User sends a late Ctrl+S steer (`Omega has it`).
+    app.stdin.write("late steer note");
+    await tick();
+    app.stdin.write("\x13");
+    await vi.waitFor(() => {
+      const frame = stripAnsi(app.lastFrame() ?? "");
+      expect(frame).toContain("late steer note");
+      expect(frame).toContain("Omega has it");
+    });
+
+    // Simulate queueUndeliveredSteers moving the steer to the queue with echoId BEFORE Turn 1 settles.
+    const flushed = harness.registry.flushOwner(1);
+    expect(flushed).toHaveLength(1);
+    const lateEchoId = flushed[0]!.echoId;
+    expect(lateEchoId).toBeDefined();
+    const added = queue.add(flushed[0]!.text, flushed[0]!.display, {
+      echoOnDrain: false,
+      echoId: lateEchoId!,
+    });
+    expect(added.accepted).toBe(true);
+    harness.handlers()?.onLocalEchoUpdate?.(lateEchoId!, "waiting");
+
+    // Turn 1 settles -> drains "queued first", while "late steer note" is STILL waiting in the queue!
+    harness.settleTurn("Done turn one.");
+    await vi.waitFor(() => expect(harness.submitted).toEqual(["turn one", "queued first"]));
+    await tick(60);
+
+    const midFrame = stripAnsi(app.lastFrame() ?? "");
+    expect(midFrame).toContain("late steer note");
+    expect(midFrame).toContain("waits");
+    expect(midFrame).not.toContain("Omega has it");
+
+    // Turn 2 settles -> drains "late steer note" once without duplicating it.
+    harness.settleTurn("Done queued first.");
+    await vi.waitFor(() =>
+      expect(harness.submitted).toEqual(["turn one", "queued first", "late steer note"]),
+    );
+    await tick(60);
+
+    const endFrame = stripAnsi(app.lastFrame() ?? "");
+    expect(endFrame.match(/late steer note/gu) ?? []).toHaveLength(1);
+    expect(endFrame).not.toContain("waits");
   });
 });

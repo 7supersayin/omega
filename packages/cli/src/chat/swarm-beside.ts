@@ -163,6 +163,7 @@ export class SwarmsBeside {
       const validPlace = resolvedPlace !== undefined && !("why" in resolvedPlace) ? resolvedPlace : undefined;
       const targetFolder = validPlace?.folder ?? wsRoot;
       return {
+        chatId: binding.sessionId,
         mode: frozenMode,
         workspaceRoot: wsRoot,
         allowedFiles: writingFilesOfCall(input, targetFolder, validPlace),

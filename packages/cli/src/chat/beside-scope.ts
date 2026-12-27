@@ -13,6 +13,7 @@ export type BesideEditMode = "refused" | "asked" | "allowed";
 /** Frozen writing posture captured when a writing swarm is admitted beside the chat. */
 export interface FrozenWritingScope {
   readonly id: string;
+  readonly chatId?: string;
   readonly mode: BesideEditMode;
   readonly workspaceRoot: string;
   readonly allowedFiles: readonly string[];

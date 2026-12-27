@@ -3,10 +3,13 @@
  *
  * When a writing team runs beside the chat in its isolated copy (`.omega/society-copies/<run>/root`),
  * its assigned files stay reserved until settlement finishes:
- *   - a second writing swarm cannot claim overlapping paths concurrently;
- *   - the main chat agent cannot collide with those files via file mutation tools while the team runs;
- *   - settlement (`bringTheFilesIn`) runs under a per-folder mutex so concurrent settles never race.
+ *   - a second writing swarm cannot claim overlapping paths concurrently (even across symlinks);
+ *   - the main chat agent cannot collide with those files via file mutation OR mutating shell tools
+ *     while the team runs;
+ *   - settlement (`bringTheFilesIn`) runs under a canonical per-folder mutex so concurrent settles
+ *     never race (even across symlinked workspace paths).
  */
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { JsonObject, RuntimeMiddleware } from "@omega/core";
@@ -24,8 +27,63 @@ const FILE_MUTATION_TOOLS: ReadonlySet<string> = new Set([
   "multi_edit",
 ]);
 
+const SHELL_TOOLS: ReadonlySet<string> = new Set([
+  "shell",
+  "terminal_exec",
+  "bash",
+  "exec_command",
+]);
+
+/** Simple read-only commands safe to allow in a claimed folder when no redirection/subshell/write flag is present. */
+const READ_ONLY_SIMPLE_BINARIES: ReadonlySet<string> = new Set([
+  "ls",
+  "pwd",
+  "cat",
+  "head",
+  "tail",
+  "wc",
+  "grep",
+  "egrep",
+  "fgrep",
+  "rg",
+  "stat",
+  "file",
+  "which",
+  "echo",
+  "printf",
+  "ps",
+  "env",
+  "date",
+  "uname",
+  "basename",
+  "dirname",
+  "realpath",
+  "readlink",
+  "tree",
+  "diff",
+  "sort",
+  "uniq",
+  "cut",
+  "tr",
+]);
+
+const READ_ONLY_GIT_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  "status",
+  "diff",
+  "log",
+  "show",
+  "rev-parse",
+  "ls-files",
+  "ls-tree",
+  "grep",
+  "blame",
+  "describe",
+  "shortlog",
+]);
+
 export interface ActiveWritingClaimInput {
   readonly id: string;
+  readonly chatId?: string;
   readonly folder: string;
   readonly files: readonly string[];
   readonly job: string;
@@ -33,6 +91,7 @@ export interface ActiveWritingClaimInput {
 
 export interface ActiveWritingClaimSnapshot {
   readonly id: string;
+  readonly chatId?: string;
   readonly folder: string;
   readonly files: readonly string[];
   readonly job: string;
@@ -42,29 +101,58 @@ export interface ActiveWritingConflict {
   readonly ownerId: string;
   readonly file: string;
   readonly folder: string;
+  readonly viaShell?: true;
 }
 
 interface StoredClaim {
   readonly id: string;
+  readonly chatId?: string;
   readonly folder: string;
+  readonly folderKey: string;
   readonly job: string;
   readonly files: readonly string[];
   readonly keys: readonly string[];
 }
 
+/**
+ * Resolve symlinks canonically even when the leaf (or multiple trailing segments) does not exist yet:
+ * walk upward to the nearest existing ancestor, resolve it via `realpathSync.native`, and re-join tail segments.
+ */
+export function canonicalRealPath(target: string): string {
+  const resolved = path.resolve(target);
+  const tail: string[] = [];
+  let cursor = resolved;
+  for (;;) {
+    try {
+      const real = realpathSync.native(cursor);
+      return tail.length === 0 ? real : path.join(real, ...tail);
+    } catch {
+      const parent = path.dirname(cursor);
+      if (parent === cursor) return resolved;
+      tail.unshift(path.basename(cursor));
+      cursor = parent;
+    }
+  }
+}
+
 function normalizePathKey(resolved: string): string {
-  return path.resolve(resolved).split(path.sep).join("/").replace(/(?<=.)\/+$/u, "").normalize("NFC").toLowerCase();
+  return canonicalRealPath(resolved)
+    .split(path.sep)
+    .join("/")
+    .replace(/(?<=.)\/+$/u, "")
+    .normalize("NFC")
+    .toLowerCase();
 }
 
 function pathsOverlap(a: string, b: string): boolean {
   return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 }
 
-function resolveCandidate(workspaceRoot: string, raw: string): string | undefined {
+function resolveCandidate(baseDir: string, raw: string): string | undefined {
   const trimmed = raw.trim();
   if (trimmed === "") return undefined;
   const expanded = /^~[/\\]/u.test(trimmed) ? path.join(homedir(), trimmed.slice(2)) : trimmed;
-  return normalizePathKey(path.resolve(workspaceRoot, expanded));
+  return normalizePathKey(path.resolve(baseDir, expanded));
 }
 
 function targetPathsOfTool(toolName: string, args: unknown): readonly string[] {
@@ -89,6 +177,188 @@ function targetPathsOfTool(toolName: string, args: unknown): readonly string[] {
   return found;
 }
 
+/** Tokenize a simple shell segment (preserving quoted strings, failing closed on unmatched quotes). */
+function tokenizeSegment(segment: string): readonly string[] | undefined {
+  const tokens: string[] = [];
+  let current = "";
+  let quote: "'" | '"' | undefined;
+  let escaped = false;
+  for (let i = 0; i < segment.length; i += 1) {
+    const ch = segment[i]!;
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (quote === "'") {
+      if (ch === "'") quote = undefined;
+      else current += ch;
+      continue;
+    }
+    if (ch === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') quote = undefined;
+      else current += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (/\s/u.test(ch)) {
+      if (current !== "") {
+        tokens.push(current);
+        current = "";
+      }
+      continue;
+    }
+    current += ch;
+  }
+  if (quote !== undefined || escaped) return undefined;
+  if (current !== "") tokens.push(current);
+  return tokens;
+}
+
+function isReadOnlyCommandSegment(tokens: readonly string[]): boolean {
+  if (tokens.length === 0) return true;
+  let index = 0;
+  // Skip leading VAR=VALUE environment assignments (only simple literals).
+  while (index < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(tokens[index]!)) {
+    index += 1;
+  }
+  if (index >= tokens.length) return true;
+  const bin = path.posix.basename(tokens[index]!);
+  const args = tokens.slice(index + 1);
+  if (bin === "git") {
+    let subIndex = 0;
+    while (subIndex < args.length && args[subIndex]!.startsWith("-")) {
+      const flag = args[subIndex]!;
+      // `-c`, `-C`, `--git-dir`, `--work-tree` take a following arg; fail closed on `-c` config mutation.
+      if (flag === "-c" || flag.startsWith("-c=")) return false;
+      if (flag === "-C" || flag === "--git-dir" || flag === "--work-tree") subIndex += 2;
+      else subIndex += 1;
+    }
+    const sub = args[subIndex];
+    if (sub === undefined || !READ_ONLY_GIT_SUBCOMMANDS.has(sub)) return false;
+    // Reject `--output=...` or `-o` file writes even on `git diff`/`git log`.
+    if (args.some((arg) => arg === "--output" || arg.startsWith("--output="))) return false;
+    return true;
+  }
+  if (bin === "find") {
+    const mutatingFindFlags = new Set(["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"]);
+    return !args.some((arg) => mutatingFindFlags.has(arg));
+  }
+  if (bin === "sed") {
+    // Reject in-place `-i` or write commands `w` in sed.
+    return !args.some((arg) => /^-[^-]*i/u.test(arg) || arg === "--in-place" || arg.startsWith("--in-place=") || /\bw\s+\S/u.test(arg));
+  }
+  if (!READ_ONLY_SIMPLE_BINARIES.has(bin)) return false;
+  // `sort -o` writes files.
+  if (bin === "sort" && args.some((arg) => arg === "-o" || arg.startsWith("-o") || arg.startsWith("--output"))) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Fail-closed check: returns true ONLY when a shell command is provably read-only
+ * (no output redirections, no subshells/command substitution, and every pipeline segment is an allowlisted read-only command).
+ */
+export function isStrictlyReadOnlyShellCommand(command: string): boolean {
+  const trimmed = command.trim();
+  if (trimmed === "") return true;
+  // Reject any shell redirection, command substitution, process substitution, or newline-chained script.
+  if (/[>`\n\r]/u.test(trimmed) || /\$\(|<\(|;\s*$/u.test(trimmed)) return false;
+  // Split on simple unquoted control operators `|`, `&&`, `||`, `;`.
+  const segments: string[] = [];
+  let current = "";
+  let quote: "'" | '"' | undefined;
+  let escaped = false;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i]!;
+    if (escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (quote === "'") {
+      if (ch === "'") quote = undefined;
+      current += ch;
+      continue;
+    }
+    if (ch === "\\") {
+      escaped = true;
+      current += ch;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') quote = undefined;
+      current += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === "|" || ch === ";" || ch === "&") {
+      const next = trimmed[i + 1];
+      if ((ch === "|" && next === "|") || (ch === "&" && next === "&")) {
+        i += 1;
+      } else if (ch === "&") {
+        // Backgrounding `&` fails closed.
+        return false;
+      }
+      segments.push(current);
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  if (quote !== undefined || escaped) return false;
+  segments.push(current);
+  for (const segment of segments) {
+    const tokens = tokenizeSegment(segment.trim());
+    if (tokens === undefined || !isReadOnlyCommandSegment(tokens)) return false;
+  }
+  return true;
+}
+
+/** Extract candidate path tokens from a shell command (including redirection targets and quoted paths). */
+function shellPathCandidates(command: string): readonly string[] {
+  const found: string[] = [];
+  // Normalize redirections so `>foo` or `>>foo` splits cleanly into a candidate path token.
+  const normalized = command.replace(/(?:\d*>>?\|?|<>)\s*/gu, " ").replace(/[;|&()]/gu, " ");
+  const tokens = tokenizeSegment(normalized);
+  if (tokens !== undefined) {
+    for (const token of tokens) {
+      if (token === "" || token.startsWith("-")) continue;
+      found.push(token);
+    }
+  } else {
+    for (const raw of normalized.split(/\s+/u)) {
+      const cleaned = raw.replace(/^["']|["']$/gu, "");
+      if (cleaned !== "" && !cleaned.startsWith("-")) found.push(cleaned);
+    }
+  }
+  return found;
+}
+
+function shellArgsOf(args: unknown): { readonly command: string; readonly cwd?: string } | undefined {
+  if (args === null || typeof args !== "object" || Array.isArray(args)) return undefined;
+  const obj = args as JsonObject;
+  const rawCommand = ownField(obj, "command") ?? ownField(obj, "cmd") ?? ownField(obj, "script");
+  if (typeof rawCommand !== "string" || rawCommand.trim() === "") return undefined;
+  const rawCwd = ownField(obj, "cwd") ?? ownField(obj, "workdir") ?? ownField(obj, "workingDirectory");
+  return {
+    command: rawCommand,
+    ...(typeof rawCwd === "string" && rawCwd.trim() !== "" ? { cwd: rawCwd.trim() } : {}),
+  };
+}
+
 export class ActiveWritingClaims {
   private readonly claims = new Map<string, StoredClaim>();
   private readonly mergeChains = new Map<string, Promise<void>>();
@@ -99,7 +369,8 @@ export class ActiveWritingClaims {
   ):
     | { readonly ok: true; readonly release: () => void }
     | { readonly ok: false; readonly ownerId: string; readonly conflicts: readonly string[] } {
-    const folder = path.resolve(input.folder);
+    const folder = canonicalRealPath(input.folder);
+    const folderKey = normalizePathKey(folder);
     const entries = input.files.map((file) => ({
       file,
       key: normalizePathKey(path.resolve(folder, file)),
@@ -120,7 +391,9 @@ export class ActiveWritingClaims {
     }
     this.claims.set(input.id, {
       id: input.id,
+      ...(input.chatId !== undefined ? { chatId: input.chatId } : {}),
       folder,
+      folderKey,
       job: sanitizeExternalTerminalText(input.job).replace(/\s+/gu, " ").trim().slice(0, 80),
       files: [...input.files],
       keys: entries.map((e) => e.key),
@@ -135,6 +408,45 @@ export class ActiveWritingClaims {
 
   conflictFor(workspaceRoot: string, toolName: string, args: unknown): ActiveWritingConflict | undefined {
     if (this.claims.size === 0) return undefined;
+    if (SHELL_TOOLS.has(toolName)) {
+      const shell = shellArgsOf(args);
+      if (shell === undefined || isStrictlyReadOnlyShellCommand(shell.command)) return undefined;
+      const effectiveCwd = shell.cwd !== undefined
+        ? path.resolve(workspaceRoot, shell.cwd)
+        : path.resolve(workspaceRoot);
+      const cwdKey = normalizePathKey(effectiveCwd);
+      // 1. Check explicit path tokens / redirections against claimed files or folders.
+      for (const candidate of shellPathCandidates(shell.command)) {
+        const key = resolveCandidate(effectiveCwd, candidate);
+        if (key === undefined) continue;
+        for (const existing of this.claims.values()) {
+          if (
+            existing.keys.some((claimed) => pathsOverlap(key, claimed)) ||
+            pathsOverlap(key, existing.folderKey)
+          ) {
+            return {
+              ownerId: existing.id,
+              file: candidate,
+              folder: existing.folder,
+              viaShell: true,
+            };
+          }
+        }
+      }
+      // 2. Any non-read-only shell command running inside a claimed folder could race staged swarm merges.
+      for (const existing of this.claims.values()) {
+        if (pathsOverlap(cwdKey, existing.folderKey)) {
+          return {
+            ownerId: existing.id,
+            file: path.basename(existing.folder) || existing.folder,
+            folder: existing.folder,
+            viaShell: true,
+          };
+        }
+      }
+      return undefined;
+    }
+
     const targets = targetPathsOfTool(toolName, args);
     if (targets.length === 0) return undefined;
     for (const raw of targets) {
@@ -149,7 +461,7 @@ export class ActiveWritingClaims {
     return undefined;
   }
 
-  /** Serialize writing-swarm settlements per folder so two settles never race on the workspace snapshot. */
+  /** Serialize writing-swarm settlements per canonical folder so two settles never race even across symlinks. */
   async withMergeLock<T>(folder: string, work: () => Promise<T>): Promise<T> {
     const key = normalizePathKey(folder);
     const prev = this.mergeChains.get(key) ?? Promise.resolve();
@@ -176,17 +488,20 @@ export class ActiveWritingClaims {
     return this.mergingCount > 0;
   }
 
-  active(): readonly ActiveWritingClaimSnapshot[] {
-    return [...this.claims.values()].map(({ id, folder, files, job }) => ({
-      id,
-      folder: path.basename(folder) || folder,
-      files: files.slice(0, 24),
-      job,
-    }));
+  active(chatId?: string): readonly ActiveWritingClaimSnapshot[] {
+    return [...this.claims.values()]
+      .filter((claim) => chatId === undefined || claim.chatId === undefined || claim.chatId === chatId)
+      .map(({ id, chatId: claimChat, folder, files, job }) => ({
+        id,
+        ...(claimChat !== undefined ? { chatId: claimChat } : {}),
+        folder: path.basename(folder) || folder,
+        files: files.slice(0, 24),
+        job,
+      }));
   }
 }
 
-/** Prevents the main chat turn from editing files currently owned by a running beside writing swarm. */
+/** Prevents the main chat turn from modifying files or running mutating shell commands in folders owned by a running beside writing swarm. */
 export function writingCollisionMiddleware(
   claims: ActiveWritingClaims,
   workspaceRoot: string,
@@ -199,7 +514,9 @@ export function writingCollisionMiddleware(
       const conflict = claims.conflictFor(workspaceRoot, call.name, call.arguments);
       if (conflict === undefined) return undefined;
       const safeFile = sanitizeExternalTerminalText(conflict.file).slice(0, 120);
-      const error = `Cannot modify ${safeFile}: a running agent team (${conflict.ownerId}) is currently writing it in an isolated copy. Wait for the team to finish, or stop it first, so changes do not collide.`;
+      const error = conflict.viaShell === true
+        ? `Cannot run mutating shell command touching ${safeFile}: a running agent team (${conflict.ownerId}) is currently writing files in that folder in an isolated copy. Wait for the team to finish, or stop it first, so changes do not collide.`
+        : `Cannot modify ${safeFile}: a running agent team (${conflict.ownerId}) is currently writing it in an isolated copy. Wait for the team to finish, or stop it first, so changes do not collide.`;
       return {
         result: {
           id: call.id,

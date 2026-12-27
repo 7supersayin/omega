@@ -98,6 +98,10 @@ export class SwarmOfChat {
   filesAsk = true;
 
   private wish = { text: "", at: 0 };
+  private readonly boardsByChat = new Map<string, TeamBoards>();
+  /** Owning chat key for each beside task id or run id so events arriving while another chat is open land on the owner's board. */
+  private readonly besideOwner = new Map<string, string>();
+  private readonly runOwner = new Map<string, string>();
   private boards = this.newBoards();
   /** What the person wrote last, also while Omega answered. */
   private said = "";
@@ -121,16 +125,37 @@ export class SwarmOfChat {
     return new TeamBoards(() => this.wish);
   }
 
+  private chatKey(chat = this.chat): string {
+    return chat ?? "";
+  }
+
+  private boardForChat(key: string): TeamBoards {
+    let board = this.boardsByChat.get(key);
+    if (board === undefined) {
+      board = this.newBoards();
+      this.boardsByChat.set(key, board);
+    }
+    return board;
+  }
+
   /**
    * A message is sent. `text` is what the person wrote, empty for one that Omega sends itself: such a turn goes on with what
    * the person said last, so a no still holds, and its agents are counted with those before.
    */
   messageBegan(text: string, chat?: string): void {
+    const prevKey = this.chatKey();
+    if (!this.boardsByChat.has(prevKey)) this.boardsByChat.set(prevKey, this.boards);
+    // Another chat was opened: permissions reset, while each chat keeps its own boards map so A -> B -> A preserves running swarms.
     const isAnother = chat !== this.chat;
-    // Another chat was opened: what was allowed or running in the one before is not carried here.
     if (isAnother) {
       [this.allowed, this.allowedToWrite, this.allowedOnPlan] = [0, 0, 0];
-      if (this.chat !== undefined) this.boards = this.newBoards();
+      const nextKey = this.chatKey(chat);
+      if (this.chat === undefined && chat !== undefined && this.boards.boards.length === 0) {
+        this.boardsByChat.delete(prevKey);
+        this.boardsByChat.set(nextKey, this.boards);
+      } else if (this.chat !== undefined || chat !== undefined) {
+        this.boards = this.boardForChat(nextKey);
+      }
     }
     if (chat !== undefined) this.chat = chat;
     this.earlier = text === "" && !isAnother ? this.begun : 0;
@@ -185,29 +210,65 @@ export class SwarmOfChat {
   }
 
   event(event: SocietyBoardEvent | SocietyTreeStreamEvent): void {
-    if (event.kind !== "agent.task.progress") this.boards.event(event as SocietyBoardEvent);
+    if (event.kind === "agent.task.progress") return;
+    const boardEvent = event as SocietyBoardEvent;
+    const beside = boardEvent.metadata !== undefined ? ownField(boardEvent.metadata, "beside") : undefined;
+    const ownerKey =
+      (typeof boardEvent.runId === "string" ? this.runOwner.get(boardEvent.runId) : undefined) ??
+      (typeof beside === "string" ? this.besideOwner.get(beside) : undefined);
+    const target = ownerKey !== undefined ? (this.boardsByChat.get(ownerKey) ?? this.boards) : this.boards;
+    const resolvedKey = ownerKey ?? this.chatKey();
+    if (!this.boardsByChat.has(resolvedKey)) this.boardsByChat.set(resolvedKey, target);
+    if (typeof boardEvent.runId === "string" && !this.runOwner.has(boardEvent.runId)) {
+      this.runOwner.set(boardEvent.runId, resolvedKey);
+    }
+    if (typeof beside === "string" && !this.besideOwner.has(beside)) {
+      this.besideOwner.set(beside, resolvedKey);
+    }
+    target.event(boardEvent);
   }
 
   watch(event: TeamWatchEvent): void {
     const kept = lean(event);
-    if (kept !== undefined) this.boards.watch(kept);
+    if (kept === undefined) return;
+    const ids = watchOwnerIds(kept);
+    const ownerKey =
+      (ids.runId !== undefined ? this.runOwner.get(ids.runId) : undefined) ??
+      (ids.beside !== undefined ? this.besideOwner.get(ids.beside) : undefined) ??
+      (ids.lane !== undefined ? this.besideOwner.get(ids.lane) : undefined) ??
+      (ids.within !== undefined ? this.besideOwner.get(ids.within) : undefined);
+    const resolvedKey = ownerKey ?? this.chatKey();
+    const target = ownerKey !== undefined ? (this.boardsByChat.get(ownerKey) ?? this.boards) : this.boards;
+    if (!this.boardsByChat.has(resolvedKey)) this.boardsByChat.set(resolvedKey, target);
+    if (ids.runId !== undefined && !this.runOwner.has(ids.runId)) this.runOwner.set(ids.runId, resolvedKey);
+    if (ids.beside !== undefined && !this.besideOwner.has(ids.beside)) this.besideOwner.set(ids.beside, resolvedKey);
+    if (ids.lane !== undefined && !this.besideOwner.has(ids.lane)) this.besideOwner.set(ids.lane, resolvedKey);
+    target.watch(kept);
   }
 
-  /** Bounded, sanitized snapshot of running and recently-ended teams in this chat. */
-  liveSnapshot(options?: LiveTeamSnapshotOptions): LiveTeamSnapshot | undefined {
-    return buildLiveTeamSnapshot(this.boards, options);
+  /** Bounded, sanitized snapshot of running and recently-ended teams in `chat` (defaults to the active chat). */
+  liveSnapshot(options?: LiveTeamSnapshotOptions, chat?: string): LiveTeamSnapshot | undefined {
+    const key = chat !== undefined ? chat : this.chatKey();
+    const target = this.boardsByChat.get(key) ?? (key === this.chatKey() ? this.boards : undefined);
+    return target === undefined ? undefined : buildLiveTeamSnapshot(target, options);
   }
 
   /** Forget team board state when a chat is deleted or reset. */
   forget(chat?: string): void {
-    if (chat !== undefined && this.chat !== undefined && chat !== this.chat) return;
-    this.boards = this.newBoards();
-    this.starting.clear();
-    this.cut.clear();
-    [this.allowed, this.allowedToWrite, this.allowedOnPlan] = [0, 0, 0];
-    this.earlier = 0;
-    this.before = 0;
-    this.personWrote("");
+    const key = chat ?? this.chatKey();
+    this.boardsByChat.delete(key);
+    for (const [id, owner] of this.besideOwner) if (owner === key) this.besideOwner.delete(id);
+    for (const [id, owner] of this.runOwner) if (owner === key) this.runOwner.delete(id);
+    if (chat === undefined || key === this.chatKey()) {
+      this.boards = this.newBoards();
+      this.boardsByChat.set(this.chatKey(), this.boards);
+      this.starting.clear();
+      this.cut.clear();
+      [this.allowed, this.allowedToWrite, this.allowedOnPlan] = [0, 0, 0];
+      this.earlier = 0;
+      this.before = 0;
+      this.personWrote("");
+    }
   }
 
   /** The agents of this message, or of the background tasks that still work; undefined while there are none. */
@@ -425,6 +486,48 @@ export class SwarmOfChat {
       return hasRow ? undefined : swarmAfter(numbersOf(board));
     // Nobody worked because the person said no: then no agents did what the answer tells of them.
     return this.saidNo && tellsOfAgents(answer) ? swarmSentence(NOBODY) : undefined;
+  }
+}
+
+function watchOwnerIds(event: TeamWatchEvent): {
+  readonly runId?: string;
+  readonly beside?: string;
+  readonly lane?: string;
+  readonly within?: string;
+} {
+  switch (event.kind) {
+    case "forming":
+    case "tasks":
+      return {
+        ...(event.runId !== undefined ? { runId: event.runId } : {}),
+        ...(event.beside !== undefined ? { beside: event.beside } : {}),
+        ...(event.lane !== undefined ? { lane: event.lane } : {}),
+      };
+    case "lane":
+      return {
+        lane: event.id,
+        ...(event.within !== undefined ? { within: event.within } : {}),
+      };
+    case "lane-turn":
+    case "lane-end":
+    case "job":
+      return { lane: event.id };
+    case "step":
+    case "step-end":
+    case "ask":
+    case "ask-end":
+    case "result":
+      return {
+        ...(event.of.runId !== undefined ? { runId: event.of.runId } : {}),
+        ...(event.of.lane !== undefined ? { lane: event.of.lane } : {}),
+      };
+    case "usage":
+      return {
+        ...(event.of?.runId !== undefined ? { runId: event.of.runId } : {}),
+        ...(event.of?.lane !== undefined ? { lane: event.of.lane } : {}),
+      };
+    default:
+      return {};
   }
 }
 
