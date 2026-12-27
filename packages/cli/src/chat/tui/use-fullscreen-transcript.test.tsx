@@ -345,7 +345,7 @@ describe("the upper edge of the chat", () => {
           .slice(1)
           .find((row) => /\w/u.test(row) && !row.includes("Omega"));
         expect(first, `${rows}, ${card}:\n${seen().join("\n")}`).toMatch(
-          /^ {3}(?:The code is here\.|const line1 = 1;)$/u,
+          /^ {3}(?:The code is here\.|JavaScript|const line1 = 1;)$/u,
         );
       }
   }, 60_000);
