@@ -294,3 +294,32 @@ export const saidNo = ({ yes }: SwarmQuestion): string =>
   `Declined: the operator does not want Omega to ${yes.title}. No agent of this call has begun. Do the work yourself, or ask how many agents they want.`;
 
 const ONLY_READ = "They read and look things up. Omega writes the files itself.";
+
+/** Calls that put agents to work, whatever they say about how many. */
+const STARTS_AGENTS: ReadonlySet<string> = new Set([
+  ...TEAM_ON_A_PLAN,
+  "delegate_to_society",
+  "run_task_tree",
+  "run_task_tree_direct",
+  "run_task_tree_society",
+  "dispatch_task_tree",
+  "continue_task_tree",
+  "wide_research",
+  "start_background_task",
+  "continue_background_task",
+  "run_orchestration_script",
+]);
+
+/**
+ * A no to agents holds for the whole message: no other way starts some, not few of them, not one by one, not on a plan or in a
+ * script, and nobody is asked a second time. The next message of the person begins anew. Undefined: nothing speaks against it.
+ */
+export function noneAfterANo(
+  request: ToolApprovalRequest,
+  swarm: SwarmOfChat | undefined,
+): string | undefined {
+  if (swarm?.saidNo !== true) return undefined;
+  const name = builtInToolCallName(request);
+  if (!isBackgroundTask(request) && (name === undefined || !STARTS_AGENTS.has(name))) return undefined;
+  return "Declined: the operator said no to agents for this message, and that holds for every way to start them. No agent has begun. Do the work yourself, or ask how many agents they want.";
+}

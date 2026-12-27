@@ -159,6 +159,29 @@ describe("before many agents start", () => {
     expect(swarm.isAllowed(11)).toBe(false);
   });
 
+  it.each(["default", "full-access"] as const)(
+    "after a no to many, no other way starts agents in that message, and nobody is asked again (%s)",
+    async (mode) => {
+      const { gate, cards, swarm } = chat(mode, { yes: false });
+      expect((await gate(teamOf(200))).approved).toBe(false);
+      const others = [
+        ...Array.from({ length: 3 }, () => request("start_background_task", { task: "Look" }, "@omega/cli/chat/background-task-tool")),
+        teamOf(3),
+        teamOf(8),
+        request("run_task_tree", { goal: "Look", maxMembers: 200 }),
+        request("run_task_tree", { goal: "Look" }),
+      ];
+      for (const call of others) {
+        const answer = await gate(call);
+        expect(answer.approved, String(call.toolName)).toBe(false);
+        expect(answer.reason).toMatch(/said no to agents for this message/u);
+      }
+      expect(cards).toHaveLength(1);
+      swarm.messageBegan("use three agents then");
+      expect(swarm.saidNo).toBe(false);
+    },
+  );
+
   it("the second answer starts the first ten, and the model hears of it", async () => {
     const { gate, cards, swarm } = chat("full-access", { some: true });
     const told: TeamWatchEvent[] = [];

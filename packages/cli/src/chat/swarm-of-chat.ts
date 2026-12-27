@@ -175,6 +175,11 @@ export class SwarmOfChat {
     this.refused = Math.min(this.refused, agents);
   }
 
+  /** Whether they said no to agents for this message at all. */
+  get saidNo(): boolean {
+    return this.refused !== Number.POSITIVE_INFINITY;
+  }
+
   isRefused(agents: number): boolean {
     return agents >= this.refused;
   }
