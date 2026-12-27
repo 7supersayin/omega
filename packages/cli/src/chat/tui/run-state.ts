@@ -76,6 +76,8 @@ export interface RunFacts {
       }
     | undefined;
   readonly team?: TeamInRun | undefined;
+  /** So many agents the person asked for. */
+  readonly wished?: number | undefined;
   readonly helpers?: number;
   readonly money?: { readonly spent: number; readonly limit: number } | undefined;
   /** What the chat has used up to now; the dollars only where the price of the model is known. */
@@ -474,6 +476,8 @@ export interface WrittenCall {
   readonly what: string;
   readonly chars: number;
   readonly since: number;
+  /** The parts of a team that are named so far. */
+  readonly parts?: number;
 }
 
 /** Everything the running rows are drawn from. The tally changes it, the drawing only reads it. */

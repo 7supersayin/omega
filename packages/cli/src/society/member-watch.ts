@@ -134,6 +134,10 @@ export type TeamWatchEvent =
       readonly group?: LaneGroup;
       /** What its agent is called; without it by its task. */
       readonly name?: string;
+      /** The step of its workflow or plan that it does. */
+      readonly node?: string;
+      /** The background task in whose run it works, when it is none itself. */
+      readonly within?: string;
     }
   /** The background tasks of a chat make their first request one after the other: now it is the turn of this one. */
   | { readonly kind: "lane-turn"; readonly at: number; readonly id: string }
@@ -183,7 +187,41 @@ export type TeamWatchEvent =
       readonly usd?: number;
       /** A sign-in pays for it. */
       readonly planPays?: true;
+    }
+  /**
+   * A workflow or a plan, with its steps by name: all of them when it begins, later only those that changed. `id` is the
+   * background task of a saved workflow, the run of a script, or {@link PLAN_JOB}.
+   */
+  | {
+      readonly kind: "job";
+      readonly at: number;
+      readonly id: string;
+      /** Only when it begins, or begins again. */
+      readonly what?: "workflow" | "plan";
+      readonly name?: string;
+      /** `4 steps, one after the other`. */
+      readonly about?: string;
+      /** Where a script says that it is. */
+      readonly stage?: string;
+      readonly steps: readonly ToldStep[];
+      readonly end?: { readonly how: "done" | "failed" | "stopped"; readonly text: string };
     };
+
+/** How a step of a workflow or a plan stands. */
+export type JobStepIs = "waiting" | "working" | "needs you" | "done" | "failed" | "stopped";
+
+export interface ToldStep {
+  readonly id: string;
+  /** Only when the job begins. */
+  readonly name?: string;
+  /** An agent will do it. */
+  readonly byAgent?: true;
+  readonly is: JobStepIs;
+  /** What came out of it, or why it failed. */
+  readonly found?: string;
+  /** What it asks the person, and the command that answers it. */
+  readonly asks?: { readonly text: string; readonly command: string };
+}
 
 export type TeamWatch = (event: TeamWatchEvent) => void;
 
@@ -206,6 +244,14 @@ export function asHelper<T>(
 ): T {
   const lane = of.lane ?? currentHelper()?.lane;
   return running.run({ of: lane === undefined ? of : { ...of, lane }, ends, asks }, run);
+}
+
+/**
+ * From here on the code that runs belongs to `of`, until its own async function ends: for a run that somebody else starts
+ * right behind a hook. Its open questions still end with their own signal and not with this one.
+ */
+export function enterHelper(of: WatchedHelper): void {
+  running.enterWith({ of });
 }
 
 /** The provider of the chat says here that a request goes out: whoever waits for this helper to be ready hears it. */

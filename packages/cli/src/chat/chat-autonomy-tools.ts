@@ -351,11 +351,11 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
   const runTaskTreeDirect = async (input: {
     readonly task: string;
     readonly node: ChatTaskPlanNode;
-  }) => await runTaskTreeDirectWithProvider({
+  }) => (tellPlanStep(options.onTeamWatch, input.node, "working"), await runTaskTreeDirectWithProvider({
     provider: directLaneProvider(input.node),
     task: input.task,
     node: input.node,
-  });
+  }));
 
   let tools: readonly ToolDefinition[] = [];
   tools = [
@@ -488,7 +488,7 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
     }),
   ];
   const orchestration = options.orchestrationScripts;
-  const orchestrationRuns = orchestration?.enabled === true ? createOrchestrationRunRegistry() : undefined;
+  const orchestrationRuns = orchestration?.enabled === true ? createOrchestrationRunRegistry() : undefined; if (orchestrationRuns !== undefined) tellScripts(options.onTeamWatch, orchestrationRuns);
   if (orchestration?.enabled === true) {
     tools = [...tools, createOrchestrationScriptTool({
       getLauncher: (lanes) => backgroundRuntime === undefined ? undefined : createBackgroundLaneLauncher(backgroundRuntime, lanes),
@@ -542,6 +542,7 @@ export interface CreateChatAutonomyToolsOptions {
 import { announceTeam, type TeamWatch } from "../society/member-watch.js";
 import { teamForming } from "../society/run-society.js";
 import { modelElasticConcurrency } from "./task-tree-elastic/input.js";
+import { tellPlanStep, tellScripts } from "./workflow-job.js";
 import { isWithoutWords, TREE_STAYS_THERE } from "./words-of-chats.js"; import type { TaskTreeStatusDispatchResolver } from "./task-tree-status/types.js"; import type { TaskTreeReceiptSelector } from "./task-tree-receipts/types.js";
 
 // Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.

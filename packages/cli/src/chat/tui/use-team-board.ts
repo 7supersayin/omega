@@ -239,6 +239,13 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
         board.stopping(helper);
         latest.current.stopLane(helper.memberId);
       }
+      // The agents of a saved workflow are no tasks of their own: they end with it.
+      if (only !== undefined) return;
+      for (const job of board.jobs.all())
+        if (job.end === undefined && [...job.helpers].some(({ lane }) => lane === job.id)) {
+          board.stoppingJob(job.id);
+          latest.current.stopLane(job.id);
+        }
     };
     const readOn = (): void => {
       const board = halfRead;

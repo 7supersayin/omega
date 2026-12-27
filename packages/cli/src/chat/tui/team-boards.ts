@@ -6,7 +6,7 @@
  */
 import type { SocietyBoardEvent } from "@omega/studio-protocol";
 import { ownField } from "../../own-fields.js";
-import type { TeamWatchEvent, WatchedHelper } from "../../society/member-watch.js";
+import { PLAN_JOB, type TeamWatchEvent, type WatchedHelper } from "../../society/member-watch.js";
 import type { SocietyTree } from "../../society/contract.js";
 import type { TeamMessage } from "./team-feed.js";
 import { teamText } from "./error-safety.js";
@@ -92,7 +92,9 @@ export class TeamBoards {
 
   /** Whether the background task `id` stands on a board. */
   hasTask(id: string): boolean {
-    return this.lanes.has(id);
+    const board = this.lanes.get(id);
+    // Between two steps of a workflow, and while it waits for you, no agent speaks of it.
+    return board !== undefined && !board.jobs.isAlone(id);
   }
 
   /** The person leaves the chat: whoever still works ends now, not at the last report of it. */
@@ -117,7 +119,13 @@ export class TeamBoards {
    * also while its file is still read.
    */
   get toOpen(): TeamBoardModel | undefined {
-    return this.inRow ?? this.newest ?? this.reading?.board;
+    const { newest } = this;
+    return (
+      this.inRow ??
+      (newest?.exists === false ? lastOf(this.boards, ({ exists }) => exists) : undefined) ??
+      newest ??
+      this.reading?.board
+    );
   }
 
   /** The teams that go on although their message has ended, newest last. */
@@ -273,7 +281,11 @@ export class TeamBoards {
         this.early.push(event);
       return;
     }
-    if (event.kind === "lane") this.lanes.set(event.id, board);
+    if (event.kind === "lane") {
+      this.lanes.set(event.id, board);
+      if (event.group?.kind === "workflow") this.lanes.set(event.group.id, board);
+    }
+    if (event.kind === "job" && event.id !== PLAN_JOB) this.lanes.set(event.id, board);
     board.watch(event);
     if (event.kind !== "asks") this.log(board, { k: "watch", w: keptOf(event) });
     this.settled(board);
@@ -292,13 +304,27 @@ export class TeamBoards {
           ? (this.runs.get(event.runId) ?? this.begun())
           : this.lanes.get(event.lane);
       case "lane":
-        return this.answering && event.by === "omega" ? this.begun() : this.byHand(event.at);
+        return (
+          (event.group === undefined ? undefined : this.lanes.get(event.group.id)) ??
+          (this.answering && event.by === "omega" ? this.begun() : this.byHand(event.at))
+        );
       case "lane-turn":
       case "lane-end":
         return this.lanes.get(event.id);
+      case "job":
+        return this.boardOfJob(event);
       default:
         return event.of === undefined ? this.message : this.ownerOf(event.of);
     }
+  }
+
+  /** A plan and a script belong to the message, a saved workflow to nobody's: the person started it with a command. */
+  private boardOfJob(event: Extract<TeamWatchEvent, { kind: "job" }>): TeamBoardModel | undefined {
+    const { id, what, at, steps } = event;
+    if (id === PLAN_JOB) return what === undefined ? this.message : this.begun();
+    const known = this.lanes.get(id);
+    if (known !== undefined || what === undefined) return known;
+    return steps.length > 0 ? this.byHand(at) : (this.begun() ?? this.byHand(at));
   }
 
   /** The board on which a helper stands; one that is not there yet belongs to the message, or to the one that has just ended. */
@@ -376,7 +402,7 @@ export class TeamBoards {
     const clean = answer === undefined ? undefined : teamText(answer);
     board.end(at, how, clean);
     // A team that never came to be leaves no board.
-    if (board.helpers.size === 0) {
+    if (board.helpers.size + board.jobs.size === 0) {
       this.drop(board);
       return;
     }
@@ -486,7 +512,8 @@ export class TeamBoards {
     if (this.place === undefined || log === undefined) return;
     if (log.writer === undefined) {
       log.unwritten.push(entry);
-      if (entry.k !== "event" && !(entry.k === "watch" && entry.w.kind === "lane")) return;
+      if (entry.k !== "event" && !(entry.k === "watch" && ["lane", "job"].includes(entry.w.kind)))
+        return;
       log.writer = new TeamLogWriter(this.place, board.startedAt);
       for (const one of log.unwritten.splice(0)) log.writer.write(one);
       return;

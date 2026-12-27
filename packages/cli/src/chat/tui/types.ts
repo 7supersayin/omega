@@ -191,6 +191,8 @@ export interface TuiToolWriting {
   readonly file?: string;
   /** Characters so far of what the call holds, such as the text of the file or the command. */
   readonly chars: number;
+  /** The parts of a team whose job is written: one agent for each. */
+  readonly parts?: number;
 }
 
 export type TuiWorkflowMode = ChatWorkflowMode;

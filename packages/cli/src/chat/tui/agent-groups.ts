@@ -19,6 +19,7 @@ import {
   timeOfHelper,
 } from "./team-rows.js";
 import { AGENT, countOf, plainNumber, teamClock } from "./team-words.js";
+import { toldJob } from "./told-jobs.js";
 
 export { type AgentState, agentStateOf } from "./agent-tries.js";
 
@@ -57,10 +58,12 @@ export interface JobStep {
   /** When it began; for one that needs you, since when it waits for you. */
   readonly since?: number;
   readonly endedAt?: number;
-  /** What came out of it, or why it failed. */
+  /** What came out of it, or why it failed; for one that asks you, the command that answers it. */
   readonly found?: string;
   /** The agent that does it, when one does: `TeamHelper.id`. */
   readonly agent?: TeamParty;
+  /** What a workflow asks you here, in its own words, and the command that answers it. */
+  readonly asks?: { readonly text: string; readonly command: string };
 }
 
 /** A folder, or a group of work, inside a large swarm. */
@@ -81,6 +84,8 @@ export interface Job {
   readonly about: string;
   readonly startedAt: number;
   readonly endedAt?: number;
+  /** A workflow, a plan or a script that has not ended, also while no agent of it works. */
+  readonly goesOn?: true;
   readonly numbers: JobNumbers;
   /** Workflow and plan. `numbers` counts their agents, never their steps. */
   readonly steps?: readonly JobStep[];
@@ -180,11 +185,14 @@ export interface StateWords {
  * `needsYouBelow` whoever needs you has a row directly below, and the job says how many others work.
  */
 export function jobStateWords(job: Job, needsYouBelow = false): StateWords {
-  const { kind, steps = [], endedAt } = job;
+  const { kind, steps = [], endedAt, goesOn } = job;
   const numbers = { ...job.numbers, working: atWork(job.numbers) };
   const has = (state: AgentState): boolean =>
     numbers[FIELDS[state]] > 0 || (numbers.all === 0 && steps.some((one) => one.state === state));
   let is = URGENT.find(has) ?? (endedAt === undefined ? "waiting" : "done");
+  // Between two steps nobody works, and what is done is not all of it.
+  if (goesOn === true && numbers.needsYou + numbers.working + numbers.stopping === 0)
+    is = steps.some(({ state }) => state === "working") ? "working" : "waiting";
   if (needsYouBelow && is === "needs you" && has("working")) is = "working";
   if (kind === "command") return { is, words: is === "working" ? "running" : is };
   const count = numbers[FIELDS[is]];
@@ -281,6 +289,9 @@ export function sumWords({
       ...(stopped > 0 ? { stopped: `${plainNumber(stopped)} stopped` } : {}),
       ...beside,
     };
+  // A step that no agent does, or a question to you: nobody works, and "0 agents" is no news.
+  if (all === 0 || (needsYou > 0 && working + stopping + waiting === 0))
+    return { kinds, agents: "", forms: kinds === "" ? [] : [kinds], ...beside };
   const [count, state] = nobodyWorks
     ? done > 0
       ? [done, "done"]
@@ -346,7 +357,7 @@ interface Counted {
 }
 
 /** All that is said about the agents of one job, in one pass. */
-function factsOf(
+export function factsOf(
   agents: Iterable<TeamHelper>,
   { toBegin = 0, isLeft = false, isOver = true }: Counted = {},
 ): Facts {
@@ -455,7 +466,8 @@ function jobsOf(board: TeamBoardModel): Job[] {
   const jobs: Job[] = [];
   const isLeft = board.endedAt !== undefined;
   const planLeft = board.toBeginOf(PLAN_RUN);
-  const together = new Map<string, TeamGroup[]>();
+  // Workflows, plans and scripts were told with their steps (`told-jobs.ts`), also before anybody works on them.
+  const together = new Map<string, TeamGroup[]>([...board.jobs.all()].map(({ id }) => [id, []]));
   for (const group of board.roots) {
     if (isSingles(group)) {
       for (const helper of group.helpers) jobs.push(singleJob(board, group, helper));
@@ -469,6 +481,11 @@ function jobsOf(board: TeamBoardModel): Job[] {
   // A plan is there as soon as its tasks are known and somebody is about to begin one.
   if (planLeft > 0 && !together.has(PLAN_JOB)) together.set(PLAN_JOB, []);
   for (const [key, groups] of together) {
+    const told = board.jobs.get(key);
+    if (told !== undefined) {
+      jobs.push(toldJob(board, told, groups));
+      continue;
+    }
     const [root] = groups;
     const first = root === undefined ? undefined : firstTry(root);
     const isPlan = key === PLAN_JOB;
@@ -499,7 +516,6 @@ function jobsOf(board: TeamBoardModel): Job[] {
       numbers: { ...numbers, ...(isRun && together.size === 1 ? wishOf(board) : {}) },
       ...facts,
       ...(parts === undefined ? {} : { parts }),
-      // STEPS of a workflow and a plan come here (piece 2), by `key`.
       tryNumber,
       ...(tryNumber > 1 ? { isSecondTry: true as const } : {}),
       agents,
@@ -542,7 +558,7 @@ function singleJob(board: TeamBoardModel, group: TeamGroup, helper: TeamHelper):
 // ---- The parts of a large swarm
 
 /** From so many agents on a job says how far each of its parts is. */
-const PARTS_FROM = 25;
+export const PARTS_FROM = 25;
 /** With more parts than this they are no overview, and in the middle each has at least so many agents. */
 const MOST_PARTS = 24;
 const PART_AT_LEAST = 3;
@@ -614,7 +630,7 @@ function partNames(all: readonly TeamHelper[]): Parted["names"] {
 }
 
 /** The largest first, and always in the same order. */
-function partsOf(
+export function partsOf(
   board: TeamBoardModel,
   key: string,
   agents: () => Iterable<TeamHelper>,
@@ -694,7 +710,7 @@ const kept = new WeakMap<TeamBoards, { readonly stamp: string; readonly now: Job
 export function jobsNow(boards: TeamBoards, tray: readonly TrayEntry[], _now: number): JobsNow {
   const shown = boards.boards.filter(
     (board) =>
-      board.exists &&
+      (board.exists || board.jobs.size > 0) &&
       (board.endedAt === undefined ||
         board === boards.ended ||
         board === boards.ofNewest ||

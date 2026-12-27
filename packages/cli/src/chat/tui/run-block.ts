@@ -44,6 +44,7 @@ import { LONGEST_PAUSE_MS, type ModelSigns } from "../held-request.js";
 import { ownStepWords, PLANNING } from "./own-step-words.js";
 import { stepName, stepPhrase } from "./step-names.js";
 import { hasOwnTime } from "./elapsed-words.js";
+import { namingWords, ONE_FOR_EACH } from "./parts-named.js";
 import {
   capital,
   cells,
@@ -666,6 +667,7 @@ export function createRunBlock(
     const silent = silentFor();
     if (silent !== undefined && run.phase === "working" && !awaitsFirstWord()) return silenceWords(run, silent);
     if (ownStepNow() === PLANNING) return "Omega splits it into parts first";
+    if (s.call?.parts !== undefined && s.running.size === 0) return ONE_FOR_EACH;
     if (s.running.size > 0 || s.written.chars > 0 || s.call !== undefined) return "";
     const sign = signs();
     const ago = now() - (sign?.lastAt ?? now());
@@ -739,11 +741,12 @@ export function createRunBlock(
 
   /** The call that is written, once that takes longer than a moment. */
   const callBeingWritten = (): WrittenCall | undefined =>
-    s.call !== undefined && s.call.what !== NEXT_STEP && now() - s.call.since >= LIVE_MS
+    s.call !== undefined && (s.call.what !== NEXT_STEP || s.call.parts !== undefined) && now() - s.call.since >= LIVE_MS
       ? s.call
       : undefined;
   /** `Writing index.html, 12,000 characters`: a long path gives way, the number does not. A command is short. */
-  const callWords = ({ what, chars }: WrittenCall, end: string): string => {
+  const callWords = ({ what, chars, parts }: WrittenCall, end: string): string => {
+    if (parts !== undefined) return namingWords({ parts, wished: s.facts.wished }, width() - cells(end));
     const much = chars === 0 || what === A_COMMAND ? "" : `, ${plural(chars, "character")}`;
     const room = width() - cells(`Writing ${much}${end}`);
     return `Writing ${fit(what, Math.max(4, room))}${much}`;

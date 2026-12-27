@@ -87,6 +87,7 @@ const ALWAYS_KEPT: ReadonlySet<TeamWatchEvent["kind"]> = new Set([
   "lane-turn",
   "lane-end",
   "tasks",
+  "job",
 ]);
 
 /** What stands in the file only: a helper is named once and then by its number, so no line repeats its task. */
@@ -396,7 +397,7 @@ export class TeamLogPlayer {
   end(): TeamBoardModel | undefined {
     const { board } = this;
     board?.close(Math.max(this.last, board.startedAt));
-    return board === undefined || board.helpers.size === 0 ? undefined : board;
+    return board === undefined || board.helpers.size + board.jobs.size === 0 ? undefined : board;
   }
 
   private take(entry: KeptLine): void {

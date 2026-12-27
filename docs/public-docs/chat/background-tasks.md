@@ -120,7 +120,7 @@ In text-mode chat, `/workflows help` prints:
            $OMEGA_HOME/workflows/<name>.workflow.json (default ~/.omega),
            as the JSON that `omega workflow run` accepts; /exit and start
            omega chat again to register /<name>
-  Run      /<name> [input] prints "Started background workflow bg-1: ..."
+  Run      /<name> [input] starts it in the background; /tasks has its id
   Follow   /task bg-1 shows steps and errors; /tasks lists every task
   Approve  /workflow-approve bg-1 [--reject --reason <why>] decides one wait;
            with several waits, /task bg-1 lists them: add --approval <id>
@@ -138,7 +138,7 @@ In text-mode chat, `/workflows help` prints:
 | Row | What it means and what to do if it fails |
 | --- | --- |
 | `Save` | A non-default `OMEGA_PROFILE` adds `profiles/<slug>` to the Omega home. The file name is the command; see [names and directory trust](#lane-tools-and-permissions). |
-| `Run`, `Follow` | Input is text or a JSON object or array. The task ID is in the `Started` line. |
+| `Run`, `Follow` | Input is text or a JSON object or array. The line chat prints `Started background workflow bg-1: ...`; the full-screen chat says that it has begun and shows its steps by name. `/tasks` has the task ID in both. |
 | `Approve` | A decision takes effect at once. See [Decide a saved workflow approval](#decide-a-saved-workflow-approval-from-tasks). |
 | `Failed` | `/task <id>` shows step rows and the `error` row. Fix the cause, restart chat if you edited the file, and run `/<name>` again. |
 | `Refused` | No task starts. Most reasons end with a hint, such as `use omega workflow run`. |
@@ -153,15 +153,15 @@ Read the notice or `/tasks`, then inspect the task ID and decide:
 
 | What to run | What you see and what to do |
 | --- | --- |
-| `/tasks`, then `/task bg-4` | The notice says `bg-4 /fixture-flow is waiting for approval release-approval (step approve) — /workflow-approve bg-4 [--reject --reason <why>]`. `/tasks` shows `workflow: waiting for approval: release-approval (step approve)`; `/task bg-4` lists `approval release-approval (step approve)` and any reason. The suffix appears only for distinct IDs. |
-| `/workflow-approve bg-4` or `/workflow-approve bg-4 --reject --reason Needs review` | Approval prints `Approved release-approval: decision accepted; bg-4 is resuming. Follow it with /task bg-4.` If you see `bg-4 is not waiting for approval approve; it waits for release-approval (step approve).`, retry with `/workflow-approve bg-4 --approval release-approval`. Use the ID before the parentheses. For multiple approvals, `/task bg-4` lists the IDs and `--approval <id>` is required. |
+| `/tasks`, then `/task bg-4` | The notice says `bg-4 /fixture-flow is waiting for approval release-approval (step approve) — /workflow-approve bg-4 [--reject --reason <why>]`. `/tasks` shows `workflow: waiting for approval: release-approval (step approve)`; `/task bg-4` lists `approval release-approval (step approve)` and any reason. The suffix appears only for distinct IDs. The full-screen chat prints one line when a workflow needs you, `Fixture flow needs your yes before it goes on: ... Answer with /workflow-approve bg-4 [--reject --reason <why>]`, and none for each step. |
+| `/workflow-approve bg-4` or `/workflow-approve bg-4 --reject --reason Needs review` | Approval prints `Approved release-approval: decision accepted; bg-4 is resuming. Follow it with /task bg-4.`, or in the full-screen chat `You said yes. Fixture flow goes on.` If you see `bg-4 is not waiting for approval approve; it waits for release-approval (step approve).`, retry with `/workflow-approve bg-4 --approval release-approval`. Use the ID before the parentheses. For multiple approvals, `/task bg-4` lists the IDs and `--approval <id>` is required. |
 | `/task bg-4` if cancelled or stale | Use its `omega workflow approve` line with the printed run ID and `--run-store` path. |
 | `/workflow-approve bg-4 --json` for refusal codes | `not_waiting` means the task has no pending approval. A failed scan, `workflow_changed`, or `workflow_file_changed` records no decision: chat compares the stored and saved definitions before claiming a run. Formatting and key order do not count. Restart `omega chat` and relaunch to use an edited file. |
 
 | To check | What to run and what you see |
 | --- | --- |
 | Delivered follow-ups | `/task <id>` shows attempts and a count such as `1 steer`, not the message. A missing `task.executionReceipt.attempts[].steersDelivered` in `/task <id> --json` does not confirm delivery. |
-| A denied tool | `bg-1 /cleanup: step clean done (1 attempt) (2/3 steps) · 1 tool denied: terminal_exec (approval) · /task bg-1 for details`. In `/task bg-1 --json`, `task.workflowRun.executionReceipt.tools` gives refusal codes, not arguments or outputs. |
+| A denied tool | `bg-1 /cleanup: step clean done (1 attempt) (2/3 steps) · 1 tool denied: terminal_exec (approval) · /task bg-1 for details`. In `/task bg-1 --json`, `task.workflowRun.executionReceipt.tools` gives refusal codes, not arguments or outputs. The full-screen chat says it at the step: `1 tool was not allowed: terminal_exec (approval)`. |
 | A workflow result | `/tasks` prints the result and `artifact: none (workflow lane; output above)`. Inspect steps and the stored run ID with `/task <id>`; there is nothing to merge. |
 
 ### Lane tools and permissions

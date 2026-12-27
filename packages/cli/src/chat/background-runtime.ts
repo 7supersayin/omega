@@ -299,7 +299,7 @@ export interface ChatBackgroundRuntime {
   /** Starts a lane whose body is not an agent run (a saved workflow). It is listed, cancelled and persisted like any lane. */
   readonly startExternalLane: (spec: ChatBackgroundExternalLaneSpec) => Promise<ChatBackgroundExternalLaneStart>;
   /** Runs an external lane body again on an existing, non-running task record. */
-  readonly relaunchExternalLane: (id: string, spec: ChatBackgroundExternalLaneSpec) => Promise<ChatBackgroundExternalLaneStart>;
+  readonly relaunchExternalLane: (id: string, spec: ChatBackgroundExternalLaneSpec) => Promise<ChatBackgroundExternalLaneStart>; /** The screen shows a workflow with its steps, so the chat needs no line for each of them. */ readonly showsJobs?: true;
   /** `/resume-task` on a stale or failed external lane of `target` asks this resumer for the lane body. */
   readonly registerExternalLaneResumer: (target: string, resumer: ChatBackgroundExternalLaneResumer) => void;
 }
@@ -361,6 +361,8 @@ export interface ChatBackgroundExternalLaneContext {
   readonly checkpoint: () => Promise<void>;
   /** Writes a lane notice to the runtime io (stderr under --json). */
   readonly notify: (text: string) => void;
+  /** Tells the screen the steps of a workflow and the agents that do them; undefined where no screen shows them. */
+  readonly job?: WorkflowReports;
 }
 
 export interface ChatBackgroundExternalLaneOutcome {
@@ -374,6 +376,8 @@ export interface ChatBackgroundExternalLaneSpec {
   readonly target: string;
   readonly task: string;
   readonly workflowRun?: ChatBackgroundWorkflowRunRef;
+  /** For each step of a workflow those that it waits for. */
+  readonly after?: ReadonlyMap<string, readonly string[]>;
   readonly run: (ctx: ChatBackgroundExternalLaneContext) => Promise<ChatBackgroundExternalLaneOutcome>;
 }
 
@@ -1999,6 +2003,8 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
       };
     }
 
+    const how = ownField(artifactInput, "status") ?? "done";
+    tellPlanStep(input.onTeamWatch, artifactInput.node, how, how === "failed" ? ownField(artifactInput, "error") : taskTreeNodeArtifactAnswer(formatTaskTreeNodeArtifact(artifactInput)));
     const id = `bg-${numberAtOnce() ?? await nextTaskNumber()}`;
     const now = new Date().toISOString();
     const carriedTurns = input.getHistory().filter((message) => message.role === "user").length;
@@ -2322,11 +2328,15 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
 
   const runExternalLane = (record: ChatBackgroundTask, spec: ChatBackgroundExternalLaneSpec): void => {
     const signal = laneAborts.register(record.id);
+    const job = input.onTeamWatch === undefined || record.workflowRun === undefined ? undefined : new WorkflowReports(input.onTeamWatch, record, record.workflowRun, signal);
+    if (job === undefined) tellTurn(input.onTeamWatch, record.id); else job.began(spec.after);
     const ctx: ChatBackgroundExternalLaneContext = {
       taskId: record.id,
       signal,
+      ...(job === undefined ? {} : { job }),
       update: (patch) => {
-        if (patch.workflowRun !== undefined) record.workflowRun = patch.workflowRun;
+        if (patch.workflowRun === undefined) return;
+        record.workflowRun = patch.workflowRun; job?.changed(patch.workflowRun);
       },
       checkpoint: checkpointBackgroundTasks,
       notify: (text) => {
@@ -2347,6 +2357,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
       .then(async (outcome) => {
         laneAborts.release(record.id);
         if (detachedForExit) return;
+        job?.ended(record.status === "cancelled" ? "stopped" : outcome.status, outcome.error ?? "");
         if (outcome.workflowRun !== undefined) record.workflowRun = outcome.workflowRun;
         if (record.status === "cancelled") {
           await checkpointBackgroundTasks();
@@ -2367,6 +2378,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
       .catch(async (error: unknown) => {
         laneAborts.release(record.id);
         if (detachedForExit) return;
+        job?.ended(record.status === "cancelled" ? "stopped" : "failed", record.status === "cancelled" ? "" : (error instanceof Error ? error.message : String(error)).slice(0, 200));
         if (record.status === "cancelled") {
           await checkpointBackgroundTasks();
           return;
@@ -2377,6 +2389,16 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
         await checkpointBackgroundTasks();
         emitTaskSettled(record, "failed");
       });
+  };
+
+  /** Whoever watches hears of it before its first step. */
+  const externalLaneBegins = (record: ChatBackgroundTask, spec: ChatBackgroundExternalLaneSpec): void => {
+    try {
+      input.onTaskStarted?.(record);
+    } catch {
+      // Watching must never keep a lane from running.
+    }
+    runExternalLane(record, spec);
   };
 
   const startExternalLane = async (spec: ChatBackgroundExternalLaneSpec): Promise<ChatBackgroundExternalLaneStart> => {
@@ -2393,7 +2415,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
       ...(spec.workflowRun !== undefined ? { workflowRun: spec.workflowRun } : {})
     };
     keepTask(record);
-    runExternalLane(record, spec);
+    externalLaneBegins(record, spec);
     await checkpointBackgroundTasks();
     return { ok: true, id: record.id };
   };
@@ -2410,7 +2432,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
     delete record.result;
     delete record.error;
     if (spec.workflowRun !== undefined) record.workflowRun = spec.workflowRun;
-    runExternalLane(record, spec);
+    externalLaneBegins(record, spec);
     await checkpointBackgroundTasks();
     return { ok: true, id: record.id };
   };
@@ -2424,7 +2446,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
     getBackgroundTasks: () => backgroundTasks,
     housekeepingNotes: () => housekeepingNotes,
     continueBackgroundTask,
-    startExternalLane,
+    startExternalLane, ...(input.onTeamWatch === undefined ? {} : { showsJobs: true as const }),
     relaunchExternalLane,
     registerExternalLaneResumer,
     waitForRunningBackgroundTasks,
@@ -2788,3 +2810,5 @@ import { laneHelper } from "./tui/team-lanes.js";
 import { LOOKED_AT_RUNS } from "./interactive-verification.js";
 import { hasNoRecord, savedUnder } from "./session-saves.js"; import { isOfDeletedChat } from "./erased-chats.js"; import { chatFileOf } from "./session-tool-approvals.js";
 import { callsOfChat } from "./forget-calls.js";
+import { tellPlanStep, WorkflowReports } from "./workflow-job.js";
+import { taskTreeNodeArtifactAnswer } from "./task-tree-node-artifacts/index.js";
