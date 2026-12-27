@@ -21,26 +21,26 @@ interface Script {
 }
 
 const listOf = (words: string): ReadonlySet<string> => new Set(words.split(" "));
-const PACKAGES = listOf(
+export const PACKAGES = listOf(
   "npm pnpm yarn bun bunx npx run-s run-p npm-run-all npm-run-all2 concurrently turbo nx lerna wireit",
 );
-const TARGETS = listOf("make gmake just");
-const TASKS = listOf("task go-task composer deno");
+export const TARGETS = listOf("make gmake just");
+export const TASKS = listOf("task go-task composer deno");
 /** What a package manager runs by itself around these. */
 const AROUND_INSTALL = ["preinstall", "install", "postinstall", "prepare"];
-const OTHER_NAMES: Readonly<Record<string, string>> = {
+export const OTHER_NAMES: Readonly<Record<string, string>> = {
   ...{ t: "test", tst: "test", it: "test", cit: "test", "install-test": "test" },
   ...{ ver: "version", verison: "version", urn: "run", rum: "run" },
 };
 const RUNS_AROUND = listOf("version pack publish test start stop restart uninstall");
 /** Words behind which a package manager starts no script of that name: `npm ls deploy`. */
-const NAMES_PACKAGES = listOf(
+export const NAMES_PACKAGES = listOf(
   "ls list ll la why explain view info show help uninstall remove rm un install i add outdated search docs repo bugs home owner pkg config",
 );
-const SHELLS = listOf("sh bash zsh dash ksh source . cmd powershell pwsh");
-const SHELL_FILE = /\.(?:sh|bash|zsh|cmd|bat|ps1)$/iu;
+export const SHELLS = listOf("sh bash zsh dash ksh source . cmd powershell pwsh");
+export const SHELL_FILE = /\.(?:sh|bash|zsh|cmd|bat|ps1)$/iu;
 /** Programs that start the command behind them. */
-const BEFORE = listOf(
+export const BEFORE = listOf(
   "npx bunx pnpx env sudo time timeout nohup nice corepack volta mise direnv op doppler aws-vault infisical cross-env dotenv dotenvx env-cmd",
 );
 /** Words that make a package manager look through all packages of the project. */
@@ -60,6 +60,28 @@ export function farActOfScripts(line: string, cwd: string): string | undefined {
   kept = new Map();
   try {
     return farActIn(line, cwd);
+  } finally {
+    kept = undefined;
+  }
+}
+
+/** The commands of every script that `line` starts in the folder `cwd`, with those that they start; as many as are read for one question. */
+export function commandsOfScripts(line: string, cwd: string): readonly string[] {
+  kept = new Map();
+  try {
+    let size = 0;
+    const scripts: Script[] = [{ text: line, dir: cwd }];
+    const seen = new Set<string>();
+    for (const script of scripts)
+      for (const next of startedBy(script)) {
+        const key = `${next.dir}\0${next.text}`;
+        if (seen.has(key)) continue;
+        size += next.text.length;
+        if (scripts.length > MOST_SCRIPTS || size > LARGEST_IN_ALL) break;
+        seen.add(key);
+        scripts.push(next);
+      }
+    return scripts.slice(1).flatMap(({ text }) => commandsIn(text));
   } finally {
     kept = undefined;
   }

@@ -1426,7 +1426,7 @@ async function approveTerminalCommand(
   const farFolder = path.resolve(farRoot ?? process.cwd(), cwd ?? "."), behindWsl = inside !== undefined && /^\S*\bwsl\b/i.test(farLine) ? inside : undefined;
   const isApart = commandsAreApart(held), ends = isApart ? undefined : whomItEnds(farLine);
   const far = !asksFar ? undefined : ends ?? (mayActFar(farLine) ? farAct(farLine, await commandsStartedByCall(request, sandbox, farRoot), isApart) : undefined)
-    ?? farActOfScripts(farLine, farFolder) ?? (behindWsl === undefined ? undefined : farAct(behindWsl) ?? farActOfScripts(behindWsl, farFolder));
+    ?? farActOfScripts(farLine, farFolder) ?? (behindWsl === undefined ? undefined : farAct(behindWsl) ?? farActOfScripts(behindWsl, farFolder)); const wordOfName = !asksFar || far !== undefined || !autoApprovable ? undefined : wordThatGoesOut(farLine, farFolder) ?? (behindWsl === undefined ? undefined : wordThatGoesOut(behindWsl, farFolder));
   // The safety net (unclassified destructive shapes, opaque/egress payloads, interpreter stdin code,
   // outside-workspace paths/symlinks, and — per `options` — command substitution and workspace-file
   // writes) only escalates a command that was already auto-approvable; a command rated high/critical
@@ -1440,7 +1440,7 @@ async function approveTerminalCommand(
       ?? (outsidePath !== undefined ? "outside_workspace_path" : undefined)
       ?? unresolved?.factor ?? factorOfGitWork(git) ?? (extractions?.all.some(({ loses, makes }) => loses !== undefined || makes !== undefined) === true ? "writes_workspace_file" : undefined)
     : undefined;
-  const escalation = lineEscalation ?? (far !== undefined && autoApprovable ? FAR_ACT_FACTOR : undefined);
+  /** Only its name says that something goes out: without that it would run here without a question. */ const goesOut = lineEscalation === undefined && !trifectaEgress && !hiddenInput && trustAllowsAutoApprovals?.() === true ? wordOfName : undefined; const escalation = lineEscalation ?? ((far !== undefined || goesOut !== undefined) && autoApprovable ? FAR_ACT_FACTOR : undefined);
   // What runs without a question searches without the files that can hold secrets, in a trusted folder too.
   const keepSecretsOut = () => keepSearchesFromSecrets(sandbox, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), options.shellEvaluatesCommand === true ? command : answerLine, cwd, spawn, options.shellEvaluatesCommand === true);
   // §6.1 auto-run tiers: a low command runs without a confirmation prompt UNLESS the safety net flagged it, or
@@ -1492,7 +1492,7 @@ async function approveTerminalCommand(
   // The sandbox judges the changed line too: one that it refuses is not run in its place, and the person is asked about the line as it stands.
   const changed = changedLine !== undefined && spawn !== undefined && (await sandbox.inspectCommand?.({ ...spawn, command: changedLine.command, args: [...changedLine.args] }))?.refusal === undefined && changeNextRun(sandbox, spawn, changedLine);
   // A line or a part of it that only looks does so with Omega's changes in it. A sandbox that cannot take them (a container) has the person asked.
-  if (answer?.covered !== undefined && (answer.needsChanges !== true || answer.changes.length === 0 || changed)) {
+  if (answer?.covered !== undefined && goesOut === undefined && (answer.needsChanges !== true || answer.changes.length === 0 || changed)) {
     answer.starts?.();
     return { approved: true, reason: `${answer.covered} (risk ${level}${factor !== undefined ? `, ${factor}` : ""}).`, reviewerId: CHAT_CONFIRM_REVIEWER };
   }
@@ -1504,12 +1504,12 @@ async function approveTerminalCommand(
   // mechanisms are scoped to the structured, no-shell-evaluation `terminal_exec` tool only.
   // Interpreter stdin payloads and outside-workspace path/symlink reads also withhold remembered grants
   // because prefix/exact-command matching never covers stdin contents or mutated symlinks.
-  const remembered = honorRememberedApprovals && !hiddenInput && !stdinEscalated && !untrustedArtifactEscalated && outsidePath === undefined;
+  /** Exactly this line can be allowed for the chat. */ const allowsThisLine = goesOut !== undefined && commandAnswers !== undefined; if (allowsThisLine && commandAnswers.allowsCommand(answerKey, standing)) return { approved: true, reason: `Session approval matched '${answerLine}' (risk ${level}, ${factor}).`, reviewerId: CHAT_CONFIRM_REVIEWER }; const remembered = honorRememberedApprovals && !hiddenInput && !stdinEscalated && !untrustedArtifactEscalated && outsidePath === undefined;
   if (remembered) {
     const autoApprovalsAllowed = trustAllowsAutoApprovals?.() === true;
     // For a command that acts far away only a rule that was saved for exactly this line counts, below: a permission once given holds.
     const approvedPrefix = far !== undefined || canonicalArgv === undefined ? undefined
-      : approvedCommandPrefixes().find((prefix) => commandMatchesApprovedPrefix(canonicalArgv, prefix));
+      : approvedCommandPrefixes().find((prefix) => (goesOut === undefined || prefix === answerLine) && commandMatchesApprovedPrefix(canonicalArgv, prefix));
     // "session" on a card: exactly the line that stood on it, also one that is asked about each time where nothing is trusted.
     if (far === undefined && answer?.forOnce !== true && autoApprovalsAllowed && unresolved === undefined && commandAnswers?.allowsCommand(answerKey, standing) === true) {
       await keepSecretsOut();
@@ -1549,9 +1549,9 @@ async function approveTerminalCommand(
   }
   // A program with its arguments in a trusted folder: the card offers its exact line at once, for the chat and for later ones.
   // Not where the checks above would ask again whatever was answered (a place outside, input, a line nobody could check).
-  const exactLineInTrust = far === undefined && honorRememberedApprovals && trustedFolder && commandAnswers !== undefined && confinedDelete === undefined && unfinished === undefined && !untrustedArtifactEscalated && !shellUnconfined && git === undefined;
-  const offersExactLine = exactLineInTrust && remembered && unresolved === undefined && answer?.forOnce !== true; const wouldOffer = honorRememberedApprovals && remembered && far === undefined && confinedDelete === undefined && unfinished === undefined && !trifectaEgress && git === undefined && unresolved === undefined && answer?.forOnce !== true && answer?.keep === undefined && answer?.keepRules === undefined; const lacksOnlyTrust = !trustedFolder && directoryTrustAllowsAutoApprovals !== undefined && commandAnswers !== undefined && !asksAsLane() && personAnswers(io, isTty) && !chatShellUnconfined(held) && directoryTrustAllowsAutoApprovals.refused?.() !== true && directoryTrustAllowsAutoApprovals.heldBack?.() !== true && (factor === REDUCED_DIRECTORY_COMMAND_FACTOR ? !hiddenInput : wouldOffer);
-  const keep = answer?.keep ?? (offersExactLine ? commandAnswers.commandOnCard(answerKey, answerLine, standing) : undefined);
+  const exactLineInTrust = far === undefined && goesOut === undefined && honorRememberedApprovals && trustedFolder && commandAnswers !== undefined && confinedDelete === undefined && unfinished === undefined && !untrustedArtifactEscalated && !shellUnconfined && git === undefined;
+  const offersExactLine = exactLineInTrust && remembered && unresolved === undefined && answer?.forOnce !== true; const wouldOffer = honorRememberedApprovals && remembered && far === undefined && confinedDelete === undefined && unfinished === undefined && !trifectaEgress && git === undefined && unresolved === undefined && answer?.forOnce !== true && answer?.keep === undefined && answer?.keepRules === undefined; const lacksOnlyTrust = wordOfName === undefined && !trustedFolder && directoryTrustAllowsAutoApprovals !== undefined && commandAnswers !== undefined && !asksAsLane() && personAnswers(io, isTty) && !chatShellUnconfined(held) && directoryTrustAllowsAutoApprovals.refused?.() !== true && directoryTrustAllowsAutoApprovals.heldBack?.() !== true && (factor === REDUCED_DIRECTORY_COMMAND_FACTOR ? !hiddenInput : wouldOffer);
+  const keep = (goesOut === undefined ? answer?.keep : undefined) ?? (offersExactLine || allowsThisLine ? commandAnswers.commandOnCard(answerKey, answerLine, standing) : undefined);
   // What the line brings from the internet is said on its card, in place of a more general reason. It changes nothing else.
   const brings = !asksFar || far !== undefined || answer?.card.because === undefined || answer.card.always !== undefined ? undefined
     : await bringsPrograms(farLine, async () => (await commandsStartedByCall(request, sandbox, farRoot)).commands, farRoot ?? farFolder, farFolder);
@@ -1569,11 +1569,11 @@ async function approveTerminalCommand(
     // command than the one on the card. Withheld entirely when `commandAnswers` is undefined (the
     // shell-like path) — nothing this approval decides is for the structured tool.
     ...(keep === undefined ? {} : { onApprovalScope: laneLocalApprovalGrant(keep) }),
-    ...(far !== undefined ? { yes: { ...withoutReason(answer?.card ?? {}), always: factor === FAR_ACT_FACTOR ? far : answer?.card.always ?? far } } : answer === undefined ? (git === undefined || git.says.length === 0 ? {} : { yes: { always: allSaid(git) } }) : { yes: offersExactLine && answer.keep === undefined ? { ...withoutReason(said ?? answer.card), ...SAME_COMMAND } : said ?? answer.card }),
+    ...(goesOut !== undefined ? { yes: { ...withoutAnswers(answer?.card ?? {}), ...(allowsThisLine ? { because: goesOutInWords(goesOut), ...SAME_COMMAND } : { always: goesOutInWords(goesOut) }) } } : far !== undefined ? { yes: { ...withoutReason(answer?.card ?? {}), always: factor === FAR_ACT_FACTOR ? far : answer?.card.always ?? far } } : answer === undefined ? (git === undefined || git.says.length === 0 ? {} : { yes: { always: allSaid(git) } }) : { yes: offersExactLine && answer.keep === undefined ? { ...withoutReason(said ?? answer.card), ...SAME_COMMAND } : said ?? answer.card }),
     // A confined delete, untrusted artifact execution, or shell-like call (where remembered grants are intentionally never honored)
     // is once-or-deny: never advertise `2 session` / `3 always` choices that would silently no-op (SC-003). so is a
     // command on a host that gives chat's shell no mount namespace, where session grants and saved rules are withheld.
-    ...(answer?.keepRules !== undefined && durableApprovalRules !== undefined ? { grants: ["session", "always"] as const, keepRules: answer.keepRules }
+    ...(goesOut !== undefined ? { grants: allowsThisLine ? ["session"] as const : [] } : answer?.keepRules !== undefined && durableApprovalRules !== undefined ? { grants: ["session", "always"] as const, keepRules: answer.keepRules }
       : answer?.keep !== undefined ? { grants: ["session"] as const }
       : far !== undefined || confinedDelete !== undefined || unfinished !== undefined || !honorRememberedApprovals || trifectaEgress || untrustedArtifactEscalated || shellUnconfined || directoryTrustAllowsAutoApprovals?.heldBack?.() === true
         || (!offersExactLine && (answer !== undefined || exactLineInTrust)) ? { grants: [] } : {})
@@ -3983,7 +3983,7 @@ function refuseTooLongCommand(request: ToolApprovalRequest, builtIn: string, san
 }
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { whyWithoutTrust, SAVED_ANSWER_NEEDS_TRUST, withWordsOfPerson } from "./approval-decline-copy.js"; import { aboutRefusedFiles, heldAfterARefusedWrite, isAboutRefusedFiles, namesRefusedFile, type TrustOrRefusal } from "./declined-write-gate.js";
-import { asLocked, bringsPrograms } from "./brought-programs.js"; import { answerToCommand, asksForLine, onlyRunsTheProject, SAME_COMMAND } from "./command-yes.js"; import { dryClean, lookFor } from "./git-work-card.js"; import { type Extractions, extractionsOfCall, ratedWithout } from "./written-over.js"; import { HELD } from "./held-kinds.js"; import { allSaid, answerForGitWork, canLoseWork, factorOfGitWork, ratingBesideGit, readGitWork, saysMore } from "./git-work-card.js";
+import { goesOutInWords, wordThatGoesOut } from "./goes-out.js"; import { asLocked, bringsPrograms } from "./brought-programs.js"; import { answerToCommand, asksForLine, onlyRunsTheProject, SAME_COMMAND } from "./command-yes.js"; import { dryClean, lookFor } from "./git-work-card.js"; import { type Extractions, extractionsOfCall, ratedWithout } from "./written-over.js"; import { HELD } from "./held-kinds.js"; import { allSaid, answerForGitWork, canLoseWork, factorOfGitWork, ratingBesideGit, readGitWork, saysMore } from "./git-work-card.js";
 import { answerToEdit, answerToMoves, isOwnFileMove, type EditAnswer, type EditAnswers, type MoveCall } from "./edit-yes.js"; import { saidWithOthers, severalNewFiles, type SeveralNewFiles } from "./several-new-files.js"; import { outsideFolderRefusal, realFolder } from "./outside-folder-refusal.js"; import { outsideChange, type OutsideChange } from "./outside-file-yes.js";
 import { browserAsksLikeFetch, answerToWeb, type WebAnswer } from "./web-yes.js"; import { isShellBracket, LONGEST_RATED_LINE, lineOfShell } from "./line-of-shell.js";
 import { bringsOutsideText } from "./settled-lane-results.js"; import { refuseTooManyWords } from "./too-many-words.js";
@@ -4399,3 +4399,6 @@ async function keepSearchesFromSecrets(sandbox: LocalSandbox, root: string | und
   if (inspection?.refusal === undefined) changeNextRun(sandbox, spawn, changed);
 }
 import { grepLeavesOut } from "./grep-leaves-out.js";
+
+/** What a line does, without the answers that its scripts would have. */
+const withoutAnswers = ({ always: _always, because: _because, again: _again, brief: _brief, note: _note, chatFirst: _chatFirst, alsoAfter: _alsoAfter, lasting: _lasting, ...card }: CardYes): CardYes => card;

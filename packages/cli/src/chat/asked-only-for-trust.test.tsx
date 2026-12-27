@@ -37,8 +37,12 @@ beforeAll(() => {
   writeFileSync(path.join(folder, "notes.txt"), "milk\n");
   writeFileSync(
     path.join(folder, "package.json"),
-    JSON.stringify({ name: "shop", scripts: { test: "vitest run", build: "tsc" } }),
+    JSON.stringify({
+      name: "shop",
+      scripts: { test: "vitest run", build: "tsc", deploy: "node work.js" },
+    }),
   );
+  writeFileSync(path.join(folder, "run.sh"), "#!/bin/sh\necho work\n", { mode: 0o755 });
 });
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
@@ -136,6 +140,8 @@ const LINES = [
   "echo a > notes.txt",
   "docker ps",
   "python3 -c 'print(1)'",
+  "npm run deploy",
+  "./run.sh --deploy production",
 ] as const;
 
 const offersChat = (card: ChatConfirmRequest): boolean =>
@@ -158,7 +164,10 @@ describe("the sentence about trust stands on the card of a command", () => {
       if (here === undefined) continue; // it runs in both
       const runsThere = there === undefined;
       const offersMore = !runsThere && !offersChat(here) && offersChat(there);
-      expect(here.askedForLackOfTrust === true, name).toBe(runsThere || offersMore);
+      // A trusted folder asks about what goes out too, and offers a yes for exactly that line: trust is not the reason.
+      expect(here.askedForLackOfTrust === true, name).toBe(
+        !name.includes("deploy") && (runsThere || offersMore),
+      );
       if (here.askedForLackOfTrust === true) {
         said.push(name);
         expect(whyWithoutTrust(here.factor), name).toBe(

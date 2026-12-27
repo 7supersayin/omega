@@ -665,6 +665,7 @@ const KNOWN: ReadonlySet<string> = new Set(
     "ansible-playbook ansible-galaxy sendmail mail mailx mutt"
   ).split(" "),
 );
+export const isKnownProgram = (program: string): boolean => KNOWN.has(program);
 /** `delete`, `apps:destroy` and `delete-user`: words that say of a program nobody knows that it can act somewhere else. */
 const TELLS =
   /^(?:[\w-]+:)*(?:delete|destroy|purge|wipe|erase|drop|remove|terminate|publish|unpublish|deploy|undeploy|release|send|refund|pay|payout)(?:[-:_][\w:-]+)?$/iu;
