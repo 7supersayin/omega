@@ -272,9 +272,11 @@ const BEFORE_THE_JOB: readonly RegExp[] = [
   /^(?:please|now|then|and|also|okay|ok|hey|hi|hello|can you|could you|would you|i want you to|i want to|let us|let's)\b[\s,:]*/iu,
   /^(?:use|start|run|take|with|spawn|launch)\s+(?:[\p{L}\p{N},.]+\s+){0,3}(?:sub-?)?(?:agents?|helpers?|swarms?|teams?|society)\b(?:[\s,:]+(?:and|for|that|to|who)\b)?[\s,:]*/iu,
 ];
-/** `look at the checkout` is about the checkout. */
-const LOOKS_AT =
-  /^(?:look (?:at|for|into|over|through)|search for|find out (?:how|if|what|where|whether|which|who|why)|find(?= (?:all|every|my|our|the)\b)|go through|read through|read|check|review|inspect|examine|analy[sz]e|compare|study|investigate|audit)\s+(?:(?:my|our|that|the|these|this|those)\s+)*/iu;
+/** `look at the checkout` is about the checkout, `build the missing parts` about the parts. */
+const DOES_WITH: readonly RegExp[] = [
+  /^(?:look (?:at|for|into|over|through)|search for|find out (?:how|if|what|where|whether|which|who|why)|find(?= (?:all|every|my|our|the)\b)|go through|read through|read|check|review|inspect|examine|analy[sz]e|compare|study|investigate|audit)\s+(?:(?:my|our|that|the|these|this|those)\s+)*/iu,
+  /^(?:build|implement|write)\s+(?:an?|my|our|the)\s+/iu,
+];
 
 /** Where another sentence begins: a comma alone can stand in a list, `login, orders and search`. */
 const NEXT_CLAUSE =
@@ -289,7 +291,7 @@ function theThingIn(text: string): string {
   let left = text.trim();
   for (let round = 0; round < 3; round += 1)
     for (const begins of BEFORE_THE_JOB) left = cut(left, begins);
-  left = cut(left, LOOKS_AT);
+  for (const does of DOES_WITH) left = cut(left, does);
   const [clause = ""] = left.split(NEXT_CLAUSE, 1);
   return /\p{L}{2}/u.test(clause) ? clause : left;
 }

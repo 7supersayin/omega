@@ -395,6 +395,7 @@ describe("the parts of a swarm", () => {
     );
     expect(nameOf({ about: "Check login, orders and search" })).toBe("login orders");
     expect(nameOf({ about: "Look at every part of the shop" })).toBe("every part");
+    expect(nameOf({ about: "Build the missing modules of a small game" })).toBe("missing modules");
     expect(nameOf({ about: "Find out which files of the shop nobody uses" })).toBe(
       "files of the shop",
     );
