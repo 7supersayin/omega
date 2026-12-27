@@ -10,7 +10,7 @@
  * it is painted (`layout`); a height that is not known yet is estimated, and only decides how many messages are drawn.
  */
 import { opensNoTurn } from "../begins-with-file.js";
-import type { NewerText } from "./scroll-rows.js";
+import type { NewerText, PlaceInChat } from "./scroll-rows.js";
 import type { TuiMessage } from "./types.js";
 
 /** Rows of a text, roughly, and no more than `most`. It is asked of every message below the window, so the text is not taken apart. */
@@ -155,6 +155,13 @@ export class ChatScroll {
   private shown: { readonly drawn: readonly DrawnItem[]; readonly top: number } = { drawn: [], top: 0 };
   /** The window goes elsewhere with the next frame, so what the last one drew does not say what is seen. */
   private isMoving = false;
+  /**
+   * So many rows each message counts on the scroll bar. A height is a guess until the message is drawn, and a bar that went with every better
+   * number would jump under the hand of who scrolls. So a number stays as it was first taken, until the end is reached again.
+   */
+  private readonly barRows = new Map<string, number>();
+  /** The rows above each message, in these numbers, and above the running answer. */
+  private barSums: readonly number[] | undefined;
   /** Messages at the last frame in which the running answer had rows. */
   private messagesWhileRunning = 0;
 
@@ -173,7 +180,8 @@ export class ChatScroll {
   setMessages(messages: readonly TuiMessage[], columns: number, layoutKey: string): void {
     this.columns = columns;
     const key = `${columns}:${layoutKey}`;
-    if (key !== this.key || messages !== this.messages) this.blocks = [];
+    if (key !== this.key) this.barRows.clear();
+    if (key !== this.key || messages !== this.messages) [this.blocks, this.barSums] = [[], undefined];
     this.key = key;
     if (messages === this.messages) return;
     const before = this.messages;
@@ -514,10 +522,55 @@ export class ChatScroll {
   newer(): NewerText {
     const running = this.rowsAt(this.messages.length);
     const { place } = this;
-    if (place === undefined) return { rows: 0, isAbout: false, messages: 0, isWriting: running > 0 };
+    if (place === undefined) return { rows: 0, isAbout: false, messages: 0, isWriting: running > 0, hasCome: false };
     const { rows, isAbout } = this.rowsFrom(this.indexOf(place.id));
     const said = this.messages.slice(this.left.messages).filter((message) => message.role === "assistant" || isOwnMessage(message));
-    return { rows: Math.max(0, rows + running - place.cut - this.free), isAbout, messages: said.length, isWriting: running > 0 };
+    return { rows: Math.max(0, rows + running - place.cut - this.free), isAbout, messages: said.length, isWriting: running > 0, hasCome: this.newRows() > 0 };
+  }
+
+  /** The rows above each message as they count on the scroll bar. */
+  private sumsOfBar(): readonly number[] {
+    if (this.barSums !== undefined) return this.barSums;
+    const sums = [0];
+    for (const [at, { id }] of this.messages.entries()) {
+      const rows = this.barRows.get(id) ?? this.rowsAt(at);
+      this.barRows.set(id, rows);
+      sums.push(sums[at]! + rows);
+    }
+    return (this.barSums = sums);
+  }
+
+  /** Where one reads in the whole chat, in rows; undefined at the end. */
+  placeInAll(): PlaceInChat | undefined {
+    const { place } = this;
+    if (place === undefined) return undefined;
+    const [sums, at, running] = [this.sumsOfBar(), this.indexOf(place.id), this.rowsAt(this.messages.length)];
+    const all = sums.at(-1)! + running;
+    // Within a message by its share: so the bar goes on evenly through one that was guessed wrong.
+    const part = Math.min(1, place.cut / Math.max(1, this.rowsAt(at)));
+    return { above: sums[at]! + part * ((sums[at + 1] ?? all) - sums[at]!), all, seen: this.free };
+  }
+
+  /** Goes to this part of the way from the beginning (0) to the end (1), as the scroll bar counts it. */
+  toPart(part: number): void {
+    if (part >= 1) return this.toEnd();
+    if (this.place === undefined) this.left = { messages: this.messages.length, running: this.rowsAt(this.messages.length) };
+    const sums = this.sumsOfBar();
+    const above = part * Math.max(0, sums.at(-1)! + this.rowsAt(this.messages.length) - this.free);
+    let [at, to] = [0, this.messages.length];
+    while (at < to) {
+      const middle = (at + to + 1) >> 1;
+      if (sums[middle]! <= above) at = middle;
+      else to = middle - 1;
+    }
+    const of = this.rowsAt(at);
+    const isRunning = at === this.messages.length;
+    const cut = Math.floor(isRunning ? above - sums[at]! : (of * (above - sums[at]!)) / Math.max(1, sums[at + 1]! - sums[at]!));
+    // Its height can be a guess. The layout then puts it at the same part of the height it has, as it does in another width.
+    this.place = this.isEnd(at, cut) ? undefined : { id: this.messages[at]?.id ?? RUNNING_ANSWER, cut, of, key: "" };
+    this.isMoving = true;
+    this.givesRowsBack();
+    if (this.held !== undefined) this.held = { fromEnd: false };
   }
 
   /** The rows that came while one reads further up. */
@@ -538,6 +591,11 @@ export class ChatScroll {
     this.shown = { drawn, top };
     this.free = free;
     this.isMoving = false;
+    // Nobody sees the bar now, so the next one may begin with better numbers.
+    if (this.place === undefined && this.barRows.size > 0) {
+      this.barSums = undefined;
+      this.barRows.clear();
+    }
     return top;
   }
 

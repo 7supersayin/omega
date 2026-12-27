@@ -483,12 +483,17 @@ export interface RunState {
     readonly head: string;
     readonly chars: number;
     readonly lines: number;
+    /** Whole words of it, and its last sign: a word can come in two pieces. */
+    readonly words?: number;
+    readonly last?: string;
     readonly checkedSince?: number;
   };
   /** The call that is being written now: `index.html`, how much of it came, since when. */
   call: WrittenCall | undefined;
   /** When the last step or text ended: "thinking" is counted from here. */
   quietSince: number;
+  /** When a word, a thought or a piece of a call came last. */
+  heardAt: number;
   /** When the person answered a question last. */
   repliedAt: number;
   facts: RunFacts;

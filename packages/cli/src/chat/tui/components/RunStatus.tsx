@@ -73,6 +73,7 @@ export const RunStatus = memo(function RunStatus({
           {...(row.end === undefined ? {} : { end: row.end })}
           tone={row.warn ? "waits" : "bright"}
           rests={row.rests === true}
+          isQuiet={row.isQuiet === true}
           motion={calm ? "off" : motion}
           {...(frames === TUI_SPINNER_FRAMES ? {} : { signs: frames })}
         />,

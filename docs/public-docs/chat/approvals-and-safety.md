@@ -123,7 +123,7 @@ The mode and `--dangerously-allow-all-tools` set the session's baseline. `/appro
 
 <details><summary>Source</summary>
 
-The modes and their descriptions: `packages/cli/src/chat/operator-state.ts:28-105`; the ⇧⇥ cycle leaves out `full-access`, `packages/cli/src/chat/operator-state.ts:61-63` and `packages/cli/src/chat/tui/App.tsx:4437-4449`. Command usage lines are the chat's registry (`/commands --all --json`, [Slash commands](slash-commands.md)). Confinement variables: `packages/cli/src/chat/sandbox-policy.ts:88-153`. Browser autonomy: `packages/cli/src/chat/browser-approval-posture.ts:84-114`. `--max-turns` is read by `resolveChatMaxTurns`, `packages/cli/src/chat/omega-runtime.ts:491-510`. `--preaction-deny` builds a default-deny authorizer that trusts only tools whose read-only claim counts: `packages/cli/src/chat/omega-runtime.ts:512-524`.
+The modes and their descriptions: `packages/cli/src/chat/operator-state.ts:28-105`; the ⇧⇥ cycle leaves out `full-access`, `packages/cli/src/chat/operator-state.ts:61-63` and `packages/cli/src/chat/tui/App.tsx:4444-4456`. Command usage lines are the chat's registry (`/commands --all --json`, [Slash commands](slash-commands.md)). Confinement variables: `packages/cli/src/chat/sandbox-policy.ts:88-153`. Browser autonomy: `packages/cli/src/chat/browser-approval-posture.ts:84-114`. `--max-turns` is read by `resolveChatMaxTurns`, `packages/cli/src/chat/omega-runtime.ts:491-510`. `--preaction-deny` builds a default-deny authorizer that trusts only tools whose read-only claim counts: `packages/cli/src/chat/omega-runtime.ts:512-524`.
 
 </details>
 
@@ -380,7 +380,7 @@ Headless decisions: `packages/cli/src/chat/approval-gate.ts:95-115`, `:838-888`,
 >
 <details><summary>Source</summary>
 
-Linux confinement: `packages/core/src/sandbox-shell-confinement.ts:447-458` and `packages/cli/src/chat/sandbox-policy.ts:402-419`. Lines that match no pattern count as low (`packages/core/src/worker-command-approval.ts:601-623`) and run on their own only in a trusted directory with no safety-net flag (`packages/cli/src/chat/approval-gate.ts:1421-1449`), never in `plan` (`packages/cli/src/chat/approval-gate.ts:594-597`). The silent line-mode case is stated at `packages/cli/src/chat/directory-trust.ts:415-421`. Read-only members: `packages/cli/src/chat/delegate-society-wiring.ts:1-12`; coder worktrees and merge review: `packages/cli/src/chat/background-worktrees.ts:206-230` and `packages/cli/src/chat/background-merge-review.ts:13-34`.
+Linux confinement: `packages/core/src/sandbox-shell-confinement.ts:447-458` and `packages/cli/src/chat/sandbox-policy.ts:402-419`. Lines that match no pattern count as low (`packages/core/src/worker-command-approval.ts:601-623`) and run on their own only in a trusted directory with no safety-net flag (`packages/cli/src/chat/approval-gate.ts:1421-1449`), never in `plan` (`packages/cli/src/chat/approval-gate.ts:594-597`). The silent line-mode case is stated at `packages/cli/src/chat/directory-trust.ts:435-441`. Read-only members: `packages/cli/src/chat/delegate-society-wiring.ts:1-12`; coder worktrees and merge review: `packages/cli/src/chat/background-worktrees.ts:206-230` and `packages/cli/src/chat/background-merge-review.ts:13-34`.
 
 </details>
 

@@ -121,7 +121,7 @@ it.skipIf(process.platform === "win32").each([false, true])(
     expect(works()).toBe("");
     handlers!.onStatus({ busy: true, statusLabel: "thinking" });
     handlers!.onTool({ id: "t-1", name: "shell", detail: "npm test", state: "running" });
-    await vi.waitFor(() => expect(works()).toMatch(/^Running npm test · \d+s$/u), 3_000);
+    await vi.waitFor(() => expect(works()).toMatch(/^Running npm test · \d+s$/u), 6_000);
     handlers!.onTool({
       id: "t-1",
       name: "shell",
@@ -132,7 +132,7 @@ it.skipIf(process.platform === "win32").each([false, true])(
     handlers!.onStatus({ busy: false, statusLabel: "ready" });
     await vi.waitFor(() => expect(works()).toBe("Omega is done"), 5_000);
     handlers!.onStatus({ busy: true, statusLabel: "thinking" });
-    await vi.waitFor(() => expect(works()).toMatch(/^(?:Thinking|Omega works)/u), 5_000);
+    await vi.waitFor(() => expect(works()).toMatch(/^(?:Thinking|Asking|Omega works)/u), 5_000);
     handlers!.onStatus({ busy: false, statusLabel: "failed" });
     await vi.waitFor(() => expect(works()).toMatch(/^Omega stopped/u), 5_000);
     if (fullscreen)

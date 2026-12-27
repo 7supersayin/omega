@@ -1,7 +1,7 @@
 /**
  * The rows that stand while one scrolls through the chat: at its top the person's own message to which the text below it belongs, below that
- * Omega's name at the first words that one sees, and above the message box how much newer text there is. Their words and their look are in
- * this file and nowhere else. They are painted into the finished picture (use-fullscreen-transcript.ts): for a scrolled row nothing is laid
+ * Omega's name at the first words that one sees, and above the message box how much stands further down. At the right edge of the window a thin
+ * bar shows where in the whole chat that is. Their words and their look are in this file and nowhere else. They are painted into the finished picture (use-fullscreen-transcript.ts): for a scrolled row nothing is laid
  * out or drawn again.
  */
 import { stripVTControlCharacters } from "node:util";
@@ -45,6 +45,7 @@ const BEFORE_SURFACE = 2;
 
 const RESET = "\u001B[0m";
 const BOLD = "\u001B[1m";
+const FAINT = "\u001B[2m";
 
 /** The colours that a palette of sixteen has for words (readable-palette.ts). */
 const NAMED: Readonly<Record<string, number>> = {
@@ -262,6 +263,55 @@ export function drawOmegasName(
   return `${RESET}${" ".repeat(at)}${BOLD}${inColour(accent, false) ?? ""}${words}${RESET}${inColour(dim, false) ?? ""}${also}${RESET}${" ".repeat(Math.max(0, columns - at - cellWidth(words + also)))}`;
 }
 
+/** Where one reads: the rows of the chat above the window, in it, and all of them. */
+export interface PlaceInChat {
+  readonly above: number;
+  readonly seen: number;
+  readonly all: number;
+}
+
+/** In fewer rows than these a bar would say nothing. */
+const BAR_FROM_ROWS = OWN_MESSAGE_FROM_ROWS;
+/** The thumb is never smaller, or the eye would lose it in a long chat. */
+const LEAST_THUMB = 2;
+
+/**
+ * The rows of the window that the thumb of the scroll bar takes, from the first to before the last one. It touches the upper end only where the
+ * chat begins, and the lower one never: at the newest line there is no bar.
+ */
+export function thumbOf(
+  { above, seen, all }: PlaceInChat,
+  rows: number,
+): { readonly from: number; readonly to: number } | undefined {
+  if (rows < BAR_FROM_ROWS) return undefined;
+  const size = Math.max(
+    LEAST_THUMB,
+    Math.min(rows - 2, Math.round((rows * seen) / Math.max(1, all))),
+  );
+  const last = rows - size - 1;
+  const at = Math.round((above / Math.max(1, all - seen)) * (last + 1));
+  const from = above <= 0 ? 0 : Math.max(1, Math.min(last, at));
+  return { from, to: from + size };
+}
+
+/** Half a cell at the very edge of the window: thin, and apart from the words. */
+const BAR = "\u2590";
+
+/**
+ * A painted row with its part of the scroll bar in the last column, where no words stand. The terminal is told the column, so the bar is
+ * straight also beside a sign that it draws wider or narrower than was counted. Where no surface can be drawn only the thumb stands there,
+ * and faint: in the terminal's own colour it would be the brightest thing in the window.
+ */
+export function withBar(row: string, columns: number, theme: TuiTheme, isThumb: boolean): string {
+  const { raised, dim } = rolesOf(theme);
+  const track = inColour(raised, false);
+  const colour = isThumb ? ((track && inColour(dim, false)) ?? FAINT) : track;
+  return colour === undefined ? row : `${row}${RESET}\u001B[${columns}G${colour}${BAR}${RESET}`;
+}
+
+/** The last column is free of words from this width on. */
+export const hasBarColumn = (columns: number): boolean => surfacePad(columns) > 0;
+
 /** What stands below the window, and what came while one reads further up. */
 export interface NewerText {
   readonly rows: number;
@@ -269,6 +319,8 @@ export interface NewerText {
   readonly isAbout: boolean;
   readonly messages: number;
   readonly isWriting: boolean;
+  /** Whether rows came since the end was left. */
+  readonly hasCome: boolean;
 }
 
 /** What goes to the newest line now. At a question no key goes there: it is answered. */
@@ -296,6 +348,8 @@ export interface NewerRow extends NewerText {
 
 const countOf = (count: number, one: string): string =>
   `${count.toLocaleString("en")} ${one}${count === 1 ? "" : "s"}`;
+/** Where one is. It also holds within the newest answer. */
+const SCROLLED_UP = "Scrolled up \u00b7 ";
 /** Two digits of a guess are enough: `about 2,300`. */
 const guessOf = (rows: number): number => {
   const step = 10 ** Math.max(1, Math.floor(Math.log10(Math.max(1, rows))) - 1);
@@ -303,21 +357,22 @@ const guessOf = (rows: number): number => {
 };
 
 /**
- * `33 newer lines below`, and at the right how to get there. While Omega writes no number stands there: it would change with every line. In a
- * narrow window the words at its ends give way.
+ * `Scrolled up · 33 lines below`, and at the right the way back. While Omega writes no number stands there: it would change with
+ * every line. In a narrow window the words at its ends give way, first those that say where one is: the lines below say it too.
  */
 export function drawNewer({
   rows,
   isAbout,
   messages,
   isWriting,
+  hasCome,
   ways,
   columns,
   theme,
   isRead,
 }: NewerRow): string {
   const { hasKeys, escGoesDown, escStops, hasMouse, findKey } = ways;
-  const { surface, bright, dim } = rolesOf(theme);
+  const { surface, bright, dim, accent } = rolesOf(theme);
   const key = !hasKeys ? "" : escGoesDown ? "Esc" : "End";
   const stops = key === "Esc" && escStops;
   const by = [hasMouse ? "click" : "", key].filter((one) => one !== "").join(" or ");
@@ -331,26 +386,39 @@ export function drawNewer({
       columns,
     );
   const what = isWriting
-    ? "newer text below"
-    : `${isAbout ? "about " : ""}${countOf(isAbout ? guessOf(rows) : rows, "newer line")} below`;
+    ? hasCome
+      ? "new text below"
+      : "newer text below"
+    : `${isAbout ? "about " : ""}${countOf(isAbout ? guessOf(rows) : rows, "line")} below`;
   const find = findKey === undefined || !hasKeys ? "" : `${findKey}: find words · `;
+  const shortest = key === "" ? short : `${key}: newest line`;
   const forms = [
-    [news, find + way],
-    [news, way],
-    ["", way],
-    [news, short],
-    ["", short],
-    ["", ""],
+    [SCROLLED_UP, news, find + way],
+    [SCROLLED_UP, news, way],
+    [SCROLLED_UP, news, short],
+    ...(stops ? [] : ([[SCROLLED_UP, news, shortest]] as const)),
+    ["", news, short],
+    ...(stops ? [] : ([["", news, shortest]] as const)),
+    ["", "", short],
+    ["", "", shortest],
+    ["", "", ""],
   ] as const;
   const room = insideMargins(columns);
-  const [also, hint] =
-    forms.find(([one, other]) => cellWidth(what + one + other) + 2 <= room) ?? forms.at(-1)!;
+  const [where, also, hint] =
+    forms.find((form) => cellWidth(what + form.join("")) + 2 <= room) ?? forms.at(-1)!;
+  // What came since is the one thing here that asks to be seen.
+  const told = where === "" ? bright : dim;
   return band(
     columns,
     surface,
     [
-      { text: cutToCells(what, Math.max(1, room)), colour: bright, isBold: !hasBand(surface) },
-      { text: also, colour: dim },
+      { text: where, colour: bright, isBold: !hasBand(surface) },
+      {
+        text: cutToCells(what, Math.max(1, room)),
+        colour: isWriting && hasCome ? accent : told,
+        isBold: where === "" && !hasBand(surface),
+      },
+      { text: also, colour: accent },
     ],
     hintOf(hint, bright, dim),
   );

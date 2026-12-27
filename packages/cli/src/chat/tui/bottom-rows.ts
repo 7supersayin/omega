@@ -250,8 +250,8 @@ export function levelPart({
   // Who has not said yes to the folder is asked about more than the level says.
   if (folderTrusted === false)
     return part("warn", [
-      ...(others > 0 ? [[`${long}, ${others} allowed, folder not trusted`, 20] as const] : []),
-      [`${long}, folder not trusted`, 60],
+      ...(others > 0 ? [[`${long}, ${others} allowed, folder not trusted: /trust`, 10] as const, [`${long}, ${others} allowed, folder not trusted`, 20] as const] : []),
+      [`${long}, folder not trusted: /trust`, 30], [`${long}, folder not trusted`, 60],
       [`${short}, untrusted`, 63],
       ["untrusted", STAYS],
     ]);

@@ -46,7 +46,7 @@ export function startSafetyLine(input: StartSafetyInput, who: "Omega" | "It" = "
       : !isUnasked ? `${who} ${sentence}`
       : who === "It" || input.place === "left" ? `${who} asks before it does more than read here.` : `${PLACE_IN_WORDS[input.place!]}: Omega asks before it does more than read.`,
     // Below, the sentence about the files says it.
-    ...(isUnasked && input.place === "left" && withheld.length === 0 ? [`${input.trustFix} changes that.`] : []),
+    ...(!input.trusted && withheld.length === 0 && (isUnasked || input.mode === "auto-edit") && !line.includes(CHAT_SHELL_UNCONFINED_CLAUSE) ? [`${input.trustFix} changes that.`] : []),
     ...(input.mode !== "plan" && leavesFolder.some((clause) => line.includes(clause))
       ? ["Commands can also change files outside this folder."]
       : []),

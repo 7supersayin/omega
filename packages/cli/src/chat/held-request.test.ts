@@ -2,7 +2,7 @@
 import { createRetryingModelProvider, type ModelProvider, type ModelRequest } from "@omega/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clientModelTotalTimeoutMs } from "../model-total-timeout.js";
-import { noteFailedTry, noteHeldRequests, unansweredRequest } from "./held-request.js";
+import { modelSigns, noteFailedTry, noteHeldRequests, unansweredRequest } from "./held-request.js";
 import { isTransientChatError } from "./retry-policy.js";
 
 const request = { agent: { id: "chat" }, messages: [], tools: [] } as unknown as ModelRequest;
@@ -65,6 +65,20 @@ describe("a request that its provider holds", () => {
 
   const silent = (since: number) => ({ text: "the model has not answered yet", since, kind: "silent" });
   const held = (since: number) => ({ ...silent(since), kind: "held" });
+
+  it("counts a try from when it goes out, also one that Omega sends again after a silence", async () => {
+    const { after } = asking();
+    const began = Date.now();
+    await after(60_000);
+    expect(modelSigns()).toEqual({ askedAt: began, thinks: false });
+    noteFailedTry("server error", 5_000);
+    await after(2_000);
+    expect(modelSigns()).toEqual({ askedAt: began + 62_000, thinks: false, tries: 2 });
+    await after(4_000);
+    expect(modelSigns()).toEqual({ askedAt: began + 65_000, thinks: false, tries: 2 });
+    await after(0, { kind: "model.stream.retracted", metadata: { code: "MODEL_STREAM_STALLED", status: "Model stream stalled; retrying" } });
+    expect(modelSigns()).toMatchObject({ askedAt: began + 66_000, tries: 3 });
+  });
 
   it("is told from its first moment on, until a word comes", async () => {
     const began = Date.now();

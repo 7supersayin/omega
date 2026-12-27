@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CHAT_START, ChatScroll, estimateMessageLines, RUNNING_ANSWER, type DrawnItem } from "./fullscreen-scroll.js";
+import { thumbOf } from "./scroll-rows.js";
 import type { TuiMessage } from "./types.js";
 
 const msg = (id: string, role: TuiMessage["role"], text: string): TuiMessage => ({ id, role, text });
@@ -255,12 +256,12 @@ describe("ChatScroll", () => {
     page.scroll.scrollBy(20);
     page.frame();
     // One of the ten rows is the one that says it.
-    expect(page.scroll.newer()).toEqual({ rows: 21, isAbout: false, messages: 0, isWriting: true });
+    expect(page.scroll.newer()).toEqual({ rows: 21, isAbout: false, messages: 0, isWriting: true, hasCome: false });
     page.running = 0;
     page.add("answer", 8).frame();
-    expect(page.scroll.newer()).toEqual({ rows: 21, isAbout: false, messages: 1, isWriting: false });
+    expect(page.scroll.newer()).toEqual({ rows: 21, isAbout: false, messages: 1, isWriting: false, hasCome: false });
     page.add("steps", 4, "tool").add("next", 3, "user").add("/cost", 2, "user").frame();
-    expect(page.scroll.newer()).toMatchObject({ messages: 2 });
+    expect(page.scroll.newer()).toMatchObject({ messages: 2, hasCome: true });
     expect(page.scroll.saysNewer).toBe(true);
     page.scroll.toEnd();
     expect(page.frame().scroll.saysNewer).toBe(false);
@@ -377,6 +378,81 @@ describe("ChatScroll", () => {
     page.messages = [];
     page.add("new", 3);
     expect(page.frame().scroll.atEnd).toBe(true);
+  });
+});
+
+describe("the place in the whole chat", () => {
+  /** Each message is far higher or lower than its words let one guess. */
+  const uneven = (): Page => {
+    const page = new Page(20);
+    for (let at = 0; at < 60; at += 1) page.add(`m${at}`, at % 3 === 0 ? 90 : 1, at % 4 === 0 ? "user" : "assistant");
+    return page.frame();
+  };
+  const thumb = (page: Page) => thumbOf(page.scroll.placeInAll()!, 19)!;
+
+  it("is known only while one reads further up", () => {
+    const page = uneven();
+    expect(page.scroll.placeInAll()).toBeUndefined();
+    page.scroll.scrollBy(1);
+    expect(page.frame().scroll.placeInAll()).toBeDefined();
+    page.scroll.toEnd();
+    expect(page.frame().scroll.placeInAll()).toBeUndefined();
+  });
+
+  it("goes one way with the hand, a row at a time, also when a height turns out to be another one than was guessed", () => {
+    const page = uneven();
+    const places: number[] = [];
+    const sizes = new Set<number>();
+    page.scroll.scrollBy(1);
+    for (let step = 0; !(page.frame().firstRow() === "m0:0"); step += 1) {
+      expect(step).toBeLessThan(3_000);
+      const { from, to } = thumb(page);
+      places.push(from);
+      sizes.add(to - from);
+      page.scroll.scrollBy(1);
+    }
+    places.push(thumb(page).from);
+    const steps = places.slice(1).map((place, at) => places[at]! - place);
+    expect(Math.min(...steps), "never against the hand").toBeGreaterThanOrEqual(0);
+    expect(Math.max(...steps), "never a jump").toBe(1);
+    expect([places[0], places.at(-1)]).toEqual([16, 0]);
+    expect(sizes.size).toBe(1);
+    // And down again the same way.
+    const above = [page.scroll.placeInAll()!.above];
+    for (let step = 0; step < 700; step += 1) {
+      page.scroll.scrollBy(-1);
+      above.push(page.frame().scroll.placeInAll()!.above);
+    }
+    expect(above.every((rows, at) => at === 0 || rows > above[at - 1]!)).toBe(true);
+  });
+
+  it("the thumb that is held stands where the hand has it, also over messages that were never drawn", () => {
+    const page = uneven();
+    page.scroll.scrollBy(1);
+    page.frame();
+    const last = 19 - (thumb(page).to - thumb(page).from);
+    for (const row of [...Array.from({ length: last }, (_, at) => last - 1 - at), 5, 9, 1]) {
+      page.scroll.toPart(row / last);
+      expect(Math.abs(thumb(page.frame()).from - row), `row ${row}`).toBeLessThanOrEqual(1);
+    }
+    page.scroll.toPart(0);
+    expect(page.frame().firstRow()).toBe("m0:0");
+    page.scroll.toPart(1);
+    expect(page.frame().scroll.atEnd).toBe(true);
+    page.running = 300;
+    page.frame().scroll.toPart(0.95);
+    expect(page.frame().firstRow()).toMatch(/^running-answer:/u);
+  });
+
+  it("stays the same for what stands above when an answer is written and finished below", () => {
+    const page = uneven();
+    page.scroll.scrollBy(60);
+    const { above, all } = page.frame().scroll.placeInAll()!;
+    page.running = 30;
+    expect(page.frame().scroll.placeInAll()).toMatchObject({ above, all: all + 30 });
+    page.running = 0;
+    page.add("answer", 30);
+    expect(page.frame().scroll.placeInAll()).toMatchObject({ above, all: all + 30 });
   });
 });
 

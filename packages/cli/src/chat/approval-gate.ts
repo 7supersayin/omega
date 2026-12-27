@@ -1544,7 +1544,7 @@ async function approveTerminalCommand(
   // A program with its arguments in a trusted folder: the card offers its exact line at once, for the chat and for later ones.
   // Not where the checks above would ask again whatever was answered (a place outside, input, a line nobody could check).
   const exactLineInTrust = far === undefined && honorRememberedApprovals && trustedFolder && commandAnswers !== undefined && confinedDelete === undefined && unfinished === undefined && !untrustedArtifactEscalated && !shellUnconfined && git === undefined;
-  const offersExactLine = exactLineInTrust && remembered && unresolved === undefined && answer?.forOnce !== true;
+  const offersExactLine = exactLineInTrust && remembered && unresolved === undefined && answer?.forOnce !== true; const wouldOffer = honorRememberedApprovals && remembered && far === undefined && confinedDelete === undefined && unfinished === undefined && !trifectaEgress && git === undefined && unresolved === undefined && answer?.forOnce !== true && answer?.keep === undefined && answer?.keepRules === undefined; const lacksOnlyTrust = !trustedFolder && directoryTrustAllowsAutoApprovals !== undefined && commandAnswers !== undefined && !asksAsLane() && personAnswers(io, isTty) && !chatShellUnconfined(held) && directoryTrustAllowsAutoApprovals.refused?.() !== true && directoryTrustAllowsAutoApprovals.heldBack?.() !== true && (factor === REDUCED_DIRECTORY_COMMAND_FACTOR ? !hiddenInput : wouldOffer);
   const keep = answer?.keep ?? (offersExactLine ? commandAnswers.commandOnCard(answerKey, answerLine, standing) : undefined);
   // What the line brings from the internet is said on its card, in place of a more general reason. It changes nothing else.
   const brings = !asksFar || far !== undefined || answer?.card.because === undefined || answer.card.always !== undefined ? undefined
@@ -1555,7 +1555,7 @@ async function approveTerminalCommand(
     ...(detail.length > 0 ? { detail } : {}),
     ...(hasHiddenApprovalText([request.toolName, request.arguments]) ? { hasHiddenControlCharacters: true } : {}),
     risk: level,
-    ...(factor !== undefined ? { factor } : {}),
+    ...(factor !== undefined ? { factor } : {}), ...(lacksOnlyTrust ? { askedForLackOfTrust: true } : {}),
     // "session" AND "always" keep this command line, word for word, for the rest of the chat; "always"
     // additionally persists a durable rule (W1-05) at the caller's site (the TUI approval overlay),
     // which the durableApprovalRules getter above consults on the NEXT session. The answer never goes
@@ -2895,7 +2895,7 @@ export function renderConfirmGate(
   };
   const redactField = request.kind !== "orchestration-script";
   const rows = [
-    ...(request.origin !== undefined ? renderSafetyCardField("from", request.origin, redactField ? onMasked : undefined) : []), ...(request.askedForLackOfTrust === true ? renderSafetyCardField("trust", ASKED_FOR_LACK_OF_TRUST) : []),
+    ...(request.origin !== undefined ? renderSafetyCardField("from", request.origin, redactField ? onMasked : undefined) : []), ...(request.askedForLackOfTrust === true ? renderSafetyCardField("trust", whyWithoutTrust(request.factor)) : []),
     ...(request.yes?.inBothChats === true ? rowsInWords(request.command, request.yes).flatMap(([label, text]) => renderSafetyCardField(label, text, onMasked, true, options.columns ?? 80)) : renderSafetyCardField("command", request.command, redactField ? onMasked : undefined)),
     ...(request.page === undefined ? [] : renderSafetyCardField("page", request.page, redactField ? onMasked : undefined)), ...(request.tool !== undefined && request.tool.length > 0 && request.yes?.inBothChats !== true ? renderSafetyCardField("tool", request.tool, redactField ? onMasked : undefined) : []),
     ...(request.detail !== undefined && request.detail.length > 0 && request.yes?.inBothChats !== true ? renderSafetyCardField(request.kind === "orchestration-script" ? "script" : "change", request.detail, redactField ? onMasked : undefined, request.kind !== "file_edit") : []),
@@ -3976,7 +3976,7 @@ function refuseTooLongCommand(request: ToolApprovalRequest, builtIn: string, san
   return reason === undefined ? undefined : { approved: false, reason, reviewerId: CHAT_CONFIRM_REVIEWER, metadata: { posture: "system-limit" } };
 }
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { ASKED_FOR_LACK_OF_TRUST, SAVED_ANSWER_NEEDS_TRUST, withWordsOfPerson } from "./approval-decline-copy.js"; import { aboutRefusedFiles, heldAfterARefusedWrite, isAboutRefusedFiles, namesRefusedFile, type TrustOrRefusal } from "./declined-write-gate.js";
+import { whyWithoutTrust, SAVED_ANSWER_NEEDS_TRUST, withWordsOfPerson } from "./approval-decline-copy.js"; import { aboutRefusedFiles, heldAfterARefusedWrite, isAboutRefusedFiles, namesRefusedFile, type TrustOrRefusal } from "./declined-write-gate.js";
 import { asLocked, bringsPrograms } from "./brought-programs.js"; import { answerToCommand, asksForLine, onlyRunsTheProject, SAME_COMMAND } from "./command-yes.js"; import { dryClean, lookFor } from "./git-work-card.js"; import { type Extractions, extractionsOfCall, ratedWithout } from "./written-over.js"; import { HELD } from "./held-kinds.js"; import { allSaid, answerForGitWork, canLoseWork, factorOfGitWork, ratingBesideGit, readGitWork, saysMore } from "./git-work-card.js";
 import { answerToEdit, answerToMoves, isOwnFileMove, type EditAnswer, type EditAnswers, type MoveCall } from "./edit-yes.js"; import { saidWithOthers, severalNewFiles, type SeveralNewFiles } from "./several-new-files.js"; import { outsideFolderRefusal, realFolder } from "./outside-folder-refusal.js"; import { outsideChange, type OutsideChange } from "./outside-file-yes.js";
 import { browserAsksLikeFetch, answerToWeb, type WebAnswer } from "./web-yes.js"; import { isShellBracket, LONGEST_RATED_LINE, lineOfShell } from "./line-of-shell.js";

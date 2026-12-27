@@ -488,7 +488,8 @@ describeHere("a click on a blue name, with the message box at the bottom", () =>
       Array.from({ length: 60 }, (_, at) => `Row ${at + 1}.`).join("\n\n"),
       "Row 60.",
     );
-    for (let notch = 0; notch < 50; notch += 1) {
+    // To the very top: one report of the wheel is one row.
+    for (let report = 0; report < 180; report += 1) {
       chat.wheelUp();
       await pause(12);
     }

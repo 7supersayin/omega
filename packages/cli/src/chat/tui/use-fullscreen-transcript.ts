@@ -1,4 +1,4 @@
-import { drawNode, type DOMElement } from "ink";
+import { drawNode, useStdout, type DOMElement } from "ink";
 import { useInsertionEffect, useLayoutEffect, useReducer, useRef, type RefObject } from "react";
 import { ChatFind } from "./chat-find.js";
 import { ChatSelection } from "./chat-selection.js";
@@ -7,17 +7,17 @@ import { drawWholeStarOnly } from "./components/StartStar.js";
 import { drawnRows, linkAt, withoutMargin } from "./drawn-text.js";
 import { behindThing, firstWholeRow, seenRow, type SeenRow } from "./above-card.js";
 import { marginOf, namesHang } from "./page.js";
-import { ChatRows } from "./chat-rows.js";
+import { ChatRows, type PaintedBar } from "./chat-rows.js";
 import { ChatScroll, RUNNING_ANSWER, type DrawnItem } from "./fullscreen-scroll.js";
 import { YOGA_EDGE_TOP } from "./live-region-cap.js";
 import { subscribeMotion, type MotionLevel } from "./motion.js";
 import type { MouseButtonEvent } from "./mouse.js";
-import { AIR_BELOW_OWN_FROM, APART_FROM_ROWS, drawNewer, drawOmegasName, drawOwnMessage, isNamed, LANDING_MS, LANDING_STEPS, lighter, OWN_MESSAGE_FROM_ROWS, ROWS_LOOKED_AT, rowsLeftOut, withOmegasName, type WaysDown } from "./scroll-rows.js";
+import { AIR_BELOW_OWN_FROM, APART_FROM_ROWS, drawNewer, drawOmegasName, drawOwnMessage, hasBarColumn, isNamed, LANDING_MS, LANDING_STEPS, lighter, OWN_MESSAGE_FROM_ROWS, ROWS_LOOKED_AT, rowsLeftOut, thumbOf, withBar, withOmegasName, type WaysDown } from "./scroll-rows.js";
 import type { TuiTheme } from "./theme.js";
 import type { TuiMessage } from "./types.js";
+import { createKeyPainter } from "./key-painter.js";
+import { WheelRows } from "./wheel-step.js";
 
-/** Rows one mouse-wheel notch scrolls (the common terminal convention). */
-export const FULLSCREEN_WHEEL_ROWS = 3;
 /**
  * Renders that a new height may ask for in one synchronous commit chain. A settled layout needs one or two; React
  * aborts the whole app at 50 nested updates.
@@ -72,6 +72,8 @@ export interface FullscreenTranscript {
   readonly atEnd: () => boolean;
   /** Scroll by `rows` (positive = toward older messages). */
   readonly scrollBy: (rows: number) => void;
+  /** The same for the wheel (wheel-step.ts): what comes within one picture is one movement. */
+  readonly wheelBy: (rows: number) => void;
   /** Scroll one window (less a small overlap) toward older (`up`) or newer (`down`) messages. */
   readonly page: (direction: "up" | "down") => void;
   /** Goes to the person's own message above, or to the next one below. */
@@ -140,18 +142,38 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
   const { start, end, gap } = enabled ? scroll.window() : { start: 0, end: 0, gap: 0 };
   const visible = enabled ? messages.slice(start, end) : EMPTY;
   const below = enabled && scroll.saysNewer;
-  const shown = useRef({ start, end, visible, below });
+  const { atEnd } = scroll;
+  const shown = useRef({ start, end, gap, visible, below, atEnd });
   // A drawing can be given up for a smaller one that comes first. So this is written when the boxes are really there: such an effect runs
   // before Ink lays them out. Else the old boxes would be taken for the messages of a window that nobody saw.
-  useInsertionEffect(() => { shown.current = { start, end, visible, below }; });
+  useInsertionEffect(() => { shown.current = { start, end, gap, visible, below, atEnd }; });
 
+  /** Whether the boxes that are there hold all that is seen now, and nobody who draws the App has to know more than it knew. */
+  const isAllDrawn = (): boolean => {
+    const { current: was } = shown;
+    const now = scroll.window();
+    return now.start >= was.start && now.end <= was.end && now.gap === was.gap && scroll.saysNewer === was.below && scroll.atEnd === was.atEnd;
+  };
+  /**
+   * Most steps of a wheel stay within the messages that are drawn already. The column is then only put to another row, and the App, which
+   * would come to the same boxes again, is not drawn: a key that comes meanwhile would wait for it. False when it has to be drawn.
+   */
+  const moveOnly = (): boolean => {
+    const root = viewportRef.current === null ? undefined : inkRootOf(viewportRef.current);
+    if (root?.onComputeLayout === undefined || root.onRender === undefined || !isAllDrawn()) return false;
+    root.onComputeLayout();
+    // The layout can find that the end is reached, or that a message is lower than was thought.
+    if (!isAllDrawn()) return false;
+    root.onRender();
+    return true;
+  };
   // Many notches in one read are one frame.
   const drawSoon = (): void => {
     if (drawAsked.current) return;
     drawAsked.current = true;
     queueMicrotask(() => {
       drawAsked.current = false;
-      if (hooked.current !== undefined) draw();
+      if (hooked.current !== undefined && !moveOnly()) draw();
     });
   };
 
@@ -279,11 +301,12 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     underName.current = Math.max(0, nameAt + (isTight ? 2 : 1) - begins);
   };
   /** Both are painted into the finished picture. The own message changes only with the message, the width, the colours and the mouse. */
+  const paintedBar = useRef<PaintedBar | undefined>(undefined);
   const ownRow = useRef<{ readonly of: readonly unknown[]; readonly row: string } | undefined>(undefined);
   const withRows = (picture: string): string => {
     const message = ownMessage();
     const newerAt = newerRow();
-    [leftOut.current, underName.current] = [0, 0];
+    [leftOut.current, underName.current, paintedBar.current] = [0, 0, undefined];
     if (message === undefined && newerAt === undefined && landing.current === undefined && !isCutAbove.current) return picture;
     const { columns: width, theme: colours, isRead: isHeard } = outside.current;
     const ways = waysDown.current;
@@ -308,6 +331,12 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
       if (!scroll.isHeldByHand && high >= APART_FROM_ROWS) leftOut.current = rowsLeftOut(lines.slice(Math.max(0, newerAt - ROWS_LOOKED_AT), newerAt));
       lines.fill("", newerAt - leftOut.current, newerAt);
       const newer = scroll.newer();
+      const place = isHeard || !hasBarColumn(width) ? undefined : scroll.placeInAll();
+      const thumb = place === undefined ? undefined : thumbOf(place, high);
+      if (thumb !== undefined) {
+        paintedBar.current = { column: width - 1, top: from, rows: high, ...thumb };
+        for (let row = 0; row < high; row += 1) lines[from + row] = withBar(lines[from + row]!, width, colours, row >= thumb.from && row < thumb.to);
+      }
       lines[newerAt] = drawNewer({ ...newer, rows: newer.rows + leftOut.current, ways, columns: width, theme: colours, isRead: isHeard });
     }
     return lines.join("\n");
@@ -319,6 +348,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     landing.current = undefined;
   };
   const goToOwnMessage = (direction: "up" | "down"): void => {
+    wheelRef.current?.forget();
     scroll.toOwnMessage(direction);
     endLanding();
     if (outside.current.motion === "full")
@@ -335,12 +365,23 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
       };
     drawSoon();
   };
+  // The picture for the wheel comes at once, as the one for a key. A line to another computer may not carry that.
+  const { paintPending } = useStdout();
+  const painter = useRef<ReturnType<typeof createKeyPainter> | undefined>(undefined);
+  const wheelRef = useRef<WheelRows | undefined>(undefined);
+  const wheel = (wheelRef.current ??= new WheelRows((moved) => {
+    scroll.scrollBy(moved);
+    drawSoon();
+    if (process.env.SSH_CONNECTION === undefined && process.env.SSH_TTY === undefined) (painter.current ??= createKeyPainter(paintPending)).keyCame();
+  }, () => windowRows().rows));
   const rowsRef = useRef<ChatRows | undefined>(undefined);
   const rows = (rowsRef.current ??= new ChatRows({
     ownMessage: () => (ownMessage() === undefined ? undefined : windowRows().top),
     below: newerRow,
     goToOwnMessage: () => goToOwnMessage("up"),
-    goToEnd: () => { scroll.toEnd(); drawSoon(); },
+    goToEnd: () => { wheelRef.current?.forget(); scroll.toEnd(); drawSoon(); },
+    bar: () => paintedBar.current,
+    goToPart: (part) => { scroll.toPart(part); drawSoon(); },
   }));
   // The row that is covered is beyond the edge for the marks: held there, the chat scrolls on.
   const selection = (selectionRef.current ??= new ChatSelection({
@@ -450,6 +491,9 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     draw();
   });
   useLayoutEffect(() => () => {
+    wheelRef.current?.forget();
+    painter.current?.stop();
+    painter.current = undefined;
     hooked.current?.remove();
     hooked.current = undefined;
   }, []);
@@ -462,7 +506,9 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     contentRef,
     atEnd: () => scroll.atEnd,
     scrollBy: (rows) => { scroll.scrollBy(rows); drawSoon(); },
+    wheelBy: (rows) => { wheel.add(rows); },
     page: (direction) => {
+      wheel.forget();
       // The own message, the empty row below it and the name of Omega; and the empty row above the newer lines.
       const hasRoom = scroll.rows >= APART_FROM_ROWS;
       const above = isRead || scroll.rows < OWN_MESSAGE_FROM_ROWS ? 0 : 1 + (hasRoom && pictureRows.current >= AIR_BELOW_OWN_FROM ? 1 : 0) + (hasRoom && !namesHang(columns) ? 1 : 0);
@@ -470,8 +516,8 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
       drawSoon();
     },
     toOwnMessage: goToOwnMessage,
-    clicked: (event) => { const isOurs = rows.mouse(event); if (isOurs) selection.clear(); return isOurs; },
-    toLatest: () => { scroll.toEnd(); drawSoon(); },
+    clicked: (event) => { wheel.give(); const isOurs = rows.mouse(event); if (isOurs) selection.clear(); return isOurs; },
+    toLatest: () => { wheel.forget(); scroll.toEnd(); drawSoon(); },
     drawn: (id = RUNNING_ANSWER) => { const box = boxOf(id); return box === undefined ? undefined : withoutMargin(forTerminal(drawNode(box)), marginOf(outside.current.columns)); },
     find,
     selection,

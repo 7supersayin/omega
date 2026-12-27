@@ -30,7 +30,7 @@ from unittest.mock import patch
 
 import _pg_reads as P
 
-STATE_EDIT_SHA256 = "09c2530ab5c980aa040a0b9745f42f2c38981bb6073a3105e78c693063ba71bd"
+STATE_EDIT_SHA256 = "3b436d16df139a17df26b10c8316153681219656bfb4bb6764e3a96a4d63b8fa"
 E = S = None
 
 

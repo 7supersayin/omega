@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac, createSecretKey, randomBytes, type KeyObject } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { ensurePrivateOmegaDir } from "./config.js";
 import path from "node:path";
@@ -123,7 +123,7 @@ function loadOrCreateApprovalRulesKey(env: NodeJS.ProcessEnv): Buffer {
   return key;
 }
 
-function ruleHash(key: Buffer, workspaceRoot: string, entry: Omit<ApprovalRule, "hash">, protocol = APPROVAL_RULES_PROTOCOL): string {
+function ruleHash(key: Buffer | KeyObject, workspaceRoot: string, entry: Omit<ApprovalRule, "hash">, protocol = APPROVAL_RULES_PROTOCOL): string {
   return createHmac("sha256", key)
     .update([
       protocol,
@@ -152,9 +152,10 @@ export function verifyApprovalRuleChain(rules: readonly ApprovalRule[], workspac
   if (key === undefined) {
     return false;
   }
+  const secret = createSecretKey(key); // once for the whole chain, see directory-trust.ts
   let prev = GENESIS_HASH;
   for (const rule of rules) {
-    if (rule.prevHash !== prev || ruleHash(key, workspaceRoot, rule, protocol) !== rule.hash) {
+    if (rule.prevHash !== prev || ruleHash(secret, workspaceRoot, rule, protocol) !== rule.hash) {
       return false;
     }
     prev = rule.hash;

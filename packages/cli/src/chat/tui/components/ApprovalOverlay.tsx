@@ -453,7 +453,7 @@ export function ApprovalOverlay({
   const yes = browserLoginTakeover ? undefined : request.yes;
   const noWord = yes === undefined ? "deny" : "no";
   const yesLines = yes === undefined ? [] : approvalYesLines(yes).map((line) => drawnApprovalText(redactApprovalTextWithCount(sanitizeApprovalText(line)).text));
-  const trustBit = request.askedForLackOfTrust === true ? ASKED_FOR_LACK_OF_TRUST : undefined;
+  const trustBit = request.askedForLackOfTrust === true ? whyWithoutTrust(request.factor) : undefined;
   const standingLines = (request.standing ?? []).map((line) => drawnApprovalText(sanitizeApprovalText(line)));
   const queueBits = [...standingLines, originLine, ...yesLines, trustBit, executionTargetLine, kindBit, queueLabel, transactionLabel].filter((value): value is string => typeof value === "string" && value.length > 0);
   const drawnBits = (bits: readonly (string | undefined)[]): string[] => bits.flatMap((bit) => bit === undefined || bit === "" ? [] : [drawnApprovalText(sanitizeApprovalText(bit))]);
@@ -2040,7 +2040,7 @@ import { SaidNo } from "./said-no.js";
 import { smallViewHint } from "./approval-card-small.js";
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { ASKED_FOR_LACK_OF_TRUST } from "../../approval-decline-copy.js";
+import { whyWithoutTrust } from "../../approval-decline-copy.js";
 import { isLowWindow } from "../page.js";
 import { readInEveryWindow, rolesOf, textOnCard } from "../theme.js";
 

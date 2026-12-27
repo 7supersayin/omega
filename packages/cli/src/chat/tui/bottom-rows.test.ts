@@ -71,6 +71,9 @@ describe("the permission level at the bottom", () => {
     );
     expect(row(35, { mode: "default", allowedInChat: 1 })).toBe("asks first · 62% of context left");
     expect(row(80, { folderTrusted: false, allowedInChat: 1 })).toBe(
+      "asks first, 1 allowed, folder not trusted: /trust · 62% of context left",
+    );
+    expect(row(70, { folderTrusted: false, allowedInChat: 1 })).toBe(
       "asks first, 1 allowed, folder not trusted · 62% of context left",
     );
     expect(row(53, { folderTrusted: false, allowedInChat: 1 })).toBe(
@@ -115,8 +118,11 @@ describe("the permission level at the bottom", () => {
     expect(row(80, { mode: "default", start: "ended" })).toContain("asks first");
   });
 
-  it("says that nobody said yes to the folder, and not when everything is allowed", () => {
+  it("says that nobody said yes to the folder, and what changes it, and not when everything is allowed", () => {
     expect(row(80, { folderTrusted: false })).toBe(
+      "asks first, folder not trusted: /trust · 62% of context left",
+    );
+    expect(row(56, { folderTrusted: false })).toBe(
       "asks first, folder not trusted · 62% of context left",
     );
     expect(row(44, { folderTrusted: false })).toBe("asks first, untrusted · 62% of context left");

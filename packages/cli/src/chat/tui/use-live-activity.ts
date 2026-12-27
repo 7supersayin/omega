@@ -34,6 +34,7 @@ export interface LiveActivityView {
   readonly tools: readonly TuiTool[];
   readonly streaming: string;
   readonly thinking?: TuiThinking | undefined;
+  readonly aboutModel?: string | undefined;
   readonly waitingFor?: string | undefined;
   readonly answerWait?: AnswerWait | undefined;
   readonly toolWait?: ToolWait | undefined;
@@ -267,6 +268,7 @@ export function useLiveActivity(input: {
           quietAfterMs: thresholds.quietAfterMs,
           stallAfterMs: thresholds.stallAfterMs,
           ...(view.waitingFor !== undefined ? { waitingFor: view.waitingFor } : {}),
+          ...(view.aboutModel !== undefined ? { aboutModel: view.aboutModel } : {}),
           ...(view.answerWait !== undefined ? { answerWait: view.answerWait } : {}),
           ...(view.toolWait !== undefined ? { toolWait: view.toolWait } : {}),
         };

@@ -189,8 +189,13 @@ function resultOf(
 function ranAgain(tests: TestRun, failed: TestRun | undefined): boolean {
   if (failed === undefined || failed.call === tests.call) return true;
   if (!tests.all || tests.isSeen) return tests.all;
+  return ranFewer(tests, failed) === false;
+}
+
+/** Undefined when one of the two did not say how many tests it had. */
+function ranFewer(tests: TestRun, failed: TestRun): boolean | undefined {
   const [now, then] = [tests.counts?.ran, failed.counts?.ran];
-  return now !== undefined && then !== undefined && now >= then;
+  return now === undefined || then === undefined ? undefined : now < then;
 }
 
 /** What command-words.ts calls a long command that runs tests. */
@@ -288,7 +293,13 @@ export function testedWords(run: Run): Tested | undefined {
     const isNamed = before === "" && counts === undefined && tests.failedFiles === 0;
     return { text, failed: true, call, why: isNamed ? tests.why : undefined };
   }
-  const rest = failed === undefined ? "" : ", not all ran again";
+  // That some did not run again is said only when the numbers show it.
+  const rest =
+    failed === undefined
+      ? ""
+      : ranFewer(tests, failed) === true
+        ? ", not all ran again"
+        : ", an earlier run failed";
   if (counts === undefined) return { text: `${name} ended well${before}${rest}`, failed: false };
   // Who skips what fails gets no `tests pass`.
   const isMuchSkipped =
@@ -336,7 +347,7 @@ export function besideStillOpen(row: string): string {
   const rest = first
     .replace(/^✓ /u, "")
     .replace(
-      /(?:^| · )(?:(?:some |[\d,]+ )?tests? pass(?:es)?|[^·]+ ended well)(?:, [\d,]+ skipped)?(?:, not all ran again)?$/iu,
+      /(?:^| · )(?:(?:some |[\d,]+ )?tests? pass(?:es)?|[^·]+ ended well)(?:, [\d,]+ skipped)?(?:, not all ran again|, an earlier run failed)?$/iu,
       "",
     );
   return [rest, ...more].filter((line) => line !== "").join("\n");

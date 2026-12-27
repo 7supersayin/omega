@@ -750,7 +750,7 @@ The scan finds these names, but they are not configuration. Omega sets them itse
 | `OMEGA_IDE_TOKEN` | `packages/cli/src/ide-command.ts:498` | `@omega/cli` |
 | `OMEGA_INITIATOR` | `packages/cli/src/chat/run-initiator.ts:38` | `@omega/cli` |
 | `OMEGA_KEEP_CONTAINER_SERVICES` | `packages/cli/src/second-signal.ts:129`, `packages/core/src/sandbox-orphan-reap.ts:18`, `packages/core/src/shell-background-jobs.ts:26` | `@omega/cli`, `@omega/core` |
-| `OMEGA_LOCALE` | `packages/cli/src/chat/locale.ts:574` | `@omega/cli` |
+| `OMEGA_LOCALE` | `packages/cli/src/chat/locale.ts:575` | `@omega/cli` |
 | `OMEGA_LOCAL_DEPLOY_KEY` | `packages/agent-server/src/deploy/local-revision-mac.ts:184`, `packages/agent-server/src/deploy/local-revision-mac.ts:232` | `@omega/agent-server` |
 | `OMEGA_LOCAL_ONLY` | named only: `packages/cli/src/chat/durable-turn.ts:264` | `@omega/cli` |
 | `OMEGA_MANAGED_DAEMON_URL` | named only: `packages/cli/src/chat-command/env-key-question.ts:45` | `@omega/cli` |
