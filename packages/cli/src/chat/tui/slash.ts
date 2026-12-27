@@ -1129,20 +1129,32 @@ function resolveBuiltinTuiSlash(line: string): TuiSlashAction {
     case "/settings":
       return resolveTuiConfigAssignment(trimmed) ?? { kind: "passthrough", text: trimmed };
     case "/undo": {
-      const words = slashArgWords(trimmed);
-      if (words.length === 0) return { kind: "undo" };
-      if (words.every((w) => w === "--force")) return { kind: "undo", force: true };
-      if (words.every((w) => w === "--json")) return { kind: "passthrough", text: trimmed };
-      const flags = words.filter((w) => w.startsWith("-"));
-      const files = words.filter((w) => !w.startsWith("-"));
-      if (flags.every((w) => w === "--force") && files.length === 1) {
-        return {
-          kind: "undo",
-          ...(flags.includes("--force") ? { force: true as const } : {}),
-          file: files[0]!,
-        };
+      const tail = slashArgTail(trimmed);
+      if (tail.length === 0) return { kind: "undo" };
+      if (tail === "--json") return { kind: "passthrough", text: trimmed };
+      let rest = tail;
+      let force = false;
+      while (rest.startsWith("--force") && (rest.length === 7 || /\s/u.test(rest[7]!))) {
+        force = true;
+        rest = rest.slice(7).trimStart();
       }
-      return usageAction("/undo", trimmed);
+      if (rest.length === 0) return force ? { kind: "undo", force: true } : { kind: "undo" };
+      if (/\s--force$/u.test(rest)) {
+        const before = rest.replace(/\s+--force$/u, "").trimEnd();
+        if (before.length > 0) {
+          force = true;
+          rest = before;
+        }
+      }
+      const isQuoted =
+        (rest.startsWith('"') && rest.endsWith('"') && rest.length >= 2) ||
+        (rest.startsWith("'") && rest.endsWith("'") && rest.length >= 2);
+      if (!isQuoted && (rest.startsWith("-") || /\s--/u.test(rest))) {
+        return usageAction("/undo", trimmed);
+      }
+      const file = isQuoted ? rest.slice(1, -1).trim() : rest.trim();
+      if (file.length === 0 || (!isQuoted && file.startsWith("-"))) return usageAction("/undo", trimmed);
+      return { kind: "undo", ...(force ? { force: true as const } : {}), file };
     }
     case "/redo": {
       const words = slashArgWords(trimmed);

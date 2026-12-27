@@ -6,17 +6,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fileOfOwnAddress, lookForFilesIn } from "./answer-files.js";
 import { ChatPictures, pictureLooks } from "./components/Picture.js";
 import { MessageLine } from "./components/MessageLine.js";
+import { StreamingAssistant } from "./components/StreamingAssistant.js";
 import { extractToolImagePaths, extractUserImagePaths, isImageFilePath, themeGroundRgb } from "./inline-media.js";
 import { formatPictureSize, pictureMeta, pictureRow } from "./picture-row.js";
 import {
   askForPictures,
   createPictures,
-  expandIterm2Pictures,
-  iterm2InlineSequence,
   NAME_QUESTION,
   placeRow,
   SIGNS_QUESTION,
-  supportsIterm2Inline,
   type NoPicturesHere,
   type PicturesHere,
 } from "./pictures-here.js";
@@ -60,24 +58,7 @@ describe("inline terminal image protocols & media previews", () => {
     );
   });
 
-  it("detects iTerm2 3.5+ OSC 1337 inline images when Kitty U=1 placeholders are unavailable", () => {
-    expect(supportsIterm2Inline("iTerm2 3.5.11")).toBe(true);
-    expect(supportsIterm2Inline("iTerm2 3.6.12")).toBe(true);
-    expect(supportsIterm2Inline("iTerm2 3.4.23")).toBe(false);
-    expect(supportsIterm2Inline("WezTerm 20240203-110809-5046fc22")).toBe(false);
-
-    const seq = iterm2InlineSequence(Buffer.from("pngdata"), { columns: 40, rows: 10 }, { name: "out/sales.png" });
-    expect(seq).toContain(`${ESC}]1337;File=`);
-    expect(seq).toContain("inline=1;size=7;width=40;height=10;preserveAspectRatio=1;doNotMoveCursor=1:");
-    expect(seq).toContain(Buffer.from("pngdata").toString("base64"));
-    expect(seq.endsWith("\u0007")).toBe(true);
-
-    const wrapped = iterm2InlineSequence(Buffer.from("pngdata"), { columns: 20, rows: 6 }, { isInTmux: true });
-    expect(wrapped.startsWith(`${ESC}Ptmux;`)).toBe(true);
-    expect(wrapped.endsWith(END)).toBe(true);
-  });
-
-  it("selects iTerm2 OSC 1337 in askForPictures for iTerm2 3.6.x when Kitty U=1 is not confirmed", () => {
+  it("falls back cleanly to clickable rows on iTerm2 versions without Kitty Unicode placeholders", () => {
     const written: string[] = [];
     const told: (PicturesHere | NoPicturesHere)[] = [];
     askForPictures(
@@ -95,52 +76,7 @@ describe("inline terminal image protocols & media previews", () => {
     withoutAnswers(`${ESC}P>|iTerm2 3.6.12${END}${ESC}[6;20;8t${LAST_ANSWER}`, () => {});
     expect(written).toEqual([NAME_QUESTION, SIGNS_QUESTION]);
     withoutAnswers(`${LAST_ANSWER}`, () => {});
-    expect(told).toEqual([
-      { cell: { width: 8, height: 20 }, isInTmux: false, terminal: "iTerm2 3.6.12", protocol: "iterm2" },
-    ]);
-  });
-
-  it("renders real inline iTerm2 OSC 1337 image in assistant answers with exact bounded row height", async () => {
-    const pictures = createPictures({
-      here: { cell: { width: 8, height: 20 }, isInTmux: false, terminal: "iTerm2 3.6.12", protocol: "iterm2" },
-      ground: () => [17, 18, 23],
-      output: { write: (_t, done) => done(), finish: () => {}, keep: () => {} },
-      make: async () => ({ png: Buffer.from("tiny-png"), width: 320, height: 200 }),
-    });
-    let revision = 0;
-    let rerenderSelf: () => void = () => {};
-    const looks = pictureLooks(pictures, () => {
-      revision += 1;
-      rerenderSelf();
-    });
-    const renderMsg = () => (
-      <ChatPictures.Provider value={{ pictures, looks, window: { columns: 100, rows: 50 }, revision }}>
-        <MessageLine
-          theme={defaultTuiTheme}
-          columns={80}
-          message={{ id: "a1", role: "assistant", text: "Here is the chart:\n\n![Sales](out/sales.png)" }}
-        />
-      </ChatPictures.Provider>
-    );
-    const screen = render(renderMsg());
-    rerenderSelf = () => screen.rerender(renderMsg());
-    await vi.waitFor(() => {
-      const expanded = expandIterm2Pictures(screen.lastFrame() ?? "");
-      expect(expanded).toContain(`${ESC}]1337;File=`);
-      expect(expanded).toContain("inline=1;");
-      expect(expanded).toContain("doNotMoveCursor=1:");
-    });
-    const frame = expandIterm2Pictures(screen.lastFrame() ?? "");
-    expect(frame).toContain("Sales");
-    expect(frame).toContain("out/sales.png");
-    expect(frame).not.toContain("[image:");
-    // Header link is clickable OSC-8 pointing to the validated real file.
-    const href = /\u001b\]8;;([^\u0007]+)\u0007/u.exec(frame)?.[1];
-    expect(fileOfOwnAddress(href ?? "")?.path).toBe(path.join(dir, "out", "sales.png"));
-    // Height stays cleanly bounded (never explodes scroll math).
-    expect(frame.split("\n").length).toBeLessThanOrEqual(20);
-    pictures.end();
-    screen.unmount();
+    expect(told).toEqual(["terminal"]);
   });
 
   it("renders real inline Kitty placeholders in assistant answers when Kitty graphics are active", async () => {
@@ -176,7 +112,38 @@ describe("inline terminal image protocols & media previews", () => {
     const screen = render(renderMsg());
     rerenderSelf = () => screen.rerender(renderMsg());
     await vi.waitFor(() => expect(screen.lastFrame() ?? "").toContain(placeRow(0, 40)));
+    const frame = screen.lastFrame() ?? "";
     expect(orders.some((o) => o.includes("_Ga=T,f=100,"))).toBe(true);
+    expect(frame).not.toContain(`${ESC}]1337;`);
+    expect(frame.split("\n").length).toBeLessThanOrEqual(20);
+    pictures.end();
+    screen.unmount();
+  });
+
+  it("keeps streaming markdown images on the 1-line compact form so live-viewport row accounting never overflows", () => {
+    const pictures = createPictures({
+      here: { cell: { width: 8, height: 20 }, isInTmux: false, terminal: "kitty(0.46.2)" },
+      ground: () => [17, 18, 23],
+      output: { write: (_text, done) => done(), finish: () => {}, keep: () => {} },
+      make: async () => ({ png: Buffer.from("tiny-png"), width: 320, height: 200 }),
+    });
+    const looks = pictureLooks(pictures, () => {});
+    const screen = render(
+      <ChatPictures.Provider value={{ pictures, looks, window: { columns: 100, rows: 50 }, revision: 0 }}>
+        <StreamingAssistant
+          theme={defaultTuiTheme}
+          streamingText={"Here is the chart:\n\n![Sales](out/sales.png)\n"}
+          tools={[]}
+          columns={80}
+          maxRows={6}
+        />
+      </ChatPictures.Provider>,
+    );
+    const frame = screen.lastFrame() ?? "";
+    expect(frame).toContain("Sales");
+    expect(frame).toContain("out/sales.png");
+    expect(frame).not.toContain(placeRow(0, 40));
+    expect(frame.split("\n").length).toBeLessThanOrEqual(6);
     pictures.end();
     screen.unmount();
   });
@@ -202,16 +169,16 @@ describe("inline terminal image protocols & media previews", () => {
     await vi.waitFor(() => expect(screen.lastFrame() ?? "").toContain("320×200 · 2.4 kB"));
     const frame = screen.lastFrame() ?? "";
     expect(frame).toContain("Picture: Sales · out/sales.png · 320×200 · 2.4 kB");
-    expect(frame).not.toContain("[image:");
+    expect(frame).not.toContain(`${ESC}]1337;`);
     const href = /\u001b\]8;;([^\u0007]+)\u0007/u.exec(frame)?.[1];
     expect(fileOfOwnAddress(href ?? "")?.path).toBe(path.join(dir, "out", "sales.png"));
     screen.unmount();
   });
 
-  it("renders bounded inline previews for user-attached and tool-produced images", async () => {
+  it("detects and previews user-attached images and JSON/detail tool-produced images cleanly", async () => {
     expect(isImageFilePath("out/sales.png")).toBe(true);
     expect(isImageFilePath("https://example.com/a.png")).toBe(false);
-    expect(extractUserImagePaths("check shot.png please").map((r) => r.display)).toEqual(["shot.png"]);
+    expect(extractUserImagePaths("check @shot.png please").map((r) => r.display)).toEqual(["shot.png"]);
     expect(
       extractToolImagePaths({
         name: "browser_screenshot",
@@ -219,6 +186,20 @@ describe("inline terminal image protocols & media previews", () => {
         detail: "out/sales.png",
       }).map((r) => r.display),
     ).toEqual(["out/sales.png"]);
+    expect(
+      extractToolImagePaths({
+        name: "render_chart",
+        state: "ok",
+        output: '{"path":"out/sales.png","bytes":2433}',
+      }).map((r) => r.display),
+    ).toEqual(["out/sales.png"]);
+    expect(
+      extractToolImagePaths({
+        name: "render_chart",
+        state: "ok",
+        output: '{"ok":true,"result":{"outputPath":"shot.png"}}',
+      }).map((r) => r.display),
+    ).toEqual(["shot.png"]);
     expect(themeGroundRgb(defaultTuiTheme)).toHaveLength(3);
 
     let revision = 0;
@@ -227,18 +208,36 @@ describe("inline terminal image protocols & media previews", () => {
       revision += 1;
       rerenderSelf();
     });
-    const renderUser = () => (
+    const renderCards = () => (
       <ChatPictures.Provider value={{ pictures: undefined, looks, window: { columns: 100, rows: 50 }, revision }}>
         <MessageLine
           theme={plainTuiTheme}
           columns={80}
           message={{ id: "u1", role: "user", text: "why is shot.png broken?" }}
         />
+        <MessageLine
+          theme={plainTuiTheme}
+          columns={80}
+          message={{
+            id: "t-json",
+            role: "tool",
+            text: "",
+            tool: {
+              name: "render_chart",
+              state: "ok",
+              output: '{"path":"out/sales.png"}',
+            },
+          }}
+        />
       </ChatPictures.Provider>
     );
-    const screen = render(renderUser());
-    rerenderSelf = () => screen.rerender(renderUser());
-    await vi.waitFor(() => expect(screen.lastFrame() ?? "").toContain("Picture: shot.png · shot.png · 320×200"));
+    const screen = render(renderCards());
+    rerenderSelf = () => screen.rerender(renderCards());
+    await vi.waitFor(() => {
+      const frame = screen.lastFrame() ?? "";
+      expect(frame).toContain("Picture: shot.png · shot.png · 320×200");
+      expect(frame).toContain("Picture: sales.png · out/sales.png · 320×200");
+    });
     screen.unmount();
   });
 });

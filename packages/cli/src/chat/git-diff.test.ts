@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -54,15 +54,15 @@ describe("computeReviewDiff", () => {
   it("runs `git diff HEAD` for --uncommitted", async () => {
     const run: GitRunner = vi.fn().mockReturnValue("diff --git a/x b/x\n+added\n");
     const result = await computeReviewDiff("/repo", { mode: "uncommitted", rest: "" }, run);
-    expect(run).toHaveBeenCalledWith(["diff", "HEAD"], "/repo");
+    expect(run).toHaveBeenCalledWith(["diff", "--relative", "HEAD"], "/repo");
     expect(result.ok).toBe(true);
-    expect(result.command).toBe("git diff HEAD");
+    expect(result.command).toBe("git diff --relative HEAD");
     expect(result.stat).toEqual({ files: 1, insertions: 1, deletions: 0 });
   });
 
   it("adds untracked files to the uncommitted review diff", async () => {
     const run: GitRunner = vi.fn().mockImplementation((args: readonly string[]) => {
-      if (args[0] === "diff" && args[1] === "HEAD") return "diff --git a/tracked.ts b/tracked.ts\n+tracked\n";
+      if (args[0] === "diff" && args.includes("HEAD")) return "diff --git a/tracked.ts b/tracked.ts\n+tracked\n";
       if (args[0] === "ls-files") return "new.ts\0";
       if (args[1] === "--no-index") return "diff --git a/dev/null b/new.ts\n+new\n";
       throw new Error(`unexpected git call: ${args.join(" ")}`);
@@ -79,17 +79,17 @@ describe("computeReviewDiff", () => {
   it("runs `git diff --cached` for --staged", async () => {
     const run: GitRunner = vi.fn().mockReturnValue("");
     await computeReviewDiff("/repo", { mode: "staged", rest: "" }, run);
-    expect(run).toHaveBeenCalledWith(["diff", "--cached"], "/repo");
+    expect(run).toHaveBeenCalledWith(["diff", "--relative", "--cached"], "/repo");
   });
   it("uses <ref>...HEAD for --base with a ref", async () => {
     const run: GitRunner = vi.fn().mockReturnValue("diff --git a/x b/x\n");
     await computeReviewDiff("/repo", { mode: "base", ref: "main", rest: "" }, run);
-    expect(run).toHaveBeenCalledWith(["diff", "main...HEAD"], "/repo");
+    expect(run).toHaveBeenCalledWith(["diff", "--relative", "main...HEAD"], "/repo");
   });
   it("uses <ref>~1 <ref> for --commit", async () => {
     const run: GitRunner = vi.fn().mockReturnValue("diff --git a/x b/x\n");
     await computeReviewDiff("/repo", { mode: "commit", ref: "deadbeef", rest: "" }, run);
-    expect(run).toHaveBeenCalledWith(["diff", "deadbeef~1", "deadbeef"], "/repo");
+    expect(run).toHaveBeenCalledWith(["diff", "--relative", "deadbeef~1", "deadbeef"], "/repo");
   });
   it("resolves a default base ref when --base has no ref", async () => {
     const run: GitRunner = vi.fn().mockImplementation((args: readonly string[]) => {
@@ -103,7 +103,7 @@ describe("computeReviewDiff", () => {
     });
     const result = await computeReviewDiff("/repo", { mode: "base", rest: "" }, run);
     expect(result.ok).toBe(true);
-    expect(run).toHaveBeenCalledWith(["diff", "main...HEAD"], "/repo");
+    expect(run).toHaveBeenCalledWith(["diff", "--relative", "main...HEAD"], "/repo");
   });
   it("is fail-soft when git throws", async () => {
     const run: GitRunner = vi.fn().mockImplementation(() => {
@@ -132,7 +132,7 @@ describe("computeReviewDiff", () => {
 
     const result = await computeReviewDiff(repo, parseReviewScope("--uncommitted --json"));
     expect(result.ok).toBe(true);
-    expect(result.command).toBe("git diff 4b825dc642cb6eb9a060e54bf8d69288fbee4904");
+    expect(result.command).toBe("git diff --relative 4b825dc642cb6eb9a060e54bf8d69288fbee4904");
     expect(result.diff).toContain("+hello world");
     expect(result.diff).toContain("+untracked");
     expect(result.stat).toEqual({ files: 2, insertions: 2, deletions: 0 });
@@ -150,6 +150,34 @@ describe("computeReviewDiff", () => {
     expect(result.ok).toBe(true);
     expect(result.diff).toBe("");
     expect(result.leftOut).toBe("1 new file is not in this review; `git add -N <file>` puts it in.");
+  });
+
+  it("scopes tracked and untracked paths relative to a subdirectory workspace (--relative)", async () => {
+    const repo = mkdtempSync(path.join(tmpdir(), "omega-git-relative-"));
+    unbornRepos.push(repo);
+    execFileSync("git", ["init", "-q"], { cwd: repo });
+    const sub = path.join(repo, "packages", "app");
+    mkdirSync(path.join(repo, "src"), { recursive: true });
+    mkdirSync(path.join(sub, "src"), { recursive: true });
+    writeFileSync(path.join(repo, "root.txt"), "root-v1\n");
+    writeFileSync(path.join(repo, "src", "index.ts"), "export const where = 'root';\n");
+    writeFileSync(path.join(sub, "src", "index.ts"), "export const where = 'sub-v1';\n");
+    execFileSync("git", ["add", "."], { cwd: repo });
+    execFileSync("git", ["-c", "user.name=F", "-c", "user.email=f@example.invalid", "commit", "-q", "-m", "init"], { cwd: repo });
+
+    writeFileSync(path.join(repo, "root.txt"), "root-v2\n");
+    writeFileSync(path.join(repo, "src", "index.ts"), "export const where = 'root-v2';\n");
+    writeFileSync(path.join(sub, "src", "index.ts"), "export const where = 'sub-v2';\n");
+    writeFileSync(path.join(sub, "src", "new.ts"), "export const fresh = true;\n");
+
+    const result = await computeReviewDiff(sub, parseReviewScope("--uncommitted"));
+    expect(result.ok).toBe(true);
+    expect(result.diff).toContain("diff --git a/src/index.ts b/src/index.ts");
+    expect(result.diff).toContain("sub-v2");
+    expect(result.diff).toContain("new.ts");
+    expect(result.diff).not.toContain("packages/app/");
+    expect(result.diff).not.toContain("root-v2");
+    expect(result.stat).toEqual({ files: 2, insertions: 2, deletions: 1 });
   });
 });
 

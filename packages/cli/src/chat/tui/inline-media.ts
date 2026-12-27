@@ -21,6 +21,7 @@ import type { TuiMessage } from "./types.js";
 import { type ChatPicturesValue, pictureLooks } from "./components/Picture.js";
 
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|bmp)$/iu;
+const IMAGE_EXT_ANY_RE = /\.(?:png|jpe?g|gif|webp|bmp)/iu;
 const BARE_IMAGE_TOKEN_RE = /(?:^|[\s(\[{"'`])(@?[\w./~-][\w./~+-]*\.(?:png|jpe?g|gif|webp|bmp))(?=[\s)\]}"'`,;:!?]|$)/giu;
 const MAX_MEDIA_PER_MESSAGE = 2;
 
@@ -64,15 +65,29 @@ export function extractToolImagePaths(tool: NonNullable<TuiMessage["tool"]>): re
   if (tool.state !== "ok") return [];
   const candidates: string[] = [];
   if (tool.detail !== undefined && isImageFilePath(tool.detail)) candidates.push(tool.detail.trim());
+  const collectFields = (record: Record<string, unknown>): void => {
+    for (const key of IMAGE_PATH_FIELD_KEYS) {
+      if (!Object.hasOwn(record, key)) continue;
+      const val = record[key];
+      if (typeof val === "string" && isImageFilePath(val)) candidates.push(val.trim());
+    }
+  };
   for (const source of [tool.raw, tool.output]) {
-    if (source === undefined || source.length === 0 || !IMAGE_EXT_RE.test(source)) continue;
+    if (source === undefined || source.length === 0 || !IMAGE_EXT_ANY_RE.test(source)) continue;
     const trimmed = source.trim();
     if (trimmed.startsWith("{")) {
       try {
-        const parsed = JSON.parse(trimmed) as Record<string, unknown>;
-        for (const key of IMAGE_PATH_FIELD_KEYS) {
-          const val = parsed[key];
-          if (typeof val === "string" && isImageFilePath(val)) candidates.push(val.trim());
+        const parsed: unknown = JSON.parse(trimmed);
+        if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+          const obj = parsed as Record<string, unknown>;
+          collectFields(obj);
+          for (const nestedKey of ["result", "data"] as const) {
+            if (!Object.hasOwn(obj, nestedKey)) continue;
+            const nested = obj[nestedKey];
+            if (typeof nested === "object" && nested !== null && !Array.isArray(nested)) {
+              collectFields(nested as Record<string, unknown>);
+            }
+          }
         }
       } catch {
         // Non-JSON tool output: ignore silently.

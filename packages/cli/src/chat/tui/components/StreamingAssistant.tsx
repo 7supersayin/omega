@@ -20,6 +20,7 @@ import { beginsWithBlock } from "../who-speaks.js";
 import { OmegaPart, omegaRows } from "./surface/OmegaRow.js";
 import { InWords } from "./surface/place.js";
 import { codeAir } from "./Markdown.js";
+import { ChatPictures } from "./Picture.js";
 
 /**
  * A blinking block cursor for the thoughts that come. Isolated so its hook lives
@@ -289,7 +290,7 @@ export const StreamingAssistant = memo(function StreamingAssistant({ theme, stre
           {row.length > 0 ? row : " "}
         </Text>
       ))}
-      {body.stable.trim().length > 0 ? <MarkdownParts theme={theme} text={body.stable} columns={bodyWidth} files={files} /> : null}
+      {body.stable.trim().length > 0 ? <ChatPictures.Provider value={undefined}><MarkdownParts theme={theme} text={body.stable} columns={bodyWidth} files={files} /></ChatPictures.Provider> : null}
     </>
   );
 

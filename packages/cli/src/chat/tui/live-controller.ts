@@ -267,6 +267,7 @@ import { McpProcessSupervisor, ingestMcpBridgeOutcomes } from "../mcp-supervisor
 import { formatMcpAddProbeNote, probeMcpServer, type McpAddProbeOutcome } from "../mcp-probe.js";
 import { buildMcpToolChecklist, type McpToolSelectionConfig } from "../mcp-tool-selection.js";
 import { computeReviewDiff, parseReviewScope } from "../git-diff.js";
+import { formatSessionMutationRefusedReceipt } from "./busy-input-policy.js";
 import { formatReviewDiffFailure } from "../git-diff-failure.js";
 import { spawn } from "../../own-programs.js";
 import { randomUUID } from "node:crypto";
@@ -14462,6 +14463,9 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       say(onOneLine([describeEditStep("undo", step, plan !== undefined), ...(plan !== undefined ? [] : [...passed, ...notesOnCommands(step, byShell.flatMap((entry) => entry.paths))])].join(" · ")));
     },
     undoFile(filePath: string, force = false) {
+      if (modelTurnActive || busyPeriodHolderLabel() !== undefined || postTurnFold.inFlight()) {
+        return { ok: false, note: formatSessionMutationRefusedReceipt("/undo", busyPeriodHolderLabel()) };
+      }
       const step = stepSingleFile("undo", { undoStack: structuredEditUndoStack, redoStack: structuredEditRedoStack }, options.workspaceRoot, filePath, force);
       if (step === undefined) return { ok: false, note: `No undoable edit found for ${filePath}.` };
       const doneCount = step.written.length + step.removed.length;
@@ -14473,6 +14477,9 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       return { ok: false, needsForce, note: onOneLine(describeEditStep("undo", step)) };
     },
     redoFile(filePath: string) {
+      if (modelTurnActive || busyPeriodHolderLabel() !== undefined || postTurnFold.inFlight()) {
+        return { ok: false, note: formatSessionMutationRefusedReceipt("/redo", busyPeriodHolderLabel()) };
+      }
       const step = stepSingleFile("redo", { undoStack: structuredEditUndoStack, redoStack: structuredEditRedoStack }, options.workspaceRoot, filePath, false);
       if (step === undefined) return { ok: false, note: `No undone edit found for ${filePath}.` };
       const doneCount = step.written.length + step.removed.length;

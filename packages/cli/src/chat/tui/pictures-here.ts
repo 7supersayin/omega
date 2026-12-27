@@ -9,7 +9,6 @@
  * that it is another one. Its answers come through the keyboard: the input guard takes them out (withoutAnswers in terminal-input.ts).
  */
 import { randomInt } from "node:crypto";
-import path from "node:path";
 import { execFile } from "../../own-programs.js";
 import { type Colour, type NotShown, type PictureHead, smallPicture } from "./small-picture.js";
 import { terminalGuard } from "./terminal-guard.js";
@@ -32,9 +31,6 @@ export interface Points {
   readonly height: number;
 }
 
-/** How inline images are drawn: Kitty Unicode placeholders (default) or iTerm2 OSC 1337 inline images. */
-export type PictureProtocol = "kitty" | "iterm2";
-
 /** A terminal that draws pictures. */
 export interface PicturesHere {
   /** One cell. A usual one where the terminal does not say it: then a picture can be a little too wide or too high. */
@@ -43,8 +39,6 @@ export interface PicturesHere {
   readonly isInTmux: boolean;
   /** Its name and version, as it says them. */
   readonly terminal: string;
-  /** Graphics protocol. Omitted means Kitty Unicode placeholders. */
-  readonly protocol?: PictureProtocol;
 }
 
 /** Why it does not. `tmux` draws them once `allow-passthrough` is on: that is for `/doctor`, not for the chat. */
@@ -118,59 +112,6 @@ export function drawsPictures(terminal: string): boolean | "ask" {
   return CAN_BE_ASKED.test(terminal) ? "ask" : false;
 }
 
-/**
- * iTerm2 3.5+ supports OSC 1337 `File=inline=1` with `doNotMoveCursor=1`, so an inline image draws cleanly
- * inside its reserved cell rectangle without shifting the terminal cursor or breaking fullscreen scroll math.
- */
-export function supportsIterm2Inline(terminal: string, env?: NodeJS.ProcessEnv): boolean {
-  if (/^iTerm2[ (]/u.test(terminal)) {
-    const version = versionOf(terminal);
-    return version.length >= 2 && isFrom(version, [3, 5]);
-  }
-  if (terminal === "" && env?.["TERM_PROGRAM"] === "iTerm.app") {
-    const raw = env["TERM_PROGRAM_VERSION"] ?? "";
-    if (raw === "") return true;
-    const version = raw.split(".").map((part) => Number.parseInt(part, 10)).filter((n) => !Number.isNaN(n));
-    return version.length >= 2 && isFrom(version, [3, 5]);
-  }
-  return false;
-}
-
-/** Build a bounded iTerm2 OSC 1337 inline image escape sequence with `doNotMoveCursor=1`. */
-export function iterm2InlineSequence(
-  png: Uint8Array,
-  cells: Cells,
-  options?: { readonly name?: string; readonly isInTmux?: boolean },
-): string {
-  const safeBase = options?.name
-    ? path.basename(options.name).replace(/[\p{Cc}\p{Cf};:]/gu, "")
-    : "";
-  const namePart = safeBase !== "" ? `name=${Buffer.from(safeBase).toString("base64")};` : "";
-  const data = Buffer.from(png.buffer, png.byteOffset, png.byteLength).toString("base64");
-  const seq = `${ESC}]1337;File=${namePart}inline=1;size=${png.byteLength};width=${cells.columns};height=${cells.rows};preserveAspectRatio=1;doNotMoveCursor=1:${data}\u0007`;
-  return options?.isInTmux === true ? throughTmux(seq) : seq;
-}
-
-const ITERM2_MARKER = "omega-iterm2:";
-const ITERM2_LINK = /\u001B\]8;;omega-iterm2:(\d+)\u0007([^\u001B]*)\u001B\]8;;\u0007/gu;
-let nextIterm2Id = 1;
-const iterm2Sequences = new Map<number, string>();
-
-/** Marker URL embedded in row 0 of an iTerm2 inline picture so Ink preserves its exact cell coordinates. */
-export const iterm2MarkerUrl = (id: number): string => `${ITERM2_MARKER}${id}`;
-
-/**
- * Expands `omega-iterm2:<id>` OSC-8 markers to real iTerm2 OSC 1337 inline image sequences right as
- * Ink writes a frame to stdout, so Ink layout, scrolling, clipping, and text selection stay 100% exact.
- */
-export function expandIterm2Pictures(drawn: string): string {
-  if (!drawn.includes(ITERM2_MARKER)) return drawn;
-  return drawn.replace(ITERM2_LINK, (_all, rawId: string, body: string) => {
-    const seq = iterm2Sequences.get(Number(rawId));
-    return seq === undefined ? body : `${seq}${body}`;
-  });
-}
-
 const versionOf = (terminal: string): readonly number[] =>
   (/^[^ (]*[ (]+(\d+(?:\.\d+)*)/u.exec(terminal)?.[1] ?? "").split(".").map(Number);
 const isFrom = (version: readonly number[], from: readonly number[]): boolean => {
@@ -222,25 +163,11 @@ export function askForPictures(
     if (terminal.startsWith("tmux "))
       return void askTmuxForPictures(options.env, options.askTmux).then(told);
     const draws = drawsPictures(terminal);
-    if (draws !== "ask") {
-      if (draws) return told({ cell, isInTmux: false, terminal });
-      return told(
-        supportsIterm2Inline(terminal, options.env)
-          ? { cell, isInTmux: false, terminal: terminal || "iTerm2", protocol: "iterm2" }
-          : "terminal",
-      );
-    }
+    if (draws !== "ask") return told(draws ? { cell, isInTmux: false, terminal } : "terminal");
     let knows = false;
     awaitAnswers((more) => {
       knows ||= KNOWS_SIGNS.test(more);
-      if (more === LAST_ANSWER) {
-        if (knows) return told({ cell, isInTmux: false, terminal });
-        told(
-          supportsIterm2Inline(terminal, options.env)
-            ? { cell, isInTmux: false, terminal, protocol: "iterm2" }
-            : "terminal",
-        );
-      }
+      if (more === LAST_ANSWER) told(knows ? { cell, isInTmux: false, terminal } : "terminal");
     });
     options.write(SIGNS_QUESTION);
   });
@@ -270,24 +197,15 @@ async function askTmuxForPictures(
   const clients = lines.filter((line) => line.trim() !== "").map((line) => line.split("\t"));
   const first = clients[0];
   if (first === undefined) return "terminal";
-  const drawKitty = clients.every(
+  const draw = clients.every(
     ([name = "", features = ""]) =>
       drawsPictures(name) === true && features.split(",").includes("RGB"),
   );
-  const drawIterm =
-    !drawKitty &&
-    clients.every(
-      ([name = "", features = ""]) =>
-        (drawsPictures(name) === true || supportsIterm2Inline(name)) &&
-        features.split(",").includes("RGB"),
-    );
-  if (!drawKitty && !drawIterm) return "terminal";
+  if (!draw) return "terminal";
   const passes = await ask(["show-options", "-Apv", "-t", pane, "allow-passthrough"]);
   if (!/^(?:on|all)$/u.test(passes?.trim() ?? "")) return "tmux";
   const cell = cellOf(Number(first[2]), Number(first[3])) ?? USUAL_CELL;
-  return drawKitty
-    ? { cell, isInTmux: true, terminal: first[0]! }
-    : { cell, isInTmux: true, terminal: first[0]!, protocol: "iterm2" };
+  return { cell, isInTmux: true, terminal: first[0]! };
 }
 
 // ── How large ─────────────────────────────────────────────────────────────────────────────────────
@@ -497,8 +415,8 @@ export function createPictureHand(
 export type PictureState =
   /** Its rows are free and it is on its way. */
   | { readonly kind: "coming" }
-  /** The terminal has it: Kitty image id, or pre-built iTerm2 OSC 1337 inline sequence. */
-  | { readonly kind: "there"; readonly id: number; readonly inline?: string }
+  /** The terminal has it, under this number. */
+  | { readonly kind: "there"; readonly id: number }
   | { readonly kind: "not"; readonly why: NotShown };
 
 /** One place on the screen that shows a picture. */
@@ -540,7 +458,6 @@ interface Shown {
   readonly upTo: Cells;
   cells: Cells;
   id: number | undefined;
-  png?: Buffer | undefined;
   state: PictureState;
 }
 
@@ -553,7 +470,6 @@ export function createPictures(options: {
   readonly make?: typeof smallPicture;
 }): Pictures {
   const { here, ground, make = smallPicture } = options;
-  const isIterm2 = here.protocol === "iterm2";
   const hand = createPictureHand(options.output, here.isInTmux);
   /** The ones used last stand at the end. */
   const shown = new Set<Shown>();
@@ -567,10 +483,7 @@ export function createPictures(options: {
   };
   const forget = (one: Shown): void => {
     shown.delete(one);
-    if (one.id !== undefined) {
-      if (isIterm2) iterm2Sequences.delete(one.id);
-      else hand.takeBack(one.id);
-    }
+    if (one.id !== undefined) hand.takeBack(one.id);
   };
   const letGo = (): void => {
     const unseen = [...shown].filter(({ places }) => places.size === 0);
@@ -593,16 +506,6 @@ export function createPictures(options: {
         small === "slow" ? performance.now() + SLOW_COUNTS_MS : Number.POSITIVE_INFINITY;
       failed.set(one.file, { stamp: one.stamp, why: small, until });
       shown.delete(one); // nobody is shown it again; the places that have it keep its state
-    } else if (isIterm2) {
-      const id = nextIterm2Id++;
-      const inline = iterm2InlineSequence(small.png, one.cells, {
-        name: one.file,
-        isInTmux: here.isInTmux,
-      });
-      one.id = id;
-      one.png = small.png;
-      iterm2Sequences.set(id, inline);
-      one.state = { kind: "there", id, inline };
     } else {
       const { id, there } = hand.give(small.png, one.cells);
       one.id = id;
@@ -641,29 +544,19 @@ export function createPictures(options: {
       const resize = (next: Cells): void => {
         if (next.columns === place.cells.columns && next.rows === place.cells.rows) return;
         place.cells = next;
-        if (isIterm2 && place.png !== undefined && place.id !== undefined) {
-          const inline = iterm2InlineSequence(place.png, next, {
-            name: place.file,
-            isInTmux: here.isInTmux,
-          });
-          iterm2Sequences.set(place.id, inline);
-          place.state = { kind: "there", id: place.id, inline };
-          tell(place);
-        } else if (place.id !== undefined) {
-          hand.resize(place.id, next);
-        }
+        if (place.id !== undefined) hand.resize(place.id, next);
       };
       resize(cells);
       shown.delete(place);
       shown.add(place);
-      const listener = { changed };
-      place.places.add(listener);
+      const here = { changed };
+      place.places.add(here);
       letGo();
       return {
         state: () => place.state,
         resize,
         leave() {
-          place.places.delete(listener);
+          place.places.delete(here);
           letGo();
         },
       };
@@ -677,9 +570,6 @@ export function createPictures(options: {
       ![...shown].some(({ id, places }) => id !== undefined && places.size > 0),
     end() {
       isEnded = true;
-      if (isIterm2) {
-        for (const one of shown) if (one.id !== undefined) iterm2Sequences.delete(one.id);
-      }
       shown.clear();
       hand.end();
     },

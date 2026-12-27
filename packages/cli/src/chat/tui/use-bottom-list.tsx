@@ -100,7 +100,7 @@ export interface BottomListSeams extends WithTheme {
   readonly toOpen?: FileOfChat | undefined;
   /** All changed lines of a file, over the chat. `back`: the page that comes back after them. */
   readonly showLines: (file: FileOfChat, lines: FileLines, back: Page) => void;
-  /** Per-file undo/redo availability & actions for files Omega changed (FILES.md 5.2 #2). */
+  /** Per-file undo/redo availability & actions for files Omega changed. */
   readonly canUndoFile?: ((filePath: string) => "undo" | "redo" | undefined) | undefined;
   readonly undoFile?: ((filePath: string) => void) | undefined;
   readonly redoFile?: ((filePath: string) => void) | undefined;

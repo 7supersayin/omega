@@ -8292,8 +8292,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           showLines={(file, lines, back) => setDiffShown({ diff: lines.diff, label: file.name, ofChat: lines, back })}
           fileChoices={(file) => fileChoices(file, { env: env ?? process.env, copy: deliverCopy, opensAsItIs, editor: preferencesRef.current?.editor, inThisWindow: runTerminalEditor, askThenOpen: (one) => clicks.openLater(one), say: sayNote })}
           {...(controller.canUndoFile !== undefined ? { canUndoFile: (filePath: string) => controller.canUndoFile!(filePath) } : {})}
-          {...(controller.undoFile !== undefined ? { undoFile: (filePath: string) => { const res = controller.undoFile!(filePath, false); dispatch({ type: "system", text: res.note }); } } : {})}
-          {...(controller.redoFile !== undefined ? { redoFile: (filePath: string) => { const res = controller.redoFile!(filePath); dispatch({ type: "system", text: res.note }); } } : {})}
+          {...(controller.undoFile !== undefined ? { undoFile: (filePath: string) => { if (refuseSessionMutationWhileBusy("/undo")) return; const res = controller.undoFile!(filePath, false); dispatch({ type: "system", text: res.note }); } } : {})}
+          {...(controller.redoFile !== undefined ? { redoFile: (filePath: string) => { if (refuseSessionMutationWhileBusy("/redo")) return; const res = controller.redoFile!(filePath); dispatch({ type: "system", text: res.note }); } } : {})}
           noScreen={noScreen} toOpen={toOpen}
         />
       ) : processPanelOpen ? (
@@ -8785,8 +8785,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
             },
           } : {})}
           {...(controller.canUndoFile !== undefined ? { canUndoFile: (filePath: string) => controller.canUndoFile!(filePath) } : {})}
-          {...(controller.undoFile !== undefined ? { onUndoFile: (filePath: string) => controller.undoFile!(filePath, false) } : {})}
-          {...(controller.redoFile !== undefined ? { onRedoFile: (filePath: string) => controller.redoFile!(filePath) } : {})}
+          {...(controller.undoFile !== undefined ? { onUndoFile: (filePath: string) => resolveSessionMutationDisposition({ busy: busyRef.current }) !== "run" ? { ok: false, note: formatSessionMutationRefusedReceipt("/undo", liveStreamStore.getSnapshot().statusLabel ?? state.status.statusLabel) } : controller.undoFile!(filePath, false) } : {})}
+          {...(controller.redoFile !== undefined ? { onRedoFile: (filePath: string) => resolveSessionMutationDisposition({ busy: busyRef.current }) !== "run" ? { ok: false, note: formatSessionMutationRefusedReceipt("/redo", liveStreamStore.getSnapshot().statusLabel ?? state.status.statusLabel) } : controller.redoFile!(filePath) } : {})}
         />
       ) : quickHelpOpen && helpAsList ? (
         <HelpList
@@ -8865,8 +8865,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
             if (refuseSessionMutationWhileBusy("/undo")) { return; }
             controller.undoEdits?.(answer === "anyway", undoQuestion);
           }}
-          {...(controller.undoFile !== undefined ? { onUndoFile: (filePath: string, force: boolean) => controller.undoFile!(filePath, force) } : {})}
-          {...(controller.redoFile !== undefined ? { onRedoFile: (filePath: string) => controller.redoFile!(filePath) } : {})}
+          {...(controller.undoFile !== undefined ? { onUndoFile: (filePath: string, force: boolean) => resolveSessionMutationDisposition({ busy: busyRef.current }) !== "run" ? { ok: false, note: formatSessionMutationRefusedReceipt("/undo", liveStreamStore.getSnapshot().statusLabel ?? state.status.statusLabel) } : controller.undoFile!(filePath, force) } : {})}
+          {...(controller.redoFile !== undefined ? { onRedoFile: (filePath: string) => resolveSessionMutationDisposition({ busy: busyRef.current }) !== "run" ? { ok: false, note: formatSessionMutationRefusedReceipt("/redo", liveStreamStore.getSnapshot().statusLabel ?? state.status.statusLabel) } : controller.redoFile!(filePath) } : {})}
           onStrayInput={addStray}
           draft={composerDraft.read}
         />

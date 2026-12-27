@@ -17,7 +17,6 @@ import {
   type Cells,
   cellsOf,
   colourOf,
-  iterm2MarkerUrl,
   type PicturePlace,
   type Pictures,
   placeRow,
@@ -230,17 +229,11 @@ export function PictureCells({
   }, [pictures, file, head]);
   useEffect(() => place.current?.resize({ columns, rows }), [columns, rows]);
   const state = place.current?.state();
-  const isIterm2 = state?.kind === "there" && state.inline !== undefined;
-  const iterm2Id = isIterm2 ? state.id : undefined;
-  const id = state?.kind === "there" && !isIterm2 ? state.id : undefined;
+  const id = state?.kind === "there" ? state.id : undefined;
   return (
     <Box flexDirection="column" flexShrink={0} height={rows}>
       {Array.from({ length: rows }, (_, row) =>
-        iterm2Id !== undefined ? (
-          // iTerm2 OSC 1337 marker rides through Ink cell layout intact and expands on stdout write.
-          // biome-ignore lint/suspicious/noArrayIndexKey: a row is its place
-          <Text key={row}>{row === 0 ? osc8Link(" ", iterm2MarkerUrl(iterm2Id)) : " "}</Text>
-        ) : id === undefined ? (
+        id === undefined ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: a row is its place
           <Text key={row}> </Text>
         ) : (

@@ -14,7 +14,7 @@ const WORD_FROM = 16;
 /** What is known of the file of a picture: nothing, or that it is not there. */
 export type PictureFact = "gone" | undefined;
 
-/** File size in kB or MB (GUIDE.md W13: never raw B or KiB). */
+/** File size in kB or MB (never raw B or KiB). */
 export function formatPictureSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 kB";
   if (bytes < 10_000) return `${Math.max(0.1, Math.round(bytes / 100) / 10).toFixed(1)} kB`;
