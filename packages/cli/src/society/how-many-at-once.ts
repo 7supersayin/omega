@@ -41,8 +41,8 @@ export interface TeamToSeat {
 }
 
 /**
- * The width set in the environment, a whole number from 1 to {@link MOST_AT_ONCE}, or undefined; blanks set nothing. It
- * holds whatever the model asks for.
+ * The width set in the environment, a whole number from 1 to {@link MOST_AT_ONCE}, or undefined; blanks set nothing, and
+ * a larger number is that much. It holds whatever the model asks for.
  *
  * @throws RangeError - When it is set to anything else. The chat then does not start, as before.
  */
@@ -50,11 +50,11 @@ export function atOnceSet(env: Env = process.env): number | undefined {
   const raw = env[OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV];
   if (raw === undefined || raw.trim() === "") return undefined;
   const set = Number(raw);
-  if (!Number.isSafeInteger(set) || set < 1 || set > MOST_AT_ONCE)
+  if (!Number.isSafeInteger(set) || set < 1)
     throw new RangeError(
       `${OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV} must be an integer between 1 and ${MOST_AT_ONCE}, got ${raw}.`,
     );
-  return set;
+  return Math.min(set, MOST_AT_ONCE);
 }
 
 /** A team whose way has a width of its own (4), unless one was set in the environment. */

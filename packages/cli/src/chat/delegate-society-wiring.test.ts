@@ -290,7 +290,7 @@ describe("cooperative delegate_to_society wiring", () => {
     expect(resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "1" })).toBe(1);
     expect(resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "16" })).toBe(16);
     expect(resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "200" })).toBe(200);
-    expect(() => resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "1001" }))
+    expect(() => resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "0" }))
       .toThrowError(/OMEGA_SOCIETY_FAN_OUT_CONCURRENCY/u);
     expect(() => resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "wide" }))
       .toThrowError(RangeError);

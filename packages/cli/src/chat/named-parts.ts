@@ -12,6 +12,12 @@ import {
 import { ownField } from "../own-fields.js";
 import { omegaWrote } from "./request-lines.js";
 
+/**
+ * Whether a part that names `files` gets a copy of the folder and writes them. Until then such a part is not started, and
+ * the model hears why ({@link cannotWriteYet}).
+ */
+export const AGENTS_WRITE = false as boolean;
+
 /** What the agents of a team may do, for the model: in the description of the tool and in the facts about agents. */
 export const THEY_READ =
   "They read files, search the folder and the web, compare and answer; they change no files and run no commands, so what " +
@@ -26,7 +32,7 @@ const textAt = (part: JsonObject, name: string): string | undefined => {
 
 /** What the model reads about the parts. The other fields are for a part that waits for another one, or that is checked. */
 const PART_FIELDS: Readonly<Record<string, string>> = {
-  goal: "What this agent does, in one short line. What holds for all of them stands in `task`.",
+  goal: "What this agent does, in one short line of at most fifteen words. What holds for all of them stands in `task`.",
   id: "Only for a part that another one waits for.",
   role: "Leave it out: an agent that looks and reads (`explore`).",
   independent: "Leave it out.",
@@ -44,6 +50,13 @@ export function schemaOfParts(schema: ToolDefinition["inputSchema"]): ToolDefini
   const fields = isObject(items) ? ownField(items, "properties") : undefined;
   if (!isObject(properties) || !isObject(children) || !isObject(items) || !isObject(fields))
     return schema;
+  const files: JsonObject = {
+    type: "array",
+    items: { type: "string", minLength: 1 },
+    description: AGENTS_WRITE
+      ? "The files that this agent writes, and no other one. Without it the agent only reads."
+      : "Leave it out: agents of a team cannot write files yet.",
+  };
   const described = Object.fromEntries(
     Object.entries(fields).map(([name, field]) => [
       name,
@@ -61,7 +74,7 @@ export function schemaOfParts(schema: ToolDefinition["inputSchema"]): ToolDefini
         description:
           "One entry for each agent, as many as the person asked for or as the work has parts: 2 or 2,000. " +
           "Do not combine it with depth, roles or maxAgents.",
-        items: { ...items, properties: described, required: ["goal"] },
+        items: { ...items, properties: { ...described, files }, required: ["goal"] },
       },
       atOnce: {
         type: "integer",
@@ -118,18 +131,40 @@ export function withWholeParts(input: JsonObject): JsonObject {
       // A goal in words is no check, and the plan was sent back for it with all its parts.
       ...(criterion !== undefined && !isChecked ? [`It is done when: ${criterion}`] : []),
     ];
-    const scope = ownField(part, "scope");
+    const files = filesOf(part);
+    const scope = files.length > 0 ? files : ownField(part, "scope");
+    const { files: _files, ...rest } = part;
     return {
-      ...part,
+      ...rest,
       id,
       goal: lines.join("\n"),
-      role: ownField(part, "role") ?? "explore",
+      role: ownField(part, "role") ?? (files.length > 0 ? "implement" : "explore"),
       independent: !waits,
       scope: Array.isArray(scope) && scope.length > 0 ? scope : [id],
       successCriterion: isChecked ? criterion : NO_CHECK,
     };
   });
   return { ...call, children };
+}
+
+const filesOf = (part: JsonObject): string[] => {
+  const files = ownField(part, "files");
+  return (Array.isArray(files) ? files : []).filter(
+    (file): file is string => typeof file === "string" && file.trim() !== "",
+  );
+};
+
+/** Why nothing is started: parts are to write files, and no agent of a team can. Undefined when none is. */
+export function cannotWriteYet(given: JsonObject): string | undefined {
+  const parts = ownField(given, "children");
+  const writers = (Array.isArray(parts) ? parts : []).filter(
+    (part) => isObject(part) && filesOf(part).length > 0,
+  ).length;
+  if (AGENTS_WRITE || writers === 0) return undefined;
+  return (
+    `Nothing was started. ${writers} of the ${(parts as readonly unknown[]).length} parts name files to write, and agents of a team ` +
+    "cannot write yet. Give each part something to read, compare or work out, without `files`, and write the files yourself."
+  );
 }
 
 /** What a helper reads above its own part: a short goal says little without what all the parts are for. */

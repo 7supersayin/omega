@@ -431,6 +431,7 @@ export function createCooperativeDelegateSocietyTool(
   const tool: ToolDefinition = {
     ...identity,
     async execute(given, context) {
+      const noWriting = cannotWriteYet(given); if (noWriting !== undefined) return { ok: false, error: noWriting };
       const input = withWholeParts(withTask(given)), isFor = whatItIsFor(given), answers = new Map<string, string>();
       if (insideBackgroundLane()) {
         return {
@@ -608,7 +609,7 @@ import { createSocietyRunLimiter } from "@omega/core";
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { isPatientLocalProvider } from "../connect/local-server-patience.js";
 import { atOnceSetOrFew, howManyAtOnce, USUAL_AT_ONCE } from "../society/how-many-at-once.js";
-import { answersByPart, askedAtOnce, schemaOfParts, THEY_READ, whatItIsFor, withoutGoodLists, withWholeParts } from "./named-parts.js";
+import { answersByPart, askedAtOnce, cannotWriteYet, schemaOfParts, THEY_READ, whatItIsFor, withoutGoodLists, withWholeParts } from "./named-parts.js";
 import { firstCallGoesAhead } from "../society/team-first-call.js";
 import { withSocietyModelRetry } from "../society/society-model-retry.js";
 import { STARTS_AGENTS } from "./tool-surface.js";

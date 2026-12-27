@@ -1,8 +1,11 @@
 /**
- * How many helpers ask one provider at the same time. All that may work, until it refuses a call for its rate or because
- * it is overloaded. Then half as many, and nobody new until the wait is over that it asked for; one call goes ahead, and
- * when that one is answered the others follow. With every round that is answered it is half as many more, until all of
- * them ask again.
+ * How many helpers ask one provider at the same time. The first 32, then more with every round that is answered, as many as
+ * want to. When it refuses a call for its rate or because it is overloaded, fewer ask, and nobody new until the wait is
+ * over that it asked for; one call goes ahead, and when that one is answered the others follow.
+ *
+ * Most providers count by the minute. When few are refused where many were taken a moment before, it is not the number at
+ * the same time: then no more go out in a minute than it has taken in one, and from time to time a few more, to see whether
+ * it takes them now.
  *
  * Without it two hundred helpers were refused together, waited alone, came back together, and the first gave up after 90
  * seconds. Only calls of helpers pass here: the chat's own answer never stands behind them.
@@ -17,6 +20,7 @@ import {
 } from "@omega/core";
 import { isPlanUsedUp } from "../chat/retry-policy.js";
 import { isSpentAccount } from "../providers/quota-failover.js";
+import { MOST_AT_ONCE, USUAL_AT_ONCE } from "./how-many-at-once.js";
 import { standingStill } from "./person-wait.js";
 import { afterTheFirstCall } from "./team-first-call.js";
 
@@ -25,8 +29,14 @@ const FIRST_REST_MS = 1_000;
 const LONGEST_REST_MS = 20_000;
 /** The longest wait of a refusal that is waited out here; the retry layer above ends a call that is asked to wait longer. */
 const LONGEST_ASKED_MS = 60_000;
+/** A minute, and a little more: its clock and this one do not begin at the same moment. */
+const MINUTE_MS = 61_000;
+/** So much more ask with every round that is answered: twice as many would be refused together at the limit. */
+const FASTER = 1.25;
 /** When the provider answered nobody for so long, those in line are told, and the team ends with what it has. */
 const NO_ANSWER_MS = 5 * 60_000;
+/** When nobody asked for so long, the next team begins as the first one did. */
+const FORGETS_MS = 5 * 60_000;
 
 /** One request under way. */
 export interface Place {
@@ -37,8 +47,10 @@ export interface Place {
 }
 
 export interface ProviderPace {
-  /** How many may ask at the same time now; `Infinity` while the provider refused nobody. */
+  /** How many may ask at the same time now. */
   readonly places: () => number;
+  /** How many may go out in a minute, when the provider has shown that it counts so. */
+  readonly inAMinute: () => number | undefined;
   /** How many ask now, and how many stand in line for a place. */
   readonly asking: () => number;
   readonly inLine: () => number;
@@ -67,49 +79,85 @@ function askedMs(error: unknown): number | undefined {
 }
 
 export function createProviderPace(now: () => number = Date.now): ProviderPace {
-  let places = Number.POSITIVE_INFINITY;
+  let places = USUAL_AT_ONCE;
   let asking = 0;
-  /** The most that asked at once since the last refusal: what the provider can do is known only up to there. */
+  /** How many were answered since `places` changed the last time. */
   let answered = 0;
-  let refusedAt = Number.NEGATIVE_INFINITY;
-  let restMs = FIRST_REST_MS;
-  /** With how many it refused the last time, and whether it answered a call that came after that. */
+  /** With how many at the same time it refused the last time. */
   let wall: number | undefined;
-  let hadAnswer = true;
+  /** When each call of the last minute went out that was not refused, in that order. */
+  let sent: number[] = [];
+  let inAMinute: number | undefined;
+  let countsByMinute: "no" | "learns" | "known" = "no";
+  /** So many more than that go out in the next minute, to see whether it takes them. */
+  let more = 1;
+  /** How many of `inAMinute` are such a try that no full minute has shown to be right yet. */
+  let tried = 0;
+  let raisedAt = 0;
+  /** The most that were taken at the same time in the last minute. */
+  let taken: { readonly atOnce: number; readonly at: number } = { atOnce: 0, at: 0 };
+  let refusedAt = Number.NEGATIVE_INFINITY;
+  /** Since when nobody was answered, and what the last one heard. */
+  let refusedSince: number | undefined;
+  let lastError: unknown;
+  let isHopeless = false;
+  let restMs = FIRST_REST_MS;
+  let overAt = 0;
   let goesOnAt = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  /** One call goes ahead after a rest; the line stands until it is over. */
+  /** After a rest one call goes ahead; the line stands until it is answered. */
   let ahead: "none" | "next" | "asks" = "none";
   const line = new Map<() => void, (error: unknown) => void>();
-  let lastError: unknown;
-  /** Since when nobody was answered. */
-  let refusedSince: number | undefined;
-  let isHopeless = false;
 
-  const mayGo = (): boolean =>
-    now() >= goesOnAt && (ahead === "none" ? asking < places : ahead === "next");
-  const move = (): void => {
-    if (line.size > 0 && now() < goesOnAt) {
-      timer ??= setTimeout(
-        () => {
-          timer = undefined;
-          move();
-        },
-        Math.max(1, goesOnAt - now()),
-      );
-      return;
+  /** After a long pause nothing is known any more: another day, another load. */
+  const forget = (): void => {
+    places = USUAL_AT_ONCE;
+    wall = undefined;
+    inAMinute = undefined;
+    countsByMinute = "no";
+    lastError = undefined;
+    refusedSince = undefined;
+    isHopeless = false;
+    ahead = "none";
+    goesOnAt = 0;
+    restMs = FIRST_REST_MS;
+  };
+  const lastMinute = (): number[] => {
+    const from = now() - MINUTE_MS;
+    const first = sent.findIndex((at) => at > from);
+    if (first !== 0) sent = first < 0 ? [] : sent.slice(first);
+    return sent;
+  };
+  /** When the next one may go out at the earliest, as far as the clock decides. */
+  const nextAt = (): number => {
+    // Only after the rest: until then some of those counted are still to be refused.
+    if (countsByMinute === "learns" && now() >= goesOnAt) {
+      countsByMinute = lastMinute().length > 0 ? "known" : "no";
+      if (countsByMinute === "known") inAMinute = sent.length;
     }
+    if (inAMinute === undefined || lastMinute().length < inAMinute) return goesOnAt;
+    return Math.max(goesOnAt, sent[sent.length - inAMinute]! + MINUTE_MS);
+  };
+  const mayGo = (): boolean =>
+    now() >= nextAt() && (ahead === "none" ? asking < places : ahead === "next");
+  const move = (): void => {
     for (const go of line.keys()) {
-      if (!mayGo()) return;
+      if (!mayGo()) break;
       line.delete(go);
       go();
     }
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    const waitMs = nextAt() - now();
+    if (line.size > 0 && waitMs > 0) timer = setTimeout(move, Math.ceil(waitMs));
   };
   const enter = (): Place => {
     const began = now();
     const goesAhead = ahead === "next";
     if (goesAhead) ahead = "asks";
     asking += 1;
+    const mine = asking;
+    sent.push(began);
     let isOver = false;
     let isAnswered = false;
     const answers = (): void => {
@@ -123,11 +171,14 @@ export function createProviderPace(now: () => number = Date.now): ProviderPace {
       isOver = true;
       if (error !== undefined && asksForLess(error)) {
         lastError = error;
-        refused(began, askedMs(error), goesAhead);
-      }
-      else if (error === undefined) wasAnswered(began);
+        const place = sent.lastIndexOf(began);
+        if (place >= 0) sent.splice(place, 1);
+        // An overload is no count: 529 says nothing about a minute.
+        refused(began, askedMs(error), modelErrorHttpStatus(error) === 429 ? mine : undefined, goesAhead);
+      } else if (error === undefined) wasAnswered(began, mine);
       else if (goesAhead && ahead === "asks") ahead = "next"; // it was ended or broke off, and says nothing about the rate
       asking -= 1;
+      overAt = now();
       move();
     };
     return { answers, over };
@@ -135,68 +186,83 @@ export function createProviderPace(now: () => number = Date.now): ProviderPace {
   const takesCalls = (): void => {
     refusedSince = undefined;
     isHopeless = false;
+    restMs = FIRST_REST_MS;
     // Whoever is answered shows that it answers: nobody has to go ahead any more.
     ahead = "none";
   };
-  const refused = (began: number, asked: number | undefined, wentAhead: boolean): void => {
+  /** `among`: how many asked with it, when the refusal is one for the rate. */
+  const refused = (
+    began: number,
+    asked: number | undefined,
+    among: number | undefined,
+    wentAhead: boolean,
+  ): void => {
     // Those that went out together are refused together: that is one refusal, not two hundred.
     if (began > refusedAt || wentAhead) {
-      const were = Math.min(places, asking);
-      // The first refusal says nothing about how far it is too many; a later one is near the limit.
-      places = Math.max(1, Math.floor(were * (wall === undefined ? 0.5 : 0.8)));
-      wall = were;
-      restMs = hadAnswer ? FIRST_REST_MS : Math.min(LONGEST_REST_MS, restMs * 2);
-      hadAnswer = false;
+      const tookMore = now() - taken.at < MINUTE_MS ? taken.atOnce : 0;
       refusedAt = now();
       ahead = "next";
+      if (inAMinute !== undefined) {
+        // It was tried with more, or the provider takes fewer than it did in the first minute.
+        inAMinute = Math.max(1, tried > 0 ? inAMinute - tried : Math.floor(inAMinute * 0.85));
+      } else if (among !== undefined && tookMore > 0 && among <= Math.max(1, tookMore / 2)) {
+        countsByMinute = "learns";
+      } else {
+        const were = Math.min(places, asking);
+        // The first refusal says nothing about how far it is too many; a later one is near the limit.
+        places = Math.max(1, Math.floor(were * (wall === undefined ? 0.5 : 0.8)));
+        wall = were;
+      }
+      tried = 0;
+      more = 1;
+      raisedAt = refusedAt;
       goesOnAt = refusedAt + (asked ?? restMs);
+      restMs = Math.min(LONGEST_REST_MS, restMs * 2);
     }
     answered = 0;
     refusedSince ??= now();
     goesOnAt = Math.max(goesOnAt, now() + (asked ?? 0));
-    if (goesOnAt - refusedSince > NO_ANSWER_MS) {
-      isHopeless = true;
-      const waited = [...line.values()];
-      line.clear();
-      for (const tell of waited) tell(lastError);
-    }
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      timer = undefined;
-    }
+    if (goesOnAt - refusedSince <= NO_ANSWER_MS) return;
+    isHopeless = true;
+    const waited = [...line.values()];
+    line.clear();
+    for (const tell of waited) tell(lastError);
   };
-  const wasAnswered = (began: number): void => {
+  const wasAnswered = (began: number, among: number): void => {
     takesCalls();
-    if (places === Number.POSITIVE_INFINITY) return;
+    if (among >= taken.atOnce || now() - taken.at >= MINUTE_MS) taken = { atOnce: among, at: now() };
     if (began <= refusedAt) return;
-    hadAnswer = true;
+    if (inAMinute !== undefined && lastMinute().length >= inAMinute && now() - raisedAt >= MINUTE_MS) {
+      // A whole minute was full and nobody was refused.
+      inAMinute += more;
+      tried = more;
+      more *= 2;
+      raisedAt = now();
+    }
     answered += 1;
     if (answered < places) return;
     answered = 0;
     // Fast up to where it refused the last time, then one more with each round.
-    places = wall !== undefined && places < wall ? Math.min(wall, Math.ceil(places * 1.5)) : places + 1;
-    // Everybody who wants to ask has a place, and nobody was refused: the limit is not in sight any more.
-    if (line.size === 0 && asking < places / 2) {
-      places = Number.POSITIVE_INFINITY;
-      wall = undefined;
-    }
+    const isNear = wall !== undefined && places >= wall;
+    places = isNear ? places + 1 : Math.min(wall ?? MOST_AT_ONCE, Math.ceil(places * FASTER));
   };
   return {
     places: () => places,
+    inAMinute: () => inAMinute,
     asking: () => asking,
     inLine: () => line.size,
-    refusal: () => (lastError === undefined ? undefined : { error: lastError, goesOnAt }),
+    refusal: () => (lastError === undefined ? undefined : { error: lastError, goesOnAt: nextAt() }),
     take: (signal) => {
       if (signal?.aborted === true) return Promise.reject(reasonOf(signal));
+      if (asking === 0 && line.size === 0 && now() - overAt > FORGETS_MS) forget();
       if (line.size === 0 && mayGo()) return Promise.resolve(enter());
       // One goes ahead from time to time; nobody else stands in a line that does not move.
-      if (isHopeless && line.size > 0) return Promise.reject(markModelTransportFinal(lastError, true));
+      if (isHopeless && line.size > 0)
+        return Promise.reject(markModelTransportFinal(lastError, true));
       return new Promise((resolve, reject) => {
         const stop = (): void => {
           if (!line.delete(go)) return;
           reject(reasonOf(signal!));
-          // The one who was to go ahead has left: the next one does.
-          move();
         };
         const go = (): void => {
           signal?.removeEventListener("abort", stop);
@@ -249,11 +315,10 @@ export function withProviderPace(
   };
   const inLineFor = async (request: ModelRequest): Promise<Place> => {
     const refusal = pace.refusal();
-    if (refusal === undefined || pace.places() === Number.POSITIVE_INFINITY)
-      return await pace.take(request.signal);
     let told = false;
-    // A place that is free at once is no wait.
+    // A place that is free at once is no wait, and before the first refusal there is no reason to tell.
     const timer = setTimeout(() => {
+      if (refusal === undefined) return;
       told = true;
       const delayMs = Math.max(1_000, refusal.goesOnAt - Date.now());
       tell.onRetry?.({ attempt: 1, delayMs, error: refusal.error, request });

@@ -4,7 +4,7 @@
  * is handed back before anything starts, with the way that can do it. It decides about nothing else: no word of a message
  * starts an agent, and a wrong yes here costs the model one more step.
  */
-import type { JsonValue, Message } from "@omega/core";
+import type { JsonValue, Message, ToolExecutionContext } from "@omega/core";
 import { ownField } from "../own-fields.js";
 
 /** The planner makes no more steps than this (task-tree-tool.ts). */
@@ -67,16 +67,45 @@ function lastWords(messages: readonly Message[] | undefined): string {
   return text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gu, "").trim();
 }
 
-/** What the model hears instead of a plan. Undefined when a plan is right. */
+/** Calls that the approval gate let pass without a question, because nothing starts: the tool has to hand them back. */
+const handedBack = new Set<string>();
+
+/**
+ * For the gate: whether this call of a plan starts nothing, so that nobody has to decide about it. Once for the same words:
+ * a model that asks again gets its question, and then its plan.
+ */
+export function willBeHandedBack(callId: string, input: JsonValue | undefined): boolean {
+  if (!asksAPlanForMany(input)) return false;
+  const words = JSON.stringify(input);
+  if (handedBack.has(words)) return false;
+  if (handedBack.size > 1_000) handedBack.clear();
+  handedBack.add(words).add(callId);
+  return true;
+}
+
+const HANDED_BACK = "Nothing was started. A plan has";
+/** Whether a plan was handed back since the last words of the person: once is enough, and it can never go in circles. */
+function wasHandedBack(messages: readonly Message[] | undefined): boolean {
+  const all = messages ?? [];
+  const said = all.map((one) => one.role).lastIndexOf("user");
+  return all
+    .slice(said + 1)
+    .some((one) => one.role === "tool" && JSON.stringify(one.content).includes(HANDED_BACK));
+}
+
+/** What the model hears instead of a plan, once for a message. Undefined when a plan is right. */
 export function insteadOfAPlan(
   input: JsonValue | undefined,
-  messages: readonly Message[] | undefined,
+  context: Pick<ToolExecutionContext, "messages" | "toolCallId"> | undefined,
 ): string | undefined {
+  const passedTheGate = context?.toolCallId !== undefined && handedBack.has(context.toolCallId);
+  if (!passedTheGate && wasHandedBack(context?.messages)) return undefined;
   const call = objectOf(input) as Record<string, unknown> | undefined;
   if (ownField(call ?? {}, "planningIntent") === "organism_entry") return undefined;
-  if (!asksAPlanForMany(input) && !wantsManyAgents(lastWords(messages))) return undefined;
+  if (!passedTheGate && !asksAPlanForMany(input) && !wantsManyAgents(lastWords(context?.messages)))
+    return undefined;
   return (
-    `Nothing was started. A plan has 2 to ${STEPS_OF_A_PLAN} steps with one agent each, and many agents are wanted here. ` +
+    `${HANDED_BACK} 2 to ${STEPS_OF_A_PLAN} steps with one agent each, and many agents are wanted here. ` +
     "Call `delegate_to_society` now, once: one entry in `children` for each agent, a short `goal` each, what all of them " +
     "have to know in `task`, and `atOnce` with the number the person named. If the work has fewer real parts than that, " +
     "name the parts it has, and tell the person how many agents that is."

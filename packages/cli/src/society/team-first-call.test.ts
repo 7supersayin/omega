@@ -31,12 +31,12 @@ const read = async (provider: ModelProvider): Promise<void> => {
 
 it("sends one request of a team ahead, and the others when its answer begins", async () => {
   const { came, provider } = model();
-  const all = firstCallGoesAhead(() => Promise.all(Array.from({ length: 50 }, () => read(provider))));
+  const all = firstCallGoesAhead(() => Promise.all(Array.from({ length: 30 }, () => read(provider))));
   await vi.advanceTimersByTimeAsync(1_900);
   expect(came).toEqual([0]);
   await vi.advanceTimersByTimeAsync(20_000);
   await all;
-  expect(came).toHaveLength(50);
+  expect(came).toHaveLength(30);
   expect(new Set(came.slice(1))).toEqual(new Set([2_000]));
 });
 

@@ -91,7 +91,7 @@ export function createTaskTreeRunTool(
       provenance: { kind: "local", source: "@omega/cli/chat/task-tree-run-tool" },
     }),
     async execute(rawInput, context): Promise<JsonValue> {
-      const other = options.manyAgentsElsewhere === true ? insteadOfAPlan(rawInput, context?.messages) : undefined;
+      const other = options.manyAgentsElsewhere === true ? insteadOfAPlan(rawInput, context) : undefined;
       if (other !== undefined) return { ok: false, error: other };
       const parsed = parseTaskTreeRunInput(rawInput, options.defaultMaxLaunches, options.workspaceRoot);
       if (!parsed.ok) {

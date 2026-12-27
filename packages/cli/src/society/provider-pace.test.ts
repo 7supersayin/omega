@@ -62,11 +62,24 @@ async function minutes(work: Promise<unknown>, most: number): Promise<number> {
 }
 
 describe("the pace of a team at its provider", () => {
-  it("lets all of them ask at once while nobody is refused", async () => {
+  it("begins with 32 and lets more ask with every round, until 200 ask at once", async () => {
     const { model, seen } = provider(1_000, () => undefined);
     const chat = asTheChat(model);
-    await minutes(Promise.all(Array.from({ length: 200 }, () => chat.generate(ask()))), 1);
-    expect(seen).toMatchObject({ most: 200, sent: 200, refused: 0 });
+    const team = async (): Promise<number> => {
+      seen.most = 0;
+      await minutes(Promise.all(Array.from({ length: 200 }, () => chat.generate(ask()))), 1);
+      return seen.most;
+    };
+    const first = chat.generate(ask());
+    void Array.from({ length: 199 }, () => chat.generate(ask()));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(seen.asking).toBe(32);
+    await minutes(first, 1);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(seen).toMatchObject({ answered: 200, refused: 0 });
+    for (let more = 0; more < 5; more += 1) await team();
+    expect(await team()).toBe(200);
+    expect(seen.refused).toBe(0);
   });
 
   it("finds the number that the provider can take, and every one of 200 is answered", async () => {
@@ -77,8 +90,8 @@ describe("the pace of a team at its provider", () => {
     const took = await minutes(all, 10);
     expect((await all).filter((one) => one.status === "fulfilled")).toHaveLength(200);
     // 200 answers, 20 at a time, 2 s each: 20 s at the best.
-    expect(took).toBeLessThan(2.5);
-    expect(seen.refused).toBeLessThan(400);
+    expect(took).toBeLessThan(1);
+    expect(seen.refused).toBeLessThan(30);
   });
 
   it("goes on after a minute that was full, and all 200 are answered in the minutes they need", async () => {
@@ -89,7 +102,8 @@ describe("the pace of a team at its provider", () => {
     expect((await all).filter((one) => one.status === "fulfilled")).toHaveLength(200);
     expect(took).toBeGreaterThan(3); // 50 in a minute: the last of 200 goes out after three
     expect(took).toBeLessThan(6);
-    expect(seen.refused).toBeLessThan(450);
+    // Those that were on their way when the first minute was full, and hardly one after that.
+    expect(seen.refused).toBeLessThan(50);
   });
 
   it("waits as long as the provider says, and then goes faster again until nobody stands in line", async () => {
@@ -99,13 +113,13 @@ describe("the pace of a team at its provider", () => {
     const chat = asTheChat(model, pace);
     const all = Promise.all(Array.from({ length: 100 }, () => chat.generate(ask())));
     await vi.advanceTimersByTimeAsync(9_000);
-    expect(seen.sent).toBe(100); // each once, and none before the ten seconds are over
-    expect(pace.places()).toBe(50);
+    expect(seen.sent).toBe(32); // each once, and none before the ten seconds are over
+    expect(pace.places()).toBe(16);
     full = false;
     await minutes(all, 2);
     expect(seen.answered).toBe(100);
     // The next team is as fast as before.
-    for (let round = 0; round < 12; round += 1)
+    for (let round = 0; round < 80; round += 1)
       await minutes(Promise.all(Array.from({ length: 100 }, () => chat.generate(ask()))), 1);
     seen.most = 0;
     await minutes(Promise.all(Array.from({ length: 100 }, () => chat.generate(ask()))), 1);
@@ -152,6 +166,27 @@ describe("the pace of a team at its provider", () => {
     await minutes(Promise.all(more), 7);
   });
 
+  it("goes on after a wait of no time at all, and forgets a limit after a long pause", async () => {
+    let refusals = 3;
+    const model = {
+      ...provider(500, () => undefined).model,
+      generate: async (): Promise<ModelResponse> => {
+        if (refusals-- > 0) throw tooMany(0);
+        return { content: "answered" };
+      },
+    };
+    const pace = createProviderPace();
+    const chat = asTheChat(model, pace);
+    const all = Promise.all(Array.from({ length: 5 }, () => chat.generate(ask())));
+    await minutes(all, 2);
+    expect(pace.places()).toBeLessThan(32);
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    await minutes(chat.generate(ask()), 1);
+    expect(pace.places()).toBe(32);
+    expect(pace.inAMinute()).toBeUndefined();
+    expect(pace.refusal()).toBeUndefined();
+  });
+
   it("lets a call that is ended leave the line, also the one that was to go ahead", async () => {
     let full = true;
     const { model } = provider(500, () => (full ? true : undefined));
@@ -178,7 +213,7 @@ describe("the pace of a team at its provider", () => {
     const pace = createProviderPace();
     const chat = withProviderPace({ ...model }, () => !own, {}, pace);
     await minutes(chat.generate(ask()).catch(() => undefined), 1);
-    expect(pace.places()).toBe(Number.POSITIVE_INFINITY);
+    expect(pace.places()).toBe(32);
     own = false;
     await minutes(chat.generate(ask()).catch(() => undefined), 1);
     expect(pace.places()).toBe(1);

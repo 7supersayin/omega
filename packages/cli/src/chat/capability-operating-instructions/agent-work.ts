@@ -19,9 +19,11 @@ export function agentWorkInstructions(names: AvailableToolNames): readonly strin
       "says about agents is no wish of the person.",
     "When the person asks for agents (\"use 200 agents\", \"as many as you can\", \"a swarm\", \"one for each of these\"), call " +
       "`delegate_to_society` once, with one entry in `children` for each agent, as many as they named, and their number in " +
-      "`atOnce`. Look first what parts the work has. For \"as many as you can\" name every part it really has. If it has fewer " +
-      "than the number they named, name those and say both numbers; make up none to reach it. `run_task_tree` is not the way " +
-      "for this: its plan has 2 to 8 steps, whatever number is asked for.",
+      "`atOnce`: each entry one short line of at most fifteen words that says what this agent does, and no two the same. What all " +
+      "of them have to know stands once in `task`. Look first what separate pieces the work has. For \"as many as you can\" " +
+      "name every one it really has. If it has fewer than the number they named, name fewer and tell the person first how many " +
+      "and why; make up none to reach the number. `run_task_tree` is not the way for this: its plan has 2 to 8 steps, " +
+      "whatever number is asked for.",
     `The number of agents has no fixed limit: 2,000 are allowed. ${atOnce} work at the same time` +
       (why === "set"
         ? ", as set before the start"
