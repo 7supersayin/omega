@@ -144,7 +144,14 @@ describe("the words of the rows", () => {
     expect(inRoom(["Reading src/text/de.json", "Reading de.json"], 16)).toBe("Reading de.json");
     expect(inRoom(["look at every part of the shop"], 26)).toBe("look at every part");
     expect(inRoom(["Reading"], 4)).toBe("");
-    expect(inRoom(["Searching for *.test.js"], 12)).toBe("");
+    expect(inRoom(["Write the game"], 10)).toBe("Write");
+  });
+
+  it("leaves out what is done when only its first word has room", () => {
+    const [first, ...others] = scene("two swarms").jobs;
+    const job = { ...first!, now: { who: "Tests", does: "Searching for *.test.js" } };
+    for (const columns of [58, 60, 62, 64])
+      expect(draw([job, ...others], columns, 20)[0]).not.toMatch(/Searching(?! for \*)/u);
   });
 
   it("draws nothing that a name could say to the terminal, and no mark of the person", () => {

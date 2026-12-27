@@ -563,8 +563,6 @@ export function inRoom(texts: readonly string[], room: number): string {
   if (whole !== undefined) return whole;
   const words = (texts.at(-1) ?? "").split(" ");
   while (words.length > 0 && cells(words.join(" ")) > room) words.pop();
-  // "Searching" alone says nothing.
-  if (words.length < 2) return "";
   const kept = words.join(" ");
   // A sentence ends better at its comma than in the middle of what follows it.
   const comma = kept.search(/[,;.](?=\s[^,;.]*$)/u);
@@ -579,9 +577,9 @@ const LOOSE_END = /(?:\s(?:a|an|and|as|at|by|for|from|in|into|of|on|or|that|the|
 const LEAST_ABOUT = 16;
 function doesInRoom({ does, isAbout }: AgentRow, room: number): string {
   const text = inRoom(does, room);
-  if (isAbout === true) return text !== does[0] && text.length < LEAST_ABOUT ? "" : text;
-  // One word of a sentence says nothing.
-  return does.includes(text) || text.includes(" ") ? text : "";
+  // "Searching" alone, without what, says nothing.
+  if (!text.includes(" ") && !does.includes(text)) return "";
+  return isAbout === true && text !== does[0] && text.length < LEAST_ABOUT ? "" : text;
 }
 
 /** The longest name of a job in this picture. */
