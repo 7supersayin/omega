@@ -1034,11 +1034,11 @@ function makeChatApproveToolBase(
       // argument to a binary the sandbox execs directly — it redirects nothing, and prompting for it
       // would be a false alarm.
       return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers,
-        lane === undefined ? durableApprovalRules : undefined, trustAllowsAutoApprovals, { escalateFileWrites: true, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson });
+        lane === undefined ? durableApprovalRules : undefined, trustAllowsAutoApprovals, { escalateFileWrites: true, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson, levelRuns: mode === "auto-edit" && lane === undefined && !asksAsLane() });
     }
     if (SHELL_LIKE_TOOL_NAMES.has(builtIn)) {
       return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers, lane === undefined ? durableApprovalRules : undefined, trustAllowsAutoApprovals, {
-        honorRememberedApprovals: false, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson,
+        honorRememberedApprovals: false, asksFarActs: true, editsRun: mode === "auto-edit", allowedByPerson, levelRuns: mode === "auto-edit" && lane === undefined && !asksAsLane(),
         ...SHELL_LINE_ESCALATIONS
       });
     }
@@ -1255,7 +1255,7 @@ interface TerminalCommandApprovalOptions extends TerminalCommandEscalationOption
   /** Ask about the commands of far-acts.ts each time. Not in full access. */
   readonly asksFarActs?: boolean;
   /** The level is auto-edit: changes to files of the project run without a question. */
-  readonly editsRun?: boolean; /** What was allowed in the chat. A helper has no part in it, but it is not asked about a name in such a line either. */ readonly allowedByPerson?: AllowedByPerson;
+  readonly editsRun?: boolean; /** What was allowed in the chat. A helper has no part in it, but it is not asked about a name in such a line either. */ readonly allowedByPerson?: AllowedByPerson; /** And it is this chat itself that asks, not a helper of it. */ readonly levelRuns?: boolean;
 }
 
 /** Which of the safety net's optional escalations apply — see {@link terminalCommandEscalation}. */
@@ -1473,7 +1473,7 @@ async function approveTerminalCommand(
   const answerText = evaluatedByShell ? command : answerLine; if (trifectaEgress && autoApprovable && escalation === undefined && !hiddenInput && stdin === undefined && outsidePath === undefined && far === undefined && gitStarts.length === 0 && directoryTrustAllowsAutoApprovals?.refused?.() !== true && personAnswers(io, isTty)
     && await runsLooking(sandbox, answersRoot, answerText, cwd, spawn, evaluatedByShell)) return { approved: true, reason: "This line only looks inside the open folder and sends nothing.", reviewerId: CHAT_CONFIRM_REVIEWER };
   const answerToLine = commandAnswers === undefined || answersRoot === undefined || !personAnswers(io, isTty) ? undefined : answerToCommand({
-    root: answersRoot, line: git?.outline ?? extractions?.line ?? answerText, writes: git?.commands, extractions: extractions?.all, leaves: git?.leaves, cwd, callId: String(request.callId), key: answerKey, answers: commandAnswers, standing, factor, ends, editsRun: options.editsRun === true,
+    root: answersRoot, line: git?.outline ?? extractions?.line ?? answerText, writes: git?.commands, extractions: extractions?.all, leaves: git?.leaves, cwd, callId: String(request.callId), key: answerKey, answers: commandAnswers, standing, factor, ends, editsRun: options.editsRun === true, levelRuns: options.levelRuns === true, goesOut: wordOfName !== undefined || (asksFar && far === undefined && wordToAskAbout([farLine, behindWsl], farFolder, options.allowedByPerson) !== undefined),
     stopped: far !== undefined || trifectaEgress || hiddenInput || stdin !== undefined || outsidePath !== undefined || untrustedArtifactEscalated || confinedDelete !== undefined
       || unresolved !== undefined || gitStarts.length > 0 || directoryTrustAllowsAutoApprovals?.refused?.() === true,
     kept: () => keptFamilies(durableApprovalRules?.() ?? []),
@@ -1493,7 +1493,7 @@ async function approveTerminalCommand(
   const changed = changedLine !== undefined && spawn !== undefined && (await sandbox.inspectCommand?.({ ...spawn, command: changedLine.command, args: [...changedLine.args] }))?.refusal === undefined && changeNextRun(sandbox, spawn, changedLine);
   // A line or a part of it that only looks does so with Omega's changes in it. A sandbox that cannot take them (a container) has the person asked.
   if (answer?.covered !== undefined && (answer.needsChanges !== true || answer.changes.length === 0 || changed)) {
-    answer.starts?.();
+    if (!changed) await keepSecretsOut(); answer.starts?.();
     return { approved: true, reason: `${answer.covered} (risk ${level}${factor !== undefined ? `, ${factor}` : ""}).`, reviewerId: CHAT_CONFIRM_REVIEWER };
   }
   // Directory-trust gate: outside a trusted directory (reduced, undecided, an unverified trust log, or no

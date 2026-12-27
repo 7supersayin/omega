@@ -17,7 +17,7 @@ const MODE_WORDS: Readonly<Record<ChatPermissionMode, string>> = {
   default:
     "Asks before edits and most commands that change or send something. In a folder you trust, this project's tests, builds and scripts can run without a question.",
   "auto-edit":
-    "Still asks before it deletes or moves a file, and before most commands that change or send something.",
+    "In a folder you trust, also adds and commits with git. Still asks before it deletes or moves a file, and before most commands that change or send something.",
   plan: "Reads and plans. Changes nothing and runs no commands.",
   "full-access":
     "Changes, runs and deletes without asking. It still asks before git throws work away, and before a command that is too long to check.",

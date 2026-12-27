@@ -375,7 +375,7 @@ node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/chat
 
 
 
-1. `/mode auto-edit` approves file edits; deletes and shell commands still ask.
+1. `/mode auto-edit` approves file edits; deletes and shell commands still ask, because a script answers no card.
 2. The planner split the work into `survey` (read-only researcher), `draft` (coder) and `check` (read-only reviewer) across three waves.
 3. The researcher read `package.json`; the coder wrote `CONTRIBUTING.md` in its worktree; the reviewer checked both and noted the draft was unmerged.
 4. The run stopped on `drive_merge_pending`: coder nodes wait for you.

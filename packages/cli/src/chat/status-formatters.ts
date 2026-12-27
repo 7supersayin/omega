@@ -2373,17 +2373,19 @@ export interface ChatPermissionsStatusInput {
   readonly egressHosts?: readonly string[];
   /** Source-tagged egress hosts (`session_grant`, `one_time_grant`, `env_allowlist`, `contacted`). */
   readonly egressHostEntries?: readonly EgressHostEntry[];
+  /** Somebody at a terminal reads it, and answers the cards. */
+  readonly isPersonThere?: boolean;
   /** Environment used to resolve `OMEGA_WEB_FETCH_ALLOWED_DOMAINS` for `/permissions`. */
   readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 /** The one plain sentence /permissions leads with — derived from the LIVE operator mode, never hardcoded. */
-export function permissionModeHeadline(mode: ChatPermissionMode): string {
+export function permissionModeHeadline(mode: ChatPermissionMode, isPersonThere = false): string {
   switch (mode) {
     case "default":
       return "Mode: default — Omega asks before editing files or running risky shell commands.";
     case "auto-edit":
-      return "Mode: auto-edit — file edits run without asking; shell commands and deletes still ask.";
+      return `Mode: auto-edit — file edits run without asking; ${isPersonThere ? "deletes and most other commands" : "shell commands and deletes"} still ask.`;
     case "plan":
       return "Mode: plan — read-only; Omega proposes changes but runs nothing.";
     case "full-access":
@@ -2540,7 +2542,7 @@ export function formatPermissionsStatus(input: ChatPermissionsStatusInput): stri
   return [
     "",
     "  permissions:",
-    `    ${permissionModeHeadline(mode)}`,
+    `    ${permissionModeHeadline(mode, input.isPersonThere)}`,
     ...(shellGate === UNCONFINED_SHELL_GATE ? [`    Shell commands: ${UNCONFINED_SHELL_GATE}`] : []),
     `    Workspace: ${input.workspaceRoot} — file-tool writes stay inside it (${input.forbiddenPaths.length} protected path(s), ${input.deniedCommands.length} blocked command(s))`,
     `    Shell: ${confinement.shell.writeConfinement === "enforced" && confinement.shell.kernelRules !== undefined
