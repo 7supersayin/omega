@@ -93,7 +93,7 @@ export const PARTS_THAT_WRITE =
   "connect the parts, run the tests and repair. ";
 
 /** What the model is told about `bringIn`. */
-const BRING_IN =
+export const BRING_IN =
   "Alone, without anything else: the name of a run whose finished files are kept and not in the folder. The person sees these files again and can take them. No agent starts.";
 
 const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);

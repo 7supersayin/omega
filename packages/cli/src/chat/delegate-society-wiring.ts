@@ -421,7 +421,7 @@ export function createCooperativeDelegateSocietyTool(
   // when the operator asked for a team) instead of the generic tool card: the tool asks at the default
   // threshold (risk "high"), and its members' own tool calls still reach the same gate.
   const identity: ToolDefinition = {
-    ...engineIdentity, description: STARTS_AGENTS + NAME_THE_PARTS + (AGENTS_WRITE ? PARTS_THAT_WRITE : ""), inputSchema: schemaOfParts(withoutTask(engineIdentity.inputSchema)),
+    ...engineIdentity, description: STARTS_AGENTS + NAME_THE_PARTS + (AGENTS_WRITE ? PARTS_THAT_WRITE : ""), inputSchema: withKeptFiles(schemaOfParts(withoutTask(engineIdentity.inputSchema))),
     annotations: withBuiltInToolIdentity("delegate_to_society", {
       ...engineIdentity.annotations,
       provenance: { kind: "local", source: DELEGATE_SOCIETY_TOOL_PROVENANCE_SOURCE },
@@ -618,7 +618,14 @@ import { withSocietyModelRetry } from "../society/society-model-retry.js";
 import { STARTS_AGENTS } from "./tool-surface.js";
 import { createTeamStarts } from "../society/team-starts.js";
 import { announceTeam, tellTasks, type TeamWatch } from "../society/member-watch.js";
-import { bringKeptFilesIn, PARTS_THAT_WRITE, startWritingTeam, type TeamWriting, withNamedFiles, withoutFiles } from "./writing-team.js";
+import { BRING_IN, bringKeptFilesIn, PARTS_THAT_WRITE, startWritingTeam, type TeamWriting, withNamedFiles, withoutFiles } from "./writing-team.js";
+
+/** The call can also name files that an earlier team made and nobody took: they are shown once more, and no agent starts. */
+function withKeptFiles(schema: ToolDefinition["inputSchema"]): ToolDefinition["inputSchema"] {
+  const properties = ownField(schema, "properties");
+  if (properties === null || typeof properties !== "object" || Array.isArray(properties)) return schema;
+  return { ...schema, properties: { ...properties, bringIn: { type: "string", minLength: 1, description: BRING_IN } } };
+}
 
 /** Agents that write, merged into the `DelegateSocietyMemberBinding` declared above (declared here so the cited lines keep their numbers). */
 export interface DelegateSocietyMemberBinding {
