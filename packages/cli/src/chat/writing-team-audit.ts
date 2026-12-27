@@ -1,5 +1,5 @@
-/** Fast, linear O(n) static integration check on written files only (never reads non-written files). */
-import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+/** Fast, linear O(n) static integration check on written files only (never follows symlinks). */
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 export type IntegrationIssueKind =
@@ -13,11 +13,10 @@ export interface IntegrationIssue {
 const [MAX_FILES, MAX_BYTES, MAX_ISSUES] = [120, 256 * 1024, 30] as const;
 const CODE_EXT = /\.(?:[cm]?js|jsx|[cm]?ts|tsx)$/iu;
 const EXT_URL = /^(?:https?:|data:|blob:|mailto:|javascript:|\/\/)/iu;
-const SCRIPT_RX = /<script\b([^>]*)>([\s\S]*?)<\/script>/giu;
 const ESM_RX =
-  /^\s*(?:import\s+(?:\{|[^\n"']{0,200}\s+from\s+["']|["'])|export\s+(?:default|const|let|var|function|async\s+function|class|\{|\*)\b)/mu;
+  /^(?:import\s+(?:\{|[^\n"']{0,200}\s+from\s+["']|["'])|export\s+(?:default|const|let|var|function|async\s+function|class|\{|\*)\b)/mu;
 const IMP_RX =
-  /^\s*(?:(?:import|export)\s+(?:[^\n"']{0,200}\s+from\s+)?|\}\s*from\s+)["'](\.\.?\/[^"'\n]{1,240})["']/gmu;
+  /^(?:(?:import|export)\s+(?:[^\n"']{0,200}\s+from\s+)?|\}\s*from\s+)["'](\.\.?\/[^"'\n]{1,240})["']/gmu;
 const TS_EXTS = [".ts", ".tsx", ".mts", ".cts", ".d.ts"];
 const AUTO_EXTS = ".ts .tsx .js .mjs .cjs .jsx .json /index.ts /index.tsx /index.js /index.mjs";
 const posix = (f: string): string => f.replace(/\\/gu, "/").replace(/^\.\//u, "");
@@ -30,27 +29,57 @@ const attr = (s: string, k: "rel" | "href" | "src" | "type"): string | undefined
   const m = rx.exec(s);
   return m?.[1] ?? m?.[2] ?? m?.[3];
 };
-const strip = (s: string, a: string, b: string): string => {
+const stripHtmlComments = (s: string): string => {
   for (let out = "", p = 0; ; ) {
-    const i = s.indexOf(a, p);
+    const i = s.indexOf("<!--", p);
     if (i < 0) return p === 0 ? s : out + s.slice(p);
-    const j = s.indexOf(b, i + a.length);
+    const j = s.indexOf("-->", i + 4);
     out += s.slice(p, i);
     if (j < 0) return out;
-    p = j + b.length;
+    p = j + 3;
   }
 };
-/** Resolves `rel` inside `root`; when `read` is true, rejects symlinks/oversized/binary and returns UTF-8 text. */
-const inspectInside = (root: string, rel: string, read: boolean): string | undefined => {
+/** Strips comments and backtick template bodies in strict O(n) without breaking JSX apostrophes. */
+const stripNoise = (s: string): string => {
+  let [out, seg, badS, badD, badT] = ["", 0, -1, -1, false];
+  for (let i = 0; i < s.length; i += 1) {
+    const [ch, next] = [s[i], s[i + 1]];
+    if (ch === "/" && next === "/") {
+      out += s.slice(seg, i);
+      const nl = s.indexOf("\n", i + 2);
+      if (nl < 0) return out;
+      [i, seg] = [nl - 1, nl];
+    } else if (ch === "/" && next === "*") {
+      out += s.slice(seg, i);
+      const end = s.indexOf("*/", i + 2);
+      if (end < 0) return out;
+      [i, seg] = [end + 1, end + 2];
+    } else if ((ch === "'" && i >= badS) || (ch === '"' && i >= badD)) {
+      let j = i + 1;
+      while (j < s.length && s[j] !== "\n" && s[j] !== ch) j += s[j] === "\\" ? 2 : 1;
+      if (s[j] === ch) i = j;
+      else if (ch === "'") badS = j;
+      else badD = j;
+    } else if (ch === "`" && !badT) {
+      let j = i + 1;
+      while (j < s.length && s[j] !== "`") j += s[j] === "\\" ? 2 : 1;
+      if (s[j] === "`") {
+        out += `${s.slice(seg, i)} `;
+        [i, seg] = [j, j + 1];
+      } else badT = true;
+    }
+  }
+  return seg === 0 ? s : out + s.slice(seg);
+};
+/** Validates `rel` is a non-symlink regular file strictly inside canonical `root` (no symlink parents). */
+const exactFile = (root: string, rel: string, maxBytes?: number): string | undefined => {
   try {
     const full = path.resolve(root, rel);
-    const st = read ? lstatSync(full) : statSync(full);
-    if (!st.isFile() || (read && (st.isSymbolicLink() || st.size > MAX_BYTES))) return undefined;
-    const real = realpathSync(full);
-    if (!inside(root, real)) return undefined;
-    if (!read) return real;
-    const text = readFileSync(real, "utf8");
-    return text.includes("\0") ? undefined : text;
+    if (!inside(root, full)) return undefined;
+    const st = lstatSync(full);
+    if (st.isSymbolicLink() || !st.isFile()) return undefined;
+    if (maxBytes !== undefined && st.size > maxBytes) return undefined;
+    return realpathSync(full) === full ? full : undefined;
   } catch {
     return undefined;
   }
@@ -65,9 +94,23 @@ export function auditWrittenFiles(folder: string, arrived: readonly string[]): I
     return [];
   }
   const uniq = [...new Set(arrived.map(posix))].filter((f) => f && !f.startsWith(".."));
-  const files = uniq.slice(0, MAX_FILES);
-  const written = new Set(files);
-  const has = (p: string): boolean => written.has(p) || inspectInside(root, p, false) !== undefined;
+  const written = new Set<string>();
+  const textByFile = new Map<string, string>();
+  for (const file of uniq.slice(0, MAX_FILES)) {
+    const full = exactFile(root, file, MAX_BYTES);
+    if (!full) continue;
+    if (/\.html?$/iu.test(file) || CODE_EXT.test(file)) {
+      try {
+        const text = readFileSync(full, "utf8");
+        if (text.includes("\0")) continue;
+        textByFile.set(file, text);
+      } catch {
+        continue;
+      }
+    }
+    written.add(file);
+  }
+  const has = (p: string): boolean => written.has(p) || exactFile(root, p) !== undefined;
   const resolve = (from: string, spec: string): string | null | undefined => {
     const clean = spec.split(/[?#]/u)[0];
     if (!clean) return null;
@@ -84,54 +127,46 @@ export function auditWrittenFiles(folder: string, arrived: readonly string[]): I
   const push = (kind: IntegrationIssueKind, file: string, detail: string): void => {
     if (issues.length < MAX_ISSUES) issues.push({ kind, file, detail });
   };
-  const checkImports = (file: string, src: string, verb: string): string[] => {
-    const out: string[] = [];
-    for (const [, spec] of src.matchAll(IMP_RX)) {
-      const t = spec ? resolve(file, spec) : null;
-      if (t === undefined) push("missing-import", file, `${verb} '${spec}', which does not exist`);
-      else if (t) out.push(t);
-    }
-    return out;
-  };
   const htmlFiles = new Map<string, string>();
   const esmFiles = new Set<string>();
   const codeImports = new Map<string, string[]>();
-  for (const file of files) {
-    const isHtml = /\.html?$/iu.test(file);
-    const text = isHtml || CODE_EXT.test(file) ? inspectInside(root, file, true) : undefined;
-    if (text === undefined) continue;
+  for (const [file, text] of textByFile) {
     if (text.trim() === "") push("empty-file", file, "file is empty");
-    else if (isHtml) htmlFiles.set(file, text);
+    else if (/\.html?$/iu.test(file)) htmlFiles.set(file, text);
     else {
-      const clean = strip(text, "/*", "*/");
+      const clean = stripNoise(text);
       if (/\.(?:mjs|js|jsx)$/iu.test(file) && ESM_RX.test(clean)) esmFiles.add(file);
-      codeImports.set(file, checkImports(file, clean, "imports"));
+      const targets: string[] = [];
+      for (const [, spec] of clean.matchAll(IMP_RX)) {
+        const t = spec ? resolve(file, spec) : null;
+        if (t === undefined)
+          push("missing-import", file, `imports '${spec}', which does not exist`);
+        else if (t) targets.push(t);
+      }
+      codeImports.set(file, targets);
     }
   }
   for (const [file, html] of htmlFiles) {
-    const clean = strip(html, "<!--", "-->");
-    for (const [, attrs = ""] of clean.matchAll(/<link\b([^>]*)>/giu)) {
+    const clean = stripHtmlComments(html);
+    for (const [, attrs = ""] of clean.matchAll(/<link\b([^>]{0,400})>/giu)) {
       const href = attr(attrs, "href")?.trim();
       const css = /(?:^|\s)stylesheet(?:\s|$)/iu.test(attr(attrs, "rel") ?? "");
       if (css && href && !EXT_URL.test(href) && resolve(file, href) === undefined)
         push("missing-asset", file, `references stylesheet '${href}', which does not exist`);
     }
     const entries: string[] = [];
-    for (const [, attrs = "", body = ""] of clean.matchAll(SCRIPT_RX)) {
+    for (const [, attrs = ""] of clean.matchAll(/<script\b([^>]{0,400})>/giu)) {
       const type = (attr(attrs, "type") ?? "").trim().toLowerCase();
       const src = attr(attrs, "src")?.trim();
-      if (type === "importmap") continue;
-      if (src && !EXT_URL.test(src)) {
-        const t = resolve(file, src);
-        if (t === undefined)
-          push("missing-asset", file, `references script '${src}', which does not exist`);
-        else if (t) {
-          entries.push(t);
-          if (type !== "module" && esmFiles.has(t))
-            push("html-script-mismatch", file, `loads '${src}' without type="module" (ES module)`);
-        }
-      } else if (type === "module" && body.trim() !== "")
-        entries.push(...checkImports(file, strip(body, "/*", "*/"), "inline module imports"));
+      if (type === "importmap" || !src || EXT_URL.test(src)) continue;
+      const t = resolve(file, src);
+      if (t === undefined)
+        push("missing-asset", file, `references script '${src}', which does not exist`);
+      else if (t) {
+        entries.push(t);
+        if (type !== "module" && esmFiles.has(t))
+          push("html-script-mismatch", file, `loads '${src}' without type="module" (ES module)`);
+      }
     }
     if (file !== "index.html" || entries.length === 0 || esmFiles.size < 2) continue;
     const seen = new Set(entries);

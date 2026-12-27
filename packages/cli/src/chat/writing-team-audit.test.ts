@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -113,16 +113,14 @@ describe("writing-team static integration audit", () => {
 
   it("finishes malformed syntax like `export const { a ) = x;` in <5ms with zero hang", () => {
     const file = put("malformed.js", "export const { a ) = x;\nexport const [ b } = y;\n");
-    // Warm up JIT/fs once on an empty list, then time the malformed-syntax audit.
     auditWrittenFiles(folder, []);
     const started = performance.now();
     const issues = auditWrittenFiles(folder, [file]);
-    const elapsedMs = performance.now() - started;
-    expect(elapsedMs).toBeLessThan(5);
+    expect(performance.now() - started).toBeLessThan(5);
     expect(issues).toEqual([]);
   });
 
-  it("produces zero false alarms on JSX apostrophes, @/ aliases, dotted stems like ./user.service, and 60k-line templates", () => {
+  it("produces zero false alarms on JSX apostrophes, template-string imports, @/ aliases, dotted stems, and 60k-line templates", () => {
     put("src/user.service.ts", "export function loadUser() { return 1; }\n");
     const tsx = put(
       "src/App.tsx",
@@ -130,12 +128,12 @@ describe("writing-team static integration audit", () => {
         'import { loadUser } from "./user.service";\n' +
         'import { helper } from "./helper.js";\n' +
         "/*\nimport { commented } from './does-not-exist.js';\n*/\n" +
+        'const sample = `\nimport x from "./template-only-missing.js";\n`;\n' +
         "export function App() {\n" +
-        "  return <p>Don't stop {loadUser()} {helper()} <Button /></p>;\n" +
+        '  return <pre>\n    import y from "./jsx-text-missing.js";\n    Don\'t stop {sample} {loadUser()} {helper()} <Button />\n  </pre>;\n' +
         "}\n",
     );
     const helper = put("src/helper.ts", "export const helper = () => 'ok';\n");
-    // 60k-line template exceeds the 256 KiB cap (skipped safely in O(1)); 6k-line template stays under cap and scans in O(n).
     const huge60k = put(
       "src/huge60k.js",
       `${"const line = `template text`;\n".repeat(60_000)}export const ok = 1;\n`,
@@ -150,10 +148,39 @@ describe("writing-team static integration audit", () => {
     expect(performance.now() - started).toBeLessThan(50);
   });
 
-  it("never reads pre-existing non-written files off disk (only files in arrivedFiles)", () => {
-    // Pre-existing index.html has a broken asset ref, but this swarm did not write index.html.
-    put("index.html", '<!doctype html><script src="does-not-exist.js"></script>');
-    const mod = put("physics.js", "export const step = (dt) => dt;\n");
-    expect(auditWrittenFiles(folder, [mod])).toEqual([]);
+  it("handles thousands of unclosed <script> tags in linear time without quadratic backtracking", () => {
+    const html = put("index.html", `${"<script>".repeat(5_000)}<script src="ok.js">`);
+    const ok = put("ok.js", "console.log(1);\n");
+    auditWrittenFiles(folder, []);
+    const started = performance.now();
+    expect(auditWrittenFiles(folder, [html, ok])).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(25);
+  });
+
+  it("rejects arrived symlinks and never traverses symlink targets or reads non-written disk files", () => {
+    const outside = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-writers-outside-")));
+    try {
+      const secret = path.join(outside, "secret.js");
+      writeFileSync(secret, 'import { x } from "./broken-secret.js";\n', "utf8");
+      symlinkSync(secret, path.join(folder, "evil-link.js"));
+      const realMod = put("real.js", "export const ok = 1;\n");
+      symlinkSync(path.join(folder, realMod), path.join(folder, "local-link.js"));
+      // Pre-existing non-written index.html with broken asset must never be read off disk.
+      put("index.html", '<!doctype html><script src="does-not-exist.js"></script>');
+      // Importer pointing at an arrived symlink must NOT treat the rejected symlink as an existing file.
+      const caller = put(
+        "caller.js",
+        'import { ok } from "./local-link.js";\nexport const run = () => ok;\n',
+      );
+      expect(auditWrittenFiles(folder, ["evil-link.js", "local-link.js", caller])).toEqual([
+        expect.objectContaining({
+          kind: "missing-import",
+          file: "caller.js",
+          detail: expect.stringContaining("./local-link.js"),
+        }),
+      ]);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 });
