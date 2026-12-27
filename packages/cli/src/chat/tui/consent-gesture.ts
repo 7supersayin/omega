@@ -28,7 +28,7 @@ import { KEY_ALONE_MS, msSince, TYPING_PAUSE_MS } from "./typing-pause.js";
 export { QUESTION_NEW_MS };
 /** The same for a question that came up over another window of Omega. A digit picks a row there, and must not answer here. */
 export const QUESTION_OVER_WINDOW_MS = 1_500;
-/** At the question about the folder: the key that answered one question answers the next one only when that has stood this long (ms). */
+/** At the question about the folder, and at a card that needs care: the key that answered a previous question answers the next one only when that has stood this long (ms). */
 export const SAME_KEY_AGAIN_MS = 800;
 /**
  * That holds for a question that came within this time (ms) behind the answer, where the key can be a second press of the
@@ -126,6 +126,8 @@ export interface QuestionHost {
   readonly sinceSameKey: () => number | undefined;
   /** The key that answered the question before this one, when that was at most `withinMs` ago. */
   readonly answeredLast?: (withinMs: number) => string | undefined;
+  /** Whether this question needs extra care: the key that answered a previous question waits {@link SAME_KEY_AGAIN_MS}, however long ago that was. */
+  readonly needsCare?: () => boolean;
   /** Whether `key` is one of the question's own keys now. */
   readonly isKey: (key: string) => boolean;
   /**
@@ -571,7 +573,9 @@ export class QuestionKeys {
     const key = pressedKeyOf(part);
     // An Enter behind a word or a digit that was typed at this question is meant for it, whatever answered the last one.
     if (key === ENTER_KEY && (this.line.length > 0 || this.waiting !== undefined)) return false;
-    if (key === undefined || this.wasAimedAt) return false;
+    if (key === undefined) return false;
+    if (this.host.needsCare?.() === true && this.host.shownMs() < SAME_KEY_AGAIN_MS && key === this.host.answeredLast?.(Number.POSITIVE_INFINITY)) return true;
+    if (this.wasAimedAt) return false;
     if (key === ENTER_KEY && isOneSign(this.host.answeredLast?.(ENTER_OF_ANSWER_MS))) return true;
     if (this.host.shownMs() >= SECOND_TAP_AT_MOST_MS) return false; // the key before went to something else, so it is longer ago
     if (key === ENTER_KEY && (this.host.sinceSameKey() ?? Number.POSITIVE_INFINITY) < SECOND_TAP_AT_MOST_MS) return true;

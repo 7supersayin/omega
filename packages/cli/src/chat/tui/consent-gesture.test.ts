@@ -6,6 +6,7 @@ import {
   printableRun,
   QUESTION_NEW_MS,
   QUESTION_OVER_WINDOW_MS,
+  SAME_KEY_AGAIN_MS,
   TAP_PAUSE_MS,
   TAPS_HEARD_MS,
   type QuestionInput,
@@ -34,7 +35,7 @@ afterEach(() => void vi.useRealTimers());
  * question before, `lastBefore` ms before this one came. `sooner`: the digits that are heard sooner when they are tapped.
  * `wrote`: how long ago the last text of a message was typed (ms).
  */
-function question(stood = 5_000, options: { readonly last?: string; readonly sooner?: string; readonly lastBefore?: number; readonly typing?: boolean; readonly wrote?: number; readonly begun?: boolean; readonly overWindow?: boolean; readonly asksAgain?: (text: string) => boolean; readonly answers?: string } = {}) {
+function question(stood = 5_000, options: { readonly last?: string; readonly sooner?: string; readonly lastBefore?: number; readonly needsCare?: boolean; readonly typing?: boolean; readonly wrote?: number; readonly begun?: boolean; readonly overWindow?: boolean; readonly asksAgain?: (text: string) => boolean; readonly answers?: string } = {}) {
   const emitter = new EventEmitter();
   const runs = keyRuns(emitter);
   const at = Date.now() - stood;
@@ -45,6 +46,7 @@ function question(stood = 5_000, options: { readonly last?: string; readonly soo
     shownMs: () => Date.now() - at,
     newForMs: () => (options.overWindow === true ? QUESTION_OVER_WINDOW_MS : QUESTION_NEW_MS),
     answeredLast: (withinMs) => (Date.now() - at + (options.lastBefore ?? 0) <= withinMs ? options.last : undefined),
+    needsCare: () => options.needsCare === true,
     typing: () => Date.now() < typingUntil,
     typedOn: () => {
       typingUntil = Date.now() + 800;
@@ -705,6 +707,33 @@ describe("the key that answered the question before this one", () => {
     card.press("\r");
     expect(card.heard).toEqual([{ kind: "move", delta: 1 }]);
     expect(card.answer()).toEqual({ kind: "enter" });
+  });
+
+  it("on a question that needs care, the previous answer key waits 800 ms however long ago it was", () => {
+    for (const lastBefore of [250, 10_000]) {
+      const card = question(350, { last: "1", lastBefore, needsCare: true });
+      card.press("1");
+      expect(card.heard, `at 350ms, lastBefore=${lastBefore}`).toMatchObject([{ kind: "unused", key: "1", why: "new" }]);
+      // Pressing 1 again before 800ms still does not pass.
+      card.wait(150);
+      card.press("1");
+      expect(card.heard, `at 500ms, lastBefore=${lastBefore}`).toMatchObject([
+        { kind: "unused", key: "1", why: "new" },
+        { kind: "unused", key: "1", why: "new" },
+      ]);
+      // Once 800ms have passed, 1 counts.
+      card.wait(SAME_KEY_AGAIN_MS - 500);
+      card.press("1");
+      expect(card.answer(), `at 800ms, lastBefore=${lastBefore}`).toEqual({ kind: "key", key: "1" });
+      // Confirm a single 1 at 350ms never settles into an answer even after resting.
+      const resting = question(350, { last: "1", lastBefore, needsCare: true });
+      resting.press("1");
+      expect(resting.answer(), `resting at 350ms, lastBefore=${lastBefore}`).toBeUndefined();
+    }
+    // Enter on a needsCare card long after a previous "1" is not falsely blocked.
+    const later = question(5_000, { last: "1", lastBefore: 30_000, needsCare: true });
+    later.press("\r");
+    expect(later.answer()).toEqual({ kind: "enter" });
   });
 
   it("is too early as its second tap, and the question says so", () => {

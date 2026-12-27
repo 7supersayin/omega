@@ -1523,6 +1523,40 @@ describe("--fullscreen settled transcript (F35)", () => {
       expect(text(harness)).not.toMatch(/\[<|64;10|now moves/u);
     }, 30_000);
 
+    it("restores the exact scrolled-up position when Esc or typing closes /scroll-speed after trial scrolling", async () => {
+      const harness = await chat();
+      // Scroll up to a mid-transcript offset and let the wheel settle before opening /scroll-speed.
+      for (let step = 0; step < 6; step += 1) { harness.stdin.type(mouse(64, 10, 5)); await pause(25); }
+      await vi.waitFor(() => expect(below(harness)).toBeGreaterThanOrEqual(6));
+      await wheelRests();
+      const beforeEsc = below(harness);
+      await command(harness, "/scroll-speed");
+      await vi.waitFor(() => expect(text(harness)).toContain("Turn the wheel"));
+      await pause(300);
+      // Try a different speed and scroll further up.
+      harness.stdin.type("5");
+      await vi.waitFor(() => expect(text(harness)).toContain("❯ 5 rows"));
+      harness.stdin.type(mouse(64, 10, 5));
+      await vi.waitFor(() => expect(below(harness)).toBeGreaterThan(beforeEsc));
+      // Esc cancels and puts the chat back at the exact scrolled-up offset.
+      harness.stdin.type(ESC);
+      await vi.waitFor(() => expect(text(harness)).not.toContain("Turn the wheel"));
+      await vi.waitFor(() => expect(below(harness)).toBe(beforeEsc));
+      await wheelRests();
+      // Open again from the same scrolled-up offset, scroll up, and cancel by typing text.
+      await command(harness, "/scroll-speed");
+      await vi.waitFor(() => expect(text(harness)).toContain("Turn the wheel"));
+      await pause(300);
+      harness.stdin.type("5");
+      await vi.waitFor(() => expect(text(harness)).toContain("❯ 5 rows"));
+      harness.stdin.type(mouse(64, 10, 5));
+      await vi.waitFor(() => expect(below(harness)).toBeGreaterThan(beforeEsc));
+      harness.stdin.type("3 eggs");
+      await vi.waitFor(() => expect(text(harness)).not.toContain("Turn the wheel"));
+      await vi.waitFor(() => expect(text(harness)).toContain("3 eggs"));
+      await vi.waitFor(() => expect(below(harness)).toBe(beforeEsc));
+    }, 30_000);
+
     it.each([["Enter", "\r"], ["Esc", ESC]])("a swipe that runs on behind %s does not take the chat away from the newest line, and the next one counts", async (_name, key) => {
       const harness = await chat();
       await command(harness, "/scroll-speed");

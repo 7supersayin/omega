@@ -765,7 +765,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       : memoryTuiPreferencesStore();
   }
   const preferencesRef = useRef<TuiPreferences | undefined>(undefined);
-  const usualWheelRef = useRef<number | undefined>(undefined), wasAtEndRef = useRef(true);
+  const usualWheelRef = useRef<number | undefined>(undefined), scrollBeforeSpeedRef = useRef<(() => void) | undefined>(undefined);
   const usualWheel = (): number => (usualWheelRef.current ??= usualRows(env ?? process.env, process.platform, onlyWheelsHere));
   /** The speed that has the mark in the list of `/scroll-speed`, so that the wheel can be tried there. */
   const triedSpeedRef = useRef<ScrollSpeedChoice | undefined>(undefined);
@@ -3508,8 +3508,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     && !authOverlayOpen && !apiKeyOverlayOpen && ownService === undefined && mcpSecretEnvVar === undefined;
   // While Omega asks, the chat above the card can still be read and marked. The mouse never reaches the card.
   /** The list of `/scroll-speed`. Whoever turned the wheel in it to try one stands where they stood before. */
-  const openScrollSpeed = (): void => { wasAtEndRef.current = fsTranscript.atEnd(); triedSpeedRef.current = undefined; setScrollSpeedOpen(true); };
-  const closeScrollSpeed = (): void => { triedSpeedRef.current = undefined; setScrollSpeedOpen(false); if (wasAtEndRef.current) fsTranscript.toLatest(); };
+  const openScrollSpeed = (): void => { scrollBeforeSpeedRef.current = fsTranscript.remember(); triedSpeedRef.current = undefined; setScrollSpeedOpen(true); };
+  const closeScrollSpeed = (): void => { triedSpeedRef.current = undefined; setScrollSpeedOpen(false); const back = scrollBeforeSpeedRef.current; scrollBeforeSpeedRef.current = undefined; back?.(); };
   const setScrollSpeed = (choice: ScrollSpeedChoice, where = ""): void => {
     const set = choice === "usual" ? undefined : choice;
     const saveOk = persistPreference({ scrollSpeed: set ?? null });
@@ -5171,7 +5171,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       if (/^\/retry(?:\s|$)/u.test(line) && !line.includes("--json") && refusedMessage.keeps(last)) refusedMessage.sent();
       else refusedMessage.commandSent();
     }
-    fsTranscript.toLatest(); // a new turn jumps the full-screen transcript back to the bottom (newest)
+    if (!(options.asMessage !== true && fullscreen && /^\/scroll-speed$/iu.test(line))) fsTranscript.toLatest(); // a new turn jumps the full-screen transcript back to the bottom (newest)
     if (line === "/attach" || line.startsWith("/attach ")) {
       dispatch({ type: "localEcho", text: line });
       const setAttachments = controller.setManagedAttachments;

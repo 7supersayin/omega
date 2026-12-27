@@ -84,6 +84,8 @@ export interface FullscreenTranscript {
   readonly clicked: (event: MouseButtonEvent) => boolean;
   /** Jump back to the newest row (a new turn does this). */
   readonly toLatest: () => void;
+  /** Remember where the chat stands now; what it returns puts it back there. */
+  readonly remember: () => () => void;
   /** The rows of a message as it is laid out, without an id of the running answer; undefined when it is not. */
   readonly drawn: (id?: string) => string | undefined;
   /** Finding words in it. */
@@ -555,6 +557,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     toOwnMessage: goToOwnMessage,
     clicked: (event) => { wheel.give(); const isOurs = side.mouse(event, outside.current.opensNow?.() !== false) || rows.mouse(event); if (isOurs) selection.clear(); return isOurs; },
     toLatest: () => { wheel.settle(); scroll.toEnd(); drawSoon(); },
+    remember: () => { const back = scroll.remember(); return () => { wheel.settle(); back(); drawSoon(); }; },
     drawn: (id = RUNNING_ANSWER) => { const box = boxOf(id); return box === undefined ? undefined : withoutMargin(forTerminal(drawNode(box)), marginOf(outside.current.columns)); },
     find,
     selection,

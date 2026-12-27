@@ -593,9 +593,10 @@ export function ApprovalOverlay({
     begun: () => latest.current.begun(),
     sinceSameKey: clock.sinceSameKey,
     asksAgain: (text) => latest.current.asksAgain(text),
-    // At a card that needs care a tapped digit is not heard sooner, and one in a message that is being typed stays text:
-    // nobody can take that yes back.
+    // At a card that needs care the key of the last answer waits longer, however long ago that was. A tapped digit is not
+    // heard sooner there, and one in a message that is being typed stays text: nobody can take that yes back.
     answeredLast: lastAnsweringKey,
+    needsCare: () => latest.current.needsCare,
     heardSooner: (key) => !latest.current.needsCare && latest.current.asksAgain(key),
     isKey: (key) => latest.current.isKey(key),
     answers: (key) => !latest.current.needsCare && latest.current.answers(key),

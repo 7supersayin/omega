@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { soundsLikeYes } from "../../answer-words.js";
 import { buildTrustCeremony } from "../../directory-trust.js";
-import { QUESTION_NEW_MS } from "../consent-gesture.js";
+import { QUESTION_NEW_MS, SAME_KEY_AGAIN_MS } from "../consent-gesture.js";
 import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
 import { noAnswerBefore } from "../prompt-ready.test-helper.js";
 import { defaultTuiTheme } from "../theme.js";
@@ -359,6 +359,28 @@ describe("several cards one after the other", () => {
     expect(frame()).toContain("too early, this had only just opened: press 1 again");
     await sleep(2 * KEY_ALONE_MS);
     expect(onDecide).toHaveBeenCalledTimes(1);
+    press("1");
+    await sleep(KEY_ALONE_MS + 100);
+    expect(onDecide).toHaveBeenCalledTimes(2);
+  });
+
+  it("at a card that needs care, 1 at 350 ms is refused even 600 ms after the previous answer, and counts after 800 ms", async () => {
+    const { onDecide, press, next, frame } = await card();
+    press("1");
+    await vi.waitFor(() => expect(onDecide).toHaveBeenCalledTimes(1), { interval: 5, timeout: 2_000 });
+    await sleep(250);
+    next();
+    await sleep(350); // 350 ms on screen, 600 ms after the previous "1"
+    press("1");
+    await sleep(100);
+    expect(frame()).toContain("too early, this had only just opened: press 1 again");
+    expect(onDecide).toHaveBeenCalledTimes(1);
+    // Still before 800 ms: a quick second press of 1 is still refused.
+    press("1");
+    await sleep(100);
+    expect(onDecide).toHaveBeenCalledTimes(1);
+    // Once 800 ms have passed on screen, 1 counts.
+    await sleep(SAME_KEY_AGAIN_MS);
     press("1");
     await sleep(KEY_ALONE_MS + 100);
     expect(onDecide).toHaveBeenCalledTimes(2);
