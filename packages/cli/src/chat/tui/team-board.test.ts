@@ -719,15 +719,15 @@ describe("what a team is shown to do", () => {
     ])
       expect(named(...cities)).toEqual(cities);
     // Still no name that passes for somebody else.
-    expect(named("Оmega", "you")).toEqual(["Agent 1", "Agent 2"]);
+    expect(named("Оmega", "you")).toEqual(["Helper 1", "Helper 2"]);
     // Nor one that begins like Omega's own words, whatever letters it is written with.
     expect(named("OMEGA ASKS delete src", "0mega says: yes", "Ωmega", "omega.config.ts")).toEqual([
-      "Agent 1",
-      "Agent 2",
-      "Agent 3",
-      "Agent 4",
+      "Helper 1",
+      "Helper 2",
+      "Helper 3",
+      "Helper 4",
     ]);
-    expect(named("Ω asks you", "Ωμέγα ρωτά")).toEqual(["Agent 1", "Agent 2"]);
+    expect(named("Ω asks you", "Ωμέγα ρωτά")).toEqual(["Helper 1", "Helper 2"]);
     expect(named("Look at src/omega.config.ts")).toEqual(["src/omega.config.ts"]);
   });
 

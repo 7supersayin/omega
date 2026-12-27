@@ -368,7 +368,7 @@ export function helperName(
     const name = one === undefined ? undefined : allowed(one);
     if (name !== undefined && nameKey(name) !== above && !taken.has(nameKey(name))) return name;
   }
-  const base = allowed(roleName(role) ?? "Agent") ?? "Agent";
+  const base = allowed(roleName(role) ?? "Helper") ?? "Helper";
   let number = taken.size + 1;
   while (taken.has(nameKey(`${base} ${number}`))) number += 1;
   return `${base} ${number}`;

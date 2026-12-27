@@ -473,14 +473,15 @@ function jobsOf(board: TeamBoardModel): Job[] {
     const isPlan = key === PLAN_JOB;
     const isRun = !isPlan && root !== undefined && root.job === undefined;
     const runs = groups.filter(({ runId }) => runId !== PLAN_RUN);
-    const waiting = isRun ? [...board.waitingIn(root)] : [];
-    const toBegin = isPlan ? planLeft : isRun ? board.toBeginOf(root.runId) - waiting.length : 0;
+    const left = isPlan ? planLeft : isRun ? board.toBeginOf(root.runId) : 0;
+    // Somebody may have begun something that was not told: never more wait than there are tasks left.
+    const waiting = isRun ? [...board.waitingIn(root)].slice(0, left) : [];
     const agents = function* (): Generator<TeamHelper> {
       yield* newestFirst(groups);
       yield* waiting;
     };
     const { numbers, ...facts } = factsOf(agents(), {
-      toBegin: Math.max(0, toBegin),
+      toBegin: left - waiting.length,
       isLeft,
       isOver: root === undefined ? isLeft : groups.every((group) => board.isOver(group)),
     });

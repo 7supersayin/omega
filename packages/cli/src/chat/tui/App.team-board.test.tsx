@@ -663,7 +663,7 @@ describe("finding the team", () => {
     await vi.waitFor(() => expect(frame()).toContain("Esc back"));
     // One more helper came: the first Esc leads from its page to the list of both.
     stdin.write("\u001b");
-    await vi.waitFor(() => expect(frame()).toMatch(/Agent 2 +working +Check it/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/Helper 2 +working +Check it/u));
     expect(frame()).not.toContain("Read what they");
   });
 });

@@ -345,6 +345,15 @@ describe("the parts of a swarm", () => {
     expect(now().jobs[0]!.numbers).toMatchObject({ all: 6, done: 6, waiting: 0 });
   });
 
+  it("stays at its number of parts when one begins that was not told", () => {
+    const { boards, parts, hand, now } = chat();
+    boards.messageBegan();
+    parts(manyParts(4));
+    hand("another", "Look at something else");
+    expect(now().jobs[0]!.numbers).toMatchObject({ all: 4, working: 1, waiting: 3 });
+    expect([...now().jobs[0]!.agents()]).toHaveLength(4);
+  });
+
   it("nobody is called something else when the second one begins", () => {
     const { boards, parts, hand, now } = chat();
     boards.messageBegan();
