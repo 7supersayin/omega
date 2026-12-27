@@ -8,7 +8,6 @@ import {
   drawOwnMessage,
   isNamed,
   lighter,
-  rowsLeftOut,
   thumbOf,
   withBar,
   withOmegasName,
@@ -292,26 +291,6 @@ describe("the row about newer text", () => {
     );
   });
 
-  it("has an empty row above it, and the edge of a surface that only begins there stays out with it", () => {
-    const { youBand, surface } = rolesOf(theme);
-    const words = "  some words";
-    expect(rowsLeftOut([words, ""])).toBe(0);
-    expect(rowsLeftOut(["", words])).toBe(1);
-    expect(rowsLeftOut([words, paint(surface!, " code ")])).toBe(1);
-    expect(rowsLeftOut([words, paint(youBand!, "      ")])).toBe(1);
-    expect(rowsLeftOut([words, "  \u001b[38;2;1;2;3m▄▄▄▄\u001b[39m"])).toBe(1);
-    expect(rowsLeftOut([paint(youBand!, "      "), paint(youBand!, " You  ")])).toBe(2);
-    expect(rowsLeftOut(["  ▄▄▄▄", paint(youBand!, " You  ")])).toBe(2);
-    expect(rowsLeftOut([paint(youBand!, " You  "), paint(youBand!, " words")])).toBe(1);
-    // A title of which nothing more is seen stays out, one that is closed below stands.
-    const [title, air, line] = [" JavaScript", "  ", " const a"].map((row) =>
-      paint(surface!, row),
-    ) as [string, string, string];
-    expect(rowsLeftOut([words, "", "  ▄▄▄▄", title, air])).toBe(3);
-    expect(rowsLeftOut(["", "  ▄▄▄▄", title, air, line])).toBe(1);
-    expect(rowsLeftOut(["  ▄▄▄▄", title, "  ▀▀▀▀"])).toBe(1);
-  });
-
   it("is the same row in every place for a reader that says each row that changes", () => {
     const rows = [1, 50, 900].map((count) =>
       newer(100, { rows: count, messages: count, isRead: true }),
@@ -352,7 +331,7 @@ describe("the scroll bar", () => {
       // Without colour only the thumb is there: two bars of one look would say nothing.
       expect(withBar(row, 80, plainTuiTheme, false)).toBe(row);
       expect(withBar(row, 80, plainTuiTheme, true)).toBe(
-        `${row}\u001b[0m${bar}\u001b[2m▐\u001b[0m`,
+        `${row}\u001b[0m${bar}▐\u001b[0m`,
       );
     }
     expect([30, 39, 40, 80, 200].map(hasBarColumn)).toEqual([false, false, true, true, true]);

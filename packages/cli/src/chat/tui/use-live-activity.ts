@@ -35,6 +35,7 @@ export interface LiveActivityView {
   readonly streaming: string;
   readonly thinking?: TuiThinking | undefined;
   readonly aboutModel?: string | undefined;
+  readonly awaitsFirstWord?: boolean | undefined;
   readonly waitingFor?: string | undefined;
   readonly answerWait?: AnswerWait | undefined;
   readonly toolWait?: ToolWait | undefined;
@@ -269,6 +270,7 @@ export function useLiveActivity(input: {
           stallAfterMs: thresholds.stallAfterMs,
           ...(view.waitingFor !== undefined ? { waitingFor: view.waitingFor } : {}),
           ...(view.aboutModel !== undefined ? { aboutModel: view.aboutModel } : {}),
+          ...(view.awaitsFirstWord === true ? { awaitsFirstWord: true } : {}),
           ...(view.answerWait !== undefined ? { answerWait: view.answerWait } : {}),
           ...(view.toolWait !== undefined ? { toolWait: view.toolWait } : {}),
         };

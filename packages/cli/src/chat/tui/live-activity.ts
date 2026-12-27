@@ -61,6 +61,8 @@ export interface ActivityTool {
 export interface LiveActivityInput {
   /** What the model does, in the words of the running rows (run-block.ts): they stand in place of the phase and of "no data for". */
   readonly aboutModel?: string;
+  /** The model has begun and nothing of its answer has come: a long silence is usual then, and no fault. */
+  readonly awaitsFirstWord?: boolean;
   readonly now: number;
   /** When this busy period started. */
   readonly busySince: number;
@@ -116,6 +118,8 @@ export interface LiveActivityView {
   readonly elapsed: string;
   /** {@link phase} says a time of its own: no second one stands beside it. */
   readonly hasOwnTime?: true;
+  /** It thinks and has given no sign for a minute: the sign in front stands still, and nothing is called wrong. */
+  readonly rests?: true;
   /** Streamed output so far: "~1.2k tokens". */
   readonly counter?: string;
   /** The action available now. */
@@ -438,8 +442,17 @@ export function describeLiveActivity(input: LiveActivityInput): LiveActivityView
         : undefined;
 
   // The next try is under way: how that one goes says more than how the last one ended.
-  if (input.aboutModel !== undefined && input.waitingFor === undefined && /, try \d+\b/u.test(input.aboutModel))
-    return { ...base, tone: "quiet", phase: input.aboutModel, ...ownTime(input.aboutModel), hint: INTERRUPT_HINT };
+  if (input.aboutModel !== undefined && input.waitingFor === undefined && /, try \d+\b/u.test(input.aboutModel) && isAboutTries(label)) {
+    const isDead = hasOwnTime(input.aboutModel) && now - input.lastDataAt >= stallAfter;
+    return {
+      ...base,
+      tone: isDead ? "stalled" : "quiet",
+      phase: input.aboutModel,
+      ...ownTime(input.aboutModel),
+      ...resting(input.aboutModel),
+      hint: isDead ? STALLED_HINT : INTERRUPT_HINT,
+    };
+  }
 
   // 1. A service that cannot be reached is named, while the next try is waited for and while it runs.
   if (input.answerWait?.kind === "failed" && input.waitingFor === undefined)
@@ -560,15 +573,16 @@ export function describeLiveActivity(input: LiveActivityInput): LiveActivityView
       ? input.waitingFor ?? WAITING_PHASE
       : phase;
   // Omega's own work and a provider that shows it is there are something to wait for, not a stall.
-  const isSilent = input.waitingFor === undefined && (late === undefined || late.kind === "silent");
+  const isSilent = input.waitingFor === undefined && input.awaitsFirstWord !== true && (late === undefined || late.kind === "silent");
   const wait = late !== undefined ? { answerWait: late } : {};
   if (input.aboutModel !== undefined && input.waitingFor === undefined && (generic || labelIsReasoning) && late?.kind !== "own")
     return {
       ...base,
       ...wait,
-      tone: quiet >= quietAfter && isSilent ? "quiet" : failoverSummary !== undefined ? "retry" : "working",
+      tone: quiet >= stallAfter && isSilent ? "stalled" : quiet >= quietAfter && isSilent ? "quiet" : failoverSummary !== undefined ? "retry" : "working",
       phase: input.aboutModel,
       ...ownTime(input.aboutModel),
+      ...resting(input.aboutModel),
       ...(thinks ? { thinks } : {}),
       ...(summary !== undefined ? { summary } : {}),
       hint: quiet >= stallAfter && isSilent ? STALLED_HINT : INTERRUPT_HINT,
@@ -597,6 +611,16 @@ export function describeLiveActivity(input: LiveActivityInput): LiveActivityView
   };
 }
 
+/** A label that says nothing but "busy", or that a try failed. Omega's own work under another label is told as before. */
+const isAboutTries = (label: string): boolean =>
+  GENERIC_BUSY_LABELS.has(label.toLowerCase()) ||
+  parseRetryLabel(label) !== undefined ||
+  PAUSE_LABEL.test(label) ||
+  STREAM_STALL_LABEL.test(label) ||
+  label.endsWith("replacing the cut-off reply") ||
+  label === "recovering after provider error";
+
+const resting = (words: string): Pick<LiveActivityView, "rests"> => (/, no sign for \d/u.test(words) ? { rests: true } : {});
 const ownTime = (words: string): Pick<LiveActivityView, "hasOwnTime"> => (hasOwnTime(words) ? { hasOwnTime: true } : {});
 
 /** What the first word waits for, once that is long. Omega's own work counts from the message on, a request from when it went out. */
@@ -616,8 +640,8 @@ export interface ActivitySegment {
 /**
  * Lay the view out in at most `columns - 3` cells (the glyph and its space take two, and one is spare
  * so a terminal never wraps). Pieces give way in order of importance: the token counter first, then
- * the summary (clipped while 12 cells of it still fit, else dropped), then the hint (a calm line drops
- * it; a stall keeps a short "esc to stop"), then the phase is clipped, and a stall gives up its elapsed
+ * the summary (clipped while 12 cells of it still fit, else dropped), then the hint (it becomes a short
+ * "esc to stop"; a calm line drops that too, a stall keeps it), then the phase is clipped, and a stall gives up its elapsed
  * time before its "no data for N s" notice is clipped. A stall keeps its notice and its way out longest.
  */
 export function fitLiveActivity(
@@ -648,7 +672,8 @@ export function fitLiveActivity(
     const keep = cells(summary) - over();
     summary = keep >= 12 ? clip(summary, keep) : undefined;
   }
-  if (over() > 0 && hint !== undefined) hint = urgent || view.hasOwnTime === true ? "esc to stop" : undefined;
+  if (over() > 0 && hint !== undefined) hint = "esc to stop";
+  if (over() > 0 && !urgent && view.hasOwnTime !== true) hint = undefined;
   if (over() > 0 && urgent) elapsed = undefined;
   if (over() > 0) phase = clip(phase, Math.max(4, cells(phase) - over()));
   if (over() > 0 && notice !== undefined)

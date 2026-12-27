@@ -86,7 +86,7 @@ interface ReadingPlace {
   readonly isGoal?: true;
 }
 
-/** From this height on up to two rows above the line about newer text are left empty (rowsLeftOut in scroll-rows.ts). */
+/** From this height on one row above the line about newer text is left empty (use-fullscreen-transcript.ts). */
 const WINDOW_WITH_AIR = 8;
 
 /** What stands below the chat while Omega works: the live row, with the steps or the helpers under it. */

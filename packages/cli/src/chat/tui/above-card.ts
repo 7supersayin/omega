@@ -68,25 +68,6 @@ export function firstWholeRow(rows: readonly SeenRow[], covered: number, isWhole
   return behindThing(rows, begins) ?? first;
 }
 
-/**
- * The last rows that are not shown above the row about newer lines: always one, to keep it apart, and with it the edge of a surface that only
- * begins there, or its title when nothing more of it is seen. They count as newer lines.
- */
-export function rowsLeftOutBelow(rows: readonly SeenRow[]): number {
-  const last = rows.at(-1);
-  if (last === undefined || isEmpty(last)) return 0;
-  let begins = rows.length - 1;
-  while (last.isFilled && begins > 0 && rows[begins - 1]!.isFilled) begins -= 1;
-  const surface = rows.slice(begins);
-  // Its lower edge is in sight; one without half signs is a whole row, as the upper one.
-  const isClosed =
-    last.edge === "lower" ||
-    (surface.length > 1 && surface[0]!.edge === undefined && !last.hasWords);
-  const isBegun =
-    !surface[0]!.hasWords && !isClosed && surface.filter(({ hasWords }) => hasWords).length <= 1;
-  return isBegun ? surface.length : 1;
-}
-
 /** Fewer rows no card can do with: its two edges, a title, one thing and the keys. */
 const FEWEST = 5;
 

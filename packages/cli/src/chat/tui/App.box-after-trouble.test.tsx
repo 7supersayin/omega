@@ -124,6 +124,24 @@ describe("the message box after a trouble", () => {
     await vi.waitFor(() => expect(repeat).toHaveBeenCalledTimes(1));
   }, 20_000);
 
+  it("what the wheel still reports when the other ways come is no text", async () => {
+    const { stdin, frame, ask } = await chat();
+    // Without a message in the box the ways stand there at once.
+    const { inBox: _message, ...ways } = question();
+    ask(ways);
+    await vi.waitFor(() => expect(frame()).toContain("Go on with Groq"));
+    for (let count = 0; count < 5; count += 1) {
+      stdin.write("\u001b[<64;50;14M");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(frame()).toContain("Go on with Groq");
+    expect(frame()).not.toContain("64;50;14");
+    stdin.write("and the tax");
+    await vi.waitFor(() => expect(frame()).toContain("and the tax"));
+    expect(frame()).not.toContain("64;50;14");
+  }, 20_000);
+
   it("leaves the words that are being written, and sends them", async () => {
     const { stdin, box, repeat, submit, ask, isWriting } = await chat();
     stdin.write("something else");

@@ -527,8 +527,9 @@ describe("fitLiveActivity", () => {
     expect([...text].length).toBe(77);
   });
 
-  it("at 30 columns keeps the phase and the elapsed time", () => {
-    expect(lineText(busy, 30)).toBe("thinking  12s");
+  it("at 30 columns keeps the short way out, at 20 the phase and the elapsed time", () => {
+    expect(lineText(busy, 30)).toBe("thinking  12s · esc to stop");
+    expect(lineText(busy, 20)).toBe("thinking  12s");
   });
 
   it("drops a summary that cannot keep 12 readable cells", () => {
@@ -679,5 +680,43 @@ describe("the first word of an answer is late", () => {
     expect(line(9, { answerWait: silent, waitingFor: "the server is loading the model" }).answerWait).toBeUndefined();
     const again = line(9, { answerWait: silent, statusLabel: "\u21bb retrying 1/2 \u2014 rate limited, waiting 12s" });
     expect(again.phase).toMatch(/^retrying/u);
+  });
+});
+
+describe("the words about the model in the detailed line", () => {
+  const dead = { aboutModel: "No answer from Opus 5.6 for 40s, still waiting", now: T0 + 40_000 };
+  const again = { aboutModel: "No answer from Opus 5.6 for 12s, try 2", now: T0 + 75_000 };
+
+  it("has no turning sign over a service that sends nothing, as before", () => {
+    expect(describeLiveActivity(input(dead))).toMatchObject({ tone: "stalled", hint: "esc to stop, then ↑ to resend" });
+    expect(describeLiveActivity(input({ ...dead, now: T0 + 20_000 })).tone).toBe("quiet");
+    expect(describeLiveActivity(input(again))).toMatchObject({ tone: "stalled", hint: "esc to stop, then ↑ to resend" });
+  });
+
+  it("goes on turning while the service shows that it is there", () => {
+    const answerWait = { text: "Anthropic has not answered yet", since: T0, kind: "held" as const };
+    const view = describeLiveActivity(input({ ...dead, aboutModel: "Opus 5.6 works on your message", answerWait }));
+    expect(view.tone).not.toBe("stalled");
+  });
+
+  it("lets the sign rest in a long think, in the first try and in the second", () => {
+    for (const aboutModel of ["Opus 5.6 is thinking, no sign for 1m 05s", "Opus 5.6 is thinking, try 2, no sign for 1m 05s"]) {
+      const view = describeLiveActivity(input({ aboutModel, awaitsFirstWord: true, now: T0 + 65_000 }));
+      expect(view).toMatchObject({ rests: true, phase: aboutModel });
+      expect(view.tone).not.toBe("stalled");
+    }
+  });
+
+  it("does not hide other work of Omega behind a second try", () => {
+    const statusLabel = "compacting the chat";
+    expect(describeLiveActivity(input({ ...again, statusLabel })).phase).toBe(statusLabel);
+    expect(describeLiveActivity(input({ ...again, statusLabel: "Model stream stalled; retrying" })).phase).toBe(again.aboutModel);
+  });
+
+  it("keeps a way out in a narrow window", () => {
+    const aboutModel = "The model works on your message";
+    const line = lineText({ aboutModel, lastDataAt: T0 + 61_000, now: T0 + 62_000, outputChars: 90 }, 58);
+    expect(line).toContain("esc to stop");
+    expect(line).toContain("1m 02s");
   });
 });

@@ -1043,6 +1043,25 @@ describe("--fullscreen settled transcript (F35)", () => {
       expect(decided).toEqual([]);
     });
 
+    it.each([[64], [65]])("a swipe (%i) that goes on while Omega asks is no text, answers nothing and moves no mark", async (button) => {
+      const decided: string[] = [];
+      const lines = Array.from({ length: 60 }, (_, i) => `- point ${i}`).join("\n");
+      const harness = await answered([], lines, 40, "point 59", (id, decision) => { decided.push(`${id} ${decision}`); });
+      const text = (): string => screen(harness.terminal).join("\n");
+      const swipe = async (count: number): Promise<void> => { for (let at = 0; at < count; at += 1) { harness.stdin.type(mouse(button, 10, 5)); await pause(4); } };
+      await swipe(10);
+      harness.handlers().onStatus({ busy: true, statusLabel: "working" });
+      harness.handlers().onApproval({ id: "p1", command: "npm install", risk: "high", factor: "network" });
+      await swipe(60);
+      await vi.waitFor(() => expect(text()).toContain("npm install"));
+      await swipe(60);
+      expect(text()).toContain("❯ No");
+      harness.handlers().onApprovalResolved?.("p1");
+      await vi.waitFor(() => expect(text()).not.toContain("❯ No"));
+      expect(decided).toEqual([]);
+      expect(text()).not.toMatch(/<6[45];|\[<|;10;5/u);
+    }, 20_000);
+
     it("no piece of a wheel report that was cut between two reads stands in the message box, and the report still counts", async () => {
       const lines = Array.from({ length: 200 }, (_, i) => `- point ${i}`).join("\n");
       const harness = await answered([], lines, 30, "point 199");

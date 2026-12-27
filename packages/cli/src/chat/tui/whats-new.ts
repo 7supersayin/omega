@@ -9,9 +9,13 @@ import { isNewerRelease } from "../../cli-version.js";
  * lines of the next release: no comments inside.
  */
 export const WHATS_NEW: Readonly<Record<string, readonly string[]>> = {
+  "1.15.3": [
+    "Long thinking is shown as thinking",
+    "Planning and other steps of Omega have a name",
+  ],
   "1.15.2": [
     "The chat keeps up in long use",
-    "In the chat, scrolling moves row by row",
+    "You can set how far the chat scrolls",
     "While you wait, Omega says what goes on",
   ],
   "1.15.1": ["Windows: a quicker first answer after a restart"],
