@@ -661,15 +661,35 @@ function* namesIn(placed: readonly Placed[]): Generator<string> {
   for (const { agent } of placed) yield agent.name;
 }
 
-/** Agents whose name, or job, has `search` in it. */
+const lowerSearchCache = new WeakMap<
+  TeamHelper,
+  { readonly name: string; readonly task: string; readonly nameLower: string; readonly taskLower: string }
+>();
+
+function lowerSearchOf(agent: TeamHelper): { readonly nameLower: string; readonly taskLower: string } {
+  const cached = lowerSearchCache.get(agent);
+  if (cached !== undefined && cached.name === agent.name && cached.task === agent.task) return cached;
+  const entry = {
+    name: agent.name,
+    task: agent.task,
+    nameLower: agent.name.toLowerCase(),
+    taskLower: agent.task.toLowerCase(),
+  };
+  lowerSearchCache.set(agent, entry);
+  return entry;
+}
+
+/** Agents whose name, or job, has `search` in it (single-pass with cached lowercase keys). */
 function foundIn(placed: readonly Placed[], search: string): readonly Placed[] {
   const wanted = search.trim().toLowerCase();
-  const named = placed.filter(({ agent }) => agent.name.toLowerCase().includes(wanted));
-  const others = placed.filter(
-    ({ agent }) =>
-      !agent.name.toLowerCase().includes(wanted) && agent.task.toLowerCase().includes(wanted),
-  );
-  return [...named, ...others].map(({ agent }) => ({ agent, inset: 0 }));
+  const named: Placed[] = [];
+  const others: Placed[] = [];
+  for (const { agent } of placed) {
+    const { nameLower, taskLower } = lowerSearchOf(agent);
+    if (nameLower.includes(wanted)) named.push({ agent, inset: 0 });
+    else if (taskLower.includes(wanted)) others.push({ agent, inset: 0 });
+  }
+  return named.length === 0 ? others : others.length === 0 ? named : [...named, ...others];
 }
 
 // ---- The pages

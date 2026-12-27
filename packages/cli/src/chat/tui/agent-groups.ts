@@ -21,7 +21,6 @@ import {
 } from "./team-rows.js";
 import { AGENT, countOf, plainNumber, teamClock } from "./team-words.js";
 import { toldJob } from "./told-jobs.js";
-import { memoizedAgentGroupsIndex } from "./agent-groups-index.js";
 
 export { type AgentState, agentStateOf } from "./agent-tries.js";
 
@@ -377,20 +376,9 @@ export function factsOf(
   const cached = cachedForSource?.get(memoKey);
   if (cached !== undefined) return cached;
 
-  // The index owns state counting and normalizes it once per collection. The loop below only
-  // gathers the extra facts (latest step, outcome and price) that are not row buckets.
-  const indexed = memoizedAgentGroupsIndex(source, 0, all);
   const count: { -readonly [Key in keyof typeof NONE]: number } = { ...NONE };
-  for (const key of Object.keys(NONE) as (keyof typeof NONE)[])
-    count[key] = indexed.numbers[key];
   const later = isLeft ? "stopped" : "waiting";
-  const unbegun = all.filter(({ memberId }) => memberId === "").length;
-  if (isLeft && unbegun > 0) {
-    count.waiting -= unbegun;
-    count.stopped += unbegun;
-  }
-  count.all += toBegin;
-  count[later] += toBegin;
+  let again = 0;
   let endedAt = 0;
   let newest: { readonly helper: TeamHelper; readonly at: number } | undefined;
   let last: TeamHelper | undefined;
@@ -398,9 +386,21 @@ export function factsOf(
   let usd: number | undefined;
   let hasPrice = true;
   for (const helper of all) {
+    count.all += 1;
     // Nobody has it yet, so nothing else is known of it.
-    if (helper.memberId === "") continue;
+    if (helper.memberId === "") {
+      count[later] += 1;
+      continue;
+    }
     const state = agentStateOf(helper);
+    if (state === "needs you") count.needsYou += 1;
+    else if (state === "working") count.working += 1;
+    else if (state === "stopping") count.stopping += 1;
+    else if (state === "waiting") count.waiting += 1;
+    else if (state === "done") count.done += 1;
+    else if (state === "stopped") count.stopped += 1;
+    else if (state === "failed") count.failed += 1;
+    if (doesAgain(helper)) again += 1;
     if (helper.tokens !== undefined) {
       if (helper.tokens.usd === undefined || helper.tokens.unknown > 0) hasPrice = false;
       else usd = (usd ?? 0) + helper.tokens.usd;
@@ -415,7 +415,9 @@ export function factsOf(
     if (state === "failed" && at >= (lost?.endedAt ?? 0)) lost = helper;
     if (last === undefined || at >= (last.endedAt ?? last.heardAt)) last = helper;
   }
-  const goesOn = (indexed.numbers.again ?? 0) > 0;
+  count.all += toBegin;
+  count[later] += toBegin;
+  const goesOn = again > 0;
   const isEnded =
     isOver &&
     count.all > 0 &&
@@ -430,9 +432,7 @@ export function factsOf(
         ? (told.sentence ?? told.reason)
         : (told.reason ?? told.sentence);
   const facts: Facts = {
-    numbers: indexed.numbers.again === undefined
-      ? count
-      : { ...count, again: indexed.numbers.again },
+    numbers: again === 0 ? count : { ...count, again },
     ...(isEnded ? { endedAt } : {}),
     ...(newest !== undefined && does !== undefined
       ? { now: { who: newest.helper.name, does } }
@@ -714,13 +714,11 @@ function withoutSameFolders(names: readonly string[]): ReadonlyMap<string, strin
 interface Parted {
   readonly count: number;
   readonly version: number;
-  readonly ids: string;
   readonly parts?: readonly JobPart[];
   /** The part of each agent, by its id; undefined when nothing tells them apart. */
   readonly names: ReadonlyMap<TeamParty, string> | undefined;
 }
 const parted = new WeakMap<TeamBoardModel, Map<string, Parted>>();
-const partIndexKeys = new WeakMap<TeamBoardModel, Map<string, object>>();
 
 /** By what the agents are told apart: looked for again only when others have come. */
 function partNames(all: readonly TeamHelper[]): Parted["names"] {
@@ -752,33 +750,26 @@ export function partsOf(
   const all = Array.isArray(iter) ? (iter as readonly TeamHelper[]) : [...iter];
   const known = parted.get(board) ?? new Map<string, Parted>();
   parted.set(board, known);
-  const ids = all.map(({ id }) => id).join("\\u0001");
-  let indexKeys = partIndexKeys.get(board);
-  if (indexKeys === undefined) {
-    indexKeys = new Map<string, object>();
-    partIndexKeys.set(board, indexKeys);
-  }
-  let indexKey = indexKeys.get(key);
-  if (indexKey === undefined) {
-    indexKey = {};
-    indexKeys.set(key, indexKey);
-  }
-  // Keep the state buckets and part rollups on the same weakly memoized path as factsOf.
-  memoizedAgentGroupsIndex(indexKey, board.version, all);
   const previous = known.get(key);
+  if (
+    previous !== undefined &&
+    previous.parts !== undefined &&
+    previous.version === board.version &&
+    previous.count === all.length
+  ) {
+    return previous.parts;
+  }
   let entry = previous;
   const currentNames = entry?.names;
   if (
     entry === undefined ||
     entry.count !== all.length ||
-    entry.ids !== ids ||
     (currentNames !== undefined && all.some(({ id }) => !currentNames.has(id)))
   ) {
-    entry = { count: all.length, version: board.version, ids, names: partNames(all) };
+    entry = { count: all.length, version: board.version, names: partNames(all) };
     known.set(key, entry);
   }
   if (entry === undefined || entry.names === undefined) return undefined;
-  if (entry.parts !== undefined && entry.version === board.version && entry.ids === ids) return entry.parts;
   const of = new Map<string, TeamHelper[]>();
   for (const helper of all) {
     const name = entry.names.get(helper.id)!;
@@ -799,7 +790,7 @@ export function partsOf(
         agents: () => some,
       }),
     );
-  known.set(key, { ...entry, version: board.version, ids, parts: result });
+  known.set(key, { ...entry, version: board.version, parts: result });
   return result;
 }
 
