@@ -67,6 +67,16 @@ export class ChatRows {
       return go !== undefined;
     }
     if (this.held !== undefined) {
+      const current = this.rows.bar?.();
+      if (
+        current !== undefined &&
+        (current.column !== this.held.bar.column ||
+          current.top !== this.held.bar.top ||
+          current.rows !== this.held.bar.rows)
+      ) {
+        this.held = undefined;
+        return true;
+      }
       if (kind === "drag") this.carry(row);
       else this.held = undefined;
       return true;
@@ -80,10 +90,16 @@ export class ChatRows {
     return true;
   }
 
+  /** Drop any in-flight click or scrollbar drag (e.g. when the terminal resizes). */
+  clear(): void {
+    this.pressed = undefined;
+    this.held = undefined;
+  }
+
   /** The thumb goes to the row of the pointer, no further than the bar. */
   private carry(row: number): void {
     const { bar, at } = this.held!;
     const last = bar.rows - (bar.to - bar.from);
-    this.rows.goToPart?.(Math.min(last, Math.max(0, row - bar.top - at)) / last);
+    this.rows.goToPart?.(last <= 0 ? 0 : Math.min(last, Math.max(0, row - bar.top - at)) / last);
   }
 }

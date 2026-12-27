@@ -76,3 +76,41 @@ it("the thumb of the scroll bar goes with the hand, a press beside it brings it 
   expect(rows.mouse(event("press", 14, "right"))).toBe(false);
   expect(went).toEqual([]);
 });
+
+it("guards against NaN when the thumb fills the entire bar and clears held state on resize", () => {
+  const parts: number[] = [];
+  const bar: PaintedBar = { column: 8, top: 2, rows: 2, from: 0, to: 2 };
+  const rows = new ChatRows({
+    ownMessage: () => undefined,
+    below: () => undefined,
+    goToOwnMessage: () => {},
+    goToEnd: () => {},
+    bar: () => bar,
+    goToPart: (part) => parts.push(part),
+  });
+  expect(rows.mouse(event("press", 3))).toBe(true);
+  expect(rows.mouse(event("drag", 4))).toBe(true);
+  expect(parts).toEqual([0]);
+  expect(Number.isNaN(parts[0])).toBe(false);
+  rows.clear();
+  expect(rows.mouse(event("drag", 4))).toBe(false);
+});
+
+it("drops a held scrollbar drag cleanly if the bar geometry changes on terminal resize", () => {
+  const parts: number[] = [];
+  let bar: PaintedBar = { column: 171, top: 0, rows: 44, from: 10, to: 16 };
+  const rows = new ChatRows({
+    ownMessage: () => undefined,
+    below: () => undefined,
+    goToOwnMessage: () => {},
+    goToEnd: () => {},
+    bar: () => bar,
+    goToPart: (part) => parts.push(part),
+  });
+  expect(rows.mouse({ kind: "press", button: "left", col: 172, row: 12 })).toBe(true);
+  // Terminal resizes 221x61 -> 120x34: bar moves to col 119, height 18
+  bar = { column: 119, top: 0, rows: 18, from: 4, to: 7 };
+  expect(rows.mouse({ kind: "drag", button: "left", col: 172, row: 15 })).toBe(true);
+  expect(parts).toEqual([]);
+  expect(rows.mouse({ kind: "drag", button: "left", col: 172, row: 16 })).toBe(false);
+});

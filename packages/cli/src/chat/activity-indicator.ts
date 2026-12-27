@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from "node:util";
 import { cellWidth, headOf } from "./cell-width.js";
 import { chatOutputColumns } from "./terminal-io.js";
 import type { ChatCommandIo } from "./types.js";
@@ -106,35 +107,87 @@ export function pauseChatActivity(io: ChatCommandIo): () => void {
   };
 }
 
+/** Whether the terminal reflows existing lines onto extra physical rows when narrowed. */
+export function terminalWrapsOnNarrow(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (platform === "win32") return false;
+  return (
+    env.TMUX !== undefined ||
+    env.VTE_VERSION !== undefined ||
+    env.KITTY_WINDOW_ID !== undefined ||
+    env.ALACRITTY_WINDOW_ID !== undefined ||
+    /^(?:iTerm\.app|Apple_Terminal|WezTerm|ghostty|vscode)$/iu.test(env.TERM_PROGRAM ?? "") ||
+    /^xterm-(?:kitty|ghostty)$/u.test(env.TERM ?? "")
+  );
+}
+
+function chatOutputRows(io: ChatCommandIo): number | undefined {
+  const stdout = io.stdout as { readonly rows?: unknown } | undefined;
+  if (typeof stdout?.rows === "number" && Number.isFinite(stdout.rows) && stdout.rows > 0) {
+    return Math.floor(stdout.rows);
+  }
+  const fallback = process.stdout.rows;
+  return typeof fallback === "number" && Number.isFinite(fallback) && fallback > 0
+    ? Math.floor(fallback)
+    : undefined;
+}
+
 export function createChatActivityIndicator(input: ChatActivityIndicatorInput): ChatActivityIndicator {
   const paint = paintFor(input.io);
   let active = false;
   let rendered = false;
+  let renderedCells = 0;
   let frameIndex = 0;
   let startedAt = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
+  let unlistenResize: (() => void) | undefined;
   const now = input.now ?? (() => Date.now());
   let label = input.label;
   let state = input.state;
   let hint = input.hint;
 
+  /**
+   * When a reflowing terminal narrows while a single-line activity row is on screen, that row wraps onto
+   * extra physical rows and `\r\x1b[K` alone leaves the wrapped head stranded above. Step up over only the
+   * rows our previous frame wrapped into and clear them before rewriting or clearing.
+   */
+  const rewindWrappedPrefix = (columns: number | undefined): string => {
+    if (
+      !rendered ||
+      columns === undefined ||
+      columns <= 0 ||
+      renderedCells <= columns ||
+      !terminalWrapsOnNarrow(input.io.env)
+    ) {
+      return "";
+    }
+    const maxUp = Math.max(0, (chatOutputRows(input.io) ?? 24) - 1);
+    const extraRows = Math.min(Math.ceil(renderedCells / columns) - 1, maxUp);
+    return extraRows > 0 ? `\r\u001b[2K${"\u001b[1A\u001b[2K".repeat(extraRows)}` : "";
+  };
+
   const clearFrame = (): void => {
     if (!rendered) return;
+    const columns = chatOutputColumns(input.io);
+    const rewind = rewindWrappedPrefix(columns);
     rendered = false;
-    const indent = "  ".slice(0, Math.max(0, chatOutputColumns(input.io) ?? 2));
+    renderedCells = 0;
+    const indent = "  ".slice(0, Math.max(0, columns ?? 2));
     // It ends on the indent, not on the erase's own "K": the output mask holds back a letter at the end of a write (a key could
     // start there), and the next text, often on stderr, would land inside the half-written escape and lose its first letter.
-    writeOut(input.io, `\r${indent}\u001b[K\r${indent}`);
+    writeOut(input.io, `${rewind}\r${indent}\u001b[K\r${indent}`);
   };
 
   const render = (): void => {
     if (!active || !input.enabled || paint.pauses > 0) {
       return;
     }
-    rendered = true;
     const columns = chatOutputColumns(input.io);
+    const rewind = rewindWrappedPrefix(columns);
     const maxWidth = input.maxWidth === undefined || input.maxWidth <= 0 ? columns : Math.min(input.maxWidth, columns ?? input.maxWidth);
-    writeOut(input.io, renderChatActivityFrame({
+    const frame = renderChatActivityFrame({
       frame: ACTIVITY_FRAMES[frameIndex % ACTIVITY_FRAMES.length]!,
       label: input.labelNow?.() ?? label,
       ...(state !== undefined ? { state } : {}),
@@ -142,8 +195,29 @@ export function createChatActivityIndicator(input: ChatActivityIndicatorInput): 
       ...(hint !== undefined ? { hint } : {}),
       ...(maxWidth !== undefined ? { maxWidth } : {}),
       color: resolveChatColor(input.io)
-    }));
+    });
+    rendered = true;
+    renderedCells = visibleFrameCells(frame);
+    writeOut(input.io, `${rewind}${frame}`);
     frameIndex += 1;
+  };
+
+  const onResize = (): void => {
+    if (active && rendered) render();
+  };
+
+  const listenResize = (): void => {
+    const out = (input.io.stdout ?? process.stdout) as {
+      readonly on?: (event: string, listener: () => void) => unknown;
+      readonly off?: (event: string, listener: () => void) => unknown;
+      readonly removeListener?: (event: string, listener: () => void) => unknown;
+    };
+    if (typeof out.on !== "function") return;
+    out.on("resize", onResize);
+    unlistenResize = () => {
+      if (typeof out.off === "function") out.off("resize", onResize);
+      else if (typeof out.removeListener === "function") out.removeListener("resize", onResize);
+    };
   };
 
   return {
@@ -160,6 +234,7 @@ export function createChatActivityIndicator(input: ChatActivityIndicatorInput): 
       }
       active = true;
       paint.clearFrames.add(clearFrame);
+      listenResize();
       startedAt = now();
       render();
       timer = setInterval(render, input.intervalMs ?? 120);
@@ -170,11 +245,17 @@ export function createChatActivityIndicator(input: ChatActivityIndicatorInput): 
         clearInterval(timer);
         timer = undefined;
       }
+      unlistenResize?.();
+      unlistenResize = undefined;
       active = false;
       clearFrame();
       paint.clearFrames.delete(clearFrame);
     }
   };
+}
+
+function visibleFrameCells(frame: string): number {
+  return cellWidth(stripVTControlCharacters(frame).replace(/^\r/, ""));
 }
 
 export function renderChatActivityFrame(input: {

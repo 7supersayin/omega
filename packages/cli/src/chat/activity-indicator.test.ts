@@ -4,7 +4,8 @@ import { OutputMaskStream } from "../output-mask-stream.js";
 import {
   createChatActivityIndicator,
   describeChatActivity,
-  renderChatActivityFrame
+  renderChatActivityFrame,
+  terminalWrapsOnNarrow
 } from "./activity-indicator.js";
 
 function capture(): { readonly stdout: { write(value: string): boolean }; readonly text: () => string } {
@@ -274,5 +275,76 @@ describe("chat activity indicator", () => {
     indicator.stop();
 
     expect(out.text()).toBe("");
+  });
+
+  it("rewinds wrapped rows when a reflowing terminal narrows mid-think, without moving up on non-reflowing terminals", () => {
+    const chunks: string[] = [];
+    let resizeHandler: (() => void) | undefined;
+    const stdout = {
+      columns: 100,
+      rows: 24,
+      write(value: string): boolean {
+        chunks.push(value);
+        return true;
+      },
+      on(event: string, listener: () => void): void {
+        if (event === "resize") resizeHandler = listener;
+      },
+      off(event: string, listener: () => void): void {
+        if (event === "resize" && resizeHandler === listener) resizeHandler = undefined;
+      },
+    };
+    const indicator = createChatActivityIndicator({
+      io: { stdout, env: { TERM_PROGRAM: "iTerm.app" } },
+      enabled: true,
+      label: "Opus 5.6 is thinking · last sign 10s ago",
+      hint: "Ctrl-C stops · waiting for first token",
+      intervalMs: 60_000,
+      now: () => 0,
+    });
+
+    indicator.start();
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]).not.toContain("\u001b[1A");
+
+    // Narrow 100 -> 40: previous ~87-cell line wrapped onto 3 physical rows (2 extra rows above cursor).
+    stdout.columns = 40;
+    resizeHandler?.();
+    expect(chunks).toHaveLength(2);
+    expect(chunks[1]).toContain("\r\u001b[2K\u001b[1A\u001b[2K\u001b[1A\u001b[2K");
+
+    // Narrow again 40 -> 20 before stop: previous 40-cell line wrapped onto 2 physical rows (1 extra row).
+    stdout.columns = 20;
+    indicator.stop();
+    expect(chunks[2]).toContain("\r\u001b[2K\u001b[1A\u001b[2K");
+    expect(resizeHandler).toBeUndefined();
+
+    // Non-reflowing terminal (e.g. plain xterm or Windows): never emits cursor-up on narrow.
+    const plainChunks: string[] = [];
+    const plainOut = {
+      columns: 100,
+      rows: 24,
+      write(value: string): boolean {
+        plainChunks.push(value);
+        return true;
+      },
+    };
+    const plain = createChatActivityIndicator({
+      io: { stdout: plainOut, env: { TERM: "xterm" } },
+      enabled: true,
+      label: "Opus 5.6 is thinking · last sign 10s ago",
+      hint: "Ctrl-C stops",
+      intervalMs: 60_000,
+      now: () => 0,
+    });
+    plain.start();
+    plainOut.columns = 40;
+    plain.stop();
+    expect(plainChunks.join("")).not.toContain("\u001b[1A");
+
+    expect(terminalWrapsOnNarrow({ TERM_PROGRAM: "Ghostty" }, "darwin")).toBe(true);
+    expect(terminalWrapsOnNarrow({ TERM: "xterm-kitty" }, "linux")).toBe(true);
+    expect(terminalWrapsOnNarrow({ TERM_PROGRAM: "iTerm.app" }, "win32")).toBe(false);
+    expect(terminalWrapsOnNarrow({ TERM: "xterm" }, "linux")).toBe(false);
   });
 });
