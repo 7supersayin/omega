@@ -137,7 +137,8 @@ describe("finding the team", () => {
     expect(frame()).toContain("look at the shop");
     expect(frame()).toMatch(/Login reader +working/u);
     expect(frame()).toMatch(/Mail reader +done/u);
-    expect(frame()).toContain("1 working · 1 done");
+    expect(frame()).toContain("1 working · 1 of 2 done");
+    expect(frame()).toContain("Esc back to the chat");
     stdin.write(ESC);
     await vi.waitFor(() => expect(frame()).not.toContain("Esc back"));
     expect(interrupt).not.toHaveBeenCalled();
@@ -146,7 +147,7 @@ describe("finding the team", () => {
       expect(frame()).toContain("1 swarm ended · 1 stopped"),
     );
     await type("/team");
-    await vi.waitFor(() => expect(frame()).toMatch(/1 done · 1 stopped/u));
+    await vi.waitFor(() => expect(frame()).toContain("1 stopped · 1 of 2 done"));
     expect(submitted).toEqual(["look at the shop"]);
   });
 
@@ -171,13 +172,8 @@ describe("finding the team", () => {
     await work();
     await type("/team");
     await vi.waitFor(() => expect(frame()).toContain("Esc back"));
-    // Scrolled up to the first message, then closed.
-    stdin.write("\t");
-    stdin.write("g");
-    await vi.waitFor(() => expect(frame()).toMatch(/❯ Omega to /u));
-    // One Esc leads to the list, the next one to the chat.
-    stdin.write(ESC);
-    await vi.waitFor(() => expect(frame()).toMatch(/Login reader +working/u));
+    // Nobody has told another one anything yet.
+    expect(frame()).not.toContain("What they told each other");
     stdin.write(ESC);
     await vi.waitFor(() => expect(frame()).not.toContain("Esc back"));
     handlers.onTeamWatch?.({
@@ -195,16 +191,24 @@ describe("finding the team", () => {
       context: "",
     });
     await type("/team");
-    await vi.waitFor(() => expect(frame()).toContain("Esc back"));
-    stdin.write("\t");
+    await vi.waitFor(() => expect(frame()).toMatch(/What they told each other +Login reader to Mail reader: Is the address checked\?/u));
+    // From the first row up are the last ones: how to stop it, and what they said.
+    for (const key of ["\u001b[A", "\u001b[A", "\r"]) {
+      stdin.write(key);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
     await vi.waitFor(() => expect(frame()).toContain("new since you last looked"));
     expect(frame()).toContain("Is the address checked?");
-    stdin.write("q");
+    expect(frame()).toContain("Esc back to shop");
+    // One Esc leads to the page, the next one to the chat.
+    stdin.write(ESC);
+    await vi.waitFor(() => expect(frame()).toMatch(/❯ What they told each other/u));
+    stdin.write(ESC);
     await vi.waitFor(() => expect(frame()).not.toContain("Esc back"));
     end();
     await vi.waitFor(() => expect(frame()).toContain("1 swarm ended"));
     await type("/team");
-    await vi.waitFor(() => expect(frame()).toMatch(/What they say to each other|1 done/u));
+    await vi.waitFor(() => expect(frame()).toContain("1 of 2 done"));
   });
 
   it("Ctrl+O is the key of the message: its team while it works and afterwards, the steps once another message is sent", async () => {
@@ -224,14 +228,14 @@ describe("finding the team", () => {
     end();
     await vi.waitFor(() => expect(frame()).toContain("1 swarm ended"));
     stdin.write(CTRL_O);
-    await vi.waitFor(() => expect(frame()).toMatch(/1 done · 1 stopped/u));
+    await vi.waitFor(() => expect(frame()).toContain("1 stopped · 1 of 2 done"));
     stdin.write(ESC);
     await vi.waitFor(() => expect(frame()).not.toContain("Esc back"));
     // From the steps Tab leads to the team.
     await type("/steps");
     await vi.waitFor(() => expect(frame()).toContain("Tab team"));
     stdin.write("\t");
-    await vi.waitFor(() => expect(frame()).toMatch(/1 done · 1 stopped/u));
+    await vi.waitFor(() => expect(frame()).toContain("1 stopped · 1 of 2 done"));
     stdin.write(ESC);
     await vi.waitFor(() => expect(frame()).not.toContain("Esc back"));
     await type("thanks");
@@ -344,7 +348,7 @@ describe("finding the team", () => {
     await vi.waitFor(() => expect(frame()).toMatch(/ ended/u));
     await type("/team");
     await vi.waitFor(() => expect(frame()).toContain("Esc back"));
-    expect(frame()).toMatch(/Team of 2 [\s\S]*2 done/u);
+    expect(frame()).toMatch(/Dell XPS +done +Good\.[\s\S]*MacBook Air +done +Good\./u);
   });
 
   it("is there again in the chat of yesterday, and only in that chat", async () => {
@@ -365,7 +369,8 @@ describe("finding the team", () => {
       const again = await chat([], place("chat-a"));
       await again.type("/team");
       await vi.waitFor(() => expect(again.frame()).toContain("Esc back"));
-      expect(again.frame()).toMatch(/Team of 2 [\s\S]*1 done · 1 stopped/u);
+      expect(again.frame()).toContain("1 stopped · 1 of 2 done");
+      expect(again.frame()).not.toContain("Everything in this chat");
       expect(again.frame()).toMatch(/Mail reader +done/u);
       expect(again.submitted).toEqual([]);
       cleanup();
@@ -418,7 +423,7 @@ describe("finding the team", () => {
       await vi.waitFor(() => expect(frame()).toContain("No end reported"), {
         timeout: 20_000,
       });
-      expect(frame()).toMatch(/Team of 1 [\s\S]*1 stopped/u);
+      expect(frame()).toMatch(/Chat › move all pages +stopped/u);
       expect(frame()).not.toContain("Reading this team");
       stdin.write(ESC);
       await vi.waitFor(() => expect(frame()).not.toContain("Esc back"));
@@ -531,7 +536,7 @@ describe("finding the team", () => {
     await type("/team stop");
     await vi.waitFor(() =>
       expect(frame()).toMatch(
-        /Stop the one that still works\?\s+It cannot go on afterwards\. Omega stops too, so this message gets no answer\.[^❯]*❯ No, go on\s+Yes, stop/u,
+        /Stop the one that still works\?\s+It cannot go on afterwards\. Omega stops too, so this message gets no answer\.[^❯]*❯ No, keep it\s+Yes, stop it/u,
       ),
     );
     expect(interrupt).not.toHaveBeenCalled();
@@ -642,7 +647,7 @@ describe("finding the team", () => {
     await type("/team");
     await vi.waitFor(() => expect(frame()).toContain("Esc back"));
     expect(frame()).toContain("What it does and says does not reach this window.");
-    expect(frame()).toMatch(/Web scout\s+working/u);
+    expect(frame()).toMatch(/Chat › research the market +working/u);
     stdin.write(ESC);
     await vi.waitFor(() => expect(frame()).not.toContain("Esc back"));
     handlers.onSocietyTree?.(
@@ -659,8 +664,7 @@ describe("finding the team", () => {
     );
     await type("/team");
     await vi.waitFor(() => expect(frame()).toContain("Esc back"));
-    // One more helper came: the first Esc leads from its page to the list of both.
-    stdin.write("\u001b");
+    // One more helper came: now both have a row.
     await vi.waitFor(() => expect(frame()).toMatch(/Helper 2 +working +Check it/u));
     expect(frame()).not.toContain("Read what they");
   });

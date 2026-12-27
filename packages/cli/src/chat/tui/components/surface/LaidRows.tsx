@@ -32,6 +32,7 @@ const TONES: Readonly<Record<TextTone, Tone>> = {
   good: "good",
   busy: "text",
   line: "dim",
+  rest: "rest",
 };
 
 const FILLS: ReadonlyMap<RowLook["kind"], Fill> = new Map<RowLook["kind"], Fill>([

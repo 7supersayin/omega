@@ -1616,7 +1616,7 @@ describe("the board as a person sees it: one list and four keys", () => {
     // Right below the list, and nothing after it.
     expect(lines.slice(11, 13)).toEqual([
       "",
-      "   Up and Down choose · Enter opens Search reader · Esc back",
+      "   Up and Down move · Enter opens Search reader · Esc back",
     ]);
     expect(lines.slice(13).join("").trim()).toBe("");
     // No frames, no arrows, no letters to learn, nothing said twice.
@@ -1770,7 +1770,7 @@ describe("the board as a person sees it: one list and four keys", () => {
     const page = press(list, "Enter").screen;
     expect(wordsOf(page)).toMatch(
       new RegExp(
-        `${working.name.replace(".", "\\.")} waiting .*Its job .*❯ Write to it Stop it asks you first Back Up and Down choose · Enter chooses · Esc back`,
+        `${working.name.replace(".", "\\.")} waiting .*Its job .*❯ Write to it Stop it asks you first Back Up and Down move · Enter chooses · Esc back`,
         "u",
       ),
     );
