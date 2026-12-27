@@ -237,7 +237,7 @@ const newStep = (before: string): Step => ({
   hasText: false,
 });
 
-function stepsOf(line: string): Step[] | undefined {
+export function stepsOf(line: string): Step[] | undefined {
   const { tokens, anomalies, unread, differs, spans } = lexShellLine(line);
   if (anomalies.length > 0 || unread || differs) return undefined;
   const steps: Step[] = [newStep(";")];
@@ -394,8 +394,8 @@ const wordsOfStep = (commands: readonly Command[]): string =>
 
 // Which commands of a line are git's -------------------------------------------------------------------------------
 
-const GIT = /^(?:(?:\/usr(?:\/local)?|\/opt\/homebrew)?\/bin\/)?git(?:\.exe)?$/;
-const SHELL = /^(?:ba|z)?sh(?:\.exe)?$/;
+export const GIT = /^(?:(?:\/usr(?:\/local)?|\/opt\/homebrew)?\/bin\/)?git(?:\.exe)?$/;
+export const SHELL = /^(?:ba|z)?sh(?:\.exe)?$/;
 /** Programs that write no file, whatever their words are. */
 const ONLY_PRINTS = /^(?:\[|cat|echo|false|grep|head|ls|printf|pwd|sleep|tail|test|true|wc|:)$/;
 const ONLY_SPEAKS = /^(?:echo|false|printf|pwd|sleep|true|:)$/;
@@ -410,7 +410,7 @@ const MOST_STEPS = 24;
 const isThere = (place: string): boolean => !isOnThisComputer(place) || existsSync(place);
 
 /** The repository a command in `dir` works in, up to `root`. */
-function repositoryOf(root: string, dir: string): string | undefined {
+export function repositoryOf(root: string, dir: string): string | undefined {
   if (!isOnThisComputer(dir)) return dir;
   for (let at = dir; ; at = path.dirname(at)) {
     if (isThere(path.join(at, ".git"))) return at;
@@ -727,7 +727,7 @@ const sourceOf = (step: Step, argv: readonly string[]): string =>
   (argv[2] ?? "").slice(...(step.source ?? [0, 0])).trim();
 
 /** The folder after `cd X`; undefined for another step, null when nobody can say where the line goes. */
-function folderAfter(step: Step, dir: string, top: string): string | null | undefined {
+export function folderAfter(step: Step, dir: string, top: string): string | null | undefined {
   const [command, ...more] = step.commands;
   const [cd, to, ...rest] = command!.words;
   if (cd?.text !== "cd") return undefined;
@@ -817,7 +817,7 @@ const INCLUDES = /\[\s*include(?:if)?\b/i;
  * Whether something in `.git` leads git to another computer, by what stands there. Asked before anything in there is read. On Windows an
  * included file and another store of objects count as well: each can name others, and nobody reads them here.
  */
-const leadsToAnotherComputer = ({ own, common }: GitStore, top: string): boolean =>
+export const leadsToAnotherComputer = ({ own, common }: GitStore, top: string): boolean =>
   repositoryLeadsAway(top, undefined, process.platform === "win32") ||
   leadsAway(own) ||
   (common !== own && leadsAway(common));
@@ -855,7 +855,7 @@ function isFolder(target: string): boolean {
     return false;
   }
 }
-function real(target: string): string | undefined {
+export function real(target: string): string | undefined {
   if (!isOnThisComputer(target)) return undefined;
   try {
     const found = realpathSync(target);
@@ -946,7 +946,7 @@ function askGit(
   return good.includes(asked.status ?? -1) ? asked.stdout : undefined;
 }
 
-interface Setting {
+export interface Setting {
   readonly key: string;
   readonly value: string;
   /** It stands in the repository, and not in the settings of the person or the computer. */
@@ -954,7 +954,7 @@ interface Setting {
   /** It is one for this worktree alone. */
   readonly isOfWorktree: boolean;
 }
-function settingsOf(root: string): readonly Setting[] | undefined {
+export function settingsOf(root: string): readonly Setting[] | undefined {
   const said = ask(root, "config", "--list", "--show-scope", "-z");
   if (said === undefined) return undefined;
   const fields = said.split("\0");
@@ -1741,6 +1741,34 @@ function lookAt(
     says: [...(found.says ?? []), ...orders],
     ...(way === "aside" ? { aside: found.files } : {}),
   };
+}
+/** Settings with which git signs every commit or tag. */
+const SIGNS: Readonly<Record<string, RegExp>> = {
+  "git commit": /^commit\.gpgsign$/,
+  "git tag": /^tag\.(?:gpgsign|forcesignannotated)$/,
+};
+const IS_OFF = /^(?:false|no|off|0)$/i;
+/** Settings that git takes only on a branch of this name. */
+const ON_ONE_BRANCH = "includeif.onbranch:";
+/**
+ * Whether git signs what one of the commands `names` makes, by its settings. Of each setting the last one counts. `isOnNewBranch`: the
+ * line goes to another branch first, and nobody asked git what holds there.
+ */
+export function signsBySetting(
+  names: readonly (string | undefined)[],
+  settings: readonly Setting[],
+  isOnNewBranch: boolean,
+): boolean {
+  const own = names.flatMap((name) => (name === undefined ? [] : (SIGNS[name] ?? [])));
+  if (own.length === 0) return false;
+  const last = new Map(settings.map(({ key, value }) => [key, value]));
+  return (
+    [...last].some(
+      ([key, value]) =>
+        !regExpTest(IS_OFF, value) && own.some((setting) => regExpTest(setting, key)),
+    ) ||
+    (isOnNewBranch && settings.some(({ key }) => key.startsWith(ON_ONE_BRANCH)))
+  );
 }
 /** `git mv a.txt sub`: what is moved, and the last word of it. `made`: folders that the line has made before. */
 function movesOf(

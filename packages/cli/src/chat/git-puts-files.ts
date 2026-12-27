@@ -15,6 +15,7 @@ import {
 import { isLoadedAlone, moveTarget, objectionToMove, objectionToName } from "./yes-kinds.js";
 
 const NOT_READ = "Omega cannot read which files this changes";
+const OTHER_ENDING = "the file would get another ending";
 /** So many files of a moved folder are looked at by their names. */
 const MOST_FILES = 2_000;
 
@@ -41,9 +42,11 @@ function objectionToPut(folder: OpenFolder, put: string): string | undefined {
   if (from === null) return to === "." ? NOT_READ : objectionToFile(folder, to);
   const source = path.resolve(folder.root, from);
   // The line makes this folder first. Where that fails, the file would get the name of the folder.
+  const ending = path.extname(to.slice(0, -1));
   if (to.endsWith("/") && !isFolder(path.resolve(folder.root, to)))
     return (
       objectionToFile(folder, to.slice(0, -1)) ??
+      (ending === "" || ending === path.extname(from) ? undefined : OTHER_ENDING) ??
       objectionToPut(folder, JSON.stringify([from, `${to}${path.basename(from)}`]))
     );
   return isFolder(source) && placeOnDisk(source) === source

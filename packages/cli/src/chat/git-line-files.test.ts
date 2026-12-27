@@ -164,6 +164,7 @@ describe("a line with git commands in it", () => {
     "mkdir -p node_modules/x && git mv src/a.txt node_modules/x",
     "false && mkdir GNUmakefile; git mv src/a.txt GNUmakefile",
     "git mv src/a.txt GNUmakefile && mkdir GNUmakefile",
+    "true || mkdir run2.sh; git mv src/a.txt run2.sh",
     "mkdir -p docs && git mv tool docs/",
   ])("asks about %s after a yes for git commands", { timeout: 60_000 }, async (line) => {
     expect(await said(line)).not.toBe("runs");

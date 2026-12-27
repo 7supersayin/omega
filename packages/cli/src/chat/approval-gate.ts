@@ -1456,7 +1456,7 @@ async function approveTerminalCommand(
   const zshDivergence = spawn === undefined ? undefined : zshCommandLineDivergence([spawn.command, ...(spawn.args ?? [])]);
   // `npm install` that brings what the lock file names is rated like `npm ci`, in a trusted folder where commands are held.
   const asLockFileSays = (line: string): string | undefined => trustAllowsAutoApprovals?.() === true && chatShellConfined(held) ? asLocked(openFolder(sandboxScopeFromSandbox(sandbox) ?? "."), line, cwd, commandAnswers?.facts.knownSince) : undefined;
-  const { git, others } = readGitWork(inspection, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io)), found = git === undefined && trustAllowsAutoApprovals?.() === true ? await extractionsOfCall(sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), options.shellEvaluatesCommand === true ? command : answerLine, cwd) : undefined, extractions = personAnswers(io, isTty) ? askedAbout(found) : undefined, judged = git?.outline ?? ratedWithout(extractions) ?? dryClean(command) ?? asLockFileSays(command) ?? command, unresolved = others[0]
+  const { git, others } = readGitWork(inspection, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), personAnswers(io, isTty) ? besideTheFolder(request, sandbox, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), command) : undefined), found = git === undefined && trustAllowsAutoApprovals?.() === true ? await extractionsOfCall(sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), options.shellEvaluatesCommand === true ? command : answerLine, cwd) : undefined, extractions = personAnswers(io, isTty) ? askedAbout(found) : undefined, judged = git?.outline ?? ratedWithout(extractions) ?? dryClean(command) ?? asLockFileSays(command) ?? command, unresolved = others[0]
     ?? (zshDivergence !== undefined ? { factor: "unresolvable_shell_construct" as const, detail: zshDivergence } : undefined);
   // A program that an option of git names (`git clone --upload-pack=…`), as the sandbox's guard reads it.
   const gitStarts = (inspection?.unresolved ?? []).flatMap((entry) => entry.detail.startsWith("git starts ") ? [entry.detail] : []);
@@ -1645,7 +1645,7 @@ async function approveTerminalCommand(
   };
   const { approved, cause } = await requestChatConfirmationOutcome(ioWithSandboxScope(io, sandbox), isTty, confirmRequest);
   // What the person changed while the card was open can be lost too: then they read a new card.
-  if (approved && git !== undefined && saysMore(git, readGitWork(await inspectBeforeApproval(sandbox, request), sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io)).git)) return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers, durableApprovalRules, directoryTrustAllowsAutoApprovals, options);
+  if (approved && git !== undefined && saysMore(git, readGitWork(await inspectBeforeApproval(sandbox, request), sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), besideTheFolder(request, sandbox, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), command)).git)) return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers, durableApprovalRules, directoryTrustAllowsAutoApprovals, options);
   // Words in place of a yes are a new order: only this line stays refused, not everything of its kind.
   if (answer !== undefined && !approved && cause === "denied") {
     const words = secondLook.getStore()?.words, { line } = answer.no;
@@ -4076,7 +4076,7 @@ function refuseTooLongCommand(request: ToolApprovalRequest, builtIn: string, san
 }
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { whyWithoutTrust, SAVED_ANSWER_NEEDS_TRUST, withWordsOfPerson } from "./approval-decline-copy.js"; import { aboutRefusedFiles, heldAfterARefusedWrite, isAboutRefusedFiles, namesRefusedFile, type TrustOrRefusal } from "./declined-write-gate.js";
-import { type AllowedByPerson, goesOutInWords, withoutAnswers, wordToAskAbout } from "./goes-out.js"; import { asLocked, bringsPrograms } from "./brought-programs.js"; import { answerToCommand, asksForLine, onlyRunsTheProject, SAME_COMMAND } from "./command-yes.js"; import { dryClean, lookFor } from "./git-work-card.js"; import { type Extractions, extractionsOfCall, ratedWithout } from "./written-over.js"; import { HELD } from "./held-kinds.js"; import { allSaid, answerForGitWork, canLoseWork, factorOfGitWork, ratingBesideGit, readGitWork, saysMore } from "./git-work-card.js";
+import { gitBelow } from "@omega/core"; import { type AllowedByPerson, goesOutInWords, withoutAnswers, wordToAskAbout } from "./goes-out.js"; import { asLocked, bringsPrograms } from "./brought-programs.js"; import { answerToCommand, asksForLine, onlyRunsTheProject, SAME_COMMAND } from "./command-yes.js"; import { dryClean, lookFor } from "./git-work-card.js"; import { type Extractions, extractionsOfCall, ratedWithout } from "./written-over.js"; import { HELD } from "./held-kinds.js"; import { allSaid, answerForGitWork, canLoseWork, factorOfGitWork, ratingBesideGit, readGitWork, saysMore } from "./git-work-card.js";
 import { answerToEdit, answerToMoves, isOwnFileMove, type EditAnswer, type EditAnswers, type MoveCall } from "./edit-yes.js"; import { saidWithOthers, severalNewFiles, type SeveralNewFiles } from "./several-new-files.js"; import { outsideFolderRefusal, realFolder } from "./outside-folder-refusal.js"; import { outsideChange, type OutsideChange } from "./outside-file-yes.js";
 import { browserAsksLikeFetch, answerToWeb, type WebAnswer } from "./web-yes.js"; import { isShellBracket, LONGEST_RATED_LINE, lineOfShell } from "./line-of-shell.js";
 import { bringsOutsideText } from "./settled-lane-results.js"; import { refuseTooManyWords } from "./too-many-words.js";
@@ -4114,6 +4114,12 @@ export function changedSpawn(spawn: SandboxRunCommand, line: string, changes: re
 function placeBehindCd(line: string, cwd: string | undefined, root: string | undefined): string | undefined {
   const folder = root === undefined || !line.includes("cd") ? undefined : openFolder(root);
   return folder === undefined ? undefined : outsideBehindCd(folder, line, cwd);
+}
+
+/** What the git commands of a line say that work in another repository than the one of the open folder. */
+function besideTheFolder(request: ToolApprovalRequest, sandbox: LocalSandbox, root: string | undefined, line: string): { readonly says: readonly string[]; readonly line: string } | undefined {
+  const spawn = root === undefined || !/\bgit\b/.test(line) ? undefined : sandboxSpawnForRequest(request, sandbox);
+  return spawn === undefined || root === undefined ? undefined : { says: gitBelow([spawn.command, ...(spawn.args ?? [])], root, path.resolve(root, spawn.cwd ?? ".")), line };
 }
 
 /** What the card of an edit, a new file or a rename offers for the rest of the chat. */

@@ -57,11 +57,12 @@ const findsNothing = ({ says, leaves, outline, beside }: GitWorkOnCard): boolean
 
 /**
  * The entries about git commands, and the others: what the sandbox could not read. `root`: the open folder, for the places where git
- * puts files.
+ * puts files. `below`: what git commands in other repositories say, and the line, which the sandbox runs like any other.
  */
 export function readGitWork(
   inspection: Inspection,
   root?: string,
+  below?: { readonly says: readonly string[]; readonly line: string },
 ): {
   readonly git?: GitWorkOnCard;
   readonly others: readonly Entry[];
@@ -70,7 +71,11 @@ export function readGitWork(
   const texts = (start: string): string[] =>
     all.flatMap(({ detail }) => (detail.startsWith(start) ? [detail.slice(start.length)] : []));
   const [commands] = texts(CHANGES);
-  if (commands === undefined) return { others: all };
+  if (commands === undefined) {
+    if (below === undefined || below.says.length === 0) return { others: all };
+    const own = { commands: ["git"], says: below.says, leaves: [] };
+    return { git: { ...own, outline: below.line, beside: below.line }, others: all };
+  }
   const isGits = ({ detail }: Entry): boolean =>
     [CHANGES, SAYS, LEAVES, OUTLINE, BESIDE, PUTS].some((start) => detail.startsWith(start));
   const git = {
