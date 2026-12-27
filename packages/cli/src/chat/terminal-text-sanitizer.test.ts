@@ -85,6 +85,11 @@ describe("replaceControlCharsWithSpaces (shared notifier core)", () => {
 
     expect(replaceControlCharsWithSpaces(unsafe)).toBe(" ".repeat(unsafe.length));
   });
+
+  it("neutralizes zero-width characters (ZWSP/ZWNJ/ZWJ/BOM) in OSC payloads", () => {
+    const zw = "\u200b\u200c\u200d\ufeff";
+    expect(replaceControlCharsWithSpaces(`physics${zw}`)).toBe("physics    ");
+  });
 });
 
 describe("stringifyTerminalSafeJson", () => {

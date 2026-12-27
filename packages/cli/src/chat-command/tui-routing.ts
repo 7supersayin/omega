@@ -23,7 +23,8 @@ export function shouldRouteToChatTui(
   if (hasFlag(args, "--tui")) {
     return true;
   }
-  const tuiOptOut = hasFlag(args, "--classic") || hasFlag(args, "--no-tui");
+  const dumbTerm = (io.env ?? process.env).TERM?.trim().toLowerCase() === "dumb";
+  const tuiOptOut = hasFlag(args, "--classic") || hasFlag(args, "--no-tui") || dumbTerm;
   return (
     !tuiOptOut &&
     !hasFlag(args, "--json") &&

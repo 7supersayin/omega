@@ -71,8 +71,8 @@ const TERMINAL_UNSAFE_TEXT_PATTERN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u
 /** Quick guard so clean text (the overwhelmingly common case) costs one regex test and no rewrite. */
 const NEEDS_SANITIZING_PATTERN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u;
 
-/** OSC payloads are single-line and must not contain any control, bidi, or Unicode line separator. */
-const OSC_PAYLOAD_UNSAFE_PATTERN = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
+/** OSC payloads are single-line and must not contain any control, bidi, zero-width format, or Unicode line separator. */
+const OSC_PAYLOAD_UNSAFE_PATTERN = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/gu;
 
 /** Characters JSON.stringify leaves literal but which can affect a terminal or reorder displayed JSON. */
 const JSON_TERMINAL_UNSAFE_PATTERN = /[\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
@@ -103,8 +103,9 @@ export function replaceControlCharsWithSpaces(text: string): string {
  */
 export function plainNameText(name: string): string {
   const clean = sanitizeExternalTerminalText(name);
-  if (clean === name && !name.includes("\n") && !name.includes("\t")) return name;
-  return replaceControlCharsWithSpaces(clean).trim() || "?";
+  const flat = replaceControlCharsWithSpaces(clean);
+  if (flat === name) return name;
+  return flat.trim() || "?";
 }
 
 /**

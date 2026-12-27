@@ -38,6 +38,9 @@ describe("chat-command components", () => {
     expect(shouldRouteToChatTui(["--classic"], {}, true)).toBe(false);
     expect(shouldRouteToChatTui(["--json"], {}, true)).toBe(false);
     expect(shouldRouteToChatTui([], { stdout }, true)).toBe(false);
+    expect(shouldRouteToChatTui([], { env: { TERM: "dumb" } }, true)).toBe(false);
+    expect(shouldRouteToChatTui([], { env: { TERM: "DUMB" } }, true)).toBe(false);
+    expect(shouldRouteToChatTui(["--tui"], { env: { TERM: "dumb" } }, true)).toBe(true);
   });
 });
 
