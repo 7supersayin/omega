@@ -358,7 +358,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     landing.current = undefined;
   };
   const goToOwnMessage = (direction: "up" | "down"): void => {
-    wheelRef.current?.forget();
+    wheelRef.current?.settle();
     scroll.toOwnMessage(direction);
     endLanding();
     if (outside.current.motion === "full")
@@ -389,7 +389,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     ownMessage: () => (ownMessage() === undefined ? undefined : windowRows().top),
     below: newerRow,
     goToOwnMessage: () => goToOwnMessage("up"),
-    goToEnd: () => { wheelRef.current?.forget(); scroll.toEnd(); drawSoon(); },
+    goToEnd: () => { wheelRef.current?.settle(); scroll.toEnd(); drawSoon(); },
     bar: () => paintedBar.current,
     goToPart: (part) => { scroll.toPart(part); drawSoon(); },
   }));
@@ -518,7 +518,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     scrollBy: (rows) => { scroll.scrollBy(rows); drawSoon(); },
     wheelBy: (rows) => { wheel.add(rows); },
     page: (direction) => {
-      wheel.forget();
+      wheel.settle();
       // The own message and the empty row below it, at the newest line also the rows that the name of Omega took; and the empty row above the newer lines.
       const hasRoom = scroll.rows >= APART_FROM_ROWS;
       const above = isRead || scroll.rows < OWN_MESSAGE_FROM_ROWS ? 0 : Math.max(coveredRows(), 1 + (hasRoom && pictureRows.current >= AIR_BELOW_OWN_FROM ? 1 : 0));
@@ -527,7 +527,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     },
     toOwnMessage: goToOwnMessage,
     clicked: (event) => { wheel.give(); const isOurs = rows.mouse(event); if (isOurs) selection.clear(); return isOurs; },
-    toLatest: () => { wheel.forget(); scroll.toEnd(); drawSoon(); },
+    toLatest: () => { wheel.settle(); scroll.toEnd(); drawSoon(); },
     drawn: (id = RUNNING_ANSWER) => { const box = boxOf(id); return box === undefined ? undefined : withoutMargin(forTerminal(drawNode(box)), marginOf(outside.current.columns)); },
     find,
     selection,

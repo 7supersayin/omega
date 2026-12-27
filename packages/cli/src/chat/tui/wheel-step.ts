@@ -32,11 +32,90 @@ export function rowsOfReport(
 /** Reports that come within one picture are one movement (ms). */
 const PICTURE_MS = 16;
 
+/** Fingers that rest this long have ended their swipe, also the part of it that runs on without them (ms). */
+const SWIPE_ENDS_MS = 200;
+/** Reports this close were read together: Omega was busy, and they share the wait (ms). */
+const ONE_READ_MS = 4;
+/** A swipe that runs on only gets slower. Where so many reports come so much quicker than as many did before, the fingers have begun anew. */
+const NEW_SWIPE = { reports: 4, quicker: 2 } as const;
+/** Quicker than this one report each is no rest, only a terminal that sends them in heaps (ms). */
+const REST_EACH_MS = 20;
+
+/** So often it is looked at whether Omega itself stood still: a wait of its own is no rest of the fingers (ms). */
+const LOOK_MS = 10;
+
+type Report = { readonly at: number; readonly isUp: boolean };
+
+/** What still comes of a swipe when a key has set the place. */
+class RunOut {
+  private slowest = 0;
+  private read = { at: -Infinity, wait: 0, reports: 0 };
+  private reads: (typeof this.read)[] = [];
+  private lookedAt: number;
+  /** For so long Omega stood still since the last report. */
+  private stood = 0;
+  private isOver = false;
+  private readonly timer: ReturnType<typeof setInterval>;
+
+  constructor(
+    private last: Report,
+    private readonly now: () => number,
+  ) {
+    this.lookedAt = now();
+    this.timer = setInterval(() => this.look(), LOOK_MS);
+    this.timer.unref();
+  }
+
+  end(): void {
+    this.isOver = true;
+    clearInterval(this.timer);
+  }
+
+  /** Whether this report still belongs to that swipe. */
+  goesOn(report: Report): boolean {
+    const at = this.look();
+    if (report.isUp !== this.last.isUp || this.isOver) return false;
+    const wait = at - this.last.at;
+    if (at - this.read.at <= ONE_READ_MS) this.read.reports += 1;
+    else {
+      this.slowest = Math.max(this.slowest, this.each() ?? 0);
+      this.read = { at, wait, reports: 1 };
+      const saysNothing = this.stood * 2 > wait;
+      this.reads = saysNothing ? [] : [...this.reads.slice(1 - NEW_SWIPE.reports), this.read];
+    }
+    [this.last, this.stood] = [report, 0];
+    const each = this.each() ?? Infinity;
+    return this.slowest < REST_EACH_MS || each * NEW_SWIPE.quicker >= this.slowest;
+  }
+
+  private look(): number {
+    const at = this.now();
+    if (this.isOver) return at;
+    this.stood += Math.max(0, at - this.lookedAt - LOOK_MS);
+    this.lookedAt = at;
+    if (at - this.last.at - this.stood >= SWIPE_ENDS_MS) this.end();
+    return at;
+  }
+
+  /** The time for one of the newest reports, once there are enough of them. */
+  private each(): number | undefined {
+    let [ms, reports] = [0, 0];
+    for (const read of [...this.reads].reverse()) {
+      ms += read.wait;
+      reports += read.reports;
+      if (reports >= NEW_SWIPE.reports) return ms / reports;
+    }
+    return undefined;
+  }
+}
+
 /** Adds up the rows for one picture, up and down together. The first ones go at once, and nothing is kept for later than the next picture. */
 export class WheelRows {
   private gathered = 0;
   private givenAt = -Infinity;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private last: Report | undefined;
+  private runOut: RunOut | undefined;
 
   constructor(
     /** Positive toward older messages. */
@@ -48,6 +127,10 @@ export class WheelRows {
 
   /** Positive toward older messages. */
   add(rows: number): void {
+    this.last = { at: this.now(), isUp: rows > 0 };
+    if (this.runOut?.goesOn(this.last) === true) return;
+    this.runOut?.end();
+    this.runOut = undefined;
     this.gathered += rows;
     const wait = this.givenAt + PICTURE_MS - this.now();
     if (wait <= 0) this.give();
@@ -64,7 +147,16 @@ export class WheelRows {
     this.scroll(rows);
   }
 
-  /** Somebody goes elsewhere. */
+  /** A key has set the place: what the swipe before it still sends moves nothing any more. */
+  settle(): void {
+    this.forget();
+    this.runOut?.end();
+    const { last } = this;
+    const isRunning = last !== undefined && this.now() - last.at < SWIPE_ENDS_MS;
+    this.runOut = isRunning ? new RunOut(last, this.now) : undefined;
+  }
+
+  /** Nothing of what is gathered is wanted any more. */
   forget(): void {
     clearTimeout(this.timer);
     [this.timer, this.gathered] = [undefined, 0];

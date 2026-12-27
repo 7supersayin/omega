@@ -101,3 +101,138 @@ describe("the rows for one picture", () => {
     expect(given).toEqual([1]);
   });
 });
+
+describe("a swipe that still runs when a key sets the place", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  /** The rows that the chat goes, and what sends reports with a pause behind each. */
+  const chat = () => {
+    let [now, rows] = [1000, 0];
+    const wheel = new WheelRows(
+      (moved) => void (rows += moved),
+      () => 40,
+      () => now,
+    );
+    const pass = (ms: number): void => {
+      for (let i = 0; i < ms; i += 1) {
+        now += 1;
+        vi.advanceTimersByTime(1);
+      }
+    };
+    /** Omega does something else, and nothing is looked at. */
+    const isBusy = (ms: number): void => void (now += ms);
+    const swipe = (gaps: readonly number[], moved = 1): void => {
+      for (const gap of gaps) {
+        wheel.add(moved);
+        pass(gap);
+      }
+    };
+    /** What moved since it was last asked, with all that was still to come. */
+    const went = (): number => {
+      pass(20);
+      const all = rows;
+      rows = 0;
+      return all;
+    };
+    return { wheel, pass, isBusy, swipe, went };
+  };
+  const times = (count: number, gap: number): number[] => Array.from({ length: count }, () => gap);
+  /** The fingers are up, and what comes gets slower and slower. */
+  const runOut = [
+    ...times(6, 10),
+    11,
+    12,
+    13,
+    14,
+    16,
+    17,
+    21,
+    24,
+    27,
+    33,
+    41,
+    50,
+    66,
+    84,
+    120,
+    170,
+  ];
+
+  it("moves nothing any more, however long it runs on", () => {
+    const { wheel, swipe, went } = chat();
+    swipe(times(30, 10));
+    expect(went()).toBe(30);
+    swipe(times(30, 10));
+    wheel.settle();
+    went();
+    swipe(runOut);
+    expect(went()).toBe(0);
+  });
+
+  it("moves nothing either when Omega was busy meanwhile, whether the reports waited together or not", () => {
+    for (const busy of [30, 70, 150, 400])
+      for (const gap of [10, 40])
+        for (const waited of [0, Math.floor(busy / gap)]) {
+          const { wheel, isBusy, swipe, went } = chat();
+          swipe(times(30, 10));
+          wheel.settle();
+          went();
+          swipe(times(5, gap));
+          isBusy(busy);
+          swipe([...times(waited, 0), ...times(20, gap)]);
+          expect(went(), `${busy} ms, then ${waited} at once, one each ${gap} ms`).toBe(0);
+        }
+  });
+
+  it("is over when the fingers rest", () => {
+    for (const rest of [200, 215, 5000]) {
+      const { wheel, pass, swipe, went } = chat();
+      swipe(times(30, 10));
+      wheel.settle();
+      went();
+      swipe(times(20, 10));
+      pass(rest - 10);
+      swipe(times(5, 17));
+      expect(went(), `${rest} ms`).toBe(5);
+    }
+  });
+
+  it("is over with the first report in the other direction", () => {
+    const { wheel, swipe, went } = chat();
+    swipe(times(30, 10));
+    wheel.settle();
+    went();
+    swipe(times(4, 10), -1);
+    expect(went()).toBe(-4);
+    swipe(times(4, 10));
+    expect(went()).toBe(4);
+  });
+
+  it("does not hold a swipe that begins after a key that nothing ran before", () => {
+    for (const before of [0, 1]) {
+      const { wheel, pass, swipe, went } = chat();
+      swipe(times(before, 10));
+      pass(200);
+      went();
+      wheel.settle();
+      swipe(times(5, 17));
+      expect(went()).toBe(5);
+    }
+  });
+
+  it("holds a new swipe that follows at once for a few reports, not for the whole of it", () => {
+    for (const rest of [90, 120, 180])
+      for (const gap of [8, 17]) {
+        const { wheel, swipe, went } = chat();
+        swipe(times(30, 10));
+        wheel.settle();
+        went();
+        swipe([...times(9, 12), rest]);
+        const count = Math.ceil(200 / gap);
+        swipe(times(count, gap));
+        expect(went(), `${rest} ms of rest, then one each ${gap} ms`).toBeGreaterThanOrEqual(
+          count - 5,
+        );
+      }
+  });
+});

@@ -1070,7 +1070,8 @@ describe("--fullscreen settled transcript (F35)", () => {
       const before = box();
       for (const wait of [1, 15, 60]) for (let cut = 1; cut < report.length; cut += 1) {
         for (const piece of [report.slice(0, cut), report.slice(cut)]) { harness.stdin.type(piece); await pause(wait); }
-        await pause(20);
+        // An escape sign that comes alone so long before the rest is a key: it goes to the newest line, and that holds until the wheel rests.
+        await pause(cut === 1 && wait === 60 ? 220 : 20);
         expect(box().replace(/ · Down: more/u, ""), `cut behind ${JSON.stringify(report.slice(0, cut))}, ${wait} ms`).toBe(before.replace(/ · Down: more/u, ""));
       }
       expect(screen(harness.terminal).join("\n")).not.toContain("point 199");
@@ -1097,6 +1098,27 @@ describe("--fullscreen settled transcript (F35)", () => {
       await vi.waitFor(() => expect(screen(harness.terminal).join("\n")).toContain("point 199"));
       await pause(100);
       expect(screen(harness.terminal).join("\n")).toContain("point 199");
+    });
+
+    it.each([["End", `${ESC}[F`], ["Esc", ESC], ["a message that is sent", "\r"], ["Enter in the empty box", "\r"]])("%s in the middle of a swipe goes to the newest line, and what the swipe still sends moves nothing", async (what, key) => {
+      const lines = Array.from({ length: 200 }, (_, i) => `- point ${i}`).join("\n");
+      const harness = await answered([], lines, 30, "point 199");
+      const text = (): string => screen(harness.terminal).join("\n");
+      const swipe = async (count: number, gap: number): Promise<void> => { for (let at = 0; at < count; at += 1) { harness.stdin.type(mouse(64, 10, 5)); await pause(gap); } };
+      if (what.startsWith("a message")) { harness.stdin.type("next one"); await pause(60); }
+      await swipe(20, 8);
+      await vi.waitFor(() => expect(text()).not.toContain("point 199"));
+      harness.stdin.type(key);
+      await pause(8);
+      await swipe(20, 8);
+      for (const gap of [12, 16, 22, 30, 40]) await swipe(3, gap);
+      await pause(120);
+      expect(text()).toContain("point 199");
+      expect(text()).not.toMatch(/lines? below/u);
+      expect(harness.submitted).toEqual(what.startsWith("a message") ? ["next one"] : []);
+      await pause(200);
+      await swipe(5, 17);
+      await vi.waitFor(() => expect(text(), "a new swipe moves the chat again").not.toContain("point 199"));
     });
 
     it("while Omega asks, the wheel moves the chat, marking works there, and nothing of it answers the card", async () => {
