@@ -12,6 +12,7 @@ import {
 import { ownField } from "../own-fields.js";
 import {
   howManyAtOnce,
+  MOST_AT_ONCE,
   USUAL_AT_ONCE,
   type AtOnce,
   type TeamToSeat,
@@ -91,8 +92,13 @@ export function schemaOfParts(
       atOnce: {
         type: "integer",
         minimum: 1,
+        description: `The number of agents that the person named (200 for "use 200 agents"); up to ${MOST_AT_ONCE} of them then work at the same time. Without one leave it out.`,
+      },
+      name: {
+        type: "string",
+        maxLength: 60,
         description:
-          'How many agents work at the same time. The number the person named (200 for "use 200 agents"); without one leave it out.',
+          'Two or three words for what this team does, such as "checkout" or "twelve languages": the person sees it as its name.',
       },
     },
   };
@@ -257,7 +263,7 @@ export const MANY_AGENTS_IN_WORDS =
   "When the person asks for a number of agents, for as many as possible, for a swarm, " +
   "or names the things to look at, name one part for each agent in `children`. Only `goal` is needed, one short line; what all of " +
   "them have to know stands once in `task`. " +
-  `Each part gets an agent of its own. ${USUAL_AT_ONCE} work at the same time, or \`atOnce\`: the number the person named. The next ones begin as places ` +
+  `Each part gets an agent of its own. ${USUAL_AT_ONCE} work at the same time, up to ${MOST_AT_ONCE} with \`atOnce\`: the number the person named. The next ones begin as places ` +
   `get free. ${THEY_READ}When the work has ` +
   "fewer real parts than agents were asked for, name the parts it has and tell the person the number. Small work, and steps that wait " +
   "for each other, you do yourself. Without `children` two to five parts are thought up first, which takes longer. The " +

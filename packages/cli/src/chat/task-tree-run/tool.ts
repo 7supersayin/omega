@@ -58,7 +58,7 @@ export function createTaskTreeRunTool(
         },
         nodeId: { type: "string", description: "Optional node id matching the selected route: direct for direct coordinator nodes, elastic/society for society nodes." },
         maxMembers: { type: "number", description: "How many members the team of one step may have. No limit: ask for as many as the step has parts. When not set, 6." },
-        maxConcurrent: { type: "number", description: "How many of that team's agents work at the same time: 32 unless set, or the number the person named." },
+        maxConcurrent: { type: "number", description: AGENTS_AT_ONCE },
         depth: { type: "number", description: "Optional delegated-society recursion depth, up to delegate_to_society's own limit." },
         roles: {
           type: "array",
@@ -124,3 +124,4 @@ export function createTaskTreeRunTool(
 // Imported last (imports are hoisted), so the lines above keep their numbers (docs cite them).
 import { insteadOfAPlan } from "../many-agents-wish.js";
 import { STARTS_AGENTS } from "../tool-surface.js";
+import { AGENTS_AT_ONCE } from "../task-tree-elastic/input.js";

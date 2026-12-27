@@ -953,7 +953,7 @@
     },
     "OMEGA_SOCIETY_FAN_OUT_CONCURRENCY": {
       "group": "Chat and the terminal CLI",
-      "description": "How many society members the interactive chat runs at once, whatever is asked for. An integer of at least 1, up to 1,000; unset, the chat runs 32, or as many as you ask for. Any other value is a configuration error, not a silent clamp (`packages/cli/src/society/how-many-at-once.ts:46-61`). For `omega society run` and core it is an integer from 1 to 32 (`packages/core/src/fan-out-limits.ts:92`)."
+      "description": "How many society members the interactive chat runs at once, whatever is asked for. An integer of at least 1, up to 32; unset, the chat runs 16, or up to 32 when you ask for more. Any other value is a configuration error, not a silent clamp (`packages/cli/src/society/how-many-at-once.ts:47-62`). For `omega society run` and core it is an integer from 1 to 32 (`packages/core/src/fan-out-limits.ts:92`)."
     },
     "OMEGA_SOCIETY_SHARE_TOOLS": {
       "group": "Chat and the terminal CLI",

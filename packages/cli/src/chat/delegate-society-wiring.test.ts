@@ -283,13 +283,13 @@ describe("cooperative delegate_to_society wiring", () => {
     expect(String(after["mergedArtifact"])).toContain("MEMBER-RAN");
   });
 
-  it("starts with the width that was set, up to 1,000, and fails closed on one that is none", () => {
+  it("starts with the width that was set, up to 32, and fails closed on one that is none", () => {
     // Before a call names its parts the tool has core's default. A width that was set holds; an invalid one is a loud
     // error naming the knob, never a silent clamp.
     expect(resolveDelegateSocietyMaxConcurrentSubtasks({})).toBe(4);
     expect(resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "1" })).toBe(1);
     expect(resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "16" })).toBe(16);
-    expect(resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "200" })).toBe(200);
+    expect(resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "200" })).toBe(32);
     expect(() => resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "0" }))
       .toThrowError(/OMEGA_SOCIETY_FAN_OUT_CONCURRENCY/u);
     expect(() => resolveDelegateSocietyMaxConcurrentSubtasks({ OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "wide" }))

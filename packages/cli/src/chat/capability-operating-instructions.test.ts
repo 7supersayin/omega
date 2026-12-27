@@ -408,10 +408,10 @@ describe("capability operating instructions", () => {
       expect(text).toContain("call `delegate_to_society` once, with one entry in `children` for each agent, as many as they named");
       expect(text).toContain("`run_task_tree` is not the way for this: its plan has 2 to 8 steps");
       expect(text).toContain("The number of agents has no fixed limit, several thousand are fine.");
-      expect(text).toContain(`${usuallyAtOnce({}).atOnce} work at the same time, more when the person asks for more (up to 1,000), fewer under a cost limit;`);
+      expect(text).toContain(`${usuallyAtOnce({}).atOnce} work at the same time, more when the person asks for more (up to 32), fewer under a cost limit;`);
     }
-    vi.stubEnv(OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV, "200");
-    expect(chatCapabilityOperatingInstructions(AGENT_TOOLS.map(tool))).toContain("200 work at the same time, as set before the start;");
+    vi.stubEnv(OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV, "24");
+    expect(chatCapabilityOperatingInstructions(AGENT_TOOLS.map(tool))).toContain("24 work at the same time, as set before the start;");
     vi.unstubAllEnvs();
     // The prompt of a script does without them.
     expect(chatCapabilityOperatingInstructions(base, { deferredToolNames: AGENT_TOOLS, agentFacts: false })).not.toContain("# Agents");

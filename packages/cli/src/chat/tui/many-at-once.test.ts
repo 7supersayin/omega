@@ -102,8 +102,10 @@ class Counting implements ModelProvider {
   }
 }
 
+/** The person asked for as many as there are files. */
 const files = (count: number): JsonObject => ({
   task: "Look at the files",
+  atOnce: count,
   children: Array.from({ length: count }, (_, i) => ({
     id: `file-${i}`,
     goal: `Look at src/file-${i}.ts`,
@@ -203,7 +205,10 @@ describe("helpers at the same time in the full-screen chat", () => {
   }, 120_000);
 
   it("asks a model on this computer for four answers at a time", async () => {
-    const provider = new Counting(() => files(12));
+    const provider = new Counting(() => {
+      const { atOnce: _notAsked, ...call } = files(12);
+      return call;
+    });
     const local = withLocalServerPatience(provider, {
       model: MODEL,
       baseUrl: "http://127.0.0.1:11434/v1",

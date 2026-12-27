@@ -35,8 +35,8 @@ export function parseTaskTreeElasticInput(rawInput: JsonValue | undefined): Pars
 }
 
 /**
- * How many members of a step's team work at once: as for every other team of the chat (`how-many-at-once.ts`), 32 or the
- * number that was asked for, and at most the width set with `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY`. The member count stays
+ * How many members of a step's team work at once: as for every other team of the chat (`how-many-at-once.ts`), the usual
+ * number or the one that was asked for, and at most the width set with `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY`. The member count stays
  * unlimited.
  *
  * A value of that variable that is not a whole number of at least 1 is ignored here, so it never makes a call fail.
@@ -55,3 +55,6 @@ export function modelElasticConcurrency(
 // Imports for the host's width, here so the lines above do not move.
 import { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV } from "@omega/core";
 import { MOST_AT_ONCE, USUAL_AT_ONCE } from "../../society/how-many-at-once.js";
+
+/** For the model, on every tool that takes the number for the team of a step. */
+export const AGENTS_AT_ONCE = `How many of that team's agents work at the same time: ${USUAL_AT_ONCE} unless set, or the number the person named, up to ${MOST_AT_ONCE}.`;

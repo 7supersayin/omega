@@ -61,7 +61,10 @@ function provider(
 }
 
 /** As the chat has it: the line stands below the retries. */
-const asTheChat = (model: ModelProvider, pace = createProviderPace()): ModelProvider =>
+/** What the line can do when the screen sets no bound: more than a chat lets work at once. */
+const widePace = () => createProviderPace({ first: 32, most: 1_000 });
+
+const asTheChat = (model: ModelProvider, pace = widePace()): ModelProvider =>
   wrapCliModelRetry(
     withProviderPace({ ...model }, () => true, {}, pace),
     {},
@@ -110,7 +113,7 @@ describe("the pace of a team at its provider", () => {
         yield { kind: "model.stream.completed", response: { content: "It begins" } } as const;
       },
     };
-    const chat = withProviderPace(model, () => true);
+    const chat = withProviderPace(model, () => true, {}, widePace());
     const all = Promise.all(
       Array.from({ length: 200 }, async () => {
         for await (const _event of chat.stream!(ask()));
@@ -122,6 +125,16 @@ describe("the pace of a team at its provider", () => {
     await vi.advanceTimersByTimeAsync(9_000);
     expect(asking).toBe(200);
     await minutes(all, 3);
+  });
+
+  it("never lets more than 32 ask at once in a chat", async () => {
+    const { model, seen } = provider(1_000, () => undefined);
+    const chat = asTheChat(model, createProviderPace());
+    const all = Promise.all(Array.from({ length: 400 }, () => chat.generate(ask())));
+    await vi.advanceTimersByTimeAsync(500);
+    expect(seen.asking).toBe(32);
+    await minutes(all, 2);
+    expect(seen).toMatchObject({ most: 32, answered: 400, refused: 0 });
   });
 
   it("finds the number that the provider can take, and every one of 200 is answered", async () => {
@@ -153,7 +166,7 @@ describe("the pace of a team at its provider", () => {
   it("waits as long as the provider says, and then goes faster again until nobody stands in line", async () => {
     let full = true;
     const { model, seen } = provider(500, () => (full ? 10_000 : undefined));
-    const pace = createProviderPace();
+    const pace = widePace();
     const chat = asTheChat(model, pace);
     const all = Promise.all(Array.from({ length: 100 }, () => chat.generate(ask())));
     await vi.advanceTimersByTimeAsync(9_000);
@@ -197,7 +210,7 @@ describe("the pace of a team at its provider", () => {
         yield { kind: "model.stream.completed", response: await own.generate(request) };
       },
     };
-    const chat = withProviderPace(opaque, () => true);
+    const chat = withProviderPace(opaque, () => true, {}, widePace());
     const read = async (): Promise<string> => {
       for await (const event of chat.stream!(ask()))
         if (event.kind === "model.stream.completed") return String(event.response?.content);
@@ -223,7 +236,7 @@ describe("the pace of a team at its provider", () => {
         yield { kind: "model.stream.completed", response: { content: "It begins" } } as const;
       },
     };
-    const pace = createProviderPace();
+    const pace = widePace();
     const chat = withProviderPace(model, () => true, {}, pace);
     await minutes(
       chat.generate(ask()).catch(() => undefined),
@@ -254,7 +267,7 @@ describe("the pace of a team at its provider", () => {
         return { content: "answered" };
       },
     };
-    const pace = createProviderPace();
+    const pace = widePace();
     const chat = asTheChat(model, pace);
     const all = Promise.all(Array.from({ length: 5 }, () => chat.generate(ask())));
     await minutes(all, 2);
@@ -281,7 +294,7 @@ describe("the pace of a team at its provider", () => {
   it("lets a call that is ended leave the line, also the one that was to go ahead", async () => {
     let full = true;
     const { model } = provider(500, () => (full ? true : undefined));
-    const pace = createProviderPace();
+    const pace = widePace();
     const chat = withProviderPace({ ...model }, () => true, {}, pace);
     await expect(minutes(chat.generate(ask()), 1)).resolves.toBeLessThan(1);
     const end = new AbortController();
@@ -301,7 +314,7 @@ describe("the pace of a team at its provider", () => {
   it("does not make the chat's own call wait, and slows nobody for another failure", async () => {
     let own = true;
     const { model } = provider(500, () => true);
-    const pace = createProviderPace();
+    const pace = widePace();
     const chat = withProviderPace({ ...model }, () => !own, {}, pace);
     await minutes(
       chat.generate(ask()).catch(() => undefined),

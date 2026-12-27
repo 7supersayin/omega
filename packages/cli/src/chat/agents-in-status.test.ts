@@ -7,10 +7,10 @@ const withNumber = (value: string) => ({ [OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV]
 
 describe("what a model reads about agents in this chat", () => {
   it.each([
-    ["no number set", {}, "32, or the number that was asked for, with atOnce"],
+    ["no number set", {}, "16, or the number that was asked for, with atOnce"],
     ["a number set", withNumber("9"), 9],
     ["a small number set", withNumber("2"), 2],
-    ["an empty number is none", withNumber(" "), "32, or the number that was asked for, with atOnce"],
+    ["an empty number is none", withNumber(" "), "16, or the number that was asked for, with atOnce"],
   ])("names no limit, the tool that has none, and its width: %s", (_, env, atOnce) => {
     expect(agentsInStatus(CHAT, {}, env)).toMatchObject({
       howMany: "no fixed limit: as many as the work has parts",

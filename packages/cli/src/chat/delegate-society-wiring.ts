@@ -7,7 +7,7 @@
  *      (`createToolCapableSocietyMemberRunner`, the exact runner the task-tree lane uses) instead of
  *      the engine's text-only worker;
  *   2. MESH ON + BOUNDED PARALLEL WAVES — any→any member messaging plus `maxConcurrentSubtasks`
- *      from `how-many-at-once.ts` (32, or as many as the person asked for, env-overridable);
+ *      from `how-many-at-once.ts` (the usual number, or the one the person asked for, env-overridable);
  *      `provider-pace.ts` slows all members down together when the provider refuses a call
  *      for its rate, and lets them go faster again;
  *   3. LIVE TREE — the engine's `SocietyTreeStreamEvent` feed is translated into the chat
@@ -77,7 +77,7 @@ export function resolveDelegateSocietyMaxConcurrentSubtasks(
 }
 
 /**
- * How many of `parts` parts or roles that the model named work at the same time ({@link howManyAtOnce}): all of them, up to 32,
+ * How many of `parts` parts or roles that the model named work at the same time ({@link howManyAtOnce}): all of them, up to the usual number,
  * or up to the number the person `asked` for. "Use five agents" is five at once, not four and then one. A width set in the
  * environment holds. Under a limit of money few work at once: what the calls under way will cost is not counted before the
  * next one goes out.

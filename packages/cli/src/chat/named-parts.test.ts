@@ -58,8 +58,8 @@ it("fills in what a short part leaves out, and leaves a whole part as it is", ()
 
 it("says of a call how many of its agents will work at the same time", () => {
   const children = Array.from({ length: 200 }, (_, i) => ({ goal: `Look at ${i}` }));
-  expect(atOnceOfCall({ children })).toEqual({ atOnce: 32, why: "usual" });
-  expect(atOnceOfCall({ children, atOnce: 200 })).toEqual({ atOnce: 200, why: "all" });
+  expect(atOnceOfCall({ children })).toEqual({ atOnce: 16, why: "usual" });
+  expect(atOnceOfCall({ children, atOnce: 200 })).toEqual({ atOnce: 32, why: "most" });
   expect(atOnceOfCall({ children, atOnce: 200 }, { hasMoneyLimit: true })).toEqual({
     atOnce: 4,
     why: "money",
@@ -69,6 +69,18 @@ it("says of a call how many of its agents will work at the same time", () => {
     why: "computer",
   });
   expect(atOnceOfCall({ roles: ["a", "b"] })).toEqual({ atOnce: 2, why: "all" });
+});
+
+it("keeps the name that the call gives the team, and asks for it", () => {
+  const call = withWholeParts({ name: "checkout", children: [{ goal: "A" }, { goal: "B" }] });
+  expect(call["name"]).toBe("checkout");
+  const tool = createCooperativeDelegateSocietyTool({
+    provider: functionModel({ id: "fixture", respond: () => "Done." }),
+  });
+  const fields = tool.inputSchema["properties"] as Record<string, JsonObject>;
+  expect(fields["name"]).toMatchObject({ type: "string" });
+  expect((fields["children"]!["items"] as JsonObject)["required"]).toEqual(["goal"]);
+  expect(tool.inputSchema["required"]).toEqual([]);
 });
 
 it("takes a goal in words into the part instead of sending the whole plan back", () => {
@@ -166,7 +178,7 @@ it("runs 200 parts that say nothing but their goal, tells each what it is for, a
     {} as ToolExecutionContext,
   )) as JsonObject;
   expect(result["ok"]).toBe(true);
-  expect(result["admission"]).toMatchObject({ executedChildCount: 200, concurrency: 32 });
+  expect(result["admission"]).toMatchObject({ executedChildCount: 200, concurrency: 16 });
   const answers = String(result["mergedArtifact"]).split("\n---\n");
   expect(answers).toHaveLength(200);
   expect(answers[7]).toBe("[Part 8: Look at room 7]\nRoom 7 is clean.");

@@ -8,10 +8,10 @@ import {
   OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV,
 } from "@omega/core";
 
-/** Without a wish of the person. */
-export const USUAL_AT_ONCE = 32;
-/** What one process still does well: each has a request of its own under way. */
-export const MOST_AT_ONCE = 1_000;
+/** Without a wish of the person. With so many at work the screen still takes every letter at once (measured with 16, 24, 32). */
+export const USUAL_AT_ONCE = 16;
+/** The most that work at once, whatever is asked for or set. More than that make the person wait for the keys they press. */
+export const MOST_AT_ONCE = 32;
 /** Under a limit of money: what the calls under way will cost is known only when they are over. */
 export const AT_ONCE_UNDER_A_LIMIT = OMEGA_FAN_OUT_DEFAULT_CONCURRENCY;
 /** A model on this computer answers a few at a time; the others would stand in its queue. */
@@ -22,12 +22,13 @@ type Env = Readonly<Record<string, string | undefined>>;
 /**
  * - `all`: every part has its place from the beginning.
  * - `asked`: so many were asked for.
+ * - `most`: more were asked for than work at the same time.
  * - `usual`: nobody asked for a number.
  * - `set`: the person set it before the chat began.
  * - `money`: the chat has a limit of money.
  * - `computer`: the model runs on this computer.
  */
-export type WhyAtOnce = "all" | "asked" | "usual" | "set" | "money" | "computer";
+export type WhyAtOnce = "all" | "asked" | "most" | "usual" | "set" | "money" | "computer";
 
 export interface AtOnce {
   readonly atOnce: number;
@@ -75,7 +76,8 @@ export function howManyAtOnce(team: TeamToSeat, env: Env = process.env): AtOnce 
   if (asked === undefined && team.isOnThisComputer === true)
     return { atOnce: AT_ONCE_ON_THIS_COMPUTER, why: "computer" };
   if (parts > 0 && parts <= most) return { atOnce: parts, why: "all" };
-  return { atOnce: most, why: asked === undefined ? "usual" : "asked" };
+  if (asked === undefined) return { atOnce: most, why: "usual" };
+  return { atOnce: most, why: (team.asked ?? 0) > MOST_AT_ONCE ? "most" : "asked" };
 }
 
 /** The width that a call names for the team of a step, in a chat that may have a limit of money. */

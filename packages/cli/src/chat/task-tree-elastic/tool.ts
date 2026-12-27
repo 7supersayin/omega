@@ -39,7 +39,7 @@ export function createTaskTreeElasticTool(
         },
         maxConcurrent: {
           type: "number",
-          description: "How many of this node's agents work at the same time: 32 unless set, or the number the person named.",
+          description: AGENTS_AT_ONCE,
         },
       },
       required: ["dispatch"],
@@ -83,3 +83,4 @@ export function createTaskTreeElasticTool(
     },
   };
 }
+import { AGENTS_AT_ONCE } from "./input.js";

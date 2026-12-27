@@ -1,6 +1,6 @@
 /**
- * How many helpers ask one provider at the same time. The first 32, then more with every round that is answered, as many as
- * want to. When it refuses a call for its rate or because it is overloaded, fewer ask, and nobody new until the wait is
+ * How many helpers of a chat ask one provider at the same time: the most that work at once (`how-many-at-once.ts`), and
+ * where more may, a quarter more with every round that is answered. When it refuses a call for its rate or because it is overloaded, fewer ask, and nobody new until the wait is
  * over that it asked for; one call goes ahead, and when that one is answered the others follow.
  *
  * Most providers count by the minute. When few are refused where many were taken a moment before, it is not the number at
@@ -22,7 +22,7 @@ import { holdingBack } from "../chat/inner-waits.js";
 import { readWithin } from "../chat/model-call-account.js";
 import { isPlanUsedUp } from "../chat/retry-policy.js";
 import { isSpentAccount } from "../providers/quota-failover.js";
-import { MOST_AT_ONCE, USUAL_AT_ONCE } from "./how-many-at-once.js";
+import { MOST_AT_ONCE } from "./how-many-at-once.js";
 import { standingStill } from "./person-wait.js";
 import { afterTheFirstCall } from "./team-first-call.js";
 
@@ -86,8 +86,18 @@ function askedMs(error: unknown): number | undefined {
   return undefined;
 }
 
-export function createProviderPace(now: () => number = Date.now): ProviderPace {
-  let places = USUAL_AT_ONCE;
+/** How many ask at first, and at the most. */
+interface PaceWidth {
+  readonly first?: number;
+  readonly most?: number;
+}
+
+export function createProviderPace({
+  first = MOST_AT_ONCE,
+  most = MOST_AT_ONCE,
+}: PaceWidth = {}): ProviderPace {
+  const now = Date.now;
+  let places = first;
   let asking = 0;
   /** How many of them hear their answer now. */
   let answering = 0;
@@ -121,7 +131,7 @@ export function createProviderPace(now: () => number = Date.now): ProviderPace {
 
   /** After a long pause nothing is known any more: another day, another load. */
   const forget = (): void => {
-    places = USUAL_AT_ONCE;
+    places = first;
     wall = undefined;
     inAMinute = undefined;
     countsByMinute = "no";
@@ -269,7 +279,8 @@ export function createProviderPace(now: () => number = Date.now): ProviderPace {
     answered = 0;
     // Fast up to where it refused the last time, then one more with each round.
     const isNear = wall !== undefined && places >= wall;
-    places = isNear ? places + 1 : Math.min(wall ?? MOST_AT_ONCE, Math.ceil(places * FASTER));
+    places = isNear ? places + 1 : Math.min(wall ?? most, Math.ceil(places * FASTER));
+    if (places > most) places = most;
   };
   return {
     places: () => places,
