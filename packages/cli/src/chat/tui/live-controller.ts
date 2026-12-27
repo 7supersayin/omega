@@ -759,7 +759,7 @@ import {
   GOVERNED_PROCESS_PROVENANCE_ENV, GOVERNED_PROCESS_SIGTERM_GRACE_MS, GOVERNED_PROCESS_POST_EXIT_OBSERVATION_MS, GOVERNED_PROCESS_SURVIVOR_OBSERVATION_GROWTH,
   GOVERNED_PROCESS_SURVIVOR_OBSERVATION_MAX_MS, GOVERNED_PROCESS_UNOBSERVABLE_COMPACTION_OBSERVATIONS, DEFAULT_GOVERNED_COMMAND_SHUTDOWN_DEADLINE_MS,
   SANDBOX_SPAWN_OBSERVER, type SandboxSpawn, COMMAND_STOP_GRACE_MS, COMMAND_STOP_EXIT_LIMIT_MS, type SandboxSpawnObserver, STOPPED_COMMAND_LOOKS,
-  governedProcessSnapshot, governedProcessSnapshotAsync,
+  governedProcessSnapshot, governedProcessSnapshotAsync, GOVERNED_PROCESS_LOOKS_APART_MS,
 } from "./governed-process-groups.js";
 import {
   describeSocietyRoutingMode, societyRouteFromDecision, plainWorkingLabelForRoute, societyLiveProgressLabel, deterministicSynthesisCapacityRequired,
@@ -1716,11 +1716,13 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       ownedGovernedChildGroups.set(pgid, ownership);
     }
   };
+  // For those who only take note. Whatever ends a process looks itself (governedProcessSnapshotAsync, governedProcessSnapshot).
+  const lookAtProcesses = createSharedLook(() => governedProcessSnapshotAsync(), GOVERNED_PROCESS_LOOKS_APART_MS);
   const captureGovernedCommandOwnershipAsync = async (lifecycle: GovernedCommandLifecycle): Promise<void> => {
     if (governedCommandShutdownFinalized) {
       return;
     }
-    const snapshot = await governedProcessSnapshotAsync();
+    const snapshot = await lookAtProcesses();
     if (!governedCommandShutdownFinalized) {
       captureGovernedCommandOwnership(lifecycle, snapshot);
     }
@@ -1798,7 +1800,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       }
       return;
     }
-    const rows = await governedProcessSnapshotAsync();
+    const rows = await lookAtProcesses();
     if (governedCommandShutdownFinalized) {
       return;
     }
@@ -1918,8 +1920,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   const ownedGovernedChildren = (): GovernedCommandRow[] => (
     ownsNoCommand() ? [] : reconcileOwnedGovernedChildren(governedProcessSnapshot())
   );
-  const ownedGovernedChildrenAsync = async (): Promise<GovernedCommandRow[]> => (
-    ownsNoCommand() ? [] : reconcileOwnedGovernedChildren(await governedProcessSnapshotAsync())
+  const ownedGovernedChildrenAsync = async (look: () => Promise<GovernedProcessLifetimeRow[]> = () => governedProcessSnapshotAsync()): Promise<GovernedCommandRow[]> => (
+    ownsNoCommand() ? [] : reconcileOwnedGovernedChildren(await look())
   );
   const cancelledSandboxResult = (): SandboxCommandResult => ({
     exitCode: 130,
@@ -7098,7 +7100,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           const snapshot = (async (): Promise<ProcessSnapshot> => {
             // Keep the async process-table result scoped to this one snapshot; the legacy sync method
             // remains for non-panel callers and test controllers.
-            asyncGovernedChildren = await ownedGovernedChildrenAsync();
+            asyncGovernedChildren = await ownedGovernedChildrenAsync(lookAtProcesses); // for the list on the screen
             try {
               return buildProcessSnapshot!();
             } finally {
@@ -15412,7 +15414,7 @@ import { createTypedFolder } from "../typed-folder.js";
 import { announceTeam, currentHelper, helperAsksModel, untilHelperEnds, type TeamWatch } from "../../society/member-watch.js";
 
 import { teamForming } from "../../society/run-society.js"; import { tellWhereItIs } from "../../society/helper-asks.js";
-import { maskedTexts, type TeamLogPlace } from "./team-log.js"; import { createBranchShown } from "./branch-shown.js"; import { forgetPrinted, isCommandTool, keepPrinted, takeHeard, takePrinted, type PrintedOutput } from "../printed-output.js"; import { OUTPUT_CHARS_KEPT, liveLines, moreOfIt, outputEnds, type OutputEnds, pause, type WholeOutput, wholeOutput } from "./whole-output.js";
+import { maskedTexts, type TeamLogPlace } from "./team-log.js"; import { createBranchShown } from "./branch-shown.js"; import { createSharedLook } from "./shared-look.js"; import { forgetPrinted, isCommandTool, keepPrinted, takeHeard, takePrinted, type PrintedOutput } from "../printed-output.js"; import { OUTPUT_CHARS_KEPT, liveLines, moreOfIt, outputEnds, type OutputEnds, pause, type WholeOutput, wholeOutput } from "./whole-output.js";
 import { LaneReports, tellPlan } from "./team-lanes.js";
 import { toolOutputSessionDirectory } from "./tool-output-artifacts.js";
 import { asThePerson, AT_A_PROVIDER } from "../places-of-words.js"; import { toolsForCommandsOfChats } from "../commands-of-chats.js"; import { brainWithPlace, createWordsOfChats, forgetEpisodes, goesAlongLine, helpersForModel, pastTurnsWithPlace, placeOfModel, providerName } from "../words-of-chats.js";

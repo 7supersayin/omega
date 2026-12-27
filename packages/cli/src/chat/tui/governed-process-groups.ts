@@ -279,6 +279,8 @@ function processLifetimeToken(pid: number): string | undefined {
 const GOVERNED_PROCESS_PROVENANCE_ENV = "OMEGA_TUI_GOVERNED_PROCESS";
 const GOVERNED_PROCESS_SIGTERM_GRACE_MS = 500;
 const GOVERNED_PROCESS_POST_EXIT_OBSERVATION_MS = 500;
+/** The pause between two looks at the table of processes that only take note (shared-look.ts). */
+const GOVERNED_PROCESS_LOOKS_APART_MS = 500;
 // Settled commands that still have descendants share ONE observation timer. Every observation that
 // finds a survivor waits 1.5x longer than the previous one, up to the cap: after a settlement the
 // gaps are 500, 750, 1125, 1688, 2532, 3798 ms, ... 30 s. The whole controller then reads the
@@ -465,7 +467,7 @@ async function governedProcessSnapshotAsync(
 }
 
 export {
-  governedProcessObservationAvailable, GOVERNED_PROCESS_PROVENANCE_ENV, GOVERNED_PROCESS_SIGTERM_GRACE_MS, GOVERNED_PROCESS_POST_EXIT_OBSERVATION_MS,
+  governedProcessObservationAvailable, GOVERNED_PROCESS_LOOKS_APART_MS, GOVERNED_PROCESS_PROVENANCE_ENV, GOVERNED_PROCESS_SIGTERM_GRACE_MS, GOVERNED_PROCESS_POST_EXIT_OBSERVATION_MS,
   GOVERNED_PROCESS_SURVIVOR_OBSERVATION_GROWTH, GOVERNED_PROCESS_SURVIVOR_OBSERVATION_MAX_MS, GOVERNED_PROCESS_UNOBSERVABLE_COMPACTION_OBSERVATIONS,
   DEFAULT_GOVERNED_COMMAND_SHUTDOWN_DEADLINE_MS, SANDBOX_SPAWN_OBSERVER, type SandboxSpawn, COMMAND_STOP_GRACE_MS, COMMAND_STOP_EXIT_LIMIT_MS,
   type SandboxSpawnObserver, STOPPED_COMMAND_LOOKS, governedProcessSnapshot, governedProcessSnapshotAsync,
