@@ -1,3 +1,4 @@
+import { cleanRecalledEpisodeText } from "./memory-recall-clean.js";
 /**
  * Chat MEMORY tools — `remember` / `recall`.
  *
@@ -172,12 +173,24 @@ function recallLaw(results: readonly MemorySearchResult[]): {
     : undefined;
 }
 
+function isEpisodeResult(r: unknown): boolean {
+  if (typeof r !== "object" || r === null) return false;
+  const nested = ownField(r as Record<string, unknown>, "record");
+  const target = typeof nested === "object" && nested !== null ? (nested as Record<string, unknown>) : (r as Record<string, unknown>);
+  const tags = ownField(target, "tags");
+  return Array.isArray(tags) && (tags.includes("episode") || tags.includes("task-outcome"));
+}
+
 function resultContent(r: unknown): string {
   if (typeof r === "object" && r !== null) {
     const rec = (r as { record?: { content?: unknown } }).record;
-    if (rec !== undefined && typeof rec.content === "string") return rec.content;
+    if (rec !== undefined && typeof rec.content === "string") {
+      return isEpisodeResult(r) ? cleanRecalledEpisodeText(rec.content) : rec.content;
+    }
     const c = (r as { content?: unknown }).content;
-    if (typeof c === "string") return c;
+    if (typeof c === "string") {
+      return isEpisodeResult(r) ? cleanRecalledEpisodeText(c) : c;
+    }
   }
   return "";
 }

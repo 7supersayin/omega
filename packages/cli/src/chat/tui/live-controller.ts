@@ -12497,7 +12497,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                   verifyVerdict: verifyReceipt?.verdict ?? "unverified",
                   status: "completed",
                   lessons: verifyReceipt !== undefined && verifyReceipt.findings.length > 0
-                    ? verifyReceipt.findings.slice(0, 3).map((f) => `${f.code}: ${f.message}`)
+                    ? filterUserFacingLessons(verifyReceipt.findings.map((f) => `${f.code}: ${f.message}`)).slice(0, 3)
                     : [],
                   tokens: {
                     input: settledRun.usage?.inputTokens ?? 0,
@@ -12516,7 +12516,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                 toolsUsed: turnToolsUsed,
                 filesChanged: turnFilesChanged,
                 lessons: verifyReceipt !== undefined && verifyReceipt.findings.length > 0
-                  ? verifyReceipt.findings.slice(0, 2).map((f) => f.message)
+                  ? filterUserFacingLessons(verifyReceipt.findings.map((f) => f.message)).slice(0, 2)
                   : [],
                 ...(turnRecalledPlaybooks.length > 0
                   ? { recalledPlaybookIds: turnRecalledPlaybooks.map(({ recordId }) => recordId) }
@@ -15540,7 +15540,7 @@ import { REWIND_FILES_CHANGED, type AnswerOfMessage, filesOfAnswer, placeOf, pla
 import { createLivingMemoryCoordinator, selectRecalledPlaybooks, type CaptureTaskEpisodeResult, type LivingMemoryCoordinator } from "../living-memory-bridge.js";
 import { chatSurfaceOperatorToolNames, computeMcpSmartRoutingPlan, type McpSmartRoutingPlan } from "../mcp-tool-selection.js";
 import { requestTokens } from "../request-size.js";
-import { createTrajectDbBridge, formatPriorTrajectoriesHint, type TrajectDbBridge } from "../trajectdb-bridge.js";
+import { createTrajectDbBridge, formatPriorTrajectoriesHint, type TrajectDbBridge } from "../trajectdb-bridge.js"; import { filterUserFacingLessons } from "../memory-recall-clean.js";
 import { ownField } from "../../own-fields.js"; import { ChatTurnPrompts, keepsOneSystemPrompt } from "../stable-prompt.js"; import { ChatBefore } from "../chat-before.js";
 import {
   createVerifyTreeController,

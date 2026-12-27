@@ -3759,7 +3759,7 @@ async function runChatCommand(
       verifyVerdict: verifyTreeReceipt?.verdict ?? "unverified",
       status: "completed",
       lessons: verifyTreeReceipt !== undefined && verifyTreeReceipt.findings.length > 0
-        ? verifyTreeReceipt.findings.slice(0, 3).map((f) => `${f.code}: ${f.message}`)
+        ? filterUserFacingLessons(verifyTreeReceipt.findings.map((f) => `${f.code}: ${f.message}`)).slice(0, 3)
         : [],
       tokens: {
         input: settledTurn.usage?.inputTokens ?? 0,
@@ -3777,7 +3777,7 @@ async function runChatCommand(
           toolsUsed: [...new Set([...toolCalls.map((c) => c.name), ...run.toolResults.map((r) => r.name)])],
           filesChanged: turnFilesChanged,
           lessons: verifyTreeReceipt !== undefined && verifyTreeReceipt.findings.length > 0
-            ? verifyTreeReceipt.findings.slice(0, 2).map((f) => f.message)
+            ? filterUserFacingLessons(verifyTreeReceipt.findings.map((f) => f.message)).slice(0, 2)
             : [],
           ...(recalledPlaybookIds.length > 0 ? { recalledPlaybookIds } : {}),
           ...(recordedTrajectory !== undefined ? { trajectoryId: recordedTrajectory.id } : {}),
@@ -4287,7 +4287,7 @@ import { CHAT_CONTRACT_VERIFIER_ENV, chatHeadlessContractVerifierOption, isChatC
 import { executeClthFusionPhase2 } from "./chat/clth-fusion-runner.js";
 import { withChatUserBrain, withChatUserMemory } from "./chat/chat-user-memory.js"; import { withRankedRecall } from "./chat/ranked-recall.js"; import { withOwnWordsOnly } from "./chat/own-words-memory.js"; import { brainWithoutDeletedChats, memoryWorkBegins, pastTurnsWithoutDeletedChats, withoutDeletedChats } from "./chat/deleted-chat-memory.js"; import { projectHadUsers } from "./chat/plan-user.js";
 import { chatLivingTenant, createLivingMemoryCoordinator, type CaptureTaskEpisodeResult, type LivingMemoryCoordinator } from "./chat/living-memory-bridge.js";
-import { createTrajectDbBridge, formatPriorTrajectoriesHint } from "./chat/trajectdb-bridge.js"; import { turnsNotIn } from "./chat/said-in.js";
+import { createTrajectDbBridge, formatPriorTrajectoriesHint } from "./chat/trajectdb-bridge.js"; import { filterUserFacingLessons } from "./chat/memory-recall-clean.js"; import { turnsNotIn } from "./chat/said-in.js";
 import { CHAT_TRACE_SINK_MAX_EVENTS } from "./chat/turn-trace-sink.js";
 import { requestLedgerFromCalls, type ChatLedgerCall } from "./chat/request-ledger.js";
 import { ModelCallAccount, type ModelCallRecord } from "./chat/model-call-account.js";
