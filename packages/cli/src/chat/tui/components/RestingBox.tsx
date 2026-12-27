@@ -32,7 +32,9 @@ export function RestingBox({
   readonly note?: string | undefined;
 }) {
   const room = insideMargins(columns);
-  const lines = draftOnScreen(words).split("\n").slice(0, Math.max(1, height - 3 - kept.length));
+  const lines = draftOnScreen(words)
+    .split("\n")
+    .slice(0, Math.max(1, height - 3 - kept.length));
   return (
     <Box height={height} flexShrink={0} overflow="hidden" flexDirection="column">
       <Box marginTop={1} flexDirection="column">

@@ -41,8 +41,11 @@ export function rowsKept(rows: number, isOwnScreen: boolean): number {
 }
 
 /** The list of all agents beside the chat, in a wide window. `isIn`: it is drawn; until then the rows name who works at every width. */
-export const RIGHT_SIDE: { readonly columns: number; readonly rows: number; readonly isIn: boolean } =
-  { columns: 200, rows: 30, isIn: false };
+export const RIGHT_SIDE: {
+  readonly columns: number;
+  readonly rows: number;
+  readonly isIn: boolean;
+} = { columns: 200, rows: 30, isIn: false };
 
 /** What Enter or a click on a row opens; `all`: every job of the chat, where not all of them have a row. */
 export type RowOpens = JobPage | "all";
@@ -109,7 +112,8 @@ const isAlone = ({ kind }: Job): boolean => kind === "agent" || kind === "comman
 function jobsShown(jobs: readonly Job[], room: number): ReadonlySet<Job> {
   const urgency = (job: Job): number => (job.numbers.needsYou > 0 ? 0 : goesOn(job) ? 1 : 2);
   const byUrgency = [...jobs].sort(
-    (a, b) => urgency(a) - urgency(b) || (urgency(a) === 2 ? (b.endedAt ?? 0) - (a.endedAt ?? 0) : 0),
+    (a, b) =>
+      urgency(a) - urgency(b) || (urgency(a) === 2 ? (b.endedAt ?? 0) - (a.endedAt ?? 0) : 0),
   );
   return new Set(byUrgency.slice(0, room));
 }
@@ -138,13 +142,21 @@ export function chooseRows(asked: RowsAsked): RowsChosen {
       add(job, row);
     }
   }
-  const working = hasRightSide ? [] : shown.filter((job) => goesOn(job) && !isAlone(job) && !isOpen(job, opened));
+  const working = hasRightSide
+    ? []
+    : shown.filter((job) => goesOn(job) && !isAlone(job) && !isOpen(job, opened));
   // Then one that failed: the others stand on the page of the job. Where the parts have the rows its own row says how many.
-  const lost = free <= 0 ? undefined : working.find((job) => job.steps === undefined && job.parts === undefined && job.numbers.failed > 0);
+  const lost =
+    free <= 0
+      ? undefined
+      : working.find(
+          (job) => job.steps === undefined && job.parts === undefined && job.numbers.failed > 0,
+        );
   if (lost !== undefined) {
     const place = before.get(LOST)?.[0];
     const isFresh = place !== undefined && now - place.since < ROW_STAYS_MS;
-    const last = (isFresh ? firstIs(lost, "failed", place.id) : undefined) ?? firstIs(lost, "failed");
+    const last =
+      (isFresh ? firstIs(lost, "failed", place.id) : undefined) ?? firstIs(lost, "failed");
     if (last !== undefined) {
       held.set(LOST, [last.id === place?.id ? place : { id: last.id, since: now }]);
       add(lost, agentRow(lost, last, now));
@@ -153,8 +165,10 @@ export function chooseRows(asked: RowsAsked): RowsChosen {
   // Then who works, job by job.
   for (const job of working) {
     if (free <= 0) break;
-    if (job.steps !== undefined) for (const row of stepsToSee(job, now).slice(0, free)) add(job, row);
-    else if (job.parts !== undefined) for (const row of partsToSee(job).slice(0, free)) add(job, row);
+    if (job.steps !== undefined)
+      for (const row of stepsToSee(job, now).slice(0, free)) add(job, row);
+    else if (job.parts !== undefined)
+      for (const row of partsToSee(job).slice(0, free)) add(job, row);
     else {
       const { rows, places } = whoWorks(job, before.get(job.id) ?? [], free, now);
       held.set(job.id, places);
@@ -171,8 +185,13 @@ export function chooseRows(asked: RowsAsked): RowsChosen {
 function isOpen(job: Job, page: JobPage | undefined): boolean {
   if (page === undefined) return false;
   const { open } = job;
-  if ("task" in page || "task" in open) return "task" in page && "task" in open && page.task === open.task;
-  return page.board === open.board && page.group === open.group && (open.agent === undefined || page.agent === open.agent);
+  if ("task" in page || "task" in open)
+    return "task" in page && "task" in open && page.task === open.task;
+  return (
+    page.board === open.board &&
+    page.group === open.group &&
+    (open.agent === undefined || page.agent === open.agent)
+  );
 }
 
 const stepsIn = ({ steps = [] }: Job, state: AgentState): readonly JobStep[] =>
@@ -191,12 +210,15 @@ function* whoNeeds(job: Job, now: number): Generator<AgentRow> {
     for (const step of steps) yield stepRow(job, step, now);
     return;
   }
-  for (const helper of job.agents()) if (helper.needs !== undefined && helper.end === undefined) yield agentRow(job, helper, now);
+  for (const helper of job.agents())
+    if (helper.needs !== undefined && helper.end === undefined) yield agentRow(job, helper, now);
 }
 
 /** The steps that run, then the next ones. */
 const stepsToSee = (job: Job, now: number): readonly AgentRow[] =>
-  [...stepsIn(job, "working"), ...stepsIn(job, "stopping"), ...stepsIn(job, "waiting")].map((step) => stepRow(job, step, now));
+  [...stepsIn(job, "working"), ...stepsIn(job, "stopping"), ...stepsIn(job, "waiting")].map(
+    (step) => stepRow(job, step, now),
+  );
 
 const partsToSee = (job: Job): readonly AgentRow[] =>
   (job.parts ?? []).filter(({ numbers }) => numbers.working > 0).map((part) => partRow(job, part));
@@ -238,7 +260,12 @@ function whoWorks(
     const isOver = helper.end !== undefined;
     const endedAt = isOver ? (place.endedAt ?? now) : undefined;
     if (endedAt !== undefined && now - endedAt >= ROW_STAYS_MS) next();
-    else take(helper, { id: place.id, since: place.since, ...(endedAt === undefined ? {} : { endedAt }) });
+    else
+      take(helper, {
+        id: place.id,
+        since: place.since,
+        ...(endedAt === undefined ? {} : { endedAt }),
+      });
   }
   while (places.length < room && fresh.length > 0) next();
   return { rows, places };
@@ -256,7 +283,9 @@ export function withoutFolders(text: string): string {
 }
 
 function forms(...texts: readonly (string | undefined)[]): readonly string[] {
-  const all = texts.flatMap((text) => (text === undefined || text === "" ? [] : [text, withoutFolders(text)]));
+  const all = texts.flatMap((text) =>
+    text === undefined || text === "" ? [] : [text, withoutFolders(text)],
+  );
   return [...new Set(all)];
 }
 
@@ -301,14 +330,24 @@ function jobRow(job: Job, now: number, { opened, below }: Beside): AgentRow {
 export const YOU_ARE_HERE = "you are here";
 /** A line with `;` or `|` in it runs in a shell of its own; the person typed only the line. */
 const nameOf = ({ kind, name }: Job): string =>
-  safe(kind === "command" ? withoutPartHiddenFront(name).replace(/^(?:ba|z|da)?sh -l?c /u, "") : name);
+  safe(
+    kind === "command" ? withoutPartHiddenFront(name).replace(/^(?:ba|z|da)?sh -l?c /u, "") : name,
+  );
 
 /** What stands in the middle: why fewer work than you asked for, else who needs what, what is done now, or how it ended. */
-function doesOf(job: Job, now: number, hasBelow: boolean, isHere: boolean): Pick<AgentRow, "does" | "isAbout"> {
+function doesOf(
+  job: Job,
+  now: number,
+  hasBelow: boolean,
+  isHere: boolean,
+): Pick<AgentRow, "does" | "isAbout"> {
   const { kind, numbers, about, outcome } = job;
   const { asked, all } = numbers;
   const isOver = !goesOn(job);
-  const isSoft = (does: readonly string[]): Pick<AgentRow, "does" | "isAbout"> => ({ does, isAbout: true });
+  const isSoft = (does: readonly string[]): Pick<AgentRow, "does" | "isAbout"> => ({
+    does,
+    isAbout: true,
+  });
   if (!isOver && asked !== undefined && asked > all)
     return {
       does: [
@@ -317,18 +356,26 @@ function doesOf(job: Job, now: number, hasBelow: boolean, isHere: boolean): Pick
       ],
     };
   if (isOver && kind !== "command") return { does: endedAs(job) };
-  if (kind === "command") return { does: forms(safe((isOver ? outcome?.says : job.now?.does) ?? "")) };
+  if (kind === "command")
+    return { does: forms(safe((isOver ? outcome?.says : job.now?.does) ?? "")) };
   if (!hasBelow && numbers.needsYou > 0) {
     const helper = firstIs(job, "needs you");
-    if (helper !== undefined) return { does: needsWords(kind === "agent" ? "" : safe(helper.name), safe(agentNow(helper) ?? "")) };
+    if (helper !== undefined)
+      return {
+        does: needsWords(kind === "agent" ? "" : safe(helper.name), safe(agentNow(helper) ?? "")),
+      };
   }
   if (kind === "agent") {
     const [only] = job.agents();
     return { does: only === undefined ? [] : agentDoes(only, now) };
   }
   const again = job.isSecondTry === true ? "second try" : "";
-  const step = hasBelow || isHere || job.now === undefined ? undefined : whoDoes(safe(job.now.who), safe(job.now.does));
-  if (again !== "") return { does: [...(step ?? [safe(about)]).map((words) => `${again}, ${words}`), again] };
+  const step =
+    hasBelow || isHere || job.now === undefined
+      ? undefined
+      : whoDoes(safe(job.now.who), safe(job.now.does));
+  if (again !== "")
+    return { does: [...(step ?? [safe(about)]).map((words) => `${again}, ${words}`), again] };
   if (step !== undefined) return { does: step };
   // A job in few words is its own name.
   const isSaid = safe(about).toLowerCase() === safe(job.name).toLowerCase();
@@ -347,7 +394,8 @@ function endedAs({ kind, numbers, outcome }: Job): readonly string[] {
   const [who, says] = [safe(outcome.who), safe(outcome.says)];
   // Its name stands in front already, and that it failed beside it.
   if (kind === "agent") return forms(says);
-  if (numbers.failed > 0) return [`${who} failed: ${says}`, `${who} failed: ${lower(says)}`, `${who} failed`];
+  if (numbers.failed > 0)
+    return [`${who} failed: ${says}`, `${who} failed: ${lower(says)}`, `${who} failed`];
   // One reason for all of them, so nobody has to be named.
   if (numbers.stopped > 0) return forms(says);
   return forms(`${who}: ${says}`);
@@ -356,7 +404,8 @@ function endedAs({ kind, numbers, outcome }: Job): readonly string[] {
 /** What an agent does, for whom it waits, what it found or why it failed. */
 function agentDoes(helper: TeamHelper, now: number): readonly string[] {
   const state = agentStateOf(helper);
-  if (state === "failed" || state === "stopped") return forms(capital(safe(helper.reason ?? helper.sentence ?? "")));
+  if (state === "failed" || state === "stopped")
+    return forms(capital(safe(helper.reason ?? helper.sentence ?? "")));
   if (state === "done") return forms(safe(helper.sentence ?? ""));
   const wait = longWaitOf(helper, now);
   if (wait !== undefined) return [capital(waitWords(wait))];
@@ -367,7 +416,9 @@ function agentDoes(helper: TeamHelper, now: number): readonly string[] {
   const last = helper.steps.at(-1);
   if (last === undefined) return ["Begins"];
   const { did, subject } = last.words;
-  return forms(safe(`${capital(did)}${did === "searched" && subject !== "" ? " for" : ""} ${subject}`));
+  return forms(
+    safe(`${capital(did)}${did === "searched" && subject !== "" ? " for" : ""} ${subject}`),
+  );
 }
 const capital = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
@@ -382,7 +433,9 @@ function agentRow(job: Job, helper: TeamHelper, now: number): AgentRow {
     needsYou: is === "needs you",
     state: { is, words: is },
     does: agentDoes(helper, now),
-    rest: teamClock(is === "needs you" ? now - (helper.needs?.at ?? now) : timeOfHelper(helper, now)),
+    rest: teamClock(
+      is === "needs you" ? now - (helper.needs?.at ?? now) : timeOfHelper(helper, now),
+    ),
   };
 }
 
@@ -396,7 +449,10 @@ function stepRow(job: Job, step: JobStep, now: number): AgentRow {
     isBelow: true,
     needsYou: state === "needs you",
     state: { is: state, words: state },
-    does: state === "needs you" ? forms(safe(does ?? "Needs your yes before it goes on"), "Needs your yes") : forms(safe(does ?? "")),
+    does:
+      state === "needs you"
+        ? forms(safe(does ?? "Needs your yes before it goes on"), "Needs your yes")
+        : forms(safe(does ?? "")),
     rest: since === undefined || state === "waiting" ? "" : teamClock((endedAt ?? now) - since),
   };
 }
@@ -475,7 +531,9 @@ export function inRoom(texts: readonly string[], room: number): string {
   const kept = words.join(" ");
   // A sentence ends better at its comma than in the middle of what follows it.
   const comma = kept.search(/[,;.](?=\s[^,;.]*$)/u);
-  return (comma > kept.length / 3 ? kept.slice(0, comma) : kept).replace(LOOSE_END, "").replace(/[,:;·]$/u, "");
+  return (comma > kept.length / 3 ? kept.slice(0, comma) : kept)
+    .replace(LOOSE_END, "")
+    .replace(/[,:;·]$/u, "");
 }
 /** What stands before a word that went. */
 const LOOSE_END = /(?:\s(?:a|an|and|as|at|by|for|from|in|into|of|on|or|that|the|to|with))+$/iu;
@@ -494,7 +552,11 @@ export function rowPieces(row: AgentRow, columns: number): readonly At[] {
   const indent = row.isBelow ? BELOW_BY : 0;
   const isMore = row.state === undefined;
   const name = fit(inRoom([row.name], at.name - indent) || row.name, at.name - indent);
-  const far = [row.done === undefined ? "" : `${row.done} `, row.rest, row.failed === undefined ? "" : `, ${row.failed}`];
+  const far = [
+    row.done === undefined ? "" : `${row.done} `,
+    row.rest,
+    row.failed === undefined ? "" : `, ${row.failed}`,
+  ];
   // The state never gives way: where there is no room for both, how far it is goes.
   const farAt = room - cells(far.join(""));
   const stateEnds = at.state + cells(row.state?.words ?? "");
@@ -502,10 +564,19 @@ export function rowPieces(row: AgentRow, columns: number): readonly At[] {
   const does = doesInRoom(row, (hasFar ? farAt - APART : room) - at.does);
   return [
     { at: indent, text: name, tone: isMore ? "text" : "title", bold: !isMore },
-    ...(at.kind === undefined || row.kind === undefined ? [] : [{ at: at.kind, text: row.kind, tone: "soft" as const }]),
+    ...(at.kind === undefined || row.kind === undefined
+      ? []
+      : [{ at: at.kind, text: row.kind, tone: "soft" as const }]),
     ...(row.state === undefined
       ? []
-      : [{ at: at.state, text: row.state.words, tone: STATE_TONES[row.state.is], bold: row.state.is === "needs you" }]),
+      : [
+          {
+            at: at.state,
+            text: row.state.words,
+            tone: STATE_TONES[row.state.is],
+            bold: row.state.is === "needs you",
+          },
+        ]),
     { at: at.does, text: does, tone: row.isAbout === true || isMore ? "soft" : "text" },
     ...(hasFar ? farPieces(row, farAt) : []),
   ];
@@ -516,7 +587,11 @@ function farPieces({ done, rest, failed }: AgentRow, from: number): readonly At[
   const last = first + cells(rest);
   return [
     ...(done === undefined ? [] : [{ at: from, text: done, tone: "text" as const }]),
-    { at: from + first, text: rest, tone: rest === YOU_ARE_HERE ? ("title" as const) : ("soft" as const) },
+    {
+      at: from + first,
+      text: rest,
+      tone: rest === YOU_ARE_HERE ? ("title" as const) : ("soft" as const),
+    },
     ...(failed === undefined
       ? []
       : [
@@ -549,7 +624,10 @@ export function boxSays(rows: readonly AgentRow[]): string {
 
 /** The agent before its job: the row that Down marks. */
 export function whoNeedsYou(rows: readonly AgentRow[]): AgentRow | undefined {
-  return rows.find(({ needsYou, isBelow }) => needsYou && isBelow) ?? rows.find(({ needsYou }) => needsYou);
+  return (
+    rows.find(({ needsYou, isBelow }) => needsYou && isBelow) ??
+    rows.find(({ needsYou }) => needsYou)
+  );
 }
 
 /** In place of the words that stand in an empty box. */
@@ -558,13 +636,22 @@ export function boxSaysOfMarked(row: AgentRow): string {
   return `${does} · Esc: back to writing`;
 }
 
+/** How long it takes and which keys stop it: ` · 1m 12s · Esc asks, then stops`. */
+const BEHIND_LIVE = 30;
 /** The live row while agents of the message work: `The swarm checkout is working · 1 of 5 done`. Undefined once all have ended. */
-export function liveWords(jobs: readonly Job[], now: number): string | undefined {
-  const isAtWork = ({ numbers }: Job): boolean => numbers.needsYou + numbers.working + numbers.stopping > 0;
+export function liveWords(
+  jobs: readonly Job[],
+  now: number,
+  columns = Infinity,
+): string | undefined {
+  const isAtWork = ({ numbers }: Job): boolean =>
+    numbers.needsYou + numbers.working + numbers.stopping > 0;
   const [only, ...others] = jobs.filter((job) => goesOn(job) && isAtWork(job));
   if (only === undefined) {
     const waiting = jobs.reduce((sum, { numbers }) => sum + numbers.waiting, 0);
-    return waiting === 0 ? undefined : `${countOf(waiting, "agent")} ${waiting === 1 ? "waits for its" : "wait for their"} turn`;
+    return waiting === 0
+      ? undefined
+      : `${countOf(waiting, "agent")} ${waiting === 1 ? "waits for its" : "wait for their"} turn`;
   }
   if (others.length > 0) {
     const all = [only, ...others];
@@ -575,5 +662,13 @@ export function liveWords(jobs: readonly Job[], now: number): string | undefined
   if (only.kind === "agent") return `${name} is working`;
   const { done, rest } = jobFar(only, now);
   const title = name.includes(" ") ? `“${name}”` : name;
-  return `The ${only.kind} ${title} is working · ${done ?? ""} ${rest}`;
+  const far = `${done ?? ""} ${rest}`;
+  // The numbers stay whole in a narrow window: there the name goes, it stands in the row below.
+  const room = insideMargins(columns) - BEHIND_LIVE;
+  const texts = [
+    `The ${only.kind} ${title} is working · ${far}`,
+    `The ${only.kind} is working · ${far}`,
+    `${jobStateWords(only, true).words} · ${far}`,
+  ];
+  return texts.find((text) => cells(text) <= room) ?? texts.at(-1);
 }

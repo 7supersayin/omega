@@ -7,7 +7,11 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 /** Ink draws nothing when it believes that it runs in CI; that is read once, when it is loaded. */
 const savedCiEnv = vi.hoisted(() => {
-  const saved = { CI: process.env.CI, CONTINUOUS_INTEGRATION: process.env.CONTINUOUS_INTEGRATION, FORCE_COLOR: process.env.FORCE_COLOR };
+  const saved = {
+    CI: process.env.CI,
+    CONTINUOUS_INTEGRATION: process.env.CONTINUOUS_INTEGRATION,
+    FORCE_COLOR: process.env.FORCE_COLOR,
+  };
   process.env.CI = "false";
   process.env.CONTINUOUS_INTEGRATION = "false";
   process.env.FORCE_COLOR = "3";
@@ -79,7 +83,8 @@ const STATUS: TuiStatus = {
   statusLabel: "ready",
 };
 const [ESC, UP, DOWN, ENTER] = ["\u001b", "\u001b[A", "\u001b[B", "\r"] as const;
-const lastAt = (rows: readonly string[], is: (row: string) => boolean): number => rows.map(is).lastIndexOf(true);
+const lastAt = (rows: readonly string[], is: (row: string) => boolean): number =>
+  rows.map(is).lastIndexOf(true);
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 /** After the message was sent the rows wait until the hand rests. */
 const ROWS_COME = { timeout: 9_000, interval: 50 };
@@ -97,7 +102,13 @@ interface Opened {
 }
 
 async function open({ columns = 120, rows = 34, verbose = true }: Opened = {}) {
-  const terminal = new Terminal({ cols: columns, rows, scrollback: 100, allowProposedApi: true, convertEol: true });
+  const terminal = new Terminal({
+    cols: columns,
+    rows,
+    scrollback: 100,
+    allowProposedApi: true,
+    convertEol: true,
+  });
   terminal.write("\u001b[?1049h\u001b[H");
   const stdout = new ScreenOut(columns, rows, terminal);
   const stdin = new Keys();
@@ -150,7 +161,12 @@ async function open({ columns = 120, rows = 34, verbose = true }: Opened = {}) {
     const buffer = terminal.buffer.active;
     return Array.from(
       { length: rows },
-      (_, at) => buffer.getLine(buffer.baseY + at)?.translateToString(true).replace(/\u2590$/u, "").trimEnd() ?? "",
+      (_, at) =>
+        buffer
+          .getLine(buffer.baseY + at)
+          ?.translateToString(true)
+          .replace(/\u2590$/u, "")
+          .trimEnd() ?? "",
     );
   };
   const frame = (): string => screen().join("\n");
@@ -174,12 +190,26 @@ async function open({ columns = 120, rows = 34, verbose = true }: Opened = {}) {
       metadata: { memberId, subtaskId: memberId, ...data },
     } as never);
   const swarm = (runId: string, names: readonly string[]): void => {
-    names.forEach((name, at) => event(runId, "agent.task.delegated", `candidate-${at}-${name}`, { objective: `Look at the ${name}` }));
+    names.forEach((name, at) =>
+      event(runId, "agent.task.delegated", `candidate-${at}-${name}`, {
+        objective: `Look at the ${name}`,
+      }),
+    );
   };
   const done = (runId: string, at: number, name: string): void =>
-    event(runId, "agent.task.completed", `candidate-${at}-${name}`, { ok: true, summary: `The ${name} is fine.` });
+    event(runId, "agent.task.completed", `candidate-${at}-${name}`, {
+      ok: true,
+      summary: `The ${name} is fine.`,
+    });
   const lane = (id: string, task: string): void => {
-    handlers.onTeamWatch?.({ kind: "lane", at: Date.now(), role: "Researcher", by: "omega", id, task });
+    handlers.onTeamWatch?.({
+      kind: "lane",
+      at: Date.now(),
+      role: "Researcher",
+      by: "omega",
+      id,
+      task,
+    });
     handlers.onTeamWatch?.({ kind: "lane-turn", at: Date.now(), id });
   };
   const answer = (text = "Two things are missing."): void => {
@@ -187,9 +217,15 @@ async function open({ columns = 120, rows = 34, verbose = true }: Opened = {}) {
     handlers.onStatus({ busy: false, statusLabel: "ready" });
   };
   const ask = (id: string): void =>
-    handlers.onApproval({ id, command: "npm run probe", risk: "high", origin: "foreground" } as Parameters<TuiEventHandlers["onApproval"]>[0]);
+    handlers.onApproval({
+      id,
+      command: "npm run probe",
+      risk: "high",
+      origin: "foreground",
+    } as Parameters<TuiEventHandlers["onApproval"]>[0]);
   const click = async (words: string | number): Promise<void> => {
-    const row = typeof words === "number" ? words : lastAt(screen(), (line) => line.includes(words));
+    const row =
+      typeof words === "number" ? words : lastAt(screen(), (line) => line.includes(words));
     await key(`\u001b[<0;30;${row + 1}M`, 10);
     await key(`\u001b[<0;30;${row + 1}m`, 150);
   };
@@ -197,7 +233,10 @@ async function open({ columns = 120, rows = 34, verbose = true }: Opened = {}) {
   const below = (): string[] => {
     const all = screen();
     const box = lastAt(all, (line) => /^ *▀{20,} *$/u.test(line));
-    return all.slice(box + 1, lastAt(all, (line) => /asks first/u.test(line)));
+    return all.slice(
+      box + 1,
+      lastAt(all, (line) => /asks first/u.test(line)),
+    );
   };
   await vi.waitFor(() => expect(frame()).toContain("What should we do?"));
   if (verbose) {
@@ -213,8 +252,29 @@ async function open({ columns = 120, rows = 34, verbose = true }: Opened = {}) {
     lane("bg-1", "Read the docs");
     done("run-1", 1, "mail");
   };
-  const rowsAreThere = (): Promise<void> => vi.waitFor(() => expect(below().join("\n")).toMatch(/swarm of|working/u), ROWS_COME);
-  return { screen, frame, key, say, swarm, done, lane, answer, ask, click, below, work, rowsAreThere, submitted, decisions, interrupt, processes, stdout, handlers: () => handlers };
+  const rowsAreThere = (): Promise<void> =>
+    vi.waitFor(() => expect(below().join("\n")).toMatch(/swarm of|working/u), ROWS_COME);
+  return {
+    screen,
+    frame,
+    key,
+    say,
+    swarm,
+    done,
+    lane,
+    answer,
+    ask,
+    click,
+    below,
+    work,
+    rowsAreThere,
+    submitted,
+    decisions,
+    interrupt,
+    processes,
+    stdout,
+    handlers: () => handlers,
+  };
 }
 
 describe("the rows of the agents below the message box", () => {
@@ -226,7 +286,9 @@ describe("the rows of the agents below the message box", () => {
     expect(rows.match(/swarm of \d/gu)).toEqual(["swarm of 5", "swarm of 3"]);
     expect(rows).toMatch(/^ +(?:◆ +)?\S.* agent +working/mu);
     // Four, three and one: the rows and the sum below them.
-    const jobs = [...rows.matchAll(/ (?:swarm of \d|agent) +(?:(\d+) )?working/gu)].map(([, many]) => Number(many ?? 1));
+    const jobs = [...rows.matchAll(/ (?:swarm of \d|agent) +(?:(\d+) )?working/gu)].map(
+      ([, many]) => Number(many ?? 1),
+    );
     expect(jobs).toEqual([4, 3, 1]);
     expect(frame()).toMatch(/asks first · 2 swarms, 8 agents working/u);
     expect(frame()).not.toMatch(/work on it|how this ran|running in background|Ctrl\+O: open one/u);
@@ -331,10 +393,14 @@ describe("the rows of the agents below the message box", () => {
     answer();
     await rowsAreThere();
     const box = messageBoxAt(screen());
-    const names = below().filter((line) => / (?:swarm of \d|agent) /u.test(line)).map((line) => line.replace(/^[ ◆]+/u, "").split(/ {2,}/u)[0]!);
+    const names = below()
+      .filter((line) => / (?:swarm of \d|agent) /u.test(line))
+      .map((line) => line.replace(/^[ ◆]+/u, "").split(/ {2,}/u)[0]!);
     expect(names).toHaveLength(3);
     for (const name of names) {
-      await click(screen().findIndex((line, at) => at > box && line.replace(/^[ ◆]+/u, "").startsWith(name)));
+      await click(
+        screen().findIndex((line, at) => at > box && line.replace(/^[ ◆]+/u, "").startsWith(name)),
+      );
       await vi.waitFor(() => expect(frame()).toContain("you are here"));
       expect(below().find((line) => line.includes("you are here"))).toContain(name);
       // The page stands in the place of the chat; the box and the rows have not moved.
@@ -353,12 +419,21 @@ describe("the rows of the agents below the message box", () => {
     const box = messageBoxAt(screen());
     await key(DOWN);
     await key(DOWN);
-    const marked = screen().find((line) => line.includes("❯"))!.trim();
+    const marked = screen()
+      .find((line) => line.includes("❯"))!
+      .trim();
     await key(ENTER, 300);
     expect(frame()).toContain("Esc");
     expect(messageBoxAt(screen())).toBe(box);
     for (let at = 0; at < 3 && frame().includes("you are here"); at += 1) await key(ESC, 250);
-    await vi.waitFor(() => expect(screen().find((line) => line.includes("❯"))?.trim().slice(0, 12)).toBe(marked.slice(0, 12)));
+    await vi.waitFor(() =>
+      expect(
+        screen()
+          .find((line) => line.includes("❯"))
+          ?.trim()
+          .slice(0, 12),
+      ).toBe(marked.slice(0, 12)),
+    );
     await key(ESC, 200);
     expect(frame()).not.toContain("❯");
   });
@@ -368,7 +443,8 @@ describe("the rows of the agents below the message box", () => {
     await work();
     answer();
     await rowsAreThere();
-    for (let at = 0; at < 8 && !frame().includes("Files of this chat"); at += 1) await key(DOWN, 80);
+    for (let at = 0; at < 8 && !frame().includes("Files of this chat"); at += 1)
+      await key(DOWN, 80);
     expect(frame()).toContain("All steps of this chat");
   });
 
@@ -391,30 +467,58 @@ describe("the rows of the agents below the message box", () => {
     [80, 24],
     [120, 34],
     [221, 61],
-  ])("the box stands still over a whole run in %i x %i: it moves once when the rows come and once when they go", async (columns, rows) => {
-    const { work, rowsAreThere, screen, done, answer, say, stdout, submitted, frame } = await open({ columns, rows });
-    const places: number[] = [];
-    stdout.onScreen = () => {
-      const at = messageBoxAt(screen());
-      if (at >= 0 && places.at(-1) !== at) places.push(at);
-    };
+  ])(
+    "the box stands still over a whole run in %i x %i: it moves once when the rows come and once when they go",
+    async (columns, rows) => {
+      const { work, rowsAreThere, screen, done, answer, say, stdout, submitted, frame } =
+        await open({ columns, rows });
+      const places: number[] = [];
+      stdout.onScreen = () => {
+        const at = messageBoxAt(screen());
+        if (at >= 0 && places.at(-1) !== at) places.push(at);
+      };
+      await work();
+      await rowsAreThere();
+      await pause(400);
+      const there = places.at(-1);
+      for (const [at, name] of ["cart", "mail", "tax", "login", "search"].entries()) {
+        done("run-1", at, name);
+        await pause(250);
+      }
+      for (const [at, name] of ["german", "french", "polish"].entries()) done("run-2", at, name);
+      answer();
+      await pause(1200);
+      expect(places.at(-1)).toBe(there);
+      // Alone the agent in the background still works; it ends, and the next message lets the rows go.
+      expect(frame()).toMatch(/asks first/u);
+      expect(places.length).toBeLessThanOrEqual(3);
+      await say("thanks");
+      await vi.waitFor(() => expect(submitted.at(-1)).toBe("thanks"));
+    },
+  );
+
+  it("the text one reads further up does not move when the rows come", async () => {
+    const { handlers, work, rowsAreThere, screen, key, frame } = await open();
+    for (let part = 0; part < 6; part += 1)
+      handlers().onMessage({
+        id: `a${part}`,
+        role: "assistant",
+        text: Array.from({ length: 12 }, (_, at) => `line ${part}.${at}`).join("\n\n"),
+      });
     await work();
+    await key("\u001b[5~", 200);
+    await key("\u001b[5~", 200);
+    const top = (): string[] =>
+      screen()
+        .filter((line) => /line \d\.\d+$/u.test(line))
+        .slice(0, 4);
+    const before = [screen().findIndex((line) => /line \d\.\d+$/u.test(line)), ...top()];
+    expect(before).toHaveLength(5);
     await rowsAreThere();
-    await pause(400);
-    const there = places.at(-1);
-    for (const [at, name] of ["cart", "mail", "tax", "login", "search"].entries()) {
-      done("run-1", at, name);
-      await pause(250);
-    }
-    for (const [at, name] of ["german", "french", "polish"].entries()) done("run-2", at, name);
-    answer();
-    await pause(1200);
-    expect(places.at(-1)).toBe(there);
-    // Alone the agent in the background still works; it ends, and the next message lets the rows go.
-    expect(frame()).toMatch(/asks first/u);
-    expect(places.length).toBeLessThanOrEqual(3);
-    await say("thanks");
-    await vi.waitFor(() => expect(submitted.at(-1)).toBe("thanks"));
+    await pause(300);
+    expect([screen().findIndex((line) => /line \d\.\d+$/u.test(line)), ...top()], frame()).toEqual(
+      before,
+    );
   });
 
   it("a chat that nobody asked for agents has the box and the bottom rows of before", async () => {

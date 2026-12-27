@@ -43,7 +43,10 @@ export const AgentRows = memo(function AgentRows({
   boxRef,
 }: AgentRowsProps) {
   const rows = useSyncExternalStore(below.subscribe, below.rows);
-  const working = useSyncExternalStore(below.subscribe, () => below.current().sum.numbers.working > 0);
+  const working = useSyncExternalStore(
+    below.subscribe,
+    () => below.current().sum.numbers.working > 0,
+  );
   const isAlive = useSyncExternalStore(below.subscribe, () => below.isAlive(ALIVE_MS));
   const { hangs, left, pad } = usePlace(columns);
   const starAt = hangs ? left - BEFORE_SURFACE - 1 : left + pad - SIGN_BEFORE;

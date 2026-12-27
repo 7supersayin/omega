@@ -37,7 +37,10 @@ export function useBottomRunning({
         board.exists &&
         board.endedAt === undefined &&
         board.over === undefined &&
-        !jobs.jobs.some(({ open, endedAt }) => !("task" in open) && open.board === board.startedAt && endedAt === undefined),
+        !jobs.jobs.some(
+          ({ open, endedAt }) =>
+            !("task" in open) && open.board === board.startedAt && endedAt === undefined,
+        ),
     )
     .map((board) => board.startedAt)
     .join();

@@ -7,8 +7,24 @@
  * has a number: whoever takes it says so, and the other lets it be.
  */
 import type { DOMElement } from "ink";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
-import { type AgentRow, boxSays, boxSaysOfMarked, liveWords, RIGHT_SIDE, rowsKept, whoNeedsYou } from "./agent-rows.js";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from "react";
+import {
+  type AgentRow,
+  boxSays,
+  boxSaysOfMarked,
+  liveWords,
+  RIGHT_SIDE,
+  rowsKept,
+  whoNeedsYou,
+} from "./agent-rows.js";
 import { type Job, type JobPage, jobsNow } from "./agent-groups.js";
 import type { TrayState } from "./background-tray.js";
 import { useLiveState } from "./live-state.js";
@@ -98,7 +114,8 @@ export interface RowsDo {
 /** The row of a box on the screen, counted from 0. */
 function screenRow(node: DOMElement): number {
   let row = 0;
-  for (let at: DOMElement | undefined = node; at !== undefined; at = at.parentNode) row += at.yogaNode?.getComputedTop() ?? 0;
+  for (let at: DOMElement | undefined = node; at !== undefined; at = at.parentNode)
+    row += at.yogaNode?.getComputedTop() ?? 0;
   return row;
 }
 
@@ -106,7 +123,11 @@ function screenRow(node: DOMElement): number {
 function lastWish(messages: readonly TuiMessage[]): TuiMessage | undefined {
   for (let at = messages.length - 1; at >= 0; at -= 1) {
     const message = messages[at]!;
-    if (message.role === "user" && (!message.text.startsWith("/") || message.text.startsWith("/team "))) return message;
+    if (
+      message.role === "user" &&
+      (!message.text.startsWith("/") || message.text.startsWith("/team "))
+    )
+      return message;
   }
   return undefined;
 }
@@ -114,7 +135,20 @@ function lastWish(messages: readonly TuiMessage[]): TuiMessage | undefined {
 export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
   const latest = useRef(seams);
   latest.current = seams;
-  const { boards, tray, chat, messages, draft, columns, rows, isOwnScreen, isCovered, board, motion, isRead } = seams;
+  const {
+    boards,
+    tray,
+    chat,
+    messages,
+    draft,
+    columns,
+    rows,
+    isOwnScreen,
+    isCovered,
+    board,
+    motion,
+    isRead,
+  } = seams;
   const below = useRef<RowsBelow>(undefined);
   below.current ??= new RowsBelow({
     jobs: (now) => jobsNow(latest.current.boards, latest.current.tray.entries, now),
@@ -127,11 +161,17 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
   const group =
     board === undefined
       ? undefined
-      : store.current().jobs.find(({ open }) => !("task" in open) && open.board === board.startedAt)?.open;
+      : store.current().jobs.find(({ open }) => !("task" in open) && open.board === board.startedAt)
+          ?.open;
   const wanted = openedPage.current;
   const opened =
-    board === undefined ? undefined : wanted !== undefined && !("task" in wanted) && wanted.board === board.startedAt ? wanted : group;
-  const hasRightSide = RIGHT_SIDE.isIn && isOwnScreen && columns >= RIGHT_SIDE.columns && rows >= RIGHT_SIDE.rows;
+    board === undefined
+      ? undefined
+      : wanted !== undefined && !("task" in wanted) && wanted.board === board.startedAt
+        ? wanted
+        : group;
+  const hasRightSide =
+    RIGHT_SIDE.isIn && isOwnScreen && columns >= RIGHT_SIDE.columns && rows >= RIGHT_SIDE.rows;
   const most = rowsKept(rows, isOwnScreen);
   let isChanged = store.resize({ most, hasRightSide, opened });
 
@@ -156,7 +196,13 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
   const isRunning = useSyncExternalStore(store.subscribe, store.isRunning);
   useEffect(
     () =>
-      subscribeMotion({ level: motion, baseMs: isRead ? CALM_MS : RENEWED_MS, essential: true, active: isRunning, onTick: () => store.tick() }),
+      subscribeMotion({
+        level: motion,
+        baseMs: isRead ? CALM_MS : RENEWED_MS,
+        essential: true,
+        active: isRunning,
+        onTick: () => store.tick(),
+      }),
     [store, motion, isRead, isRunning],
   );
   // What is urgent does not wait for the clock, and the App is not drawn for it.
@@ -185,7 +231,9 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
     return () => clearTimeout(later.current);
   }, [seams.heard, seams.gone, boards, store, lookSoon]);
   // What came out of the last team of a chat that was opened again.
-  useEffect(() => { if (boards.message === undefined) boards.openedAgain(lookSoon); }, [boards, chat, lookSoon]);
+  useEffect(() => {
+    if (boards.message === undefined) boards.openedAgain(lookSoon);
+  }, [boards, chat, lookSoon]);
   // A command that began or ended, another window.
   useEffect(lookSoon, [lookSoon, tray, boards, most, chat]);
   useEffect(() => {
@@ -202,7 +250,11 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
   const takenAt = useRef(-1);
   const cameFrom = useRef<{ readonly id: string; readonly words: string }>(undefined);
   const setMark = (id: string | undefined): void => {
-    if (id !== undefined) place.current = Math.max(0, store.rows().findIndex((row) => row.id === id));
+    if (id !== undefined)
+      place.current = Math.max(
+        0,
+        store.rows().findIndex((row) => row.id === id),
+      );
     store.mark(id !== undefined);
     paintMark(id);
   };
@@ -221,10 +273,12 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
   const markedId = useSyncExternalStore(store.subscribe, () => markedRow()?.id);
   const does = useRef<RowsDo>({ open: () => undefined, below: () => undefined });
 
-  const isPlain = ({ ctrl, meta, shift }: RowKey): boolean => ctrl !== true && meta !== true && shift !== true;
+  const isPlain = ({ ctrl, meta, shift }: RowKey): boolean =>
+    ctrl !== true && meta !== true && shift !== true;
   // Ink calls every Esc an Alt key, too.
   const isForRows = (key: RowKey): boolean =>
-    key.escape === true || (isPlain(key) && (key.upArrow === true || key.downArrow === true || key.return === true));
+    key.escape === true ||
+    (isPlain(key) && (key.upArrow === true || key.downArrow === true || key.return === true));
   const openRow = (row: AgentRow): void => {
     openedPage.current = row.opens === "all" ? undefined : row.opens;
     does.current.open(row);
@@ -272,7 +326,10 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
       enter,
       takes,
       ownsKey: (key: RowKey): boolean =>
-        isForRows(key) && keysAreHere.current && enteredAt.current !== keyNo.current && (liveMark() !== undefined || takenAt.current === keyNo.current),
+        isForRows(key) &&
+        keysAreHere.current &&
+        enteredAt.current !== keyNo.current &&
+        (liveMark() !== undefined || takenAt.current === keyNo.current),
       keyComes: (): void => {
         keyNo.current += 1;
         store.hand();
@@ -308,14 +365,21 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
           jobs.filter(({ open }) => !("task" in open) && open.board === message.startedAt);
         const shown = ofMessage(store.current().jobs);
         // A team that has just begun is not in the picture yet: these words come before the rows, and must not change with them.
-        const jobs = shown.length > 0 ? shown : ofMessage(jobsNow(latest.current.boards, latest.current.tray.entries, Date.now()).jobs);
-        return liveWords(jobs, store.at());
+        const jobs =
+          shown.length > 0
+            ? shown
+            : ofMessage(
+                jobsNow(latest.current.boards, latest.current.tray.entries, Date.now()).jobs,
+              );
+        return liveWords(jobs, store.at(), latest.current.columns);
       },
     };
     // Everything in it is read through what stays the same object.
   }, [store]);
 
-  const says = useSyncExternalStore(store.subscribe, () => (store.rows().length === 0 ? undefined : boxSays(store.rows())));
+  const says = useSyncExternalStore(store.subscribe, () =>
+    store.rows().length === 0 ? undefined : boxSays(store.rows()),
+  );
   const saysOfMarked = useSyncExternalStore(store.subscribe, () => {
     const row = markedRow();
     return row === undefined ? undefined : boxSaysOfMarked(row);

@@ -169,11 +169,14 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
     let drawnAt = Number.NEGATIVE_INFINITY;
     const redraw = (): void => {
       heard.current();
-      timer.current ??= setTimeout(() => {
-        timer.current = undefined;
-        drawnAt = Date.now();
-        bump();
-      }, Math.max(SOCIETY_TREE_THROTTLE_MS, drawnAt + DRAWN_MS - Date.now()));
+      timer.current ??= setTimeout(
+        () => {
+          timer.current = undefined;
+          drawnAt = Date.now();
+          bump();
+        },
+        Math.max(SOCIETY_TREE_THROTTLE_MS, drawnAt + DRAWN_MS - Date.now()),
+      );
     };
     let isOpen = false;
     /** The board that was opened while its file was still read. */
@@ -268,7 +271,10 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
     };
     const openBoard = (at?: JobPage): void => {
       const wanted = at === undefined || "task" in at ? undefined : at;
-      const named = wanted === undefined ? undefined : boards.boards.find(({ startedAt }) => startedAt === wanted.board);
+      const named =
+        wanted === undefined
+          ? undefined
+          : boards.boards.find(({ startedAt }) => startedAt === wanted.board);
       if (wanted !== undefined && named !== undefined) {
         show(named);
         const { reader: _reader, from: _from, input: _input, ...rest } = view.current;

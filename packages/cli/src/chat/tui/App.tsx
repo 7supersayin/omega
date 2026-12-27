@@ -3338,7 +3338,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     },
     onMouse: (event) => {
       wheelMayBeKeys.current = false; if (agentRows.clicked(event)) return true; // also while a page stands in the place of the chat
-      if (!chatHasMouse) { const pressed = pageInPlace ? parseMouseButton(event) : undefined; return pressed !== undefined && fsTranscript.clicked(pressed); }
+      if (!chatHasMouse) { const pressed = pageInPlace ? parseMouseButton(event) : undefined; if (pressed !== undefined && fsTranscript.clicked(pressed)) return true; return false; }
       const mouse = parseMouseEvent(event);
       if (mouse?.kind === "wheel-up" || mouse?.kind === "wheel-down") fsTranscript.selection.wheel();
       if (mouse?.kind === "wheel-up") {

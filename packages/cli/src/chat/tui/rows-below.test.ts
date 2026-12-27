@@ -15,7 +15,11 @@ function chat() {
     jobs = next;
     picture = { version: (version += 1), jobs, sum: sumOf(jobs) };
   };
-  const below = new RowsBelow({ jobs: () => picture, isBoxEmpty: () => words.trim() === "", clock: () => now });
+  const below = new RowsBelow({
+    jobs: () => picture,
+    isBoxEmpty: () => words.trim() === "",
+    clock: () => now,
+  });
   below.resize({ most: 5, hasRightSide: false, opened: undefined });
   return {
     below,
@@ -36,7 +40,12 @@ function chat() {
   };
 }
 
-const [CHECKOUT, LANGUAGES, RELEASE, SERVER] = madeUpJobs("two swarms").jobs as readonly [Job, Job, Job, Job];
+const [CHECKOUT, LANGUAGES, RELEASE, SERVER] = madeUpJobs("two swarms").jobs as readonly [
+  Job,
+  Job,
+  Job,
+  Job,
+];
 const begunAt = (job: Job, startedAt: number): Job => ({ ...job, startedAt });
 function ended(job: Job, endedAt: number, how: "done" | "failed" = "done"): Job {
   const { all } = job.numbers;
@@ -44,11 +53,20 @@ function ended(job: Job, endedAt: number, how: "done" | "failed" = "done"): Job 
   return {
     ...rest,
     endedAt,
-    numbers: { ...job.numbers, working: 0, waiting: 0, done: how === "done" ? all : all - 1, failed: how === "done" ? 0 : 1 },
+    numbers: {
+      ...job.numbers,
+      working: 0,
+      waiting: 0,
+      done: how === "done" ? all : all - 1,
+      failed: how === "done" ? 0 : 1,
+    },
     outcome: { who: "tax", says: "One read is enough" },
   };
 }
-const needsYou = (job: Job): Job => ({ ...job, numbers: { ...job.numbers, working: job.numbers.working - 1, needsYou: 1 } });
+const needsYou = (job: Job): Job => ({
+  ...job,
+  numbers: { ...job.numbers, working: job.numbers.working - 1, needsYou: 1 },
+});
 
 describe("when the rows come", () => {
   it("with the first job that has lived a second, and never for a command alone", () => {
@@ -157,7 +175,11 @@ describe("what changes when", () => {
     }
     expect(pictures).toBeGreaterThanOrEqual(3);
     expect(pictures).toBeLessThanOrEqual(5);
-    for (const next of [needsYou(job), { ...job, numbers: { ...job.numbers, failed: 1, working: 3 } }, ended(job, now())]) {
+    for (const next of [
+      needsYou(job),
+      { ...job, numbers: { ...job.numbers, failed: 1, working: 3 } },
+      ended(job, now()),
+    ]) {
       set([next]);
       wait(200);
       expect(below.current().jobs[0]).toBe(next);
@@ -192,7 +214,12 @@ describe("what changes when", () => {
     set([CHECKOUT, LANGUAGES, RELEASE, SERVER].map((job) => begunAt(job, START - 5000)));
     wait(4000);
     expect(below.rows()).toHaveLength(5);
-    expect(below.current().sum).toMatchObject({ swarms: 2, workflows: 1, commands: 1, numbers: { working: 13 } });
+    expect(below.current().sum).toMatchObject({
+      swarms: 2,
+      workflows: 1,
+      commands: 1,
+      numbers: { working: 13 },
+    });
   });
 });
 
@@ -223,7 +250,17 @@ describe("thirty agents that work half a second each", () => {
         wait(100);
         look();
       }
-      all[0] = { ...one!, id: `s${at}`, name: `short ${at}`, begunAt: begun, handedAt: begun, end: "done", endedAt: now(), steps: [], sentence: "ok" };
+      all[0] = {
+        ...one!,
+        id: `s${at}`,
+        name: `short ${at}`,
+        begunAt: begun,
+        handedAt: begun,
+        end: "done",
+        endedAt: now(),
+        steps: [],
+        sentence: "ok",
+      };
     }
     set([{ ...job, agents: () => [...all] as never }]);
     wait(5000, 100);

@@ -1209,8 +1209,8 @@ describe("ChatApp — society mode (Phase F)", () => {
     expect(lastFrame() ?? "").toContain("task distribution: /task-tree run <task> --route elastic");
   });
 
-  /** The row about the team: `Team: 2 work` or, with one, `Helper: Web scout works`. */
-  const TEAM_WORKS = /\bworks? on it\b/u;
+  /** The live row: `The swarm shop is working · 0 of 2 done` or, with one, `Web scout is working`. */
+  const TEAM_WORKS = /\b(?:is|are) working\b/u;
 
   it("renders the live society BOARD during a society turn, then settles ONE final answer", async () => {
     // A queued scheduler so we can pause BEFORE the final event and observe the live board.

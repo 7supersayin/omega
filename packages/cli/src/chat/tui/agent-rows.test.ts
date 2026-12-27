@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { agentStateOf, type Job, jobAt, type JobsNow, MADE_UP_AT, madeUpJobs } from "./agent-groups.js";
+import {
+  agentStateOf,
+  type Job,
+  jobAt,
+  type JobsNow,
+  MADE_UP_AT,
+  madeUpJobs,
+} from "./agent-groups.js";
 import {
   type AgentRow,
   boxSays,
@@ -29,22 +36,36 @@ const words = (row: AgentRow, columns: number): string =>
   laidRow(rowPieces(row, columns))
     .map(({ text }) => text)
     .join("");
-const draw = (jobs: readonly Job[], columns: number, rows: number, more: Partial<RowsAsked> = {}): readonly string[] =>
+const draw = (
+  jobs: readonly Job[],
+  columns: number,
+  rows: number,
+  more: Partial<RowsAsked> = {},
+): readonly string[] =>
   chooseRows(asked(jobs, rowsKept(rows, true), more)).rows.map((row) => words(row, columns));
 const scene = (name: Parameters<typeof madeUpJobs>[0]): JobsNow => madeUpJobs(name);
 
 /** `job` with this agent in need of a yes. */
 function withNeed(job: Job, name: string, what: string, seconds = 12): Job {
-  const agents = [...job.agents()].map((helper): TeamHelper =>
-    helper.name === name ? { ...helper, steps: [], needs: { id: "card", what, at: MADE_UP_AT - seconds * 1000 } } : helper,
+  const agents = [...job.agents()].map(
+    (helper): TeamHelper =>
+      helper.name === name
+        ? { ...helper, steps: [], needs: { id: "card", what, at: MADE_UP_AT - seconds * 1000 } }
+        : helper,
   );
   const { numbers } = job;
-  return { ...job, numbers: { ...numbers, needsYou: 1, working: numbers.working - 1 }, agents: () => agents };
+  return {
+    ...job,
+    numbers: { ...numbers, needsYou: 1, working: numbers.working - 1 },
+    agents: () => agents,
+  };
 }
 
 describe("how many rows are kept", () => {
   it("goes by the height of the window alone, and is one where the terminal scrolls by itself", () => {
-    expect([15, 16, 23, 24, 29, 30, 39, 40, 61].map((rows) => rowsKept(rows, true))).toEqual([0, 1, 1, 3, 3, 5, 5, 6, 6]);
+    expect([15, 16, 23, 24, 29, 30, 39, 40, 61].map((rows) => rowsKept(rows, true))).toEqual([
+      0, 1, 1, 3, 3, 5, 5, 6, 6,
+    ]);
     expect([15, 24, 61].map((rows) => rowsKept(rows, false))).toEqual([0, 1, 1]);
   });
 });
@@ -106,7 +127,9 @@ describe("the words of the rows", () => {
         for (const rows of [16, 24, 34, 50])
           for (const row of chooseRows(asked(scene(name).jobs, rowsKept(rows, true))).rows) {
             const line = words(row, columns);
-            expect(cells(line), `${name} ${columns}: ${line}`).toBeLessThanOrEqual(insideMargins(columns));
+            expect(cells(line), `${name} ${columns}: ${line}`).toBeLessThanOrEqual(
+              insideMargins(columns),
+            );
             expect(line).not.toContain("…");
             if (row.state !== undefined) expect(line).toContain(row.state.words);
           }
@@ -114,7 +137,9 @@ describe("the words of the rows", () => {
 
   it("takes the folders off a file before any word goes, and leaves an address whole", () => {
     expect(withoutFolders("german: Reading src/text/de.json")).toBe("german: Reading de.json");
-    expect(withoutFolders("Wants to open https://example.com/price-rules")).toBe("Wants to open https://example.com/price-rules");
+    expect(withoutFolders("Wants to open https://example.com/price-rules")).toBe(
+      "Wants to open https://example.com/price-rules",
+    );
     expect(inRoom(["Reading src/text/de.json", "Reading de.json"], 16)).toBe("Reading de.json");
     expect(inRoom(["look at every part of the shop"], 26)).toBe("look at every part");
     expect(inRoom(["Reading"], 4)).toBe("");
@@ -138,24 +163,37 @@ describe("the words of the rows", () => {
 
 describe("which rows stand there", () => {
   const { jobs } = scene("two swarms");
-  const needs = [withNeed(jobs[0]!, "security", "https://example.com/price-rules"), ...jobs.slice(1)];
+  const needs = [
+    withNeed(jobs[0]!, "security", "https://example.com/price-rules"),
+    ...jobs.slice(1),
+  ];
 
   it("gives who needs you a row, whatever is open, and says at the job how many others work", () => {
     const { open } = needs[0]!;
     for (const more of [{}, { opened: open }, { hasRightSide: true }]) {
       const [job, agent] = draw(needs, 120, 34, more);
       expect(job).toContain("3 working");
-      expect(agent).toMatch(/^ {2}security +needs you +Wants to open example\.com\/price-rules +12s$/u);
+      expect(agent).toMatch(
+        /^ {2}security +needs you +Wants to open example\.com\/price-rules +12s$/u,
+      );
     }
   });
 
   it("says it at the job itself where no row is left", () => {
-    expect(draw(needs, 80, 24)[0]).toBe("checkout         1 needs you security wants to open a page   1 of 5 done");
+    expect(draw(needs, 80, 24)[0]).toBe(
+      "checkout         1 needs you security wants to open a page   1 of 5 done",
+    );
   });
 
   it("names nobody who works while the list at the right does", () => {
     const rows = chooseRows(asked(needs, 6, { hasRightSide: true })).rows;
-    expect(rows.map(({ name }) => name)).toEqual(["checkout", "security", "languages", "release check", "npm start"]);
+    expect(rows.map(({ name }) => name)).toEqual([
+      "checkout",
+      "security",
+      "languages",
+      "release check",
+      "npm start",
+    ]);
     // Without that list the free row goes to who works: nobody may be named nowhere.
     expect(chooseRows(asked(needs, 6)).rows).toHaveLength(6);
   });
@@ -185,7 +223,9 @@ describe("which rows stand there", () => {
   });
 
   it("has one row for everything in a low window", () => {
-    expect(draw(needs, 60, 20)).toEqual([expect.stringMatching(/^checkout +1 needs you .*and 3 more$/u)]);
+    expect(draw(needs, 60, 20)).toEqual([
+      expect.stringMatching(/^checkout +1 needs you .*and 3 more$/u),
+    ]);
     expect(chooseRows(asked(needs, 1)).rows[0]!.opens).toBe("all");
   });
 
@@ -201,12 +241,28 @@ describe("which rows stand there", () => {
 describe("an agent keeps its row", () => {
   const helper = (name: string, begunAt: number, endedAt?: number): TeamHelper => {
     const [one] = [...scene("two swarms").jobs[0]!.agents()];
-    return { ...one!, id: name, name, begunAt, handedAt: begunAt, ...(endedAt === undefined ? {} : { end: "done", endedAt, sentence: "ok", steps: [] }) } as TeamHelper;
+    return {
+      ...one!,
+      id: name,
+      name,
+      begunAt,
+      handedAt: begunAt,
+      ...(endedAt === undefined ? {} : { end: "done", endedAt, sentence: "ok", steps: [] }),
+    } as TeamHelper;
   };
   const jobOf = (agents: readonly TeamHelper[]): Job => {
     const base = scene("two swarms").jobs[0]!;
     const count = (is: string): number => agents.filter((one) => agentStateOf(one) === is).length;
-    return { ...base, agents: () => agents, numbers: { ...base.numbers, all: agents.length, working: count("working"), done: count("done") } };
+    return {
+      ...base,
+      agents: () => agents,
+      numbers: {
+        ...base.numbers,
+        all: agents.length,
+        working: count("working"),
+        done: count("done"),
+      },
+    };
   };
 
   it("until it ends, then says `done` for a second, and only then gives its place away", () => {
@@ -216,7 +272,11 @@ describe("an agent keeps its row", () => {
     // A newer one takes nobody's row.
     const agents = [helper("c", at), helper("b", at - 2000, at), helper("a", at - 3000)];
     const second = chooseRows(asked([jobOf(agents)], 3, { now: at, before: first.held }));
-    expect(second.rows.map(({ name, state }) => `${name} ${state!.is}`)).toEqual(["checkout working", "b done", "a working"]);
+    expect(second.rows.map(({ name, state }) => `${name} ${state!.is}`)).toEqual([
+      "checkout working",
+      "b done",
+      "a working",
+    ]);
     const soon = chooseRows(asked([jobOf(agents)], 3, { now: at + 900, before: second.held }));
     expect(soon.rows[1]!.name).toBe("b");
     const third = chooseRows(asked([jobOf(agents)], 3, { now: at + 1000, before: soon.held }));
@@ -228,13 +288,24 @@ describe("one that failed", () => {
   it("has its row for a second, also when the next one fails meanwhile", () => {
     const { parts: _parts, ...job } = scene("300").jobs[0]!;
     const failed = [...job.agents()].filter((one) => agentStateOf(one) === "failed");
-    const only = (agents: readonly TeamHelper[]): Job => ({ ...job, agents: () => agents, numbers: { ...job.numbers, needsYou: 0, failed: agents.length } });
+    const only = (agents: readonly TeamHelper[]): Job => ({
+      ...job,
+      agents: () => agents,
+      numbers: { ...job.numbers, needsYou: 0, failed: agents.length },
+    });
     const [a, b] = [failed[0]!, failed[1]!];
     const first = chooseRows(asked([only([a])], 6));
-    const name = (rows: readonly AgentRow[]): string | undefined => rows.find(({ state }) => state?.is === "failed")?.name;
-    const second = chooseRows(asked([only([b, a])], 6, { now: MADE_UP_AT + 400, before: first.held }));
+    const name = (rows: readonly AgentRow[]): string | undefined =>
+      rows.find(({ state }) => state?.is === "failed")?.name;
+    const second = chooseRows(
+      asked([only([b, a])], 6, { now: MADE_UP_AT + 400, before: first.held }),
+    );
     expect(name(second.rows)).toBe(a.name);
-    expect(name(chooseRows(asked([only([b, a])], 6, { now: MADE_UP_AT + 1000, before: second.held })).rows)).toBe(b.name);
+    expect(
+      name(
+        chooseRows(asked([only([b, a])], 6, { now: MADE_UP_AT + 1000, before: second.held })).rows,
+      ),
+    ).toBe(b.name);
   });
 });
 
@@ -244,19 +315,29 @@ describe("the words beside the rows", () => {
     const rows = chooseRows(asked(jobs, 5)).rows;
     expect(boxSays(rows)).toBe("Down: open one");
     expect(boxSaysOfMarked(rows[2]!)).toBe("Enter opens languages · Esc: back to writing");
-    const needs = chooseRows(asked([withNeed(jobs[0]!, "security", "https://example.com/x"), ...jobs.slice(1)], 5)).rows;
+    const needs = chooseRows(
+      asked([withNeed(jobs[0]!, "security", "https://example.com/x"), ...jobs.slice(1)], 5),
+    ).rows;
     expect(boxSays(needs)).toBe("security needs you · Down");
     expect(whoNeedsYou(needs)?.name).toBe("security");
-    expect(boxSaysOfMarked(chooseRows(asked(jobs, 3)).rows[2]!)).toBe("Enter shows all · Esc: back to writing");
+    expect(boxSaysOfMarked(chooseRows(asked(jobs, 3)).rows[2]!)).toBe(
+      "Enter shows all · Esc: back to writing",
+    );
   });
 
   it("in the live row: the numbers of the row of the swarm", () => {
-    expect(liveWords(jobs.slice(0, 1), MADE_UP_AT)).toBe("The swarm checkout is working · 1 of 5 done");
+    expect(liveWords(jobs.slice(0, 1), MADE_UP_AT)).toBe(
+      "The swarm checkout is working · 1 of 5 done",
+    );
+    expect(liveWords(jobs.slice(0, 1), MADE_UP_AT, 80)).toBe("The swarm is working · 1 of 5 done");
+    expect(liveWords(jobs.slice(0, 1), MADE_UP_AT, 60)).toBe("4 working · 1 of 5 done");
     expect(liveWords(jobs.slice(0, 2), MADE_UP_AT)).toBe("2 swarms are working");
     expect(liveWords(jobs.slice(0, 3), MADE_UP_AT)).toBe("3 jobs are working");
     expect(liveWords(scene("all done").jobs, MADE_UP_AT)).toBeUndefined();
     const { working, ...rest } = jobs[0]!.numbers;
-    expect(liveWords([{ ...jobs[0]!, numbers: { ...rest, working: 0, waiting: working } }], MADE_UP_AT)).toBe("4 agents wait for their turn");
+    expect(
+      liveWords([{ ...jobs[0]!, numbers: { ...rest, working: 0, waiting: working } }], MADE_UP_AT),
+    ).toBe("4 agents wait for their turn");
   });
 });
 

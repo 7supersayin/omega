@@ -6,12 +6,7 @@
  * The box moves up once, when the first job has lived a second, and never while words stand in it or right after a key. The rows go in the
  * picture in which a message goes out that was begun after everything had ended.
  */
-import {
-  chooseRows,
-  type AgentRow,
-  type HeldRows,
-  type RowsAsked,
-} from "./agent-rows.js";
+import { chooseRows, type AgentRow, type HeldRows, type RowsAsked } from "./agent-rows.js";
 import { type Job, type JobsNow, sumOf } from "./agent-groups.js";
 
 /** Numbers, words and times change together, this often. */
@@ -167,7 +162,12 @@ export class RowsBelow {
 
   resize(window: RowsWindow): boolean {
     const was = this.#window;
-    if (was.most === window.most && was.hasRightSide === window.hasRightSide && was.opened === window.opened) return false;
+    if (
+      was.most === window.most &&
+      was.hasRightSide === window.hasRightSide &&
+      was.opened === window.opened
+    )
+      return false;
     this.#window = window;
     if (this.#isThere) this.#choose();
     return true;
@@ -212,7 +212,12 @@ export class RowsBelow {
     // Teams that ended leave the list of what runs with the next message; here they stay until somebody knows of them.
     const there = new Set(from.jobs.map(({ id }) => id));
     for (const job of this.#picture.jobs)
-      if (job.kind !== "command" && job.endedAt !== undefined && !there.has(job.id) && !this.#cleared.has(job.id))
+      if (
+        job.kind !== "command" &&
+        job.endedAt !== undefined &&
+        !there.has(job.id) &&
+        !this.#cleared.has(job.id)
+      )
         this.#ended.set(job.id, job);
     for (const id of there) {
       this.#ended.delete(id);
@@ -223,9 +228,10 @@ export class RowsBelow {
     const jobs = stays
       ? from.jobs
       : [
-          ...[...this.#ended.values(), ...from.jobs.filter(({ id, kind }) => kind !== "command" && !this.#cleared.has(id))].sort(
-            (a, b) => a.startedAt - b.startedAt,
-          ),
+          ...[
+            ...this.#ended.values(),
+            ...from.jobs.filter(({ id, kind }) => kind !== "command" && !this.#cleared.has(id)),
+          ].sort((a, b) => a.startedAt - b.startedAt),
           ...from.jobs.filter(({ kind }) => kind === "command"),
         ];
     this.#from = from;
@@ -261,8 +267,12 @@ export class RowsBelow {
   /** In the order they began; a job in which somebody needs you goes to the top, but never under a hand or a mark. */
   #inOrder(): readonly Job[] {
     const { jobs } = this.#picture;
-    const needs = jobs.filter(({ numbers, steps }) => numbers.needsYou > 0 || steps?.some(({ state }) => state === "needs you") === true);
-    if (!this.#isMarked && this.#at - this.#handAt >= HAND_RESTS_MS) this.#onTop = needs.map(({ id }) => id);
+    const needs = jobs.filter(
+      ({ numbers, steps }) =>
+        numbers.needsYou > 0 || steps?.some(({ state }) => state === "needs you") === true,
+    );
+    if (!this.#isMarked && this.#at - this.#handAt >= HAND_RESTS_MS)
+      this.#onTop = needs.map(({ id }) => id);
     if (this.#onTop.length === 0) return jobs;
     const top = new Set(this.#onTop);
     return [...jobs.filter(({ id }) => top.has(id)), ...jobs.filter(({ id }) => !top.has(id))];
