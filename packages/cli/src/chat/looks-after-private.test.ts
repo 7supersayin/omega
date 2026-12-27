@@ -299,35 +299,34 @@ describe("after private data and text from outside", () => {
   });
 });
 
-describe("after private data and text from outside (confined omega-chat + read-only search patterns)", () => {
+describe("after private data and text from outside (read-only search patterns & strict exclusions)", () => {
   it("allows grep with quoted shutdown/reboot pattern without false power-control prompt", async () => {
     const res = await ask("grep -niE 'shutdown|reboot|crash' notes.md");
     expect(res.asked).toBe(false);
     expect(res.approved).toBe(true);
   });
 
-  it("allows pure file-reading filters (awk print, jq, shasum) when confined + omega-chat, and still blocks find -exec, awk system, and host-info", () => {
+  it("always excludes nested secret/secrets dirs and home secret stores", () => {
     const folder = openFolder(root, { PATH: "/usr/bin:/bin" })!;
-    for (const line of [
-      "awk '{print $1}' notes.md",
-      "jq '.name' package.json",
-      "shasum -a 256 notes.md",
-      "column -t notes.md",
-      "cd src && grep -n a a.ts && cd ..",
-    ]) {
-      expect(looksAndSendsNothing(folder, line, undefined, "signs"), line).toBeDefined();
-    }
-    for (const line of [
-      "find . -name a -exec wc -l {} +",
-      "awk 'BEGIN{system(\"id\")}' notes.md",
-      "hostname",
-      "sw_vers",
-      "date",
-      "env",
-      "python3 -c 1",
-      "curl https://a.example",
-    ]) {
-      expect(looksAndSendsNothing(folder, line, undefined, "signs"), line).toBeUndefined();
-    }
+    const grepChanges = looksAndSendsNothing(folder, "grep -rn two .");
+    expect(grepChanges).toBeDefined();
+    const joinedGrep = grepChanges!.map((c) => c.text).join(" ");
+    expect(joinedGrep).toContain("--exclude-dir=[sS][eE][cC][rR][eE][tT]");
+    expect(joinedGrep).toContain("--exclude-dir=[sS][eE][cC][rR][eE][tT][sS]");
+    expect(joinedGrep).toContain("--exclude-dir=.[cC][oO][dD][eE][xX]");
+    expect(joinedGrep).toContain("--exclude-dir=.[cC][lL][aA][uU][dD][eE]");
+    const rgChanges = looksAndSendsNothing(folder, "rg -n two");
+    expect(rgChanges).toBeDefined();
+    const joinedRg = rgChanges!.map((c) => c.text).join(" ");
+    expect(joinedRg).toContain("![sS][eE][cC][rR][eE][tT]/");
+    expect(joinedRg).toContain("![sS][eE][cC][rR][eE][tT][sS]/");
+    expect(looksAndSendsNothing(folder, "cat .config/anthropic/key")).toBeUndefined();
+    expect(looksAndSendsNothing(folder, "cat .config/rclone/rclone.conf")).toBeUndefined();
+    expect(looksAndSendsNothing(folder, "cat .codex/auth.json")).toBeUndefined();
+    expect(looksAndSendsNothing(folder, "cat .claude/.credentials.json")).toBeUndefined();
+    expect(looksAndSendsNothing(folder, "cat .cargo/credentials.toml")).toBeUndefined();
+    expect(looksAndSendsNothing(folder, "cat Library/Keychains/login.keychain-db")).toBeUndefined();
+    expect(looksAndSendsNothing(folder, "find . -name a -exec wc -l {} +")).toBeUndefined();
+    expect(looksAndSendsNothing(folder, "awk '{print $1}' notes.md")).toBeUndefined();
   });
 });

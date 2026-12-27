@@ -84,7 +84,9 @@ export function orchestrationScriptSha256(script: string): string {
   return orchestrationScriptHash(script);
 }
 
-export type OrchestrationApprovalContext = Pick<RuntimeContext, "sessionId" | "userId">;
+export type OrchestrationApprovalContext = Pick<RuntimeContext, "sessionId" | "userId"> & {
+  readonly agent?: Pick<RuntimeContext["agent"], "id">;
+};
 
 export interface OrchestrationApprovalOwner {
   readonly sessionId: string;

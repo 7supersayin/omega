@@ -607,10 +607,10 @@ const PURE_SED_PRINT_SCRIPT =
 function isSafeReadOnlySearchCommand(prog: string, cmd: OmegaShellCommandWordDetails): boolean {
   const args = cmd.texts.slice(1);
   if (prog === "grep" || prog === "egrep" || prog === "fgrep") {
-    return !args.some((word) => /^-(?:[A-Za-z]*f|-file(?:=|$))/u.test(word));
+    return !args.some((word) => regExpTest(/^-(?:[A-Za-z]*f|-file(?:=|$))/u, word));
   }
   if (prog === "rg") {
-    return !args.some((word) => /^-(?:[A-Za-z]*f|-(?:file|pre|pre-glob|hostname-bin)(?:=|$))/u.test(word));
+    return !args.some((word) => regExpTest(/^-(?:[A-Za-z]*f|-(?:file|pre|pre-glob|hostname-bin)(?:=|$))/u, word));
   }
   if (prog === "sed") {
     let hasQuiet = false;
@@ -622,7 +622,7 @@ function isSafeReadOnlySearchCommand(prog: string, cmd: OmegaShellCommandWordDet
         expectExpr = false;
         continue;
       }
-      if (/^-(?:[A-Za-z]*[if]|-(?:in-place|file)(?:=|$))/u.test(word)) return false;
+      if (regExpTest(/^-(?:[A-Za-z]*[if]|-(?:in-place|file)(?:=|$))/u, word)) return false;
       if (word === "-e" || word === "--expression") {
         expectExpr = true;
         continue;
@@ -631,7 +631,7 @@ function isSafeReadOnlySearchCommand(prog: string, cmd: OmegaShellCommandWordDet
         scripts.push(word.slice("--expression=".length));
         continue;
       }
-      if (word === "--quiet" || word === "--silent" || /^-[nEr]+$/u.test(word)) {
+      if (word === "--quiet" || word === "--silent" || regExpTest(/^-[nEr]+$/u, word)) {
         if (word === "--quiet" || word === "--silent" || word.includes("n")) hasQuiet = true;
         continue;
       }
@@ -640,7 +640,7 @@ function isSafeReadOnlySearchCommand(prog: string, cmd: OmegaShellCommandWordDet
       if (scripts.length === 0) scripts.push(word);
     }
     if (expectExpr || !hasQuiet || scripts.length === 0) return false;
-    return scripts.every((script) => PURE_SED_PRINT_SCRIPT.test(script));
+    return scripts.every((script) => regExpTest(PURE_SED_PRINT_SCRIPT, script));
   }
   if (prog === "awk") {
     let expectFieldSep = false;
@@ -650,7 +650,7 @@ function isSafeReadOnlySearchCommand(prog: string, cmd: OmegaShellCommandWordDet
         expectFieldSep = false;
         continue;
       }
-      if (/^-(?:[A-Za-z]*[fil]|-(?:file|include|load|source|assign)(?:=|$))/u.test(word)) return false;
+      if (regExpTest(/^-(?:[A-Za-z]*[fil]|-(?:file|include|load|source|assign)(?:=|$))/u, word)) return false;
       if (word === "-F") {
         expectFieldSep = true;
         continue;
@@ -660,19 +660,19 @@ function isSafeReadOnlySearchCommand(prog: string, cmd: OmegaShellCommandWordDet
       if (program === undefined) program = word;
     }
     if (expectFieldSep || program === undefined) return false;
-    if (/\b(?:system|getline|close|fflush)\b|\/inet\//iu.test(program)) return false;
+    if (regExpTest(/\b(?:system|getline|close|fflush)\b|\/inet\//iu, program)) return false;
     const withoutRegex = program.replace(/\/[^/\\\n]*\//gu, "//").replace(/\|\|/gu, "");
-    return !/[|><]/u.test(withoutRegex);
+    return !regExpTest(/[|><]/u, withoutRegex);
   }
   if (prog === "sort") {
-    return !args.some((word) => /^-(?:[A-Za-z]*[oT]|-(?:output|compress-program|temporary-directory)(?:=|$))/u.test(word));
+    return !args.some((word) => regExpTest(/^-(?:[A-Za-z]*[oT]|-(?:output|compress-program|temporary-directory)(?:=|$))/u, word));
   }
   if (prog === "uniq") {
     const positionals = args.filter((word) => !word.startsWith("-"));
     return positionals.length <= 1;
   }
   if (prog === "tail") {
-    return !args.some((word) => /^-(?:[A-Za-z]*[fF]|-follow(?:=|$))/u.test(word));
+    return !args.some((word) => regExpTest(/^-(?:[A-Za-z]*[fF]|-follow(?:=|$))/u, word));
   }
   if (prog === "cd") {
     return !args.some((word) => word.startsWith("-"));
@@ -687,7 +687,7 @@ function isSafeReadOnlySearchCommand(prog: string, cmd: OmegaShellCommandWordDet
  */
 export function stripReadOnlySearchLiterals(command: string): string {
   if (!command.includes("'") && !command.includes("\"")) return command;
-  if (/\$\(|`|<\(|>\(/u.test(command)) return command;
+  if (regExpTest(/\$\(|`|<\(|>\(/u, command)) return command;
   const reading = readShellLineAtAnyDepth(command);
   if (reading.tooDeep || reading.notCertain) return command;
   if (reading.redirects.some((redir) => !((redir.op === ">" || redir.op === "2>") && redir.target === "/dev/null"))) {
@@ -729,7 +729,7 @@ export function stripReadOnlySearchLiterals(command: string): string {
     }
     if (atCommandStart) {
       let end = i;
-      while (end < command.length && !/[\s|;&\n'"]/u.test(command[end]!)) end += 1;
+      while (end < command.length && !regExpTest(/[\s|;&\n'"]/u, command[end]!)) end += 1;
       if (end === i) return command;
       const word = command.slice(i, end);
       out += word;

@@ -69,7 +69,7 @@ function makeGate({
     {
       stdout: { write: () => true },
       sessionToolApprovals: answers,
-      confirm: async (card) => {
+      confirm: async (card: ChatConfirmRequest) => {
         const ok = await onConfirm(card);
         if (!ok) card.reportDecline?.("denied");
         return ok;

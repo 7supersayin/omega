@@ -68,8 +68,8 @@ export const HOLDS_SECRETS = new RegExp(
   `(?:^|/)(?:${[
     "\\.git|\\.omega",
     "\\.env(?!\\.(?:example|sample|template|dist)$)[^/]*|(?!(?:example|sample|template)\\.)[^/]*\\.env",
-    "\\.(?:ssh|aws|azure|kube|gnupg|docker|dockercfg|npmrc|pypirc|git-credentials|pgpass|my\\.cnf|vault-token|htpasswd|s3cfg|boto|terraformrc|terraform\\.d)",
-    "[._]netrc|\\.config/(?:gh|gcloud|hub|doctl|op)",
+    "\\.(?:ssh|aws|azure|kube|gnupg|docker|dockercfg|npmrc|pypirc|git-credentials|pgpass|my\\.cnf|vault-token|htpasswd|s3cfg|boto|terraformrc|terraform\\.d|codex|claude)",
+    "[._]netrc|\\.config/(?:gh|gcloud|hub|doctl|op|anthropic|openai|configstore|omega|rclone)|\\.cargo/credentials(?:\\.toml)?|Library/Keychains",
     "id_(?:rsa|dsa|ed25519|ecdsa)[^/]*|[^/]*\\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ovpn|ppk)|[^/]*\\.tfstate[^/]*",
     "credentials$|(?:credentials[^/]*|secrets?|service[-_]?account[^/]*|client_secret[^/]*)\\.(?:json|ya?ml|toml|ini|txt|properties)",
   ].join("|")})(?:/|$)`,
@@ -166,6 +166,9 @@ const SECRET_FOLDERS = [
   ".terraform.d",
   // Long outputs that Omega stored: a search that reads them finds every search before it.
   ".tool-output",
+  ".codex",
+  ".claude",
+  "Keychains",
 ];
 /** `.env.example` and its like are written to be read: everybody commits them. */
 const TEMPLATES = ["example", "sample", "template", "dist"];
@@ -872,6 +875,15 @@ function lookOfSearch(
       }
       const found = objectionToPath(folder, dir, word);
       if (found !== undefined) return not(found);
+      const targetReal = realPlace(path.resolve(dir, word.text));
+      const targetRel = targetReal === undefined ? undefined : placeIn(folder.root, targetReal);
+      if (
+        targetReal !== undefined &&
+        targetRel !== undefined &&
+        isFolder(targetReal) &&
+        regExpTest(/(?:^|\/)secrets?(?:\/|$)/iu, targetRel)
+      )
+        return not(NAMES_SECRETS);
       files += 1;
       continue;
     }
@@ -932,12 +944,15 @@ function lookOfSearch(
             ...folders.map((one) => `'--exclude-dir=${asPattern(one)}'`),
           ];
     changes.push({ start: optionsEnd, end: optionsEnd, text: ` ${leftOut.join(" ")}` });
-    if (exists(path.join(folder.root, "secrets")))
-      changes.push({
-        start: optionsEnd,
-        end: optionsEnd,
-        text: name === "rg" ? " -g '!secret[s]'" : " '--exclude-dir=secret[s]'",
-      });
+    // Always exclude nested secret/secrets dirs while never hiding files like src/secrets.ts.
+    changes.push({
+      start: optionsEnd,
+      end: optionsEnd,
+      text:
+        name === "rg"
+          ? ` -g '!${asPattern("secret")}/' -g '!${asPattern("secrets")}/'`
+          : ` '--exclude-dir=${asPattern("secret")}' '--exclude-dir=${asPattern("secrets")}'`,
+    });
   }
   return { looks: true, changes };
 }

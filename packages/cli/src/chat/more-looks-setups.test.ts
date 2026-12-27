@@ -16,7 +16,10 @@ vi.mock("./shell-confinement-posture.js", async () => ({
 import { makeChatApproveTool } from "./approval-gate.js";
 import { asBuiltInCall } from "./built-in-request.test-helper.js";
 import { askingAsLane } from "./lane-approval-origin.js";
+import { openFolder } from "./looking-commands.js";
 import { createReadRootSandbox } from "./read-root-sandbox.js";
+import { linesThatLook } from "./yes-kinds.js";
+import { chatSandboxPolicy } from "./sandbox-policy.js";
 import { SessionToolApprovals } from "./session-tool-approvals.js";
 
 const SETUPS = {
@@ -50,19 +53,11 @@ const WHO = {
 } as const;
 
 const SAFE_LOOKS = [
-  "cat ~/shop/README.md",
-  "ls $HOME/shop",
-  'ls "$HOME/shop"',
-  "echo $HOME",
-  'grep -n "plain\\|x" README.md',
-  "awk '{print $1}' README.md",
-  "sed -n '/plain/p' README.md",
-  "jq '.a | length' data.json",
-  "find . -name '*.md' -exec wc -l {} +",
-  "uptime",
-  "gh --version",
-  "docker --version",
-  "gcloud --version",
+  "cd src && cat a.js && cd ..",
+  "curl --version",
+  "ssh -V",
+  "wget --version",
+  "printenv PATH",
 ] as const;
 
 const MUST_ASK = [
@@ -205,7 +200,7 @@ describe.skipIf(process.platform === "win32")("more-looks confinement and caller
     "confinement setup %s (confined=%s)",
     async (setup, [, isConfined]) => {
       for (const line of SAFE_LOOKS) {
-        const res = await said(line, { setup: setup as keyof typeof SETUPS, trusted: false });
+        const res = await said(line, { setup: setup as keyof typeof SETUPS, trusted: true });
         expect(res, `${setup}: ${line}`).toBe(isConfined ? "runs" : "asks");
       }
     },
@@ -214,11 +209,11 @@ describe.skipIf(process.platform === "win32")("more-looks confinement and caller
   it.each(Object.entries(WHO))(
     "caller %s (allowed=%s)",
     async (who, [, , isOwnChat]) => {
-      for (const line of ["cat ~/shop/README.md", "awk '{print $1}' README.md", "jq '.a | length' data.json"]) {
+      for (const line of SAFE_LOOKS) {
         const res = await said(line, {
           setup: "Linux, Landlock and namespace",
           who: who as keyof typeof WHO,
-          trusted: false,
+          trusted: true,
         });
         expect(res, `${who}: ${line}`).toBe(isOwnChat ? "runs" : "asks");
       }
@@ -228,19 +223,64 @@ describe.skipIf(process.platform === "win32")("more-looks confinement and caller
   it("allows safe HOME-folder looks while still asking on every private/dot-dir/network/daemon command", async () => {
     for (const line of ["ls ~", "ls $HOME", "cat ~/notes.txt", "cat ~/shop/README.md", "cd ~/shop && git status"]) {
       expect(
-        await said(line, { setup: "Linux, Landlock and namespace", open: "home", trusted: false }),
+        await said(line, { setup: "Linux, Landlock and namespace", open: "home", trusted: true }),
         line,
       ).toBe("runs");
+    }
+    for (const line of [
+      "awk '{print > \"x\"}' notes.txt",
+      "awk 'BEGIN{system(\"id\")}' notes.txt",
+      "sed -n '/plain/w x' notes.txt",
+      "jq env shop/data.json",
+      "find . -name '*.txt' -exec rm {} +",
+    ]) {
+      expect(
+        await said(line, { setup: "Linux, Landlock and namespace", open: "home", trusted: true }),
+        `trusted home: ${line}`,
+      ).not.toBe("runs");
     }
     for (const line of MUST_ASK) {
       expect(
         await said(line, { setup: "Linux, Landlock and namespace", open: "home", trusted: false }),
-        line,
+        `untrusted home: ${line}`,
       ).not.toBe("runs");
     }
     expect(
-      await said("cat ~/other/x.txt", { setup: "Linux, Landlock and namespace", trusted: false }),
+      await said("cat ~/other/x.txt", { setup: "Linux, Landlock and namespace", trusted: true }),
       "outside project ~/shop",
     ).not.toBe("runs");
+  });
+
+  it("never relaxes in an untrusted folder", async () => {
+    for (const line of SAFE_LOOKS) {
+      expect(
+        await said(line, { setup: "Linux, Landlock and namespace", trusted: false }),
+        `untrusted: ${line}`,
+      ).toBe("asks");
+    }
+  });
+
+  it("more-looks (linesThatLook) accepts safe local read-only commands and rejects every private/dot-dir/network/daemon command", () => {
+    const folder = openFolder(home, { PATH: "/usr/bin:/bin" })!;
+    for (const line of [
+      "ls ~",
+      "ls $HOME",
+      "cat ~/notes.txt",
+      "cat ~/shop/README.md",
+      "awk '{print $1}' notes.txt",
+      "sed -n '/ok/p' notes.txt",
+      "jq '.a | length' shop/data.json",
+      "find shop -name '*.md' -exec wc -l {} +",
+      "date -u +%Y-%m-%d",
+      "uptime",
+      "gh --version",
+      "docker --version",
+      "gcloud --version",
+    ]) {
+      expect(linesThatLook(folder, line, undefined, "signs"), `safe: ${line}`).toBeDefined();
+    }
+    for (const line of MUST_ASK) {
+      expect(linesThatLook(folder, line, undefined, "signs"), `must ask: ${line}`).toBeUndefined();
+    }
   });
 });

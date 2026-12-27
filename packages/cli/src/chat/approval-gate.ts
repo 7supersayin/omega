@@ -1408,7 +1408,7 @@ async function approveTerminalCommand(
   const behindCd = (): string | undefined => firstDefined(texts, (text) => placeBehindCd(text, cwd, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io)));
   // Files outside that the line writes: where a person can say yes to them, the yes opens exactly these for exactly this run.
   const opens = personAnswers(io, isTty) ? filesToOpen(rawCommand, cwd, held) : undefined;
-  const stays = options.shellEvaluatesCommand === true && command === rawCommand && personAnswers(io, isTty) && isConfined && options.ownChat === true ? waysThatStay(sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), command, cwd) : undefined;
+  const stays = options.shellEvaluatesCommand === true && command === rawCommand && personAnswers(io, isTty) && isConfined && !trifectaEgress && directoryTrustAllowsAutoApprovals?.() === true && options.ownChat === true ? waysThatStay(sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), command, cwd) : undefined;
   const outsidePath = outsideWorkspacePathForCommand(request, sandbox, io, stays) ?? (personAnswers(io, isTty) ? behindCd() : undefined) ?? (stays !== undefined && stays.size > 0 ? undefined : await outsideAsTheShellReads(sandboxSpawnForRequest(request, sandbox), sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io))) ?? opens?.[0]?.file;
   // The card names the first place that is one. What is only text of a program is passed over there, and asked about all the same.
   const namedPlace = outsidePath === undefined || !isTextOfProgram(command, outsidePath) ? outsidePath
@@ -1553,9 +1553,9 @@ async function approveTerminalCommand(
     const levels = [classifyOmegaCommandRisk, (line: string) => classifyHardenedCommandRisk({ command: line })].map((classify) => rateLineWhereItRuns(isConfined, () => classify(text)).level);
     return levels.some((one) => one !== "low") ? "rated" : rateLineWhereItRuns(isConfined, () => terminalCommandEscalation(text, { ...options, isHeld: isConfined, ...(cwd !== undefined ? { cwd } : {}) }));
   };
-  const answerText = evaluatedByShell ? command : answerLine; const looksHere = !isConfined || options.ownChat !== true || shellResolutionTarget(sandbox) !== "local" ? undefined : evaluatedByShell ? "signs" : "words";
+  const answerText = evaluatedByShell ? command : answerLine; const looksHere = !isConfined || !trustedFolder || trifectaEgress || options.ownChat !== true || shellResolutionTarget(sandbox) !== "local" ? undefined : evaluatedByShell ? "signs" : "words";
   if (trifectaEgress && autoApprovable && escalation === undefined && !hiddenInput && stdin === undefined && outsidePath === undefined && far === undefined && gitStarts.length === 0 && directoryTrustAllowsAutoApprovals?.refused?.() !== true && personAnswers(io, isTty)
-    && await runsLooking(sandbox, answersRoot, answerText, cwd, spawn, evaluatedByShell, looksHere)) return { approved: true, reason: "This line only looks inside the open folder and sends nothing.", reviewerId: CHAT_CONFIRM_REVIEWER };
+    && await runsLooking(sandbox, answersRoot, answerText, cwd, spawn, evaluatedByShell)) return { approved: true, reason: "This line only looks inside the open folder and sends nothing.", reviewerId: CHAT_CONFIRM_REVIEWER };
   const answerToLine = commandAnswers === undefined || answersRoot === undefined || !personAnswers(io, isTty) ? undefined : answerToCommand({
     root: answersRoot, line: git?.outline ?? extractions?.line ?? answerText, writes: git?.commands, extractions: extractions?.all, leaves: git?.leaves, cwd, callId: String(request.callId), key: answerKey, answers: commandAnswers, standing, factor, ends, editsRun: options.editsRun === true, looksHere,
     stopped: far !== undefined || trifectaEgress || hiddenInput || stdin !== undefined || outsidePath !== undefined || untrustedArtifactEscalated || confinedDelete !== undefined
@@ -4522,9 +4522,9 @@ import { hasUsualNames, withoutSigns } from "./slash-as-sign.js";
  * looks inside the open folder: with Omega's changes in it, so that a search leaves out the files with secrets. A sandbox that cannot take
  * the changes, or refuses the changed line, has the person asked.
  */
-async function runsLooking(sandbox: LocalSandbox, root: string | undefined, line: string, cwd: string | undefined, spawn: SandboxRunCommand | undefined, evaluatedByShell: boolean, more?: "signs" | "words"): Promise<boolean> {
+async function runsLooking(sandbox: LocalSandbox, root: string | undefined, line: string, cwd: string | undefined, spawn: SandboxRunCommand | undefined, evaluatedByShell: boolean): Promise<boolean> {
   const folder = root === undefined || !HELD.looking ? undefined : openFolder(root);
-  const changes = folder === undefined || spawn === undefined ? undefined : looksAndSendsNothing(folder, line, cwd, more);
+  const changes = folder === undefined || spawn === undefined ? undefined : looksAndSendsNothing(folder, line, cwd);
   if (changes === undefined || spawn === undefined) return false;
   if (changes.length === 0) return true;
   const changed = changedSpawn(spawn, line, changes, evaluatedByShell);

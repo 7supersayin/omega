@@ -167,7 +167,8 @@ async function said(
 describe.skipIf(process.platform === "win32")("a way back inside the folder", () => {
   it.each(STAYS)("%s runs without a question for confined omega-chat", async (line) => {
     expect(await said(line)).toBe("runs");
-    expect(await said(line, { trusted: false })).toBe("runs");
+    expect(await said(line, { trusted: true })).toBe("runs");
+    expect(await said(line, { trusted: false })).toBe("asks");
   });
 
   it.each(MUST_ASK)("%s still asks", async (line) => {
@@ -178,7 +179,8 @@ describe.skipIf(process.platform === "win32")("a way back inside the folder", ()
   it("blocks home-root dotfiles via cd subdir && cat ../.zshrc", async () => {
     expect([...waysThatStay(top, "cd shop && cat ../.zshrc")]).toEqual([]);
     expect(await said("cd shop && cat ../.zshrc", { dir: top, trusted: true })).not.toBe("runs");
-    expect(await said("cd ~/shop && cat a.txt && cd ..", { dir: top, trusted: false })).toBe("runs");
+    expect(await said("cd ~/shop && cat a.txt && cd ..", { dir: top, trusted: true })).toBe("runs");
+    expect(await said("cd ~/shop && cat a.txt && cd ..", { dir: top, trusted: false })).toBe("asks");
   });
 
   it("never relaxes when unconfined, for /delegate helpers, or for lanes", async () => {
