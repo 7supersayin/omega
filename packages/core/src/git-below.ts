@@ -38,8 +38,12 @@ const MAKES_REPOSITORY = /\bgit\b[^;&|\n]*\s(?:init|clone)\b/;
 const ONLY_SPEAKS = /^(?:\[|cat|echo|grep|head|ls|man|printf|rg|tail|test|wc|which)$/;
 const GOES_ELSEWHERE = /^(?:cd|pushd|popd)$/;
 /** For a line that is not read here. */
-const MAY_BE_MORE =
-  /\bgit\b[^;&|\n]*?\s(?:config\s|(?:commit|tag)\b[^;&|\n]*\s(?:-[a-zA-Z]*[SsuCc]\b|--(?:amend|gpg-sign|sign|local-user|author|date|reset-author|reuse-message|reedit-message)\b))|\bGIT_(?:AUTHOR|COMMITTER|CONFIG)\w*=/;
+const REMOTE_WRITE_WORDS = "add|set-url|set-branches|set-head|rename|remove|rm|prune|update";
+const SUBMODULE_WRITE_WORDS =
+  "add|set-url|set-branch|init|deinit|update|sync|absorbgitdirs|foreach";
+const MAY_BE_MORE = new RegExp(
+  `\\bgit\\b[^;&|\\n]*?\\s(?:config\\s|remote\\s+(?:${REMOTE_WRITE_WORDS})\\b|submodule\\s+(?:${SUBMODULE_WRITE_WORDS})\\b|(?:commit|tag)\\b[^;&|\\n]*\\s(?:-[a-zA-Z]*[SsuCc]\\b|--(?:amend|gpg-sign|sign|local-user|author|date|reset-author|reuse-message|reedit-message)\\b))|\\bGIT_(?:AUTHOR|COMMITTER|CONFIG)\\w*=`,
+);
 
 const NOT_READ = "Omega cannot read which settings or signatures this line changes";
 const SIGNS = "this signs with a key of yours";
@@ -74,8 +78,9 @@ interface Line {
 const MOST_PLACES = 32;
 const LONGEST_LOOK_MS = 5_000;
 const TOO_MANY = "this works in more folders than Omega can look at";
-const CHANGES_SOMETHING =
-  /\bgit\b[^;&|\n]*\s(?:add|stage|commit|tag|config|(?:am|cherry-pick|commit-tree|merge|pull|rebase|revert)\b[^;&|\n]*\s(?:-S|--gpg-sign))/;
+const CHANGES_SOMETHING = new RegExp(
+  `\\bgit\\b[^;&|\\n]*\\s(?:add|stage|commit|tag|config|remote\\s+(?:${REMOTE_WRITE_WORDS})\\b|submodule\\s+(?:${SUBMODULE_WRITE_WORDS})\\b|(?:am|cherry-pick|commit-tree|merge|pull|rebase|revert)\\b[^;&|\\n]*\\s(?:-S|--gpg-sign))`,
+);
 interface Found {
   readonly says: Set<string>;
   /** Until when git is asked, in milliseconds of `performance.now()`: a person waits for all places of a line together. */
@@ -276,6 +281,7 @@ function readCommand(
     if (inside !== undefined) readLine(inside, top, effectivePlaces, found, depth + 1);
     return;
   }
+  if (readFindExec(words, raws, line, top, effectivePlaces, found, depth)) return;
   // Behind `env`, `timeout 5`, `then` or `xargs` it is git all the same.
   const from = words.findIndex((word) => word !== undefined && regExpTest(GIT, word.text));
   if (from < 0) return;
@@ -290,6 +296,75 @@ function readCommand(
     line.hasTooMany ||= performance.now() > found.until;
     if (!line.hasTooMany) readGit(own, raws.slice(from), line, top, dir, found);
   }
+}
+
+const IS_FIND = /^(?:.*\/)?find$/;
+const IS_FIND_EXEC = /^-(?:exec|execdir|ok|okdir)$/;
+const FIND_PRE_FLAG = /^-(?:[HLPEXsx]|O\d)$/;
+const FIND_PRE_TAKES = /^-[Df]$/;
+
+/** Treat git invoked under `find -exec` / `find -execdir` as running in an unknown folder (plus any named start dirs). */
+function readFindExec(
+  words: Words,
+  raws: readonly string[],
+  line: Line,
+  top: string,
+  places: Places,
+  found: Found,
+  depth: number,
+): boolean {
+  const findAt = words.findIndex((word) => word !== undefined && regExpTest(IS_FIND, word.text));
+  if (findAt < 0) return false;
+  const hasExec = words
+    .slice(findAt + 1)
+    .some((word) => word !== undefined && regExpTest(IS_FIND_EXEC, word.text));
+  if (!hasExec) return false;
+  let at = findAt + 1;
+  const startDirs = new Set<string>();
+  while (at < words.length) {
+    const text = words[at]?.text;
+    if (text === undefined) break;
+    if (regExpTest(FIND_PRE_FLAG, text)) {
+      at += 1;
+    } else if (regExpTest(FIND_PRE_TAKES, text)) {
+      if (text === "-f" && at + 1 < words.length) {
+        for (const resolved of placesOf(words[at + 1], raws[at + 1] ?? "", places.known, line) ??
+          [])
+          startDirs.add(resolved);
+      }
+      at += 2;
+    } else {
+      break;
+    }
+  }
+  while (at < words.length) {
+    const text = words[at]?.text;
+    if (text !== undefined && /^(?:-.|[(!]$)/.test(text)) break;
+    for (const resolved of placesOf(words[at], raws[at] ?? "", places.known, line) ?? [])
+      startDirs.add(resolved);
+    at += 1;
+  }
+  const execPlaces: Places = { known: atMost(startDirs, line), isLost: true };
+  for (let i = at; i < words.length; i += 1) {
+    const text = words[i]?.text;
+    if (text === undefined || !regExpTest(IS_FIND_EXEC, text)) continue;
+    const clauseStart = i + 1;
+    let clauseEnd = clauseStart;
+    while (clauseEnd < words.length) {
+      const item = words[clauseEnd]?.text;
+      if (item === ";" || item === "+") break;
+      clauseEnd += 1;
+    }
+    const clauseWords = words
+      .slice(clauseStart, clauseEnd)
+      .map((word) => (word !== undefined && word.text.includes("{}") ? undefined : word));
+    const clauseRaws = raws.slice(clauseStart, clauseEnd);
+    if (clauseWords.length > 0) {
+      readCommand(clauseWords, clauseRaws, line, top, execPlaces, found, depth);
+    }
+    i = clauseEnd;
+  }
+  return true;
 }
 
 const IS_ENV = /^(?:.*\/)?env$/;
@@ -426,6 +501,9 @@ function saysOf(verb: string, words: readonly GitWord[], at: number, where: Plac
     return changesSettings(rest)
       ? [`this changes the settings of git${isForAll(rest) ? " for all your projects" : ""}`]
       : [];
+  if (verb === "remote") return changesRemote(rest) ? ["this changes the remotes of git"] : [];
+  if (verb === "submodule")
+    return changesSubmodule(rest) ? ["this changes the submodules of git"] : [];
   if (regExpTest(MAKES_COMMITS, verb))
     return rest.some((text) => regExpTest(/^(?:-S|--gpg-sign)/, text)) ? [SIGNS] : [];
   if (verb !== "commit" && verb !== "tag") return [];
@@ -560,4 +638,20 @@ export function changesSettings(words: readonly string[]): boolean {
   const [action = ""] = plain;
   if (shows || action === "get" || action === "list") return false;
   return /^(?:set|unset|edit|rename-section|remove-section)$/.test(action) || plain.length > 1;
+}
+
+const REMOTE_READ_ONLY_FLAGS = /^(?:-v|--verbose|-h|--help)$/;
+const REMOTE_READ_SUBS = /^(?:get-url|show)$/;
+function changesRemote(words: readonly string[]): boolean {
+  const sub = words.find((word) => !word.startsWith("-"));
+  if (sub === undefined) return words.some((word) => !regExpTest(REMOTE_READ_ONLY_FLAGS, word));
+  return !regExpTest(REMOTE_READ_SUBS, sub);
+}
+
+const SUBMODULE_READ_ONLY_FLAGS = /^(?:-q|--quiet|--cached|--recursive|-h|--help)$/;
+const SUBMODULE_READ_SUBS = /^(?:status|summary)$/;
+function changesSubmodule(words: readonly string[]): boolean {
+  const sub = words.find((word) => !word.startsWith("-"));
+  if (sub === undefined) return words.some((word) => !regExpTest(SUBMODULE_READ_ONLY_FLAGS, word));
+  return !regExpTest(SUBMODULE_READ_SUBS, sub);
 }

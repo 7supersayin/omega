@@ -125,6 +125,11 @@ const EVERYDAY: readonly string[] = [
   "cd code/shop && git add -p",
   "cd code/shop || exit 1; git add -A",
   "cd code/shop && git config --show-origin --get user.name",
+  "cd code/shop && git remote",
+  "cd code/shop && git remote -v",
+  "cd code/shop && git remote get-url origin",
+  "cd code/shop && git submodule status",
+  "find code/shop -execdir git status \\;",
   'echo "git config core.editor vim"',
   "git tag -s v1 -m x",
   "git commit --amend -m x",
@@ -160,6 +165,11 @@ const MORE: readonly (readonly [line: string, says: string])[] = [
   ["git commit --amend -m x", "last commit anew"],
   ["env git commit --amend -m x", "last commit anew"],
   ["git add -A && git commit --amend -m x", "last commit anew"],
+  ["git remote set-url origin https://example.com/repo.git", "changes the remotes of git"],
+  ["git remote add upstream https://example.com/repo.git", "changes the remotes of git"],
+  ["git remote remove origin", "changes the remotes of git"],
+  ["git submodule add https://example.com/lib.git lib", "changes the submodules of git"],
+  ["git submodule set-url lib https://example.com/lib2.git", "changes the submodules of git"],
 ];
 
 describe("git in a folder below the open one", () => {
@@ -293,6 +303,12 @@ describe("git in a folder below the open one", () => {
       "env --chdir code/shop git config core.hooksPath hooks",
       "env -iC code/shop git commit --amend -m x",
       "env -C code/shop bash -c 'git config user.name Bob'",
+      "find code/shop -execdir git config user.name Bob \\;",
+      "find code/shop -execdir git config core.hooksPath hooks +",
+      "find code/shop -exec git -C {} config core.editor ./x \\;",
+      "find code/shop -execdir git remote set-url origin https://example.com/r.git \\;",
+      "find code/shop -execdir git submodule add https://example.com/lib.git lib \\;",
+      "find code/shop -execdir sh -c 'git config user.name Bob' \\;",
       "cd code/shop && GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=Bob git commit -am x",
     ])
       expect((await said(line)).says, line).not.toBe("runs");
