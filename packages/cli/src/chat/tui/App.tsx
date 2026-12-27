@@ -3357,7 +3357,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       }
       const button = parseMouseButton(event);
       if (button !== undefined && fsTranscript.clicked(button)) return true;
-      if (button !== undefined && fsTranscript.selection.mouse(button) === "click" && button.button === "left" && !verboseRef.current && isClosingRow(textInRow(liveBudget.rootRef.current, button.row), state.messages)) {
+      if (button !== undefined && fsTranscript.selection.mouse(button) === "click" && button.button === "left" && !scrollSpeedOpen && !verboseRef.current && isClosingRow(textInRow(liveBudget.rootRef.current, button.row), state.messages)) {
         if (team.ownsKey && textInRow(liveBudget.rootRef.current, button.row)?.includes("Ctrl+O team") === true) team.openBoard(); else setStepsRequested({ kind: "all" });
       }
       return true; // nothing reaches the composer as text

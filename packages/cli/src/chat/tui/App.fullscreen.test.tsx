@@ -1373,7 +1373,7 @@ describe("--fullscreen settled transcript (F35)", () => {
       harness.stdin.type(mouse(64, 10, 5));
       await vi.waitFor(() => expect(below(harness)).toBeGreaterThan(0));
       expect(await oneReport(harness)).toBe(usual);
-      for (let rows = usual; rows < 6; rows += 1) { harness.stdin.type(`${ESC}[B`); await pause(30); }
+      for (let row = 0; row < 6; row += 1) { harness.stdin.type(`${ESC}[B`); await pause(30); }
       await vi.waitFor(() => expect(text(harness)).toContain("❯ 6 rows"));
       expect(await oneReport(harness), "the marked one").toBe(6);
       harness.stdin.type("\r");
@@ -1388,6 +1388,45 @@ describe("--fullscreen settled transcript (F35)", () => {
       harness.stdin.type(mouse(64, 10, 5));
       await vi.waitFor(() => expect(below(harness)).toBeGreaterThan(0));
       expect(await oneReport(harness)).toBe(usual);
+    }, 30_000);
+
+    it("Enter on what holds already keeps it: the usual does not become a number of one's own, and a typed number is so many rows", async () => {
+      const harness = await chat();
+      const usual = usualRows({}, process.platform, onlyWheelsHere);
+      const isClosed = async (): Promise<void> => vi.waitFor(() => expect(text(harness)).not.toContain("Turn the wheel"));
+      const opened = async (): Promise<void> => {
+        await command(harness, "/scroll-speed");
+        await vi.waitFor(() => expect(text(harness)).toContain("Turn the wheel"));
+        await pause(300);
+      };
+      await opened();
+      expect(text(harness)).toMatch(/❯ Usual +\d+ rows? in this terminal/u);
+      harness.stdin.type("\r");
+      await isClosed();
+      expect(text(harness)).not.toMatch(/now moves|you set it/u);
+      await command(harness, "/scroll-speed status");
+      await vi.waitFor(() => expect(text(harness)).toContain("the usual for this terminal"));
+      // The same number, chosen, is one's own; and Enter on it later changes nothing either.
+      await opened();
+      for (let row = 0; row < usual; row += 1) { harness.stdin.type(`${ESC}[B`); await pause(30); }
+      harness.stdin.type("\r");
+      await vi.waitFor(() => expect(text(harness)).toContain("you set it"));
+      await opened();
+      expect(text(harness)).toMatch(new RegExp(`❯ ${usual} row`, "u"));
+      harness.stdin.type("\r");
+      await isClosed();
+      expect(text(harness).split("now moves")).toHaveLength(2);
+      await opened();
+      for (const [digit, marked] of [["4", "4 rows"], ["1", "1 row"], ["0", "10 rows"], ["7", "7 rows"]] as const) {
+        harness.stdin.type(digit);
+        await vi.waitFor(() => expect(text(harness)).toMatch(new RegExp(`❯ ${marked}`, "u")));
+      }
+      harness.stdin.type("\r");
+      await vi.waitFor(() => expect(text(harness)).toContain("The chat now moves 7 rows"));
+      await opened();
+      harness.stdin.type("3 eggs");
+      await isClosed();
+      await vi.waitFor(() => expect(text(harness)).toMatch(/You +3 eggs/u));
     }, 30_000);
 
     it("Esc leaves everything as it was, and no report of the wheel becomes text", async () => {

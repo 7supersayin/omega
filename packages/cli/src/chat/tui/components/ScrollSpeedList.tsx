@@ -3,7 +3,7 @@
  * the mark, so nobody has to know what a number means.
  */
 import type { WithTheme } from "../types.js";
-import { SCROLL_SPEEDS, stepsInWords } from "../wheel-step.js";
+import { rowsInWords, SCROLL_SPEEDS, stepsInWords } from "../wheel-step.js";
 import { ChoiceScreen } from "./ChoiceScreen.js";
 
 /** What a person can choose: rows, or what is usual in the terminal. */
@@ -47,21 +47,22 @@ export function ScrollSpeedList({
         `Now ${stepsInWords(set, usual)}.`,
         ...(canTry ? ["Turn the wheel: the chat moves at the marked speed."] : []),
       ]}
+      // It stands apart from the same number: who keeps it has another speed in a terminal where another one is usual.
       lines={[
-        ...SCROLL_SPEEDS.map((rows) => ({
-          value: rows,
-          words: `${rows} row${rows === 1 ? "" : "s"}`,
-          more: rows === usual ? "usual for this terminal" : undefined,
-          isNow: rows === set,
-        })),
         {
           value: "usual" as const,
           words: "Usual",
-          more: "whatever the terminal is",
+          more: `${rowsInWords(usual)} in this terminal`,
           isNow: set === undefined,
         },
+        ...SCROLL_SPEEDS.map((rows) => ({
+          value: rows,
+          words: rowsInWords(rows),
+          isNow: rows === set,
+        })),
       ]}
-      marked={set ?? usual}
+      numberOf={(choice) => (choice === "usual" ? undefined : choice)}
+      marked={now}
       room={Math.max(1, Math.min(LINES, room))}
       onMark={onMark}
       onChoose={(choice) => (choice === now ? onCancel() : onChoose(choice))}
