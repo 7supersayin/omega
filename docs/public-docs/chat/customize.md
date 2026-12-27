@@ -307,14 +307,14 @@ A card that asks you something, such as an approval, takes the keys while it is 
 | `⌃C` | interrupt the turn · clear the draft · exit when idle (press twice) |
 | `⌃P` | command palette |
 | `⌃O` | all steps, also while Omega works (your helpers when the message has a team) |
-| `⌃F` | find words in the chat (↑ ↓ the next one). With the message box at the bottom also while Omega asks something |
+| `⌃F` | find words in the chat (↑ ↓ the next one) |
 | `⌃T` | transcript pager — full tool output · /copy · /raw |
 | `⌃X` | switch session (resume picker) |
 | `⌃A` | see your helpers (on an empty line while they work; /team always) |
 | `⌃,` | reasoning effort — lower (⌥, also) |
 | `⌃.` | reasoning effort — deeper (⌥. also) |
 
-With no shell, `⌃Z` undoes in the draft.
+With no shell, `⌃Z` undoes in the draft. With the message box at the bottom, `⌃F` works also while Omega asks something.
 
 <details><summary>Source</summary>
 
