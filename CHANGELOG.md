@@ -16,6 +16,10 @@ What changed in Omega, newest first. Releases from `v1.0.0` onward are grouped b
 
 ## Highlights
 
+### v1.14.4 (2026-12-27)
+
+- **Omega 1.14.4.** 3 changes, with no breaking changes to stable exports. See the [Omega 1.14.4 release notes](docs/public-docs/releases/1.14.4.md).
+
 ### v1.14.3 (2026-12-27)
 
 - **Omega 1.14.3.** 167 changes, with no breaking changes to stable exports. See the [Omega 1.14.3 release notes](docs/public-docs/releases/1.14.3.md).
@@ -192,6 +196,16 @@ omega provider catalog --json
 ### Docs
 
 - Future AGI tracing sends no prompts, answers or tool input and output unless `OMEGA_FI_CAPTURE_CONTENT=true`. Up to `v1.0.1` content was sent by default; the default is off from `v1.1.0` (`1.2.0` was the first npm release with it off). Upgrade: set `OMEGA_FI_CAPTURE_CONTENT=true` to keep sending content to Future AGI Observe. [Upgrading](docs/public-docs/help/upgrading.md#future-agi-traces-carry-no-content-unless-you-turn-it-on)
+
+## v1.14.4 (2026-12-27)
+
+A patch release on the `1.x` line with no breaking changes to stable exports. See the [Omega 1.14.4 release notes](docs/public-docs/releases/1.14.4.md).
+
+### Fixed
+
+- a No to a web page holds for the rest of the message. Your next message starts fresh. Omega's own browser still opens files and pages on this computer, but never the page of the web you said No to. (@future-agi/omega)
+- at the question about the folder an ordinary Enter counts sooner, once the question has been on the screen for a moment. When the first one came too early, wait a moment and press it once more. (@future-agi/omega)
+- in a chat, Omega's own browser asks in more cases before it opens a web address that Omega made up itself. (@future-agi/omega)
 
 ## v1.14.3 (2026-12-27)
 
