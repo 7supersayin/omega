@@ -248,11 +248,14 @@ describe("the time in which the model is awaited", () => {
       tally.delta(piece);
     passes(1);
     expect(row()).toBe("Writing, 10 words · Esc stops");
-    passes(5);
-    expect(row()).toBe("No new words for 6s, still waiting for the rest · Esc stops");
+    // Normal 21s pause during Opus streaming stays calm instead of flashing premature stall text
+    passes(21);
+    expect(row()).toBe("Writing, 10 words · 22s · Esc stops");
+    passes(40);
+    expect(row()).toBe("No new words for 1m 02s, still waiting for the rest · Esc stops");
     tally.delta("twelve ");
     passes(1);
-    expect(row()).toBe("Writing, 10 words · 7s · Esc stops");
+    expect(row()).toBe("Writing, 10 words · 1m 03s · Esc stops");
   });
 
   it("waits cleanly for the model after a step", () => {
@@ -282,9 +285,9 @@ describe("the time in which the model is awaited", () => {
     expect(row()).toBe("Waiting for Opus 5.6, try 2 · 1m 14s · Esc stops");
     alive();
     tally.delta("one two three ");
-    passes(6);
-    expect(row()).toBe("No new words for 6s, still waiting · Esc stops");
-    expect(tally.aboutModel(20)).toBe("No new words for 6s");
+    passes(61);
+    expect(row()).toBe("No new words for 1m 01s, still waiting · Esc stops");
+    expect(tally.aboutModel(23)).toBe("No new words for 1m 01s");
   });
 
   it("keeps its words in the detailed view between two requests", () => {

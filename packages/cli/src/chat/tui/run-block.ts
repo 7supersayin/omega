@@ -680,13 +680,13 @@ export function createRunBlock(
     if (trouble !== undefined) return trouble;
     const silent = silentFor();
     if (silent !== undefined && run.phase === "working") {
-      if (s.window.down?.askAgain === true || s.written.chars > 0 || s.call !== undefined) {
+      if (s.window.down?.askAgain === true || s.written.chars > 0 || activeCall() !== undefined) {
         return silenceWords(run, silent);
       }
     }
     if (ownStepNow() === PLANNING) return "Omega splits it into parts first";
     if (s.call?.parts !== undefined && s.running.size === 0) return ONE_FOR_EACH;
-    if (s.running.size > 0 || s.written.chars > 0 || s.call !== undefined) return "";
+    if (s.running.size > 0 || s.written.chars > 0 || activeCall() !== undefined) return "";
     const waitedMs = silenceElapsedMs(run);
     if (model()?.thinks === true && (thought?.text ?? "") !== "" && waitedMs < LONG_THOUGHT_ADVICE_MS) {
       return thought!.text;
@@ -747,11 +747,22 @@ export function createRunBlock(
     thought = undefined;
   };
 
+  /** True only while s.call still belongs to the active request and has not gone stale behind a newer request or long silence. */
+  const activeCall = (): WrittenCall | undefined => {
+    const call = s.call;
+    if (call === undefined) return undefined;
+    const sign = signs();
+    if (sign !== undefined && sign.askedAt > call.since) return undefined;
+    if (call.what === NEXT_STEP && call.parts === undefined && now() - s.heardAt >= NEXT_STEP_STALE_MS) return undefined;
+    return call;
+  };
   /** The call that is written, once that takes longer than a moment. */
-  const callBeingWritten = (): WrittenCall | undefined =>
-    s.call !== undefined && (s.call.what !== NEXT_STEP || s.call.parts !== undefined) && now() - s.call.since >= LIVE_MS
-      ? s.call
+  const callBeingWritten = (): WrittenCall | undefined => {
+    const call = activeCall();
+    return call !== undefined && (call.what !== NEXT_STEP || call.parts !== undefined) && now() - call.since >= LIVE_MS
+      ? call
       : undefined;
+  };
   /** `Writing index.html, 12,000 characters`: a long path gives way, the number does not. A command is short. */
   const callWords = ({ what, chars, parts }: WrittenCall, end: string): string => {
     if (parts !== undefined) return namingWords({ parts, wished: s.facts.wished }, width() - cells(end));
@@ -823,7 +834,7 @@ export function createRunBlock(
   /** The service has taken up the request, or says that its model thinks. Then many send nothing for a long time, and nothing is wrong. */
   const hasBegun = (): boolean => signs()?.begun === true || signs()?.thinks === true;
   /** It has begun, and nothing of the answer has come. Once a text or a call is written, a silence is a silence. */
-  const awaitsFirstWord = (): boolean => hasBegun() && s.written.chars === 0 && s.call === undefined;
+  const awaitsFirstWord = (): boolean => hasBegun() && s.written.chars === 0 && activeCall() === undefined;
   /** What the model does while no step runs. "Thinking" is said only when thoughts come: else nobody has answered yet, and who that is. A short form takes the place of words that would be cut; words with a time of their own have `whole`, for the other time goes. */
   const modelWords = (run: Run, room: number, whole: number): string => {
     const activity = model();
@@ -859,8 +870,8 @@ export function createRunBlock(
       const words = s.written.words ?? 0;
       return words < WORDS_FROM ? "Writing" : `Writing, ${count(words - (words % 10))} words`;
     }
-    // It writes the next call: something has come.
-    if (s.call !== undefined) return "Preparing the next step";
+    // It writes the next call: something has come (never hold stale NEXT_STEP over a newer request or active thinking).
+    if (activeCall() !== undefined) return "Preparing the next step";
     // Omega has asked again by itself: a time that begins anew must have a reason.
     const again = sign?.tries === undefined ? "" : `, try ${sign.tries}`;
     // "is thinking" only when genuinely thinking (thoughts streaming or model reported thinking).
@@ -986,8 +997,10 @@ function leftWords(run: Run, room: number): readonly string[] {
 const LIVE_FROM_MS = 3_000;
 /** So long without any sign of the service the row says so. */
 const QUIET_MS = 10_000;
-/** Between two words of an answer that is long. */
-const PAUSE_MS = 4_000;
+/** Between two words of an answer before naming a pause (stay calm across normal 10–30s Opus thinking/tool gaps). */
+const PAUSE_MS = 60_000;
+/** A generic "Preparing the next step" call delta that stops updating yields back to waiting/thinking. */
+const NEXT_STEP_STALE_MS = 15_000;
 /** From then on it helps to know that the service is there. */
 const SIGNS_AFTER_MS = 8_000;
 const WORDS_FROM = 10;

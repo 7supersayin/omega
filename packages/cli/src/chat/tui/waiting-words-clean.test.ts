@@ -200,4 +200,73 @@ describe("clean waiting words across full-screen, below-box, and line chat", () 
     expect(latestLine).toContain("A long thought can take minutes. Esc stops.");
     activity.stop();
   });
+
+  it("clears stale Preparing the next step when a new request begins or the model starts thinking", () => {
+    let signs: ModelSigns | undefined;
+    let thinks = false;
+    tally = createRunTally({
+      modelName: () => "Opus 5.6",
+      signs: () => signs,
+      model: () => ({
+        tone: "working",
+        phase: "thinking",
+        elapsed: "1s",
+        hint: "",
+        ...(thinks ? { thinks: true as const } : {}),
+      }),
+    });
+    tally.fitTo({ columns: 100, rows: 40, calm: false, key: true });
+    const row = () => tally!.getSnapshot().rows.find((r) => r.first)?.text ?? "";
+
+    tally.asked("build a game");
+    tally.status({ busy: true, statusLabel: "thinking" });
+    signs = { askedAt: NOON, thinks: false };
+
+    // Request 1 starts writing a tool call (shows Preparing the next step while active)
+    tally.writing({ id: 1, name: "delegate_to_society", chars: 200 });
+    vi.advanceTimersByTime(2_000);
+    expect(row()).toContain("Preparing the next step");
+
+    // Request 2 starts later (new signs.askedAt > call.since) even if writing(undefined) was missed
+    vi.advanceTimersByTime(10_000);
+    signs = { askedAt: NOON + 12_000, thinks: false };
+    vi.advanceTimersByTime(30_000);
+    expect(row()).toBe("Waiting for Opus 5.6 · 42s · Esc stops");
+    expect(row()).not.toContain("Preparing the next step");
+
+    // Request 2 reports thinking
+    thinks = true;
+    signs = { askedAt: NOON + 12_000, thinks: true, lastAt: NOON + 42_000 };
+    vi.advanceTimersByTime(20_000);
+    expect(row()).toBe("Opus 5.6 is thinking · 1m 02s · Esc stops");
+    expect(row()).not.toContain("Preparing the next step");
+
+    // Stale tool call with no new deltas for >= 15s while thinking also yields to thinking
+    tally.writing({ id: 2, name: "delegate_to_society", chars: 120 });
+    vi.advanceTimersByTime(2_000);
+    expect(row()).toContain("Preparing the next step");
+    vi.advanceTimersByTime(20_000);
+    expect(row()).toBe("Opus 5.6 is thinking · 1m 24s · Esc stops");
+  });
+
+  it("stays calm across a 21s pause during streaming instead of flashing No new words", () => {
+    const signs: ModelSigns = { askedAt: NOON, thinks: false, begun: true, lastAt: NOON };
+    tally = createRunTally({
+      modelName: () => "Opus 5.6",
+      signs: () => signs,
+      model: () => ({ tone: "working", phase: "writing", elapsed: "21s", hint: "" }),
+    });
+    tally.fitTo({ columns: 100, rows: 40, calm: false, key: true });
+    const row = () => tally!.getSnapshot().rows.find((r) => r.first)?.text ?? "";
+
+    tally.asked("write the browser engine");
+    tally.status({ busy: true, statusLabel: "writing" });
+    tally.delta("Building the layout tree now ");
+    vi.advanceTimersByTime(21_000);
+    expect(row()).toBe("Writing · 21s · Esc stops");
+    expect(row()).not.toContain("No new words");
+
+    vi.advanceTimersByTime(40_000); // 61s pause
+    expect(row()).toBe("No new words for 1m 01s, still waiting for the rest · Esc stops");
+  });
 });

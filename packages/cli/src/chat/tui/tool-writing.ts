@@ -131,12 +131,28 @@ export function hearToolWriting(
   leaf.stream = async function* (request) {
     if (!options.listens(request)) return yield* stream.call(leaf, request);
     const read = createToolWritingReader((answers += 1) * 1_000);
+    let wroteCall = false;
     options.writes(undefined);
-    for await (const event of stream.call(leaf, request)) {
-      if (event.kind !== "model.stream.started") options.alive();
-      if (event.kind === "model.stream.tool_call_delta" && event.toolCallDelta !== undefined)
-        options.writes(read(event.toolCallDelta));
-      yield event;
+    try {
+      for await (const event of stream.call(leaf, request)) {
+        if (event.kind !== "model.stream.started") options.alive();
+        if (event.kind === "model.stream.tool_call_delta" && event.toolCallDelta !== undefined) {
+          wroteCall = true;
+          options.writes(read(event.toolCallDelta));
+        } else if (
+          wroteCall &&
+          (event.kind === "model.stream.completed" ||
+            event.kind === "model.stream.retracted" ||
+            event.kind === "model.stream.reasoning" ||
+            (event.kind === "model.stream.delta" && String(event.content ?? "") !== ""))
+        ) {
+          wroteCall = false;
+          options.writes(undefined);
+        }
+        yield event;
+      }
+    } finally {
+      if (wroteCall) options.writes(undefined);
     }
   };
 }

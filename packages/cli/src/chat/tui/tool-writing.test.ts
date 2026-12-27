@@ -130,8 +130,38 @@ describe("what the model writes while it writes a call", () => {
       "alive",
       expect.objectContaining({ name: "file_write", file: "a.ts", chars: 2 }),
       "alive",
+      undefined,
     ]);
     expect(await ask("chat", 1)).toEqual(events.slice(0, 1));
     expect(closed).toBe(3);
+  });
+
+  it("clears writing state when the stream completes, retracts, or switches to reasoning/text", async () => {
+    const events: ModelStreamEvent[] = [
+      { kind: "model.stream.started" },
+      {
+        kind: "model.stream.tool_call_delta",
+        toolCallDelta: { index: 0, name: "delegate_to_society", argumentsDelta: '{"task":"build' },
+      },
+      { kind: "model.stream.completed", response: { content: "" } },
+    ];
+    const leaf: ModelProvider = {
+      id: "fixture",
+      supports: ["text"],
+      generate: async () => ({ content: "" }),
+      async *stream() {
+        yield* events;
+      },
+    };
+    const writes: (TuiToolWriting | undefined)[] = [];
+    hearToolWriting(leaf, {
+      listens: () => true,
+      writes: (writing) => writes.push(writing),
+      alive: () => undefined,
+    });
+    for await (const _e of leaf.stream!({ agent: { id: "chat" } } as ModelRequest)) {
+      // drain
+    }
+    expect(writes.at(-1)).toBeUndefined();
   });
 });
