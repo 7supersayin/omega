@@ -211,7 +211,7 @@ index e121e4a836f4ce800ec3cdc4075b38e50100e45a..8a97adac8a7338f0e05b03c7192ab770
      var displayName: string;
  }
 diff --git a/build/components/App.js b/build/components/App.js
-index c80a9bfe2cca435b949819bbfb82963f8c14b5f8..dc9aefff333cca1663d718393962a910ccffba07 100644
+index c80a9bfe2cca435b949819bbfb82963f8c14b5f8..04f6d73ddfdec14239c0983f2e393bc0ee52906d 100644
 --- a/build/components/App.js
 +++ b/build/components/App.js
 @@ -1,7 +1,6 @@
@@ -231,16 +231,19 @@ index c80a9bfe2cca435b949819bbfb82963f8c14b5f8..dc9aefff333cca1663d718393962a910
      const [isFocusEnabled, setIsFocusEnabled] = useState(true);
      const [activeFocusId, setActiveFocusId] = useState(undefined);
      // Focusables array is managed internally via setFocusables callback pattern
-@@ -35,6 +34,8 @@ function App({ children, stdin, stdout, stderr, writeToStdout, writeToStderr, ex
+@@ -35,6 +34,11 @@ function App({ children, stdin, stdout, stderr, writeToStdout, writeToStderr, ex
      const readableListenerRef = useRef(undefined);
      const inputParserRef = useRef(createInputParser());
      const pendingInputFlushRef = useRef(undefined);
 +    const pendingReadRef = useRef(undefined);
 +    const readNowRef = useRef(undefined);
++    // Omega patch: says whether a read may be handed on in the turn in which it came; see keys-at-once.ts of the chat.
++    const mayHandOnNowRef = useRef(undefined);
++    const rawSinceRef = useRef(0);
      const clearPendingInputFlush = useCallback(() => {
          if (!pendingInputFlushRef.current) {
              return;
-@@ -48,6 +49,9 @@ function App({ children, stdin, stdout, stderr, writeToStdout, writeToStderr, ex
+@@ -48,6 +52,9 @@ function App({ children, stdin, stdout, stderr, writeToStdout, writeToStderr, ex
          if (!readableListenerRef.current) {
              return;
          }
@@ -250,7 +253,7 @@ index c80a9bfe2cca435b949819bbfb82963f8c14b5f8..dc9aefff333cca1663d718393962a910
          stdin.removeListener('readable', readableListenerRef.current);
          readableListenerRef.current = undefined;
      }, [stdin]);
-@@ -82,10 +86,18 @@ function App({ children, stdin, stdout, stderr, writeToStdout, writeToStderr, ex
+@@ -82,10 +89,18 @@ function App({ children, stdin, stdout, stderr, writeToStdout, writeToStderr, ex
              });
          }
      }, [exitOnCtrlC, handleExit]);
@@ -271,9 +274,26 @@ index c80a9bfe2cca435b949819bbfb82963f8c14b5f8..dc9aefff333cca1663d718393962a910
      const schedulePendingInputFlush = useCallback(() => {
          clearPendingInputFlush();
          pendingInputFlushRef.current = setImmediate(() => {
-@@ -127,8 +139,23 @@ function App({ children, stdin, stdout, stderr, writeToStdout, writeToStderr, ex
+@@ -97,11 +112,12 @@ function App({ children, stdin, stdout, stderr, writeToStdout, writeToStderr, ex
+             emitInput(pendingEscape);
+         });
+     }, [clearPendingInputFlush, emitInput]);
+-    const handleReadable = useCallback(() => {
++    const handleReadable = useCallback((given) => {
+         clearPendingInputFlush();
+         let chunk;
+         // eslint-disable-next-line @typescript-eslint/ban-types
+-        while ((chunk = stdin.read()) !== null) {
++        while ((chunk = given ?? stdin.read()) !== null) {
++            given = undefined;
+             const inputEvents = inputParserRef.current.push(chunk);
+             for (const input of inputEvents) {
+                 emitInput(input);
+@@ -126,9 +142,39 @@ function App({ children, stdin, stdout, stderr, writeToStdout, writeToStderr, ex
+             if (rawModeEnabledCount.current === 0) {
                  stdin.ref();
                  stdin.setRawMode(true);
++                rawSinceRef.current = performance.now();
                  // Store the listener reference to avoid stale closure when removing
 -                readableListenerRef.current = handleReadable;
 -                stdin.addListener('readable', handleReadable);
@@ -281,6 +301,20 @@ index c80a9bfe2cca435b949819bbfb82963f8c14b5f8..dc9aefff333cca1663d718393962a910
 +                // SIGCONT up to one turn of its event loop later. So the keys wait until the next turn has polled.
 +                readableListenerRef.current = stdin === process.stdin
 +                    ? () => {
++                        // Omega patch: at once only where it can answer nothing. Nothing overtakes a read that waits, and right after
++                        // another program had the terminal everything waits. What may not go now goes back and waits as always.
++                        if (pendingReadRef.current === undefined && mayHandOnNowRef.current !== undefined && readNowRef.current !== undefined &&
++                            performance.now() - rawSinceRef.current > 1000 && !inputParserRef.current.hasPendingEscape()) {
++                            const read = stdin.read();
++                            if (read === null) {
++                                return;
++                            }
++                            if (typeof read === 'string' && mayHandOnNowRef.current(read)) {
++                                readNowRef.current(read);
++                                return;
++                            }
++                            stdin.unshift(read);
++                        }
 +                        pendingReadRef.current ??= setImmediate(() => {
 +                            pendingReadRef.current = setImmediate(() => {
 +                                pendingReadRef.current = undefined;
@@ -297,7 +331,7 @@ index c80a9bfe2cca435b949819bbfb82963f8c14b5f8..dc9aefff333cca1663d718393962a910
              }
              rawModeEnabledCount.current++;
              return;
-@@ -285,7 +312,7 @@ function App({ children, stdin, stdout, stderr, writeToStdout, writeToStderr, ex
+@@ -285,7 +331,7 @@ function App({ children, stdin, stdout, stderr, writeToStdout, writeToStderr, ex
      // Handle cursor visibility and raw mode cleanup on unmount
      useEffect(() => {
          return () => {
@@ -306,7 +340,23 @@ index c80a9bfe2cca435b949819bbfb82963f8c14b5f8..dc9aefff333cca1663d718393962a910
              if (isRawModeSupported && rawModeEnabledCount.current > 0) {
                  disableRawMode();
              }
-@@ -307,7 +334,13 @@ function App({ children, stdin, stdout, stderr, writeToStdout, writeToStderr, ex
+@@ -295,6 +341,9 @@ function App({ children, stdin, stdout, stderr, writeToStdout, writeToStderr, ex
+     const appContextValue = useMemo(() => ({
+         exit: handleExit,
+     }), [handleExit]);
++    const handOnNow = useCallback((may) => {
++        mayHandOnNowRef.current = may;
++    }, []);
+     const stdinContextValue = useMemo(() => ({
+         stdin,
+         setRawMode: handleSetRawMode,
+@@ -303,11 +352,18 @@ function App({ children, stdin, stdout, stderr, writeToStdout, writeToStderr, ex
+         internal_exitOnCtrlC: exitOnCtrlC,
+         // eslint-disable-next-line @typescript-eslint/naming-convention
+         internal_eventEmitter: internal_eventEmitter.current,
+-    }), [stdin, handleSetRawMode, isRawModeSupported, exitOnCtrlC]);
++        internal_handOnNow: handOnNow,
++    }), [stdin, handleSetRawMode, isRawModeSupported, exitOnCtrlC, handOnNow]);
      const stdoutContextValue = useMemo(() => ({
          stdout,
          write: writeToStdout,

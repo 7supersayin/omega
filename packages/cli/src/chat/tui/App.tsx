@@ -16,6 +16,7 @@ import { FindBar } from "./components/FindBar.js";
 import { FullscreenTranscript } from "./components/FullscreenTranscript.js";
 import { useFullscreenTranscript } from "./use-fullscreen-transcript.js"; import type { WaysDown } from "./scroll-rows.js"; import { stepsInWords, usualRows } from "./wheel-step.js"; import { ScrollSpeedList, type ScrollSpeedChoice } from "./components/ScrollSpeedList.js"; import { onlyWheelsHere } from "./pointing-devices.js";
 import { createWorkFrames } from "./work-frames.js";
+import { aroundAQuestion } from "./keys-at-once.js";
 import { StreamingAssistant } from "./components/StreamingAssistant.js";
 import { createLiveStreamStore, type LiveStreamSnapshot, type LiveStreamStore } from "./live-stream-store.js";
 import { TipsBar } from "./components/TipsBar.js";
@@ -2587,7 +2588,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     };
     const startController = (): void => { void controller.start(safeTuiHandlers({
       onServersChanged: () => liveActivity.handle.serversChanged(),
-      onKeyWanted: (wanted) => { keyWanted.current?.answer(undefined); keyWanted.current = wanted; setChatSecretOverlay(false); setMcpSecretEnvVar(wanted.name); },
+      onKeyWanted: (wanted) => { aroundAQuestion(); keyWanted.current?.answer(undefined); keyWanted.current = wanted; setChatSecretOverlay(false); setMcpSecretEnvVar(wanted.name); },
       onMessage: (message) => {
         if (message.id.startsWith("resumed-")) { if (again.push(message) === 1) queueMicrotask(drawAgain); return; }
         drawAgain();
@@ -2719,6 +2720,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         } else statusFrames.add(status);
       },
       onApproval: (request) => {
+        aroundAQuestion();
         liveActivity.handle.touch();
         flushStream();
         speakIfEnabled(`Approval requested. ${request.command}`);
@@ -2756,7 +2758,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         }
       }); },
       isWriting: () => liveInput().trim() !== "" && !refusedMessage.shows(liveInput()),
-      onAccessQuestion: (question) => { setWaysShown(false); setAccessQuestion(question); boxAfterTrouble.current(question); },
+      onAccessQuestion: (question) => { aroundAQuestion(); setWaysShown(false); setAccessQuestion(question); boxAfterTrouble.current(question); },
       onLimitWait: setGoesOnAt,
       onUnknownSlash: (line) => unknownSlashRef.current(line), onTextReturned: (text, hasFailed, isKeyRefused) => queueMicrotask(() => {
         const before = liveInput();

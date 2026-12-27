@@ -5,6 +5,8 @@
  * the whole chat anew: a letter that the person types would wait for it. So once more than a handful came within a second, the rest is
  * put together and shown a few times a second.
  */
+import { agentStep } from "./keys-at-once.js";
+
 export const WORK_FRAME_MS = 250;
 /** So many within a second are shown one by one. */
 const FEW = 5;
@@ -30,6 +32,7 @@ export function createWorkFrames(now: () => number = () => performance.now()): W
   };
   return {
     add(key, show) {
+      agentStep();
       const at = now();
       recent = [...recent.filter((before) => at - before < 1_000), at].slice(-FEW - 1);
       if (held.size === 0 && recent.length <= FEW) {

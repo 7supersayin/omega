@@ -1,4 +1,4 @@
-import { Box, Text, cellsAtMost, renderToString, useInput, useStdout, type DOMElement, type Key } from "ink";
+import { Box, Text, cellsAtMost, renderToString, useInput, useStdin, useStdout, type DOMElement, type Key } from "ink";
 import stringWidth from "string-width";
 import { useSignWidths } from "../ink-widths.js";
 import { asCounted, cellWidth, followWideSigns } from "../../cell-width.js"; import { insideMargins } from "../page.js";
@@ -53,6 +53,7 @@ import { historySearchAction, type HistorySearchState } from "../history-search.
 import { applyVimKey, vimModeHint, VIM_INSERT, type VimState } from "../vim-mode.js";
 import { clipboardEmptyMessage, type TuiClipboardContent, type TuiClipboardReader } from "../clipboard.js";
 import { bindingMatches, type KeyBindingSpec } from "../keymap.js";
+import { boxHasKeys, mayHandOnNow } from "../keys-at-once.js";
 import {
   activeMentionToken,
   completeMentionPathEntries,
@@ -2511,6 +2512,17 @@ export const Composer = memo(function Composer({
       }, PASTE_FLUSH_MS);
     }
   };
+  const { internal_handOnNow: handOnNow } = useStdin() as { readonly internal_handOnNow?: (may: ((read: string) => boolean) | undefined) => void };
+  // A box in which a question is answered goes the usual way.
+  useEffect(() => {
+    if (answeringQuestion === true || handOnNow === undefined) return undefined;
+    const leaves = boxHasKeys();
+    handOnNow(mayHandOnNow);
+    return () => {
+      handOnNow(undefined);
+      leaves();
+    };
+  }, [answeringQuestion, handOnNow]);
   useInput((input, key) => {
     // Typing and Backspace or Ctrl-U read as one chunk (`fixx`, Backspace, Enter on a slow link) are the keys
     // they were typed as.

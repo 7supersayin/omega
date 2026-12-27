@@ -1136,13 +1136,20 @@ export const typedElsewhereAt = (): number => typedAt;
 
 /** The questions of Omega that are on the screen now. */
 let questions = 0;
+/** When one came up or went away last, by a clock that nobody sets. */
+let questionAt = Number.NEGATIVE_INFINITY;
+export const lastQuestionAt = (): number => questionAt;
 
 /** A question is on the screen until the function this returns is called. */
 export function questionOnScreen(): () => void {
   questions += 1;
+  questionAt = performance.now();
   unused = undefined;
   dropWaiting?.(); // it was pressed before the question: that one says that it was not used
-  return () => { questions -= 1; };
+  return () => {
+    questions -= 1;
+    questionAt = performance.now();
+  };
 }
 
 export const questionIsOnScreen = (): boolean => questions > 0;
