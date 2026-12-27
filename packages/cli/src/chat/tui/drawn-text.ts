@@ -5,9 +5,10 @@
  */
 import { stripVTControlCharacters } from "node:util";
 import { styledCharsFromTokens, styledCharsToString, tokenize } from "@alcalzone/ansi-tokenize";
-import { cellsAtMost, type DOMElement } from "ink";
-import wrapAnsi from "wrap-ansi";
-import { laidOut } from "../cell-width.js";
+import type { DOMElement } from "ink";
+import { cellWidth, laidOut } from "../cell-width.js";
+import { keptRows } from "./kept-rows.js";
+import { wrapLine } from "./wrap-by-signs.js";
 
 /** One piece of text in a row. `goesOn`: the window broke the line here, and the next row holds the rest. */
 export interface DrawnText {
@@ -54,7 +55,7 @@ interface Cell {
 export function cellsOf(text: string): readonly Cell[] {
   let at = 0;
   return Array.from(graphemes.segment(text), ({ segment }) => {
-    const cell = { value: segment, at, width: Math.max(1, cellsAtMost(segment)) };
+    const cell = { value: segment, at, width: Math.max(1, cellWidth(segment)) };
     at += cell.width;
     return cell;
   });
@@ -93,13 +94,13 @@ export function rowsOfPlainLine(line: string, width: number): readonly string[] 
 /** The rows Ink makes of one line (its wrap-text.js): in fewer cells when a terminal may draw it wider. */
 function rowsOfLine(line: string, width: number, cells = width): readonly string[] {
   if (cells === width && PLAIN.test(line)) return rowsOfPlainLine(line, width);
-  if (cellsAtMost(line) <= width) return [line];
-  const wrapped = laidOut(line, (text) => wrapAnsi(text, cells, { trim: false, hard: true }));
+  if (cellWidth(line) <= width) return [line];
+  const wrapped = laidOut(line, (text) => wrapLine(text, cells).join("\n"));
   const rows = wrapped.split("\n");
-  const most = Math.max(...rows.map((row) => cellsAtMost(row)));
+  const most = Math.max(...rows.map((row) => cellWidth(row)));
   if (most <= width || cells <= 1) return rows;
   const fewer = Math.max(1, Math.min(cells - 1, Math.floor((cells * width) / most)));
-  return rows.flatMap((row) => (cellsAtMost(row) > width ? rowsOfLine(row, width, fewer) : [row]));
+  return rows.flatMap((row) => (cellWidth(row) > width ? rowsOfLine(row, width, fewer) : [row]));
 }
 
 type InkNode = DOMElement["childNodes"][number];
@@ -150,8 +151,9 @@ export function drawnRows(
     const wraps = (node.style.textWrap ?? "wrap") === "wrap";
     let row = y;
     if (!wraps && WHO_SPEAKS.test(stripVTControlCharacters(textOf(node)).trimEnd())) return;
-    for (const line of textOf(node).split("\n")) {
-      const parts = wraps ? rowsOfLine(line, width) : [line];
+    const text = textOf(node);
+    const lines = wraps ? keptRows(node, text, width, rowsOfLine) : text.split("\n").map((line) => [line]);
+    for (const parts of lines) {
       let before: { text: string } | undefined;
       for (const [part, text] of parts.entries()) {
         const piece = { x, text: stripVTControlCharacters(text), goesOn: part < parts.length - 1 };
@@ -333,7 +335,7 @@ export function wordAt(
   row: number,
   col: number,
 ): { readonly from: number; readonly to: number } {
-  const piece = rows[row]?.find((one) => col >= one.x && col < one.x + cellsAtMost(one.text));
+  const piece = rows[row]?.find((one) => col >= one.x && col < one.x + cellWidth(one.text));
   if (piece === undefined) return { from: col, to: col };
   const cells = cellsOf(piece.text);
   const at = cells.findIndex((cell) => piece.x + cell.at + cell.width > col);
@@ -450,7 +452,7 @@ export function markCells(painted: string, from: number, to: number): string {
     let at = start;
     return chars.map((char) => {
       const cell = { char, at };
-      at += Math.max(1, cellsAtMost(char.value));
+      at += Math.max(1, cellWidth(char.value));
       if (char.value.trim().length > 0) {
         first = Math.min(first, cell.at);
         last = Math.max(last, at - 1);
@@ -480,22 +482,22 @@ export function markCells(painted: string, from: number, to: number): string {
  */
 export function withWord(painted: string, words: readonly string[], columns: number, isOnlyRow = false): string {
   const plain = stripVTControlCharacters(painted).trimEnd();
-  if (plain === "") return `  ${words.find((word) => cellsAtMost(word) + 2 <= columns) ?? ""}`;
+  if (plain === "") return `  ${words.find((word) => cellWidth(word) + 2 <= columns) ?? ""}`;
   // The free room between the two ends of the row holds the word, and nothing gives way.
   const free = / {4,}(?=\S)/u.exec(plain.replace(/^ +/u, (indent) => "\u00A0".repeat(indent.length)));
   if (free !== null) {
-    const start = cellsAtMost(plain.slice(0, free.index)), room = free[0].length - 3;
-    const word = words.find((one) => cellsAtMost(` \u00B7 ${one}`) <= room);
+    const start = cellWidth(plain.slice(0, free.index)), room = free[0].length - 3;
+    const word = words.find((one) => cellWidth(` \u00B7 ${one}`) <= room);
     if (word !== undefined) return `${painted}\u001B[${start + 1}G\u001B[0m \u00B7 ${word}`;
   }
   const ends = [...plain.matchAll(/ \u00B7 |(?<=\S) {4,}/gu)].map(({ index }) => index).concat(plain.length);
   // The words of the context are always the same ones (bottom-rows.ts).
   const stay = isOnlyRow ? ends.findIndex((end) => plain.slice(0, end).includes("context")) + 1 || ends.length : 1;
   for (let kept = ends.length; kept >= stay; kept -= 1) {
-    const start = cellsAtMost(plain.slice(0, ends[kept - 1]));
+    const start = cellWidth(plain.slice(0, ends[kept - 1]));
     for (const word of words) {
       const after = ` \u00B7 ${word}`;
-      if (start + cellsAtMost(after) <= columns) return `${painted}\u001B[${start + 1}G\u001B[0m\u001B[K${after}`;
+      if (start + cellWidth(after) <= columns) return `${painted}\u001B[${start + 1}G\u001B[0m\u001B[K${after}`;
     }
   }
   return painted;
