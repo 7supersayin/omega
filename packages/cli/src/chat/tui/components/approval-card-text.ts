@@ -635,6 +635,7 @@ export function approvalYesLines(yes: CardYes): readonly string[] {
 export function approvalYesLabel(option: TuiApprovalDecision, yes: CardYes, size: "whole" | "brief" | "short" = "whole"): string {
   if (option === "deny") return "no";
   if (option === "once") return size === "short" ? "yes" : (yes.once ?? "yes");
+  if (option === "session" && yes.onlySome !== undefined) return yes.onlySome;
   if (option === "session" && yes.forMessage === true) return "yes, for this message";
   if (size === "short") return option === "session" ? "yes, for this chat" : "yes, and keep it";
   if (size === "brief") {

@@ -245,6 +245,8 @@ export class TeamBoards {
         return event.lane === undefined ? this.begun() : this.lanes.get(event.lane);
       case "forming-over":
         return this.message;
+      case "first-only":
+        return this.begun();
       case "tasks":
         return event.lane === undefined
           ? (this.runs.get(event.runId) ?? this.begun())

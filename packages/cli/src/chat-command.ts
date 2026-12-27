@@ -1095,6 +1095,10 @@ async function runChatCommand(
   let activeElasticSessionId: string | undefined;
   let elasticVerifyNode: ReturnType<typeof createExecutionVerifier> | undefined;
   const memberToolBridge = createChatCommandMemberToolBridge(); memberToolBridge.delegateSociety.attachMoneyLimit(() => hardBudget !== undefined);
+  const swarm = new SwarmOfChat({ costOf: (usage) => priceChatTurn({ providerId: activeProviderId, usage, model, route: activeProvider.route }), limitUsd: () => hardBudget.budgetUsd }); swarm.hasMoneyLimit = () => memberToolBridge.delegateSociety.hasMoneyLimit();
+  memberToolBridge.delegateSociety.attachSocietyStreamSink((event) => swarm.event(event));
+  memberToolBridge.delegateSociety.attachTeamWatchSink((event) => swarm.watch(event));
+  const laneReports = new LaneReports((event) => swarm.watch(event), () => tasksBehind()); let tasksBehind = (): Parameters<typeof LaneReports.prototype.began>[0][] => [];
   const getSubagents = () => chatSubagentsFor(workspaceRoot, { env: io.env ?? process.env });
   const autonomyTools = createChatAutonomyTools({
     provider: reasoningProvider, workspaceRoot,
@@ -1108,7 +1112,8 @@ async function runChatCommand(
     createSocietyMemberRunner: memberToolBridge.createSocietyMemberRunner,
     onSocietyMemberToolResult: memberToolBridge.onSocietyMemberToolResult,
     // Line mode prints the plan `run_task_tree` is about to dispatch, with each node Omega added labelled.
-    onTaskTreePlan: memberToolBridge.onTaskTreePlan,
+    onTaskTreePlan: (plan) => { tellPlan((event) => swarm.watch(event), plan); return memberToolBridge.onTaskTreePlan(plan); },
+    onSocietyStreamEvent: (event) => swarm.event(event), onTeamWatch: (event) => swarm.watch(event),
     getSocietyBrain: () => sharedSocietyBrain,
     getSocietySessionId: () => activeElasticSessionId,
     getSocietyVerifyNode: () => elasticVerifyNode,
@@ -1574,6 +1579,7 @@ async function runChatCommand(
   toolRuntime.addSearchableTools(realtimeTools);
   toolRuntime.addSearchableTools(safetyTools);
   toolRuntime.addSearchableTools(componentTools);
+  tools.splice(0, tools.length, ...swarm.tellsIn(tools));
   tools.push(...filterBenchmarkIsolationTools([
     ...memoryTools,
     ...memoryStatusTools,
@@ -1601,7 +1607,7 @@ async function runChatCommand(
   const runtimePermissionMode = () => refusedTeamChanges.permissionMode(permissionModeForChatRun(operatorState.permissionMode));
   const sessionEgressHostSources = new Map<string, Set<EgressHostSource>>();
   let saidNotCounted = false;
-  const approveTool = makeChatApproveTool({ ...promptIo, sessionToolApprovals: operatorState.approvedToolCalls }, isTty, mentionSandbox, json, () => operatorState.approvedCommandPrefixes, (file) => undoKeepsDeletedFile(workspaceRoot, file),
+  const approveTool = makeChatApproveTool({ ...promptIo, sessionToolApprovals: operatorState.approvedToolCalls, swarm }, isTty, mentionSandbox, json, () => operatorState.approvedCommandPrefixes, (file) => undoKeepsDeletedFile(workspaceRoot, file),
   true, // "session" on a command's card covers exactly that line, for the rest of this chat (operatorState.approvedToolCalls)
   runtimePermissionMode,
   // W1-05 durable "always" rules bite in LINE MODE too — same store the TUI overlay saves to and
@@ -1736,6 +1742,7 @@ async function runChatCommand(
     json, ...chatReducedRunStopOption(io, isTty, workspaceRoot), // nobody can answer: a reduced directory stops the run at its first command or network tool
     onLifecycleHookAudit: createFolderWarner({ workspaceRoot, env: io.env ?? process.env }, (line) => { beside.say(`omega chat: ${line}\n`); }, (line) => { (io.stderr ?? process.stderr).write(`omega chat: ${line}\n`); }), io: { ...io, getPermissionProfile: promptIo.getPermissionProfile } // skipped .omega/hooks.json entries, once per error set
   });
+  swarm.endsTrue(app.runtime);
   runtimeFlagshipOrgans = flagshipOrgans;
   runtimeForgeEnabled = forgeEnabled;
   runtimePreactionDeny = preactionDeny;
@@ -2146,10 +2153,10 @@ async function runChatCommand(
     maxRetries,
     sleep,
     getSubagents,
-    onLaneUsage: (usage, child) => sessionSpend.add(usage, "lanes", child), onTaskSettled: (event) => { const settledLine = settledLanes?.add(event, liveChatSessionRef(sessionStore)?.sessionId ?? sessionId, wordsOfChats.admitsHelper); if (settledLine !== undefined) beside.say(`\n  ${settledLine}\n`); notifyLine({ kind: "lane-settled", laneId: event.task.id, status: event.status, task: event.task.task }); if (event.status === "done" && event.task.worktree !== undefined) notifyLine({ kind: "merge-pending", taskId: event.task.id }); },
+    onLaneUsage: (usage, child) => sessionSpend.add(usage, "lanes", child), onTeamWatch: (event) => swarm.watch(event), onTaskStarted: (task) => laneReports.began(task, "omega"), onTaskSettled: (event) => { laneReports.settled(); const settledLine = settledLanes?.add(event, liveChatSessionRef(sessionStore)?.sessionId ?? sessionId, wordsOfChats.admitsHelper); if (settledLine !== undefined) beside.say(`\n  ${settledLine}\n`); notifyLine({ kind: "lane-settled", laneId: event.task.id, status: event.status, task: event.task.task }); if (event.status === "done" && event.task.worktree !== undefined) notifyLine({ kind: "merge-pending", taskId: event.task.id }); },
     ...(preActionAuthorizer !== undefined ? { preActionAuthorizer } : {})
   });
-  const backgroundTasks = backgroundRuntime.tasks;
+  const backgroundTasks = backgroundRuntime.tasks; tasksBehind = () => [...backgroundRuntime.tasks];
   backgroundTasksForSocietyStatus = backgroundTasks;
   const waitForRunningBackgroundTasks = backgroundRuntime.waitForRunningBackgroundTasks;
   const startBackgroundTask = backgroundRuntime.startBackgroundTask;
@@ -3109,6 +3116,7 @@ async function runChatCommand(
     // cannot poison the next. `signal` threads into `runtime.run` → model request → the core abort
     // seam, which rejects the in-flight model/tool call once aborted.
     const controller = new AbortController();
+    swarm.messageBegan(operatorInput ? line : "", liveChatSessionRef(sessionStore)?.sessionId ?? sessionId);
     const memberToolTurn = memberToolBridge.beginTurn({
       controller,
       activity,
@@ -4284,6 +4292,8 @@ import { requestLedgerFromCalls, type ChatLedgerCall } from "./chat/request-ledg
 import { ModelCallAccount, type ModelCallRecord } from "./chat/model-call-account.js";
 import { priceModelCalls } from "./chat/model-call-cost.js";
 import { createModelCallMeter } from "./chat/model-call-meter.js";
+import { SwarmOfChat } from "./chat/swarm-of-chat.js";
+import { LaneReports, tellPlan } from "./chat/tui/team-lanes.js";
 import { ownField } from "./own-fields.js";
 import { normalizeChatEffortMode } from "./chat/operator-effort.js";
 import {

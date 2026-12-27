@@ -82,6 +82,7 @@ const WHO_TASK_CHARS = 200;
 const ALWAYS_KEPT: ReadonlySet<TeamWatchEvent["kind"]> = new Set([
   "forming",
   "forming-over",
+  "first-only",
   "lane",
   "lane-turn",
   "lane-end",

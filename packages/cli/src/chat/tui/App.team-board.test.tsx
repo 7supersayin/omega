@@ -131,7 +131,7 @@ describe("finding the team", () => {
   it("one row names the team and the door; /team opens the board, Esc closes it, and it opens again when all is done", async () => {
     const { work, type, frame, stdin, end, submitted, interrupt } = await chat();
     await work();
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/1 agent works, 1 done/u));
     await type("/team");
     await vi.waitFor(() => expect(frame()).toContain("Esc back"));
     expect(frame()).toContain("look at the shop");
@@ -214,9 +214,9 @@ describe("finding the team", () => {
     stdin.write(ESC);
     await vi.waitFor(() => expect(frame()).not.toContain("All steps"));
     await work();
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/1 agent works, 1 done/u));
     // One row for the team, none beside the rows above the input.
-    expect(frame().match(/work on it/gu)).toHaveLength(1);
+    expect(frame().match(/agent works/gu)).toHaveLength(1);
     stdin.write(CTRL_O);
     await vi.waitFor(() => expect(frame()).toContain("Esc back"));
     stdin.write(CTRL_O);
@@ -527,7 +527,7 @@ describe("finding the team", () => {
     expect(submitted).toEqual([]);
     // While helpers work: stop asks first, close and status leave them alone.
     await work();
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/1 agent works, 1 done/u));
     await type("/team close");
     await vi.waitFor(() => expect(frame()).toContain("The board is closed, the agents go on."));
     await type("/team stop");
@@ -611,7 +611,7 @@ describe("finding the team", () => {
   it("Ctrl+A opens the board on an empty line while the team works; with words in the line it goes to their start", async () => {
     const { work, stdin, frame } = await chat();
     await work();
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/1 agent works, 1 done/u));
     stdin.write("world");
     await vi.waitFor(() => expect(frame()).toContain("world"));
     stdin.write(CTRL_A);
@@ -673,7 +673,7 @@ describe("Esc in the chat while helpers work", () => {
   it("asks first, any other key goes on, and the second Esc stops all", async () => {
     const { work, stdin, frame, interrupt } = await chat();
     await work();
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/1 agent works, 1 done/u));
     stdin.write(ESC);
     await vi.waitFor(() =>
       expect(frame()).toMatch(
@@ -681,7 +681,7 @@ describe("Esc in the chat while helpers work", () => {
       ),
     );
     stdin.write("h");
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/1 agent works, 1 done/u));
     expect(frame()).toMatch(/^[ │]*(?:You +)?h▍?/mu);
     expect(interrupt).not.toHaveBeenCalled();
     stdin.write(ESC);
@@ -698,14 +698,14 @@ describe("Esc in the chat while helpers work", () => {
   it("asks again for the next team: a question that nobody answered goes with its message", async () => {
     const { work, stdin, frame, interrupt, end, submitted } = await chat();
     await work();
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/1 agent works, 1 done/u));
     stdin.write(ESC);
     await vi.waitFor(() => expect(frame()).toContain("Stop the agent?"));
     end();
     await vi.waitFor(() => expect(frame()).toContain("shows it"));
     submitted.length = 0;
     await work("run-2");
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/1 agent works, 1 done/u));
     expect(frame()).not.toContain("Stop the agent?");
     await rest(700);
     stdin.write(ESC);
@@ -741,7 +741,7 @@ describe("the helpers in the chat while they work", () => {
   it("has a row for each: what it does, or what it found, its time, and nothing twice", async () => {
     const { work, frame, end } = await chat();
     await work();
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done · /u));
+    await vi.waitFor(() => expect(frame()).toMatch(/1 agent works, 1 done · /u));
     expect(frame()).toMatch(/\n +Login reader +working +Begins: Read src\/login\.ts +\ds *\n/u);
     expect(frame()).toMatch(/\n +Mail reader +done +The address is never checked\. +\ds *\n/u);
     expect(frame().match(/The address is never checked/gu)).toHaveLength(1);
@@ -753,7 +753,7 @@ describe("the helpers in the chat while they work", () => {
   it("Down and Enter open the board at once: no second list in between", async () => {
     const { work, frame, stdin } = await chat();
     await work();
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/1 agent works, 1 done/u));
     stdin.write("\u001b[B");
     await vi.waitFor(() => expect(frame()).toMatch(/❯ 1 agent: see what it does, or stop it/u));
     stdin.write("\r");
@@ -761,7 +761,7 @@ describe("the helpers in the chat while they work", () => {
     expect(frame()).toMatch(/Login reader +working/u);
     // One Esc leads to the chat: the answer may stand there by then, and the list would cover its end.
     stdin.write(ESC);
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/1 agent works, 1 done/u));
     expect(frame()).not.toMatch(/Running now|Enter chooses/u);
   });
 
@@ -770,7 +770,7 @@ describe("the helpers in the chat while they work", () => {
       { id: "start-safety-1", role: "system", text: "It asks before it edits files." },
     ]);
     await work();
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/1 agent works, 1 done/u));
     const before = frame().split("look at the shop").length;
     stdin.write(CTRL_O);
     await vi.waitFor(() => expect(frame()).toContain("Esc back"));

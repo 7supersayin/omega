@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { amountIn } from "./command-amount.js";
 import { listOf, tryWords } from "./run-reached.js";
 import { createRunTally, type RunTally } from "./run-status.js";
+import type { PlannedStep } from "./run-state.js";
 import type { TuiTool } from "./types.js";
 
 const open: RunTally[] = [];
@@ -168,13 +169,104 @@ describe("what was done", () => {
     expect(tally.getSnapshot().rows).toHaveLength(1);
   });
 
-  it("a plan is one row in its own words", () => {
+  const PLAN = [
+    { title: "Look at the game and its list", state: "done" },
+    { title: "Decide how the parts fit together", state: "done" },
+    { title: "Write the missing parts", state: "running" },
+    { title: "Check the parts", state: "pending" },
+    { title: "Bring it together", state: "pending" },
+  ] as const;
+  const planRowsOf = (tally: RunTally): string[] => {
+    vi.advanceTimersByTime(6_000);
+    return tally.getSnapshot().rows.flatMap(({ look, text }) => (look === "plan" ? [text] : []));
+  };
+  const planOf = (steps: readonly PlannedStep[]) => ({
+    done: steps.filter(({ state }) => state === "done").length,
+    total: steps.length,
+    now: steps.find(({ state }) => state === "running")?.title,
+    steps,
+  });
+
+  it("a plan stands there with all its tasks by name, a row for each in a high window", () => {
+    const tally = chat(112, 50);
+    run(tally, edit("a.ts"));
+    tally.facts({ plan: planOf(PLAN) });
+    expect(above(tally).slice(0, 6)).toEqual([
+      "Plan, 2 of 5 tasks done",
+      "✓ Look at the game and its list",
+      "✓ Decide how the parts fit together",
+      "● Write the missing parts",
+      "○ Check the parts",
+      "○ Bring it together",
+    ]);
+  });
+
+  it.each([
+    [112, 34, 3],
+    [72, 24, 3],
+    [72, 18, 2],
+  ])("in %i cells and %i rows its tasks stand side by side in %i rows at most", (columns, rows, most) => {
+    const tally = chat(columns, rows);
+    run(tally, edit("a.ts"));
+    tally.facts({ plan: planOf(PLAN) });
+    const plan = planRowsOf(tally);
+    expect(plan.length).toBeLessThanOrEqual(most);
+    expect(plan.join(" ")).toContain("● Write the missing parts");
+    expect(plan.join(" ")).not.toMatch(/Part \d/u);
+    if (most === 3) for (const { title } of PLAN) expect(plan.join(" ")).toContain(title);
+  });
+
+  it("of a long plan the tasks at work and the next ones have names, the others a number", () => {
+    const tally = chat(112, 34);
+    run(tally, edit("a.ts"));
+    const steps = Array.from({ length: 40 }, (_, index) => ({
+      title: `Task number ${index + 1} of the page`,
+      state: index < 12 ? ("done" as const) : index < 14 ? ("running" as const) : ("pending" as const),
+    }));
+    tally.facts({ plan: planOf(steps) });
+    const plan = planRowsOf(tally).join(" ");
+    expect(plan).toMatch(/^Plan, 12 of 40 tasks done  ✓ 12 done  ● Task number 13 of the page {1,2}● Task number 14 of the page/u);
+    expect(plan).toMatch(/and \d+ more$/u);
+  });
+
+  it("without the names it says how many tasks are done, and which one runs", () => {
     const tally = chat();
     run(tally, edit("a.ts"));
     tally.facts({ plan: { done: 3, total: 5, now: "check the sign-in page", finished: ["Read the code"] } });
-    expect(above(tally)[0]).toBe("Part 4 of 5: check the sign-in page");
+    expect(above(tally)[0]).toBe("Plan, 3 of 5 tasks done: check the sign-in page");
     tally.facts({ plan: { done: 5, total: 5, finished: [] } });
-    expect(above(tally)[0]).toBe("All 5 parts done");
+    expect(above(tally)[0]).toBe("Plan, all 5 tasks done");
+  });
+
+  it("marks the task that a team works on, which the list itself hears of only at its end", () => {
+    const tally = chat(112, 50);
+    run(tally, edit("a.ts"));
+    const steps = ["Look", "Build", "Check"].map((title, index) => ({ id: `n${index}`, title, state: index === 0 ? ("done" as const) : ("pending" as const) }));
+    const team = { words: () => ["team", "3 work"] as const, atWork: true, needYou: 0, asksFirst: false };
+    tally.facts({ plan: planOf(steps), team: { ...team, inHand: ["n1"] } });
+    expect(planRowsOf(tally)).toEqual(["Plan, 1 of 3 tasks done", "✓ Look", "● Build", "○ Check"]);
+    tally.facts({ plan: planOf(steps), team: { ...team, inHand: [] } });
+    expect(planRowsOf(tally)[2]).toBe("○ Build");
+  });
+
+  it("shows no plan that was laid aside for another team", () => {
+    const tally = chat(112, 50);
+    run(tally, edit("a.ts"));
+    const steps = ["Look", "Build"].map((title) => ({ title, state: "pending" as const }));
+    const team = { words: () => ["team", "3 work"] as const, atWork: true, needYou: 0, asksFirst: false };
+    const plan = { done: 0, total: 2, steps };
+    tally.facts({ plan, team: { ...team, hasPlan: false } });
+    expect(planRowsOf(tally)).toEqual([]);
+    tally.facts({ plan, team: { ...team, hasPlan: true } });
+    expect(planRowsOf(tally)).toHaveLength(3);
+  });
+
+  it("says above the team that the person asked for more", () => {
+    const tally = chat();
+    run(tally, read("a.ts"));
+    const fewer = "You asked for 200 agents: the work was split into 5 tasks";
+    tally.facts({ team: { words: () => ["team", "1 works, 1 done"] as const, atWork: true, needYou: 0, asksFirst: false, fewer } });
+    expect(above(tally)).toContain(fewer);
   });
 
   it("what the helpers reached stands there once Omega works alone again", () => {
