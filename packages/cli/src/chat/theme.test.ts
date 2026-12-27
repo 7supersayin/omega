@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createChatActivityIndicator } from "./activity-indicator.js";
 import { lineColours } from "./line-colours.js";
 import { BRAILLE_SPINNER_FRAMES, chatStyle, resolveChatColor, sectionRule } from "./theme.js";
 import { contrastRatio as contrast, fixedColourHex } from "./tui/readable-palette.js";
@@ -63,7 +64,26 @@ describe("chat theme", () => {
     expect(resolveChatColor({ color: false } as ChatCommandIo)).toBe(false);
     expect(resolveChatColor({ isTty: true, env: {} } as ChatCommandIo, true)).toBe(true);
     expect(resolveChatColor({ isTty: true, env: { NO_COLOR: "1" } } as ChatCommandIo, true)).toBe(false);
+    expect(resolveChatColor({ isTty: true, env: { TERM: "dumb" } } as ChatCommandIo, true)).toBe(false);
+    expect(resolveChatColor({ isTty: true, env: { TERM: "DUMB" } } as ChatCommandIo, true)).toBe(false);
     expect(resolveChatColor({} as ChatCommandIo, false)).toBe(false);
+  });
+
+  it("skips line-chat spinner ANSI writes when TERM=dumb", () => {
+    const writes: string[] = [];
+    const indicator = createChatActivityIndicator({
+      io: {
+        stdout: { isTTY: true, write: (chunk: string) => (writes.push(String(chunk)), true) },
+        env: { TERM: "dumb" },
+      } as never,
+      enabled: true,
+      label: "thinking",
+      hint: "Ctrl-C to interrupt",
+    });
+    indicator.start();
+    indicator.setLabel("running file_read");
+    indicator.stop();
+    expect(writes).toEqual([]);
   });
 
   it("uses premium braille spinner frames (not ASCII)", () => {

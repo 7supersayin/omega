@@ -232,7 +232,7 @@ export function createChatActivityIndicator(input: ChatActivityIndicatorInput): 
       render();
     },
     start(): void {
-      if (!input.enabled || active) {
+      if (!input.enabled || active || (input.io.env ?? process.env).TERM?.trim().toLowerCase() === "dumb") {
         return;
       }
       active = true;

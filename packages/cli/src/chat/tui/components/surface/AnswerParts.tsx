@@ -87,7 +87,7 @@ export function CodeCard({
   return (
     <Surface theme={theme} isTight={isTight}>
       {heading === undefined ? null : (
-        <Box flexDirection="column">
+        <Box flexDirection="column" {...(file === undefined ? ({ notCopied: true } as LineRow) : {})}>
           <Text
             bold={heading.bold}
             color={toneColour(theme, heading.tone, "surface")}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { Box } from "ink";
+import { Box, type DOMElement } from "ink";
+import { drawnRows } from "../drawn-text.js";
 import { render } from "ink-testing-library";
 import { Markdown } from "./Markdown.js";
 import { insideMargins, marginOf } from "../page.js";
@@ -398,6 +399,17 @@ describe("Markdown: a block of code", () => {
     const cmdRows = cells(cmd.lastFrame() ?? "").split("\n").map((r) => r.trimEnd()).filter((r) => !/^(?:▄+|▀+)$/u.test(r));
     expect(cmdRows).toEqual(["Command", "", "pnpm test"]);
     cmd.unmount();
+
+    let boxNode: DOMElement | undefined;
+    const copyCheck = render(
+      <Box ref={(node) => { boxNode = node ?? undefined; }} flexDirection="column">
+        <Markdown theme={defaultTuiTheme} text={"Run:\n\n```bash\npnpm test\n```"} columns={60} />
+      </Box>,
+    );
+    const copied = drawnRows(boxNode!).flatMap((row) => row.map((piece) => piece.text)).join("\n");
+    expect(copied).toContain("pnpm test");
+    expect(copied).not.toContain("Command");
+    copyCheck.unmount();
 
     const diff = render(<Markdown theme={defaultTuiTheme} text={"```diff\n--- a/app.ts\n+++ b/app.ts\n@@ -1,1 +1,1 @@\n-const port = 3000;\n+const port = 8080;\n```"} columns={60} />);
     const diffPlain = cells(diff.lastFrame() ?? "");

@@ -24,6 +24,8 @@ export interface LineRow {
   readonly setIn?: number;
   /** The line goes on in the next row; these blanks stood between the two. */
   readonly goesOnWith?: string;
+  /** Chrome row (such as a code-fence language label) skipped during mouse drag-selection copy. */
+  readonly notCopied?: true;
 }
 
 /** An address in one row of a message, with the first and the last cell of the words that open it. */
@@ -135,6 +137,7 @@ export function drawnRows(
     const layout = node.yogaNode;
     if (node.nodeName === "#text" || layout === undefined || node.style.display === "none") return;
     if (node.nodeName !== "ink-text") {
+      if ((node.style as LineRow).notCopied === true) return;
       for (const child of node.childNodes) {
         const top = y + (child.yogaNode?.getComputedTop() ?? 0);
         const height = child.yogaNode?.getComputedHeight() ?? 0;
