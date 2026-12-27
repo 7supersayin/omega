@@ -1718,7 +1718,6 @@ function questionChoice(option: TuiApprovalDecision, yes: CardYes | undefined, k
   if (option === "once" && chatFirst) return yes?.once === undefined && kind === "file_edit" ? "Yes, only this one" : asSentence(lastAnswer(yes ?? {})).replace(/\.$/u, "").replace(short ? /,.*$/u : /(?!)/u, "");
   if (option === "once") return short ? "Yes" : asSentence(yes?.once ?? "yes").replace(/\.$/u, "");
   if (option === "always") return yes?.lasting === undefined ? "Yes, also after I close Omega" : `Yes, always for ${yes.lasting}, also after I close Omega`;
-  if (yes?.forMessage === true) return "Yes, for this message";
   const what = yes?.brief ?? (kind === "file_edit" ? "all edits in this folder" : kind === "orchestration" ? "splitting work into tasks" : "exactly this");
   // Only an answer that is kept with the chat holds when the chat is opened again.
   const isKept = yes?.again === undefined ? kind === "file_edit" : !yes.again.endsWith(UNTIL_CLOSED);

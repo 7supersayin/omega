@@ -60,8 +60,8 @@ export const DID_BEFORE = omegaWrote(
 );
 
 /** The letters and digits of a text, small: `Summer!Rain` and `summer-rain` are the same. */
-const SIGNS = /[^\p{L}\p{N}]+/gu;
-export const plain = (text: string): string => regExpReplace(text.toLowerCase(), SIGNS, "");
+export const plain = (text: string): string =>
+  regExpReplace(text.toLowerCase(), /[^\p{L}\p{N}]+/gu, "");
 
 /** Names of folders and accounts that everybody has. */
 const ORDINARY = new Set(

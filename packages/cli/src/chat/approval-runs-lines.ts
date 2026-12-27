@@ -23,8 +23,8 @@ export function approvalRunsLines({ runs, changedFrom }: CardYes): readonly stri
 }
 
 /** What the answer for the chat covers, with all that a person should have read before it, on both questions of the line chat. */
-export const approvalSessionLine = ({ again = "", forMessage, note, beware = [] }: CardYes): string =>
-  [forMessage === true ? "yes, for this message." : `yes, and ${again}.`, ...(note === undefined ? [] : [note]), ...beware]
+export const approvalSessionLine = ({ again = "", note, beware = [] }: CardYes): string =>
+  [`yes, and ${again}.`, ...(note === undefined ? [] : [note]), ...beware]
     .join(" ")
     .replace("With 2 it", "With the yes for this chat it");
 

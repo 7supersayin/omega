@@ -3885,14 +3885,14 @@ function editGrants(offer: EditAnswer | undefined): Pick<ChatConfirmRequest, "gr
 
 const AFTER_READING = "after what was read in this message, this could send something of yours away";
 /** The card without its answer for more than this one time. */
-function withoutAnswer({ once: _once, again: _again, brief: _brief, note: _note, because: _because, forMessage: _forMessage, ...card }: CardYes): CardYes {
+function withoutAnswer({ once: _once, again: _again, brief: _brief, note: _note, because: _because, ...card }: CardYes): CardYes {
   return card;
 }
 
 /** The same for a search or a page. */
 function webGrants({ card, keep, no }: WebAnswer, holdsSecret: boolean, onKept: () => void): Pick<ChatConfirmRequest, "grants" | "onApprovalScope" | "yes"> {
   if (holdsSecret) return { grants: [], yes: { ...withoutAnswer(card), always: "the address carries something that looks like a key or a password", no: no("address") } };
-  return keep === undefined ? { grants: [], yes: card } : { grants: ["session"], yes: card, onApprovalScope: laneLocalApprovalGrant(() => { keep(); if (card.forMessage !== true) onKept(); }) };
+  return keep === undefined ? { grants: [], yes: card } : { grants: ["session"], yes: card, onApprovalScope: laneLocalApprovalGrant(() => { keep(); onKept(); }) };
 }
 
 /** What the chat's answers say about a call of Omega's own edit tools. A fence around commands does not matter for them. */

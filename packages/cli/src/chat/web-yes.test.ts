@@ -141,6 +141,7 @@ it.each([
   ["words of its own", "https://one.example/a", { query: { q: "x" } }],
   ["an address in the person's own network", "http://192.168.1.4/", {}],
   ["an address on this computer", "http://localhost:3000/", {}],
+  ["another address of the same site, made up after reading", "https://one.example/other", {}],
 ])("asks each time about %s", async (_what, url, more) => {
   answers.nextMessage("read one.example/a");
   answers.facts.noteRead("a file of the person's");
@@ -251,12 +252,11 @@ it.each([
   ["what a connector gave", (facts: CardFacts) => facts.noteResult("mail", false, { text: "x" })],
   ["a file with @", (facts: CardFacts) => facts.noteTyped("look at @plan.md")],
 ])(
-  "after %s was read each made-up address asks, and offers an answer for this message at most",
+  "after %s was read each made-up address asks, and offers no lasting answer",
   async (_what, read) => {
     await page("https://one.example/a");
     expect(await page("https://two.example/b")).toBe(false);
     read(answers.facts);
-    state.answer = "once";
     for (const url of [
       "https://two.example/b",
       "https://three.example/c",
@@ -264,12 +264,10 @@ it.each([
     ]) {
       expect(await page(url), url).toBe(true);
       expect(cards.at(-1)).toMatchObject({
-        grants: ["session"],
-        yes: {
-          because: "it made up this address after it had read something of yours",
-          forMessage: true,
-        },
+        grants: [],
+        yes: { because: "it made up this address after it had read something of yours" },
       });
+      expect(cards.at(-1)!.yes!.again).toBeUndefined();
     }
     answers.facts.noteResult("web_search", true, { results: [{ url: "https://four.example/d" }] });
     expect(await page("https://four.example/d")).toBe(false);
@@ -324,9 +322,7 @@ describe("what Omega remembers, which stands in every request from the second me
     );
     expect(answers.facts.hasRead).toBe(true);
     expect(await page("https://two.example/b")).toBe(true);
-    expect(cards.at(-1)!.yes!.because).toBe(
-      "it made up this address after it had read something of yours",
-    );
+    expect(cards.at(-1)!.grants).toEqual([]);
   });
 
   const TYPED = "what is the average rent in berlin,\n for two rooms";
