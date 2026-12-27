@@ -81,6 +81,31 @@ npm start                running`.trim(),
     );
   });
 
+  it("whoever does a finished part once more stands among those who work", async () => {
+    const [, languages] = madeUpJobs("two swarms").jobs;
+    const agents = [...languages!.agents()];
+    const busy = agents.find(({ end, queued }) => end === undefined && queued !== true)!;
+    // The one that was done is at work again: jobs counts its part as done, and it as one who works.
+    const now = agents.map((one) =>
+      one.end === undefined ? one : { ...busy, id: one.id, name: one.name },
+    );
+    const numbers = { ...languages!.numbers, again: 1 };
+    expect(numbers).toMatchObject({ all: 12, working: 8, waiting: 3, done: 1 });
+    const swarm = { ...languages!, numbers, agents: () => [...now].reverse() };
+    const rows = await shown(only([swarm]), [200, 50]);
+    expect(rows).toContain("9 agents working");
+    expect(rows.filter((row) => row.includes("Reading"))).toHaveLength(9);
+
+    const { endedAt: _endedAt, steps: _steps, parts: _parts, ...one } = swarm;
+    const alone: Job = {
+      ...one,
+      kind: "agent",
+      numbers: { ...numbers, all: 1, working: 0, waiting: 0, done: 1 },
+      now: { who: "polish", does: "Reading pl.json" },
+    };
+    expect(text(await shown(only([alone]), [200, 50]))).toContain("Reading pl.json");
+  });
+
   it("a large swarm shows who needs you, its parts, and how many failed", async () => {
     expect(text(await shown(madeUpJobs("300"), [200, 50]))).toBe(
       `

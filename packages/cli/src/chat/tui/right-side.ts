@@ -15,6 +15,7 @@ import {
   agentNow,
   agentStateOf,
   type Job,
+  type JobNumbers,
   type JobPage,
   type JobStep,
   type JobsNow,
@@ -172,6 +173,9 @@ interface Body {
   readonly working?: readonly string[];
 }
 
+/** Everybody who works, also at a part that has a result already (`JobNumbers.again`). */
+const atWork = ({ working, again = 0 }: JobNumbers): number => working + again;
+
 /** Every agent by name; those that are many and say little are counted in one row. */
 function agentRows(job: Job, room: number, most: number, before: readonly string[]): Body {
   const { numbers, open } = job;
@@ -192,7 +196,7 @@ function agentRows(job: Job, room: number, most: number, before: readonly string
   const of: Partial<Record<AgentState, TeamHelper[]>> = {};
   // Those that wait and those that are done are only counted, and the newest come first: a thousand are not all looked at.
   let left =
-    numbers.needsYou + numbers.failed + numbers.stopped + numbers.stopping + numbers.working;
+    numbers.needsYou + numbers.failed + numbers.stopped + numbers.stopping + atWork(numbers);
   for (const helper of job.agents()) {
     if (left <= 0) break;
     const state = agentStateOf(helper);
@@ -300,7 +304,7 @@ const bodyOf = (job: Job, room: number, most: number, before: readonly string[])
   if (job.steps !== undefined) return stepRows(job, job.steps, room, most);
   if (job.parts !== undefined && job.parts.length > 0) return partRows(job, room, most);
   if (job.kind !== "agent") return agentRows(job, room, most, before);
-  const does = job.numbers.working > 0 ? job.now?.does : undefined;
+  const does = atWork(job.numbers) > 0 ? job.now?.does : undefined;
   if (does === undefined) return { rows: [] };
   const text = fitted(withoutFolders(clean(does)), room - SET_IN);
   return { rows: [{ left: [{ text, look: "soft" }], setIn: SET_IN, opens: job.open }] };
