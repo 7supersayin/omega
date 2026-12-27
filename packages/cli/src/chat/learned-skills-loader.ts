@@ -121,8 +121,10 @@ export interface LoadLearnedSkillsOptions {
    * benchmark hard isolation on, the isolation's allowed-tools list decides.
    */
   readonly admitTool?: (tool: ToolDefinition) => boolean;
-  /** `--no-learned-skills`: read no store and load nothing. */
+  /** `--no-learned-skills`: read no learned-skill, runbook, or signed-skill store (static SKILL.md folders still load unless `skillsOff` is true). */
   readonly off?: boolean;
+  /** `--no-skills`: disable both learned stores and static SKILL.md skill folders. */
+  readonly skillsOff?: boolean;
 }
 
 /** Read the learning stores, the signed-skill store and the SKILL.md skill folders of `workspaceRoot` and the user; does not throw. */
@@ -132,24 +134,28 @@ export async function loadLearnedSkillSet(options: LoadLearnedSkillsOptions): Pr
   const entries: LearnedSkillEntry[] = [];
   const skipped: LearnedSkillSkip[] = [];
   const stored = [DEFAULT_LEARNING_SKILL_STORE, DEFAULT_LEARNING_RUNBOOK_STORE, SKILLS_STORE_RELATIVE_PATH].some((file) => existsSync(path.join(root, file)));
-  const projectAllowed = options.off === true ? false : directoryTrustAllowsRelaxations({ workspaceRoot: root, env });
+  const allOff = options.skillsOff === true;
+  const learnedOff = allOff || options.off === true;
+  const projectAllowed = allOff ? false : directoryTrustAllowsRelaxations({ workspaceRoot: root, env });
   // SKILL.md folders: the user folders, and the project folders only when directory trust allows (skill-files.ts).
-  const files = options.off === true ? { entries: [], skipped: [] } : await discoverSkillFiles({ workspaceRoot: root, env, projectAllowed, ...(options.pluginRoots !== undefined ? { pluginRoots: options.pluginRoots } : {}) }); const withheldFiles = options.off === true || projectAllowed ? [] : (await listWithheldProjectSkillFiles({ workspaceRoot: root, env })).map((file): LearnedSkillSkip => ({ name: flatText(file.name, 300), kind: SKILL_FILE_KIND, source: flatText(file.source, 400), reason: SKILL_FILE_TRUST_WITHHELD, scope: "project" }));
+  const files = allOff ? { entries: [], skipped: [] } : await discoverSkillFiles({ workspaceRoot: root, env, projectAllowed, ...(options.pluginRoots !== undefined ? { pluginRoots: options.pluginRoots } : {}) }); const withheldFiles = allOff || projectAllowed ? [] : (await listWithheldProjectSkillFiles({ workspaceRoot: root, env })).map((file): LearnedSkillSkip => ({ name: flatText(file.name, 300), kind: SKILL_FILE_KIND, source: flatText(file.source, 400), reason: SKILL_FILE_TRUST_WITHHELD, scope: "project" }));
   const anyFile = files.entries.length > 0 || files.skipped.length > 0;
-  const withheld = options.off === true
-    ? "--no-learned-skills is set, so no stored skill or runbook is loaded"
-    : projectAllowed || anyFile ? undefined : TRUST_WITHHELD;
+  const withheld = allOff
+    ? "--no-skills is set, so no skill or runbook is loaded"
+    : learnedOff && !anyFile
+      ? "--no-learned-skills is set, so no stored skill or runbook is loaded"
+      : projectAllowed || anyFile ? undefined : TRUST_WITHHELD;
   if (withheld !== undefined) {
     // `load_skill` carries the trust line for the withheld project skill files only where the session's tool policy admits it.
     const offerWithheld = withheldFiles.length > 0 && await toolPolicyAdmits(createLoadSkillTool([]), options, env);
-    const set = learnedSkillSet([], [], stored, withheld, { withheldFiles, offerWithheld, trust: { projectAllowed: () => options.off !== true && directoryTrustAllowsRelaxations({ workspaceRoot: root, env }) } });
+    const set = learnedSkillSet([], [], stored, withheld, { withheldFiles, offerWithheld, trust: { projectAllowed: () => !allOff && directoryTrustAllowsRelaxations({ workspaceRoot: root, env }) } });
     if (stored) options.note?.(`Stored skills: none loaded. ${withheld}.\n`); // LOW-R1: no line where there is no store
     return set;
   }
   const projectWithheld = projectAllowed || files.entries.some((file) => file.scope === "plugin") ? undefined : PROJECT_WITHHELD;
   const rel = (file: string): string => path.relative(root, file) || file;
   const unreadable = (file: string, kind: LearnedSkillKind) => (): void => { skipped.push({ name: rel(file), kind, source: rel(file), reason: "the store file could not be read (it does not parse), so none of its records is loaded" }); };
-  if (projectAllowed) {
+  if (projectAllowed && !learnedOff) {
     const reviewFile = path.join(root, DEFAULT_LEARNING_REVIEW_STORE);
     const reviews = new Map((await readList(() => new FileLearningArtifactReviewStore(reviewFile).list(), unreadable(reviewFile, "learned skill"))).map((record): [string, LearningArtifactReviewRecord] => [record.id, record]));
     const admit = (record: { readonly id: string; readonly sourceReviewId: string }): { ok: true; admission: string } | { ok: false; reason: string } => {
