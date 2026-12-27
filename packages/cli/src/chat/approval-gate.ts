@@ -505,7 +505,7 @@ async function approveTaskTreeOrchestration(
   consent: {
     readonly requested: boolean;
     readonly trusted: boolean;
-    readonly session: { approved: boolean }; readonly teamsMayGrow: boolean; readonly writers?: string | undefined;
+    readonly session: { approved: boolean }; readonly teamsMayGrow: boolean; readonly writers?: string | undefined; readonly wasRead?: () => void;
   }
 ): Promise<ToolApprovalDecision> {
   const summary = taskTreeOrchestrationSummary(request);
@@ -539,7 +539,7 @@ async function approveTaskTreeOrchestration(
       }
       : { grants: [] })
   });
-  return approved
+  if (approved) consent.wasRead?.(); return approved
     ? { approved: true, reason: `Confirmed by operator (orchestration): ${summary}.`, reviewerId: CHAT_CONFIRM_REVIEWER }
     : {
       approved: false,
@@ -571,11 +571,11 @@ async function approveManyAgents(
     ...(yes.onlySome === undefined ? { grants: [] } : { grants: ["session"] as const, onApprovalScope: (scope) => { onlySome = scope === "session"; } })
   });
   if (approved && onlySome) {
-    swarm.startsSome(request.callId, agents); swarm.places.isAllowed(request.arguments);
+    swarm.startsSome(request.callId, agents); swarm.places.isAllowed(request.arguments); swarm.places.isShown(request.arguments);
     return { approved: true, arguments: firstOnly(request.arguments), reason: `Confirmed by operator (${yes.onlySome}).`, reviewerId: CHAT_CONFIRM_REVIEWER };
   }
   if (approved) {
-    swarm.allow(inAll, writes); swarm.places.isAllowed(request.arguments);
+    swarm.allow(inAll, writes); swarm.places.isAllowed(request.arguments); swarm.places.isShown(request.arguments);
     swarm.starts(request.callId, agents);
     return { approved: true, reason: `Confirmed by operator (${yes.title}).`, reviewerId: CHAT_CONFIRM_REVIEWER };
   }
@@ -998,7 +998,7 @@ function makeChatApproveToolBase(
         requested: !forcedAskByPolicy && lane === undefined && (orchestrationRequested?.(request) === true || foregroundIo.swarm?.saidYes === true),
         trusted: !forcedAskByPolicy && trustAllowsAutoApprovals?.() === true, // under a rule it asks each time, so its card offers no more
         // The yes "for this chat": it ends with the chat, also when the tools are made anew. Lanes' own edits and commands ask.
-        session: lane?.orchestration ?? chatToolApprovals.helpers, teamsMayGrow: chatToolApprovals.sources.teamsMayGrow?.() === true, writers: writersOf(request, foregroundIo.swarm)?.do
+        session: lane?.orchestration ?? chatToolApprovals.helpersThat(writersOf(request, foregroundIo.swarm) !== undefined), teamsMayGrow: chatToolApprovals.sources.teamsMayGrow?.() === true, writers: writersOf(request, foregroundIo.swarm)?.do, wasRead: () => foregroundIo.swarm?.places.isShown(request.arguments)
       }); if (!said.approved) foregroundIo.swarm?.startsNone(request.callId); return said;
     }
     // B4 — `terminal_exec` and the shell-like tools (`shell` and its aliases, SHELL_LIKE_TOOL_NAMES)

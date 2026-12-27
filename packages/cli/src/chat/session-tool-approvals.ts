@@ -139,6 +139,7 @@ export class SessionToolApprovals implements KeepsForMessage {
   #notKept = new Set<string>();
   /** Whether helpers may begin without a question. What they want to change or run is not part of it. */
   #helpers = { approved: false };
+  #writingHelpers = { approved: false };
   /** What the tools of this chat tell their cards. It has no answers, so it stays when they are taken back. */
   sources: CardSources = {};
 
@@ -221,6 +222,20 @@ export class SessionToolApprovals implements KeepsForMessage {
   /** The answer about helpers; one that is given after `clear()` to a card from before is not kept. */
   get helpers(): { approved: boolean } {
     return this.#helpers;
+  }
+
+  /** The same for agents that write files. It holds for those that only read too, and never the other way round. */
+  helpersThat(write: boolean): { approved: boolean } {
+    const [reading, writing] = [this.#helpers, this.#writingHelpers];
+    if (write) return writing;
+    return {
+      get approved() {
+        return reading.approved || writing.approved;
+      },
+      set approved(yes) {
+        reading.approved = yes;
+      },
+    };
   }
 
   /** The single files outside the open folder that were allowed. */
@@ -442,6 +457,7 @@ export class SessionToolApprovals implements KeepsForMessage {
   /** Helpers ask again. In place: a card that is open now keeps its answer here. */
   endHelpers(): void {
     this.#helpers.approved = false;
+    this.#writingHelpers.approved = false;
   }
 
   /** Everything allowed for this chat in words, for `/permissions`. */
@@ -453,7 +469,8 @@ export class SessionToolApprovals implements KeepsForMessage {
       ...this.#outside.files.map((file) => `changes to the one file ${file}`),
       ...this.computers.map((name) => `reading files on ${name} that you name`),
       ...(this.pagesForChat ? ["searches and public pages"] : []),
-      ...(this.#helpers.approved ? ["agents that work on a message"] : []),
+      ...(this.#helpers.approved || this.#writingHelpers.approved ? ["agents that work on a message"] : []),
+      ...(this.#writingHelpers.approved ? ["agents that write files"] : []),
       ...new Set([...this.#calls.values()].map(({ tool, covers }) => `${tool} (${covers ?? "this exact tool call"})`)),
     ];
   }
@@ -496,6 +513,7 @@ export class SessionToolApprovals implements KeepsForMessage {
     this.#seen = new Set();
     this.#notKept = new Set();
     this.#helpers = { approved: false };
+    this.#writingHelpers = { approved: false };
     this.#changed();
   }
 
@@ -543,6 +561,7 @@ export class SessionToolApprovals implements KeepsForMessage {
     copy.sources = this.sources;
     copy.#calls = new Map(this.#calls);
     copy.#helpers = { ...this.#helpers };
+    copy.#writingHelpers = { ...this.#writingHelpers };
     copy.#commands = new Map(this.#commands);
     copy.#families = [...this.#families];
     copy.#edits = new Map(this.#edits);

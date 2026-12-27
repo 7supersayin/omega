@@ -219,7 +219,7 @@ export function swarmQuestion(
   const { agents, isMost, atOnce } = call;
   if (isBackgroundTask(request)) return oneByOne(swarm, request);
   // A number that is a limit is no number of agents: it is one yes for the plan, and it holds until more have begun.
-  const inThisMessage = isMost ? Math.max(agents, swarm.given + 1) : swarm.withMore(agents);
+  const inThisMessage = isMost ? Math.max(agents, swarm.withMore(1)) : swarm.withMore(agents);
   const writers = isMost ? undefined : writersOf(request, swarm);
   if (inThisMessage <= FEW_AGENTS || swarm.isAllowed(inThisMessage, writers !== undefined)) {
     // A folder of the person that they did not name is never taken without a word.
@@ -303,7 +303,7 @@ export const saidNo = ({ yes }: SwarmQuestion): string =>
   `Declined: the operator does not want Omega to ${yes.title}. No agent of this call has begun. Do the work yourself, or ask how many agents they want.`;
 
 const ONLY_READ = "They read and look things up. Omega writes the files itself.";
-/** What the agents of this call do when they write files; undefined when none does. The person has read it then. */
+/** What the agents of this call do when they write files; undefined when none does. */
 export function writersOf(
   request: ToolApprovalRequest,
   swarm: SwarmOfChat | undefined,
@@ -312,7 +312,6 @@ export function writersOf(
   if (!swarm.agentsWrite(request.arguments)) return undefined;
   const found = swarm.places.of(request.arguments);
   const place = found !== undefined && "why" in found ? undefined : found;
-  swarm.places.isShown(request.arguments);
   return { place, do: whatTheyDo(place, swarm.filesAsk) };
 }
 

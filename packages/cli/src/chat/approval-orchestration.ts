@@ -161,7 +161,7 @@ export function helpersCard(request: ToolApprovalRequest, forTheChat: boolean, /
     inBothChats: true as const,
     ...(forTheChat
       ? {
-        again: "don't ask again about agents until you close Omega",
+        again: `don't ask again about agents${writers === undefined ? "" : ", also those that write files,"} until you close Omega`,
         brief: "agents on my messages",
         note: "What an agent wants to change or run is still a question of its own.",
       }

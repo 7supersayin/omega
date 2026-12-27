@@ -280,6 +280,39 @@ describe("before many agents start", () => {
     expect(await asks(20, false)).toBe(0);
   });
 
+  it("a yes for the chat to agents that read is none to agents that write, however few they are", async () => {
+    const { gate, cards, swarm } = chat("auto-edit", { asked: false, some: true });
+    const asks = async (files: boolean): Promise<number> => {
+      swarm.messageBegan("go on");
+      const before = cards.length;
+      const given = teamOf(2);
+      const children = (given.arguments["children"] as JsonObject[]).map((part, at) => ({
+        ...part,
+        ...(files ? { files: [`src/part${at}.js`] } : {}),
+      }));
+      await gate({ ...given, arguments: { ...given.arguments, children } }, {} as never);
+      return cards.length - before;
+    };
+    expect([await asks(false), await asks(false)]).toEqual([1, 0]);
+    expect(await asks(true)).toBe(1);
+    expect(cards.at(-1)?.yes).toMatchObject({
+      warns: "They write straight into your folder.",
+      again: "don't ask again about agents, also those that write files, until you close Omega",
+    });
+    expect([await asks(true), await asks(false)]).toEqual([0, 0]);
+  });
+
+  it("a plan counts the agents that began before a turn that Omega took by itself", async () => {
+    const { gate, cards, swarm } = chat("full-access");
+    swarm.messageBegan("make a plan and work through it");
+    await gate(teamOf(6), {} as never);
+    swarm.messageBegan("");
+    await gate(teamOf(4), {} as never);
+    swarm.messageBegan("");
+    await gate(request("run_task_tree", { task: "Build it", maxMembers: 8 }), {} as never);
+    expect(cards).toHaveLength(1);
+  });
+
   it("a no holds until the person writes again, also when Omega goes on by itself", async () => {
     const { gate, cards, swarm } = chat("full-access", { yes: false });
     expect(await gate(teamOf(200), {} as never)).toMatchObject({ approved: false });

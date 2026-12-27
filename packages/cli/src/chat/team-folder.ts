@@ -274,7 +274,7 @@ export class TeamPlaces {
     if (place !== undefined && !("why" in place)) this.worksIn(place);
   }
 
-  /** A question has named the folder of this call. */
+  /** The person has read on a card what the agents of this call do, and said yes. */
   isShown(given: JsonObject): void {
     this.shown.add(keyOf(given));
   }

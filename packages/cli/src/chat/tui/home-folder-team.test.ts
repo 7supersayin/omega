@@ -215,6 +215,20 @@ describe("many agents, asked for in the home folder", () => {
     isHomeAsItWas();
   });
 
+  it("says in the chat what they do when no card comes, because the person asked for agents or allowed them before", async () => {
+    const quiet = await play(team(4), {
+      trusted: true,
+      level: "auto-edit",
+      text: "use 4 agents to create me a game, many agents",
+    });
+    expect(quiet.cards).toEqual([]);
+    expect(quiet.said).toEqual([
+      "They write straight into ~/space-game, a new folder.",
+      "It is in ~/space-game.",
+    ]);
+    expect(inGame()).toEqual(parts(4));
+  });
+
   it("a folder of the person that they did not name is asked about at every level, and one that they named is not", async () => {
     mkdirSync(path.join(home, "shop"));
     writeFileSync(path.join(home, "shop/package.json"), "{}\n");
