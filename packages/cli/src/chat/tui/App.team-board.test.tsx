@@ -931,4 +931,45 @@ describe("a question while the board is open", () => {
       vi.restoreAllMocks();
     }
   });
+
+  it("propagates closed-board team updates and live societyTree total updates without going stale", async () => {
+    const { type, handlers, frame } = await chat();
+    await type("audit the billing engine");
+    handlers.onStatus({ busy: true, statusLabel: "working" });
+    // First tree establishes rootId with 1 agent and 0 tools; second adds an agent and tool on the same rootId.
+    const initialTree = foldSocietyTree([
+      { kind: "plan", nodeId: "root", title: "audit billing" },
+      { kind: "plan", nodeId: "step-1", parentId: "root", title: "scan prices" },
+      { kind: "plan", nodeId: "step-2", parentId: "root", title: "check totals" },
+      { kind: "agent.start", nodeId: "step-1", agentId: "a1", label: "reviewer" },
+    ] as readonly SocietyEvent[]);
+    handlers.onSocietyTree?.(initialTree);
+    await vi.waitFor(() => expect(frame()).toContain("scan prices"), { timeout: 3_000 });
+    const grownTree = foldSocietyTree([
+      { kind: "plan", nodeId: "root", title: "audit billing" },
+      { kind: "plan", nodeId: "step-1", parentId: "root", title: "scan prices" },
+      { kind: "plan", nodeId: "step-2", parentId: "root", title: "check totals" },
+      { kind: "agent.start", nodeId: "step-1", agentId: "a1", label: "reviewer" },
+      { kind: "agent.tool", nodeId: "step-1", agentId: "a1", tool: "file_read" },
+      { kind: "agent.end", nodeId: "step-1", agentId: "a1", ok: true },
+      { kind: "agent.start", nodeId: "step-2", agentId: "a2", label: "tester" },
+    ] as readonly SocietyEvent[]);
+    handlers.onSocietyTree?.(grownTree);
+    await vi.waitFor(() => expect(frame()).toContain("1 of 2 tasks done"), { timeout: 3_000 });
+    // Closed-board updates (task completion, limit wait, and message end) propagate without opening /team.
+    handlers.onSocietyBoardEvent?.({
+      protocol: "omega-society-tree-event/v0",
+      runId: "run-live",
+      sequence: 1,
+      timestamp: "2026-12-27T12:00:00.000Z",
+      kind: "agent.task.delegated",
+      nodeId: "root",
+      metadata: { memberId: "candidate-0-billing", subtaskId: "candidate-0-billing", objective: "Audit billing" },
+    });
+    handlers.onStatus({ societyWait: { calls: 2, reason: "rate limit", nextAtMs: Date.now() + 20_000 } });
+    await vi.waitFor(() => expect(frame()).toContain("2 requests wait: rate limit"), { timeout: 3_000 });
+    handlers.onStatus({ societyWait: undefined });
+    handlers.onStatus({ ...STATUS, busy: false });
+    await vi.waitFor(() => expect(frame()).toContain("1 agent ended · 1 stopped"), { timeout: 3_000 });
+  });
 });

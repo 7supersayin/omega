@@ -462,7 +462,9 @@ async function readLinuxProcSnapshotAsync(): Promise<GovernedProcessLifetimeRow[
     try {
       stat = readFileSync(`/proc/${pid}/stat`, "utf8");
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      const code = error !== null && typeof error === "object" && Object.hasOwn(error, "code")
+        ? (error as { code?: unknown }).code
+        : undefined;
       if (code === "ENOENT" || code === "ESRCH") continue;
       return undefined;
     }
@@ -480,8 +482,13 @@ async function readLinuxProcSnapshotAsync(): Promise<GovernedProcessLifetimeRow[
     let command = "";
     try {
       command = readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ").trim();
-    } catch {
-      // unreadable or exited; fall back to comm
+    } catch (error) {
+      const code = error !== null && typeof error === "object" && Object.hasOwn(error, "code")
+        ? (error as { code?: unknown }).code
+        : undefined;
+      if (code === "ENOENT" || code === "ESRCH") continue;
+      if (code !== "EACCES" && code !== "EPERM") return undefined;
+      // unreadable for another user; fall back to comm
     }
     snapshot.push({
       pid,

@@ -216,7 +216,12 @@ function readPasswdHomesCache(): typeof passwdHomesCache {
   let userInfoOk = false;
   try { ownAccountHome = userInfo().homedir; userInfoOk = true; } catch { /* no passwd entry */ }
   const entry = { stamp, byUid, ownAccountHome };
-  if (passwdOk && userInfoOk) passwdHomesCache = entry;
+  if (passwdOk && userInfoOk) {
+    passwdHomesCache = entry;
+  } else {
+    // Never cache a transient read failure so later plans re-read and still hide stores on recovery.
+    passwdHomesCache = undefined;
+  }
   return entry;
 }
 

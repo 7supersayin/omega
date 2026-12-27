@@ -633,7 +633,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
       onWatch: (event: TeamWatchEvent): void => {
         loadPages();
         boards.watch(event);
-        const isLoudWatch = event.kind === "lane-end" && (isOpen || atWork().length === 0);
+        const isLoudWatch = event.kind === "lane-end" && (isOpen || event.how !== "done" || atWork().length === 0);
         redraw(!isLoudWatch);
       },
       onTree: (tree: SocietyTree | undefined): void => {
