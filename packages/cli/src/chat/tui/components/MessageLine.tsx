@@ -8,6 +8,7 @@ import { Markdown } from "./Markdown.js";
 import { osc8Link, looksLikeDiff, summarizeDiff, diffFileStateLabel, prepareToolDiff, type DiffSummary, type DiffAnnotatedLine, type DiffFileState, type DiffFileSummary } from "../markdown-format.js";
 import { DiffLines } from "./DiffView.js"; import { CARD_SIDES, changedFiles, comparedInWords, diffRows, isWholeFile, plainRows, stateColor, type DiffRow } from "../diff-rows.js"; import { BETWEEN_PLACES, ChangedLine, Counts } from "./ChangedLine.js"; import { plural } from "../step-words.js";
 import { drawsNothing, oldFailure, screenFailure, screenToolDetail, screenToolLine, screenToolName, screenToolOutcome, type ScreenToolLine } from "../plain-screen.js";
+import { isLongRun } from "../long-run.js";
 import { deriveTuiToolState, isRefusedLookup } from "../tool-result-status.js"; import { cardState } from "../step-words.js";
 import { statusToolCardDetail } from "../../status-tool-card-summary.js";
 import { toolCardBody, isOmegaWireEnvelope, formatToolOutput } from "../tool-card-body.js";
@@ -482,7 +483,9 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
       const state = deriveTuiToolState(tool);
       return state === tool.state ? tool : { ...tool, state };
     });
-    if (!progressGrouping || outputMax > TOOL_OUTPUT_MAX || group.some((tool) => tool.state !== "ok")) {
+    // In the full screen a long run that is closed is one line, however many steps it has; what failed in it is counted there.
+    const isOneLine = fullscreen && progressGrouping && outputMax <= TOOL_OUTPUT_MAX && isLongRun(message);
+    if (!isOneLine && (!progressGrouping || outputMax > TOOL_OUTPUT_MAX || group.some((tool) => tool.state !== "ok"))) {
       return (
         <Box flexDirection="column">
           {group.map((tool, index) => (
@@ -504,21 +507,23 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
     const elapsed = totalMs > 0 ? fmtElapsed(totalMs) : undefined;
     const summary = grp.summary;
     const executionTarget = sharedExecutionTarget(group);
+    const failed = group.filter((tool) => tool.state === "failed").length;
     // Always name the members (path + one-line summary). Hiding them behind a bare
     // "Explored 3 reads" made a basic "what's in these files" turn look empty.
     // Full output bodies still live on standalone cards / `/verbose`.
-    const hasDetails = group.some((t) => (t.output !== undefined && t.output.length > 0) || (t.raw !== undefined && t.raw.length > 0));
+    const hasDetails = isOneLine || group.some((t) => (t.output !== undefined && t.output.length > 0) || (t.raw !== undefined && t.raw.length > 0));
     return (
       <Box flexDirection="column">
         <Text wrap="truncate-end">
           <Text color={theme.success} bold>{"✓ "}</Text>
           <Text color={theme.accent}>{grp.title}</Text>
           <Text color={readInEveryWindow(theme.muted)}>{` ${summary}`}</Text>
+          {failed > 0 ? <Text color={theme.danger}>{` · ${failed} failed`}</Text> : null}
           {elapsed !== undefined ? <Text color={theme.dim}>{` · ${elapsed}`}</Text> : null}
           {hasDetails ? <Text color={theme.dim}>{" · Ctrl+O details"}</Text> : null}
           {executionTarget !== undefined ? <Text color={theme.dim}>{` · on remote workspace ${executionTarget}`}</Text> : null}
         </Text>
-        {group.map((tool, index) => {
+        {isOneLine ? null : group.map((tool, index) => {
           const detail = displayToolDetail(tool.name, tool.detail);
           const outcome = screenToolOutcome(tool.name, tool.summary);
           return (
