@@ -50,12 +50,14 @@ const TEAM_ON_A_PLAN: ReadonlySet<string> = new Set([
 ]);
 
 /** Omega's own tool for a task in the background. It carries no built-in identity, so its place in Omega names it. */
-function isBackgroundTask({ toolName, annotations }: Partial<ToolApprovalRequest>): boolean {
-  const provenance = annotations?.provenance;
+function isBackgroundTask(request: Partial<ToolApprovalRequest>): boolean {
+  const annotations = ownField(request, "annotations");
+  const provenance = annotations && ownField(annotations, "provenance");
   return (
-    toolName === "start_background_task" &&
-    provenance?.kind === "local" &&
-    provenance.source === "@omega/cli/chat/background-task-tool"
+    ownField(request, "toolName") === "start_background_task" &&
+    provenance !== undefined &&
+    ownField(provenance, "kind") === "local" &&
+    ownField(provenance, "source") === "@omega/cli/chat/background-task-tool"
   );
 }
 
