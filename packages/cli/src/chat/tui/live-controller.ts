@@ -3140,9 +3140,10 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // A background lane outlives the scheduled turn that launched it. Remember that causal edge
   // until settlement so its later background:* event cannot restart the same coordination cycle.
   const scheduledBackgroundTaskIds = new Set<string>(); const settledLanes = new SettledLaneResults(); // results for the person's next message
+  const writingClaims = new ActiveWritingClaims();
   const swarmResults = new SwarmResults({ chat: () => currentSessionId(), send: (text, line) => { handlers?.onMessage({ id: `swarms-${createIdentifierSuffix()}`, role: "system", text: line }); controller.submit(text); },
     told: (id) => { const tasks = (backgroundRuntime?.tasks ?? []) as ChatBackgroundRuntime["tasks"][number][], at = tasks.findIndex((task) => task.id === id); if (at !== -1) { tasks.splice(at, 1); void backgroundRuntime?.checkpointBackgroundTasks().catch(() => undefined); } },
-    isFree: () => queueCanRun() && turnQueue.waiting().length === 0 && pendingApprovals.size === 0 && accessQuestion === undefined && !goalLoop.isActive() && !limitWaiting.isOffered && heldKeylessTasks.length === 0 && !keylessFallback });
+    isFree: () => queueCanRun() && turnQueue.waiting().length === 0 && pendingApprovals.size === 0 && !writingClaims.isMerging() && accessQuestion === undefined && !goalLoop.isActive() && !limitWaiting.isOffered && heldKeylessTasks.length === 0 && !keylessFallback });
   const suppressScheduledCoordinationEvent = (scheduler: SchedulerService, event: string, causedByScheduledWork = false): boolean => {
     if ((!causedByScheduledWork && activeTurnOrigin !== "scheduled") || !scheduler.list().some((task) => (
       task.status === "waiting" && task.trigger.kind === "event" && task.trigger.event === event
@@ -6062,7 +6063,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           ...(toolRuntime.mcpSmartRouting !== undefined ? { smartRouting: toolRuntime.mcpSmartRouting } : {})
         });
         const omega = createChatOmegaRuntime({
-          args: runtimeArgs, cfgArgs, provider: startupProvider, getProvider: sessionProvider, model: activeProviderId, personAtTerminal: true, ownRules: { profile: () => captureIo.getPermissionProfile?.(), canAsk: () => captureIo.nobodyAnswers !== true },
+          args: runtimeArgs, cfgArgs, provider: startupProvider, getProvider: sessionProvider, model: activeProviderId, personAtTerminal: true, writingClaims, ownRules: { profile: () => captureIo.getPermissionProfile?.(), canAsk: () => captureIo.nobodyAnswers !== true },
           transportRetryPolicy: providerTransportRetryPolicy,
           tools: runtimeTools,
           // Operator-enabled tools the default core surface always sends (`tool-surface.ts`).
@@ -6459,7 +6460,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
               ...(userId !== undefined ? { userId } : {}),
               ...(activeTurnToolCallBudget !== undefined
                 ? { toolCallBudget: activeTurnToolCallBudget }
-                : {}), writing: teamWriting({ workspaceRoot: options.workspaceRoot, tools: liveTools, places: swarm.places, wrap: wrapGovernedSandbox, level: permissionModeForRun, history: { undoStack: structuredEditUndoStack, redoStack: structuredEditRedoStack, reply: () => editReply }, ...(scheduleMonitorConfirm !== undefined ? { confirm: refusedTeamChanges.watch(scheduleMonitorConfirm) } : {}), say: (text) => h.onMessage({ id: `team-files-${createIdentifierSuffix()}`, role: "system", text }) }),
+                : {}), writing: teamWriting({ workspaceRoot: options.workspaceRoot, tools: liveTools, places: swarm.places, claims: writingClaims, wrap: wrapGovernedSandbox, level: permissionModeForRun, history: { undoStack: structuredEditUndoStack, redoStack: structuredEditRedoStack, reply: () => editReply }, ...(scheduleMonitorConfirm !== undefined ? { confirm: refusedTeamChanges.watch(scheduleMonitorConfirm) } : {}), say: (text) => h.onMessage({ id: `team-files-${createIdentifierSuffix()}`, role: "system", text }) }),
               // A society depth set above the default lets members of a delegated society delegate in turn.
               ...(societyDepth !== undefined && societyDepth > DEFAULT_MAX_DEPTH ? { nestingDepth: societyDepth } : {}),
             });
@@ -15655,6 +15656,6 @@ import { appendTaskTreeReceiptsByResultIdentity, type TuiProviderOperationDeadli
 export { appendTaskTreeReceiptsByResultIdentity, type TuiProviderOperationDeadlinePolicy, resolveTuiProviderOperationDeadlinePolicy, OMEGA_BENCH_SOCIETY_ENV, shouldUseTuiRetryWindow } from "./controller-parts-start.js";
 import { SwarmsInLine } from "../swarms-in-line.js";
 import { SwarmControls } from "../swarm-controls.js";
-import { SWARM_TASK, SWARMS_HAVE_ENDED, SwarmResults } from "../swarm-results.js"; import { besideNow } from "../beside-scope.js";
+import { SWARM_TASK, SWARMS_HAVE_ENDED, SwarmResults } from "../swarm-results.js"; import { besideNow } from "../beside-scope.js"; import { ActiveWritingClaims } from "../active-writing-claims.js";
 import { readsOfTurnOf } from "../outside-text-of-chat.js";
 import { callsOfChat } from "../forget-calls.js"; import { besideTheTurns } from "../deleted-chat-memory.js";

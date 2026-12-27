@@ -55,7 +55,7 @@ const LOOK_AGAIN_MS = 250;
 
 /** What stands in the place of a message when Omega takes its turn. The chat keeps it, and shows it to nobody. */
 export const SWARMS_HAVE_ENDED = omegaWrote(
-  "The swarms that worked beside the chat have ended. What they found stands in front of this. Answer the message that started them now: tell the person in your own words what was found and what they can do with it. Say in one sentence what is missing or could not be read. Do not start the same work again.",
+  "The swarms that worked beside the chat have ended. What they found or built stands in front of this. Answer the message that started them now: if they wrote files, follow their `next` note (connect/check them or handle any parts in `notDone` or kept/conflicted files) and tell the person what was built; if they researched, tell the person in your own words what was found and what they can do with it. Say in one sentence what is missing, failed, or could not be read. Do not start the same work again.",
 );
 
 /** How the row goes on (`settledResultsRow`): Omega's words too, and nothing of the person's. */

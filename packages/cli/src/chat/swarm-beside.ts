@@ -19,7 +19,8 @@ import { ownField } from "../own-fields.js";
 import { currentHelper, type TeamWatchEvent } from "../society/member-watch.js";
 import { helpersOnlyRead } from "../society/tool-member-runner.js";
 import type { ChatBackgroundRuntime } from "./background-runtime.js";
-import { type BesideScope, besideNow, type KeepsForMessage, runBeside } from "./beside-scope.js";
+import { type BesideScope, besideNow, editModeBeside, type FrozenWritingScope, type KeepsForMessage, runBeside } from "./beside-scope.js";
+import { classifyBesideTeam, writingFilesOfCall } from "./writing-team.js";
 import type { ChatDelegateSocietyWiring } from "./delegate-society-wiring.js";
 import { partGoals } from "./delegate-parts.js";
 import { askingAsLane } from "./lane-approval-origin.js";
@@ -72,6 +73,9 @@ const isShared = ({ name }: Pick<ToolDefinition, "name">): boolean => name.start
 const STARTED =
   "The swarm works beside the chat now and is not finished: nothing of what it finds is known yet. Do not wait for it, do not look at its state and do not start it again. When you have started everything the person asked for, end your answer with one or two short sentences: what each swarm looks at, and that the person can keep writing meanwhile. You get what the swarms found in a turn of its own, and answer then.";
 
+const STARTED_WRITING =
+  "The writing swarm works beside the chat now in an isolated copy of the folder and is not finished yet. Do not wait for it, do not edit its assigned files while it works, and do not start it again. When you have started everything the person asked for, end your answer with one or two short sentences: what the agents are building, and that the person can keep chatting meanwhile. When they finish, their files will be brought in and you will get a turn of your own with the full result to finish connecting and checking them.";
+
 export class SwarmsBeside {
   /** The end of each swarm that goes on, in the order they began. */
   private readonly live = new Set<Promise<void>>();
@@ -85,6 +89,11 @@ export class SwarmsBeside {
       execute: async (input, context) => {
         const chat = wiring?.beside();
         const binding = wiring?.memberBinding();
+        const workspaceRoot = binding?.writing?.copyTools.workspaceRoot ?? process.cwd();
+        const teamKind =
+          binding === undefined
+            ? "foreground"
+            : classifyBesideTeam(input, workspaceRoot, binding.writing !== undefined, binding.writing?.places);
         if (
           wiring === undefined ||
           chat === undefined ||
@@ -95,7 +104,7 @@ export class SwarmsBeside {
           // A call inside another tool, such as a script, reads its answer itself.
           context.messages === undefined ||
           !chat.mayBegin() ||
-          !onlyReads(input) ||
+          teamKind === "foreground" ||
           !helpersOnlyRead(binding)
         )
           return tool.execute(input, context);
@@ -105,7 +114,7 @@ export class SwarmsBeside {
         await this.until(() => this.left() > 0, context.signal);
         return context.signal?.aborted === true
           ? tool.execute(input, context)
-          : this.begin(tool, input, context, wiring, chat);
+          : this.begin(tool, input, context, wiring, chat, teamKind === "writing");
       },
     };
   }
@@ -131,6 +140,7 @@ export class SwarmsBeside {
     context: ToolExecutionContext,
     wiring: ChatDelegateSocietyWiring,
     chat: BesideTheChat,
+    isWriting = false,
   ): Promise<JsonValue> {
     // All of the chat's that changes with the next message is taken now.
     const binding = wiring.memberBinding()!;
@@ -143,7 +153,37 @@ export class SwarmsBeside {
       Date.now(),
     ];
     const ranAt = chat.place();
-    const ownTools = { ...binding, tools: binding.tools.filter((one) => !isShared(one)) };
+    const frozenWritingBase = (() => {
+      if (!isWriting || binding.writing === undefined) return undefined;
+      const wsRoot = binding.writing.copyTools.workspaceRoot;
+      const frozenMode = binding.writing.edits();
+      const places = binding.writing.places;
+      if (places !== undefined) places.open = wsRoot;
+      const resolvedPlace = places?.of(input);
+      const validPlace = resolvedPlace !== undefined && !("why" in resolvedPlace) ? resolvedPlace : undefined;
+      const targetFolder = validPlace?.folder ?? wsRoot;
+      return {
+        mode: frozenMode,
+        workspaceRoot: wsRoot,
+        allowedFiles: writingFilesOfCall(input, targetFolder, validPlace),
+        ...(validPlace !== undefined
+          ? { folder: validPlace.folder, folderName: validPlace.name, folderKnown: validPlace.isKnown }
+          : {}),
+        disclosed: places?.wasShown(input) === true,
+      };
+    })();
+    const frozenWritingTools =
+      isWriting && binding.writing !== undefined
+        ? {
+            ...binding.writing,
+            edits: () => editModeBeside(binding.writing!.edits()),
+          }
+        : binding.writing;
+    const ownTools = {
+      ...binding,
+      ...(frozenWritingTools !== undefined ? { writing: frozenWritingTools } : {}),
+      tools: binding.tools.filter((one) => !isShared(one)),
+    };
     const task =
       String(ownField(input, "task") ?? "").trim() || partGoals(input).join("; ") || "agents";
     let hasBegun = (): void => {};
@@ -194,11 +234,14 @@ export class SwarmsBeside {
       run: async ({ taskId, signal: task }) => {
         const signal = AbortSignal.any([task, early.signal]);
         let reads: ReturnType<BesideTheChat["reads"]> = { hasRead: true };
+        const writingScope: FrozenWritingScope | undefined =
+          frozenWritingBase === undefined ? undefined : { id: taskId, ...frozenWritingBase };
         const scope: BesideScope = {
           signal,
           level,
           trusted,
           held,
+          ...(writingScope !== undefined ? { writing: writingScope } : {}),
           room: (wanted) => {
             // A second try, and a team inside it, has the room of the first.
             const known = this.widths.get(held);
@@ -270,7 +313,14 @@ export class SwarmsBeside {
     // What is refused, or fails before an agent works, is an answer to the call: the model can name other parts at once.
     const first = await Promise.race([begun, whole.then((result) => ({ result }))]);
     return first === "begun"
-      ? { ok: true, started: true, id: started.id, agents: partGoals(input).length, note: STARTED }
+      ? {
+          ok: true,
+          started: true,
+          id: started.id,
+          agents: partGoals(input).length,
+          ...(isWriting ? { writing: true } : {}),
+          note: isWriting ? STARTED_WRITING : STARTED,
+        }
       : first.result;
   }
 }

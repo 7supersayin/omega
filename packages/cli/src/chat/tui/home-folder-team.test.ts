@@ -57,8 +57,16 @@ class Builders implements ModelProvider {
     }
     if (request.agent.id !== "omega-chat" || !all.includes("many agents"))
       return { content: "VERDICT: CORRECT" };
+    if (all.includes("Swarms that worked beside the chat and have ended.")) {
+      this.results.push(all);
+      return { content: "The game stands." };
+    }
     if (results.length > 0) {
-      this.results.push(JSON.stringify(results.at(-1)!.content));
+      const last = JSON.stringify(results.at(-1)!.content);
+      if (last.includes("started") && last.includes("works beside the chat")) {
+        return { content: "Started the team beside the chat." };
+      }
+      this.results.push(last);
       return { content: "The game stands." };
     }
     return {

@@ -8,6 +8,20 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ChatPermissionMode } from "./operator-state.js";
 
+export type BesideEditMode = "refused" | "asked" | "allowed";
+
+/** Frozen writing posture captured when a writing swarm is admitted beside the chat. */
+export interface FrozenWritingScope {
+  readonly id: string;
+  readonly mode: BesideEditMode;
+  readonly workspaceRoot: string;
+  readonly allowedFiles: readonly string[];
+  readonly folder?: string;
+  readonly folderName?: string;
+  readonly folderKnown?: boolean;
+  readonly disclosed?: boolean;
+}
+
 export interface BesideScope {
   /** Ends the swarm, and the questions of its agents with it: never the answer that is being written in the chat. */
   readonly signal: AbortSignal;
@@ -20,6 +34,8 @@ export interface BesideScope {
   readonly room: (wanted: number) => number;
   /** What its runs are told and take from the chat (swarm-beside.ts). */
   readonly wiring: unknown;
+  /** Frozen writing scope captured at admission for a beside writing team. */
+  readonly writing?: FrozenWritingScope;
 }
 
 /** Keeps something until the person's next message, such as an answer or what was read. */
@@ -51,3 +67,15 @@ export function levelBeside(now: ChatPermissionMode): ChatPermissionMode {
 
 /** The same for the trust in the folder. */
 export const trustedBeside = (now: boolean): boolean => now && besideNow()?.trusted !== false;
+
+const EDIT_STRICT: readonly BesideEditMode[] = ["refused", "asked", "allowed"];
+
+/** Frozen writing scope for a beside writing swarm; undefined outside one. */
+export const writingScopeBeside = (): FrozenWritingScope | undefined => besideNow()?.writing;
+
+/** The edit posture for a writing swarm: always the stricter of its frozen admission posture and the current mode. */
+export function editModeBeside(now: BesideEditMode): BesideEditMode {
+  const frozen = besideNow()?.writing?.mode;
+  if (frozen === undefined) return now;
+  return EDIT_STRICT.indexOf(frozen) < EDIT_STRICT.indexOf(now) ? frozen : now;
+}

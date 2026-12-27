@@ -41,6 +41,8 @@ import type {
   SocietyMemberCopyTools,
   SocietyMemberToolEvent,
 } from "../society/tool-member-runner.js";
+import type { ActiveWritingClaims } from "./active-writing-claims.js";
+import { editModeBeside, writingScopeBeside } from "./beside-scope.js";
 import { textTooLongToShow, writeApprovalPreviewWithCount } from "./approval-edit-preview.js";
 import { leaveNothingEmpty, noteCopies } from "./copies-noted.js";
 import { NO_GIT_FETCH, NO_GIT_PROGRAMS } from "./git-programs.js";
@@ -97,6 +99,8 @@ export interface TeamWriting {
   readonly say?: (line: string) => void;
   /** Called with the names before files come into the folder, and what it gives back afterwards: `/undo` takes them back. */
   readonly keepForUndo?: (files: readonly string[]) => () => void;
+  /** Per-chat active writing-file claims and settlement mutex for beside writing swarms. */
+  readonly claims?: ActiveWritingClaims;
 }
 
 /** What the model is told about parts that write. It stands in the description of `delegate_to_society`. */
@@ -303,6 +307,53 @@ const isWriter = ({ role }: Part): boolean => WRITING_ROLE.test(role);
 export const asksForWriters = (input: unknown, folder: string): boolean =>
   partsOf(input, folder).some((part) => isWriter(part) && part.files.length > 0);
 
+/** Whether a delegate_to_society call can run read-only beside, writing beside, or must stay foreground. */
+export function classifyBesideTeam(
+  input: JsonObject,
+  workspaceRoot: string,
+  hasWritingBinding: boolean,
+  places?: TeamPlaces,
+): "read-only" | "writing" | "foreground" {
+  if (keptRunIn(input) !== undefined) return "foreground";
+  const children = childrenOf(input);
+  const hasRawWriteIntent = children.some((part) => {
+    const files = ownField(part as JsonObject, "files");
+    return (
+      (Array.isArray(files) && files.length > 0) ||
+      WRITING_ROLE.test(text(ownField(part as JsonObject, "role")))
+    );
+  });
+  let normalized = withNamedFiles(input);
+  let targetFolder = workspaceRoot;
+  if (places !== undefined) {
+    places.open = workspaceRoot;
+    const resolved = places.of(input);
+    if (resolved !== undefined) {
+      if ("why" in resolved || resolved.isKnown === false) return "foreground";
+      targetFolder = resolved.folder;
+      normalized = namedFromItsTop(normalized, resolved);
+    }
+  }
+  const parts = partsOf(normalized, targetFolder);
+  const writers = parts.filter((part) => isWriter(part) && part.files.length > 0);
+  if (!hasRawWriteIntent && writers.length === 0) return "read-only";
+  if (!hasWritingBinding || writers.length === 0) return "foreground";
+  if (whyPartsCollide(parts, targetFolder) !== undefined) return "foreground";
+  return "writing";
+}
+
+/** Normalized relative file paths assigned to writing parts of a call. */
+export function writingFilesOfCall(
+  input: JsonObject,
+  folder: string,
+  place?: TeamFolder,
+): readonly string[] {
+  const normalized = withNamedFiles(input);
+  const given = place === undefined ? normalized : namedFromItsTop(normalized, place);
+  const parts = partsOf(given, folder);
+  return [...new Set(parts.filter((part) => isWriter(part) && part.files.length > 0).flatMap((part) => part.files))];
+}
+
 /** What is said beside the answer of agents who were called writers and named no file: they could only read. */
 export function withoutFiles(input: unknown, answer: JsonValue): JsonValue {
   const isCalledWriter = childrenOf(input).some((child) =>
@@ -444,29 +495,46 @@ export async function startWritingTeam(
       "Agents that write cannot be started from here. Write the files yourself, or start parts that only read (without `files`).",
     );
   }
-  const edits = writing.edits();
+  const frozen = writingScopeBeside();
+  const edits = editModeBeside(writing.edits());
   if (edits === "refused") {
     return notStarted(
       `${ONLY_PLANS} Plan the work, or start parts that only read (without \`files\`).`,
     );
   }
   if (edits === "asked" && writing.confirm === undefined) return notStarted(NOBODY_ANSWERS);
-  const open = writing.copyTools.workspaceRoot;
+  const open = frozen?.workspaceRoot ?? writing.copyTools.workspaceRoot;
   const places = writing.places ?? new TeamPlaces();
   places.open = open;
   const place = places.of(asWritten);
   if (place !== undefined && "why" in place) return notStarted(place.why);
-  if (place?.isKnown === false) {
+  const folderKnown = frozen?.folderKnown !== undefined ? frozen.folderKnown : place?.isKnown;
+  if (place !== undefined && folderKnown === false) {
     return notStarted(
       `~/${place.name} is a folder of the person that they did not name, and nobody could ask them about it. Ask whether the agents may write there, or name a new folder in \`newFolder\`.`,
     );
   }
-  const folder = place?.folder ?? open;
+  const folder = frozen?.folder ?? place?.folder ?? open;
   const copyTools = { ...writing.copyTools, workspaceRoot: folder };
   const given = place === undefined ? asked : namedFromItsTop(asked, place);
   const parts = partsOf(given, folder);
   const collision = whyPartsCollide(parts, folder);
   if (collision !== undefined) return notStarted(collision);
+  let releaseClaim = (): void => {};
+  if (frozen !== undefined && writing.claims !== undefined) {
+    const claimed = writing.claims.acquire({
+      id: frozen.id,
+      folder,
+      files: parts.filter(isWriter).flatMap((part) => part.files),
+      job: text(ownField(asked, "task")) || parts.map((p) => p.goal).join("; "),
+    });
+    if (!claimed.ok) {
+      return notStarted(
+        `Another running agent team (${claimed.ownerId}) is already writing ${firstOf(claimed.conflicts)}. Wait for it to finish, or assign different files.`,
+      );
+    }
+    releaseClaim = claimed.release;
+  }
   let copies: SocietyMemberCopiesRun;
   const made = { isNewFolder: !existsSync(folder), isNewState: !existsSync(path.join(folder, ".omega")) };
   let isOver = (): void => {};
@@ -482,18 +550,21 @@ export async function startWritingTeam(
     if (closed !== undefined) {
       await rm(copies.runDirectory, { recursive: true, force: true });
       if (place !== undefined) leaveNothingEmpty({ folder, ...made });
+      releaseClaim();
       return notStarted(closed);
     }
     noteBegin(copies, linkedNames);
     if (place !== undefined) isOver = noteCopies({ runDirectory: copies.runDirectory, folder, ...made });
   } catch (error) {
     if (place !== undefined) leaveNothingEmpty({ folder, ...made });
+    releaseClaim();
     return notStarted(
       `The agents write into a copy of the folder first, and it could not be made: ${messageOf(error)}. Nothing has changed. Write the files yourself, or work in a smaller folder.`,
     );
   }
   if (place !== undefined) places.worksIn(place);
-  if (!places.wasShown(asWritten)) writing.say?.(whatTheyDo(place, edits === "asked"));
+  const wasDisclosed = frozen !== undefined ? frozen.disclosed === true : places.wasShown(asWritten);
+  if (!wasDisclosed) writing.say?.(whatTheyDo(place, edits === "asked"));
   const copy: CopyOfFolder = {
     root: copies.stagingRoot,
     folder,
@@ -643,12 +714,21 @@ export async function startWritingTeam(
       return false;
     },
     settle: async (answer, stopped, tell) => {
-      const came = await bringTheFilesIn(copies, writing, {
-        name: place?.name,
-        stopped,
-        whose: (file) => owners.other(file, NOBODY)?.id,
-        arrived: work.arrived,
-      });
+      let came: Arrival;
+      try {
+        const doBring = (): Promise<Arrival> =>
+          bringTheFilesIn(copies, writing, {
+            name: place?.name,
+            stopped,
+            whose: (file) => owners.other(file, NOBODY)?.id,
+            arrived: work.arrived,
+          });
+        came = writing.claims !== undefined
+          ? await writing.claims.withMergeLock(folder, doBring)
+          : await doBring();
+      } finally {
+        releaseClaim();
+      }
       isOver();
       places.isOver(asWritten);
       for (const { file, event } of held)
@@ -798,8 +878,8 @@ async function bringTheFilesIn(
 ): Promise<Arrival> {
   const folder = copies.workspaceRoot;
   const asOpened = (file: string): string => (name === undefined ? file : `${name}/${file}`);
-  // As the person has set it now: they can have changed it while the agents worked.
-  const edits = writing.edits();
+  // Always the stricter of the starting message's frozen posture and the current mode.
+  const edits = editModeBeside(writing.edits());
   const confirm =
     stopped || edits === "refused"
       ? undefined
@@ -1345,3 +1425,4 @@ const bareName = (name: string): string =>
 
 const safeName = (name: string): string =>
   /[\p{Cc}\p{Cf}]/u.test(name) ? stringifyTerminalSafeJson(name) : name;
+
