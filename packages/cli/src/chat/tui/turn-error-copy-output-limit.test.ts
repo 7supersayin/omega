@@ -49,4 +49,34 @@ describe("output-limit not-run tool cards", () => {
     expect(card).not.toMatch(/couldn't complete|Check the connection|TUI-TOOL-001/u);
     expect(whyToolDidNotRun(card!)).toBe("the model declined this turn");
   });
+
+  it.each([
+    [
+      "shell",
+      "Cannot run mutating shell command touching ferrodb: a running agent team (bg-1) is currently writing files in that folder in an isolated copy. Wait for the team to finish, or stop it first, so changes do not collide.",
+      "a running agent team (bg-1) is writing ferrodb",
+    ],
+    [
+      "file_write",
+      "Cannot modify src/app.ts: a running agent team (bg-2) is currently writing it in an isolated copy. Wait for the team to finish, or stop it first, so changes do not collide.",
+      "a running agent team (bg-2) is writing src/app.ts",
+    ],
+    [
+      "edit_file",
+      "Cannot edit src/app.ts: a running agent team (bg-3) is currently writing it in an isolated copy. Wait for the team to finish, or stop it first, so changes do not collide.",
+      "a running agent team (bg-3) is writing src/app.ts",
+    ],
+  ])("surfaces writingCollisionMiddleware refusals cleanly without the connection fallback (%s)", (tool, error, expectedWhy) => {
+    const card = formatTuiToolNotRun(tool, error);
+    expect(card).toBeDefined();
+    expect(card).toContain(error);
+    expect(card).not.toMatch(/couldn't complete|Check the connection|TUI-TOOL-001/u);
+    expect(whyToolDidNotRun(card!)).toBe(expectedWhy);
+
+    const preview = previewToolResult({ id: "c2", name: tool, ok: false, content: null, error }).output;
+    expect(preview).toBe(card);
+    const end = stepEnd({ id: "c2", name: tool, state: "failed", output: preview }, () => undefined);
+    expect(end.state).toBe("notRun");
+    expect(end.result).toBe(expectedWhy);
+  });
 });

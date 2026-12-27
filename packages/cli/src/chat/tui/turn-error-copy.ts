@@ -687,5 +687,13 @@ function runtimeNotRunTurnCard(error: string): string | undefined {
       "Nothing ran and nothing was changed."
     ].join("\n");
   }
+  const collision = regExpExec(/^Cannot (?:run mutating shell command touching|modify|edit) ([^:\n]+): a running agent team \(([^)\n]+)\) is currently writing /u, error);
+  if (collision !== null) {
+    const [, target = "", owner = ""] = collision;
+    return [
+      `Not run: a running agent team (${safeTuiDetailText(owner)}) is writing ${safeTuiDetailText(target)}.`,
+      safeTuiDetailText(error, Number.POSITIVE_INFINITY)
+    ].join("\n");
+  }
   return undefined;
 }
