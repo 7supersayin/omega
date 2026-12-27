@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createInputParser } from "./ink-input-parser.test-helper.js";
-import { goesOn, isAltMove, partsOf } from "./behind-esc.js";
+import { goesOn, isAltMove, isEscKey, partsOf } from "./behind-esc.js";
 import {
   createTerminalInputGuard,
   installTerminalInputGuard,
@@ -9,7 +9,19 @@ import {
 } from "./terminal-input-guard.js";
 
 const ESC = "\u001b";
-const ESCAPES = { "an old terminal": ESC, "a new one": `${ESC}[27u` } as const;
+/** The newer codes carry Shift, Alt, Ctrl and the locks: 129 is Num Lock, 65 Caps Lock, 193 both. */
+const ESCAPES = {
+  "an old terminal": ESC,
+  "a new one": `${ESC}[27u`,
+  "a new one with Num Lock": `${ESC}[27;129u`,
+  "a new one with Caps Lock": `${ESC}[27;65u`,
+  "a new one with both locks, held down": `${ESC}[27;193:2u`,
+  "a new one with Shift": `${ESC}[27;2u`,
+  "a new one with its text": `${ESC}[27;;27u`,
+  "a new one with every field": `${ESC}[27::27;129:1;27u`,
+  "xterm's other codes": `${ESC}[27;1;27~`,
+  Windows: `${ESC}[27;1;27;1;0;1_`,
+} as const;
 /** Everything that moves a mark or answers, as terminals send it. */
 const BEHIND = {
   Down: `${ESC}[B`,
@@ -55,6 +67,10 @@ async function send(emitter: EventEmitter, reads: readonly string[], gapMs = 0):
   if (left !== undefined) emitter.emit("input", left);
 }
 
+/** Some of the forms reach the handlers as another one, which Ink knows. */
+const asHeard = (event: string): string =>
+  /_$|^\u001b\[27:/u.test(event) ? ESC : /~$|;;/u.test(event) ? `${ESC}[27;1u` : event;
+
 /** What is still on the screen when a test fails. */
 const ends: (() => void)[] = [];
 /** Questions one behind the other, as they stand in the chat: a key goes to the one that is on the screen, and an Esc closes it at once. */
@@ -67,7 +83,7 @@ function questions(count: number, isKnown = true) {
   emitter.on("input", (event: string) => {
     if (left === 0) return void toBox.push(event);
     heard.push(event);
-    if (event !== ESC && event !== `${ESC}[27u`) return;
+    if (!isEscKey(event)) return;
     close();
     left -= 1;
     close = left > 0 && isKnown ? questionOnScreen() : () => {};
@@ -115,7 +131,7 @@ describe.each(Object.entries(ESCAPES))("an Esc at a question, from %s", (_termin
             expect(
               heard.filter((event) => !isCut || event !== ESC + key),
               JSON.stringify(escape + key + more + enter),
-            ).toEqual(isCut ? [] : closes);
+            ).toEqual(isCut ? [] : closes.map(asHeard));
             expect(toBox).toEqual([]);
             end();
           }
@@ -145,7 +161,7 @@ describe.each(Object.entries(ESCAPES))("an Esc at a question, from %s", (_termin
         const { emitter, heard, end } = questions(2);
         await send(emitter, reads, gapMs);
         await vi.advanceTimersByTimeAsync(1_000);
-        expect(heard, JSON.stringify(reads)).toEqual([escape]);
+        expect(heard, JSON.stringify(reads)).toEqual([asHeard(escape)]);
         end();
       }
     }
@@ -296,6 +312,31 @@ it("one more Esc behind the last question goes to the chat, which stops the work
   await vi.advanceTimersByTimeAsync(1_000);
   expect(heard).toEqual([ESC]);
   expect(toBox).toEqual([ESC]);
+  end();
+});
+
+it("letting the Esc go is no Esc, and does not end the wait behind it", async () => {
+  for (const locks of ["1", "129", "65"]) {
+    const { emitter, heard, end } = questions(2);
+    await send(emitter, [`${ESC}[27;${locks}u${ESC}[27;${locks}:3u${BEHIND.Down}\r`]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(heard).toEqual([`${ESC}[27;${locks}u`]);
+    emitter.emit("input", `${ESC}[27;${locks}:3u`);
+    emitter.emit("input", BEHIND.Down);
+    expect(heard.slice(1)).toEqual([BEHIND.Down]);
+    end();
+  }
+});
+
+it("reads the records of Windows behind an Esc as the keys they are", async () => {
+  const record = (key: number, sign: number, isDown = 1): string =>
+    `${ESC}[${key};1;${sign};${isDown};0;1_`;
+  const both = (key: number, sign: number): string => record(key, sign) + record(key, sign, 0);
+  const { emitter, heard, toBox, end } = questions(1);
+  await send(emitter, [both(27, 27) + both(40, 0) + both(13, 13) + both(72, 104) + both(73, 105)]);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(heard).toEqual([ESC]);
+  expect(toBox.join("")).toBe("hi");
   end();
 });
 

@@ -60,9 +60,12 @@ function isCtrlC(part: string): boolean {
   return part === "\u0003" || (modifiers !== undefined && ((Number(modifiers) - 1) & 63) === 4);
 }
 
-/** Esc alone, as a terminal sends it. */
-const isEscAgain = (part: string): boolean =>
-  regExpTest(/^\u001b(?:\[27(?:;1(?::[12])?)?u)?$/u, part);
+/**
+ * The key Esc, pressed or held down, in each form a terminal has for it. The newer codes carry the state of the keyboard, and Num Lock or
+ * Caps Lock are part of that: it is Esc whatever number stands there. Letting it go is no press.
+ */
+export const isEscKey = (event: string): boolean =>
+  regExpTest(/^\u001b(?:\[27(?::\d*)*(?:;\d*(?::[12]?)?(?:;[\d:]*)?)?u|\[27;\d+;27~)?$/u, event);
 
 /**
  * What goes on of a part that came behind the Esc. `isAsked`: a question or a list stands there now, `isQuestion`: it is a question.
@@ -77,7 +80,7 @@ export function goesOn(
   }: { readonly isAsked: boolean; readonly isQuestion?: boolean; readonly isText: boolean },
 ): string {
   // One more Esc closes the next list or stops the work, as always. A question that nobody has read gets no answer, a No neither.
-  if (isEscAgain(part)) return isQuestion ? "" : part;
+  if (isEscKey(part)) return isQuestion ? "" : part;
   // Ctrl+C stops and leaves: it says yes to nothing. The text of a paste is no key anywhere.
   if (isCtrlC(part) || part.startsWith("\u001b[200~") || regExpTest(SAID_BY_TERMINAL, part))
     return part;

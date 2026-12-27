@@ -79,6 +79,8 @@ const COURSES = {
   "1, Enter": [`${ESC}1\r`],
   "a turn of the wheel": [`${ESC}${ESC}[<64;5;7M`],
   "a turn of the wheel, cut": [`${ESC}${ESC}[<64;5`, ";7M"],
+  "Down, Enter, with Num Lock on": [`${ESC}[27;129u${DOWN}\r`],
+  "Tab, Enter, with Caps Lock on": [`${ESC}[27;65u\t\r`],
   y: [`${ESC}y`],
   "Down, Enter, in three reads": [ESC, DOWN, "\r"],
   "Down, Enter, cut in the arrow": [`${ESC}${ESC}[`, "B\r"],

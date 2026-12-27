@@ -51,7 +51,7 @@
  */
 
 import { type ChatForWheel, WheelByKeys } from "./wheel-by-keys.js"; import { ReportPieces } from "./mouse.js";
-import { FIRST_REPEAT_MS, isEnterRun, pressedKey } from "./held-key.js"; import { asInkGives, BEGINS_SEQUENCE, goesOn, isAltMove, isAnswerBegun, isAnswerWhole, isBegun, isTextForBox, isWhole, partsOf } from "./behind-esc.js";
+import { FIRST_REPEAT_MS, isEnterRun, pressedKey } from "./held-key.js"; import { asInkGives, BEGINS_SEQUENCE, goesOn, isAltMove, isAnswerBegun, isAnswerWhole, isEscKey, isBegun, isTextForBox, isWhole, partsOf } from "./behind-esc.js";
 import { COMPOSER_ALT_ENTER_MS, createPasteHold, createTerminalReplyFilter, type GivenPaste, type PasteHold, type TerminalReplyFilter, withoutAnswers } from "./terminal-input.js";
 
 const ESC = "\u001b";
@@ -61,8 +61,6 @@ const PASTE_START_EVENT = `${ESC}[200~`;
 /** How such a mark begins. Alone in a read it is Alt+[, or the terminal has cut the mark there. */
 const MARK_BEGUN = `${ESC}[`;
 const PASTE_END_EVENT = `${ESC}[201~`;
-/** Esc alone, as a terminal sends it, also in the kitty keyboard report (a press or a repeat). */
-const LONE_ESC = /^\u001b(?:\[27(?:;1(?::[12])?)?u)?$/u;
 
 /**
  * A handler of its own that has seen a start marker and no end takes the paste for over after this. The
@@ -465,7 +463,7 @@ export function createTerminalInputGuard(options: TerminalInputGuardOptions): Te
       }
       // A key that is held down goes on with what its press did.
       const isHeldOn = escTakenAt !== undefined && normalized.endsWith(":2u");
-      if (LONE_ESC.test(normalized) && (isHeldOn || options.onEsc?.() === true)) {
+      if (isEscKey(normalized) && (isHeldOn || options.onEsc?.() === true)) {
         escTakenAt = at;
         return undefined;
       }
@@ -724,7 +722,7 @@ export function installTerminalInputGuard(
   const endBehindEsc = (reads: readonly string[], isOpen: boolean): void => {
     behindEsc = undefined;
     const text = reads.join("");
-    const parts = [...partsOf(reads)];
+    const parts = partsOf(reads).map(asKey).filter((part) => part !== "");
     if (isOpen && ((reads.length === 1 && text !== `${ESC}O`) || isBegun(text) || isWhole(parts[0] ?? ""))) {
       // It was no Esc: the reads go on as they came, a sequence that was cut in one piece.
       const whole = reads.length === 1 || isBegun(text) ? [text] : parts;
@@ -756,6 +754,8 @@ export function installTerminalInputGuard(
       if (rowBehindEsc() !== undefined) return void rowBehindEsc()!.reads.push(...parts.slice(at + 1));
     }
   };
+  /** A record of Windows as the key it stands for; nothing when that key was let go. */
+  const asKey = (part: string): string => (part.startsWith(ESC) && regExpTest(WIN32_INPUT_RECORD, part) ? (decodeWin32InputRecord(part) ?? "") : part);
   /** An Esc at a question is that key, whatever was read together with it. */
   const takeIn = (read: string): boolean => {
     const isEnd = isAnswerOpen && read === `${ESC}\\`;
@@ -766,9 +766,10 @@ export function installTerminalInputGuard(
       waitBehindEsc([read], true);
       return true;
     }
-    const isEsc = regExpTest(LONE_ESC, read);
+    const isEsc = isEscKey(asKey(read));
     if (!isEsc && !read.startsWith(ESC + ESC) && !(read.length === 2 || regExpTest(/^\u001b.$/u, read))) return deliverWhole(read);
-    const sent = deliver(isEsc ? read : ESC);
+    // With the other signs of the key in it, Ink knows none of these codes.
+    const sent = deliver(isEsc && !read.startsWith(`${ESC}[27:`) ? read : ESC);
     waitBehindEsc(isEsc ? [] : [read.slice(1)], false);
     return sent;
   };
