@@ -363,7 +363,21 @@ describe("the parts of a swarm", () => {
     beside.task("bg-1", "Look at the docs");
     expect(beside.now().jobs[0]!.name).toBe("docs");
     beside.task("bg-2", "Look at the prices");
-    expect(beside.now().jobs.map(({ name }) => name)).toEqual(["docs", "prices"]);
+    for (const [index, task] of [
+      "Script job: look at src/cart.js",
+      "Read test/cart.js",
+      "Read web/cart.js",
+      "Read web/cart.js again",
+    ].entries())
+      beside.task(`bg-${index + 3}`, task);
+    expect(beside.now().jobs.map(({ name }) => name)).toEqual([
+      "docs",
+      "prices",
+      "cart.js",
+      "test/cart.js",
+      "web/cart.js",
+      "web/cart.js again",
+    ]);
   });
 
   it("a swarm is called by what the model named it, else by what it is for", () => {
@@ -381,6 +395,9 @@ describe("the parts of a swarm", () => {
     );
     expect(nameOf({ about: "Check login, orders and search" })).toBe("login orders");
     expect(nameOf({ about: "Look at every part of the shop" })).toBe("every part");
+    expect(nameOf({ about: "Find out which files of the shop nobody uses" })).toBe(
+      "files of the shop",
+    );
     expect(nameOf({}, "use a swarm")).toBe("use a swarm");
   });
 

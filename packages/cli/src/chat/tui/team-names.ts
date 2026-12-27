@@ -274,7 +274,7 @@ const BEFORE_THE_JOB: readonly RegExp[] = [
 ];
 /** `look at the checkout` is about the checkout. */
 const LOOKS_AT =
-  /^(?:look (?:at|into|over|through)|go through|read through|read|check|review|inspect|examine|analy[sz]e|compare|study|investigate|audit)\s+(?:(?:my|our|that|the|these|this|those)\s+)*/iu;
+  /^(?:look (?:at|for|into|over|through)|search for|find out (?:how|if|what|where|whether|which|who|why)|find(?= (?:all|every|my|our|the)\b)|go through|read through|read|check|review|inspect|examine|analy[sz]e|compare|study|investigate|audit)\s+(?:(?:my|our|that|the|these|this|those)\s+)*/iu;
 
 /** Where another sentence begins: a comma alone can stand in a list, `login, orders and search`. */
 const NEXT_CLAUSE =
@@ -322,10 +322,13 @@ export function jobName(
 
 /** What a background task is called: by the file it names, else by its first words. */
 export function taskName(task: string, taken: ReadonlySet<string>): string {
-  const path = pathIn(task);
-  return path !== undefined && isSurely(path)
-    ? helperName({ task, taken }, false)
-    : jobName(task, taken, "Agent");
+  const path = pathIn(task) ?? [];
+  if (path.length > 0 && isSurely(path))
+    for (const parts of [1, 2, 3]) {
+      const name = allowed(path.slice(-parts).join("/"));
+      if (name !== undefined && !taken.has(nameKey(name))) return name;
+    }
+  return jobName(task, taken, "Agent");
 }
 
 export interface NameWanted {
