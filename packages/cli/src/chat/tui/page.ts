@@ -75,6 +75,8 @@ export function windowAround(words: number): number {
 
 /** From these columns of the window on. A part that has only a width asks here, never with a number of its own. */
 export const FROM_COLUMNS = {
+  /** What runs in the chat, listed beside it (right-side.ts). */
+  rightSide: 200,
   largeStar: 150,
   /** Names in the margin, four columns of a step, groups at the left of a list. */
   wide: NAMES_HANG_FROM,
@@ -86,6 +88,12 @@ export const FROM_COLUMNS = {
   /** The name of the person before the words of the message box. */
   nameInBox: 40,
 } as const;
+/**
+ * The column of the scroll bar, counted from 0. In a wide window it stands beside the chat, also when nothing is listed at the right: so it
+ * never moves. Else it is the last column.
+ */
+export const barColumn = (columns: number): number =>
+  columns >= FROM_COLUMNS.rightSide ? surfaceEdge(columns) + surfaceWidth(columns) + 1 : columns - 1;
 /** And from these rows on. */
 export const FROM_ROWS = { full: 40, airy: 30, medium: 24, twoRows: 16 } as const;
 

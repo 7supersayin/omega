@@ -1,6 +1,6 @@
 /**
  * The rows that stand while one scrolls through the chat: at its top the person's own message to which the text below it belongs, below that
- * Omega's name at the first words that one sees, and above the message box how much stands further down. At the right edge of the window a thin
+ * Omega's name at the first words that one sees, and above the message box how much stands further down. At the right of the chat a thin
  * bar shows where in the whole chat that is. Their words and their look are in this file and nowhere else. They are painted into the finished picture (use-fullscreen-transcript.ts): for a scrolled row nothing is laid
  * out or drawn again.
  */
@@ -60,7 +60,7 @@ const NAMED: Readonly<Record<string, number>> = {
 };
 
 /** The code that writes in this colour, or on it. Undefined where the terminal has no such colour. */
-function inColour(colour: string | undefined, isGround: boolean): string | undefined {
+export function inColour(colour: string | undefined, isGround: boolean): string | undefined {
   const depth = tuiColourDepth();
   const code = isGround ? 48 : 38;
   if (colour === undefined || colour === "") return undefined;
@@ -294,19 +294,19 @@ export function thumbOf(
   return { from, to: from + size };
 }
 
-/** Half a cell at the very edge of the window: thin, and apart from the words. */
+/** Half a cell at the edge of the window, or beside the chat where that has room: thin, and apart from the words. */
 const BAR = "\u2590";
 
 /**
- * A painted row with its part of the scroll bar in the last column, where no words stand. The terminal is told the column, so the bar is
+ * A painted row with its part of the scroll bar in this column, counted from 0, where no words stand. The terminal is told the column, so the bar is
  * straight also beside a sign that it draws wider or narrower than was counted. Where no surface can be drawn only the thumb stands there,
  * and faint: in the terminal's own colour it would be the brightest thing in the window.
  */
-export function withBar(row: string, columns: number, theme: TuiTheme, isThumb: boolean): string {
+export function withBar(row: string, column: number, theme: TuiTheme, isThumb: boolean): string {
   const { raised, dim } = rolesOf(theme);
   const track = inColour(raised, false);
   const colour = isThumb ? ((track && inColour(dim, false)) ?? FAINT) : track;
-  return colour === undefined ? row : `${row}${RESET}\u001B[${columns}G${colour}${BAR}${RESET}`;
+  return colour === undefined ? row : `${row}${RESET}\u001B[${column + 1}G${colour}${BAR}${RESET}`;
 }
 
 /** The last column is free of words from this width on. */
