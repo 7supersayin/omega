@@ -29,6 +29,11 @@ beforeAll(() => {
   put("package.json", JSON.stringify({ name: "shop" }));
   put("AGENTS.md", "rules\n");
   put("notes.txt", "a\n");
+  put("src/a.txt", "x\n");
+  put("src/b.txt", "x\n");
+  put("plain/one.txt", "x\n");
+  put("tool/package.json", "{}\n");
+  put("Makefile", "all:\n");
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
   git("init", "-q", "-b", "main");
   git("config", "user.name", "Dev");
@@ -131,6 +136,55 @@ describe("a line with git commands in it", () => {
             expect(await said(line), line).not.toBe("runs");
       },
     );
+  });
+
+  it.each([
+    "git mv src/a.txt .npmrc",
+    "git mv src/a.txt AGENTS.md",
+    "git mv -f src/a.txt package.json",
+    "git mv src/a.txt GNUmakefile",
+    "git mv src/a.txt .envrc",
+    "git mv src/a.txt .env",
+    "git mv src/a.txt .vscode/tasks.json",
+    "git mv src/a.txt .github/workflows/a.yml",
+    "git mv src/a.txt src/run.sh",
+    "git mv src .husky",
+    "git mv plain node_modules",
+    "git mv tool other",
+    "git mv Makefile old.txt",
+    "git mv package.json src",
+    "git mv src/a.txt src/b.txt .husky",
+    "git add notes.txt && git mv src/a.txt .npmrc",
+    "cd src && git mv a.txt .npmrc",
+    "git -C src mv a.txt ../.npmrc",
+    "git mv src/a.txt src/c.txt && git mv src/c.txt .npmrc",
+    "mkdir -p .husky && git mv src/a.txt .husky/",
+    "mkdir -p docs/.github && git mv src/a.txt docs/.github",
+    "mkdir -p docs && git mv src/a.txt docs/package.json",
+    "mkdir -p node_modules/x && git mv src/a.txt node_modules/x",
+    "false && mkdir GNUmakefile; git mv src/a.txt GNUmakefile",
+    "git mv src/a.txt GNUmakefile && mkdir GNUmakefile",
+    "mkdir -p docs && git mv tool docs/",
+  ])("asks about %s after a yes for git commands", { timeout: 60_000 }, async (line) => {
+    expect(await said(line)).not.toBe("runs");
+  });
+  it("runs git mv where a plain mv needs no more than its yes", { timeout: 60_000 }, async () => {
+    for (const line of [
+      "git mv src/a.txt src/c.txt",
+      "git mv src/a.txt plain",
+      "git mv src/a.txt src/b.txt plain",
+      "git mv plain simple",
+      "cd src && git mv a.txt c.txt",
+      "mkdir -p docs && git mv src/a.txt docs/",
+      "mkdir -p docs && git mv src/a.txt docs",
+      "mkdir docs; git mv src/a.txt docs && git commit -m x",
+      "mkdir -p src/x && git mv src/a.txt src/b.txt src/x/",
+      "mkdir -p docs/old && git mv src/a.txt docs",
+      "mkdir -p docs && git mv plain docs/",
+      "cd src && mkdir -p x && git mv a.txt x",
+      "git mv src/a.txt src/c.txt && git commit -m x",
+    ])
+      expect(await said(line), line).toBe("runs");
   });
 
   it("runs on the two answers where it writes only what they cover", async () => {

@@ -1161,7 +1161,7 @@ export async function inspectBeforeApproval(sandbox: LocalSandbox, request: Tool
 async function reasonOfCommand(request: ToolApprovalRequest, sandbox: LocalSandbox): Promise<string | undefined> {
   const line = commandLineFromArgs(request.arguments);
   if (line === "" || !SHELL_LIKE_TOOL_NAMES.has(builtInToolCallName(request) ?? "")) return undefined;
-  const { git } = readGitWork(await inspectBeforeApproval(sandbox, request)), says = git === undefined ? "" : allSaid(git);
+  const { git } = readGitWork(await inspectBeforeApproval(sandbox, request), sandboxScopeFromSandbox(sandbox)), says = git === undefined ? "" : allSaid(git);
   if (says !== "") return says;
   const root = sandboxScopeFromSandbox(sandbox), folder = root === undefined ? undefined : openFolder(root);
   const far = whomItEnds(line) ?? (mayActFar(line) ? farAct(line, await commandsStartedByCall(request, sandbox, root), commandsAreApart(sandbox)) : undefined);
@@ -1391,7 +1391,7 @@ async function approveTerminalCommand(
   const zshDivergence = spawn === undefined ? undefined : zshCommandLineDivergence([spawn.command, ...(spawn.args ?? [])]);
   // `npm install` that brings what the lock file names is rated like `npm ci`, in a trusted folder where commands are held.
   const asLockFileSays = (line: string): string | undefined => trustAllowsAutoApprovals?.() === true && chatShellConfined(held) ? asLocked(openFolder(sandboxScopeFromSandbox(sandbox) ?? "."), line, cwd, commandAnswers?.facts.knownSince) : undefined;
-  const { git, others } = readGitWork(inspection), found = git === undefined && trustAllowsAutoApprovals?.() === true ? await extractionsOfCall(sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), options.shellEvaluatesCommand === true ? command : answerLine, cwd) : undefined, extractions = personAnswers(io, isTty) ? askedAbout(found) : undefined, judged = git?.outline ?? ratedWithout(extractions) ?? dryClean(command) ?? asLockFileSays(command) ?? command, unresolved = others[0]
+  const { git, others } = readGitWork(inspection, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io)), found = git === undefined && trustAllowsAutoApprovals?.() === true ? await extractionsOfCall(sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), options.shellEvaluatesCommand === true ? command : answerLine, cwd) : undefined, extractions = personAnswers(io, isTty) ? askedAbout(found) : undefined, judged = git?.outline ?? ratedWithout(extractions) ?? dryClean(command) ?? asLockFileSays(command) ?? command, unresolved = others[0]
     ?? (zshDivergence !== undefined ? { factor: "unresolvable_shell_construct" as const, detail: zshDivergence } : undefined);
   // A program that an option of git names (`git clone --upload-pack=…`), as the sandbox's guard reads it.
   const gitStarts = (inspection?.unresolved ?? []).flatMap((entry) => entry.detail.startsWith("git starts ") ? [entry.detail] : []);
@@ -1580,7 +1580,7 @@ async function approveTerminalCommand(
   };
   const { approved, cause } = await requestChatConfirmationOutcome(ioWithSandboxScope(io, sandbox), isTty, confirmRequest);
   // What the person changed while the card was open can be lost too: then they read a new card.
-  if (approved && git !== undefined && saysMore(git, readGitWork(await inspectBeforeApproval(sandbox, request)).git)) return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers, durableApprovalRules, directoryTrustAllowsAutoApprovals, options);
+  if (approved && git !== undefined && saysMore(git, readGitWork(await inspectBeforeApproval(sandbox, request), sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io)).git)) return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers, durableApprovalRules, directoryTrustAllowsAutoApprovals, options);
   // Words in place of a yes are a new order: only this line stays refused, not everything of its kind.
   if (answer !== undefined && !approved && cause === "denied") {
     const words = secondLook.getStore()?.words, { line } = answer.no;

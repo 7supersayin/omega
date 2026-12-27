@@ -5,6 +5,7 @@ import type {
 } from "@omega/core";
 import { regExpTest } from "../own-fields.js";
 import type { CommandAnswer } from "./command-yes.js";
+import { objectionsToPuts } from "./git-puts-files.js";
 import type { CardYes } from "./types.js";
 
 /** Why the gate asks about a line of git commands that nothing else speaks against. */
@@ -17,6 +18,7 @@ const SAYS = "git: ";
 const LEAVES = "git leaves out: ";
 const OUTLINE = "git commands of the line: ";
 const BESIDE = "beside git the line runs: ";
+const PUTS = "git puts a file in place: ";
 
 /** What the sandbox read in a line of git commands that change the repository. */
 export interface GitWorkOnCard {
@@ -53,8 +55,14 @@ const findsNothing = ({ says, leaves, outline, beside }: GitWorkOnCard): boolean
   saysAll(outline) &&
   saysAll(beside);
 
-/** The entries about git commands, and the others: what the sandbox could not read. */
-export function readGitWork(inspection: Inspection): {
+/**
+ * The entries about git commands, and the others: what the sandbox could not read. `root`: the open folder, for the places where git
+ * puts files.
+ */
+export function readGitWork(
+  inspection: Inspection,
+  root?: string,
+): {
   readonly git?: GitWorkOnCard;
   readonly others: readonly Entry[];
 } {
@@ -64,10 +72,10 @@ export function readGitWork(inspection: Inspection): {
   const [commands] = texts(CHANGES);
   if (commands === undefined) return { others: all };
   const isGits = ({ detail }: Entry): boolean =>
-    [CHANGES, SAYS, LEAVES, OUTLINE, BESIDE].some((start) => detail.startsWith(start));
+    [CHANGES, SAYS, LEAVES, OUTLINE, BESIDE, PUTS].some((start) => detail.startsWith(start));
   const git = {
     commands: commands.split(", "),
-    says: texts(SAYS),
+    says: [...texts(SAYS), ...objectionsToPuts(root, texts(PUTS))],
     leaves: texts(LEAVES),
     outline: texts(OUTLINE)[0] ?? "",
     beside: texts(BESIDE)[0] ?? "",

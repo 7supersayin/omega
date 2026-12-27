@@ -3,4 +3,4 @@
 "@omega/cli": patch
 ---
 
-Fixed: in a line that also holds git commands, the question before it runs now takes into account every file the line writes, so a file that asks alone asks there too.
+Changed: the card of a line with git commands names each file of the line that needs a yes of its own.
