@@ -396,8 +396,7 @@ function filesChangedBy(root: string, call: ToolCall, isOk: boolean, since: numb
       const args = ownField(call.arguments ?? {}, "args");
       const command = [given("command"), ...(Array.isArray(args) ? args : [])].join(" ");
       const folders = ["", ...[...command.matchAll(/\bcd\s+([^\s;&|]+)/gu)].map((cd) => cd[1]!)];
-      const names = command.match(/[^\s'"`;&|<>()=]+\.(?:html?|m?js|css)\b/giu) ?? [];
-      return [...new Set(names)]
+      return [...new Set(webFilesNamedIn(command))]
         .flatMap((name) =>
           folders.flatMap((folder) => below(path.join(given("cwd"), folder, name))),
         )
@@ -409,6 +408,13 @@ function filesChangedBy(root: string, call: ToolCall, isOk: boolean, since: numb
         : [];
   }
 }
+
+const WORDS = /[^\s'"`;&|<>()=]+/gu;
+const TO_A_WEB_FILE = /^[^]+\.(?:html?|m?js|css)\b/iu;
+
+/** Each word up to the last ending of a web file in it. Word by word, so that a very long command takes no longer than its length. */
+export const webFilesNamedIn = (command: string): readonly string[] =>
+  (command.match(WORDS) ?? []).flatMap((word) => TO_A_WEB_FILE.exec(word)?.[0] ?? []);
 
 const WEB_FILE = /\.(?:html?|m?js|css)$/iu;
 const PAGE = /\.html?$/iu;

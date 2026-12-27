@@ -45,6 +45,7 @@ import {
   type SurfaceSocietyMode
 } from "@omega/agent-harness/agent";
 
+import { ownField } from "../../own-fields.js";
 import { toolNameLooksBrowser } from "../approval-gate.js";
 import { surfaceBrowserOriginPolicy, type ChatBrowserOriginPolicy } from "../browser-origin-policy.js";
 import type { ChatSurfaceComposition } from "../omega-runtime.js";
@@ -340,6 +341,64 @@ export interface AssembledTuiTurnSurface {
   /** Always sealed; see the fail-closed note on {@link assembleTuiTurnSurface}. */
   readonly executionComposition: OmegaExecutionCompositionAttestation;
   readonly surfaceParity: SurfaceParityAttestation;
+  /** The spec to dispatch: without the tools in `leftOut`. */
+  readonly agentSpec: TuiSurfaceTurnInput["agentSpec"];
+  readonly leftOut: readonly ToolLeftOut[];
+}
+
+/** A tool of a connected server whose own description could not be sealed. */
+export interface ToolLeftOut {
+  readonly tool: string;
+  /** The field, one of a few known names, below which a real key seems to stand; undefined when something else is wrong. */
+  readonly keyIn?: string;
+}
+
+/** What the person reads about them: one line, in which nothing of a server's own text stands but plain names of tools. */
+export function toolsLeftOutLine(leftOut: readonly ToolLeftOut[]): string {
+  const names = leftOut.flatMap(({ tool }) => (/^[\w.@/-]+$/u.test(tool) ? [tool.length > 40 ? `${tool.slice(0, 39)}…` : tool] : [])).slice(0, 5);
+  const more = leftOut.length - names.length;
+  const [first] = leftOut;
+  if (leftOut.length === 1 && first !== undefined) {
+    const why = first.keyIn === undefined ? "Omega can't use its description" : `what looks like a real key stands in its description, at "${first.keyIn}"`;
+    return `The tool ${names[0] ?? "of a connected server"} is left out of this chat: ${why}. Everything else works.`;
+  }
+  const why = leftOut.every(({ keyIn }) => keyIn !== undefined) ? "what looks like a real key stands in their descriptions" : "Omega can't use their descriptions";
+  const which = names.length === 0 ? "" : ` They are ${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
+  return `${leftOut.length} tools of connected servers are left out of this chat: ${why}.${which} Everything else works.`;
+}
+
+/** The names that core's check knows (execution-composition-attestation.ts). Only one of them is shown: the rest of the place is a server's text. */
+const KNOWN_FIELD =
+  /(?:^|\.)(api[_-]?key|access[_-]?token|auth(?:orization)?|credential|secret|password|cookie|headers?|env(?:ironment)?)(?=[.[]|$)/iu;
+
+/** Tools that a server describes, and not this program (`ToolProvenance` of core). */
+const isDescribedElsewhere = (tool: ToolDefinition): boolean => {
+  const provenance = ownField(ownField(tool, "annotations") ?? {}, "provenance") ?? {};
+  return ["mcp", "openapi", "a2a", "remote"].includes(String(ownField(provenance, "kind")));
+};
+
+/** Why a dispatch with these tools alone cannot be sealed; undefined when it can. */
+function whyNotSealed(input: TuiSurfaceTurnInput, tools: readonly string[]): string | undefined {
+  const { facts } = assembleSurface(createTuiSurfaceBinding({ ...input, agentSpec: { ...input.agentSpec, tools: [...tools] } })).attestation;
+  return facts.promptHash.known ? undefined : facts.promptHash.reason;
+}
+
+/**
+ * The connected tools that keep this dispatch from being sealed. Each is sealed alone: the reason of a failure holds text of the server,
+ * and a field can be named like a tool of Omega's, so no name is read out of it. A tool of Omega's own is never among them.
+ */
+function toolsAtFault(input: TuiSurfaceTurnInput): readonly ToolLeftOut[] {
+  if (whyNotSealed(input, []) !== undefined) return [];
+  return mountedToolDefinitions(input.runtime, input.agentSpec.tools ?? [])
+    .filter(isDescribedElsewhere)
+    .flatMap(({ name }): ToolLeftOut[] => {
+      const why = whyNotSealed(input, [name]);
+      if (why === undefined) return [];
+      const [, place] = why.split(`rejects secret-bearing key tool.${name}.`);
+      const isInSchema = place !== undefined && /^(?:inputSchema|annotations\.metadata\.outputSchema)\b/u.test(place);
+      const keyIn = isInSchema ? KNOWN_FIELD.exec(place)?.[1] : undefined;
+      return [keyIn === undefined ? { tool: name } : { tool: name, keyIn }];
+    });
 }
 
 /**
@@ -350,18 +409,29 @@ export interface AssembledTuiTurnSurface {
  * composition could not be sealed failed the turn. `assembleSurface` deliberately DEGRADES instead
  * (it must never change what a surface does), so the TUI restates its own posture here rather than
  * silently gaining a run that ships without a sealed composition record.
+ *
+ * What a connected server says about one of its tools never stops the chat: that tool is left out of the dispatch, and the rest is sealed.
  */
-export function assembleTuiTurnSurface(input: TuiSurfaceTurnInput): AssembledTuiTurnSurface {
+export function assembleTuiTurnSurface(
+  input: TuiSurfaceTurnInput,
+  leftOut: readonly ToolLeftOut[] = []
+): AssembledTuiTurnSurface {
   const assembled = assembleSurface(createTuiSurfaceBinding(input));
   const executionComposition = assembled.executionComposition;
   if (executionComposition === undefined) {
+    const atFault = leftOut.length > 0 ? [] : toolsAtFault(input);
+    if (atFault.length > 0) {
+      const names = new Set(atFault.map(({ tool }) => tool));
+      const rest = { ...input.agentSpec, tools: (input.agentSpec.tools ?? []).filter((name) => !names.has(name)) };
+      return assembleTuiTurnSurface({ ...input, agentSpec: rest }, atFault);
+    }
     const promptHash = assembled.attestation.facts.promptHash;
     throw new Error(
       "The local TUI could not seal this dispatch's execution composition: " +
         (promptHash.known ? "the composition identity is unavailable" : promptHash.reason)
     );
   }
-  return { assembled, executionComposition, surfaceParity: assembled.attestation };
+  return { assembled, executionComposition, surfaceParity: assembled.attestation, agentSpec: input.agentSpec, leftOut };
 }
 
 /**

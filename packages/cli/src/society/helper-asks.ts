@@ -1,0 +1,76 @@
+/**
+ * Tells the screen where the request of a helper is: out, and the model has said nothing yet, or its words come in. A slow
+ * account, a long thought and a helper that does nothing look the same from outside. Observation only: it changes no
+ * request and no answer, and whoever hears it cannot break either.
+ */
+import type { ModelProvider, ModelRequest, ModelStreamEvent } from "@omega/core";
+import { helperOfRequest, type TeamWatch } from "./member-watch.js";
+
+/** The row of a helper counts its silence from half a minute on, so it need not know every piece. */
+const TELL_WORDS_EVERY_MS = 5_000;
+/** Words, thoughts and calls. That a provider has taken the request, or keeps the line open, is no answer. */
+const WORDS: ReadonlySet<ModelStreamEvent["kind"]> = new Set([
+  "model.stream.delta",
+  "model.stream.reasoning",
+  "model.stream.tool_call_delta",
+  "model.stream.tool_call",
+]);
+
+type Tell = (is: "sent" | "answers" | "over") => void;
+
+/** `provider`, whose calls for a helper are told to `watch`. It must be a wrapper of the chat's own: its calls are replaced. */
+export function tellWhereItIs(provider: ModelProvider, watch: TeamWatch): void {
+  const { generate, stream } = provider;
+  provider.generate = async (request) => {
+    const tell = tellOf(request, watch);
+    if (tell === undefined) return await generate.call(provider, request);
+    tell("sent");
+    try {
+      return await generate.call(provider, request);
+    } finally {
+      tell("over");
+    }
+  };
+  if (stream === undefined) return;
+  provider.stream = (request) => {
+    const tell = tellOf(request, watch);
+    const events = (): AsyncIterable<ModelStreamEvent> => stream.call(provider, request);
+    return tell === undefined ? events() : listened(events, tell);
+  };
+}
+
+/** Undefined for a request of the chat itself, which has a line of its own on the screen. */
+function tellOf(request: ModelRequest, watch: TeamWatch): Tell | undefined {
+  const of = helperOfRequest(request.agent.id);
+  if (of === undefined) return undefined;
+  return (is) => {
+    try {
+      watch({ kind: "asks", at: Date.now(), of, is });
+    } catch {
+      /* the screen misses it */
+    }
+  };
+}
+
+async function* listened(
+  events: () => AsyncIterable<ModelStreamEvent>,
+  tell: Tell,
+): AsyncGenerator<ModelStreamEvent> {
+  let toldAt = 0;
+  tell("sent");
+  try {
+    for await (const event of events()) {
+      if (event.kind === "model.stream.retracted") {
+        // What came of a broken answer is taken back, and the request goes out again.
+        toldAt = 0;
+        tell("sent");
+      } else if (WORDS.has(event.kind) && Date.now() - toldAt >= TELL_WORDS_EVERY_MS) {
+        toldAt = Date.now();
+        tell("answers");
+      }
+      yield event;
+    }
+  } finally {
+    tell("over");
+  }
+}

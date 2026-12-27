@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { WIDTH_QUERY } from "./chat/tui/sign-widths.js";
 
 /**
  * The program at a real terminal, from outside: `omega` alone opens the chat, and a key that is pasted at a question which shows its answer
@@ -369,6 +370,7 @@ describe.skipIf(process.platform === "win32")("while omega starts", () => {
     const chat = await starting();
     await chat.type("\u0003");
     await chat.ended;
-    expect(chat.written()).not.toContain("\u276f");
+    // The question how wide signs are holds this one too, and takes it back before anything is shown.
+    expect(chat.written().replace(WIDTH_QUERY, "")).not.toContain("\u276f");
   }, 90_000);
 });

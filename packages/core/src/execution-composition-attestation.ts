@@ -7,6 +7,7 @@ import {
   OMEGA_CANONICAL_AGENT_CONTROLLER_VERSION,
   type CanonicalAgentController
 } from "./canonical-agent-controller.js";
+import { secretValueShape } from "./secret-redaction.js";
 import type {
   AgentSpec,
   JsonValue,
@@ -587,9 +588,9 @@ function publicToolContract(tool: ToolDefinition): {
   return {
     name: identityText(tool.name, "tool.name"),
     description: tool.description,
-    inputSchema: sanitizeObservedValue(tool.inputSchema, `tool.${tool.name}.inputSchema`),
+    inputSchema: sanitizeSchema(tool.inputSchema, `tool.${tool.name}.inputSchema`),
     ...(tool.annotations !== undefined
-      ? { annotations: sanitizeObservedValue(tool.annotations, `tool.${tool.name}.annotations`) }
+      ? { annotations: sanitizeAnnotations(tool.annotations, `tool.${tool.name}.annotations`) }
       : {})
   };
 }
@@ -735,6 +736,65 @@ function normalizeCanonicalValue(
     return result;
   } finally {
     ancestors.delete(value);
+  }
+}
+
+/** Parts of a JSON schema whose keys are names that its author chose: of arguments, or of other schemas. */
+const NAMES_IN_SCHEMA =
+  /^(?:properties|patternProperties|\$defs|definitions|dependentSchemas|dependentRequired|dependencies)$/;
+
+/**
+ * The annotations of a connected tool hold what its server says: the schema of the result, and hints. The names in them are the author's
+ * as well. Everything else in the annotations is Omega's own and stays under the strict rule.
+ */
+function sanitizeAnnotations(annotations: unknown, path: string): unknown {
+  const normalized = normalizeCanonicalValue(annotations, path, new WeakSet<object>()) as Record<string, unknown>;
+  const metadata = Object.hasOwn(normalized, "metadata") ? normalized.metadata : undefined;
+  if (metadata === null || typeof metadata !== "object" || Array.isArray(metadata)) {
+    assertSecretFree(normalized, path);
+    return normalized;
+  }
+  const { outputSchema, mcpAnnotations, ...own } = metadata as Record<string, unknown>;
+  assertSecretFree({ ...normalized, metadata: own }, path);
+  assertNoKeyInSchema(outputSchema, `${path}.metadata.outputSchema`, false, false);
+  assertNoKnownKey(mcpAnnotations, `${path}.metadata.mcpAnnotations`, false);
+  return normalized;
+}
+
+/**
+ * A tool's schema says which arguments it takes, or what it returns. That one of them is named `headers` or `password` is no secret:
+ * ordinary connectors have such arguments. Refused is only a key of a known form that a call gets by itself, as the default below such a
+ * name. What only looks like one, an example or a choice stays: a tool that is gone helps nobody.
+ */
+function sanitizeSchema(schema: unknown, path: string): unknown {
+  const normalized = normalizeCanonicalValue(schema, path, new WeakSet<object>());
+  assertNoKeyInSchema(normalized, path, false, false);
+  return normalized;
+}
+
+/** `isBelow`: below a name that {@link FORBIDDEN_OBSERVED_KEY} knows. `holdsNames`: the keys of `value` are names. */
+function assertNoKeyInSchema(value: unknown, path: string, isBelow: boolean, holdsNames: boolean): void {
+  if (Array.isArray(value)) {
+    value.forEach((item, index) => assertNoKeyInSchema(item, `${path}[${index}]`, isBelow, false));
+    return;
+  }
+  if (value === null || typeof value !== "object") return;
+  for (const [key, child] of Object.entries(value)) {
+    const here = `${path}.${key}`;
+    if (holdsNames) assertNoKeyInSchema(child, here, isBelow || FORBIDDEN_OBSERVED_KEY.test(key), false);
+    else if (key === "default" || key === "const") assertNoKnownKey(child, here, isBelow);
+    else if (key !== "enum" && key !== "examples" && key !== "example")
+      assertNoKeyInSchema(child, here, isBelow, NAMES_IN_SCHEMA.test(key) && !Array.isArray(child));
+  }
+}
+
+function assertNoKnownKey(value: unknown, path: string, isBelow: boolean): void {
+  if (typeof value === "string") {
+    if (isBelow && secretValueShape(value) !== undefined) throw new TypeError(`execution composition rejects secret-bearing key ${path}`);
+  } else if (Array.isArray(value)) {
+    value.forEach((item, index) => assertNoKnownKey(item, `${path}[${index}]`, isBelow));
+  } else if (value !== null && typeof value === "object") {
+    for (const [key, child] of Object.entries(value)) assertNoKnownKey(child, `${path}.${key}`, isBelow || FORBIDDEN_OBSERVED_KEY.test(key));
   }
 }
 

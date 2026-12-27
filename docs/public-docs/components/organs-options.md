@@ -49,7 +49,7 @@ In a profile the switch takes `metacognition`, `engageMinTokens`, `windowMax` an
 
 ### Tool skill: `toolSkill`
 
-`new RuntimeToolSkill(options)` records every tool call's outcome by tool and by arguments. Before each request it adds one `[TOOL-SKILL]` line about the most decisive tool. The line is either a caution for a tool that tends to fail, naming the arguments and the fix that worked, or a note that a tool is reliable. `minObservationsForHint` (default 3), `cautionBelowMastery` (0.5) and `confidenceAboveMastery` (0.85) are in [RuntimeToolSkillOptions](runtime-and-context-options.md#runtimetoolskilloptions). [Tool forge and tool memory](tool-forge.md) covers tool skill as part of tool memory, and [Tool forge options](tool-forge-options.md#runtimetoolskilloptions) its engine.
+`new RuntimeToolSkill(options)` records every tool call's outcome by tool and by arguments. Before each request it adds one `[TOOL-SKILL]` line about the most decisive tool. The line is either a caution for a tool that tends to fail, naming the arguments and the fix that worked, or a note that a tool is reliable. Arguments that Omega recognizes as holding a secret are left out of the line. `minObservationsForHint` (default 3), `cautionBelowMastery` (0.5) and `confidenceAboveMastery` (0.85) are in [RuntimeToolSkillOptions](runtime-and-context-options.md#runtimetoolskilloptions). [Tool forge and tool memory](tool-forge.md) covers tool skill as part of tool memory, and [Tool forge options](tool-forge-options.md#runtimetoolskilloptions) its engine.
 
 What it learned stays on the instance: pass the same `RuntimeToolSkill` to every run to keep it. It records `tool_skill.recalled` and makes no model call. Example: [Organs in a team](organs-patterns.md#organs-in-a-team).
 

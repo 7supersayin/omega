@@ -631,7 +631,7 @@ export function rememberSupersessionApprovalRequirement(
   return (tool, call) => {
     if (call.name !== "remember") return undefined;
     const args = call.arguments;
-    if (isRule(args)) return ruleNeedsYes(tool, args, () => hasUntrustedTurnRead() || hasOutsideText());
+    if (isRule(args)) return ruleNeedsYes(tool, args, () => hasUntrustedTurnRead() || hasOutsideText(), hasUntrustedTurnRead);
     const replaces =
       args !== null && typeof args === "object" && !Array.isArray(args) && Object.hasOwn(args, "replaces")
         ? (args as Record<string, unknown>)["replaces"]

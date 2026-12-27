@@ -26,8 +26,8 @@ export async function maybeShowChatUpdateNotice(
       import("../update/auto-update.js"),
     ]);
     const above =
-      writeAboveScreen === undefined
-        ? io
+      writeAboveScreen === undefined // a script keeps standard output for the answer
+        ? { ...io, ...(process.stdout.isTTY ? {} : { stdout: io.stderr ?? process.stderr }) }
         : { ...io, stdout: { write: (text: string) => (writeAboveScreen(String(text)), true) } };
     if (looksAreOff(env)) return sayLooksAreOff(above, env);
     announced = maybeShowUpdateNotice(

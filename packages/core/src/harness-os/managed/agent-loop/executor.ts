@@ -38,7 +38,8 @@ import {
 } from "../../../execution-composition-attestation.js";
 // The surface CONTRACT, which lives in this package precisely so this file can reach it. See
 // `core/src/surface-declaration.ts` for why the contract sits low and `assembleSurface` stays high.
-import { attestOmegaSurface } from "../../../surface-declaration.js";
+import { attestOmegaSurface,
+  type AttestOmegaSurfaceInput } from "../../../surface-declaration.js";
 import type { SurfaceParityAttestation } from "../../../surface-parity-attestation.js";
 import { appendCompletionInstructions } from "../../../agent-instructions.js";
 import { FileOmegaDurableTaskJournalStore } from "../../../durable-task-journal-store.js";
@@ -2423,7 +2424,7 @@ async function runAgentGoal(
   // Nested member runtimes get fresh organs of the SAME shape from the same factory, so the posture
   // and verifier identity declared here hold for every runtime in the drive.
   const rootOrganWiring = rootController.organWiring;
-  const attested = attestOmegaSurface({
+  const surfaceToAttest: AttestOmegaSurfaceInput = {
     declaration: createManagedSurfaceDeclaration({
       surfaceId: MANAGED_AGENT_GOAL_EXECUTION_COMPOSITION_SURFACE.surfaceName,
       sandboxKind: ctx.spec.sandboxPolicy.kind,
@@ -2475,7 +2476,8 @@ async function runAgentGoal(
         }
       }
     }
-  });
+  };
+  const attested = attestOmegaSurface(surfaceToAttest);
   // FAIL-CLOSED, exactly as before this call site was migrated: `runAgentGoal` sealed the composition
   // outside any try/catch, so a drive whose composition could not be sealed failed the drive.
   // `attestOmegaSurface` deliberately DEGRADES instead of throwing, so managed re-asserts its own
@@ -2491,7 +2493,7 @@ async function runAgentGoal(
     throw new ManagedAgentError(
       "executor_failed",
       secretSchemaRejected
-        ? "Managed agent-goal execution rejected a secret-bearing key in its execution-composition schema."
+        ? `Managed agent-goal execution rejected a secret-bearing key in its execution-composition schema${toolWithKey(surfaceToAttest)}.`
         : "Managed agent-goal execution could not seal its execution-composition attestation.",
       { taskId: ctx.task.id }
     );
@@ -3381,3 +3383,24 @@ function trustedDeploymentVersion(ctx: ManagedTaskExecutionContext): number {
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { maskModelRequestForProvider } from "../../../provider-secret-mask.js"; import { isOneKeyFailoverForbidden } from "../../../one-key-gateway.js";
 import { keepInternalCallsOnGenerate, overridesOnlyGenerate } from "../../../provider-generate-layer.js";
+
+/**
+ * `: tool 'mail_send', at 'headers'`, for whoever has to repair it. Each tool is attested alone, so no name is read out of a sentence that
+ * holds a server's text; and of that text only the plain name of the tool and one of the known names of a field are repeated.
+ */
+function toolWithKey({ declaration, composition }: AttestOmegaSurfaceInput): string {
+  for (const name of composition.mountedToolNames) {
+    const { promptHash } = attestOmegaSurface({
+      declaration,
+      composition: { ...composition, agent: { ...composition.agent, tools: [name] }, mountedToolNames: [name] }
+    }).attestation.facts;
+    const [, place] = promptHash.known ? [] : promptHash.reason.split(`execution composition rejects secret-bearing key tool.${name}.`);
+    if (place === undefined || !/^[\w.@/-]{1,64}$/u.test(name)) continue;
+    const field = KNOWN_FIELD.exec(place)?.[1];
+    return `: tool '${name}'${field === undefined ? "" : `, at '${field}'`}`;
+  }
+  return "";
+}
+/** The names that the check knows (execution-composition-attestation.ts). */
+const KNOWN_FIELD =
+  /(?:^|\.)(api[_-]?key|access[_-]?token|auth(?:orization)?|credential|secret|password|cookie|headers?|env(?:ironment)?)(?=[.[]|$)/i;

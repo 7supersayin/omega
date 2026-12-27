@@ -4,7 +4,14 @@ import path from "node:path";
 import type { JsonObject, RuntimeMiddlewareToolResultContext } from "@omega/core";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { CHAT_AGENT_ID } from "./agent-runtime.js";
-import { createMadePages, factsOf, unseenLines, whatWasSeen, withPagesSeen } from "./made-pages.js";
+import {
+  createMadePages,
+  factsOf,
+  unseenLines,
+  webFilesNamedIn,
+  whatWasSeen,
+  withPagesSeen,
+} from "./made-pages.js";
 import { NO_BROWSER, type PageLook } from "./page-look.js";
 
 type Look = (signal?: AbortSignal) => Promise<string | undefined>;
@@ -127,6 +134,37 @@ it("counts a page a command names when the command changed it, and no other", as
   await chat.calls("shell", { command: "cd sub && cat > new.html" }, false);
   await chat.answers();
   expect(chat.opened).toEqual([path.join("sub", "new.html")]);
+});
+
+it("finds the names that one expression over the whole command finds", () => {
+  const whole = (command: string): readonly string[] =>
+    command.match(/[^\s'"`;&|<>()=]+\.(?:html?|m?js|css)\b/giu) ?? [];
+  expect(webFilesNamedIn("cd app && cp a.html b/c.htm; sed -i x 'my page.html' > out.JS")).toEqual([
+    ...["a.html", "b/c.htm", "page.html", "out.JS"],
+  ]);
+  expect(webFilesNamedIn("a.html,b.css.map .html x.htmlx a.b.mjs--c")).toEqual([
+    ...["a.html,b.css", "a.b.mjs"],
+  ]);
+  const parts = [
+    ...["a", ".", ".html", ".htm", ".js", ".mjs", ".css", ".HTML", "/", "-", "_", "b1", ",", "x"],
+    ...[" ", "\n", "'", '"', "=", ";", "&", "|", "<", ">", "(", ")", "é", "ſ", "K", "😀", "\ud83d"],
+  ];
+  let seed = 5;
+  const next = (most: number): number => {
+    seed = (seed * 48_271) % 2_147_483_647;
+    return seed % most;
+  };
+  for (let count = 0; count < 20_000; count += 1) {
+    const command = Array.from({ length: 1 + next(12) }, () => parts[next(parts.length)]).join("");
+    expect(webFilesNamedIn(command), JSON.stringify(command)).toEqual(whole(command));
+  }
+});
+
+it.each(["A", "…", "a.", ".html", "a/", "😀"])("reads a very long command at once (%#)", (sign) => {
+  const command = `cat > page.html <<E\n<p>${sign.repeat(100_000)}</p>\nE`;
+  const from = performance.now();
+  expect(webFilesNamedIn(command)[0]).toBe("page.html");
+  expect(performance.now() - from).toBeLessThan(500);
 });
 
 it("counts what the agents it started made", async () => {

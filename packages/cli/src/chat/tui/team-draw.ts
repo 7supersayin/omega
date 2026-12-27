@@ -47,13 +47,14 @@ import {
   filesOf,
   hasBegun,
   lastOf,
+  longWaitOf,
+  longWaitOfAll,
   QUIET_AFTER_MS,
   stateOf,
-  modelSilence,
-  nothingNew,
   timeOfHelper,
   tokensOf,
   tryName,
+  waitWords,
   type HelperState,
   type TeamBoardModel,
   type TeamCounts,
@@ -731,7 +732,9 @@ function aboutChosen(
     if (helper.tokens !== undefined) say("Used", usedWords(helper.tokens), 2);
     say("Talked", talkOf(board, helper), 2);
     const quiet = now - helper.heardAt;
-    if (helper.end === undefined && hasBegun(helper) && quiet >= QUIET_AFTER_MS)
+    const wait = longWaitOf(helper, now);
+    if (wait !== undefined && wait.is !== "quiet") say("Waits", waitWords(wait));
+    else if (helper.end === undefined && hasBegun(helper) && quiet >= QUIET_AFTER_MS)
       say("Quiet", `nothing heard of it for ${teamClock(quiet)}`);
     const left = endsIn(helper, now);
     if (left !== undefined) say("Ends", `in ${teamClock(left)}, that is Omega's limit`);
@@ -2436,8 +2439,8 @@ function chatWords(
       ? ""
       : ` · ${countOf(wait.calls, "request")} ${wait.calls === 1 ? "waits" : "wait"}: ${wait.reason}, next try in ${teamClock(Math.max(1_000, wait.nextAtMs - now))}`;
   const time = teamClock(now - (board.formingAt ?? board.startedAt));
-  const silence = held === "" ? modelSilence(board, now) : undefined;
-  const silent = silence === undefined ? "" : ` · ${nothingNew(silence)}`;
+  const long = held === "" ? longWaitOfAll(board, now) : undefined;
+  const silent = long === undefined ? "" : ` · ${waitWords(long)}`;
   if (counts.all === 0)
     return ["team", [{ text: `is being put together · ${time}${held}${silent}` }]];
   const asking = counts.needsYou === 0 ? undefined : firstToAsk(board);

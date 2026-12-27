@@ -52,8 +52,8 @@ export type HelperState =
 
 /** After this long without a word from its step the row says so; the helper is still working. */
 export const QUIET_AFTER_MS = 60_000;
-/** After this long without news of a helper that is said. Its answer may be on its way: it is heard of when it is whole. */
-export const NOTHING_NEW_AFTER_MS = 30_000;
+/** After this long the row of a helper says what it waits for. */
+const LONG_WAIT_MS = 30_000;
 const NAMED_IN_A_SENTENCE = 5;
 /** A step this short is not timed. */
 const STEP_TIME_AFTER_MS = 5_000;
@@ -154,6 +154,8 @@ export interface TeamHelper {
   model?: string;
   /** All of its result, when its run handed it over. */
   whole?: string;
+  /** Its request to the model is open: since when, or when the last words of the answer came. */
+  asks?: { readonly is: "sent" | "answers"; readonly at: number };
   /** Its open questions to others, by step. */
   readonly asking: Map<
     string,
@@ -523,7 +525,14 @@ export class TeamBoardModel {
     const row = this.watchedRow(event.of);
     if (row === undefined) return;
     begins(row, event.at);
+    if (event.kind === "asks") {
+      if (event.is === "over") delete row.asks;
+      else row.asks = { is: event.is, at: event.at };
+      // That a request goes out is nothing that was heard of the helper.
+      if (event.is === "sent") return;
+    }
     row.heardAt = Math.max(row.heardAt, event.at);
+    if (event.kind === "asks") return;
     if (event.kind === "result") {
       row.whole = event.text;
       return;
@@ -1390,6 +1399,7 @@ function tryAgain(row: TeamHelper, at: number, taskId: string | undefined): void
   delete row.stoppedBy;
   delete row.unanswered;
   delete row.whole;
+  delete row.asks;
 }
 
 function added(
@@ -1601,25 +1611,63 @@ export function filesOf(helper: TeamHelper): TeamFiles {
   return { changes: [...changes], reads: [...reads].filter((file) => !changes.has(file)) };
 }
 
-/** `nothing new for 40s`: true too while the model writes a long answer, whose pieces nobody tells. */
-export function nothingNew(ms: number): string {
-  return `nothing new for ${teamClock(ms)}`;
+/** What takes long while a helper does no step, and for how long by now. */
+export interface LongWait {
+  /**
+   * `not answered`: its request is out, and no word has come back. `no word`: the answer had begun. `checked`: it has handed over
+   * its result. `quiet`: nobody has told what it does.
+   */
+  readonly is: "not answered" | "no word" | "checked" | "quiet";
+  readonly ms: number;
+  /** It is said of several at once. */
+  readonly ofMany?: true;
+}
+
+/** Undefined while a step runs, while words come in, while it waits for somebody else, and in the first half minute. */
+export function longWaitOf(helper: TeamHelper, now: number): LongWait | undefined {
+  const { asks, heardAt, steps, teams, whole } = helper;
+  if (stateOf(helper) !== "working" || steps.some(({ endedAt }) => endedAt === undefined))
+    return undefined;
+  if (asks === undefined && teams.length > 0) return undefined;
+  const ms = now - (asks?.at ?? heardAt);
+  if (ms < LONG_WAIT_MS) return undefined;
+  if (asks !== undefined) return { is: asks.is === "sent" ? "not answered" : "no word", ms };
+  return { is: whole === undefined ? "quiet" : "checked", ms };
 }
 
 /**
- * How long the model has answered nobody, once that is long: everybody who works waits for it, or the team is still being
- * put together. Undefined while one of them does a step, asks somebody, or has heard from the model.
+ * The same for the whole team: all who work wait, and this one the shortest, or the team is still being put together.
+ * Undefined as soon as one of them gets on.
  */
-export function modelSilence(board: TeamBoardModel, now: number): number | undefined {
-  let last: number | undefined;
+export function longWaitOfAll(board: TeamBoardModel, now: number): LongWait | undefined {
+  let shortest: LongWait | undefined;
+  let waiting = 0;
   for (const helper of board.current()) {
     if (helper.end !== undefined || helper.queued === true) continue;
-    if (stateOf(helper) !== "working" || helper.teams.length > 0) return undefined;
-    if (helper.steps.some((step) => step.endedAt === undefined)) return undefined;
-    last = Math.max(last ?? 0, helper.heardAt);
+    const wait = longWaitOf(helper, now);
+    if (wait === undefined || wait.is === "checked") return undefined;
+    waiting += 1;
+    if (shortest === undefined || wait.ms < shortest.ms) shortest = wait;
   }
-  last ??= board.helpers.size === 0 ? board.heardAt : undefined;
-  return last !== undefined && now - last >= NOTHING_NEW_AFTER_MS ? now - last : undefined;
+  if (shortest !== undefined && waiting > 1) return { ...shortest, ofMany: true };
+  if (board.helpers.size > 0 || board.heardAt === undefined) return shortest;
+  const ms = now - board.heardAt;
+  return ms < LONG_WAIT_MS ? undefined : { is: "quiet", ms };
+}
+
+/** One that waits is not stuck, so its row says for what. */
+export function waitWords({ is, ms, ofMany }: LongWait): string {
+  const clock = teamClock(ms);
+  switch (is) {
+    case "not answered":
+      return `${ofMany === true ? "all wait" : "waits"} for the model, ${clock}`;
+    case "no word":
+      return `no word from the model for ${clock}`;
+    case "checked":
+      return `Omega checks its result · ${clock}`;
+    case "quiet":
+      return `no word for ${clock}`;
+  }
 }
 
 function doingNowOf(board: TeamBoardModel, helper: TeamHelper, now: number): string {
@@ -1659,7 +1707,8 @@ function doingNowOf(board: TeamBoardModel, helper: TeamHelper, now: number): str
         return `${doingNow(step.words)}${silent}${tail}`;
       }
       if (helper.says !== undefined) return `“${helper.says}”`;
-      if (quiet >= NOTHING_NEW_AFTER_MS) return `${nothingNew(quiet)}${tail}`;
+      const wait = longWaitOf(helper, now);
+      if (wait !== undefined) return `${waitWords(wait)}${tail}`;
       return helper.stepCount === 0 && helper.task !== ""
         ? `task “${taskApart(helper)}”${tail}`
         : `thinks${tail}`;

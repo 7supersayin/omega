@@ -105,7 +105,11 @@ interface Decided {
 const decisions = new WeakMap<ToolRules, Map<string, Decided>>();
 const MOST_DECISIONS = 100;
 const keyOf = (input: unknown): string =>
-  [wordsOf(input), textOf(input, "rule"), textOf(input, "about"), ...namesOf(input)]
+  [
+    wordsOf(input),
+    ...["rule", "about", "fact"].map((field) => textOf(input, field)),
+    ...namesOf(input),
+  ]
     .map((one) => (one === undefined ? "-" : `${one.length}:${one}`)) // with its length, so no two calls look alike
     .join(" ");
 
@@ -150,12 +154,14 @@ export const ONLY_HERE = " It is for this project.";
 const STANDS_IN = " It stands in: ";
 
 /**
- * Whether a rule needs a yes. None as long as nothing from outside has come into the chat and no rule goes: a whole sentence that the person typed in
- * this message is kept as a rule, and anything else as a fact. None either for what is not saved anyway: nobody is asked about that.
+ * Whether a rule needs a yes. None for a whole sentence that the person typed in this message: their own words are kept, whatever came into the chat.
+ * Anything else is kept as a fact without a question as long as nothing came in from outside. After that only a part of what they typed is, and only
+ * when the model's sentence for it names nothing else: that sentence is what a fact keeps, and it can come from the page. A rule that goes is always asked
+ * about; what is not saved anyway never is.
  */
 export const needsYesFor =
   (rules: ToolRules): NeedsYes =>
-  (args, hasOutsideText) => {
+  (args, hasOutsideText, isReadNow = hasOutsideText) => {
     const words = wordsOf(args);
     const gone = namesOf(args);
     if (!isRule(args)) {
@@ -170,14 +176,18 @@ export const needsYesFor =
     if (gone.some((name) => ruleNamed(name) === undefined)) return undefined;
     const judged = judge(rules, args);
     const isOutside = hasOutsideText();
-    if (judged.kind !== "whole" && !isOutside && gone.length === 0) {
+    const isOwnWords = (): boolean =>
+      judged.kind === "part" &&
+      !isReadNow() &&
+      !namesUntyped(textOf(args, "fact") ?? "", rules.typedHere?.() ?? rules.typedNow() ?? "");
+    if (judged.kind !== "whole" && gone.length === 0 && (!isOutside || isOwnWords())) {
       decide(rules, args, { judged, wasAsked: false, asFact: true });
       return undefined;
     }
     const why =
       judged.kind === "elsewhere"
         ? NOT_TYPED
-        : isOutside
+        : isOutside && (judged.kind !== "whole" || gone.length > 0)
           ? FROM_OUTSIDE
           : judged.kind !== "whole"
             ? IF_MEANT

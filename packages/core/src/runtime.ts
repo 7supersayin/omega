@@ -9734,7 +9734,7 @@ export class OmegaRuntime {
             repeatCount: news.repeatCount,
             turnsSinceCoreProgress: news.turnsSinceProgress,
             sandboxId: runId,
-            ...(news.repeatedKey !== undefined && news.repeatCount >= 1 ? { repeatedToolKey: news.repeatedKey } : {}),
+            ...(news.repeatedKey !== undefined && news.repeatCount >= 1 ? { repeatedToolKey: briefStep(news.repeatedKey, responseToolCalls(response, capturedResponseHandoffs) ?? [], stableToolArgKey) } : {}),
             ...(cmRecalledMemoryPointers.length > 0 ? { recalledMemoryPointers: cmRecalledMemoryPointers } : {}),
             // Stage-1 episodic wiring (only when the manager opted in): pressure = buffered count,
             // episodes = the buffer itself. Conditional spread — absent policy passes NEITHER key,

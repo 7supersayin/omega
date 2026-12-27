@@ -83,4 +83,22 @@ describe("who is told about updates in an open chat", { timeout: 60_000 }, () =>
     expect(await lineMode({}, ["--json"])).toBe("");
     expect(await lineMode({ stdout: { write: () => true } })).toBe("");
   });
+
+  it("a person at a terminal on standard output, and a script on standard error", async () => {
+    writeFileSync(path.join(home, "update-check.json"), JSON.stringify({ lastCheck: Date.now(), latestVersion: "9.9.9", updateAvailable: true }));
+    const said = { out: "", error: "" };
+    vi.spyOn(process.stdout, "write").mockImplementation((text) => ((said.out += String(text)), true));
+    vi.spyOn(process.stderr, "write").mockImplementation((text) => ((said.error += String(text)), true));
+    const line = "↑ omega 9.9.9 is available — run `omega update`\n";
+    const env = { OMEGA_HOME: home };
+    await notice.maybeShowChatUpdateNotice([], { env });
+    expect(said).toEqual({ out: line, error: "" });
+    terminal(false);
+    said.out = "";
+    await notice.maybeShowChatUpdateNotice([], { env });
+    expect(said).toEqual({ out: "", error: line });
+    said.error = "";
+    await notice.maybeShowChatUpdateNotice(["--json"], { env });
+    expect(said).toEqual({ out: "", error: "" });
+  });
 });
