@@ -775,7 +775,7 @@ function swarmPage(paper: Paper, about: About & { readonly job: Job }): Content 
     right,
     head: search === "" ? head : [searchLine(search, items.length, placed.length)],
     columns: heads(columns),
-    items,
+    items: items.length === 0 ? [heading(NOBODY_FOUND)] : items,
     acts: search === "" ? acts : [],
     first: firstOf(items),
     hasPeek: isAiry,
@@ -796,6 +796,7 @@ const firstOf = (items: readonly Item[]): string | undefined => {
     .find((choice) => choice !== undefined)?.key;
 };
 
+const NOBODY_FOUND = "Nobody has this name or this job.";
 const searchLine = (search: string, found: number, all: number): Laid => ({
   row: [
     { text: "Names with ", tone: "soft" },
@@ -991,8 +992,8 @@ function somePage(
     items:
       search === "" && (kind === "part" || kind === "below")
         ? agentItems(page, list, unnamed, space, around, columns)
-        : list.length === 0 && search === ""
-          ? [heading("Nobody is left here.")]
+        : list.length === 0
+          ? [heading(search === "" ? "Nobody is left here." : NOBODY_FOUND)]
           : list.map(single),
     acts: [],
     hasPeek: isAiry,
@@ -1882,12 +1883,17 @@ function take(screen: PageScreen, view: OnPage, choice: Choice): TeamPress {
   }
 }
 
+/** Whoever was found stays marked; when nobody was, the row from before the search is marked again. */
+function searchOver({ marked, before, ...page }: JobView): JobView {
+  const at = marked ?? before;
+  return { ...page, search: "", ...(at === undefined ? {} : { marked: at }) };
+}
+
 /** One step back: the search first, then the page before this one, then the chat. */
 function back(view: OnPage): TeamPress {
   const { page } = view;
   if (page.search !== "") {
-    const { marked: _, ...rest } = page;
-    return go(view, { ...rest, search: "" });
+    return go(view, searchOver(page));
   }
   return page.back === undefined ? { view, effect: { kind: "close" } } : go(view, page.back);
 }
@@ -1919,15 +1925,18 @@ export function pressJobPage(screen: PageScreen, ch: string, key: TeamKey): Team
                 ? Number.POSITIVE_INFINITY
                 : 0;
   if (by !== 0) return { view: moved(view, choices, marked, by) };
-  const { search, marked: _marked, ...rest } = view.page;
-  if (key.backspace === true || key.delete === true)
-    return search === ""
-      ? { view }
-      : go(view, { ...rest, search: Array.from(search).slice(0, -1).join("") });
+  const { search, marked: own, ...rest } = view.page;
+  if (key.backspace === true || key.delete === true) {
+    const left = Array.from(search).slice(0, -1).join("");
+    if (search === "") return { view };
+    return go(view, left === "" ? searchOver(view.page) : { ...rest, search: left });
+  }
   if (!isSearched || ch === "" || key.tab === true) return { view };
   const text = ch.replace(/\s+/gu, " ").replace(/\p{Cc}/gu, "");
   const next = search === "" ? text.trimStart() : search + text;
-  return next === "" ? { view } : go(view, { ...rest, search: next.slice(0, 60) });
+  if (next === "") return { view };
+  const before = search === "" ? own : rest.before;
+  return go(view, { ...rest, before, search: next.slice(0, 60) });
 }
 
 function moved(

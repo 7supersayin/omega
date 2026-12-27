@@ -575,6 +575,12 @@ describe("Up, Down, Enter and Esc", () => {
     expect(
       text(after(found, { backspace: true }, { backspace: true }, { backspace: true })),
     ).toContain("safety");
+    // When nobody was found the row from before is marked again; who was found stays marked.
+    const third = after(madeUpPage("300", "whole shop"), DOWN, DOWN, DOWN);
+    const nobody = after(third, "no such name");
+    expect(text(nobody)).toContain("Nobody has this name or this job.");
+    expect(markedLine(after(nobody, ESC))).toBe(markedLine(third));
+    expect(markedLine(after(third, "x", { backspace: true }))).toBe(markedLine(third));
     // Where all have a row no letter is a key.
     const few = madeUpPage("two swarms", "checkout");
     expect(after(few, "x", "s", "q", "/").view).toEqual(few.view);

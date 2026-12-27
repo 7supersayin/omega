@@ -22,6 +22,8 @@ export interface JobView {
   /** The key of the marked row; without it the one that matters most is marked. */
   readonly marked?: string;
   readonly search: string;
+  /** The row that was marked when the search began. */
+  readonly before?: string | undefined;
   readonly back?: JobView;
 }
 
