@@ -33,6 +33,8 @@ export interface ClipboardDeliveryDeps {
   readonly env?: NodeJS.ProcessEnv;
   /** Writes the OSC-52 escape to the terminal. Omitted (or absent TTY) means OSC-52 is unavailable. */
   readonly writeEscape?: (sequence: string) => void;
+  /** Only the clipboard of the terminal, tmux included: no program of this computer is asked (`/copy` in line mode). */
+  readonly terminalOnly?: boolean;
 }
 
 /**
@@ -44,16 +46,15 @@ export function deliverClipboardText(text: string, deps: ClipboardDeliveryDeps =
   const spawn = deps.spawn ?? spawnSync;
   const platform = deps.platform ?? process.platform;
   const env = deps.env ?? process.env;
-  // tmux passes no escape of a program on unless it is told to. It takes the text itself: into its own buffer, and to the
-  // terminal in the way it is set up for. Before 3.2 it does not know -w; then the escape is all there is.
+  // In tmux the text goes both ways, for each fails where the other works: tmux hands its buffer on only to a terminal that it
+  // knows to have a clipboard (and before 3.2 to none), and it lets an escape through only with `allow-passthrough on`.
   const byTmux = (env.TMUX ?? "") !== "" && tmuxTakes(text, spawn, env);
-  const sequence = byTmux ? undefined : osc52Sequence(text, { env });
+  const sequence = osc52Sequence(text, { env });
   const escaped = byTmux || (sequence !== undefined && deps.writeEscape !== undefined);
   if (sequence !== undefined && deps.writeEscape !== undefined) {
     deps.writeEscape(sequence);
   }
-  const overSsh = isSshSession(env);
-  if (overSsh) {
+  if (deps.terminalOnly === true || isSshSession(env)) {
     return escaped ? "osc52" : "none";
   }
   for (const bridge of clipboardWriteCommands(platform)) {

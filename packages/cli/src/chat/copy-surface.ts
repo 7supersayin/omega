@@ -208,7 +208,9 @@ export async function handleCopyCommand(input: CopyCommandInput): Promise<void> 
 function emitOsc52Only(io: ChatCommandIo, text: string): ClipboardDelivery {
   try {
     return deliverClipboardText(text, {
-      spawn: (() => ({ status: 1, error: new Error("bridges not used by this surface") })) as never,
+      terminalOnly: true,
+      // tmux is asked only where this is really written to the terminal: what is captured gets to nobody's clipboard.
+      ...((io.stdout ?? process.stdout).isTTY === true ? {} : { env: { ...process.env, TMUX: "" } }),
       writeEscape: (sequence: string) => { writeOut(io, sequence); }
     });
   } catch {

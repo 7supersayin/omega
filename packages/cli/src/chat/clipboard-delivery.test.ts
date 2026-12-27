@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   clipboardDeliveryLanded,
   CLIPBOARD_WRITE_TIMEOUT_MS,
@@ -37,7 +37,7 @@ describe("shared clipboard probe (OMEGA-QA-043)", () => {
     expect(describeClipboardDelivery("osc52")).toContain("OSC-52");
   });
 
-  it("hands the text to tmux, which passes no escape of a program on by itself", () => {
+  it("in tmux gives the text to tmux and sends the packed escape too: each works where the other does not", () => {
     const calls: Array<{ readonly cmd: string; readonly args: readonly string[]; readonly input?: string }> = [];
     const escapes: string[] = [];
     const copy = (tmuxKnows: boolean): string =>
@@ -52,11 +52,27 @@ describe("shared clipboard probe (OMEGA-QA-043)", () => {
       });
     expect(copy(true)).toBe("osc52");
     expect(calls).toEqual([{ cmd: "tmux", args: ["load-buffer", "-w", "-"], input: "größer" }]);
-    expect(escapes).toEqual([]);
-    // A tmux before 3.2, or none that answers: the packed escape, as before.
+    // A tmux before 3.2, or none that answers: the escape alone.
     expect(copy(false)).toBe("osc52");
-    expect(escapes).toHaveLength(1);
-    expect(escapes[0]!.startsWith("\u001bPtmux;")).toBe(true);
+    const packed = `\u001bPtmux;\u001b\u001b]52;c;${Buffer.from("größer").toString("base64")}\u0007\u001b\\`;
+    expect(escapes).toEqual([packed, packed]);
+  });
+
+  it("over SSH without tmux sends the plain escape, letter for letter", () => {
+    const escapes: string[] = [];
+    const text = "npm i \\\n  --save-dev 'größer 👍'\t\n";
+    expect(deliverClipboardText(text, { spawn: failSpawn, platform: "linux", env: { SSH_TTY: "/dev/pts/2" }, writeEscape: (s) => { escapes.push(s); } })).toBe("osc52");
+    // eslint-disable-next-line no-control-regex
+    const sent = /^\u001b\]52;c;([A-Za-z0-9+/=]+)\u0007$/u.exec(escapes.join(""))?.[1];
+    expect(Buffer.from(sent ?? "", "base64").toString("utf8")).toBe(text);
+  });
+
+  it("for the terminal only: asks tmux, and no program that has the clipboard of this computer", () => {
+    const asked: string[] = [];
+    const spawn = ((cmd: string) => { asked.push(cmd); return { status: 0 }; }) as never;
+    const copy = (env: NodeJS.ProcessEnv): string => deliverClipboardText("hi", { spawn, platform: "darwin", env, terminalOnly: true, writeEscape: () => {} });
+    expect([copy({}), copy({ TMUX: "/tmp/tmux" })]).toEqual(["osc52", "osc52"]);
+    expect(asked).toEqual(["tmux"]);
   });
 
   it("bounds bridge processes and does not inherit xclip/xsel output pipes", () => {
@@ -107,6 +123,15 @@ describe("shared clipboard probe (OMEGA-QA-043)", () => {
     // A real terminal here has at least the OSC-52 route, so the receipt must not deny the copy.
     expect(text).toContain("Copied");
     expect(text).not.toContain("no clipboard bridge (pbcopy/xclip/…) and no OSC-52 route");
+  });
+
+  it("a captured `/copy` asks no tmux, whoever runs it there", async () => {
+    vi.stubEnv("TMUX", "/tmp/tmux-of-the-person,1,0");
+    const out = capture();
+    await handleCopyCommand({ io: out.io, json: false, text: "context blob", target: "context" });
+    vi.unstubAllEnvs();
+    expect(out.text()).toContain(`\u001b]52;c;${Buffer.from("context blob").toString("base64")}\u0007`);
+    expect(out.text()).not.toContain("Ptmux");
   });
 
   it("still falls back honestly when there is genuinely nothing to copy", async () => {
