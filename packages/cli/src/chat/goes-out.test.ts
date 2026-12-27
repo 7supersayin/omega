@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { makeChatApproveTool } from "./approval-gate.js";
 import { asBuiltInCall } from "./built-in-request.test-helper.js";
 import { wordThatGoesOut } from "./goes-out.js";
+import { askingAsLane, type LaneApprovalScope } from "./lane-approval-origin.js";
 import { SessionToolApprovals } from "./session-tool-approvals.js";
 import type { ChatConfirmRequest } from "./types.js";
 
@@ -305,6 +306,45 @@ describe("in a trusted folder, where commands are held", () => {
     const both = chat({ prefixes: ["npm run"] });
     expect((await both("cd shop && npm run deploy")).approved).toBe(true);
     expect((await both("npm run deploy && ./deploy.sh")).card).toBeDefined();
+  });
+
+  it("a helper is not asked about the name either, and gets nothing else of that yes", async () => {
+    const asHelper = async (place: Place, line: string, tool = "shell") => {
+      const cards: ChatConfirmRequest[] = [];
+      const confirm = async (card: ChatConfirmRequest) => {
+        cards.push(card);
+        return false;
+      };
+      const lane = {
+        io: { stdout: { write: () => true }, confirm },
+        isTty: true,
+        confirm: () => confirm,
+        answers: new SessionToolApprovals(),
+        orchestration: { approved: false },
+        grants: new WeakSet(),
+      } as LaneApprovalScope;
+      const { approved } = await askingAsLane(lane, () => chat(place)(line, "no", tool));
+      return { approved, card: cards[0] };
+    };
+    for (const tool of ["shell", "terminal_exec"]) {
+      for (const place of [{ prefixes: ["npm run"] }, { saved: ["npm run deploy"] }]) {
+        expect((await asHelper(place, "npm run deploy", tool)).approved, tool).toBe(true);
+        expect((await asHelper(place, "make deploy", tool)).card, tool).toBeDefined();
+        // Without trust it is asked about every command, whatever the chat was allowed.
+        const elsewhere = { ...place, trusted: false };
+        expect((await asHelper(elsewhere, "npm run deploy", tool)).card, tool).toBeDefined();
+      }
+      expect((await asHelper({}, "npm run deploy", tool)).card, tool).toBeDefined();
+      // Asked for another reason: the chat's yes holds for the chat alone.
+      const prefixes = ["npm install"];
+      expect((await asHelper({ prefixes }, "npm install left-pad", tool)).card, tool).toBeDefined();
+    }
+    const inChat = await chat({ prefixes: ["npm install"] })(
+      "npm install left-pad",
+      "no",
+      "terminal_exec",
+    );
+    expect(inChat).toEqual({ card: undefined, approved: true });
   });
 
   it("a yes for another script, also from before the folder was trusted, counts for none of these", async () => {

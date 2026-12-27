@@ -294,6 +294,12 @@ export function wordThatGoesOut(
   return undefined;
 }
 
+/** What the person allowed in the chat, with `/approve` and with "always". */
+export interface AllowedByPerson {
+  readonly prefixes: () => readonly string[];
+  readonly rules: () => readonly ApprovalRule[];
+}
+
 /**
  * The same for the lines of a call, less what the person said yes to before: `/approve npm run` covers `npm run deploy`, and an
  * "always" that was saved covers exactly its line.
@@ -301,14 +307,14 @@ export function wordThatGoesOut(
 export function wordToAskAbout(
   lines: readonly (string | undefined)[],
   cwd: string,
-  prefixes: () => readonly string[],
-  rules: () => readonly ApprovalRule[],
+  allowed: AllowedByPerson | undefined,
 ): string | undefined {
   const isAllowed = (command: string): boolean =>
-    prefixes().some((prefix) => commandMatchesApprovedPrefix(command, prefix));
+    allowed?.prefixes().some((prefix) => commandMatchesApprovedPrefix(command, prefix)) === true;
   for (const line of lines) {
     const word = line === undefined ? undefined : wordThatGoesOut(line, cwd, isAllowed);
-    if (word !== undefined && matchApprovalRule(rules(), line!) === undefined) return word;
+    if (word !== undefined && matchApprovalRule(allowed?.rules() ?? [], line!) === undefined)
+      return word;
   }
   return undefined;
 }
