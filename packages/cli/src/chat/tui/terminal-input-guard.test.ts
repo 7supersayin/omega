@@ -756,6 +756,21 @@ describe("installTerminalInputGuard", () => {
     expect(seen.at(-1)).toBe("y");
   });
 
+  it.each([
+    ["behind text", true, "abc\u0004", ["abc", "\u0004"]],
+    ["behind text where a letter is an answer", false, "abc\u0004", ["abc\u0004"]],
+    ["behind an Esc", true, `${ESC}\u0004`, [ESC, "\u0004"]],
+    ["in a paste", true, `${ESC}[200~abc\u0004${ESC}[201~`, [`${ESC}[200~`, "abc\u0004", `${ESC}[201~`]],
+  ])("gives a Ctrl-D of one read as a key of its own: %s", (_where, takesText, read, delivered) => {
+    const emitter = new EventEmitter();
+    const seen: string[] = [];
+    emitter.on("input", (value: string) => { seen.push(value); });
+    installTerminalInputGuard(emitter, guardAt({ t: 1 }, undefined, undefined, takesText).guard, () => {});
+
+    for (const event of read.match(/\u001b\[20[01]~|(?:(?!\u001b\[20[01]~)[^])+/gu) ?? []) emitter.emit("input", event);
+    expect(seen).toEqual(delivered);
+  });
+
   it.each(["\r", "\n", "\t", "\u007f", "\r\r"])("drops a control key read together with a Ctrl-C (%j)", (key) => {
     const emitter = new EventEmitter();
     const seen: string[] = [];

@@ -87,6 +87,7 @@ const SLOW_PASTE_MS = 700;
 
 /** Ctrl-C as a legacy control byte, and as a kitty-keyboard CSI-u report (`c` = 99, ctrl = 5). */
 const CTRL_C_LEGACY = "\u0003";
+const CTRL_D_LEGACY = "\u0004";
 const CTRL_F_LEGACY = "\u0006";
 const CTRL_C_KITTY = /^\u001b\[99(?::\d*)*;(\d+)(?::(\d+))?(?:;[\d:]*)?u$/;
 
@@ -369,14 +370,17 @@ export function createTerminalInputGuard(options: TerminalInputGuardOptions): Te
     separate(event) {
       // Esc and Ctrl+F in one read are two keys: what is typed behind them is for the search.
       if (event === ESC + CTRL_F_LEGACY && !paste.isOpen() && options.find?.isHere() === true) return [ESC, CTRL_F_LEGACY];
+      // So are Esc and a key that leaves: while the chat starts, both can wait for the same read.
+      if ((event === ESC + CTRL_C_LEGACY || event === ESC + CTRL_D_LEGACY) && !paste.isOpen()) return [ESC, event.slice(1)];
       if (paste.isOpen() || event.startsWith(ESC)) return [event];
       // What is typed right behind Ctrl+F is for the search, so the key has to be one of its own.
       if (event.length > 1 && event.includes(CTRL_F_LEGACY) && options.find?.isHere() === true)
         return event.split(/(\u0006)/u).filter((part) => part !== "").flatMap((part) => this.separate(part));
-      if (!event.includes(CTRL_C_LEGACY)) return [event];
       const takesText = options.takesText?.() === true;
-      return (event.match(/\u0003|[^\u0003]+/g) ?? [])
-        .map((part) => part === CTRL_C_LEGACY ? part : takesText ? part.replace(CONTROL_KEYS_AROUND_TEXT, "") : "")
+      // Ctrl+D behind typed letters would take them along: the box knows no such text. Where letters are answers, it stays as it is.
+      if (!event.includes(CTRL_C_LEGACY) && !(takesText && event.length > 1 && event.includes(CTRL_D_LEGACY))) return [event];
+      return (event.match(takesText ? /[\u0003\u0004]|[^\u0003\u0004]+/g : /\u0003|[^\u0003]+/g) ?? [])
+        .map((part) => part === CTRL_C_LEGACY || part === CTRL_D_LEGACY ? part : takesText ? part.replace(CONTROL_KEYS_AROUND_TEXT, "") : "")
         .filter((part) => part.length > 0);
     },
     filter(raw) {

@@ -3345,12 +3345,14 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     controller.stop();
     dispatch({ type: "exit" });
   };
+  // While a chat starts it counts as busy, but nobody works in it yet: the keys that leave do so as on the first screen before it.
+  const isStarting = state.status.busy && state.status.statusLabel === STARTUP_STATUS_LABEL, isAtWork = state.status.busy && !isStarting;
   // The last frame stays in the terminal. One more is drawn before the end, without the command and its list.
   const [leaving, setLeaving] = useState(false);
   useEffect(() => { if (leaving) exitSession(); }, [leaving]);
   const isLastFrame = (leaving || state.exited) && !fullscreen;
   // Every other way out ends like /exit. While an answer is being written it stops at once, so what is there stays on the screen.
-  const leave = (): void => { if (state.status.busy) exitSession(); else setLeaving(true); };
+  const leave = (): void => { if (isAtWork) exitSession(); else setLeaving(true); };
   const enterAgain = useEnterAgain(linesKept); const inputGuard = useTerminalInputGuard({
     // With something marked on the screen, Ctrl+C copies it and nothing else. The next one is an ordinary one.
     onCopy: () => { const copied = fsTranscript.selection.copySeen(); fsTranscript.selection.clear(); return copied; },
@@ -3362,7 +3364,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     onExit: leave,
     onArmed: () => {
       // Idle at the prompt the global handler says it, because there the first press can also clear the box.
-      if (!overlayActive && !state.status.busy) { return; }
+      if (!overlayActive && !isAtWork && !(isStarting && queuedCount > 0)) { return; }
       sayCtrlCLeaves();
     },
     chatForWheel: {
@@ -3397,7 +3399,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     // otherwise the guard delivers Esc, then the key. The LIVE draft decides (a submit in the same read
     // has already emptied it before React repaints).
     // At a question it is always Esc: that is No, and what stands behind it answers nothing (behind-esc.ts).
-    isAsked: () => overlayActive || slashQuestion !== undefined,
+    isAsked: () => overlayActive || slashQuestion !== undefined || searchActiveRef.current || menuActiveRef.current,
     metaChordIsLive: (ch) => metaChordActs(ch, { composerFocused: !overlayActive, draft: liveInput(), keymap: resolvedKeymap }), takesText: () => !overlayActive,
     onListenerError: (error) => {
       const text = safeTuiError("TUI-INPUT-001", "Handling that key", error);
@@ -4080,6 +4082,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const lastBusyEscAtRef = useRef(0);
   // I7 — mirrors the Composer's reverse-history-search state (a ref: read inside useInput without re-registering).
   const searchActiveRef = useRef(false);
+  const menuActiveRef = useRef(false);
   const [isSearching, setIsSearching] = useState(false); // the same, for what is drawn
   const sendWaitingEnterRef = useRef<(input: string, key: Key) => void>(undefined);
 
@@ -4248,14 +4251,15 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       return;
     }
     // Ctrl-D (EOF) on an empty idle composer exits cleanly, matching `--help` ("End with /exit, /quit or EOF.").
-    if (key.ctrl && _input === "d" && !state.status.busy) {
+    if (key.ctrl && _input === "d" && !isAtWork) {
       if (liveInput().length === 0) {
         leave();
         return;
       }
     }
     if (key.ctrl && _input === "c") {
-      if (state.status.busy) {
+      // A message that waits for the start comes back into the box, as from any wait.
+      if (isAtWork || (isStarting && queuedCount > 0)) {
         lastIdleCtrlCRef.current = 0;
         const now = Date.now();
         if (controllerBusyRef.current && now - lastBusyCtrlCRef.current < IDLE_CTRL_C_EXIT_WINDOW_MS) {
@@ -4274,7 +4278,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         clearTimeout(busyCtrlCHintTimerRef.current);
         busyCtrlCHintTimerRef.current = setTimeout(() => {
           busyCtrlCHintTimerRef.current = undefined;
-          if (controllerBusyRef.current && lastBusyCtrlCRef.current === now) {
+          if (!isStarting && controllerBusyRef.current && lastBusyCtrlCRef.current === now) {
             sayInBox("Still stopping. Ctrl+C again leaves.");
           }
         }, 300);
@@ -7033,6 +7037,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     searchActiveRef.current = active;
     setIsSearching(active);
   }, []);
+  const stableMenuActive = useCallback((active: boolean) => {
+    menuActiveRef.current = active;
+  }, []);
   const [listOpened, setListOpened] = useState(preferencesRef.current?.listOpened ?? 0);
   const openBottomList = useCallback(() => {
     cameFrom.current = undefined;
@@ -8752,6 +8759,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           onChange={stableComposerChange}
           onSubmit={slashQuestion === undefined ? stableComposerSubmit : stableQuestionSubmit} holdsEnter={holdsEnter}
           onHistorySearchActive={stableHistorySearchActive}
+          onMenuActiveChange={stableMenuActive}
           onEscapeConsumed={stableEscapeConsumed} {...(remoteIdentity === undefined ? { onBelow: accessQuestion?.inBox !== undefined && !accessTried ? () => setWaysShown(true) : openBelowBox } : {})} {...(lastChats.marked === undefined && agentRows.marked === undefined ? {} : { isAside: true })} isForRows={agentRows.ownsKey} {...(stopWords === undefined ? {} : { isAsked: true })}
           onSuspend={suspendToShell}
           settleDueEscape={stableSettleDueEscape} sendWaitingEnter={sendWaitingEnterRef} {...(slashQuestion === undefined ? { takeWaiting } : {})}

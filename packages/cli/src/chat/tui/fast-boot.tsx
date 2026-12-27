@@ -578,6 +578,9 @@ function BootableChatRoot({
     exitWindowMs: 1500,
     takesText: () => hydrationFailure === undefined,
     isAsked: () => isAsking,
+    // While the chat loads, Esc and what is typed behind it wait for the same read. In this box Alt moves by words and does nothing else,
+    // and at the question an Esc with a digit is no answer, as in the chat.
+    metaChordIsLive: (ch) => (isAsking ? /\d/u.test(ch) : /[bf]/u.test(ch) && composerDraft.read() !== ""),
     onExit: () => {
       if (clearDraftOnCtrlC()) return;
       leaveNow();

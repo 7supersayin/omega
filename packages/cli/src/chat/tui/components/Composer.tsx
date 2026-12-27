@@ -546,6 +546,8 @@ export interface ComposerProps extends WithTheme {
    * Ctrl-G belong to the search while it's active; Ink runs every active useInput for each key).
    */
   readonly onHistorySearchActive?: (active: boolean) => void;
+  /** Reports slash/mention dropdown menu open/closed so Esc+key stays a list close in the input guard. */
+  readonly onMenuActiveChange?: (active: boolean) => void;
   /**
    * I6 — Ctrl-V: read the system clipboard. Text inserts at the cursor; an image inserts an `@path`
    * mention (the submit path attaches it as a real file). Absent ⇒ Ctrl-V is inert (tests, no TTY).
@@ -1225,6 +1227,7 @@ export const Composer = memo(function Composer({
   isSaidStrongly = false,
   note,
   onHistorySearchActive,
+  onMenuActiveChange,
   readClipboard,
   vimEnabled = false,
   historySearchBinding = DEFAULT_SEARCH_BINDING,
@@ -2622,6 +2625,7 @@ export const Composer = memo(function Composer({
   const isMarked = slashOpen ? menuMark >= 0 : slashArgOpen ? argMark >= 0 : mentionOpen ? mentionIndex >= 0 : liveSlashNoMatchNavigated();
   const listShown = slashOpen || slashArgOpen || mentionOpen
     || ((messageDraft === undefined || value !== messageDraft) && (slashHintEntry !== undefined || slashNoMatchToken !== undefined));
+  useEffect(() => { onMenuActiveChange?.(listShown); }, [listShown, onMenuActiveChange]);
   const menuHint = !listShown ? undefined : isMarked ? CHOICE_HINT : SEND_HINT;
   const hasTabs = slashOpen && value === "/";
   const listHint = menuHint === undefined || !hasTabs ? menuHint : `${GROUPS_HINT} · ${menuHint.replace(" · Esc", ` · ${SEARCH_HINT} · Esc`)}`;
