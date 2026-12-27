@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  createMockDecompositionProvider,
   markModelTransportFinal,
   ModelStreamStalledError,
   runSocietyTree,
@@ -90,7 +91,7 @@ describe("automatic second try for a failed agent", () => {
     let attempt = 0;
     const provider: ModelProvider = {
       id: "fixture",
-      supports: ["text", "tools"],
+      supports: ["text"],
       generate: async (request) => {
         const hasToolResult = request.messages.some((m) => m.role === "tool");
         if (!hasToolResult) {
@@ -224,7 +225,7 @@ describe("automatic second try for a failed agent", () => {
     });
 
     const out = await runner(elasticInput());
-    expect(out.text).toBe("recovered elastic result");
+    expect(typeof out === "string" ? out : out.text).toBe("recovered elastic result");
     expect(seenInputs).toHaveLength(2);
     expect(seenInputs[1]?.history?.some((m) => String(m.content).includes("found physics.js"))).toBe(true);
     expect(seenInputs[1]?.history?.some((m) => m.role === "system")).toBe(false);
@@ -337,7 +338,7 @@ describe("automatic second try for a failed agent", () => {
       { quorum: 1 },
       {
         runtimeOptions: {
-          subtasks: [
+          decompositionProvider: createMockDecompositionProvider([
             {
               id: "st-1",
               objective: "Build physics.js",
@@ -345,7 +346,7 @@ describe("automatic second try for a failed agent", () => {
               successCriterion: "physics ready",
               dependsOn: [],
             },
-          ],
+          ]),
           workerExecutor: async () => {
             workerCalls += 1;
             throw markModelTransportFinal(
@@ -391,5 +392,44 @@ describe("automatic second try for a failed agent", () => {
     });
     expect(workerCalls).toBe(1);
     expect(result.text.length).toBeGreaterThan(0);
+  });
+
+  it("Q5: continues with finished committed steps even when error carries replaySafe: false (while still blocking without kept steps)", async () => {
+    const seenInputs: RunInput[] = [];
+    let calls = 0;
+    const runner = createToolCapableSocietyMemberRunner({
+      runtime: {
+        run: async (_agent, input, options) => {
+          seenInputs.push(input);
+          calls += 1;
+          if (calls === 1) {
+            await options?.onTurnCommitted?.({
+              index: 0,
+              messages: [
+                { role: "system", content: "sys" },
+                { role: "user", content: "Audit physics.js" },
+                { role: "assistant", content: "checked physics.js" },
+              ],
+            });
+            throw Object.assign(new Error("connection dropped after committed turn"), { replaySafe: false });
+          }
+          return {
+            content: "continued cleanly after replaySafe:false",
+            messages: [],
+            toolResults: [],
+            turns: 1,
+            usage: { inputTokens: 10, outputTokens: 10, totalTokens: 20 },
+          } as unknown as RunOutput;
+        },
+      },
+      baseAgent,
+      tools: [makeReadTool()],
+      sessionId: "s",
+      workspaceId: "w",
+    });
+    const out = await runner(fixedInput());
+    expect(out).toBe("continued cleanly after replaySafe:false");
+    expect(calls).toBe(2);
+    expect(seenInputs[1]?.history?.some((m) => String(m.content).includes("checked physics.js"))).toBe(true);
   });
 });

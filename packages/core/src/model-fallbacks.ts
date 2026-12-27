@@ -111,8 +111,9 @@ export function withModelFallbacks(
   function failed(error: unknown, index: number, request: ModelRequest, failures: ModelFallbackFailure[], context: FallbackContext): void {
     const signal = ownField(request, "signal");
     signal?.throwIfAborted();
-    if (terminal(error)) throw error;
     const next = providers[index + 1];
+    const mayLeaveStall = isExhaustedStall(error) && (next !== undefined || failures.length > 0);
+    if (terminal(error, mayLeaveStall)) throw error;
     // Retain the physical origin even when the same refusal crosses a composite boundary.
     for (const refusal of velocityRefusals(error)) {
       if (!context.has(refusal)) context.set(refusal, billingSource(providers[index]));
@@ -124,7 +125,7 @@ export function withModelFallbacks(
     const eligible = shouldFallback(error);
     signal?.throwIfAborted();
     // A predicate can itself attach a terminal decision; never undo it.
-    if (!eligible || terminal(error)) throw error;
+    if (!eligible || terminal(error, mayLeaveStall)) throw error;
     const from = ownField(providers[index]!, "id")!;
     const failure = { providerId: from, error };
     onFailure?.(failure);
@@ -132,7 +133,7 @@ export function withModelFallbacks(
     if (next === undefined) throw new ModelFallbackError(failures);
     onFallback?.({ from, to: ownField(next, "id")!, error, attempt: index + 1 });
     signal?.throwIfAborted();
-    if (terminal(error)) throw error;
+    if (terminal(error, mayLeaveStall)) throw error;
   }
 
   const calls: FallbackCalls = {
@@ -257,8 +258,8 @@ function isExhaustedStall(error: unknown): boolean {
   return stalled !== undefined && stalled.attempts >= 2;
 }
 
-function terminal(error: unknown): boolean {
-  if (isProviderMaskRefusal(error) || isDeniedToolUnavailableError(error) || isOneKeyFailoverForbidden(error) || (!isExhaustedStall(error) && isModelTransportFinal(error)) || isOneKeyReplayForbidden(error)) return true;
+function terminal(error: unknown, mayLeaveStall = false): boolean {
+  if (isProviderMaskRefusal(error) || isDeniedToolUnavailableError(error) || isOneKeyFailoverForbidden(error) || (!mayLeaveStall && isModelTransportFinal(error)) || isOneKeyReplayForbidden(error)) return true;
   const dispatched = modelRequestDispatchState(error);
   if (dispatched === true || dispatched === "unknown") return true;
   const pending: unknown[] = [error];

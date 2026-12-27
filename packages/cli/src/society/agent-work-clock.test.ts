@@ -101,7 +101,7 @@ function makeMultiThinkProvider(opts: {
   let seq = 0;
   return {
     id: opts.id ?? "slow-thinker",
-    supports: ["text", "tools"],
+    supports: ["text"],
     generate: async (request) => {
       const turn = request.messages.filter((m) => m.role === "assistant").length + 1;
       const callSeq = ++seq;
@@ -335,7 +335,7 @@ describe("W9: agent work clock pauses while model is thinking", () => {
     let seq = 0;
     const provider: ModelProvider = {
       id: "elastic-model",
-      supports: ["text", "tools"],
+      supports: ["text"],
       generate: async (request) => {
         if (request.agent.id === "elastic-decomposer") {
           return { content: JSON.stringify(["part alpha", "part beta"]) };
@@ -390,7 +390,7 @@ describe("W9: agent work clock pauses while model is thinking", () => {
     let hungSeq = 0;
     const hungProvider: ModelProvider = {
       id: "elastic-hung-model",
-      supports: ["text", "tools"],
+      supports: ["text"],
       generate: async (request) => {
         if (request.agent.id === "elastic-decomposer") {
           return { content: JSON.stringify(["good-part", "hung-part"]) };

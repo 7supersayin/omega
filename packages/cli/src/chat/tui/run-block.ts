@@ -300,11 +300,14 @@ export function createRunBlock(
     noteThinking();
     const { asksFirst, asked } = s.facts.team ?? {};
     const stop = asksFirst === true && stops() !== "" ? " · Esc asks, then stops" : stops();
-    const words = liveWords(run, (isTight(spent, stop) ? "" : spent) + stop, stop);
+    const need = asked?.(width()) ?? needWords(run);
+    const below = hasRowBelow() && need === undefined ? belowWords(run) : "";
+    // Never duplicate "Esc stops" on adjacent rows when the 3-minute quiet sentence already names it below.
+    const liveStop = below === "A long thought can take minutes. Esc stops." ? "" : stop;
+    const words = liveWords(run, (isTight(spent, liveStop) ? "" : spent) + liveStop, liveStop);
     // Words with a time of their own need no second one.
     const total = hasOwnTime(words) ? "" : spent;
     const quiet = isQuiet() ? { isQuiet: true as const } : {};
-    const need = asked?.(width()) ?? needWords(run);
     if (!hasRowBelow()) {
       // The question of the first Esc stands whole: behind it is what the keys do.
       const first = asked !== undefined ? liveRow(need!, "", "", true) : liveRow(need ?? words, need === undefined ? total : spent, stop, need !== undefined);
@@ -312,8 +315,8 @@ export function createRunBlock(
     }
     return withSteps(run, [
       // It speaks of the team, so nothing else on the screen has to (App.tsx, TeamChatLine).
-      { ...liveRow(words, total, stop), ...quiet, ...(agentsWork() ? { team: true } : {}) },
-      plain("below", need ?? belowWords(run), { warn: need !== undefined }),
+      { ...liveRow(words, total, liveStop), ...quiet, ...(agentsWork() ? { team: true } : {}) },
+      plain("below", need ?? below, { warn: need !== undefined }),
     ]);
   };
 

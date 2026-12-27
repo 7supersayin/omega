@@ -98,7 +98,7 @@ export function timeForParts(
 ): DelegateSocietyOptions["termination"] {
   const { maxWallClockMs, perSubtaskMs } = limits ?? {};
   if (maxWallClockMs === undefined || perSubtaskMs === undefined) return limits;
-  return { ...limits, maxWallClockMs: Math.max(maxWallClockMs, rounds * perSubtaskMs) };
+  return { ...limits, maxWallClockMs: Math.min(2_147_483_647, Math.max(maxWallClockMs, rounds * perSubtaskMs)) };
 }
 
 /** A page for each of forty helpers. More is paid again with every step the chat takes after it, also where the window is large. */

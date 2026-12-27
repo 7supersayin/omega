@@ -384,6 +384,9 @@ export async function runSocietyChatTurn(input: SocietyChatTurnInput): Promise<S
       getWorkBlockReason: () => input.getWorkBlockReason?.() ?? ledger.blockReason(),
       onEvent: (event) => {
         if (bound.reason() !== undefined) return;
+        if (input.maxWallClockMs === undefined && event.kind === "agent.end" && event.ok) {
+          bound.noteProgress(Math.min(maxWallClockMs, SOCIETY_TEAM_BACKSTOP_MS));
+        }
         retainedFold.apply(event);
         input.onEvent?.(event);
       },
@@ -767,3 +770,6 @@ export interface SocietyChatTurnResult {
 }
 // Imported last (imports are hoisted) so the lines above do not move.
 import { createSocietyPlanLog, societyStoppedInstruction, societyUnfinishedNote, type SocietyFinishedWork, type SocietyPlanLog, type SocietyUnfinishedPart } from "./unfinished-parts.js";
+
+/** Backstop for a chat team whose members each have their own 20m work / 2h wall limits. */
+const SOCIETY_TEAM_BACKSTOP_MS = 12 * 60 * 60_000;

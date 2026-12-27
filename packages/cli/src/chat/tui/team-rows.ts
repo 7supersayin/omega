@@ -765,9 +765,6 @@ export class TeamBoardModel {
     if (event.kind === "asks") return;
     if (event.kind === "retry") {
       row.tries = Math.max(row.tries ?? 1, event.attempt);
-      row.triedAt = event.at;
-      row.waitedBefore = row.waitedMs;
-      row.modelWaitedBefore = row.modelWaitedMs;
       delete row.asks;
       delete row.askedSince;
       return;

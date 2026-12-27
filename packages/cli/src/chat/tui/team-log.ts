@@ -88,6 +88,7 @@ const ALWAYS_KEPT: ReadonlySet<TeamWatchEvent["kind"]> = new Set([
   "lane-end",
   "tasks",
   "job",
+  "retry",
 ]);
 
 /** What stands in the file only: a helper is named once and then by its number, so no line repeats its task. */

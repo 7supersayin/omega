@@ -124,7 +124,7 @@ describe("the time in which the model is awaited", () => {
     expect(row()).toBe("Opus 5.6 is thinking · 2m 50s · Esc stops");
     expect(below()).toBe("");
     passes(10);
-    expect(row()).toBe("Opus 5.6 is thinking · 3m 00s · Esc stops");
+    expect(row()).toBe("Opus 5.6 is thinking · 3m 00s");
     expect(below()).toBe("A long thought can take minutes. Esc stops.");
     alive({ thinks: true });
     passes(1);

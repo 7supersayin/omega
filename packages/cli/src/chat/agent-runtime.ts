@@ -167,7 +167,7 @@ export function chatTools(
       ...(options.delegateSociety !== undefined ? { wiring: options.delegateSociety, goesBeside: true } : {}),
       termination: {
         // Work, not waiting: what ends a helper that goes round in a circle is its watch (`no-progress.ts`), long before this.
-        maxWallClockMs: 60 * 60_000,
+        maxWallClockMs: 12 * 60 * 60_000,
         perSubtaskMs: 20 * 60_000,
       },
     })

@@ -69,7 +69,8 @@ describe("clean waiting words across full-screen, below-box, and line chat", () 
 
     // 4. At 3m 00s: one quiet sentence
     vi.advanceTimersByTime(1_000);
-    expect(row()).toBe("Opus 5.6 is thinking · 3m 00s · Esc stops");
+    // Q4: live row omits duplicate "Esc stops" once the 3-minute sentence shows it below.
+    expect(row()).toBe("Opus 5.6 is thinking · 3m 00s");
     expect(below()).toBe("A long thought can take minutes. Esc stops.");
 
     // 5. When Esc has another job, omit "Esc stops."
@@ -100,7 +101,7 @@ describe("clean waiting words across full-screen, below-box, and line chat", () 
     const about40 = tally.aboutModel(100);
     expect(about40).toBe("Waiting for Opus 5.6");
     const view40 = describeLiveActivity({
-      aboutModel: about40,
+      aboutModel: about40!,
       awaitsFirstWord: tally.awaitsFirstWord(),
       now: NOON + 40_000,
       busySince: NOON,
@@ -120,7 +121,7 @@ describe("clean waiting words across full-screen, below-box, and line chat", () 
 
     vi.advanceTimersByTime(80_000); // 3m 00s
     const view180 = describeLiveActivity({
-      aboutModel: tally.aboutModel(100),
+      aboutModel: tally.aboutModel(100)!,
       awaitsFirstWord: tally.awaitsFirstWord(),
       now: NOON + 180_000,
       busySince: NOON,

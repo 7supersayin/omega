@@ -399,6 +399,7 @@ export function createToolCapableElasticMemberRunner(
   options: CreateToolCapableElasticMemberRunnerOptions
 ): ElasticMemberRunner {
   const scopedTools = [...memberSafeTools(options.tools), ...memberNestingTools(options.nesting)];
+  const retriedParts = new Set<string>();
 
   return async (input) => {
     const statefulToolOwner = input.statefulToolOwner ?? true;
@@ -430,9 +431,13 @@ export function createToolCapableElasticMemberRunner(
     };
     const watched = { ...(options.runId !== undefined ? { runId: options.runId } : {}), memberId: input.memberId ?? input.unit.id, task: input.unit.subtask };
     let committedHistory: Message[] | undefined;
+    let stepsNotKept = 0;
     const run = await runMemberWithSecondTry({
+      partKey: input.unit.id,
+      retriedParts,
       initialInput: runInput,
       committedHistory: () => committedHistory,
+      stepsNotKept: () => stepsNotKept,
       signal: input.signal,
       noProgressStopped: () => noProgress.stopped(),
       budget: laneToolCallBudget,
@@ -450,6 +455,7 @@ export function createToolCapableElasticMemberRunner(
         onTurnCommitted: (turn) => {
           const kept = stripSystemMessages(turn.messages);
           if (kept.length > 0) committedHistory = kept;
+          stepsNotKept = 0;
         },
         onModelResponse: (response, context) => input.onUsage?.(response.usage, {
           providerId: context.providerId,
@@ -458,6 +464,7 @@ export function createToolCapableElasticMemberRunner(
         }),
         ...memberStepHooks(options.watch, watched),
         onToolPlan: async (calls, context) => {
+          if (calls.length > 0) stepsNotKept += 1;
           identities.plan(calls, context);
           for (const call of calls) {
             const identity = identities.call(call);
@@ -470,6 +477,7 @@ export function createToolCapableElasticMemberRunner(
           }
         },
         onToolResult: async (result, context) => {
+          stepsNotKept += 1;
           toolResults.push(result);
           const identity = identities.result(result, context);
           await options.onToolResult?.({ unitId: input.unit.id, subtask: input.unit.subtask, result, ...(identity !== undefined ? { identity } : {}) });
@@ -481,7 +489,7 @@ export function createToolCapableElasticMemberRunner(
     tellResult(options.watch, watched, contentToText(run.content));
     return {
       text: contentToText(run.content),
-      toolResults: run.toolResults.length > 0 ? run.toolResults : toolResults,
+      toolResults: toolResults.length > 0 ? toolResults : run.toolResults,
     };
   };
 }
@@ -490,6 +498,7 @@ export function createToolCapableSocietyMemberRunner(
   options: CreateToolCapableSocietyMemberRunnerOptions
 ): FixedSocietyMemberRunner {
   const scopedTools = toolsOfHelpers(options);
+  const retriedParts = new Set<string>();
   const memberAgent = buildToolCapableSocietyMemberAgent({
     baseAgent: options.baseAgent,
     tools: scopedTools,
@@ -526,9 +535,14 @@ export function createToolCapableSocietyMemberRunner(
     };
     const watched = { teamId: input.societyId, memberId: input.assignee, partId: input.subtaskId, task: input.objective };
     let committedHistory: Message[] | undefined;
+    let stepsNotKept = 0;
+    let turnsBefore = 0;
     const run = await runMemberWithSecondTry({
+      partKey: `${input.societyId}:${input.subtaskId}`,
+      retriedParts,
       initialInput: runInput,
       committedHistory: () => committedHistory,
+      stepsNotKept: () => stepsNotKept,
       signal: input.signal,
       noProgressStopped: () => noProgress.stopped(),
       budget: options.toolCallBudget,
@@ -546,6 +560,8 @@ export function createToolCapableSocietyMemberRunner(
         onTurnCommitted: (turn) => {
           const kept = stripSystemMessages(turn.messages);
           if (kept.length > 0) committedHistory = kept;
+          turnsBefore = Math.max(turnsBefore, turn.index + 1);
+          stepsNotKept = 0;
         },
         onModelResponse: (response, context) => input.onUsage?.(response.usage, {
           providerId: context.providerId,
@@ -554,6 +570,7 @@ export function createToolCapableSocietyMemberRunner(
         }),
         ...memberStepHooks(options.watch, watched),
         onToolPlan: async (calls, context) => {
+          if (calls.length > 0) stepsNotKept += 1;
           identities.plan(calls, context);
           const plannedAtMs = Date.now();
           for (const call of calls) plannedAt.set(call, plannedAtMs);
@@ -569,6 +586,7 @@ export function createToolCapableSocietyMemberRunner(
           }
         },
         onToolResult: async (result, context) => {
+          stepsNotKept += 1;
           const plannedAtMs = context?.call !== undefined ? plannedAt.get(context.call) : undefined;
           const observedResult: ToolResult = { ...result, metadata: { ...result.metadata,
             societyMemberObservation: {
@@ -587,7 +605,7 @@ export function createToolCapableSocietyMemberRunner(
             ...(identity !== undefined ? { identity } : {}),
           });
           // A steer queued for this member reaches its next model call, after this turn's tool results.
-          const steers = input.context.takeSteers?.((context?.turn ?? 0) + 2).map(saidToMember), stop = options.toolCallBudget === undefined ? undefined : noProgressStop(noProgress, context?.call, result, undefined, context?.runId), question = noProgressQuestion(noProgress);
+          const steers = input.context.takeSteers?.(turnsBefore + (context?.turn ?? 0) + 2).map(saidToMember), stop = options.toolCallBudget === undefined ? undefined : noProgressStop(noProgress, context?.call, result, undefined, context?.runId), question = noProgressQuestion(noProgress);
           return stop === undefined ? (question.length === 0 ? steers : [...(steers ?? []), ...question]) : { ...stop, messages: [...(steers ?? []), ...stop.messages] };
         },
       })), input.signal, () => options.onAsks?.(input.subtaskId)),
@@ -769,6 +787,7 @@ import {
   isOneKeyFailoverForbidden,
   isProviderMaskRefusal,
   modelErrorHttpStatus,
+  modelRetryEnabled,
   modelRequestDispatchState,
 } from "@omega/core";
 import { elasticToolCallAllowanceAvailable } from "./elastic-execution-bound.js";
@@ -801,9 +820,12 @@ function isRecoverableMemberFailure(
     readonly signal?: AbortSignal | undefined;
     readonly noProgressStopped: boolean;
     readonly budget?: RuntimeToolCallBudget | undefined;
+    readonly hasKept: boolean;
+    readonly stepsNotKept: number;
   },
 ): boolean {
-  if (state.signal?.aborted === true || state.noProgressStopped) return false;
+  if (state.signal?.aborted === true || state.noProgressStopped || state.stepsNotKept > 0) return false;
+  if (!modelRetryEnabled(process.env.OMEGA_MODEL_RETRY, true)) return false;
   if (state.budget !== undefined && !elasticToolCallAllowanceAvailable(state.budget)) return false;
   if (error instanceof SocietySpendBudgetError) return false;
   if (error instanceof DeniedToolUnavailableError || isProviderMaskRefusal(error) || isOneKeyFailoverForbidden(error)) {
@@ -818,15 +840,21 @@ function isRecoverableMemberFailure(
       return false;
     }
   }
-  if (typeof error === "object" && error !== null && ownField(error as Record<string, unknown>, "replaySafe") === false) {
-    return false;
-  }
   const dispatch = modelRequestDispatchState(error);
   if (dispatch === true || dispatch === "unknown") return false;
   if (isModelStreamStalledError(error)) {
     if (error.attempts >= 2 || isModelTransportFinal(error)) return false;
-  } else if (isModelTransportFinal(error) && !isModelTransportRetriesExhausted(error)) {
-    return false;
+  }
+  // Q5: after finished committed steps, continuing with the kept transcript is a new continuation request,
+  // not a replay of the failed one — only gateway dispatch uncertainty above forbids continuing.
+  // Without finished steps, replaySafe:false and transportFinal-without-retries-spent veto retry.
+  if (!state.hasKept) {
+    if (typeof error === "object" && error !== null && ownField(error as Record<string, unknown>, "replaySafe") === false) {
+      return false;
+    }
+    if (isModelTransportFinal(error) && !isModelTransportRetriesExhausted(error)) {
+      return false;
+    }
   }
   const status = modelErrorHttpStatus(error);
   if (status === 429 || (status !== undefined && status >= 400 && status < 500 && status !== 408)) {
@@ -839,8 +867,11 @@ function isRecoverableMemberFailure(
 }
 
 async function runMemberWithSecondTry<T>(params: {
+  readonly partKey: string;
+  readonly retriedParts: Set<string>;
   readonly initialInput: RunInput;
   readonly committedHistory: () => readonly Message[] | undefined;
+  readonly stepsNotKept: () => number;
   readonly signal?: AbortSignal | undefined;
   readonly noProgressStopped: () => boolean;
   readonly budget?: RuntimeToolCallBudget | undefined;
@@ -850,16 +881,21 @@ async function runMemberWithSecondTry<T>(params: {
   try {
     return await params.runOnce(params.initialInput);
   } catch (error) {
+    const kept = params.committedHistory();
     if (
+      params.retriedParts.has(params.partKey) ||
       !isRecoverableMemberFailure(error, {
         signal: params.signal,
         noProgressStopped: params.noProgressStopped(),
         budget: params.budget,
+        hasKept: kept !== undefined && kept.length > 0,
+        stepsNotKept: params.stepsNotKept(),
       })
     ) {
       throw error;
     }
+    params.retriedParts.add(params.partKey);
     params.onRetry();
-    return await params.runOnce(secondTryRunInput(params.initialInput, params.committedHistory()));
+    return await params.runOnce(secondTryRunInput(params.initialInput, kept));
   }
 }

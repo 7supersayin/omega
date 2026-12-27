@@ -376,7 +376,7 @@ function retainedMemberOutputs(evidence: ElasticExecutionEvidence): MemberResult
 }
 
 export async function runElasticSocietyChatTurn(input: ElasticChatTurnInput): Promise<SocietyChatTurnResult> { return withSocietyModelRetry(() => runRetriedElasticSocietyChatTurn(input)); } async function runRetriedElasticSocietyChatTurn(input: ElasticChatTurnInput): Promise<SocietyChatTurnResult> {
-  const bound = createElasticExecutionBound(input.signal, input.deadlineMs ?? ELASTIC_TEAM_DEADLINE_MS);
+  const bound = createElasticExecutionBound(input.signal, input.deadlineMs ?? ELASTIC_TEAM_BACKSTOP_MS);
   // One ledger for every call of the turn: decomposer, members (provider or memberRunner), joiner, session budget.
   const provider = createSocietyUsageLedger(input.spend !== undefined ? { session: input.spend } : {}).provider(input.provider);
   const evidence: ElasticExecutionEvidence = { tree: EMPTY_SOCIETY_TREE, members: [] };
@@ -879,3 +879,6 @@ import { atOnceSet } from "./how-many-at-once.js";
 function isModelStreamStalledMessage(message: string): boolean {
   return message.includes("Model stream stalled") || message.includes("MODEL_STREAM_STALLED");
 }
+
+/** Backstop for an elastic team whose members each have their own 20m work / 2h wall limits. */
+const ELASTIC_TEAM_BACKSTOP_MS = 12 * 60 * 60_000;
