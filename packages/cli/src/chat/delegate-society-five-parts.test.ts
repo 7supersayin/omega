@@ -164,7 +164,9 @@ it("knows from the tools that a helper really holds whether it only reads", () =
 });
 
 it("gives every named part its place up to the ceiling, and keeps a width that was set", () => {
-  expect(widthForParts(0, false, {})).toBe(4);
+  expect(widthForParts(0, false, {})).toBe(32);
+  expect(widthForParts(200, false, {}, 200)).toBe(200);
+  expect(widthForParts(200, false, { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "2" }, 200)).toBe(2);
   expect(widthForParts(5, false, {})).toBe(5);
   expect(widthForParts(80, false, {})).toBe(32);
   expect(widthForParts(5, false, { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "2" })).toBe(2);

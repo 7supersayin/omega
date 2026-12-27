@@ -1,6 +1,7 @@
 import type { CapabilityInstructionInput } from "./types.js";
 import { omegaTaskDistributionInventory } from "../task-distribution-catalog.js";
 import { omegaTaskTreeCoreInventory } from "../task-tree-core-catalog.js";
+import { manyAgentsInstead } from "./task-tree.js";
 
 export function taskTreeRoutingInstructions(input: CapabilityInstructionInput): readonly string[] {
   const { names } = input;
@@ -16,7 +17,7 @@ export function taskTreeRoutingInstructions(input: CapabilityInstructionInput): 
       "Escalate to `run_task_tree` for complex work with dependency-shaped signals: multi-file implementation, " +
       "research plus coding, tests or verification, parallel/backgroundable subtasks, roadmap/handoff work, or " +
       "anything likely to need more than one independent work lane. Pass concise `complexitySignals` so the tree " +
-      "can route background lanes, direct coordinator nodes, and elastic society nodes intentionally.",
+      "can route background lanes, direct coordinator nodes, and elastic society nodes intentionally." + manyAgentsInstead(names),
     );
   } else if (hasDispatchDrive) {
     lines.push(

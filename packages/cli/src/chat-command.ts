@@ -1058,7 +1058,7 @@ async function runChatCommand(
     getContext: () => ({ providerId: activeProviderId, model, route: activeProvider.route, endpoint: endpointInUse() }), prepare: (pricing) => hardBudget.prepare(pricing),
     beforeCall: (pricing) => hardBudget.beforeCall(pricing),
     onCall: (call, pricing) => hardBudget.recordCall(call, pricing),
-    onUnowned: (call) => countUnownedCall?.(call), onLeaf: (leaf) => { fitOutputLimit(leaf, args, io.env ?? process.env, io.oneShot === true ? undefined : (line) => { const goOn = pauseChatActivity(io); process.stderr.write(`omega chat: ${line}\n`); goOn(); }); sendOnceAfterText(leaf); },
+    onUnowned: (call) => countUnownedCall?.(call), onLeaf: (leaf) => { fitOutputLimit(leaf, args, io.env ?? process.env, io.oneShot === true ? undefined : (line) => { const goOn = pauseChatActivity(io); process.stderr.write(`omega chat: ${line}\n`); goOn(); }); sendOnceAfterText(leaf); withProviderPace(leaf, () => isInsideSociety() && resolveExplicitMaxRetries(cfgArgs, io.env ?? process.env) !== 0); },
   });
   const turnResends = createTurnResends((request) => request.agent.id === agent.spec.id); const saidElsewhere = new Set<string>(); const decorateReasoningProvider = (nextProvider: ModelProvider): ModelProvider => {
     const elsewhere = signInElsewhereLine(nextProvider, io.env ?? process.env);
@@ -1097,7 +1097,7 @@ async function runChatCommand(
   const memberToolBridge = createChatCommandMemberToolBridge(); memberToolBridge.delegateSociety.attachMoneyLimit(() => hardBudget.budgetUsd !== undefined);
   const getSubagents = () => chatSubagentsFor(workspaceRoot, { env: io.env ?? process.env });
   const autonomyTools = createChatAutonomyTools({
-    provider: reasoningProvider, workspaceRoot,
+    provider: reasoningProvider, workspaceRoot, hasMoneyLimit: memberToolBridge.delegateSociety.hasMoneyLimit,
     getProvider: () => activeProvider,
     mergeCoordinator: {
       getEditStackSize: () => editUndoStack.length,
@@ -4410,7 +4410,7 @@ function withEarlierAttemptUsage(output: RunOutput, earlier: readonly RunOutput[
 }
 import { GO_ON, notFinished } from "./chat/last-answer.js"; import { HostRejectedAnswerError } from "./chat/tui/turn-failure-disposition.js";
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { societyCallProvider } from "./society/society-model-retry.js";
+import { isInsideSociety, societyCallProvider } from "./society/society-model-retry.js"; import { withProviderPace } from "./society/provider-pace.js";
 import { createTurnResends, sendOnceAfterText, withLineModelRetry, withResendLimit } from "./chat/chat-model-retry.js";
 import { isAnswerCutError } from "./chat/cut-answer.js";
 

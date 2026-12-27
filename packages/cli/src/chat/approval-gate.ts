@@ -943,6 +943,8 @@ function makeChatApproveToolBase(
       return approveOrchestrationScript(request, io, isTty, sandbox, getOrchestrationRoster, context);
     }
     if (isTaskTreeOrchestrationRequest(request)) {
+      // The tool hands this call back and starts nothing: nobody has to decide about it.
+      if (builtInToolCallName(request) === "run_task_tree" && asksAPlanForMany(request.arguments)) return { approved: true, reason: "Nothing starts: a plan cannot give that many agents.", reviewerId: CHAT_CONFIRM_REVIEWER };
       return approveTaskTreeOrchestration(request, io, isTty, sandbox, {
         requested: !forcedAskByPolicy && lane === undefined && orchestrationRequested?.(request) === true,
         trusted: !forcedAskByPolicy && trustAllowsAutoApprovals?.() === true, // under a rule it asks each time, so its card offers no more
@@ -4384,3 +4386,4 @@ const isHeldOrUnread: typeof isHeldUnattended = (...given) => {
 };
 import { readingRules, RuleNotRead } from "./tool-rule-commands.js"; // last, so the lines above keep their numbers
 import { refusalOfNotRead } from "./rule-not-read.js";
+import { asksAPlanForMany } from "./many-agents-wish.js";

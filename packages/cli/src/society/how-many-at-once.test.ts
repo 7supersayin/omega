@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { atOnceSet, howManyAtOnce, MOST_AT_ONCE } from "./how-many-at-once.js";
+import { atOnceSet, howManyAtOnce, MOST_AT_ONCE, usuallyAtOnce } from "./how-many-at-once.js";
 
 const SET = "OMEGA_SOCIETY_FAN_OUT_CONCURRENCY";
 
@@ -29,6 +29,8 @@ it("asks a model on this computer for a few answers at a time, and for more when
 it("holds to a width that was set before the chat, and refuses one that is none", () => {
   expect(howManyAtOnce({ parts: 200, asked: 200 }, { [SET]: "2" })).toEqual({ atOnce: 2, why: "set" });
   expect(howManyAtOnce({ parts: 200, hasMoneyLimit: true }, { [SET]: "200" }).atOnce).toBe(200);
-  for (const no of ["0", "-1", "1.5", "wide", "", "1001"])
+  for (const no of ["0", "-1", "1.5", "wide", "1001"])
     expect(() => atOnceSet({ [SET]: no }), no).toThrow(/must be an integer between 1 and 1000/u);
+  expect(atOnceSet({ [SET]: " " })).toBeUndefined();
+  expect(usuallyAtOnce({ [SET]: "wide" })).toEqual({ atOnce: 32, why: "usual" });
 });

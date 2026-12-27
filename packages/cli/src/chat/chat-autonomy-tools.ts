@@ -312,7 +312,7 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
       ...(signal !== undefined ? { signal } : {}),
       ...(toolCallBudget !== undefined ? { toolCallBudget } : {}),
       ...(input.maxMembers !== undefined ? { maxMembers: input.maxMembers } : {}),
-      ...(input.maxConcurrent !== undefined ? { maxConcurrent: input.maxConcurrent } : {}),
+      ...(input.maxConcurrent !== undefined ? { maxConcurrent: options.hasMoneyLimit?.() === true ? Math.min(input.maxConcurrent, AT_ONCE_UNDER_A_LIMIT) : input.maxConcurrent } : {}),
       ...(brain !== undefined ? { brain } : {}),
       ...(sessionId !== undefined ? { sessionId } : {}),
       ...(verifyNode !== undefined ? { verifyNode } : {}),
@@ -372,6 +372,7 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
       ...(claims !== undefined ? { claims } : {}),
     }),
     createTaskTreeRunTool({
+      manyAgentsElsewhere: true, // every chat has `delegate_to_society` beside these tools (agent-runtime.ts)
       provider: laneProvider,
       getTasks: () => backgroundRuntime?.getBackgroundTasks(),
       getTools: () => tools,
@@ -543,3 +544,10 @@ import { isWithoutWords, TREE_STAYS_THERE } from "./words-of-chats.js"; import t
 
 // Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
 import { cutBeforeKey } from "./shown-secrets.js";
+
+/** The limit of money, merged into the `CreateChatAutonomyToolsOptions` declared above. */
+export interface CreateChatAutonomyToolsOptions {
+  /** Whether this chat has a limit of money, read for each team: then few of its agents work at the same time. */
+  readonly hasMoneyLimit?: () => boolean;
+}
+import { AT_ONCE_UNDER_A_LIMIT } from "../society/how-many-at-once.js";

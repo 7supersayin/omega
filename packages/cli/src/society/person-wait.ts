@@ -51,6 +51,9 @@ export async function whilePersonIsAsked<T>(ask: () => Promise<T>): Promise<T> {
   }
 }
 
+/** The same for a helper that stands in line at its provider (provider-pace.ts): that is no work either. */
+export const standingStill = whilePersonIsAsked;
+
 /** The total of a team started in `work` counts every second, also those in which it waits for a person. */
 export function countingEverything<T>(work: () => T): T {
   const known = clocks();

@@ -34,6 +34,9 @@ export function withSocietyModelRetry<T>(work: () => T): T {
   return insideSociety.run(true, work);
 }
 
+/** Whether the code runs for a team: its planning, its members and its synthesis. */
+export const isInsideSociety = (): boolean => insideSociety.getStore() === true;
+
 /**
  * Which provider a call goes to: the retrying copy inside `withSocietyModelRetry`, else undefined (the provider itself).
  * `maxRetries` is the count the user set, if any.

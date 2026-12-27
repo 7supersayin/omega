@@ -17,7 +17,6 @@
  * bounds that amplification.
  */
 import {
-  resolveSocietyFanOutConcurrency,
   runAgent,
   runElasticSociety,
   type MemberResult,
@@ -424,7 +423,7 @@ async function runBoundedElasticSocietyChatTurn(input: ElasticChatTurnInput, bou
   // --max-concurrent-subtasks` takes any), and the engine's society_scale progress meta reports it;
   // absent a caller value, the shared env-aware default applies.
   const maxConcurrent = Math.max(1, Math.min(
-    input.maxConcurrent ?? resolveSocietyFanOutConcurrency(process.env),
+    input.maxConcurrent ?? atOnceSetOrFew(),
     maxMembers
   ));
   let priorKnowledge: string | undefined;
@@ -870,3 +869,4 @@ function tellTasks({ onTasks }: ElasticChatTurnInput, tasks: number): void {
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { withSocietyModelRetry } from "./society-model-retry.js"; import { modelRetryEnabled } from "@omega/core";
 import { societyUnfinishedNote, type SocietyUnfinishedPart } from "./unfinished-parts.js";
+import { atOnceSetOrFew } from "./how-many-at-once.js";

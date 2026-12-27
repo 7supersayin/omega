@@ -8,6 +8,7 @@ import path from "node:path";
 import {
   InMemoryDurableRunStore,
   InMemoryMemoryStore,
+  ModelProviderHttpError,
   type JsonObject,
   type ModelProvider,
   type ModelRequest,
@@ -27,15 +28,24 @@ const ASK = "Look at each of these files with a helper of its own";
 /** The chat calls the tool once; each helper takes 300 ms, and the most of them at once is counted. */
 class Counting implements ModelProvider {
   readonly id = MODEL;
-  readonly supports = ["text", "tools"] as const;
+  readonly supports = ["text"] as const;
   helpers = 0;
   most = 0;
   private atWork = 0;
   private asked = 0;
-  constructor(private readonly call: (nth: number) => JsonObject) {}
+  refused = 0;
+  constructor(
+    private readonly call: (nth: number) => JsonObject,
+    /** It refuses a helper that comes when so many are at work. */
+    private readonly takes = Number.POSITIVE_INFINITY,
+  ) {}
   async generate(request: ModelRequest): Promise<ModelResponse> {
     const usage = { inputTokens: 100, outputTokens: 10, totalTokens: 110 };
     if (request.agent.id === "chat-society-member") {
+      if (this.atWork >= this.takes) {
+        this.refused += 1;
+        throw new ModelProviderHttpError("Rate limit reached: too many requests", 429);
+      }
       this.helpers += 1;
       this.atWork += 1;
       this.most = Math.max(this.most, this.atWork);
@@ -43,7 +53,9 @@ class Counting implements ModelProvider {
       this.atWork -= 1;
       return { content: "Looked at it. All is well.", usage };
     }
-    const asked = request.messages.findLastIndex((one) => JSON.stringify(one.content).includes(ASK));
+    const asked = request.messages
+      .map((one) => JSON.stringify(one.content).includes(ASK))
+      .lastIndexOf(true);
     if (request.agent.id !== "omega-chat" || asked < 0)
       return { content: "VERDICT: CORRECT", usage };
     if (request.messages.slice(asked).some((one) => one.role === "tool"))
@@ -141,7 +153,8 @@ describe("helpers at the same time in the full-screen chat", () => {
     const free = new Counting(() => files(20));
     await (await screen(free)).say(ASK);
     expect(free.helpers).toBe(20);
-    expect(free.most).toBe(20);
+    // One asks first, the others when its answer is there (team-first-call.ts).
+    expect(free.most).toBe(19);
 
     const limited = new Counting(() => files(20));
     await (await screen(limited, ["--max-budget-usd", "50"])).say(ASK);
@@ -149,11 +162,20 @@ describe("helpers at the same time in the full-screen chat", () => {
     expect(limited.most).toBe(4);
   }, 120_000);
 
+  it("goes on more slowly when the provider refuses, and every part is done", async () => {
+    const provider = new Counting(() => files(40), 10);
+    await (await screen(provider)).say(ASK);
+    expect(provider.helpers).toBe(40);
+    expect(provider.most).toBe(10);
+    // 40 begin, 10 are taken: without the pace the other 30 came back again and again.
+    expect(provider.refused).toBeLessThan(60);
+  }, 120_000);
+
   it("keeps few at work once a limit was set in the open chat", async () => {
     const provider = new Counting(() => files(12));
     const chat = await screen(provider);
     await chat.say(ASK);
-    expect(provider.most).toBe(12);
+    expect(provider.most).toBe(11);
     provider.most = 0;
     chat.controller.raiseLimit!(50);
     await vi.waitFor(() => expect(chat.said.join("\n")).toContain("up to $50.00"), { timeout: 20_000 });
@@ -189,9 +211,13 @@ describe("helpers at the same time in the line chat", () => {
   it("lets every one of 20 parts work at once, and few under a limit of money", async () => {
     const free = new Counting(() => files(20));
     expect(await line(free)).toBe(0);
-    expect([free.helpers, free.most]).toEqual([20, 20]);
+    expect([free.helpers, free.most]).toEqual([20, 19]);
     const limited = new Counting(() => files(20));
     expect(await line(limited, ["--max-budget-usd", "50"])).toBe(0);
     expect([limited.helpers, limited.most]).toEqual([20, 4]);
+    const busy = new Counting(() => files(40), 10);
+    expect(await line(busy)).toBe(0);
+    expect([busy.helpers, busy.most]).toEqual([40, 10]);
+    expect(busy.refused).toBeLessThan(60);
   }, 120_000);
 });

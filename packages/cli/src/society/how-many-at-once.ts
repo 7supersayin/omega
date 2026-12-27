@@ -41,14 +41,14 @@ export interface TeamToSeat {
 }
 
 /**
- * The width set in the environment, a whole number from 1 to {@link MOST_AT_ONCE}, or undefined. It holds whatever the
- * model asks for.
+ * The width set in the environment, a whole number from 1 to {@link MOST_AT_ONCE}, or undefined; blanks set nothing. It
+ * holds whatever the model asks for.
  *
  * @throws RangeError - When it is set to anything else. The chat then does not start, as before.
  */
 export function atOnceSet(env: Env = process.env): number | undefined {
   const raw = env[OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV];
-  if (raw === undefined) return undefined;
+  if (raw === undefined || raw.trim() === "") return undefined;
   const set = Number(raw);
   if (!Number.isSafeInteger(set) || set < 1 || set > MOST_AT_ONCE)
     throw new RangeError(
@@ -73,6 +73,15 @@ export function howManyAtOnce(team: TeamToSeat, env: Env = process.env): AtOnce 
     return { atOnce: AT_ONCE_ON_THIS_COMPUTER, why: "computer" };
   if (parts > 0 && parts <= most) return { atOnce: parts, why: "all" };
   return { atOnce: most, why: asked === undefined ? "usual" : "asked" };
+}
+
+/** The same without a team, for a text about agents: a wrong number in the environment does not stop a text. */
+export function usuallyAtOnce(env: Env = process.env): AtOnce {
+  try {
+    return howManyAtOnce({}, env);
+  } catch {
+    return { atOnce: USUAL_AT_ONCE, why: "usual" };
+  }
 }
 
 function wholeNumber(value: number | undefined): number | undefined {
