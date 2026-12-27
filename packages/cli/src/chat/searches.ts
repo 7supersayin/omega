@@ -27,6 +27,8 @@ export interface Search {
   readonly isShallow: boolean;
   /** The operand places as written (quotes removed), including globs or variable references. */
   readonly rawPlaces: readonly string[];
+  /** Source spans for each operand in `rawPlaces`. */
+  readonly placeSpans: readonly { readonly start: number; readonly end: number }[];
   /** Values passed to file or glob filter options (`--include`, `--exclude`, `-g`, `--glob`, `--iglob`). */
   readonly optionValues: readonly string[];
   readonly command: PlainCommand;
@@ -338,6 +340,7 @@ function searchOf(command: PlainCommand, masked: string, line: string): Search |
       isShallow: true,
       places: plain.map(({ folder }) => folder),
       rawPlaces: places.map((one) => unquoteWord(line.slice(one.start, one.end))),
+      placeSpans: places.map(({ start, end: stop }) => ({ start, end: stop })),
       optionValues,
       command,
     };
@@ -353,6 +356,7 @@ function searchOf(command: PlainCommand, masked: string, line: string): Search |
     isShallow: false,
     places: isKnown ? places.map(({ text }) => text) : undefined,
     rawPlaces: places.map((one) => unquoteWord(line.slice(one.start, one.end))),
+    placeSpans: places.map(({ start, end: stop }) => ({ start, end: stop })),
     optionValues,
     command,
   };

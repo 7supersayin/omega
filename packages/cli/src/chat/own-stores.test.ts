@@ -510,7 +510,7 @@ describe("symlink canonicalization for cwd and search targets", () => {
   it("adds ripgrep exclusions for symlinked .omega and store targets even without --hidden", () => {
     expect(symChanged("rg MARK link-omega")).toContain("--iglob '!**/link-omega/chat-sessions.v2'");
     expect(symChanged("cd link-omega && rg MARK .")).toContain("--iglob '!chat-sessions.v2'");
-    expect(symChanged("rg MARK link-store")).toContain("--iglob '!**/link-store/**'");
+    expect(symChanged("rg MARK link-store")).toContain("--iglob '!*'");
     expect(symChanged("cd link-store && rg MARK .")).toContain("--iglob '!*'");
     if (hasRg) {
       for (const line of ["rg MARK link-omega", "cd link-omega && rg MARK ."]) {
@@ -539,5 +539,25 @@ describe("symlink canonicalization for cwd and search targets", () => {
     expect(
       symPlay(symChanged("find link-proj-copies/ -type f -print0 | xargs -0 grep MARK")).names,
     ).toContain("src/society-copies/x.txt");
+  });
+  it("omits a store symlink operand without hiding an unrelated project folder of the same name", () => {
+    mkdirSync(path.join(symRoot, "src/out"), { recursive: true });
+    writeFileSync(path.join(symRoot, "src/out/z.ts"), "MARK <src/out/z.ts>\n");
+    symlinkSync(".tool-output", path.join(symRoot, "out"));
+    for (const line of [
+      "grep -rnI MARK src out",
+      "grep -rnI MARK src out/",
+      "find src out/ -type f -print0 | xargs -0 grep MARK",
+      ...(hasRg ? ["rg MARK src out"] : []),
+    ]) {
+      const { stdout, status } = spawnSync("bash", ["-c", symChanged(line)], {
+        cwd: symRoot,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      expect(status, line).toBe(0);
+      expect(stdout, line).toContain("<src/out/z.ts>");
+      expect(stdout, line).not.toContain("<.tool-output/");
+    }
   });
 });

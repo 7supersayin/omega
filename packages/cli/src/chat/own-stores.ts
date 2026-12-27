@@ -524,7 +524,9 @@ export function withoutOwnStores(
     const flags = cwdStoreFlags(root, canonicalRoot, cwd, stores);
     const search = searchByCmd.get(command);
     if (search !== undefined && (search.name === "rg" || grepCan)) {
-      changes.push(...inSearch(search, stores, cwd, flags, localVars, canonicalRoot, resolver));
+      changes.push(
+        ...inSearch(line, search, stores, cwd, flags, localVars, canonicalRoot, resolver),
+      );
     }
     changes.push(
       ...inGitGrep(line, command, stores, cwd, flags, localVars, canonicalRoot, resolver),
@@ -564,7 +566,22 @@ const rgPrefixOf = (target: string): string => {
 
 const isCurrentDirOperand = (place: string): boolean => place === "." || place === "./";
 
+function omitSpan(
+  line: string,
+  span: { readonly start: number; readonly end: number },
+  insertAt: number,
+): LineChange {
+  if (span.start > insertAt && (line[span.start - 1] === " " || line[span.start - 1] === "\t")) {
+    return { start: span.start - 1, end: span.end, text: "" };
+  }
+  if (span.end <= insertAt && (line[span.end] === " " || line[span.end] === "\t")) {
+    return { start: span.start, end: span.end + 1, text: "" };
+  }
+  return { start: span.start, end: span.end, text: "" };
+}
+
 function inSearch(
+  line: string,
   search: Search,
   stores: readonly Store[],
   cwd: CwdState,
@@ -604,21 +621,21 @@ function inSearch(
     for (const { place } of left) {
       args.add(`--iglob ${singleQuoted(`!**/${place}`)}`);
     }
+    const omitChanges: LineChange[] = [];
     const allAliases = hasPlaces
       ? classified.every((one) => one.storeAlias)
       : cwdFlags.aliasInStore;
-    if (allAliases && (!hasPlaces || classified.every((one) => isCurrentDirOperand(one.place)))) {
+    if (allAliases) {
       args.add(`--iglob ${singleQuoted("!*")}`);
     } else {
       if (cwdFlags.aliasInStore && usesCurrentDir) {
         args.add(`--iglob ${singleQuoted("!*")}`);
       }
-      for (const one of classified) {
+      for (let idx = 0; idx < classified.length; idx += 1) {
+        const one = classified[idx]!;
         if (!one.storeAlias || isCurrentDirOperand(one.place)) continue;
-        const prefix = rgPrefixOf(one.place);
-        if (prefix === "" || prefix === ".") continue;
-        args.add(`--iglob ${singleQuoted(`!**/${prefix}`)}`);
-        args.add(`--iglob ${singleQuoted(`!**/${prefix}/**`)}`);
+        const span = search.placeSpans[idx];
+        if (span !== undefined) omitChanges.push(omitSpan(line, span, end));
       }
     }
     if (cwdFlags.inOmega && usesCurrentDir) {
@@ -640,7 +657,7 @@ function inSearch(
         if (isFolder) args.add(`--iglob ${singleQuoted(`!**/${prefix}/${sub}/**`)}`);
       }
     }
-    return put(end, [...args]);
+    return [...put(end, [...args]), ...omitChanges];
   }
 
   const allAliases = hasPlaces ? classified.every((one) => one.storeAlias) : cwdFlags.aliasInStore;
@@ -662,19 +679,14 @@ function inSearch(
   if (cwdFlags.aliasInStore && usesCurrentDir) {
     args.add(singleQuoted("--exclude-dir=."));
   }
-  for (const one of classified) {
+  const omitChanges: LineChange[] = [];
+  for (let idx = 0; idx < classified.length; idx += 1) {
+    const one = classified[idx]!;
     if (!one.storeAlias || isCurrentDirOperand(one.place)) continue;
-    const trimmed = regExpReplace(one.place, /\/+$/u, "");
-    const trailing = one.place.length - trimmed.length;
-    const base = path.basename(trimmed);
-    if (base === "" || base === "." || base === "..") continue;
-    if (trailing > 0) {
-      args.add(singleQuoted(`--exclude-dir=${base}${"[/]".repeat(trailing)}`));
-    }
-    args.add(singleQuoted(`--exclude-dir=${base}`));
-    args.add(singleQuoted(`--exclude=${base}`));
+    const span = search.placeSpans[idx];
+    if (span !== undefined) omitChanges.push(omitSpan(line, span, end));
   }
-  return put(end, [...args]);
+  return [...put(end, [...args]), ...omitChanges];
 }
 
 /** `git grep` passes over what git ignores, but for these two. */
