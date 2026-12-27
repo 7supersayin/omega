@@ -81,6 +81,9 @@ export function readGitWork(inspection: Inspection): {
   };
 }
 
+/** It loses nothing, and the sentence says how it comes back: a yes for the chat covers it. */
+const PUTS_ASIDE =
+  /^this puts (?:the changes of .+ aside; `git stash pop` brings them back|nothing aside, because nothing is changed)$/su;
 const loses = (git: GitWorkOnCard | undefined): boolean =>
   git?.says.some((text) => text.startsWith("this can lose ")) === true;
 
@@ -89,7 +92,11 @@ export const canLoseWork = (inspection: Inspection): boolean => loses(readGitWor
 
 /** Why the gate asks about such a line when nothing else speaks against it. Where there is nothing to do, nobody is asked. */
 export const factorOfGitWork = (git: GitWorkOnCard | undefined): string | undefined =>
-  git === undefined || findsNothing(git) ? undefined : loses(git) ? "git_destructive_local" : GIT_WORK_FACTOR;
+  git === undefined || findsNothing(git)
+    ? undefined
+    : loses(git)
+      ? "git_destructive_local"
+      : GIT_WORK_FACTOR;
 
 /** Ratings of the gate that say no more than which git command it is. */
 const SAID_BY_GIT: ReadonlySet<string> = new Set(["git_destructive_local", "git_network"]);
@@ -110,7 +117,7 @@ export function ratingBesideGit(
 export const yesToGit = (place: string): Pick<CardYes, "again" | "brief" | "note"> => ({
   again: `don't ask again for git commands that lose nothing in ${place}, ${UNTIL_CLOSED}`,
   brief: "git commands that lose nothing",
-  note: "Covered: add and taking it back, commit, mv, a new branch, tag and fetch. A push, another branch, files that hold secrets, and whatever can lose work still ask each time.",
+  note: "Covered: add and taking it back, commit, mv, a new branch, tag, stash and fetch. A push, another branch, files that hold secrets, and whatever can lose work still ask each time.",
 });
 
 /** Everything a person should read before a yes to this line. */
@@ -132,6 +139,8 @@ export function answerForGitWork(
   const label = line.length > 60 ? `${line.slice(0, 57)}...` : line;
   const no = { keys: [key], label, line: { key, label } };
   if (git.says.length === 0) return { ...answer, no };
+  if (git.says.every((text) => PUTS_ASIDE.test(text)))
+    return { ...answer, card: { ...answer.card, because: allSaid(git) }, no };
   const { place } = answer.card;
   return {
     changes: [],

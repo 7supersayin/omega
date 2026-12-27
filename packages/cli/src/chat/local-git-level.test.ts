@@ -275,6 +275,35 @@ describe("a script whose name says that something goes out", () => {
   });
 });
 
+describe("putting changes aside", () => {
+  it("is covered by the yes for git commands, and its first card says how they come back", async () => {
+    const answers = new SessionToolApprovals();
+    const { card } = await said("git stash", { level: "default", answers });
+    expect(card?.yes?.because).toBe(
+      "this puts the changes of notes.txt aside; `git stash pop` brings them back",
+    );
+    expect(card?.yes?.brief).toBe("git commands that lose nothing");
+    expect(card?.yes?.note).toContain("stash");
+    for (const command of ["git stash", "git stash push -m wip", "git commit -am x"])
+      expect((await said(command, { level: "default", answers })).says, command).toBe("runs");
+  });
+
+  it("asks at the level that edits without asking, and what takes the changes out or away asks each time", async () => {
+    expect((await said("git stash")).says).toBe("asks");
+    const answers = new SessionToolApprovals();
+    await said("git add notes.txt", { answers });
+    await said("git stash", { answers });
+    git("stash");
+    for (const command of [
+      "git stash pop",
+      "git stash apply",
+      "git stash drop",
+      "git stash && git switch other",
+    ])
+      expect((await said(command, { answers })).says, command).not.toBe("runs");
+  });
+});
+
 describe("what stands beside git in a trusted folder", () => {
   it.each(["npm test && git add notes.txt", "npm test && git add -A && git commit -m x"])(
     "needs no yes of its own when it would run by itself: %s",
