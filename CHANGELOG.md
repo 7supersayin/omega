@@ -16,6 +16,10 @@ What changed in Omega, newest first. Releases from `v1.0.0` onward are grouped b
 
 ## Highlights
 
+### v1.14.6 (2026-12-27)
+
+- **Omega 1.14.6.** 8 changes, with no breaking changes to stable exports. See the [Omega 1.14.6 release notes](docs/public-docs/releases/1.14.6.md).
+
 ### v1.14.5 (2026-12-27)
 
 - **Omega 1.14.5.** 7 changes, with no breaking changes to stable exports. See the [Omega 1.14.5 release notes](docs/public-docs/releases/1.14.5.md).
@@ -200,6 +204,21 @@ omega provider catalog --json
 ### Docs
 
 - Future AGI tracing sends no prompts, answers or tool input and output unless `OMEGA_FI_CAPTURE_CONTENT=true`. Up to `v1.0.1` content was sent by default; the default is off from `v1.1.0` (`1.2.0` was the first npm release with it off). Upgrade: set `OMEGA_FI_CAPTURE_CONTENT=true` to keep sending content to Future AGI Observe. [Upgrading](docs/public-docs/help/upgrading.md#future-agi-traces-carry-no-content-unless-you-turn-it-on)
+
+## v1.14.6 (2026-12-27)
+
+A patch release on the `1.x` line with no breaking changes to stable exports. See the [Omega 1.14.6 release notes](docs/public-docs/releases/1.14.6.md).
+
+### Fixed
+
+- in a low, narrow window, opening the whole text of a question no longer ends the chat. (@future-agi/omega)
+- a web address in a message that you send while the chat still starts counts as yours, as in every later message, and the card for a web page then offers the same answers as for a later message. (@future-agi/omega)
+- rules that you kept, folders that you trust, your permission level, plugins, profiles and hooks stay as they were after a power cut. Omega waits until the disk has them. This needs a file system that can wait for the disk; some network folders cannot. On a disk that is busy, the chat can stand still for about half a second, rarely longer, when Omega keeps such a decision. (@future-agi/omega)
+- at a start Omega looks up each of its parts only once, and so it starts a little faster. (@future-agi/omega)
+- on the first start, Enter chooses the marked line of "Connect a model" also after you have typed a message first. (@future-agi/omega)
+- when you answer "Not now" to a folder, the permission level that the folder's own settings or profile had set ends at once, in this chat and in every other open chat of the folder. That holds for `/trust` and for `omega permissions trust-directory reduced`. One line says which level holds now. A level that you set yourself stays, and `/trust` says so; a task that you gave full access keeps it until it is over. (@future-agi/omega)
+- the usual card about a web page says what its No holds for, as the card with only Yes and No does: `No, no other page for this message`. On the card about a search it is `No, nothing else for this message`. A narrow window shows `No`, as before. (@future-agi/omega)
+- what Omega knows of a chat goes when the chat is deleted, whichever window deletes it. A window that had the chat open and has gone on to another one forgets it before its next message. A fact you had saved stays. `omega memory erase --sessions` also takes what Omega had noted of these chats, as `/delete confirm` does, and counts it in a line of its own. A summary that it made from the notes of several chats goes when one of them is erased; the other chats and their own notes stay. The notes of a chat that you gave a name of your own, such as `--session main`, stay as well; `/delete confirm` in that chat takes them. (@future-agi/omega)
 
 ## v1.14.5 (2026-12-27)
 
