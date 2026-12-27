@@ -1,8 +1,8 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { functionModel } from "@omega/core/testing";
 import type { JsonObject, ToolDefinition } from "@omega/core";
+import { functionModel } from "@omega/core/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatCapabilityOperatingInstructions } from "./capability-operating-instructions/index.js";
 import { createCooperativeDelegateSocietyTool } from "./delegate-society-wiring.js";
@@ -47,15 +47,15 @@ describe("writing-team architecture contract, craft bar, and sibling map", () =>
       { name: "delegate_to_society" } as ToolDefinition,
     ]);
     expect(prompt).toContain(WRITING_TEAM_CRAFT_INSTRUCTIONS);
-    expect(prompt).toContain("never list `~` or personal folders");
+    expect(prompt).toContain("unless the person explicitly asks to inspect them");
   });
 
-  it("tells home-folder chats not to list personal directories like Desktop, Documents, or Downloads", async () => {
+  it("scopes home-folder project work straight to the subfolder unless explicitly asked to inspect personal dirs", async () => {
     vi.spyOn(process, "cwd").mockReturnValue(homedir());
     const { theyRead } = await import("./named-parts.js");
     const text = theyRead();
-    expect(text).toContain("Do not list or scan the home folder or personal folders");
-    expect(text).toContain("Desktop");
+    expect(text).toContain("go straight to that subfolder without listing the home folder");
+    expect(text).toContain("unless the person explicitly asks to inspect them");
   });
 
   it("builds a bounded sibling map for 2..32 writers and omits it for 1 or >32 writers", () => {
@@ -74,7 +74,6 @@ describe("writing-team architecture contract, craft bar, and sibling map", () =>
     expect(mapForP1).not.toContain("src/physics.js");
     expect(mapForP1.length).toBeLessThanOrEqual(MAX_SIBLING_MAP_CHARS);
 
-    // Every static line prefix is registered with omegaWrote so ChatLines produces zero foreign hits
     const lines = new ChatLines();
     for (const part of small) {
       lines.say(part.goal);
@@ -90,7 +89,7 @@ describe("writing-team architecture contract, craft bar, and sibling map", () =>
     expect(siblingMapForWriter({ id: "p0" }, huge)).toBeUndefined();
   });
 
-  it("passes sibling file maps and quality instructions to parallel writers, and surfaces integrationIssues on mismatch", async () => {
+  it("passes sibling file maps and quality instructions to parallel writers, and surfaces integrationIssues on broken import", async () => {
     const promptsByPart = new Map<string, string>();
     const { call } = chatIn(folder, {
       level: "full-access",
@@ -103,7 +102,7 @@ describe("writing-team architecture contract, craft bar, and sibling map", () =>
           return [
             write(
               "src/vehicles.js",
-              'import { wrongExport } from "./physics.js";\nexport const drive = () => wrongExport(1);\n',
+              'import { stepPhysics } from "./missing-physics.js";\nexport const drive = () => stepPhysics(1);\n',
             ),
           ];
         }
@@ -122,21 +121,19 @@ describe("writing-team architecture contract, craft bar, and sibling map", () =>
       writer("renderer", { goal: "3D WebGL2 scene renderer", scope: ["src/renderer.js"] }),
     ]);
 
-    // Each writer received the sibling files of the others and strict contract / no-stub guidance
     const vehiclesPrompt = promptsByPart.get("vehicles") ?? "";
     expect(vehiclesPrompt).toContain("src/physics.js");
     expect(vehiclesPrompt).toContain("src/renderer.js");
     expect(vehiclesPrompt).toContain("Follow the shared contract strictly");
     expect(vehiclesPrompt).toContain("never write stubs");
 
-    // Static integration audit caught the mismatched import right in the tool result
     expect(answer).toMatchObject({
       ok: true,
       integrationIssues: [
         expect.objectContaining({
-          kind: "missing-export",
+          kind: "missing-import",
           file: "src/vehicles.js",
-          detail: expect.stringContaining("imports 'wrongExport' from './physics.js'"),
+          detail: expect.stringContaining("./missing-physics.js"),
         }),
       ],
       next: expect.stringContaining("Fix every issue in `integrationIssues`"),

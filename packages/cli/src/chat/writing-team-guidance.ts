@@ -99,8 +99,9 @@ export const PARTS_THAT_WRITE_GUIDANCE =
  */
 export const WRITING_TEAM_CRAFT_INSTRUCTIONS =
   "Before launching writing agents on a multi-file build or upgrade, inspect existing files inside the target project folder " +
-  "(when open in the home folder, never list `~` or personal folders like `Desktop`, `Documents`, or `Downloads` — go straight " +
-  "to the named project `folder` or a new `newFolder`) and write a concrete shared " +
+  "(when scaffolding or building a project subfolder from the home folder, go straight to `folder` or `newFolder` without " +
+  "listing `~` or personal folders like `Desktop`, `Documents`, or `Downloads` unless the person explicitly asks to inspect them) " +
+  "and write a concrete shared " +
   'architecture contract into `task`: exact module format (e.g. ES modules with `<script type="module">`), coordinate system and shared ' +
   "state shapes, exact file layout, exact exported symbol names and signatures per file, and a reliable dependency strategy (self-contained " +
   "code or verified local/importmap dependencies — never unverified bare specifiers or unreachable external URLs). Match the ambition of " +

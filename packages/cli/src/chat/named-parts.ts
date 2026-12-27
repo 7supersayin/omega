@@ -32,7 +32,7 @@ export const theyRead = (): string =>
     ? "The open folder is the person's home folder, and agents never write in it: they work in one folder below it. Name it, in " +
       "`folder` one that is there and that the person means, or in `newFolder` a new one after the work, such as `space-game`. " +
       "`files` are paths from the top of that folder, and you work on in it afterwards. " +
-      "Do not list or scan the home folder or personal folders (such as Desktop, Documents, or Downloads) — go straight to that project subfolder and inspect only files inside it. "
+      "When creating or working in a project subfolder below the home folder, go straight to that subfolder without listing the home folder or personal folders (such as Desktop, Documents, or Downloads) unless the person explicitly asks to inspect them. "
     : "");
 
 const isObject = (value: unknown): value is JsonObject =>
