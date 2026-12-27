@@ -41,7 +41,7 @@ import {
 } from "@omega/core";
 import { MANY_AGENTS_IN_WORDS, MOST_WHO_ASK_EACH_OTHER } from "./named-parts.js";
 import { atOnceSetOrFew, howManyAtOnce } from "../society/how-many-at-once.js";
-import { answersByPart, askedAtOnce, cannotWriteYet, schemaOfParts, whatItIsFor, withoutGoodLists, withWholeParts } from "./named-parts.js";
+import { AGENTS_WRITE, answersByPart, askedAtOnce, cannotWriteYet, schemaOfParts, whatItIsFor, withoutGoodLists, withWholeParts } from "./named-parts.js";
 import type { SocietyEvent, SocietyTree } from "../society/contract.js";
 import { isConversationalTurn } from "../society/engagement-gate.js";
 import { createSocietyTreeFold } from "../society/fold-tree.js";
@@ -60,6 +60,7 @@ import { insideBackgroundLane } from "./reduced-run-stop.js";
 import { longestWait, partGoals } from "./delegate-parts.js";
 import { fitTeamResult, type SavedAnswer } from "./team-answer-room.js";
 import { ownField } from "../own-fields.js";
+import { whyNobodyStarts } from "./why-nobody-starts.js";
 
 /**
  * The width a delegation gets when the tool is made, before a call names its parts (4). Each call
@@ -420,7 +421,7 @@ export function createCooperativeDelegateSocietyTool(
   // when the operator asked for a team) instead of the generic tool card: the tool asks at the default
   // threshold (risk "high"), and its members' own tool calls still reach the same gate.
   const identity: ToolDefinition = {
-    ...engineIdentity, description: STARTS_AGENTS + NAME_THE_PARTS + PARTS_THAT_WRITE, inputSchema: schemaOfParts(withoutTask(engineIdentity.inputSchema)),
+    ...engineIdentity, description: STARTS_AGENTS + NAME_THE_PARTS + (AGENTS_WRITE ? PARTS_THAT_WRITE : ""), inputSchema: schemaOfParts(withoutTask(engineIdentity.inputSchema)),
     annotations: withBuiltInToolIdentity("delegate_to_society", {
       ...engineIdentity.annotations,
       provenance: { kind: "local", source: DELEGATE_SOCIETY_TOOL_PROVENANCE_SOURCE },
@@ -429,7 +430,7 @@ export function createCooperativeDelegateSocietyTool(
   const tool: ToolDefinition = {
     ...identity,
     async execute(given, context) {
-      const noWriting = cannotWriteYet(given); if (noWriting !== undefined) return { ok: false, error: noWriting }; let input = withWholeParts(withTask(withNamedFiles(given))); const isFor = whatItIsFor(given), answers = new Map<string, string>();
+      const nobody = whyNobodyStarts(given); if (nobody !== undefined) return { ok: false, error: nobody }; let input = withWholeParts(withTask(withNamedFiles(given))); const isFor = whatItIsFor(given), answers = new Map<string, string>();
       if (insideBackgroundLane()) {
         return {
           ok: false,
