@@ -2,6 +2,8 @@
  * The whole team board as rows of text (pure): on the left always the team, on the right what belongs to it. The number
  * of rows is that of the window less one, however many helpers and messages there are, and no row is wider than the window.
  */
+import type { JobView } from "./job-page.js";
+import { wayRow, type Way } from "./job-page-parts.js";
 import { insideMargins, isLowWindow, pageColumns } from "./page.js";
 import { plainOutput } from "./step-words.js";
 import {
@@ -145,7 +147,18 @@ export interface TeamView extends TeamListChoice {
     readonly also?: string;
     readonly at: number;
     readonly yes?: boolean;
+    /** One job of several is stopped: its agents, and what is said before that. */
+    readonly stops?: {
+      readonly agents: readonly TeamHelper[];
+      /** The background tasks in which they work. */
+      readonly lanes: readonly string[];
+      readonly goesOn: () => boolean;
+      readonly title: string;
+      readonly after: string;
+    };
   };
+  /** The page of a job or of an agent. All else that is open here was opened from it, and Esc leads back to it. */
+  readonly page?: JobView;
   readonly notice?: string;
   /** What you have just stopped: a helper, or all of them. The last row says so until they have ended. */
   readonly stopping?: TeamParty | "all";
@@ -176,6 +189,10 @@ export interface TeamScreen {
   readonly columns: number;
   /** Of the window; the board takes one less. */
   readonly rows: number;
+  /** The rows of the board where the message box stands below it. */
+  readonly height?: number | undefined;
+  /** Opened from a page: the names from the chat to here, and where Esc leads. */
+  readonly way?: { readonly names: readonly string[]; readonly back: string };
   readonly now: number;
   readonly model?: string;
   /** Other teams of this chat. */
@@ -203,6 +220,8 @@ export interface TeamFrame {
   readonly scrolls: number;
   /** From which message on the list has to be drawn so that message `no` stands at its end; only while the list is drawn. */
   readonly topFor?: (no: number) => number;
+  /** The names at the top, for a click on one of them. */
+  readonly way?: Way & { readonly at: number };
 }
 
 const BESIDE_FROM = 100;
@@ -220,7 +239,7 @@ export function leftCells(columns: number): number {
 
 export function drawTeam(screen: TeamScreen): TeamFrame {
   const { board, view, columns } = screen;
-  const height = Math.max(4, screen.rows - 1);
+  const height = Math.max(4, screen.height ?? screen.rows - 1);
   const beside = columns >= BESIDE_FROM && screen.rows >= SMALL_ROWS;
   const small = columns < SMALL_COLUMNS || screen.rows < SMALL_ROWS;
   if (screen.part !== undefined) return readingFrame(screen, screen.part, height);
@@ -1553,7 +1572,7 @@ function messageReader(
 
 /** One step whole: what ran, how it ended, and all it gave. */
 function stepReader(
-  { now, view }: TeamScreen,
+  { now, view, way }: TeamScreen,
   helper: TeamHelper,
   id: string,
   scroll: number,
@@ -1596,7 +1615,8 @@ function stepReader(
   const from = Math.max(0, Math.min(scroll, said.length - room));
   const rows = [
     spread(
-      [{ text: helper.name, bold: true }, { text: " · a step" }],
+      // The way at the top names the agent already.
+      way === undefined ? [{ text: helper.name, bold: true }, { text: " · a step" }] : [],
       [
         {
           text:
@@ -1796,23 +1816,29 @@ const DONE_TOGETHER = 2;
 const TEAMS_CLOSED = 4;
 /** One page at a time: the list of the team, one of them, what they say to each other, or one message. */
 function drawPlain(screen: TeamScreen): TeamFrame {
-  const { board, view } = screen;
-  const height = Math.max(4, screen.rows - 1);
+  const { board, view, way: led } = screen;
+  const height = Math.max(4, screen.height ?? screen.rows - 1);
   const room = insideMargins(screen.columns);
   const isLow = isLowWindow(screen.rows);
   const inside = { ...screen, columns: room };
   const isAsked = view.question !== undefined && stillWorks(board, view.question.helper);
   const isList = !isAsked && view.reader === undefined && view.half === "team" && !view.keysShown;
   const isYours = board.omegaAsks !== undefined || board.counts().needsYou > 0;
+  // Opened from a page it has the edges of that page, at every height.
+  const edge = (led === undefined ? !isLow : height >= 10) ? [AIR] : [];
   const air = isLow ? [] : [AIR];
-  const head: Laid[] = [
-    ...air,
-    titleLine(inside),
-    // A low window needs the row for what is open; that somebody waits for you stands on every page.
-    ...(isList || !isLow || isYours ? [countsLine(inside, room), ...air] : []),
-  ];
+  const way = led === undefined ? undefined : { ...wayRow(led.names, "", room), at: edge.length };
+  const head: Laid[] =
+    way === undefined
+      ? [
+          ...edge,
+          titleLine(inside),
+          // A low window needs the row for what is open; that somebody waits for you stands on every page.
+          ...(isList || !isLow || isYours ? [countsLine(inside, room), ...air] : []),
+        ]
+      : [...edge, { row: way.row, look: { kind: "title" } }, ...air];
   const beforeFoot = screen.rows < SMALL_ROWS ? [] : [AIR];
-  const free = Math.max(1, height - head.length - beforeFoot.length - 1 - air.length);
+  const free = Math.max(1, height - head.length - beforeFoot.length - 1 - edge.length);
   const frame = {
     left: new Map<number, string>(),
     right: new Map<number, number>(),
@@ -1831,9 +1857,11 @@ function drawPlain(screen: TeamScreen): TeamFrame {
   ): TeamFrame => {
     const shown = body.slice(0, free);
     while (shown.length > 0 && shown.at(-1)!.row.length === 0) shown.pop();
+    // A page keeps its height, and its keys stand in its last row.
+    if (way !== undefined) while (shown.length < free) shown.push(AIR);
     const { items = [], scrolls = 0 } = more;
     const foot = footLine(inside, items[placeOf(items, view.chosen)], scrolls > 0);
-    const all = [...head, ...shown, ...beforeFoot, foot, ...air].slice(0, height);
+    const all = [...head, ...shown, ...beforeFoot, foot, ...edge].slice(0, height);
     all.push(...below(height - all.length));
     // What is left of the window is the page.
     while (all.length < height) all.push(PAGE);
@@ -1845,13 +1873,15 @@ function drawPlain(screen: TeamScreen): TeamFrame {
     return {
       ...frame,
       ...more,
+      ...(way === undefined ? {} : { way }),
       rows: all.map(({ row }) => fitRow(row, room, false)),
       looks: all.map(({ look }) => look),
     };
   };
   if (view.keysShown) return page(keyRows(room).map((row) => ({ row })));
   if (isAsked) return page(questionLines(inside, view.question!, room, free));
-  if (view.reader?.kind === "files") return page([...fileLines(board, room), AIR, ...actLines(inside)]);
+  if (view.reader?.kind === "files")
+    return page([...fileLines(board, room), ...(way === undefined ? [AIR, ...actLines(inside)] : [])]);
   if (view.reader?.kind === "team") return page(actLines(inside));
   if (view.reader?.kind === "message") {
     const message = board.feed.get(view.reader.no);
@@ -2178,18 +2208,26 @@ function actLines(screen: TeamScreen, at = 0): readonly Laid[] {
 /** Before something is stopped. It cannot be undone, so No is marked. */
 function questionLines(
   screen: TeamScreen,
-  { helper, also, yes = false }: NonNullable<TeamView["question"]>,
+  { helper, also, stops, yes = false }: NonNullable<TeamView["question"]>,
   room: number,
   height: number,
 ): readonly Laid[] {
-  const { board } = screen;
+  const { board, way } = screen;
+  const others = openHelpers(board) > (also === undefined ? 1 : 2);
   const [question, after] =
-    helper === undefined
-      ? stopAllWords(screen)
-      : [
-          `Stop ${board.nameOf(helper)}${also === undefined ? "" : ` and ${also}`}?`,
-          "It cannot go on afterwards.",
-        ];
+    stops !== undefined
+      ? [stops.title, stops.after]
+      : helper === undefined
+        ? stopAllWords(screen)
+        : way === undefined
+          ? [
+              `Stop ${board.nameOf(helper)}${also === undefined ? "" : ` and ${also}`}?`,
+              "It cannot go on afterwards.",
+            ]
+          : [
+              `Stop the agent “${board.nameOf(helper)}”${also === undefined ? "" : ` and ${also}`}?`,
+              `It cannot go on afterwards. What it has done stays here.${others ? "\nAll others keep working." : ""}`,
+            ];
   const asked = wrap(question, room, 2);
   // The two answers are always seen, however low the window is.
   const most = Math.max(1, height - asked.length - 3);
@@ -2202,8 +2240,8 @@ function questionLines(
     ...(isLowWindow(screen.rows) ? [] : [AIR]),
     ...wrap(after, pageColumns(room), most).map((text): Laid => ({ row: [{ text }] })),
     AIR,
-    answer("No, go on", !yes),
-    answer("Yes, stop", yes),
+    answer(way === undefined ? "No, go on" : "No, keep it", !yes),
+    answer(way === undefined ? "Yes, stop" : "Yes, stop it", yes),
   ];
 }
 
@@ -2531,6 +2569,8 @@ function stepPage(
   height: number,
 ): readonly [rows: readonly Laid[], scrolls: number] {
   const [rows, scrolls] = stepReader(screen, helper, id, scroll, room, height);
+  // Below the way there is nothing left to name, but which lines are seen of a long one.
+  if (screen.way !== undefined && scrolls === 0) return [rows.slice(2).map((row): Laid => ({ row })), 0];
   return [asPage(rows), scrolls];
 }
 
@@ -2540,23 +2580,11 @@ const asPage = ([head = [], ...rows]: readonly Row[]): readonly Laid[] => [
   ...rows.map((row): Laid => ({ row })),
 ];
 
+/** Four keys do everything; the letters of earlier versions still work, and nobody has to learn them. */
 const KEYS: readonly (readonly [string, string])[] = [
-  ["↑ ↓", "choose"],
-  ["PgUp PgDn", "a page"],
-  ["Home End", "first, newest (also g G)"],
-  ["← → Tab", "from the team to the messages and back"],
-  ["0 1 2", "both beside each other, only the team, only the messages"],
-  ["Enter", "opens; on something open: over the whole width"],
-  ["Esc", "one step back; q and Ctrl+O close the board"],
-  ["/", "finds an agent, a task or a word"],
-  ["f", "shows only: need you, working, failed, done"],
-  ["a", "shows all again"],
-  ["s", "order: for whom, state, time, tokens, name, newest message"],
-  ["m", "writes to the chosen agent"],
-  ["p", "lets it begin no new task; on Omega's row nobody (also H). Again: goes on"],
-  ["x", "stops it; on Omega's row all. It asks first"],
-  ["c", "copies"],
-  ["t", "other teams of this chat"],
+  ["Up Down", "move"],
+  ["Enter", "opens what is marked"],
+  ["Esc", "one step back"],
 ];
 
 function keyRows(columns: number): readonly Row[] {
@@ -2604,7 +2632,7 @@ function stopAllWords({
 }
 
 /** The last row: a line to write in, what just happened, or the one hint there is. The other keys stand behind `?`. */
-function footRow(screen: TeamScreen): Row {
+export function footRow(screen: TeamScreen): Row {
   const { board, view, columns } = screen;
   if (view.input !== undefined) {
     const label = view.input.mode === "search" ? "Find" : `To ${board.nameOf(view.input.to ?? "")}`;
@@ -2636,8 +2664,13 @@ function footLine(screen: TeamScreen, marked: TeamItem | undefined, isLong: bool
   if (view.input !== undefined) return { row: said, look: { kind: view.input.mode === "write" ? "yours" : "title" } };
   if (first?.tone !== "soft") return { row: said };
   const { reader } = view;
-  const esc = view.question === undefined ? "Esc back" : "Esc: no";
-  const choose = "Up and Down choose";
+  const esc =
+    view.question !== undefined
+      ? "Esc: no"
+      : screen.way === undefined
+        ? "Esc back"
+        : `Esc back to ${screen.way.back}`;
+  const choose = "Up and Down move";
   const enter =
     view.question !== undefined || view.reader !== undefined || view.half === "messages"
       ? reader?.kind === "helper" && reader.at !== undefined
@@ -2647,10 +2680,12 @@ function footLine(screen: TeamScreen, marked: TeamItem | undefined, isLong: bool
           : "Enter chooses"
       : enterWords(marked, view);
   const isRead = reader?.kind === "message" || (reader?.kind === "helper" && reader.step !== undefined);
+  // A page of files is only read, too.
+  const isOnlyRead = isRead || (reader?.kind === "files" && screen.way !== undefined);
   const forms = view.keysShown
     ? ["Any key goes back"]
-    : isRead && view.question === undefined
-      ? [isLong ? "Up and Down read on · Esc back" : "Esc back", "Esc back"]
+    : isOnlyRead && view.question === undefined
+      ? [isLong ? `Up and Down read on · ${esc}` : esc, esc, "Esc back"]
       : [`${choose} · ${enter} · ${esc}`, `${enter} · ${esc}`, `Enter chooses · ${esc}`];
   return {
     row: [{ text: forms.find((form) => cells(form) <= room) ?? forms.at(-1)! }],

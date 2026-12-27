@@ -527,7 +527,7 @@ const keyOf = (group: TeamGroup): string => group.job?.id ?? firstTry(group).id;
 const isSingles = ({ runId, job }: TeamGroup): boolean => runId === PLAN_RUN && job === undefined;
 
 /** Jobs that a run of agents makes. */
-function jobsOf(board: TeamBoardModel): Job[] {
+export function jobsOf(board: TeamBoardModel): Job[] {
   const jobs: Job[] = [];
   const isLeft = board.endedAt !== undefined;
   const planLeft = board.toBeginOf(PLAN_RUN);

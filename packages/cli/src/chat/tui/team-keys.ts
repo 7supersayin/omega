@@ -33,7 +33,19 @@ export type TeamEffect =
   | { readonly kind: "hold" | "release" }
   | { readonly kind: "write"; readonly helper: TeamHelper; readonly text: string }
   | { readonly kind: "copy"; readonly text: string }
-  | { readonly kind: "other team" };
+  | { readonly kind: "other team" }
+  /** One job of several, all of whose agents work beside the chat. */
+  | {
+      readonly kind: "stop job";
+      readonly agents: readonly TeamHelper[];
+      readonly lanes: readonly string[];
+    }
+  /** Words for the message box. */
+  | { readonly kind: "again"; readonly text: string }
+  /** What a command has printed. */
+  | { readonly kind: "task"; readonly id: string }
+  /** Another page has the place of the chat now. */
+  | { readonly kind: "page" };
 
 export interface TeamPress {
   readonly view: TeamView;
@@ -67,9 +79,9 @@ export type TeamKey = Partial<
 /** What happened before is over with the next key, and so is a question about somebody who has ended meanwhile. */
 function atRest({ board, view }: TeamScreen): TeamView {
   const { notice: _, stopping: _stopping, question, ...rest } = view;
-  return question !== undefined && stillWorks(board, question.helper)
-    ? { ...rest, question }
-    : rest;
+  const isOpen =
+    question?.stops === undefined ? stillWorks(board, question?.helper) : question.stops.goesOn();
+  return question !== undefined && isOpen ? { ...rest, question } : rest;
 }
 
 export function pressTeam(before: TeamScreen, ch: string, key: TeamKey): TeamPress {
@@ -431,7 +443,8 @@ function pressLetter(screen: TeamScreen, ch: string): TeamPress {
   return { view: askToStop(screen, helper) };
 }
 
-function askToStop({ view, board, now }: TeamScreen, helper: TeamHelper): TeamView {
+/** The question before `helper` is stopped, and with it the other tasks it has. */
+export function askToStop({ view, board, now }: TeamScreen, helper: TeamHelper): TeamView {
   if (isBackgroundTask(helper)) return { ...view, question: { helper: helper.id, at: now } };
   // A stop ends every task of the same helper, and each task has a row of its own.
   const others = [...board.current()].filter(
@@ -471,6 +484,15 @@ function pressAtQuestion(screen: TeamScreen, ch: string, key: TeamKey): TeamPres
       : { view: { ...rest, notice: "Nothing was stopped." } };
   if (screen.now - question.at < QUESTION_READ_MS)
     return { view: { ...view, notice: "Too quick to have read it: once more" } };
+  if (question.stops !== undefined)
+    return {
+      view: rest,
+      effect: {
+        kind: "stop job",
+        agents: question.stops.agents,
+        lanes: question.stops.lanes,
+      },
+    };
   if (question.helper === undefined)
     return { view: { ...rest, stopping: "all" }, effect: { kind: "stop all" } };
   const helper = board.helper(question.helper);
@@ -500,7 +522,7 @@ function pressInInput(screen: TeamScreen, ch: string, key: TeamKey): TeamPress {
     if (helper.end !== undefined)
       return { view: { ...rest, notice: `${helper.name} has ended, your words were not sent.` } };
     return {
-      view: { ...rest, notice: `Sent to ${helper.name}` },
+      view: { ...rest, notice: `${helper.name} reads this after its step` },
       effect: { kind: "write", helper, text },
     };
   }
