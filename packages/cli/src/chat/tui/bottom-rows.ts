@@ -269,6 +269,8 @@ export interface RunningNow {
   readonly helpers: number;
   /** `2 swarms, 1 workflow, 13 agents working`: all jobs, as the rows below the message box say them. */
   readonly sum?: SumWords | undefined;
+  /** When true, the right-side live panel already carries swarm identity and ended summaries. */
+  readonly hasRightSide?: boolean;
   /** Background tasks, commands and connections, the oldest first. */
   readonly works: readonly { readonly label: string; readonly since: number; readonly isCommand?: true }[];
   /** What ended a moment ago. */
@@ -301,6 +303,8 @@ export interface RunningSources {
   /** All agents of all jobs, and the same in words: the one picture of rows-below.ts. */
   readonly numbers: JobNumbers;
   readonly sum: SumWords;
+  /** Whether the wide right-side live panel is showing the swarm details. */
+  readonly hasRightSide?: boolean;
   /** When each team began that is still being put together: none of its agents is there yet. */
   readonly teams: readonly number[];
   /** Cards that wait and are not on the screen. */
@@ -341,6 +345,7 @@ export function runningNow({
   onBoard,
   numbers,
   sum,
+  hasRightSide = false,
   teams,
   cardsHidden,
   cardShown,
@@ -354,6 +359,7 @@ export function runningNow({
   return {
     helpers: numbers.needsYou + numbers.working + numbers.stopping + numbers.waiting,
     ...(numbers.all === 0 ? {} : { sum }),
+    ...(hasRightSide ? { hasRightSide: true } : {}),
     works: [
       ...rest
         .filter((entry) => entry.status === "running")
@@ -413,12 +419,19 @@ export function runningParts(running: RunningNow, now: number): readonly BottomP
           ...(works.length === 1 ? [] : [[`${oneLine(works[0]!.label)} and ${works.length - 1} more`, 54] as const]),
           [`${works.length} running`, STAYS],
         ];
-  // What the rows below the box say, in one sentence. The kinds and the word "agents" give way; how many work never does.
+  // What the rows below the box say, in one sentence. On wide windows with the right panel: show only the crisp active count (and drop ended clutter once all finish).
   if (sum !== undefined && sum.forms.length > 0) {
-    const last = sum.forms.length - 1;
-    add("jobs", "runs", sum.forms.map((words, at) => [words, at === last ? STAYS : 64 + at / 10] as const), true);
-    if (sum.failed !== undefined) add("failed", "danger", [[sum.failed, STAYS]]);
-    if (sum.stopped !== undefined) add("stopped", "quiet", [[sum.stopped, 40]]);
+    const showEnded = !(running.hasRightSide === true && isOver);
+    if (showEnded) {
+      const forms =
+        running.hasRightSide === true && !isOver && sum.agents !== ""
+          ? [sum.agents, sum.forms.at(-1)!].filter((value, index, arr) => arr.indexOf(value) === index)
+          : sum.forms;
+      const last = forms.length - 1;
+      add("jobs", "runs", forms.map((words, at) => [words, at === last ? STAYS : 64 + at / 10] as const), true);
+      if (sum.failed !== undefined) add("failed", "danger", [[sum.failed, STAYS]]);
+      if (sum.stopped !== undefined) add("stopped", "quiet", [[sum.stopped, 40]]);
+    }
   }
   // While agents work the commands are only counted: each has a row of its own, or stands in the list behind the rows.
   if (works.length > 0 && !isOver)

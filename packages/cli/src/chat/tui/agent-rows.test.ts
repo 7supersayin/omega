@@ -14,7 +14,10 @@ import {
   chooseRows,
   inRoom,
   laidRow,
+  agentDoes,
+  humanAgentName,
   liveWords,
+  rowsWanted,
   longestName,
   rowPieces,
   rowsKept,
@@ -461,14 +464,12 @@ describe("the words beside the rows", () => {
     );
   });
 
-  it("in the live row: the numbers of the row of the swarm", () => {
-    expect(liveWords(jobs.slice(0, 1), MADE_UP_AT)).toBe(
-      "The swarm checkout is working · 1 of 5 done",
-    );
-    expect(liveWords(jobs.slice(0, 1), MADE_UP_AT, 80)).toBe("The swarm is working · 1 of 5 done");
-    expect(liveWords(jobs.slice(0, 1), MADE_UP_AT, 60)).toBe("4 working · 1 of 5 done");
-    expect(liveWords(jobs.slice(0, 2), MADE_UP_AT)).toBe("2 swarms are working");
-    expect(liveWords(jobs.slice(0, 3), MADE_UP_AT)).toBe("3 jobs are working");
+  it("in the live row: calm without repeating the swarm name and counts shown beside the chat", () => {
+    expect(liveWords(jobs.slice(0, 1), MADE_UP_AT)).toBe("Waiting for the agents");
+    expect(liveWords(jobs.slice(0, 1), MADE_UP_AT, 80)).toBe("Waiting for the agents");
+    expect(liveWords(jobs.slice(0, 1), MADE_UP_AT, 60)).toBe("Waiting for the agents");
+    expect(liveWords(jobs.slice(0, 2), MADE_UP_AT)).toBe("Waiting for the agents");
+    expect(liveWords(jobs.slice(0, 3), MADE_UP_AT)).toBe("Waiting for the agents");
     expect(liveWords(scene("all done").jobs, MADE_UP_AT)).toBeUndefined();
     const { working, ...rest } = jobs[0]!.numbers;
     expect(
@@ -493,5 +494,35 @@ describe("speed", () => {
     asks = 0;
     chooseRows(asked([many], 6, { before: first.held }));
     expect(asks).toBeLessThan(20);
+  });
+});
+
+describe("human role names, live activity, and adaptive height", () => {
+  const jobs = scene("two swarms").jobs;
+  it("turns bare code filenames into crisp human names while leaving plain names alone", () => {
+    expect(humanAgentName("physics.js")).toBe("Physics");
+    expect(humanAgentName("vehicle-dynamics.ts")).toBe("Vehicle dynamics");
+    expect(humanAgentName("src/auth/index.ts")).toBe("Auth");
+    expect(humanAgentName("HUD.ts")).toBe("HUD");
+    expect(humanAgentName("checkout")).toBe("checkout");
+    expect(humanAgentName("price check 12")).toBe("price check 12");
+  });
+
+  it("shows Thinking during an open model request instead of a stale finished step", () => {
+    const [sample] = jobs[0]!.agents();
+    const thinking = {
+      ...sample!,
+      end: undefined,
+      asks: { is: "sent" as const, at: MADE_UP_AT - 12_000 },
+      steps: sample!.steps.map((step) => ({ ...step, endedAt: MADE_UP_AT - 40_000 })),
+    };
+    expect(agentDoes(thinking, MADE_UP_AT)[0]).toBe("Thinking");
+  });
+
+  it("sizes rowsWanted strictly to the visible rows needed with zero dead padding", () => {
+    expect(rowsWanted([], 6)).toBe(0);
+    expect(rowsWanted([jobs[0]!], 6)).toBeLessThanOrEqual(6);
+    expect(rowsWanted([jobs[3]!], 6)).toBe(1);
+    expect(boxSays(chooseRows(asked(jobs, 5)).rows, true)).toBe("Down: agents");
   });
 });

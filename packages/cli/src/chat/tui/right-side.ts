@@ -1,7 +1,6 @@
 /**
- * The right side of a wide window: every swarm, workflow, plan, agent and command of the chat by name, with who needs you
- * and what each agent does now. It is to look at and to click. The rows below the message box say all of it too, and the
- * keys begin there.
+ * The right side of a wide window: every swarm, workflow, plan, agent and command of the chat by name, with who needs you,
+ * live activity, elapsed time and token usage. It is to look at, arrow through, and click.
  *
  * It is painted into the finished picture as the very last thing, each row put to its own column: a part of the layout
  * beside the chat would be wiped by the rows that are painted over the chat (scroll-rows.ts), and laid out again for every
@@ -12,24 +11,23 @@ import { cellWidth, cutToCells, widthMayVary } from "../cell-width.js";
 import { sanitizeExternalTerminalText } from "../terminal-text-sanitizer.js";
 import {
   type AgentState,
-  agentNow,
   agentStateOf,
   type Job,
   type JobNumbers,
   type JobPage,
   type JobStep,
   type JobsNow,
-  jobAt,
   jobStateWords,
   shortName,
   sumWords,
 } from "./agent-groups.js";
+import { agentDoes, helperElapsed, helperTokens, humanAgentName } from "./agent-rows.js";
 import { bidiVisualText } from "./bidi.js";
 import type { MouseButtonEvent } from "./mouse.js";
 import { FROM_COLUMNS, FROM_ROWS, surfaceEdge, surfaceWidth, withoutMark } from "./page.js";
 import { inColour } from "./scroll-rows.js";
 import type { TeamHelper } from "./team-rows.js";
-import { AGENT, countOf, plainNumber } from "./team-words.js";
+import { AGENT, countOf, plainNumber, teamClock } from "./team-words.js";
 import { rolesOf, type TuiTheme } from "./theme.js";
 
 // ---- Where it stands
@@ -61,7 +59,7 @@ export const hasSideJobs = ({ jobs }: Pick<JobsNow, "jobs">): boolean =>
 // ---- What stands in it
 
 /** What a piece of text is, for its colour. */
-type Look = "job" | "agent" | "soft" | "text" | AgentState;
+type Look = "job" | "agent" | "soft" | "text" | "barDone" | "barRest" | "mark" | AgentState;
 
 interface Words {
   readonly text: string;
@@ -79,13 +77,15 @@ export interface SideRow {
   readonly right?: Words;
   /** What a click on it opens. */
   readonly opens?: JobPage;
+  /** True when the keyboard cursor or open page stands on this row. */
+  readonly marked?: boolean;
 }
 
 const EMPTY: SideRow = { left: [] };
 /** Agents and steps stand below their job, set in by so much. */
 const SET_IN = 2;
-/** From so many agents on, those that wait and those that are done are one row each. */
-const MANY = 8;
+/** Up to 24 agents stand individually by name; from 25 on, waiting and done are lumped when short on room. */
+const PARTS_FROM = 25;
 
 /** How long a name may be, and in which column what the agent does begins; a longer name pushes that along. */
 const namesIn = (room: number): { readonly most: number; readonly column: number } =>
@@ -97,6 +97,7 @@ const clean = (text: string): string =>
 
 /** Whole words, as many as have room. */
 function fitted(text: string, room: number): string {
+  if (room <= 0) return "";
   if (cellWidth(text) <= room) return text;
   const short = shortName(text, room);
   return cellWidth(short) <= room ? short : cutToCells(short, room);
@@ -112,26 +113,130 @@ export function fittedName(name: string, room: number): string {
 }
 
 const FILE_STEP =
-  /^((?:Reading|Writing|Changing|Deleting|Moving|Listing) )(?!\S*:\/\/).*[\\/](?=[^\\/])/u;
+  /^((?:Reading|Writing|Changing|Deleting|Moving|Listing|Wrote|Read|Changed) )(?!\S*:\/\/).*[\\/](?=[^\\/])/u;
 /** `Reading src/text/de.json` without the folders; a command, a search and an address stay as they are. */
 const withoutFolders = (does: string): string => does.replace(FILE_STEP, "$1");
 
-/** One agent or one step. What it does stands behind the name, a state at the right edge. */
-function rowOf(
+const samePage = (one: JobPage | undefined, other: JobPage | undefined): boolean =>
+  one === other || (one !== undefined && other !== undefined && JSON.stringify(one) === JSON.stringify(other));
+
+/** Elapsed time and token usage of one agent, for the right side. */
+function metaOf(
+  helper: TeamHelper,
+  now?: number,
+): { readonly full: string; readonly compact: string } | undefined {
+  const elapsed = helperElapsed(helper, now);
+  const tokens = helperTokens(helper);
+  if (elapsed !== undefined && tokens !== undefined)
+    return { full: `${elapsed} · ${tokens}`, compact: `${elapsed} ${tokens}` };
+  const one = elapsed ?? tokens;
+  return one === undefined ? undefined : { full: one, compact: one };
+}
+
+/** One agent row: human name, live activity or outcome, elapsed time and tokens, semantic state. */
+function agentRowOf(
+  helper: TeamHelper,
+  job: Job,
+  room: number,
+  now: number | undefined,
+  marked: boolean,
+): SideRow {
+  const { most, column } = namesIn(room);
+  const words = fittedName(humanAgentName(helper.name), most);
+  const state = agentStateOf(helper);
+  const opens = pageOf(job, helper);
+  const base = {
+    left: [{ text: words, look: "agent" as const }],
+    setIn: SET_IN,
+    opens,
+    ...(marked ? { marked: true as const } : {}),
+  };
+  const at = Math.max(column, SET_IN + cellWidth(words) + 2);
+  const rawDoes = agentDoes(helper, now)[0];
+  const doesClean = rawDoes === undefined || rawDoes === "" ? undefined : withoutFolders(clean(rawDoes));
+  const meta = metaOf(helper, now);
+
+  if (state === "working") {
+    const right: Words | undefined =
+      meta !== undefined && room - at >= cellWidth(meta.full) + 6
+        ? { text: meta.full, look: "soft" }
+        : meta !== undefined && room - at >= cellWidth(meta.compact) + 6
+          ? { text: meta.compact, look: "soft" }
+          : undefined;
+    const avail = room - at - (right !== undefined ? cellWidth(right.text) + 2 : 0);
+    const said = doesClean !== undefined && avail >= 4 ? fitted(doesClean, avail) : undefined;
+    const does: Words | undefined =
+      said !== undefined && said !== ""
+        ? { text: said, look: "soft" }
+        : right === undefined
+          ? { text: "working", look: "soft" }
+          : undefined;
+    return { ...base, ...(does !== undefined ? { does } : {}), ...(right !== undefined ? { right } : {}) };
+  }
+
+  const right: Words = { text: state, look: state };
+  const avail = room - at - cellWidth(state) - 2;
+
+  if (state === "done") {
+    let mid: string | undefined;
+    if (doesClean !== undefined && meta !== undefined) {
+      if (cellWidth(`${doesClean} · ${meta.full}`) <= avail) mid = `${doesClean} · ${meta.full}`;
+      else if (cellWidth(`${doesClean} · ${meta.compact}`) <= avail) mid = `${doesClean} · ${meta.compact}`;
+      else if (avail >= cellWidth(meta.compact) + 10)
+        mid = `${fitted(doesClean, avail - cellWidth(meta.compact) - 3)} · ${meta.compact}`;
+      else if (cellWidth(meta.compact) <= avail) mid = meta.compact;
+      else if (avail >= 4) mid = fitted(doesClean, avail);
+    } else if (doesClean !== undefined && avail >= 4) {
+      mid = fitted(doesClean, avail);
+    } else if (meta !== undefined && cellWidth(meta.full) <= avail) {
+      mid = meta.full;
+    } else if (meta !== undefined && cellWidth(meta.compact) <= avail) {
+      mid = meta.compact;
+    }
+    return { ...base, ...(mid !== undefined && mid !== "" ? { does: { text: mid, look: "soft" } } : {}), right };
+  }
+
+  if (state === "stopping" && doesClean !== undefined && avail >= 4) {
+    return { ...base, does: { text: fitted(doesClean, avail), look: "soft" }, right };
+  }
+  if (state !== "waiting" && meta !== undefined) {
+    const picked =
+      cellWidth(meta.full) <= avail ? meta.full : cellWidth(meta.compact) <= avail ? meta.compact : undefined;
+    if (picked !== undefined) return { ...base, does: { text: picked, look: "soft" }, right };
+  }
+  return { ...base, right };
+}
+
+/** One workflow or plan step. */
+function stepRowOf(
   name: string,
   state: AgentState,
   does: string | undefined,
   room: number,
   opens: JobPage,
+  marked: boolean,
 ): SideRow {
   const { most, column } = namesIn(room);
   const words = fittedName(name, most);
-  const row = { left: [{ text: words, look: "agent" }], setIn: SET_IN, opens } as const;
+  const row = {
+    left: [{ text: words, look: "agent" as const }],
+    setIn: SET_IN,
+    opens,
+    ...(marked ? { marked: true as const } : {}),
+  };
   if (state !== "working") return { ...row, right: { text: state, look: state } };
   const at = Math.max(column, SET_IN + cellWidth(words) + 2);
-  // Between two steps nothing is named: that would say more than is known.
   const said = does === undefined ? state : fitted(withoutFolders(clean(does)), room - at);
   return { ...row, does: { text: said, look: "soft" } };
+}
+
+/** Quiet reason line tucked directly under a failed agent when vertical room allows. */
+function failedReasonRow(helper: TeamHelper, job: Job, room: number, now?: number): SideRow | undefined {
+  const raw = agentDoes(helper, now)[0];
+  if (raw === undefined) return undefined;
+  const text = fitted(clean(raw), room - SET_IN - 2);
+  if (text === "") return undefined;
+  return { left: [{ text, look: "soft" }], setIn: SET_IN + 2, opens: pageOf(job, helper) };
 }
 
 /** Rows that stand for more than one: `3 waiting`. */
@@ -176,23 +281,62 @@ interface Body {
 /** Everybody who works, also at a part that has a result already (`JobNumbers.again`). */
 const atWork = ({ working, again = 0 }: JobNumbers): number => working + again;
 
-/** Every agent by name; those that are many and say little are counted in one row. */
-function agentRows(job: Job, room: number, most: number, before: readonly string[]): Body {
+/** Every agent by name up to 24; from 25 on (or when short on rows), waiting and done are counted in one row each. */
+function agentRows(
+  job: Job,
+  room: number,
+  most: number,
+  before: readonly string[],
+  now: number | undefined,
+  activeMark: JobPage | undefined,
+): Body {
   const { numbers, open } = job;
   const row = (helper: TeamHelper): SideRow =>
-    rowOf(helper.name, agentStateOf(helper), agentNow(helper), room, pageOf(job, helper));
-  if (numbers.all < MANY && numbers.all <= most) {
-    const agents = [...job.agents()].reverse().sort((a, b) => begunAt(a) - begunAt(b));
-    const states = new Map(agents.map((helper) => [helper, placeOf(agentStateOf(helper))]));
-    const missing = numbers.all - agents.length;
-    return {
-      rows: [
-        ...agents.sort((a, b) => states.get(a)! - states.get(b)!).map(row),
-        // Tasks that nobody has yet have no name here.
-        ...(missing > 0 ? [lump(missing, "waiting", "soft", open)] : []),
-      ],
-    };
+    agentRowOf(helper, job, room, now, samePage(pageOf(job, helper), activeMark));
+
+  if (numbers.all < PARTS_FROM && numbers.all <= most) {
+    const all = [...job.agents()];
+    const workingNewFirst = all.filter((helper) => agentStateOf(helper) === "working");
+    const workingStable =
+      before.length > 0
+        ? inTheirRows(workingNewFirst, workingNewFirst.length, before)
+        : [...workingNewFirst].reverse().sort((a, b) => begunAt(a) - begunAt(b));
+    const others = all
+      .filter((helper) => agentStateOf(helper) !== "working")
+      .reverse()
+      .sort((a, b) => begunAt(a) - begunAt(b));
+    const urgent = others.filter((helper) => placeOf(agentStateOf(helper)) < 2);
+    const rest = others.filter((helper) => placeOf(agentStateOf(helper)) >= 2);
+    const urgentStates = new Map(urgent.map((helper) => [helper, placeOf(agentStateOf(helper))]));
+    urgent.sort((a, b) => urgentStates.get(a)! - urgentStates.get(b)!);
+    // Keep stable slots when rows were already placed; otherwise keep natural start order behind urgent items.
+    const body =
+      before.length > 0
+        ? [...workingStable, ...rest]
+        : [...workingStable, ...rest].sort((a, b) => begunAt(a) - begunAt(b));
+    const ordered = [...urgent, ...body];
+    const doneSeen = ordered.filter((helper) => agentStateOf(helper) === "done").length;
+    const waitingSeen = ordered.filter((helper) => agentStateOf(helper) === "waiting").length;
+    const missingWaiting = Math.max(0, numbers.waiting - waitingSeen);
+    const missingDone = Math.max(0, numbers.done - doneSeen);
+    const extraLumps = (missingWaiting > 0 ? 1 : 0) + (missingDone > 0 ? 1 : 0);
+    let spare = Math.max(0, most - ordered.length - extraLumps);
+    const out: SideRow[] = [];
+    for (const helper of ordered) {
+      out.push(row(helper));
+      if (spare > 0 && agentStateOf(helper) === "failed") {
+        const why = failedReasonRow(helper, job, room, now);
+        if (why !== undefined) {
+          out.push(why);
+          spare -= 1;
+        }
+      }
+    }
+    if (missingWaiting > 0) out.push(lump(missingWaiting, "waiting", "soft", open));
+    if (missingDone > 0) out.push(lump(missingDone, "done", "soft", open));
+    return { rows: out, working: workingStable.map(({ id }) => id) };
   }
+
   const of: Partial<Record<AgentState, TeamHelper[]>> = {};
   // Those that wait and those that are done are only counted, and the newest come first: a thousand are not all looked at.
   let left =
@@ -216,21 +360,40 @@ function agentRows(job: Job, room: number, most: number, before: readonly string
   if (numbers.done > 0) lumps.push(lump(numbers.done, "done", "soft", open));
   const urgent = [...needsYou, ...stopping, ...(isLumped.stopped ? [] : stopped)];
   isLumped.failed = failed.length > 1 && urgent.length + failed.length + lumps.length + 1 > most;
-  const fixed = [
+  const failedList = isLumped.failed ? [] : [...failed].reverse();
+  const fixed: SideRow[] = [
     ...needsYou.map(row),
-    ...(isLumped.failed
-      ? [lump(failed.length, "failed", "failed", open)]
-      : failed.reverse().map(row)),
+    ...(isLumped.failed ? [lump(failed.length, "failed", "failed", open)] : failedList.map(row)),
     ...stopping.map(row),
-    ...(isLumped.stopped ? [] : stopped.reverse().map(row)),
+    ...(isLumped.stopped ? [] : [...stopped].reverse().map(row)),
   ];
   const free = Math.max(0, most - fixed.length - lumps.length);
   const shown = working.length <= free ? working.length : Math.max(0, free - 1);
   const seen = inTheirRows(working, shown, before);
   const rest = working.length - seen.length;
+  const totalBase = fixed.length + seen.length + (rest > 0 ? 1 : 0) + lumps.length;
+  let spare = Math.max(0, most - totalBase);
+  const expandedFixed: SideRow[] = [
+    ...needsYou.map(row),
+    ...(isLumped.failed
+      ? [lump(failed.length, "failed", "failed", open)]
+      : failedList.flatMap((helper) => {
+          const item = row(helper);
+          if (spare > 0) {
+            const why = failedReasonRow(helper, job, room, now);
+            if (why !== undefined) {
+              spare -= 1;
+              return [item, why];
+            }
+          }
+          return [item];
+        })),
+    ...stopping.map(row),
+    ...(isLumped.stopped ? [] : [...stopped].reverse().map(row)),
+  ];
   return {
     rows: [
-      ...fixed,
+      ...expandedFixed,
       ...seen.map(row),
       ...(rest > 0 ? [lump(rest, seen.length > 0 ? "more working" : "working", "soft", open)] : []),
       ...lumps,
@@ -240,13 +403,19 @@ function agentRows(job: Job, room: number, most: number, before: readonly string
 }
 
 /** The parts of a large swarm; before them who needs you, and behind them how many failed. */
-function partRows(job: Job, room: number, most: number): Body {
+function partRows(
+  job: Job,
+  room: number,
+  most: number,
+  now: number | undefined,
+  activeMark: JobPage | undefined,
+): Body {
   const { parts = [], numbers, open } = job;
   const asking: SideRow[] = [];
   if (numbers.needsYou > 0)
     for (const helper of job.agents()) {
       if (agentStateOf(helper) !== "needs you") continue;
-      asking.push(rowOf(helper.name, "needs you", undefined, room, pageOf(job, helper)));
+      asking.push(agentRowOf(helper, job, room, now, samePage(pageOf(job, helper), activeMark)));
       if (asking.length === numbers.needsYou) break;
     }
   const failed = numbers.failed > 0 ? [lump(numbers.failed, "failed", "failed", open)] : [];
@@ -270,16 +439,18 @@ function partRows(job: Job, room: number, most: number): Body {
 }
 
 /** All steps by name. Where they have no room those that are done go first, then the last ones that wait. */
-function stepRows(job: Job, steps: readonly JobStep[], room: number, most: number): Body {
+function stepRows(
+  job: Job,
+  steps: readonly JobStep[],
+  room: number,
+  most: number,
+  activeMark: JobPage | undefined,
+): Body {
   const { open } = job;
-  const row = (step: JobStep): SideRow =>
-    rowOf(
-      step.name,
-      step.state,
-      step.now,
-      room,
-      step.agent !== undefined && "board" in open ? { ...open, agent: step.agent } : open,
-    );
+  const row = (step: JobStep): SideRow => {
+    const opens = step.agent !== undefined && "board" in open ? { ...open, agent: step.agent } : open;
+    return stepRowOf(step.name, step.state, step.now, room, opens, samePage(opens, activeMark));
+  };
   if (steps.length <= most) return { rows: steps.map(row) };
   const done = steps.filter(({ state }) => state === "done").length;
   const others = steps.filter(({ state }) => state !== "done");
@@ -299,32 +470,111 @@ function stepRows(job: Job, steps: readonly JobStep[], room: number, most: numbe
 const pageOf = ({ open }: Job, { id }: TeamHelper): JobPage =>
   "board" in open ? { ...open, agent: id } : open;
 
-const bodyOf = (job: Job, room: number, most: number, before: readonly string[]): Body => {
+const bodyOf = (
+  job: Job,
+  room: number,
+  most: number,
+  before: readonly string[],
+  now: number | undefined,
+  activeMark: JobPage | undefined,
+): Body => {
   if (most <= 0 || job.kind === "command") return { rows: [] };
-  if (job.steps !== undefined) return stepRows(job, job.steps, room, most);
-  if (job.parts !== undefined && job.parts.length > 0) return partRows(job, room, most);
-  if (job.kind !== "agent") return agentRows(job, room, most, before);
+  if (job.steps !== undefined) return stepRows(job, job.steps, room, most, activeMark);
+  if (job.parts !== undefined && job.parts.length > 0)
+    return partRows(job, room, most, now, activeMark);
+  if (job.kind !== "agent") return agentRows(job, room, most, before, now, activeMark);
   const does = atWork(job.numbers) > 0 ? job.now?.does : undefined;
   if (does === undefined) return { rows: [] };
   const text = fitted(withoutFolders(clean(does)), room - SET_IN);
   return { rows: [{ left: [{ text, look: "soft" }], setIn: SET_IN, opens: job.open }] };
 };
 
-function headOf(job: Job, room: number, isOpen: boolean): SideRow {
+/** Whole objective clause for a single-job header when it begins with the job name and fits cleanly. */
+function singleTitle(job: Job, room: number): string {
+  const name = clean(job.name);
+  const clause = clean(job.about).split(/[.;!?](?:\s|$)/u, 1)[0]?.trim() ?? "";
+  if (
+    clause !== "" &&
+    clause.toLowerCase().startsWith(name.toLowerCase()) &&
+    cellWidth(clause) <= room
+  )
+    return clause;
+  return fittedName(job.name, room);
+}
+
+/** Calm bar (`━━━───`) + count for a single job head. */
+function progressRow(job: Job, room: number, now?: number): SideRow {
+  const { kind, steps, numbers, open } = job;
+  if (kind === "agent" && steps === undefined) {
+    const state = jobStateWords(job);
+    const first = [...job.agents()][0];
+    const meta = first !== undefined ? metaOf(first, now)?.full : undefined;
+    const elapsed =
+      meta === undefined && now !== undefined && (job.endedAt ?? now) - job.startedAt >= 1_000
+        ? teamClock((job.endedAt ?? now) - job.startedAt)
+        : undefined;
+    const detail = meta ?? elapsed;
+    const text = detail !== undefined ? `${state.words} · ${detail}` : state.words;
+    return {
+      left: [{ text: fitted(text, room), look: state.is === "working" ? "text" : state.is }],
+      opens: open,
+    };
+  }
+  const done = steps !== undefined ? steps.filter((s) => s.state === "done").length : numbers.done;
+  const total = steps !== undefined ? steps.length : numbers.all;
+  const failed = steps !== undefined ? steps.filter((s) => s.state === "failed").length : numbers.failed;
+  const allGood = total > 0 && done === total && failed === 0;
+  let rightText =
+    steps !== undefined
+      ? `${plainNumber(done)} of ${plainNumber(total)} steps`
+      : failed > 0
+        ? `${plainNumber(done)}/${plainNumber(total)} done · ${plainNumber(failed)} failed`
+        : `${plainNumber(done)} of ${plainNumber(total)} done`;
+  if (room - cellWidth(rightText) - 2 < 8 && failed > 0) {
+    rightText = `${plainNumber(done)}/${plainNumber(total)} done`;
+  }
+  const barWidth = Math.max(8, Math.min(20, room - cellWidth(rightText) - 2));
+  const filled =
+    total > 0 ? Math.min(barWidth, Math.max(done > 0 ? 1 : 0, Math.round((done / total) * barWidth))) : 0;
+  const rest = barWidth - filled;
+  const left: Words[] = [
+    ...(filled > 0 ? [{ text: "━".repeat(filled), look: (allGood ? "done" : "barDone") as Look }] : []),
+    ...(rest > 0 ? [{ text: "─".repeat(rest), look: "barRest" as const }] : []),
+  ];
+  return {
+    left,
+    right: { text: rightText, look: allGood ? "done" : "soft" },
+    opens: open,
+  };
+}
+
+function headOf(job: Job, room: number, isMarked: boolean): SideRow {
   const { kind, steps, numbers, open } = job;
   const state = jobStateWords(job);
-  const right: Words = isOpen
-    ? { text: "you are here", look: "text" }
-    : steps !== undefined
-      ? { text: countOf(steps.length, "step"), look: "soft" }
+  const right: Words =
+    steps !== undefined
+      ? {
+          text: `${plainNumber(steps.filter((s) => s.state === "done").length)}/${plainNumber(steps.length)} steps`,
+          look: "soft",
+        }
       : kind === "agent" || kind === "command"
         ? {
             text: state.words,
             look: kind === "command" && state.is === "working" ? "soft" : state.is,
           }
-        : { text: countOf(numbers.all, AGENT), look: "soft" };
-  const text = fittedName(job.name, room - cellWidth(right.text) - 2);
-  return { left: [{ text, look: "job" }], right, opens: open };
+        : numbers.done > 0 || numbers.failed > 0
+          ? {
+              text: `${plainNumber(numbers.done)}/${plainNumber(numbers.all)} done`,
+              look: numbers.done === numbers.all && numbers.failed === 0 ? "done" : "soft",
+            }
+          : { text: countOf(numbers.all, AGENT), look: "soft" };
+  const text = fittedName(job.name, room - cellWidth(right.text) - 2 - (isMarked ? 2 : 0));
+  return {
+    left: [{ text, look: "job" }],
+    right,
+    opens: open,
+    ...(isMarked ? { marked: true as const } : {}),
+  };
 }
 
 /** So many rows for each, as even as can be: what one does not need goes to the others. Who asks for you has one in any case. */
@@ -352,7 +602,7 @@ export interface SideLayout {
   readonly kept: ReadonlyMap<string, readonly string[]>;
 }
 
-/** Rows that stand before the first job: an empty one, the sum in two rows, and an empty one. */
+/** Rows that stand before the first job (or before the agents of a lone job): an empty one, two head rows, and an empty one. */
 const HEAD_ROWS = 4;
 
 /**
@@ -364,8 +614,38 @@ export function layOutSide(
   { columns, rows: high }: { readonly columns: number; readonly rows: number },
   open?: JobPage,
   before: SideLayout["kept"] = new Map(),
+  now?: number,
+  marked?: JobPage,
 ): SideLayout {
   const room = columns - 2 * PAD;
+  const activeMark = marked ?? open;
+  const keptOf = ({ id }: Job): readonly string[] => before.get(id) ?? [];
+  const free = high - HEAD_ROWS - 1;
+
+  // Single job: objective title + calm progress bar on rows 1-2, agents directly below — no duplicate header.
+  if (jobs.length === 1 && jobs[0]!.kind !== "command") {
+    const job = jobs[0]!;
+    const isMarked = samePage(job.open, activeMark);
+    const title = singleTitle(job, room - (isMarked ? 2 : 0));
+    const body = bodyOf(job, room, free, keptOf(job), now, activeMark);
+    const kept = new Map<string, readonly string[]>();
+    if (body.working !== undefined) kept.set(job.id, body.working);
+    return {
+      rows: [
+        EMPTY,
+        {
+          left: [{ text: title, look: "job" }],
+          opens: job.open,
+          ...(isMarked ? { marked: true as const } : {}),
+        },
+        progressRow(job, room, now),
+        EMPTY,
+        ...body.rows,
+      ],
+      kept,
+    };
+  }
+
   const { kinds, agents } = sumWords(sum);
   const rows: SideRow[] = [
     EMPTY,
@@ -385,14 +665,9 @@ export function layOutSide(
     EMPTY,
   ];
   // The last row of the window stays empty, as the first one does.
-  const free = high - HEAD_ROWS - 1;
   const isAiry = jobs.length * 2 - 1 <= free;
   const shown = jobs.length <= free ? jobs : jobs.slice(0, free - 1);
-  const here = open === undefined ? undefined : jobAt({ jobs }, open);
-  const keptOf = ({ id }: Job): readonly string[] => before.get(id) ?? [];
-  const whole = shown.map((job) =>
-    job === here ? { rows: [] } : bodyOf(job, room, free, keptOf(job)),
-  );
+  const whole = shown.map((job) => bodyOf(job, room, free, keptOf(job), now, activeMark));
   const given = shares(
     whole.map(({ rows: { length } }) => length),
     shown.map(({ numbers }) => numbers.needsYou > 0),
@@ -404,9 +679,9 @@ export function layOutSide(
     const body =
       whole[at]!.rows.length <= given[at]!
         ? whole[at]!
-        : bodyOf(job, room, given[at]!, keptOf(job));
+        : bodyOf(job, room, given[at]!, keptOf(job), now, activeMark);
     if (body.working !== undefined) kept.set(job.id, body.working);
-    rows.push(headOf(job, room, job === here), ...body.rows);
+    rows.push(headOf(job, room, samePage(job.open, activeMark)), ...body.rows);
   }
   if (shown.length < jobs.length) {
     const text = `and ${countOf(jobs.length - shown.length, "more", "more")}`;
@@ -435,6 +710,7 @@ export function paintSide(
 ): readonly string[] {
   const roles = rolesOf(theme);
   const ground = inColour(roles.surface, true) ?? "";
+  const plate = inColour(roles.plate, true) ?? ground;
   // On a surface the words have the colours that read there; without one they stand on the page.
   const bright = ground === "" ? roles.brightOnPage : roles.bright;
   const text = ground === "" ? theme.text : roles.text;
@@ -443,6 +719,9 @@ export function paintSide(
     agent: [bright],
     text: [text],
     soft: [roles.muted],
+    barDone: [roles.muted],
+    barRest: [roles.rest],
+    mark: [roles.accent, true],
     "needs you": [roles.waits, true],
     failed: [roles.bad],
     done: [roles.good],
@@ -455,9 +734,10 @@ export function paintSide(
   // Without a surface only words are written.
   const empty =
     ground === "" ? "" : `${RESET}${toColumn(from)}${ground}${" ".repeat(columns)}${RESET}`;
-  const paint = ({ left, setIn = 0, does, right }: SideRow): string => {
+  const paint = ({ left, setIn = 0, does, right, marked }: SideRow): string => {
     if (left.length === 0) return empty;
-    let painted = `${RESET}${toColumn(from)}${ground}`;
+    const rowGround = marked === true && ground !== "" ? plate : ground;
+    let painted = `${RESET}${toColumn(from)}${rowGround}`;
     let [at, before, isBold, isSure] = [0, "", false, true];
     const write = ({ text: words, look }: Words, column: number): void => {
       const [colour, bold = false] = looks[look];
@@ -471,10 +751,21 @@ export function paintSide(
       [before, isBold, isSure] = [code, bold, isSure && !widthMayVary(words)];
       at = column + cellWidth(words);
     };
-    write(left[0]!, PAD + setIn);
+    let cursor = PAD + setIn;
+    if (marked === true) {
+      if (setIn >= 2) write({ text: "❯", look: "mark" }, PAD + setIn - 2);
+      else {
+        write({ text: "❯ ", look: "mark" }, PAD);
+        cursor = PAD + 2;
+      }
+    }
+    for (const piece of left) {
+      write(piece, cursor);
+      cursor = at;
+    }
     if (does !== undefined) write(does, PAD + Math.max(column, at - PAD + 2));
     if (right !== undefined) write(right, columns - PAD - cellWidth(right.text));
-    if (ground !== "") {
+    if (rowGround !== "") {
       painted += " ".repeat(Math.max(0, columns - at - 1));
       // The last cell of the surface is told its column too.
       painted += `${isSure ? "" : toColumn(from + columns - 1)} `;
@@ -506,6 +797,10 @@ export interface SideNow {
   readonly onTop?: readonly string[] | undefined;
   /** The page that stands in the place of the chat. */
   readonly open?: JobPage | undefined;
+  /** Clock timestamp (ms) so per-agent elapsed times tick at 1 Hz. */
+  readonly at?: number | undefined;
+  /** The page marked by keyboard Down/Up navigation. */
+  readonly marked?: JobPage | undefined;
 }
 
 export interface RightSideInput {
@@ -513,15 +808,23 @@ export interface RightSideInput {
   readonly current: () => SideNow | undefined;
   /** What Enter does on that row. */
   readonly onOpen: (page: JobPage) => void;
+  /** Subscribes to calm 1 Hz ticks and urgent job state changes without re-rendering ChatApp. */
+  readonly subscribe?: (listener: () => void) => () => void;
+  /** Tells the rows below whether the right side actually painted (false when a wide overlay covers it). */
+  readonly onDrawn?: (drawn: boolean) => void;
 }
 
 /** So long after the last report of a wheel its words stand still (ms). */
 const WHEEL_RESTS_MS = 150;
 
+const secondOf = (at: number | undefined): number => (at === undefined ? -1 : Math.floor(at / 1000));
+
 const isSame = (one: SideNow | undefined, other: SideNow | undefined): boolean =>
   one?.jobs === other?.jobs &&
   one?.onTop?.join() === other?.onTop?.join() &&
-  (one?.open === other?.open || JSON.stringify(one?.open) === JSON.stringify(other?.open));
+  secondOf(one?.at) === secondOf(other?.at) &&
+  samePage(one?.open, other?.open) &&
+  samePage(one?.marked, other?.marked);
 
 interface Painted {
   readonly of: readonly unknown[];
@@ -565,6 +868,12 @@ export class RightSide {
 
   private reaches = new Map<string, number>();
 
+  private subscribedFn: RightSideInput["subscribe"] | undefined;
+
+  private unsubscribe: (() => void) | undefined;
+
+  private lastDrawn: boolean | undefined;
+
   constructor(
     /** Asks for one more picture of what is there already. */
     private readonly repaint: () => void,
@@ -574,6 +883,15 @@ export class RightSide {
   /** From the App, whenever it draws. */
   take(input: RightSideInput | undefined): void {
     this.input = input;
+    const sub = input?.subscribe;
+    if (sub !== this.subscribedFn) {
+      this.unsubscribe?.();
+      this.unsubscribe = undefined;
+      this.subscribedFn = sub;
+      if (sub !== undefined) {
+        this.unsubscribe = sub(() => this.onTick());
+      }
+    }
   }
 
   /** A report of a wheel or of two fingers. */
@@ -584,27 +902,51 @@ export class RightSide {
   /** The finished picture with the right side in it. */
   paint(picture: string, { columns, theme, isRead }: SidePicture): string {
     this.onScreen = undefined;
-    if (columns < FROM_COLUMNS.rightSide || isRead) return picture;
+    if (columns < FROM_COLUMNS.rightSide || isRead) {
+      this.reportDrawn(false);
+      return picture;
+    }
     this.follow();
     const { shown } = this;
-    if (shown === undefined || !hasSideJobs(shown.jobs)) return picture;
+    if (shown === undefined || !hasSideJobs(shown.jobs)) {
+      this.reportDrawn(false);
+      return picture;
+    }
     const lines = picture.split("\n");
     const room = sideRoom(columns, lines.length);
     // A page that is as wide as the window keeps its words.
-    if (room === undefined || this.isTaken(lines, room.from)) return picture;
-    const { surface, bright } = rolesOf(theme);
-    const of = [shown, columns, lines.length, theme, surface, bright];
+    if (room === undefined || this.isTaken(lines, room.from)) {
+      this.reportDrawn(false);
+      return picture;
+    }
+    const { surface, bright, plate } = rolesOf(theme);
+    const of = [
+      shown.jobs,
+      shown.onTop?.join(),
+      secondOf(shown.at),
+      shown.open === undefined ? undefined : JSON.stringify(shown.open),
+      shown.marked === undefined ? undefined : JSON.stringify(shown.marked),
+      columns,
+      lines.length,
+      theme,
+      surface,
+      bright,
+      plate,
+    ];
     if (this.last === undefined || this.last.of.some((part, at) => part !== of[at])) {
       const { rows, kept } = layOutSide(
         inOrder(shown),
         { columns: room.columns, rows: lines.length },
         shown.open,
         this.kept,
+        shown.at,
+        shown.marked,
       );
       this.kept = kept;
       this.last = { of, room, rows, painted: paintSide(rows, room, lines.length, theme) };
     }
     this.onScreen = this.last;
+    this.reportDrawn(true);
     const { painted } = this.last;
     return lines.map((line, at) => line + painted[at]!).join("\n");
   }
@@ -636,6 +978,29 @@ export class RightSide {
   stop(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
+    this.subscribedFn = undefined;
+  }
+
+  private onTick(): void {
+    const next = this.input?.current();
+    if (isSame(next, this.shown)) return;
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    const wait =
+      next === undefined || this.shown === undefined
+        ? 0
+        : this.wheelAt + WHEEL_RESTS_MS - this.now();
+    if (wait > 0) this.timer = setTimeout(() => this.repaint(), Math.ceil(wait));
+    else this.repaint();
+  }
+
+  private reportDrawn(drawn: boolean): void {
+    if (drawn === this.lastDrawn) return;
+    this.lastDrawn = drawn;
+    const notify = this.input?.onDrawn;
+    if (notify !== undefined) queueMicrotask(() => notify(drawn));
   }
 
   /**
@@ -645,7 +1010,8 @@ export class RightSide {
   private follow(): void {
     const next = this.input?.current();
     if (isSame(next, this.shown)) return;
-    this.stop();
+    clearTimeout(this.timer);
+    this.timer = undefined;
     const wait =
       next === undefined || this.shown === undefined
         ? 0

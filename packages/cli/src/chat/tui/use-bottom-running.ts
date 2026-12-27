@@ -14,6 +14,7 @@ export interface BottomSources {
   /** The one picture of all jobs: these rows and those below the message box change together. */
   readonly below: RowsBelow;
   readonly cardShown: boolean;
+  readonly hasRightSide?: boolean;
 }
 
 /**
@@ -27,6 +28,7 @@ export function useBottomRunning({
   boards,
   below,
   cardShown,
+  hasRightSide = false,
 }: BottomSources): RunningNow {
   const jobs = useSyncExternalStore(below.subscribe, below.current);
   const cards = useSyncExternalStore(below.subscribe, below.cards);
@@ -51,13 +53,14 @@ export function useBottomRunning({
         onBoard: (task) => boards.hasTask(task),
         numbers: jobs.sum.numbers,
         sum: wordsOf(jobs.sum),
+        hasRightSide,
         teams: teams === "" ? [] : teams.split(",").map(Number),
         cardsHidden: cards - (cardShown ? 1 : 0),
         cardShown,
         scheduled,
         broken,
       }),
-    [tray, boards, jobs, teams, cards, cardShown, scheduled, broken],
+    [tray, boards, jobs, hasRightSide, teams, cards, cardShown, scheduled, broken],
   );
 }
 

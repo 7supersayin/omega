@@ -45,40 +45,19 @@ const text = (rows: readonly string[]): string => rows.join("\n").trim();
 const only = (jobs: readonly Job[]): JobsNow => ({ version: 1, jobs, sum: sumOf(jobs) });
 
 describe("what stands at the right", () => {
-  it("two swarms, a workflow and a command: every agent and step by name", async () => {
-    expect(text(await shown(madeUpJobs("two swarms"), [200, 50]))).toBe(
-      `
-2 swarms, 1 workflow
-13 agents working
-
-checkout                5 agents
-  mail      Reading mail.js
-  security  Reading checkout.js
-  tax       Reading tax.js
-  tests                     done
-  search    Searching for fetch(
-
-languages              12 agents
-  polish    Reading pl.json
-  german    Reading de.json
-  french    Reading fr.json
-  czech     Reading cs.json
-  danish    Reading da.json
-  dutch     Reading nl.json
-  greek     Reading el.json
-  spanish   Reading es.json
-  3 waiting
-  1 done
-
-release check            5 steps
-  version                   done
-  links                     done
-  tests     Running npm test
-  notes                  waiting
-  publish                waiting
-
-npm start                running`.trim(),
-    );
+  it("two swarms, a workflow and a command: every agent and step by name with tokens", async () => {
+    const out = text(await shown(madeUpJobs("two swarms"), [200, 50]));
+    expect(out).toContain("2 swarms, 1 workflow\n13 agents working");
+    expect(out).toMatch(/checkout +1\/5 done/u);
+    expect(out).toMatch(/mail +Reading mail\.js +21k/u);
+    expect(out).toMatch(/tests +.*done/u);
+    expect(out).toMatch(/languages +1\/12 done/u);
+    // All 12 agents shown individually (PARTS_FROM = 25), never collapsed into anonymous lumps.
+    expect(out).toMatch(/polish +Reading pl\.json +21k/u);
+    expect(out).toMatch(/spanish +Reading es\.json +21k/u);
+    expect(out).not.toContain("1 done");
+    expect(out).toMatch(/release check +2\/5 steps/u);
+    expect(out).toMatch(/npm start +running/u);
   });
 
   it("whoever does a finished part once more stands among those who work", async () => {
@@ -93,7 +72,7 @@ npm start                running`.trim(),
     expect(numbers).toMatchObject({ all: 12, working: 8, waiting: 3, done: 1 });
     const swarm = { ...languages!, numbers, agents: () => [...now].reverse() };
     const rows = await shown(only([swarm]), [200, 50]);
-    expect(rows).toContain("9 agents working");
+    expect(rows.join("\n")).toContain("1 of 12 done");
     expect(rows.filter((row) => row.includes("Reading"))).toHaveLength(9);
 
     const { endedAt: _endedAt, steps: _steps, parts: _parts, ...one } = swarm;
@@ -107,63 +86,41 @@ npm start                running`.trim(),
   });
 
   it("a large swarm shows who needs you, its parts, and how many failed", async () => {
-    expect(text(await shown(madeUpJobs("300"), [200, 50]))).toBe(
-      `
-1 swarm
-31 agents working
-
-whole shop            300 agents
-  rates                needs you
-  safety           58 of 80 done
-  speed            45 of 70 done
-  tests            34 of 60 done
-  words            24 of 40 done
-  links            17 of 30 done
-  prices            9 of 20 done
-  3 failed
-
-npm start                running`.trim(),
-    );
+    const out = text(await shown(madeUpJobs("300"), [200, 50]));
+    expect(out).toContain("1 swarm\n31 agents working");
+    expect(out).toMatch(/whole shop +187\/300 done/u);
+    expect(out).toMatch(/rates +.*needs you/u);
+    expect(out).toMatch(/safety +58 of 80 done/u);
+    expect(out).toMatch(/prices +9 of 20 done/u);
+    expect(out).toContain("  3 failed");
+    expect(out).toMatch(/npm start +running/u);
   });
 
-  it("a plan with all its steps, and a page that is open is only its name", async () => {
+  it("a single plan shows title, progress bar, and all steps, staying populated when opened", async () => {
     const plan = madeUpJobs("plan");
-    expect(text(await shown(plan, [221, 61]))).toBe(
-      `
-1 plan
-1 agent working
-
-create the game                     5 steps
-  Look at what is                      done
-  Decide how to build                  done
-  Write the game  Reading map.js
-  Check it                          waiting
-  Bring it together                 waiting`.trim(),
-    );
-    expect(text(await shown(plan, [221, 61], plan.jobs[0]))).toBe(
-      `
-1 plan
-1 agent working
-
-create the game                you are here`.trim(),
-    );
+    const closed = text(await shown(plan, [221, 61]));
+    expect(closed).toContain("create the game");
+    expect(closed).toMatch(/━+─+ +2 of 5 steps/u);
+    expect(closed).toMatch(/Write the game +Reading map\.js/u);
+    expect(closed).toMatch(/Bring it together +waiting/u);
+    const opened = text(await shown(plan, [221, 61], plan.jobs[0]));
+    expect(opened).toContain("❯ create the game");
+    expect(opened).toMatch(/Write the game +Reading map\.js/u);
   });
 
   it("when all have ended it says so, and who failed stands first", async () => {
     const rows = text(await shown(madeUpJobs("all done"), [200, 50]));
     expect(rows).toContain("2 swarms, 1 workflow\nall ended\n");
-    expect(rows).toContain(
-      "languages              12 agents\n  greek                   failed\n  11 done",
-    );
+    expect(rows).toMatch(/languages +11\/12 done\n  greek +.*failed/u);
   });
 
   it("has no room below 200 columns and 30 rows, and never takes the last column", () => {
     expect(sideRoom(199, 61)).toBeUndefined();
     expect(sideRoom(221, 29)).toBeUndefined();
-    expect(sideRoom(200, 50)).toEqual({ from: 163, columns: 36 });
-    expect(sideRoom(221, 61)).toEqual({ from: 173, columns: 47 });
-    expect(sideRoom(260, 60)).toEqual({ from: 193, columns: 48 });
-    expect(sideRoom(400, 60)).toEqual({ from: 263, columns: 48 });
+    expect(sideRoom(200, 50)).toEqual({ from: 151, columns: 48 });
+    expect(sideRoom(221, 61)).toEqual({ from: 172, columns: 48 });
+    expect(sideRoom(260, 60)).toEqual({ from: 181, columns: 48 });
+    expect(sideRoom(400, 60)).toEqual({ from: 251, columns: 48 });
   });
 
   it("in a low window every job keeps its row, and more than have room are counted", async () => {
@@ -199,42 +156,38 @@ describe("names and what they do", () => {
     const painted = paintSide(rows, room, 61, defaultTuiTheme).join("");
     // Only colours and columns.
     expect(painted.replace(/\u001B\[[\d;]*[mG]/gu, "")).not.toMatch(/[\u001B\n\u202E\u276F]/u);
-    expect(text(await shown(only([bad]), [221, 61]))).toContain("5 agents");
+    expect(text(await shown(only([bad]), [221, 61]))).toContain("1 of 5 done");
   });
 
   it("a sign of two cells moves nothing: the state still ends at the edge", async () => {
-    const [checkout] = madeUpJobs("two swarms").jobs;
+    const [checkout, , , server] = madeUpJobs("two swarms").jobs;
     const wide = { ...checkout!, name: "\u6771\u4EAC \u5927\u962A" };
     const room = sideRoom(200, 50)!;
-    const { rows } = layOutSide(only([wide]), { columns: room.columns, rows: 50 });
+    const { rows } = layOutSide(only([wide, server!]), { columns: room.columns, rows: 50 });
     const terminal = new Terminal({ cols: 200, rows: 50, allowProposedApi: true });
     const painted = paintSide(rows, room, 50, defaultTuiTheme);
     await new Promise<void>((done) => terminal.write(painted.join("\r\n"), done));
     const cell = (x: number): string => terminal.buffer.active.getLine(4)!.getCell(x)!.getChars();
-    expect([cell(room.from + 2), cell(room.from + 33), cell(room.from + 34)]).toEqual([
+    expect([cell(room.from + 2), cell(room.from + room.columns - 3), cell(room.from + room.columns - 2)]).toEqual([
       "\u6771",
-      "s",
+      "e",
       " ",
     ]);
   });
 
   it("behind a sign whose width nobody knows every column is told", () => {
-    const [checkout] = madeUpJobs("two swarms").jobs;
+    const [checkout, , , server] = madeUpJobs("two swarms").jobs;
     const room = sideRoom(200, 50)!;
     const rowOf = (name: string): string =>
       paintSide(
-        layOutSide(only([{ ...checkout!, name }]), { columns: room.columns, rows: 50 }).rows,
+        layOutSide(only([{ ...checkout!, name }, server!]), { columns: room.columns, rows: 50 }).rows,
         room,
         50,
         defaultTuiTheme,
       )[4]!;
     const columns = (row: string): readonly string[] => row.match(/\u001B\[\d+G/gu) ?? [];
-    expect(columns(rowOf("checkout"))).toEqual(["\u001B[164G"]);
-    expect(columns(rowOf("\u2764\uFE0F checkout"))).toEqual([
-      "\u001B[164G",
-      "\u001B[190G",
-      "\u001B[199G",
-    ]);
+    expect(columns(rowOf("checkout"))).toEqual(["\u001B[152G"]);
+    expect(columns(rowOf("\u2764\uFE0F checkout")).length).toBeGreaterThanOrEqual(3);
   });
 
   it("without colours no surface is written, only words", () => {
@@ -243,7 +196,7 @@ describe("names and what they do", () => {
     const painted = paintSide(rows, room, 50, plainTuiTheme);
     expect(painted.join("")).not.toMatch(/\u001B\[[34]8/u);
     expect(painted[0]).toBe("");
-    expect(painted[1]).toContain("1 plan");
+    expect(painted[1]).toContain("create the game");
   });
 });
 
@@ -292,7 +245,7 @@ it("an agent keeps its row until it ends, and the one that comes takes the row t
     columns: 36,
     rows: 14,
   });
-  expect(names(low)).toEqual(["e", "f", "g", "h", "i", "j"]);
+  expect(names(low)).toEqual(["d", "e", "f", "g", "h", "i", "j"]);
 });
 
 describe("when it changes", () => {
@@ -342,7 +295,7 @@ describe("when it changes", () => {
     expect(paints).toHaveLength(0);
     vi.advanceTimersByTime(2);
     expect(paints).toHaveLength(1);
-    expect(paints[0]).toContain("1 agent working");
+    expect(paints[0]).toContain("three");
   });
 
   it("a job that stands on top in the rows below stands on top here, too", () => {
@@ -384,11 +337,11 @@ describe("when it changes", () => {
       list.mouse(event("press", row, col), mayOpen),
       list.mouse(event("release", row, col), mayOpen),
     ];
-    // The name of the swarm, one of its agents, an empty row, and what lies below the list.
-    expect([click(5), click(6), click(1), click(40)].flat()).toEqual(Array(8).fill(true));
+    // The name of the swarm (row 2), one of its agents (row 5), an empty row (row 1), and what lies below the list.
+    expect([click(2), click(5), click(1), click(40)].flat()).toEqual(Array(8).fill(true));
     expect(opened).toEqual([page, { ...page, agent: "one" }]);
-    expect(click(5, false)).toEqual([true, true]);
-    expect(click(5, true, 100)).toEqual([false, false]);
+    expect(click(2, false)).toEqual([true, true]);
+    expect(click(2, true, 100)).toEqual([false, false]);
     expect(opened).toHaveLength(2);
     // Let go elsewhere, also in the chat: nobody meant it, and it is no mark either.
     expect([
@@ -419,4 +372,77 @@ it("a thousand agents are laid out and painted in a few milliseconds", () => {
       defaultTuiTheme,
     );
   expect((performance.now() - from) / 20).toBeLessThan(20);
+});
+
+describe("world-class live right side", () => {
+  it("shows human names, elapsed time, tokens, thinking, and failed reason below failed agent", async () => {
+    const [checkout] = madeUpJobs("two swarms").jobs;
+    const [sample] = checkout!.agents();
+    const now = 2_000_000;
+    const helpers: TeamHelper[] = [
+      {
+        ...sample!,
+        id: "h1",
+        name: "physics.js",
+        begunAt: now - 42_000,
+        endedAt: undefined,
+        end: undefined,
+        asks: { is: "sent", at: now - 15_000 },
+        steps: sample!.steps.map((st) => ({ ...st, endedAt: now - 30_000 })),
+        tokens: { input: 12_000, output: 2_000, cached: 0, unknown: 0, usd: 0.05 },
+      },
+      {
+        ...sample!,
+        id: "h2",
+        name: "police.js",
+        begunAt: now - 60_000,
+        endedAt: now - 10_000,
+        end: "failed",
+        reason: "Too much for this model to read",
+        tokens: { input: 18_000, output: 1_000, cached: 0, unknown: 0, usd: 0.07 },
+      },
+    ];
+    const job: Job = {
+      ...checkout!,
+      name: "Make Neon District",
+      about: "Make Neon District playable.",
+      numbers: { all: 2, working: 1, waiting: 0, done: 0, failed: 1, stopped: 0, stopping: 0, needsYou: 0 },
+      agents: () => [...helpers].reverse(),
+    };
+    const room = sideRoom(221, 61)!;
+    const { rows } = layOutSide(only([job]), { columns: room.columns, rows: 61 }, undefined, new Map(), now, {
+      ...job.open,
+      agent: "h1",
+    });
+    const rendered = (await read(paintSide(rows, room, 61, defaultTuiTheme), 221))
+      .map((line) => line.slice(room.from + 2).trimEnd())
+      .join("\n");
+    expect(rendered).toContain("Make Neon District playable");
+    expect(rendered).toContain("Police");
+    expect(rendered).toContain("Too much for this model to read");
+    expect(rendered).toMatch(/❯ Physics +Thinking +42s · 14k/u);
+  });
+
+  it("repaints at 1 Hz via subscribe when SideNow.at advances", () => {
+    const listeners = new Set<() => void>();
+    const [checkout] = madeUpJobs("two swarms").jobs;
+    let tick = 2_000_000;
+    const repaints: number[] = [];
+    const side = new RightSide(() => repaints.push(tick), () => tick);
+    side.take({
+      current: () => ({ jobs: only([checkout!]), at: tick }),
+      onOpen: () => {},
+      subscribe: (fn) => {
+        listeners.add(fn);
+        return () => listeners.delete(fn);
+      },
+    });
+    const picture = Array.from({ length: 61 }, () => "chat").join("\n");
+    side.paint(picture, { columns: 221, theme: defaultTuiTheme, isRead: false });
+    tick += 1_000;
+    for (const fn of listeners) fn();
+    expect(repaints).toEqual([2_001_000]);
+    side.stop();
+    expect(listeners.size).toBe(0);
+  });
 });

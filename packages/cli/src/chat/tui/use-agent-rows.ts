@@ -78,7 +78,13 @@ export interface AgentRowsHandle {
   /** Rows to keep below the box now; 0 while there are none. */
   readonly height: number;
   readonly hasRightSide: boolean;
+  /** True when the right-side panel actually owns display on a wide window (below-box height is 0). */
+  readonly sideOwnsRows: boolean;
+  /** Called by RightSide when a full-width screen takes over or releases the right columns. */
+  readonly setSideDrawn: (drawn: boolean) => void;
   readonly marked: string | undefined;
+  /** The JobPage currently marked by keyboard focus (highlighted in the right side when sideOwnsRows is true). */
+  readonly markedOpens: JobPage | undefined;
   /** At the right end of the box: `Down: open one`. */
   readonly says: string | undefined;
   /** In the empty box while a row is marked. */
@@ -170,7 +176,9 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
       : wanted !== undefined && !("task" in wanted) && wanted.board === board.startedAt
         ? wanted
         : group;
-  const hasRightSide = isOwnScreen && !isRead && sideRoom(columns, rows) !== undefined;
+  const canShowRightSide = isOwnScreen && !isRead && sideRoom(columns, rows) !== undefined;
+  const [sideDrawn, setSideDrawn] = useState(true);
+  const hasRightSide = canShowRightSide && sideDrawn;
   const most = rowsKept(rows, isOwnScreen);
   let isChanged = store.resize({ most, hasRightSide, opened });
 
@@ -192,6 +200,7 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
   });
 
   const isThere = useSyncExternalStore(store.subscribe, store.isThere);
+  const dynamicHeight = useSyncExternalStore(store.subscribe, store.height);
   const isRunning = useSyncExternalStore(store.subscribe, store.isRunning);
   useEffect(
     () =>
@@ -257,8 +266,8 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
     store.mark(id !== undefined);
     paintMark(id);
   };
-  const height = isThere ? most : 0;
-  const hasKeys = height > 0 && !isCovered && board === undefined;
+  const height = isThere && !hasRightSide ? dynamicHeight : 0;
+  const hasKeys = isThere && !isCovered && board === undefined;
   if (!hasKeys && marked !== undefined) setMark(undefined);
   const keysAreHere = useRef(hasKeys);
   keysAreHere.current = hasKeys;
@@ -270,6 +279,10 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
     return now.find((row) => row.id === id) ?? now[Math.min(place.current, now.length - 1)];
   };
   const markedId = useSyncExternalStore(store.subscribe, () => markedRow()?.id);
+  const markedOpens = useSyncExternalStore(store.subscribe, () => {
+    const opens = markedRow()?.opens;
+    return opens === undefined || opens === "all" ? undefined : opens;
+  });
   const does = useRef<RowsDo>({ open: () => undefined, below: () => undefined });
 
   const isPlain = ({ ctrl, meta, shift }: RowKey): boolean =>
@@ -377,7 +390,7 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
   }, [store]);
 
   const says = useSyncExternalStore(store.subscribe, () =>
-    store.rows().length === 0 ? undefined : boxSays(store.rows()),
+    store.rows().length === 0 ? undefined : boxSays(store.rows(), hasRightSide),
   );
   const saysOfMarked = useSyncExternalStore(store.subscribe, () => {
     const row = markedRow();
@@ -387,9 +400,12 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
     ...handle,
     below: store,
     height,
-    hasRightSide,
+    hasRightSide: canShowRightSide,
+    sideOwnsRows: hasRightSide,
+    setSideDrawn,
     hadMark,
     marked: hasKeys ? markedId : undefined,
+    markedOpens: hasKeys ? markedOpens : undefined,
     says: hasKeys ? says : undefined,
     saysOfMarked: hasKeys ? saysOfMarked : undefined,
     does,

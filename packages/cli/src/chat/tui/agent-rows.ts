@@ -26,11 +26,54 @@ import {
 } from "./agent-groups.js";
 import { FROM_COLUMNS, FROM_ROWS, insideMargins, withoutMark } from "./page.js";
 import { cells, fit, type Row, type Tone } from "./team-cells.js";
-import { longWaitOf, timeOfHelper, type TeamHelper, waitWords } from "./team-rows.js";
+import { countedTokens, longWaitOf, timeOfHelper, type TeamHelper, waitWords } from "./team-rows.js";
 import type { At } from "./team-table.js";
 import { countOf, plainNumber, teamClock } from "./team-words.js";
 
-/** How many rows are kept below the box: always the same number in one window, so that the box stands still. */
+/** File stems that say nothing of what an agent is for. */
+const NO_SUBJECT =
+  /^(?:app|config|constants|helpers?|index|init|lib|main|mod|page|readme|route|styles?|test|types?|utils?)$/iu;
+
+/** Bare code filename pattern (`physics.js`, `src/vehicle-dynamics.ts`, `src/auth/index.ts`). */
+const CODE_FILE =
+  /^(?:.*[\\/])?([\p{L}\p{N}_-]+)(?:\.(?:test|spec|d))?\.(?:[jt]sx?|mjs|cjs|py|rs|go|rb|css|scss|html|json|yaml|yml|md|sh|sql|java|cpp|c|h|swift|kt)$/iu;
+
+/** Human role name for an agent: turns bare filenames like `physics.js` into `Physics`, leaves non-filenames as they are. */
+export function humanAgentName(name: string): string {
+  const trimmed = name.trim();
+  if (!CODE_FILE.test(trimmed)) return name;
+  const parts = trimmed.split(/[\\/]/u).filter((part) => part !== "" && part !== "." && part !== "..");
+  if (parts.length === 0) return name;
+  const raw = parts.at(-1)!.replace(/(?:\.(?:test|spec|d))?\.[a-z][a-z0-9]{0,7}$/iu, "");
+  const tidy = (value: string): string =>
+    value.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").replace(/[-_.]+/gu, " ").trim();
+  let words = tidy(raw);
+  if ((!/\p{L}{2}/u.test(words) || NO_SUBJECT.test(words)) && parts.length > 1) {
+    words = tidy(parts.at(-2)!);
+  }
+  if (!/\p{L}{2}/u.test(words) || NO_SUBJECT.test(words)) return name;
+  if (/^[A-Z0-9]{2,6}$/u.test(words)) return words;
+  const lower = words.toLowerCase();
+  return `${lower.charAt(0).toUpperCase()}${lower.slice(1)}`;
+}
+
+/** Token usage of one agent when known (`14k`, `≥ 33k`), undefined before the first usage report. */
+export function helperTokens(helper: TeamHelper): string | undefined {
+  if (helper.tokens === undefined || helper.tokens.input + helper.tokens.output <= 0) return undefined;
+  const cut = helper.end === "stopped" || helper.end === "no end";
+  return countedTokens(helper.tokens, cut);
+}
+
+/** Elapsed working time of one agent when at least 1s has passed (`18s`, `1m 12s`). */
+export function helperElapsed(helper: TeamHelper, now?: number): string | undefined {
+  if (helper.begunAt === undefined) return undefined;
+  const end = helper.endedAt ?? now;
+  if (end === undefined) return undefined;
+  const ms = Math.max(0, end - helper.begunAt);
+  return ms >= 1_000 ? teamClock(ms) : undefined;
+}
+
+/** Maximum rows allowed below the box for a window of this height. */
 export function rowsKept(rows: number, isOwnScreen: boolean): number {
   if (rows < FROM_ROWS.twoRows) return 0;
   // What the terminal itself scrolls has no room that can be kept.
@@ -38,6 +81,22 @@ export function rowsKept(rows: number, isOwnScreen: boolean): number {
   if (rows >= FROM_ROWS.full) return 6;
   if (rows >= FROM_ROWS.airy) return 5;
   return rows >= FROM_ROWS.medium ? 3 : 1;
+}
+
+/** Exact rows these jobs need below the box (capped at `most`), so unused padding rows never float the composer. */
+export function rowsWanted(jobs: readonly Job[], most: number): number {
+  if (most <= 0 || jobs.length === 0) return 0;
+  if (most === 1) return 1;
+  const needed = jobs.reduce(
+    (sum, job) =>
+      sum +
+      1 +
+      (isAlone(job) || !goesOn(job)
+        ? 0
+        : (job.steps?.length ?? job.parts?.length ?? job.numbers.all)),
+    0,
+  );
+  return Math.min(most, needed);
 }
 
 /** The list of all agents beside the chat, in a wide window. `isIn`: it is drawn; until then the rows name who works at every width. */
@@ -395,7 +454,10 @@ function doesOf(
     const helper = firstIs(job, "needs you");
     if (helper !== undefined)
       return {
-        does: needsWords(kind === "agent" ? "" : safe(helper.name), safe(agentNow(helper) ?? "")),
+        does: needsWords(
+          kind === "agent" ? "" : safe(humanAgentName(helper.name)),
+          safe(agentNow(helper) ?? ""),
+        ),
       };
   }
   if (kind === "agent") {
@@ -406,7 +468,7 @@ function doesOf(
   const step =
     hasBelow || isHere || job.now === undefined
       ? undefined
-      : whoDoes(safe(job.now.who), safe(job.now.does));
+      : whoDoes(safe(humanAgentName(job.now.who)), safe(job.now.does));
   if (again !== "")
     return { does: [...(step ?? [safe(about)]).map((words) => `${again}, ${words}`), again] };
   if (step !== undefined) return { does: step };
@@ -424,7 +486,7 @@ function needsWords(who: string, what: string): readonly string[] {
 
 function endedAs({ kind, numbers, outcome }: Job): readonly string[] {
   if (outcome === undefined) return [];
-  const [who, says] = [safe(outcome.who), safe(outcome.says)];
+  const [who, says] = [safe(humanAgentName(outcome.who)), safe(outcome.says)];
   // Its name stands in front already, and that it failed beside it.
   if (kind === "agent") return forms(says);
   if (numbers.failed > 0)
@@ -434,24 +496,51 @@ function endedAs({ kind, numbers, outcome }: Job): readonly string[] {
   return forms(`${who}: ${says}`);
 }
 
-/** What an agent does, for whom it waits, what it found or why it failed. */
-function agentDoes(helper: TeamHelper, now: number): readonly string[] {
+/** After this long without a sign from a working agent, say how long it has been quiet. */
+const NO_WORD_MS = 180_000;
+
+/** When the agent's current step or post-step wait began, for showing a live age in the right side. */
+export function agentSince(helper: TeamHelper): number | undefined {
+  if (helper.end !== undefined) return undefined;
+  const last = helper.steps.at(-1);
+  if (last !== undefined) return last.endedAt ?? last.at;
+  return helper.asks?.at ?? helper.begunAt;
+}
+
+/** What an agent does, just did, waits for, found, or why it failed. Shared by the right side and rows below. */
+export function agentDoes(helper: TeamHelper, now?: number): readonly string[] {
   const state = agentStateOf(helper);
   if (state === "failed" || state === "stopped")
     return forms(capital(safe(helper.reason ?? helper.sentence ?? "")));
-  if (state === "done") return forms(safe(helper.sentence ?? ""));
-  const wait = longWaitOf(helper, now);
-  if (wait !== undefined) return [capital(waitWords(wait))];
+  if (state === "done") {
+    if (helper.changed.size === 1) {
+      const [file] = helper.changed;
+      return forms(safe(`Wrote ${withoutFolders(file!)}`));
+    }
+    if (helper.changed.size > 1) return [`Wrote ${plainNumber(helper.changed.size)} files`];
+    return forms(safe(helper.sentence ?? ""));
+  }
   const does = agentNow(helper);
   if (does !== undefined) return forms(safe(does));
   if (state === "waiting") return [helper.queued === true ? "For its turn" : "For its own agents"];
-  // Between two steps the model is asked what comes next.
+  if (now !== undefined) {
+    const wait = longWaitOf(helper, now);
+    if (wait !== undefined) return [capital(waitWords(wait))];
+    const silent = now - (helper.asks?.at ?? helper.heardAt);
+    if (silent >= NO_WORD_MS) return [`No word for ${teamClock(silent)}`];
+  }
+  // An open model request is actively thinking: never look stuck on a finished step from 40s ago.
+  if (helper.asks?.is === "sent") return ["Thinking"];
   const last = helper.steps.at(-1);
-  if (last === undefined) return ["Begins"];
-  const { did, subject } = last.words;
-  return forms(
-    safe(`${capital(did)}${did === "searched" && subject !== "" ? " for" : ""} ${subject}`),
-  );
+  if (last !== undefined) {
+    const { did, subject } = last.words;
+    return forms(
+      safe(`${capital(did)}${did === "searched" && subject !== "" ? " for" : ""} ${subject}`),
+    );
+  }
+  const task = safe(helper.task).split(/[.;!?](?:\s|$)/u, 1)[0]?.trim() ?? "";
+  if (task !== "") return forms(task);
+  return ["Starting"];
 }
 const capital = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
@@ -461,7 +550,7 @@ function agentRow(job: Job, helper: TeamHelper, now: number): AgentRow {
   return {
     id: `${job.id}#${helper.id}`,
     opens: "task" in open ? open : { ...open, agent: helper.id },
-    name: safe(helper.name),
+    name: safe(humanAgentName(helper.name)),
     isBelow: true,
     needsYou: is === "needs you",
     state: { is, words: is },
@@ -571,7 +660,7 @@ export function inRoom(texts: readonly string[], room: number): string {
     .replace(/[,:;·]$/u, "");
 }
 /** What stands before a word that went. */
-const LOOSE_END = /(?:\s(?:a|an|and|as|at|by|for|from|in|into|of|on|or|that|the|to|with))+$/iu;
+const LOOSE_END = /(?:\s(?:a|an|and|are|as|at|be|by|for|from|has|have|in|into|is|of|on|or|that|the|to|was|were|which|with))+$/iu;
 
 /** Of the job itself less than this says nothing. */
 const LEAST_ABOUT = 16;
@@ -657,9 +746,13 @@ export function laidRow(pieces: readonly At[]): Row {
 // ---- What the message box and the live row say
 
 /** At the right end of the box. */
-export function boxSays(rows: readonly AgentRow[]): string {
+export function boxSays(rows: readonly AgentRow[], hasRightSide = false): string {
   const needs = whoNeedsYou(rows);
-  return needs === undefined ? "Down: open one" : `${needs.name} needs you · Down`;
+  return needs === undefined
+    ? hasRightSide
+      ? "Down: agents"
+      : "Down: open one"
+    : `${needs.name} needs you · Down`;
 }
 
 /** The agent before its job: the row that Down marks. */
@@ -676,39 +769,23 @@ export function boxSaysOfMarked(row: AgentRow): string {
   return `${does} · Esc: back to writing`;
 }
 
-/** How long it takes and which keys stop it: ` · 1m 12s · Esc asks, then stops`. */
-const BEHIND_LIVE = 30;
-/** The live row while agents of the message work: `The swarm checkout is working · 1 of 5 done`. Undefined once all have ended. */
+/** The live row while agents of the message work. The side panel or rows below carry the name and counts. */
 export function liveWords(
   jobs: readonly Job[],
-  now: number,
-  columns = Infinity,
+  _now: number,
+  _columns = Infinity,
 ): string | undefined {
   const isAtWork = ({ numbers }: Job): boolean =>
     numbers.needsYou + numbers.working + numbers.stopping > 0;
-  const [only, ...others] = jobs.filter((job) => goesOn(job) && isAtWork(job));
-  if (only === undefined) {
+  const active = jobs.filter((job) => goesOn(job) && isAtWork(job));
+  if (active.length === 0) {
     const waiting = jobs.reduce((sum, { numbers }) => sum + numbers.waiting, 0);
     return waiting === 0
       ? undefined
       : `${countOf(waiting, "agent")} ${waiting === 1 ? "waits for its" : "wait for their"} turn`;
   }
-  if (others.length > 0) {
-    const all = [only, ...others];
-    const kinds = new Set(all.map(({ kind }) => kind));
-    return `${countOf(all.length, kinds.size === 1 ? only.kind : "job")} are working`;
+  if (active.length === 1 && active[0]!.kind === "agent") {
+    return `${safe(humanAgentName(active[0]!.name))} is working`;
   }
-  const name = safe(only.name);
-  if (only.kind === "agent") return `${name} is working`;
-  const { done, rest } = jobFar(only, now);
-  const title = name.includes(" ") ? `“${name}”` : name;
-  const far = `${done ?? ""} ${rest}`;
-  // The numbers stay whole in a narrow window: there the name goes, it stands in the row below.
-  const room = insideMargins(columns) - BEHIND_LIVE;
-  const texts = [
-    `The ${only.kind} ${title} is working · ${far}`,
-    `The ${only.kind} is working · ${far}`,
-    `${jobStateWords(only, true).words} · ${far}`,
-  ];
-  return texts.find((text) => cells(text) <= room) ?? texts.at(-1);
+  return "Waiting for the agents";
 }

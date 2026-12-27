@@ -6,7 +6,7 @@
  * The box moves up once, when the first job has lived a second, and never while words stand in it or right after a key. The rows go in the
  * picture in which a message goes out that was begun after everything had ended.
  */
-import { chooseRows, type AgentRow, type HeldRows, type RowsAsked } from "./agent-rows.js";
+import { chooseRows, rowsWanted, type AgentRow, type HeldRows, type RowsAsked } from "./agent-rows.js";
 import { type Job, type JobsNow, sumOf } from "./agent-groups.js";
 
 /** Numbers, words and times change together, this often. */
@@ -47,6 +47,7 @@ export class RowsBelow {
   #at = 0;
   #rows: readonly AgentRow[] = NO_ROWS;
   #held: HeldRows = NOBODY;
+  #height = 0;
   #window: RowsWindow = { most: 0, hasRightSide: false, opened: undefined };
   #isThere = false;
   #cards = 0;
@@ -81,6 +82,8 @@ export class RowsBelow {
   /** The moment of the picture: times are counted to it. */
   readonly at = (): number => this.#at;
   readonly isThere = (): boolean => this.#isThere;
+  /** Exact number of rows to allocate below the message box (0 while hidden or while the right side owns the list). */
+  readonly height = (): number => (this.#isThere ? this.#height : 0);
   /** The jobs that stand on top because somebody in them needs you: every list of jobs has this order. */
   readonly onTop = (): readonly string[] => this.#onTop;
   /** The page that stands in the place of the chat. */
@@ -258,16 +261,23 @@ export class RowsBelow {
     if (!this.#isThere) {
       if (this.#rows.length > 0) this.#rows = NO_ROWS;
       this.#held = NOBODY;
+      this.#height = 0;
       return;
     }
+    const jobs = this.#inOrder();
+    const wanted = this.#window.hasRightSide
+      ? this.#window.most
+      : rowsWanted(jobs, this.#window.most);
     const { rows, held } = chooseRows({
-      jobs: this.#inOrder(),
+      jobs,
       ...this.#window,
+      most: wanted,
       now: this.#at,
       before: this.#held,
     });
     this.#held = held;
     this.#rows = rows;
+    this.#height = this.#window.hasRightSide ? 0 : Math.min(this.#window.most, Math.max(this.#height, rows.length));
   }
 
   /** In the order they began; a job in which somebody needs you goes to the top, but never under a hand or a mark. */

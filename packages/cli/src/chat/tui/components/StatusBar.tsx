@@ -116,8 +116,9 @@ export function modelOnScreen(status: Pick<TuiStatus, "model" | "keylessFallback
 /** Keep workspace identity readable without letting an absolute home path consume the HUD. */
 export function shortWorkspacePath(workspacePath: string, home = process.env.HOME): string {
   const normalized = workspacePath.replaceAll("\\", "/").replace(/\/+$/, "") || "/";
-  const shortened = home !== undefined && home.length > 0 && (normalized === home || normalized.startsWith(`${home}/`))
-    ? `~${normalized.slice(home.length)}`
+  const cleanHome = home === undefined ? "" : home.replaceAll("\\", "/").replace(/\/+$/, "");
+  const shortened = cleanHome.length > 0 && (normalized === cleanHome || normalized.startsWith(`${cleanHome}/`))
+    ? `~${normalized.slice(cleanHome.length)}`
     : normalized;
   return nameOnScreen(shortened.length <= 28 ? shortened : `…${shortened.slice(-27)}`);
 }

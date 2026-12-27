@@ -534,7 +534,7 @@ const BottomRows = memo(function BottomRows({
   readonly draftStore: { readonly subscribe: (listener: () => void) => () => void; readonly hasNonWhitespace: () => boolean };
   readonly offersList: boolean;
 }) {
-  const hasDraft = useSyncExternalStore(draftStore.subscribe, draftStore.hasNonWhitespace), running = useBottomRunning({ tray, scheduled, broken, boards, below, cardShown });
+  const hasDraft = useSyncExternalStore(draftStore.subscribe, draftStore.hasNonWhitespace), running = useBottomRunning({ tray, scheduled, broken, boards, below, cardShown, hasRightSide: rest.hasRightSide });
   return <StatusBar {...rest} running={running} more={offersList && !hasDraft} opens={hasDraft ? undefined : opens} />;
 });
 
@@ -3328,6 +3328,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   /** How high the message box is, as long as it has the keys: on a page it stays as high. */
   const boxInChat = useRef<DOMElement | null>(null), boxHeight = useRef(4);
   useEffect(() => { const high = boxInChat.current?.yogaNode?.getComputedHeight(); if (high !== undefined && high > 0 && !/^[/@]/u.test(composerDraft.read())) boxHeight.current = high; });
+  const sideAgentRef = useRef<{ readonly below: { readonly subscribe: (listener: () => void) => () => void }; readonly setSideDrawn: (drawn: boolean) => void } | undefined>(undefined);
+  const sideSubscribe = useCallback((listener: () => void) => sideAgentRef.current?.below.subscribe(listener) ?? (() => {}), []);
+  const sideOnDrawn = useCallback((drawn: boolean) => { sideAgentRef.current?.setSideDrawn(drawn); }, []);
   const fsTranscript = useFullscreenTranscript({
     enabled: fullscreen,
     messages: ownScreenMessages, // a note that is not drawn is no "older message"
@@ -3345,8 +3348,10 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     copySaid: (word) => { if (word.includes(" · ") && preferencesRef.current?.ownMarkingSaid !== true) persistPreference({ ownMarkingSaid: true }); },
     open: (address) => clicks.open(address), opensNow: () => !approvalShown, // while Omega asks, the mouse opens nothing
     rightSide: {
-      current: () => { if (!agentRows.below.isThere()) return undefined; const page = team.openPage(); return { jobs: agentRows.below.current(), onTop: agentRows.below.onTop(), open: page === "everything" ? undefined : page }; },
+      current: () => { if (!agentRows.below.isThere()) return undefined; const page = team.openPage(); return { jobs: agentRows.below.current(), onTop: agentRows.below.onTop(), open: page === "everything" ? undefined : page, at: agentRows.below.at(), marked: agentRows.markedOpens }; },
       onOpen: (page) => openJob(page),
+      subscribe: sideSubscribe,
+      onDrawn: sideOnDrawn,
     },
   });
   // Whatever comes meanwhile waits behind the search: a letter that was meant for it must never answer a question.
@@ -3481,6 +3486,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     isCovered: approvalShown || slashQuestion !== undefined || (overlayActive && !pageInPlace), board: pageInPlace ? team.board : undefined, isRead: accessProfileIsOn({ motion: motionLevel, theme: themeName, skin: skinName }),
   });
   rowsNow.current = agentRows.below;
+  sideAgentRef.current = agentRows;
   /** The question of Omega is drawn, where the message box was. */
   const cardIsDrawn = approvalShown && activeApproval !== undefined && keyQuestion.question === undefined;
   /** The messages that wait keep one row then, below it. */
@@ -7058,7 +7064,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       used: { tokens: state.status.usedTokens ?? 0, dollars: state.status.usedUsdIsPart === true ? undefined : state.status.usedUsd },
     });
   }, [tally, plan, teamOfRunNow, state.status.bgTasks, state.status.usedTokens, state.status.usedUsd, state.status.costUsd, state.status.costPriced, sessionCostBudgetUsd]);
-  const bottom = { tray: liveActivity.tray, scheduled: liveActivity.scheduled, broken: liveActivity.broken, boards: team.boards, below: agentRows.below, cardShown: approvalShown, onTick: liveActivity.handle.tick };
+  const bottom = { tray: liveActivity.tray, scheduled: liveActivity.scheduled, broken: liveActivity.broken, boards: team.boards, below: agentRows.below, cardShown: approvalShown, hasRightSide: agentRows.sideOwnsRows, onTick: liveActivity.handle.tick };
   // Beside a list there is room for them in a higher window. A question of Omega has the rows for itself; the bottom row goes on counting.
   const rowsBesideList = (listLeavesRoom || findIsOpen) && !isLowWindow(rows), rowsStand = agentRows.height > 0 && !approvalShown && (!overlayActive || pageInPlace || rowsBesideList);
   /** The rows of the agents, and from 30 rows on an empty one below them. */

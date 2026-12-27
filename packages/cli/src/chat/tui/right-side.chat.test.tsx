@@ -243,7 +243,7 @@ describe.each([
       expect(side.join("\n")).toContain(words);
     // The own message, the empty rows, the row about the lines below and the rows below the chat are among them.
     const all = here.map(({ text }) => text.map((row) => row.slice(0, from)).join("\n")).join("\n");
-    for (const words of ["Shift+Up: go to it", "under the chat"])
+    for (const words of ["You", "under the chat"])
       expect(all).toContain(words);
     expect(chat.pictures.length).toBeGreaterThan(10);
     for (const { text, grounds } of chat.pictures)
@@ -341,7 +341,7 @@ it("stays while a page stands in the place of the chat, says which job is open, 
   chat.draw("the page of checkout");
   const page = await chat.rest();
   expect(page.text[0]).toContain("the page of checkout");
-  expect(side(page)).toMatch(/ checkout +you are here\n\n +languages +12 agents\n/u);
+  expect(side(page)).toMatch(/❯ checkout +1\/5 done\n[\s\S]+languages +1\/12 done\n/u);
   const row = page.text.findIndex((one) => one.slice(from).includes("languages")) + 1;
   for (const kind of ["press", "release"] as const)
     expect(chat.api.now!.clicked({ kind, button: "left", col: from + 5, row })).toBe(true);
@@ -350,14 +350,14 @@ it("stays while a page stands in the place of the chat, says which job is open, 
   chat.api.now!.wheelBy(1);
   now = { jobs: madeUpJobs("plan") };
   chat.draw("the page of checkout");
-  await vi.waitFor(() => expect(side(chat.pictures.at(-1)!)).toContain("1 plan"), {
+  await vi.waitFor(() => expect(side(chat.pictures.at(-1)!)).toContain("create the game"), {
     timeout: 2_000,
   });
   // A page as wide as the window keeps its words, and the list comes back behind it.
   chat.draw("wide ".repeat(40));
-  expect(side(await chat.rest())).not.toContain("1 plan");
+  expect(side(await chat.rest())).not.toContain("create the game");
   chat.draw(undefined);
-  expect(side(await chat.rest())).toContain("1 plan");
+  expect(side(await chat.rest())).toContain("create the game");
 }, 30_000);
 
 it.each([
