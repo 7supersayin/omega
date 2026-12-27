@@ -5,11 +5,11 @@
 
 Use LangChain's tool catalog as Omega tools with an optional LangChain peer.
 
-Publication receipt: `@future-agi/omega-langchain-adapter@1.15.1` at `https://registry.npmjs.org/` (2026-12-27T15:21:05.069Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
+Publication receipt: `@future-agi/omega-langchain-adapter@1.15.2` at `https://registry.npmjs.org/` (2026-12-27T16:50:18.282Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
 
 ```sh
 npm config set @future-agi:registry https://registry.npmjs.org/
-npm install @future-agi/omega-langchain-adapter@1.15.1
+npm install @future-agi/omega-langchain-adapter@1.15.2
 ```
 
 ## Entry points

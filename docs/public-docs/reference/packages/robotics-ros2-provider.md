@@ -5,11 +5,11 @@
 
 ROS2-focused robotics provider adapter for Omega.
 
-Publication receipt: `@future-agi/omega-robotics-ros2-provider@1.15.1` at `https://registry.npmjs.org/` (2026-12-27T15:18:40.450Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
+Publication receipt: `@future-agi/omega-robotics-ros2-provider@1.15.2` at `https://registry.npmjs.org/` (2026-12-27T16:50:55.454Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
 
 ```sh
 npm config set @future-agi:registry https://registry.npmjs.org/
-npm install @future-agi/omega-robotics-ros2-provider@1.15.1
+npm install @future-agi/omega-robotics-ros2-provider@1.15.2
 ```
 
 ## Entry points
