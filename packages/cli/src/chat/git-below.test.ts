@@ -44,12 +44,13 @@ afterEach(() => {
 
 interface Where {
   readonly level?: "default" | "auto-edit";
+  readonly open?: string;
   readonly nobody?: true;
   readonly answers?: SessionToolApprovals;
 }
 async function said(
   command: string,
-  { level = "default", nobody, answers = new SessionToolApprovals() }: Where = {},
+  { level = "default", open = home, nobody, answers = new SessionToolApprovals() }: Where = {},
 ): Promise<{ readonly says: "runs" | "asks" | "refused"; readonly why?: string | undefined }> {
   const cards: ChatConfirmRequest[] = [];
   const approve = makeChatApproveTool(
@@ -68,7 +69,7 @@ async function said(
     } as never,
     nobody === undefined,
     createReadRootSandbox({
-      primaryRoot: home,
+      primaryRoot: open,
       policyOptions: { confineShell: "off", gitWork: true },
     }),
     false,
@@ -151,8 +152,83 @@ describe("git in a folder below the open one", () => {
       for (const level of ["default", "auto-edit"] as const) {
         const { says, why: because } = await said(where, { level });
         expect(says, `${level}: ${where}`).toBe("asks");
-        if (level === "default" && where.startsWith("cd code/shop &&")) expect(because).toContain(why);
+        if (level === "default" && where.startsWith("cd code/shop &&"))
+          expect(because).toContain(why);
       }
+  });
+  describe("a new file that holds secrets", () => {
+    const TAKES = [
+      "git add -A",
+      "git add .",
+      "git add -A && git commit -m x",
+      "git add pkg",
+      "git add pkg && git commit -m x",
+      'git add "$(ls)"',
+    ];
+    beforeEach(() => {
+      mkdirSync(path.join(shop, "pkg"));
+      writeFileSync(path.join(shop, "pkg", "prod.env"), "KEY=x\n");
+    });
+    it.each(TAKES)("%s asks and names it", { timeout: 60_000 }, async (line) => {
+      for (const where of [
+        `cd code/shop && ${line}`,
+        `(cd code/shop && ${line})`,
+        `cd code && cd shop; ${line}`,
+        `if cd code/shop; then ${line}; fi`,
+        `bash -c 'cd code/shop && ${line}'`,
+      ])
+        for (const level of ["default", "auto-edit"] as const) {
+          const { says, why } = await said(where, { level });
+          expect(says, `${level}: ${where}`).not.toBe("runs");
+          if (
+            says === "asks" &&
+            level === "default" &&
+            where.startsWith("cd code/shop &&") &&
+            !line.includes("$")
+          )
+            expect(why).toContain("this takes pkg/prod.env into git");
+        }
+    });
+    it("asks from the place itself, with -C, and for what lies in the index", {
+      timeout: 30_000,
+    }, async () => {
+      for (const line of [
+        "git -C code/shop add -A",
+        "git -C code/shop add pkg/prod.env",
+        "cd code/shop/pkg && git add .",
+        "pushd code/shop && git add -A",
+        'for d in code/shop; do git -C "$d" add -A; done',
+      ])
+        expect((await said(line)).says, line).not.toBe("runs");
+      git("add", "-A");
+      expect(await said("cd code/shop && git commit -m x")).toEqual({
+        says: "asks",
+        why: expect.stringContaining("this takes pkg/prod.env into git"),
+      });
+      git("commit", "-qm", "with it");
+      writeFileSync(path.join(shop, "pkg", "prod.env"), "KEY=y\n");
+      expect(await said("cd code/shop && git commit -am x")).toEqual({
+        says: "asks",
+        why: expect.stringContaining("your changes of pkg/prod.env along"),
+      });
+    });
+    it("asks nothing where git does not take it", { timeout: 30_000 }, async () => {
+      for (const line of [
+        "git add a.txt",
+        "git add src",
+        "git commit -am x",
+        "git add -u",
+        "git status",
+        "git checkout -b n",
+        "git stash list",
+      ])
+        expect((await said(`cd code/shop && ${line}`)).says, line).toBe("runs");
+      writeFileSync(path.join(shop, ".gitignore"), "*.env\n");
+      for (const line of ["git add -A", "git add . && git commit -m x", "git add pkg"]) {
+        expect((await said(`cd code/shop && ${line}`)).says, line).toBe("runs");
+        expect((await said(`(cd code/shop && ${line})`)).says, line).toBe("runs");
+      }
+    });
   });
   it("asks in every other way to get there", { timeout: 60_000 }, async () => {
     for (const line of [
@@ -175,9 +251,9 @@ describe("git in a folder below the open one", () => {
   });
   it("has nothing to say about a long message", () => {
     const line = "cd code/shop && git commit -am \"$(cat <<'EOF'\nlong message --amend\nEOF\n)\"";
-    expect(gitBelow(["bash", "-lc", line], home, home)).toEqual([]);
+    expect(gitBelow(["bash", "-lc", line], home, home, () => false)).toEqual([]);
     const log = "cd code/shop && GIT_PAGER=cat git log -S b --author=Dev";
-    expect(gitBelow(["bash", "-lc", log], home, home)).toEqual([]);
+    expect(gitBelow(["bash", "-lc", log], home, home, () => false)).toEqual([]);
   });
   it("asks each time, whatever was answered before", async () => {
     const answers = new SessionToolApprovals();
@@ -185,26 +261,12 @@ describe("git in a folder below the open one", () => {
     for (let time = 0; time < 2; time += 1)
       expect((await said(line, { answers })).says).toBe("asks");
   });
-  it("asks where the settings sign, and not where they say no", { timeout: 30_000 }, async () => {
-    const commit = "cd code/shop && git commit -am x";
+  it("asks nothing more where the settings switched signing on", { timeout: 30_000 }, async () => {
     git("config", "commit.gpgsign", "true");
-    expect(await said(commit)).toEqual({ says: "asks", why: expect.stringContaining("signs") });
-    expect((await said("cd code/shop && git add -A")).says).toBe("runs");
-    git("config", "commit.gpgsign", "false");
-    expect((await said(commit)).says).toBe("runs");
     git("config", "tag.gpgsign", "true");
-    expect((await said("cd code/shop && git tag v1")).says).toBe("asks");
-    expect((await said(commit)).says).toBe("runs");
-  });
-  it("asks where a new branch may switch signing on", { timeout: 30_000 }, async () => {
-    writeFileSync(path.join(home, "sign.conf"), "[commit]\n\tgpgsign = true\n");
-    writeFileSync(
-      path.join(home, ".gitconfig"),
-      `[includeIf "onbranch:n"]\n\tpath = ${path.join(home, "sign.conf")}\n`,
-    );
-    const line = "git checkout -b n && git commit -am x";
-    expect((await said(`cd code/shop && ${line}`)).says).toBe("asks");
-    expect((await said("cd code/shop && git commit -am x")).says).toBe("runs");
+    for (const line of ["git commit -am x", "git add -A && git commit -m x", "git tag v1"])
+      expect((await said(`cd code/shop && ${line}`)).says, line).toBe("runs");
+    expect((await said("cd code/shop && git commit -S -am x")).says).toBe("asks");
   });
   it("is as before where nobody can answer", { timeout: 30_000 }, async () => {
     for (const line of ["git commit --amend -m x", "git config user.name Bob"])

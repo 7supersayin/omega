@@ -4085,7 +4085,7 @@ import { comesFirst, openForNextRun } from "./opened-files.js";
 import { keptFamilies, UNTIL_CLOSED } from "./kept-families.js";
 import { withoutSearchPatterns } from "./search-patterns.js";
 import { withReplacedParts } from "./plain-command-line.js"; import { startsReplacingPush } from "./replacing-push.js";
-import { openFolder, type LineChange } from "./looking-commands.js";
+import { isSecretForGit, openFolder, type LineChange } from "./looking-commands.js";
 import { changesOfSearches, kindsOfLine, looksAndSendsNothing, outsideBehindCd, whyAlwaysAsked, whyAsked } from "./yes-kinds.js";
 import type { CardYes } from "./types.js"; import { cardOfOwnTool, type CardSources, withoutTyped } from "./own-tool-cards.js"; import { chatOutputColumns } from "./terminal-io.js"; import { inPieces, rowsInWords } from "./card-in-line-chat.js";
 import { isOpenFolder, isTextOfProgram, namesTheTop } from "./place-on-card.js";
@@ -4119,7 +4119,7 @@ function placeBehindCd(line: string, cwd: string | undefined, root: string | und
 /** What the git commands of a line say that work in another repository than the one of the open folder. */
 function besideTheFolder(request: ToolApprovalRequest, sandbox: LocalSandbox, root: string | undefined, line: string): { readonly says: readonly string[]; readonly line: string } | undefined {
   const spawn = root === undefined || !/\bgit\b/.test(line) ? undefined : sandboxSpawnForRequest(request, sandbox);
-  return spawn === undefined || root === undefined ? undefined : { says: gitBelow([spawn.command, ...(spawn.args ?? [])], root, path.resolve(root, spawn.cwd ?? ".")), line };
+  return spawn === undefined || root === undefined ? undefined : { says: gitBelow([spawn.command, ...(spawn.args ?? [])], root, path.resolve(root, spawn.cwd ?? "."), isSecretForGit), line };
 }
 
 /** What the card of an edit, a new file or a rename offers for the rest of the chat. */

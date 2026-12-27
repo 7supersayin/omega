@@ -727,7 +727,7 @@ const sourceOf = (step: Step, argv: readonly string[]): string =>
   (argv[2] ?? "").slice(...(step.source ?? [0, 0])).trim();
 
 /** The folder after `cd X`; undefined for another step, null when nobody can say where the line goes. */
-export function folderAfter(step: Step, dir: string, top: string): string | null | undefined {
+function folderAfter(step: Step, dir: string, top: string): string | null | undefined {
   const [command, ...more] = step.commands;
   const [cd, to, ...rest] = command!.words;
   if (cd?.text !== "cd") return undefined;
@@ -946,7 +946,7 @@ function askGit(
   return good.includes(asked.status ?? -1) ? asked.stdout : undefined;
 }
 
-export interface Setting {
+interface Setting {
   readonly key: string;
   readonly value: string;
   /** It stands in the repository, and not in the settings of the person or the computer. */
@@ -954,7 +954,7 @@ export interface Setting {
   /** It is one for this worktree alone. */
   readonly isOfWorktree: boolean;
 }
-export function settingsOf(root: string): readonly Setting[] | undefined {
+function settingsOf(root: string): readonly Setting[] | undefined {
   const said = ask(root, "config", "--list", "--show-scope", "-z");
   if (said === undefined) return undefined;
   const fields = said.split("\0");
@@ -1045,7 +1045,7 @@ function placesOf(act: GitAct, root: string): readonly string[] {
  * What a command takes along that holds secrets, by the names of the files. The protected ones are left out of a `git add`; the
  * others are files like any other for the chat, but whoever says yes should know that they go into git.
  */
-function secretsTaken(act: GitAct, secret: Protected, root: string): readonly string[] {
+export function secretsTaken(act: GitAct, secret: Protected, root: string): readonly string[] {
   const has = (...names: readonly string[]): boolean =>
     act.words.some(({ text }) => names.includes(text));
   const isAdd = act.name === "git add";
@@ -1075,7 +1075,7 @@ function ignoredTaken(act: GitAct, secret: Protected, root: string): readonly st
   );
 }
 /** What a commit takes that is not in the words: the secrets that lie in the index already, and a file its text comes from. */
-function secretsStaged(act: GitAct, secret: Protected, root: string): readonly string[] {
+export function secretsStaged(act: GitAct, secret: Protected, root: string): readonly string[] {
   const isClosed = (file: string): boolean =>
     secret.holds(file) || isSecret(path.join(root, file), secret, root);
   const texts = act.texts.flatMap((text) => {
@@ -1124,14 +1124,14 @@ function unseen(
   }
   return undefined;
 }
-const COULD_NOT_LOOK = "files that hold secrets, if there are some (Omega could not look),";
+export const COULD_NOT_LOOK = "files that hold secrets, if there are some (Omega could not look),";
 const LOOK_MS = 1_500;
 /** A name of the project in a sentence that the model reads: in quotes, on one line and never long, so that it stays a name. */
 const named = (name: string): string => {
   const plain = name.replace(/\p{C}/gu, "?").replaceAll('"', "'");
   return `"${plain.length > 120 ? `${plain.slice(0, 120)}...` : plain}"`;
 };
-const someOf = (files: readonly string[]): string =>
+export const someOf = (files: readonly string[]): string =>
   files.length > 3
     ? `${files.slice(0, 3).join(", ")} and ${files.length - 3} more`
     : files.join(", ");
@@ -1741,34 +1741,6 @@ function lookAt(
     says: [...(found.says ?? []), ...orders],
     ...(way === "aside" ? { aside: found.files } : {}),
   };
-}
-/** Settings with which git signs every commit or tag. */
-const SIGNS: Readonly<Record<string, RegExp>> = {
-  "git commit": /^commit\.gpgsign$/,
-  "git tag": /^tag\.(?:gpgsign|forcesignannotated)$/,
-};
-const IS_OFF = /^(?:false|no|off|0)$/i;
-/** Settings that git takes only on a branch of this name. */
-const ON_ONE_BRANCH = "includeif.onbranch:";
-/**
- * Whether git signs what one of the commands `names` makes, by its settings. Of each setting the last one counts. `isOnNewBranch`: the
- * line goes to another branch first, and nobody asked git what holds there.
- */
-export function signsBySetting(
-  names: readonly (string | undefined)[],
-  settings: readonly Setting[],
-  isOnNewBranch: boolean,
-): boolean {
-  const own = names.flatMap((name) => (name === undefined ? [] : (SIGNS[name] ?? [])));
-  if (own.length === 0) return false;
-  const last = new Map(settings.map(({ key, value }) => [key, value]));
-  return (
-    [...last].some(
-      ([key, value]) =>
-        !regExpTest(IS_OFF, value) && own.some((setting) => regExpTest(setting, key)),
-    ) ||
-    (isOnNewBranch && settings.some(({ key }) => key.startsWith(ON_ONE_BRANCH)))
-  );
 }
 /** `git mv a.txt sub`: what is moved, and the last word of it. `made`: folders that the line has made before. */
 function movesOf(
