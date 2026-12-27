@@ -115,8 +115,10 @@ function emphasized(ink: Ink, text: string): ReactNode {
 /** Code in a line. When it is the name of a file, blanks and all, the whole of it is the link. */
 function codeWord(ink: Ink, text: string): ReactNode {
   const web = ink.files === undefined ? undefined : webAddress(text);
-  const href = web?.text === text ? web.href : ink.files?.(text)?.href;
-  return href === undefined ? <CodeWord theme={ink.theme} on={ink.on} marks={ink.marks}>{bidiLtrText(text)}</CodeWord> : <Opens ink={ink} href={href}>{bidiLtrText(text)}</Opens>;
+  const found = web?.text === text ? undefined : ink.files?.(text);
+  const href = web?.text === text ? web.href : found?.href;
+  const shown = found?.href !== undefined && found.shown !== undefined ? found.shown : text;
+  return href === undefined ? <CodeWord theme={ink.theme} on={ink.on} marks={ink.marks}>{bidiLtrText(text)}</CodeWord> : <Opens ink={ink} href={href}>{bidiLtrText(shown)}</Opens>;
 }
 
 /** Parse one line of inline markdown into styled <Text> fragments (link/bold/italic/struck/code). */
@@ -133,7 +135,7 @@ function renderInline(ink: Ink, text: string): ReactNode {
     if (file !== undefined) {
       // A file on this computer: its name stands there, not the label, which can say anything. It is a link when it is there.
       const found = files?.(file);
-      const shown = bidiLtrText(found !== undefined && found.href === undefined ? found.full : file);
+      const shown = bidiLtrText(found === undefined ? file : found.href === undefined ? found.full : (found.shown ?? file));
       parts.push(found === undefined ? <Fragment key={parts.length}>{plainWords(ink, shown)}</Fragment> : <Opens key={parts.length} ink={ink} href={found.href}>{shown}</Opens>);
     } else if (m[1] !== undefined && m[2] !== undefined) {
       // http/https labels carry an OSC-8 hyperlink (clickable in supporting terminals; the sequence is zero-width elsewhere). The bare

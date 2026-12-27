@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 
-const COLD_IMPORT_BUDGET_MS = 60_000;
+const COLD_IMPORT_BUDGET_MS = 90_000;
 
 describe("Markdown and DiffLines truecolor craft", () => {
   const prevForceColor = process.env.FORCE_COLOR;
@@ -81,5 +81,19 @@ describe("Markdown and DiffLines truecolor craft", () => {
     expect(diffFrame).toContain("38;2;143;201;163");
     expect(diffFrame).toContain("38;2;231;154;156");
     diffView.unmount();
+
+    // 4. EndRow: embedded OSC-8 clickable filenames paint in omega blue (#b8c5e2 = 184;197;226) with intact OSC-8 hyperlink
+    const { EndRow } = await import("./EndRow.js");
+    const end = render(
+      React.createElement(EndRow, {
+        theme,
+        text: "✓ Changed police.js in 4s",
+        draw: (words: string) => words.replace("police.js", "\u001b]8;;file:///tmp/police.js\u0007police.js\u001b]8;;\u0007"),
+      }),
+    );
+    const endFrame = end.lastFrame() ?? "";
+    expect(endFrame).toContain("38;2;184;197;226");
+    expect(endFrame).toContain("\u001b]8;;file:///tmp/police.js\u0007police.js\u001b]8;;\u0007");
+    end.unmount();
   }, COLD_IMPORT_BUDGET_MS);
 });

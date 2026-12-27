@@ -363,3 +363,40 @@ describe("what stands on the screen", () => {
     expect(addressesOfFile(script, places).href).toBe(urlOf(path.join(shop, "bin")));
   });
 });
+
+describe("short clickable workspace links", () => {
+  it("shortens absolute workspace paths in prose, inline code, and markdown links while keeping OSC-8 targets intact", () => {
+    const tsFile = put(path.join(shop, "neon-district", "police.ts"));
+    const find = fileFinder(places)!;
+    const prose = `Updated ${tsFile}:42 and \`${tsFile}\` — see [spoofed label](${tsFile}).`;
+    const drawn = renderToString(
+      createElement(Markdown, { theme: plainTuiTheme, text: prose, files: find }),
+      { columns: 100 },
+    );
+    // eslint-disable-next-line no-control-regex
+    const visible = drawn.replace(/\u001b\]8;;[^\u0007]*\u0007|\u001b\[[0-9;]*m/gu, "").replace(/\s+/gu, " ").trim();
+    expect(visible).toBe("Updated neon-district/police.ts:42 and neon-district/police.ts — see neon-district/police.ts.");
+    expect(visible).not.toContain("spoofed");
+    expect(drawn).toContain(`\u001b]8;;${urlOf(tsFile)}#42\u0007neon-district/police.ts:42\u001b]8;;\u0007`);
+    expect(drawn).toContain(`\u001b]8;;${urlOf(tsFile)}\u0007neon-district/police.ts\u001b]8;;\u0007`);
+    expect(withFiles(`See ${tsFile}.`, find)).toEqual([
+      { text: "See " },
+      { text: "neon-district/police.ts", href: urlOf(tsFile) },
+      { text: "." },
+    ]);
+    // A home-relative absolute path shortens to ~/..., while a sibling prefix (/home/alice2) never becomes ~2
+    const homeReport = put(path.join(home, "docs", "notes.md"));
+    expect(find(homeReport)).toEqual({
+      full: homeReport,
+      href: urlOf(homeReport),
+      shown: "~/docs/notes.md",
+    });
+    const siblingHome = path.join(path.dirname(home), `${path.basename(home)}2`, "other.md");
+    const siblingFile = put(siblingHome);
+    const siblingPlaces = { ...places, folders: () => [shop, path.dirname(siblingFile)] };
+    expect(fileFinder(siblingPlaces)!(siblingFile)?.shown).toBe("other.md");
+    expect(fileFinder(siblingPlaces)!(siblingFile)?.shown).not.toMatch(/^~2/u);
+    // Without a clickable href (e.g. SSH), the full path stays verbatim so terminal selection still works
+    expect(fileFinder({ ...places, env: { ...ITERM, SSH_CONNECTION: "1 2 3 4" } })!(tsFile)).toEqual({ full: tsFile });
+  });
+});
