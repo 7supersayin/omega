@@ -14,6 +14,7 @@ import {
 } from "@omega/core";
 import { createChatActiveTurnActivity } from "../chat/active-turn-activity.js";
 import { emptyChatActiveTurnQueueSnapshot } from "../chat/active-turn-command-queue.js";
+import { holdAnswer } from "../chat/held-answer.js";
 import * as turnRuntime from "./run-turn.js";
 
 interface TurnTrace {
@@ -427,6 +428,34 @@ describe("held-stream turn activity", () => {
         },
       });
       expect(completed.runError).toBeUndefined();
+    } finally { out.activity.stop(); }
+  });
+
+  it.each([
+    { how: "a reply that stalled", metadata: { code: "MODEL_STREAM_STALLED", status: "sent again" }, printed: "First. Last." },
+    { how: "a reply the runtime changed", metadata: { reason: "canonical_response_changed", verdict: "replaced" }, printed: "First. Draft. Last." },
+    { how: "a reply that wrote it all again", metadata: { reason: "output_truncation", verdict: "replaced" }, printed: "Draft. Last." },
+  ])("keeps the right text of a held answer after $how is withdrawn", async ({ metadata, printed }) => {
+    const out = capture();
+    const held = holdAnswer(out.io);
+    try {
+      const completed = await turnRuntime.runChatCommandTurnRuntime({
+        ...options, ...out, io: held.io, held, json: false, controller: new AbortController(),
+        run: async (hooks) => {
+          const say = (content: string) => hooks.onModelStreamEvent({ kind: "model.stream.delta", content }, { runId: "run" });
+          hooks.onTraceEvent(traceEvent("trace", "run", "model.requested", { turn: 0 }));
+          say("First. ");
+          hooks.onTraceEvent(traceEvent("trace", "run", "model.requested", { turn: 1 }));
+          say("Draft. ");
+          hooks.onModelStreamEvent({ kind: "model.stream.retracted", metadata }, { runId: "run" });
+          say("Last.");
+          return result;
+        },
+      });
+      expect(completed.runError).toBeUndefined();
+      const before = out.text();
+      held.accept();
+      expect(out.text().slice(before.length)).toBe(printed);
     } finally { out.activity.stop(); }
   });
 

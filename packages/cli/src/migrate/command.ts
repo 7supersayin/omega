@@ -22,6 +22,15 @@ function writeErr(io: MigrateCliIo, text: string): void {
 
 const MIGRATE_VALUE_FLAGS = new Set(["--from", "--source", "--workspace", "--backup-id"]);
 const MIGRATE_BOOL_FLAGS = new Set(["--json", "--dry-run", "--help", "-h"]);
+const MIGRATE_LONG_FLAGS = [...MIGRATE_VALUE_FLAGS, ...MIGRATE_BOOL_FLAGS].filter((flag) => flag.startsWith("--"));
+
+/** `Did you mean apply?` on stderr when a mistyped word is close to a known one. */
+async function hintClosest(io: MigrateCliIo, typed: readonly string[], known: readonly string[]): Promise<void> {
+  // This module loads nothing else: a start of this command must not load the core package.
+  const { closestFlag } = await import("../cli-strict-flags.js");
+  const near = typed.map((word) => closestFlag(word, known)).filter((word) => word !== undefined);
+  if (near.length > 0) (io.stderr ?? process.stderr).write(`Did you mean ${[...new Set(near)].join(", ")}?\n`);
+}
 
 function valueAfter(args: readonly string[], flag: string): string | undefined {
   const prefix = `${flag}=`;
@@ -109,6 +118,7 @@ export async function migrateCommand(args: readonly string[], io: MigrateCliIo):
     const msg = `Unknown migrate option "${badFlag}". Run \`omega migrate --help\` for supported flags.`;
     if (json) writeOut(io, `${JSON.stringify({ ok: false, error: msg })}\n`);
     else writeErr(io, `${msg}\n`);
+    if (badFlag.startsWith("--")) await hintClosest(io, [badFlag.split("=", 1)[0]!], MIGRATE_LONG_FLAGS);
     return 2;
   }
 
@@ -129,6 +139,7 @@ export async function migrateCommand(args: readonly string[], io: MigrateCliIo):
     const msg = `Unknown migration source(s): ${parsedSources.invalid.join(", ")}. Supported sources: ${ALL_MIGRATION_SOURCES.join(", ")}.`;
     if (json) writeOut(io, `${JSON.stringify({ ok: false, error: msg })}\n`);
     else writeErr(io, `${msg}\n`);
+    await hintClosest(io, parsedSources.invalid, ALL_MIGRATION_SOURCES);
     return 2;
   }
   const filterSources = parsedSources.sources;
@@ -172,6 +183,7 @@ export async function migrateCommand(args: readonly string[], io: MigrateCliIo):
     const msg = `Unknown migrate subcommand "${subcommand}". Use detect, apply, rollback, or backups.`;
     if (json) writeOut(io, `${JSON.stringify({ ok: false, error: msg })}\n`);
     else writeErr(io, `${msg}\n`);
+    await hintClosest(io, [subcommand], ["detect", "apply", "preview", "rollback", "backups"]);
     return 1;
   }
 
@@ -182,6 +194,10 @@ export async function migrateCommand(args: readonly string[], io: MigrateCliIo):
       ...(filterSources !== undefined ? { filterSources } : {})
     });
     const plan = buildMigrationPlan(report, filterSources);
+    if (plan.rows.length === 0 && !json) {
+      const { chatHistoryHints } = await import("./chat-history-hint.js");
+      for (const hint of chatHistoryHints(env, filterSources)) io.stderr?.write(`omega migrate: ${hint}\n`);
+    }
 
     if (subcommand === "detect" || subcommand === "preview") {
       if (json) {

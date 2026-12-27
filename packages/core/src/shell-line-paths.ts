@@ -170,6 +170,14 @@ export class ShellPathTracker {
     this.forWords = words.reduce((sum, word) => sum + 8 + (word?.length ?? 0), 0);
   }
 
+  /** What `read` looks up counts for `words` alone: it neither uses up nor raises the limit of the line that is read next. */
+  async apart(words: readonly (string | undefined)[], read: () => Promise<void>): Promise<void> {
+    const { paths, forWords } = this;
+    this.allowWords(words);
+    await read();
+    [this.paths, this.forWords] = [paths, forWords];
+  }
+
   /** Spend `count` steps of the budget; false, and the guard gives up, once it is spent. */
   private spend(count: number): boolean {
     this.paths += count;

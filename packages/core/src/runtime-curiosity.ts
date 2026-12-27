@@ -370,10 +370,15 @@ const ZERO_REWARD: IntrinsicReward = {
   total: 0
 };
 
+/** A region is named by a call with all its arguments. One that holds a whole text is named by its first words. */
+const LONGEST_NAME = 2_000;
+const shortName = (key: string): string =>
+  key.length <= LONGEST_NAME ? key : `${key.slice(0, 120).replace(/\S*$/u, "").trimEnd()} …`;
+
 function renderHint(regionKey: string, experiment: Experiment): string {
   return (
-    `[CURIOSITY] Low learning progress in "${regionKey}" (repeating without new information). ` +
-    `Consider a DIFFERENT approach — explore ${experiment.kind} toward "${experiment.targetRegionKey}" ` +
+    `[CURIOSITY] Low learning progress in "${shortName(regionKey)}" (repeating without new information). ` +
+    `Consider a DIFFERENT approach — explore ${experiment.kind} toward "${shortName(experiment.targetRegionKey)}" ` +
     `(expected info gain ${experiment.expectedInfoGain.toFixed(2)}) rather than retrying the same action.`
   );
 }

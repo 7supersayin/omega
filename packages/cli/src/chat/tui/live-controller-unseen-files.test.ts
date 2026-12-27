@@ -1,8 +1,9 @@
 /** A file that the model does not take: the question goes on with its name, one line says so, and the model reads that it has not seen it. */
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   InMemoryMemoryStore,
   type ModelProvider,
@@ -51,7 +52,15 @@ afterEach(async () => {
 });
 
 /** What the model reads and what the person reads when `question` is sent to a model that takes `supports`. */
-async function ask(question: string, supports: ModelProvider["supports"]) {
+async function ask(
+  question: string,
+  supports: ModelProvider["supports"],
+  given: {
+    readonly pasted?: readonly string[];
+    readonly env?: NodeJS.ProcessEnv;
+    readonly fromProgram?: true;
+  } = {},
+) {
   const provider = new RecordingProvider(supports);
   const messages: TuiMessage[] = [];
   const status: Partial<TuiStatus>[] = [];
@@ -69,12 +78,19 @@ async function ask(question: string, supports: ModelProvider["supports"]) {
     onExit: nothing,
   };
   controller = createLiveTuiController({
-    io: { provider, memory: new InMemoryMemoryStore(), workspace: root },
+    io: {
+      provider,
+      memory: new InMemoryMemoryStore(),
+      workspace: root,
+      ...(given.env === undefined ? {} : { env: given.env }),
+    },
     args: ["--model", "fixture", "--no-society-auto"],
     workspaceRoot: root,
   });
   await controller.start(handlers);
-  controller.submit(question);
+  if (given.pasted !== undefined) controller.holdsPasted?.(question, given.pasted);
+  if (given.fromProgram === true) controller.submitExternal?.(question);
+  else controller.submit(question);
   await vi.waitFor(() => expect(status.some((s) => s.settledTurn === true)).toBe(true), {
     timeout: 15_000,
   });
@@ -203,10 +219,12 @@ describe("a file in a message of the full screen", () => {
       timeout: 15_000,
     });
     expect(notes()).toEqual([]);
-    expect(JSON.stringify(provider.requests.at(-1))).not.toContain("logo.png");
+    const later = JSON.stringify(provider.requests.at(-1));
+    expect(later).toContain("logo.png"); // by its name, so that a question about it can be answered honestly
+    expect(later).not.toContain(logo);
   }, 60_000);
 
-  it("is counted in the history as sent or not sent, without its name", async () => {
+  it("stands in the history by its name as sent or not sent, without its place", async () => {
     const [logo, report] = ["logo.png", "report.pdf"].map((name) => path.join(root, name));
     const { provider } = await ask(`put @${logo} beside @${report} here`, ["text", "image"]);
     const askAgain = async (question: string) => {
@@ -217,8 +235,9 @@ describe("a file in a message of the full screen", () => {
       });
       return JSON.stringify(provider.requests.at(before));
     };
-    const saved =
-      "put beside here\\n\\n[1 attachment supplied for this turn; attachment data and source references omitted from retained history]\\n\\n[1 attachment of this message was not sent to the model]";
+    const kept =
+      `put beside here\n\n[1 attachment supplied for this turn; "logo.png" went along with this message only and is no longer in view. To see it again, open the file or ask for it. "report.pdf" was not sent to the model]`;
+    const saved = JSON.stringify(kept).slice(1, -1);
     const later = await askAgain("and now shorter");
     expect(later.split(saved)).toHaveLength(2);
     const repeated = await askAgain(`put @${logo} beside @${report} here`);
@@ -229,5 +248,96 @@ describe("a file in a message of the full screen", () => {
     const { text, files } = await ask(`what is on ${ADDRESS}`, ["text"]);
     expect(files).toEqual([]);
     expect(text).toContain(`what is on ${ADDRESS}\n\nNot sent to you: ${ADDRESS}. You know`);
+  }, 60_000);
+});
+
+describe("what a person drops and pastes", () => {
+  it("goes along in every spelling, and its name stands in the note for the model", async () => {
+    const shot = path.join(root, "my shot.png");
+    await writeFile(shot, Buffer.from(PIXEL, "base64"));
+    const paste = `${shot}\n${pathToFileURL(path.join(root, "logo.png")).href}`;
+    const { files, text, provider } = await ask(`${paste}\nwhich is better`, ["text", "image"], {
+      pasted: [paste],
+    });
+    expect(files).toEqual(["image", "image"]);
+    expect(text).toMatch(/^which is better(?:\n\n\[Attached files the browser|$)/u);
+    expect(JSON.stringify(provider.requests[0])).toContain("my shot.png");
+  }, 60_000);
+
+  it("stays a text when it is one: the picture that it names does not go, and one line says so", async () => {
+    const article = `The log says:\n  wrote ${path.join(root, "logo.png")} to the disk\nand ends.`;
+    const { files, text, said } = await ask(`why this?\n${article}`, ["text", "image"], {
+      pasted: [article],
+    });
+    expect(files).toEqual([]);
+    expect(text).toContain(article);
+    expect(said.filter((line) => line.includes("in the text you pasted"))).toEqual([
+      "logo.png stands in the text you pasted, so Omega gets only its name. To give it along, drop it here or write @ before the name.",
+    ]);
+  }, 60_000);
+
+  it("stays a text when its last word was taken away, and one line says which picture did not go", async () => {
+    const mail = `Backup:\n${path.join(root, "logo.png")}\nDone. Regards`;
+    const changed = mail.replace(" Regards", "");
+    const { files, text, said } = await ask(changed, ["text", "image"], { pasted: [mail] });
+    expect(files).toEqual([]);
+    expect(text).toContain(changed);
+    expect(said.filter((line) => line.startsWith("logo.png stands in the text you pasted"))).toHaveLength(1);
+  }, 60_000);
+
+  it("one that the text names with @ goes, and one line says so", async () => {
+    const wish = `look at @${path.join(root, "logo.png")} and tell me`;
+    const { files, said } = await ask(wish, ["text", "image"], { pasted: [wish] });
+    expect(files).toEqual(["image"]);
+    expect(said).toContain("logo.png goes along, because the text you pasted names it with @.");
+  }, 60_000);
+
+  it("a picture from the clipboard that is gone since yesterday is told of in plain words", async () => {
+    const gone = path.join(tmpdir(), "omega-paste-1-AbCdEf", "picture-1.png");
+    const { files, said } = await ask(`@${JSON.stringify(gone)} what is it`, ["text", "image"]);
+    expect(files).toEqual([]);
+    expect(said).toContain(
+      "  \u21b3 The picture you pasted is gone: it stays for a day after its chat. Paste it again.",
+    );
+  }, 60_000);
+
+  it("a message of another program is read as in version 1.14", async () => {
+    const question = `The log says that ${path.join(root, "logo.png")} is old`;
+    const { files, said, provider } = await ask(question, ["text", "image"], { fromProgram: true });
+    expect(files).toEqual(["image"]);
+    expect(said.filter((line) => line.includes("in the text you pasted"))).toEqual([]);
+    controller!.submit("and now?");
+    await vi.waitFor(() => expect(provider.requests.length).toBeGreaterThan(1), { timeout: 15_000 });
+    expect(JSON.stringify(provider.requests.at(-1))).toContain(
+      "[1 attachment supplied for this turn; attachment data and source references omitted from retained history]",
+    );
+  }, 60_000);
+
+  it("a big log goes with its start and its end, and the person reads that", async () => {
+    const lines = Array.from({ length: 5_000 }, (_, at) => `line ${at + 1}`);
+    await writeFile(path.join(root, "big.log"), `${lines.join("\n")}\n`);
+    const { text, said } = await ask("why does @big.log fail", ["text"]);
+    expect(text).toContain('shown="lines 1 to 100 and 4701 to 5000 of 5000"');
+    expect(text).toContain("line 5000\n");
+    expect(text).not.toContain("line 2000\n");
+    expect(said).toContain(
+      "  \u21b3 big.log has 5,000 lines. Omega gets the first 100 and the last 300, and can look up the rest.",
+    );
+  }, 60_000);
+
+  it("a picture is not sent to a model of which the list says that it reads text only", async () => {
+    const home = path.join(root, "omega-home");
+    await mkdir(home);
+    const fixture = { id: "fixture", modalities: { input: ["text"], output: ["text"] } };
+    const api = { openrouter: { id: "openrouter", models: { "maker/fixture": { ...fixture, id: "maker/fixture" } } } };
+    await writeFile(path.join(home, "models-dev.json"), JSON.stringify({ fetchedAt: Date.now(), api }));
+    const logo = path.join(root, "logo.png");
+    const env = { ...process.env, HOME: root, OMEGA_HOME: home, OMEGA_MODELS_DEV_REFRESH: "0" };
+    const { files, text, said } = await ask(`what is @${logo}`, ["text", "image"], { env });
+    expect(files).toEqual([]);
+    expect(text).toContain(`Not sent to you: ${logo}.`);
+    expect(said.filter((line) => line.includes("cannot take"))).toEqual([
+      `fixture cannot take pictures; it only sees the name ${logo}. /model chooses another model.`,
+    ]);
   }, 60_000);
 });

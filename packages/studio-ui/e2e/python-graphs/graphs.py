@@ -1,4 +1,5 @@
 """Small LangGraph graphs without a key: straight, loop, fails, slow, asks, nested, and one whose node is called agent."""
+import os
 import time
 from typing import Annotated, TypedDict
 from operator import add
@@ -143,6 +144,47 @@ _quote.add_node("offer", _offer.compile())
 _quote.add_edge(START, "offer")
 _quote.add_edge("offer", END)
 nested_ask = _quote.compile()
+
+
+class Keys(TypedDict, total=False):
+    doors: list
+    said: str
+
+
+# Two doors, each with a key of the project's own; the first one in the list is opened after a person said so.
+def hand_out(state):
+    return {"doors": [{"name": name, "key": os.environ[f"{name.upper()}_OPENS"]} for name in ("main", "side")]}
+
+
+def try_first(state):
+    door = state["doors"][0]
+    return {"said": f"{door['name']} " + ("opened" if door["key"] == os.environ[f"{door['name'].upper()}_OPENS"] else "stayed shut")}
+
+
+def open_first(state):
+    interrupt({"question": "Open the first door?"})
+    return try_first(state)
+
+
+_door = StateGraph(Keys)
+_door.add_node("hand_out", hand_out)
+_door.add_node("try_first", try_first)
+_door.add_edge(START, "hand_out")
+_door.add_edge("hand_out", "try_first")
+_door.add_edge("try_first", END)
+keys = _door.compile()
+
+_keys = StateGraph(Keys)
+_keys.add_node("hand_out", hand_out)
+_keys.add_node("open_first", open_first)
+_keys.add_edge(START, "hand_out")
+_keys.add_edge("hand_out", "open_first")
+_keys.add_edge("open_first", END)
+_house = StateGraph(Quote)
+_house.add_node("doors", _keys.compile())
+_house.add_edge(START, "doors")
+_house.add_edge("doors", END)
+nested_keys = _house.compile()
 
 
 class Part(TypedDict):

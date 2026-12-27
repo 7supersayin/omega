@@ -67,7 +67,7 @@ import {
   type ChatBackgroundTaskSettlementHandler,
   type ChatBackgroundTaskSettlementStatus,
 } from "./background-task-events.js";
-import {
+import { leftOutOfMerge } from "./background-merge-check.js"; import {
   exportBackgroundWorktreePatch,
   ignoredInWorktree,
   prepareBackgroundWorktree,
@@ -107,7 +107,7 @@ import {
   CHAT_SUBAGENTS,
   type ChatSubAgentDescriptor
 } from "./subagents.js";
-import { chatLaneTools } from "./tool-surface.js";
+import { chatLaneTools } from "./tool-surface.js"; import { agentOnCard } from "./agent-on-card.js"; import type { CardSources } from "./own-tool-cards.js";
 import { SCRIPT_NOT_APPROVED, ScriptPermissionApprovalRequiredError } from "./background-script-lane.js";
 import { AGENT_DEFINITION_CHANGED, OrchestrationRosterChangedError, orchestrationAgentFingerprint, readApprovedOrchestrationRoster } from "./orchestration-script-journal.js";
 import type {
@@ -149,7 +149,7 @@ import type { ChatBackgroundTaskStatus } from "./background-tasks.js"; import { 
 const ANSWERED_LANE_EXIT_MS = 1_000;
 
 export interface ChatBackgroundRuntimeInput {
-  readonly app: Pick<OmegaApp, "runtime">;
+  readonly app: Pick<OmegaApp, "runtime">; /** Is told how to describe an agent on the card that asks about it. */ readonly cards?: CardSources;
   readonly provider: ModelProvider;
   readonly getProvider?: () => ModelProvider;
   readonly memory: MemoryStore;
@@ -442,7 +442,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
         : { ok: false, reason: AGENT_DEFINITION_CHANGED, error: refusal.message };
     }
   };
-  const restoredBackgroundArtifacts = restoreBackgroundArtifacts(input.sessionRecord);
+  const restoredBackgroundArtifacts = restoreBackgroundArtifacts(input.sessionRecord); if (input.cards !== undefined) input.cards.agent = async (id) => { const found = checkToolLaneAgent(id, false); return found.ok ? await agentOnCard({ descriptor: found.descriptor, spec: input.getAgentSpec(), tools: input.tools, workspaceRoot: input.workspaceRoot }) : undefined; };
   const restoredArtifactsByTask = new Map(restoredBackgroundArtifacts.map((artifact) => [artifact.taskId, artifact]));
   const backgroundTasks: ChatBackgroundTask[] = restoreBackgroundTaskRecords(input.sessionRecord, { preserveRunning: true })
     .map((record) => backgroundTaskFromRecord(record, restoredArtifactsByTask.get(record.id)));
@@ -546,11 +546,20 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
     const artifact = backgroundObjectField(task, "artifact");
     return artifact === undefined ? [] : [artifact];
   });
+  /** A chat can be deleted while a window has its finished tasks. They leave its list, so no save brings them back. */
+  const dropTasksOfDeletedChats = (): void => {
+    const file = chatFileOf(input.sessionStore, input.sessionRecord.id)?.file;
+    if (file === undefined || backgroundTasks.every(({ status }) => status === "running")) return;
+    const isDeleted = isOfDeletedChat(file), ofRecord = input.sessionRecord.metadata?.[CHAT_SESSION_METADATA_KEY];
+    const stay = backgroundTasks.filter((task) => task.status === "running" || task.elsewhere === true || !isDeleted({ startedAt: task.startedAt, chat: task.chat ?? (typeof ofRecord === "string" ? ofRecord : undefined) }));
+    if (stay.length < backgroundTasks.length) backgroundTasks.splice(0, backgroundTasks.length, ...stay);
+  };
   const checkpointBackgroundArtifacts = async (): Promise<void> => {
+    dropTasksOfDeletedChats();
     await persistBackgroundArtifacts(input.sessionStore, input.sessionRecord.id, artifactsNow(), knownArtifacts, (id) => findBackgroundTask(backgroundTasks, id));
   };
 
-  const checkpointBackgroundTasks = async (): Promise<void> => { if (backgroundTasks.some(({ status }) => status === "running")) { const window = await thisProcess(); for (const task of backgroundTasks) if (task.status === "running") task.window = window; }
+  const checkpointBackgroundTasks = async (): Promise<void> => { dropTasksOfDeletedChats(); if (backgroundTasks.some(({ status }) => status === "running")) { const window = await thisProcess(); for (const task of backgroundTasks) if (task.status === "running") task.window = window; }
     await persistBackgroundTaskRecords(
       input.sessionStore,
       input.sessionRecord.id,
@@ -621,7 +630,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
         const lanes = [] as typeof persistedLanes;
         for (const lane of persistedLanes) {
           // This session's lanes are looked at below, as they are in memory.
-          const inMemory = record.id === input.sessionRecord.id && backgroundTasks.some((task) => task.id === lane.id);
+          const inMemory = record.id === savedUnder(input.sessionRecord.id) && backgroundTasks.some((task) => task.id === lane.id);
           if ((lane.status === "done" || lane.status === "failed" || lane.status === "cancelled") &&
             lane.worktree !== undefined && needsPatch(lane) && !inMemory && !(await checkouts.mustStay(lane.worktree.path))) {
             const recoveryPatch = await exportBackgroundWorktreePatch({
@@ -643,7 +652,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
           await persistBackgroundTaskRecords(input.sessionStore, record.id, lanes, knownBackgroundTasks(persistedLanes));
         }
         for (const lane of lanes) {
-          if (record.id === input.sessionRecord.id && backgroundTasks.some((task) => task.id === lane.id)) continue;
+          if (record.id === savedUnder(input.sessionRecord.id) && backgroundTasks.some((task) => task.id === lane.id)) continue;
           if (lane.worktree !== undefined && lane.recoveryPatch !== undefined) patches.set(lane.worktree.path, lane.recoveryPatch); const sessionId = ownField(record.metadata ?? {}, CHAT_SESSION_METADATA_KEY), checkout = lane.worktree?.path; if (checkout !== undefined && typeof sessionId === "string") stopContainersIn.set(checkout, () => laneContainers.stop(lane, checkout, { withinMs: SWEEP_DOCKER_MS, earlierChat: { id: sessionId, lanes } }));
           laneRecords.push({
             status: lane.status,
@@ -837,7 +846,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
 
   const keptWorkNote = (kept: readonly ChatBackgroundTask[], saved: readonly ChatBackgroundTask[] = []): string => formatKeptWorkAtExit(
     kept.filter((task) => task.worktree !== undefined && existsSync(task.worktree.path)),
-    input.sessionRecord.id.startsWith("chat-ephemeral-") ? undefined : input.sessionId,
+    hasNoRecord(input.sessionRecord.id) ? undefined : input.sessionId,
     saved
   );
   /** The lanes this exit has neither named as kept nor removed yet. */
@@ -1343,7 +1352,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
       // and `/merge-task` still answered no_artifact. A cancel or a shutdown that lands in that
       // window wins, and the lane never reports done.
       const cancelledMeanwhile = (): boolean => record.status === "cancelled";
-      let result = contentToText(run.content).trim();
+      let result = answerOf(run).trim();
       // A deep-research lane is done only once its brief is on disk. The record owes the brief until then, so a failed
       // or interrupted lane still writes it after /resume-task, in this session or a later one.
       const briefQuestion = ownField(record, "briefQuestion");
@@ -2037,13 +2046,13 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
     };
   };
 
-  const prepareMergeTask = (id: string): ChatBackgroundMergeRoute | ChatBackgroundMergeUnavailable => {
+  const mergesAskedAt = new Map<string, number>(); const prepareMergeTask = (id: string): ChatBackgroundMergeRoute | ChatBackgroundMergeUnavailable => {
     const task = findBackgroundTask(backgroundTasks, id);
     const artifact = task?.artifact;
     if (task === undefined || task.status !== "done" || artifact === undefined) {
       return { id, ...(task !== undefined ? { task } : {}) };
     }
-    return {
+    if (!mergesAskedAt.has(task.id)) mergesAskedAt.set(task.id, Date.now()); return {
       taskId: task.id,
       artifactId: artifact.id,
       prompt: buildMergeBackgroundArtifactPrompt(artifact)
@@ -2058,7 +2067,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
     if (task === undefined || artifact === undefined || artifact.id !== receiptInput.artifactId) {
       return undefined;
     }
-    const receiptArtifact = appendBackgroundMergeReceipt(artifact, receiptInput.turn, receiptInput.deltas);
+    const receiptArtifact = appendBackgroundMergeReceipt(artifact, receiptInput.turn, receiptInput.deltas, await leftOutOfMerge({ workspaceRoot: input.workspaceRoot, task, recorded: artifact.worktree, askedAt: mergesAskedAt.get(task.id) ?? 0, savePatch: () => recoveryPatchSecured(task) }));
     task.artifact = receiptArtifact;
     task.result = receiptArtifact.result;
     // A no-change review leaves the source payload unmerged; keep it available for another review.
@@ -2197,8 +2206,9 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
 
   /** Takes over what other windows saved of the tasks since, and notes which of them run there now. */
   const lookAtOtherWindows = async (): Promise<void> => {
-    if (input.sessionRecord.id.startsWith("chat-ephemeral-")) return;
-    const { running } = await takeFromOtherWindows({ tasks: backgroundTasks, known: knownTasks, artifacts: knownArtifacts, store: input.sessionStore, recordId: input.sessionRecord.id })
+    if (hasNoRecord(input.sessionRecord.id)) return;
+    dropTasksOfDeletedChats();
+    const { running } = await takeFromOtherWindows({ tasks: backgroundTasks, known: knownTasks, artifacts: knownArtifacts, store: input.sessionStore, recordId: savedUnder(input.sessionRecord.id) })
       .catch(() => ({ running: new Set<string>() })); // a list that cannot be read changes nothing here
     const isOpen = backgroundTasks.some(({ status }) => status === "stale") && await isChatOpenElsewhere();
     for (const task of backgroundTasks) {
@@ -2739,7 +2749,7 @@ function createBackgroundApp(input: CreateBackgroundAppInput): CreatedBackground
     approvalRiskThreshold: "high",
     // Plan mode routes writers to the lane gate; reduced directory trust routes network tools there.
     approvalRequired: firstApprovalRequirement(
-      chatApprovalRequirement(input.permissionMode ?? (() => "default"), input.trustAllowsAutoApprovals, { hasUntrustedTurnRead: untrustedTurnRead.hasUntrustedTurnRead, hasOutsideText: untrustedTurnRead.hasOutsideText }),
+      chatApprovalRequirement(input.permissionMode ?? (() => "default"), input.trustAllowsAutoApprovals, { hasUntrustedTurnRead: untrustedTurnRead.hasUntrustedTurnRead, hasOutsideText: untrustedTurnRead.hasOutsideText, env: input.io.env ?? process.env, profile: () => input.io.getPermissionProfile?.(), root: () => input.workspaceRoot ?? input.sandboxRoot }),
       trifectaEgress.approvalRequired
     ),
     rotDetector,
@@ -2769,11 +2779,12 @@ const stringOf = (value: unknown): string | undefined => (typeof value === "stri
 
 // Imported last so the lines above keep their numbers.
 import { liveChatSessionRef } from "./session-switch.js"; import { markTasksOfDeleted, type StoppedTasks, worksWithMessagesOf } from "./tasks-with-messages.js";
-import { keepWhatIsTold } from "./kept-files.js"; import { endWithAnAnswer } from "./last-answer.js";
+import { keepWhatIsTold } from "./kept-files.js"; import { answerOf, endWithAnAnswer } from "./last-answer.js";
 import { createNoProgressWatch, noProgressQuestion, noProgressStop } from "./no-progress.js";
 import { personTypesLines } from "./own-slash-commands.js";
 // Imported last (imports are hoisted) so the lines above keep their numbers.
 import { asHelper, memberStepHooks, tellTurn, type TeamWatch } from "../society/member-watch.js";
 import { laneHelper } from "./tui/team-lanes.js";
 import { LOOKED_AT_RUNS } from "./interactive-verification.js";
+import { hasNoRecord, savedUnder } from "./session-saves.js"; import { isOfDeletedChat } from "./erased-chats.js"; import { chatFileOf } from "./session-tool-approvals.js";
 import { callsOfChat } from "./forget-calls.js";

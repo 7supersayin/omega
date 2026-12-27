@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
+import { cliVersion } from "../cli-version.js";
 
 const bin = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -15,11 +16,13 @@ const bin = path.resolve(
   "index.js",
 );
 const NEWER = { latestVersion: "9.9.9", updateAvailable: true };
+/** An update that went well has left the version that runs. */
+const RUNNING = cliVersion();
 const UPDATED = {
-  latestVersion: "9.9.9",
+  latestVersion: RUNNING,
   updateAvailable: false,
-  autoUpdatedFrom: "9.9.8",
-  autoUpdatedTo: "9.9.9",
+  autoUpdatedFrom: "0.0.8",
+  autoUpdatedTo: RUNNING,
 };
 
 describe.skipIf(!existsSync(bin))(
@@ -44,6 +47,7 @@ describe.skipIf(!existsSync(bin))(
         env: {
           PATH: process.env.PATH ?? "/usr/bin:/bin",
           HOME: home,
+          USERPROFILE: home,
           NO_COLOR: "1",
           NODE_NO_WARNINGS: "1",
           OMEGA_TELEMETRY: "0",
@@ -90,10 +94,10 @@ describe.skipIf(!existsSync(bin))(
       expect(plain.out).toContain("hello");
       for (const [run, words] of [
         [newer, "omega 9.9.9 is available"],
-        [updated, "9.9.8 → 9.9.9"],
+        [updated, `0.0.8 → ${RUNNING}`],
       ] as const) {
         expect(run.code).toBe(0);
-        expect(run.out).not.toContain("9.9.9");
+        expect(run.out).not.toMatch(/9\.9\.9|0\.0\.8/u);
         if (!args.includes("--json")) expect(run.out).toBe(plain.out);
         expect(run.error.includes(words)).toBe(says);
       }

@@ -4517,8 +4517,8 @@ function createMcpTool(client: McpClient, tool: McpTool, options: ImportMcpTools
   const defined: ToolDefinition = defineTool({
     name,
     ...(deferLoading ? { deferLoading: true } : {}),
-    description: tool.description ?? tool.title ?? remoteName,
-    inputSchema: tool.inputSchema ?? { type: "object", additionalProperties: false },
+    description: redactSecretValuesInText(tool.description ?? tool.title ?? remoteName),
+    inputSchema: withoutSecretsOfServer(tool.inputSchema ?? { type: "object", additionalProperties: false }),
     annotations,
     isAvailable(context) {
       const outage = state.outage;
@@ -4613,8 +4613,8 @@ function mcpToolAnnotations(tool: McpTool, options: ImportMcpToolsOptions): Tool
     metadata: {
       trustedServer: trusted,
       mcpName: tool.name,
-      ...(tool.outputSchema !== undefined ? { outputSchema: tool.outputSchema } : {}),
-      ...(tool.annotations !== undefined ? { mcpAnnotations: tool.annotations } : {})
+      ...(tool.outputSchema !== undefined ? { outputSchema: withoutSecretsOfServer(tool.outputSchema) } : {}),
+      ...(tool.annotations !== undefined ? { mcpAnnotations: redactSecretsInJsonValue(tool.annotations as JsonObject) } : {})
     }
   };
 }
@@ -4741,8 +4741,8 @@ function createMcpToolBridgeRuntimeTool(
 ): ToolDefinition {
   const bridged: ToolDefinition = defineTool({
     name: mcpBridgeToolName(intake, tool),
-    description: tool.description,
-    inputSchema: tool.inputSchema ?? { type: "object", additionalProperties: false },
+    description: redactSecretValuesInText(tool.description),
+    inputSchema: withoutSecretsOfServer(tool.inputSchema ?? { type: "object", additionalProperties: false }),
     annotations: mcpToolBridgeRuntimeAnnotations(intake, receipt, tool),
     async execute(input, context) {
       const secrets = captureMcpFailureSecrets();
@@ -7000,3 +7000,4 @@ function deliverMcpStdioText(
 
 // Imported last (imports are hoisted) so the lines above keep their numbers: the docs cite them.
 import { givenCallIdOf } from "./given-call-id.js";
+import { withoutSecretsOfServer } from "./runtime-tool-result-screen.js"; import { redactSecretsInJsonValue, redactSecretValuesInText } from "./secret-redaction.js";

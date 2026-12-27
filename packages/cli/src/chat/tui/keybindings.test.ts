@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KEYBINDINGS, renderKeybindings } from "./keybindings.js";
+import { KEYBINDINGS, keysInShort, renderKeybindings } from "./keybindings.js";
 import { resolveTuiKeymap, type TuiKeymap } from "./keymap.js";
 
 function keymapWith(overrides: Readonly<Record<string, string>>): TuiKeymap {
@@ -25,7 +25,7 @@ describe("keybindings reference (K1a)", () => {
     expect(card).toContain("⌃P"); // command palette (moved off ⌃K, which is composer kill-to-EOL)
     expect(card).toContain("⌃K"); // delete to end of line
     expect(card).toContain("⌃G"); // editor (I3 — Ctrl-G in the TUI; Ctrl-X Ctrl-E stays line-mode)
-    expect(card).toContain("⌃R"); // reverse history search (I7)
+    expect(card).toContain("⌃R"); // search your earlier messages (I7)
     expect(card).toContain("⌃V"); // clipboard paste / image attach (I6)
     expect(card).not.toMatch(/\bo s a d\b/); // T4: letters never decide; advertising them is a lie
     expect(card).toMatch(/approval: confirm/i);
@@ -80,7 +80,7 @@ describe("keybindings reference (K1a)", () => {
     const card = renderKeybindings(keymapWith({ palette: "ctrl+o", "history-search": "meta+h", sessions: "ctrl+b" }));
     expect(card).toMatch(/⌃O\s+command palette/u);
     expect(card).not.toMatch(/⌃P\s+command palette/u);
-    expect(card).toMatch(/⌥H\s+reverse history search/u);
+    expect(card).toMatch(/⌥H\s+search your earlier messages/u);
     expect(card).toMatch(/⌃B\s+switch session/u);
     // untouched actions keep their defaults
     expect(card).toMatch(/⌃G\s+edit draft/u);
@@ -104,5 +104,14 @@ describe("keybindings reference (K1a)", () => {
         expect(b.action.length).toBeGreaterThan(0);
       }
     }
+  });
+
+  it("/keys alone fits a small window, says each key in words, and names the way to the rest", () => {
+    const short = keysInShort(keymapWith({ palette: "ctrl+n" }));
+    expect(short.split("\n").length).toBeLessThanOrEqual(14);
+    expect(short).toMatch(/^Enter\s+send$/mu);
+    expect(short).toMatch(/^Ctrl\+N\s+search the commands$/mu);
+    expect(short).not.toMatch(/[⌃⌥⇧⏎]/u);
+    expect(short).toContain("/keys all shows every key.");
   });
 });

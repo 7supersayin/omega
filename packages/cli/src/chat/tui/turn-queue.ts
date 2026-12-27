@@ -15,7 +15,7 @@
  */
 
 import { withShortKeys } from "../typed-keys.js";
-import { busyComposerSteerVerb } from "./busy-input-policy.js"; import { beginsWithFile } from "../begins-with-file.js";
+import { beginsWithFile } from "../begins-with-file.js"; import { cells } from "./step-words.js";
 import {
   emptyChatActiveTurnQueueSnapshot,
   type ChatActiveTurnQueueItem,
@@ -27,7 +27,7 @@ import {
 export interface TuiTurnQueueDrainedItem {
   /** The full text submitted to the model (expanded paste payloads included). */
   readonly payload: string;
-  /** The short line the drain echoes into the transcript (the collapsed `[pasted N lines …]` form). */
+  /** The short line the drain echoes into the transcript (the collapsed `[N pasted lines]` form). */
   readonly display: string;
   /** False when the user input was already echoed when it first arrived (for example, a late steer). */
   readonly echoOnDrain?: false;
@@ -86,7 +86,16 @@ export interface TuiTurnQueuePersistedState {
   readonly items: readonly TuiTurnQueuePersistedItem[];
 }
 
+/** A message that waits, as it is shown: in one line, a pasted text as one word. */
+export interface WaitingLine {
+  readonly line: string;
+  /** From an earlier time: it goes out only when the person sends it. */
+  readonly isHeld: boolean;
+}
+
 export interface TuiTurnQueue {
+  /** Everything that waits, the oldest first. */
+  readonly lines: () => readonly WaitingLine[];
   /**
    * Queue a line submitted while a turn is in flight. `display` is the short transcript-echo form
    * (paste tokens kept collapsed) — it defaults to the payload itself, so callers without a collapsed
@@ -249,6 +258,12 @@ export function createTuiTurnQueue(): TuiTurnQueue {
   };
 
   return {
+    lines() {
+      return items.map((item) => ({
+        line: withShortKeys((displays.get(item.id) ?? item.input).slice(0, 4_096)),
+        isHeld: held.has(item.id),
+      }));
+    },
     add(text, display, options) {
       const item = buildTuiQueueItem(nextId, text);
       const payloadBytes = utf8ByteLength(item.input);
@@ -544,6 +559,8 @@ export interface TuiTurnQueuePersistence<Store> {
   readonly begin: (store: Store, recordId: string, saved: unknown) => number;
   /** The live session changed to one with its own saved queue. Returns the held items. */
   readonly switchTo: (saved: unknown) => number;
+  /** The same session again, and the window that had its queue is closed: what waited there waits here now. */
+  readonly takeOver: (saved: unknown) => number;
   readonly saveNow: () => void;
   /**
    * `/cd` moves the chat to a session of another folder: give what waits to `save`, and let go of it here only when that
@@ -610,7 +627,13 @@ export function createTuiTurnQueuePersistence<Store>(
     switchTo(saved) {
       const heldItems = queue.persistedState({ heldOnly: true }).items;
       // The same session again: the queue on screen is newer than any saved copy of it.
-      return follow(heldItems) ? adopt(saved) : heldItems.length;
+      if (!follow(heldItems)) return heldItems.length;
+      if (bound !== undefined) bound.saved = false; // nothing of this window stands in that record yet
+      return adopt(saved);
+    },
+    takeOver: (saved) => {
+      follow(queue.persistedState({ heldOnly: true }).items);
+      return adopt(saved);
     },
     saveNow,
     async handOver(saveThere) {
@@ -651,17 +674,33 @@ export function tuiTurnQueueOf(controller: unknown): TuiTurnQueue | undefined {
     : undefined;
 }
 
-/**
- * The queue preview panel's footer. Every action it names executes: alt+↑ pops the newest item into
- * the composer (App.tsx) and /queue lists/removes/edits/clears this same queue (queue-surface.ts).
- */
-export function formatQueuePreviewFooter(total: number, shown: number, modelTurnSteerable = true): string {
-  const hidden = Math.max(0, total - shown);
-  // OMEGA-QA-003 — this panel is the second place that advertised ⌃S as "steer now" unconditionally.
-  // It reads the same policy as the composer footer so the two cannot promise different things about
-  // the same key while a shell or slash command holds the HUD.
-  const manage = `${busyComposerSteerVerb(modelTurnSteerable)} · ↑ edit last · /queue manage`;
-  return hidden > 0 ? `…and ${hidden} more · ${manage}` : manage;
+/** Below the messages that wait: what the person can do with them. A row is broken only between two parts. */
+export function formatQueuePreviewFooter(
+  input: {
+    readonly total: number;
+    /** How many of them stand on the screen. */
+    readonly shown: number;
+    /** The last one is from before, in a chat that was opened again: it does not go out by itself. */
+    readonly isLastHeld: boolean;
+    /** The answer that is written takes words in between. A command or a shell line takes none. */
+    readonly takesWordsNow: boolean;
+  },
+  width: number,
+): readonly string[] {
+  const last = input.total === 1 ? "it" : "the last one";
+  const parts = [
+    ...(input.total > input.shown ? [`and ${input.total - input.shown} more`] : []),
+    input.isLastHeld ? `Up takes ${last} into the box` : `Up changes ${last}`,
+    ...(!input.isLastHeld && input.takesWordsNow ? ["Ctrl+S sends it now"] : []),
+    ...(input.total > 1 ? ["/queue for all"] : []),
+  ];
+  const rows: string[] = [];
+  for (const part of parts) {
+    const longer = rows.length === 0 ? part : `${rows.at(-1)} · ${part}`;
+    if (rows.length === 0 || cells(longer) > width) rows.push(part);
+    else rows[rows.length - 1] = longer;
+  }
+  return rows;
 }
 
 export function formatTuiTurnQueueAddRefusal(result: TuiTurnQueueAddRejected): string {

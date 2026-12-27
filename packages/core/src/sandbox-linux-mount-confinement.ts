@@ -1512,7 +1512,7 @@ export const LINUX_MOUNT_SETUP_SCRIPT = [
   '  is_ro "$e" || fail "$p is not hidden read-only"',
   "done",
   // Sockets are walked without shifting: the probe below gets the same list.
-  'n3=$((nsock * 3)); nul=; if [ "$nsock" -gt 0 ]; then nul=$("$st" -L -c "%F %t:%T" -- /dev/null) || fail "cannot stat /dev/null"; fi',
+  'n3=$((nsock * 3)); nul=; if [ "$nsock" -gt 0 ]; then nul=$("$st" -L -c "%F %t:%T" -- /dev/null) || fail "cannot stat /dev/null"; fi; if [ "$((nsock - nsp))" -gt 3 ] && [ -z "$reach" ] && [ -n "$troot" ] && [ "$mi" = "/proc/self/mountinfo" ] && [ ! -e "$troot/.omega-mounts" ]; then tab=; k=0; j=0; for a in "$@"; do [ "$k" -lt "$n3" ] || break; k=$((k+1)); case $((k % 3)) in 1) p=$a; continue;; 2) e=$a; continue;; esac; j=$((j+1)); [ "$j" -gt "$nsp" ] && [ -S "$p" ] && nolink "$p" && tab="$tab/dev/null $e none bind 0 0\n"; done; if [ -n "$tab" ]; then printf %s "$tab" 2>/dev/null > "$troot/.omega-mounts" && "$mnt" -n -a -T "$troot/.omega-mounts" >/dev/null 2>&1; rm -f -- "$troot/.omega-mounts"; fi; fi', // Many sockets: one `mount` for all of them, in place of two programs for each. Its list has to be a file, so it stands for a moment in the private temp folder, which nobody else sees. The walk below looks at every socket again, and hides by itself what is still one.
   'k=0; j=0; for a in "$@"; do [ "$k" -lt "$n3" ] || break; k=$((k+1))',
   '  case $((k % 3)) in 1) p=$a; continue;; 2) continue;; esac; want=$a; j=$((j+1)); near hide',
   '  nolink "$p" || fail "host socket path is, or is under, a symlink now: $p"',

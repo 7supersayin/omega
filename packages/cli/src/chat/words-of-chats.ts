@@ -7,6 +7,7 @@
  * id of the old chat for a moment more.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { modelSaid } from "./model-name.js";
 import {
   isHostedOllamaBaseUrl,
   type MemoryRecord,
@@ -475,7 +476,7 @@ export function helpersForModel<
 
 /** Said with the change of the model when what stands in the chat goes along to `provider` by it; `model` is the one of before. */
 export const goesAlongLine = (provider: string, model: string): string =>
-  `Everything in this chat goes along to ${provider} with your next message, also what your helpers found. To stay with ${model}, change back with /model first.`;
+  `Everything in this chat goes along to ${provider} with your next message, also what your agents found. To stay with ${modelSaid(model)}, change back with /model first.`;
 
 /** The provider's name as a person knows it. */
 export const providerName = (backend: string): string =>

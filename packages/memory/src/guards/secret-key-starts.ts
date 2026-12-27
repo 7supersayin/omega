@@ -23,6 +23,12 @@ export interface KeyStart {
   readonly unsure?: true;
   /** Read in front of the key as well before a deployment is refused, where some of what fits the form is harmless. */
   readonly sure?: string;
+  /**
+   * Read in front of the key as well when it stands straight behind a letter, a digit or a `_` (`look at the shopsk-ant-…`), where a
+   * word can end as the key begins: `task-…`, `configd_…`, `FAQ.…`, and a short beginning stands in any long id. Without it the form
+   * alone is enough there. `false`: there it is no key, and neither is one that is unsure.
+   */
+  readonly glued?: string | false;
 }
 
 /** Without a digit or a capital it is a manual that speaks, with `your-personal-access-token` behind the beginning. */
@@ -31,6 +37,67 @@ const END = "(?![A-Za-z0-9])";
 
 /** A name in a program has no digit so early, `fw_UpdateFirmwareImageFromFlash` for example. Of the keys of 24 signs one in seventy has none. */
 const HAS_DIGIT = "(?=[A-Za-z_]{1,80}[0-9])";
+/** What a made-up run of signs has and a name in a program or a title has not: capital, small letter, digit, and capitals or digits as no word has them. */
+const inOneRun = (start: string): string =>
+  `(?=${start}(?=[a-z0-9]{0,40}[A-Z])(?=[A-Z0-9]{0,40}[a-z])(?=[A-Za-z]{0,40}[0-9])[A-Za-z0-9]{0,40}(?:[A-Z]{2}|[0-9][A-Za-z]{1,20}[0-9]))`;
+/** The same anywhere in a key with `-` in it: 16 signs without one, with a capital, a small letter and a digit. */
+const A_RUN =
+  "(?=[\\w-]{0,70}?(?=[a-z0-9]{0,15}[A-Z])(?=[A-Z0-9]{0,15}[a-z])(?=[A-Za-z]{0,15}[0-9])[A-Za-z0-9]{16})";
+/** Before `sk` these end a word that an id can follow: ask, task, mask, flask, disk, risk, whisk, kiosk, dusk, desk, helpdesk; and csk is Cerebras. */
+const NO_WORD_IN_SK =
+  "\\b[Cc] \\b[Aa] [Tt]a [Mm]a [Ll]a [Cc]a [Bb]a [Dd]i [Rr]i [Hh]i [Ll]i io [Dd]u [Hh]u [Mm]u [Rr]u [Tt]u [Bb]u \\b[Dd]e pde ede tde _de"
+    .split(" ")
+    .map((letters) => `(?<!${letters})`)
+    .join("");
+/**
+ * And these before 32 signs of a hash alone. The address of a page in Notion is its title, a `-` and such an id: `…/Import-from-Zendesk-9dd4…`.
+ * So here every word stays out that ends in `desk` with a consonant before it, a capital in the middle (`FrontDesk`, `justAsk`), and the names of
+ * languages and the best known places. A sentence that ends in `code`, `made` or `inside` stays in.
+ */
+const NO_TITLE_IN_SK = [
+  ...[
+    "\\b[MmNnPp]",
+    "A",
+    "De",
+    "[b-df-hj-np-tv-z]de",
+    "[Uu]tode",
+    "nfode",
+    "eode",
+    "iade",
+    "atade",
+    "[Ff]i",
+    "[CcLl]u",
+  ],
+  ...[
+    "\\b[Dd]an",
+    "\\b[Nn]or",
+    "\\b[Ss]ven",
+    "ngel",
+    "\\b[Ff]ran",
+    "\\b[Tt]y",
+    "\\b[Pp]ol",
+    "loven",
+    "\\b[Ff]in",
+    "\\b[Rr]us",
+  ],
+  ...[
+    "\\b[Kk]ur",
+    "\\b[Mm]in",
+    "[Gg]dan",
+    "rman",
+    "\\b[Oo]m",
+    "\\b[Tt]om",
+    "molen",
+    "rku[Tt]",
+    "onet",
+    "ibir",
+  ],
+]
+  .map((letters) => `(?<!${letters})`)
+  .join("");
+/** What `sk-proj-…` and its sisters have in the middle. */
+const OPENAI = `(?:(?=sk-[a-z]{4,8}-[\\w-]{20,90}T3BlbkFJ)|${NO_WORD_IN_SK}${A_RUN})`;
+
 /** `supabase start` gives this secret to every project on every computer, and it opens only the database there. */
 const NOT_THE_LOCAL_ONE = "(?!\\w{10}N7UND0UgjKTVK-Uodkm0Hg_xSvEMPvz)";
 
@@ -39,41 +106,51 @@ export const KEY_STARTS: readonly KeyStart[] = Object.freeze([
   {
     start: "sk-ant-",
     pattern: `\\bsk-ant-${MADE}[A-Za-z0-9_-]{20,}`,
+    glued: `(?:(?=sk-ant-[a-z]{2,12}[0-9]{2}-)|${NO_WORD_IN_SK})${A_RUN}`,
     vendor: "anthropic",
     shape: "anthropic-key",
   },
   {
     start: "sk-proj-",
     pattern: `\\bsk-proj-${MADE}[A-Za-z0-9_-]{20,}`,
+    glued: OPENAI,
     vendor: "openai",
     shape: "openai-key",
   },
   {
     start: "sk-svcacct-",
     pattern: `\\bsk-svcacct-${MADE}[A-Za-z0-9_-]{20,}`,
+    glued: OPENAI,
     vendor: "openai",
     shape: "openai-key",
   },
   {
     start: "sk-admin-",
     pattern: `\\bsk-admin-${MADE}[A-Za-z0-9_-]{20,}`,
+    glued: OPENAI,
     vendor: "openai",
     shape: "openai-key",
   },
   {
     start: "sk-or-",
     pattern: `\\bsk-or-${MADE}[A-Za-z0-9_-]{20,}`,
+    glued: "(?=sk-or-v1-[0-9a-f]{64})",
     vendor: "openrouter",
     shape: "openai-key",
   },
-  { start: "sk-lf-", pattern: `\\bsk-lf-${MADE}[A-Za-z0-9_-]{20,}`, shape: "openai-key" },
+  {
+    start: "sk-lf-",
+    pattern: `\\bsk-lf-${MADE}[A-Za-z0-9_-]{20,}`,
+    glued: "(?=sk-lf-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3})",
+    shape: "openai-key",
+  },
   // Models and what agents use beside them: LangSmith, Perplexity, NVIDIA, Cerebras, Replicate, Firecrawl, ElevenLabs, Jina,
   // LlamaCloud, Mem0.
   { start: "lsv2_", pattern: `\\blsv2_(?:pt|sk)_[0-9a-f]{32}_[0-9a-f]{10}${END}` },
   { start: "pplx-", pattern: `\\bpplx-[A-Za-z0-9]{48}${END}`, vendor: "perplexity" },
   { start: "nvapi-", pattern: "\\bnvapi-[A-Za-z0-9_-]{60,}", vendor: "nvidia" },
   { start: "csk-", pattern: `\\bcsk-[a-z0-9]{48}${END}`, vendor: "cerebras" },
-  { start: "r8_", pattern: `\\br8_[A-Za-z0-9]{37}${END}` },
+  { start: "r8_", pattern: `\\br8_[A-Za-z0-9]{37}${END}`, glued: inOneRun("r8_") },
   { start: "fc-", pattern: `\\bfc-[0-9a-f]{32}${END}`, unsure: true },
   { start: "sk_", pattern: `\\bsk_[0-9a-f]{48}${END}`, unsure: true },
   { start: "ls__", pattern: `\\bls__[0-9a-f]{32}${END}`, unsure: true },
@@ -87,7 +164,7 @@ export const KEY_STARTS: readonly KeyStart[] = Object.freeze([
   { start: "glptt-", pattern: `\\bglptt-[0-9a-f]{40}${END}` },
   { start: "glcbt-", pattern: `\\bglcbt-[A-Za-z0-9]{1,5}_[A-Za-z0-9_-]{20}${END}` },
   { start: "gloas-", pattern: `\\bgloas-[A-Za-z0-9_-]{64}${END}` },
-  { start: "npm_", pattern: `\\bnpm_[A-Za-z0-9]{36}${END}` },
+  { start: "npm_", pattern: `\\bnpm_[A-Za-z0-9]{36}${END}`, glued: "(?<!\\b[Pp])" },
   { start: "pypi-AgEIcHlwaS5vcmc", pattern: "\\bpypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,}" },
   {
     start: "pypi-AgENdGVzdC5weXBpLm9yZw",
@@ -96,7 +173,7 @@ export const KEY_STARTS: readonly KeyStart[] = Object.freeze([
   { start: "dckr_", pattern: `\\bdckr_(?:pat|oat)_${MADE}[A-Za-z0-9_-]{27,}` },
   { start: ".atlasv1.", pattern: "[A-Za-z0-9]{14}\\.atlasv1\\.[A-Za-z0-9_-]{60,}" },
   { start: "HRKU-AA", pattern: "\\bHRKU-AA[A-Za-z0-9_-]{58,}" },
-  { start: "fo1_", pattern: `\\bfo1_${MADE}[A-Za-z0-9_-]{43,}` },
+  { start: "fo1_", pattern: `\\bfo1_${MADE}[A-Za-z0-9_-]{43,}`, glued: "(?<![Ii]n)" },
   { start: "fm1a_", pattern: "\\bfm1a_[A-Za-z0-9+/]{100,}={0,3}" },
   { start: "fm1r_", pattern: "\\bfm1r_[A-Za-z0-9+/]{100,}={0,3}" },
   { start: "fm2_", pattern: "\\bfm2_[A-Za-z0-9+/]{100,}={0,3}" },
@@ -107,15 +184,18 @@ export const KEY_STARTS: readonly KeyStart[] = Object.freeze([
   {
     start: "hvs.",
     pattern: "\\bhvs\\.(?:[A-Za-z0-9]{24}(?![A-Za-z0-9_(-])|[A-Za-z0-9_-]{90,})",
+    glued: `(?:${inOneRun("hvs\\.")}|(?=[\\w.-]{90}))`,
   },
   { start: "hvb.", pattern: "\\bhvb\\.[A-Za-z0-9_-]{130,}" },
   {
     start: "dp.",
     pattern: `\\bdp\\.(?:pt|ct|sa|scim|audit|st(?:\\.[a-z0-9_-]{2,35})?)\\.[A-Za-z0-9]{40,}${END}`,
+    glued: "(?=[\\w.-]{0,80}[A-Z])(?=[\\w.-]{0,80}[0-9])",
   },
   { start: "tskey-", pattern: `\\btskey-[a-z]+-[A-Za-z0-9]{10,}-[A-Za-z0-9]{20,}${END}` },
   { start: "AGE-SECRET-KEY-1", pattern: `\\bAGE-SECRET-KEY-1[0-9A-Z]{58}${END}` },
-  { start: "ops_eyJ", pattern: "\\bops_eyJ[A-Za-z0-9+/]{100,}={0,2}" },
+  // Not behind a letter: `props_eyJ…` is an object that a web page got.
+  { start: "ops_eyJ", pattern: "\\bops_eyJ[A-Za-z0-9+/]{100,}={0,2}", glued: false },
   // Google: a client's secret, a sign-in, what renews it, and the newer key of Gemini.
   { start: "GOCSPX-", pattern: `\\bGOCSPX-[A-Za-z0-9_-]{28}${END}` },
   { start: "ya29.", pattern: "\\bya29\\.(?:[a-z]\\.)?[A-Za-z0-9_-]{60,}" },
@@ -124,14 +204,19 @@ export const KEY_STARTS: readonly KeyStart[] = Object.freeze([
   {
     start: "AQ.",
     pattern: "\\bAQ\\.(?=[A-Za-z_-]{0,40}[0-9])[A-Za-z0-9_-]{40,}",
+    glued: "(?<!F)(?=AQ\\.Ab)",
     vendor: "google",
     shape: "google-api-key",
   },
   // Services that an agent works in: Linear, Notion, Airtable, Atlassian, Slack's app keys, Telegram, Figma, Postman, Shopify, Square,
   // SendGrid, Resend, Supabase, Databricks, PostHog, Sentry, Grafana.
-  { start: "lin_", pattern: `\\blin_(?:api|oauth)_[A-Za-z0-9]{40,}${END}` },
+  {
+    start: "lin_",
+    pattern: `\\blin_(?:api|oauth)_[A-Za-z0-9]{40,}${END}`,
+    glued: inOneRun("lin_(?:api|oauth)_"),
+  },
   { start: "secret_", pattern: `\\bsecret_[A-Za-z0-9]{43}${END}`, unsure: true },
-  { start: "ntn_", pattern: `\\bntn_[A-Za-z0-9]{46}${END}` },
+  { start: "ntn_", pattern: `\\bntn_[A-Za-z0-9]{46}${END}`, glued: inOneRun("ntn_") },
   { start: "pat", pattern: `\\bpat[A-Za-z0-9]{14}\\.[0-9a-f]{64}${END}`, unsure: true },
   { start: "ATATT3", pattern: "\\bATATT3[A-Za-z0-9_-]{100,}(?:=[0-9A-F]{8})?" },
   { start: "ATCTT3", pattern: "\\bATCTT3[A-Za-z0-9_-]{60,}(?:=[0-9A-F]{8})?" },
@@ -147,7 +232,7 @@ export const KEY_STARTS: readonly KeyStart[] = Object.freeze([
     pattern: "(?<![0-9])[0-9]{8,10}:AA[A-Za-z0-9_-]{33}(?![A-Za-z0-9_-])",
     unsure: true,
   },
-  { start: "figd_", pattern: "\\bfigd_[A-Za-z0-9_-]{40,}" },
+  { start: "figd_", pattern: "\\bfigd_[A-Za-z0-9_-]{40,}", glued: "(?<![Cc]on)" },
   { start: "PMAK-", pattern: `\\bPMAK-[0-9a-f]{24}-[0-9a-f]{34}${END}` },
   { start: "shp", pattern: `\\bshp(?:at|ca|pa|ss|ua)_[0-9a-f]{32}${END}` },
   { start: "sq0csp-", pattern: "\\bsq0csp-[A-Za-z0-9_-]{43,}" },
@@ -161,10 +246,11 @@ export const KEY_STARTS: readonly KeyStart[] = Object.freeze([
   {
     start: "sb_secret_",
     pattern: `\\bsb_secret_${MADE}[A-Za-z0-9_-]{28,}`,
+    glued: "(?<![Uu])",
     sure: NOT_THE_LOCAL_ONE,
   },
   { start: "dapi", pattern: `\\bdapi[0-9a-f]{32}(?:-[0-9])?${END}`, unsure: true },
-  { start: "phx_", pattern: `\\bphx_[A-Za-z0-9]{43,}${END}` },
+  { start: "phx_", pattern: `\\bphx_[A-Za-z0-9]{43,}${END}`, glued: inOneRun("phx_") },
   { start: "sntrys_eyJ", pattern: "\\bsntrys_eyJ[A-Za-z0-9+/=_-]{60,}" },
   { start: "sntryu_", pattern: `\\bsntryu_[0-9a-f]{64}${END}` },
   { start: "glsa_", pattern: `\\bglsa_[A-Za-z0-9]{32}_[0-9a-f]{8}${END}` },
@@ -174,6 +260,7 @@ export const KEY_STARTS: readonly KeyStart[] = Object.freeze([
   {
     start: "fw_",
     pattern: "\\bfw_(?=[a-z]*[A-Z0-9])[A-Za-z0-9]{20,}(?![A-Za-z0-9_])",
+    glued: `(?=fw_[A-Za-z0-9]{22,28}${END})${inOneRun("fw_")}`,
     vendor: "fireworks",
     shape: "fireworks-key",
     sure: HAS_DIGIT,
@@ -210,11 +297,36 @@ export const KEY_STARTS: readonly KeyStart[] = Object.freeze([
   { start: "cfk_", pattern: `\\bcfk_${MADE}[A-Za-z0-9_-]{40,}` },
   { start: "cfut_", pattern: `\\bcfut_${MADE}[A-Za-z0-9_-]{40,}` },
   { start: "cfat_", pattern: `\\bcfat_${MADE}[A-Za-z0-9_-]{40,}` },
-  { start: "vcp_", pattern: `\\bvcp_${MADE}[A-Za-z0-9]{24,}${END}`, sure: HAS_DIGIT },
-  { start: "vci_", pattern: `\\bvci_${MADE}[A-Za-z0-9]{24,}${END}`, sure: HAS_DIGIT },
-  { start: "vca_", pattern: `\\bvca_${MADE}[A-Za-z0-9]{24,}${END}`, sure: HAS_DIGIT },
-  { start: "vcr_", pattern: `\\bvcr_${MADE}[A-Za-z0-9]{24,}${END}`, sure: HAS_DIGIT },
-  { start: "vck_", pattern: `\\bvck_${MADE}[A-Za-z0-9]{24,}${END}`, sure: HAS_DIGIT },
+  {
+    start: "vcp_",
+    pattern: `\\bvcp_${MADE}[A-Za-z0-9]{24,}${END}`,
+    glued: inOneRun("vcp_"),
+    sure: HAS_DIGIT,
+  },
+  {
+    start: "vci_",
+    pattern: `\\bvci_${MADE}[A-Za-z0-9]{24,}${END}`,
+    glued: inOneRun("vci_"),
+    sure: HAS_DIGIT,
+  },
+  {
+    start: "vca_",
+    pattern: `\\bvca_${MADE}[A-Za-z0-9]{24,}${END}`,
+    glued: inOneRun("vca_"),
+    sure: HAS_DIGIT,
+  },
+  {
+    start: "vcr_",
+    pattern: `\\bvcr_${MADE}[A-Za-z0-9]{24,}${END}`,
+    glued: inOneRun("vcr_"),
+    sure: HAS_DIGIT,
+  },
+  {
+    start: "vck_",
+    pattern: `\\bvck_${MADE}[A-Za-z0-9]{24,}${END}`,
+    glued: inOneRun("vck_"),
+    sure: HAS_DIGIT,
+  },
 ]);
 
 /**
@@ -222,27 +334,84 @@ export const KEY_STARTS: readonly KeyStart[] = Object.freeze([
  * who ask about every form.
  */
 export const NAMED_KEYS: readonly KeyStart[] = Object.freeze([
-  { start: "gh", pattern: `\\bgh[pousr]_[A-Za-z0-9]{30,}${END}` },
-  { start: "github_pat_", pattern: "\\bgithub_pat_[A-Za-z0-9_]{40,}" },
-  { start: "k_live_", pattern: `\\b[sr]k_live_[A-Za-z0-9]{16,}${END}` },
+  {
+    start: "gh",
+    pattern: `\\bgh[pousr]_[A-Za-z0-9]{30,}${END}`,
+    glued: `(?=\\w{40})${inOneRun("gh[pousr]_")}`,
+  },
+  { start: "github_pat_", pattern: "\\bgithub_pat_[A-Za-z0-9_]{40,}", glued: A_RUN },
+  {
+    start: "k_live_",
+    pattern: `\\b[sr]k_live_[A-Za-z0-9]{16,}${END}`,
+    glued: `(?<!ta)(?<!di)(?<!ri)(?<!\\bde)${inOneRun("[sr]k_live_")}`,
+  },
   { start: "whsec_", pattern: `\\bwhsec_[A-Za-z0-9]{24,}${END}` },
-  { start: "AKIA", pattern: `\\bAKIA[0-9A-Z]{16}${END}` },
-  { start: "ASIA", pattern: `\\bASIA[0-9A-Z]{16}${END}` },
-  { start: "hf_", pattern: `\\bhf_[A-Za-z0-9]{30,}${END}`, vendor: "huggingface" },
-  { start: "xox", pattern: `\\bxox[abposr]-(?=[A-Za-z-]{0,20}[0-9])[A-Za-z0-9-]{16,}` },
-  { start: "AIza", pattern: `\\bAIza[0-9A-Za-z_-]{35}${END}`, vendor: "google" },
-  { start: "gsk_", pattern: `\\bgsk_[A-Za-z0-9]{40,}${END}`, vendor: "groq" },
-  { start: "xai-", pattern: `\\bxai-[A-Za-z0-9]{40,}${END}`, vendor: "xai" },
+  { start: "AKIA", pattern: `\\bAKIA[0-9A-Z]{16}${END}`, glued: "(?<!OV)" },
+  {
+    start: "ASIA",
+    pattern: `\\bASIA[0-9A-Z]{16}${END}`,
+    glued: "(?<![A-Z])(?=ASIA[A-Z]{0,15}[0-9])",
+  },
+  {
+    start: "hf_",
+    pattern: `\\bhf_[A-Za-z0-9]{30,}${END}`,
+    glued: `(?=hf_[A-Za-z0-9]{34}${END})(?=hf_[a-z0-9]{0,33}[A-Z])(?=hf_[A-Z0-9]{0,33}[a-z])`,
+    vendor: "huggingface",
+  },
+  {
+    start: "xox",
+    pattern: `\\bxox[abposr]-(?=[A-Za-z-]{0,20}[0-9])[A-Za-z0-9-]{16,}`,
+    glued: "(?=xox[abposr]-[0-9]{6})",
+  },
+  {
+    start: "AIza",
+    pattern: `\\bAIza[0-9A-Za-z_-]{35}${END}`,
+    glued: "(?=AIza[\\w-]{35}(?![A-Za-z0-9+/=]))",
+    vendor: "google",
+  },
+  {
+    start: "gsk_",
+    pattern: `\\bgsk_[A-Za-z0-9]{40,}${END}`,
+    glued: inOneRun("gsk_"),
+    vendor: "groq",
+  },
+  {
+    start: "xai-",
+    pattern: `\\bxai-[A-Za-z0-9]{40,}${END}`,
+    glued: inOneRun("xai-"),
+    vendor: "xai",
+  },
   // An older one of OpenAI, and those of DeepSeek, Moonshot and others: nothing behind `sk-` says whose it is.
-  { start: "sk-", pattern: `\\bsk-(?=[A-Za-z]{0,31}[0-9])[A-Za-z0-9]{32,}${END}` },
+  {
+    start: "sk-",
+    pattern: `\\bsk-(?=[A-Za-z]{0,31}[0-9])[A-Za-z0-9]{32,}${END}`,
+    glued: `(?:(?=sk-[A-Za-z0-9]{20}T3BlbkFJ)|${NO_WORD_IN_SK}(?:(?=sk-[A-Za-z0-9]{48}${END})${inOneRun("sk-")}|${NO_TITLE_IN_SK}(?=sk-[0-9a-f]{32}(?![\\w/-]|\\.\\w))))`,
+  },
 ]);
 
-const STARTS = KEY_STARTS.map(({ start }) => start.replace(/[./]/gu, "\\$&")).join("|");
+/** A JSON Web Token; the table of named shapes has it, and no row. */
+const WEB_TOKEN = "eyJ[A-Za-z0-9_-]{8,300}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}";
+const GLUED = [...KEY_STARTS, ...NAMED_KEYS].filter(
+  ({ pattern, unsure, glued }) => pattern.startsWith("\\b") && unsure !== true && glued !== false,
+);
+/**
+ * A key straight behind a letter, a digit or a `_`, as a paste leaves it behind a message: `look at the shopsk-ant-…`. No word begins
+ * there, so the rows alone do not see it. Only the key is found, never the word before it. Behind 40 signs in one piece it is a place
+ * in something encoded, not a word.
+ */
+export const KEY_BEHIND_A_WORD = [
+  `(?<=\\w)(?=${[...new Set(GLUED.map(({ start }) => (start === "k_live_" ? "[sr]k_live_" : start.replace(/[./]/gu, "\\$&"))))].join("|")}|eyJ)(?<![\\w-]{40})`,
+  `(?:${GLUED.map(({ pattern, glued = "" }) => `${String(glued)}${pattern.slice(2)}`).join("|")}|${WEB_TOKEN})`,
+].join("");
+
+/** These lists and patterns stand in functions marked as pure: a page that needs one of them does not load the others. */
+const STARTS = /* @__PURE__ */ (() =>
+  KEY_STARTS.map(({ start }) => start.replace(/[./]/gu, "\\$&")).join("|"))();
 /** What any key can go on with; the shortest one has as much behind its beginning. */
 const BODY = "(?=[A-Za-z0-9_+/.-]{12})";
 
 /** Finds the `start` of every row, each where a word begins or ends. */
-export const KEY_START = new RegExp(`\\b(?:${STARTS})${BODY}`, "g");
+export const KEY_START = /* @__PURE__ */ (() => new RegExp(`\\b(?:${STARTS})${BODY}`, "g"))();
 
 /** How the keys begin that the table of named shapes knows (secret-redaction.ts). */
 const NAMED_STARTS =
@@ -252,10 +421,11 @@ const NAMED_STARTS =
  * A sign that is written with letters and stands right before a key: a line break as `\n` in a JSON text or a Python repr, a `=` as
  * `%3D` or `\u003d`, the end of a colour code. Its last letter hides that a word begins there.
  */
-export const WRITTEN_SIGN = new RegExp(
-  `(?:\\\\[nrtbfv]|\\\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2}|\\[[0-9;]{0,16}m)(?=(?:${NAMED_STARTS}|${STARTS})${BODY})`,
-  "g",
-);
+export const WRITTEN_SIGN = /* @__PURE__ */ (() =>
+  new RegExp(
+    `(?:\\\\[nrtbfv]|\\\\u[0-9A-Fa-f]{4}|%[0-9A-Fa-f]{2}|\\[[0-9;]{0,16}m)(?=(?:${NAMED_STARTS}|${STARTS})${BODY})`,
+    "g",
+  ))();
 
 const ALL: readonly KeyStart[] = Object.freeze([...KEY_STARTS, ...NAMED_KEYS]);
 /** The rows whose keys begin with something else than their piece, or whose piece is no beginning of a word. */
@@ -274,23 +444,24 @@ const anyOf = (rows: readonly KeyStart[]): string => {
 const STAND_IN =
   "(?![A-Za-z0-9_-]{0,200}(?:your|YOUR|Your|here|HERE|fake|FAKE|test|TEST|demo|DEMO|dummy|DUMMY|sample|SAMPLE|example|EXAMPLE|xxxxx|XXXXX|aaaaaa|AAAAAA|000000|111111|123456|abcdef|ABCDEF|change|CHANGE|replace|REPLACE|insert|INSERT|placeholder|PLACEHOLDER))";
 /** The keys for which a deployment is refused, each row with its form. */
-export const SURE_KEYS: readonly KeyStart[] = Object.freeze(
-  ALL.filter(({ unsure }) => unsure !== true).map(({ start, pattern, sure = "" }) => ({
-    start,
-    pattern: pattern.startsWith("\\b") ? `\\b${STAND_IN}${sure}${pattern.slice(2)}` : pattern,
-  })),
-);
+export const SURE_KEYS: readonly KeyStart[] = /* @__PURE__ */ (() =>
+  Object.freeze(
+    ALL.filter(({ unsure }) => unsure !== true).map(({ start, pattern, sure = "" }) => ({
+      start,
+      pattern: pattern.startsWith("\\b") ? `\\b${STAND_IN}${sure}${pattern.slice(2)}` : pattern,
+    })),
+  ))();
 /** One pattern for all of them. */
-export const SURE_KEY: string = anyOf(SURE_KEYS);
-/** One pattern for a whole key of any row, to mask it. */
-export const ANY_KEY: string = anyOf(ALL);
+export const SURE_KEY: string = /* @__PURE__ */ (() => anyOf(SURE_KEYS))();
+/** One pattern for a whole key of any row, to mask it, also straight behind a word. */
+export const ANY_KEY: string = `${anyOf(ALL)}|${KEY_BEHIND_A_WORD}`;
 
 /** A text that is one whole key, and nothing else. */
-export const WHOLE_KEY = new RegExp(`^(?:${ANY_KEY})$`);
+export const WHOLE_KEY = /* @__PURE__ */ (() => new RegExp(`^(?:${ANY_KEY})$`))();
 
-const OF_VENDORS = ALL.filter(({ vendor }) => vendor !== undefined);
+const OF_VENDORS = /* @__PURE__ */ (() => ALL.filter(({ vendor }) => vendor !== undefined))();
 /** A pattern for how the keys begin whose provider `omega login` knows. */
-export const VENDOR_START: string = OF_VENDORS.map(written).join("|");
+export const VENDOR_START: string = /* @__PURE__ */ (() => OF_VENDORS.map(written).join("|"))();
 /** The provider whose keys begin as `key` does. A bare `sk-` says nothing: OpenAI, DeepSeek, Moonshot and others share it. */
 export const vendorOfKey = (key: string): string | undefined =>
   OF_VENDORS.find(({ start }) => key.startsWith(start))?.vendor;

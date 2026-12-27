@@ -178,7 +178,9 @@ describe("a cost limit and a model without a price", () => {
     const back = await chat.controller.switchModel?.("openai", "house-1");
     expect(back?.ok).toBe(true);
     chat.controller.submit("and now?");
-    await vi.waitFor(() => expect(chat.said()).toContain("No call was sent."), { timeout: 20_000 });
+    await vi.waitFor(() => expect(chat.said()).toContain("Not sent: this chat has a cost limit"), {
+      timeout: 20_000,
+    });
     expect(chat.sent.some((one) => one.endsWith("house-1"))).toBe(false); // the limit holds
   }, 90_000);
 

@@ -62,6 +62,7 @@ afterEach(async () => {
   await Promise.all(handles.splice(0).map((handle) => handle.close()));
 });
 
+import { isExpectedCliUserError } from "../telemetry/schema.js";
 describe("omega dev", () => {
   it("still refuses a caller preload after the test-only guard suffix is removed", async () => {
     const directory = await tempDirectory();
@@ -71,8 +72,9 @@ describe("omega dev", () => {
       await writeFile(modulePath, "export const workflow = { id: 'preload-control', nodes: [{ id: 'input', kind: 'input' }], edges: [] };\n", "utf8");
       process.env.NODE_OPTIONS = `${saved === undefined ? "" : `${saved} `}--import=data:text/javascript,throw%20new%20Error(%22must-not-run%22)`;
       // No worker should start, even if a cleaner effective environment could otherwise win.
-      await expect(startInModuleDirectory(parseStudioDevArgs(["--workflow", modulePath, "--port", "0", "--no-open"])))
-        .rejects.toMatchObject({ code: "STARTUP_PRELOAD_FORBIDDEN", source: "process.NODE_OPTIONS", option: "--import" });
+      const refusal: unknown = await startInModuleDirectory(parseStudioDevArgs(["--workflow", modulePath, "--port", "0", "--no-open"])).then(() => undefined, (error: unknown) => error);
+      expect(refusal).toMatchObject({ code: "STARTUP_PRELOAD_FORBIDDEN", source: "process.NODE_OPTIONS", option: "--import" });
+      expect(isExpectedCliUserError(refusal, "dev")).toBe(true); // the person's own setup, no crash
     } finally {
       if (saved === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = saved;
       await rm(directory, { recursive: true, force: true });

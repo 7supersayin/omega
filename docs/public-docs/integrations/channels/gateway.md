@@ -331,7 +331,7 @@ Without `--account`, the account is `owner`. An unknown code exits 1 with `unkno
 | `gateway.json` | Per-platform bot token, webhook secret, verify token and phone number id | `omega gateway connect`, or `saveGatewayPlatform` |
 | `gateway-dedupe.json` | The ids of the last 4096 messages that were answered or are being answered, each with its bot's id, and which process is answering | `omega gateway`, through `createFsGatewayDedupeStore` |
 
-Each file is written to a temporary name and renamed, with mode 0600, in a 0700 directory.
+Each file is written to a temporary name and renamed, with mode 0600, in a directory made with mode 0700.
 
 <details><summary>Source</summary>
 

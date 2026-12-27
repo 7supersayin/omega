@@ -1,10 +1,15 @@
 import { Box, Text } from "ink";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { frameSigns } from "../../cell-width.js";
 import type { WithTheme } from "../types.js";
 import { useLiveState } from "../live-state.js";
 import { parseMouseEvent, WHEEL_LINE_STEP } from "../mouse.js";
 import { filterChunkText, usePickerInput } from "../picker-input.js";
+import { Found, nothingFound } from "./found-words.js";
+import { FIND_LABEL } from "./FindBar.js";
+import { insideMargins, surfacePad } from "../page.js";
+import { rolesOf } from "../theme.js";
+import { Surface } from "./surface/Surface.js";
 import {
   centerOn,
   clampTop,
@@ -39,8 +44,12 @@ export interface TranscriptPagerProps extends WithTheme {
   readonly columns?: number;
   /** Open at the last line, where the person was reading, and not at the first one. */
   readonly startsAtEnd?: boolean;
+  /** Open at the newest place of these words. */
+  readonly word?: string | undefined;
   readonly onClose: () => void;
   readonly onToggleRaw: () => void;
+  /** It was opened to find words (Ctrl+F): the search is open, and Esc leads back to the chat. Gives what was typed on the way. */
+  readonly finds?: (() => string) | undefined;
   /** Edit the user entry containing the current line, forking before rewinding it. */
   readonly onEdit?: (entry: TranscriptEntry) => void;
 }
@@ -60,22 +69,34 @@ export function TranscriptPager({
   rows,
   columns = 80,
   startsAtEnd = false,
+  word = "",
   onClose,
   onToggleRaw,
   onEdit,
+  finds,
 }: TranscriptPagerProps) {
   /** The first row that is shown; undefined: the last page. */
   const [topState, setTop] = useState<number | undefined>(startsAtEnd ? undefined : 0);
   const [wrapMode, setWrapMode] = useState(true);
   const [horizontalOffset, setHorizontalOffset] = useState(0);
   /** undefined = not typing a search; a string = the `/…` draft being typed. */
-  const [searchDraft, setSearchDraft, liveSearchDraft] = useLiveState<string | undefined>(undefined);
-  const [query, setQuery] = useState("");
-  const [matchIdx, setMatchIdx] = useState<number | undefined>(undefined);
+  const [searchDraft, setSearchDraft, liveSearchDraft] = useLiveState<string | undefined>(finds === undefined ? undefined : "");
+  const [query, setQuery] = useState(word);
+  const [matchIdx, setMatchIdx, liveMatchIdx] = useLiveState<number | undefined>(undefined);
+  /** The search was begun with Ctrl+F: Enter goes further up, as with the message box at the bottom. */
+  const isFind = useRef(finds !== undefined);
+  /** The last way that led nowhere: there is no further place up, or down. */
+  const [endOfPlaces, setEndOfPlaces] = useState<"up" | "down" | undefined>(undefined);
+  useEffect(() => {
+    const typed = finds?.() ?? "";
+    if (typed !== "") look(typed);
+  }, []);
   const [sideBySide, setSideBySide] = useState(columns >= 100);
 
-  // The panel has one border cell and one padding cell on each side.
-  const contentWidth = Math.max(1, Math.floor(columns) - 4);
+  const page = Math.max(1, Math.floor(columns));
+  // In the narrowest window the words of a surface begin at its edge; the frame that stands for one keeps its two sides.
+  const sides = surfacePad(page) === 0 && !rolesOf(theme).hasSurfaces ? 2 : 0;
+  const contentWidth = Math.max(1, insideMargins(page) - sides);
   const lines = useMemo(() => pagerLines(source.entries, raw), [source, raw]);
   const splitRows = useMemo(() => splitPagerRows(lines, contentWidth, raw), [contentWidth, lines, raw]);
   const splitAvailable = splitRows.length > 0;
@@ -119,7 +140,8 @@ export function TranscriptPager({
     found.map((line) => firstDisplayRow[line] ?? 0);
   const logicalMatches = useMemo(() => searchMatches(searchLines, query), [searchLines, query]);
   const matches = useMemo(() => displayMatches(logicalMatches), [logicalMatches, firstDisplayRow]);
-  const viewport = Math.max(3, rows);
+  // The line of the search takes a row of the page, so that the frame stays as high as it was.
+  const viewport = Math.max(3, rows - (searchDraft !== undefined || query !== "" ? 1 : 0));
   const top = clampTop(topState ?? rowCount, rowCount, viewport);
   const setTopState = (to: number | ((top: number) => number)): void =>
     setTop((now) =>
@@ -136,6 +158,38 @@ export function TranscriptPager({
       setTopState(centerOn(matches[idx]!, rowCount, viewport));
     }
   };
+  /** Where the search began: words that are typed on are looked for from there, not from the last place. */
+  const lookedFrom = useRef<number | undefined>(undefined);
+  /** What is typed is looked for at once. */
+  const look = (words: string): void => {
+    const from = (lookedFrom.current ??= top);
+    setSearchDraft(words);
+    setQuery(words);
+    setEndOfPlaces(undefined);
+    const found = displayMatches(searchMatches(searchLines, words));
+    // From the last page nothing may follow: then the nearest match above it, not the oldest one.
+    const isBelow = found.some((row) => row >= from);
+    // Ctrl+F looks further up from where one reads, so the newest place on the screen comes first.
+    const seen = isFind.current ? found.filter((row) => row < from + viewport).length - 1 : -1;
+    const idx =
+      seen >= 0 ? seen : isBelow || found.length === 0 ? firstMatchAtOrAfter(found, from) : found.length - 1;
+    setMatchIdx(idx);
+    if (idx !== undefined && found[idx] !== undefined) setTopState(centerOn(found[idx]!, rowCount, viewport));
+  };
+  const goOn = (direction: "up" | "down"): void => {
+    const count = searchMatches(searchLines, liveSearchDraft() ?? "").length;
+    const to = (liveMatchIdx() ?? 0) + (direction === "up" ? -1 : 1);
+    if (count === 0) return;
+    setEndOfPlaces(to < 0 || to >= count ? direction : undefined);
+    if (to >= 0 && to < count) jumpToMatch(to);
+  };
+
+  const isAtWord = useRef(word === "");
+  useEffect(() => {
+    if (isAtWord.current || matches.length === 0) return;
+    isAtWord.current = true;
+    jumpToMatch(matches.length - 1);
+  }, [matches]);
 
   const jumpToHunk = (direction: 1 | -1): void => {
     if (!splitAvailable) return;
@@ -156,7 +210,7 @@ export function TranscriptPager({
     if (pasted) {
       if (searchDraft === undefined) return "for-message";
       const text = filterChunkText(ch);
-      if (text !== undefined) setSearchDraft((draft) => (draft ?? "") + text);
+      if (text !== undefined) look(searchDraft + text);
       return;
     }
     // Ctrl-C closes the pager from anywhere, the / search included (Ink: `c` + ctrl).
@@ -177,32 +231,27 @@ export function TranscriptPager({
       return;
     }
     if (searchDraft !== undefined) {
-      if (key.return) {
-        const q = searchDraft;
+      if (key.escape && finds !== undefined) {
+        onClose();
+        return "closed";
+      }
+      if (key.escape || (key.return && !isFind.current)) {
         setSearchDraft(undefined);
-        setQuery(q);
-        const found = displayMatches(searchMatches(searchLines, q));
-        // From the last page nothing may follow: then the nearest match above it, not the oldest one.
-        const isBelow = found.some((row) => row >= top);
-        const idx =
-          isBelow || found.length === 0 ? firstMatchAtOrAfter(found, top) : found.length - 1;
-        setMatchIdx(idx);
-        if (idx !== undefined && found[idx] !== undefined) {
-          setTopState(centerOn(found[idx]!, rowCount, viewport));
-        }
+        lookedFrom.current = undefined;
         return;
       }
-      if (key.escape) {
-        setSearchDraft(undefined);
-        return;
-      }
-      if (key.backspace || key.delete) {
-        setSearchDraft((draft) => (draft ?? "").slice(0, -1));
-        return;
-      }
-      if (ch !== undefined && ch.length > 0 && !key.ctrl && !key.meta && ch >= " ") {
-        setSearchDraft((draft) => (draft ?? "") + ch);
-      }
+      if (key.return || key.upArrow || (key.ctrl && ch === "f")) goOn("up");
+      else if (key.downArrow) goOn("down");
+      else if (key.pageUp || key.pageDown)
+        setTopState((t) => clampTop(t + (key.pageUp ? -1 : 1) * Math.max(1, viewport - 1), rowCount, viewport));
+      else if (key.backspace || key.delete) look([...searchDraft].slice(0, -1).join(""));
+      else if (key.ctrl && ch === "u") look("");
+      else if (ch !== undefined && ch.length > 0 && !key.ctrl && !key.meta && ch >= " ") look(searchDraft + ch);
+      return;
+    }
+    if (key.ctrl && ch === "f") {
+      isFind.current = true;
+      setSearchDraft("");
       return;
     }
     if (key.escape || ch === "q" || (key.ctrl && ch === "t")) {
@@ -210,6 +259,7 @@ export function TranscriptPager({
       return;
     }
     if (ch === "/") {
+      isFind.current = false;
       setSearchDraft("");
       return;
     }
@@ -280,59 +330,52 @@ export function TranscriptPager({
   });
 
   const position = pagerPositionLine(top, viewport, rowCount);
+  const { plate, plateInk, text, bright, dim, muted } = rolesOf(theme);
+  const currentMark = plate === undefined ? { inverse: true } : { backgroundColor: plate, color: plateInk };
+  const findLabel = contentWidth < 50 ? "Find: " : FIND_LABEL;
+  const placeOfMatch = matches.length === 0 || matchIdx === undefined ? "" : ` · ${matchIdx + 1} of ${matches.length}`;
   const visible = displayLines.slice(top, top + viewport);
   const lineColor = (line: Pick<PagerLine, "kind">): { color: string; bold?: boolean } => {
     if (raw) {
-      return { color: theme.text };
+      return { color: text };
     }
     switch (line.kind) {
       case "header":
-        return { color: theme.accent, bold: true };
       case "heading":
-        return { color: theme.accentBright, bold: true };
+        return { color: bright, bold: true };
       case "code":
-        return { color: theme.muted };
       case "quote":
-        return { color: theme.muted };
-      case "bullet":
-        return { color: theme.text };
+        return { color: muted };
       default:
-        return { color: theme.text };
+        return { color: text };
     }
   };
 
   return (
-    <Box
-      width={Math.max(1, Math.floor(columns))}
-      borderStyle="round"
-      borderColor={theme.glow}
-      backgroundColor={theme.panel}
-      flexDirection="column"
-      paddingX={1}
-    >
+    <Surface theme={theme} columns={page} hasKeys>
       <Text
         bold
         wrap="truncate-end"
-        color={theme.accent}
-      >{`${pagerHeaderLine(source, raw)}${split ? " · SPLIT" : ""}`}</Text>
+        color={bright}
+      >{`${pagerHeaderLine(source, raw, contentWidth - (split ? 8 : 0))}${split ? " · SPLIT" : ""}`}</Text>
       {searchDraft !== undefined ? (
-        <Text color={theme.accentBright}>{`/${searchDraft}▌  (enter jumps · esc cancels)`}</Text>
+        <Text wrap="truncate-start">
+          <Text color={muted}>{findLabel}</Text>
+          <Text color={bright}>{`${searchDraft}▏`}</Text>
+          <Text color={muted}>{placeOfMatch}</Text>
+        </Text>
       ) : query.length > 0 ? (
-        <Text color={theme.muted}>
-          {`/${query} · ${matches.length} match${matches.length === 1 ? "" : "es"}${
-            matchIdx !== undefined && matches.length > 0
-              ? ` · ${matchIdx + 1}/${matches.length}`
-              : ""
-          }`}
+        <Text color={muted} wrap="truncate-end">
+          {matches.length === 0 ? `Nothing found for "${query}".` : `${findLabel}${query}${placeOfMatch} · n and N go on`}
         </Text>
       ) : null}
       <Box flexDirection="column" marginTop={1}>
         {source.entries.length === 0 ? (
-          <Text color={theme.muted}>{"nothing here yet — say something first."}</Text>
+          <Text color={muted}>{"nothing here yet — say something first."}</Text>
         ) : (
           visible.map((line, i) => {
             const tone =
-              raw && line.kind === "header" ? { color: theme.accent, bold: true } : lineColor(line);
+              raw && line.kind === "header" ? { color: bright, bold: true } : lineColor(line);
             const isCurrentMatch =
               currentMatchSource !== undefined && displaySource[top + i] === currentMatchSource;
             if (line.left !== undefined || line.right !== undefined) {
@@ -344,26 +387,26 @@ export function TranscriptPager({
                   ? theme.danger
                   : change === "added"
                     ? theme.success
-                    : theme.muted;
+                    : muted;
               return (
                 <Box key={`${top + i}`} flexDirection="row">
                   <Box width={cellWidth} overflow="hidden">
                     <Text
                       color={colorFor(line.leftChange)}
-                      inverse={isCurrentMatch}
+                      {...(isCurrentMatch ? currentMark : {})}
                       wrap="truncate-end"
                     >
-                      {line.left?.length ? line.left : " "}
+                      <Found theme={theme} text={line.left?.length ? line.left : " "} typed={query} />
                     </Text>
                   </Box>
-                  <Text color={theme.dim}> {frameSigns("│")} </Text>
+                  <Text color={dim}> {frameSigns("│")} </Text>
                   <Box width={cellWidth} overflow="hidden">
                     <Text
                       color={colorFor(line.rightChange)}
-                      inverse={isCurrentMatch}
+                      {...(isCurrentMatch ? currentMark : {})}
                       wrap="truncate-end"
                     >
-                      {line.right?.length ? line.right : " "}
+                      <Found theme={theme} text={line.right?.length ? line.right : " "} typed={query} />
                     </Text>
                   </Box>
                 </Box>
@@ -374,14 +417,20 @@ export function TranscriptPager({
                 key={`${top + i}`}
                 color={tone.color}
                 bold={tone.bold === true}
-                inverse={isCurrentMatch}
+                {...(isCurrentMatch ? currentMark : {})}
                 wrap={wrapping ? "wrap" : "truncate-end"}
               >
-                {line.text.length === 0
-                  ? " "
-                  : wrapping
-                    ? line.text
-                    : pagerLineSlice(line.text, visibleHorizontalOffset, contentWidth)}
+                <Found
+                  theme={theme}
+                  typed={query}
+                  text={
+                    line.text.length === 0
+                      ? " "
+                      : wrapping
+                        ? line.text
+                        : pagerLineSlice(line.text, visibleHorizontalOffset, contentWidth)
+                  }
+                />
               </Text>
             );
           })
@@ -389,10 +438,20 @@ export function TranscriptPager({
       </Box>
       <Box marginTop={1}>
         <Text
-          color={theme.dim}
+          color={dim}
           wrap="truncate-end"
-        >{`${position} · ${pagerFooterHint(wrapMode, splitAvailable ? (split ? "split" : "inline") : undefined, contentWidth - pagerLineCellWidth(position) - 3)}`}</Text>
+        >{searchDraft !== undefined ? `${findHint(searchDraft, matches.length, endOfPlaces, contentWidth)} · ${position}` : `${position} · ${pagerFooterHint(wrapMode, splitAvailable ? (split ? "split" : "inline") : undefined, contentWidth - pagerLineCellWidth(position) - 3)}`}</Text>
       </Box>
-    </Box>
+    </Surface>
   );
+}
+
+/** The keys while words are looked for, as in the search with the message box at the bottom (FindBar.tsx). */
+function findHint(typed: string, places: number, end: "up" | "down" | undefined, columns: number): string {
+  if (typed === "") return "Type what you look for · Esc back";
+  if (places === 0) return `${nothingFound(typed, columns - 11, true)} · Esc back`;
+  if (places === 1) return "The only place · Esc back";
+  if (end === "up") return "Nothing further up · Down: further down · Esc back";
+  if (end === "down") return "Nothing further down · Up: further up · Esc back";
+  return "Up: further up · Down: further down · Esc back";
 }

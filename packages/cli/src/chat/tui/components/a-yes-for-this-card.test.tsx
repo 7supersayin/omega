@@ -58,7 +58,7 @@ async function card(options: { readonly draft?: string; readonly after?: number 
     onDecide,
     onWish,
     kept: () => kept,
-    frame: () => (view.lastFrame() ?? "").replace(/\s+/gu, " "),
+    frame: () => (view.lastFrame() ?? "").replace(/[│\s]+/gu, " "),
     press: (keys: string) => view.stdin.write(keys),
     /** One key after the other, so far apart. */
     type: async (text: string, apart: number) => {
@@ -170,11 +170,11 @@ describe("a digit or a short answer with Enter while a message waits in the box"
     view.stdin.write("1");
     await sleep(100);
     view.stdin.write("\r");
-    await vi.waitFor(() => expect(view.lastFrame()).toContain("Enter again: delete"));
+    await vi.waitFor(() => expect(view.lastFrame()).toContain("Enter again: keep it"));
     await sleep(QUESTION_NEW_MS + TYPING_PAUSE_MS);
     expect(onAnswer).not.toHaveBeenCalled();
     view.stdin.write("\r");
-    await vi.waitFor(() => expect(onAnswer.mock.calls).toEqual([[true]]));
+    await vi.waitFor(() => expect(onAnswer.mock.calls).toEqual([[false]])); // 1 is the first line, and that is the no
     expect(onStrayInput).not.toHaveBeenCalled();
   });
 });
@@ -504,7 +504,7 @@ describe("the card shows at once that a key has arrived", () => {
     await sleep(READABLE_MS + 300);
     view.stdin.write("1");
     await sleep(40);
-    const frame = (view.lastFrame() ?? "").replace(/\s+/gu, " ");
+    const frame = (view.lastFrame() ?? "").replace(/[│\s]+/gu, " ");
     expect(frame).toContain("❯ Yes Not now");
     await sleep(KEY_ALONE_MS + 60);
     expect(onDecide).not.toHaveBeenCalled(); // it only moves the mark

@@ -7,7 +7,7 @@
 
 import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { knownModelPrice, OMEGA_KNOWN_MODEL_PRICES, OMEGA_MODEL_LIST_PRICES, withFileLock } from "@omega/core";
+import { knownModelPrice, modelCallPrice, OMEGA_KNOWN_MODEL_PRICES, OMEGA_MODEL_LIST_PRICES, withFileLock, type OmegaModelPricedCall } from "@omega/core";
 import {
   parseStudioPriceModel, parseStudioPriceRates, StudioProtocolError, type StudioModelPrice, type StudioPriceRates, type StudioPriceTable
 } from "@omega/studio-protocol";
@@ -41,6 +41,20 @@ export interface StudioPriceLookup {
   priceOf(model: string): StudioPriceRates | undefined;
 }
 
+/** The built-in price behind the rates that `priceOf` answered with; none for a price you set. */
+const BUILT_IN_BEHIND = new WeakMap<StudioPriceRates, NonNullable<ReturnType<typeof knownModelPrice>>>();
+
+/**
+ * The rates for one call, from those of its model: a built-in price is the one its vendor charges for the call (OpenAI's
+ * priority tier and a long prompt cost more), and a price you set stays as it is.
+ */
+export function ratesForCall(rates: StudioPriceRates | undefined, call: OmegaModelPricedCall): StudioPriceRates | undefined {
+  const built = rates === undefined ? undefined : BUILT_IN_BEHIND.get(rates);
+  if (built === undefined) return rates;
+  const { inputPerMillionUsd, outputPerMillionUsd } = modelCallPrice(built, call);
+  return { inputPerMillionUsd, outputPerMillionUsd };
+}
+
 interface YourRow extends StudioPriceRates { readonly setAt: string }
 interface Loaded { readonly rows: ReadonlyMap<string, YourRow>; readonly problem: string | null; readonly stamp: string }
 
@@ -62,7 +76,10 @@ export class StudioPriceBook implements StudioPriceLookup {
     const yours = this.rows().rows.get(model);
     if (yours !== undefined) return { inputPerMillionUsd: yours.inputPerMillionUsd, outputPerMillionUsd: yours.outputPerMillionUsd };
     const built = knownModelPrice(model);
-    return built === undefined ? undefined : { inputPerMillionUsd: built.inputPerMillionUsd, outputPerMillionUsd: built.outputPerMillionUsd };
+    if (built === undefined) return undefined;
+    const rates = { inputPerMillionUsd: built.inputPerMillionUsd, outputPerMillionUsd: built.outputPerMillionUsd };
+    BUILT_IN_BEHIND.set(rates, built);
+    return rates;
   }
 
   /** Every row, yours first where you set one, then by model id. */

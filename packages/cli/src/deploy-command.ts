@@ -3858,8 +3858,10 @@ import {
   osvBaseUrl,
   ReleaseCommandUnproven,
   withBundleAllowedSecretFiles,
+  withBundleCredentials,
   withBundleSecretFiles,
 } from "@omega/agent-server";
+import { ownKeys } from "./deploy-own-keys.js";
 import { deployOutputDestination, writeDeployOutput } from "./deploy-output-file.js";
 import { profileBundleCredentialPaths } from "./chat/profiles.js";
 import { deployProfileSelectionEnv } from "./deploy-profile-connection.js";
@@ -3872,6 +3874,7 @@ export function deployCommand(
 ): Promise<number> {
   // Archive exclusions are path metadata, not endpoint or authentication fallback. Resolve
   // them only when a project is checked or bundled (including build/dockerfile and watch).
+  const packed = <T>(operation: () => T) => withBundleCredentials(ownKeys(args, io), operation);
   return withBundleSecretFiles(
     () => {
       try {
@@ -3893,9 +3896,11 @@ export function deployCommand(
           allowed.push(tok.slice("--allow-secret-file=".length));
         }
       }
-      return allowed.length > 0
-        ? withBundleAllowedSecretFiles(allowed, () => runDeployCommand(args, io))
-        : runDeployCommand(args, io);
+      return packed(() =>
+        allowed.length > 0
+          ? withBundleAllowedSecretFiles(allowed, () => runDeployCommand(args, io))
+          : runDeployCommand(args, io),
+      );
     },
   );
 }
@@ -3963,6 +3968,7 @@ function platformFlags(): DeployFlag[] {
 // and env pull's usage error (exit 2).
 import { unquoteEnvValue } from "./env-file-quoting.js";
 import { DeployEnvPullUsageError } from "./deploy-env-pull.js";
+import { refuseMaskedValues } from "./deploy-masked-value.js";
 
 /** The --local-docker help rows about the deployment's front (appended here so the line numbers above are unchanged). */
 function localFrontHelp(): string[] {
@@ -4163,6 +4169,7 @@ async function withProjectEnv(
     ...(parsed.envFile === undefined ? {} : { envFile: parsed.envFile, envFileKeys }),
     ...(parsed.noProjectEnv === true ? { noProjectEnv: true } : {}),
   });
+  refuseMaskedValues({ ...found.settings, ...found.secrets });
   const recorded = await recordedSecretNames(root, name, undefined, undefined, true); // a plain redeploy: a removed live container's image proves it
   const kept = keptValues(
     secretScope(root, name, parsed.prefix),

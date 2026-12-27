@@ -557,9 +557,9 @@ const REPLACED_LINES_SHOWN = 10;
  * card shows the removed lines; the line chat's does not, so there (`surface` "line") they follow the sentence. A file
  * that is not text, or too long to compare, has no lines to show.
  */
-export function replacedChangeNotice(content: unknown, surface: "card" | "line" = "card"): string | undefined {
+export function replacedChangeNotice(content: unknown, surface: "card" | "line" = "card", canUndo = false): string | undefined {
   if (!isJsonObject(content) || content.changedSinceRead !== true || typeof content.path !== "string") return undefined;
-  const said = `${safeTuiDetailText(content.path)} had changed since this chat last read it, for example in another chat. This write replaced that version.`;
+  const said = `${safeTuiDetailText(content.path)} had changed since this chat last read it, for example in another chat. This write replaced that version${canUndo ? "; /undo brings it back" : ""}.`;
   const diff = typeof content.replacedDiff === "string" ? safeTuiText(content.replacedDiff).split("\n") : [];
   const removed = diff.slice(diff.findIndex((line) => line.startsWith("@@")) + 1).filter((line) => line.startsWith("-"));
   if (removed.length === 0) return said;

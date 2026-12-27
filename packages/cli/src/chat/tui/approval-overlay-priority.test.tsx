@@ -113,10 +113,12 @@ async function submitSlashLine(stdin: { write: (s: string) => void }, lastFrame:
   // Esc closes the slash panel the line opened (every panel's footer ends "· esc" / "· esc dismiss").
   // With no panel on screen nothing owns the key, and an idle Esc clears the draft like any other
   // (flow-slash-discovery), so it is pressed only over a panel. The panel paints a frame after the text.
-  if (/(?:· esc(?: dismiss)?|Esc back)\s*$/mu.test(lastFrame() ?? "")) {
+  const panel = /(?:· esc(?: dismiss)?|Esc back)[\s─…╯│]*$/mu;
+  if (panel.test(lastFrame() ?? "")) {
     stdin.write(ESC); // dismiss the slash menu
   }
-  await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(/run command/i));
+  // The Enter waits until the Esc is taken: right behind it, on a busy machine, the two are Alt+Enter, a new line.
+  await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(panel));
   await new Promise((resolve) => setTimeout(resolve, COMPOSER_ALT_ENTER_MS + 10));
   stdin.write("\r");
 }
@@ -165,6 +167,29 @@ describe("approval overlay priority", () => {
     stdin.write("\r");
     await vi.waitFor(() => expect(h.resolveApproval.mock.calls).toEqual([["ap-1", "once"]]));
   });
+
+  it("who goes on with two keys in turn is told to rest, and an arrow and Enter behind that rest answer", async () => {
+    const h = harness();
+    const { lastFrame, stdin } = render(<ChatApp controller={h.controller} initialStatus={STATUS} columns={110} rows={30} />);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
+    stdin.write(CTRL_P);
+    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("What should we do?"));
+    h.setBusy(true);
+    h.emit(REQUEST);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
+    for (let turn = 0; turn < 7; turn += 1) {
+      stdin.write(turn % 2 === 0 ? `${ESC}[B` : "\r");
+      await sleep(500);
+    }
+    expect(h.resolveApproval).not.toHaveBeenCalled();
+    expect(lastFrame() ?? "").toContain("That was too fast. Wait a second, then Up or Down, then Enter.");
+    await sleep(1_000);
+    stdin.write(UP);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ Yes"));
+    await sleep(400);
+    stdin.write("\r");
+    await vi.waitFor(() => expect(h.resolveApproval.mock.calls).toEqual([["ap-1", "once"]]));
+  }, 15_000);
 
   it("↑⏎ meant for /manage answers nothing", async () => {
     const h = harness();
@@ -262,7 +287,7 @@ describe("approval overlay priority", () => {
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await submitSlashLine(stdin, lastFrame, "/model");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Choose a model"));
-    expect(lastFrame() ?? "").toContain("claude-opus-4-8");
+    expect(lastFrame() ?? "").toContain("Opus 4.8");
 
     h.setBusy(true);
     h.emit(REQUEST);

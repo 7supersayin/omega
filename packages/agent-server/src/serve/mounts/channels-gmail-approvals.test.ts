@@ -1,3 +1,4 @@
+import { stoppedSteps, STOPPED_LINE } from "../../../fixtures/agent-step-record.js";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -355,6 +356,17 @@ describe("Gmail channel approvals: the code goes only to approvers", () => {
     expect(asked.every(request => request.principal.kind === "channel" && request.principal.id === `channel:gmail:${ADDRESS}:${BOSS}`)).toBe(true);
     expect(f.mails().at(-1)).toMatchObject({ threadId: THREAD, to: "ada@example.test", inReplyTo: "<m1@example.test>", text: "Approved reply" });
     requesterNeverHoldsACode(f);
+  });
+
+  it("the reply after an approval says that the agent was stopped, also when Studio decided", async () => {
+    const f = await serve(); await f.start(); Object.assign(f.runs[0]!, { steps: stoppedSteps("Approved reply") });
+    await f.answer("m2", 0, `APPROVE ${f.code()}`, BOSS);
+    expect(f.mails().at(-1)).toMatchObject({ to: "ada@example.test", text: `Approved reply\n\n${STOPPED_LINE}` });
+    const other = await serve(); await other.start();
+    other.interrupts[0] = { ...other.interrupts[0]!, status: "resolved" };
+    Object.assign(other.runs[0]!, { status: "succeeded", output: "Approved in Studio", steps: stoppedSteps("Approved in Studio") });
+    await other.answer("m2", 0, `APPROVE ${other.code()}`, BOSS);
+    expect(other.mails().at(-1)).toMatchObject({ to: "ada@example.test", text: `Approved in Studio\n\n${STOPPED_LINE}` });
   });
 
   it("REJECT accepts a lower-case code without dashes, records the uniform reason and tells the approver thread who denied", async () => {

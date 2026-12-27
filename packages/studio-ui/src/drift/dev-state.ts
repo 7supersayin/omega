@@ -17,6 +17,11 @@ export interface DevState {
   /** The worker generation the page has seen last: views that show declared code are read again when it moves. */
   readonly generation: number;
   readonly reloading: boolean;
+  /**
+   * Runs that were going when a file changed, and what comes of them: stopped at `until` (this page's clock), or waited for
+   * (undefined, `--reload=defer`; new runs wait too). Absent where none was going, and once a new worker loaded the change.
+   */
+  readonly waits?: { readonly runs: number; readonly until: number | undefined; readonly files: readonly string[] } | undefined;
   /** Why no worker runs (in words); undefined while one runs. */
   readonly problem: string | undefined;
   /** Which kind of failure `problem` is: the project did not load, or workers kept exiting. */
@@ -83,21 +88,30 @@ export function initialDevState(worker: StudioWorkerInfo | null | undefined): De
   };
 }
 
-/** `live`: the event happened while the page was watching (it was not replayed on connect). */
-export function applyDevEvent(state: DevState, event: StudioDevEvent, live: boolean): DevState {
+/** `live`: the event happened while the page was watching (it was not replayed on connect). `now`: this page's clock when it came. */
+export function applyDevEvent(state: DevState, event: StudioDevEvent, live: boolean, now: number = Date.now()): DevState {
   switch (event.kind) {
-    case "studio.worker.reloading": return { ...state, reloading: true, restarts: restartBegan(state.restarts, "files", event.at, event.graceMs ?? 0, event.files) };
+    case "studio.worker.reloading": return { ...state, reloading: true, waits: runsWaiting(event, live ? now : Date.parse(event.at)), restarts: restartBegan(state.restarts, "files", event.at, event.graceMs ?? 0, event.files) };
     case "studio.worker.exited": return { ...state, restarts: restartBegan(state.restarts, "crash", event.at, 0) };
     case "studio.worker.reloaded": return {
-      ...state, generation: Math.max(state.generation, event.generation), reloading: false, problem: undefined, failure: undefined,
+      ...state, generation: Math.max(state.generation, event.generation), reloading: false, waits: undefined, problem: undefined, failure: undefined,
       notice: live && event.reason === "files" ? { id: event.generation, text: reloadedNotice(event) } : state.notice,
       restarts: restartEnded(state.restarts, event.at), unloaded: unloadedEntries(event)
     };
     case "studio.worker.failed": return {
-      ...state, reloading: false, problem: event.problem, failure: event.failure ?? "load", restarts: restartEnded(state.restarts, event.at)
+      ...state, reloading: false, waits: undefined, problem: event.problem, failure: event.failure ?? "load", restarts: restartEnded(state.restarts, event.at)
     };
     default: return state;
   }
+}
+
+function runsWaiting(event: Extract<StudioDevEvent, { kind: "studio.worker.reloading" }>, from: number): DevState["waits"] {
+  return event.inFlight > 0 ? { runs: event.inFlight, until: event.graceMs === null ? undefined : from + event.graceMs, files: event.files } : undefined;
+}
+
+/** What the change waits for, in words, and that a new message waits too (`--reload=defer`). */
+export function changeWaitsWords(runs: number): string {
+  return `Your change is loaded when ${runs === 1 ? "1 run has" : `${runs} runs have`} ended. New messages wait until then too.`;
 }
 
 /**

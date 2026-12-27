@@ -162,7 +162,7 @@ function ComposerEditor({ entryId, thread, agent, schema, lastInput, example, wh
   const { ref: messageRef, read: readMessage, write: writeMessage } = useMessageBox();
   // What was typed for this agent and not sent (on its card on Home, in Chat, here before) is in the box when it opens, and
   // what the box still holds is kept when it closes.
-  const going = useRef(false);
+  const going = useRef<string | boolean>(false); // The message on its way, true for a form or JSON.
   const handBack = useUnsentText(entryId, agent, {
     thread,
     show: (unsent) => {
@@ -175,7 +175,7 @@ function ComposerEditor({ entryId, thread, agent, schema, lastInput, example, wh
       setRaw(unsent.raw ?? JSON.stringify(value, null, 2));
       setMode("raw");
     },
-    left: () => going.current ? undefined : unsentHere()
+    left: () => going.current === false || (mode === "message" && readMessage() !== going.current) ? unsentHere() : undefined
   });
   const [draft, setDraftState] = useState<Draft>(() => (field === undefined ? null : draftFromValue(field, lastInput as Json) ?? emptyDraft(field)));
   const [raw, setRaw] = useState(() => JSON.stringify(lastInput ?? example ?? (shape.kind === "message" ? messageInput(shape, "") : {}), null, 2));
@@ -324,9 +324,9 @@ function ComposerEditor({ entryId, thread, agent, schema, lastInput, example, wh
     // The box keeps focus for the next message, yet a card this turn raises may take it until the box is used again
     // (send-focus.ts, K5). Marked before the send: the turn can fail before the send's answer is in.
     markSent(box.current, document.activeElement);
-    going.current = true;
-    const sent = onSend(value);
-    const settle = () => { going.current = false; if (mode === "message") writeMessage(""); if (mode === "form") setEditing(false); };
+    const was = readMessage(); going.current = mode === "message" ? was : true;
+    const sent = onSend(value); // What was typed on while it went stays.
+    const settle = () => { going.current = false; if (mode === "message") writeMessage(readMessage().startsWith(was) ? readMessage().slice(was.length) : readMessage()); if (mode === "form") setEditing(false); };
     const kept = () => { going.current = false; touched.current = unsent !== undefined; if (unsent !== undefined) handBack(unsent); };
     if (sent instanceof Promise) void sent.then((went) => { if (went) settle(); else { kept(); clearSent(box.current); } }, kept); else settle();
   };

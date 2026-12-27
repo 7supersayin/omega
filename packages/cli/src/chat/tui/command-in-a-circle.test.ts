@@ -181,7 +181,7 @@ describe("what ends a run in the full-screen chat", () => {
   it("a message ends, and says why", async () => {
     const one = await chat();
     one.type("circle-a");
-    await one.says("The last 32 steps brought nothing new");
+    await one.says("Not finished: the same step came 36 times, reading 1 file.");
     await one.says(LAST);
     expect(one.steps("circle-a")).toBeGreaterThan(32);
     expect(one.steps("circle-a")).toBeLessThan(45);
@@ -190,7 +190,7 @@ describe("what ends a run in the full-screen chat", () => {
   it("a message whose new steps find nothing is asked once, and ends when it goes on without a word", async () => {
     const one = await chat();
     one.type("empty-a");
-    await one.says("The last 66 steps brought nothing new");
+    await one.says("Not finished: the last 66 steps found nothing.");
     await one.says(LAST);
     expect(one.steps("empty-a")).toBe(66);
   }, 60_000);
@@ -245,7 +245,7 @@ describe("what ends a run in the full-screen chat", () => {
     one.type("empty-says-a");
     await one.says("ran away");
     expect(one.steps("empty-says-a")).toBe(TOO_MANY + 1);
-    expect(one.shown.join("\n")).not.toContain("brought nothing new");
+    expect(one.shown.join("\n")).not.toContain("Not finished");
   }, 60_000);
 
   it("each run of one chat is counted by itself, also when a command runs beside a message", async () => {
@@ -266,6 +266,7 @@ describe("what ends a run in the full-screen chat", () => {
     one.type("long-3");
     await one.says("long-3 is done.");
     for (const word of ["long-1", "long-2", "long-3"]) expect(one.steps(word)).toBe(LONG + 1);
-    expect(one.shown.join("\n")).not.toContain("brought nothing new");
+    // The commands say it of themselves, no message does.
+    expect(one.shown.join("\n")).not.toMatch(/Not finished: the last \d+ steps/u);
   }, 90_000);
 });

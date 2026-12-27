@@ -7,7 +7,7 @@ import {
   type ChatUsageAccounting,
   noteDeletedMessages,
   noteEmptiedHere,
-  persistTranscript,
+  persistTranscriptToRecord,
 } from "./session-controls.js";
 import { resolveLiveChatSessionRecordId } from "./session-switch.js";
 
@@ -31,11 +31,14 @@ export async function deleteTranscript(
   history: readonly Parameters<typeof noteDeletedMessages>[0][number][],
   usage: ChatUsageAccounting | undefined,
   deletedAt: string,
+  /** The chat is not the open one, and `startRecordId` is its own record: one that was open here before leads to the open one. */
+  isAnother = false,
 ): Promise<TranscriptDeletion> {
-  const recordId = resolveLiveChatSessionRecordId(store, startRecordId);
+  const recordId = isAnother ? startRecordId : resolveLiveChatSessionRecordId(store, startRecordId);
   // Before the write: a save that is already on its way does not bring them back.
   noteDeletedMessages(history);
-  const write = () => persistTranscript(store, recordId, [], usage, { replace: true, deletedAt });
+  const write = () =>
+    persistTranscriptToRecord(store, recordId, [], usage, { replace: true, deletedAt });
   const first = await write();
   if (first.saved) return { isGone: true, isNoted: true };
   let why = first.code ?? "the store is busy";

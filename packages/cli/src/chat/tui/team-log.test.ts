@@ -259,7 +259,7 @@ describe("a team on another day", () => {
     expect(readdirSync(root)).not.toContain("a");
   });
 
-  it("goes back into a team of 2,000 helpers and 100,000 messages quickly, and into 100,000 long ones without filling the disk", () => {
+  it("goes back into a team of 2,000 agents and 100,000 messages quickly, and into 100,000 long ones without filling the disk", () => {
     const writer = new TeamLogWriter(place, 5);
     writer.write({ k: "begin", v: 1, at: 5, job: "many" });
     for (let index = 0; index < 2_000; index += 1)
@@ -298,7 +298,7 @@ describe("a team on another day", () => {
     expect(board?.endedHow).toBe("ended");
   }, 60_000);
 
-  /** 200 helpers with tasks of 900 characters, `asks` questions and answers of 300, some tokens, and an end for each. */
+  /** 200 agents with tasks of 900 characters, `asks` questions and answers of 300, some tokens, and an end for each. */
   function longTeam(
     asks: number,
     task = "Move the page to the new form, with its tests and its words. ".repeat(15),

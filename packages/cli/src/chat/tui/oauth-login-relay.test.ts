@@ -13,6 +13,20 @@ describe("createOAuthLoginRelay", () => {
   });
 });
 
+describe("what the chat leaves out of a sign-in", () => {
+  it("is the file of the token and the limits that stood on the card, and nothing else", () => {
+    const lines: string[] = [];
+    const io = createOAuthLoginRelay((line) => lines.push(line));
+    io.stdout.write("Note: Sign in with ChatGPT routes through your ChatGPT plan limits and may be region-gated.\n");
+    io.stdout.write("Stored openai OAuth token (secret(openai-oauth:…c2ln)) in $HOME/my files/.omega/connect.json.\n");
+    io.stdout.write("Note: GitHub Enterprise Server requires `--enterprise-url <url>` or `GH_HOST=<hostname>`.\n"); // the card before it has said so
+    expect(lines).toEqual([]);
+    const kept = ["Opening your browser to authorize. If it doesn't open, paste this URL:\n  https://example.test/a?limits=1", "Note: could not open a browser automatically. Open the URL above in your browser."];
+    for (const line of kept) io.stdout.write(`${line}\n`);
+    expect(lines).toEqual(kept);
+  });
+});
+
 describe("createOAuthLoginGate", () => {
   it("admits one browser login at a time and frees the slot on end()", () => {
     const gate = createOAuthLoginGate();
@@ -90,7 +104,7 @@ describe("createTuiOAuthLoginIo (X03: the terms are asked on the TUI's card, nev
     expect(login.declined()).toBe(true);
     expect(lines).toEqual([]);
     expect(proceeded).toBe(0);
-    expect(TERMS_DECLINED_LINE).toBe("Subscription terms not acknowledged; nothing changed.");
+    expect(TERMS_DECLINED_LINE).toBe("Not signed in, nothing changed.");
   });
 
   it("with no card to ask on (no hooks) or a card that fails, the terms are declined, fail-closed", async () => {

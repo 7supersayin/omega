@@ -6,9 +6,13 @@
  * written atomically (0600 tmp + rename); a corrupt cache is quarantined to
  * `update-check.json.corrupt-<ts>` and treated as absent, never a crash.
  */
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { connectHomeDir } from "../connect/store.js";
+import type { PackageManagerInstall } from "./package-manager-update.js";
+import { compareVersions, isNewerVersion } from "./release-source.js";
+import { takenBackNotice } from "./taken-back.js";
 
 export interface UpdateCheckState {
   readonly lastCheck?: number;
@@ -18,7 +22,7 @@ export interface UpdateCheckState {
   readonly latestVersion?: string;
   readonly updateAvailable?: boolean;
   readonly autoUpdatedFrom?: string; readonly autoUpdatedTo?: string;
-  /** Version the user explicitly rolled back from; auto-update skips re-installing this version. */
+  /** The newest version the user rolled back from. An update that runs by itself never installs it again. */
   readonly skippedVersion?: string;
   /** An optional package npm left out of `latestVersion`, so the background npm update did not install it. */
   readonly missingPackage?: string;
@@ -26,8 +30,21 @@ export interface UpdateCheckState {
   readonly sessionsUnclear?: "new" | "told";
   /** When npm's background update could not install `latestVersion`. It tries that version again a day later. */
   readonly failedAt?: number;
+  /** The install that looked last ({@link installKeyOf}). Another one of this account looks for itself. Kept by every write. */
+  readonly lookedFor?: string;
   /** The person was told that Omega does not look for new versions while usage data is off. Kept by every write. */
   readonly looksOffTold?: true;
+  /** The version that a start or an open chat has named, and what npm left out of it ({@link nameOf}). Kept by every write. */
+  readonly named?: string;
+  /** The other versions the user rolled back from. An older Omega reads only `skippedVersion`. */
+  readonly alsoSkipped?: readonly string[];
+  /**
+   * A version the background update will not put in use by itself here: it does not start on this computer ("start"),
+   * or older windows could not read the data it writes ("data", update/data-version.ts). A newer version clears it.
+   */
+  readonly notReady?: { readonly version: string; readonly why: "start" | "data" };
+  /** The version of this install when npm took it back and names an older one as the newest (taken-back.ts). */
+  readonly takenBack?: string;
   /** The package manager that owns the install (package-manager-update.ts); it shapes the notice's command. */
   readonly installedBy?: "homebrew" | "npm";
 }
@@ -73,7 +90,12 @@ export function readUpdateCheckState(env: NodeJS.ProcessEnv = process.env): Upda
       ...(typeof record["missingPackage"] === "string" && record["missingPackage"].length > 0 ? { missingPackage: record["missingPackage"] } : {}),
       ...(record["sessionsUnclear"] === "new" || record["sessionsUnclear"] === "told" ? { sessionsUnclear: record["sessionsUnclear"] } : {}),
       ...(typeof record["failedAt"] === "number" ? { failedAt: record["failedAt"] } : {}),
+      ...(typeof record["lookedFor"] === "string" ? { lookedFor: record["lookedFor"] } : {}),
       ...(record["looksOffTold"] === true ? { looksOffTold: true as const } : {}),
+      ...(typeof record["named"] === "string" ? { named: record["named"] } : {}),
+      ...alsoSkippedOf(record["alsoSkipped"]),
+      ...notReadyOf(record["notReady"]),
+      ...(typeof record["takenBack"] === "string" ? { takenBack: record["takenBack"] } : {}),
       ...(record["installedBy"] === "homebrew" || record["installedBy"] === "npm" ? { installedBy: record["installedBy"] } : {})
     };
   } catch {
@@ -82,14 +104,50 @@ export function readUpdateCheckState(env: NodeJS.ProcessEnv = process.env): Upda
   }
 }
 
-/** Atomic (0600 tmp + rename) write of the per-user cache. Fail-soft: returns false, never throws. */
+function alsoSkippedOf(value: unknown): Pick<UpdateCheckState, "alsoSkipped"> {
+  const versions = Array.isArray(value) ? value.filter((version): version is string => typeof version === "string") : [];
+  return versions.length > 0 ? { alsoSkipped: versions } : {};
+}
+
+function notReadyOf(value: unknown): Pick<UpdateCheckState, "notReady"> {
+  const { version, why } = (value ?? {}) as { readonly version?: unknown; readonly why?: unknown };
+  return typeof version === "string" && (why === "start" || why === "data") ? { notReady: { version, why } } : {};
+}
+
+/** Did the user roll back from `version`? Only the versions left are skipped: a repaired one can have a lower number. */
+export function isSkippedVersion(state: UpdateCheckState | undefined, version: string): boolean {
+  return version === state?.skippedVersion || state?.alsoSkipped?.includes(version) === true;
+}
+
+/** Skip a version the user rolls back from. Returns what takes it back when the rollback does not happen. */
+export function skipVersion(version: string, env: NodeJS.ProcessEnv = process.env): () => void {
+  const before = readUpdateCheckState(env) ?? {};
+  if (isSkippedVersion(before, version)) return () => {};
+  const { skippedVersion, alsoSkipped = [] } = before;
+  const newest = skippedVersion !== undefined && isNewerVersion(version, skippedVersion) ? skippedVersion : version;
+  const others = [...alsoSkipped, ...(skippedVersion === undefined ? [] : [skippedVersion]), version].filter((one) => one !== newest);
+  writeState({ ...before, skippedVersion: newest, ...(others.length > 0 ? { alsoSkipped: others } : {}) }, env);
+  return () => void writeState(before, env);
+}
+
+/**
+ * Write what is known now. The versions the user rolled back from stay: `omega update` and npm do not ask for them, so
+ * the user can still install one. Fail-soft: returns false, never throws.
+ */
 export function persistUpdateCheckState(state: UpdateCheckState, env: NodeJS.ProcessEnv = process.env): boolean {
+  const { skippedVersion, alsoSkipped } = readUpdateCheckState(env) ?? {};
+  return writeState({ ...(skippedVersion === undefined ? {} : { skippedVersion }), ...(alsoSkipped === undefined ? {} : { alsoSkipped }), ...state }, env);
+}
+
+/** Atomic (0600 tmp + rename) write of the per-user cache. */
+function writeState(state: UpdateCheckState, env: NodeJS.ProcessEnv): boolean {
   try {
     const file = updateCheckCachePath(env);
-    mkdirSync(path.dirname(file), { recursive: true });
+    // The same rights as from the other places that make this folder: with 775, which umask 002 gives, a chat keeps no compiled code.
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const tmp = `${file}.tmp-${process.pid.toString(36)}`;
-    const told = state.looksOffTold ?? readUpdateCheckState(env)?.looksOffTold;
-    writeFileSync(tmp, `${JSON.stringify({ ...state, ...(told === undefined ? {} : { looksOffTold: told }) })}\n`, { mode: 0o600 });
+    const { looksOffTold, lookedFor, named } = { ...readUpdateCheckState(env), ...state };
+    writeFileSync(tmp, `${JSON.stringify({ ...state, looksOffTold, lookedFor, named })}\n`, { mode: 0o600 });
     try {
       chmodSync(tmp, 0o600); // `mode` only applies on create; enforce on rewrite of a leftover tmp too
     } catch {
@@ -159,7 +217,9 @@ export function lossWithout(name: string): string {
  * so its notice names the brew command `omega update` runs; npm's background update names what it changed. Pure.
  */
 export function packageManagerNoticeFor(state: UpdateCheckState): string | undefined {
-  const { latestVersion, updateAvailable, autoUpdatedFrom, autoUpdatedTo } = state;
+  const { latestVersion, updateAvailable, autoUpdatedFrom, autoUpdatedTo, takenBack } = state;
+  if (takenBack !== undefined && latestVersion !== undefined)
+    return takenBackNotice(takenBack, latestVersion);
   if (updateAvailable === true && latestVersion !== undefined && latestVersion.length > 0) {
     if (state.installedBy === "npm" && state.sessionsUnclear === "new")
       return bundleUpdateNoticeFor(latestVersion, true, "new");
@@ -190,7 +250,54 @@ export function cachedUpdateNotice(state: UpdateCheckState | undefined): string 
   );
 }
 
-/** Is a background refresh due (never checked, or older than the interval)? Pure. */
+/** What the last look found, for the version that runs now. The file can be older than an update by any other way. */
+export function foundFor(running: string, state: UpdateCheckState | undefined): UpdateCheckState | undefined {
+  if (state?.autoUpdatedTo !== undefined && (compareVersions(state.autoUpdatedTo, running) ?? 0) > 0) {
+    // That version did not start, so its launcher went back to this one: nothing was updated.
+    const { autoUpdatedFrom: _from, autoUpdatedTo: _to, ...rest } = state;
+    return foundFor(running, rest);
+  }
+  if (state?.takenBack !== undefined && state.takenBack !== running) {
+    const { takenBack: _back, ...rest } = state;
+    return foundFor(running, rest);
+  }
+  if (state?.updateAvailable !== true || state.latestVersion === undefined) return state;
+  const order = compareVersions(state.latestVersion, running) ?? 1; // a build of one's own can have any name
+  return order > 0 ? state : { ...state, updateAvailable: false };
+}
+
+const nameOf = (state: UpdateCheckState): string => [state.latestVersion, state.missingPackage].filter((part) => part !== undefined).join(" without ");
+
+/** Was the version that the last look found named before? What npm left out of it, or why it did not update itself, is news again. */
+export function wasNamed(state: UpdateCheckState | undefined): boolean {
+  if (state?.updateAvailable !== true || state.named === undefined || state.sessionsUnclear === "new") return false;
+  return state.named === nameOf(state) || (state.missingPackage === undefined && state.named.split(" ")[0] === state.latestVersion);
+}
+
+/** Notes that a person has read of the version in `state`, so that no start and no open chat names it again. */
+export function noteNamed(state: UpdateCheckState, env: NodeJS.ProcessEnv = process.env): void {
+  persistUpdateCheckState({ ...readUpdateCheckState(env), named: nameOf(state) }, env);
+}
+
+/** A short name for an install that npm, another package manager or Homebrew owns, for {@link UpdateCheckState.lookedFor}. */
+export function installKeyOf(method: PackageManagerInstall): string {
+  const [name, place] =
+    method.kind === "homebrew" ? [method.formula, method.prefix] : [method.packageName, method.prefix ?? method.owner];
+  return createHash("sha256").update(`${place ?? ""}\0${name}`).digest("hex").slice(0, 8);
+}
+
+/**
+ * The state as install `key` may use it. What another install of this account found out about itself is not true for this
+ * one: that a version is there, was installed, could not be, or does not start. The look it took does not count either.
+ */
+export function stateFor(state: UpdateCheckState | undefined, key: string | undefined): UpdateCheckState | undefined {
+  if (state?.lookedFor === undefined || key === undefined || state.lookedFor === key) return state;
+  const { lastCheck: _look, updateAvailable: _available, autoUpdatedFrom: _from, autoUpdatedTo: _to, ...others } = state;
+  const { failedAt: _failed, missingPackage: _missing, notReady: _broken, sessionsUnclear: _unclear, takenBack: _back, ...shared } = others;
+  return shared;
+}
+
+/** Is a background refresh due (never checked, older than the interval, or stamped by a clock that was wrong)? Pure. */
 export function updateCheckDue(state: UpdateCheckState | undefined, now: number, intervalMs: number = DEFAULT_INTERVAL_MS): boolean {
   if (state?.lastCheck === undefined) {
     return true;

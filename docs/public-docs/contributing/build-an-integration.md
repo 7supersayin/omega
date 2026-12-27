@@ -180,7 +180,7 @@ The scenarios: `packages/core/src/transport-conformance.ts:65-112`. The verdict 
 
 <details><summary>Source</summary>
 
-`packages/core/src/harness-os/realtime/conformance.ts:1-7`, `packages/core/src/harness-os/realtime/vendor-bridge.ts:290-296`, `packages/cli/src/speech-provider-command.ts:29-83`.
+`packages/core/src/harness-os/realtime/conformance.ts:1-7`, `packages/core/src/harness-os/realtime/vendor-bridge.ts:290-296`, `packages/cli/src/speech-provider-command.ts:29-90`.
 
 </details>
 

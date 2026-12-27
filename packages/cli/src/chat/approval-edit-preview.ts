@@ -113,6 +113,54 @@ function literalEditLines(edits: readonly FileEditRequest[]): string[] {
   return lines;
 }
 
+/** Heads the change of a notebook that is laid out for the card. */
+const NOTEBOOK_LAID_OUT = "! notebook laid out for reading: spaces and line breaks between its values are not shown";
+
+/** JSON text without the spaces and line breaks between its values. Every other character stays. */
+function withoutLayout(json: string): string {
+  let kept = "", from = 0, quoted = false;
+  for (let at = 0; at < json.length; at += 1) {
+    const char = json[at];
+    if (quoted) {
+      if (char === "\\") at += 1;
+      else if (char === "\"") quoted = false;
+    } else if (char === "\"") {
+      quoted = true;
+    } else if (char === " " || char === "\n" || char === "\r" || char === "\t") {
+      kept += json.slice(from, at);
+      from = at + 1;
+    }
+  }
+  return kept + json.slice(from);
+}
+
+/**
+ * The text with one value per line, or `undefined` when that would not show all of it: a key that is there twice, an
+ * escaped letter or a number spelled another way is gone once the text is parsed, so such a file keeps its own diff.
+ */
+function laidOut(json: string): string | undefined {
+  try {
+    const value: unknown = JSON.parse(json);
+    return withoutLayout(json) === JSON.stringify(value) ? `${JSON.stringify(value, null, 1)}\n` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The change as compact diff lines. A notebook saved on one line would be one removed and one added line, both cut long
+ * before the changed cell, so it is compared with one value per line.
+ */
+function changeLines(path: string, before: string, after: string, maxLines: number): string {
+  if (/\.ipynb$/iu.test(path) && [before, after].some((text) => !text.trim().includes("\n"))) {
+    const from = laidOut(before);
+    const to = from === undefined ? undefined : laidOut(after);
+    const diff = from === undefined || to === undefined ? "" : compactUnifiedDiff(unifiedDiff(path, from, to), maxLines - 1);
+    if (diff.length > 0) return `${NOTEBOOK_LAID_OUT}\n${diff}`;
+  }
+  return compactUnifiedDiff(unifiedDiff(path, before, after), maxLines);
+}
+
 /**
  * The reviewable body for an `edit_file` approval. With the file in hand the edit is applied IN MEMORY
  * (the same all-or-nothing matcher the tool uses) and shown as a unified diff; an edit that will not
@@ -137,7 +185,7 @@ export function editApprovalPreview(
     const reason = displayLine(outcome.error.split("\n")[0] ?? "");
     return capLines([`! this edit does not match the file as it stands (${reason})`, ...literalEditLines(edits)], maxLines);
   }
-  const diff = compactUnifiedDiff(unifiedDiff(path, current, outcome.updated), maxLines);
+  const diff = changeLines(path, current, outcome.updated, maxLines);
   return diff.length > 0 ? diff : capLines(literalEditLines(edits), maxLines);
 }
 
@@ -211,7 +259,7 @@ export function writeApprovalPreviewWithCount(
       maskedSpanCount: 0
     };
   }
-  const diff = compactUnifiedDiff(unifiedDiff(path, current, proposed), maxLines);
+  const diff = changeLines(path, current, proposed, maxLines);
   // Text at the end of a long file needs no comparison with it: the card shows exactly what is added, and to which line.
   const added = diff.length > 0 ? undefined : addedAtEnd(current, proposed);
   if (added !== undefined) {

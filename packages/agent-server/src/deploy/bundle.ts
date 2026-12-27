@@ -2,7 +2,8 @@
 // root, in code-unit order of its path, as a deterministic tar.gz (tar.ts): the same tree always gives the same
 // bytes and digest. Left out, and reported by name: local state (.omega), installed dependencies
 // (node_modules), version control, OS litter and files that commonly hold secrets (.env, .envrc and .env.*, except
-// .env.example, and the dotenv file langgraph.json `env` names; keys, certificates, .npmrc, .netrc). The selected output file, when supplied, is local state
+// .env.example, and the dotenv file langgraph.json `env` names; keys, certificates, .npmrc, .netrc), and the credential that the run signs in with,
+// whatever the name of its file (bundle-credentials.ts). The selected output file, when supplied, is local state
 // too, matched by path, by real path (a symlinked output folder) and by file identity. With leaveOutEarlierBundles
 // (`omega deploy bundle`), every earlier bundle in the project is left out as well, recognized by the exact format
 // this module writes, so bundles written into the project never nest. A symbolic link is refused rather than followed.
@@ -14,6 +15,7 @@ import { gunzipSync } from "node:zlib";
 import { gzipDeterministic, readTar, writeTar, type TarEntry } from "./tar.js";
 import { parseBuildOverrides, type BuildOverrides } from "./build-config.js";
 import { STUDIO_PROJECT_MANIFEST_FILE } from "@omega/studio-protocol";
+import { bundleCredentials, CREDENTIAL_FILE_MAX_BYTES } from "./bundle-credentials.js";
 import { beginBundleWalk, bundleAllowedSecretFiles, bundleSecretFiles, readBundleInput } from "./bundle-secret-files.js";
 import { contentSecretShape } from "./secret-shapes.js";
 
@@ -336,7 +338,8 @@ export function bundleProject(root: string, limits: BundleLimits = {}): ProjectB
   beginBundleWalk();
   const secretFile = bundleSecretFiles();
   if (outputReal !== undefined && secretFile?.(outputReal, outputStat)) throw new BundleError("The bundle output would overwrite an excluded file.");
-  const rootReal = outputPath === undefined && !secretFile ? absolute : realPathOfExisting(absolute);
+  const credentials = bundleCredentials();
+  const rootReal = outputPath === undefined && !secretFile && !credentials ? absolute : realPathOfExisting(absolute);
   const leaveOutEarlierBundles = limits.leaveOutEarlierBundles === true;
   const dotenvFile = langGraphEnvFile(absolute);
   const entries: TarEntry[] = [];
@@ -383,16 +386,19 @@ export function bundleProject(root: string, limits: BundleLimits = {}): ProjectB
         const opened = fstatSync(fd);
         if (!opened.isFile() || opened.dev !== stat.dev || opened.ino !== stat.ino) throw new BundleError("A project file changed while bundling. Retry the deploy.");
         if (secretFile?.(path.join(rootReal, rel), opened)) throw new BundleError("An opened project file is excluded from its bundle.");
-        const data = leaveOutEarlierBundles && hasBundleGzipHeader(fd, opened.size) ? readFileSync(fd) : undefined;
+        const small = credentials !== undefined && opened.size <= CREDENTIAL_FILE_MAX_BYTES ? readFileSync(fd) : undefined;
+        if (small !== undefined && credentials!.isCredential(path.join(rootReal, rel), small)) { excluded.push({ path: rel, reason: "secret" }); credentials!.found(rel, true); continue; }
+        const data = leaveOutEarlierBundles && hasBundleGzipHeader(fd, opened.size) ? small ?? readFileSync(fd) : undefined;
         if (data !== undefined && isEarlierBundle(data, maxBytes, maxFiles)) { excluded.push({ path: rel, reason: "earlier-bundle" }); continue; }
         total += opened.size;
         if (total > maxBytes) throw new BundleError(`The project is larger than ${Math.round(maxBytes / 1024 / 1024)} MB without its excluded files; a bundle holds source, not data.`);
         if (entries.length + 1 > maxFiles) throw new BundleError(`The project has more than ${maxFiles} files; a bundle holds source, not data.`);
-        const content = data ?? readFileSync(fd);
+        const content = data ?? small ?? readFileSync(fd);
         // The scan reads the bytes that ship: a manifest carries the run's build overrides.
         const carried = overrideApplies && rel === STUDIO_PROJECT_MANIFEST_FILE ? withBuildOverrides(content, overrides!.overrides) : content;
         const secretProblem = allowedSecretFiles.has(normalizeAllowSecretPath(rel)) ? undefined : bundledFileSecretProblem(rel, carried);
         if (secretProblem !== undefined) throw new BundleError(secretProblem);
+        if (credentials?.holdsCredential(carried) === true) credentials.found(rel, false);
         entries.push({ path: rel, data: carried, executable: (opened.mode & 0o111) !== 0 });
       } finally { closeSync(fd); }
     }

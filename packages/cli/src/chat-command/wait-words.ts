@@ -31,8 +31,10 @@ interface Wait {
 export function createWaitWords(
   say: (line: string) => void,
   calls: () => readonly ChatToolCallRecord[],
+  hint = "",
   waits = WAITS,
 ): WaitWords {
+  let once = hint;
   let runId: string | undefined;
   let model: Wait | undefined;
   const tools = new Map<string, Wait>();
@@ -50,8 +52,9 @@ export function createWaitWords(
       told = wait;
       const isComing = Date.now() - (wait.heardAt ?? 0) < waits.silentMs;
       say(
-        `Still ${isComing ? "receiving the answer of" : "waiting for"} ${wait.what}, ${lasting(wait)}.${wait.limit}\n`,
+        `Still ${isComing ? "receiving the answer of" : "waiting for"} ${wait.what}, ${lasting(wait)}.${wait.limit}${once}\n`,
       );
+      once = "";
       next();
     }, due);
     timer.unref();
@@ -102,9 +105,9 @@ export function createWaitWords(
 const lasting = (wait: Wait): string =>
   waitInWords(Math.max(1, Math.floor((Date.now() - wait.since) / 60_000)) * 60_000);
 
-/** A limit as it is: 0 is none, and `waitInWords` makes two minutes of 90 s. */
+/** A limit as it is: `waitInWords` makes two minutes of 90 s. A 0 is read as none named here (chat/usual-command-limit.ts). */
 function limitInWords(ms: number): string {
-  if (ms === 0) return " It has no time limit.";
+  if (ms === 0) return "";
   return ` It is stopped after ${ms % 60_000 === 0 ? waitInWords(ms) : `${Math.round(ms / 1_000)} s`}.`;
 }
 

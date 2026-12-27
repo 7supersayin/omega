@@ -471,4 +471,35 @@ describe("cli-fast-dispatch upgrade safety and parity", () => {
       }
     }
   }, 15_000);
+
+  it.each([
+    [["--help"], false],
+    [["-h"], false],
+    [["help"], false],
+    [["whoami", "--help"], false],
+    [["whoami"], true],
+    [["whoami", "help", "x"], true],
+    [["whoami", "--help", "--json"], true],
+    [["whoami", "--", "--help"], true],
+    [["--", "--help"], true],
+  ])("looks at the home before %j: %s", async (args, looks) => {
+    const checkHomeBefore = vi.fn(async () => {
+      throw new Error("looked at"); // nothing after it runs
+    });
+    vi.resetModules();
+    vi.doMock("./chat/home-entries.js", () => ({ checkHomeBefore }));
+    const print = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    const exitCode = process.exitCode;
+    try {
+      const fresh = await import("./cli-fast-dispatch.js");
+      const run = fresh.tryRunFastCommand(args);
+      if (looks) await expect(run).rejects.toThrow("looked at");
+      else await run;
+      expect(checkHomeBefore).toHaveBeenCalledTimes(looks ? 1 : 0);
+    } finally {
+      process.exitCode = exitCode;
+      print.mockRestore();
+      vi.doUnmock("./chat/home-entries.js");
+    }
+  });
 });

@@ -1639,6 +1639,7 @@ export class FleetClient {
     readonly triggers: FleetTriggersClient;
     // (undocumented)
     readonly url: string;
+    waitForRun(runId: string, agent?: string, options?: FleetWaitOptions): Promise<FleetRun>;
 }
 
 // @public
@@ -1646,6 +1647,7 @@ export class FleetClientError extends Error {
     constructor(status: number | null, code: FleetClientErrorCode, message: string, details?: Record<string, unknown>, extra?: {
         readonly path?: string;
         readonly cause?: unknown;
+        readonly runId?: string;
     });
     // (undocumented)
     readonly code: FleetClientErrorCode;
@@ -1653,6 +1655,7 @@ export class FleetClientError extends Error {
     readonly details?: Record<string, unknown>;
     // (undocumented)
     readonly path?: string;
+    readonly runId?: string;
     // (undocumented)
     readonly status: number | null;
 }
@@ -2175,6 +2178,13 @@ export interface FleetTriggersClient {
     receipts(id: string, options?: FleetRequestOptions): Promise<FleetTriggerReceipt[]>;
     // (undocumented)
     rotate(id: string, options?: FleetTriggerRotateOptions): Promise<FleetTriggerRotateResult>;
+}
+
+// @public
+export interface FleetWaitOptions extends FleetRequestOptions {
+    readonly pollIntervalMs?: number;
+    // (undocumented)
+    readonly surface?: FleetSurface;
 }
 
 // @public
@@ -5438,13 +5448,10 @@ export interface RemoteRunRequest extends RemoteRunPolicy {
     readonly model?: string;
     readonly onCompletion?: "delete" | "keep";
     readonly preset?: RemoteAssistantRef | null;
-    // (undocumented)
     readonly sessionId?: string;
-    // (undocumented)
     readonly userId?: string;
     readonly webhook?: string | null;
     readonly webhookContext?: Readonly<Record<string, string | number | boolean | null>> | null;
-    // (undocumented)
     readonly workspaceId?: string;
 }
 

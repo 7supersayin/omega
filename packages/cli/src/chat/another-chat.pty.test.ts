@@ -146,7 +146,7 @@ describe("omega chat beside another chat in the same project", () => {
   it("the full-screen and the line chat say it once, and --shared hides it", async () => {
     for (const [flags, ready] of [
       [[], "What should we do?"],
-      [["--no-tui"], "What do you want to build?"],
+      [["--no-tui"], "Write what you want done, for example:"],
     ] as const) {
       const [said, hidden] = await Promise.all([
         open(flags, ready),

@@ -5,6 +5,7 @@ import { fixtureMemoryWriter, memoryWritableScopes } from "../runs/memory-write.
 import { readRunView } from "../threads/run-views.js";
 import type { StudioRouteContext } from "./route.js";
 import { runIdOf } from "./runs.js";
+import { assertStoredRunIsForCaller } from "../receipts/run-caller.js";
 
 /** The same runtime, generation and identity resolution as GET memory. */
 export async function runMemoryStore(context: StudioRouteContext) {
@@ -13,6 +14,7 @@ export async function runMemoryStore(context: StudioRouteContext) {
   const entry = run.entryId === null ? undefined : state.entries.get(run.entryId);
   const fixture = entry?.body?.fixture;
   const input = (await runRow(state.devStore.runStore.index, run.id))?.input;
+  if (input !== undefined && entry?.kind !== "bridge") await assertStoredRunIsForCaller(context, input, run.threadId);
   if (fixture === undefined || input === undefined || entry?.kind === "omega-agent" || entry?.kind === "bridge" ||
     isOmegaAgentWorkflow(fixture.workflow) || isBridgeWorkflow(fixture.workflow)) return undefined;
   if (state.dev !== undefined) {

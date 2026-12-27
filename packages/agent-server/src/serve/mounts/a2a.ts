@@ -9,6 +9,7 @@ import { StudioClient, StudioClientError } from "@omega/studio-protocol/client";
 import type { ServeMount, ServeMountContext } from "./types.js";
 import { forwardTraceContext, receiptActor } from "./studio.js";
 import { ASK_PRINCIPAL_HEADER, serveAskPrincipals } from "../ask-principal.js";
+import { runCallerHeader, serveRunCallers } from "../auth/run-caller.js";
 import { ranWithPreset, resolvePresetTarget } from "./assistant-target.js";
 import { taskHistory } from "./a2a-history.js";
 import { a2aRunMetadata, taskMetadata } from "./a2a-task-metadata.js";
@@ -855,6 +856,7 @@ async function handleA2a(c: ServeMountContext): Promise<void> {
         headers.delete(ASK_PRINCIPAL_HEADER);
         const askPrincipal = serveAskPrincipals.get(c.req);
         if (askPrincipal !== undefined) headers.set(ASK_PRINCIPAL_HEADER, askPrincipal);
+        for (const [name, value] of Object.entries(runCallerHeader(serveRunCallers.get(c.req)))) headers.set(name, value);
         forwardTraceContext(headers, c.req.headers);
         // A2A v1.0 §3.2.2: a blocking send's join waits for the run to end, wait or pause. Only the caller's disconnect (or the
         // server closing its connection) ends it early; its runs:read check above and every other call keep the 60-second signal.

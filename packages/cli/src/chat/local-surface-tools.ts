@@ -64,6 +64,8 @@ export interface LocalSurfaceTools {
   readonly tools: ToolDefinition[];
   /** Human-readable lines describing what was attached or filled in, for operator-facing surfaces. */
   readonly notes: string[];
+  /** Why the browser is unavailable now, when it was found but does not start. Ask again: a later start can succeed. */
+  readonly browserStartNote?: () => string | undefined;
 }
 
 /**
@@ -114,5 +116,5 @@ export async function buildLocalSurfaceTools(
     notes.push(resolvedFetch.note);
   }
 
-  return { tools, notes };
+  return { tools, notes, ...(platform.browserStartNote === undefined ? {} : { browserStartNote: platform.browserStartNote }) };
 }

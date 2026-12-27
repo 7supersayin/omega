@@ -53,6 +53,7 @@ async function open(columns: number, rows = 30, processes: readonly RunningProce
       h.onStatus({ statusLabel: "ready", busy: false, bgTasks: 1 });
     },
     listProcesses: () => processes,
+    processesNow: () => processes,
   };
   const view = render(
     <Box width={columns}>
@@ -70,8 +71,10 @@ async function open(columns: number, rows = 30, processes: readonly RunningProce
     (view.lastFrame() ?? "")
       .replace(/\u001b\[[0-9;]*m/gu, "")
       .split("\n")
-      .filter((line) => line.trim() !== "");
-  await vi.waitFor(() => expect(lines().join("\n")).toMatch(/% (?:context )?left/u));
+      // What stands between the two ends of a row, and the frame of the box, say nothing here.
+      .map((line) => line.replace(/^[│ ]*(?:● )?/u, "").replace(/[│ ]+$/u, "").replace(/ {2}[━·]{8,20}$/u, "").replace(/ {3,}/gu, " · "))
+      .filter((line) => line.trim() !== "" && !/^[┌└]/u.test(line));
+  await vi.waitFor(() => expect(lines().join("\n")).toMatch(/% (?:of context )?left/u));
   const press = async (keys: string): Promise<void> => {
     for (const key of keys) {
       view.stdin.write(key);
@@ -82,17 +85,17 @@ async function open(columns: number, rows = 30, processes: readonly RunningProce
 }
 
 const FIRST: Readonly<Record<number, string>> = {
-  80: "  asks first · npm run dev, 12m · 62% context left",
-  40: "  asks first · 1 running · 62% left",
+  80: "asks first · npm run dev, 12m · 62% of context left",
+  40: "asks first · 1 running · 62% left",
 };
-const SECOND = "  shop, main · Opus 5.6";
+const SECOND = "shop, main · Opus 5.6";
 
 describe.each([80, 40])("the rows at the bottom, %i columns", (columns) => {
   const standThere = async (lines: () => readonly string[], second = SECOND): Promise<void> => {
     await vi.waitFor(() => {
       const [first = "", ...last] = lines().slice(-2);
       // How the list behind the rows opens goes first when there is no room, and while the message is not empty.
-      expect(first.replace(/ · Down: more$/u, "")).toBe(FIRST[columns]);
+      expect(first.replace(" · Down: more", "")).toBe(FIRST[columns]);
       expect(last).toEqual([expect.stringContaining(second)]);
     });
   };
@@ -100,8 +103,9 @@ describe.each([80, 40])("the rows at the bottom, %i columns", (columns) => {
   it("stand under the empty input, and nothing between them and it", async () => {
     const { lines } = await open(columns);
     await standThere(lines);
-    expect(lines().at(-2)?.endsWith(" · Down: more")).toBe(columns === 80);
-    expect(lines().at(-3)).toBe("❯ ▍What should we do?");
+    expect(lines().at(-2)?.includes(" · Down: more")).toBe(columns === 80);
+    expect(lines().at(-3)).toMatch(/^▀+$/u); // the lower edge of the message box
+    expect(lines().at(-4)).toMatch(/^▍? ?What should we do\?$/u);
   });
 
   it("stay while Omega works", async () => {
@@ -119,9 +123,28 @@ describe.each([80, 40])("the rows at the bottom, %i columns", (columns) => {
     handlers().onTool({ id: "t1", name: "shell", state: "ok", detail: "npm run dev" });
     handlers().onTool({ id: "t2", name: "shell", state: "running", detail: "npm test" });
     await vi.waitFor(
-      () => expect(lines().at(-2)?.replace(/ · Down: more$/u, "")).toBe(FIRST[columns]),
+      () => expect(lines().at(-2)?.replace(" · Down: more", "")).toBe(FIRST[columns]),
       { timeout: 6_000 },
     );
+  });
+
+  it("no longer name a command two seconds after somebody ended it, and say how long it ran itself", async () => {
+    const started = { ...SERVER, id: "job_1", startedAt: new Date(Date.now() - 6_000).toISOString() };
+    const processes: RunningProcess[] = [started];
+    const { lines } = await open(columns, 30, processes);
+    await vi.waitFor(() => expect(lines().at(-2)).toContain(columns === 80 ? "npm run dev" : "1 running"));
+    processes[0] = { ...started, status: "failed" };
+    const over = columns === 80 ? /· npm run dev failed after [678]s ·/u : /^asks first · 62%(?: of)? (?:context )?left$/u;
+    await vi.waitFor(() => expect(lines().at(-2)?.replace(/ · Down: more$/u, "")).toMatch(over), { timeout: 2_000 });
+  });
+
+  it("name at once what a command of the answer left running", async () => {
+    const processes: RunningProcess[] = [];
+    const { lines, handlers } = await open(columns, 30, processes);
+    handlers().onStatus({ busy: true, statusLabel: "thinking" });
+    processes.push(SERVER);
+    handlers().onTool({ id: "t1", name: "shell", state: "ok", detail: "npm run dev" });
+    await vi.waitFor(() => expect(lines().at(-2)).toContain(columns === 80 ? "npm run dev" : "1 running"), { timeout: 300 });
   });
 
   it("stay beside a question", async () => {
@@ -142,7 +165,7 @@ describe.each([80, 40])("the rows at the bottom, %i columns", (columns) => {
   it("stay after the chat was made shorter, with the new number", async () => {
     const { lines, handlers } = await open(columns);
     handlers().onStatus({ contextUsed: 10_000 });
-    await vi.waitFor(() => expect(lines().at(-2)).toMatch(/95% (?:context )?left(?: · Down: more)?$/u));
+    await vi.waitFor(() => expect(lines().at(-2)).toMatch(/95% (?:of context )?left(?: · Down: more)?$/u));
     expect(lines().at(-1)).toContain(SECOND);
   });
 

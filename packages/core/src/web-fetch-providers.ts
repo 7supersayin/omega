@@ -6,8 +6,8 @@
  * existing core site loader when selected and falls back to native HTTP if its service fails.
  */
 import { assertPublicHttpUrl } from "./public-url-guard.js";
-import { loadFirecrawl, type FirecrawlFetch } from "./web-site-loaders.js";
-import { createHttpWebFetchPort, type WebFetchPort, type WebPage } from "./web-research.js";
+import type { FirecrawlFetch } from "./web-site-loaders.js";
+import { assertHostAllowsPage, refusedEnd } from "./call-cannot-run.js"; import { createHttpWebFetchPort, type WebFetchPort, type WebPage } from "./web-research.js";
 type NativeWebFetchOptions = NonNullable<Parameters<typeof createHttpWebFetchPort>[0]>;
 /** The fetch a `web_fetch` provider sends its requests with. */
 export type WebFetchProviderFetch = NonNullable<NativeWebFetchOptions["fetchImpl"]>;
@@ -101,9 +101,11 @@ function createFirecrawlPort(
   return {
     id: FIRECRAWL_ID,
     async fetchPage(url, opts) {
+      let ledElsewhere: string | undefined; await assertHostAllowsPage(url);
       try {
         await assertPublicHttpUrl(url, { resolveDns: true });
         const maxChars = Math.max(200, Math.min(200_000, opts?.maxChars ?? 8000));
+        const { loadFirecrawl } = await import("./web-site-loaders.js");
         const documents = await loadFirecrawl(url, {
           apiKey,
           mode: "scrape",
@@ -115,12 +117,15 @@ function createFirecrawlPort(
         if (document === undefined || document.pageContent.trim() === "") {
           throw new Error("Firecrawl returned no readable content");
         }
-        return pageFromFirecrawl(url, document, maxChars);
+        const page = pageFromFirecrawl(url, document, maxChars);
+        ledElsewhere = await refusedEnd(page.url, url);
+        if (ledElsewhere === undefined) return page;
       } catch {
         // Provider outages, quota errors, malformed responses and empty pages should not make
         // web_fetch unusable. The native reader remains the deterministic fallback.
         return native.fetchPage(url, opts);
       }
+      throw new Error(ledElsewhere);
     },
   };
 }

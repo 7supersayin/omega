@@ -395,7 +395,7 @@ export interface ChatPlanCheckpoint {
  * A summary-only return value of `ChatPlanExecutorIo.runStep`: a plain summary string or a structured status + detail.
  * Neither carries tool evidence, so `ran` is recorded `unverified`; `denied` stops the plan.
  */
-export type ChatPlanStepRunOutput = string | { readonly status: "ran" | "denied"; readonly detail: string };
+export type ChatPlanStepRunOutput = string | { readonly status: "ran" | "denied" | "stopped"; readonly detail: string };
 
 /** The full, honest receipt of a plan execution: per-step results + whether the plan was aborted. */
 export interface ChatPlanExecution {
@@ -416,8 +416,8 @@ export interface ChatPlanExecutorIo {
   /**
    * Run one approved step. Returns the step's evidence ({@link ChatPlanStepRun}); a bare string (or a structured
    * `ran` status) is a summary with no evidence and is recorded `unverified`; a structured `denied` status means the
-   * operator denied an action inside the step and stops the plan. A throw is captured as the step's error and marks
-   * it `failed`.
+   * operator denied an action inside the step and stops the plan. A `stopped` step went round in a circle and is not done: it is
+   * `failed`, and nothing that comes after it in the plan runs. A throw is captured as the step's error and marks it `failed`.
    */
   readonly runStep: (step: ChatPlanStep) => Promise<ChatPlanStepRun | ChatPlanStepRunOutput>;
   /** Emit a human-readable progress line (the executor narrates each step). Optional. */
@@ -546,6 +546,15 @@ export async function executeChatPlan(plan: ChatPlan, io: ChatPlanExecutorIo): P
       const index = pending.findIndex((step) => step.id === result.id);
       if (index !== -1) pending.splice(index, 1);
     }
+    // With dependencies the loop above blocks what needs the stopped step; without them every later step builds on it.
+    const stopped = dependencyScheduling ? undefined : waveResults.find((entry) => entry.stopped === true)?.result;
+    if (stopped !== undefined) {
+      for (const step of pending.splice(0)) {
+        const detail = `blocked by step ${stopped.id}`;
+        resultsById.set(step.id, { id: step.id, title: step.title, status: "blocked", wave, detail });
+        io.writeLine?.(`  ↳ step ${step.id} blocked — ${detail}`);
+      }
+    }
     if (waveResults.some(({ result }) => result.status === "aborted" || result.status === "denied")) {
       aborted = true;
       break;
@@ -565,7 +574,7 @@ async function executePlanStep(
   step: ChatPlanStep,
   wave: number,
   io: ChatPlanExecutorIo
-): Promise<{ readonly result: ChatPlanStepResult }> {
+): Promise<{ readonly result: ChatPlanStepResult; readonly stopped?: boolean }> {
   const gated = stepNeedsApproval(step);
   let decision: ChatPlanStepDecision;
   if (planStopped(io)) {
@@ -605,8 +614,11 @@ async function executePlanStep(
 
   io.writeLine?.(`  ▸ step ${step.id}/${step.title} (wave ${wave})…`);
   let result: ChatPlanStepResult;
+  let stopped = false;
   try {
-    result = { ...judgeStepRun(step, await io.runStep(step)), wave };
+    const run = await io.runStep(step);
+    stopped = typeof run === "object" && Object.hasOwn(run, "status") && (run as { status?: string }).status === "stopped";
+    result = { ...judgeStepRun(step, run), wave };
   } catch (error) {
     const detail = `error: ${cutForDisplay(maskCaughtErrorText(error, error instanceof Error ? error.message : String(error)), 200)}`;
     result = { id: step.id, title: step.title, status: "failed", detail, wave };
@@ -616,7 +628,7 @@ async function executePlanStep(
   } else {
     io.writeLine?.(`  ${STATUS_MARK[result.status]} step ${step.id} ${STATUS_WORD[result.status]} — ${result.detail ?? ""}${evidenceNote(result)}`);
   }
-  return { result };
+  return { result, stopped };
 }
 
 function dependsOnAnyRetriedStep(
@@ -667,7 +679,8 @@ function judgeStepRun(step: ChatPlanStep, run: ChatPlanStepRun | ChatPlanStepRun
   }
   if (Object.hasOwn(run, "status")) {
     const summary = run as Exclude<ChatPlanStepRunOutput, string>;
-    return { id: step.id, title: step.title, status: summary.status === "denied" ? "denied" : "unverified", detail: summary.detail };
+    const status = summary.status === "denied" ? "denied" : summary.status === "stopped" ? "failed" : "unverified";
+    return { id: step.id, title: step.title, status, detail: summary.detail };
   }
   const evidence = run as ChatPlanStepRun;
   const ok = Math.max(0, evidence.toolCallsOk);

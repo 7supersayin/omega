@@ -2,7 +2,15 @@
  * A command of the shell in words, for the rows that a person reads while Omega works and after it: a short one stands as it
  * was typed, a script, a here-document or a long line is named by what it is. The code itself is in the list of steps.
  */
-import { cells, oneLine } from "./step-words.js";
+import { regExpTest } from "../../own-fields.js";
+import { redactSensitiveText } from "../local-diagnostics.js";
+import { commandWithCode } from "../../exit-code-of-line.js";
+import { cells, fit, oneLine } from "./step-words.js";
+import {
+  beforePartHiddenNote,
+  partHiddenFirst,
+  withPartHiddenNote,
+} from "../terminal-text-sanitizer.js";
 
 export interface CommandWords {
   /** Behind "Running" and "ran": `npm run build`, `a Python script`, `npm ci, npm run build and 2 more commands`. */
@@ -43,6 +51,8 @@ export interface CommandWords {
 
 /** A command up to this long stands as it is. */
 const SHORT_CELLS = 60;
+/** So much of a loop in one line is shown. */
+const LOOP_CELLS = 48;
 /** So many programs of a long line are named. */
 const NAMED = 2;
 
@@ -84,11 +94,24 @@ const TEST_PROGRAM =
 const TEST_BEHIND =
   /^(?:go|cargo|dotnet|swift|mix|gradle|gradlew|mvn|mvnw|make|deno|bun|playwright|flutter|dart|sbt|zig)$/u;
 
+/** Most commands hold nothing of the kind: they are not searched for it. */
+const MAY_HOLD_A_KEY = /:\/\/|key|token|secret|passw|bearer|auth|cookie|[\w-]{20,}/iu;
+/** `API_KEY='two words'`: hidden as one, or the rest of it stands there behind the first blank. */
+const QUOTED_KEY = /\b(\w*(?:key|token|secret|passw|bearer|auth|cookie)\w*=)(?:"[^"]*"|'[^']*')/giu;
+/** The rows of the chat name a command, and never a key or a password that stands in it. */
+const withoutKeys = (text: string): string => (regExpTest(MAY_HOLD_A_KEY, text) ? redactSensitiveText(text.replace(QUOTED_KEY, "$1[redacted]")) : text);
+
 export function commandWords(command: string): CommandWords {
+  const noted = beforePartHiddenNote(command);
+  if (noted !== undefined) {
+    const words = commandWords(noted);
+    // "a long command" shows nothing of it.
+    if (/^an? /u.test(words.name)) return words;
+    return { ...words, name: partHiddenFirst(withPartHiddenNote(words.name)) };
+  }
   const line = oneLine(command);
   if (/^[a-z]:\\/iu.test(line)) return commandWords(command.replaceAll("\\", "/"));
   const as = (name: string, more: Partial<CommandWords> = {}): CommandWords => ({
-    name,
     typed: false,
     vague: more.typed !== true,
     tests: false,
@@ -104,6 +127,8 @@ export function commandWords(command: string): CommandWords {
     elsewhere: false,
     effect: "canChange",
     ...more,
+    name: withoutKeys(name),
+    ...(more.line === undefined ? {} : { line: withoutKeys(more.line) }),
   });
   if (line === "") return as("a command");
   const parts = partsOf(command.trim());
@@ -128,7 +153,12 @@ export function commandWords(command: string): CommandWords {
   const short = cells(line) <= SHORT_CELLS && !command.trim().includes("\n");
   const about = { line: short ? line : undefined, ...factsOf(line, parts) };
   if (parts.some(({ words }) => CONTROL_WORD.test(words[0] ?? "")))
-    return as("a shell script", { testsToo: about.testsToo });
+    // What the person allowed is known by its beginning; the code of several lines says nothing in one.
+    return as("a shell script", {
+      testsToo: about.testsToo,
+      // Hidden first and cut then: half a key is not known as one any more.
+      ...(command.trim().includes("\n") ? {} : { line: fit(withoutKeys(line), LOOP_CELLS) }),
+    });
   const looks = new Set(work.map(({ words }) => shows(words)));
   const [looksAt] = looks.size === 1 ? looks : [undefined];
   const isPlainLine =
@@ -152,6 +182,12 @@ export function commandWords(command: string): CommandWords {
     `${names.slice(0, NAMED).join(", ")} and ${more} more command${more === 1 ? "" : "s"}`,
     about,
   );
+}
+
+/** A line that failed has the name of the one command that the exit code belongs to: `node check.js` of `npm ci; node check.js`. */
+export function wordsOfFailure(words: CommandWords, line: string, code: number): CommandWords {
+  const own = words.testsToo ? undefined : commandWithCode(line, code);
+  return own === undefined ? words : { ...words, name: commandWords(own).name };
 }
 
 /** The commands that are meant, without `cd`, `set` and what only chooses lines of an output. */
@@ -289,7 +325,7 @@ const AROUND = /^(?:for|while|until|if|elif|case|function|select|done|fi|esac|\}
 const IN_FRONT = /^(?:do|then|else|\{|\(|!)$/u;
 /** Beside something else these are not what a command is about. */
 const BY_THE_WAY =
-  /^(?:echo|printf|sleep|wait|trap|umask|shopt|rm|touch|kill|pkill|true|false|:|cat|test|\[)$/u;
+  /^(?:echo|printf|sleep|wait|exit|trap|umask|shopt|rm|touch|kill|pkill|true|false|:|cat|test|\[)$/u;
 /** Where the output goes, outside of quotes: `> "$log"`, `2>&1`. */
 const QUOTED_OR_REDIRECTED =
   /("(?:\\.|[^"\\])*"|'[^']*')|(?:(?<=\s)\d|&)?>{1,2}\s*(?:&\d+|"[^"]*"|'[^']*'|[^\s;&|]+)/gu;
@@ -301,6 +337,8 @@ const SETS_A_VALUE = /^[A-Za-z_]\w*\+?=/u;
  */
 export function runningName(command: string): string {
   const whole = command.trim();
+  const noted = beforePartHiddenNote(whole);
+  if (noted !== undefined) return partHiddenFirst(withPartHiddenNote(runningName(noted)));
   if (HERE_DOCUMENT.test(whole)) return commandWords(whole).name;
   const parts = partsOf(
     whole

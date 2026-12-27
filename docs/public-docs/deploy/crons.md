@@ -5,8 +5,8 @@ A cron starts a run on a schedule. `omega serve` runs its crons itself: they are
 
 <details><summary>Source</summary>
 
-- `packages/agent-server/src/serve/agent-server.ts:461-520`: The run store, cron mount and runtime authentication are wired into the served deployment.
-- `packages/agent-server/src/serve/agent-server.ts:562-578`: Startup starts the scheduler; draining stops new firings.
+- `packages/agent-server/src/serve/agent-server.ts:471-530`: The run store, cron mount and runtime authentication are wired into the served deployment.
+- `packages/agent-server/src/serve/agent-server.ts:572-588`: Startup starts the scheduler; draining stops new firings.
 
 </details>
 
@@ -118,7 +118,7 @@ A cron view omits its input, webhook and context values, and the token itself. T
 <details><summary>Source</summary>
 
 - `packages/studio-protocol/src/crons.ts:416-599`: Create fields, new-thread validation, run-parser delegation, partial updates and public view fields.
-- `packages/studio-protocol/src/thread.ts:504-552`: Run-request parsing validates shape, policy and webhook fields.
+- `packages/studio-protocol/src/thread.ts:507-555`: Run-request parsing validates shape, policy and webhook fields.
 - `packages/agent-server/src/serve/crons.ts:325`, `packages/agent-server/src/serve/crons.ts:333-338`, `packages/agent-server/src/serve/crons.ts:800-811`: Create operations and route authorization. `packages/agent-server/src/serve/crons.ts:383-460`: New-thread checks, entry selection and the stored-cron 201 response.
 - `packages/agent-server/src/serve/crons.ts:323-354`: Create, list, read, update, run-now and delete routes and their required permissions.
 - `packages/agent-server/src/serve/crons.ts:531-597`: List and read responses.
@@ -159,7 +159,7 @@ A cron with `newThread: true` and `onRunCompleted: "delete"` cannot be started o
 - `packages/agent-server/src/serve/crons.ts:286-294`: Manual keys are validated and scoped to the cron, separately from scheduled firings.
 - `packages/agent-server/src/serve/crons.ts:666-708`: Run now accepts an empty object, authorizes before dispatch, refuses automatic thread deletion, preserves scheduling history and returns 202.
 - `packages/agent-server/src/serve/crons.ts:910`: An empty run-now body is treated as an empty object.
-- `packages/studio/src/threads/run-start.ts:244-251`: Run starts bind an idempotency key to the request body and return the first run on replay.
+- `packages/studio/src/threads/run-start.ts:251-258`: Run starts bind an idempotency key to the request body and return the first run on replay.
 - `packages/studio/src/threads/idempotency.ts:89-125`: Request fingerprints include the body; an unexpired key with a different fingerprint is refused with 422 idempotency_conflict.
 
 </details>
@@ -219,8 +219,8 @@ Write a `crons` or `crons:<action>` handler to scope crons directly. The cron ro
 
 - `packages/agent-server/src/serve/crons.ts:167-264`: Each firing uses authenticated Studio thread/run requests, distinct idempotency keys and background execution; newThread is stripped from the dispatched run body.
 - `packages/agent-server/src/serve/crons.ts:411-425`, `packages/agent-server/src/serve/crons.ts:924-939`: A create stores the named preset's incarnation in the run request; Studio refuses a preset created again under the same id with `preset_replaced`.
-- `packages/studio/src/routes/threads.ts:68-82`: Thread creation replays a valid idempotency key rather than creating a second thread.
-- `packages/studio/src/threads/run-start.ts:189-311`: Run-key replay, preset/multitask application, queued acceptance and run-start recording.
+- `packages/studio/src/routes/threads.ts:70-84`: Thread creation replays a valid idempotency key rather than creating a second thread.
+- `packages/studio/src/threads/run-start.ts:196-318`: Run-key replay, preset/multitask application, queued acceptance and run-start recording.
 - `packages/studio/src/runs/crons.ts:136-139`: The firing idempotency key includes cron ID and scheduled time.
 - `packages/studio/src/runs/crons.ts:223-307`: Transactional claims, missed firings and settlement before any scheduler retry could occur.
 - `packages/studio/src/runs/crons.ts:599-671`: The scheduler claims once, skips late firings and settles failed dispatch without retry.

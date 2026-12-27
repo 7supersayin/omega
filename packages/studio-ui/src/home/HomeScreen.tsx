@@ -1,5 +1,5 @@
-// Home (STUDIO-10X §6.2): a centred 960 px column with Waiting for you (only when something waits), Agents, Recent
-// conversations and Needs attention (only when something did not load). Loading shows nothing for 300 ms, then two
+// Home (STUDIO-10X §6.2): a centred 900 px column with Waiting for you (only when something waits), Recent chats, Agents
+// and Needs attention (only when something did not load). Loading shows nothing for 300 ms, then two
 // quiet skeleton cards, then after 2 s one line said from what the page has seen (loading-note.ts): the worker starting
 // or not running when the dev stream says so, else only that the agents are being read. A project with no agents says so and what to
 // do. A send from a card starts a new conversation and opens it (a chat agent's as its Chat starts one, so Chat shows
@@ -23,6 +23,8 @@ import { noteDeploymentStopRefusal } from "../deployment/stop-state.js";
 import { deploymentRefusal, servedBy, STOP_REFUSED_AFTER_UNKNOWN, STOP_REFUSED_AFTER_UNKNOWN_SERVER, stopRefusalText } from "../deployment/stop-words.js";
 import { serveOwnStop } from "../app/header-actions.js";
 import { useDevState } from "../drift/DevEvents.js";
+import { interruptionCause, withdrawnLead } from "../drift/interruption.js";
+import { WaitLine } from "../drift/ReloadLine.js";
 import { releaseBootShell } from "../app/boot-shell.js";
 import { HOME_ORIENTATION_KEY, STUDIO_GUIDE_URL } from "../app/help-content.js";
 import type { Navigate } from "../router/useRoute.js";
@@ -32,7 +34,8 @@ import { EmptyProject } from "./EmptyProject.js";
 const LazyStartFromSample = lazyPart("Start from a sample", () => import("./StartFromSample.js").then((module) => module.StartFromSample));
 import { loadingView, NOTE_AFTER_MS, SKELETON_AFTER_MS } from "./loading-note.js";
 import { AttentionSection, RecentSection, WaitingSection } from "./HomeSections.js";
-import { switchedModelOf } from "../presets/useModelChoice.js";
+import { switchedModelOf } from "../presets/useModelChoice.js"; import { choseHere, nextRunNow, NOT_SENT_YET, readNextRun } from "../presets/next-run.js";
+import { NextRunLine } from "../presets/NextRunLine.js";
 import { createConversationIntent, isSendRejection, sendNeedsReview, SEND_CHANGED, SEND_REVIEW, startConversation, type ConversationIntent } from "./start-conversation.js";
 import { pageOf } from "../connection/account.js"; import { captureSendIdentity, samePerson, sendIdentityCurrent, type SendIdentity } from "./send-identity.js";
 import { HomeHistory } from "./HomeHistory.js";
@@ -89,7 +92,7 @@ function chatClient(api: StudioClient): StudioClient {
   let chat = chatClients.get(api);
   if (chat === undefined) {
     const runOnThread = (threadId: string, request: StudioEntryRunRequest, options?: StudioRunOptions) => api.sendChatMessage(threadId,
-      { message: typeof request.input === "string" ? request.input : JSON.stringify(request.input), after: null, ...(request.model === undefined ? {} : { model: request.model }) }, options);
+      { message: typeof request.input === "string" ? request.input : JSON.stringify(request.input), after: null, ...(request.preset === undefined ? {} : { preset: request.preset }), ...(request.model === undefined ? {} : { model: request.model }) }, options);
     chat = Object.create(api, { runOnThread: { value: runOnThread } }) as StudioClient;
     chatClients.set(api, chat);
   }
@@ -189,6 +192,20 @@ export function HomeScreen({ navigate, beforeSend, onHelp }: { readonly navigate
       }
       if (!current()) throw new Error(SEND_CHANGED);
       setProblem(undefined);
+      if (send.intent.model === undefined && choseHere(entry.id)) {
+        // The card says what runs. A send that was quicker than the card waits for it, and stops when the choice cannot be kept to.
+        if (nextRunNow(entry.id).unread) {
+          await readNextRun(connection, entry.id);
+          if (nextRunNow(entry.id).away) {
+            if (held === undefined) forgetConfirmed(book, send);
+            if (current()) setProblem({ entryId: entry.id, text: NOT_SENT_YET, stopped: true, identity });
+            return;
+          }
+        }
+        const { body, preset } = nextRunNow(entry.id);
+        if (preset !== undefined) send.intent.preset = preset;
+        if ("model" in body) send.intent.model = body.model;
+      }
       if (send.intent.model === undefined) send.intent.model = await connection.call((api) => switchedModelOf(api, entry.id)) ?? null;
       if (!current()) throw new Error(SEND_CHANGED);
       const started = await connection.call((api) => startConversation(send.chat ? chatClient(api) : api, entry.id, input as JsonValue,
@@ -328,6 +345,7 @@ export function HomeScreen({ navigate, beforeSend, onHelp }: { readonly navigate
     <main className="home-page" data-testid="entries-home" data-state={agents.length === 0 && attention.length === 0 ? "empty" : "ready"} data-live={live}
       ref={page}>
       <div className="home-column">
+        {live && <div className="home-reload" role="status" aria-live="polite"><WaitLine /></div>}
         {recovery}
         {live && <DeploymentStopNotice />}
         {live && historyEntry !== undefined && <HomeHistory entryId={historyEntry} asked={historyAsked} navigate={navigate} />}
@@ -360,8 +378,9 @@ export function HomeScreen({ navigate, beforeSend, onHelp }: { readonly navigate
                 </div>
               </section>
             )}
-            <WaitingSection items={decisions} agentOf={(id) => (id === null ? "An agent" : labels.get(id) ?? "An agent")} titleOfThread={threadTitle}
+            <WaitingSection items={decisions} withdrawn={home.withdrawn?.map((item) => ({ item, why: withdrawnLead(interruptionCause(item.updatedAt, dev)) }))} agentOf={(id) => (id === null ? "An agent" : labels.get(id) ?? "An agent")} titleOfThread={threadTitle}
               now={home.now} live={live} known={home.known} />
+            <RecentSection rows={home.recent} titles={home.titles} now={home.now} live={live} known={home.known} />
             {agents.length > 0 && (
               <section className="home-section" aria-labelledby="home-agents">
                 <div className="home-section-head">
@@ -381,6 +400,7 @@ export function HomeScreen({ navigate, beforeSend, onHelp }: { readonly navigate
                           last={home.last.get(entry.id)} asked={home.asked?.get(entry.id)} now={home.now} sending={sending === entry.id} live={live} known={home.known}
                           schemaState={schemaRead?.state ?? "loading"} schemaProblem={schemaRead?.state === "failed" ? schemaRead.message : undefined}
                           onAsk={(input, asked) => void ask(entry, input, asked, chat)}
+                          nextRun={live && shape.kind === "text" && choseHere(entry.id) ? <NextRunLine entryId={entry.id} /> : undefined}
                           // What was typed on the card waits in the drafts for the box the agent opens with.
                           onOpen={() => navigate({ kind: "entry", entryId: entry.id, runId: undefined, xray: 0 })}
                         />
@@ -396,8 +416,8 @@ export function HomeScreen({ navigate, beforeSend, onHelp }: { readonly navigate
               </section>
             )}
             {agents.length === 0 && <p className="muted home-none">No agent in {projectName} can run yet. Needs attention says why.</p>}
-            <RecentSection rows={home.recent} titles={home.titles} now={home.now} live={live} known={home.known} />
             <AttentionSection items={attention} />
+            {live && <p className="row-keys" data-testid="home-keys"><kbd>Up</kbd> and <kbd>Down</kbd> move · <kbd>Enter</kbd> chooses</p>}
           </>
         )}
       </div>

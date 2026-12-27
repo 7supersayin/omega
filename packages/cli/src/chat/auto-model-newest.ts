@@ -2,7 +2,9 @@ import { codexOfferedModels, readCodexListedModels } from "../connect/codex-mode
 import { canonicalizeModelAlias } from "../connect/model-aliases.js";
 import { catalogRatesForVendor } from "../connect/models-dev.js";
 import { VENDOR_PROFILES } from "../connect/vendor-metadata.js";
-import { catalogBackedRegistry } from "../providers/catalog-registry.js";
+import { builtinModelRegistry } from "@omega/core";
+import { catalogBackedRegistry, readCatalogCache } from "../providers/catalog-registry.js";
+import { connectHomeDir } from "../connect/store.js";
 import { routeReadsPictures } from "../providers/resolve-selection.js";
 import { refusedDefaultModels } from "./default-model-notice.js";
 import { OPENAI_SMALL_MODEL } from "./openai-small-model.js";
@@ -119,6 +121,56 @@ export async function pictureReaders(
     const found = registry.resolveRoute({ ref, allowUnlistedModel: true, allowDeprecated: true });
     return found.ok && routeReadsPictures(found.route);
   };
+}
+
+const nameOfModel = (id: string): string => id.toLowerCase().split("/").at(-1) ?? "";
+/** What the list said, while the program runs: reading it stops the window for a moment. */
+const saidOf = new Map<string, boolean>();
+
+/**
+ * Whether a picture is for nothing with `model`, because the model list says that it reads text only. For a provider that Omega
+ * knows, what it `supports` says that already. A gateway or a server of one's own only says what its protocol can carry, so the
+ * name of the model is looked up there: `deepseek-chat` is the same model behind each of them. Every maker who lists it has to
+ * say so, and a model that nobody lists still gets the picture.
+ */
+export async function readsTextOnly(
+  env: NodeJS.ProcessEnv,
+  vendor: string,
+  model: string,
+): Promise<boolean> {
+  if (
+    builtinModelRegistry().providerId(vendor === "openai-chatgpt" ? "openai" : vendor) !== undefined
+  )
+    return false;
+  const name = nameOfModel(model);
+  const key = `${connectHomeDir(env)}\0${name}`;
+  const known = saidOf.get(key);
+  if (known !== undefined) return known;
+  const list = await readCatalogCache({ env });
+  if (list === undefined) return false;
+  // The list has thousands of models, and only those of this name are of interest here.
+  const api = Object.fromEntries(
+    Object.entries(list.api).map(([id, maker]) => [
+      id,
+      {
+        ...maker,
+        models: Object.fromEntries(
+          Object.entries(maker?.models ?? {}).filter(([listed]) => nameOfModel(listed) === name),
+        ),
+      },
+    ]),
+  );
+  const { registry } = await catalogBackedRegistry({ env, api });
+  const said = registry.listProviders().flatMap(({ id }) =>
+    registry
+      .listModelIds(id, { includeDeprecated: true })
+      .filter((listed) => nameOfModel(listed) === name)
+      .flatMap((listed) => registry.modelLayers(id, listed))
+      .map(({ capabilities }) => capabilities.visionInput?.value),
+  );
+  const isTextOnly = said.includes("no") && !said.includes("yes");
+  saidOf.set(key, isTextOnly);
+  return isTextOnly;
 }
 
 /** The model that 1.9.2 chose for a hard question on a ChatGPT sign-in. It has ended there. */

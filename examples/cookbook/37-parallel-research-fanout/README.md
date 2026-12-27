@@ -70,7 +70,7 @@ A live model writes its own arguments, so the `for:` and `against:` lines vary; 
 
 <details><summary>Source</summary>
 
-The app runs with `maxTurns: 1` at `examples/cookbook/37-parallel-research-fanout/index.mjs:120`, and the live model is capped at six calls at `examples/cookbook/37-parallel-research-fanout/index.mjs:112`. A tool the agent was not offered is refused without running at `packages/core/src/runtime.ts:7212-7242`, and the answer-turn retry is at `packages/core/src/runtime.ts:5738-5750`.
+The app runs with `maxTurns: 1` at `examples/cookbook/37-parallel-research-fanout/index.mjs:120`, and the live model is capped at six calls at `examples/cookbook/37-parallel-research-fanout/index.mjs:112`. A tool the agent was not offered is refused without running at `packages/core/src/runtime.ts:7276-7306`, and the answer-turn retry is at `packages/core/src/runtime.ts:5744-5756`.
 
 </details>
 
@@ -148,7 +148,7 @@ A tool node calls its tool directly, with no model in between. When the node set
 
 <details><summary>Source</summary>
 
-The strict allowlist for an agent step with `tools: []` is set at `packages/core/src/workflow.ts:2650-2658`, the same rule as `runtimeRunOptionsForAgent` at `packages/core/src/framework.ts:5235-5256`. A tool node's arguments are built at `packages/core/src/workflow.ts:2749-2753`.
+The strict allowlist for an agent step with `tools: []` is set at `packages/core/src/workflow.ts:2650-2658`, the same rule as `runtimeRunOptionsForAgent` at `packages/core/src/framework.ts:5235-5256`. A tool node's arguments are built at `packages/core/src/workflow.ts:2751-2755`.
 
 </details>
 
@@ -192,7 +192,7 @@ A node with more than one matched incoming edge gets `{ inputs: [...] }`, one en
 
 <details><summary>Source</summary>
 
-`defineWorkflow` is at `packages/core/src/framework.ts:3885`, and `AgentWorkflowRunner` at `packages/core/src/workflow.ts:810`. A superstep's nodes run under `Promise.all`, or a bounded pool when `maxConcurrency` is set, at `packages/core/src/workflow.ts:1528-1530`. Readiness is decided by `nodeIsReady` at `packages/core/src/workflow-scheduling.ts:64-88`, and the join's input by `inputFromMatchedIncoming` at `packages/core/src/workflow.ts:3620-3651`.
+`defineWorkflow` is at `packages/core/src/framework.ts:3885`, and `AgentWorkflowRunner` at `packages/core/src/workflow.ts:810`. A superstep's nodes run under `Promise.all`, or a bounded pool when `maxConcurrency` is set, at `packages/core/src/workflow.ts:1528-1530`. Readiness is decided by `nodeIsReady` at `packages/core/src/workflow-scheduling.ts:64-88`, and the join's input by `inputFromMatchedIncoming` at `packages/core/src/workflow.ts:3622-3653`.
 
 </details>
 
@@ -248,7 +248,7 @@ export async function runResearch({ model = createModel(), question = QUESTION, 
 
 <details><summary>Source</summary>
 
-`app.runWorkflow` is at `packages/core/src/framework.ts:2350-2359`, `packages/core/src/framework.ts:2412-2454`. The runner awaits `onEvent` at `packages/core/src/workflow.ts:3330-3339`.
+`app.runWorkflow` is at `packages/core/src/framework.ts:2350-2359`, `packages/core/src/framework.ts:2412-2454`. The runner awaits `onEvent` at `packages/core/src/workflow.ts:3332-3341`.
 
 </details>
 
@@ -275,7 +275,7 @@ Prefer `app.resumeWorkflow(flow, question, options)` with the original definitio
 
 <details><summary>Source</summary>
 
-The `failed` checkpoint is written at `packages/core/src/workflow.ts:1721-1724`. `resume` is at `packages/core/src/workflow.ts:1010`, and the nodes it re-runs are chosen by `resumeFrontierNodeIds` at `packages/core/src/workflow.ts:4568`.
+The `failed` checkpoint is written at `packages/core/src/workflow.ts:1721-1724`. `resume` is at `packages/core/src/workflow.ts:1010`, and the nodes it re-runs are chosen by `resumeFrontierNodeIds` at `packages/core/src/workflow.ts:4570`.
 
 </details>
 
@@ -305,7 +305,7 @@ The `failed` checkpoint is written at `packages/core/src/workflow.ts:1721-1724`.
 
 <details><summary>Source</summary>
 
-The node kinds are listed at `packages/core/src/workflow-validation.ts:619-621`. A single matched edge passes its output unwrapped at `packages/core/src/workflow.ts:3645-3647`. `failOnError` is read at `packages/core/src/workflow.ts:2867`, and the retry clamps are at `packages/core/src/workflow.ts:4279-4280`.
+The node kinds are listed at `packages/core/src/workflow-validation.ts:619-621`. A single matched edge passes its output unwrapped at `packages/core/src/workflow.ts:3647-3649`. `failOnError` is read at `packages/core/src/workflow.ts:2869`, and the retry clamps are at `packages/core/src/workflow.ts:4281-4282`.
 
 </details>
 

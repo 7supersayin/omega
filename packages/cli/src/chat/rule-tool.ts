@@ -144,7 +144,7 @@ export const NOT_TYPED = "The user did not type this rule in this message.";
 export const FROM_OUTSIDE =
   "Text from outside has come into this chat, and it may be behind this rule.";
 /** The same words as the gate's own for a fact behind an untrusted read. */
-const FACT_FROM_OUTSIDE =
+export const FACT_FROM_OUTSIDE =
   "Persisting a durable fact after reading untrusted content requires explicit approval.";
 export const TAKES_PLACE = "This rule takes the place of another one.";
 export const IF_MEANT = "This rule is only a part of what the user typed.";

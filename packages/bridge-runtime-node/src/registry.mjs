@@ -100,6 +100,11 @@ function nativeImports(file, bytes) {
     return JSON.parse(execFileSync(process.execPath, ['--experimental-vm-modules', '-e', parser], { input: source, encoding: 'utf8', timeout: 3000, maxBuffer: 1048576, env: {}, stdio: ['pipe', 'pipe', 'ignore'] }));
   } catch (error) { throw Object.assign(error instanceof SyntaxError ? error : new SyntaxError('This file cannot be read as a module'), { projectFile: file }); }
 }
+/** A refusal of `omega.agents`, with words of ours: what is wrong with the row, and what to write (load-failure.mjs). */
+const refuseRow = (message, hint) => { throw Object.assign(new TypeError('Invalid adapter contract'), { named: { message, hint } }); };
+const LIST = '"omega.agents" in package.json';
+const ROW = 'Each agent there has "framework", "module" and "export", for example { "framework": "vercel-ai", "module": "./src/agent.js", "export": "agent" }.';
+const plainName = value => /^[\w@./$-]{1,200}$/.test(value);
 // A present omega.agents list is authoritative; native find remains unchanged.
 async function declaredCatalog(root, adapters) {
   const packageFile = path.join(root, 'package.json');
@@ -110,24 +115,24 @@ async function declaredCatalog(root, adapters) {
   const manifest = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   if (!record(manifest) || !record(manifest.omega) || !Object.hasOwn(manifest.omega, 'agents')) return null;
   const rows = manifest.omega.agents;
-  requireContract(Array.isArray(rows) && rows.length <= 64);
+  if (!Array.isArray(rows)) refuseRow(`${LIST} is not a list.`, ROW);
+  if (rows.length > 64) refuseRow(`${LIST} has more than 64 agents.`, 'Leave out the ones that you do not need here.');
   const seen = new Set(), entryIds = new Set(), plans = [];
   // Complete structural/path/ID validation happens before the first project import.
   for (const row of rows) {
-    requireContract(record(row) && Object.keys(row).sort().join(',') === 'export,framework,module');
-    requireContract(['framework', 'module', 'export'].every(key => typeof row[key] === 'string' && row[key].length > 0));
+    if (!record(row) || Object.keys(row).sort().join(',') !== 'export,framework,module' || !['framework', 'module', 'export'].every(key => typeof row[key] === 'string' && row[key].length > 0)) refuseRow(`${LIST} has an entry that is no agent.`, ROW);
     const adapter = adapters.find(item => item.ADAPTER_ID === row.framework);
-    requireContract(adapter && typeof adapter.select === 'function');
-    requireContract(row.module.startsWith('./') && !/[\\:\x00]/.test(row.module));
+    if (adapter === undefined) refuseRow(`${LIST} names a framework that Omega does not run from JavaScript${plainName(row.framework) ? `: ${row.framework}` : ''}.`, `Write one of these: ${adapters.map(item => item.ADAPTER_ID).join(', ')}.`);
+    const noFile = () => refuseRow(`${LIST} names ${plainName(row.module) ? row.module : 'a module'}, which is no file of this project.`, 'Write the path from the folder of package.json, for example ./src/agent.ts, to a .js, .mjs, .cjs, .ts, .mts or .cts file.');
+    if (!row.module.startsWith('./') || /[\\:\x00]/.test(row.module)) noFile();
     const parts = row.module.slice(2).split('/');
-    requireContract(parts.length > 0 && parts.every(part => part && part !== '.' && part !== '..'));
-    requireContract(/\.(?:js|mjs|cjs|ts|mts|cts)$/.test(parts.at(-1)));
+    if (parts.length === 0 || !parts.every(part => part && part !== '.' && part !== '..') || !/\.(?:js|mjs|cjs|ts|mts|cts)$/.test(parts.at(-1))) noFile();
     let file = root;
     for (let index = 0; index < parts.length; index++) {
       file = path.join(file, parts[index]);
       let stat;
-      try { stat = lstatSync(file); } catch { requireContract(false); }
-      requireContract(!stat.isSymbolicLink() && (index === parts.length - 1 ? stat.isFile() : stat.isDirectory()));
+      try { stat = lstatSync(file); } catch { noFile(); }
+      if (!(!stat.isSymbolicLink() && (index === parts.length - 1 ? stat.isFile() : stat.isDirectory()))) noFile();
     }
     requireContract(realpathSync(file) === file);
     const name = path.relative(root, file).slice(0, -path.extname(file).length).split(path.sep).join('.');
@@ -143,11 +148,17 @@ async function declaredCatalog(root, adapters) {
     if (!module) {
       let loaded;
       try { loaded = await import(pathToFileURL(plan.file).href); } catch (error) { throw ofFile(error, plan.file); }
-      module = Object.freeze({ ...Object.fromEntries(Object.entries(loaded).filter(([key]) => !key.startsWith('_'))), __name__: plan.name, __file__: plan.file });
+      // Of a CommonJS module import() shows only the names that it can read from the source: all of them are in `default`.
+      const names = record(loaded.default) ? { ...loaded.default, ...loaded } : loaded;
+      module = Object.freeze({ ...Object.fromEntries(Object.entries(names).filter(([key]) => !key.startsWith('_'))), __name__: plan.name, __file__: plan.file });
       modules.set(plan.file, module);
     }
-    requireContract(Object.hasOwn(module, plan.exportName));
-    const item = await plan.adapter.select(module, plan.exportName);
+    const shown = `${plainName(plan.exportName) ? `\`${plan.exportName}\`` : 'An export'} in ${path.relative(root, plan.file).split(path.sep).join('/')}`;
+    if (!Object.hasOwn(module, plan.exportName)) refuseRow(`${shown}, which ${LIST} names, does not exist.`, 'Write the name of an export of that file.');
+    // An adapter without a selection of its own finds the agent among the exports: here that is the one export which is named.
+    const item = typeof plan.adapter.select === 'function' ? await plan.adapter.select(module, plan.exportName)
+      : (await plan.adapter.find(Object.freeze({ [plan.exportName]: module[plan.exportName], __name__: plan.name, __file__: plan.file })))[0];
+    if (item === undefined) refuseRow(`${shown}, which ${LIST} names, is not an agent of ${plan.adapter.IMPORT_ROOTS[0]}.`, 'Write the name of an export that is one.');
     requireContract(record(item) && Reflect.ownKeys(item).length === 2 && Object.hasOwn(item, 'agent') && Object.hasOwn(item, 'entry'));
     validateEntry(item.entry);
     requireContract(item.entry.id === plan.id && module[plan.exportName] === item.agent && !catalog.has(plan.id));
@@ -174,7 +185,7 @@ export async function discover(projectRoot, adapters) {
   for (const adapter of adapters) { validateAdapter(adapter); requireContract(!ids.has(adapter.ADAPTER_ID)); ids.add(adapter.ADAPTER_ID); }
   const ordered = [...adapters].sort((a, b) => a.ADAPTER_ID < b.ADAPTER_ID ? -1 : a.ADAPTER_ID > b.ADAPTER_ID ? 1 : 0);
   const declared = await declaredCatalog(root, ordered);
-  if (declared !== null) return declared;
+  if (declared !== null) return withItsKeys(declared);
   if (!ordered.length) return catalog;
   // To look for agents in a file is to run it. CommonJS files come second, and only when the files with an import hold no agent: a script
   // that lies beside the agents is left alone.
@@ -212,11 +223,16 @@ export async function discover(projectRoot, adapters) {
       if (item !== undefined) left.set(item.entry.id, item);
     }
   }
+  withItsKeys(catalog);
+  return new Map([...(catalog.size > 0 ? catalog : left)].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+}
+/** What the host is told of the keys of the agents that loaded. */
+function withItsKeys(catalog) {
   // Which keys and addresses the project set itself: the host hands on none that belongs to another place.
   const own = ownEnvironment();
   if (Object.keys(own).length > 0) for (const item of catalog.values()) item.entry.ownEnv = own;
   for (const { entry, adapter } of catalog.values()) if (adapter.ANY_PROVIDER === true) entry.anyProvider = true;
-  return new Map([...(catalog.size > 0 ? catalog : left)].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+  return catalog;
 }
 export class LangGraphSelectionError extends Error {}
 export async function selectLangGraph(projectRoot, id, target, exported) {

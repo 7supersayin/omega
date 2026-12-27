@@ -5449,24 +5449,6 @@
     },
     {
       "file": "packages/cli/src/chat/organism-workflow-choice/explicit-request.ts",
-      "fn": "maskCodeReferences",
-      "category": "regexp-decision",
-      "field": "redaction",
-      "site": "text.replace(/\\S+/gu, (token) => { const core = token.replace(/[.,;:!?)\"'`\\]]+$/u, \"\"); return core.length > 0 && CODE_PATH_TOKEN.test(co...",
-      "inventory": null,
-      "reason": "outside the gate files (recorded at the B2.5 widening, not reviewed site by site): R57-1 a redaction or sanitizing replace that a replaced RegExp.prototype method can answer; open: the captured regExp* helper (own-fields.ts) with a red case"
-    },
-    {
-      "file": "packages/cli/src/chat/organism-workflow-choice/explicit-request.ts",
-      "fn": "maskCodeReferences.<anonymous>",
-      "category": "regexp-decision",
-      "field": "redaction",
-      "site": "token.replace(/[.,;:!?)\"'`\\]]+$/u, \"\")",
-      "inventory": null,
-      "reason": "outside the gate files (recorded at the B2.5 widening, not reviewed site by site): R57-1 a redaction or sanitizing replace that a replaced RegExp.prototype method can answer; open: the captured regExp* helper (own-fields.ts) with a red case"
-    },
-    {
-      "file": "packages/cli/src/chat/organism-workflow-choice/explicit-request.ts",
       "fn": "maskCodeReferences.<anonymous>",
       "category": "regexp-decision",
       "field": "identifier",
@@ -7463,15 +7445,6 @@
       "file": "packages/cli/src/chat/tui/components/ApiKeyOverlay.tsx",
       "fn": "secretInputText",
       "category": "regexp-decision",
-      "field": "redaction",
-      "site": "sanitizeStrayPromptText(ch)?.replace(/[\\r\\n\\t]/g, \"\")",
-      "inventory": null,
-      "reason": "outside the gate files (recorded at the B2.5 widening, not reviewed site by site): R57-1 a redaction or sanitizing replace that a replaced RegExp.prototype method can answer; open: the captured regExp* helper (own-fields.ts) with a red case"
-    },
-    {
-      "file": "packages/cli/src/chat/tui/components/ApiKeyOverlay.tsx",
-      "fn": "secretInputText",
-      "category": "regexp-decision",
       "field": "identifier",
       "site": "PRINTABLE_KEY_RUN.test(cleaned)",
       "inventory": null,
@@ -9228,15 +9201,6 @@
       "site": "tool?.annotations",
       "inventory": null,
       "reason": "Open: the unchanged B3 governed-worker approver reads annotations metadata to identify forged tools, their digest, or forge-control calls; an inherited annotations container can alter that classification; owner RATCHET, after Tuesday."
-    },
-    {
-      "file": "packages/cli/src/code-worker-mailbox-bridge.ts",
-      "fn": "sanitizeCliId",
-      "category": "regexp-decision",
-      "field": "redaction",
-      "site": "value.trim().replace(/[^a-zA-Z0-9_-]+/g, \"_\").replace(/^_+|_+$/g, \"\")",
-      "inventory": null,
-      "reason": "outside the gate files (recorded at the B2.5 widening, not reviewed site by site): R57-1 a redaction or sanitizing replace that a replaced RegExp.prototype method can answer; open: the captured regExp* helper (own-fields.ts) with a red case"
     },
     {
       "file": "packages/cli/src/code-worker-mailbox-bridge.ts",
@@ -17497,25 +17461,7 @@
       "fn": "sanitizeId",
       "category": "regexp-decision",
       "field": "redaction",
-      "site": "value.replace(/[^a-zA-Z0-9_-]+/g, \"_\").replace(/^_+|_+$/g, \"\")",
-      "inventory": null,
-      "reason": "run-identity gate file: R57-1 a redaction or sanitizing replace that a replaced RegExp.prototype method can answer; open: the captured regExp* helper (own-fields.ts) with a red case"
-    },
-    {
-      "file": "packages/core/src/delegated-work.ts",
-      "fn": "sanitizeId",
-      "category": "regexp-decision",
-      "field": "redaction",
       "site": "value.replace(/[^a-zA-Z0-9_-]+/g, \"_\")",
-      "inventory": null,
-      "reason": "run-identity gate file: R57-1 a redaction or sanitizing replace that a replaced RegExp.prototype method can answer; open: the captured regExp* helper (own-fields.ts) with a red case"
-    },
-    {
-      "file": "packages/core/src/delegated-work.ts",
-      "fn": "sanitizeDispatchId",
-      "category": "regexp-decision",
-      "field": "redaction",
-      "site": "value.replace(/[^a-zA-Z0-9_]+/g, \"_\").replace(/^_+|_+$/g, \"\")",
       "inventory": null,
       "reason": "run-identity gate file: R57-1 a redaction or sanitizing replace that a replaced RegExp.prototype method can answer; open: the captured regExp* helper (own-fields.ts) with a red case"
     },
@@ -36245,42 +36191,6 @@
       "category": "proto-read",
       "field": "agentId",
       "site": "resolved.identity.agentId",
-      "inventory": null,
-      "reason": "tenancy gate file (v1.0.0 site recorded at launch CI baseline sync, not yet reviewed site by site): proto-read on agentId; open"
-    },
-    {
-      "file": "packages/memory/src/memory-deletion.ts",
-      "fn": "verifiablyDeleteMemory.<anonymous>.<anonymous>.<anonymous>",
-      "category": "proto-read",
-      "field": "orgId",
-      "site": "target?.orgId",
-      "inventory": null,
-      "reason": "tenancy gate file (v1.0.0 site recorded at launch CI baseline sync, not yet reviewed site by site): proto-read on orgId; open"
-    },
-    {
-      "file": "packages/memory/src/memory-deletion.ts",
-      "fn": "verifiablyDeleteMemory.<anonymous>.<anonymous>.<anonymous>",
-      "category": "proto-read",
-      "field": "workspaceId",
-      "site": "target?.workspaceId",
-      "inventory": null,
-      "reason": "tenancy gate file (v1.0.0 site recorded at launch CI baseline sync, not yet reviewed site by site): proto-read on workspaceId; open"
-    },
-    {
-      "file": "packages/memory/src/memory-deletion.ts",
-      "fn": "verifiablyDeleteMemory.<anonymous>.<anonymous>.<anonymous>",
-      "category": "proto-read",
-      "field": "ownerId",
-      "site": "target?.ownerId",
-      "inventory": null,
-      "reason": "tenancy gate file (v1.0.0 site recorded at launch CI baseline sync, not yet reviewed site by site): proto-read on ownerId; open"
-    },
-    {
-      "file": "packages/memory/src/memory-deletion.ts",
-      "fn": "verifiablyDeleteMemory.<anonymous>.<anonymous>.<anonymous>",
-      "category": "proto-read",
-      "field": "agentId",
-      "site": "target?.agentId",
       "inventory": null,
       "reason": "tenancy gate file (v1.0.0 site recorded at launch CI baseline sync, not yet reviewed site by site): proto-read on agentId; open"
     },

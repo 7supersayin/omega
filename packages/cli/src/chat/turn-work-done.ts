@@ -4,7 +4,7 @@
  */
 import { redactSecretsInText } from "@omega/core";
 import { cutForDisplay, maskForDisplay } from "../display-cut.js";
-import { ownField } from "../own-fields.js";
+import { ownField, regExpExec } from "../own-fields.js";
 import { oneLine } from "./utils.js";
 import type { ChatToolCallRecord, ChatToolResultRecord } from "./types.js";
 
@@ -103,7 +103,7 @@ export function workDone(
   ].join("\n");
 }
 
-/** The row of a turn without an answer, cut into what stands before the list, the number of steps, and what stands behind it. */
+/** The row of a turn without an answer, cut into what stands before the list, the number of steps that began, and what stands behind it. */
 function cutAtList(
   row: string,
 ):
@@ -114,10 +114,15 @@ function cutAtList(
   if (heading < 0) return undefined;
   let end = heading + 1;
   let steps = 0;
-  for (; lines[end]?.startsWith("- ") === true; end += 1)
-    if (lines[end] !== WORDS_TAKEN_OUT)
-      steps += Number(/^- (\d+) earlier calls? not listed here$/u.exec(lines[end]!)?.[1] ?? 1);
-  if (steps === 0) return undefined;
+  let isEmpty = true;
+  for (; lines[end]?.startsWith("- ") === true; end += 1) {
+    if (lines[end] === WORDS_TAKEN_OUT) continue;
+    isEmpty = false;
+    // A step that still waited for its yes did not run.
+    if (regExpExec(ENDS, lines[end]!)?.[1] === "not begun") continue;
+    steps += Number(/^- (\d+) earlier calls? not listed here$/u.exec(lines[end]!)?.[1] ?? 1);
+  }
+  if (isEmpty) return undefined;
   return { before: lines.slice(0, heading), steps, after: lines.slice(end).join("\n").trim() };
 }
 
@@ -154,35 +159,47 @@ export const saysTurnEnded = (row: string): boolean => cutAtList(row) !== undefi
 
 /**
  * The row as a person reads it: what was said before the turn ended, and one line on how it did. The list is for the model.
+ * `isAtWork`: another window has not ended it.
  * `goesOn`: it is the last turn, and `/continue` takes it up. `known`: the steps that stand beside the row, which can be newer.
  */
 export function endOfTurn(
   row: string,
   goesOn: boolean,
   known = 0,
+  isAtWork = false,
 ): { readonly said: string; readonly line: string } | undefined {
   const cut = cutAtList(row);
   if (cut === undefined) {
-    const said = row.trimEnd();
-    return said.endsWith(`\n\n${TURN_LOST}`)
-      ? {
-          said: said.slice(0, -TURN_LOST.length).trimEnd(),
-          line: "The chat ended here, in the middle of the answer.",
-        }
-      : undefined;
+    const whole = row.trimEnd();
+    if (!whole.endsWith(`\n\n${TURN_LOST}`)) return undefined;
+    const said = whole.slice(0, -TURN_LOST.length).trimEnd();
+    return {
+      said,
+      line:
+        said === ""
+          ? "The chat ended here, before the answer. /retry asks again."
+          : "The chat ended here, in the middle of the answer.",
+    };
   }
   const count = Math.max(cut.steps, known);
   const steps = `${count} step${count === 1 ? "" : "s"}`;
+  const after = count === 0 ? "" : ` after ${steps}`;
   const ends = new Map([
-    [TURN_STOPPED, `You stopped here after ${steps}.`],
-    [TURN_LOST, `The chat ended here after ${steps}, before the answer.`],
-    [TURN_AT_LIMIT, `Omega stopped here after ${steps}, before the work was done.`],
+    [TURN_STOPPED, `You stopped here${after}.`],
+    [TURN_LOST, `The chat ended here${after}, before the answer.`],
+    [TURN_AT_LIMIT, `Omega stopped here${after}, before the work was done.`],
   ]);
-  const how = ends.get(cut.before.at(-1) ?? "");
+  const last = cut.before.at(-1) ?? "";
+  const how = ends.get(last);
   const said = (how === undefined ? cut.before : cut.before.slice(0, -1)).join("\n").trim();
-  const line = `${how ?? `Before that it had taken ${steps}.`}${goesOn ? " /continue goes on." : ""}`;
+  if (isAtWork && last === TURN_LOST) return { said, line: `Another window works on this, ${steps} so far.` };
+  const line = `${how ?? (count === 0 ? "No step had run before that." : `Before that it had taken ${steps}.`)}${goesOn ? " /continue goes on." : ""}`;
   return { said, line: cut.after === "" ? line : `${line}\n\n${cut.after}` };
 }
+
+/** The line of {@link endOfTurn} above a row that counts the steps itself. */
+export const withoutStepCount = (line: string): string =>
+  line.replace(/^((?:You|The chat|Omega) (?:stopped|ended) here) after \d+ steps?(?=[.,])/u, "$1");
 
 /** Whether a saved row of the assistant ends its turn without an answer: with a list of steps, or a text that was cut. */
 export const isWithoutAnswer = (row: string): boolean => endOfTurn(row, false) !== undefined;

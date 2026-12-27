@@ -173,5 +173,8 @@ function mergeReviewText(entry: TaskTreeSocietyEvidence): string {
 
 function truncateEvidence(value: string): string {
   const compact = value.replace(/\s+/g, " ").trim();
-  return compact.length > 1200 ? `${compact.slice(0, 1200)}...` : compact;
+  return cutBeforeKey(compact, 1200, "...");
 }
+
+// Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
+import { cutBeforeKey } from "../shown-secrets.js";

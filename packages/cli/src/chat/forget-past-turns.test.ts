@@ -295,8 +295,10 @@ it("finds a request that an earlier erase had left, but not one whose fact is st
   const report = await forgetUserFactsReport(memory, "staging heron-four", chatOf("two"));
   expect(report.erased).toEqual([{ content: pastTurnsWords(1), proofSha256: "", verified: true }]);
   expect([...deletedTurnIds(turns)]).toEqual(["left"]);
-  // The next time there is nothing more.
-  expect((await planForgetTargets(memory, "staging heron-four", chatOf("two"))).all).toEqual([]);
+  // The next time there is nothing more of it, only a fact that comes close.
+  const next = await planForgetTargets(memory, "staging heron-four", chatOf("two"));
+  expect(next.isClose).toBe(true);
+  expect(next.direct.map(({ content }) => content)).toEqual(["The staging database is called otter-two"]);
 });
 
 it("takes a request in other words than the fact, and what a turn learned; an undo gives them back", async () => {
@@ -362,7 +364,7 @@ it("the note of the request goes with the fact: with the forget tool, with a del
     agentId: CHAT_AGENT_ID,
     sessionId: "two",
   }).find(({ name }) => name === "forget")!;
-  await tool.execute({ query: "is called heron-four" }, {} as never);
+  await tool.execute({ query: FACT }, {} as never);
   expect(await remembered()).toEqual([other]);
 
   await noteOf(ASKED, ["remember"]);

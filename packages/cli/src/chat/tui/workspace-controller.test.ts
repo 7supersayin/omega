@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { TuiApprovalRequest, TuiEventHandlers, TuiMessage, TuiStatus, TuiTool } from "./types.js";
 import { approvalEnterDefault } from "./components/approval-default-tier.js";
 import { orderResumableSessions } from "../session-switch.js";
+import { attachesToWorkspaceServer } from "../workspace-launch-flags.js";
 import {
   WORKSPACE_TUI_LIVE_DELTA_SEQ_BASE,
   type WorkspaceTuiEvent,
@@ -92,6 +93,30 @@ describe("resolveWorkspaceTuiControllerSelection", () => {
       OMEGA_WORKSPACE_TUI_SERVER_URL: "http://daemon.local",
       OMEGA_WORKSPACE_API_KEY: "workspace-key"
     })).toBeUndefined();
+  });
+
+  it("is loaded for just the launches that it answers", () => {
+    const url = "http://daemon.local";
+    const launches: readonly (readonly [readonly string[], Record<string, string>])[] = [
+      [[], {}],
+      [["--tui", "--model", "echo"], { OMEGA_SERVER_URL: url, OMEGA_WORKSPACE_SERVER_URL: url }],
+      [["--workspace-transport", "local"], { OMEGA_WORKSPACE_TUI: "1" }],
+      [["--workspace-transport=local", "--workspace-server", url], {}],
+      [[], { OMEGA_WORKSPACE_TUI_SERVER_URL: "  " }],
+      [["--workspace-server"], {}],
+      ...["daemon", "remote", "workspace"].map((transport) => [["--workspace-transport", transport], {}] as const),
+      [["--tui-workspace-transport=daemon", "--url", url], {}],
+      [["--workspace-server", url], {}],
+      [["--workspace-server-url=http://daemon.local"], {}],
+      [["--workspace-remote"], { OMEGA_SERVER_URL: url }],
+      [["--managed-agent-tui"], { OMEGA_OS_URL: url }],
+      [[], { OMEGA_WORKSPACE_TUI: "1", OMEGA_SERVER_URL: url }],
+      [[], { OMEGA_WORKSPACE_TUI_SERVER_URL: url }]
+    ];
+    const isLoaded = launches.map(([args, env]) => attachesToWorkspaceServer(args, env));
+    expect(isLoaded).toEqual(launches.map(([args, env]) => resolveWorkspaceTuiControllerSelection(args, env) !== undefined));
+    expect(isLoaded).toEqual([...Array<boolean>(6).fill(false), ...Array<boolean>(10).fill(true)]);
+    expect(() => attachesToWorkspaceServer(["--url", url], {})).toThrow("--url is read only with");
   });
 });
 

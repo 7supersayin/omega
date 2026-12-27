@@ -15,6 +15,7 @@
 import { closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync } from "node:fs";
 import path from "node:path";
 import { connectHomeDir } from "../connect/store.js";
+import { isOmegaFolder, mayClose } from "./omega-dir.js";
 
 import {
   keepUnreadableOnWindows, PrivateFileUnsafePathError,
@@ -27,7 +28,10 @@ export function mcpSecretsPath(env: NodeJS.ProcessEnv = process.env): string {
   return path.join(connectHomeDir(env), SECRETS_FILE);
 }
 
-/** Check (and, for a 0755 home an older writer made, repair to 0700) the Omega home a private secrets file lives in. */
+/**
+ * Check (and, for a 0755 home an older writer made, repair to 0700) the Omega home a private secrets file lives in.
+ * A home that is not Omega's own folder keeps its rights (see mayClose).
+ */
 export function prepareSecretsHome(file: string): void {
   // Windows has no modes: the private reader and writer check the folder themselves.
   if (process.platform === "win32") return;
@@ -37,6 +41,7 @@ export function prepareSecretsHome(file: string): void {
     const before = lstatSync(directory, { throwIfNoEntry: false });
     // The private writer creates a missing home with mode 0700.
     if (before === undefined) return;
+    if (before.isDirectory() && !isOmegaFolder(directory) && !mayClose(directory)) return;
     if (typeof process.getuid !== "function") throw new PrivateFileUnsafePathError();
     const uid = process.getuid();
     if (!Number.isSafeInteger(uid) || uid < 0 || !before.isDirectory() || before.uid !== uid) {

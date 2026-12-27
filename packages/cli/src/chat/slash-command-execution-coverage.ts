@@ -289,7 +289,7 @@ const INVALID_ARGUMENT_SCENARIOS: readonly ChatSlashInvalidArgumentScenario[] = 
   { command: "/actions", invocation: "/actions extra --json", reason: "unexpected-arguments", family: "queue" },
   { command: "/sessions", invocation: "/sessions extra --json", reason: "unexpected-arguments", family: "session" },
   { command: "/new", invocation: "/new extra --json", reason: "unexpected-arguments", family: "session" },
-  { command: "/fork", invocation: "/fork a b --json", reason: "invalid-arguments", family: "session" },
+  { command: "/fork", invocation: "/fork a --b --json", reason: "invalid-arguments", family: "session" },
   { command: "/delete", invocation: "/delete --json", reason: "missing-arguments", family: "session" },
   { command: "/export", invocation: "/export a b --json", reason: "invalid-arguments", family: "session" },
   { command: "/diff", invocation: "/diff missing.txt --json", reason: "path-not-found", family: "diff" },

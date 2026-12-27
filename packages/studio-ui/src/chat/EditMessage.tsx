@@ -1,17 +1,19 @@
 // "Edit" on a person's earlier message: opens the text in place; "Send edited" writes the message again (same id, edited
-// content) into the thread's state at the checkpoint where it is the last message (chat/bridge-edit.ts), then continues the
-// new paused run, and the route follows it. The run it came from is not touched. A refusal is in words, as an alert.
+// content) into the graph's state at the checkpoint where it is the last message (chat/bridge-edit.ts) and runs the graph on from
+// there, in one new run that the route follows. The run it came from is not touched. A refusal is in words, as an alert.
 
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { useConnection } from "../connection/ConnectionProvider.js";
-import { editedStateRequest, editRefusal, type EditPoint } from "./bridge-edit.js";
+import { editedForkRequest, editRefusal, type EditPoint } from "./bridge-edit.js";
 import { deploymentStopView, subscribeDeploymentStop } from "../deployment/stop-state.js";
 
-export function EditMessage({ threadId, point, text, label, onStarted, busy, setBusy }: {
-  readonly threadId: string; readonly point: EditPoint; readonly text: string;
+export function EditMessage({ runId, point, text, label, onStarted, busy, setBusy }: {
+  /** The run that holds the point: the shown one, or an earlier turn's. */
+  readonly runId: string; readonly point: EditPoint; readonly text: string;
   /** Names the message for a screen reader: every message has the same visible words. */
   readonly label: string;
-  readonly onStarted: (run: { readonly id: string; readonly threadId?: string | null }) => void;
+  /** The new run, and the words it answers. */
+  readonly onStarted: (run: { readonly id: string; readonly threadId?: string | null }, text: string) => void;
   /** One fork starts at a time on the screen (shared with "Rerun from here"). */
   readonly busy: boolean; readonly setBusy: (busy: boolean) => void;
 }): ReactElement {
@@ -46,14 +48,8 @@ export function EditMessage({ threadId, point, text, label, onStarted, busy, set
     setStarting(true);
     setBusy(true);
     setRefusal(undefined);
-    // The write makes a new paused run on the thread; Continue then runs it on from the edited point. A Continue that is
-    // refused still leaves that run, so it opens anyway (its page offers Continue).
-    connection.call(async (api) => {
-      const written = await api.updateThreadState(threadId, editedStateRequest(point, draft));
-      await api.continueRun(written.run.id, {}, { background: true }).catch(() => undefined);
-      return written.run;
-    }).then(
-      (run) => { setBusy(false); if (alive.current) onStarted(run); },
+    connection.call((api) => api.fork(runId, editedForkRequest(point, draft), { background: true })).then(
+      (answer) => { setBusy(false); if (alive.current) onStarted(answer.run, draft); },
       (error: unknown) => { setBusy(false); if (!alive.current) return; setStarting(false); setRefusal(editRefusal(error, connection.info)); }
     );
   };

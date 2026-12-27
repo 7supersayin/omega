@@ -83,12 +83,13 @@ export async function openBrowserWithResult(
 /**
  * Starts a program of the system that shows the person something, without a shell, and says whether it started. With
  * `failsWithinMs` a program that ends with an error in that time has opened nothing: `xdg-open` and `open` say so that there is
- * no program for a file.
+ * no program for a file. `env` is its environment, where that is not the one of this process.
  */
 export async function startForPerson(
   command: string,
   args: readonly string[],
-  failsWithinMs = 0
+  failsWithinMs = 0,
+  env?: NodeJS.ProcessEnv
 ): Promise<{ readonly opened: boolean; readonly errorCode?: string }> {
   return await new Promise((resolve) => {
     let settled = false;
@@ -102,7 +103,8 @@ export async function startForPerson(
       const child = spawn(command, [...args], {
         stdio: "ignore",
         detached: true,
-        shell: false
+        shell: false,
+        ...(env === undefined ? {} : { env })
       });
       child.once("error", (error: NodeJS.ErrnoException) => {
         finish({

@@ -53,6 +53,7 @@ import { createContextSearchPort } from "./context-search-provider.js";
 import { QdrantVectorStore } from "./qdrant-vector-store.js";
 import { createOmegaOpenAISpeechProvider } from "./speech.js";
 import { createOmegaGoogleSpeechProvider } from "./speech-google.js";
+import { createVertexGeminiImageProvider } from "./vertex-gemini-image.js";
 import { createVertexImagenProvider } from "./vertex-imagen.js";
 import { createVertexVeoProvider } from "./vertex-veo.js";
 import { createVertexTtsProvider } from "./vertex-tts.js";
@@ -381,6 +382,8 @@ const clients: Record<string, () => unknown> = {
     createOmegaGoogleSpeechProvider({ project: "p", tokenSource: token, fetch: mapped }).synthesize(
       { text: "hi" },
     ),
+  "vertex gemini images": () =>
+    createVertexGeminiImageProvider({ ...google, model: "m" }).generateImages("a cat"),
   "vertex imagen": () =>
     createVertexImagenProvider({ ...google, model: "m" }).generateImages("a cat"),
   "vertex veo": () => createVertexVeoProvider({ ...google, model: "m" }).generateVideo("a cat"),

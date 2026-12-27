@@ -148,6 +148,8 @@ export interface AgentTaskResult {
    * or `runtime_error:<constructor name>`. No message text.
    */
   readonly failureCode?: string;
+  /** The limit that ended the attempt, present beside `error` when one did: what ran out and how much of it was allowed. */
+  readonly failureLimit?: OmegaRunFailureLimit;
   /** Present when the task was rejected before model work because safe execution was unavailable. */
   readonly preflight?: AgentTaskPreflightResult;
   /**
@@ -469,3 +471,4 @@ export interface AgentTaskResult {
   /** Present when `profile.carryGoalStack` is `true`: end-of-turn goal-stack snapshot stamped with the run's session identifier. */
   readonly goalStack?: import("@omega/core").GoalStackSnapshot;
 }
+import type { OmegaRunFailureLimit } from "@omega/core"; // last, so the lines above keep their numbers

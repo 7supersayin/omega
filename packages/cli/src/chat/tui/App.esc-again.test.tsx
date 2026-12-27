@@ -62,7 +62,8 @@ describe("Esc in a box with text", () => {
     expect(frame()).toContain(TEXT);
     const after = lines();
     expect(after).toHaveLength(before.length);
-    expect(after.slice(0, -1)).toEqual(before.slice(0, -1)); // only the last row speaks
+    const speaks = after.findIndex((row) => row.includes(ESC_AGAIN)); // only the last row of the box
+    expect(after.filter((_, at) => at !== speaks)).toEqual(before.filter((_, at) => at !== speaks));
     stdin.write(ESC);
     await vi.waitFor(() => expect(frame()).not.toContain(TEXT));
     expect(frame()).not.toContain(ESC_AGAIN);

@@ -3,7 +3,7 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "examples/cookbook/65-pairing-gated-bot/README.md": {
-      "packages/cli/src/gateway/gateway-manage.ts:157-177": [{ "text": "if (subcommand === \"approve\") {", "sha": "af1561704768" }],
+      "packages/cli/src/gateway/gateway-manage.ts:157-177": [{ "text": "if (subcommand === \"approve\") {", "sha": "54dd49c0998a" }],
       "packages/cli/src/gateway/gateway-manage.ts:183": [{ "text": "const pending = listPendingGatewayPairings(env);", "sha": "41fc7e4a82f4" }],
       "packages/cli/src/gateway/gateway-manage.ts:30": [{ "text": "export const GATEWAY_SUBCOMMANDS = [\"connect\", \"disconnect\", \"approve\", \"status\", \"list\", \"unpair\"] as const;", "sha": "6f0db0f885b9" }],
       "packages/cli/src/gateway/gateway-manage.ts:34": [{ "text": "export const GATEWAY_DEFAULT_ACCOUNT = \"owner\";", "sha": "339465880be2" }],

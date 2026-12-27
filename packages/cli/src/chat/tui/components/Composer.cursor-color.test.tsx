@@ -1,3 +1,4 @@
+import { paintedBoxRow } from "../message-box.test-helper.js";
 /**
  * Rendered-ANSI proof for mid-line cursor highlights the character under the cursor
  * with SGR 7 inverse in place (zero inserted cell, zero phantom space on blink-off), preserves
@@ -82,11 +83,6 @@ function cellsOf(line: string, needle: string): readonly StyledCell[] | undefine
   return parseAnsiCells(line).slice(start, start + needle.length);
 }
 
-const rgbOf = (hex: string): string => {
-  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
-  if (m === null) throw new Error(`not a hex colour: ${hex}`);
-  return `38;2;${[m[1], m[2], m[3]].map((h) => Number.parseInt(String(h), 16)).join(";")}`;
-};
 
 describe("Composer — rendered ANSI mid-line cursor highlight", () => {
   const prevForceColor = process.env.FORCE_COLOR;
@@ -126,71 +122,70 @@ describe("Composer — rendered ANSI mid-line cursor highlight", () => {
   }
 
   const rawPromptLine = (frame: string): string =>
-    frame.split("\n").find((l) => stripAnsi(l).includes("❯")) ?? "";
+    paintedBoxRow(frame);
 
   it("inverts the character under the cursor on blink-on, restores normal text on blink-off, and re-shows on move", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
       const Harness = makeHarness("do", defaultTuiTheme);
       const { stdin, lastFrame, unmount } = render(React.createElement(Harness));
-      const accentRgb = rgbOf(defaultTuiTheme.accent);
 
       await vi.waitFor(() =>
-        expect(stripAnsi(rawPromptLine(lastFrame() ?? ""))).toContain("❯ do▍"),
+        expect(stripAnsi(rawPromptLine(lastFrame() ?? ""))).toContain("do▍"),
       );
 
       // Move cursor left onto 'o': inverted with accent styling, zero inserted cell.
       stdin.write(LEFT);
       await vi.waitFor(() => {
-        const cells = cellsOf(rawPromptLine(lastFrame() ?? ""), "❯ do");
-        expect(cells?.[3]?.inverse).toBe(true);
+        const cells = cellsOf(rawPromptLine(lastFrame() ?? ""), "do");
+        expect(cells?.[1]?.inverse).toBe(true);
       });
       const onLine = rawPromptLine(lastFrame() ?? "");
-      expect(stripAnsi(onLine)).toContain("❯ do");
+      expect(stripAnsi(onLine)).toContain("do");
       expect(stripAnsi(onLine)).not.toContain("d o");
       expect(stripAnsi(onLine)).not.toContain("▍");
-      const onCells = cellsOf(onLine, "❯ do")!;
-      expect(onCells[2]).toMatchObject({ ch: "d", inverse: false });
-      expect(onCells[3]).toMatchObject({ ch: "o", inverse: true, fg: accentRgb });
+      const onCells = cellsOf(onLine, "do")!;
+      expect(onCells[0]).toMatchObject({ ch: "d", inverse: false });
+      expect(onCells[1]).toMatchObject({ ch: "o", inverse: true, fg: expect.stringMatching(/^38;/u) });
 
       // Blink-off: inverse clears, text remains "do" with zero phantom space.
       vi.advanceTimersByTime(500);
       await vi.waitFor(() => {
-        const cells = cellsOf(rawPromptLine(lastFrame() ?? ""), "❯ do");
-        expect(cells?.[3]?.inverse).toBe(false);
+        const cells = cellsOf(rawPromptLine(lastFrame() ?? ""), "do");
+        expect(cells?.[1]?.inverse).toBe(false);
       });
       const offLine = rawPromptLine(lastFrame() ?? "");
-      expect(stripAnsi(offLine)).toContain("❯ do");
+      expect(stripAnsi(offLine)).toContain("do");
       expect(stripAnsi(offLine)).not.toContain("d o");
       expect(stripAnsi(offLine)).not.toContain("▍");
-      const offCells = cellsOf(offLine, "❯ do")!;
-      expect(offCells[2]?.inverse).toBe(false);
-      expect(offCells[3]?.inverse).toBe(false);
+      const offCells = cellsOf(offLine, "do")!;
+      expect(offCells[0]?.inverse).toBe(false);
+      expect(offCells[1]?.inverse).toBe(false);
 
       // Moving left onto 'd' during a blink-off beat immediately illuminates 'd' with SGR 7.
       stdin.write(LEFT);
       await vi.waitFor(() => {
-        const cells = cellsOf(rawPromptLine(lastFrame() ?? ""), "❯ do");
-        expect(cells?.[2]?.inverse).toBe(true);
+        const cells = cellsOf(rawPromptLine(lastFrame() ?? ""), "do");
+        expect(cells?.[0]?.inverse).toBe(true);
       });
       const movedLine = rawPromptLine(lastFrame() ?? "");
-      expect(stripAnsi(movedLine)).toContain("❯ do");
+      expect(stripAnsi(movedLine)).toContain("do");
       expect(stripAnsi(movedLine)).not.toContain("▍");
-      const movedCells = cellsOf(movedLine, "❯ do")!;
-      expect(movedCells[2]).toMatchObject({ ch: "d", inverse: true, fg: accentRgb });
-      expect(movedCells[3]).toMatchObject({ ch: "o", inverse: false });
+      const movedCells = cellsOf(movedLine, "do")!;
+      expect(movedCells[0]).toMatchObject({ ch: "d", inverse: true, fg: expect.stringMatching(/^38;/u) });
+      expect(movedCells[1]).toMatchObject({ ch: "o", inverse: false });
       unmount();
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("keeps paste-token accent tint intact when the cursor sits on its leading '['", async () => {
-    const token = "[pasted 8 lines — sent in full]";
+  it("keeps a pasted text one word when the cursor sits on its first cell", async () => {
+    const token = "[8 pasted lines]";
+    const piece = " 8 pasted lines "; // on a surface of its own the brackets are its blanks
     const initial = `fix ${token} now`;
     const Harness = makeHarness(initial, defaultTuiTheme);
     const { stdin, lastFrame, unmount } = render(React.createElement(Harness));
-    const accentRgb = rgbOf(defaultTuiTheme.accent);
 
     // Wait for mount before stepping left past " now" (4 chars) and atomically onto the paste token's '['.
     await vi.waitFor(() => expect(stripAnsi(rawPromptLine(lastFrame() ?? ""))).toContain("now▍"));
@@ -198,37 +193,48 @@ describe("Composer — rendered ANSI mid-line cursor highlight", () => {
       stdin.write(LEFT);
     }
     await vi.waitFor(() => {
-      const tokenCells = cellsOf(rawPromptLine(lastFrame() ?? ""), token);
+      const tokenCells = cellsOf(rawPromptLine(lastFrame() ?? ""), piece);
       expect(tokenCells?.[0]?.inverse).toBe(true);
     });
     const line = rawPromptLine(lastFrame() ?? "");
-    expect(stripAnsi(line)).toContain(`❯ ${initial}`);
+    expect(stripAnsi(line)).toContain(`fix ${piece} now`);
     expect(stripAnsi(line)).not.toContain("▍");
-    const tokenCells = cellsOf(line, token)!;
-    expect(tokenCells[0]).toMatchObject({ ch: "[", inverse: true, fg: accentRgb });
+    const tokenCells = cellsOf(line, piece)!;
+    expect(tokenCells[0]).toMatchObject({ ch: " ", inverse: true });
     for (const cell of tokenCells.slice(1)) {
       expect(cell.inverse).toBe(false);
-      expect(cell.fg).toBe(accentRgb);
+      expect(cell.bold).toBe(true);
     }
     unmount();
+  });
+
+  it("marks a message that came back, on a surface and without one", () => {
+    const box = (theme: typeof defaultTuiTheme) =>
+      paintedBoxRow(render(React.createElement(Composer, { theme, value: "why?", isReturned: true, onChange: () => {}, onSubmit: () => {} })).lastFrame() ?? "");
+    const painted = box(defaultTuiTheme);
+    expect(stripAnsi(painted)).toContain("why?");
+    const behind = (row: string): string | undefined => /48;[\d;]*m(?=(?:\u001b\[[\d;]*m)*why)/u.exec(row)?.[0];
+    expect(behind(painted)).toBeDefined();
+    expect(behind(painted)).not.toBe(/48;[\d;]*m/u.exec(painted)?.[0]); // another ground than the box around it
+    expect(cellsOf(box(plainTuiTheme), "why?")?.[0]).toMatchObject({ inverse: true });
   });
 
   it("renders a mid-line cursor cleanly under plainTuiTheme (accent: 'bold', zero color codes) when SGR 7 is available", async () => {
     const Harness = makeHarness("do", plainTuiTheme);
     const { stdin, lastFrame, unmount } = render(React.createElement(Harness));
-    await vi.waitFor(() => expect(stripAnsi(rawPromptLine(lastFrame() ?? ""))).toContain("❯ do▍"));
+    await vi.waitFor(() => expect(stripAnsi(rawPromptLine(lastFrame() ?? ""))).toContain("do▍"));
     stdin.write(LEFT);
     await vi.waitFor(() => {
-      const cells = cellsOf(rawPromptLine(lastFrame() ?? ""), "❯ do");
-      expect(cells?.[3]?.inverse).toBe(true);
+      const cells = cellsOf(rawPromptLine(lastFrame() ?? ""), "do");
+      expect(cells?.[1]?.inverse).toBe(true);
     });
     const line = rawPromptLine(lastFrame() ?? "");
-    expect(stripAnsi(line)).toContain("❯ do");
+    expect(stripAnsi(line)).toContain("do");
     expect(stripAnsi(line)).not.toContain("d o");
     expect(stripAnsi(line)).not.toContain("▍");
-    const cells = cellsOf(line, "❯ do")!;
-    expect(cells[2]).toMatchObject({ ch: "d", inverse: false, fg: undefined });
-    expect(cells[3]).toMatchObject({ ch: "o", inverse: true, bold: true, fg: undefined });
+    const cells = cellsOf(line, "do")!;
+    expect(cells[0]).toMatchObject({ ch: "d", inverse: false, fg: undefined });
+    expect(cells[1]).toMatchObject({ ch: "o", inverse: true, bold: true, fg: undefined });
     unmount();
   });
 
@@ -237,28 +243,27 @@ describe("Composer — rendered ANSI mid-line cursor highlight", () => {
     try {
       const Harness = makeHarness("a\u200bb", defaultTuiTheme);
       const { stdin, lastFrame, unmount } = render(React.createElement(Harness));
-      const accentRgb = rgbOf(defaultTuiTheme.accent);
 
       await vi.waitFor(() =>
-        expect(stripAnsi(rawPromptLine(lastFrame() ?? ""))).toContain("❯ a\u200bb▍"),
+        expect(stripAnsi(rawPromptLine(lastFrame() ?? ""))).toContain("a\u200bb▍"),
       );
 
       // Step left onto 'b': regular cell uses in-place SGR 7 inverse with no extra glyph.
       stdin.write(LEFT);
       await vi.waitFor(() => {
-        const cells = cellsOf(rawPromptLine(lastFrame() ?? ""), "❯ a\u200bb");
-        expect(cells?.[4]?.inverse).toBe(true);
+        const cells = cellsOf(rawPromptLine(lastFrame() ?? ""), "a\u200bb");
+        expect(cells?.[2]?.inverse).toBe(true);
       });
       expect(stripAnsi(rawPromptLine(lastFrame() ?? ""))).not.toContain("▍");
 
       // Step left onto U+200B (0-width): falls back to visible '▍' on blink-on so the caret isn't invisible.
       stdin.write(LEFT);
       await vi.waitFor(() =>
-        expect(stripAnsi(rawPromptLine(lastFrame() ?? ""))).toContain("❯ a▍\u200bb"),
+        expect(stripAnsi(rawPromptLine(lastFrame() ?? ""))).toContain("a▍\u200bb"),
       );
       const zwOnLine = rawPromptLine(lastFrame() ?? "");
       const zwCells = cellsOf(zwOnLine, "a▍\u200bb")!;
-      expect(zwCells[1]).toMatchObject({ ch: "▍", inverse: false, fg: accentRgb });
+      expect(zwCells[1]).toMatchObject({ ch: "▍", inverse: false, fg: expect.stringMatching(/^38;/u) });
 
       // Blink-off: clears '▍' without inserting a phantom space.
       vi.advanceTimersByTime(500);
@@ -266,7 +271,7 @@ describe("Composer — rendered ANSI mid-line cursor highlight", () => {
         expect(stripAnsi(rawPromptLine(lastFrame() ?? ""))).not.toContain("▍"),
       );
       const zwOffPlain = stripAnsi(rawPromptLine(lastFrame() ?? ""));
-      expect(zwOffPlain).toContain("❯ a\u200bb");
+      expect(zwOffPlain).toContain("a\u200bb");
       expect(zwOffPlain).not.toContain("a \u200bb");
       unmount();
     } finally {

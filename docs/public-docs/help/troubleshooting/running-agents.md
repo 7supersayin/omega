@@ -22,7 +22,7 @@ omega run: cannot read the agent spec omega.agent.json: no such file. Pass --spe
 
 <details><summary>Source</summary>
 
-`packages/cli/src/json-file.ts:44-55` and the `runSpec` call in `packages/cli/src/cli-main.ts:925-927`.
+`packages/cli/src/json-file.ts:44-55` and the `runSpec` call in `packages/cli/src/cli-main.ts:927-929`.
 
 </details>
 
@@ -70,7 +70,7 @@ ran docs-helper (agent.json, model echo) · to run it in Studio and see each ste
 
 <details><summary>Source</summary>
 
-A declared tool registers as a stub (`packages/core/src/project-capabilities.ts:6-23`). `omega validate` warns on stderr (`packages/cli/src/cli-main.ts:1788-1803`); the contract check's message is `packages/core/src/agent-contract.ts:1028-1030`.
+A declared tool registers as a stub (`packages/core/src/project-capabilities.ts:6-23`). `omega validate` warns on stderr (`packages/cli/src/cli-main.ts:1791-1806`); the contract check's message is `packages/core/src/agent-contract.ts:1028-1030`.
 
 </details>
 
@@ -86,7 +86,7 @@ A declared tool registers as a stub (`packages/core/src/project-capabilities.ts:
 
 <details><summary>Source</summary>
 
-`packages/cli/src/cli-main.ts:1517-1536`, `packages/core/src/models.ts:612-620`.
+`packages/cli/src/cli-main.ts:1520-1539`, `packages/core/src/models.ts:612-620`.
 
 </details>
 
@@ -147,7 +147,7 @@ export async function main(maxTurns = 8) {
 
 <details><summary>Source</summary>
 
-The error: `packages/core/src/runtime.ts:914-943`. A final-response turn is sent with `toolChoice: "none"` (`packages/core/src/runtime.ts:5343-5344`), an empty turn gets one retry with thinking off (`packages/core/src/runtime.ts:6423-6433`), and a second empty turn throws (`packages/core/src/runtime.ts:6467`).
+The error: `packages/core/src/runtime.ts:914-943`. A final-response turn is sent with `toolChoice: "none"` (`packages/core/src/runtime.ts:5348-5349`), an empty turn gets one retry with thinking off (`packages/core/src/runtime.ts:6473-6483`), and a second empty turn throws (`packages/core/src/runtime.ts:6517`).
 
 </details>
 
@@ -170,7 +170,7 @@ model calls: 4
 
 <details><summary>Source</summary>
 
-`maxTurns` defaults to 8 (`packages/core/src/runtime.ts:1699-1707`, `packages/core/src/runtime.ts:2389`). The skipped call and the second one: `packages/core/src/runtime.ts:6207-6225`.
+`maxTurns` defaults to 8 (`packages/core/src/runtime.ts:1700-1708`, `packages/core/src/runtime.ts:2390`). The skipped call and the second one: `packages/core/src/runtime.ts:6227-6245`.
 
 </details>
 
@@ -261,7 +261,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-Built-in prices: `packages/core/src/spend-budget.ts:108-128`. The refusal and its `dimension`: `packages/core/src/spend-budget.ts:1068-1076`.
+Built-in prices: `packages/core/src/spend-budget.ts:108-128`. The refusal and its `dimension`: `packages/core/src/spend-budget.ts:1069-1077`.
 
 </details>
 
@@ -344,7 +344,7 @@ Exit 1: No run was available to drain (--fail-on-idle).
 
 <details><summary>Source</summary>
 
-`packages/cli/src/cli-main.ts:5983-5985`, `packages/cli/src/cli-main.ts:10210-10211`, `packages/cli/src/worker-exit-code.ts:66-75`.
+`packages/cli/src/cli-main.ts:5986-5988`, `packages/cli/src/cli-main.ts:10214-10215`, `packages/cli/src/worker-exit-code.ts:66-75`.
 
 </details>
 
@@ -360,7 +360,7 @@ Exit 1: No run was available to drain (--fail-on-idle).
 
 <details><summary>Source</summary>
 
-`packages/cli/src/worker-exit-code.ts:89-238`, printed by `packages/cli/src/cli-main.ts:6187`, `packages/cli/src/cli-main.ts:8894` and `packages/cli/src/cli-main.ts:8911`. Tested by `packages/cli/src/worker-stale-hint.test.ts` and `packages/cli/src/worker-idle-running-reason.test.ts`.
+`packages/cli/src/worker-exit-code.ts:89-238`, printed by `packages/cli/src/cli-main.ts:6190`, `packages/cli/src/cli-main.ts:8897` and `packages/cli/src/cli-main.ts:8914`. Tested by `packages/cli/src/worker-stale-hint.test.ts` and `packages/cli/src/worker-idle-running-reason.test.ts`.
 
 </details>
 
@@ -376,7 +376,7 @@ Exit 1: No run was available to drain (--fail-on-idle).
 
 <details><summary>Source</summary>
 
-How often: `packages/cli/src/update/start-notice.ts:33-37`. The opt-outs: `packages/cli/src/update/update-command.ts:734-736`, `packages/cli/src/connect/models-dev.ts:183`.
+How often: `packages/cli/src/update/start-notice.ts:50-54`. The opt-outs: `packages/cli/src/update/update-command.ts:756-758`, `packages/cli/src/connect/models-dev.ts:183`.
 
 </details>
 

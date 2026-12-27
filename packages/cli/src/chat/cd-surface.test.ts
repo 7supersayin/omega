@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AgentSpec, Message } from "@omega/core";
@@ -43,16 +43,16 @@ const history: Message[] = [
   { role: "assistant", content: "two files" }
 ];
 
-function run(input: { from: string; env: NodeJS.ProcessEnv; confirm?: (request: { command: string }) => Promise<boolean>; launchArgs?: readonly string[]; settings?: ChatSettingsNow; usage?: ChatUsageAccounting; json?: boolean; route?: CdRoute; handOverWaiting?: Parameters<typeof createCdSlashCommand>[0]["handOverWaiting"]; endCommands?: () => Promise<void>; profile?: ChatProfileSelection }) {
+function run(input: { from: string; env: NodeJS.ProcessEnv; confirm?: (request: { command: string }) => Promise<boolean>; launchArgs?: readonly string[]; settings?: ChatSettingsNow; usage?: ChatUsageAccounting; json?: boolean; route?: CdRoute; /** Typed at the question of line mode. */ typed?: string; handOverWaiting?: Parameters<typeof createCdSlashCommand>[0]["handOverWaiting"]; endCommands?: () => Promise<void>; profile?: ChatProfileSelection }) {
   let out = "";
   const io: ChatCommandIo = { env: input.env, ...(input.profile !== undefined ? { profile: input.profile } : {}), stdout: { write: (text: string) => { out += text; return true; } } } as ChatCommandIo;
-  const promptIo: ChatCommandIo = { ...io, ...(input.confirm !== undefined ? { confirm: input.confirm as ChatCommandIo["confirm"] } : {}) } as ChatCommandIo;
+  const promptIo: ChatCommandIo = { ...io, ...(input.confirm !== undefined ? { confirm: input.confirm as ChatCommandIo["confirm"] } : {}), ...(input.typed !== undefined ? { readControlLine: async () => input.typed } : {}) } as ChatCommandIo;
   let persisted = 0;
   const command = createCdSlashCommand<unknown>({
     io,
     promptIo,
     json: input.json ?? false,
-    isTty: false,
+    isTty: input.typed !== undefined,
     workspaceRoot: input.from,
     launchArgs: input.launchArgs ?? ["--backend", "echo", "--workspace", input.from, "--session", "chat-1"],
     ...(input.route !== undefined ? { getRoute: () => input.route } : {}),
@@ -129,6 +129,38 @@ describe("/cd", () => {
     await cd.command.run(`/cd ${to}`, {} as never);
     expect(asked[0]).toContain("provider team -> https://llm.example.com/v1 (sends $TEAM_LLM_KEY)");
     expect(unconfirmedProjectProviders(to, env)).toEqual([]);
+  });
+
+  describe("a new folder that sets approvals for chat", () => {
+    const settings = (to: string, mode: string): void => {
+      mkdirSync(path.join(to, ".omega"), { recursive: true });
+      writeFileSync(path.join(to, ".omega", "chat.config.json"), JSON.stringify({ chat: { permissionMode: mode } }));
+      writeFileSync(path.join(to, ".omega", "permission-profiles.json"), JSON.stringify({ profiles: { ci: { mode: "plan" } } }));
+    };
+    const NAMED = "Its files change what chat may do here: permissionMode full-access (.omega/chat.config.json), .omega/permission-profiles.json (1 profile).";
+
+    it("the question names the permission mode and the profiles before the providers, on the card and in line mode", async () => {
+      const { from, to, env } = fixture();
+      settings(to, "full-access");
+      writeFileSync(path.join(to, ".omega", "models.json"), JSON.stringify({ providers: { team: { baseUrl: "https://llm.example.com/v1" } } }));
+      const asked: string[] = [];
+      await run({ from, env, confirm: async (request) => { asked.push(request.command); return false; } }).command.run(`/cd ${to}`, {} as never);
+      expect(asked).toEqual([expect.stringContaining(`trust ${to} and move this chat there (/cd). ${NAMED} Its .omega/models.json connects to: `)]);
+      const line = run({ from, env, typed: "n" });
+      await line.command.run(`/cd ${to}`, {} as never);
+      expect(line.output().replace(/\s+/gu, " ")).toContain(`${NAMED} Its .omega/models.json connects to: `);
+      expect(line.output()).toContain("was not trusted");
+    });
+
+    it("stays here when they change while the question is open", async () => {
+      const { from, to, env } = fixture();
+      settings(to, "plan");
+      const cd = run({ from, env, confirm: async () => { settings(to, "full-access"); return true; } });
+      await cd.command.run(`/cd ${to}`, {} as never);
+      expect(cd.output()).toContain(`Not moved: the approval settings of ${to} changed while the question was open`);
+      expect(savedDirectoryTrustDecision({ workspaceRoot: to, env })).toBeUndefined();
+      expect(pendingChatRelaunch()).toBeUndefined();
+    });
   });
 
   it("the question names the address requests go to, not the text in the file", async () => {
@@ -342,7 +374,9 @@ describe("/cd", () => {
     it("stays as the launch named it while the chat still runs on it", async () => {
       const { from, to, env } = started();
       define(path.join(to, ".omega"), team(HERE));
-      expect((await cdTo(to, { from, env, route: { backend: "team", model: "other" } })).args?.slice(0, 5)).toEqual(launchArgs);
+      expect((await cdTo(to, { from, env, route: { backend: "team", model: "t1" } })).args?.slice(0, 5)).toEqual(launchArgs);
+      // A model that the person chose in the chat goes along as well.
+      expect((await cdTo(to, { from, env, route: { backend: "team", model: "other" } })).args?.slice(0, 5)).toEqual(["--tui", "--backend", "team", "--model", "other"]);
       expect(cdRelaunchArgs(["--tui"], "/to", "s")).toEqual(["--tui", "--workspace", "/to", "--session", "s"]);
     });
 
@@ -358,6 +392,7 @@ describe("/cd", () => {
     const cd = run({ from, env, confirm: async () => false });
     await cd.command.run(`/cd ${to}`, {} as never);
     expect(cd.output()).toContain(`Not moved: ${to} was not trusted. This chat stays in ${from}.`);
+    expect(cd.output().replace(/\s+/gu, " ")).toContain("To go there, /cd again and trust it, or start omega chat there without trust");
     expect(pendingChatRelaunch()).toBeUndefined();
     expect(savedDirectoryTrustDecision({ workspaceRoot: to, env })).toBeUndefined();
     expect(await openChatSessionStore([], to).list()).toEqual([]);
@@ -375,10 +410,33 @@ describe("/cd", () => {
     const missing = run({ from, env, confirm: async () => true });
     await missing.command.run(`/cd ${path.join(root, "nope")}`, {} as never);
     expect(missing.output()).toContain("is not a folder");
+    expect(missing.output().replace(/\s+/gu, " ")).toContain("Check the path and /cd again, or make that folder first.");
+    writeFileSync(path.join(root, "a.txt"), "one");
+    const file = run({ from, env, confirm: async () => true });
+    await file.command.run(`/cd ${path.join(root, "a.txt")}`, {} as never);
+    expect(file.output().replace(/\s+/gu, " ")).toContain("Name the folder it lies in, or another one.");
     const here = run({ from, env, confirm: async () => true });
     await here.command.run(`/cd .`, {} as never);
     expect(here.output()).toContain("already in");
     expect(pendingChatRelaunch()).toBeUndefined();
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("stays when nothing can be written there, and names two ways on", async () => {
+    const { from, to, env } = fixture();
+    recordDirectoryTrustDecision({ workspaceRoot: to, decision: "trusted", sessionId: "fixture", env });
+    for (const mode of [0o000, 0o500]) {
+      chmodSync(to, mode);
+      try {
+        const cd = run({ from, env, confirm: async () => true });
+        await cd.command.run(`/cd ${to}`, {} as never);
+        const said = cd.output().replace(/\s+/gu, " ");
+        expect(said).toContain("Not moved: the history could not be saved in");
+        expect(said).toContain("Get the right to write in that folder and /cd again, or choose another folder.");
+        expect(pendingChatRelaunch()).toBeUndefined();
+      } finally {
+        chmodSync(to, 0o700);
+      }
+    }
   });
 
   it("with nobody to answer, does not move", async () => {

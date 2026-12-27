@@ -88,7 +88,7 @@ export class TuiCrashBoundary extends Component<TuiCrashBoundaryProps, TuiCrashB
       this.setState((state) => ({
         detail: undefined,
         resetKey: state.resetKey + 1,
-        recoveryNotice: "↻ reloaded after render error",
+        recoveryNotice: "The screen was drawn again after a fault in Omega.",
       }));
     }
   }
@@ -106,9 +106,10 @@ export class TuiCrashBoundary extends Component<TuiCrashBoundaryProps, TuiCrashB
       ...(this.props.env !== undefined ? { env: this.props.env } : {}),
     });
     return (
-      <Box flexDirection="column" borderStyle="round" borderColor={theme.danger} paddingX={1}>
-        <Text color={theme.danger} bold>{"✗ omega chat crashed"}</Text>
-        <Text>{formatTuiRenderCrash(detail)}</Text>
+      // Drawn without the parts of the chat: one of them may be what broke.
+      <Box flexDirection="column" marginY={1} paddingX={2}>
+        <Text bold><Text color={theme.danger}>{"Stopped"}</Text>{"    Omega broke off"}</Text>
+        <Box paddingLeft={11}><Text>{formatTuiRenderCrash(detail)}</Text></Box>
       </Box>
     );
   }

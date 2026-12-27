@@ -134,7 +134,7 @@ it("AS4C-GESTURE-FRAME", async () => {
     await new Promise<void>((resolve) => setTimeout(resolve, QUESTION_OVER_WINDOW_MS));
     // The mark and the choice behind it are two texts, each with its own colour.
     const marks = (choice: string): boolean => (view.lastFrame() ?? "").split(new RegExp(`${String.fromCodePoint(27)}\\[[0-9;]*m`, "gu")).join("")
-      .split("\n").some((row) => row.trim() === `❯ ${choice}`);
+      .split("\n").some((row) => row.replace(/^ *You +/u, "").trim() === `❯ ${choice}`);
     expect(marks("Yes"), "AS4C-GESTURE-FRAME: the card marks yes for a change in the folder").toBe(true);
     view.stdin.write(String.fromCodePoint(27) + "[B");
     await vi.waitFor(() => expect(marks("No") && !marks("Yes"), "AS4C-GESTURE-FRAME: down marks no, and nothing else").toBe(true));

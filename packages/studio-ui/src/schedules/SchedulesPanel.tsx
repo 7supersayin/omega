@@ -248,7 +248,7 @@ export function SchedulesPanel({ close }: { close: () => void }): ReactElement {
         </>}
       </div>}
       {crons && crons.length > 0 && <ul>{crons.map((cron) => <li key={cron.id} data-cron-id={cron.id} data-focused={focused === cron.id ? "true" : undefined}
-        style={focused === cron.id ? { outline: "2px solid var(--primary)", outlineOffset: 4, borderRadius: 4 } : undefined}>
+        style={focused === cron.id ? { outline: "2px solid var(--primary)", outlineOffset: 4 } : undefined}>
         <h3>{cron.entry}</h3>
         <dl>
           <dt>Schedule</dt><dd><code>{cron.schedule}</code></dd>

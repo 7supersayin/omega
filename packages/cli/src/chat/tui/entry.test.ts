@@ -439,6 +439,28 @@ describe("TUI terminal lifecycle cleanup", () => {
     expect(writes).toEqual([]);
   });
 
+  // On a slow terminal the last frame is still on its way when somebody leaves. The restore in the middle of it cut a colour in two, and the
+  // rest of the frame stood in the shell as letters such as `;45;45;69m`: 6 of 16 leaves right behind a picture of the star.
+  it("goes behind a frame that is still on its way, and is written directly when the process ends before that", () => {
+    const target = path.join(mkdtempSync(path.join(os.tmpdir(), "omega-tui-restore-")), "fd.out");
+    const fd = openSync(target, "w");
+    const queue: string[] = [];
+    const before = process.listeners("exit");
+    try {
+      const output = Object.assign(Object.create({ write: (value: string) => { queue.push(value); } }) as { write(value: string): unknown }, { fd, writableLength: 9_000 });
+      lifecycleFixture({ output }).cleanup.cleanup();
+      expect(queue).toEqual([LEAVES_OWN_SCREEN]);
+      expect(readFileSync(target, "utf8")).toBe("");
+      const added = process.listeners("exit").filter((listener) => !before.includes(listener));
+      expect(added).toHaveLength(1);
+      (added[0] as unknown as () => void)();
+      process.off("exit", added[0]!);
+    } finally {
+      closeSync(fd);
+    }
+    expect(readFileSync(target, "utf8")).toBe(LEAVES_OWN_SCREEN);
+  });
+
   it("falls back to the stream when the output has no file descriptor", () => {
     const fixture = lifecycleFixture();
     fixture.cleanup.cleanup();
@@ -657,7 +679,7 @@ describe("installTuiUnhandledRejectionHandler (audit: no Node default crash on a
     expect(written[0]).toContain("internal error");
     expect(written[0]).toContain("palette import failed");
     expect(written[0]).toContain("The chat goes on."); // it stays open
-    expect(written[0]).not.toMatch(/had to exit|start omega again/u);
+    expect(written[0]).not.toMatch(/had to close|goes on with this chat/u);
     expect(written[0]).toContain("[TUI-CRASH-001]");
     expect(written[0]).not.toContain("sk-ant-rejection-secret");
 

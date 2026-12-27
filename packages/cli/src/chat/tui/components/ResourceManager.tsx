@@ -50,6 +50,8 @@ export interface ResourceManagerProps extends WithTheme {
     action: ResourceManagerAction,
   ) => void;
   readonly onClose: () => void;
+  /** Text is the begin of a message and goes there; the caller closes the page. */
+  readonly onText?: ((text: string, isPaste: boolean) => void) | undefined;
 }
 
 /** Filter manager rows by the same human-visible fields the list renders (pure, testable). */
@@ -87,7 +89,6 @@ export type ResourceManagerKey = {
 export type ResourceManagerKeyAction =
   | { readonly kind: "cancel" }
   | { readonly kind: "open" }
-  | { readonly kind: "delete" }
   | { readonly kind: "move"; readonly delta: number }
   | { readonly kind: "tab"; readonly delta: number }
   | { readonly kind: "noop" };
@@ -96,11 +97,10 @@ export function resourceManagerKeyAction(
   input: string,
   key: ResourceManagerKey,
 ): ResourceManagerKeyAction {
-  if (key.escape || (key.ctrl && input === "c") || input === "q") return { kind: "cancel" };
-  if (key.return || input === "o") return { kind: "open" };
-  if (input === "d") return { kind: "delete" };
-  if (key.upArrow || input === "k") return { kind: "move", delta: -1 };
-  if (key.downArrow || input === "j") return { kind: "move", delta: 1 };
+  if (key.escape || (key.ctrl && input === "c")) return { kind: "cancel" };
+  if (key.return) return { kind: "open" };
+  if (key.upArrow) return { kind: "move", delta: -1 };
+  if (key.downArrow) return { kind: "move", delta: 1 };
   if (key.leftArrow || (key.tab && key.shift)) return { kind: "tab", delta: -1 };
   if (key.rightArrow || key.tab) return { kind: "tab", delta: 1 };
   return { kind: "noop" };
@@ -126,9 +126,9 @@ type Stage = "kinds" | "items" | "one";
 
 /**
  * `/manage`: the things a person has in Omega, kind by kind. Each list is chosen from in the same way, and Esc goes one list back. What a
- * line does is up to the App; deleting asks first. The arrows between the kinds, `/` and `d`, which asks, still work; no other letter does anything, so a typed word starts nothing.
+ * line does is up to the App; deleting asks first. The arrows between the kinds and `/` still work; every letter is the begin of a message.
  */
-export function ResourceManager({ theme, tabs, columns, rows, onAction, onClose }: ResourceManagerProps) {
+export function ResourceManager({ theme, tabs, columns, rows, onAction, onClose, onText }: ResourceManagerProps) {
   const { stdout } = useStdout();
   const [view, setView] = useState({
     stage: (tabs.length > 1 ? "kinds" : "items") as Stage,
@@ -171,7 +171,7 @@ export function ResourceManager({ theme, tabs, columns, rows, onAction, onClose 
     /** Something is deleted only after a question, so an Enter in the same read, which came before it was on the screen, is dropped. */
     const ask = (on: ResourceManagerItem): "drop" => {
       setTooEarly(undefined);
-      sync({ confirmId: on.id, act: 0 });
+      sync({ confirmId: on.id, act: 1 }); // the mark is on "No", as at every question before something goes for good
       return "drop";
     };
     if (live.current.filtering) {
@@ -227,9 +227,8 @@ export function ResourceManager({ theme, tabs, columns, rows, onAction, onClose 
       if (item === undefined) return canAdd && at === items.length ? run({ id: "new", label: "new" }, "create") : undefined;
       return actionsOf(tab, item).length === 1 ? run(item, "open") : sync({ stage: "one", act: 0 });
     }
-    if (action.kind === "delete" && item !== undefined && canDeleteRow(tab, item)) return ask(item);
     return action.kind === "noop" && input.length > 0 ? "drop" : undefined; // typed text, and the Enter that ends it, is not for this list
-  });
+  }, { onText, letters: "/", breaksAreText: () => live.current.filtering });
 
   const { tab, items, canAdd, at, item } = things(view);
   const room = rows !== undefined ? Math.max(3, Math.min(MAX_VISIBLE_ROWS, rows - 10)) : MAX_VISIBLE_ROWS;
@@ -258,7 +257,8 @@ export function ResourceManager({ theme, tabs, columns, rows, onAction, onClose 
     <ChoiceView
       {...frame}
       title={tab.label}
-      notes={[...(view.filtering ? [`› ${view.query}`] : []), ...(empty !== undefined ? [empty] : [])]}
+      {...(view.filtering ? { typed: view.query === "" ? " " : view.query } : {})}
+      notes={empty !== undefined ? [empty] : []}
       lines={[
         ...items.map((one) => ({ words: one.label, more: [one.detail, ownField(one, "status")].filter((part) => part !== undefined).join(" · ") })),
         ...(canAdd ? [{ words: tab.createLabel! }] : []),

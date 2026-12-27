@@ -71,7 +71,7 @@ A live model may still answer wrongly, so in live mode the recipe prints the sco
 
 <details><summary>Source</summary>
 
-The three-call cap on the live model (`packages/core/src/testing/live-model.ts:185-190`); the refused tool call on an answer turn and its one retry (`packages/core/src/runtime.ts:6207-6271`).
+The three-call cap on the live model (`packages/core/src/testing/live-model.ts:185-190`); the refused tool call on an answer turn and its one retry (`packages/core/src/runtime.ts:6227-6314`).
 
 </details>
 
@@ -114,7 +114,7 @@ The three adversaries are the cheapest possible baselines. Whatever they score, 
 
 <details><summary>Source</summary>
 
-The task input (`packages/agent-harness/src/agent/contract.ts:61-106`), the required result fields (`packages/agent-harness/src/agent/contract.ts:109-140`) and `AgentRunner` (`packages/agent-harness/src/agent/contract.ts:245`); the default timeout (`packages/agent-harness/src/bench/runner.ts:27`).
+The task input (`packages/agent-harness/src/agent/contract.ts:61-106`), the required result fields (`packages/agent-harness/src/agent/contract.ts:109-140`) and `AgentRunner` (`packages/agent-harness/src/agent/contract.ts:247`); the default timeout (`packages/agent-harness/src/bench/runner.ts:27`).
 
 </details>
 

@@ -1,4 +1,5 @@
 /** Read before a yes: a card with more text than it has room for shows all of it first, and only then the choices. Nobody is refused, and nobody allows what never stood there. */
+
 import type { ToolApprovalRequest } from "@omega/core";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +12,7 @@ import { noAnswerBefore, promptTakesEnter } from "../prompt-ready.test-helper.js
 import { defaultTuiTheme } from "../theme.js";
 import type { TuiApprovalRequest } from "../types.js";
 import { ApprovalOverlay } from "./ApprovalOverlay.js";
+import { cardText } from "./card-rows.test-helper.js";
 
 vi.setConfig({ testTimeout: 40_000 });
 const { render, cleanup } = createTrackedInkRenderer();
@@ -128,7 +130,8 @@ function show(request: TuiApprovalRequest, columns = 100, rows = 30) {
     />
   );
   const view = render(element(request));
-  const frame = () => view.lastFrame() ?? "";
+  let shownIn = columns;
+  const frame = () => cardText(view.lastFrame(), shownIn);
   return {
     decided: () => onDecide.mock.calls.map(([decision]) => decision),
     frame,
@@ -140,8 +143,10 @@ function show(request: TuiApprovalRequest, columns = 100, rows = 30) {
       view.stdin.write(key);
       await wait(then);
     },
-    change: (next: TuiApprovalRequest, wide?: number, high?: number) =>
-      view.rerender(element(next, wide, high)),
+    change: (next: TuiApprovalRequest, wide?: number, high?: number) => {
+      shownIn = wide ?? columns;
+      view.rerender(element(next, wide, high));
+    },
   };
 }
 type Card = ReturnType<typeof show>;

@@ -1,8 +1,10 @@
 // "Rerun from here" on a message of a LangGraph run (LangGraph Studio's chat mode, a replay of the thread from that
 // message): one concern, pure. Which checkpoint of the shown run each message replays from, and a refusal in the graph
 // view's words. A message maps to the FIRST replayable checkpoint of the run whose state's messages end with it (the
-// checkpoint at which it was the newest), matched by id when both have one, else by content; a transcript item that folds
-// tool answers into their call is the message that opened it. A checkpoint is replayable only as the server's own signal
+// checkpoint at which it was the newest). A run's checkpoints do not hold their messages: each says where they end (how
+// many, and the newest one's id, `state.bridge.messages`), and one that holds its state (a state edit's) is read, matched by
+// id when both have one, else by content; a transcript item that folds tool answers into their call is the message that
+// opened it. A checkpoint is replayable only as the server's own signal
 // says (studio fork/bridge-fork-plan.ts, bridgeReplayCheckpointId): the entry's own SDK checkpoint, of this thread, at the
 // root namespace. Every field read is the value's own (Object.hasOwn). Replays only: an edit of a bridge fork is refused.
 
@@ -11,7 +13,8 @@ import { refusedOnAttempt } from "../connection/caller-may.js";
 import { stopRefusalOf } from "../deployment/stop-state.js";
 import { own } from "../deployment/stop-words.js";
 import { refusalWords } from "../fork/fork-words.js";
-import { bridgeRunMessages, messagesIn, type LangChainChatItem } from "./langchain-messages.js";
+import { bridgeRunMessages, messagesIn, userMessage, type LangChainChatItem } from "./langchain-messages.js";
+import { INPUT_NODE, wasEdited } from "../run/checkpoint-writer.js";
 
 const SDK_ID = /^[A-Za-z0-9._:-]{1,200}$/;
 
@@ -31,24 +34,65 @@ export function sameMessage(a: unknown, b: unknown): boolean {
 }
 
 /**
- * The shown run's messages by position, each with the checkpoint it replays from; a message with none is left out, and so
- * is one whose only checkpoint has no next step to run (a turn's closing reply).
+ * The place among the `shown` messages at which this checkpoint's messages end; undefined when it does not say, ends with
+ * another message, stands before its turn's input (its messages are the turn before's: the input would run again), or is the
+ * point an edit was made at (it still holds the words from before the edit).
  */
-export function replayCheckpoints(view: StudioRunView | undefined, entryId: string): ReadonlyMap<number, string> {
+export function messagesEndAt(checkpoint: StudioCheckpoint, shown: readonly unknown[]): number | undefined {
+  const next = own(checkpoint, "nextNodeIds");
+  if (Array.isArray(next) && next.includes(INPUT_NODE) || wasEdited(checkpoint)) return undefined;
+  const held = messagesIn(own(checkpoint.state, "values"));
+  if (held !== undefined) {
+    const at = held.length - 1;
+    return at >= 0 && at < shown.length && sameMessage(held[at], shown[at]) ? at : undefined;
+  }
+  const messages = own(own(checkpoint.state, "bridge"), "messages");
+  const count = own(messages, "count");
+  const newest = own(messages, "newest");
+  if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > shown.length || typeof newest !== "string") return undefined;
+  return own(shown[count - 1], "id") === newest ? count - 1 : undefined;
+}
+
+/**
+ * The shown run's messages by position, each with the checkpoint it replays from; a message with none is left out, and so
+ * is one whose only checkpoint has no next step to run (a turn's closing reply). `shown`: the messages on the screen, when
+ * they are a later turn's of the same conversation.
+ */
+export function replayCheckpoints(view: StudioRunView | undefined, entryId: string, shown = bridgeRunMessages(view)): ReadonlyMap<number, string> {
   const found = new Map<number, string>();
-  const shown = bridgeRunMessages(view);
   if (view === undefined || shown === undefined || typeof view.threadId !== "string") return found;
   for (const checkpoint of view.checkpoints) {
     if (checkpoint.phase === "finished" || !replayable(checkpoint, entryId, view.threadId)) continue;
     // A checkpoint with nothing left to run (the end of a turn, after its last reply) would replay nothing: not offered.
     const next = own(checkpoint, "nextNodeIds");
     if (!Array.isArray(next) || next.length === 0) continue;
-    const messages = messagesIn(own(checkpoint.state, "values"));
-    if (messages === undefined || messages.length === 0) continue;
-    const at = messages.length - 1;
-    if (!found.has(at) && at < shown.length && sameMessage(messages[at], shown[at])) found.set(at, checkpoint.id);
+    const at = messagesEndAt(checkpoint, shown);
+    if (at !== undefined && !found.has(at)) found.set(at, checkpoint.id);
   }
   return found;
+}
+
+/**
+ * The conversation that a run made from a point of `parent` started with, as far as it is known: the messages of that point. The
+ * person's message there is left out unless the run is known to repeat it as it was: an edit wrote other words, which no read of
+ * the run holds until it has answered. Undefined when `parent` does not say where the point's messages end.
+ */
+export function messagesAtPoint(parent: StudioRunView | undefined, run: StudioRunView): readonly unknown[] | undefined {
+  const messages = bridgeRunMessages(parent), at = run.lineage?.parentCheckpointId;
+  const point = parent?.checkpoints.find((checkpoint) => checkpoint.id === at);
+  if (messages === undefined || point === undefined) return undefined;
+  const next = own(point, "nextNodeIds"), ends = own(own(point.state, "bridge"), "messages"), count = own(ends, "count");
+  // Before a turn's input the state ends with the turn before; the input, which is asked again, comes after it.
+  if (Array.isArray(next) && next.includes(INPUT_NODE)) return messages.slice(0, typeof count === "number" ? count : 0);
+  const last = messagesEndAt(point, messages);
+  if (last === undefined) return undefined;
+  const repeated = run.checkpoints.some((checkpoint) => checkpoint.id === at && own(own(checkpoint.state, "bridge"), "studioFork") === "replay");
+  return messages.slice(0, repeated || !userMessage(messages[last]) ? last + 1 : last);
+}
+
+/** Whether the run answers a message that was changed: the point it was made at says so once the run has ended or stopped. */
+export function answersChange(run: StudioRunView): boolean {
+  return run.checkpoints.some((checkpoint) => checkpoint.id === run.lineage?.parentCheckpointId && wasEdited(checkpoint));
 }
 
 /** A transcript item's place in the run's messages (its key starts with it). */

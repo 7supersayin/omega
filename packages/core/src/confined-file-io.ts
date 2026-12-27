@@ -209,11 +209,16 @@ export async function replaceFileInside(
         `.${name}.omega-${process.pid.toString(36)}-${randomBytes(4).toString("hex")}.tmp`,
       );
       const created = mode === undefined && existing === undefined ? 0o666 : 0o600;
-      const handle = await open(
-        temporary,
-        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NO_FOLLOW,
-        created,
-      );
+      let handle: FileHandle;
+      try {
+        handle = await open(
+          temporary,
+          constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NO_FOLLOW,
+          created,
+        );
+      } catch (error) {
+        throw namingTarget(error, target, temporary, at(name));
+      }
       try {
         try {
           // Unpinned, the parent could have moved since it was checked: prove the temp file is under the root.
@@ -228,11 +233,27 @@ export async function replaceFileInside(
         await rename(temporary, at(name));
       } catch (error) {
         await rm(temporary, { force: true }).catch(() => undefined);
-        throw error;
+        throw namingTarget(error, target, temporary, at(name));
       }
     },
     options.admit,
   );
+}
+
+/**
+ * The same error, naming the file the caller asked for in place of the private sibling (and the pinned
+ * parent's `/proc/self/fd` path) the write went through. Its class, code and cause stay.
+ */
+function namingTarget(error: unknown, target: string, temporary: string, pinnedTarget: string): unknown {
+  if (!(error instanceof Error) || !error.message.includes(temporary)) return error;
+  const named = (text: string): string =>
+    text.split(`'${temporary}' -> '${pinnedTarget}'`).join(`'${target}'`).split(temporary).join(target);
+  const system = error as NodeJS.ErrnoException & { dest?: string };
+  if (system.stack !== undefined) system.stack = named(system.stack);
+  system.message = named(system.message);
+  if (system.path === temporary) system.path = target;
+  if (system.dest === pinnedTarget) system.dest = target;
+  return system;
 }
 
 /** Copy the regular file `from` over `to`, both under `root`, with {@link replaceFileInside}; `to` takes `from`'s permission bits. */

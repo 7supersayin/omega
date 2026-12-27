@@ -194,6 +194,8 @@ const LONG_PROMPT_ABOVE: readonly (readonly [id: RegExp, inputTokens: number])[]
 
 /** The price of one call at `price`, a row of the list: core's {@link modelCallPrice}, or the long-prompt price above. */
 function callPrice(price: OmegaModelPrice, terms: ModelCallTerms, inputTokens: number | undefined): OmegaModelPrice {
+  const provider = namedPrices.get(price);
+  if (provider !== undefined) return namedCallPrice(price, provider, terms, inputTokens);
   const rate = modelCallPrice(price, { ...terms, inputTokens });
   const id = OMEGA_MODEL_LIST_PRICES.find((listed) => listed.price === price)?.ids[0] ?? "";
   if (!LONG_PROMPT_ABOVE.some(([model, above]) => model.test(id) && (inputTokens ?? 0) > above)) return rate;
@@ -209,14 +211,69 @@ function callPrice(price: OmegaModelPrice, terms: ModelCallTerms, inputTokens: n
  * The price of a turn on `providerId` ({@link chatModelPrice}, with `vendor` when the provider declares a route):
  * the provider's own list price, else, for a provider that names no vendor at all (no `vendor:` prefix and no
  * route, such as the gateway or a test's `fixture`), the list price of the model the chat's `--model` names. A
- * provider that names its vendor is never priced by another name.
+ * provider that names its vendor is never priced by another name. A model without a list price has the one that stands for
+ * it in models.json ({@link priceInModelsFile}).
  */
 export function chatTurnPrice(providerId: string, model?: string, vendor?: string): OmegaModelPrice | undefined {
   const byProvider = chatModelPrice(providerId, vendor);
   if (byProvider !== undefined || vendor !== undefined || VENDOR_PREFIX.test(providerId) || model === undefined || model === providerId) {
-    return byProvider;
+    return byProvider ?? priceInModelsFile(providerId, vendor);
   }
-  return chatModelPrice(model);
+  return chatModelPrice(model) ?? priceInModelsFile(model, vendor);
+}
+
+/**
+ * The price of `omega models add <model> --input-price <n> --output-price <n>`. It counts only where no list price is known,
+ * so that a price from an imported list never makes a limit looser. The file has no price for writing a cache: it counts
+ * twice the input, the most a provider takes for it. Only the person's own file counts, and only for a server that is theirs:
+ * a project, also a trusted one, names no price and brings its own server without one.
+ */
+export function priceInModelsFile(model: string, vendor: string | undefined): OmegaModelPrice | undefined {
+  const registry = loadModelRegistry();
+  const own = registry.files.find(({ layer }) => layer === "global");
+  const models = own === undefined || own.errors.length > 0 ? [] : (own.doc?.models ?? []);
+  const entry = findOverlayModel(model, vendor, { ...registry, models: models.map((each) => ({ ...each, layer: "global" })) });
+  if (entry?.pricing === undefined) return undefined;
+  const provider = entry.provider.toLowerCase();
+  // Two providers can have a model of the same name: a call that does not say whose it is has no price from here.
+  if (vendor === undefined && `${provider}:${entry.id}`.toLowerCase() !== model.toLowerCase()) return undefined;
+  if (registry.providers.find(({ id }) => id.toLowerCase() === provider)?.layer === "project") return undefined;
+  const { input, output } = entry.pricing;
+  // Where one of the two is 0, core would count nothing at all, and the side that is paid has to count.
+  const least = input === 0 && output === 0 ? 0 : Number.MIN_VALUE;
+  const price = { inputPerMillionUsd: input || least, outputPerMillionUsd: output || least, cacheWritePerMillionUsd: 2 * input };
+  namedPrices.set(price, provider);
+  return price;
+}
+
+/** The command that names a price: `add`, or `edit` for a model that the person's own models.json has already. */
+export function nameModelCommand(model: string, vendor: string): "add" | "edit" {
+  const own = loadModelRegistry().files.find(({ layer }) => layer === "global");
+  const known = (own?.doc?.models ?? []).some(({ id, provider }) => id === model && provider.toLowerCase() === vendor.toLowerCase());
+  return known ? "edit" : "add";
+}
+
+/** The prices a person named, with the provider: one number stands for every call, so a dearer kind of call counts more ({@link callPrice}). */
+const namedPrices = new WeakMap<OmegaModelPrice, string>();
+const isNamedZero = (price: OmegaModelPrice | "free" | undefined): boolean => {
+  const provider = typeof price === "object" && price.inputPerMillionUsd === 0 && price.outputPerMillionUsd === 0 ? namedPrices.get(price) : undefined;
+  return provider !== undefined && !loadModelRegistry().providers.some(({ id, layer }) => layer === "global" && id.toLowerCase() === provider);
+};
+/** Service tiers that cost no more than the plain one, as in core's table of prices. */
+const PLAIN_TIERS: ReadonlySet<string | undefined> = new Set([undefined, "auto", "default", "standard", "flex", "batch", "scale"]);
+/** From so many input tokens on, these take twice the input and 1.5 times the output price for the models whose price is known. */
+const NAMED_LONG_ABOVE: Readonly<Record<string, number>> = { openai: 272_000, google: 200_000, gemini: 200_000, vertex: 200_000 };
+
+function namedCallPrice(price: OmegaModelPrice, provider: string, terms: ModelCallTerms, inputTokens = 0): OmegaModelPrice {
+  const tier = PLAIN_TIERS.has(terms.serviceTier) ? 1 : 2;
+  const isLong = Object.hasOwn(NAMED_LONG_ABOVE, provider) && inputTokens > NAMED_LONG_ABOVE[provider]!;
+  if (tier === 1 && !isLong) return price;
+  const [input, output] = isLong ? [2 * tier, 1.5 * tier] : [tier, tier];
+  return {
+    inputPerMillionUsd: price.inputPerMillionUsd * input,
+    outputPerMillionUsd: price.outputPerMillionUsd * output,
+    cacheWritePerMillionUsd: 2 * price.inputPerMillionUsd * input,
+  };
 }
 
 /**
@@ -284,6 +341,8 @@ export function priceChatTurn(input: {
   readonly model?: string;
   /** The route the active provider declares (`provider.route`), forwarded by every wrapper. */
   readonly route?: ModelProvider["route"];
+  /** The server that the person added, by the name they gave it: it has no route, and its models have the prices they named. */
+  readonly endpoint?: string | undefined;
   /** Set when `usage` is an estimate of one call: what the call will ask for. A metered usage carries its own calls. */
   readonly call?: ModelCallTerms;
 }): ChatTurnCost | undefined {
@@ -298,9 +357,13 @@ export function priceChatTurn(input: {
     return gatewayTurnCost(input.usage);
   }
   if (LOCAL_ROUTE.test(input.route?.providerId ?? input.providerId)) {
-    return { unpricedReason: CHAT_LOCAL_REASON };
+    const named = priceInModelsFile(input.route?.modelId ?? input.model ?? input.providerId, input.route?.providerId);
+    return named === undefined ? { unpricedReason: CHAT_LOCAL_REASON } : { usd: usageCostUsd(input.providerId, input.usage, named) };
   }
-  const price = chatTurnPrice(input.providerId, input.model, input.route?.providerId) ?? givenPrice(input);
+  const added = ownField(input, "endpoint"); const own = input.route !== undefined || added === undefined ? undefined : priceInModelsFile(input.model ?? input.providerId, added);
+  const found = own ?? chatTurnPrice(input.providerId, input.model, input.route?.providerId) ?? givenPrice(input);
+  // A price of 0 counts for a model on this computer and for a server that the person added. For a provider that Omega knows it is no price to count with.
+  const price = own === undefined && isNamedZero(found) ? "free" : found;
   if (price === "free") return { unpricedReason: CHAT_PRICE_OF_ZERO_REASON };
   if (price === undefined) return { unpricedReason: CHAT_NO_LIST_PRICE_REASON };
   const calls = callsOfUsage(input.usage) ?? (input.call !== undefined ? [{ usage: input.usage, terms: input.call }] : []);
@@ -413,6 +476,8 @@ export interface ChatSessionCost {
   unpricedTurns?: number;
   /** Why those turns had none, each reason once, in the order first seen. */
   unpricedReasons?: string[];
+  /** A reply was read aloud by a voice whose cost nobody knows. It is no turn without a price: each sum says it by itself (voice-words.ts). */
+  voiceNotCounted?: boolean;
   /** Request-level accounting; absent only for sessions created before this ledger shipped. */
   usage?: ChatSessionUsageBreakdown | undefined;
   /** Physical requests from the most recently settled turn, for `/cost --json`. */
@@ -432,6 +497,9 @@ export interface ChatSessionCost {
   /** Per-surface and per-lane receipts. Their token and priced USD totals equal the session totals. */
   children?: ChatCostChild[];
 }
+
+/** What replies that are read aloud cost, among the children of a chat's sum. */
+export const SPEECH_CHILD = "speech";
 
 /** Adds one turn's price to the session: its dollars, or one more unpriced turn and its reason. */
 export function addChatTurnCost(session: ChatSessionCost, turn: ChatTurnCost | undefined): void {
@@ -578,8 +646,11 @@ export interface ChatSpendAttribution {
 export interface ChatSessionSpend {
   /** The session cost this accumulator writes (`/cost` reads it). */
   readonly cost: ChatSessionCost;
-  /** Add usage spent outside the lead's own run: to the cost now (priced on the child's own route when it names one) and to the next settled turn. */
-  add(usage: TurnUsageTokens | undefined, source?: "lead" | ChatSessionSpendSource, child?: ChatSpendChild): void;
+  /**
+   * Add usage spent outside the lead's own run: to the cost now (priced on the child's own route when it names one) and to the next settled turn.
+   * `known` is its price when the caller has it already, such as for speech, whose sound costs more than its words.
+   */
+  add(usage: TurnUsageTokens | undefined, source?: "lead" | ChatSessionSpendSource, child?: ChatSpendChild, known?: ModelCallsCost): void;
   /** Record a lead request on surfaces that settle the sentinel separately from the spend accumulator. */
   recordLead(usage: TurnUsageTokens | undefined): void;
   /** Record a side request without adding its cost a second time. */
@@ -721,7 +792,8 @@ export function createChatSessionSpend(input: {
     });
     cost.inputTokens += tokens(usage.inputTokens);
     cost.outputTokens += tokens(usage.outputTokens);
-    if (billed !== undefined) addModelCallsCost(cost, billed);
+    if (child?.id === SPEECH_CHILD && billed?.usd === undefined) cost.voiceNotCounted = true;
+    else if (billed !== undefined) addModelCallsCost(cost, billed);
     recordChatCacheUsage(cost, usage, {
       model: input.getModel(),
       ...(billed?.cacheSavingsUsd !== undefined ? { estimatedSavingsUsd: billed.cacheSavingsUsd } : {})
@@ -796,9 +868,9 @@ export function createChatSessionSpend(input: {
         release,
       };
     },
-    add(usage, source = "side", child) {
+    add(usage, source = "side", child, known) {
       if (usage === undefined) return;
-      const billed = addToCost(usage, child ?? { id: source, model: input.getModel() });
+      const billed = addToCost(usage, child ?? { id: source, model: input.getModel() }, known);
       recordUsage(usage, source);
       pending.inputTokens += tokens(usage.inputTokens);
       pending.outputTokens += tokens(usage.outputTokens);
@@ -905,6 +977,8 @@ function tokens(value: number | undefined): number {
 
 // Imports for the session accumulator above, kept at the end so the lines the docs cite keep their numbers.
 import { sentinelBudgetExceeded } from "../chat-sentinel.js";
+import { findOverlayModel, loadModelRegistry } from "../connect/model-registry-overlay.js";
+import { ownField } from "../own-fields.js";
 import type { SocietySpendAttribution, SocietySpendSession } from "../society/society-usage-ledger.js";
 
 /**

@@ -26,6 +26,7 @@ function card(waits = 1, ways = choices, onStrayErase = () => {}, waitsAfterMs?:
     <AccessEndedCard
       theme={defaultTuiTheme}
       choices={ways}
+      {...(ways.some(({ kind }) => kind === "choose-model") ? { title: "" } : {})}
       waits={waits}
       onChoose={onChoose}
       onStrayInput={(text) => typed.push(text)}
@@ -44,7 +45,67 @@ function card(waits = 1, ways = choices, onStrayErase = () => {}, waitsAfterMs?:
 
 beforeEach(() => noAnswerBefore()); // the card of the test before was answered with one of these keys
 
+describe("the card after a plan was used up", () => {
+  const ways: readonly AccessChoice[] = [
+    { kind: "wait", label: "Go on by itself at 14:30", until: 1, marked: true, byItself: true },
+    choices[1]!,
+    { kind: "not-now", label: "Stop here" },
+  ];
+  const planCard = (happensAlone: boolean) => {
+    const [onChoose, onTouched] = [vi.fn(), vi.fn()];
+    const props = { theme: defaultTuiTheme, choices: ways, waits: 1, onChoose, onTouched, onStrayInput: () => {}, draft: () => "" };
+    const screen = render(<AccessEndedCard {...props} happensAlone={happensAlone} />);
+    const frame = () => (screen.lastFrame() ?? "").replace(/\s+/gu, " ");
+    return { onChoose, onTouched, frame, screen };
+  };
+
+  it("opens on waiting, says that it happens untouched too, and one Enter chooses it", async () => {
+    const { onChoose, onTouched, frame, screen } = planCard(true);
+    expect(frame()).toContain("❯ Go on by itself at 14:30");
+    expect(frame()).toContain("Happens also if you do nothing.");
+    await pause(READABLE_MS);
+    expect(onChoose).not.toHaveBeenCalled();
+    expect(onTouched).not.toHaveBeenCalled();
+    screen.stdin.write("\r");
+    await vi.waitFor(() => expect(onChoose).toHaveBeenCalledExactlyOnceWith(ways[0]));
+  });
+
+  it("tells the chat when a key is pressed, and promises nothing where it would not happen", async () => {
+    const { onTouched, screen } = planCard(true);
+    await pause(READABLE_MS);
+    screen.stdin.write("\u001b[B");
+    await vi.waitFor(() => expect(onTouched).toHaveBeenCalled());
+    expect(planCard(false).frame()).not.toContain("Happens also");
+  });
+});
+
 describe("the card after a sign-in ended", () => {
+  it("stands on a surface in the column of the words, and gives up its empty rows before a word", () => {
+    const drawn = (rows: number): readonly string[] =>
+      (
+        render(
+          <AccessEndedCard
+            theme={defaultTuiTheme}
+            choices={[{ kind: "connect", label: "Connect another account" }, choices[2]!]}
+            waits={0}
+            onChoose={() => {}}
+            onStrayInput={() => {}}
+            draft={() => ""}
+            columns={100}
+            rows={rows}
+          />,
+        ).lastFrame() ?? ""
+      ).split("\n");
+    const said = (row: string): string => row.trim().replace(/^[▄▀]+$/u, "edge");
+    const words = ["How do you want to go on?", "❯ Connect another account", "Not now"];
+    expect(drawn(34).map(said)).toEqual(["edge", words[0], "", words[1], words[2], "", "Enter chooses · Esc back", "edge"]);
+    expect(drawn(20).map(said)).toEqual(["edge", ...words, "Enter chooses · Esc back", "edge"]);
+    expect(drawn(6).map(said)).toEqual([...words, "Enter chooses · Esc back"]);
+    const at = (word: string): number => drawn(34).find((row) => row.includes(word))!.indexOf(word);
+    expect(at("How do")).toBeGreaterThan(8);
+    expect([at("Connect"), at("Not now"), at("Enter")]).toEqual([at("How do"), at("How do"), at("How do")]);
+  });
+
   it("opens on not now, names who pays, and a number with Enter chooses", async () => {
     const { onChoose, frame, press } = card();
     expect(frame()).toContain("Sign in to Claude again, and send your message");
@@ -95,6 +156,88 @@ describe("the card after a sign-in ended", () => {
     await vi.waitFor(() => expect(left.onChoose).toHaveBeenCalledExactlyOnceWith(instead[2]));
   });
 
+  it("asks about an ended model without a title, and marks a model that may cost more only when the person does", async () => {
+    const ways = (insteadOfEnded: "no dearer" | "may be dearer"): readonly AccessChoice[] => [
+      { kind: "go-on", label: "Go on with b", vendor: "x", model: "b", insteadOfEnded },
+      { kind: "choose-model", label: "Choose another model" },
+    ];
+    const same = card(1, ways("no dearer"));
+    expect(same.frame()).toContain("❯ Go on with b Choose another model Enter chooses");
+    const { onChoose, typed, frame, press } = card(1, ways("may be dearer"));
+    expect(frame()).toContain("Go on with b ❯ Choose another model");
+    await pause(READABLE_MS);
+    for (const key of "wait") await press(key);
+    await pause(1_200);
+    await press("\r"); // meant for the message
+    await pause(ALONE_MS);
+    expect(onChoose).not.toHaveBeenCalled();
+    expect(typed.join("")).toBe("wait");
+    await press("\u001b");
+    await vi.waitFor(() =>
+      expect(onChoose).toHaveBeenCalledExactlyOnceWith({ kind: "not-now", label: "Not now" }),
+    );
+  });
+
+  it.each([
+    { kind: "sign-in", label: "Enter another Google key", account: false },
+    { kind: "connect", label: "Connect another account or service" },
+  ] as const)("opens on '$label': one Enter goes there, but not one behind a message", async (way) => {
+    const ways: readonly AccessChoice[] = [way, { kind: "not-now", label: "Not now" }];
+    const read = card(1, ways);
+    expect(read.frame()).toContain(`❯ ${way.label}, and send your message Not now`);
+    await pause(READABLE_MS);
+    await read.press("\r");
+    await vi.waitFor(() => expect(read.onChoose).toHaveBeenCalledExactlyOnceWith(way));
+    const written = card(1, ways);
+    await pause(READABLE_MS);
+    for (const key of "wait") await written.press(key);
+    await pause(1_200);
+    await written.press("\r");
+    await pause(ALONE_MS);
+    expect(written.onChoose).not.toHaveBeenCalled();
+  }, 20_000);
+
+  const OF_ANTHROPIC = ["sk", "ant", "api03", `${"aB3dE5gH7jK9".repeat(7)}9f2c`].join("-");
+  const OF_GROQ = `gsk_${"aB3dE5gH7jK9".repeat(5).slice(0, 48)}9f2c`;
+  it.each([
+    ["pasted", [`\u001b[200~${OF_ANTHROPIC}\u001b[201~`]],
+    ["typed", [...OF_ANTHROPIC]],
+    ["of another company", [`\u001b[200~${OF_GROQ}\u001b[201~`]],
+  ])("goes on with a key that is %s where another one can be entered, also when Enter is held", async (_how, pieces) => {
+    const ways: readonly AccessChoice[] = [
+      { kind: "sign-in", label: "Enter another key here", account: false },
+      { kind: "not-now", label: "Not now" },
+    ];
+    const { onChoose, typed, frame, press } = card(1, ways);
+    await pause(READABLE_MS);
+    for (const piece of pieces) await press(piece);
+    await pause(1_200);
+    for (let at = 0; at < 3 && onChoose.mock.calls.length === 0; at += 1) {
+      await press("\r");
+      await pause(1_200);
+    }
+    // "Not now": the message box asks about the key then, as about every key. Nothing of it stands on the card.
+    expect(onChoose).toHaveBeenCalledExactlyOnceWith(ways[1]);
+    expect(typed.join("")).toContain("aB3dE5gH");
+    expect(frame()).not.toContain("aB3dE5gH");
+  }, 30_000);
+
+  it("says how to choose when words stand below its own mark", async () => {
+    const ways: readonly AccessChoice[] = [
+      { kind: "sign-in", label: "Enter another key here", account: false },
+      { kind: "not-now", label: "Not now" },
+    ];
+    const { onChoose, frame, press } = card(1, ways);
+    await pause(READABLE_MS);
+    for (const key of "wait") await press(key);
+    await pause(1_200);
+    for (let at = 0; at < 6; at += 1) await press("\r");
+    await pause(ALONE_MS);
+    expect(onChoose).not.toHaveBeenCalled();
+    expect(frame()).toContain("Up or Down, then Enter · Esc back");
+    expect(frame()).not.toContain("Enter chooses");
+  }, 20_000);
+
   it("does not take the Enter behind a message for the other model it marked, and Backspace goes to that message", async () => {
     const instead: readonly AccessChoice[] = [
       { kind: "go-on", label: "Go on with b", vendor: "x", model: "b", insteadOfDefault: true },
@@ -136,7 +279,12 @@ describe("the card after a sign-in ended", () => {
     expect(touched.onChoose).not.toHaveBeenCalled();
     expect(touched.frame()).toContain(`❯ ${PAID}`);
     expect(touched.frame()).not.toContain("by itself");
-    const again = card(1, [{ kind: "again", label: "Wait and try again" }, ...busy.slice(1)], undefined, waitsMs);
+    const again = card(
+      1,
+      [{ kind: "again", label: "Wait and try again" }, ...busy.slice(1)],
+      undefined,
+      waitsMs,
+    );
     await pause(waitsMs + 100);
     expect(again.onChoose).not.toHaveBeenCalled();
     const behind = card(1, busy); // an Enter behind a message was meant for the message
@@ -162,6 +310,21 @@ describe("the card after a sign-in ended", () => {
     await press("1");
     await press("\r");
     expect(onChoose).toHaveBeenCalledExactlyOnceWith(choices[0]);
+  });
+
+  it("shows nothing of a key that is pasted behind words, whoever made it, and gives all of it to the message box", async () => {
+    const without = `${"aB3dE5gH7jK9".repeat(2)}9f2c5b4a`;
+    for (const key of [["sk", "ant", "api03", "made0up1".repeat(6)].join("-"), without]) {
+      const { typed, frame, press } = card();
+      await pause(READABLE_MS);
+      for (const one of "why is") await press(one);
+      await press(key);
+      expect(frame()).toContain("Enter: kept for your message");
+      expect(frame()).toContain("why ••••••");
+      expect(frame()).not.toContain(key.slice(8, 20));
+      await press("\r");
+      expect(typed.join("")).toBe(`why is${key}`);
+    }
   });
 
   it("chooses nothing by a message that begins with a number, and gives all of it to the message box", async () => {

@@ -64,7 +64,8 @@ export function hasOwnModelNames(vendor: ConnectVendor, env: NodeJS.ProcessEnv):
   return vendor === "lmstudio" || !vendorBillsRequests(vendor, env);
 }
 
-function addressFor(vendor: ConnectVendor, env: NodeJS.ProcessEnv): string | undefined {
+/** The address that a variable names in the place of the vendor's own, if one does. */
+export function addressFor(vendor: ConnectVendor, env: NodeJS.ProcessEnv): string | undefined {
   const { kind } = VENDOR_PROFILES[vendor];
   return kind === "openai-responses"
     ? env.OPENAI_BASE_URL?.trim()
@@ -74,7 +75,7 @@ function addressFor(vendor: ConnectVendor, env: NodeJS.ProcessEnv): string | und
 }
 
 const hostOf = (address: string): string =>
-  URL.canParse(address) ? new URL(address).hostname.replace(/\.$/u, "") : "";
+  URL.canParse(address) ? new URL(address).hostname.replace(/\.+$/u, "") : "";
 const GATEWAY = /(?:^|\.)futureagi\.com$/iu;
 
 /** Whether `address` is the Future AGI gateway's own. */

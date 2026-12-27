@@ -29,13 +29,16 @@ import {
   insteadOfDefault,
   isRefusedDefaultModel,
   rememberDefaultModel,
+  rememberInsteadOfDefault,
   rememberRefusedDefaultModel,
 } from "./default-model-notice.js";
 import { GATEWAY_FALLBACK_MODEL } from "./gateway-billed-cost.js";
+import { gatewayBeginsWith } from "./gateway-first-model.js";
 import { checkManagedModelPolicy, loadManagedSettings } from "./managed-settings.js";
 import { MODEL_REFUSALS } from "./model-refusals.js";
 import { isNoDearer, unnamedDefaultOf, withUnnamedDefault } from "./other-models.js";
 import { previousSmallOpenAiModel } from "./openai-small-model.js";
+import { modelsAt, nextAtOwnServer, ownServerPlace } from "./own-server-model.js";
 import { resolveChatRequestedReasoningEffort } from "./reasoning-effort-provider.js";
 import { earlierDefault, isAllowed } from "./start-default-model.js";
 
@@ -99,10 +102,15 @@ interface Pair {
   readonly onAllRefused?: () => void;
   /** Which refusals count, where not every one does. */
   readonly isRefusal?: (error: unknown) => boolean;
+  /** Looks for the model to go on with, once the first one is refused; false where there is none. */
+  readonly choose?: () => Promise<boolean>;
+  /** The provider of the model that `choose` found, where that is another one. */
+  readonly chosen?: () => ModelProvider | undefined;
 }
+type Wrap = (provider: ModelProvider) => ModelProvider;
 const pairs = new WeakMap<
   ModelProvider,
-  { readonly primary: ModelProvider; readonly previous: ModelProvider; readonly pair: Pair }
+  { readonly primary: ModelProvider; readonly previous: ModelProvider; readonly pair: Pair; readonly wrapChosen: Wrap }
 >();
 
 /** The model `provider` goes on with when its default is refused, if there is one. */
@@ -143,7 +151,9 @@ export function wrapEachDefault(
   return found === undefined
     ? carried(provider)
     : withUnnamedDefault(
-        pairDefaults(carried(found.primary), wrapEachDefault(found.previous, wrap), found.pair),
+        pairDefaults(carried(found.primary), wrapEachDefault(found.previous, wrap), found.pair, (chosen) =>
+          carried(found.wrapChosen(chosen)),
+        ),
         unnamedDefaultOf(provider),
       );
 }
@@ -152,16 +162,38 @@ export function wrapEachDefault(
  * `primary`, the default model, until the provider refuses it for this account: then the same request goes to `previous`,
  * and every later one goes there directly. An answer that has begun is never asked for again.
  */
-function pairDefaults(primary: ModelProvider, previous: ModelProvider, pair: Pair): ModelProvider {
-  const active = (): ModelProvider => (pair.inUse ? previous : primary);
+function pairDefaults(
+  primary: ModelProvider,
+  previous: ModelProvider,
+  pair: Pair,
+  wrapChosen: Wrap = (provider) => provider,
+): ModelProvider {
+  let wrapped: { readonly from: ModelProvider; readonly provider: ModelProvider } | undefined;
+  /** The second one of the two. */
+  const second = (): ModelProvider => {
+    const from = pair.chosen?.();
+    if (from === undefined) return previous;
+    if (wrapped?.from !== from) wrapped = { from, provider: wrapChosen(from) };
+    return wrapped.provider;
+  };
+  const found = async (): Promise<ModelProvider> => {
+    if (!pair.inUse && pair.choose !== undefined && !(await pair.choose()))
+      throw new ModelRefused(new Error("no other model to go on with"));
+    return second();
+  };
+  const active = (): ModelProvider => (pair.inUse ? second() : primary);
   const older: ModelProvider = {
     ...previous,
-    generate: (request) => previous.generate(requestFor(previous, pair.model, request)),
+    generate: async (request) => {
+      const provider = await found();
+      return await provider.generate(requestFor(provider, pair.model, request));
+    },
   };
   if (previous.stream !== undefined) {
-    const stream = previous.stream.bind(previous);
-    (older as { stream?: ModelProvider["stream"] }).stream = (request) =>
-      stream(requestFor(previous, pair.model, request));
+    (older as { stream?: ModelProvider["stream"] }).stream = async function* (request) {
+      const provider = await found();
+      yield* provider.stream!(requestFor(provider, pair.model, request));
+    };
   }
   const attempt = () => {
     let refused = false;
@@ -174,8 +206,8 @@ function pairDefaults(primary: ModelProvider, previous: ModelProvider, pair: Pai
     const answered = (): void => {
       if (!refused || pair.inUse) return;
       pair.inUse = true;
-      carryModelProviderDefaults(previous, both);
-      for (const listener of pair.listeners) listener({ model: pair.model, provider: previous });
+      carryModelProviderDefaults(second(), both);
+      for (const listener of pair.listeners) listener({ model: pair.model, provider: second() });
     };
     return { chain, answered };
   };
@@ -235,11 +267,11 @@ function pairDefaults(primary: ModelProvider, previous: ModelProvider, pair: Pai
   if (Object.hasOwn(primary, OMEGA_MODEL_PROVIDER_PHYSICAL_MAP)) {
     Object.defineProperty(both, OMEGA_MODEL_PROVIDER_PHYSICAL_MAP, {
       value: (map: (provider: ModelProvider) => ModelProvider) =>
-        pairDefaults(map(primary), map(previous), pair),
+        pairDefaults(map(primary), map(previous), pair, (chosen) => map(wrapChosen(chosen))),
     });
   }
   carryModelProviderDefaults(active(), both); // so the trace still tells which defaults and settings a request has
-  pairs.set(both, { primary, previous, pair });
+  pairs.set(both, { primary, previous, pair, wrapChosen });
   return withProviderCredential(both, providerCredential(primary));
 }
 
@@ -349,15 +381,19 @@ export function resolveSmallDefault(
 }
 
 /**
- * {@link resolveSmallDefault} for the Future AGI gateway, which lists the models as `openai/...`. A gateway at an address of
- * the person's own stays on the model of 1.9.0, unless the managed settings do not allow it.
+ * The model that the gateway began with (gateway-first-model.ts). Where it lists none of those: {@link resolveSmallDefault} for the
+ * Future AGI gateway, which lists the models as `openai/...`, and at an address of the person's own the model of 1.9.0, unless the
+ * managed settings do not allow it.
  */
 export function resolveGatewayDefault(
   env: NodeJS.ProcessEnv,
   notice: (line: string) => void,
   build: (model: string) => ModelProvider,
+  isChat = false,
 ): PreviousDefault {
   const address = env.OMEGA_MODEL_BASE_URL ?? "";
+  const first = gatewayBeginsWith(address, env, isChat);
+  if (first !== undefined) return { model: first, provider: build(first) };
   const model = GATEWAY_DEFAULT_IN_190;
   if (!isVendorAddress(address) && isAllowed("gateway", model, env))
     return { model, provider: build(model) };
@@ -503,8 +539,87 @@ async function resolveUnnamedStart(
   if (!before.ok) return resolved;
   const told = { key: vendor, vendor, label: profile.label, env, notice };
   if (because === "not allowed") isWithheldDefault(resolved.model, model, told); // says so once
+  if (because === "own address")
+    return { ...before, provider: withModelAtOwnAddress(before, resolved, options, told) };
   if (because !== "if refused") return before;
   return { ...resolved, provider: withPreviousDefault(resolved, before, told) };
+}
+
+/** {@link withModelOfOwnServer} for a chat. */
+function withModelAtOwnAddress(
+  before: Extract<ConnectBackendResolution, { ok: true }>,
+  now: Extract<ConnectBackendResolution, { ok: true }>,
+  options: ResolveConnectBackendOptions,
+  told: DefaultStart,
+): ModelProvider {
+  const { vendor } = options;
+  return withModelOfOwnServer(before, now, {
+    ...told,
+    vendor,
+    place: ownServerPlace(vendor, told.env),
+    listed: async () => await providerCredential(before.provider)?.models?.(),
+    build: async (model) => {
+      const built = await resolveConnectBackend({ ...options, model, onKeyInsteadOfSignIn: () => undefined }); // said by the first one
+      return built.ok ? built.provider : undefined;
+    },
+    remember: (model) => rememberInsteadOfDefault(vendor, now.model, model, told.env),
+  });
+}
+
+interface OwnServerStart extends DefaultStart {
+  readonly place: string;
+  /** The models that the server names, asked with the key that the requests carry. */
+  readonly listed: () => Promise<readonly string[] | undefined>;
+  readonly build: (model: string) => Promise<ModelProvider | undefined>;
+  readonly remember: (model: string) => void;
+  /** Says that there is no model to go on with, where nothing else does. */
+  readonly none?: (names: readonly string[]) => void;
+}
+
+/**
+ * The model that Omega has always asked for at an address of the person's own, until that server refuses it: then the same request goes to a
+ * model that the server names, or to the default of now where it names none (own-server-model.ts). What answers is remembered for this
+ * address, and only for this one.
+ */
+export function withModelOfOwnServer(
+  before: PreviousDefault,
+  now: PreviousDefault,
+  told: OwnServerStart,
+): ModelProvider {
+  let next: { readonly model: string; readonly provider?: ModelProvider } = { model: now.model };
+  let asked: Promise<boolean> | undefined;
+  const choose = async (): Promise<boolean> => {
+    const listed = await told.listed().catch(() => undefined);
+    const model = nextAtOwnServer(told.place, listed, before.model, now.model);
+    if (model === undefined || !isAllowed(told.vendor, model, told.env)) return false;
+    if (model === now.model) return true;
+    const provider = await told.build(model);
+    if (provider !== undefined) next = { model, provider };
+    return provider !== undefined;
+  };
+  return pairDefaults(before.provider, now.provider, {
+    get model() {
+      return next.model;
+    },
+    inUse: false,
+    choose: () =>
+      (asked ??= choose()
+        .catch(() => false)
+        .then((isFound) => {
+          asked = undefined; // the next message asks again: the server may have others by then
+          return isFound;
+        })),
+    chosen: () => next.provider,
+    onAllRefused: () => told.none?.(modelsAt(told.place).filter((id) => id !== before.model)),
+    listeners: [
+      ({ model }) => {
+        told.remember(model);
+        told.notice(
+          `Your model server has no ${before.model}. Omega uses ${model} there from now on. ${toChoose(told)}`,
+        );
+      },
+    ],
+  });
 }
 
 /**

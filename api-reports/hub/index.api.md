@@ -206,6 +206,7 @@ export interface HubEntryResult {
     readonly imports: string[];
     // (undocumented)
     readonly manifest: HubManifest | null;
+    readonly warnings?: readonly HubFinding[];
 }
 
 // @public (undocumented)
@@ -341,6 +342,7 @@ export interface HubValidateOptions {
     readonly hubDir?: string;
     // (undocumented)
     readonly ids?: readonly string[];
+    readonly published?: boolean;
     // (undocumented)
     readonly today?: string;
     // (undocumented)

@@ -201,7 +201,7 @@ export async function discoverPlatformAgentTools(options: PlatformAgentToolsOpti
   let uploadAttachments: ChatUploadAttachmentStore | undefined;
   let downloadAttachments: ChatUploadAttachmentStore | undefined;
   let browserProvider: PlatformBrowserProvider | undefined;
-  let browserProfile: PlatformBrowserProfile | undefined;
+  let browserProfile: PlatformBrowserProfile | undefined; let browserStartNote: (() => string | undefined) | undefined;
   try {
     const search = discoverWebSearch(searchEnv(options), options.fetchImpl);
     if (search.tool) tools.push(search.tool);
@@ -235,8 +235,10 @@ export async function discoverPlatformAgentTools(options: PlatformAgentToolsOpti
             bytes: file.bytes
           }))
           : undefined;
+        const denyRequestUrl = (await import("./chat/tool-rules-in-force.js")).pagesDenied(process.env);
         const browserOptions = {
           headless,
+          ...(denyRequestUrl === undefined ? {} : { denyRequestUrl }), // the company's rules about addresses, also for a click that leads there
           // A visible browser window is a human affordance, not permission to attach a full-page PNG
           // to every model step. Text/DOM remains the default in both modes; any browser tool can
           // still request pixels explicitly with includeScreenshot: true.
@@ -261,7 +263,8 @@ export async function discoverPlatformAgentTools(options: PlatformAgentToolsOpti
         const provider = mod.createOmegaPlaywrightBrowserToolsProvider({ ...browserOptions, ...(Object.hasOwn(options, "browserConfirmConsequential") && options.browserConfirmConsequential !== undefined ? { confirmConsequential: options.browserConfirmConsequential } : {}) });
         // `createBrowserToolsForProvider` only picks permissionController/permissionEnforcement, neither of
         // which the CLI passes — so this is byte-equivalent to the old single call.
-        const browserTools = mod.createBrowserToolsForProvider(provider, {});
+        const { tools: browserTools, note } = watchBrowserStart(mod.createBrowserToolsForProvider(provider, {}));
+        browserStartNote = note;
         browserProvider = provider;
         uploadAttachments = store;
         if (options.browserProfile !== undefined && cdpEndpoint === undefined) {
@@ -314,12 +317,12 @@ export async function discoverPlatformAgentTools(options: PlatformAgentToolsOpti
     ...(browserProvider !== undefined ? { browserProvider } : {}),
     ...(browserProfile !== undefined ? { browserProfile } : {}),
     ...(uploadAttachments !== undefined ? { uploadAttachments } : {}),
-    ...(downloadAttachments !== undefined ? { downloadAttachments } : {})
+    ...(downloadAttachments !== undefined ? { downloadAttachments } : {}), ...(browserStartNote !== undefined ? { browserStartNote } : {})
   };
 }
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { maskCaughtErrorText } from "./environment-variable-name.js";
+import { maskCaughtErrorText } from "./environment-variable-name.js"; import { watchBrowserStart } from "./browser-start-note.js";
 
 // Browser file uploads. Declared below (interfaces merge, imports are hoisted) so the line numbers the docs cite above
 // are unchanged. Uploads are on: the provider gets a resolver backed by this session's attachment store
@@ -347,6 +350,8 @@ export interface PlatformAgentTools {
   readonly uploadAttachments?: ChatUploadAttachmentStore;
   /** Bounded browser downloads held by the host when no workspace sink was supplied. */
   readonly downloadAttachments?: ChatUploadAttachmentStore;
+  /** Why the browser is unavailable now, when it was found but its last start failed: discovery cannot know that. */
+  readonly browserStartNote?: () => string | undefined;
 }
 
 /** The environment variables that turn browser file transfer features off. */

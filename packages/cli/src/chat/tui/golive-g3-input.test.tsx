@@ -105,11 +105,11 @@ describe("G3 real Ink input journeys", () => {
     ui.stdin.write("\r"); await settle();
     expect(ui.lastFrame()).toContain("step 2/6");
     ui.stdin.write("\r"); await settle();
-    expect(ui.lastFrame()).toContain("Paste an API key");
-    ui.stdin.write("2"); await settle();
+    expect(ui.lastFrame()).toContain("Something else");
+    ui.stdin.write("4"); await settle(600); // a digit waits for a moment: what follows would make it text
     expect(ui.lastFrame()).toContain("Enter saves · Esc back");
     ui.stdin.write("\x1b"); await settle(350);
-    expect(ui.lastFrame()).toContain("❯ Paste an API key");
+    expect(ui.lastFrame()).toContain("❯ API key");
     ui.stdin.write("\x1b"); await settle(350);
     expect(ui.lastFrame()).toContain("step 2/6");
     ui.stdin.write("S"); ui.stdin.write("\r"); await settle();
@@ -166,7 +166,7 @@ describe("G3 real Ink input journeys", () => {
     await vi.waitFor(() => expect(ui.lastFrame()).toContain("What should we do?"), { timeout: 20_000 });
     controller.setWorkflowMode?.("direct");
     burst(ui.stdin, "use the task tree: add a CONTRIBUTING file and review it"); ui.stdin.write("\r");
-    await vi.waitFor(() => expect(ui.lastFrame()).toContain("Omega wants to let helpers work on this"), { timeout: 30_000 });
+    await vi.waitFor(() => expect(ui.lastFrame()).toContain("Omega wants to let agents work on this"), { timeout: 30_000 });
     expect(model.calls).toEqual(["tool_search", "run_task_tree"]);
     expect(ui.frames.join("\n")).toContain("asks before it edits files");
     expect(ui.frames.join("\n")).not.toMatch(/plan \d+\/\d+/);

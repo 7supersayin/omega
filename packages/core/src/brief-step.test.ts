@@ -211,6 +211,104 @@ describe("a hint about such a call", () => {
   });
 });
 
+describe("a hint about commands", () => {
+  /** The last hint of a run in which each command ends with the exit code that it names. */
+  async function lastHint(commands: readonly string[], asText: boolean): Promise<string> {
+    const requests: (readonly Message[])[] = [];
+    const runtime = new OmegaRuntime({
+      maxTurns: 30,
+      toolSkill: new RuntimeToolSkill(),
+      providers: new ProviderRegistry().register({
+        id: "scripted",
+        supports: ["text"],
+        async generate({ messages }: { readonly messages: readonly Message[] }) {
+          requests.push([...messages]);
+          const command = commands[requests.length - 1];
+          if (command === undefined) return { content: "done" };
+          const id = `call-${requests.length}`;
+          return { content: "", toolCalls: [{ id, name: "shell", arguments: { command } }] };
+        },
+      }),
+      tools: new ToolRegistry().register({
+        name: "shell",
+        description: "shell",
+        inputSchema: { type: "object", properties: {} } as const,
+        async execute({ command }: JsonObject) {
+          const [code, end] = String(command).split("# ")[1]!.split(" ");
+          const exitCode = Number(code);
+          const timedOut = end === "late";
+          if (asText) return `exitCode=${exitCode}${timedOut ? " timedOut=true" : ""}\nprinted`;
+          return {
+            exitCode,
+            stdout: "printed",
+            timedOut,
+            ...(end === "stopped" ? { signal: "SIGTERM" } : {}),
+          };
+        },
+      }),
+    });
+    const agent = { id: "hint", name: "Hint", model: "scripted", instructions: "Do it." };
+    await runtime.run(
+      { ...agent, tools: ["shell"], sandbox: { mode: "none" } },
+      { input: "Run them." },
+    );
+    const texts = requests.at(-1)!.map(({ content }) => String(content));
+    return texts.findLast((text) => text.startsWith("[TOOL-SKILL]")) ?? "";
+  }
+
+  it.each([true, false])(
+    "names one that went well, not the last one (as a text: %s)",
+    async (asText) => {
+      const hint = await lastHint(
+        [0, 0, 0, 0, 0, 0, 6, 6, 6].map((code, at) => `build ${at} # ${code}`),
+        asText,
+      );
+      expect(hint).toContain("is RELIABLE");
+      expect(hint).toContain("over 6 calls");
+      expect(hint).toContain("build 5 # 0");
+    },
+  );
+
+  it.each([true, false])(
+    "does not call the tool one that fails when tests are red (as a text: %s)",
+    async (asText) => {
+      expect(
+        await lastHint(
+          Array.from({ length: 6 }, () => "npm test # 1"),
+          asText,
+        ),
+      ).toBe("");
+    },
+  );
+
+  it.each<[string, boolean]>([
+    ["late", true],
+    ["late", false],
+    ["stopped", false],
+  ])(
+    "learns nothing from a search that did not end by itself: %s (as a text: %s)",
+    async (end, asText) => {
+      const commands = Array.from({ length: 6 }, () => `grep word a.txt # 1 ${end}`);
+      expect(await lastHint(commands, asText)).toBe("");
+    },
+  );
+
+  it.each<[string, string | undefined]>([
+    ["grep word a.txt # 1", "grep word a.txt # 1"],
+    ["grep word a.txt # 2", undefined],
+    ["npm test | tail # 0", undefined],
+    ["npm test; echo done # 0", undefined],
+    ["npm ci && npm test # 0", "npm ci && npm test # 0"],
+  ])("learns from %j: %s", async (command, told) => {
+    const hint = await lastHint(
+      Array.from({ length: 6 }, () => command),
+      false,
+    );
+    if (told === undefined) expect(hint).toBe("");
+    else expect(hint).toContain(told);
+  });
+});
+
 describe("a request behind a long call that failed", () => {
   const write = (path: string): ToolCall => call("file_write", { content: long, path });
   const reads = [1, 2, 3].map((at) => call("file_read", { path: `${at}.txt` }));

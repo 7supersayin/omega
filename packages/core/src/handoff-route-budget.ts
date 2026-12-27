@@ -1,7 +1,7 @@
 import { restrictingField } from "./declared-field.js";
 import { ownField } from "./own-fields.js";
 import type { OmegaRuntimeRunOptions, RuntimeModelResponseHandler } from "./runtime.js";
-import { OmegaRunLimitExceededError } from "./runtime-middleware.js";
+import { OmegaRunLimitExceededError } from "./runtime-middleware.js"; import { limitIsReached } from "./reached-limit.js";
 import { OmegaSpendBudgetExceededError, ZERO_SPEND, accrueSpend, priceTokensUsd, type OmegaModelPrice } from "./spend-budget.js";
 import type { AgentSpec, HandoffRoutePolicy } from "./types.js";
 
@@ -172,10 +172,10 @@ export function applyHandoffRouteLimits<T extends OmegaRuntimeRunOptions>(
         }
         spent = accrueSpend(spent, ownField(response, "usage"), context.model, priceTable);
         if (spent.usd >= maxCostUsd) {
-          throw new OmegaSpendBudgetExceededError({
+          throw new OmegaSpendBudgetExceededError(limitIsReached({
             status: "block", dimension: "usd", limit: maxCostUsd, projected: spent.usd,
             reason: `The handoff route budget maxCostUsd of ${maxCostUsd} was reached (${spent.usd} spent).`
-          });
+          }));
         }
       }
       const calls = ownField(response, "toolCalls");

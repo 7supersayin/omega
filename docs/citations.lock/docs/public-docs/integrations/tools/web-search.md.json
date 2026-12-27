@@ -4,10 +4,10 @@
   "docs": {
     "docs/public-docs/integrations/tools/web-search.md": {
       "examples/docs/integrations/tools/it2/web-search/live/recording.ts:37-65": [{ "text": "export function recordingFetch(exchanges: RecordedExchange[]): SearchFetch {", "sha": "5e0a0acb0e18" }],
-      "packages/core/src/web-research.ts:1147-1254": [{ "text": "const WEB_SEARCH_INPUT_SCHEMA: JsonObject = {", "sha": "78aa36781835" }],
-      "packages/core/src/web-research.ts:1204-1215": [{ "text": "annotations: withBuiltInToolIdentity(\"web_search\", {", "sha": "9b2d6c412a10" }],
-      "packages/core/src/web-research.ts:1216-1252": [{ "text": "async execute(input: JsonObject, context?: ToolExecutionContext): Promise<JsonValue> {", "sha": "320a1fc5ee27" }],
-      "packages/core/src/web-research.ts:1225-1251": [{ "text": "try {", "sha": "91096c54d693" }],
+      "packages/core/src/web-research.ts:1152-1259": [{ "text": "const WEB_SEARCH_INPUT_SCHEMA: JsonObject = {", "sha": "78aa36781835" }],
+      "packages/core/src/web-research.ts:1209-1220": [{ "text": "annotations: withBuiltInToolIdentity(\"web_search\", {", "sha": "9b2d6c412a10" }],
+      "packages/core/src/web-research.ts:1221-1257": [{ "text": "async execute(input: JsonObject, context?: ToolExecutionContext): Promise<JsonValue> {", "sha": "320a1fc5ee27" }],
+      "packages/core/src/web-research.ts:1230-1256": [{ "text": "try {", "sha": "91096c54d693" }],
       "packages/core/src/web-research.ts:165-168": [{ "text": "export interface WebSearchPort {", "sha": "367a0d80cf36" }],
       "packages/core/src/web-research.ts:197-219": [{ "text": "export const WEB_REQUEST_TIMEOUT_MS = 15_000;", "sha": "0092d28765cf" }],
       "packages/core/src/web-research.ts:238-279": [{ "text": "export function createBraveSearchPort(options: {", "sha": "c29e29a13d67" }],

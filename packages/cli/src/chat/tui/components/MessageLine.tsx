@@ -1,22 +1,23 @@
+import { NOT_SAVED_NOW } from "../../session-saves.js";
 import { frameSigns } from "../../cell-width.js";
-import { memo, useMemo } from "react"; import { readInEveryWindow } from "../theme.js";
-import { Box, Text, Transform } from "ink";
+import { memo, useMemo } from "react"; import { readInEveryWindow, rolesOf, textOnCard } from "../theme.js"; import { EndRow } from "./EndRow.js";
+import { Box, Text } from "ink";
 import { summarizeToolProgressGroup } from "../tool-progress.js";
 import type { TuiMessage, WithTheme } from "../types.js";
 import { Markdown } from "./Markdown.js";
-import { osc8Link, looksLikeDiff, summarizeDiff, diffFileStateLabel, prepareToolDiff, type DiffSummary, type DiffAnnotatedLine } from "../markdown-format.js";
-import { DiffLines } from "./DiffView.js"; import { CARD_SIDES, changedFiles, diffRows, stateColor } from "../diff-rows.js";
-import { drawsNothing, screenFailure, screenNotice, screenToolDetail, screenToolLine, screenToolName, screenToolOutcome, type ScreenToolLine } from "../plain-screen.js";
-import { deriveTuiToolState, isRefusedLookup } from "../tool-result-status.js";
+import { osc8Link, looksLikeDiff, summarizeDiff, diffFileStateLabel, prepareToolDiff, type DiffSummary, type DiffAnnotatedLine, type DiffFileState, type DiffFileSummary } from "../markdown-format.js";
+import { DiffLines } from "./DiffView.js"; import { CARD_SIDES, changedFiles, comparedInWords, diffRows, isWholeFile, plainRows, stateColor, type DiffRow } from "../diff-rows.js"; import { BETWEEN_PLACES, ChangedLine, Counts } from "./ChangedLine.js"; import { plural } from "../step-words.js";
+import { drawsNothing, oldFailure, screenFailure, screenToolDetail, screenToolLine, screenToolName, screenToolOutcome, type ScreenToolLine } from "../plain-screen.js";
+import { deriveTuiToolState, isRefusedLookup } from "../tool-result-status.js"; import { cardState } from "../step-words.js";
 import { statusToolCardDetail } from "../../status-tool-card-summary.js";
 import { toolCardBody, isOmegaWireEnvelope, formatToolOutput } from "../tool-card-body.js";
 import { commandDiffTints, isFileChangeDiffTool } from "../tool-diff-evidence.js";
-import { ReceiptBlock } from "./ReceiptBlock.js"; import { MARKED } from "./choice-hint.js"; import { heardAsAnswer, pageColumns, unmarked, withoutLooseSpace, withoutMark } from "../page.js";
+import { noticeHasSurface, SystemNotice } from "./SystemNotice.js"; import { TroubleBlock } from "./surface/TroubleBlock.js"; import { troubleOf } from "../notice-words.js"; import { heardAsAnswer, inRows, insideMargins, pageColumns, unmarked, withoutMark, wordMargins } from "../page.js"; import { InWords } from "./surface/place.js"; import { OmegaPart } from "./surface/OmegaRow.js"; import { YouBlock } from "./surface/YouBlock.js"; import { beginsWithBlock, timeSaid } from "../who-speaks.js";
 import { sanitizeExternalTerminalText } from "../../terminal-text-sanitizer.js";
 import type { JsonObject } from "@omega/core";
 import { ORCHESTRATION_NETWORK_DISABLED_MESSAGE, ORCHESTRATION_OUTCOME_TOOL_NAME } from "../../orchestration-script-outcome.js";
 import { bidiVisualText } from "../bidi.js";
-import { fileFinder, withFiles, type FindFile } from "../answer-files.js";
+import { fileFinder, linkNow, withFiles, type FindFile } from "../answer-files.js"; import { missingOnlyAtTheEnd, useTurnsOver } from "../turns-over.js";
 
 /** What a step printed stands under its line. */
 const OUTPUT_INDENT = 2;
@@ -105,7 +106,7 @@ function diffKindColor(theme: WithTheme["theme"], kind: DiffAnnotatedLine["kind"
  * kind color. Hunk rows span the gutter (a quiet location separator); content rows show their numbers. This
  * is the Codex-style body — no `--- a/`, `+++ b/`, `index …` noise (dropped by `prepareToolDiff`).
  */
-function ToolDiffRow({ theme, row, gutterWidth }: WithTheme & { readonly row: DiffAnnotatedLine; readonly gutterWidth: number }) {
+function ToolDiffRow({ theme, row, gutterWidth, width, file, state }: WithTheme & { readonly row: DiffAnnotatedLine; readonly gutterWidth: number; readonly width: number; readonly file: string | undefined; readonly state: DiffFileState | undefined }) {
   // S5 — a multi-file boundary: a compact `── path` separator (bold muted), no line-number gutter.
   if (row.kind === "file") {
     return (
@@ -114,26 +115,26 @@ function ToolDiffRow({ theme, row, gutterWidth }: WithTheme & { readonly row: Di
       </Box>
     );
   }
-  const num = (n: number | undefined): string => (n === undefined ? "" : String(n)).padStart(gutterWidth);
-  const isContent = row.kind === "add" || row.kind === "del" || row.kind === "context";
-  const side = frameSigns("│");
-  const gutter = isContent ? `${num(row.oldNo)} ${num(row.newNo)} ${side} ` : `${" ".repeat(gutterWidth)} ${" ".repeat(gutterWidth)} ${side} `;
-  const hasSign = (row.kind === "add" || row.kind === "del") && row.text.length > 0;
   return (
     <Box paddingLeft={OUTPUT_INDENT}>
-      <Text wrap="truncate-end">
-        <Text color={theme.dim}>{gutter}</Text>
-        {hasSign ? (
-          <>
-            <Text color={diffKindColor(theme, row.kind)} bold>{row.text[0]}</Text>
-            <Text color={diffKindColor(theme, row.kind)}>{row.text.slice(1)}</Text>
-          </>
-        ) : (
-          <Text color={diffKindColor(theme, row.kind)} bold={row.kind === "hunk"}>{row.text.length > 0 ? row.text : " "}</Text>
-        )}
-      </Text>
+      <ChangedLine
+        theme={theme}
+        kind={row.kind}
+        number={String(row.newNo ?? row.oldNo ?? "").padStart(gutterWidth)}
+        text={row.kind === "hunk" ? BETWEEN_PLACES : row.text.replaceAll("\t", "  ")}
+        width={width}
+        isWholeFile={isWholeFile(state)}
+        file={file}
+      />
     </Box>
   );
+}
+
+/** The file that the next row belongs to: the one named last above it. */
+function fileOfRow(above: readonly DiffAnnotatedLine[], files: readonly DiffFileSummary[]): { readonly file: string | undefined; readonly state: DiffFileState | undefined } {
+  const named = above.filter(({ kind }) => kind === "file").at(-1)?.text;
+  const file = named === undefined ? files[0] : files.find(({ path }) => path === named);
+  return { file: named ?? file?.path, state: file?.state };
 }
 
 export interface MessageLineProps extends WithTheme {
@@ -152,6 +153,12 @@ export interface MessageLineProps extends WithTheme {
   readonly saysWho?: boolean;
   /** The first row of the chat, right behind the header that names Omega and the folder. */
   readonly underHeader?: boolean;
+  /** Omega begins to speak with it: its name stands above. */
+  readonly beginsOmega?: boolean;
+  /** The window has few rows: no empty ones inside what the person said. */
+  readonly isLow?: boolean;
+  /** The row before it is an answer: how the turn ended stands directly under that. */
+  readonly underAnswer?: boolean;
 }
 
 /**
@@ -234,11 +241,11 @@ function statusToolBoardTitle(name: string): string {
 
 /** One call as one line without a box: what it does, how it ended, how long it took. */
 function ToolLine({ theme, tool, line }: WithTheme & { readonly tool: NonNullable<TuiMessage["tool"]>; readonly line: ScreenToolLine }) {
-  const failed = tool.state === "failed";
+  const state = cardState(tool), failed = state === "failed";
   return (
     <Box>
       <Text wrap="wrap">
-        <Text color={failed ? theme.danger : theme.success} bold>{failed ? "✗ " : "✓ "}</Text>
+        <Text color={failed ? theme.danger : state === "unclear" ? theme.warn : theme.success} bold>{failed ? "✗ " : state === "unclear" ? "· " : "✓ "}</Text>
         <Text color={theme.accent} bold>{screenToolName(tool.name)}</Text>
         {line.detail !== undefined ? <Text color={readInEveryWindow(theme.muted)}>{` · ${line.detail}`}</Text> : null}
         {line.outcome !== undefined ? <Text color={failed ? theme.danger : theme.muted}>{` · ${line.outcome}`}</Text> : null}
@@ -253,9 +260,9 @@ function ToolLine({ theme, tool, line }: WithTheme & { readonly tool: NonNullabl
 /** In a chat that works on another computer no file is looked up; web addresses are links there, too. */
 const NO_FILES: FindFile = () => undefined;
 
-/** A finished answer: the files that it names are looked up once, and again when it is drawn anew. */
+/** A finished answer: the files that it names are looked up once, and again when it is drawn anew; for one with a picture also when a turn ends. */
 function Answer({ theme, text, columns, wholeCode }: WithTheme & { readonly text: string; readonly columns: number | undefined; readonly wholeCode: boolean }) {
-  const files = useMemo(() => fileFinder() ?? NO_FILES, [text]);
+  const over = useTurnsOver(text.includes("![")); const files = useMemo(() => missingOnlyAtTheEnd(fileFinder() ?? NO_FILES), [text, over]);
   return <Markdown theme={theme} text={text} files={files} wholeCode={wholeCode} {...(columns !== undefined ? { columns } : {})} />;
 }
 
@@ -273,26 +280,79 @@ function rowWords(line: string, find: FindFile | undefined) {
   return withFiles(line, find).map(({ text, href }) => href === undefined ? text : osc8Link(text, href)).join("");
 }
 
-function RunRow({ theme, message }: WithTheme & { readonly message: TuiMessage }) {
-  const find = useMemo(() => finderOfRow(message.files), [message]);
-  const mark = message.id.startsWith("run-closed-") ? /^[✓✗!■–]/u.exec(message.text)?.[0] ?? "" : "";
-  const color = mark === "✓" ? theme.success : mark === "✗" ? theme.danger : mark === "!" || mark === "■" ? theme.warn : theme.muted;
-  const [first = "", ...more] = message.text.slice(mark.length).split("\n");
+/** The changed lines without those around them; a quiet row where others lie between two. */
+function onlyChanged(rows: readonly DiffRow[]): readonly DiffRow[] {
+  const kept: DiffRow[] = [];
+  let isApart = false;
+  for (const row of rows) {
+    if (row.kind !== "add" && row.kind !== "del") isApart = kept.length > 0;
+    else {
+      if (isApart) kept.push({ kind: "hunk", numbers: "", text: BETWEEN_PLACES });
+      isApart = false;
+      kept.push(row);
+    }
+  }
+  return kept;
+}
+
+/** What a message changed, under the row that closes it: the lines of a few files, or the names of many, and never more rows than `most`. */
+function ChangesInChat({ theme, changes, columns }: WithTheme & { readonly changes: NonNullable<TuiMessage["changes"]>; readonly columns: number }) {
+  const { most } = changes;
+  const width = Math.max(20, columns);
+  const files = changes.files.filter(({ added, removed }) => added + removed > 0);
+  const withLines = files.length > 0 && files.every(({ diff }) => diff !== undefined);
+  const nameWidth = Math.max(0, ...files.map(({ name }) => name.length));
+  const rows = files.flatMap((file) => {
+    const head = files.length === 1 ? [] : [
+      <Text key={file.name} wrap="truncate-end" color={readInEveryWindow(theme.muted)}>{withLines ? file.name : file.name.padEnd(nameWidth)}{"  "}<Counts theme={theme} {...file} /></Text>
+    ];
+    const lines = withLines ? onlyChanged(diffRows(changedFiles(file.diff!), width, file.hasNumbers === false)) : [];
+    return [...head, ...lines.map((row, index) => <DiffLines key={`${file.name} ${index}`} theme={theme} rows={[row]} width={width} indent={0} file={file.name} />)];
+  });
+  // What does not fit is begun only: a long change must not push the answer away.
+  const shown = rows.length > most ? rows.slice(0, Math.floor(most / 2)) : rows;
+  const more = rows.length - shown.length;
   return (
-    <Box flexDirection="column" marginTop={message.id.startsWith("run-time-") ? 0 : 1}>
-      <Text wrap="truncate-end" color={readInEveryWindow(theme.muted)}>
-        <Text color={color} bold>{mark}</Text>
-        {rowWords(first, find)}
-      </Text>
-      {more.map((line, index) => <Text key={index} wrap="truncate-end" color={readInEveryWindow(theme.muted)}>{line === "" ? " " : rowWords(line, find)}</Text>)}
+    <Box flexDirection="column">
+      {shown}
+      {more === 0 ? null : <Text wrap="truncate-end" color={readInEveryWindow(theme.muted)}>{`${plural(more, withLines ? "more row" : "more file")} · Down, then "Files of this chat"`}</Text>}
     </Box>
   );
 }
 
-/**
- * One transcript entry. What the person said carries the mark and stands a little stronger; Omega's words are plain text at the same left
- * edge, with nothing in front of a line, so that they can be copied; everything beside them is dim.
- */
+function RunRow({ theme, message, columns, isFirst, isLow }: WithTheme & { readonly message: TuiMessage; readonly columns: number; /** The name of Omega stands right above. */ readonly isFirst: boolean; /** A window of few rows has none for the changed lines: they would push the answer out at the top. */ readonly isLow: boolean }) {
+  const find = useMemo(() => finderOfRow(message.files), [message]);
+  return (
+    <Box flexDirection="column" marginTop={isFirst || message.id.startsWith("run-time-") ? 0 : 1}>
+      <EndRow theme={theme} text={message.text} draw={(words) => rowWords(words, find)}>
+        {message.changes === undefined || isLow ? null : <ChangesInChat theme={theme} changes={message.changes} columns={columns} />}
+      </EndRow>
+    </Box>
+  );
+}
+
+/** What `/diff` found, whole: each file with its counts over its lines. */
+function WholeDiff({ theme, diff, label, columns, isFirst }: WithTheme & { readonly diff: string; readonly label: string; readonly columns: number; /** The name of Omega stands above it, or beside its first row. */ readonly isFirst: boolean }) {
+  const files = changedFiles(diff);
+  const width = Math.max(20, columns);
+  return (
+    <Box flexDirection="column" marginTop={isFirst ? 0 : 1}>
+      <Text bold wrap="truncate-end" color={textOnCard(theme)}>{`Changed${comparedInWords(label)}: ${plural(files.length, "file")}`}</Text>
+      {files.map((file, index) => (
+        <Box key={index} flexDirection="column" marginTop={1}>
+          <Text wrap="truncate-end">
+            <Text color={theme.accent} bold>{file.oldPath === undefined ? file.path : `${file.oldPath} → ${file.path}`}</Text>
+            {"  "}
+            <Counts theme={theme} {...file} />
+            {file.state === "edited" ? null : <Text color={stateColor(theme, file.state)}>{`  ${diffFileStateLabel(file.state).verb.toLowerCase()}`}</Text>}
+          </Text>
+          <DiffLines theme={theme} rows={plainRows(diffRows([file], width))} width={width} indent={0} />
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
 /** Per-file diff summary (ST10/ST11): each file's STATE + path (+ rename arrow) + line counts, plus a
  * total line for multi-file diffs — the headline diff affordance mined from Codex/Hermes. */
 function DiffSummaryHeader({ theme, summary }: WithTheme & { readonly summary: DiffSummary }) {
@@ -351,20 +411,52 @@ export function messageHasReference(text: string): boolean {
   return false;
 }
 
-export const MessageLine = memo(function MessageLine({ theme, message: given, outputMax = TOOL_OUTPUT_MAX, columns, plain = false, fullscreen = false, progressGrouping = true, saysWho = false, underHeader = false }: MessageLineProps) {
-  const message = useMemo(() => unmarked(given), [given]);
-  if (message.role === "user") {
-    return (
-      <Box marginTop={1} {...(columns !== undefined ? { width: pageColumns(columns) } : {})}>
-        <Box flexShrink={0}><Text color={theme.accent} bold>{MARKED}</Text></Box>
-        <Transform transform={withoutLooseSpace}><Text color={theme.userPrefix} bold>{saysWho ? "You: " : ""}{bidiVisualText(message.text)}</Text></Transform>
-      </Box>
-    );
-  }
+/** Steps, thoughts, code and tables stand one empty row below the name; a sentence directly under it. The other rows bring their own empty row. */
+const needsRowBelowName = (message: TuiMessage): boolean =>
+  message.role === "assistant" ? (message.reasoning ?? "") !== "" || beginsWithBlock(message.text)
+    : message.role === "tool" && (message.toolGroup !== undefined || message.tool === undefined || screenToolLine(message.tool) !== undefined);
 
+/**
+ * One transcript entry. What the person said is a block of its own, with their name; the first thing of Omega after it has the name of
+ * Omega above. Omega's words are plain text between the margins, with no sign in front of a line, so that they can be copied; everything
+ * beside them is quiet.
+ */
+export const MessageLine = memo(function MessageLine({ message: given, columns, beginsOmega = false, isLow = false, ...rest }: MessageLineProps) {
+  const message = useMemo(() => unmarked(given), [given]);
+  const saysWho = rest.saysWho === true;
+  if (message.role === "user") return (
+    <Box marginTop={1} flexDirection="column">
+      <YouBlock theme={rest.theme} columns={columns} text={message.text} time={timeSaid(message.at)} isLow={isLow} saysWho={saysWho} />
+    </Box>
+  );
+  // A chat that is read aloud says the name in words before every answer.
+  const hasName = beginsOmega && !saysWho;
+  const isOnSurface = hasName && (message.role === "system" ? noticeHasSurface(message, (rest.outputMax ?? TOOL_OUTPUT_MAX) > TOOL_OUTPUT_MAX) : message.role === "assistant" && /^\s*(?:```|~~~)/u.test(message.text) && (message.reasoning ?? "") === "");
+  const width = columns === undefined ? {} : { columns: insideMargins(columns) };
+  const body = <MessageBody {...rest} message={message} {...width} underName={hasName} isLow={isLow} />;
+  if (columns === undefined && !hasName) return body;
+  return (
+    <Box flexDirection="column" {...(columns === undefined ? {} : { width: columns })} {...wordMargins(columns)}>
+      <InWords columns={columns ?? 80}>
+        {hasName ? <Box marginTop={1} flexDirection="column"><OmegaPart theme={rest.theme} isApart={isOnSurface || needsRowBelowName(message)} wordsAt={isOnSurface && !isLow && rolesOf(rest.theme).hasSurfaces ? 1 : 0}>{body}</OmegaPart></Box> : body}
+      </InWords>
+    </Box>
+  );
+});
+
+/** Everything but the person's words, in the `columns` between the margins. */
+function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, plain = false, fullscreen = false, progressGrouping = true, saysWho = false, underHeader = false, underAnswer = false, underName = false, isLow = false }: MessageLineProps & { readonly underName?: boolean }) {
   if (message.role === "assistant") {
+    const old = outputMax > TOOL_OUTPUT_MAX || plain ? undefined : oldFailure(message);
+    if (old !== undefined)
+      return (
+        <Box flexDirection="column">
+          <Box marginTop={1} flexDirection="column"><TroubleBlock theme={theme} {...troubleOf(message, old.failure)} isLow={isLow} /></Box>
+          {old.rest === "" ? null : <Box flexDirection="column" marginTop={1}><Answer theme={theme} text={old.rest} columns={columns} wholeCode={!fullscreen} /></Box>}
+        </Box>
+      );
     return (
-      <Box flexDirection="column" marginTop={1}>
+      <Box flexDirection="column" marginTop={underName ? 0 : 1}>
         {saysWho ? <Text color={theme.text}>Omega:</Text> : null}
         {message.reasoning !== undefined && message.reasoning.length > 0 ? (
           <ThoughtRow
@@ -394,7 +486,7 @@ export const MessageLine = memo(function MessageLine({ theme, message: given, ou
       return (
         <Box flexDirection="column">
           {group.map((tool, index) => (
-            <MessageLine
+            <MessageBody
               key={`${message.id}-${index}`}
               theme={theme}
               outputMax={outputMax}
@@ -446,14 +538,14 @@ export const MessageLine = memo(function MessageLine({ theme, message: given, ou
 
   if (message.role === "tool" && message.tool !== undefined) {
     // A step that has something to read: its line (how it ended, what it was, for how long), and what it printed under it.
-    const failed = message.tool.state === "failed";
+    const state = cardState(message.tool), failed = state === "failed";
     // A refused lookup (session_search / recall: query too broad or empty) is a settled call, not an error:
     // it takes a neutral glyph and colour, neither the red failure state nor the green success tick.
     const receiptObject = !failed && message.tool.raw !== undefined ? parseReceiptObject(message.tool.raw) : undefined;
     const refused = receiptObject !== undefined && isRefusedLookup(message.tool.name, receiptObject);
     // A refusal card: the cause and the next step as plain text that wraps at the view width, the code small.
     const refusal = refused ? refusalCardFields(receiptObject) : undefined;
-    const statusColor = failed ? theme.danger : refused ? theme.warn : theme.success;
+    const statusColor = failed ? theme.danger : refused || state === "unclear" ? theme.warn : theme.success;
     const verboseCard = outputMax > TOOL_OUTPUT_MAX;
     const line = verboseCard || refused ? undefined : screenToolLine(message.tool);
     if (line !== undefined) return <ToolLine theme={theme} tool={message.tool} line={line} />;
@@ -473,7 +565,8 @@ export const MessageLine = memo(function MessageLine({ theme, message: given, ou
       : "";
     const diffSummary = asDiff ? (message.tool.diffSummary ?? summarizeDiff(fullDiffOutput)) : undefined;
     const diff = asDiff ? prepareToolDiff(fullDiffOutput, outputMax) : undefined;
-    const allRows = asDiff && message.tool.shownWhole === true ? diffRows(changedFiles(fullDiffOutput), (columns ?? 80) - CARD_SIDES) : undefined;
+    const diffWidth = Math.max(20, (columns ?? 80) - CARD_SIDES);
+    if (asDiff && message.tool.shownWhole === true) return <WholeDiff theme={theme} diff={fullDiffOutput} label={message.tool.detail ?? ""} columns={columns ?? 80} isFirst={underName} />;
     // WOW-1 — the card body is the RESULT, never Omega's own wire envelope. A JSON-shaped output is
     // reduced to the thing the reader asked for (file text · stdout · a listing · the short summary);
     // plain text, diffs, and status boards are untouched. `/verbose` (outputMax raised) keeps the raw
@@ -516,7 +609,7 @@ export const MessageLine = memo(function MessageLine({ theme, message: given, ou
           {/* One text layout wraps the header as prose. Sibling flex items independently measured
               the long nested-member objective and expanded Static cards beyond the terminal. */}
           <Text wrap="wrap">
-            <Text color={statusColor} bold>{failed ? "✗ " : refused ? "· " : "✓ "}</Text>
+            <Text color={statusColor} bold>{failed ? "✗ " : refused || state === "unclear" ? "· " : "✓ "}</Text>
             <Text color={theme.accent} bold>{screenToolName(message.tool.name)}</Text>
             {message.tool.detail !== undefined && message.tool.detail.length > 0 ? (
               <Text color={readInEveryWindow(theme.muted)}>{` · ${message.tool.detail}`}</Text>
@@ -540,10 +633,11 @@ export const MessageLine = memo(function MessageLine({ theme, message: given, ou
           ) : diff !== undefined && diffSummary !== undefined ? (
             <>
               <DiffSummaryHeader theme={theme} summary={diffSummary} />
-              {allRows !== undefined ? <DiffLines theme={theme} rows={allRows} indent={OUTPUT_INDENT} /> : diff.rows.map((row, j) => (
-                <ToolDiffRow key={j} theme={theme} row={row} gutterWidth={diff.gutterWidth} />
-              ))}
-              {allRows !== undefined ? null : message.tool.diffTruncated === true ? (
+              {diff.rows.map((row, j) =>
+                row.kind === "hunk" && (j === 0 || diff.rows[j - 1]!.kind === "file") ? null
+                  : <ToolDiffRow key={j} theme={theme} row={row} gutterWidth={diff.gutterWidth} width={diffWidth} {...fileOfRow(diff.rows.slice(0, j), diffSummary.files)} />
+              )}
+              {message.tool.diffTruncated === true ? (
                 <Box paddingLeft={OUTPUT_INDENT}>
                   <Text color={theme.dim}>
                     {`showing first ${diff.rows.length} of ${message.tool.diffTotalLines ?? (diff.rows.length + diff.omitted)} lines (preview truncated; totals reflect full diff)`}
@@ -597,18 +691,38 @@ export const MessageLine = memo(function MessageLine({ theme, message: given, ou
   }
 
   if (message.answerLinks) {
-    return <Box flexDirection="column">{message.answerLinks.map(({ label, href, filePath }, i) => (
-      <Text key={label}>{i + 1}. {label} · {href === undefined ? filePath : <Text underline color={theme.accent}>{osc8Link("Open", href)}</Text>} · /links copy {i + 1}</Text>
-    ))}</Box>;
+    return <Box flexDirection="column">{message.answerLinks.map((link, i) => {
+      const { text, href } = linkNow(link);
+      return <Text key={link.label}>{i + 1}. {link.label} · {href === undefined ? text : <Text underline color={theme.accent}>{osc8Link(text, href)}</Text>} · /links copy {i + 1}</Text>;
+    })}</Box>;
   }
 
-  if (message.id.startsWith("run-")) return <RunRow theme={theme} message={message} />;
+  if (message.id.startsWith("run-")) return <RunRow theme={theme} message={message} columns={columns ?? 80} isFirst={underName} isLow={isLow} />;
 
-  // What Omega does without asking: the second line of the header, right under the folder. Anywhere else it stands alone, and says who.
-  if (message.id.startsWith("start-safety-") && outputMax <= TOOL_OUTPUT_MAX)
+  // Sentences that the start has said already are drawn as sentences: `--a-flag is not in force: it takes ...` is no table.
+  if (message.id.startsWith("before-chat-") && outputMax <= TOOL_OUTPUT_MAX)
     return (
+      <Box marginTop={1} {...(columns !== undefined ? { width: pageColumns(columns) } : {})}>
+        <Text color={readInEveryWindow(theme.muted)} wrap="wrap">{message.text}</Text>
+      </Box>
+    );
+
+  // What Omega does without asking: the second line of the header, right under the folder. Between a question and its answer it would be in
+  // the way, and the rows at the bottom say it at every moment; only what they do not say stands there.
+  if (message.id.startsWith("start-safety-") && outputMax <= TOOL_OUTPUT_MAX) {
+    const text = underHeader ? message.text : unsaidSafety(message.text);
+    return text === "" ? null : (
       <Box marginTop={underHeader ? 0 : 1} {...(columns !== undefined ? { width: pageColumns(columns) } : {})}>
-        <Text color={readInEveryWindow(theme.muted)} wrap="wrap">{underHeader ? message.text : message.text.replace(/^It /u, "Omega ")}</Text>
+        <Text color={readInEveryWindow(theme.muted)} wrap="wrap">{columns === undefined ? text : inRows(text, pageColumns(columns))}</Text>
+      </Box>
+    );
+  }
+
+  // The one notice of the engine that has a colour: what is said from now on is in no file.
+  if (message.id.startsWith("sys-chat-saves-") && message.text.startsWith(NOT_SAVED_NOW) && outputMax <= TOOL_OUTPUT_MAX)
+    return (
+      <Box marginTop={1} {...(columns !== undefined ? { width: pageColumns(columns) } : {})}>
+        <Text color={readInEveryWindow(theme.warn)} wrap="wrap">{message.text}</Text>
       </Box>
     );
 
@@ -618,8 +732,16 @@ export const MessageLine = memo(function MessageLine({ theme, message: given, ou
   // `<Text wrap="wrap">` here let Ink re-wrap already-aligned receipts to column 2 and cut JSON
   // mid-key (OMEGA-QA-001 / OMEGA-QA-009 / OMEGA-QA-010).
   if (outputMax <= TOOL_OUTPUT_MAX && drawsNothing(message)) return null;
-  return <ReceiptBlock theme={theme} text={screenNotice(message, outputMax > TOOL_OUTPUT_MAX)} {...(columns !== undefined ? { columns } : {})} {...(fullscreen ? { fullscreen: true } : {})} />;
-});
+  return <SystemNotice theme={theme} message={message} columns={columns} isVerbose={outputMax > TOOL_OUTPUT_MAX} fullscreen={fullscreen} underName={underName} isLow={isLow} saysWho={saysWho} />;
+}
+
+/** Whether the ordinary view shows no row at all for a message, so that the name of Omega waits for the next one. */
+export const hasNoRow = (message: TuiMessage): boolean =>
+  drawsNothing(message) || (message.id.startsWith("start-safety-") && unsaidSafety(message.text) === "");
+
+/** The sentences of the safety line (start-safety-line.ts) that the rows at the bottom do not say. */
+const unsaidSafety = (line: string): string =>
+  line.split(/(?<=[a-z]\.) (?=\S)/u).filter((sentence) => / outside this folder\.$| not used until you trust this folder: /u.test(sentence)).join(" ");
 
 // sbqc2: the advice under "Ran and was stopped: network is off" is the next step, so it wraps between words.
 const isNetworkOffAdvice = (line: string): boolean => line === ORCHESTRATION_NETWORK_DISABLED_MESSAGE;

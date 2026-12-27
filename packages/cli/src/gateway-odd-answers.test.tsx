@@ -45,7 +45,7 @@ const page: typeof fetch = async () =>
     headers: { "content-type": "text/html" },
   });
 const credits = (body: unknown) =>
-  fetchGatewayCredits({ gatewayUrl: URL_, accessToken: "k", fetchImpl: answering(body) });
+  fetchGatewayCredits({ gatewayUrl: URL_, env: {}, accessToken: "k", fetchImpl: answering(body) });
 
 function without(record: Record<string, unknown>, field: string): Record<string, unknown> {
   return Object.fromEntries(Object.entries(record).filter(([key]) => key !== field));
@@ -201,7 +201,7 @@ describe("the credit card with an odd answer of the gateway", () => {
   );
 
   it("a page in the place of the answer", async () => {
-    await expect(fetchGatewayCredits({ gatewayUrl: URL_, fetchImpl: page })).rejects.toThrow(
+    await expect(fetchGatewayCredits({ gatewayUrl: URL_, env: {}, fetchImpl: page })).rejects.toThrow(
       UNREADABLE,
     );
   });
@@ -225,9 +225,9 @@ describe("the lists of models and tools with odd answers", () => {
     description: "Finds issues",
   };
   const models = (rows: unknown) =>
-    fetchGatewayModels({ gatewayUrl: URL_, fetchImpl: answering({ data: rows }) });
+    fetchGatewayModels({ gatewayUrl: URL_, env: {}, fetchImpl: answering({ data: rows }) });
   const tools = (rows: unknown) =>
-    searchGatewayTools({ gatewayUrl: URL_, fetchImpl: answering({ tools: rows, total: "many" }) });
+    searchGatewayTools({ gatewayUrl: URL_, env: {}, fetchImpl: answering({ tools: rows, total: "many" }) });
 
   it("keep what was sent well", async () => {
     expect(await models([MODEL])).toEqual([MODEL]);
@@ -287,8 +287,8 @@ describe("the lists of models and tools with odd answers", () => {
   });
 
   it.each([null, {}, "words", 7])("no list at all: %j", async (body) => {
-    expect(await fetchGatewayModels({ gatewayUrl: URL_, fetchImpl: answering(body) })).toEqual([]);
-    expect(await searchGatewayTools({ gatewayUrl: URL_, fetchImpl: answering(body) })).toEqual({
+    expect(await fetchGatewayModels({ gatewayUrl: URL_, env: {}, fetchImpl: answering(body) })).toEqual([]);
+    expect(await searchGatewayTools({ gatewayUrl: URL_, env: {}, fetchImpl: answering(body) })).toEqual({
       total: 0,
       matched: 0,
       tools: [],

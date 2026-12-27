@@ -19,7 +19,7 @@
 /* Placeholder rows while the list is read: a loaded row's box and lines, with a bar in each line. */
 .evaluator-skeleton .preset-row, .evaluator-skeleton .preset-row:hover { cursor: default; background: none; }
 .evaluator-skeleton-bar {
-  display: inline-block; width: 120px; color: transparent; border-radius: 4px;
+  display: inline-block; width: 120px; color: transparent; border-radius: 0;
   background: linear-gradient(var(--surface-2), var(--surface-2)) 0 50% / 100% 0.8em no-repeat;
 }
 .evaluator-skeleton .preset-row-detail .evaluator-skeleton-bar { width: 96px; }

@@ -10,7 +10,7 @@ import { useConnection } from "../connection/ConnectionProvider.js";
 import { stopRefusalOf } from "../deployment/stop-state.js";
 import { toolProblemsOf, type JsonRecord } from "../calls/tool-decision.js";
 import type { Json } from "../state/json-patch.js";
-import { markDecidedHere, unmarkDecidedHere } from "./decided-here.js";
+import { saidAnswered, markDecidedHere, unmarkDecidedHere } from "./decided-here.js";
 import { resumeRequestFor, type LangGraphCommandInput } from "./command-input.js";
 import { answerProblemsOf, decidedFrom, problemText } from "./decision-words.js";
 
@@ -78,7 +78,7 @@ export function useDecide(interrupt: StudioInterrupt, onDecided: () => void): De
     setBusy(true); setProblem(undefined); setProblems(new Map());
     setSent(true); markDecidedHere([interrupt.id]);
     connection.call((api) => api.resume(interrupt.runId, resumeRequestFor(interrupt, answer, command), { background: true })).then(
-      () => { setResumed(true); onDecided(); },
+      () => { saidAnswered(interrupt.runId); setResumed(true); onDecided(); },
       (error: unknown) => { unmarkDecidedHere([interrupt.id]); setSent(false); setProblem(notTakenWords(error)); }
     ).finally(() => setBusy(false));
   }, [busy, connection, interrupt, onDecided]);

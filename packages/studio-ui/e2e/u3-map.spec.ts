@@ -131,7 +131,7 @@ describe.each(e2eEngines())("U3 the map in %s (built omega dev; scripted, determ
     await finish(watched);
   }, 90_000);
 
-  it("while a step runs its card pulses and the edge into it is dashed and moving; both settle when it is done", async () => {
+  it("while a step runs its card says Running and the edge into it is dashed; both stand still, and settle when it is done", async () => {
     const { watched, page } = await openPage();
     const runId = await routerRun();
     await go(page, `#/e/router?run=${encodeURIComponent(runId)}`);
@@ -139,8 +139,8 @@ describe.each(e2eEngines())("U3 the map in %s (built omega dev; scripted, determ
     const running = (await drawnEdges(page, ROUTER_EDGES)).find((edge) => edge.id === "input-route")!;
     expect(running).toMatchObject({ taken: true, running: true, width: 2 });
     expect(running.dash).not.toBe("none");
-    expect(running.animation).toBe("map-dash");
-    expect(await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="studio-node"][data-node-id="route"]')!).animationName)).toBe("pulse");
+    expect(running.animation).toBe("none");
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="studio-node"][data-node-id="route"]')!).animationName)).toBe("none");
     expect(matches((await mapCards(page)).route, { word: "Running", line2: null }), "the route card's word, line2").toBe(true);
     await waitCard(page, "final", "done");
     await expect.poll(async () => (await mapEdges(page)).some((edge) => edge.running)).toBe(false);
@@ -243,7 +243,7 @@ describe.each(e2eEngines())("U3 the map in %s (built omega dev; scripted, determ
     const cards = await mapCards(page);
     expect(matches(cards.assist, { word: "Waiting for you", status: "waiting" }), "the assist card's word, status").toBe(true);
     expect(Object.values(cards).filter((card) => card.status === "waiting").map((card) => card.id)).toEqual(["assist"]);
-    expect(await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="studio-node"][data-node-id="assist"]')!).animationName)).toBe("pulse-slow");
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="studio-node"][data-node-id="assist"]')!).animationName)).toBe("none");
     await shootState(page, engine, "04-waiting-for-you", () => waitCard(page, "assist", "waiting"), watched.violations);
     // Picking a step that finished while the turn waits dims nothing: the map keeps saying what the conversation says.
     await page.locator('[data-testid="studio-node"][data-node-id="input"]').click();

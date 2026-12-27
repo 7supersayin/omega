@@ -13,6 +13,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { VENDOR_PROFILES } from "../connect/backend.js";
 import { resolveChatBackend } from "./backend-resolution.js";
+import { modelSaid } from "./model-name.js";
 import {
   augmentArgsWithConfig,
   loadChatConfig,
@@ -203,7 +204,7 @@ describe("a saved model that is an old Omega default and still works", () => {
     const offer = await start([], true);
     expect(offer.model).toBe("gemini-2.5-flash");
     expect(offer.lines).toEqual([
-      `Your saved model gemini-2.5-flash was Omega's default for ${VENDOR_PROFILES.google.label}; the default is now ${GOOGLE}. To switch: /model ${GOOGLE}`,
+      `Your saved model Gemini 2.5 Flash was Omega's default for ${VENDOR_PROFILES.google.label}; the default is now ${modelSaid(GOOGLE)}. To switch: /model ${GOOGLE}`,
     ]);
     expect((await start([], true)).lines).toEqual([]);
     expect(persistDefaultUserChatBackend(home, "google", GOOGLE)).toBe(true);

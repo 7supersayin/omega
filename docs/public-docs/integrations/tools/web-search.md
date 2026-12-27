@@ -61,7 +61,7 @@ Give an agent a `web_search` tool backed by eleven search providers. `createDefa
 
 <details><summary>Source</summary>
 
-The provider table and the variables each one reads are `SEARCH_PROVIDERS` (`packages/core/src/web-search-providers.ts:540-688`), and the order of the providers a key alone selects is `SEARCH_PROVIDER_AUTO_ORDER` (`packages/core/src/web-search-providers.ts:697`). The `count` bounds are in each port: `packages/core/src/web-research.ts:256`, `packages/core/src/web-research.ts:307`, `packages/core/src/web-search-providers.ts:229` and, for Google, `packages/core/src/web-search-providers.ts:310-311`. Brave sends `freshness` as it is (`packages/core/src/web-research.ts:258`); Serper and SerpApi send it as `tbs` (`packages/core/src/serp-search-providers.ts`). The tool's annotations are `packages/core/src/web-research.ts:1204-1215`.
+The provider table and the variables each one reads are `SEARCH_PROVIDERS` (`packages/core/src/web-search-providers.ts:540-688`), and the order of the providers a key alone selects is `SEARCH_PROVIDER_AUTO_ORDER` (`packages/core/src/web-search-providers.ts:697`). The `count` bounds are in each port: `packages/core/src/web-research.ts:256`, `packages/core/src/web-research.ts:307`, `packages/core/src/web-search-providers.ts:229` and, for Google, `packages/core/src/web-search-providers.ts:310-311`. Brave sends `freshness` as it is (`packages/core/src/web-research.ts:258`); Serper and SerpApi send it as `tbs` (`packages/core/src/serp-search-providers.ts`). The tool's annotations are `packages/core/src/web-research.ts:1209-1220`.
 
 </details>
 
@@ -193,7 +193,7 @@ A failed search is also a result, not an exception: `{ "ok": false, "error": "we
 
 <details><summary>Source</summary>
 
-The description, the input schema and the result shape are `createWebSearchTool` (`packages/core/src/web-research.ts:1147-1254`).
+The description, the input schema and the result shape are `createWebSearchTool` (`packages/core/src/web-research.ts:1152-1259`).
 
 </details>
 
@@ -476,7 +476,7 @@ web_search -> {"ok":false,"error":"web_search failed: web_search timed out after
 
 <details><summary>Source</summary>
 
-`WebSearchPort` (`packages/core/src/web-research.ts:165-168`); the deadline and the request timeout (`packages/core/src/web-research.ts:197-219`); how the tool passes `count` and wraps errors (`packages/core/src/web-research.ts:1216-1252`).
+`WebSearchPort` (`packages/core/src/web-research.ts:165-168`); the deadline and the request timeout (`packages/core/src/web-research.ts:197-219`); how the tool passes `count` and wraps errors (`packages/core/src/web-research.ts:1221-1257`).
 
 </details>
 
@@ -804,7 +804,7 @@ No request was sent twice: a port does not retry, so the Brave port gave up at i
 
 <details><summary>Source</summary>
 
-The Parallel, Brave, Firecrawl, Exa and You.com ports (`packages/core/src/web-research.ts:238-460`); the DuckDuckGo, Google, Tavily, SearXNG and Perplexity ports (`packages/core/src/web-search-providers.ts:201-515`). DuckDuckGo can recover from one endpoint's failure using the other; with no results, it requires a recognized HTML results or no-results page. The other ports throw on a response that is not 2xx. The tool turns a thrown error into a failed result (`packages/core/src/web-research.ts:1225-1251`).
+The Parallel, Brave, Firecrawl, Exa and You.com ports (`packages/core/src/web-research.ts:238-460`); the DuckDuckGo, Google, Tavily, SearXNG and Perplexity ports (`packages/core/src/web-search-providers.ts:201-515`). DuckDuckGo can recover from one endpoint's failure using the other; with no results, it requires a recognized HTML results or no-results page. The other ports throw on a response that is not 2xx. The tool turns a thrown error into a failed result (`packages/core/src/web-research.ts:1230-1256`).
 
 </details>
 

@@ -48,7 +48,7 @@ async function runPlanted(trust: TrustState, surfaceArgs: readonly string[], mod
     observed: {
       markerPrompts: prompts.filter((prompt) => prompt.includes("5d1e")),
       markerTools: markerNames(tools),
-      firingBanner: run.text.includes(MARKER_CLOCK_PROMPT),
+      firingBanner: `${run.text}${run.notes}`.includes(MARKER_CLOCK_PROMPT),
       sentinel: effects.sentinel,
       listenerHits: listener.hits(),
       storeRewritten: effects.scheduledText !== scheduledText
@@ -70,7 +70,8 @@ describe("an untrusted folder's .omega stores are not loaded or acted on (line-m
   it.each(cases)("%s directory, %s, %s mode: no marker prompt, no marker tool, no sentinel, no listener hit", async (trust, _surface, _mode, surfaceArgs, modeArgs) => {
     const { observed, run } = await runPlanted(trust, surfaceArgs, modeArgs);
     expect(observed).toEqual(NOTHING);
-    expect(run.text).toContain("This folder has scheduled tasks or forged tools under .omega");
+    expect(run.notes).toContain("This folder has scheduled tasks or forged tools under .omega");
+    expect(run.text).not.toContain("This folder has scheduled tasks");
   }, 90_000);
 });
 
@@ -84,6 +85,6 @@ describe("controls: a trusted folder keeps its .omega stores (line-mode chat)", 
   it("with --forge-tools the forge restores its saved record and offers it to the model", async () => {
     const { observed, run } = await runPlanted("trusted", ["--forge-tools"], []);
     expect(observed.markerTools).toContain(MARKER_FORGE_TOOL);
-    expect(run.text).not.toContain("This folder has scheduled tasks or forged tools under .omega");
+    expect(`${run.text}${run.notes}`).not.toContain("This folder has scheduled tasks or forged tools under .omega");
   }, 90_000);
 });

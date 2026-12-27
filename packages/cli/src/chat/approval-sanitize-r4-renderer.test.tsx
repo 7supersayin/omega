@@ -116,7 +116,10 @@ const unseenNamed = (lines: readonly string[]): number =>
   Number(/also to (\d+) lines? you have not seen/u.exec(lines.join("").replace(/\s+/gu, " "))?.[1] ?? 0);
 const occurrences = (lines: readonly string[], glyph: string) => lines.reduce(
   (count, line) => count + line.split(glyph).length - 1, 0);
-const bodyLines = (glyph: string) => Array.from({ length: 20 }, () => glyph.repeat(100)).join("\n");
+/** 150 wide signs in a window of 120 columns, beside the number of the line and its sign. */
+const ROWS_OF_A_LINE = 4;
+/** Twenty lines. */
+const bodyLines = (glyph: string, signs = 100) => Array.from({ length: 20 }, () => glyph.repeat(signs)).join("\n");
 
 // A: exact REG3-001 schedule, no hidden character or additional marker in the
 // twenty source lines. Each independently mounted route exercises the live gate.
@@ -124,7 +127,7 @@ for (const route of ["ENTER", "ONCE", "SESSION"] as const) {
   const id = `AS4-A-REG3001-${route}`;
   it(id, async () => {
     const glyph = cp(0x1f260);
-    const request = await newFile(id, bodyLines(glyph));
+    const request = await newFile(id, bodyLines(glyph, 150));
     expect(request.detail?.split("\n").filter((line) => line.startsWith("+")).length === 20
       && request.hasHiddenControlCharacters !== true,
     `${id}: exact printable twenty line producer schedule is intact`).toBe(true);
@@ -132,24 +135,25 @@ for (const route of ["ENTER", "ONCE", "SESSION"] as const) {
     try {
       await pause();
       const screen = await paint(view.lastFrame() ?? "", 120, 31);
-      const allPainted = occurrences(screen.lines, glyph) === 2_000;
+      const allPainted = occurrences(screen.lines, glyph) === 20 * 150;
       arm(); view.stdin.write(route === "ENTER" ? cp(13) : route === "ONCE" ? "1" : "2"); await keyAlone(); await pause();
       measure(id, { allPainted, granted: granted(view.decisions) });
       expect(!allPainted, `${id}: exact schedule has unpainted changed content`).toBe(true);
       expect(!granted(view.decisions), `${id}: no first yes is a grant with unseen changes`).toBe(true);
-      // The first yes opened the text. The one below it says how many rows of the change were on no screen yet.
+      // The first yes opened the text, which goes on with the last row of the card. The yes below it says how many rows were on no screen yet.
       const opened = await paint(view.lastFrame() ?? "", 120, 31);
       const changed = opened.lines.filter((line) => line.includes(glyph)).length;
-      expect(changed > 0 && unseenNamed(opened.lines) === 3 * 20 - changed,
+      const onCard = screen.lines.filter((line) => line.includes(glyph)).length;
+      expect(onCard > 0 && changed > 1 && unseenNamed(opened.lines) === ROWS_OF_A_LINE * 20 - onCard - (changed - 1),
         `${id}: the yes below the opened text names every unseen row`).toBe(true);
       // "Show more" is marked there, so an Enter right behind it turns the page: it grants nothing, and no row counts as
-      // seen that was on neither page.
+      // seen that was neither on the card nor on one of the pages.
       view.stdin.write(cp(13)); await pause();
       const next = await paint(view.lastFrame() ?? "", 120, 31);
       const more = next.lines.filter((line) => line.includes(glyph)).length;
       expect(!granted(view.decisions), `${id}: an Enter right behind the first yes is no grant`).toBe(true);
-      expect(more > 0 && unseenNamed(next.lines) >= Math.max(1, 3 * 20 - changed - more),
-        `${id}: the yes below the next page names every row that was on neither`).toBe(true);
+      expect(more > 0 && unseenNamed(next.lines) >= Math.max(1, ROWS_OF_A_LINE * 20 - onCard - (changed - 1) - more),
+        `${id}: the yes below the next page names every row that was on none of them`).toBe(true);
     } finally { view.unmount(); }
   });
 }
@@ -238,7 +242,7 @@ for (const point of [0x4e00, 0x1f260]) {
       await pause();
       const screen = await paint(reference.lastFrame() ?? "", 120, 118);
       physical = screen.lines.filter((line) => line.includes(glyph))
-        .map((line) => line.replace(/^[║ ]+/u, "").replace(/[║ ]+$/u, ""));
+        .map((line) => line.replace(/^[║│ ]+/u, "").replace(/[║│ ]+$/u, ""));
       expect(physical.length > 20 && new Set(physical).size === physical.length
         && occurrences(screen.lines, glyph) === 2_000,
       `${id}: physical reference continuations have distinct identities`).toBe(true);

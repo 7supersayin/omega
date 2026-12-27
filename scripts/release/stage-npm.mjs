@@ -25,6 +25,7 @@ import { readStaged, stagedImportProblems } from "./staged-imports.mjs";
 import { requireThirdPartyNotices } from './third-party-notices.mjs';
 import { preparePackageBins } from '../lib/package-bins.mjs';
 import { packageReadme } from './package-readme.mjs';
+import { renewStartPack } from '../../packages/cli/scripts/start-pack.mjs';
 
 export { HELD_NAME_WARNING, HELD_TEXT_OWED, blankComments, heldNameUses, isBrowserAsset, lintStagedText, lintText } from "./held-text-lint.mjs";
 
@@ -368,6 +369,7 @@ export async function stageCli(dist, { repoRoot, version, outDir, publicRegistry
     labels += (guided.text.match(/@omega\/[a-z0-9-]+/g) ?? []).length;
     if (guided.text !== text) await writeFile(path.join(stageDir, file), guided.text);
   }
+  await renewStartPack(stageDir); // from the parts as they are now
 
   const workspace = JSON.parse(await readFile(path.join(workspaceDir, "package.json"), "utf8"));
   const cliKeywords = workspace.keywords ?? thin.keywords;
@@ -386,6 +388,7 @@ export async function stageCli(dist, { repoRoot, version, outDir, publicRegistry
     ...linkFields(dist, workspaceDir, repoRoot),
     publishConfig: { registry: stagingRegistry(dist, { publicRegistry }) },
     omegaRelease: releaseIdentityField(dist),
+    omegaDataVersion: thin.omegaDataVersion,
     ...(optionalDependencies.length > 0 ? { optionalDependencies: thin.optionalDependencies } : {}),
     peerDependencies: thin.peerDependencies,
     peerDependenciesMeta: thin.peerDependenciesMeta

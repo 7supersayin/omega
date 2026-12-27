@@ -5,21 +5,15 @@ import {
   McpToolsChecklistOverlay,
 } from "./McpToolsChecklistOverlay.js";
 import type { McpToolChecklistItem } from "../../mcp-tool-selection.js";
+import { defaultTuiTheme as theme } from "../theme.js";
+import { rowsInFrame } from "./list-frame.test-helper.js";
 
-const theme = {
-  accent: "cyan",
-  accentBright: "cyan",
-  panel: "black",
-  highlight: "white",
-  muted: "gray",
-  dim: "gray",
-  text: "white",
-  success: "green",
-} as never;
 const items: readonly McpToolChecklistItem[] = [
   { tool: "get_page", grade: "read-only", checked: true },
   { tool: "create_page", grade: "mutating", checked: false },
 ];
+
+const row = (words: string) => `  │ ${words.padEnd(92)} │`;
 
 describe("McpToolsChecklistOverlay", () => {
   it("names the connector, how many tools are on, what each tool may do, and one hint", () => {
@@ -33,16 +27,14 @@ describe("McpToolsChecklistOverlay", () => {
         onClose={vi.fn()}
       />,
     );
-    expect((view.lastFrame() ?? "").split("\n").map((line) => line.trimEnd())).toEqual([
+    expect(rowsInFrame(view.lastFrame())).toEqual([
       "",
-      "  What Omega may use of notion",
-      "  1 of 2 tools are on. Enter switches the marked one.",
-      "",
-      "    Save",
-      "  ❯ [x] get_page  read-only",
-      "    [ ] create_page  mutating",
-      "",
-      "  Enter chooses · Esc back",
+      "What Omega may use of notion",
+      "1 of 2 tools are on. Enter switches the marked one.",
+      "Save",
+      "❯ [x] get_page  only looks",
+      "[ ] create_page  changes something",
+      "Up and Down choose · Enter chooses · Esc back",
     ]);
   });
 

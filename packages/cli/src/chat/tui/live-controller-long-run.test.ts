@@ -129,7 +129,7 @@ describe("a message of many steps", () => {
     expect(provider.said.join("")).toContain("Your last 32 steps repeated earlier ones");
     expect(last).toBe("I am through after 38 steps.");
     expect(pause?.id).toMatch(/^no-progress-/u);
-    expect(pause?.text).toContain("The last 32 steps brought nothing new");
+    expect(pause?.text).toBe("Not finished: the last 32 steps brought nothing new.");
   }, 90_000);
 
   it("ends with an answer when the same step comes again and again, and keeps the number of the stop", async () => {
@@ -138,7 +138,7 @@ describe("a message of many steps", () => {
     const { pause, last } = await ask(provider);
     expect(provider.asked).toBe(36); // two outcomes by turns: the text, and that such reads were stopped
     expect(last).toBe("I am through after 36 steps.");
-    expect(pause?.text).toContain("The last 32 steps brought nothing new");
+    expect(pause?.text).toMatch(/^Not finished: the same step came 3\d times, reading 1 file\.$/u);
     expect(provider.said.join("")).not.toContain("Your last 0 steps");
   }, 90_000);
 

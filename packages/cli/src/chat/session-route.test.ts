@@ -2,7 +2,7 @@ import { InMemoryDurableRunStore, type DurableRunRecord, type DurableRunStore } 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   chatSessionRoute,
   isOwnSessionRoute,
@@ -188,7 +188,9 @@ describe("the provider, model and payer kept with a chat", () => {
     expect(mayOpenAt(await last(), "provider", env)).toBe(true);
   });
 
-  it("stay with what another window of the chat said on a local model", async () => {
+  it("stay with what another window of the chat said on a local model, also in the same millisecond", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
     const store = new InMemoryDurableRunStore();
     const agent = { id: "chat", name: "chat", instructions: "chat", model: "m1" };
     const { id } = await store.create({ agent, input: { input: "hello" } });

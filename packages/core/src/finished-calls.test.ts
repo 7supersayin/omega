@@ -148,6 +148,7 @@ describe("the list of finished steps", () => {
     const [unanswered] = mail("cut@shop.test");
     const text = finishedCallsText([
       ...mail("ann@shop.test"),
+      ...mail("refused@shop.test", "Message not sent: the address is invalid."),
       ...mail(
         "slow@shop.test",
         { error: "Tool send_mail timed out after 50ms." },
@@ -156,6 +157,8 @@ describe("the list of finished steps", () => {
       unanswered!,
     ])!;
     const [done, unknown] = text.split("it is not known whether they were done: check first");
+    expect(unknown).toContain("refused@shop.test");
+    expect(done).not.toContain("refused@shop.test");
     expect(done).toContain("ann@shop.test");
     expect(done).not.toMatch(/slow@|cut@/);
     expect(unknown).toContain("slow@shop.test");

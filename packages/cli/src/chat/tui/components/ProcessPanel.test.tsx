@@ -18,7 +18,7 @@ const SAMPLE = aggregateProcesses({
 describe("ProcessPanel (Phase U — pure consumer of process-registry)", () => {
   it("renders the header with the running/total summary", () => {
     const frame = render(<ProcessPanel theme={defaultTuiTheme} processes={SAMPLE} />).lastFrame() ?? "";
-    expect(frame).toContain("running work");
+    expect(frame).toContain("Running work");
     // 3 active (bt-run, society, mcp) of 5 total.
     expect(frame).toContain("3 active");
     expect(frame).toContain("5 total");
@@ -69,21 +69,21 @@ describe("ProcessPanel (Phase U — pure consumer of process-registry)", () => {
     const frame = render(
       <ProcessPanel theme={defaultTuiTheme} processes={SAMPLE} selectedId="bt-run" />
     ).lastFrame() ?? "";
-    expect(frame).toContain("▸");
+    expect(frame).toMatch(/❯ *⟳/u);
   });
 
-  it("shows the cancel hint only when onCancel is wired", () => {
+  it("says which keys there are only when something can be done", () => {
     const without = render(<ProcessPanel theme={defaultTuiTheme} processes={SAMPLE} />).lastFrame() ?? "";
-    expect(without).not.toContain("cancel");
+    expect(without).not.toContain("Enter chooses");
     const withCb = render(
       <ProcessPanel theme={defaultTuiTheme} processes={SAMPLE} onCancel={() => {}} />
     ).lastFrame() ?? "";
-    expect(withCb).toContain("k cancel");
+    expect(withCb).toContain("Enter chooses");
   });
 
   it("renders the empty state when nothing is running", () => {
     const frame = render(<ProcessPanel theme={defaultTuiTheme} processes={[]} />).lastFrame() ?? "";
-    expect(frame).toContain("nothing running right now");
+    expect(frame).toContain("Nothing runs right now.");
     expect(frame).toContain("0 active");
   });
 
@@ -99,27 +99,26 @@ describe("ProcessPanel (Phase U — pure consumer of process-registry)", () => {
   });
 });
 
-describe("ProcessPanel — bordered + single-Text rows (S2/S27)", () => {
-  it("renders a border + the ◇ running work header (peer-overlay parity, no ▌ speaker gutter)", () => {
+describe("ProcessPanel has the form of every list", () => {
+  it("a title with the numbers at its right, the lines and the keys, and no frame", () => {
     const frame = render(<ProcessPanel theme={defaultTuiTheme} processes={SAMPLE} />).lastFrame() ?? "";
-    expect(frame).toContain("◇ running work");
-    expect(frame).toContain("╭"); // round border, like SessionPicker/ModelPicker
-    expect(frame).not.toContain("▌");
+    expect(frame).toMatch(/^ *Running work +3 active · 5 total$/mu);
+    expect(frame).not.toMatch(/[╭╰◇▌]/u);
   });
 });
 
-describe("processPanelKeyAction — the destructive keys need the BARE key", () => {
+describe("processPanelKeyAction — no letter does anything", () => {
   it("Ctrl-C closes (Ink reports it as `c` + ctrl) and never cancels", () => {
     expect(processPanelKeyAction("c", { ctrl: true })).toEqual({ kind: "close" });
     expect(processPanelKeyAction("", { escape: true })).toEqual({ kind: "close" });
   });
-  it("Enter follows the selected row and modified destructive keys stay inert", () => {
+  it("Enter opens the selected row, and no letter stops it", () => {
     expect(processPanelKeyAction("", { return: true })).toEqual({ kind: "followSelected" });
     expect(processPanelKeyAction("k", { ctrl: true })).toEqual({ kind: "noop" });
     expect(processPanelKeyAction("k", { meta: true })).toEqual({ kind: "noop" });
     expect(processPanelKeyAction("c", { meta: true })).toEqual({ kind: "noop" });
-    expect(processPanelKeyAction("k", {})).toEqual({ kind: "cancelSelected" });
-    expect(processPanelKeyAction("c", {})).toEqual({ kind: "cancelSelected" });
+    expect(processPanelKeyAction("k", {})).toEqual({ kind: "noop" });
+    expect(processPanelKeyAction("c", {})).toEqual({ kind: "noop" });
   });
   it("arrows and the wheel move; a click is consumed and never cancels", () => {
     expect(processPanelKeyAction("", { upArrow: true })).toEqual({ kind: "move", delta: -1 });

@@ -1,9 +1,11 @@
 // Which assistant each listed run ran with. A list row that carries its preset is used as it is. For the other rows, only the first
-// VISIBLE_ROWS of a list are read (GET /studio/v1/runs/{id}), four at a time and once per run id and connection; a failed read is not
-// kept. Answers belong to the connection that gave them. Entry display names are read once per connection and epoch.
+// VISIBLE_ROWS of a list are read (GET /studio/v1/runs/{id}), in turn with the page's other lists (connection/list-reads.ts) and once
+// per run id and connection; a failed read is not kept. Answers belong to the connection that gave them. Entry display names are
+// read once per connection and epoch.
 import { useEffect, useRef, useState } from "react";
 import type { StudioClient, StudioRunListItem } from "@omega/studio-protocol/client";
 import { useConnection } from "../connection/ConnectionProvider.js";
+import { readInTurn } from "../connection/list-reads.js";
 
 type Ran = { readonly name: string; readonly version: number } | null;
 const READS_AT_ONCE = 4;
@@ -13,8 +15,8 @@ const VISIBLE_ROWS = 12;
 interface Scope {
   /** Run id to the assistant it ran with; null records a run that ran with the graph's own. Failed reads are not kept. */
   readonly cache: Map<string, Ran>;
-  /** Run ids being read, so two rows or two lists never read one run twice. */
-  readonly inFlight: Map<string, Promise<void>>;
+  /** Run ids being read, so two rows or two lists never read one run twice; each ends with whether the list that began it was left. */
+  readonly inFlight: Map<string, Promise<boolean>>;
 }
 const scopes = new WeakMap<object, Scope>();
 function scopeOf(connection: object): Scope {
@@ -52,7 +54,13 @@ export function useRunAssistants(runs: readonly StudioRunListItem[]): ReadonlyMa
   const scope = useRef<object>(connection);
   const running = useRef({ reads: 0 });
   const pumpRef = useRef<() => void>(() => undefined);
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  // What is under way is broken off when the list is left.
+  const leaving = useRef(new AbortController());
+  useEffect(() => {
+    live.current = true;
+    if (leaving.current.signal.aborted) leaving.current = new AbortController();
+    return () => { live.current = false; leaving.current.abort(); };
+  }, []);
 
   const pump = () => {
     if (scope.current !== connection) return;
@@ -61,17 +69,18 @@ export function useRunAssistants(runs: readonly StudioRunListItem[]): ReadonlyMa
       if (cache.has(id)) continue;
       let read = inFlight.get(id);
       if (read === undefined) {
-        read = (async () => {
-          try {
-            cache.set(id, ranOf(await connection.call((api) => api.getRun(id))));
-          } catch { /* a failed read leaves the row without the line */ }
-        })().finally(() => { inFlight.delete(id); });
+        const left = leaving.current.signal;
+        const reading = readInTurn(connection, left, async (signal) => { cache.set(id, ranOf(await connection.call((api) => api.getRun(id), signal))); });
+        // A failed read leaves the row without the line.
+        read = reading.then(() => left.aborted, () => left.aborted).finally(() => { inFlight.delete(id); });
         inFlight.set(id, read);
       }
       const counter = running.current;
       counter.reads++;
-      void read.then(() => {
+      void read.then((wasLeft) => {
         counter.reads--;
+        // Another list began it, and was left: this one reads it itself.
+        if (wasLeft && live.current && !cache.has(id)) queue.current.push(id);
         if (live.current) { setVersion((n) => n + 1); pumpRef.current(); }
       });
     }

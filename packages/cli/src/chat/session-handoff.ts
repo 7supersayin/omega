@@ -91,6 +91,8 @@ export interface SessionHandoffSpec {
   readonly commitSha?: string;
   readonly hostedProvider?: SessionHandoffHostedProvider;
   readonly title?: string;
+  /** The user of the chat that queued it (`--user <id>`): only that user's chats list and review it. `null`: its chat had none. Not part of the HMAC, which an earlier release checks too. */
+  readonly ownerId?: string | null;
 }
 
 /** A full queue record: the sealed spec + chain links + mutable operational state. */
@@ -137,6 +139,7 @@ export interface AppendSessionHandoffInput {
   readonly commitSha?: string;
   readonly hostedProvider?: SessionHandoffHostedProvider;
   readonly title?: string;
+  readonly ownerId?: string | null;
 }
 
 export interface AppendSessionHandoffResult {
@@ -287,7 +290,8 @@ function sealHandoffRecord(input: AppendSessionHandoffInput, prevHash: string, k
     ...(input.repositoryUrl !== undefined ? { repositoryUrl: input.repositoryUrl } : {}),
     ...(input.commitSha !== undefined ? { commitSha: input.commitSha } : {}),
     ...(input.hostedProvider !== undefined ? { hostedProvider: input.hostedProvider } : {}),
-    ...(input.title !== undefined ? { title: input.title } : {})
+    ...(input.title !== undefined ? { title: input.title } : {}),
+    ...(ownField(input, "ownerId") !== undefined ? { ownerId: ownField(input, "ownerId")! } : {})
   };
   return { ...spec, prevHash, hash: handoffHash(key, spec, prevHash), status: "pending" };
 }

@@ -122,7 +122,7 @@ it("sends it as it is after a yes, shows the short form, and does not ask about 
   await shows("❯ Send it as it is");
   await press("\r");
   await vi.waitFor(() => expect(submit).toHaveBeenCalledWith(`try ${KEY} please`));
-  await shows("try sk-ant-…9f2c please");
+  await shows("try sk-••••9f2c please");
   expect(frame()).not.toContain(KEY.slice(0, 30));
   await send(`${KEY} once more`);
   await vi.waitFor(() => expect(submit).toHaveBeenLastCalledWith(`${KEY} once more`));
@@ -144,10 +144,27 @@ it("signs in with it, and leaves the rest of the message in the box", async () =
   const { submit, loginApiKey, shows, press } = await chat(`try ${KEY} please`);
   await shows(QUESTION);
   await press("\r");
-  await vi.waitFor(() => expect(loginApiKey).toHaveBeenCalledWith("anthropic", KEY, expect.anything()));
-  await shows("try sk-ant-…9f2c please");
+  await vi.waitFor(() =>
+    expect(loginApiKey).toHaveBeenCalledWith("anthropic", KEY, expect.anything()),
+  );
+  await shows("try sk-••••9f2c please");
   expect(submit).not.toHaveBeenCalled();
   expect(stored()).not.toContain(KEY);
+});
+
+it("asks about a key straight behind a word, and leaves the word in the box", async () => {
+  const { submit, loginApiKey, frame, shows, press } = await chat(`look at the shop${KEY}`);
+  await shows(QUESTION);
+  expect(frame()).not.toContain(KEY.slice(0, 30));
+  await press("\r");
+  await vi.waitFor(() =>
+    expect(loginApiKey).toHaveBeenCalledWith("anthropic", KEY, expect.anything()),
+  );
+  // The key was only put there: it goes, and the words stay.
+  await vi.waitFor(() => expect(frame()).not.toContain("sk-ant-"));
+  await shows("look at the shop");
+  expect(submit).not.toHaveBeenCalled();
+  expect(stored()).not.toContain(KEY.slice(0, 30));
 });
 
 it("changes nothing with one Enter too many when a key is stored for that provider", async () => {
@@ -155,7 +172,7 @@ it("changes nothing with one Enter too many when a key is stored for that provid
   await shows("No, use it to sign in (replaces the stored key)");
   await shows("❯ Back to my message");
   await press("\r");
-  await shows("sk-ant-••••••");
+  await shows("sk-••••••");
   expect(loginApiKey).not.toHaveBeenCalled();
   expect(submit).not.toHaveBeenCalled();
 });
@@ -164,7 +181,7 @@ it("marks the way back while the settings are still being read", async () => {
   const { loginApiKey, shows, press } = await chat(KEY, { isRead: false });
   await shows("❯ Back to my message");
   await press("\r");
-  await shows("sk-ant-••••••");
+  await shows("sk-••••••");
   expect(loginApiKey).not.toHaveBeenCalled();
 });
 
@@ -182,7 +199,7 @@ it("asks about the words typed on a card before they go out with the answer", as
   expect(resolve).not.toHaveBeenCalled();
   await press("\u001b");
   await shows("npm test");
-  await shows("no, use •••••• for it  · kept for your message");
+  await shows("no, use •••••• for it  · back in the box after this");
   expect(frame()).not.toContain(KEY.slice(-20));
   expect(frame().split("for it")).toHaveLength(2);
   expect(resolve).not.toHaveBeenCalled();

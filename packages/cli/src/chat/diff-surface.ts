@@ -1,4 +1,5 @@
 import { slashToken, type ChatSlashCommand } from "../chat-slash-registry.js";
+import { printableName, printableNames } from "../consent-text.js";
 import type { ChatEditDelta, ChatCommandIo } from "./types.js";
 import {
   computeLineDiff,
@@ -6,6 +7,7 @@ import {
 } from "./edit-diff.js";
 import { offeredChatCommands } from "./command-retirement.js";
 import { CHAT_MANUAL_HANDOFF_COMMANDS } from "./handoff-command-paths.js";
+import { printableLine } from "./terminal-text-sanitizer.js";
 import { chatStyle, sectionRule } from "./theme.js";
 import { writeOut } from "./utils.js";
 import { speaksToPerson } from "./terminal-io.js";
@@ -118,12 +120,12 @@ export function formatRecentEditDiffs(
     ].join("\n");
   }
   const rendered = recent
-    .map((delta) => renderReadOnlyEditDiffCard(delta.path, computeLineDiff(delta.before ?? "", delta.after ?? ""), delta.before === null, color))
+    .map((delta) => renderReadOnlyEditDiffCard(printableLine(delta.path), computeLineDiff(delta.before ?? "", delta.after ?? ""), delta.before === null, color))
     .join("");
   return [
     "",
     `  ${sectionRule(`recent agent edits · ${recent.length}`, 60, s)}${rendered}`,
-    `  ${s.muted(requestedPath === undefined ? "Focus a file with: /diff <path>" : `Focused file: ${requestedPath}`)}`,
+    `  ${s.muted(requestedPath === undefined ? "Focus a file with: /diff <path>" : `Focused file: ${printableName(requestedPath)}`)}`,
     "",
     `  ${s.muted("review loop:")}`,
     ...(workflow !== undefined ? [`    ${s.muted("workflow")} ${formatWorkflowCockpitSummary(workflow)}`] : []),
@@ -221,9 +223,9 @@ function formatMissingDiffPath(
   const s = chatStyle(color);
   return [
     "",
-    `  ${s.muted(`No agent edit recorded for ${requestedPath}.`)}`,
+    `  ${s.muted(`No agent edit recorded for ${printableName(requestedPath)}.`)}`,
     paths.length > 0
-      ? `  ${s.muted(`Changed files: ${paths.join(", ")}`)}`
+      ? `  ${s.muted(`Changed files: ${printableNames(paths)}`)}`
       : `  ${s.muted("No agent edits in this session yet.")}`,
     `  ${s.muted("Try: /diff <path> or /diff")}`,
     ""

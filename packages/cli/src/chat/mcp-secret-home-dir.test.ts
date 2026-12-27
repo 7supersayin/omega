@@ -57,7 +57,7 @@ describe.skipIf(process.platform === "win32")("MCP secret home directory", () =>
   beforeEach(() => {
     root = mkdtempSync(path.join(tmpdir(), "omega-mcp-secret-home-"));
     // Isolate the real config and secrets stores from inherited credentials and profiles.
-    env = { HOME: root, OMEGA_HOME: path.join(root, "home"), OMEGA_PROFILE: "default" };
+    env = { HOME: root, OMEGA_HOME: path.join(root, ".omega"), OMEGA_PROFILE: "default" };
     process.env = env;
     substitution.home = connectHomeDir(env);
     substitution.hits = 0;

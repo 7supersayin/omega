@@ -9,9 +9,8 @@ import { type RunShellJobs, writeFileAtomicSync } from "@omega/core";
 import { ownField } from "../../own-fields.js";
 import { makeFolder } from "../running-steps.js";
 import { plainNameText } from "../terminal-text-sanitizer.js";
-import type { TranscriptTurnCount } from "../transcript-turns.js";
+import { runningName } from "./command-words.js";
 import { fit } from "./step-words.js";
-import type { TuiMessage } from "./types.js";
 
 type Job = ReturnType<RunShellJobs["list"]>[number];
 
@@ -22,9 +21,8 @@ export interface CommandBeside {
   /** `left`: it ran until the window was closed. */
   readonly state: "running" | "stopped" | "ended" | "left";
   readonly pid?: number;
-  /** What the chat said when the person stopped it, and after how many of their messages. */
+  /** What the chat said when the person stopped it, or when it ended by itself. The line itself is kept with the steps (kept-steps.ts). */
   readonly line?: string;
-  readonly at?: number;
   /** The model has answered a message that told it of the end. */
   readonly isKnown?: true;
 }
@@ -52,7 +50,6 @@ function commandFrom(value: unknown): CommandBeside | undefined {
     state = get("state");
   if (id === undefined || command === undefined || !STATES.includes(state)) return undefined;
   const pid = get("pid"),
-    at = get("at"),
     line = text(get("line"), LONGEST_COMMAND);
   return {
     id,
@@ -60,7 +57,6 @@ function commandFrom(value: unknown): CommandBeside | undefined {
     state: state as CommandBeside["state"],
     ...(Number.isSafeInteger(pid) && (pid as number) > 1 ? { pid: pid as number } : {}),
     ...(line === undefined ? {} : { line }),
-    ...(Number.isSafeInteger(at) && (at as number) >= 0 ? { at: at as number } : {}),
     ...(get("isKnown") === true ? { isKnown: true } : {}),
   };
 }
@@ -85,7 +81,7 @@ export function readBeside(folder: string | undefined): readonly CommandBeside[]
 }
 
 /** Whether the process is there: another window can have the chat open too, and a window that was killed ends nothing. */
-function isThere(pid: number | undefined): boolean {
+export function isThere(pid: number | undefined): boolean {
   if (pid === undefined) return false;
   try {
     process.kill(pid, 0);
@@ -108,7 +104,7 @@ export function notRunningLine(commands: readonly CommandBeside[]): string | und
     ...new Set(
       endedBeside(commands)
         .filter(({ line }) => line === undefined)
-        .map(({ command }) => fit(command, SHOWN_CELLS)),
+        .map(({ command }) => fit(runningName(command), SHOWN_CELLS)),
     ),
   ].reverse();
   if (names.length === 0) return undefined;
@@ -120,33 +116,10 @@ export function notRunningLine(commands: readonly CommandBeside[]): string | und
   return `${shown} ${names.length === 1 ? "is" : "are"} not running any more.`;
 }
 
-/** The messages of a chat that is opened again, with the lines about what the person stopped in the places where they stood. */
-export function withStoppedLines(
-  messages: readonly TuiMessage[],
-  count: TranscriptTurnCount,
-  commands: readonly CommandBeside[],
-): readonly TuiMessage[] {
-  const lines = commands.filter((one) => one.line !== undefined && one.at !== undefined);
-  if (lines.length === 0) return messages;
-  const shown = [...messages];
-  for (const { id, line, at } of lines) {
-    // Older messages are folded into a summary: a line that stood among them went with them.
-    let left = at! - count.summarized;
-    if (left < 1) continue;
-    const next = shown.findIndex((message) => message.role === "user" && left-- === 0);
-    shown.splice(next < 0 ? shown.length : next, 0, {
-      id: `beside-${id}`,
-      role: "system",
-      text: line!,
-    });
-  }
-  return shown;
-}
-
 export interface BesideChat {
   /** Writes what changed. After each turn; `over` when the window is closed. */
   keep(over?: boolean): void;
-  /** The person stopped a command in the list, and the chat says `line`. */
+  /** The person stopped a command in the list, or it ended by itself, and the chat says `line`. */
   stopped(jobId: string, line: string): void;
   /** The model has answered a message that told it what no longer runs in this chat. */
   known(): void;
@@ -159,11 +132,9 @@ export function createBesideChat(host: {
   readonly folder: () => string | undefined;
   /** The commands that this window started in the open chat. */
   readonly jobs: () => readonly Job[];
-  /** How many messages of the person the open chat has, with the folded ones. */
-  readonly turns: () => number;
   readonly isTold: (jobId: string) => boolean;
 }): BesideChat {
-  const lines = new Map<string, { readonly line: string; readonly at: number }>();
+  const lines = new Map<string, { readonly line: string }>();
   let chat:
     | { readonly folder: string; earlier: readonly CommandBeside[]; written: string }
     | undefined;
@@ -220,7 +191,7 @@ export function createBesideChat(host: {
     keep,
     forget,
     stopped(jobId, line) {
-      lines.set(jobId, { line, at: host.turns() });
+      lines.set(jobId, { line });
       keep();
     },
     known() {

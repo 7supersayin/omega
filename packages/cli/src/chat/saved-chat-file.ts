@@ -5,6 +5,7 @@ import { type Message, redactSecretsInText } from "@omega/core";
 import { heldSecretValuesNow } from "../connect/known-secret-values.js";
 import { nameOnScreen } from "./terminal-text-sanitizer.js";
 import { withoutWorkList } from "./turn-work-done.js";
+import { shownPlace } from "./home-path.js";
 
 const two = (part: number): string => String(part).padStart(2, "0");
 
@@ -49,7 +50,7 @@ const WHY: Readonly<Record<string, string>> = {
 
 export interface SavedChat {
   readonly root: string;
-  /** Below `root`. */
+  /** Below `root`, or a whole path for a place outside it. */
   readonly file: string;
   /** Why there is no file: `empty_transcript`, or what the disk said. */
   readonly reason?: string;
@@ -57,14 +58,16 @@ export interface SavedChat {
 }
 
 export function savedChatInWords({ root, file, reason, keysAreHidden }: SavedChat): string {
-  const name = nameOnScreen(file);
+  const isOutside = path.isAbsolute(file);
+  const name = isOutside ? shownPlace(file) : nameOnScreen(file);
+  const place = isOutside ? "" : `, in ${nameOnScreen(path.basename(root)) || "this folder"}`;
   const words =
     reason === undefined
-      ? `Saved this chat as ${name}, in ${nameOnScreen(path.basename(root)) || "this folder"}.${keysAreHidden === true ? " Keys in it are hidden." : ""}`
+      ? `Saved this chat as ${name}${place}.${keysAreHidden === true ? " Keys in it are hidden." : ""}`
       : reason === "empty_transcript"
         ? "There is nothing to save yet: nobody has said anything in this chat."
         : reason === "EEXIST"
-          ? `Not saved: ${name} is there already. Give another name, or write over it: /export ${name} --force`
+          ? `Not saved: ${name} is there already. Give another name${isOutside ? "." : `, or write over it: /export ${name} --force`}`
           : `Not saved as ${name}: ${WHY[reason] ?? "it could not be written."}`;
   return `\n  ${words}\n`;
 }

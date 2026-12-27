@@ -664,7 +664,8 @@ describe("live TUI controller — background shutdown lifecycle", () => {
           const pid = trackGroup(Number(await readFile(pidFile, "utf8")))!;
           // The panel observes the live group before it exits: remembered ownership must not
           // keep the command's full process-table baseline alive once that group is gone.
-          expect(controller.listProcesses?.().some((row) => row.id === `pid-${pid}`)).toBe(true);
+          const own = detached ? `pid-${pid}` : "qs-"; // the `!` line has a row of its own while it runs
+          expect(controller.listProcesses?.().some((row) => row.id.startsWith(own))).toBe(true);
           if (detached) {
             const leaderPid = trackGroup(Number(await readFile(leaderPidFile, "utf8")))!;
             await vi.waitFor(() => expect(() => process.kill(leaderPid, 0)).toThrow(), {
@@ -1245,14 +1246,12 @@ describe("live TUI controller — background shutdown lifecycle", () => {
       trackGroup(childPid);
       await vi.waitFor(
         () => {
-          expect(controller.listProcesses?.().some((row) => row.id === `pid-${childPid}`)).toBe(
-            true,
-          );
+          expect(controller.listProcesses?.().some((row) => row.id.startsWith("qs-"))).toBe(true);
         },
         { timeout: 3_000 },
       );
-      // f0000 — the claimed pid row stands for the `!` run; it is not listed a second time as `qs-`.
-      expect(controller.listProcesses?.().some((row) => row.id.startsWith("qs-"))).toBe(false);
+      // The row of the `!` line stands for its process, which is not listed a second time as `pid-`.
+      expect(controller.listProcesses?.().some((row) => row.id.startsWith("pid-"))).toBe(false);
 
       controller.stop();
       await shutdownWithinBound(controller);

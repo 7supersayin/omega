@@ -152,6 +152,14 @@ describe("a tool rule about a command", () => {
     },
   );
 
+  it("that asks refuses where nobody is there, also beside a rule that is new", async () => {
+    for (const ask of [
+      ["Bash(tool:*)", "shell:tool*"],
+      ["shell:tool*", "Bash(tool:*)"],
+    ])
+      expect((await gate({ managed: { ask } }, shell("tool a"), {})).approved).toBe(false);
+  });
+
   it("holds in a permission profile", async () => {
     for (const line of LINES) {
       const denied = await gate({ profile: { deny: ["shell:tool*"] } }, shell(line), { yes: true });

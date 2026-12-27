@@ -127,13 +127,23 @@ export function useRun(entryId: string, runId: string | undefined, showRun: (run
     };
     const tasks = new GraphTasks();
     // A checkpoint, or the end of a step of such a graph, means new outputs: read them, keeping the statuses the stream gave.
+    // One read at a time: a run with a large result takes seconds to read, and what comes meanwhile is one more read after it.
+    let reading = false, again = false, ended = false;
     const refreshView = () => {
       clearTimeout(refresh);
-      refresh = setTimeout(() => void readView().then((view) => {
-        // The record of such a graph that has ended holds one step for all of it: showEnded shows it with the graph's own.
-        if (view === undefined || controller.signal.aborted || (ranElsewhere(view) && !isRunExecuting(view.status))) return;
-        setModel((current) => current === undefined || current.runId !== view.id ? current : { ...current, view: withLiveGraph(view, current.executions ?? [], tasks) });
-      }), 50);
+      if (reading) { again = true; return; }
+      refresh = setTimeout(() => {
+        reading = true;
+        void readView().then((view) => {
+          // The record of such a graph that has ended holds one step for all of it: showEnded shows it with the graph's own.
+          if (view === undefined || controller.signal.aborted || (ranElsewhere(view) && !isRunExecuting(view.status))) return;
+          setModel((current) => current === undefined || current.runId !== view.id ? current : { ...current, view: withLiveGraph(view, current.executions ?? [], tasks) });
+        }).finally(() => {
+          reading = false;
+          if (again && !ended && !controller.signal.aborted) refreshView();
+          again = false;
+        });
+      }, 50);
     };
     void (async () => {
       readKey.current = latestKey.current;
@@ -163,6 +173,7 @@ export function useRun(entryId: string, runId: string | undefined, showRun: (run
       });
       try {
         await stream.done;
+        ended = true; clearTimeout(refresh); // the last read, just below, has everything
         if (controller.signal.aborted) return;
         setReconnecting(false);
         readKey.current = latestKey.current;

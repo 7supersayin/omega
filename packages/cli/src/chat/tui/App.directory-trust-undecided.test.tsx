@@ -15,7 +15,6 @@ import { ChatApp } from "./App.js";
 import { createTrackedInkRenderer } from "./ink-test-renderer.test-helper.js";
 import { createMockTuiController } from "./mock-controller.js";
 import { promptTakesEnter } from "./prompt-ready.test-helper.js";
-import { TRUST_TOO_EARLY } from "./components/TrustPrompt.js";
 import type { ChatTuiController, TuiStatus } from "./types.js";
 import {
   buildTrustCeremony,
@@ -129,7 +128,7 @@ describe("ChatApp — the launch trust card blocks an undecided directory", () =
     const { lastFrame, stdin } = launch(ws, env, controller, true);
     await vi.waitFor(() => {
       stdin.write("\r");
-      expect(flat(lastFrame())).toContain(TRUST_TOO_EARLY);
+      expect(flat(lastFrame())).toMatch(/Not yet: Omega is still starting|Wait a moment, then press Enter once/u);
     }, { interval: 5 });
     expect(starts()).toBe(0);
     expect(resolveDirectoryTrust({ workspaceRoot: ws, env }).decision).toBeUndefined();

@@ -1,195 +1,118 @@
-import { Box, Text } from "ink";
-import { useMemo, useRef, useState } from "react";
+import { useRef } from "react";
 import type { AuthProviderId, PublicProviderSummary } from "../../../auth/keyring.js";
 import { resolveModelSubscriptionBacking } from "../../../auth/provider-backing.js";
 import type { GatewayCatalogModel } from "../../../gateway-client.js";
-import { asDesignerThemeTokens } from "../themes.js";
+import { rolesOf } from "../theme.js";
 import type { WithTheme } from "../types.js";
-import { filterChunkText, usePickerInput } from "../picker-input.js";
-import { ChoiceHint, markOf } from "./choice-hint.js";
-import { boundedOverlayWidth } from "./overlay-width.js";
+import { namesOfModels, notesThatFit } from "./ModelPicker.js";
+import { PickList, type PickRow } from "./PickList.js";
 
 export interface GatewayModelPickerProps extends WithTheme {
   readonly models: readonly GatewayCatalogModel[];
+  /** The model in use, when it is one of this gateway. */
   readonly currentModel?: string;
+  /** Somebody has just signed in there: the list says so, and begins with this model. */
+  readonly isNew?: boolean;
+  readonly startWith?: string | undefined;
   readonly initialQuery?: string;
   readonly loading?: boolean;
   readonly columns?: number;
-  readonly maxVisible?: number;
-  /** Optional connected provider summaries to display which subscription backs each model. */
+  readonly terminalRows?: number;
+  /** The sign-ins of this person, to say which of them pays for a model where it is not the gateway. */
   readonly connectedProviders?: readonly PublicProviderSummary[];
   readonly activeProvider?: AuthProviderId;
   readonly onSelect: (model: GatewayCatalogModel) => void;
   readonly onCancel?: () => void;
 }
 
-function fmtContext(ctx: number | undefined): string {
-  if (!ctx || !Number.isFinite(ctx)) return "";
-  if (ctx >= 1_000_000) return `${(ctx / 1_000_000).toFixed(ctx % 1_000_000 === 0 ? 0 : 1)}M`;
-  return `${Math.round(ctx / 1000)}k`;
+/** What every model of the gateway is paid with, so no line says it. */
+const PAID_BY_THE_GATEWAY = "Future AGI Credits";
+
+/** `$2 in, $10 out`, for a million tokens. */
+function priceOf({ pricing }: GatewayCatalogModel): string | undefined {
+  if (pricing === undefined) return undefined;
+  const dollars = (amount: number): string => `$${Number(amount.toFixed(3))}`;
+  return `${dollars(pricing.inputPerM)} in, ${dollars(pricing.outputPerM)} out`;
 }
 
-function fmtPricing(pricing: GatewayCatalogModel["pricing"]): string {
-  if (!pricing) return "";
-  return `$${pricing.inputPerM.toFixed(2)}/$${pricing.outputPerM.toFixed(2)}/M`;
-}
-
-/** The models whose id, provider, name, description or capabilities hold every word of `query`; all of them for an empty search. */
-function matchingModels(models: readonly GatewayCatalogModel[], query: string): readonly GatewayCatalogModel[] {
-  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  if (terms.length === 0) return models;
-  return models.filter((m) => {
-    const hay = `${m.id} ${m.provider} ${m.displayName ?? ""} ${m.description ?? ""} ${(m.capabilities ?? []).join(" ")}`.toLowerCase();
-    return terms.every((t) => hay.includes(t));
-  });
-}
-
-/**
- * Live searchable Gateway `/model` picker backed by `GET /v1/models` with provider badges,
- * context windows, and verified per-1M pricing tags.
- */
+/** The list of `/model` at a gateway: the models that it names itself, with its prices. The mark stands on the one in use. */
 export function GatewayModelPicker({
   theme,
   models,
   currentModel,
+  isNew = false,
+  startWith,
   initialQuery = "",
   loading = false,
   columns,
-  maxVisible = 10,
+  terminalRows,
   connectedProviders,
   activeProvider,
   onSelect,
-  onCancel
+  onCancel,
 }: GatewayModelPickerProps) {
-  const [query, setQuery] = useState(initialQuery);
-  const [selectedIdx, setSelectedIdx] = useState(0);
-  const tokens = asDesignerThemeTokens(theme);
-
-  const filtered = useMemo(() => matchingModels(models, query), [models, query]);
-
-  const clampedIdx = filtered.length === 0 ? 0 : Math.min(selectedIdx, filtered.length - 1);
-  const windowStart = Math.max(0, Math.min(clampedIdx - Math.floor(maxVisible / 2), Math.max(0, filtered.length - maxVisible)));
-  const visible = filtered.slice(windowStart, windowStart + maxVisible);
-
-  // A key can arrive before React has handed Ink the handler of the latest frame. The handler therefore keeps the search and the position here, where
-  // each key reads what the key before it wrote: Enter right after a search picks from the rows of that search, never from the longer list before it.
-  const live = useRef({ query: initialQuery, index: 0, models });
-  live.current.models = models;
-  const show = (nextQuery: string, nextIndex: number): void => {
-    const rows = matchingModels(live.current.models, nextQuery).length;
-    live.current.query = nextQuery;
-    live.current.index = Math.max(0, Math.min(nextIndex, rows - 1));
-    setQuery(nextQuery);
-    setSelectedIdx(live.current.index);
-  };
-
-  usePickerInput((ch, key, pasted) => {
-    if (pasted) {
-      show(live.current.query + (filterChunkText(ch) ?? ""), 0);
-      return;
-    }
-    if (key.escape || (key.ctrl && ch === "c")) {
-      onCancel?.();
-      return "closed";
-    }
-    if (key.return) {
-      const rows = matchingModels(live.current.models, live.current.query);
-      const chosen = rows[Math.min(live.current.index, rows.length - 1)];
-      if (!chosen) return;
-      onSelect(chosen);
-      return "closed";
-    }
-    if (key.upArrow) {
-      show(live.current.query, live.current.index - 1);
-      return;
-    }
-    if (key.downArrow) {
-      show(live.current.query, live.current.index + 1);
-      return;
-    }
-    if (key.backspace || key.delete) {
-      show(live.current.query.slice(0, -1), 0);
-      return;
-    }
-    const text = !key.ctrl && !key.meta && !key.tab ? filterChunkText(ch) : undefined;
-    if (text !== undefined) show(live.current.query + text, 0);
+  const typed = useRef(initialQuery); // what was typed before the list came goes on
+  const nameOf = namesOfModels(models.map(({ id }) => id));
+  const isNow = ({ id }: GatewayCatalogModel): boolean =>
+    currentModel !== undefined && (id === currentModel || id.endsWith(`/${currentModel}`));
+  const rows = models.map((model): PickRow => {
+    const paidBy =
+      connectedProviders === undefined
+        ? undefined
+        : resolveModelSubscriptionBacking(
+            model.id,
+            model.provider,
+            connectedProviders,
+            activeProvider,
+          )?.badge;
+    const more = [paidBy === PAID_BY_THE_GATEWAY ? undefined : paidBy, priceOf(model)]
+      .filter(Boolean)
+      .join(" · ");
+    return {
+      id: model.id,
+      words: nameOf(model.id),
+      ...(more === "" ? {} : { more }),
+      isNow: isNow(model),
+      found: [
+        nameOf(model.id),
+        model.id,
+        model.provider,
+        model.displayName,
+        model.description,
+        ...(model.capabilities ?? []),
+      ]
+        .filter(Boolean)
+        .join(" "),
+    };
   });
-
-  const maxWidth = boundedOverlayWidth(columns, 118);
-
   return (
-    <Box
-      flexDirection="column"
-      borderStyle="round"
-      borderColor={theme.accent}
-      backgroundColor={theme.panel}
-      paddingX={2}
-      paddingY={1}
-      {...(maxWidth !== undefined ? { width: maxWidth } : {})}
-    >
-      <Box>
-        <Text color={theme.highlight} bold>{"Ω Future AGI Gateway — Model Picker"}</Text>
-        <Text color={theme.muted}>{`  (${filtered.length}/${models.length} models)`}</Text>
-      </Box>
-      <Box marginTop={1}>
-        <Text color={theme.accent} bold>{"Search ▸ "}</Text>
-        <Text color={query ? theme.text : theme.dim}>
-          {query || "type provider or model (openai, claude, gemini, deepseek, grok, qwen…)"}
-        </Text>
-      </Box>
-
-      <Box marginTop={1} flexDirection="column">
-        {loading ? (
-          <Text color={theme.muted}>{"Loading live models from Future AGI Gateway…"}</Text>
-        ) : visible.length === 0 ? (
-          <Text color={theme.warn}>{`No Gateway models match "${query}".`}</Text>
-        ) : (
-          visible.map((m, offset) => {
-            const idx = windowStart + offset;
-            const active = idx === clampedIdx;
-            const isCurrent = currentModel !== undefined && (m.id === currentModel || m.id.endsWith(`/${currentModel}`));
-            const ctx = fmtContext(m.contextWindow);
-            const price = fmtPricing(m.pricing);
-            const caps = (m.capabilities ?? []).slice(0, 3).join("·");
-            const backing =
-              connectedProviders !== undefined
-                ? resolveModelSubscriptionBacking(m.id, m.provider, connectedProviders, activeProvider)
-                : undefined;
-            return (
-              <Text key={m.id} wrap="truncate-end">
-                <Text color={active ? tokens.accentBright : tokens.dim}>{markOf(active)}</Text>
-                <Text color={isCurrent ? tokens.success : tokens.dim}>{isCurrent ? "● " : "○ "}</Text>
-                <Text color={active ? tokens.accentBright : tokens.text} bold={active} inverse={active}>
-                  {m.id}
-                </Text>
-                <Text color={tokens.accent}>{`  [${m.provider}]`}</Text>
-                {backing !== undefined ? (
-                  <Text
-                    color={
-                      backing.mode === "future-agi-credits"
-                        ? tokens.activeBadge
-                        : backing.mode === "byok-oauth"
-                          ? tokens.accentBright
-                          : backing.mode === "byok-key"
-                            ? tokens.warn
-                            : tokens.dim
-                    }
-                  >
-                    {`  (${backing.badge})`}
-                  </Text>
-                ) : null}
-                {price ? <Text color={tokens.success}>{`  ${price}`}</Text> : null}
-                {ctx ? <Text color={tokens.muted}>{`  ${ctx}`}</Text> : null}
-                {caps ? <Text color={tokens.dim}>{`  ${caps}`}</Text> : null}
-              </Text>
-            );
-          })
-        )}
-      </Box>
-
-      <Box marginTop={1}>
-        <ChoiceHint theme={theme} />
-      </Box>
-    </Box>
+    <PickList
+      key={loading ? "asking" : "models"}
+      theme={theme}
+      title="Choose a model"
+      note={notesThatFit(
+        isNew ? "Future AGI is connected." : undefined,
+        models.some(({ pricing }) => pricing !== undefined),
+        columns,
+      )}
+      rows={rows}
+      startAt={models.find(isNow)?.id ?? startWith}
+      nothingFound={
+        loading ? "One moment, Future AGI is asked for its models." : "No model with this name."
+      }
+      typed={typed.current}
+      onTyped={(text) => {
+        typed.current = text;
+      }}
+      columns={columns}
+      terminalRows={terminalRows}
+      onPick={(id) => {
+        const chosen = models.find((model) => model.id === id);
+        if (chosen === undefined) return "drop";
+        onSelect(chosen);
+        return "closed";
+      }}
+      onBack={() => onCancel?.()}
+    />
   );
 }

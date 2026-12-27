@@ -1,6 +1,6 @@
 import { isAuthUserFieldName } from "./sensitive-field-names.js";
 import { createHash } from "node:crypto";
-import { redactFindings, SECRET_AND_PII_DETECTORS, type GuardFinding } from "@omega/memory/guards"; import { KEY_START, KEY_STARTS, WRITTEN_SIGN } from "./secret-key-starts.js";
+import { redactFindings, SECRET_AND_PII_DETECTORS, type GuardFinding } from "@omega/memory/guards"; import { KEY_BEHIND_A_WORD, KEY_START, KEY_STARTS, WRITTEN_SIGN } from "./secret-key-starts.js";
 import type { JsonObject, JsonValue } from "./types.js";
 
 /**
@@ -122,7 +122,7 @@ const GLOBAL_KEY_STARTS = KEY_STARTS.map(({ start, pattern }) => ({ start, patte
 export function redactSecretValuesInText(text: string, mode: SecretRedactionMode = "placeholder"): string {
   const out = redactKeys(text, mode);
   const signs = regExpMatchAll(out, WRITTEN_SIGN);
-  if (signs.length === 0) return out;
+  if (signs.length === 0) return redactKeysBehindWords(out, mode);
   // Read once more from each key on: there it stands at the beginning of a word.
   let read = "", from = 0;
   for (const sign of signs) {
@@ -130,7 +130,7 @@ export function redactSecretValuesInText(text: string, mode: SecretRedactionMode
     read += redactKeys(out.slice(from, end), mode);
     from = end;
   }
-  return read + redactKeys(out.slice(from), mode);
+  return redactKeysBehindWords(read + redactKeys(out.slice(from), mode), mode);
 }
 
 function redactKeys(text: string, mode: SecretRedactionMode): string {
@@ -287,8 +287,23 @@ export function redactSecretsForRendering<T>(value: T, options: SecretRedactionO
   return redactSecretsInJsonValue(value as unknown as JsonValue, options) as unknown as T;
 }
 
+/**
+ * The plain form of names seen before. A chat asks about every variable of its environment several times for each message,
+ * and about the same few fields in every record that it writes.
+ */
+const plainNames = new Map<string, string>();
+const PLAIN_NAMES_KEPT = 2_000;
+const LONGEST_NAME_KEPT = 64;
+
 function normalizeFieldName(key: string): string {
-  return regExpReplace(key, /[-_\s]/g, "").toLowerCase();
+  const known = plainNames.get(key);
+  if (known !== undefined) return known;
+  const plain = regExpReplace(key, /[-_\s]/g, "").toLowerCase();
+  if (key.length <= LONGEST_NAME_KEPT) {
+    if (plainNames.size >= PLAIN_NAMES_KEPT) plainNames.clear();
+    plainNames.set(key, plain);
+  }
+  return plain;
 }
 
 /** Credentials inside a URL (`scheme://user:pass@host`); {@link redactSecretsInText} applies it with {@link redactUrlUserinfo}. */
@@ -433,6 +448,14 @@ export interface SecretTextRedactionOptions {
  * placeholder such as `your-key-here`, a type or a look-up in code (secret-text-values.ts).
  */
 export function redactSecretsInText(text: string, options: SecretTextRedactionOptions = {}): string {
+  const rules = (part: string): string => redactByRules(part, options);
+  return isOnCard(options) ? rules(text) : withWholeValues(text, REDACTED_PLACEHOLDER, rules);
+}
+
+/** A card for a yes, where the person has to see all that the line does (shown-secrets.ts of cli). */
+const isOnCard = (options: object): boolean => ownField(options as { readonly onCard?: unknown }, "onCard") === true;
+
+function redactByRules(text: string, options: SecretTextRedactionOptions): string {
   let out = text;
   const values = [...new Set(ownField(options, "values") ?? [])]
     .filter((value) => value.length >= 8)
@@ -464,7 +487,9 @@ export function redactSecretsInText(text: string, options: SecretTextRedactionOp
   // A private key the steps above leave visible (a name rule took its BEGIN line, a known
   // value overlapped it, or it has no END line) is masked by its body, found in the INPUT. This step only replaces
   // text, so it never unmasks what the steps above masked.
-  return sweepPrivateKeyBodies(out, privateKeyBodyWindows(text));
+  out = sweepPrivateKeyBodies(out, privateKeyBodyWindows(text));
+  // Last of all: a value goes whole.
+  return isOnCard(options) ? out : maskAroundMarks(out);
 }
 
 /**
@@ -502,7 +527,7 @@ import { regExpExec, regExpMatchAll, regExpReplace, regExpTester } from "./own-f
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { ownField } from "./own-fields.js";
-import { isPlainUserinfo, maskPlacedSecrets, maskValue } from "./secret-text-values.js";
+import { isPlainUserinfo, maskAroundMarks, maskPlacedSecrets, maskValue, withWholeValues } from "./secret-text-values.js";
 
 const maskNamedValue = (match: string): string => maskValue(match, REDACTED_PLACEHOLDER);
 
@@ -561,3 +586,9 @@ function isCountOfTokens(name: string): boolean {
   return countOfTokensTest(name);
 }
 let countOfTokensTest: ReturnType<typeof regExpTester> | undefined;
+
+const BEHIND_A_WORD = new RegExp(KEY_BEHIND_A_WORD, "g");
+/** The keys straight behind a word. Last: inside another key a piece can look like one, and all the others are masked by now. */
+function redactKeysBehindWords(text: string, mode: SecretRedactionMode): string {
+  return regExpReplace(text, BEHIND_A_WORD, (key) => redactedSecretMarker(key, mode));
+}

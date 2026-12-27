@@ -1,17 +1,18 @@
 /**
  * All steps of the chat (Ctrl+O, `/steps`), at any time, also while the agent works. The list opens on the newest step
  * and follows the work until somebody goes up; from then on no row moves. The chosen step shows the end of its output,
- * Enter or a click opens all of it. Only the rows in the window are read from the {@link StepSource}.
+ * Enter or a click opens all of it. As in every list, typing searches at once: words, a number, or `failed`. Only the rows in the window are read from the {@link StepSource}.
  */
 import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { Box, Text, useStdout, type DOMElement } from "ink";
-import { lineAcross } from "../../cell-width.js";
 import { useLiveState } from "../live-state.js";
 import { parseMouseEvent, WHEEL_LINE_STEP } from "../mouse.js";
+import { insideMargins, isLowWindow } from "../page.js";
 import { filterChunkText, usePickerInput } from "../picker-input.js";
 import type { StepRow, StepSource } from "../step-source.js";
 import type { OutputRows } from "../tool-output-artifacts.js";
 import {
+  capital,
   cells,
   clockTime,
   count,
@@ -20,12 +21,13 @@ import {
   linesOf,
   longTime,
   plural,
-  spread,
   wrapped,
 } from "../step-words.js";
 import { writeTtyControlSequence } from "../terminal-input.js";
 import { clickedRow, CURSOR_REPORT_RE, type ClickTarget } from "../terminal-row.js";
 import type { WithTheme } from "../types.js";
+import { aroundHit, foundWords, hitsIn, nothingFound } from "./found-words.js";
+import { HintRow, MarkedRow, RaisedRow, Row, Surface, toneOfKind, type Tone } from "./surface/index.js";
 
 /** What `/steps …` asks for. */
 export type StepsRequest =
@@ -58,7 +60,11 @@ export interface StepsViewProps extends WithTheme {
   readonly columns: number;
   /** Rows of the window. */
   readonly rows: number;
+  /** The window itself has few rows: no empty ones inside. */
+  readonly isLow?: boolean;
   readonly onClose: () => void;
+  /** Text is the begin of a message and goes there; the caller closes the page. */
+  readonly onText?: ((text: string, isPaste: boolean) => void) | undefined;
   readonly onCopy: (text: string) => string;
   /** Tab: the team board, while there is a team. */
   readonly onTeam?: () => void;
@@ -80,7 +86,9 @@ export function StepsView({
   allOpen,
   columns,
   rows,
+  isLow: isLowNow,
   onClose,
+  onText,
   onCopy,
   onTeam,
 }: StepsViewProps) {
@@ -92,7 +100,11 @@ export function StepsView({
     top: undefined,
     chosen: working ? undefined : newestStep(source),
   });
+  /** What is typed to search the list; `draft` is the same for the opened step. */
+  const [typed, setTyped, liveTyped] = useLiveState(typedOf(request));
   const [draft, setDraft, liveDraft] = useLiveState<string | undefined>(undefined);
+  /** Enter came while the search still looked: it opens what is found. */
+  const opensFound = useRef(false);
   const [found, setFound, liveFound] = useLiveState<
     | { readonly words: string; readonly rows: readonly StepRow[]; readonly done: boolean }
     | undefined
@@ -115,9 +127,11 @@ export function StepsView({
   const search = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => search.current?.abort(), []);
 
-  const width = Math.max(20, columns - 1);
+  const width = Math.max(20, insideMargins(columns));
+  const isLow = isLowNow ?? isLowWindow(rows);
   const tailRows = rows >= 20 ? 3 : 0;
-  const listRows = Math.max(3, rows - (tailRows > 0 ? 13 : 9));
+  // A high window has an empty row at both ends of the card and one before the keys.
+  const listRows = Math.max(3, rows - (tailRows > 0 ? 13 : 9) - (isLow ? 0 : 3));
 
   // ── what is in the list ─────────────────────────────────────────────────────────────────────────────────────────────
   const size = (): number => liveFound()?.rows.length ?? source.size(liveOnlyFailed());
@@ -164,13 +178,18 @@ export function StepsView({
     if (row !== undefined) goTo(row.seq);
   };
   const goTo = (seq: number): void => choose(indexOf(seq));
+  const lookFor = (words: string): void => {
+    setTyped(words);
+    find(words, true);
+  };
   const find = (words: string, isTyped = false): void => {
     const wanted = stepsRequest(words);
-    if (wanted.kind === "all") return endSearch();
+    if (wanted.kind === "all" || wanted.kind === "failed") return showFailed(wanted.kind === "failed");
     // A number that is no step can stand in an output.
     if (wanted.kind === "step" && !(isTyped && wanted.n > source.total())) {
       const all = source.page(0, Number.MAX_SAFE_INTEGER, false);
       const hit = all.find((row) => row.n === wanted.n);
+      search.current?.abort();
       setFound(undefined);
       setOnlyFailed(false);
       if (hit !== undefined) goTo(hit.seq);
@@ -189,7 +208,8 @@ export function StepsView({
     search.current = own;
     setOnlyFailed(false);
     setPlace({ top: undefined, chosen: undefined });
-    setFound({ words: text, rows: [], done: false });
+    // While one types on, the rows of before stay until the new ones are there.
+    setFound((now) => ({ words: text, rows: now?.rows ?? [], done: false }));
     void source.find(text, own.signal).then((hits) => {
       if (own.signal.aborted) return;
       if (hits.length === 0 && wanted.kind === "step") {
@@ -198,6 +218,8 @@ export function StepsView({
         return;
       }
       setFound({ words: text, rows: hits, done: true });
+      if (opensFound.current) open(chosenRow());
+      opensFound.current = false;
     });
   };
   useEffect(() => {
@@ -208,22 +230,22 @@ export function StepsView({
   // ── one step, opened ────────────────────────────────────────────────────────────────────────────────────────────────
   const openedRow = opened === undefined ? undefined : source.now(opened.row);
   const openedLines = useMemo(
-    () => (openedRow === undefined ? NO_ROWS : openedStep(openedRow, source, width - 2)),
+    () => (openedRow === undefined ? NO_ROWS : openedStep(openedRow, source, width)),
     [
       openedRow,
       width,
-      openedRow === undefined ? undefined : source.long(openedRow, width - 2),
+      openedRow === undefined ? undefined : source.long(openedRow, width),
       openedRow === undefined ? undefined : source.live(openedRow).at(-1),
     ],
   );
-  const openRows = Math.max(3, rows - 8);
+  const openRows = Math.max(3, rows - (isLow ? 8 : 12));
   const lastFrom = Math.max(0, openedLines.count - openRows);
   const open = (row: StepRow | undefined): void => {
     if (row === undefined) return;
     if (row.state === "running") return setOpened({ row, from: Infinity });
     // Found by words: it opens where they stand.
     const words = liveFound()?.words;
-    const at = words === undefined ? 0 : (openedStep(row, source, width - 2).find(words) ?? 0);
+    const at = words === undefined ? 0 : (openedStep(row, source, width).find(words) ?? 0);
     setOpened({ row, from: at < openRows - 2 ? 0 : at - 2 });
   };
   const scroll = (to: (from: number) => number): void => {
@@ -260,6 +282,7 @@ export function StepsView({
 
   usePickerInput((ch, key, pasted) => {
     setSaid(undefined);
+    opensFound.current = false;
     if (pasted) {
       if (liveDraft() === undefined) return "for-message";
       const text = filterChunkText(ch);
@@ -290,15 +313,14 @@ export function StepsView({
       else choose(chosenIndex(livePlace()) + by);
       return;
     }
-    const typed = liveDraft();
-    if (typed !== undefined) {
+    const inStep = liveDraft();
+    if (inStep !== undefined) {
       if (key.return) {
         setDraft(undefined);
-        if (liveOpened() === undefined) find(typed, true);
-        else findInside(typed);
+        findInside(inStep);
       } else if (key.escape) setDraft(undefined);
-      else if (key.backspace || key.delete) setDraft(typed.slice(0, -1));
-      else if (ch.length > 0 && !key.ctrl && !key.meta && ch >= " ") setDraft(typed + ch);
+      else if (key.backspace || key.delete) setDraft(inStep.slice(0, -1));
+      else if (ch.length > 0 && !key.ctrl && !key.meta && ch >= " ") setDraft(inStep + ch);
       return;
     }
     if (liveOpened() !== undefined) {
@@ -306,7 +328,7 @@ export function StepsView({
         onClose();
         return "closed";
       }
-      if (key.escape || key.return || ch === "q") setOpened(undefined);
+      if (key.escape || key.return) setOpened(undefined);
       else if (key.upArrow || ch === "k") scroll((from) => from - 1);
       else if (key.downArrow || ch === "j") scroll((from) => from + 1);
       else if (key.pageUp || ch === "b") scroll((from) => from - openRows + 1);
@@ -319,26 +341,35 @@ export function StepsView({
       return;
     }
     const at = chosenIndex(livePlace());
-    if (key.escape && liveFound() !== undefined) endSearch();
-    else if (key.escape && liveOnlyFailed()) showFailed(false);
-    else if (key.escape || ch === "q") {
+    if (key.escape && liveTyped() !== "") lookFor("");
+    else if (key.escape) {
       onClose();
       return "closed";
     } else if (key.tab && onTeam !== undefined) {
       onTeam();
       return "closed";
-    } else if (key.return) open(chosenRow());
-    else if (key.upArrow || ch === "k" || ch === "N") choose(at - 1);
-    else if (key.downArrow || ch === "j" || ch === "n") choose(at + 1);
-    else if (key.pageUp || ch === "b") choose(at - listRows + 1);
-    else if (key.pageDown || ch === " ") choose(at + listRows - 1);
-    else if (ch === "g") choose(0);
-    else if (ch === "G") choose(size() - 1);
-    else if (ch === "/") setDraft("");
-    else if (ch === "f") showFailed(!liveOnlyFailed());
-    else if (ch === "c") copy(chosenRow());
+    } else if (key.return) {
+      if (liveFound()?.done === false) opensFound.current = true;
+      else open(chosenRow());
+    } else if (key.upArrow) choose(at - 1);
+    else if (key.downArrow) choose(at + 1);
+    else if (key.pageUp) choose(at - listRows + 1);
+    else if (key.pageDown) choose(at + listRows - 1);
+    else if (key.home) choose(0);
+    else if (key.end) choose(size() - 1);
+    else if (key.backspace || key.delete) {
+      if (liveTyped() !== "") lookFor([...liveTyped()].slice(0, -1).join(""));
+    } else if (key.ctrl && ch === "u") lookFor("");
+    else if (!key.ctrl && !key.meta && !key.tab) {
+      const text = filterChunkText(ch);
+      if (text !== undefined && !(liveTyped() === "" && text.trim() === "")) {
+        const words = liveTyped() + text;
+        lookFor(words.startsWith("/") ? words.slice(1) : words); // `/` began the search before
+      }
+    }
     again();
-  });
+    // In the list a letter searches; in an opened step it begins a message.
+  }, { onText: opened === undefined ? undefined : onText, letters: "jkbgGnc/", breaksAreText: () => liveDraft() !== undefined });
   const showFailed = (on: boolean): void => {
     const row = chosenRow();
     search.current?.abort();
@@ -356,7 +387,7 @@ export function StepsView({
     setSaid(
       file !== undefined && onCopy(file) === "Copied."
         ? "It is too long for this clipboard. The path of its file is copied."
-        : [words, savedLines(row, source.long(row, width - 2))]
+        : [words, savedLines(row, source.long(row, width))]
             .filter((part) => part !== undefined)
             .join(" "),
     );
@@ -368,41 +399,50 @@ export function StepsView({
     const from = Math.min(opened.from, lastFrom);
     const shown = openedLines.page(from, openRows);
     const until = Math.min(from + openRows, openedLines.count);
-    const title = `${row.n === undefined ? "" : `Step ${count(row.n)} · `}${row.word}${row.right[0] === undefined ? "" : ` · ${row.right[0]}`}`;
+    const title = `${row.n === undefined ? capital(row.word) : `Step ${count(row.n)} · ${row.word}`}${row.right[0] === undefined ? "" : ` · ${row.right[0]}`}`;
     const more = openedLines.count - until;
     const place =
       openedLines.count > openRows
-        ? `${count(from + 1)} to ${count(until)} of ${count(openedLines.count)} · `
+        ? ` · ${count(from + 1)} to ${count(until)} of ${count(openedLines.count)}`
         : "";
+    const esc = opened.alone === true ? "Esc all steps" : "Esc back";
     const keys = [
-      ...(more > 0 ? [`Down shows ${plural(more, "more line")} · Esc back`] : []),
-      ...(more === 0 && from > 0 ? ["Up goes back to its beginning · Esc back"] : []),
-      "Esc back",
+      ...(more > 0 ? [`Down shows ${plural(more, "more line")} · ${esc}`] : []),
+      ...(more === 0 && from > 0 ? [`Up goes back to its beginning · ${esc}`] : []),
+      ...(source.output(row) === undefined ? [] : [`c copies the output · ${esc}`]),
+      esc,
     ];
     const saved = savedLines(row, openedLines);
     return (
       <Box flexDirection="column" marginTop={1} ref={listRef}>
-        <Title
+        <Surface
           theme={theme}
-          text={spread(
-            title,
-            `${place}${opened.alone === true ? "Esc all steps" : "Esc back"}`,
-            width - 2,
-          )}
-        />
-        <Text> </Text>
-        {shown.map((line, index) => (
-          <Text
-            key={index}
-            wrap="truncate-end"
-            color={from + index === 0 ? theme.accent : theme.text}
-          >{`  ${line === "" ? " " : line}`}</Text>
-        ))}
-        <Text> </Text>
-        <Text
-          color={theme.muted}
-          wrap="truncate-end"
-        >{`  ${draft !== undefined ? `/${draft}▌  Enter searches · Esc ends it` : (said ?? firstThatFits([...(saved === undefined ? [] : [`${saved} · ${keys[0]}`, saved]), ...keys], width - 2))}`}</Text>
+          columns={columns}
+          isTight={isLow}
+          hasKeys
+          head={<RaisedRow theme={theme} title={title} hasFailed={row.state === "failed"} note={`${clockTime(row.at, true)}${place}`} />}
+        >
+          {isLow ? <Text> </Text> : null}
+          {shown.map((line, index) => {
+            const isHead = from + index === 0;
+            return (
+              <Row
+                key={index}
+                theme={theme}
+                pieces={[{ at: 0, words: foundWords(line === "" ? " " : line, inside.current?.words ?? found?.words ?? "", isHead ? "omega" : "text"), bold: isHead ? true : undefined }]}
+              />
+            );
+          })}
+          <Text> </Text>
+          <HintRow
+            theme={theme}
+            hints={[
+              draft !== undefined
+                ? `Search: ${draft}▏ · Enter searches · Esc ends it`
+                : (said ?? firstThatFits([...(saved === undefined ? [] : [`${saved} · ${keys[0]}`, `${saved} · ${esc}`, saved]), ...keys], width)),
+            ]}
+          />
+        </Surface>
       </Box>
     );
   }
@@ -412,58 +452,100 @@ export function StepsView({
   const shown = page(top, listRows);
   const chosen = page(at, 1)[0];
   const newer = place.top === undefined ? 0 : source.total() - stoodAt;
-  const tail = tailRows === 0 || chosen === undefined ? [] : endOf(chosen, source, tailRows);
+  const words = found?.words ?? "";
+  const tail =
+    tailRows === 0 || chosen === undefined
+      ? []
+      : words === ""
+        ? endOf(chosen, source, tailRows)
+        : foundLines(chosen, source, words, tailRows, width - TAIL_AT);
+  // It keeps its row while one searches, so that nothing moves. Where there is nothing to tell it takes none.
+  const told = headline({ source, allOpen, team: onTeam !== undefined, width });
+  const hits = onlyFailed ? source.failed() : found?.done === true ? found.rows.length : undefined;
   return (
     <Box flexDirection="column" marginTop={1}>
-      <Title
+      <Surface
         theme={theme}
-        text={spread(
-          `All steps   ${count(source.total())}${working ? ", still working" : ""}`,
-          "Esc back",
-          width - 2,
-        )}
-      />
-      <Text color={theme.muted} wrap="truncate-end">
-        {`  ${fit(headline({ draft, found, onlyFailed, source, allOpen, team: onTeam !== undefined, width: width - 2 }), width - 2)}`}
-      </Text>
-      <Text> </Text>
-      <Box flexDirection="column" ref={listRef}>
-        {n === 0 ? (
-          <Text
-            color={theme.muted}
-          >{`  ${found === undefined ? (onlyFailed ? "No step failed." : source.isOlder?.() === true ? " " : "No step yet.") : found.done ? "Nothing found." : "Searching …"}`}</Text>
-        ) : (
-          shown.map((row, index) => (
-            <ListRow
-              key={row.seq}
+        columns={columns}
+        isTight={isLow}
+        hasGap={false}
+        hasKeys
+        head={
+          <RaisedRow
+            theme={theme}
+            title={typed === "" ? "All steps" : ["All steps", { text: `   Search: ${typed}▏`, tone: "text", bold: false }]}
+            {...(typed === ""
+              ? { note: `${count(source.total())}${working ? ", still working" : ""}` }
+              : hits === undefined ? {} : { note: `${count(hits)} found` })}
+          />
+        }
+      >
+        {told === "" ? null : <Row theme={theme} pieces={[{ at: 0, words: typed === "" ? fit(told, width) : " ", tone: "muted" }]} />}
+        <Text> </Text>
+        <Box flexDirection="column" ref={listRef}>
+          {n === 0 ? (
+            <Row
               theme={theme}
-              row={row}
-              chosen={top + index === at}
-              width={width}
-              numbers={count(source.total()).length}
+              pieces={[{
+                at: 0,
+                tone: "muted",
+                words: found === undefined
+                  ? onlyFailed ? "No step failed." : source.isOlder?.() === true ? " " : "No step yet."
+                  : found.done ? nothingFound(typed, width) : "Searching …",
+              }]}
             />
-          ))
-        )}
-      </Box>
-      {tailRows === 0 ? null : (
-        <>
-          <Text
-            color={theme.dim}
-            wrap="truncate-end"
-          >{`  ${lineAcross(Math.max(1, width - 2))}`}</Text>
-          {Array.from({ length: tailRows }, (_, index) => (
-            <Text key={index} color={theme.muted} wrap="truncate-end">
-              {tail[index] === undefined ? " " : `      ${fit(tail[index]!, width - 6)}`}
-            </Text>
-          ))}
-        </>
-      )}
-      <Text
-        color={theme.muted}
-        wrap="truncate-end"
-      >{`  ${said ?? keyRow(newer, chosen, source, width - 2)}`}</Text>
+          ) : (
+            shown.map((row, index) => (
+              <StepLine
+                key={row.seq}
+                theme={theme}
+                row={row}
+                isMarked={top + index === at}
+                width={width}
+                numbers={count(source.total()).length}
+                typed={words}
+                why={words === "" ? undefined : foundLines(row, source, words, 1, Math.max(24, Math.floor(width * 0.3)))[0]}
+              />
+            ))
+          )}
+        </Box>
+        {/* The end of the chosen one, below its name. */}
+        {tailRows === 0 ? null : <Text> </Text>}
+        {Array.from({ length: tailRows }, (_, index) => (
+          <Row key={index} theme={theme} pieces={[{ at: TAIL_AT, words: n === 0 || tail[index] === undefined ? " " : foundWords(fit(tail[index]!, width - TAIL_AT), words, "muted") }]} />
+        ))}
+        {isLow ? null : <Text> </Text>}
+        <HintRow
+          theme={theme}
+          hints={[said ?? (n === 0 ? (typed === "" ? "Esc back" : " ") : keyRow(newer, chosen, source, width))]}
+        />
+      </Surface>
     </Box>
   );
+}
+
+/** Below the names of the steps. */
+const TAIL_AT = 17;
+
+/** What stands in the search line when the list opens: `/steps npm test` begins with a search. */
+function typedOf(request: StepsRequest): string {
+  if (request.kind === "words") return request.words;
+  return request.kind === "failed" ? "failed" : "";
+}
+
+/** The lines of a step that hold the words, so that one sees why it was found; the end of its output when its own row says it. */
+function foundLines(row: StepRow, source: StepSource, words: string, most: number, room: number): readonly string[] {
+  const text = `${row.word} ${row.what}`;
+  const lines: string[] = [];
+  const low = words.toLowerCase();
+  if (most > 1 || !text.toLowerCase().includes(low)) {
+    for (const line of (source.output(row) ?? "").split("\n")) {
+      if (!line.toLowerCase().includes(low) || hitsIn(line, words).length === 0) continue;
+      lines.push(aroundHit(line.trim(), words, room));
+      if (lines.length === most) break;
+    }
+  }
+  return lines.length > 0 || most === 1 ? lines : endOf(row, source, most);
 }
 
 /** The newest step when something was said after it; the list then opens on the step, not on the remark. */
@@ -475,7 +557,9 @@ function newestStep(source: StepSource): number | undefined {
 
 /** What a command that the person typed (`! npm test`) printed, as a row of the list. */
 const isTypedCommand = (row: StepRow): boolean =>
-  row.word === "you" && row.what.startsWith("! ") && row.output !== undefined;
+  row.word === "you" &&
+  row.what.startsWith("! ") &&
+  (row.output !== undefined || row.outputPath !== undefined);
 
 /** The newest step, when it was the only one of its piece of work; or the person's own command, when that came last. */
 function onlyStep(
@@ -491,67 +575,56 @@ function onlyStep(
     : { row, from: 0, alone: true };
 }
 
-function Title({ theme, text }: WithTheme & { readonly text: string }) {
-  return (
-    <Text wrap="truncate-end" color={theme.text}>
-      <Text color={theme.accent} bold>
-        {"▌ "}
-      </Text>
-      {text}
-    </Text>
-  );
-}
+/** The colour of the word: what was said is quiet, what the person wrote has theirs. */
+const toneOfRow = ({ state, word }: StepRow): Tone =>
+  state === "failed" ? "bad" : state === "text" ? (word === "you" ? "you" : "muted") : toneOfKind(capital(word));
 
-function ListRow({
+/** One step. */
+function StepLine({
   theme,
   row,
-  chosen,
+  isMarked,
   width,
   numbers,
+  typed,
+  why,
 }: WithTheme & {
   readonly row: StepRow;
-  readonly chosen: boolean;
+  readonly isMarked: boolean;
+  /** For its words. */
   readonly width: number;
   readonly numbers: number;
+  /** What is searched for: its letters are marked. */
+  readonly typed: string;
+  /** The line of its output that was found, when the row itself does not hold the words. */
+  readonly why: string | undefined;
 }) {
-  const wide = width >= 72;
   const right = row.state === "running" ? [longTime(Date.now() - row.at)] : row.right;
-  const edge =
-    right.find((form) => cells(form) <= Math.floor(width * (wide ? 0.32 : 0.24))) ??
-    right.at(-1) ??
-    "";
+  const edge = right.find((form) => cells(form) <= Math.floor(width * (width >= 70 ? 0.32 : 0.24))) ?? right.at(-1) ?? "";
   const number = (row.n === undefined ? "" : count(row.n)).padStart(Math.max(5, numbers));
-  const lead = `${number}  ${wide ? `${clockTime(row.at, true)}  ` : ""}${row.word.padEnd(10)}`;
-  const room = width - 2 - cells(lead);
-  const color = chosen ? theme.text : row.state === "text" ? theme.muted : theme.dim;
   return (
-    <Text wrap="truncate-end" color={chosen ? theme.text : theme.muted} bold={chosen}>
-      <Text color={theme.accent}>{chosen ? "› " : "  "}</Text>
-      <Text color={color}>{lead}</Text>
-      {spread(row.what, edge, room)}
-    </Text>
+    <MarkedRow
+      theme={theme}
+      isMarked={isMarked}
+      words={[
+        { text: `${number}  `, tone: "muted", bold: false },
+        { text: `${capital(row.word)} `.padEnd(10), tone: toneOfRow(row) },
+        ...foundWords(row.what, typed, row.state === "text" ? "muted" : undefined),
+        ...(why === undefined ? [] : [{ text: " · ", tone: "muted" as const }, ...foundWords(why, typed, "muted")]),
+      ]}
+      {...(edge === "" ? {} : { right: row.state === "failed" && edge.startsWith("failed") ? [{ text: edge, tone: "bad" as const }] : edge })}
+    />
   );
 }
 
 function headline(input: {
-  readonly draft: string | undefined;
-  readonly found:
-    | { readonly words: string; readonly rows: readonly StepRow[]; readonly done: boolean }
-    | undefined;
-  readonly onlyFailed: boolean;
   readonly source: StepSource;
   readonly allOpen: boolean;
   readonly team: boolean;
   readonly width: number;
 }): string {
-  const { draft, found, onlyFailed, source, allOpen, team, width } = input;
-  if (draft !== undefined) return `/${draft}▌  Enter searches · Esc ends it`;
+  const { source, allOpen, team, width } = input;
   const lost = source.lost();
-  if (found !== undefined) {
-    const back = lost > 0 ? `, searched back to step ${count(lost + 1)}` : "";
-    return `"${fit(found.words, 30)}": ${found.done ? `${count(found.rows.length)} found${back}` : "searching"} · Esc ends the search`;
-  }
-  if (onlyFailed) return `${count(source.failed())} failed · Esc shows all again`;
   if (lost > 0) {
     return firstThatFits(
       [
@@ -575,7 +648,7 @@ function headline(input: {
       width,
     );
   return [
-    ...(source.failed() === 0 ? [] : [`${count(source.failed())} failed`]),
+    ...(source.failed() === 0 ? [] : [`${count(source.failed())} failed, type failed to see only those`]),
     ...(team ? ["Tab team"] : []),
   ].join(" · ");
 }
@@ -600,7 +673,7 @@ function keyRow(
   const below = newer > 0 ? `${plural(newer, "new step")} below · ` : "";
   return firstThatFits(
     [
-      `${below}Up Down choose · ${opens} · Esc back`,
+      `${below}Type to search · ${opens} · Esc back`,
       `${below}${opens} · Esc back`,
       `${below}Enter opens · Esc back`,
       "Enter opens · Esc back",

@@ -63,6 +63,11 @@ export function interruptedLead(cause: InterruptionCause | undefined, files?: re
   return words === undefined ? "Interrupted" : `Interrupted: ${words}`;
 }
 
+/** The same for a question that its run took along: "Withdrawn: your code reloaded". */
+export function withdrawnLead(cause: InterruptionCause | undefined): string {
+  return cause === undefined ? "Withdrawn: its run was cut off" : `Withdrawn: ${CAUSE_WORDS[cause]}`;
+}
+
 /** The whole note for a turn the reader is not at (an earlier turn): "Interrupted: your code reloaded during this turn. …". */
 export function interruptedNote(cause: InterruptionCause | undefined, files?: readonly string[]): string {
   return `${interruptedLead(cause, files)} during this turn. Every finished step is kept.`;

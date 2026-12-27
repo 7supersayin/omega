@@ -1,3 +1,4 @@
+import { messageBoxText } from "./message-box.test-helper.js";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -48,8 +49,8 @@ it("Up in a new chat brings the last question back, not how the chat before was 
   );
   await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("What should we do?"));
   view.stdin.write("\u001b[A");
-  await vi.waitFor(() => expect(view.lastFrame() ?? "").toMatch(/❯ make the box blue/u));
+  await vi.waitFor(() => expect(messageBoxText(view.lastFrame() ?? "")).toBe("make the box blue"));
   view.stdin.write("\u001b[A");
   await new Promise((resolve) => setTimeout(resolve, 60));
-  expect(view.lastFrame() ?? "").not.toMatch(/❯ \//u);
+  expect(messageBoxText(view.lastFrame() ?? "")).not.toMatch(/^\//u);
 });

@@ -79,6 +79,113 @@ index 0000000000000000000000000000000000000000..a660adb1bf9a3e7736a83dfb49a88b64
 +    return cells;
 +};
 +export default cellsAtMost;
+diff --git a/build/change-rows.js b/build/change-rows.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..1650b434a100a59ea135665b89d82473dec54886
+--- /dev/null
++++ b/build/change-rows.js
+@@ -0,0 +1,101 @@
++import ansiEscapes from 'ansi-escapes';
++// Omega patch: writes only the rows of a frame that are other ones now. An answer that is being written adds a row at a time; with every
++// row written again each time, a remote terminal gets the same text over and over, and one without synchronized pictures flickers.
++const insertRows = (count) => `\u001B[${count}L`;
++const deleteRows = (count) => `\u001B[${count}M`;
++// The rows that both frames have, in the same order: for each row of the new frame the old row that it is, or -1. Rows that are the
++// same at the top and at the bottom are paired first; between them the longest common part is found.
++export const keptRows = (before, after) => {
++    const kept = Array.from({ length: after.length }, () => -1);
++    let top = 0;
++    while (top < before.length && top < after.length && before[top] === after[top]) {
++        kept[top] = top;
++        top++;
++    }
++    let oldEnd = before.length;
++    let newEnd = after.length;
++    while (oldEnd > top && newEnd > top && before[oldEnd - 1] === after[newEnd - 1]) {
++        kept[--newEnd] = --oldEnd;
++    }
++    const height = oldEnd - top;
++    const width = newEnd - top;
++    if (height === 0 || width === 0) {
++        return kept;
++    }
++    const lengths = Array.from({ length: height + 1 }, () => new Uint16Array(width + 1));
++    for (let y = height - 1; y >= 0; y--) {
++        for (let x = width - 1; x >= 0; x--) {
++            lengths[y][x] = before[top + y] === after[top + x] ? lengths[y + 1][x + 1] + 1 : Math.max(lengths[y + 1][x], lengths[y][x + 1]);
++        }
++    }
++    for (let y = 0, x = 0; y < height && x < width;) {
++        if (before[top + y] === after[top + x]) {
++            kept[top + x++] = top + y++;
++        }
++        else if (lengths[y + 1][x] >= lengths[y][x + 1]) {
++            y++;
++        }
++        else {
++            x++;
++        }
++    }
++    return kept;
++};
++/**
++Turns the frame `before`, whose rows all stand in the window with nothing below them, into `after`. The cursor is in row `from` of the old frame, and is left at the start of the last row of the new one. Rows are given without line breaks, and none of them is wider than the window.
++*/
++const changeRows = (before, after, from) => {
++    const kept = keptRows(before, after);
++    let output = '';
++    let row = from;
++    const go = (to) => {
++        output += to > row ? ansiEscapes.cursorDown(to - row) : to < row ? ansiEscapes.cursorUp(row - to) : '';
++        row = to;
++    };
++    // Between two kept rows as many old rows as new ones are written over in place; what is left goes, or is put in.
++    const gaps = [];
++    let y = 0;
++    let x = 0;
++    for (let index = 0; index <= after.length; index++) {
++        if (index === after.length || kept[index] >= 0) {
++            const old = index === after.length ? before.length : kept[index];
++            if (old > y || index > x) {
++                gaps.push({ old: y, gone: Math.max(0, old - y - (index - x)), at: x, over: Math.min(old - y, index - x), come: Math.max(0, index - x - (old - y)) });
++            }
++            y = old + 1;
++            x = index + 1;
++        }
++    }
++    // Room first: at the lower edge of the window the text above moves up, and no row is pushed out below.
++    const more = after.length - before.length;
++    if (more > 0) {
++        go(before.length - 1);
++        output += '\n'.repeat(more);
++        row += more;
++    }
++    // From below, so that the rows above keep their number.
++    for (const { old, over, gone } of gaps.toReversed()) {
++        if (gone > 0) {
++            go(old + over);
++            output += '\r' + deleteRows(gone);
++        }
++    }
++    for (const { at, over, come } of gaps) {
++        for (let index = at; index < at + over; index++) {
++            go(index);
++            output += '\r' + ansiEscapes.eraseLine + after[index];
++        }
++        if (come > 0) {
++            go(at + over);
++            output += '\r' + insertRows(come);
++            for (let index = at + over; index < at + over + come; index++) {
++                go(index);
++                output += '\r' + after[index];
++            }
++        }
++    }
++    go(after.length - 1);
++    return output + '\r';
++};
++export default changeRows;
++//# sourceMappingURL=change-rows.js.map
 diff --git a/build/components/App.d.ts b/build/components/App.d.ts
 index e121e4a836f4ce800ec3cdc4075b38e50100e45a..fda62e35ff96948d8bab8111ed32a36078723591 100644
 --- a/build/components/App.d.ts
@@ -994,15 +1101,16 @@ index 30019a073d38ed05dca08f6221af187c429a536b..6542c7c510ac147bb8d06683302a5116
              // Sync lastOutput so that unmount's final onRender
              // sees it as unchanged and log-update skips it
 diff --git a/build/log-update.js b/build/log-update.js
-index 73e297d0185fa4861c33eaa11761d1418588f0c9..0d44f48c31d22fab1b098abb70ba14f74a1af4ac 100644
+index 73e297d0185fa4861c33eaa11761d1418588f0c9..ff853b279763e7d6e391b937b1c33503271500e3 100644
 --- a/build/log-update.js
 +++ b/build/log-update.js
-@@ -1,12 +1,129 @@
+@@ -1,12 +1,152 @@
  import ansiEscapes from 'ansi-escapes';
  import cliCursor from 'cli-cursor';
 -import { cursorPositionChanged, buildCursorSuffix, buildCursorOnlySequence, buildReturnToBottomPrefix, hideCursorEscape, } from './cursor-helpers.js';
 +import { createRowsAbove, frameOf, lastColumn, rowsOf, rowsToCursor } from './rows-above.js';
 +import { wrapsRows } from './wraps-rows.js';
++import changeRows from './change-rows.js';
 +import { cursorPositionChanged, buildCursorSuffix, buildCursorOnlySequence, buildReturnToBottomPrefix, buildEraseFrame, buildRelease, hideCursorEscape, showCursorEscape, } from './cursor-helpers.js';
 +export { lastColumn } from './rows-above.js';
  // Count visible lines in a string, ignoring the trailing empty element
@@ -1027,6 +1135,9 @@ index 73e297d0185fa4861c33eaa11761d1418588f0c9..0d44f48c31d22fab1b098abb70ba14f7
 +const restMs = 400;
 +// Omega patch: for this long after a change of the size each frame asks how it found the window.
 +const nearMs = 1500;
++// Omega patch: so often a frame is written whole although only some of its rows changed: the terminal may have been cleared, or something else have written over it, also over an open question. A little less than the second of the clock on the screen.
++const wholeMs = 900;
++const plainRow = /^[\u0020-\u007E]*$/u;
  const createStandard = (stream, { showCursor = false } = {}) => {
      let previousLineCount = 0;
      let previousOutput = '';
@@ -1125,10 +1236,29 @@ index 73e297d0185fa4861c33eaa11761d1418588f0c9..0d44f48c31d22fab1b098abb70ba14f7
 +            }
 +        }
 +    };
++    // Omega patch: the last frame stands in the window as it was written, row by row, and so will this one.
++    let writtenWholeAt = Number.NEGATIVE_INFINITY;
++    let rowsThatFit = new Set();
++    const canChangeRows = (lines) => {
++        const { columns, rows } = stream;
++        const fitting = new Set();
++        const fits = (line) => {
++            if ((rowsThatFit.columns === columns && rowsThatFit.has(line)) || (line.length <= columns && plainRow.test(line)) || lastColumn(line) <= columns) {
++                fitting.add(line);
++                return true;
++            }
++            return false;
++        };
++        const isAsWritten = stream.isTTY === true && written !== '' && !isMeasured && previousLineCount <= rows && lines.length <= rows && above.deadRows() === 0;
++        const doAllFit = lines.every(fits);
++        const didAllFit = rowsThatFit.columns === columns && rowsThatFit.isAll === true;
++        rowsThatFit = Object.assign(fitting, { columns, isAll: doAllFit });
++        return isAsWritten && doAllFit && didAllFit && performance.now() - writtenWholeAt < wholeMs;
++    };
      let hasHiddenCursor = false;
      let cursorPosition;
      let cursorDirty = false;
-@@ -31,61 +148,173 @@ const createStandard = (stream, { showCursor = false } = {}) => {
+@@ -31,61 +171,181 @@ const createStandard = (stream, { showCursor = false } = {}) => {
              return false;
          }
          const lines = str.split('\n');
@@ -1153,8 +1283,15 @@ index 73e297d0185fa4861c33eaa11761d1418588f0c9..0d44f48c31d22fab1b098abb70ba14f7
 -                ansiEscapes.eraseLines(previousLineCount) +
 -                str +
 -                cursorSuffix);
++            const isChange = canChangeRows(lines);
 +            const question = previousLineCount > 0 ? begin({}) : '';
-+            stream.write(question + buildEraseFrame(previousLineCount, previousCursorPosition) + str + cursorSuffix);
++            if (isChange && question === '') {
++                stream.write((cursorWasShown ? hideCursorEscape : '') + changeRows(written.split('\n'), lines, Math.min(previousCursorPosition?.y ?? previousLineCount - 1, previousLineCount - 1)) + cursorSuffix);
++            }
++            else {
++                writtenWholeAt = performance.now();
++                stream.write(question + buildEraseFrame(previousLineCount, previousCursorPosition) + str + cursorSuffix);
++            }
 +            isMeasured = false;
              previousLineCount = lines.length;
 +            written = str;
@@ -1181,6 +1318,7 @@ index 73e297d0185fa4861c33eaa11761d1418588f0c9..0d44f48c31d22fab1b098abb70ba14f7
 +        const question = begin({ up, text: found.text, replaced: found.replaced, columns, rows, row });
 +        stream.write(question + buildEraseFrame(up + 1, { x: 0, y: up }) + found.text + written + buildCursorSuffix(previousLineCount - 1, cursor));
 +        above.draw(frameOf(written, cursor, stream.columns));
++        writtenWholeAt = Number.NEGATIVE_INFINITY;
 +        render.hasCleaned?.(found.left);
 +    };
 +    // Omega patch: takes an answer of the terminal: its size, or the row of the cursor, counted from 1.
@@ -1320,7 +1458,7 @@ index 73e297d0185fa4861c33eaa11761d1418588f0c9..0d44f48c31d22fab1b098abb70ba14f7
          cursorWasShown = activeCursor !== undefined;
      };
      render.setCursorPosition = (position) => {
-@@ -94,6 +323,24 @@ const createStandard = (stream, { showCursor = false } = {}) => {
+@@ -94,6 +354,24 @@ const createStandard = (stream, { showCursor = false } = {}) => {
      };
      render.isCursorDirty = () => cursorDirty;
      render.willRender = (str) => hasChanges(str, getActiveCursor());
@@ -1345,7 +1483,7 @@ index 73e297d0185fa4861c33eaa11761d1418588f0c9..0d44f48c31d22fab1b098abb70ba14f7
      return render;
  };
  const createIncremental = (stream, { showCursor = false } = {}) => {
-@@ -190,6 +437,7 @@ const createIncremental = (stream, { showCursor = false } = {}) => {
+@@ -190,6 +468,7 @@ const createIncremental = (stream, { showCursor = false } = {}) => {
          previousLines = nextLines;
          return true;
      };
@@ -1353,7 +1491,7 @@ index 73e297d0185fa4861c33eaa11761d1418588f0c9..0d44f48c31d22fab1b098abb70ba14f7
      render.clear = () => {
          const prefix = buildReturnToBottomPrefix(cursorWasShown, previousLines.length, previousCursorPosition);
          stream.write(prefix + ansiEscapes.eraseLines(previousLines.length));
-@@ -198,15 +446,22 @@ const createIncremental = (stream, { showCursor = false } = {}) => {
+@@ -198,15 +477,22 @@ const createIncremental = (stream, { showCursor = false } = {}) => {
          previousCursorPosition = undefined;
          cursorWasShown = false;
      };
@@ -1377,7 +1515,7 @@ index 73e297d0185fa4861c33eaa11761d1418588f0c9..0d44f48c31d22fab1b098abb70ba14f7
      };
      render.sync = (str) => {
          const activeCursor = cursorDirty ? cursorPosition : undefined;
-@@ -218,7 +473,7 @@ const createIncremental = (stream, { showCursor = false } = {}) => {
+@@ -218,7 +504,7 @@ const createIncremental = (stream, { showCursor = false } = {}) => {
              stream.write(hideCursorEscape);
          }
          if (activeCursor) {
@@ -1813,7 +1951,7 @@ index bf232469cfbd949f7d0717b4084623e1dbc21f1d..de3fb07a0606edfeb6dc98f2a5e03f76
              skipStaticElements: true,
 diff --git a/build/rows-above.js b/build/rows-above.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..9cb40c387698db5635bed7e11e8b3743e326d3f0
+index 0000000000000000000000000000000000000000..d079772973bc7089dfa4ff3b5f43dbd32d255366
 --- /dev/null
 +++ b/build/rows-above.js
 @@ -0,0 +1,245 @@
@@ -1976,7 +2114,7 @@ index 0000000000000000000000000000000000000000..9cb40c387698db5635bed7e11e8b3743
 +    return {
 +        frame: () => now().frame,
 +        // Rows of old frames right above this one.
-+        deadRows: (columns) => deadRows(now().parts, columns),
++        deadRows: (columns = Number.POSITIVE_INFINITY) => deadRows(now().parts, columns),
 +        hasOld: () => now().parts.some(({ dead, gone }) => dead !== undefined || gone !== undefined),
 +        isOpen: () => writes.some((write) => write.isOpen),
 +        /**

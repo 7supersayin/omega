@@ -47,6 +47,38 @@ export interface GrepProtection {
   readonly grepOptions: readonly string[];
 }
 
+/** The most patterns one brace glob becomes; a larger one is named as not applied. */
+const MAX_GLOB_CHOICES = 64;
+
+/** `*.{js,ts}` as the patterns it stands for, which `grep --include` needs one by one; undefined when the braces do not pair or are too many. */
+function globChoices(glob: string): readonly string[] | undefined {
+  let depth = 0;
+  let open = -1;
+  let commas: number[] = [];
+  for (let at = 0; at < glob.length; at += 1) {
+    const char = glob[at];
+    if (char === "{") {
+      if (depth === 0) { open = at; commas = []; }
+      depth += 1;
+    } else if (char === "," && depth === 1) {
+      commas.push(at);
+    } else if (char === "}") {
+      depth -= 1;
+      if (depth < 0) return undefined;
+      if (depth > 0) continue;
+      const ends = [open, ...commas, at];
+      const patterns: string[] = [];
+      for (let index = 1; index < ends.length; index += 1) {
+        const rest = globChoices(glob.slice(0, open) + glob.slice(ends[index - 1]! + 1, ends[index]) + glob.slice(at + 1));
+        if (rest === undefined || patterns.length + rest.length > MAX_GLOB_CHOICES) return undefined;
+        patterns.push(...rest);
+      }
+      return patterns;
+    }
+  }
+  return depth === 0 ? [glob] : undefined;
+}
+
 /**
  * Both argument vectors for one request, so the caller can fall back without re-deriving intent. With `protection`, the
  * `grep` vector has no path: `find` lists what it reads.
@@ -86,13 +118,13 @@ export function buildGrepArgs(request: GrepToolRequest, protection?: GrepProtect
   }
   if (request.glob !== undefined && request.glob.length > 0) {
     // `grep --include` is a basename glob only; an anchored path glob cannot be expressed.
-    const basenameOnly = !request.glob.includes("/");
-    if (basenameOnly) posix.push(`--include=${request.glob}`);
-    else posixDropped.push(`glob '${request.glob}' (grep matches basenames only)`);
+    const choices = request.glob.includes("/") ? undefined : globChoices(request.glob);
+    if (choices !== undefined) posix.push(...choices.map((choice) => `--include=${choice}`));
+    else posixDropped.push(`glob '${request.glob}' (${request.glob.includes("/") ? "grep matches basenames only" : "its braces cannot be read"})`);
   }
   posix.push(...(protection?.grepOptions ?? []));
   if (request.includeIgnored !== true) posixDropped.push(".gitignore filtering (needs ripgrep)");
-  if (request.includeHidden === true) posixDropped.push("hidden-file control (grep always descends into dotfiles)");
+  if (request.includeHidden !== true) posixDropped.push("leaving out hidden files (grep reads them too)");
   // grep -E has no Perl classes or groups: `\d` quietly matches the letter d, so name it rather than miss in silence.
   if (request.literal !== true && /\\[dD]|\(\?|[*+?}]\?/u.test(request.pattern)) {
     posixDropped.push("Perl-style regex syntax (\\d, (?...), lazy quantifiers); use POSIX forms such as [0-9]");

@@ -23,6 +23,12 @@ import { SessionToolApprovals } from "./session-tool-approvals.js";
 import { renderToolResultCard } from "./stream-records.js";
 import { formatTuiToolNotRun, whyToolDidNotRun } from "./tui/turn-error-copy.js";
 
+// On a system that starts a line of any length: Linux and Windows refuse such a line before its words are counted.
+vi.mock("@omega/core", async (original) => ({
+  ...(await original<typeof import("@omega/core")>()),
+  commandTooLongToStart: () => undefined,
+}));
+
 let home = "";
 let shop = "";
 let sandbox: ReadRootSandbox;

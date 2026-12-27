@@ -185,11 +185,7 @@ export function vendorNameFlag(args: readonly string[]): string {
   return "vendor";
 }
 
-/**
- * The vendors whose model server answers with no key: a local Ollama or LM Studio (`VendorProfile.keyless`).
- * A key stored or set for one is still sent, for a server that asks for one.
- */
-export const LOCAL_SERVER_VENDORS: readonly ConnectVendor[] = CONNECT_VENDORS.filter((vendor) => VENDOR_PROFILES[vendor].keyless === true);
+export { LOCAL_SERVER_VENDORS, localServerNote, localServerVendorsText };
 
 /** Every other vendor: it answers only once a credential (an API key, or a subscription login) is stored or set. */
 export const API_KEY_VENDORS: readonly ConnectVendor[] = CONNECT_VENDORS.filter((vendor) => VENDOR_PROFILES[vendor].keyless !== true);
@@ -205,27 +201,13 @@ export function vendorListText(): string {
   return API_KEY_VENDORS.join(", ");
 }
 
-/** `ollama and lmstudio`. */
-export function localServerVendorsText(): string {
-  const names = [...LOCAL_SERVER_VENDORS];
-  return names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)!}`;
-}
-
-/**
- * The sentence every help page that speaks about credentials uses for the keyless vendors, so a page that says a
- * backend with no credential is refused also says which backends need none. help-keyless-claims.test.ts runs the
- * public help pages against it.
- */
-export function localServerNote(): string {
-  return `${localServerVendorsText()} ${LOCAL_SERVER_VENDORS.length === 1 ? "is a local model server and needs" : "are local model servers and need"} no key`;
-}
-
 /** The line the login, setup and full-reference help print after the API-key vendors: the vendors that need none. */
 export function localServerLine(): string {
   return `Local model servers, no key needed: ${LOCAL_SERVER_VENDORS.join(", ")} (run \`omega chat --backend ${LOCAL_SERVER_VENDORS[0] ?? "ollama"}\`).`;
 }
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { LOCAL_SERVER_VENDORS, localServerNote, localServerVendorsText } from "./local-servers.js";
 import { looksLikeSecretValue } from "../chat/credential-value.js";
 import { regExpTest } from "../own-fields.js";
 import { normalizeProviderId } from "../auth/keyring.js";

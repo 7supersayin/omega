@@ -336,7 +336,7 @@ describe("masking an opened chat before its first save", () => {
     await store.update(id, { metadata: { dispatched: "next" } });
     const saved = (await store.get(id))?.metadata?.["transcript"] as unknown as Message[];
     // Of a key that a person typed the chat keeps its beginning and its end (typed-keys.ts). The rest the store masks.
-    expect(saved[0]?.content).toBe("The first question sk-…c3D4");
+    expect(saved[0]?.content).toBe("The first question sk-••••c3D4");
     expect(saved[1]?.content).toBe("The first answer [redacted]");
     expect(await recordText(id)).not.toContain(key);
   });

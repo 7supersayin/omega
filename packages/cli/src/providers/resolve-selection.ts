@@ -500,6 +500,11 @@ function buildTransport(input: {
   });
   switch (route.transport) {
     case "chat-completions":
+      // As its default model in connect/backend.ts: OpenAI's newer models take tools and reasoning together only over the Responses API.
+      if (route.provider.id === "apertis" && openAiApiRefusesTemperature(id)) return createOpenAIAdaptiveProvider({
+        ...common, env, supportsTemperature: false,
+        ...(input.reasoningEffort !== undefined && route.capabilities.reasoningEffort.value === "yes" ? { reasoningEffort: input.reasoningEffort } : {})
+      });
       // The vendor's `toolChoice: "none"` handling, as on the core `vendor:model` route (Gemini as text, Groq's recovery).
       return withLocalServerPatience(withLocalContextWindow(withVendorToolChoiceNoneRecovery(route.provider.id, new ChatCompletionsCompatibleProvider({
         ...common,
@@ -754,7 +759,9 @@ function everyModelSeesImages(ref: { readonly providerId: string; readonly model
     case "google":
       return /^(?:models\/)?gemini-\d/iu.test(ref.modelId);
     case "openai":
-      return /^gpt-(?:4o|4\.1|5(?:\.\d+)?)(?:-(?:mini|nano|pro))?(?:-\d{4}-\d{2}-\d{2})?$/iu.test(ref.modelId);
+      if (/^gpt-(?:4o|4\.1|5(?:\.\d+)?)(?:-(?:mini|nano|pro))?(?:-\d{4}-\d{2}-\d{2})?$/iu.test(ref.modelId)) return true;
+      // Behind an address of the person's own (OPENAI_BASE_URL) the model may be of another maker, and its name says so.
+      return !/^(?:gpt|chatgpt|codex|o\d)/iu.test(ref.modelId) && gatewayRouteReadsImages(ref.modelId);
     case "moonshot": // the model of a Kimi sign-in: www.kimi.com/en/help/kimi-code/models, read 2026-12-25
       return ref.modelId === "kimi-for-coding";
     default:
@@ -773,6 +780,7 @@ function responsesTransport(ownServer: boolean, env: NodeJS.ProcessEnv, options:
   return createOpenAIAdaptiveProvider({
     id, model, baseUrl, env,
     responsesFirst: options,
+    ...toolPictures(model, env),
     ...(token !== undefined ? { token } : {}),
     ...(defaultHeaders !== undefined ? { defaultHeaders } : {}),
     ...(send !== undefined ? { fetch: send } : {}),
@@ -797,18 +805,25 @@ function keyInsteadOfConnectAccount(route: ResolvedRoute, accounts: readonly Pro
 }
 import { agreedKeyBeside } from "../connect/agreed-key.js";
 
-/** The route's limits, with the window its server really holds when that is a local one. */
+/** The route's limits, or the ones that ship with Omega, with the window its server really holds when that is a local one. */
 function servedRouteLimits(route: ResolvedRoute, material: ProviderSecretMaterial, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch | undefined): ResolvedRoute["limits"] {
   const { baseUrl } = withOllamaHost(route, env).endpoint;
   const token = material.kind === "api-key" ? bearer(material)?.() : undefined;
-  if (route.transport !== "chat-completions" || baseUrl === undefined || material.kind === "oauth") return route.limits;
-  return withServedContextWindow(route.limits, {
+  const limits = withShippedModelLimits(route.limits, route.ref.providerId, route.ref.modelId) ?? {};
+  if (route.transport !== "chat-completions" || baseUrl === undefined || material.kind === "oauth") return limits;
+  return withServedContextWindow(limits, {
     model: route.ref.modelId, baseUrl, vendor: route.provider.id,
     ...(typeof token === "string" ? { apiKey: token } : {}),
     ...(route.endpoint.defaultHeaders !== undefined ? { headers: route.endpoint.defaultHeaders } : {}),
     ...(fetchImpl !== undefined ? { fetch: fetchImpl } : {})
-  }) ?? route.limits;
+  }) ?? limits;
 }
 import { withServedContextWindow } from "../connect/served-context-window.js";
 import { carryLocalServerPatience, localServerCallOptions, withLocalServerPatience, type LocalServerCallOptions } from "../connect/local-server-patience.js";
 import { wordToCopy } from "../copy-line.js";
+// Imported last (imports are hoisted) so the lines above keep the numbers the docs cite.
+import { withShippedModelLimits } from "@omega/core";
+
+// Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { gatewayRouteReadsImages } from "@omega/core";
+import { toolPictures } from "../connect/tool-pictures.js";

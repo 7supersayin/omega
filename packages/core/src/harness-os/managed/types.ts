@@ -714,6 +714,11 @@ export interface ManagedTaskResult {
   readonly spend: TaskSpend;
   readonly failureReason?: string;
   readonly failureCode?: string;
+  /**
+   * The limit that ended the run, `time` in milliseconds, beside `failureCode`: `budget_exceeded` is also the code of a set-up that cannot be budgeted,
+   * and then this is absent. A run that ends because the model's replies were cut again and again keeps `executor_failed`.
+   */
+  readonly failureLimit?: OmegaRunFailureLimit;
   /** Gateway status and value-free policy identity; absent for legacy or malformed refusals. */
   readonly admissionRefusal?: GatewayAdmissionRefusal;
   /**
@@ -1137,6 +1142,12 @@ export interface ManagedModelSpendSettlement {
   readonly totalTokens: number;
   readonly costUsd: number;
   readonly conservative: boolean;
+  /** Part of {@link inputTokens} the provider read from its prompt cache, as in {@link ManagedModelUsageRecord}. */
+  readonly cacheReadInputTokens?: number;
+  /** Part of {@link inputTokens} the provider wrote to its prompt cache. */
+  readonly cacheWriteInputTokens?: number;
+  /** Part of {@link cacheWriteInputTokens} written with a one-hour lifetime. */
+  readonly cacheWrite1hInputTokens?: number;
 }
 
 /** Provider-reported usage for one completed unreserved model response. */
@@ -1162,6 +1173,16 @@ export interface ManagedModelUsageRecord {
   readonly totalTokens: number;
   /** Present only when the provider supplied an authoritative monetary charge. */
   readonly costUsd?: number;
+  /**
+   * Part of {@link inputTokens} the provider read from its prompt cache. The three cache counts are a breakdown
+   * of the input, never added to it or to {@link totalTokens}. They are absent when the provider reported none,
+   * and when its counts do not fit the input. A record written before they existed has none.
+   */
+  readonly cacheReadInputTokens?: number;
+  /** Part of {@link inputTokens} the provider wrote to its prompt cache. */
+  readonly cacheWriteInputTokens?: number;
+  /** Part of {@link cacheWriteInputTokens} written with a one-hour lifetime. */
+  readonly cacheWrite1hInputTokens?: number;
 }
 
 /**
@@ -1580,3 +1601,4 @@ export interface ManagedMemoryConsolidationScheduler {
   /** Request a coalesced consolidation sweep for the canonical event's own scope. Must not mutate the event. */
   schedule(event: MemoryEvent): void;
 }
+import type { OmegaRunFailureLimit } from "../../run-failure-limit.js"; // last, so the lines above keep their numbers

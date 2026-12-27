@@ -6,7 +6,7 @@ import { valueAfter } from "./chat/utils.js"; import { saySignInElsewhere } from
 import { parseMaxOutputTokens, withMaxOutputTokens } from "./cli-model-providers.js";
 import { overlayBackendUnavailable } from "./connect/model-registry-providers.js"; import { NATIVE_VENDOR_MODEL_HINT, UNKNOWN_PROVIDER_EXIT_CODE, isChatBackendName, isCoreModelVendor, unknownBackendMessage } from "./backend-name-refusal.js";
 import { UnknownProviderNameError } from "./provider-name-refusal.js";
-import { exceptUsedUpPlan, RATE_LIMIT_BACKOFF, rateLimitBackoff, resolveExplicitMaxRetries } from "./chat/retry-policy.js";
+import { exceptUsedUpPlan, RATE_LIMIT_BACKOFF, resolveExplicitMaxRetries } from "./chat/retry-policy.js";
 /**
  * The provider a `--backend <vendor> [--model <id>]` pair names, or the reason there is none. `exitCode` is set (2, a usage
  * error) when the name is one no command knows, none follows `--backend` or the managed policy refuses the model; else unset.
@@ -90,7 +90,7 @@ export function wrapCliModelRetry(provider: ModelProvider, env: NodeJS.ProcessEn
   if (isRetryingModelProvider(provider)) return onRetry === undefined ? provider : wrapEachDefault(provider, (each) => hearInnerWaits(ownCopyOf(each), { onRetry }));
   if (!modelRetryEnabled(env.OMEGA_MODEL_RETRY, true)) return provider;
   return wrapEachDefault(provider, (each) => {
-    const wrapped = createRetryingModelProvider(each, exceptUsedUpPlan(withRefusedRetry({ ...(typeof maxRetries === "object" ? maxRetries : { maxRetries: maxRetries ?? 6 }), jitter: "full", ...rateLimitBackoff(maxRetries === undefined ? RATE_LIMIT_BACKOFF : { totalMs: 0 }), ...(onRetry === undefined ? {} : { onRetry }) })));
+    const wrapped = createRetryingModelProvider(each, exceptUsedUpPlan(withRefusedRetry({ ...(typeof maxRetries === "object" ? maxRetries : { maxRetries: maxRetries ?? 6 }), jitter: "full", rateLimitBackoff: maxRetries === undefined ? RATE_LIMIT_BACKOFF : { totalMs: 0 }, ...(onRetry === undefined ? {} : { onRetry }) })));
     carryModelProviderDefaults(each, wrapped);
     return onRetry === undefined ? wrapped : hearInnerWaits(wrapped, { onRetry });
   });

@@ -249,7 +249,7 @@ export function discoverExtensionCommands(
 ): { readonly accepted: readonly ExtensionCommandSpec[]; readonly notes: ExtensionLoadNote[] } {
   const dir = path.join(workspaceRoot, ".omega", "slash-commands");
   const readDir = io.readDir ?? ((d: string) => readdirSync(d));
-  const readFile = io.readFile ?? readTextFileSync;
+  const readFile = io.readFile ?? readPlainTextSync;
   let files: string[] = [];
   try {
     files = readDir(dir).filter((name) => name.toLowerCase().endsWith(".json")).sort();
@@ -488,5 +488,5 @@ function withRegistryMetadata<Ctx>(command: ChatSlashCommand<Ctx>): ChatSlashCom
 import { maskCaughtErrorText, maskEchoedSpan, maskEchoedValue } from "./environment-variable-name.js";
 
 // Imported last (hoisted) so the lines above keep their numbers.
-import { parseJsonText, readTextFileSync } from "./json-file.js";
+import { parseJsonText } from "./json-file.js"; import { readPlainTextSync } from "./plain-file.js";
 import { BUILTIN_SLASH_PREFIX, builtinSlashLine, SLASH_NAMES_AFTER_1_9_0 } from "./chat/tui/slash-newer-commands.js";

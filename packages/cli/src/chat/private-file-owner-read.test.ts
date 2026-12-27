@@ -193,7 +193,7 @@ describe.skipIf(realPlatform === "win32")("O", () => {
   });
 
   const privateHome = (): string => {
-    const home = path.join(root, "home");
+    const home = path.join(root, ".omega");
     fs.mkdirSync(home, { mode: 0o700 });
     return home;
   };

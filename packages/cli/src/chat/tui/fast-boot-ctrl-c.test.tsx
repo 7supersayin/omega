@@ -6,6 +6,7 @@ import type { ReactElement, ReactNode } from "react";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatApp, IDLE_CTRL_C_EXIT_WINDOW_MS } from "./App.js";
 import { createMockTuiController } from "./mock-controller.js";
+import { forgetUnsentWords } from "./unsent-words.js";
 
 const seen = vi.hoisted(() => ({
   screen: undefined as unknown,
@@ -59,6 +60,7 @@ let exitCode: typeof process.exitCode;
 let now = 0;
 
 beforeEach(() => {
+  forgetUnsentWords(); // each start is a program of its own
   exitCode = process.exitCode;
   now = 1_000_000;
   vi.spyOn(Date, "now").mockImplementation(() => now);
@@ -133,6 +135,35 @@ describe("Ctrl-C at the first chat screen, and again when the app has replaced i
     await press(CTRL_C);
     expect(ended).toHaveBeenCalledTimes(1);
     expect(exit).toHaveBeenCalledExactlyOnceWith(0);
+    unmount();
+  });
+
+  it("ends the start as soon as /exit is sent, by each of its names", async () => {
+    for (const line of ["/exit", "/quit", "/q", ":q", "exit", "Quit"]) {
+      const { send, ended, exit, lastFrame, unmount } = await firstScreen();
+      await send(line);
+      expect(exit, line).toHaveBeenCalledExactlyOnceWith(0);
+      expect(ended, line).toHaveBeenCalledTimes(1);
+      expect(lastFrame(), line).not.toMatch(/⏳|❯|exit|quit/iu); // the picture that stays has neither the box nor the word
+      unmount();
+    }
+  });
+
+  it("keeps a /exit behind a message that waits: the chat sends that one first", async () => {
+    const { send, ended, exit, lastFrame, unmount } = await firstScreen();
+    await send("hello there");
+    await send("/exit");
+    expect(exit).not.toHaveBeenCalled();
+    expect(ended).not.toHaveBeenCalled();
+    expect(lastFrame()).toMatch(/then +\/exit/u);
+    unmount();
+  });
+
+  it("sends words about leaving to the chat", async () => {
+    const { send, exit, lastFrame, unmount } = await firstScreen();
+    await send("exit the loop when it is done");
+    expect(exit).not.toHaveBeenCalled();
+    expect(lastFrame()).toMatch(/goes out next +exit the loop when it is done/u);
     unmount();
   });
 
@@ -280,7 +311,7 @@ describe("Ctrl-C at the first chat screen, and again when the app has replaced i
 });
 
 describe("leaving at the first chat screen", () => {
-  it("says how many sent lines were not sent on, without their text", async () => {
+  it("says which messages were not sent on, and how many commands, without their text", async () => {
     const { press, ended, unmount } = await firstScreen();
     const write = vi.spyOn(process.stdout, "write").mockReturnValue(true);
     await press("hello there");
@@ -294,7 +325,9 @@ describe("leaving at the first chat screen", () => {
     expect(ended).toHaveBeenCalledTimes(1);
     expect(seen.hooks?.leftAltScreen?.()).toBe(true);
     const text = write.mock.calls.map(([chunk]) => String(chunk)).join("");
-    expect(text.split("2 waiting messages and commands were not sent.")).toHaveLength(2);
+    expect(text.split("1 message was not sent. It stands in the message box")).toHaveLength(2);
+    expect(text).toContain("\n  hello there\n");
+    expect(text.split("1 waiting command was not run.")).toHaveLength(2);
     expect(text).not.toContain("value-in-shell");
     unmount();
   });
@@ -321,7 +354,7 @@ describe("leaving while the terminal has not said its background yet", () => {
     unmount();
   });
 
-  it("waits half a second at the most, and not at all for a second press", async () => {
+  it("waits a moment at the most, and ends once, also when it is pressed again", async () => {
     ask();
     const first = await firstScreen();
     await first.press(CTRL_C);
@@ -329,9 +362,13 @@ describe("leaving while the terminal has not said its background yet", () => {
     await vi.waitFor(() => expect(first.exit).toHaveBeenCalledExactlyOnceWith(0));
     first.unmount();
 
+    ask();
     const second = await firstScreen();
     await second.press(CTRL_C);
+    expect(second.exit).not.toHaveBeenCalled();
     await second.press(CTRL_C);
+    await vi.waitFor(() => expect(second.exit).toHaveBeenCalled());
+    await settle();
     expect(second.exit).toHaveBeenCalledExactlyOnceWith(0);
     second.unmount();
   });

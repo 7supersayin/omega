@@ -29,6 +29,7 @@ const RUN = "conv_1";
 const AT = "2026-12-24T00:00:00Z";
 const AGAIN =
   "Calling again starts the work a second time, unless both calls have the same --idempotency-key.";
+const LONGER = `To wait longer, use --timeout <seconds>. ${AGAIN}`;
 const servers: http.Server[] = [];
 
 afterEach(async () => {
@@ -124,6 +125,14 @@ async function standIn(
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as { port: number };
   return { url: `http://127.0.0.1:${port}`, requests };
+}
+
+/** A server that answers with `answer`. */
+async function answering(answer: http.RequestListener): Promise<string> {
+  const server = http.createServer(answer);
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 }
 
 /** Runs `omega fleet invoke helper "Say hello"` with more arguments; `terminal` makes stdout one. */
@@ -280,7 +289,7 @@ describe("omega fleet invoke: how the run ended", () => {
     expect(await invoke(server.url, [])).toEqual({
       code: 0,
       stdout: `Run: ${RUN} (active)\n`,
-      stderr: `Run ${RUN} is still working (active). ${AGAIN} See its status with: omega fleet runs helper\n`,
+      stderr: `Run ${RUN} is still working (active). ${LONGER} See its status with: omega fleet runs helper\n`,
     });
     expect(server.requests.map((req) => req.method)).not.toContain("DELETE");
   });
@@ -398,6 +407,231 @@ describe("omega fleet invoke: how the run ended", () => {
   });
 });
 
+describe("omega fleet invoke --timeout", () => {
+  it("--timeout ends the wait: the run goes on, exit 0, and 4 with --exit-status", async () => {
+    const server = await standIn({ statuses: ["active"] });
+    const says = `Run ${RUN} is still working (active). ${LONGER} See its status with: omega fleet runs helper\n`;
+    const started = Date.now();
+    expect(await invoke(server.url, ["--timeout", "0.3"])).toEqual({
+      code: 0,
+      stdout: `Run: ${RUN} (active)\n`,
+      stderr: says,
+    });
+    expect((await invoke(server.url, ["--timeout=0.3", "--exit-status"])).code).toBe(4);
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(server.requests.map((req) => req.method)).not.toContain("DELETE");
+  });
+
+  it("--timeout ends the wait also while the server does not answer", async () => {
+    let asked = 0;
+    const server = http.createServer((req, res) => {
+      if (req.method === "POST")
+        return void res.end(JSON.stringify({ run: { id: RUN, status: "active" } }));
+      asked += 1;
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as { port: number };
+    for (const args of [[], ["--stream"]]) {
+      const result = await invoke(`http://127.0.0.1:${port}`, [...args, "--timeout", "0.3"]);
+      expect(result.stderr).toMatch(/^Run conv_1 (is still working \(active\)|may still go on)/u);
+      expect(result.stderr).not.toContain("connection was lost");
+      expect(result.code).toBe(0);
+    }
+    expect(asked).toBe(3);
+  });
+
+  it("--timeout ends the wait on a server that answers a start when the run stops", async () => {
+    const asks: unknown[] = [];
+    const url = await answering((req, res) => {
+      asks.push(req.headers.prefer);
+      res.writeHead(200, { "content-type": "application/json", "content-location": `/studio/v1/runs/${RUN}` }).flushHeaders();
+    });
+    const wait = ["--mode", "studio", "--timeout", "0.3"];
+    const begun = Date.now();
+    expect(await invoke(url, wait)).toEqual({
+      code: 0,
+      stdout: `Run: ${RUN} (running)\n`,
+      stderr: `Run ${RUN} is still working (running). ${LONGER} See its status with: omega fleet runs helper\n`,
+    });
+    expect((await invoke(url, [...wait, "--exit-status"])).code).toBe(4);
+    expect(Date.now() - begun).toBeLessThan(10_000);
+    expect((await invoke(url, [...wait, "--idempotency-key", "mine"])).stdout).toBe(`Run: ${RUN} (running)\n`);
+    expect(asks).toEqual(["respond-early", "respond-early", "respond-early"]);
+  });
+
+  it("goes on with a run that the server named, when its answer breaks off", async () => {
+    const asked: unknown[] = [];
+    const url = await answering((req, res) => {
+      asked.push(req.method);
+      if (req.method === "GET") return void res.end(JSON.stringify({ id: RUN, status: "succeeded", output: "Hello!" }));
+      res.writeHead(200, { "content-type": "application/json", "content-location": `/studio/v1/runs/${RUN}` });
+      res.write(" ", () => req.socket.destroy());
+    });
+    const { code, stdout } = await invoke(url, ["--mode", "studio", "--timeout", "20", "--exit-status"]);
+    expect({ code, stdout, asked }).toEqual({ code: 0, stdout: `Run: ${RUN} (succeeded)\nHello!\n`, asked: ["POST", "GET"] });
+  });
+
+  it("tells a start that failed after its head was sent, and one that nobody answered in time", async () => {
+    const failed = await answering((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json", "content-location": `/studio/v1/runs/${RUN}` });
+      res.end(JSON.stringify({ status: 422, error: { code: "invalid_input", message: "No such field." } }));
+    });
+    const refused = await invoke(failed, ["--mode", "studio", "--timeout", "20", "--exit-status"]);
+    expect(refused).toMatchObject({ code: 1, stderr: "fleet invoke agent helper failed (HTTP 422): No such field.\n" });
+    const silent = await answering(() => undefined);
+    const late = await invoke(silent, ["--timeout", "0.3"]);
+    expect(late.stderr).toMatch(/^fleet invoke agent helper failed \(HTTP 0\): no answer came in time\nThe run may have been started\./u);
+    expect(late.code).toBe(1);
+    expect((await invoke(silent, ["--timeout", "0.3", "--exit-status"])).code).toBe(4);
+  });
+
+  it("--timeout ends --stream too, when no event comes", async () => {
+    const server = await standIn({
+      statuses: ["active"],
+      events: [(events) => events.send("message_delta", { delta: "Hel" })],
+    });
+    const result = await invoke(server.url, ["--stream", "--timeout", "0.3", "--exit-status"]);
+    expect(result.code).toBe(4);
+    expect(result.stdout).toBe("Hel\n");
+    expect(result.stderr).toContain(`Run ${RUN} is still working (active).`);
+  });
+
+  it("refuses a --timeout that is no number of seconds, and one beside --async, before it starts a run", async () => {
+    const server = await standIn();
+    for (const args of [
+      ["--timeout", "soon"],
+      ["--timeout", "0"],
+      ["--timeout", "-5"],
+      ["--timeout"],
+      ["--timeout", "5", "--async"],
+    ]) {
+      const result = await invoke(server.url, args);
+      expect(result.code).toBe(2);
+      expect(result.stderr).toMatch(/^--timeout .*No run was started\.\n$/u);
+    }
+    expect(server.requests).toHaveLength(0);
+  });
+});
+
+describe("omega fleet invoke --exit-status", () => {
+  for (const [status, code] of [
+    ["done", 0],
+    ["error", 1],
+    ["canceled", 1],
+    ["refused", 1],
+    ["interrupted", 1],
+    ["waiting_approval", 4],
+    ["paused", 4],
+  ] as const) {
+    it(`gives ${code} for a run that is ${status}, waited for, followed, or over at its start`, async () => {
+      const server = await standIn({ statuses: [status], events: [whole("Hello!", status)] });
+      for (const args of [[], ["--stream"], ["--json"], ["--stream", "--json"]]) {
+        expect((await invoke(server.url, args)).code).toBe(0);
+        expect((await invoke(server.url, [...args, "--exit-status"])).code).toBe(code);
+      }
+      const over = await standIn({ startedAs: status });
+      expect((await invoke(over.url, ["--async", "--exit-status"])).code).toBe(code);
+    });
+  }
+
+  it("gives 4 when nobody knows the end of the run, and 1 when no run was started", async () => {
+    quickWaits();
+    const working = await standIn();
+    expect((await invoke(working.url, ["--async", "--exit-status"])).code).toBe(4);
+    for (const events of [
+      // It gives up; the events are refused; the run waits when its connection is torn.
+      [cutAfter("Hel", true)],
+      [403],
+    ] as const) {
+      const server = await standIn({ statuses: ["active"], events });
+      expect((await invoke(server.url, ["--stream"])).code).toBe(1);
+      expect((await invoke(server.url, ["--stream", "--exit-status"])).code).toBe(4);
+    }
+    const waits = await standIn({
+      statuses: ["waiting_approval"],
+      events: [cutAfter("May I?", true)],
+    });
+    expect((await invoke(waits.url, ["--stream"])).code).toBe(1);
+    expect((await invoke(waits.url, ["--stream", "--exit-status"])).code).toBe(4);
+    const refused = http.createServer((_req, res) => void res.writeHead(400).end("{}"));
+    servers.push(refused);
+    await new Promise<void>((resolve) => refused.listen(0, "127.0.0.1", resolve));
+    const { port } = refused.address() as { port: number };
+    expect((await invoke(`http://127.0.0.1:${port}`, ["--exit-status"])).code).toBe(1);
+  });
+
+  it("gives 4 for a run that is done but whose text may be missing, and 1 for one that failed", async () => {
+    for (const [status, code] of [
+      ["done", 4],
+      ["error", 1],
+    ] as const) {
+      quickWaits();
+      const server = await standIn({
+        statuses: [status],
+        answers: ["Two are left."],
+        events: [cutAfter("Perhaps ", true), 503],
+      });
+      expect((await invoke(server.url, ["--stream", "--exit-status"])).code).toBe(code);
+      vi.restoreAllMocks();
+    }
+  });
+});
+
+describe("omega fleet invoke: the key of a start", () => {
+  it("is the caller's, or a new one of the command's own with each start", async () => {
+    const server = await standIn();
+    await invoke(server.url, ["--async", "--idempotency-key", "greeting-1"]);
+    for (let start = 0; start < 2; start += 1) await invoke(server.url, ["--async"]);
+    const keys = server.requests.map((req) => req.headers["idempotency-key"]);
+    expect(keys[0]).toBe("greeting-1");
+    expect(new Set(keys).size).toBe(3);
+    expect(keys[1]).toMatch(/^[0-9a-f-]{36}$/u);
+  });
+
+  for (const [mode, asked] of [
+    ["workspace", 3],
+    ["studio", 3],
+    ["auto", 1],
+  ] as const) {
+    it(`asks again for a start whose answer got lost, where the server keeps keys (${mode})`, async () => {
+      const keys: unknown[] = [];
+      const run = { id: RUN, status: "done", output: "Hello!" };
+      const server = http.createServer((req, res) => {
+        keys.push(req.headers["idempotency-key"]);
+        // The first answer never comes, the second one breaks off, the third one is whole.
+        if (keys.length === 1) return void req.socket.destroy();
+        res.writeHead(200, { "content-type": "application/json", "content-length": 200 });
+        if (keys.length === 2) return void res.write('{"run":', () => req.socket.destroy());
+        res.end(JSON.stringify({ run }).padEnd(200));
+      });
+      servers.push(server);
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const { port } = server.address() as { port: number };
+      const { code, stdout } = await invoke(`http://127.0.0.1:${port}`, ["--mode", mode, "--json"]);
+      expect(code).toBe(asked === 3 ? 0 : 1);
+      expect(stdout.includes("Hello!")).toBe(asked === 3);
+      expect(keys).toHaveLength(asked);
+      expect(new Set(keys).size).toBe(1);
+    });
+  }
+
+  for (const args of [[], ["--idempotency-key", "mine"]]) {
+    it(`does not start the work on another route when the answer got lost and then the route is gone (${args.length === 0 ? "its own key" : "the caller's key"})`, async () => {
+      const paths: unknown[] = [];
+      const url = await answering((req, res) => {
+        paths.push(req.url);
+        if (paths.length === 1) return void req.socket.destroy();
+        res.writeHead(404).end("{}");
+      });
+      const { code, stderr } = await invoke(url, ["--workspace", ...args]);
+      expect(paths).toEqual(["/workspace/conversations", "/workspace/conversations"]);
+      expect(stderr).toContain("The run may have been started.");
+      expect(code).toBe(1);
+    });
+  }
+});
+
 const says = (events: Events, ...parts: string[]): void => {
   for (const delta of parts)
     events.send("message_delta", { messageId: "live-1", role: "agent", delta });
@@ -427,7 +661,7 @@ function quickWaits(): number[] {
   const waits: number[] = [];
   const real = globalThis.setTimeout;
   vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) => {
-    const wait = ms !== undefined && ms > 0 && ms <= 1_250 && ms % 250 === 0;
+    const wait = ms !== undefined && [250, 500, 1_000, 2_000, 4_000].includes(ms);
     if (wait) waits.push(ms);
     return real(run, wait ? 1 : ms);
   }) as typeof setTimeout);
@@ -1172,7 +1406,7 @@ describe("omega fleet invoke --stream: a connection that is lost", () => {
         stdout: "Hel\n",
         stderr: `The events ended before the run did. 5 new attempts brought nothing new. Run ${RUN} may still go on. ${AGAIN} See its status with: omega fleet runs helper\n`,
       });
-      expect(waits).toEqual([250, 500, 750, 1_000, 1_250]);
+      expect(waits).toEqual([250, 500, 1_000, 2_000, 4_000]);
       expect(server.requests.filter((req) => req.url?.endsWith("/events"))).toHaveLength(6);
       expect(server.requests.filter((req) => req.method === "POST")).toHaveLength(1);
       vi.restoreAllMocks();

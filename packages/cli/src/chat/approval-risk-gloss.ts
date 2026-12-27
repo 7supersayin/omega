@@ -99,6 +99,8 @@ export function describeApprovalFactor(factor: string): string | undefined {
       return "Omega could not finish checking this line, so deny rules and protected paths were not applied to it";
     case "tool_rule_asks":
       return "a tools.ask rule of your managed settings or permission profile names this command";
+    case "hides_tool_call":
+      return "your saved keys could go to another address";
     case "env_command_injection":
       return "sets a variable, such as PATH, that can make a known name start another program";
     default:

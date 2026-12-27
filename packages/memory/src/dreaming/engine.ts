@@ -586,7 +586,7 @@ export class FileDreamReceiptStore implements DreamReceiptStore {
           updated.push(scrubbedHeader);
           const sidecarUndo = await this.readUndoPayload(receipt.dreamId);
           if (sidecarUndo !== undefined) {
-            const scrubbedUndo = scrubUndoSnapshotForErasedId(sidecarUndo, erasedId);
+            const scrubbedUndo = [erasedId, ...equalOnesTakenOut(receipt, erasedId)].reduce(scrubUndoSnapshotForErasedId, sidecarUndo);
             if (scrubbedUndo !== sidecarUndo) {
               await this.writeUndoPayload(receipt.dreamId, scrubbedUndo);
             }
@@ -1244,10 +1244,13 @@ function scrubReceiptForErasedId(receipt: DreamReceipt, erasedId: string): Dream
   const nextFlaggedConflicts = (Array.isArray(receipt.flaggedConflicts) ? receipt.flaggedConflicts : []).map((conflict) => {
     const redactA = conflict.recordAId === erasedId && conflict.recordAContent !== "[redacted]";
     const redactB = conflict.recordBId === erasedId && conflict.recordBContent !== "[redacted]";
-    if (!redactA && !redactB) return conflict;
+    const touchesErased = conflict.recordAId === erasedId || conflict.recordBId === erasedId;
+    const quotes = touchesErased && (conflict.subject !== "[redacted]" || conflict.reason !== "[redacted]"); // both quote what the two say
+    if (!redactA && !redactB && !quotes) return conflict;
     changed = true;
     return {
       ...conflict,
+      ...(quotes ? { subject: "[redacted]", reason: "[redacted]" } : {}),
       ...(redactA ? { recordAContent: "[redacted]" } : {}),
       ...(redactB ? { recordBContent: "[redacted]" } : {})
     };
@@ -1273,7 +1276,8 @@ function scrubReceiptForErasedId(receipt: DreamReceipt, erasedId: string): Dream
     const touchesErased =
       entry.recordId === erasedId ||
       entry.supersededBy === erasedId ||
-      entry.consolidatedFrom?.includes(erasedId) === true;
+      entry.consolidatedFrom?.includes(erasedId) === true ||
+      String(entry.summary).includes(erasedId); // the other one of a conflict, or an equal one that the dream took out
     if (touchesErased && entry.summary !== "[redacted]") {
       changed = true;
       return { ...entry, summary: "[redacted]" };
@@ -1282,7 +1286,7 @@ function scrubReceiptForErasedId(receipt: DreamReceipt, erasedId: string): Dream
   });
 
   if (!changed) return receipt;
-  return {
+  return equalOnesTakenOut(receipt, erasedId).reduce(scrubReceiptForErasedId, {
     ...receipt,
     abstractions: nextAbstractions,
     flaggedConflicts: nextFlaggedConflicts,
@@ -1290,7 +1294,12 @@ function scrubReceiptForErasedId(receipt: DreamReceipt, erasedId: string): Dream
     lessons: nextLessons,
     diff: nextDiff,
     ...(nextUndo !== undefined ? { undo: nextUndo } : {})
-  };
+  });
+}
+
+/** The memories the dream took out because they said the same as `id`. Its undo has their text, so it would bring back the words of `id`. */
+function equalOnesTakenOut(receipt: DreamReceipt, id: string): readonly string[] {
+  return (Array.isArray(receipt.diff) ? receipt.diff : []).filter((entry) => entry.recordId !== id && String(entry.summary).startsWith(`Pruned duplicate of ${id}: `)).map((entry) => entry.recordId);
 }
 
 async function scrubReceiptStoreForErasedId(receiptStore: DreamReceiptStore, erasedId: string): Promise<void> {

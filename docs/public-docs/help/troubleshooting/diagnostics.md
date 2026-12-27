@@ -51,6 +51,7 @@ Each row reads: status, check, what it measured, and the command that fixes it w
 | shell sandbox | ▲ this host cannot give chat's shell its Linux mount namespace, so the home folder's credential stores stay readable, or cannot hold a local sandbox with `network: "none"`; the row appears only then | the host-wide `sysctl` where a kernel setting is the cause; [`omega doctor sandbox`](../../reference/cli/doctor.md#this-hosts-sandbox) lists every fix |
 | start cache | ▲ a chat start does not use `~/.omega/compile-cache`, because it is a link, belongs to someone else or other users can open or change it; the chat works and opens slower. The row appears only then. With a home folder that is reached through a link it reads ✓ | delete the folder the row names; the next chat makes it again |
 | build caches | what build tools downloaded in chats, and where; Omega does not delete it | close your chats and delete the folder when you need the room: [Build caches](../../chat/sandbox-and-safety.md#build-caches) |
+| home folder | ▲ the drive of Omega's home gives every file one owner or the same rights, as a Windows drive in WSL does, so other users of the computer can read and change what Omega saves there. The row appears only then, and not in a container | set `OMEGA_HOME` to a folder on another drive |
 | LangGraph packages | ▲ the Python of the project in this folder (its `.venv`, else `python3`) has a LangGraph release Omega was not tested with; a LangGraph client then may not get the question when a graph pauses, nor a thread's state and history; `omega dev` and `omega serve` try it when they start and say what does not work. The row appears only then | the `pip install` command the row names |
 | AI connection | ▲ no stored vendor or recognized non-empty API-key environment variable is found; an environment-only key counts and is shown as not stored | `omega login` |
 | chat default model | ▲ project chat is pinned to the offline `echo` model | `omega doctor --fix` or `omega login` |
@@ -65,7 +66,7 @@ Each row reads: status, check, what it measured, and the command that fixes it w
 
 <details><summary>Source</summary>
 
-The checks and their order: `packages/cli/src/doctor/checks.ts:54-66`, `packages/cli/src/doctor/checks.ts:76-358`, `packages/cli/src/doctor/checks.ts:409-432`. The connected vendors include those stored in `~/.omega/connect.json` and those with a recognized non-empty API-key environment variable; environment-only vendors are shown as not stored (`packages/cli/src/doctor/doctor-command.ts:98-101`, `packages/cli/src/doctor/checks.ts:174-199`). The exit status: `packages/cli/src/doctor/doctor-command.ts:203-215`, `packages/cli/src/doctor/doctor-command.ts:241-247`, `packages/cli/src/doctor/doctor-command.ts:266-270`.
+The checks and their order: `packages/cli/src/doctor/checks.ts:54-66`, `packages/cli/src/doctor/checks.ts:76-365`, `packages/cli/src/doctor/checks.ts:418-442`. The connected vendors include those stored in `~/.omega/connect.json` and those with a recognized non-empty API-key environment variable; environment-only vendors are shown as not stored (`packages/cli/src/doctor/doctor-command.ts:98-101`, `packages/cli/src/doctor/checks.ts:181-206`). The exit status: `packages/cli/src/doctor/doctor-command.ts:203-215`, `packages/cli/src/doctor/doctor-command.ts:246-252`, `packages/cli/src/doctor/doctor-command.ts:272-276`.
 
 </details>
 
@@ -100,7 +101,7 @@ $ omega doctor
 
 <details><summary>Source</summary>
 
-`packages/cli/src/doctor/checks.ts:290-327`.
+`packages/cli/src/doctor/checks.ts:297-334`.
 
 </details>
 
@@ -141,7 +142,7 @@ $ cat .omega/chat.config.json
 
 <details><summary>Source</summary>
 
-`echo` answers `Echo: ` and your last message (`packages/core/src/models.ts:612-620`). The check and the repair: `packages/cli/src/doctor/checks.ts:211-235`, `packages/cli/src/doctor/fixes.ts:31-51`, `packages/cli/src/doctor/doctor-command.ts:222-238`.
+`echo` answers `Echo: ` and your last message (`packages/core/src/models.ts:612-620`). The check and the repair: `packages/cli/src/doctor/checks.ts:218-242`, `packages/cli/src/doctor/fixes.ts:31-51`, `packages/cli/src/doctor/doctor-command.ts:225-243`.
 
 </details>
 
@@ -167,7 +168,7 @@ Each check also carries `label`, `measured`, `expected` and, where one exists, `
 
 <details><summary>Source</summary>
 
-`packages/cli/src/doctor/doctor-command.ts:166-174`, `packages/cli/src/doctor/doctor-command.ts:241-247`, `packages/cli/src/doctor/checks.ts:37-51`. The credentials check reads only vendor names, from the connect store and from API-key environment variables (`packages/cli/src/doctor/doctor-command.ts:98-100`, `packages/cli/src/doctor/checks.ts:174-199`).
+`packages/cli/src/doctor/doctor-command.ts:166-174`, `packages/cli/src/doctor/doctor-command.ts:246-252`, `packages/cli/src/doctor/checks.ts:37-51`. The credentials check reads only vendor names, from the connect store and from API-key environment variables (`packages/cli/src/doctor/doctor-command.ts:98-100`, `packages/cli/src/doctor/checks.ts:181-206`).
 
 </details>
 
@@ -189,7 +190,7 @@ It lists every vendor the CLI can sign in to. A stored key shows only its last 4
 
 <details><summary>Source</summary>
 
-The listing is `packages/cli/src/startup-fast-path.ts:574-621`, and the preview `packages/cli/src/connect/redacted-secret.ts:63-69`. The CLI resolves a backend's key from this store, the variable or a key file (`packages/cli/src/connect/backend.ts:1087-1123`). `createProviderFromModel` reads only `apiKey` or the variable (`packages/core/src/models.ts:7241-7242`).
+The listing is `packages/cli/src/startup-fast-path.ts:572-619`, and the preview `packages/cli/src/connect/redacted-secret.ts:63-69`. The CLI resolves a backend's key from this store, the variable or a key file (`packages/cli/src/connect/backend.ts:1087-1123`). `createProviderFromModel` reads only `apiKey` or the variable (`packages/core/src/models.ts:7241-7242`).
 
 </details>
 
@@ -211,7 +212,7 @@ It runs the same resolver as `omega chat --model <provider>/<model>`, without se
 
 <details><summary>Source</summary>
 
-`packages/cli/src/providers/providers-command.ts:678-773`, `packages/cli/src/providers/resolve-selection.ts:68`. `omega chat --model` calls the same `resolveModelSelection`: `packages/cli/src/chat/backend-resolution.ts:623-632`.
+`packages/cli/src/providers/providers-command.ts:680-774`, `packages/cli/src/providers/resolve-selection.ts:68`. `omega chat --model` calls the same `resolveModelSelection`: `packages/cli/src/chat/backend-resolution.ts:629-638`.
 
 </details>
 
@@ -236,7 +237,7 @@ Filter: `omega models --provider <id>` · `omega models --grep <text>` · `--jso
 
 <details><summary>Source</summary>
 
-`packages/cli/src/cli-main.ts:1040-1057`, `packages/cli/src/connect/models-dev.ts:177`.
+`packages/cli/src/cli-main.ts:1042-1059`, `packages/cli/src/connect/models-dev.ts:177`.
 
 </details>
 
@@ -298,7 +299,7 @@ $ omega audit logs list
 
 <details><summary>Source</summary>
 
-`packages/cli/src/permissions-command.ts:64`, `packages/cli/src/permissions-command.ts:253-263`, `packages/cli/src/audit-command.ts:9-19`, `packages/cli/src/audit-command.ts:86-88`.
+`packages/cli/src/permissions-command.ts:64`, `packages/cli/src/permissions-command.ts:262-272`, `packages/cli/src/audit-command.ts:9-19`, `packages/cli/src/audit-command.ts:86-88`.
 
 </details>
 
@@ -340,7 +341,7 @@ The last lines list the kinds of the events in the file. The variable works the 
 
 <details><summary>Source</summary>
 
-`omega run` tees its trace into the default sinks (`packages/cli/src/cli-main.ts:1570-1573`), which add a file sink when `OMEGA_TRACE_FILE` is set (`packages/core/src/default-trace-sink.ts:280-294`, `packages/core/src/default-trace-sink.ts:407-422`). The runtime uses the default sink when no `trace` is given (`packages/core/src/runtime.ts:2382-2384`).
+`omega run` tees its trace into the default sinks (`packages/cli/src/cli-main.ts:1573-1576`), which add a file sink when `OMEGA_TRACE_FILE` is set (`packages/core/src/default-trace-sink.ts:280-294`, `packages/core/src/default-trace-sink.ts:407-422`). The runtime uses the default sink when no `trace` is given (`packages/core/src/runtime.ts:2383-2385`).
 
 </details>
 
@@ -402,7 +403,7 @@ With both FI credentials nonblank and no off switch (`OMEGA_FI_TRACING` off, `OM
 
 <details><summary>Source</summary>
 
-Current attachment, including for an explicit `trace`: `packages/core/src/runtime.ts:2382-2385`, `packages/core/src/futureagi-tracing.ts:326-333`; agents harness gate: `packages/agent-harness/src/agents/create.ts:169,196-199`.
+Current attachment, including for an explicit `trace`: `packages/core/src/runtime.ts:2383-2386`, `packages/core/src/futureagi-tracing.ts:329-336`; agents harness gate: `packages/agent-harness/src/agents/create.ts:169,196-199`.
 
 </details>
 
@@ -437,7 +438,7 @@ A managed destination requires an operator-provided receiving service, valid wor
 
 <details><summary>Source</summary>
 
-URL and project resolution: `packages/core/src/futureagi-tracing.ts:68-94`; headers and bounded retry: `packages/core/src/futureagi-tracing.ts:146-158`, `packages/core/src/futureagi-tracing.ts:183-215`; counters: `packages/core/src/futureagi-tracing.ts:241-244`.
+URL and project resolution: `packages/core/src/futureagi-tracing.ts:68-94`; headers and bounded retry: `packages/core/src/futureagi-tracing.ts:146-158`, `packages/core/src/futureagi-tracing.ts:183-216`; counters: `packages/core/src/futureagi-tracing.ts:242-245`.
 
 </details>
 
@@ -461,9 +462,9 @@ Use the existing refusal rather than adding FI credentials: these errors concern
 
 <details><summary>Source</summary>
 
-[Web console setup and options](../../deploy/web-gui.md#options); backend resolution: `packages/cli/src/web-command.ts:172-207`; CLI validation and loopback refusal: `packages/cli/src/web-command.ts:1822-1879`; request origin checks: `packages/cli/src/web-command.ts:358-397`.
+[Web console setup and options](../../deploy/web-gui.md#options); backend resolution: `packages/cli/src/web-command.ts:172-207`; CLI validation and loopback refusal: `packages/cli/src/web-command.ts:1823-1880`; request origin checks: `packages/cli/src/web-command.ts:358-397`.
 
-Connect's vendor list: `packages/cli/src/connect/store.ts:53-91`; login vendor validation: `packages/cli/src/auth-command.ts:754-767`; native-only fallback and named configuration refusals: `packages/cli/src/backend-provider.ts:48-62`, `packages/cli/src/run-spec-file.ts:141-162`.
+Connect's vendor list: `packages/cli/src/connect/store.ts:53-91`; login vendor validation: `packages/cli/src/auth-command.ts:756-769`; native-only fallback and named configuration refusals: `packages/cli/src/backend-provider.ts:48-62`, `packages/cli/src/run-spec-file.ts:141-162`.
 
 </details>
 

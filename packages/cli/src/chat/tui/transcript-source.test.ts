@@ -533,16 +533,16 @@ describe("copy delivery — OSC-52, bridges, TRUE receipts", () => {
       rawText: "abc",
       source: "record",
     };
-    expect(copyReceiptLine(entry, "clipboard")).toContain("✓ copied entry 4");
-    expect(copyReceiptLine(entry, "clipboard")).toContain("to the clipboard");
-    expect(copyReceiptLine(entry, "clipboard")).toContain("exact saved source");
-    const liveEntry: TranscriptEntry = { ...entry, source: "live" };
-    expect(copyReceiptLine(liveEntry, "clipboard")).not.toContain("exact saved source");
+    expect(copyReceiptLine(entry, "clipboard")).toBe(
+      "✓ Copied the answer (entry 4, 3 characters) to the clipboard.",
+    );
+    const withCode: TranscriptEntry = { ...entry, rawText: "Run this:\n\n```sh\nls\n```" };
+    expect(copyReceiptLine(withCode, "clipboard")).toContain("/copy code copies only its code.");
     const osc = copyReceiptLine(entry, "osc52");
-    expect(osc).toContain("OSC-52");
-    expect(osc).not.toContain("✓ copied"); // never claims the clipboard landed
+    expect(osc).toContain("If it is not there, this terminal does not allow it; /export writes the chat to a file.");
+    expect(osc).not.toContain("✓ Copied"); // never claims the clipboard landed
     const none = copyReceiptLine(entry, "none");
-    expect(none).toContain("couldn't copy");
+    expect(none).toContain("Could not copy");
   });
 
   it("rawModeReceipt names the surface it changes", () => {

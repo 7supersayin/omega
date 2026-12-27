@@ -191,6 +191,22 @@ it("marks a run's first checkpoint even when it arrives before the first native 
   expect(kinds.indexOf("workflow.checkpointed")).toBeLessThan(kinds.indexOf("studio.langgraph"));
 });
 
+it("keeps with each saved point where its messages end, and nothing for a graph that says nothing", async () => {
+  const h = harness("langgraph", sse([
+    ["checkpoint", { checkpointId: "sdk-0", next: ["draft"], messages: { count: 1, newest: "m1" } }],
+    ["checkpoint", { checkpointId: "sdk-1", next: [] }],
+    ["final", { output: { messages: [] } }]
+  ]), { checkpointReplay: "idle-root-sdk-v1" });
+  const output = await executeAt(h);
+  const kept = output.checkpoints.filter((checkpoint) => checkpoint.phase === "after_superstep").map((checkpoint) => checkpoint.state.bridge);
+  const sdkCheckpoint = (checkpointId: string) => ({ threadId: "t-1", checkpointNs: "", checkpointId });
+  expect(kept).toEqual([
+    expect.objectContaining({ sdkCheckpoint: sdkCheckpoint("sdk-0"), messages: { count: 1, newest: "m1" } }),
+    expect.objectContaining({ sdkCheckpoint: sdkCheckpoint("sdk-1") })
+  ]);
+  expect(kept[1]).not.toHaveProperty("messages");
+});
+
 // A run on thread t-1 (so durable checkpoint identity is asked for and mapped).
 async function executeAt(h: ReturnType<typeof harness>) {
   return h.resume({ prompt: "p" }, undefined as unknown as OmegaWorkflowResumeOptions);

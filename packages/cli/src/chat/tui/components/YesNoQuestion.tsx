@@ -9,9 +9,18 @@ import {
 } from "../consent-gesture.js";
 import { asAnswerKey, lastAnsweringKey } from "../terminal-input-guard.js";
 import type { WithTheme } from "../types.js";
-import { approvalTypedRow } from "./approval-card-text.js";
-import { enterAgainNotice, keyArrivedNotice, keyNotUsedNotice, youWereTyping } from "./approval-keys.js";
-import { CHOICE_HINT, ChoiceHint, markOf } from "./choice-hint.js";
+import { rolesOf } from "../theme.js";
+import { approvalTypedRow, wrapWords } from "./approval-card-text.js";
+import {
+  enterAgainNotice,
+  keyArrivedNotice,
+  keyNotUsedNotice,
+  youWereTyping,
+} from "./approval-keys.js";
+import { cardWordsWidth } from "./surface/card-words.js";
+import { choiceIndent, ChoiceRow } from "./surface/ChoiceRow.js";
+import { HintRow } from "./surface/index.js";
+import { Answers, QuestionCard } from "./surface/QuestionCard.js";
 import { usePaintAtOnce, usePromptClock } from "./use-shown-ms.js";
 
 export interface YesNoQuestionProps extends WithTheme {
@@ -28,11 +37,16 @@ export interface YesNoQuestionProps extends WithTheme {
   readonly draft: () => string;
 }
 
+const NO_BEHIND_ESC = "Enter chooses · Esc: no";
+
 /** "stop" and "cancel" are a no here: nobody who types them wants the question to stay. */
 const answerOf = (text: string): "yes" | "no" | undefined =>
   answerInWords(text) ?? (saysNo(text) || saysStop(text) ? "no" : undefined);
 
-/** A question of Omega with a yes and a no, for what cannot be taken back. Its keys are those of the approval card. */
+/**
+ * A question of Omega with a no and a yes, for what cannot be taken back. Its keys are those of the approval card, but the no stands first
+ * and is marked, and the digit 1 is that first line: nothing goes away by the key that says yes elsewhere.
+ */
 export function YesNoQuestion({
   theme,
   title,
@@ -49,8 +63,10 @@ export function YesNoQuestion({
   const [line, setLine] = useState("");
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const clock = usePromptClock(`${title} ${question}`);
-  const keysInWords = CHOICE_HINT;
+  const keysInWords = NO_BEHIND_ESC;
   const answered = useRef(false);
+  /** When text went to the message last, for example a paste: the Enter behind it was for that text, as it is behind typed words. */
+  const textAt = useRef<number | undefined>(undefined);
   const answer = (said: "yes" | "no"): true => {
     if (answered.current) return true;
     answered.current = true;
@@ -61,7 +77,7 @@ export function YesNoQuestion({
   };
   /** What `text` with Enter does. */
   const doesOf = (text: string): string => {
-    const said = text.trim() === "1" ? "yes" : answerOf(text);
+    const said = text.trim() === "1" ? "no" : answerOf(text); // the first line
     return said === undefined ? "kept for your message" : said === "yes" ? yes : no;
   };
   const say = (text: string | undefined): false => {
@@ -73,14 +89,19 @@ export function YesNoQuestion({
     switch (input.kind) {
       case "line":
         setLine(keys.line);
-        if (keys.standing() === "1") return say(youWereTyping("1", `Enter twice: ${yes}`));
-        return say(keys.pressed() === "1" ? keyArrivedNotice("1", yes, columns, draft().trim().length === 0) : undefined);
+        if (keys.standing() === "1") return say(youWereTyping("1", `Enter twice: ${no}`));
+        return say(
+          keys.pressed() === "1"
+            ? keyArrivedNotice("1", no, columns, draft().trim().length === 0)
+            : undefined,
+        );
       case "message":
+        textAt.current = performance.now();
         onStrayInput(input.text);
         return say(keyNotUsedNotice("", "typing", keysInWords));
       case "key":
         return input.key === "1"
-          ? answer("yes")
+          ? answer("no")
           : say(`there is no ${input.key} here · ${keysInWords}`);
       case "words": {
         const said = answerOf(input.text);
@@ -94,11 +115,18 @@ export function YesNoQuestion({
         setLine(keys.line);
         return say(enterAgainNotice(doesOf(input.text)));
       case "enter":
+        if (textAt.current !== undefined) {
+          // One that came with the text was a part of it, so the next one still belongs to the text.
+          if (performance.now() - textAt.current >= QUESTION_NEW_MS) textAt.current = undefined;
+          clock.restart(); // nor is a second one right behind it an answer
+          return say(keyNotUsedNotice(ENTER_KEY, "typing", keysInWords));
+        }
         return answer(markedRef.current);
       case "esc":
         return answer("no");
       case "move":
-        markedRef.current = input.delta < 0 ? "yes" : "no";
+        textAt.current = undefined;
+        markedRef.current = input.delta < 0 ? "no" : "yes";
         setMarked(markedRef.current);
         return say(undefined);
       case "unused":
@@ -145,33 +173,41 @@ export function YesNoQuestion({
   usePaintAtOnce(JSON.stringify([marked, line, notice]));
   const does = doesOf(line);
   const twice = draft().trim().length > 0 && does !== doesOf("") && notice === undefined;
+  const roles = rolesOf(theme);
+  const wide = cardWordsWidth(columns);
+  const isWriting = line.trim().length > 0 && keys.pressed() === undefined;
   const row = (said: "yes" | "no", words: string) => (
-    <Text color={theme.text} bold={marked === said}>
-      <Text color={theme.accentBright}>{markOf(marked === said)}</Text>
-      {`${words.slice(0, 1).toUpperCase()}${words.slice(1)}`}
-    </Text>
+    <ChoiceRow
+      theme={theme}
+      rows={wrapWords(
+        `${said === "yes" ? "Yes" : "No"}, ${words}`,
+        wide - choiceIndent(columns),
+      )}
+      isMarked={marked === said && !isWriting}
+    />
   );
   return (
-    <Box flexDirection="column" paddingX={2} marginTop={1}>
-      <Text color={theme.text} bold>
-        {title}
-      </Text>
-      <Text color={theme.text}>{question}</Text>
-      <Box flexDirection="column" marginTop={1}>
-        {row("yes", yes)}
-        {row("no", no)}
-      </Box>
-      <Box marginTop={1}>
-        {line.trim().length > 0 || notice !== undefined ? (
-          <Text color={theme.warn}>
-            {line.trim().length > 0
-              ? `${approvalTypedRow(line, Math.max(8, columns - 40))}  ${notice ?? `Enter${twice ? " twice" : ""}: ${does}`}`
-              : notice}
-          </Text>
-        ) : (
-          <ChoiceHint theme={theme} />
-        )}
-      </Box>
+    <Box flexDirection="column" marginTop={1}>
+      <QuestionCard theme={theme} columns={columns} head={wrapWords(title, wide)}>
+        <Text color={roles.text}>{wrapWords(question, wide).join("\n")}</Text>
+        <Box flexDirection="column" marginTop={1}>
+          <Answers theme={theme}>
+            {row("no", no)}
+            {row("yes", yes)}
+          </Answers>
+        </Box>
+        <Box marginTop={1}>
+          {line.trim().length > 0 || notice !== undefined ? (
+            <Text color={roles.waits}>
+              {line.trim().length > 0
+                ? `${approvalTypedRow(line, Math.max(8, columns - 40))}  ${notice ?? `Enter${twice ? " twice" : ""}: ${does}`}`
+                : notice}
+            </Text>
+          ) : (
+            <HintRow theme={theme} hints={[NO_BEHIND_ESC]} />
+          )}
+        </Box>
+      </QuestionCard>
     </Box>
   );
 }

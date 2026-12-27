@@ -38,12 +38,12 @@ export interface TuiOAuthLoginHooks {
 }
 
 /** The one line the TUI shows when the terms card is declined (it then reopens the login menu). */
-export const TERMS_DECLINED_LINE = "Subscription terms not acknowledged; nothing changed.";
+export const TERMS_DECLINED_LINE = "Not signed in, nothing changed.";
 
 /** The io {@link createTuiOAuthLoginIo} builds: the relay, a terms-card prompt, and `isTty: true`. */
 export interface TuiOAuthLoginIo extends OAuthLoginRelayIo {
   readonly isTty: true;
-  readonly supportsCodePastePrompt: false;
+  readonly supportsCodePastePrompt: boolean;
   readonly prompt: (question: string, opts?: { readonly masked?: boolean; readonly notice?: string }) => Promise<string>;
 }
 
@@ -58,7 +58,8 @@ export interface TuiOAuthLogin {
 
 /**
  * The io the TUI hands `loginViaOAuth`. Its prompt answers only the terms question (the one that carries
- * `opts.notice`): it shows the card and answers `yes` or `no`. Any other question gets an empty answer.
+ * `opts.notice`): it shows the card and answers `yes` or `no`. Any other question is for the code or the address that the
+ * browser ended on: `askCode` answers it, and without that it gets an empty answer.
  * Without a `confirmTerms` hook nothing can be asked, so the terms are declined (fail-closed). After a
  * decline the flow's own lines are not relayed: the TUI shows {@link TERMS_DECLINED_LINE} instead.
  */
@@ -66,6 +67,8 @@ export function createTuiOAuthLoginIo(options: {
   readonly vendor: string;
   readonly emit: (line: string) => void;
   readonly hooks?: TuiOAuthLoginHooks;
+  /** Asks for what the browser ended on. It is a secret: it is not shown, kept or handed on. */
+  readonly askCode?: (() => Promise<string>) | undefined;
 }): TuiOAuthLogin {
   let declined = false;
   let proceeded = false;
@@ -85,9 +88,9 @@ export function createTuiOAuthLoginIo(options: {
     io: {
       ...relay,
       isTty: true,
-      supportsCodePastePrompt: false,
+      supportsCodePastePrompt: options.askCode !== undefined,
       async prompt(_question, opts) {
-        if (opts?.notice === undefined) { return ""; }
+        if (opts?.notice === undefined) { return (await options.askCode?.()) ?? ""; }
         const confirm = options.hooks?.confirmTerms;
         let acknowledged = false;
         if (confirm !== undefined) {
@@ -115,13 +118,16 @@ export interface OAuthLoginRelayIo {
   readonly stdout: { write(chunk: string): boolean };
 }
 
-/** Forward every non-empty chunk the OAuth flow writes, trailing whitespace trimmed. */
+/** Lines for somebody who runs the command: the file of the token, and the limits of the plan, which stood on the card that was just answered. */
+const ONLY_FOR_THE_COMMAND = /^(?:Stored \S+ [^\n]*\([^\n]*\) in [^\n]+|Note: [^\n]*\blimits\b[^\n]*|Note: GitHub Enterprise Server requires [^\n]*)$/u;
+
+/** Forward every non-empty chunk the OAuth flow writes, trailing whitespace trimmed, without {@link ONLY_FOR_THE_COMMAND}. */
 export function createOAuthLoginRelay(emit: (line: string) => void): OAuthLoginRelayIo {
   return {
     stdout: {
       write(chunk: string): boolean {
         const text = String(chunk).trimEnd();
-        if (text.trim().length > 0) {
+        if (text.trim().length > 0 && !regExpTest(ONLY_FOR_THE_COMMAND, text)) {
           try {
             emit(text);
           } catch {
@@ -182,3 +188,5 @@ export function createOAuthLoginGate(): OAuthLoginGate {
     },
   };
 }
+
+import { regExpTest } from "../../own-fields.js"; // appended so no line above moves

@@ -3,6 +3,7 @@ import { cleanup, render } from "ink-testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatMcpReauthNote } from "../mcp-oauth.js";
 import { ChatApp } from "./App.js";
+import { readTuiExitEpilogue } from "./exit-epilogue.js";
 import { createMockTuiController } from "./mock-controller.js";
 import type { RunningProcess } from "../process-registry.js";
 import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "./types.js";
@@ -48,13 +49,14 @@ const STATUS: TuiStatus = {
 
 const started = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
 
-async function open(processes: RunningProcess[]) {
+async function open(processes: RunningProcess[], more: Partial<ChatTuiController> = {}) {
   let handlers: TuiEventHandlers | undefined;
   const slash: string[] = [];
   const answers: string[] = [];
   const sent: string[] = [];
   const killed: string[] = [];
   const signedIn: string[] = [];
+  const ends: string[] = [];
   let signIn = { ok: true, note: "Signed in." };
   const controller: ChatTuiController = {
     ...createMockTuiController({ schedule: () => {} }),
@@ -67,6 +69,12 @@ async function open(processes: RunningProcess[]) {
       h.onStatus({ statusLabel: "ready", busy: false, bgTasks: 1 });
     },
     listProcesses: () => processes,
+    processesNow: () => processes,
+    noteCommandEnd: (_job, line) => {
+      if (line.startsWith("another")) return false;
+      ends.push(line);
+      return true;
+    },
     killProcess: async (id) => {
       killed.push(id);
       processes.splice(0, processes.length, ...processes.filter((one) => one.id !== id));
@@ -81,6 +89,7 @@ async function open(processes: RunningProcess[]) {
     dispatchSlash: (line) => {
       slash.push(line);
     },
+    ...more,
   };
   const view = render(
     <Box width={100}>
@@ -89,17 +98,21 @@ async function open(processes: RunningProcess[]) {
   );
   const screen = (): string =>
     // eslint-disable-next-line no-control-regex
-    (view.lastFrame() ?? "").replace(/\u001b\[[0-9;]*m/gu, "");
+    (view.lastFrame() ?? "").replace(/\u001b\[[0-9;]*m/gu, "")
+      // The bar and the room between the two ends of a row say nothing here.
+      .split("\n").map((line) => /^ *│/u.test(line) || / {3,}(?:~?\d+% |Opus)/u.test(line)
+        ? line.replace(/^[│ ]*/u, "").replace(/[│ ]+$/u, "").replace(/ {2}[━·]{8,20}$/u, "").replace(/ {3,}/gu, " · ")
+        : line).join("\n");
   const press = async (...keys: string[]): Promise<void> => {
     for (const key of keys) {
       view.stdin.write(key);
       await new Promise((resolve) => setTimeout(resolve, 60));
     }
   };
-  await vi.waitFor(() => expect(screen()).toContain("62% context left"));
+  await vi.waitFor(() => expect(screen()).toContain("62% of context left"));
   const write = (read: string): void => view.stdin.write(read);
   const signInAnswers = (next: typeof signIn): void => void (signIn = next);
-  return { screen, press, write, slash, killed, answers, sent, signedIn, signInAnswers, handlers: () => handlers! };
+  return { screen, press, write, slash, killed, answers, sent, signedIn, signInAnswers, ends, controller, handlers: () => handlers! };
 }
 
 const server = (): RunningProcess => ({
@@ -116,11 +129,11 @@ describe("Down from the message", () => {
     await press(DOWN);
     await vi.waitFor(() =>
       expect(screen()).toMatch(
-        /Running now\n {2}❯ npm run dev · 12m\n {4}All steps of this chat\n {4}Files of this chat\n {4}Model: Opus 5\.6\n {4}What Omega may do: asks first\n {4}62% context left\n\s*\n {2}Enter chooses · Esc back/u,
+        /Running now\n\s*\n *❯ npm run dev · 12m\n *All steps of this chat\n *The whole chat, to read\n *Files of this chat\n *Model: Opus 5\.6\n *What Omega may do: asks first\n *62% of context left\n *Find words in this chat · Ctrl\+F\n\s*\n *Up and Down choose · Enter chooses · Esc back/u,
       ),
     );
     expect(screen()).toMatch(
-      /asks first · npm run dev, 12m · 62% context left\n {2}shop, main · Opus 5\.6/u,
+      /asks first · npm run dev, 12m · 62% of context left\nshop, main · Opus 5\.6/u,
     );
   });
 
@@ -131,7 +144,7 @@ describe("Down from the message", () => {
     await vi.waitFor(() => expect(screen()).toContain("Jira wants you to sign in again. Press Down, then Enter: your browser opens."));
     signInAnswers({ ok: false, note: "The sign-in was not finished." });
     await press(DOWN);
-    await vi.waitFor(() => expect(screen()).toMatch(/❯ Sign in to jira again\n {4}npm run dev · 12m\n/u));
+    await vi.waitFor(() => expect(screen()).toMatch(/❯ Sign in to jira again\n *npm run dev · 12m\n/u));
     await press(ENTER);
     await vi.waitFor(() => expect(screen()).toContain("The sign-in was not finished."));
     expect(screen()).toContain("Your browser opens. Sign in to jira there.");
@@ -177,7 +190,7 @@ describe("Down from the message", () => {
 
   it("is named in the row while the message is empty, and no longer once the person has opened it three times", async () => {
     const { screen, press } = await open([server()]);
-    const named = /asks first · npm run dev, 12m · 62% context left · Down: more\n/u;
+    const named = /asks first · npm run dev, 12m · Down: more · 62% of context left\n/u;
     expect(screen()).toMatch(named);
     await press("a");
     await vi.waitFor(() => expect(screen()).not.toContain("Down: more"));
@@ -191,7 +204,7 @@ describe("Down from the message", () => {
       await vi.waitFor(() => expect(screen()).not.toContain("Running now"));
       if (time < 3) await vi.waitFor(() => expect(screen()).toMatch(named));
     }
-    expect(screen()).toMatch(/62% context left\n/u);
+    expect(screen()).toMatch(/62% of context left\n/u);
   });
 
   it("is not named while older messages are searched, where Down goes to the next one", async () => {
@@ -205,9 +218,33 @@ describe("Down from the message", () => {
     await vi.waitFor(() => expect(screen()).toContain("Down: more"));
   });
 
+  it("names the whole line of a command on the page that stops it, with its keys masked", async () => {
+    const page = async (label: string): Promise<string> => {
+      const { screen, press } = await open([
+        { id: "qs-1", kind: "shell", label, status: "running", startedAt: started(2), detail: "! shell" },
+      ]);
+      await press(DOWN, ENTER);
+      await vi.waitFor(() => expect(screen()).toContain("❯ Let it run"));
+      return screen();
+    };
+    const loop = "while true; do date +%T; sleep 5; done";
+    expect(await page(loop)).toMatch(/while true; do date \+%T; sleep 5; done[^❯]*❯ Let it run/u);
+    const options = Array.from({ length: 18 }, (_, at) => `--opt${101 + at}`);
+    // No piece is missing where a row ends, also when it ends inside a word.
+    const whole = (await page(`node build.mjs ${options.join(" ")}`)).replace(/[\s│]+/gu, "");
+    expect(whole).toContain(`nodebuild.mjs${options.join("")}`);
+    const key = "made-up-0123456789abcdef";
+    const masked = await page(`API_KEY=${key} npm start`);
+    expect(masked).toMatch(/API_KEY=.*npm start/u);
+    expect(masked).not.toContain(key);
+    const long = await page(`node build.mjs ${"--with-one-more-option ".repeat(40)}`);
+    // The title, and four rows of the line.
+    expect(long.split("\n").filter((row) => row.includes("--with-one-more-option"))).toHaveLength(5);
+  });
+
   it("opens the list of models on its line, and Esc comes back to that line", async () => {
     const { screen, press } = await open([]);
-    await press(DOWN, DOWN, DOWN);
+    await press(DOWN, DOWN, DOWN, DOWN);
     await vi.waitFor(() => expect(screen()).toContain("❯ Model: Opus 5.6"));
     const list = screen();
     await press(ENTER);
@@ -226,13 +263,35 @@ describe("Down from the message", () => {
     const { screen, press, killed } = await open([server()]);
     await press(DOWN, ENTER);
     await vi.waitFor(() =>
-      expect(screen()).toMatch(/npm run dev · 12m\n {2}❯ Let it run\n {4}Stop it/u),
+      expect(screen()).toMatch(/npm run dev · 12m\n\s*\n *❯ Let it run\n *Stop it/u),
     );
     await press(DOWN, ENTER);
     await vi.waitFor(() => expect(killed).toEqual(["job_1"]));
     await vi.waitFor(() => expect(screen()).toContain("What should we do?"));
     // The row knows at once that it is over.
     await vi.waitFor(() => expect(screen()).not.toMatch(/npm run dev, 12m/u), { timeout: 700 });
+  });
+
+  it("offers to go on talking beside a command that the chat waits for, and beside no other", async () => {
+    const own: RunningProcess = { ...server(), id: "qs-1", detail: "! shell", output: "Local: http://localhost:5173/", holdsChat: true };
+    const { screen, press } = await open([own]);
+    await press(DOWN, ENTER);
+    await vi.waitFor(() =>
+      expect(screen()).toMatch(
+        /npm run dev · 12m[^❯]*Local: http:\/\/localhost:5173\/[^❯]*❯ Let it run\s*\n\s*Go on talking while it runs\s*\n\s*Stop it/u,
+      ),
+    );
+  });
+
+  it("reads its rows anew when a command says that it has begun, though the chat was busy before", async () => {
+    const processes: RunningProcess[] = [];
+    const { screen, handlers } = await open(processes);
+    handlers().onStatus({ busy: true, statusLabel: "shell: npm" });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(screen()).not.toContain("npm run dev");
+    processes.push({ ...server(), id: "qs-1", detail: "! shell", holdsChat: true });
+    handlers().onStatus({ rowsChanged: 1 });
+    await vi.waitFor(() => expect(screen()).toContain("npm run dev"), { timeout: 1_000 });
   });
 
   it("does not stop it with Down, Enter, Enter: Enter held a moment longer changes nothing", async () => {
@@ -251,7 +310,7 @@ describe("Down from the message", () => {
     await press(ENTER);
     await vi.waitFor(() => expect(screen()).toContain("npm install"));
     expect(answers).toEqual([]);
-    expect(screen()).toMatch(/asks first · npm run dev, 12m · 62% context left/u);
+    expect(screen()).toMatch(/asks first · npm run dev, 12m · 62% of context left/u);
   });
 
   it("comes back to the message with Esc or Up, and the message is as it was", async () => {
@@ -260,12 +319,12 @@ describe("Down from the message", () => {
     await press(DOWN);
     await vi.waitFor(() => expect(screen()).toContain("Running now"));
     await press(ESC);
-    await vi.waitFor(() => expect(screen()).toMatch(/^❯ fix the login/mu));
+    await vi.waitFor(() => expect(screen()).toMatch(/^ *(?:You +)?fix the login/mu));
     expect(screen()).not.toContain("Running now");
     await press(DOWN);
     await vi.waitFor(() => expect(screen()).toContain("Running now"));
     await press(DOWN, UP, UP);
-    await vi.waitFor(() => expect(screen()).toMatch(/^❯ fix the login/mu));
+    await vi.waitFor(() => expect(screen()).toMatch(/^ *(?:You +)?fix the login/mu));
   });
 
   it("gives what is typed to the message", async () => {
@@ -273,31 +332,31 @@ describe("Down from the message", () => {
     await press(DOWN);
     await vi.waitFor(() => expect(screen()).toContain("Running now"));
     await press("h", "i");
-    await vi.waitFor(() => expect(screen()).toMatch(/^❯ hi/mu));
+    await vi.waitFor(() => expect(screen()).toMatch(/^ *(?:You +)?hi/mu));
   });
 
   const START = "\u001b[200~";
   const END = "\u001b[201~";
   it.each<[how: string, before: string[], paste: string[], box: RegExp]>([
-    ["one row", [DOWN], [`${START}second words${END}`], /❯ second words/u],
+    ["one row", [DOWN], [`${START}second words${END}`], /^ *(?:You +)?second words/mu],
     [
       "behind what stands in the box",
       [..."fix ", DOWN],
       [`${START}second words${END}`],
-      /❯ fix second words/u,
+      /^ *(?:You +)?fix second words/mu,
     ],
-    ["in pieces", [DOWN], [START, "second", " words", END], /❯ second words/u],
-    ["three rows", [DOWN], [`${START}one\rtwo\r\n\tthree${END}`], /❯ one[\s│]+two[\s│]+three/u],
-    ["200 rows", [DOWN], [`${START}${"a row\r".repeat(200)}${END}`], /\[pasted 20\d lines/u],
-    ["without marks", [DOWN], ["one\rtwo\rthree"], /❯ one[\s│]+two[\s│]+three/u],
+    ["in pieces", [DOWN], [START, "second", " words", END], /^ *(?:You +)?second words/mu],
+    ["three rows", [DOWN], [`${START}one\rtwo\r\n\tthree${END}`], /^ *(?:You +)?one[\s│]+two[\s│]+three/mu],
+    ["200 rows", [DOWN], [`${START}${"a row\r".repeat(200)}${END}`], /20\d pasted lines/u],
+    ["without marks", [DOWN], ["one\rtwo\rthree"], /^ *(?:You +)?one[\s│]+two[\s│]+three/mu],
     [
       "with a line end, while the mark is on Stop it",
       [DOWN, ENTER, DOWN],
       [`${START}one\r${END}`],
-      /❯ one/u,
+      /^ *(?:You +)?one/mu,
     ],
-    ["after Esc", [DOWN, ESC], [`${START}second words${END}`], /❯ second words/u],
-    ["whose end never comes", [DOWN], [`${START}second words`], /❯ second words/u],
+    ["after Esc", [DOWN, ESC], [`${START}second words${END}`], /^ *(?:You +)?second words/mu],
+    ["whose end never comes", [DOWN], [`${START}second words`], /^ *(?:You +)?second words/mu],
   ])("a paste goes to the message as it is: %s", async (_how, before, paste, box) => {
     const { screen, press, sent, killed } = await open([server()]);
     await press(...before);
@@ -319,7 +378,7 @@ describe("Down from the message", () => {
     await vi.waitFor(() => expect(screen()).toContain("Nothing runs beside this chat"));
     await press("row 2\r");
     await press(`three${END}`);
-    await vi.waitFor(() => expect(screen()).toMatch(/❯ one[\s│]+row 1[\s│]+row 2[\s│]+three/u));
+    await vi.waitFor(() => expect(screen()).toMatch(/^ *(?:You +)?one[\s│]+row 1[\s│]+row 2[\s│]+three/mu));
     expect(sent).toEqual([]);
   });
 
@@ -332,16 +391,16 @@ describe("Down from the message", () => {
     await press("two\r");
     await new Promise((resolve) => setTimeout(resolve, 700));
     await press(`three${END}`);
-    await vi.waitFor(() => expect(screen()).toMatch(/❯ one[\s│]+two[\s│]+three/u));
+    await vi.waitFor(() => expect(screen()).toMatch(/^ *(?:You +)?one[\s│]+two[\s│]+three/mu));
     expect(sent).toEqual([]);
   });
 
   it.each<[page: string, way: string | RegExp, shows: RegExp]>([
     ["What Omega may do, under Down", /❯ What Omega may do/u, /What may Omega do/u],
     ["/permissions", "/permissions", /What may Omega do/u],
-    ["/ps", "/ps", /running work/u],
+    ["/ps", "/ps", /Running work/u],
     ["All steps, under Down", /❯ All steps of this chat/u, /steps/u],
-    ["the context, under Down", /❯ 62% context left/u, /this model holds/u],
+    ["the context, under Down", /❯ 62% of context left/u, /this model holds/u],
     ["/theme", "/theme", /Colours/u],
   ])("a paste into a page without a field is kept for the message: %s", async (_page, way, shows) => {
     const { screen, press, sent, killed } = await open([server()]);
@@ -351,8 +410,8 @@ describe("Down from the message", () => {
     await vi.waitFor(() => expect(screen()).toMatch(shows));
     await press(START, "kkk one\r", `two${END}`);
     await vi.waitFor(() => expect(screen()).toMatch(/kkk one[\s│]+two/u));
-    for (let i = 0; i < 4 && !/^❯ kkk one/mu.test(screen()); i += 1) await press(ESC);
-    await vi.waitFor(() => expect(screen()).toMatch(/^❯ kkk one[\s│]+two/mu));
+    for (let i = 0; i < 4 && !/^ *(?:You +)?kkk one/mu.test(screen()); i += 1) await press(ESC);
+    await vi.waitFor(() => expect(screen()).toMatch(/^ *(?:You +)?kkk one[\s│]+two/mu));
     expect([sent, killed]).toEqual([[], []]);
   });
 
@@ -361,10 +420,10 @@ describe("Down from the message", () => {
     await press(`${START}one\r`, "two");
     await vi.waitFor(() => expect(screen()).toContain("Your paste is still coming in · Esc takes what is there"));
     await press(ESC);
-    await vi.waitFor(() => expect(screen()).toMatch(/^❯ one[\s│]+two/mu));
+    await vi.waitFor(() => expect(screen()).toMatch(/^ *(?:You +)?one[\s│]+two/mu));
     expect(screen()).not.toContain("still coming in");
     await press("three\rfour", END); // the rest is text too, and the late mark is nothing
-    await vi.waitFor(() => expect(screen()).toMatch(/^❯ one[\s│]+twothree[\s│]+four/mu));
+    await vi.waitFor(() => expect(screen()).toMatch(/^ *(?:You +)?one[\s│]+twothree[\s│]+four/mu));
     expect(sent).toEqual([]);
   });
 
@@ -381,13 +440,17 @@ describe("Down from the message", () => {
     ["behind typed text, all in one read", [`old text${CTRL_C}`, 5, "new", 60]],
   ])("Ctrl-C clears the box for good, and what it cleared does not come back: %s", async (_how, reads) => {
     const { screen, write, sent } = await open([]);
+    let isSaid = false;
     for (const read of reads) {
       if (typeof read === "number") await new Promise((resolve) => setTimeout(resolve, read));
       else write(read);
+      isSaid ||= screen().includes("Cleared. Up brings it back.");
     }
     write(ENTER);
     await vi.waitFor(() => expect(sent).toEqual(["new"]));
-    expect(screen()).toContain("Cleared. Up brings it back.");
+    // It stands in the box until something is written there.
+    if (reads.includes(400)) expect(isSaid).toBe(true);
+    expect(screen()).not.toContain("Cleared. Up brings it back.");
   });
 
   it("moves in a message of several lines first", async () => {
@@ -398,21 +461,101 @@ describe("Down from the message", () => {
     await vi.waitFor(() => expect(screen()).toContain("Running now"));
   });
 
+  it("gives a command that ended by itself its line in the chat, once, and not while an answer is written", async () => {
+    const build: RunningProcess = { ...server(), id: "job_2", label: "npm run build" };
+    const other: RunningProcess = { ...server(), id: "job_3", label: "another chat's server" };
+    const processes = [server(), build, other];
+    const { screen, handlers, ends } = await open(processes);
+    await vi.waitFor(() => expect(screen()).toContain(" and 2 more"));
+    processes[2] = { ...other, status: "failed" };
+    processes[0] = { ...server(), status: "failed", output: "Error: port 3000 is taken" };
+    await vi.waitFor(() => expect(screen()).toMatch(/npm run dev failed after 12m 0\ds: Error: port 3000 is taken/u), { timeout: 3_000 });
+    handlers().onStatus({ busy: true, statusLabel: "thinking" });
+    processes[1] = { ...build, status: "done" };
+    await vi.waitFor(() => expect(screen()).toContain("npm run build ended after 12m"), { timeout: 3_000 });
+    expect(ends).toHaveLength(1);
+    handlers().onStatus({ busy: false, statusLabel: "ready", settledTurn: true });
+    await vi.waitFor(() => expect(screen()).toMatch(/npm run build is done, after 12m 0\ds\./u), { timeout: 3_000 });
+    expect(ends).toHaveLength(2);
+    expect(screen()).not.toContain("another chat's server failed after 12m 00s:");
+  });
+
+  it("says in its own chat how a command ended while another chat of the window was open", async () => {
+    const watch: RunningProcess = { ...server(), label: "npm run watch" };
+    const processes = [watch];
+    const own = { isOpen: false };
+    const { screen, press, write } = await open(processes, {
+      noteCommandEnd: () => own.isOpen,
+      listSessions: async () => [
+        { id: "own", title: "watch it", current: false, lastMessage: "watch it", turns: 1, createdAt: started(20), updatedAt: started(12) },
+      ],
+      loadSessionTranscript: async () => {
+        own.isOpen = true;
+        return [{ id: "o1", role: "user", text: "watch it" }, { id: "o2", role: "assistant", text: "It runs." }];
+      },
+    });
+    await vi.waitFor(() => expect(screen()).toContain("npm run watch"));
+    processes[0] = { ...watch, status: "done" };
+    await vi.waitFor(() => expect(screen()).toContain("npm run watch ended after 12m"), { timeout: 3_000 });
+    expect(screen()).not.toContain("npm run watch is done");
+    write("/resume 1");
+    await vi.waitFor(() => expect(screen()).toContain("/resume 1"));
+    await press("\u001b", ENTER);
+    await vi.waitFor(() => expect(screen()).toMatch(/It runs\.[\s\S]*npm run watch is done, after 12m 0\ds\./u), { timeout: 3_000 });
+  });
+
+  it("does not repeat the end of a command that began in the same answer", async () => {
+    const processes: RunningProcess[] = [];
+    const { screen, handlers, ends } = await open(processes);
+    handlers().onStatus({ busy: true, statusLabel: "thinking" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const own: RunningProcess = { ...server(), startedAt: new Date().toISOString() };
+    processes.push(own);
+    handlers().onTool({ id: "t1", name: "shell", state: "ok", detail: "npm run dev" });
+    await vi.waitFor(() => expect(screen()).toContain("npm run dev, "));
+    processes[0] = { ...own, status: "done" };
+    await vi.waitFor(() => expect(screen()).toContain("npm run dev ended after"), { timeout: 3_000 });
+    handlers().onStatus({ busy: false, statusLabel: "ready", settledTurn: true });
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(ends).toEqual([]);
+  });
+
+  it("says at the end what stops with the chat", async () => {
+    const { controller } = await open([server()]);
+    expect(readTuiExitEpilogue(controller, "saved")).toContain("Stopped with this chat: npm run dev.");
+  });
+
+  it("leaves the rows about the answer on the screen, and does not say that nothing runs while Omega works", async () => {
+    const { screen, press, handlers } = await open([]);
+    handlers().onStatus({ busy: true, statusLabel: "running tools" });
+    handlers().onTool({ id: "t1", name: "shell", state: "running", detail: "node make-smaller.mjs" });
+    await vi.waitFor(() => expect(screen()).toContain("node make-smaller.mjs"));
+    await press(DOWN);
+    await vi.waitFor(() => expect(screen()).toContain("All steps of this chat"));
+    expect(screen()).toContain("node make-smaller.mjs");
+    expect(screen()).toContain("Nothing else runs");
+    expect(screen()).not.toContain("Nothing runs beside this chat");
+    // Esc closes the list here, so it does not say that it stops anything.
+    expect(screen()).not.toContain("Esc stops");
+    await press(ESC);
+    await vi.waitFor(() => expect(screen()).not.toContain("All steps of this chat"));
+  });
+
   it("says that nothing runs, and shows what fills the context with the way to shorten the chat", async () => {
     const { screen, press, slash } = await open([]);
     await press(DOWN);
     await vi.waitFor(() =>
-      expect(screen()).toMatch(/Nothing runs beside this chat\n {2}❯ All steps of this chat/u),
+      expect(screen()).toMatch(/Nothing runs beside this chat\n\s*\n *❯ All steps of this chat/u),
     );
-    await press(DOWN, DOWN, DOWN, DOWN, ENTER);
+    await press(DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
     await vi.waitFor(() =>
       expect(screen()).toMatch(
-        /62% context left\n {2}this model holds 200k tokens\n {2}this chat about 49k tokens\n {2}what Omega is told about 9\.0k tokens\n {2}its tools about 18k tokens\n {2}❯ Leave it as it is\n {4}Shorten the chat/u,
+        /62% of context left\n *this model holds 200k tokens\n *this chat about 49k tokens\n *what Omega is told about 9\.0k tokens\n *its tools about 18k tokens\n\s*\n *❯ Leave it as it is\n *Shorten the chat/u,
       ),
     );
     // One Enter too many goes back.
     await press(ENTER);
-    await vi.waitFor(() => expect(screen()).toMatch(/❯ 62% context left/u));
+    await vi.waitFor(() => expect(screen()).toMatch(/❯ 62% of context left/u));
     expect(slash).toEqual([]);
     await press(ENTER, DOWN, ENTER);
     await vi.waitFor(() => expect(slash).toEqual(["/compact"]));
@@ -420,7 +563,7 @@ describe("Down from the message", () => {
 
   it("goes back exactly one step with Esc: to this list, on the line the person came from", async () => {
     const { screen, press } = await open([server()]);
-    await press(DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
+    await press(DOWN, DOWN, DOWN, DOWN, DOWN, DOWN, ENTER);
     await vi.waitFor(() => expect(screen()).toContain("What may Omega do without asking?"));
     await press(ESC);
     await vi.waitFor(() =>
@@ -429,11 +572,11 @@ describe("Down from the message", () => {
     await press(UP, UP, UP, ENTER);
     await vi.waitFor(() => expect(screen()).not.toContain("Running now"));
     await press(ESC);
-    await vi.waitFor(() => expect(screen()).toMatch(/Running now\n[^❯]*❯ All steps of this chat/u));
+    await vi.waitFor(() => expect(screen()).toMatch(/Running now\n[^❯]*❯ The whole chat, to read/u));
     await press(DOWN, DOWN, DOWN, DOWN, ENTER);
     await vi.waitFor(() => expect(screen()).toContain("❯ Leave it as it is"));
     await press(ESC);
-    await vi.waitFor(() => expect(screen()).toMatch(/Running now\n[^❯]*❯ 62% context left/u));
+    await vi.waitFor(() => expect(screen()).toMatch(/Running now\n[^❯]*❯ 62% of context left/u));
     await press(ESC);
     await vi.waitFor(() => expect(screen()).not.toContain("Running now"));
   });
@@ -452,6 +595,22 @@ describe("Down from the message", () => {
     await press(ESC);
     await vi.waitFor(() => expect(screen()).toContain("What should we do?"));
     expect(screen()).not.toContain("Running now");
+  });
+
+  it("leaves what Omega does right now above the list, and says no longer that nothing runs", async () => {
+    const { screen, press, handlers } = await open([]);
+    await press("build it", ENTER);
+    handlers().onStatus({ busy: true, statusLabel: "thinking" });
+    handlers().onTool({ id: "t1", name: "shell", state: "running", detail: "npm run build" });
+    await vi.waitFor(() => expect(screen()).toContain("Running npm run build"));
+    await press(DOWN);
+    await vi.waitFor(() => expect(screen()).toContain("Nothing else runs"));
+    expect(screen()).toContain("Running npm run build");
+    expect(screen()).not.toContain("Nothing runs beside this chat");
+    // Esc closes the list first.
+    expect(screen()).not.toContain("Esc stops");
+    await press(ESC);
+    await vi.waitFor(() => expect(screen()).toContain("Esc stops"));
   });
 
   it("counts on in the list and in the question, as the row below does", async () => {

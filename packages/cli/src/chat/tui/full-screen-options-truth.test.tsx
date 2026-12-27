@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatApp } from "./App.js";
-import { connectMethods, PLAN_METHODS } from "./components/AuthOverlay.js";
+import { connectMethods, OTHER_METHODS, PLAN_METHODS } from "./connect-rows.js";
 import { createTrackedInkRenderer } from "./ink-test-renderer.test-helper.js";
 import { createDemoTuiController, createMockTuiController } from "./mock-controller.js";
 import type {
@@ -60,7 +60,7 @@ async function submitSlashLine(stdin: { write: (s: string) => void }, lastFrame:
   await vi.waitFor(() => expect(lastFrame() ?? "").toContain(line));
   await settleInkInput();
   await new Promise((resolve) => setTimeout(resolve, 60));
-  if (/(?:· esc(?: dismiss)?|Esc back)\s*$/mu.test(lastFrame() ?? "")) {
+  if (/(?:· esc(?: dismiss)?|Esc back)[\s─…╯│]*$/mu.test(lastFrame() ?? "")) {
     stdin.write(String.fromCharCode(27));
   }
   await vi.waitFor(() => {
@@ -138,7 +138,7 @@ function mount(controller: ChatTuiController, dirs?: Dirs) {
     <ChatApp
       controller={controller}
       initialStatus={STATUS}
-      columns={120}
+      columns={100}
       keymapStore={NO_KEYMAP_FILE}
       detectReusableLogins={() => []}
       {...(dirs !== undefined ? { workspaceRoot: dirs.workspaceRoot, env: dirs.env } : {})}
@@ -154,8 +154,8 @@ describe("/keymap vim|default in the full-screen terminal turns vim keys on and 
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
       await vi.waitFor(() => expect(controller.synced.at(-1)?.vim).toBe(false));
       await submitSlashLine(stdin, lastFrame, "/keymap vim");
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("vim mode ON"));
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("-- INSERT --"));
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Vim keys are on"));
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("vim: writing"));
       await vi.waitFor(() => expect(controller.synced.at(-1)?.vim).toBe(true));
       expect(lastFrame() ?? "").not.toContain("keymap: usage");
     });
@@ -173,7 +173,7 @@ describe("/keymap vim|default in the full-screen terminal turns vim keys on and 
       await new Promise((resolve) => setTimeout(resolve, 600));
       stdin.write("\r");
       await vi.waitFor(() => expect(controller.synced.at(-1)?.vim).toBe(false));
-      expect(lastFrame() ?? "").toContain("vim mode off");
+      expect(lastFrame() ?? "").toContain("Vim keys are off");
     });
   });
 
@@ -207,7 +207,7 @@ describe("/config raw=on|off runs the native /raw handler", () => {
     const { lastFrame, stdin } = mount(controller);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await submitSlashLine(stdin, lastFrame, "/config raw=maybe");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Nothing was changed"));
+    await vi.waitFor(() => expect((lastFrame() ?? "").replace(/\s+/gu, " ")).toContain("Nothing was changed"));
     expect(controller.synced.at(-1)?.raw).toBe(false);
     await submitSlashLine(stdin, lastFrame, "/raw on");
     await vi.waitFor(() => expect(controller.synced.at(-1)?.raw).toBe(true));
@@ -278,7 +278,7 @@ describe("terminalPreferences in the chat config seed the full-screen composer",
       writeFileSync(path.join(dirs.omegaHome, "config.json"), JSON.stringify({ terminalPreferences: { vimMode: true } }));
       const controller = recordingController();
       const { lastFrame } = mount(controller, dirs);
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("-- INSERT --"));
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("vim: writing"));
       await vi.waitFor(() => expect(controller.synced.at(-1)?.vim).toBe(true));
     });
   });
@@ -300,7 +300,7 @@ describe("terminalPreferences in the chat config seed the full-screen composer",
       const { lastFrame } = mount(controller, dirs);
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
       await vi.waitFor(() => expect(controller.synced.at(-1)?.vim).toBe(false));
-      expect(lastFrame() ?? "").not.toContain("-- INSERT --");
+      expect(lastFrame() ?? "").not.toContain("vim: writing");
     });
   });
 
@@ -391,12 +391,15 @@ describe("--demo says it is a scripted demo with no model", () => {
 });
 
 describe("the auth menu offers only sign-in methods that are proven", () => {
-  /** `/login` → "Sign in with ChatGPT, Claude or another account" → the plan with this name. */
+  /** `/login`, then the account with this name: typing finds it, also behind "Something else". */
   async function choosePlan(stdin: { write: (s: string) => void }, lastFrame: () => string | undefined, name: string): Promise<void> {
     await submitSlashLine(stdin, lastFrame, "/login");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Connect a model|❯ Add an account or a key/u));
+    if (!(lastFrame() ?? "").includes("Connect a model")) { // something is connected already
+      await new Promise((resolve) => setTimeout(resolve, 650)); // right behind the Enter that opened it, the next one takes nothing
+      stdin.write("\r");
+    }
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Connect a model"));
-    stdin.write("1");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Which account do you have?"));
     await new Promise((resolve) => setTimeout(resolve, 60));
     stdin.write(name);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`❯ ${name}`));
@@ -420,7 +423,7 @@ describe("the auth menu offers only sign-in methods that are proven", () => {
     });
   };
 
-  it("offers a plan, a key, a service of one's own and the gateway, and the Anthropic Console among the plans", async () => {
+  it("offers three plans, a key, the gateway and a way without a key, and everything else behind the last row", async () => {
     const { lastFrame, stdin } = mount(recordingController());
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await submitSlashLine(stdin, lastFrame, "/login");
@@ -428,8 +431,8 @@ describe("the auth menu offers only sign-in methods that are proven", () => {
     const frame = lastFrame() ?? "";
     for (const { label } of connectMethods()) expect(frame).toContain(label);
     expect(frame).not.toMatch(/experimental|found on this computer/i);
-    expect(connectMethods().map((entry) => entry.method)).toEqual(["oauth", "apikey", "own-address", "gateway"]);
-    expect(PLAN_METHODS.map((entry) => entry.method)).toContain("browser-anthropic");
+    expect(connectMethods().map((entry) => entry.method)).toEqual(["oauth-openai", "oauth-anthropic", "oauth-github-copilot", "apikey", "gateway", "free", "oauth"]);
+    expect(OTHER_METHODS.map((entry) => entry.method)).toContain("browser-anthropic");
     expect(PLAN_METHODS.map((entry) => entry.method)).not.toContain("browser-openai");
   });
 
@@ -454,20 +457,13 @@ describe("the auth menu offers only sign-in methods that are proven", () => {
     const { lastFrame, stdin } = mount(controller);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await choosePlan(stdin, lastFrame, "Claude Pro / Max, through Claude Code");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Claude Code (Claude subscription) is connected. Choose a model:"));
-    await new Promise((resolve) => setTimeout(resolve, 900));
-    expect(retried).toEqual([]);
-    stdin.write("\r");
     await vi.waitFor(() => expect(retried).toEqual(["claude-code/claude-opus-4-8"]));
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("✓ model → claude-opus-4-8"));
+    await vi.waitFor(() => expect((lastFrame() ?? "").replace(/\s+/gu, " ")).toContain("Opus 4.8 answers. /model changes it."));
     expect(switched).toEqual([]);
     await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/What should we do\?|First connect a model/u));
 
     // The same for a plan with a browser sign-in.
-    await choosePlan(stdin, lastFrame, "ChatGPT (OpenAI)");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("OpenAI is connected. Choose a model:"));
-    await new Promise((resolve) => setTimeout(resolve, 900));
-    stdin.write("\r");
+    await choosePlan(stdin, lastFrame, "ChatGPT");
     await vi.waitFor(() => expect(retried).toHaveLength(2));
     expect(retried[1]).toBe("openai/gpt-5.5");
     expect(switched).toEqual([]);
@@ -491,14 +487,11 @@ describe("the auth menu offers only sign-in methods that are proven", () => {
 
     // First attempt: retryStart resolves with { ok: false, reason }.
     await choosePlan(stdin, lastFrame, "Claude Pro / Max, through Claude Code");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Claude Code (Claude subscription) is connected. Choose a model:"));
-    await new Promise((resolve) => setTimeout(resolve, 900));
-    stdin.write("\r");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("startup still blocked"));
 
     // Second attempt: retryStart rejects -> caught cleanly with sanitized startup error.
-    // The list stands open for another choice.
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Claude Code (Claude subscription) is connected. Choose a model:"));
+    // The list opens then, for another choice.
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Claude Code (Claude subscription) is connected."));
     await new Promise((resolve) => setTimeout(resolve, 900));
     stdin.write("\r");
     await vi.waitFor(() => expect((lastFrame() ?? "").replace(/\s+/gu, " ")).toMatch(/Provider setup couldn't complete\./u));

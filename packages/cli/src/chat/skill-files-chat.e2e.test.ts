@@ -79,7 +79,7 @@ describe("SKILL.md skill folders: the new-user walk", () => {
     const session = await runChatSession({ root, model, args: [], input: ["/skills", "Write the release notes with the release-notes skill, then delete notes.md."], confirm: () => false });
     transcript("session-1-chat", session.text);
     expect(session.code).toBe(0);
-    expect(session.text).toContain("Skill files: 2 loaded for load_skill (commit-style, release-notes); not loaded: broken (description must be 1-500 characters).");
+    expect(session.notes).toContain("Skill files: 2 loaded for load_skill (commit-style, release-notes); not loaded: broken (description must be 1-500 characters).");
     expect(session.text).toContain("📄 Skill files loaded this session (2; SKILL.md folders, guidance only; the model reads one with load_skill; none grants a permission):");
     expect(session.text).toContain(`  • commit-style — Write commit messages in the house style.  [user skill file · ${path.join(omegaHome, "skills", "commit-style", "SKILL.md")}]`);
     expect(session.text).toContain("  • release-notes — Draft release notes from merged changes.  [project skill file · .claude/skills/release-notes/SKILL.md · ignored keys: allowed-tools]");

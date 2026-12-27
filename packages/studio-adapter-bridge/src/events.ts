@@ -635,7 +635,8 @@ export async function executeBridgeRun(
           state: { input: original, bridge: { entryId: context.entry.id, state: tier,
             ...(stateEdit ? { stateEdit: "native-update-only-v1" } : {}),
             sdkCheckpoint: { threadId: threadId!, checkpointNs: stateEdit && isObject(command) && typeof command.checkpoint_ns === "string" ? command.checkpoint_ns : "",
-              checkpointId: frame.checkpointId } } }
+              checkpointId: frame.checkpointId },
+            ...(frame.messages === undefined ? {} : { messages: { ...frame.messages } }) } }
         };
         mappedCheckpoints.push(mapped);
         await markable((marked) => emit("workflow.checkpointed", { checkpoint: mapped, ...(marked ? { metadata: { langgraphNative: true } } : {}) }));

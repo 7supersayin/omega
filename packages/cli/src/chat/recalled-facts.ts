@@ -134,7 +134,7 @@ export const UNSPACED =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 
 /** Whether one word goes on from `before` to `after`, the characters on both sides of a place in a text. */
-const goesOn = (before: string | undefined, after: string | undefined): boolean =>
+export const goesOn = (before: string | undefined, after: string | undefined): boolean =>
   before !== undefined &&
   after !== undefined &&
   LETTER.test(before) &&

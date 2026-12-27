@@ -1,5 +1,5 @@
 import { printableName } from "../consent-text.js";
-import { describeKernelRules, type JsonObject, type MemoryBlock, type Message, type ModelContextWindow, type SandboxConfinementReport, type SandboxNetworkNoneHostInput, type ToolDefinition } from "@omega/core";
+import { describeKernelRules, type JsonObject, type MemoryBlock, type Message, type ModelContextWindow, type ModelRequest, type ModelResponse, type SandboxConfinementReport, type SandboxNetworkNoneHostInput, type ToolDefinition } from "@omega/core";
 import type { GatewayMonthlyQuota } from "../gateway-auth-store.js";
 import { ownField } from "../own-fields.js";
 import type { BackgroundExecutionReceipt } from "./background-execution-receipt.js";
@@ -765,7 +765,7 @@ export function formatMcpInventory(input: ChatMcpInventoryInput): string {
   if (inventory.servers.length === 0) {
     const workflow = inventory.workflow !== undefined ? `  workflow: ${formatWorkflowCockpitSummary(inventory.workflow)}\n` : "";
     // REVIEW-20 — dual-surface truth: only the interactive TUI can bridge live; line mode loads at start.
-    return inventory.notes.map((note) => `\n  ${note}`).join("") + "\n  No MCP servers configured. Add one:\n    omega mcp add <name> <command> [args…] [--trusted]\n    e.g. omega mcp add filesystem npx -y @modelcontextprotocol/server-filesystem " + (process.platform === "win32" ? "." : "/tmp") + "\n" + workflow + "  Its tools load at the next start; in the interactive TUI, /mcp reconnect <name> bridges them live — no restart.\n\n";
+    return inventory.notes.map((note) => `\n  ${note}`).join("") + "\n  No MCP servers configured. Add one:\n    /mcp add filesystem npx -y @modelcontextprotocol/server-filesystem " + (process.platform === "win32" ? "." : "/tmp") + "\n  Or write /mcp add and paste what the server's own page says: its mcp add line or its JSON block.\n  In your shell: omega mcp add <name> <command> [args…] [--trusted]\n" + workflow + "  Its tools are there at the next start. The full screen asks whether to use them at once.\n\n";
   }
   const s = chatStyle(input.color === true);
   const width = Math.min(input.width ?? 60, 60);
@@ -1161,7 +1161,7 @@ export interface ChatHealthSnapshotInput {
   readonly providerId: string;
   readonly turn: number;
   readonly historyMessages: number;
-  readonly cost: { readonly inputTokens: number; readonly outputTokens: number; readonly usd: number; readonly priced: boolean; readonly unpricedReasons?: readonly string[] };
+  readonly cost: { readonly inputTokens: number; readonly outputTokens: number; readonly usd: number; readonly priced: boolean; readonly voiceNotCounted?: boolean; readonly unpricedReasons?: readonly string[] };
   readonly sentinel: SentinelStatus;
   readonly backgroundTasks: readonly ChatStatusBackgroundTask[];
   readonly tools: readonly ToolDefinition[];
@@ -1209,6 +1209,7 @@ export interface ChatHealthSnapshot {
     readonly outputTokens: number;
     readonly priced: boolean;
     readonly usd?: number;
+    readonly voiceNotCounted?: true;
     /** Why no turn had a USD figure (`billed by your plan, not per token`, ...), when none had one. */
     readonly reason?: string;
   };
@@ -1325,6 +1326,7 @@ export function buildChatHealthSnapshot(input: ChatHealthSnapshotInput): ChatHea
       outputTokens: input.cost.outputTokens,
       priced: input.cost.priced,
       ...(input.cost.priced ? { usd: Number(input.cost.usd.toFixed(4)) } : {}),
+      ...(input.cost.voiceNotCounted === true ? { voiceNotCounted: true as const } : {}),
       ...(!input.cost.priced && (input.cost.unpricedReasons?.length ?? 0) > 0 ? { reason: input.cost.unpricedReasons!.join("; ") } : {})
     },
     sentinel: {
@@ -1386,7 +1388,7 @@ export function formatHealthStatus(health: ChatHealthSnapshot, json: boolean): s
     return `${JSON.stringify({ health, sharedHealth: buildChatSharedHealthRef(health) })}\n`;
   }
   const cost = `${health.cost.inputTokens} tok in · ${health.cost.outputTokens} out` +
-    (health.cost.priced && health.cost.usd !== undefined ? ` · ~$${health.cost.usd.toFixed(2)}` : ` · ${health.cost.reason ?? "price unknown"}`);
+    (health.cost.priced && health.cost.usd !== undefined ? ` · ${withVoiceNote(`~$${health.cost.usd.toFixed(2)}`, health.cost)}` : ` · ${health.cost.reason ?? "price unknown"}`);
   const issues = health.issues.length > 0
     ? health.issues.map((issue) => `      - ${issue}`).join("\n")
     : "      none";
@@ -1969,7 +1971,7 @@ export interface ChatSessionStatus {
   /** Directory containing transcripts, memory, and local chat state. */
   readonly stateDirectory?: string;
   readonly turns: number;
-  readonly cost: { readonly outcomes?: TurnOutcomes; readonly inputTokens: number; readonly outputTokens: number; readonly usd: number; readonly priced: boolean; readonly unpricedReasons?: readonly string[]; readonly usage?: ChatSessionUsageBreakdown | undefined };
+  readonly cost: { readonly outcomes?: TurnOutcomes; readonly inputTokens: number; readonly outputTokens: number; readonly usd: number; readonly priced: boolean; readonly voiceNotCounted?: boolean; readonly unpricedReasons?: readonly string[]; readonly usage?: ChatSessionUsageBreakdown | undefined };
   readonly operator: ChatOperatorSnapshot;
   readonly mcpSmartRouting?: McpSmartRoutingPlan;
   readonly verifyTree?: { readonly mode: VerifyTreeMode; readonly lastVerdict?: string; readonly totalRuns?: number; readonly totalRollbacks?: number };
@@ -2099,7 +2101,8 @@ export function formatSessionStatus(
         cost: {
           inputTokens: status.cost.inputTokens,
           outputTokens: status.cost.outputTokens,
-          ...(status.cost.priced ? { usd: Number(status.cost.usd.toFixed(4)) } : {})
+          ...(status.cost.priced ? { usd: Number(status.cost.usd.toFixed(4)) } : {}),
+          ...(status.cost.voiceNotCounted === true ? { voiceNotCounted: true } : {})
         },
         operator: status.operator,
         ...(status.verifyTree !== undefined ? { verifyTree: status.verifyTree } : {}),
@@ -2114,7 +2117,7 @@ export function formatSessionStatus(
     })}\n`;
   }
   const costLine = `${status.cost.inputTokens} tok in · ${status.cost.outputTokens} out` +
-    (status.cost.priced ? ` · ~$${status.cost.usd.toFixed(2)}` : ` · (${unpricedCostReason(status.cost) ?? "price unknown"})`);
+    (status.cost.priced ? ` · ${withVoiceNote(`~$${status.cost.usd.toFixed(2)}`, status.cost)}` : ` · (${unpricedCostReason(status.cost) ?? "price unknown"})`);
   const summaryLines = [
     "",
     `  session: ${status.sessionId}   (resume later with --session ${chatToCopy(status.sessionId)})`,
@@ -2961,7 +2964,7 @@ export interface ChatUsageStatusInput {
   readonly json: boolean;
   readonly turn: number;
   readonly historyMessages: number;
-  readonly cost: { readonly outcomes?: TurnOutcomes; readonly inputTokens: number; readonly outputTokens: number; readonly usd: number; readonly priced: boolean; readonly unpricedReasons?: readonly string[]; readonly usage?: ChatSessionUsageBreakdown | undefined };
+  readonly cost: { readonly outcomes?: TurnOutcomes; readonly inputTokens: number; readonly outputTokens: number; readonly usd: number; readonly priced: boolean; readonly voiceNotCounted?: boolean; readonly unpricedReasons?: readonly string[]; readonly usage?: ChatSessionUsageBreakdown | undefined };
   readonly sentinel: SentinelStatus;
   readonly backgroundTasks: readonly ChatStatusBackgroundTask[];
   readonly providerUsage?: {
@@ -3003,6 +3006,7 @@ export function formatUsageStatus(input: ChatUsageStatusInput): string {
     inputTokens: input.cost.inputTokens,
     outputTokens: input.cost.outputTokens,
     ...(input.cost.priced ? { usd: Number(input.cost.usd.toFixed(4)) } : {}),
+    ...(input.cost.voiceNotCounted === true ? { voiceNotCounted: true } : {}),
     ...(input.cost.usage !== undefined ? { calls: input.cost.usage } : {}),
     sentinel: {
       level: input.sentinel.level,
@@ -3021,7 +3025,7 @@ export function formatUsageStatus(input: ChatUsageStatusInput): string {
     return `${JSON.stringify({ usage })}\n`;
   }
   const cost = `${input.cost.inputTokens} tok in · ${input.cost.outputTokens} out` +
-    (input.cost.priced ? ` · ~$${input.cost.usd.toFixed(2)}` : ` · ${unpricedCostReason(input.cost) ?? "price unknown"}`);
+    (input.cost.priced ? ` · ${withVoiceNote(`~$${input.cost.usd.toFixed(2)}`, input.cost)}` : ` · ${unpricedCostReason(input.cost) ?? "price unknown"}`);
   return [
     "",
     "  usage:",
@@ -3091,7 +3095,7 @@ export interface ChatContextSnapshotInput {
   readonly tools: readonly ToolDefinition[];
   readonly mcpToolNames: ReadonlySet<string>;
   /** The exact system instructions carried by the next request, when the host can provide them. */
-  readonly systemPrompt?: string;
+  readonly systemPrompt?: string; /** The chat's newest answered request, as the provider received it. */ readonly lastExchange?: ChatLastExchange | undefined;
   readonly operator: ChatOperatorSnapshot;
 }
 
@@ -3148,7 +3152,7 @@ export interface ChatContextBudget {
   readonly systemPromptChars?: number;
   readonly estimatedSystemPromptTokens?: number;
   readonly toolSchemaChars?: number;
-  readonly estimatedToolSchemaTokens?: number;
+  readonly estimatedToolSchemaTokens?: number; /** What the chat's newest answered request carried. Absent before the first answer. */ readonly lastRequest?: ChatLastRequestSize;
   readonly pinnedContexts: number;
   readonly sourceRefs: number;
   readonly toolDefinitions: number;
@@ -3187,7 +3191,7 @@ function estimatedContextTokens(chars: number): number {
   return chars <= 0 ? 0 : Math.ceil(chars / 4);
 }
 
-function toolSchemaCharCount(tool: ToolDefinition): number {
+function toolSchemaCharCount(tool: Pick<ToolDefinition, "name" | "description" | "inputSchema">): number {
   return tool.name.length + tool.description.length + String(JSON.stringify(tool.inputSchema) ?? "").length;
 }
 
@@ -3239,7 +3243,7 @@ export function buildContextSnapshot(input: ChatContextSnapshotInput): ChatConte
       systemPromptChars,
       estimatedSystemPromptTokens: estimatedContextTokens(systemPromptChars),
       toolSchemaChars,
-      estimatedToolSchemaTokens: estimatedContextTokens(toolSchemaChars),
+      estimatedToolSchemaTokens: estimatedContextTokens(toolSchemaChars), ...(input.lastExchange !== undefined ? { lastRequest: lastRequestSize(input.lastExchange) } : {}),
       pinnedContexts: input.pinnedContexts.length,
       sourceRefs: sourceRefs.length,
       toolDefinitions: input.tools.length,
@@ -3377,7 +3381,7 @@ export function renderContextSnapshotText(snapshot: ChatContextSnapshot, memoryB
     `    pinned context   : ${snapshot.pinnedContexts.length} item(s)`,
     ...(memoryBlocks !== undefined ? renderContextMemoryBlockLines(memoryBlocks) : []),
     `    source refs      : ${snapshot.sourceRefs.length} ref(s), ${snapshot.budget.omittedItems} omitted preview item(s)`,
-    `    budget estimate  : ~${snapshot.budget.estimatedHistoryTokens} history · ~${snapshot.budget.estimatedSystemPromptTokens ?? 0} system prompt · ~${snapshot.budget.estimatedToolSchemaTokens ?? 0} tool schema token(s)`,
+    `    budget estimate  : ~${snapshot.budget.estimatedHistoryTokens} history · ~${snapshot.budget.estimatedSystemPromptTokens ?? 0} system prompt · ~${snapshot.budget.estimatedToolSchemaTokens ?? 0} tool schema token(s)${snapshot.budget.toolDefinitions > 0 ? " of all tools" : ""}`, ...(snapshot.budget.lastRequest !== undefined ? [lastRequestLine(snapshot.budget.lastRequest, snapshot.budget.toolDefinitions)] : []),
     `    budget chars     : ${snapshot.budget.historyChars} history · ${snapshot.budget.systemPromptChars ?? 0} system prompt · ${snapshot.budget.toolSchemaChars ?? 0} tool schema`,
     `    context pack     : ${snapshot.contextPack.status} · ${snapshot.contextPack.next}`,
     ...(snapshot.workflow !== undefined ? [`    last turn        : ${formatWorkflowCockpitSummaryForUser(snapshot.workflow)}`] : []),
@@ -4500,4 +4504,45 @@ export function formatModelRegistryConfigLines(view: ChatModelRegistryConfigView
 import type { ChatModelRegistryConfigView } from "./model-registry-config.js";
 import { formatTokenCount } from "../connect/model-registry-overlay.js";
 import { chatToCopy } from "./chat-to-copy.js";
-import { atMoment } from "./asked-wait.js";
+import { atMoment } from "./asked-wait.js"; import { withVoiceNote } from "./voice-words.js";
+
+/** The part of an answered request that {@link lastRequestSize} reads. */
+export interface ChatLastExchange {
+  readonly request: Pick<ModelRequest, "messages" | "tools">;
+  readonly response: Pick<ModelResponse, "usage">;
+}
+
+/** The size of one request as it was sent: recalled memory and tool results included, and only the tools it carried. */
+export interface ChatLastRequestSize {
+  readonly messageChars: number;
+  readonly estimatedMessageTokens: number;
+  readonly tools: number;
+  readonly toolSchemaChars: number;
+  readonly estimatedToolSchemaTokens: number;
+  /** The provider's own count of the whole request, when it reported one. */
+  readonly inputTokens?: number;
+}
+
+function lastRequestSize({ request, response }: ChatLastExchange): ChatLastRequestSize {
+  const messageChars = request.messages.reduce(
+    (total, message) =>
+      total + contentCharLength(message.content) + (message.toolCalls?.length ? JSON.stringify(message.toolCalls).length : 0),
+    0,
+  );
+  const toolSchemaChars = request.tools.reduce((total, tool) => total + toolSchemaCharCount(tool), 0);
+  const inputTokens = response.usage?.inputTokens;
+  return {
+    messageChars,
+    estimatedMessageTokens: estimatedContextTokens(messageChars),
+    tools: request.tools.length,
+    toolSchemaChars,
+    estimatedToolSchemaTokens: estimatedContextTokens(toolSchemaChars),
+    ...(inputTokens !== undefined && inputTokens > 0 ? { inputTokens } : {}),
+  };
+}
+
+function lastRequestLine(sent: ChatLastRequestSize, allTools: number): string {
+  const total = sent.inputTokens ?? sent.estimatedMessageTokens + sent.estimatedToolSchemaTokens;
+  const counted = sent.inputTokens !== undefined ? `${total} tokens (counted by the provider)` : `~${total} tokens`;
+  return `    last answered    : ${counted} · ~${sent.estimatedMessageTokens} instructions, recalled memory and messages · ~${sent.estimatedToolSchemaTokens} schemas of ${sent.tools} of ${allTools} tools`;
+}

@@ -29,7 +29,7 @@
     "Chat and the terminal CLI": "Behaviour switches for `omega chat` and the other interactive CLI surfaces. Several are opt-in experiments that default to off. The full-screen chat itself is not documented here.",
     "Code worker": "Model and credential settings for `omega code-worker` and the local code-worker chat runtime (`packages/cli/src/code-worker-provider-setup.ts`). The matching command-line flag wins over each variable.",
     "Benchmarks and Terminal-Bench (internal)": "Used by Omega's own benchmark tooling: the Terminal-Bench official-run bridge, the Harbor runtime and a few live proof scripts. You do not need any of them to build, run or evaluate agents. The `OMEGA_TB_*` names that are \"named only\" are keys you put in an official run's agent environment (`--agent-env NAME=value`); the CLI passes each value to the bridge agent as the matching `omega_*` agent argument unless that argument is already set (`packages/cli/src/bench-official-command.ts:1790-1801`).\n\nHarbor exits 2 if a route switch has an invalid value or if inputs for the same switch disagree. See [Harbor route switches](./exit-codes.md#harbor-route-switches) for the error codes.",
-    "Terminal-UI benchmark isolation (internal)": "Set by the terminal-UI benchmark harness, not by hand. `OMEGA_TUI_SIM_HARD_ISOLATION=1` makes chat run its tools inside a pinned Docker container; the other variables pin that container and are checked against it (`packages/cli/src/chat/tool-runtime.ts:363-375`).",
+    "Terminal-UI benchmark isolation (internal)": "Set by the terminal-UI benchmark harness, not by hand. `OMEGA_TUI_SIM_HARD_ISOLATION=1` makes chat run its tools inside a pinned Docker container; the other variables pin that container and are checked against it (`packages/cli/src/chat/tool-runtime.ts:365-377`).",
     "Internal names (not settings)": "The scan finds these names, but they are not configuration. Omega sets them itself for a child process, or uses them as fixture values in its conformance suites. Setting them yourself has no useful effect.",
     "Live test runs": "Read by `@omega/core/testing`: `liveOrScripted` returns its scripted model unless `OMEGA_LIVE_MODEL` (or `OMEGA_LIVE_VERTEX=1`) names a real one, which it builds with `createLiveModel` behind `withCallBudget`. Most cookbook recipes get their model this way. Delete the names in `LIVE_ENV_VARS` and a run is keyless. `liveModelMatrix` reads `OMEGA_LIVE_VENDORS`, `OMEGA_LIVE_MATRIX`, `OMEGA_TEST_OLLAMA_URL` and `OMEGA_LIVE_MODEL_<VENDOR>`, such as `OMEGA_LIVE_MODEL_OPENAI=gpt-4.1-nano` or `OMEGA_LIVE_MODEL_SAP_AI_CORE` (the vendor upper-cased, `-` as `_`), which names the model one vendor of the matrix runs on.",
     "Process hardening": "Omega's own entry points freeze the core JavaScript built-in prototypes once their modules have loaded ([Process hardening](../production/security.md#process-hardening) lists them): the `omega` CLI and every command it runs, the other package bins, the reference machine provisioner, the docs MCP server, the self-improvement runners in `rsi/runtime/`, and the source-contract check and canary monitor those runners start. Importing an Omega package as a library freezes nothing."
@@ -41,7 +41,7 @@
     },
     "OMEGA_MODEL_BASE_URL": {
       "group": "Model endpoints",
-      "description": "Base URL of the OpenAI-compatible endpoint that `--provider chat-completions` uses when `--base-url` is not passed. The `omega model` commands and the `@omega/model-chat-provider` and `@omega/model-response-provider` factories read it too. The `gateway` backend of `omega web` requires it, and so does that of `omega chat` unless a stored gateway login or an `AGENTCC_API_KEY` gateway key supplies the endpoint: without one, both refuse to start instead of calling a placeholder URL (`packages/cli/src/chat/backend-resolution.ts:415-421`, `packages/cli/src/web-command.ts:199`)."
+      "description": "Base URL of the OpenAI-compatible endpoint that `--provider chat-completions` uses when `--base-url` is not passed. The `omega model` commands and the `@omega/model-chat-provider` and `@omega/model-response-provider` factories read it too. The `gateway` backend of `omega web` requires it, and so does that of `omega chat` unless a stored gateway login or an `AGENTCC_API_KEY` gateway key supplies the endpoint: without one, both refuse to start instead of calling a placeholder URL (`packages/cli/src/chat/backend-resolution.ts:421-427`, `packages/cli/src/web-command.ts:199`)."
     },
     "OMEGA_MODEL_BASE_URLS": {
       "group": "Model endpoints",
@@ -303,6 +303,10 @@
       "group": "Vertex credentials",
       "description": "Path to a Google Cloud service-account JSON key. First in the chain `OMEGA_VERTEX_CREDS`, `OMEGA_VERTEX_SA`, `GOOGLE_APPLICATION_CREDENTIALS` that core, the agent harness, the bench embedder and the CLI use. CLI `--backend vertex`, `--provider vertex`, onboarding and the implicit chat default share core's resolver: the first non-blank value wins, so this account wins when both Omega variables are set."
     },
+    "OMEGA_VERTEX_TOKEN_URL": {
+      "group": "Vertex credentials",
+      "description": "The address of your company's token service, for a service-account key file that the `env` of a project's `omega.studio.json` names. Studio uses such a file only when the `token_uri` in it is Google's, on this machine, or this address. Set it in your own environment: a project's env cannot set it. A key file that you name yourself needs no setting."
+    },
     "OMEGA_VERTEX_SA": {
       "group": "Vertex credentials",
       "description": "Path to a service-account JSON key. Used by CLI Vertex paths when `OMEGA_VERTEX_CREDS` is blank or unset; overrides `GOOGLE_APPLICATION_CREDENTIALS`. Calls bill the selected project."
@@ -350,6 +354,10 @@
     "OMEGA_NO_UPDATE_CHECK": {
       "group": "Network and updates",
       "description": "Any non-empty value turns off the update check, which otherwise runs in a detached `omega update --check --background`: for a Homebrew or npm install when a chat starts and once an hour while it is open, for the others at most once a day."
+    },
+    "OMEGA_PLAIN_START": {
+      "group": "Network and updates",
+      "description": "Any non-empty value starts, on Windows, the copy that npm installed instead of a newer version that an update put beside it. While it is set, an update puts nothing beside that copy. macOS and Linux do not read it."
     },
     "OMEGA_RELEASE_BASE_URL": {
       "group": "Network and updates",
@@ -429,7 +437,7 @@
     },
     "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT": {
       "group": "Tracing",
-      "description": "`true` puts redacted GenAI message content (input and output messages, system instructions, tool arguments and results) on exported OTLP spans, each value capped at 16 KiB. Any other value or unset: no content."
+      "description": "`true` puts redacted GenAI message content (input and output messages, system instructions, tool arguments and results) and the error text of a failed workflow on exported OTLP spans, each value capped at 16 KiB. Any other value or unset: no content."
     },
     "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL": {
       "group": "Tracing",
@@ -454,6 +462,10 @@
     "OMEGA_OTEL_MAX_TRACE_AGE_MS": {
       "group": "Tracing",
       "description": "How old a trace may get, in milliseconds, before it is exported without its end; the batch with the run's end sends the root span again, finished. The default is 300000."
+    },
+    "OMEGA_OTEL_EXCLUDE_KINDS": {
+      "group": "Tracing",
+      "description": "Comma-separated event kinds kept out of OTLP export, added to the default `model.stream.delta`, `model.stream.token` and `model.stream.chunk`; for example `model.stream.raw`, one root-span event per provider stream frame. It never re-enables the defaults, and unset or blank keeps them unchanged. A programmatic `excludeKinds` passed to `resolveOtelEgressFromEnv` wins."
     },
     "OTEL_EXPORTER_OTLP_TRACES_TIMEOUT": {
       "group": "Tracing",
@@ -503,6 +515,10 @@
       "group": "Sandbox and skills",
       "description": "Shared HMAC key for signed skills. Core verifies skill signatures with it when it is set (`hmacSkillVerifierFromEnv`). `defineSkill` reads it by default for a skill that declares a signature, and blocks the skill when it is missing. The chat CLI prefers it over its machine-local key."
     },
+    "OMEGA_TOOL_RESULT_IMAGES": {
+      "group": "Model endpoints",
+      "description": "Set to `off`, no picture that a tool returns (a screenshot, a picture the model opens) goes to a model on Chat Completions on a connection you added, behind `OPENAI_BASE_URL` or through `gatewayModel`. Unset, it goes to a model whose name says that it reads images. A picture you attach yourself always goes."
+    },
     "OMEGA_TOOL_JOURNAL_DIR": {
       "group": "Stores and paths",
       "description": "Directory for a file tool journal that an `OmegaRuntime` or `AgentWorkflowRunner` built with no `journal` uses when no `setDefaultToolJournal` default is set: one file per runtime and one per workflow id. The runtime or runner refuses to be built when the directory cannot be created or written (`packages/core/src/tool-journal-default.ts`)."
@@ -510,6 +526,10 @@
     "OMEGA_HOME": {
       "group": "Stores and paths",
       "description": "Omega home directory, `~/.omega` by default. It holds stored credentials (`connect.json`), profiles, custom providers and the gateway files."
+    },
+    "OMEGA_TRUST_HOME": {
+      "group": "Stores and paths",
+      "description": "`1` lets Omega start although files in its home belong to another user. It is meant for a volume whose files carry other numbers; in a container Omega starts without it. Unset, Omega names those files and does not start, because their owner could decide what it does."
     },
     "OMEGA_STORE_KEY": {
       "group": "Stores and paths",
@@ -749,7 +769,7 @@
     },
     "OMEGA_CHAT_LIVE": {
       "group": "Chat and the terminal CLI",
-      "description": "Turns on the `gateway` backend (the OpenAI-compatible endpoint in `OMEGA_MODEL_BASE_URL`) for `omega chat` and `omega web`, but only when no `--backend` is given: an explicit `--backend`, `echo` included, wins (`packages/cli/src/chat/backend-resolution.ts:638-642`, `packages/cli/src/web-command.ts:197`). Any non-empty value turns it on, including `0`. Both commands refuse to start while `OMEGA_MODEL_BASE_URL` is unset or blank, `omega chat` only when no stored gateway login or `AGENTCC_API_KEY` gateway key supplies the endpoint either; `omega web` prints the reason and exits 1 before it opens a port (`packages/cli/src/web-command.ts:199`). With no `--backend`, `omega chat` first looks for a readable Vertex credential and uses Vertex instead when it finds one (`packages/cli/src/chat/backend-resolution.ts:397`)."
+      "description": "Turns on the `gateway` backend (the OpenAI-compatible endpoint in `OMEGA_MODEL_BASE_URL`) for `omega chat` and `omega web`, but only when no `--backend` is given: an explicit `--backend`, `echo` included, wins (`packages/cli/src/chat/backend-resolution.ts:644-648`, `packages/cli/src/web-command.ts:197`). Any non-empty value turns it on, including `0`. Both commands refuse to start while `OMEGA_MODEL_BASE_URL` is unset or blank, `omega chat` only when no stored gateway login or `AGENTCC_API_KEY` gateway key supplies the endpoint either; `omega web` prints the reason and exits 1 before it opens a port (`packages/cli/src/web-command.ts:199`). With no `--backend`, `omega chat` first looks for a readable Vertex credential and uses Vertex instead when it finds one (`packages/cli/src/chat/backend-resolution.ts:403`)."
     },
     "OMEGA_CHAT_COST_BUDGET_USD": {
       "group": "Chat and the terminal CLI",
@@ -829,7 +849,7 @@
     },
     "OMEGA_BROWSER_UPLOADS": {
       "group": "Chat and the terminal CLI",
-      "description": "`0`, `false`, `no` or `off` turns off chat's browser file uploads: `browser_upload_file` then fails as unavailable. Unset, an image you attach to a turn of the full-screen terminal chat can be uploaded by its attachment id during that turn (`packages/cli/src/agent-platform-tools.ts:341-345`), after an approval card that names the file (`packages/cli/src/chat/browser-upload-attachments.ts:212-233`)."
+      "description": "`0`, `false`, `no` or `off` turns off chat's browser file uploads: `browser_upload_file` then fails as unavailable. Unset, an image you attach to a turn of the full-screen terminal chat can be uploaded by its attachment id during that turn (`packages/cli/src/agent-platform-tools.ts:344-348`), after an approval card that names the file (`packages/cli/src/chat/browser-upload-attachments.ts:212-233`)."
     },
     "OMEGA_CANDIDATE_VERIFY": {
       "group": "Chat and the terminal CLI",
@@ -841,7 +861,7 @@
     },
     "OMEGA_RUNS_SERVER": {
       "group": "Chat and the terminal CLI",
-      "description": "Studio URL for the `omega runs` actions that talk to a server (list, get, compare, cost, diff, evaluate, memory, feedback, cancel, rerun and others), and for `omega prompt` and `omega trace ship`. With neither connection flag, set this and `OMEGA_RUNS_TOKEN_FILE` together. A lone or empty value blocks profile fallback; leave both unset to use the active profile, except for actions that start, cancel or change runs, which use only the flag pair or this pair and not a profile. Local-only run actions ignore it (`packages/cli/src/runs-remote.ts:579-597`, `packages/cli/src/runs-compare.ts:239-240`, `packages/cli/src/trace-ship.ts:296`). With orchestration scripts on, `omega chat` also reads this pair, and only this pair, to record its orchestration script runs in that Studio, and records nothing with both unset (see [See script runs in Studio](../chat/orchestration-script-runs.md#see-script-runs-in-studio))."
+      "description": "Studio URL for the `omega runs` actions that talk to a server (list, get, compare, cost, diff, evaluate, memory, feedback, cancel, rerun and others), and for `omega prompt` and `omega trace ship`. With neither connection flag, set this and `OMEGA_RUNS_TOKEN_FILE` together. A lone or empty value blocks profile fallback; leave both unset to use the active profile, except for actions that start, cancel or change runs, which use only the flag pair or this pair and not a profile. Local-only run actions ignore it (`packages/cli/src/runs-remote.ts:567-585`, `packages/cli/src/runs-compare.ts:239-240`, `packages/cli/src/trace-ship.ts:296`). With orchestration scripts on, `omega chat` also reads this pair, and only this pair, to record its orchestration script runs in that Studio, and records nothing with both unset (see [See script runs in Studio](../chat/orchestration-script-runs.md#see-script-runs-in-studio))."
     },
     "OMEGA_RUNS_PROJECT_AUTH_FILE": {
       "group": "Chat and the terminal CLI",
@@ -849,7 +869,7 @@
     },
     "OMEGA_RUNS_TOKEN_FILE": {
       "group": "Chat and the terminal CLI",
-      "description": "Path to the Studio bearer token file for the same server-backed actions as `OMEGA_RUNS_SERVER` (`omega runs` actions, `omega prompt` and `omega trace ship`), not only list and get. With neither connection flag, set this and `OMEGA_RUNS_SERVER` together. A lone or empty value blocks profile fallback; leave both unset to use the active profile, except for actions that start, cancel or change runs, which do not use a profile (`packages/cli/src/runs-remote.ts:579-597`, `packages/cli/src/runs-compare.ts:239-240`). With orchestration scripts on, `omega chat` also reads it with `OMEGA_RUNS_SERVER` to record its orchestration script runs; the file must hold the token `omega serve` was started with, and chat reads it once per session."
+      "description": "Path to the Studio bearer token file for the same server-backed actions as `OMEGA_RUNS_SERVER` (`omega runs` actions, `omega prompt` and `omega trace ship`), not only list and get. With neither connection flag, set this and `OMEGA_RUNS_SERVER` together. A lone or empty value blocks profile fallback; leave both unset to use the active profile, except for actions that start, cancel or change runs, which do not use a profile (`packages/cli/src/runs-remote.ts:567-585`, `packages/cli/src/runs-compare.ts:239-240`). With orchestration scripts on, `omega chat` also reads it with `OMEGA_RUNS_SERVER` to record its orchestration script runs; the file must hold the token `omega serve` was started with, and chat reads it once per session."
     },
     "OMEGA_STORE_SERVER": {
       "group": "Chat and the terminal CLI",
@@ -1245,7 +1265,7 @@
     },
     "OMEGA_TUI_SIM_SANDBOX_DOCKERFILE_SHA256": {
       "group": "Terminal-UI benchmark isolation (internal)",
-      "description": "SHA-256 that the Dockerfile of the `model-sandbox` image must match. Leave it unset for the `terminal-bench-task-runtime` runtime, which refuses it (`packages/cli/src/chat/tool-runtime.ts:773-780`, `:413-414`)."
+      "description": "SHA-256 that the Dockerfile of the `model-sandbox` image must match. Leave it unset for the `terminal-bench-task-runtime` runtime, which refuses it (`packages/cli/src/chat/tool-runtime.ts:775-782`, `:413-414`)."
     },
     "OMEGA_TUI_SIM_SANDBOX_RUNTIME_KIND": {
       "group": "Terminal-UI benchmark isolation (internal)",
@@ -1525,7 +1545,7 @@
     },
     "OMEGA_STUDIO_RUN_STORE_URL": {
       "group": "Stores and paths",
-      "description": "A `postgres://` or `postgresql://` URL that `omega serve` reads when `--run-store-url` is not given (the flag wins): the run path (run index, events, threads, idempotency keys, notices, each run's policy, and core's run records with each run's lineage and recorded graph) is on that database, in schema `omega_studio`; datasets, experiments and evaluators stay in the `--store` SQLite file and its sidecar folders. A managed revision on a run store URL needs the deployment's mask key in `OMEGA_RUN_STORE_MASK_KEY`, which `omega deploy` supplies. The URL is used to connect only: no error, log line or health output names any part of it (`packages/studio/src/runs/run-store-url.ts:40-47`, `packages/studio/src/runs/run-store-url.ts:55-59`, `packages/agent-server/src/serve/agent-server.ts:348-351`, `packages/cli/src/serve-command.ts:121-123`)."
+      "description": "A `postgres://` or `postgresql://` URL that `omega serve` reads when `--run-store-url` is not given (the flag wins): the run path (run index, events, threads, idempotency keys, notices, each run's policy, and core's run records with each run's lineage and recorded graph) is on that database, in schema `omega_studio`; datasets, experiments and evaluators stay in the `--store` SQLite file and its sidecar folders. A managed revision on a run store URL needs the deployment's mask key in `OMEGA_RUN_STORE_MASK_KEY`, which `omega deploy` supplies. The URL is used to connect only: no error, log line or health output names any part of it (`packages/studio/src/runs/run-store-url.ts:40-47`, `packages/studio/src/runs/run-store-url.ts:55-59`, `packages/agent-server/src/serve/agent-server.ts:355-358`, `packages/cli/src/serve-command.ts:121-123`)."
     },
     "OMEGA_SUBAGENT_DEPTH": {
       "group": "Sandbox and skills",
@@ -1969,7 +1989,7 @@
     },
     "OMEGA_A2A_EXTENSIONS": {
       "group": "Integrations",
-      "description": "JSON array of extensions the A2A agent card advertises, each with a unique absolute `uri` and optional `description` (string), `required` (boolean) and `params` (object). Without an explicit `a2aExtensions` option, an unset or blank value advertises none and malformed input stops server startup (`packages/agent-server/src/serve/front-server.ts:281`, `packages/agent-server/src/serve/mounts/a2a-card.ts:291-308`)."
+      "description": "JSON array of extensions the A2A agent card advertises, each with a unique absolute `uri` and optional `description` (string), `required` (boolean) and `params` (object). Without an explicit `a2aExtensions` option, an unset or blank value advertises none and malformed input stops server startup (`packages/agent-server/src/serve/front-server.ts:282`, `packages/agent-server/src/serve/mounts/a2a-card.ts:291-308`)."
     },
     "OMEGA_AUTH_PYTHON": {
       "group": "Stores and paths",
@@ -1977,7 +1997,7 @@
     },
     "OMEGA_DEPLOYMENT_STOPPED": {
       "group": "Stores and paths",
-      "description": "Set to `1` or `true` to start the deployment in Studio’s stopped state; empty or unset leaves the startup stop off, and other values prevent startup (`packages/agent-server/src/serve/agent-server.ts:238-239`)."
+      "description": "Set to `1` or `true` to start the deployment in Studio’s stopped state; empty or unset leaves the startup stop off, and other values prevent startup (`packages/agent-server/src/serve/agent-server.ts:244-245`)."
     },
     "OMEGA_DEPLOY_REVISION_DIGEST": {
       "group": "Stores and paths",
@@ -1993,7 +2013,7 @@
     },
     "OMEGA_MCP_CONTINUATION_TTL_SECONDS": {
       "group": "Integrations",
-      "description": "Caps how long `omega serve` retains MCP continuations: use a whole number from 60 to 86400 seconds without leading zeros; paused continuations default to 86400 seconds and completed ones to 600, whichever is shorter than the configured cap (`packages/agent-server/src/serve/front-server.ts:275`, `packages/agent-server/src/serve/mounts/mcp-continuation.ts:35-39`)."
+      "description": "Caps how long `omega serve` retains MCP continuations: use a whole number from 60 to 86400 seconds without leading zeros; paused continuations default to 86400 seconds and completed ones to 600, whichever is shorter than the configured cap (`packages/agent-server/src/serve/front-server.ts:276`, `packages/agent-server/src/serve/mounts/mcp-continuation.ts:35-39`)."
     },
     "OMEGA_REVISION_CONTROL_DIGEST": {
       "group": "Internal names (not settings)",
@@ -2029,7 +2049,7 @@
     },
     "OMEGA_SERVE_AUTH_USER_EMAIL": {
       "group": "Stores and paths",
-      "description": "`off`, `false`, `0` or `no` (case-insensitive) omits the requester’s email from `langgraph_auth_user` in Python LangGraph bridge runs; the default includes it when available unless `authUser.includeEmail` is `false` (`packages/agent-server/src/serve/agent-server.ts:221-225`)."
+      "description": "`off`, `false`, `0` or `no` (case-insensitive) omits the requester’s email from `langgraph_auth_user` in Python LangGraph bridge runs; the default includes it when available unless `authUser.includeEmail` is `false` (`packages/agent-server/src/serve/agent-server.ts:227-231`)."
     },
     "OMEGA_STORE_EMBEDDER": {
       "group": "Stores and paths",
@@ -2041,7 +2061,7 @@
     },
     "OMEGA_CHAT_MEMORY_PROFILE": {
       "group": "Chat and the terminal CLI",
-      "description": "Selects the chat recall profile when the caller supplies neither a memory policy nor a profile: `conversational-fixed50` reranks a pool of up to 50 records deterministically, and `conversational-model100` enables model selection from up to 100. An unset or unrecognized value selects `off`, which keeps ordinary chat memory enabled (`packages/cli/src/chat/agent-runtime.ts:893`, `packages/cli/src/chat/agent-runtime.ts:1032-1034`)."
+      "description": "Selects the chat recall profile when the caller supplies neither a memory policy nor a profile: `conversational-fixed50` reranks a pool of up to 50 records deterministically, and `conversational-model100` enables model selection from up to 100. An unset or unrecognized value selects `off`, which keeps ordinary chat memory enabled (`packages/cli/src/chat/agent-runtime.ts:894`, `packages/cli/src/chat/agent-runtime.ts:1033-1035`)."
     },
     "OMEGA_CONTROL_PLANE_TOKEN": {
       "group": "Stores and paths",
@@ -2053,7 +2073,7 @@
     },
     "OMEGA_DEPLOY_TARGET": {
       "group": "Chat and the terminal CLI",
-      "description": "Selects a saved remote target for `omega deploy` ahead of the stored default; the CLI ignores it for `bundle` or when `--target`, `--control-plane`, `--platform` or `--local-docker` is explicit (`packages/cli/src/deploy-targets.ts:124`)."
+      "description": "Selects a saved remote target for `omega deploy` ahead of the stored default; the CLI ignores it for `bundle` or when `--target`, `--control-plane`, `--platform` or `--local-docker` is explicit (`packages/cli/src/deploy-targets.ts:129`)."
     },
     "OMEGA_HUB_APP": {
       "group": "Integrations",
@@ -2081,7 +2101,7 @@
     },
     "OMEGA_RECORD_TOOL_ARGUMENTS": {
       "group": "Chat and the terminal CLI",
-      "description": "Set to `0` to omit tool-call argument values. `omega chat --json` keeps `argumentKeys` and `argumentDigest` but omits `arguments`. In [event streams](cli/run.md#signals) (`omega run --events` or `omega chat --json --events`), `tool.started` omits `input`. Chat also accepts `--no-record-tool-arguments`; for `omega run --events`, use this variable (`packages/cli/src/chat-command.ts:1202`, `packages/cli/src/cli-main.ts:1686`)."
+      "description": "Set to `0` to omit tool-call argument values. `omega chat --json` keeps `argumentKeys` and `argumentDigest` but omits `arguments`. In [event streams](cli/run.md#signals) (`omega run --events` or `omega chat --json --events`), `tool.started` omits `input`. Chat also accepts `--no-record-tool-arguments`; for `omega run --events`, use this variable (`packages/cli/src/chat-command.ts:1220`, `packages/cli/src/cli-main.ts:1689`)."
     },
     "OMEGA_STUDIO_DEPLOY_CONTROL_PLANE": {
       "group": "Integrations",
@@ -2137,7 +2157,7 @@
     },
     "OMEGA_RUN_STORE_MASK_KEY": {
       "group": "Stores and paths",
-      "description": "Supplies the 32-byte key that deployment revisions use to encrypt and share values to redact through their PostgreSQL run store; accepts 64 hexadecimal characters, base64 or base64url (`packages/agent-server/src/serve/agent-server.ts:346-351`, `packages/studio/src/runs/postgres-secret-masks.ts:39-46`)."
+      "description": "Supplies the 32-byte key that deployment revisions use to encrypt and share values to redact through their PostgreSQL run store; accepts 64 hexadecimal characters, base64 or base64url (`packages/agent-server/src/serve/agent-server.ts:353-358`, `packages/studio/src/runs/postgres-secret-masks.ts:39-46`)."
     },
     "OMEGA_STUDIO_TOOL_JOURNAL_REQUIRED": {
       "group": "Internal names (not settings)",
@@ -2153,15 +2173,15 @@
     },
     "OMEGA_DEPLOY_PUBLIC_ORIGIN": {
       "group": "Stores and paths",
-      "description": "The public origin a deployment stamps for its agent cards, overridden by `--public-origin` or by `OMEGA_SERVE_PUBLIC_ORIGIN` on the same host. Without `--public-origin`, an environment override on a different host is ignored with a warning. A project cannot set it as a deployment setting or secret (`packages/agent-server/src/serve/front-server.ts:238-246`, `packages/agent-server/src/deploy/protocol.ts:120-124`, `packages/agent-server/src/deploy/protocol.ts:155-159`, `packages/agent-server/src/deploy/local-docker.ts:2862`)."
+      "description": "The public origin a deployment stamps for its agent cards, overridden by `--public-origin` or by `OMEGA_SERVE_PUBLIC_ORIGIN` on the same host. Without `--public-origin`, an environment override on a different host is ignored with a warning. A project cannot set it as a deployment setting or secret (`packages/agent-server/src/serve/front-server.ts:239-247`, `packages/agent-server/src/deploy/protocol.ts:120-124`, `packages/agent-server/src/deploy/protocol.ts:155-159`, `packages/agent-server/src/deploy/local-docker.ts:2862`)."
     },
     "OMEGA_SERVE_PUBLIC_ORIGIN": {
       "group": "Stores and paths",
-      "description": "The origin `omega serve` advertises in its agent cards. Precedence: `--public-origin`, this variable, the deployment's `OMEGA_DEPLOY_PUBLIC_ORIGIN`, then the bound socket address if it is loopback. Without an origin, the card uses relative URLs. The request header does not supply the origin. Without `--public-origin`, a different host from the deployment origin causes this variable to be ignored with a warning (`packages/agent-server/src/serve/front-server.ts:209-226`, `packages/agent-server/src/serve/front-server.ts:238-246`, `packages/agent-server/src/serve/front-server.ts:248-250`, `packages/agent-server/src/serve/front-server.ts:329`)."
+      "description": "The origin `omega serve` advertises in its agent cards. Precedence: `--public-origin`, this variable, the deployment's `OMEGA_DEPLOY_PUBLIC_ORIGIN`, then the bound socket address if it is loopback. Without an origin, the card uses relative URLs. The request header does not supply the origin. Without `--public-origin`, a different host from the deployment origin causes this variable to be ignored with a warning (`packages/agent-server/src/serve/front-server.ts:210-227`, `packages/agent-server/src/serve/front-server.ts:239-247`, `packages/agent-server/src/serve/front-server.ts:249-251`, `packages/agent-server/src/serve/front-server.ts:330`)."
     },
     "OMEGA_LAYOUT_H_CHILD_IDENTITY": {
       "group": "Stores and paths",
-      "description": "Set by `omega serve` to `1` in the Studio worker's environment when Layout H (a per-deployment child uid and gid) is in effect; the worker then refuses JS and TS project code. Reserved by the host: a project cannot set it as a setting, secret or image ENV (`packages/studio/src/worker/layout-h.ts:47-52`, `packages/agent-server/src/serve/agent-server.ts:308`, `packages/agent-server/src/deploy/protocol.ts:146-151`)."
+      "description": "Set by `omega serve` to `1` in the Studio worker's environment when Layout H (a per-deployment child uid and gid) is in effect; the worker then refuses JS and TS project code. Reserved by the host: a project cannot set it as a setting, secret or image ENV (`packages/studio/src/worker/layout-h.ts:47-52`, `packages/agent-server/src/serve/agent-server.ts:315`, `packages/agent-server/src/deploy/protocol.ts:146-151`)."
     },
     "OMEGA_STUDIO_DEV_SEED": {
       "group": "Stores and paths",

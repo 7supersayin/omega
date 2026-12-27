@@ -133,8 +133,8 @@ describe("applyVimKey (K2)", () => {
   });
 
   it("vimModeHint names the mode (and a pending operator)", () => {
-    expect(vimModeHint(VIM_NORMAL)).toBe("-- NORMAL --");
-    expect(vimModeHint(VIM_INSERT)).toBe("-- INSERT --");
-    expect(vimModeHint({ mode: "normal", pendingOp: "d" })).toBe("-- NORMAL (d…) --");
+    expect(vimModeHint(VIM_NORMAL)).toBe("vim: commands");
+    expect(vimModeHint(VIM_INSERT)).toBe("vim: writing");
+    expect(vimModeHint({ mode: "normal", pendingOp: "d" })).toBe("vim: commands, d…");
   });
 });

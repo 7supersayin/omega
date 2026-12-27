@@ -5,6 +5,7 @@ import { Box } from "ink";
 import { cleanup, render } from "ink-testing-library";
 import { afterEach, expect, it, vi } from "vitest";
 import { formatMcpReauthNote } from "../mcp-oauth.js";
+import { rowsInFrame } from "./components/list-frame.test-helper.js";
 import { ChatApp } from "./App.js";
 import { lookForFilesIn } from "./answer-files.js";
 import { createMockTuiController } from "./mock-controller.js";
@@ -104,7 +105,7 @@ it.skipIf(process.platform === "win32")(
     expect(screen()).not.toContain("Down: open");
     await press(DOWN);
     await vi.waitFor(() =>
-      expect(screen()).toMatch(/❯ Sign in to jira again\n {4}Open quiz\.html\n/u),
+      expect(rowsInFrame(screen()).join("\n")).toMatch(/❯ Sign in to jira again\n *Open quiz\.html\n/u),
     );
     await press(ENTER);
     await vi.waitFor(() => expect(signedIn).toEqual(["jira"]));

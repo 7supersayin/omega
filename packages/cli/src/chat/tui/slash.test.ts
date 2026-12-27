@@ -121,8 +121,17 @@ describe("resolveTuiSlash", () => {
     expect(resolveTuiSlash("/commands")).toEqual({ kind: "help" });
     expect(resolveTuiSlash("/commands --category operator")).toEqual({ kind: "passthrough", text: "/commands --category operator" });
     expect(resolveTuiSlash("/help operator")).toEqual({ kind: "passthrough", text: "/help operator" });
+    expect(resolveTuiSlash("/fast")).toEqual({ kind: "speed", text: "/fast" });
+    expect(resolveTuiSlash("/effort")).toEqual({ kind: "effort", text: "/effort" });
+    expect(resolveTuiSlash("/effort high")).toEqual({ kind: "passthrough", text: "/effort high" });
+    expect(resolveTuiSlash("/fast on")).toEqual({ kind: "passthrough", text: "/fast on" });
     expect(resolveTuiSlash("/permissions --json")).toEqual({ kind: "passthrough", text: "/permissions --json" });
     expect(resolveTuiSlash("/permissions queue --json")).toEqual({ kind: "passthrough", text: "/permissions queue --json" });
+    for (const rest of ["rules", "revoke 3", "status --json", "grants"])
+      expect(resolveTuiSlash(`/permissions ${rest}`)).toEqual({ kind: "passthrough", text: `/permissions ${rest}` });
+    // Any other word is a wish for another level: the list has them, and asks once more before the highest.
+    for (const word of ["full", "full-access", "auto", "ask less"])
+      expect(resolveTuiSlash(`/permissions ${word}`)).toEqual({ kind: "permissions", text: `/permissions ${word}` });
   });
 
   it("maps /talk to the talk action (with target, or undefined to list/clear)", () => {

@@ -25,7 +25,7 @@ import {
 } from "@omega/studio";
 import { studioChatTurnOf } from "@omega/studio-protocol";
 import { SERVE_ACTION_TABLE, SERVE_ALLOW_ALL, SERVE_RUN_ANALYTICS_KEY, type ServeAuthenticate, type ServeAuthHandlers } from "./auth/actions.js";
-import { loadProjectAuth } from "./auth/project-auth.js"; import { serveUnmatchedAuthWarning, validateServeAuthHandlerKeys, withDenyUnmatchedServeAuth } from "./auth/policy-checks.js";
+import { loadProjectAuth } from "./auth/project-auth.js"; import { projectActsForUsers } from "./auth/run-caller.js"; import { serveUnmatchedAuthWarning, validateServeAuthHandlerKeys, withDenyUnmatchedServeAuth } from "./auth/policy-checks.js";
 import { a2aTaskInScopeOf, bindThreadResourceAuth, interruptThreadOf, runThreadOf } from "./auth/thread-resources.js";
 import type { ServeStorePolicy } from "./auth/store-policy.js";
 export type { ServeStorePolicy } from "./auth/store-policy.js";
@@ -139,6 +139,12 @@ export interface AgentServerOptions {
   readonly whatsapp?: WhatsAppChannelConfig | readonly WhatsAppChannelConfig[];
   /** Optional request authentication; when installed, replaces deployment-token admission without fallback. */
   readonly authenticate?: ServeAuthenticate;
+  /**
+   * `false`: a caller who signed in through `authenticate` may start runs only under names (userId, workspaceId, sessionId) that the
+   * sign-in returned for that caller. Left out: the project's `auth.actsForUsers`, else also under names this store shows that the
+   * caller used before. One caller that runs for others gets the right from an auth handler: `actsForUsers: true` in its decision.
+   */
+  readonly actsForUsers?: false;
   /** Optional payload-aware store policy, bounded by the authenticated user's storeNamespacePrefix. */
   readonly storePolicy?: ServeStorePolicy;
   /**
@@ -264,6 +270,7 @@ async function startWithProjectAuth(
     throw new Error("Invalid project auth configuration");
   }
   const authenticate = projectAuth?.authenticate ?? options.authenticate;
+  const actsForUsers = (Object.hasOwn(options, "actsForUsers") ? options.actsForUsers : undefined) ?? await projectActsForUsers(projectPath);
   const rawAuth = projectAuth?.auth ?? options.auth; if (projectAuth === undefined) validateServeAuthHandlerKeys(rawAuth); const unmatchedPolicy = Object.hasOwn(options, "unmatchedAuthPolicy") ? options.unmatchedAuthPolicy : undefined; if (unmatchedPolicy !== undefined && unmatchedPolicy !== "allow" && unmatchedPolicy !== "deny") throw new Error('unmatchedAuthPolicy must be "allow" or "deny"'); const auth = unmatchedPolicy === "deny" ? withDenyUnmatchedServeAuth(rawAuth ?? {}) : rawAuth; const unmatchedAuthNotice = serveUnmatchedAuthWarning(auth); if (unmatchedAuthNotice !== undefined) process.stderr.write(`${unmatchedAuthNotice}\n`);
   const storePolicy = projectAuth?.storePolicy ?? options.storePolicy;
   // Org-scoped auth (the condition the identity's `authHandlers` reports) over the host memory store the memories mount serves
@@ -404,7 +411,7 @@ async function startWithProjectAuth(
           runStore: {
             index: external.store.index, events: external.store.events, threads: external.store.threads, idempotency: external.store.idempotency,
             writeKeys: external.store.writeKeys, notices: external.store.notices, runProjects: external.store.runProjects, chatStarts: external.store.chatStarts,
-            graphs: external.store.graphs, lineage: external.store.lineage, askedRuns: external.store.askedRuns,
+            graphs: external.store.graphs, lineage: external.store.lineage, askedRuns: external.store.askedRuns, names: external.store.names,
             forks: external.store.forks, interrupts: external.store.interrupts, deletion: external.store.deletion,
             crons: (cronOptions) => external.store.crons(cronOptions),
             policies: external.store.policies, retention: external.store.retention, evaluations: external.store.evaluations, feedback: external.store.feedback, annotationQueues: external.store.annotationQueues,
@@ -428,6 +435,9 @@ async function startWithProjectAuth(
     const telemetryOptions = Object.hasOwn(options, "telemetry") && options.telemetry !== undefined ? options.telemetry : undefined; telemetry = createAgentServerTelemetryMount({ env: options.env ?? process.env, ...(telemetryOptions === undefined ? {} : telemetryOptions) }); studio = await startStudioServer({ telemetry: { skipLifecycle: true, env: options.env ?? process.env, ...(telemetryOptions === undefined ? {} : telemetryOptions) },
       dev: worker, devStore, host: "127.0.0.1", port: 0, token: studioToken, trustedRunBodyBytes: CHANNEL_RUN_BODY_BYTES, ...(projectMemory === undefined ? {} : { projectMemory }), startStopped: stopped === "1" || stopped === "true",
       outputTruncationBytes: outputTruncation, privateAskPrincipal: true,
+      ...(authenticate === undefined ? {} : { signIn: {
+        ...(actsForUsers === undefined ? {} : { actsForUsers }), onNotice: (line: string) => { process.stderr.write(`${line}\n`); }
+      } }),
       ...(runtime === undefined ? {} : { runtime }), ...(revisionDigest === undefined ? {} : { revisionDigest }),
       ...(external?.masks === undefined ? {} : { sharedMasks: external.masks }),
       ...(runEvents.state === "invalid_revision" ? { runEventsDisabledReason: runEvents.state } : {}),

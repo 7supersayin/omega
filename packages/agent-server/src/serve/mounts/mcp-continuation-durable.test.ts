@@ -200,10 +200,14 @@ describe("durable MCP continuation lifetimes and replay", () => {
 
   it("refuses a second live store on the same path and admits one after the first closes", () => {
     const path = disk(), f = fixture({ path }), first = f.open();
-    expect(() => f.open()).toThrow(/in use by another live server/);
+    expect(() => f.open()).toThrow(`Another omega serve is using this store: ${path}`);
+    expect(() => f.open()).toThrow(/Stop it, or start this one with a store of its own: --store <file>\./);
     first.close();
     const second = f.open();
     second.close();
+    // Any other fault of the lock file is told as itself, not as another server.
+    writeFileSync(`${path}.owner`, "not a database file, ".repeat(100));
+    expect(() => f.open()).toThrow(`The lock file ${path}.owner cannot be used: file is not a database`);
   });
 
   it("owns its path through a held sqlite lock: a leftover owner file blocks nothing, a live owner blocks", () => {

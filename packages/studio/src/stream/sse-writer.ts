@@ -2,7 +2,8 @@
 // `runId:seq` on a thread stream), comment heartbeats so idle connections and proxies stay open, one blank line just
 // after the last frame of a burst (so WebKit hands the page that frame now: STUDIO_SSE_NUDGE_MS), and bounds
 // what a slow reader may leave queued (a stream's opening frames, such as the change stream's whole-project
-// snapshot or a run's stored events, never count: only what is sent after them does). The response it writes to is
+// snapshot or a run's stored events, never count: only what is sent after them does; an event larger than the bound,
+// such as a step with a large result, has room of its own: MAX_LARGE_FRAMES_BYTES). The response it writes to is
 // the reply's stream, so every frame passes the env-value redactor. Open writers are tracked so a closing server ends
 // them promptly.
 
@@ -11,6 +12,8 @@ import type { JsonValue } from "@omega/core";
 import { STUDIO_HEARTBEAT_MS } from "@omega/studio-protocol";
 
 const MAX_QUEUED_BYTES = 1_000_000;
+/** How much of frames that are each larger than MAX_QUEUED_BYTES may wait beside it. Such a frame is no sign of a slow reader. */
+const MAX_LARGE_FRAMES_BYTES = 64_000_000;
 /** The protocol's heartbeat: the client reader drops a connection that sent nothing for three of them. */
 export const DEFAULT_HEARTBEAT_MS = STUDIO_HEARTBEAT_MS;
 /**
@@ -47,6 +50,8 @@ export class StudioSseWriter {
   private ended = false;
   /** Bytes written after the last opening frame. The queue is first in, first out, so opening frames are still in it while it is longer than this. */
   private sinceOpening = 0;
+  /** Bytes of large frames that may still be in the queue: none once the reader is within the bound. */
+  private large = 0;
   private readonly cleanups: Array<() => void> = [];
 
   constructor(private readonly res: ServerResponse, private readonly heartbeatMs: number, private readonly open: StudioOpenStreams) {}
@@ -120,10 +125,12 @@ export class StudioSseWriter {
     if (this.closed) return;
     if (opening) this.sinceOpening = 0;
     else {
-      const bytes = Buffer.byteLength(frame);
+      const bytes = Buffer.byteLength(frame), behind = Math.min(this.res.writableLength, this.sinceOpening);
+      if (behind <= MAX_QUEUED_BYTES) this.large = 0;
+      if (bytes > MAX_QUEUED_BYTES && this.large + bytes <= MAX_LARGE_FRAMES_BYTES) this.large += bytes;
       // A reader that falls this far behind is dropped; it reconnects with Last-Event-ID (or a fresh snapshot) and loses nothing.
       // The opening it still reads is not lag: dropped for that, it would ask for the same opening again, and be dropped again.
-      if (Math.min(this.res.writableLength, this.sinceOpening) + bytes > MAX_QUEUED_BYTES) { this.res.destroy(); this.end(); return; }
+      if (behind + bytes > MAX_QUEUED_BYTES + this.large) { this.res.destroy(); this.end(); return; }
       this.sinceOpening += bytes;
     }
     this.res.write(frame);

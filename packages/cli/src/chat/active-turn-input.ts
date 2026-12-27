@@ -1,5 +1,5 @@
 import { beginsWithFile, beginsWithTopFile, opensNoTurn } from "./begins-with-file.js"; import { slashToken } from "../chat-slash-registry.js";
-import { builtinSlashLine } from "./tui/slash-newer-commands.js";
+import { builtinSlashLine } from "./tui/slash-newer-commands.js"; import { keysAsDots } from "./hidden-on-line.js";
 import type {
   ChatCommandPaletteRecord,
   ChatCommandTurnEffect
@@ -38,6 +38,8 @@ export interface ChatActiveTurnInputOptions {
   readonly stopCommands?: ReadonlySet<string>;
   readonly maxPreviewChars?: number;
   readonly immediateInspectCommands?: boolean;
+  /** `/budget` acts at once: a person at the terminal who sees the money go does not wait for the end of the message. */
+  readonly budgetAtOnce?: boolean;
 }
 
 const DEFAULT_STOP_COMMANDS = new Set(["/stop", "/cancel"]);
@@ -83,6 +85,8 @@ export function resolveActiveTurnInputLine(
     };
   }
   if (record.turnEffect === "command-only") {
+    if (token === "/budget" && options.immediateInspectCommands === true && options.budgetAtOnce === true)
+      return { disposition: "consume", interrupt: false, immediateCommand: true, token, turnEffect: record.turnEffect };
     const immediateCommand = options.immediateInspectCommands === true && isImmediateInspectCommand(trimmed, token);
     return {
       disposition: "consume",
@@ -107,7 +111,7 @@ export function resolveActiveTurnInputLine(
 }
 
 function preview(input: string, max = 80): string {
-  const value = input.replace(/\s+/g, (space) => (space.includes("\n") ? " " : space));
+  const value = keysAsDots(input).replace(/\s+/g, (space) => (space.includes("\n") ? " " : space));
   if (value.length <= max) {
     return value;
   }

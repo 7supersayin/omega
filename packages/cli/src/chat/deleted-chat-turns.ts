@@ -87,6 +87,37 @@ function appendMarks(file: string, chats: readonly DeletedChat[]): void {
   appendFileSync(file, endsLine(file) ? text : `\n${text}`, { encoding: "utf8", mode: 0o600 });
 }
 
+/** The chats that `files` mark as deleted, by their sessions, with the time of the newest mark; only those that `isIts` names. */
+export function chatsMarkedDeleted(
+  files: readonly string[],
+  isIts: (chat: DeletedChat) => boolean,
+): ReadonlyMap<string, string> {
+  const marked = new Map<string, string>();
+  for (const file of eachFile(files)) {
+    let text = "";
+    try {
+      if (statSync(file).isFile()) text = readFileSync(file, "utf8");
+    } catch {
+      continue; // it marks nothing
+    }
+    for (const line of text.split("\n")) {
+      if (!line.includes(`"${DELETED_CHAT}"`)) continue;
+      const mark: unknown = ownField(rowOf(line) ?? {}, DELETED_CHAT);
+      if (mark === null || typeof mark !== "object") continue;
+      const [sessionId, workspace, userId, at] = [
+        textOrNull(ownField(mark, "sessionId" as never)),
+        textOrNull(ownField(mark, "workspace" as never)),
+        textOrNull(ownField(mark, "userId" as never)),
+        textOrNull(ownField(mark, "at" as never)),
+      ];
+      if (sessionId === null || workspace === null || at === null) continue;
+      if (Number.isNaN(Date.parse(at)) || at <= (marked.get(sessionId) ?? "")) continue;
+      if (isIts({ sessionId, workspace, userId: userId ?? undefined })) marked.set(sessionId, at);
+    }
+  }
+  return marked;
+}
+
 /** What an erase was for, by the names that records of past turns have. */
 export interface ErasedTurns {
   readonly chats: readonly DeletedChat[];

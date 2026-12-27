@@ -20,6 +20,7 @@ import {
 import { GIT_COMMANDS } from "./git-work-card.js";
 import type { PlainCommand, PlainWord } from "./plain-command-line.js";
 import { whatTextSends } from "./script-text.js";
+import { curlHere } from "./curl-here.js";
 
 export interface CommandFamily {
   readonly name: string;
@@ -48,7 +49,7 @@ export interface CommandFamily {
   /** What Omega changes in the line when it runs: `npx` never downloads. */
   readonly changes: readonly LineChange[];
   /** The line's words without the starter in front (`npx vitest` is rated as `vitest`). */
-  readonly ratedWithout?: { readonly start: number; readonly end: number };
+  readonly ratedWithout?: { readonly start: number; readonly end: number; /** Or with these words in their place. */ readonly text?: string };
 }
 
 /** Why a command has no family. `act`: the word that says it publishes, sends or deletes something. */
@@ -409,19 +410,38 @@ const act = (word: string): NoFamily => none(`${word} is asked about each time`,
 const isNone = (value: unknown): value is NoFamily =>
   typeof value === "object" && value !== null && Object.hasOwn(value, "why");
 
+/** Without the `time` or `timeout 5` in front. */
+function withoutTimer(all: readonly PlainWord[]): readonly PlainWord[] {
+  const words = all[0]?.text === "time" ? all.slice(1) : all;
+  return words[0]?.text === "timeout" && regExpTest(/^\d+[smh]?$/u, words[1]?.text ?? "")
+    ? words.slice(2)
+    : words;
+}
+
 /** The family of `command`, which runs in the real folder `dir`. */
 export function familyOf(folder: OpenFolder, command: PlainCommand, dir: string): FamilyResult {
   for (const entry of command.variables)
     if (!regExpTest(PLAIN_VARIABLE, entry)) return none(`it sets ${entry.split("=")[0]}`);
   if (command.output !== undefined) return none("it writes a file");
+  const reads = withoutTimer(command.words);
+  const here = command.variables.length === 0 ? curlHere(reads) : undefined;
+  if (here !== undefined)
+    return {
+      name: here,
+      place: dir,
+      yesFor: folder.root,
+      names: [],
+      definitions: [],
+      reads: [],
+      print: "",
+      changes: [],
+      ratedWithout: { start: reads[0]!.start, end: reads.at(-1)!.end, text: "true" },
+    };
   for (const word of command.words) {
     const found = word.pattern ? objectionToPath(folder, dir, word) : undefined;
     if (found !== undefined) return none(found);
   }
-  let words: readonly PlainWord[] = command.words;
-  if (words[0]?.text === "time") words = words.slice(1);
-  if (words[0]?.text === "timeout" && regExpTest(/^\d+[smh]?$/u, words[1]?.text ?? ""))
-    words = words.slice(2);
+  const words = withoutTimer(command.words);
   const first = words[0];
   if (first === undefined || first.quoted || first.pattern)
     return none("it names no plain program");

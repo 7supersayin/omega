@@ -1,3 +1,4 @@
+import { saidOnce, stoppedAnswer } from "../connect/local-answer-end.js";
 import {
   redactSecretsInText,
   screenToolResultSecrets,
@@ -261,11 +262,22 @@ function heldValues(): readonly string[] | undefined {
   }
 }
 
-export async function checkpointFailedTurn(input: FailedTurnCheckpointInput): Promise<void> {
+export async function checkpointFailedTurn(given: FailedTurnCheckpointInput): Promise<void> {
+  const input = withRepeatsOnce(given);
   const failedTurn = await createFailedTurnRecord(input);
   input.history.push(...questionRow(input), ...(ownField(input, "shownBefore") ?? []));
-  input.history.push(failedTurnMessage(failedTurn, { steps: stepsOfInput(input) }));
+  // The record is bounded; the message keeps all of the answer that arrived, for the person and for a "continue".
+  const partialText = (await screenText())(input.assistantContent ?? "", Number.POSITIVE_INFINITY);
+  input.history.push(failedTurnMessage(failedTurn, { steps: stepsOfInput(input), partialText }));
   await persistTranscript(input.sessionStore, input.sessionRecordId, input.history);
+}
+
+/** What a model said over and over until it was stopped stands in the conversation once (connect/local-answer-end.ts). */
+function withRepeatsOnce(input: FailedTurnCheckpointInput): FailedTurnCheckpointInput {
+  const message = input.error instanceof Error ? input.error.message : String(input.error);
+  return input.assistantContent === undefined || stoppedAnswer(message) === undefined
+    ? input
+    : { ...input, assistantContent: saidOnce(input.assistantContent) };
 }
 
 /** Build the bounded durable evidence for a failed turn without adding it to a transcript. */
@@ -279,11 +291,11 @@ export async function createFailedTurnRecord(
 /** Turn a failure record into the assistant message persisted in a chat transcript. */
 export function failedTurnMessage(
   failedTurn: ChatFailedTurnRecord,
-  options: { readonly includePartialText?: boolean; readonly steps?: EndedTurnSteps | undefined } = {},
+  /** `partialText`: the whole of it, where the record holds only its first part. */
+  options: { readonly includePartialText?: boolean; readonly steps?: EndedTurnSteps | undefined; readonly partialText?: string } = {},
 ): Message {
-  const partial = options.includePartialText === false || failedTurn.partialText.length === 0
-    ? ""
-    : `\n\nPartial answer:\n${failedTurn.partialText}`;
+  const { includePartialText = true, partialText = failedTurn.partialText } = options;
+  const partial = !includePartialText || partialText.length === 0 ? "" : `\n\nPartial answer:\n${partialText}`;
   const ends = new Map(options.steps?.results.map((result) => [result.id, endInWords(result)]));
   const done = workDone(workSteps(failedTurn.toolCalls, failedTurn.toolResults, (call, result) => ({
     call,
@@ -334,9 +346,10 @@ function shellOutput(result: ToolResult, held: readonly string[]): CommandOutput
   return output;
 }
 
-async function failedTurnRecord(input: Pick<FailedTurnCheckpointInput, "assistantContent" | "error" | "cause" | "toolCalls" | "toolResults">): Promise<ChatFailedTurnRecord> {
+/** Hides known values and terminal controls in a text, and cuts it at `max` characters. */
+async function screenText(): Promise<(value: string, max: number) => string> {
   const secrets = await knownSecretValues().catch(() => [] as string[]);
-  const safe = (value: string, max: number): string => {
+  return (value, max) => {
     const screened = sanitizeExternalTerminalText(String(screenToolResultSecrets(value).value));
     const serialized = stringifyRedacted(screened, secrets);
     const redacted = (() => {
@@ -349,6 +362,10 @@ async function failedTurnRecord(input: Pick<FailedTurnCheckpointInput, "assistan
     })();
     return redacted.length <= max ? redacted : `${redacted.slice(0, Math.max(0, max - 1))}…`;
   };
+}
+
+async function failedTurnRecord(input: Pick<FailedTurnCheckpointInput, "assistantContent" | "error" | "cause" | "toolCalls" | "toolResults">): Promise<ChatFailedTurnRecord> {
+  const safe = await screenText();
   const held = heldValues();
   const teams = held === undefined ? [] : teamResults(input.toolResults ?? [], hiderOf(held));
   const stopped = spendStopReason(input.error), rawError = stopped ?? (input.error instanceof Error ? input.error.message : String(input.error));

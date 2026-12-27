@@ -50,9 +50,9 @@ describe("a fork's edited step on the map", () => {
     expect(css).toMatch(/\.map-edit-value\s*\{[^}]*background:\s*var\(--primary-soft\)/);
   });
 
-  it("rings the selected card in the theme's primary colour, apart from the edited card's border", () => {
+  it("fills the selected card as the marked row is filled", () => {
     expect(cards("final").find((node) => node.id === "final")?.selected).toBe(true);
     const css = readFileSync(new URL("./map.css", import.meta.url), "utf8");
-    expect(css).toMatch(/\.react-flow__node\.selected > \.map-card\s*\{[^}]*box-shadow:\s*0 0 0 2px var\(--primary\)/);
+    expect(css).toMatch(/\.react-flow__node\.selected > \.map-card\s*\{[^}]*background:\s*var\(--surface-3\)/);
   });
 });

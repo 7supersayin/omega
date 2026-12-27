@@ -267,6 +267,11 @@ export interface AttributeRunInput {
   readonly routeDecisions?: readonly TraceRouteDecision[];
   /** Raw trace events. Not read: attribution uses memoryReads, skillAdapterUses and routeDecisions only. */
   readonly traceEvents?: readonly TraceEvent[];
+  /**
+   * Order candidates of equal score by how many of the answer's words the memory record holds, then by the read's
+   * retrieval score, before their ids. Omitted, ties go by id. Scores are the same either way.
+   */
+  readonly rankTiesByAnswer?: boolean;
   /** Optional metadata forwarded to the attribution artifact. */
   readonly metadata?: JsonObject;
 }
@@ -349,6 +354,35 @@ function scoreMemoryBlock(
     score = clamp01(score + 0.15);
   }
   return score;
+}
+
+/** Words too common to say that a record and an answer share a subject. */
+const COMMON_WORDS = new Set("a an and are as at be by for from in is it of on or that the this to was we were with".split(" "));
+
+/** The words of a text; scripts written without spaces count each character. */
+function wordsOf(text: string): Set<string> {
+  const words = text.toLowerCase().match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{L}\p{N}]+/gu) ?? [];
+  return new Set(words.filter((word) => !COMMON_WORDS.has(word)));
+}
+
+/** The text of an answer. `omega attribute` also passes outputs saved without content. */
+function answerText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((part: { readonly text?: unknown } | null | undefined) => (typeof part?.text === "string" ? part.text : "")).join(" ");
+}
+
+/** Per memory candidate: the share of the answer's words its record holds, and its retrieval score. */
+function memoryTieRanks(reads: readonly TraceMemoryRead[], output: RunOutput): Map<string, { readonly shared: number; readonly retrieval: number }> {
+  const answer = [...wordsOf(answerText(output.content))];
+  const ranks = new Map<string, { readonly shared: number; readonly retrieval: number }>();
+  for (const read of reads) {
+    const text: unknown = output.memoriesRecalled?.find((record) => record.id === read.memoryBlockId)?.content ?? read.contentExcerpt;
+    const held = wordsOf(typeof text === "string" ? text : "");
+    const shared = answer.length === 0 ? 0 : answer.filter((word) => held.has(word)).length / answer.length;
+    ranks.set(candidateId("memory_block", read.memoryBlockId), { shared, retrieval: clamp01(read.retrievalScore) });
+  }
+  return ranks;
 }
 
 /**
@@ -463,9 +497,13 @@ export function attributeRun(input: AttributeRunInput): OmegaCausalAttribution {
   }
 
   // Sort descending by score, then stable-sort by id for determinism at equal scores.
+  const tieRanks = input.rankTiesByAnswer === true ? memoryTieRanks(memoryReads, output) : undefined;
   const candidates = [...rawCandidates].sort((a, b) => {
     const diff = b.score - a.score;
     if (diff !== 0) return diff;
+    const [left, right] = [tieRanks?.get(a.id), tieRanks?.get(b.id)];
+    const tie = (right?.shared ?? 0) - (left?.shared ?? 0) || (right?.retrieval ?? 0) - (left?.retrieval ?? 0);
+    if (tie !== 0) return tie;
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
 

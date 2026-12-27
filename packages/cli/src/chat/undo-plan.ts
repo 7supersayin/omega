@@ -19,10 +19,12 @@ import type { ChatEditReply } from "./types.js";
 import { extractShellWrittenPaths } from "./verify-tree.js";
 
 export interface UndoPlan {
-  /** `6 files of your last message: 4 changed, 1 new, 1 deleted. Take back?` */
+  /** `Take back 6 files of your last message: 4 changed, 1 new, 1 deleted?` */
   readonly question: string;
   /** What stays as it is, and why. */
   readonly notes: readonly string[];
+  /** Newer messages ran commands, and what those did stays: a note says it, and Enter alone takes nothing back. */
+  readonly passesOver?: true;
   readonly asks: boolean;
   /** Yes takes something back. Without it only `anyway` does. */
   readonly takes: boolean;
@@ -32,17 +34,19 @@ export interface UndoPlan {
 
 const KINDS = ["changed", "new", "deleted", "moved"] as const;
 
+interface PlanOptions {
+  readonly workspaceRoot: string;
+  /** The newest message of the person, also when it changed no file. */
+  readonly lastMessage: ChatEditReply | undefined;
+  /** The messages that the person was not told of yet, oldest first (passed-messages.ts). */
+  readonly replies: readonly ChatEditReply[];
+  /** Files the chat saw a command write, of a message and of all behind it. Without it the lines of the commands are read. */
+  readonly byCommands?: (reply: ChatEditReply | undefined) => readonly string[];
+}
+
 export function planUndo(
   history: Pick<ChatEditHistory, "undoStack">,
-  options: {
-    readonly workspaceRoot: string;
-    /** The newest message of the person, also when it changed no file. */
-    readonly lastMessage: ChatEditReply | undefined;
-    /** Files the chat saw a command write. */
-    readonly byCommands?: (reply: ChatEditReply | undefined) => readonly string[];
-    /** Say what the last message ran when the question is about an earlier one. The full screen has said it before. */
-    readonly tellsLast?: boolean;
-  },
+  options: PlanOptions,
 ): UndoPlan | undefined {
   const step = previewUndo(history, options.workspaceRoot);
   if (step === undefined) return undefined;
@@ -58,21 +62,19 @@ export function planUndo(
     reply !== options.lastMessage &&
     !(reply?.command === true && (reply.nth ?? 0) > (options.lastMessage?.nth ?? 0));
   const whose = reply === options.lastMessage ? "your last message" : nameOfReply(reply);
+  const passed = notesOnPassed(reply, options);
   const what = KINDS.filter((kind) => kinds[kind] > 0);
   const question =
     count === 0
       ? `${named(since)} ${happened} since ${whose}, so /undo leaves ${isOne ? "it" : "them"} alone. Take back anyway?`
       : count === 1
-        ? `${[...written, ...removed][0]} of ${whose}: ${what[0]}. Take back?`
-        : `${count} files of ${whose}: ${what.map((kind) => `${kinds[kind]} ${kind}`).join(", ")}. Take back?`;
+        ? takeBack(what[0]!, [...written, ...removed][0]!, whose)
+        : `Take back ${count} files of ${whose}: ${what.map((kind) => `${kinds[kind]} ${kind}`).join(", ")}?`;
   return {
     question: onOneLine(question),
     notes: [
-      ...(options.tellsLast === true && isEarlier
-        ? notesOnCommands({ reply: options.lastMessage }).map(
-            (note) => `your last message: ${note}`,
-          )
-        : []),
+      ...(count > 1 ? [named([...written, ...removed])] : []),
+      ...passed,
       ...(count > 0 && since.length > 0
         ? [
             `${named(since)} ${happened} since and ${isOne ? "stays" : "stay"} ${areGone ? "deleted" : isOne ? "as it is" : "as they are"}`,
@@ -81,7 +83,8 @@ export function planUndo(
       ...left.filter(({ force }) => !force).map(({ paths, why }) => `${named(paths)}: ${why}`),
       ...notesOnCommands(step, options.byCommands?.(reply)),
     ].map(onOneLine),
-    asks: count !== 1 || since.length > 0 || isEarlier,
+    ...(passed.length > 0 ? { passesOver: true } : {}),
+    asks: count !== 1 || since.length > 0 || isEarlier || passed.length > 0,
     takes: count > 0,
     anyway:
       since.length === 0
@@ -90,6 +93,13 @@ export function planUndo(
             `${count > 0 ? `also ${named(since)}` : "yes"}${changedSince.some(({ gone }) => !gone) ? " (a copy is kept)" : ""}`,
           ),
   };
+}
+
+/** One file, in the words of what happened to it. */
+function takeBack(kind: (typeof KINDS)[number], name: string, whose: string): string {
+  if (kind === "deleted") return `Bring back ${name}, which ${whose} deleted?`;
+  if (kind === "new") return `Remove ${name}, which ${whose} made?`;
+  return `Take back the ${kind === "moved" ? "move of" : "change in"} ${name} from ${whose}?`;
 }
 
 /** A file name can hold a line break, or what moves the cursor: on the screen it stays on its line. */
@@ -111,8 +121,48 @@ export function notesOnCommands(
   step: Pick<EditStep, "reply">,
   files: readonly string[] = commandsOfReply(step.reply).flatMap(extractShellWrittenPaths),
 ): readonly string[] {
+  return notesOnLines(commandsOfReply(step.reply), files);
+}
+
+/**
+ * What the commands of messages behind `reply` did. All in one row, because two messages can have the same words, and named after the
+ * newest of them.
+ */
+export function notesOnPassed(
+  reply: ChatEditReply | undefined,
+  { replies, lastMessage, byCommands }: Omit<PlanOptions, "workspaceRoot">,
+): readonly string[] {
+  const filesOf = byCommands === undefined ? extractShellWrittenPaths : () => [];
+  const didSomething = (lines: readonly string[]): boolean =>
+    namesOfCommands(lines).length > 0 || lines.flatMap(filesOf).length > 0;
+  const passed = replies.filter(
+    (one) => (one.nth ?? 0) > (reply?.nth ?? 0) && didSomething(commandsOfReply(one)),
+  );
+  const newest = passed.at(-1);
+  if (newest === undefined) return [];
+  const before = passed.length > 1 ? ` and ${passed.length - 1} before it` : "";
+  const lines = passed.flatMap(commandsOfReply);
+  return notesOnLines(lines, lines.flatMap(filesOf)).map(
+    (note) => `${nameOfPassed(newest, lastMessage)}${before}: ${note}`,
+  );
+}
+
+/** `your last message`, or `your message "book the train"` when a later one has begun since. */
+export function nameOfPassed(reply: ChatEditReply, lastMessage: ChatEditReply | undefined): string {
+  if (reply === lastMessage) return "your last message";
+  const name = shortNameOf(reply);
+  return name.startsWith('"') ? `your message ${name}` : "a later message";
+}
+
+/** Whether all that the commands of a message did is said with the files that the chat saw them write. */
+export const isSaidWithFiles = (reply: ChatEditReply): boolean =>
+  namesOfCommands(
+    commandsOfReply(reply).filter((line) => extractShellWrittenPaths(line).length === 0),
+  ).length === 0;
+
+function notesOnLines(lines: readonly string[], files: readonly string[]): readonly string[] {
   const seen = [...new Set(files)];
-  const did = namesOfCommands(commandsOfReply(step.reply));
+  const did = namesOfCommands(lines);
   return [
     ...(seen.length === 0
       ? []
@@ -126,23 +176,72 @@ export function notesOnCommands(
 /** What these lines ran, each once, without what only looks or tests. */
 export function namesOfCommands(lines: readonly string[]): readonly string[] {
   const names = lines.flatMap((line) =>
-    splitShellPieces(unwrapSubshell(line)).map(({ text }) => nameOfCommand(text)),
+    splitShellPieces(unwrapSubshell(line)).flatMap(({ text }) => {
+      const { outer, inner } = withoutSubstitutions(text);
+      return [...namesOfCommands(inner), nameOfCommand(outer)];
+    }),
   );
-  return [...new Set(names)].filter((name) => name !== undefined);
+  const known = new Set(names.filter((name) => name !== undefined));
+  // Behind the others, however many there are.
+  return known.delete(UNNAMED) ? [...known, UNNAMED] : [...known];
+}
+
+/** A program whose name is not plain enough to be written down, or stands in a variable. */
+const UNNAMED = "a command";
+/** What the shell puts in the place of `$(rm a)`: no words that can be known. */
+const PUT_IN = "$_";
+
+/** `echo $(rm a)` runs two commands. Only in the first row, where no text of a here-document stands; in '...' they are words. */
+function withoutSubstitutions(text: string): { readonly outer: string; readonly inner: string[] } {
+  const inner: string[] = [];
+  const [first = "", ...rows] = text.split("\n");
+  let outer = first;
+  for (let depth = 0, before = ""; depth < 5 && outer !== before; depth += 1) {
+    before = outer;
+    outer = regExpReplace(
+      outer,
+      /'[^']*'|\$\(([^()]*)\)|`([^`]*)`/gu,
+      (all, one?: string, other?: string) => {
+        const line = one ?? other;
+        if (line === undefined) return all.replaceAll("$(", "(").replaceAll("`", "");
+        inner.push(line);
+        return PUT_IN;
+      },
+    );
+  }
+  return { outer: [outer, ...rows].join("\n"), inner };
 }
 
 /** The program and its first word, never the whole line, which can hold a secret. Undefined when it only looks or tests. */
 function nameOfCommand(text: string): string | undefined {
-  const words = shellWords(splitEnvPrefix(text).rest);
+  // `do mv "$f" old/` is a piece of a loop, and `(mv a b` of a line in brackets.
+  const own = regExpReplace(text, /^(?:(?:do|then|else|elif|if|\{|!)\s+|\((?!\()\s*)+/u, "");
+  const { rest } = splitEnvPrefix(own);
+  const words = shellWords(rest);
   const [program = "", first = ""] = words;
-  if (
-    !/^[\w./@+-]+$/u.test(program) ||
-    /^(?:mkdir|cd|then|do|done|fi|else|for|while|if)$/u.test(program)
-  )
+  if (rest === "" || NO_PROGRAM.test(rest)) return undefined;
+  if (isReadOnlyShellPiece(words.join(" "), isTestCommandPiece) || ONLY_SHOWS.test(rest))
     return undefined;
-  if (isReadOnlyShellPiece(words.join(" "), isTestCommandPiece)) return undefined;
-  return /^[a-z][a-z:-]*$/u.test(first) ? `${program} ${first}` : program;
+  if (/^curl\s/u.test(rest) && !CURL_SENDS_OR_KEEPS.test(rest)) return undefined;
+  if (!/^[\w./~@+-]+$/u.test(program)) return UNNAMED;
+  return /^[a-z][a-z:-]*$/u.test(first) && !TAKES_FILES.test(path.posix.basename(program))
+    ? `${program} ${first}`
+    : program;
 }
+
+/** Words of the shell, a comment, a test, a sum, and what is left of a line in brackets. */
+const NO_PROGRAM =
+  /^(?:#|\[|\(\(|[)}]|;)|^(?:mkdir|cd|then|do|done|fi|else|for|while|until|if|case|esac|select|function|export|unset|break|continue)(?![\w./-])/u;
+/** Processes, containers, and what GitHub says. */
+const ONLY_SHOWS =
+  /^(?:ps|pgrep|lsof|free|uptime|id|hostname)(?=\s|$)|^docker (?:compose )?(?:ps|logs|images|inspect|version|info)(?=\s|$)|^gh (?:pr|issue|run|repo|release|workflow) (?:view|list|status|diff|checks)(?=\s|$)/u;
+/** Without these it asks for a page and prints it. */
+const CURL_SENDS_OR_KEEPS =
+  /\s(?:-[a-zA-Z]*[XdoOFTK]|--(?:request|data|json|form|upload-file|output|remote-name|config))/u;
+
+/** The first word behind these is a file, not what they do. */
+const TAKES_FILES =
+  /^(?:chmod|chown|cp|install|ln|mv|patch|rm|rsync|sed|tar|tee|touch|truncate|unzip|zip)$/u;
 
 const ASKED_SHOWN = 40;
 function nameOfReply(reply: ChatEditReply | undefined): string {
@@ -183,9 +282,13 @@ export function changedFilesRow(
   const list = (names: readonly string[], last: string): string =>
     names.length > 3
       ? `${names.length} files`
-      : names.map(onOneLine).join(", ").replace(/, (?=[^,]*$)/u, last);
+      : names
+          .map(onOneLine)
+          .join(", ")
+          .replace(/, (?=[^,]*$)/u, last);
   const how = howFilesAreLeft(history, workspaceRoot, files);
-  if (how !== undefined) return `${list(files, " and ")} ${files.length === 1 ? "is" : "are"} ${how}`;
+  if (how !== undefined)
+    return `${list(files, " and ")} ${files.length === 1 ? "is" : "are"} ${how}`;
   const isThere = (name: string): boolean => existsSync(path.resolve(workspaceRoot, name));
   const there = files.filter(isThere);
   const gone = files.filter((name) => !isThere(name));

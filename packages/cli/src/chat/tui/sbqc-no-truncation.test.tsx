@@ -115,7 +115,7 @@ describe("sandbox QC 1: the folder question says its keys whole, once, at every 
       });
       view.rerender(cloneElement(tree));
 
-      await vi.waitFor(() => expect(plain(view.lastFrame() ?? "")).toMatch(/❯ Yes/u));
+      await vi.waitFor(() => expect(plain(view.lastFrame() ?? "")).toContain("Enter chooses · Esc back"));
       const frame = plain(view.lastFrame() ?? "");
       expect(frame).toMatch(/do you trust the folder/i);
       for (const line of frame.split("\n")) expect([...line].length).toBeLessThanOrEqual(columns);

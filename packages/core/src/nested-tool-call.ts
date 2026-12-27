@@ -22,13 +22,13 @@
  * Internal: not exported from the package index.
  */
 
-import { isCallError } from "./call-cannot-run.js";
+import { isCallError, refusedByHost } from "./call-cannot-run.js";
 import { isToolSuspension } from "./tool-suspension.js";
 import { authorizeToolCall, type OmegaPreActionAuthorizer } from "./pre-action-authorization.js";
 import { syscallForToolCall, type SyscallTable } from "./harness-os/syscall/index.js";
-import { applyAfterToolMiddleware, applyBeforeToolMiddleware, applyUneditedBeforeToolMiddleware, applyWrapToolExecutionMiddleware, hasRuntimeMiddlewareHook, type RuntimeMiddleware, type RuntimeMiddlewareContext } from "./runtime-middleware.js";
+import { applyAfterToolMiddleware, applyBeforeToolMiddleware, applyUneditedBeforeToolMiddleware, applyWrapToolExecutionMiddleware, hasRuntimeMiddlewareHook, type RuntimeMiddleware, type RuntimeMiddlewareApplied, type RuntimeMiddlewareContext } from "./runtime-middleware.js";
 import { ToolRegistry } from "./tools.js";
-import { RISK_RANK } from "./attached-tool-annotations.js";
+import { reachesRisk, riskWordsNote } from "./tool-risk-level.js";
 import { toolAnnotation } from "./tool-annotation-reads.js";
 import { withdrawnToolResult, type ToolWithdrawalReason } from "./tool-availability.js";
 import type { OmegaPrincipal } from "./operation-authorization.js";
@@ -86,6 +86,8 @@ export async function runNestedToolCall(
   const runner = (context as { readonly [RUNNER]?: BoundRunner } | undefined)?.[RUNNER];
   if (runner !== undefined && context !== undefined) return runner(tool, args, context);
   if (typeof tool === "string" || runAlone === undefined) return undefined;
+  const forbidden = await refusedByHost(tool.name, args, context?.sandbox?.root);
+  if (forbidden !== undefined) return refused(forbidden);
   const reason = defaultApprovalReason(tool);
   if (reason !== undefined) {
     return refused(approvalRefusal(`Tool ${tool.name} needs approval (${reason}), and this call has no approval gate to ask.`));
@@ -113,10 +115,10 @@ function defaultApprovalReason(tool: ToolDefinition): string | undefined {
   const policy: ToolApprovalPolicy | undefined = annotations.approval === undefined ? undefined : declaredCopy(annotations.approval, ["mode", "reason"]);
   if (policy?.mode === "never") return undefined;
   if (policy?.mode === "always") return policy.reason ?? "Tool policy requires approval for every call.";
-  const risky = annotations.risk !== undefined && RISK_RANK[annotations.risk] >= RISK_RANK.high;
-  if (policy?.mode === "on-risk") return risky ? policy.reason ?? `Tool risk is ${annotations.risk}; approval threshold is high.` : undefined;
+  const risky = reachesRisk(annotations.risk, "high"), note = riskWordsNote(annotations.risk, "high");
+  if (policy?.mode === "on-risk") return risky ? policy.reason ?? `Tool risk is ${annotations.risk}; approval threshold is high.${note}` : undefined;
   if (annotations.destructive === true) return "Tool is marked destructive and requires approval.";
-  return risky ? `Tool risk is ${annotations.risk}; approval threshold is high.` : undefined;
+  return risky ? `Tool risk is ${annotations.risk}; approval threshold is high.${note}` : undefined;
 }
 
 /**
@@ -192,14 +194,17 @@ export async function runNestedRuntimeToolCall(
   }
   if (typeof tool === "string") return refused(`Missing tool definition for '${tool}'.`);
   const runtimeRegistry = controls.getRegistry();
+  let answered: Pick<RuntimeMiddlewareApplied<ToolCall>, "suppliedResult" | "suppliedBy"> = {};
   if (hasRuntimeMiddlewareHook(controls.middleware, "beforeTool")) {
     const applied = await (controls.unedited === true ? applyUneditedBeforeToolMiddleware : applyBeforeToolMiddleware)(controls.middleware, { ...call }, controls.middlewareContext);
     if (applied.limit === "refuse") return refused(applied.limitMessage ?? "Tool call limit reached; this call was not run.");
     call = { ...call, arguments: applied.value.arguments };
+    answered = applied;
   }
   const registry = nestedCallRegistry(runtimeRegistry, tool);
   const invalid = registry.validateExecution(tool.name, inputOfCall(call.arguments, call.id));
   if (invalid !== undefined) return refused(invalid.error ?? `Invalid input for ${tool.name}.`);
+  if (answered.suppliedResult !== undefined) return answerInItsPlace(controls, call, answered.suppliedResult, answered.suppliedBy, context);
   const approval = await controls.approve(tool, call);
   if (!approval.approved && isCallError(approval)) return refused(declaredField(approval, "reason") ?? `${tool.name} cannot run this call.`); // the tool's own error: nobody was asked
   if (!approval.approved) return refused(approvalRefusal(declaredField(approval, "reason"))); // a refusal's own reason (its own, its class's or its base's), never Object.prototype.reason
@@ -292,6 +297,25 @@ export async function runNestedRuntimeToolCall(
     if (unrunRetry !== undefined) return refused(unrunRetry.error ?? `a wrapToolExecution hook did not run ${tool.name} again`);
   }
   return nestedResultOutcome(result, context);
+}
+
+/**
+ * A `beforeTool` hook answered the call. As for a call from the model the tool does not run and nobody is asked about it, the
+ * `afterTool` hooks see the answer, and one that says no stops the outer call with the answer's own error.
+ */
+async function answerInItsPlace(
+  controls: NestedRuntimeCallControls, call: ToolCall, answer: ToolResult, by: string | undefined, context: ToolExecutionContext
+): Promise<NestedToolCallOutcome> {
+  const signal = context.signal ?? controls.signal;
+  const result = hasRuntimeMiddlewareHook(controls.middleware, "afterTool")
+    ? (await applyAfterToolMiddleware(controls.middleware, answer, { ...controls.middlewareContext, call, ...(signal !== undefined ? { signal } : {}) })).value
+    : answer;
+  await controls.trace("tool.finished", {
+    name: call.name, callId: call.id, ok: result.ok, suppliedByMiddleware: true, toolExecuted: false,
+    ...(by !== undefined ? { resultSuppliedBy: [by] } : {})
+  });
+  const outcome = nestedResultOutcome(result, context);
+  return outcome.ok ? outcome : refused(outcome.error);
 }
 
 // The read that never takes a field from Object.prototype (declared-field.ts, the same file as PPOLL-RUNTIME's), and its copy

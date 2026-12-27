@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { unifiedDiff } from "@omega/core";
-import { parseTableAt, tableColumnWidths, padCell, tintCodeLine, diffLineKind, annotateDiffLines, looksLikeDiff, summarizeDiff, diffFileStateLabel, prepareToolDiff, diffHeaderPath, parseListItem, isThematicBreak, sanitizeLinkUrl, osc8Link, fenceBareJson, unwrapMarkdownFence, wrapCellText, renderTableLines, type TableLine, visibleInlineText, terminalDisplayWidth } from "./markdown-format.js";
+import { parseTableAt, tableColumnWidths, padCell, tintCodeLine, diffLineKind, annotateDiffLines, looksLikeDiff, summarizeDiff, diffFileStateLabel, prepareToolDiff, diffHeaderPath, parseListItem, isThematicBreak, sanitizeLinkUrl, osc8Link, fenceBareJson, unwrapMarkdownFence, wrapCellText, renderTableLines, layTable, codeFile, withEvenGaps, type TableLine, visibleInlineText, terminalDisplayWidth } from "./markdown-format.js";
 
 /** Flatten one laid-out table line to its visible text. */
 const lineText = (l: TableLine): string => l.segments.map((s) => s.text).join("");
@@ -129,17 +129,112 @@ describe("wrapCellText (W2-14)", () => {
   });
 });
 
+describe("layTable: a table of an answer", () => {
+  const rowsOf = (lines: readonly string[], room: number): readonly string[] =>
+    layTable(parseTableAt(lines, 0)!, room).rows.map((row) => row.pieces.map(({ text }) => visibleInlineText(text)).join("").trimEnd());
+  const WAYS = [
+    "| Way | Requests | Time | If one price is missing |",
+    "|---|---|---|---|",
+    "| one after the other, as it is now | 9 | 1,840 ms | the order stops there |",
+    "| **all at once** | 1 | 210 ms | only that item is named |",
+  ];
+
+  it("is as wide as its words, with numbers at the right though the model did not say so", () => {
+    expect(rowsOf(WAYS, 108)).toEqual([
+      "Way                                 Requests       Time   If one price is missing",
+      "one after the other, as it is now          9   1,840 ms   the order stops there",
+      "all at once                                1     210 ms   only that item is named",
+    ]);
+  });
+
+  it("moves nothing up or down when a later row comes, and the first row alone says where numbers stand", () => {
+    const later = [...WAYS, "| none | - | n/a | nothing |"];
+    expect(rowsOf(later, 108).slice(0, 3)).toEqual(rowsOf(WAYS, 108));
+    expect(rowsOf(later, 108).at(-1)).toBe("none                                       -        n/a   nothing");
+    expect(rowsOf(WAYS.slice(0, 2), 108)).toEqual(["Way   Requests   Time   If one price is missing"]);
+  });
+
+  it("folds the longest column first, with room round a row of more lines", () => {
+    expect(rowsOf(WAYS, 74)).toEqual([
+      "Way                          Requests       Time   If one price is missing",
+      "one after the other, as it          9   1,840 ms   the order stops there",
+      "is now",
+      "",
+      "all at once                         1     210 ms   only that item is named",
+    ]);
+  });
+
+  it("becomes entries where columns do not read, and says every value with its name", () => {
+    expect(rowsOf(WAYS, 56)).toEqual([
+      "one after the other, as it is now",
+      "Requests                  9",
+      "Time                      1,840 ms",
+      "If one price is missing   the order stops there",
+      "",
+      "all at once",
+      "Requests                  1",
+      "Time                      210 ms",
+      "If one price is missing   only that item is named",
+    ]);
+  });
+
+  it("loses no word in any width", () => {
+    const words = (text: string): string => visibleInlineText(text).replace(/[\s|:-]/gu, "").split("").sort().join("");
+    const table = parseTableAt(RUNNING_PLAN, 0)!;
+    for (let room = 20; room <= 108; room += 1) {
+      const laid = layTable(table, room);
+      const text = laid.rows.map((row) => row.pieces.map((piece) => visibleInlineText(piece.text)).join("")).join("");
+      for (const [day, workout] of table.rows) {
+        for (const word of visibleInlineText(`${day} ${workout}`).split(/\s+/u).filter((one) => one.length < 12)) expect(text).toContain(word);
+      }
+      if (laid.cells !== undefined) expect(words(text)).toBe(words(RUNNING_PLAN.filter((_, k) => k !== 1).join("")));
+      for (const row of laid.rows) expect(terminalDisplayWidth(row.pieces.map((piece) => visibleInlineText(piece.text)).join(""))).toBeLessThanOrEqual(room);
+    }
+  });
+});
+
+describe("withEvenGaps", () => {
+  it("a table stands on its heading, and one row apart from words", () => {
+    const table = ["| x |", "|---|", "| 1 |"];
+    expect(withEvenGaps(["# A", "", ...table, "b", ...table])).toEqual(["# A", ...table, "", "b", "", ...table]);
+  });
+
+  it("takes the blanks at the end of a line of words, but not behind a sign alone and not in code", () => {
+    for (const sign of ["- ", "1. ", "# ", "> ", "- [ ] "]) expect(withEvenGaps([sign])).toEqual([sign]);
+    expect(withEvenGaps(["one  ", "", "- two ", "```", "three  ", "```"])).toEqual(["one", "", "- two", "```", "three  ", "```"]);
+  });
+
+  it("changes nothing when it is done again, and nothing in code", () => {
+    const text = "\n\n# A\n\nb\n\n\n---\n\nc\n| x | y |\n|---|---|\n| 1 | 2 |\nd\n```\n# no heading\n\n\n\n---\n```\n## B\n\n```js\n1\n```\n\n";
+    const once = withEvenGaps(text.split("\n"));
+    expect(once).toEqual(["# A", "b", "", "---", "c", "", "| x | y |", "|---|---|", "| 1 | 2 |", "", "d", "```", "# no heading", "", "", "", "---", "```", "", "## B", "", "```js", "1", "```"]);
+    expect(withEvenGaps(once)).toEqual(once);
+  });
+});
+
+describe("codeFile", () => {
+  it("finds the file that a block of code belongs to, and takes no language for one", () => {
+    expect(["js src/cart.js", 'ts title="a.ts"', "src/chat/a-b.test.ts", "js:lib/x.mjs", "ts {title=./a.ts}"].map(codeFile))
+      .toEqual(["src/cart.js", "a.ts", "src/chat/a-b.test.ts", "lib/x.mjs", "./a.ts"]);
+    expect(["js", "", "python3.11", "c++", "py {1-3}", "js 2.5", "text"].map(codeFile)).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, undefined]);
+  });
+});
+
 describe("renderTableLines (W2-14 — natural → shrink → wrap → transpose)", () => {
   const parse = (md: readonly string[]) => parseTableAt(md, 0)!;
 
-  it("natural: a fitting table keeps the roomy ` │ ` separators and `─┼─` rule (pre-W2-14 look)", () => {
+  it("natural: a fitting table stands in a rounded frame, one line for each row", () => {
     const t = parse(["| Name | Role |", "|------|:----:|", "| Ada  | eng  |", "| Lin  | pm   |"]);
     const { strategy, lines } = renderTableLines(t, 80);
     expect(strategy).toBe("natural");
-    expect(lineText(lines[0]!)).toBe("Name │ Role");
-    expect(lineText(lines[1]!)).toBe("─────┼─────");
-    expect(lineText(lines[2]!)).toContain("Ada");
-    expect(lines).toHaveLength(4); // header + rule + 2 rows, one line each
+    expect(lines.map(lineText)).toEqual([
+      "╭──────┬──────╮",
+      "│ Name │ Role │",
+      "├──────┼──────┤",
+      "│ Ada  │ eng  │",
+      "│ Lin  │  pm  │",
+      "╰──────┴──────╯",
+    ]);
   });
 
   it("shrink: compact `│` separators rescue a slightly-over table without touching content", () => {
@@ -198,7 +293,7 @@ describe("renderTableLines (W2-14 — natural → shrink → wrap → transpose)
   it("keeps a bold word whole and bold when the cells beside it wrap", () => {
     const { strategy, lines } = renderTableLines(parse(RUNNING_PLAN), 108);
     expect(strategy).toBe("wrap");
-    const days = lines.map((line) => line.segments[0]!.text.trimEnd()).filter((day) => day.startsWith("*"));
+    const days = lines.map((line) => (line.segments[1]?.text ?? "").trimEnd()).filter((day) => day.startsWith("*"));
     expect(days).toEqual(["**Monday**", "**Tuesday**", "**Wednesday**", "**Thursday**", "**Friday**", "**Saturday**", "**Sunday**"]);
     for (const line of lines) {
       const text = visibleInlineText(lineText(line));
@@ -518,8 +613,8 @@ describe("parseListItem (W1-14 — task lists + nesting)", () => {
   });
 
   it("parses numbered items keeping the ordinal in the marker", () => {
-    expect(parseListItem("2) second")).toMatchObject({ kind: "numbered", marker: "2. ", text: "second" });
-    expect(parseListItem("10. tenth")).toMatchObject({ kind: "numbered", marker: "10. ", text: "tenth" });
+    expect(parseListItem("2) second")).toMatchObject({ kind: "numbered", marker: "2  ", text: "second" });
+    expect(parseListItem("10. tenth")).toMatchObject({ kind: "numbered", marker: "10 ", text: "tenth" }); // the words of both begin in one column
   });
 
   it("parses task items: [x]/[X] → ☑ checked, [ ] → ☐ unchecked", () => {

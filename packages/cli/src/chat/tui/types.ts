@@ -1,5 +1,6 @@
 import type { UndoPlan } from "../undo-plan.js"; import type { RewindFiles, RewindPoint } from "../rewind-list.js"; import type { OtherFolderChat } from "../session-controls.js"; import type { StandingYes } from "../take-back-yes.js";
 import type { UnlistedService } from "../unlisted-service.js";
+import type { ChatSpeed } from "../model-effort-profile.js";
 import type { StartState } from "./bottom-rows.js";
 import type { K1DisplayCarrier } from "../decision-surface-envelope.js";
 /**
@@ -11,6 +12,7 @@ import type { K1DisplayCarrier } from "../decision-surface-envelope.js";
 import type { TuiTheme } from "./theme.js";
 import type { rememberVerifiedUserFact } from "../memory-operator.js"; import type { ChatRules } from "../rules.js"; import type { OldRule } from "../old-rules.js";
 import type { ConnectorStatus } from "../connectors.js";
+import type { ForgetShown } from "../named-facts.js";
 import type { McpServerEntry } from "../../mcp-command.js";
 import type { McpAddProbeOutcome } from "../mcp-probe.js";
 import type { McpToolChecklistItem, McpToolSelectionConfig } from "../mcp-tool-selection.js";
@@ -18,17 +20,22 @@ import type { ScheduledTask, ScheduledWorkflowTarget, ScheduleTrigger } from "..
 import type { ChatFailedTurnRecord, ChatSessionSummary } from "../session-controls.js";
 import type { ChatCompletionListPathEntries } from "../input-completion.js"; import type { ProjectFiles } from "../project-files.js";
 import type { ChatInputCostPreview } from "../input-cost-preview.js";
-import type { SocietyTreeStreamEvent } from "@omega/core";
-import type { SocietyTree } from "../../society/contract.js"; import type { OutputFacts } from "./whole-output.js";
+import type { ModelUsage, SocietyTreeStreamEvent } from "@omega/core";
+import type { SocietyTree } from "../../society/contract.js"; import type { OutputEnds, OutputFacts } from "./whole-output.js";
 import type { SocietyBoardEvent } from "@omega/studio-protocol";
 import type { RunningProcess } from "../process-registry.js";
 import type { ChatPermissionMode } from "../operator-state.js";
+import type { LoadWorkspaceHooksResult } from "../lifecycle-hooks.js";
+import type { ServerNow } from "../server-state.js";
+import type { InstructionFile } from "./components/MemoryScreen.js";
+import type { PluginNow, SkillsNow } from "./things.js";
 import type { ChatRequestedModel } from "../session-model-label.js";
 import type { ChatWorkflowRouteOverride } from "../workflow-route-override.js";
 import type { ChatWorkflowMode, ChatWorkflowStatus } from "../workflow-route-status.js";
 import type { ChatWorkflowTurnReceipt } from "../workflow-turn-receipt.js";
 import type { TuiOAuthLoginHooks } from "./oauth-login-relay.js";
 import type { PendingLoginInfo } from "./pending-login.js";
+import type { TuiSignInCard } from "./use-sign-in-card.js";
 import type { SocietyRetryWait } from "./society-retry-wait.js";
 import type { DiffSummary } from "./markdown-format.js";
 
@@ -65,10 +72,25 @@ export interface TuiCompactionSummary {
   readonly turns?: number;
 }
 
+/** One file as a message left it. */
+export interface ChangedNow {
+  readonly name: string;
+  readonly added: number;
+  readonly removed: number;
+  /** As `git diff` writes them; only where a few files have few lines. */
+  readonly diff?: string;
+  /** False: the numbers in it are not those of the file as it is now. */
+  readonly hasNumbers?: boolean;
+}
+
 export interface TuiMessage {
+  /** The line of a chat that was opened again and does not show all of it: the reader has the rest. */
+  readonly hasEarlier?: true;
   readonly answerLinks?: readonly import("./answer-links.js").AnswerLink[];
   /** The files that a closing row names, each with its whole path: they open with a click (answer-files.ts). */
   readonly files?: readonly { readonly name: string; readonly path: string }[];
+  /** On the row that closes a message: what it changed in its files, and the rows that this may take in the chat. */
+  readonly changes?: { readonly files: readonly ChangedNow[]; readonly most: number };
   readonly id: string;
   /**
    * This is a new version of the row with the same id, so it replaces that row in place. Without it a
@@ -78,6 +100,8 @@ export interface TuiMessage {
   readonly role: TuiRole;
   /** Markdown text (assistant) or plain text (user/system). */
   readonly text: string;
+  /** When the person said it, in milliseconds; left out where nobody knows. */
+  readonly at?: number;
   /** A message that a person sent into a running turn, saved or on the screen: `text` is what they typed. With "/" in front it is no command. */
   readonly steered?: true;
   /** The provider's bounded reasoning stream, retained after an assistant turn settles. */
@@ -121,6 +145,10 @@ export interface TuiMessage {
   readonly stillOpen?: true;
   /** What failed, in a few words for the status line, when the turn ended with this message. */
   readonly failed?: string;
+  /** The text has the ends of what an own `! command` printed: so many lines at its top, then a row that says what is missing, then its last ones. */
+  readonly leftOut?: Omit<OutputEnds, "top" | "end" | "gap"> & { readonly top: number };
+  /** The same as `text`, in its parts: Omega has stopped, and Enter goes on. */
+  readonly trouble?: Trouble;
 }
 
 export type TuiToolState = "queued" | "running" | "ok" | "failed";
@@ -131,7 +159,7 @@ export interface TuiTool {
   readonly state: TuiToolState;
   /** Short args/command preview shown on the card header (ST2b). */
   readonly detail?: string;
-  /** All of what `detail` cuts, once, with the event that the call runs. It is there to be read. */
+  /** All of what `detail` cuts, once, with the event that the call runs, or with the end of one that never ran. It is there to be read. */
   readonly whole?: string;
   /** Tells this very call from every other one (call-word.ts), once, with the event that it runs. It is no text. */
   readonly call?: string;
@@ -227,9 +255,11 @@ export interface TuiStatus {
    * cost trade-off. The status line shows a `fast` tag while it is on.
    */
   readonly fast?: { readonly label: string; readonly on: boolean; readonly tradeoff: string } | undefined;
+  /** The speed of the chat, for every model: whether Fast is on and what it does here. Undefined until the model is known. */
+  readonly speed?: ChatSpeed | undefined;
   /**
-   * Whether the compact bottom status line is shown (`/statusline on|off`). Undefined means "shown" —
-   * the flag only ever has to turn it OFF, so every surface that never sets it keeps today's HUD.
+   * False after `/statusline off`: the second row below the message box says less. The first row, with what Omega may do, what
+   * runs and how much context is left, has no switch.
    */
   readonly statusline?: boolean;
   readonly sandbox: boolean;
@@ -241,6 +271,10 @@ export interface TuiStatus {
   /** Used by the chat up to this moment, its helpers included; the dollars only while every call has a known price. */
   readonly usedTokens?: number;
   readonly usedUsd?: number | undefined;
+  /** A reply was read aloud by a voice whose cost nobody knows: it is not in those dollars. */
+  readonly voiceNotCounted?: boolean;
+  /** Some of it had no price, so it cost at least that much. */
+  readonly usedUsdIsPart?: boolean | undefined;
   readonly cacheReadInputTokens?: number;
   readonly cacheWriteInputTokens?: number;
   readonly cacheHitRate?: number;
@@ -272,7 +306,7 @@ export interface TuiStatus {
     /** False when nothing says how large the model's window is. */
     readonly windowKnown?: boolean;
   };
-  readonly bgTasks: number;
+  readonly bgTasks: number; /** Counts how often the rows of what runs beside the chat had news of their own (a `!` line that began, or its first words). */ readonly rowsChanged?: number;
   /** Shared background-lane attention summary used by the tray and terminal title. */
   readonly backgroundAttention?: import("../lane-attention.js").LaneAttentionSummary;
   /** True while a turn is in flight (drives the spinner). */
@@ -440,6 +474,8 @@ export interface TuiApprovalRequest extends K1DisplayCarrier {
   readonly hasHiddenControlCharacters?: boolean;
   /** Display-only count of sensitive spans masked when sanitizing this card for terminal display. */
   readonly maskedSpanCount?: number;
+  /** More than the value of a secret is hidden: the card says so, and its mark stands on No. */
+  readonly hidesPart?: true;
   readonly id: string;
   readonly command: string;
   /** Separate lane provenance, including legacy approvals; sanitize at paint, never join to command. */
@@ -602,10 +638,16 @@ export interface ChatTuiController {
    *  Returns true when there was cancelled work to resume; false so the caller can fall back (e.g. to
    *  the session picker). Local-only; remote/managed controllers omit it. */
   resumeInterrupted?(): boolean;
+  /** Another window works on the last message of this chat, and for how long. */
+  workElsewhere?(): { readonly lasts?: string; readonly waits?: true } | undefined;
   /** RESUME-AFTER-CANCEL: whether a cancelled turn is available for `/continue` to pick up. */
   hasInterruptedTurn?(): boolean;
   /** Drop a cancelled-turn resumable (e.g. `/new` starts a fresh session — continue-after-cancel must not follow). */
   clearInterruptedTurn?(): void;
+  /** False once the cost limit is used up, for a spoken reply costs money too, and under a limit when `silent` says why not. The chat says that once. */
+  maySpeak?(silent?: () => string | undefined): boolean;
+  /** Counts a spoken reply in `/cost` and the budgets; without `usage` its voice did not tell. Local-only; remote/managed controllers omit it. */
+  addSpeechCost?(speech: { readonly model: string; readonly usage?: ModelUsage }): void;
   /**
    * TUI-B08 — the directory-trust posture just changed (the trust card, `/trust`): rebuild the agent's
    * instructions from a fresh read so the next turn follows it, and say what that did to the instruction files.
@@ -645,6 +687,16 @@ export interface ChatTuiController {
    * longer chat stays among the saved ones.
    */
   rewindTo?(point: RewindPoint, files?: RewindFiles): Promise<TuiTranscriptEditResult & { /** What was done, for the chat. */ readonly note?: string }>;
+  /**
+   * Takes the last message out of the chat, with its answer: another one comes in its place. The chat stays the same one, with what the
+   * person allowed in it and what runs beside it. The files stay as they are. `note`: what the chat says of it, or why nothing was
+   * taken out.
+   */
+  takeLastOut?(message: RewindPoint): Promise<{ readonly ok: boolean; readonly note: string }>;
+  /** The words of the messages that were taken out and that {@link bringBack} can bring back, the newest first. */
+  replacedMessages?(): readonly string[];
+  /** Brings one of them back with its answer, and takes out what came in its place, which can come back in the same way. */
+  bringBack?(nth: number): Promise<{ readonly ok: boolean; readonly note: string }>;
   /** Run a `!cmd` quick-shell through the governed sandbox, rendering output to the transcript. */
   runShell?(cmd: string): void;
   /** Pick a model from the model picker (vendor id). */
@@ -680,7 +732,7 @@ export interface ChatTuiController {
   openAnthropicConsole?(): Promise<{ readonly url: string }>;
   /** Phase AUTH — persist a pasted API key for a vendor; refreshes the model list. A `notice` is shown as it is; with `keyRefused` the field opens again. `notInUse` says which key is used before the saved one, `notChecked` that the provider could not be asked about it, and `models` which models the provider names for this key. */
   /** `wait`: a key that may only be too new is asked about for a minute. `stop` is what the person types to end that. */
-  loginApiKey?(vendor: string, key: string, wait?: { readonly stop: string; readonly onWaiting: (line: string) => void }): Promise<{ ok: boolean; vendor?: string; reason?: string; notice?: string; keyRefused?: true; /** Another key or sign-in for this company came later, so this one was not saved. */ replaced?: true; notInUse?: string; notChecked?: string; models?: readonly string[] }>;
+  loginApiKey?(vendor: string, key: string, wait?: { readonly stop: string; readonly onWaiting: (line: string) => void }): Promise<{ ok: boolean; /** The variable whose key the provider had refused: the saved key goes before it now. */ insteadOf?: string; vendor?: string; reason?: string; notice?: string; keyRefused?: true; /** Another key or sign-in for this company came later, so this one was not saved. */ replaced?: true; notInUse?: string; notChecked?: string; models?: readonly string[] }>;
   /**
    * Phase AUTH — browser OAuth login for a vendor (opens the system browser); refreshes the model list.
    * `hooks.confirmTerms` asks the subscription terms on the TUI's card and `hooks.onProceed` fires once they
@@ -690,6 +742,8 @@ export interface ChatTuiController {
    * without a credential, with `reason` as the one line to show.
    */
   loginOAuth?(vendor: string, hooks?: TuiOAuthLoginWaitHooks): Promise<TuiOAuthLoginResult>;
+  /** The sign-in to the Future AGI gateway: in the browser with a code, or with a key. Stopped like {@link loginOAuth}. */
+  readonly gatewaySignIn?: import("./gateway-sign-in.js").GatewaySignIn;
   /** Phase AUTH — import the current official Azure CLI Entra token read-only. */
   loginAzureCli?(): Promise<{ ok: boolean; vendor?: string; reason?: string }>;
   /**
@@ -709,6 +763,15 @@ export interface ChatTuiController {
   probeAddMcpServer?(entry: McpServerEntry): Promise<McpAddProbeOutcome>;
   /** MCP.4 — hot-reconnect: load a configured server's tools into THIS session (no restart). Omit target = all not-yet-loaded. */
   reconnectMcp?(target?: string): Promise<{ readonly ok: boolean; readonly note: string }>;
+  /** What the lists of `/mcp`, `/skills`, `/hooks` and `/plugins` show. Each is read when its list opens; `servers` is undefined while the session starts. */
+  readonly thingsNow?: {
+    servers(): readonly ServerNow[] | undefined;
+    skills(): SkillsNow;
+    hooks(): LoadWorkspaceHooksResult;
+    plugins(): readonly PluginNow[];
+    /** AGENTS.md and the like. */
+    instructionFiles(): readonly InstructionFile[];
+  };
   /** Re-authenticate an MCP server from the needs-re-auth HUD note, then re-bridge it in this session. */
   reauthMcp?(target: string): Promise<{ readonly ok: boolean; readonly note: string }>;
   /** List and persist one server's per-tool selection, then re-bridge live. */
@@ -767,6 +830,8 @@ export interface ChatTuiController {
   cancelBackgroundTask?(id: string, onlyWhatIsLeft?: boolean): void;
   /** W2-05 — kill ONE governed shell child (a `/processes` shell row, id `pid-<n>`) SIGTERM→SIGKILL; resolves an honest receipt. */
   killProcess?(id: string): Promise<{ readonly ok: boolean; readonly note: string }>;
+  /** The chat waits no longer for a `!` line (id `qs-<n>`): it runs on beside it. */
+  letGoProcess?(id: string): void;
   /** Phase V — fire a named event, running any tasks waiting on it (+ downstream chains). */
   fireSchedulerEvent?(name: string): readonly ScheduledTask[];
   /** Phase V — register the handler that runs a fired task's prompt (the App enqueues it as a turn). */
@@ -774,10 +839,16 @@ export interface ChatTuiController {
   onScheduledFire?(cb: (prompt: string, origin: "scheduled", workflow?: ScheduledWorkflowTarget) => void): void;
   /** List this project's persisted sessions (for the resume picker, SE1). */
   listSessions?(): Promise<readonly ChatSessionSummary[]>;
+  /** The chats of this folder in which these words were said, by id, each with a piece of that text. */
+  searchInChats?(words: string): Promise<ReadonlyMap<string, string>>;
   /** The saved chats of the person's other folders, for the same list. */
   listOtherFolderChats?(): Promise<readonly OtherFolderChat[]>;
+  /** Which folders are missing in it because the person said no to them, in one sentence. */
+  foldersNotLookedInto?(): string | undefined;
   /** End this chat and open that one in its folder. Gives the reason when it cannot; this chat then stays open. */
   openOtherFolderChat?(chat: OtherFolderChat): Promise<string | undefined>;
+  /** Why that chat cannot be opened from this window now, before anybody is asked; undefined when nothing speaks against it. */
+  whyNotOtherFolderChat?(chat: OtherFolderChat): string | undefined;
   /** the id of the session this controller runs now (local controllers), for the live session view. */
   currentSessionId?(): string;
   /** Load a session's transcript as TUI messages (for resume reload, SE1b). */
@@ -822,10 +893,16 @@ export interface ChatTuiController {
   addressee?(): string | undefined;
   /** List running processes/tasks for the `/processes` manager (Phase U). */
   listProcesses?(): readonly RunningProcess[];
+  /** False while this chat has no background task: its last text names only those, and then needs no look at the processes. */
+  hasBackgroundTasks?(): boolean;
   /** Roots of live background worktrees, tried before the main workspace for `/links` file references. */
   answerLinkWorkspaces?(): readonly string[];
   /** Async process snapshot for the live panel; avoids running `ps` on the Ink event loop. */
   listProcessesAsync?(): Promise<readonly RunningProcess[]>;
+  /** The same from memory, without a look at the table of processes: cheap enough for every second. */
+  processesNow?(): readonly RunningProcess[];
+  /** The chat says `line` about the end of a command beside it, and keeps it. False when the command belongs to another chat of this window. */
+  noteCommandEnd?(jobId: string, line: string): boolean;
   /** The deliberate facts Omega remembers about the user in this workspace (R14, `/memory`) — inspectable
    *  governed memory. Resolves to the stored `user-fact` contents (newest-ish first), or [] if none / no store. */
   recallUserFacts?(): Promise<readonly string[]>;
@@ -840,11 +917,11 @@ export interface ChatTuiController {
   /** Search project memory — `/recall <query>` and `/memory search <query>`. */
   searchProjectMemory?(query: string): Promise<string>;
   /** Verifiably erase the remembered user-facts matching `query` (R15, `/forget`); resolves to what was erased +
-   *  a SHA-256 proof per record (re-read-confirmed absent). Capped; only deletes deliberate user-facts. Rejects with the
+   *  a SHA-256 proof per record (re-read-confirmed absent). Only facts with every asked word go (named-facts.ts). Rejects with the
    *  fixed value-free note "could not read memory; nothing was forgotten" when the memory cannot be read. */
-  previewForgetUserFact?(query: string): Promise<readonly { readonly content: string; readonly derived: boolean }[]>;
-  /** `isWhole`: `query` is one fact, word for word, and no other fact goes. */
-  forgetUserFact?(query: string, isWhole?: boolean): Promise<readonly { readonly content: string; readonly proofSha256: string; readonly verified: boolean; readonly files?: readonly string[] }[]>;
+  previewForgetUserFact?(query: string, isTold?: boolean): Promise<readonly ForgetShown[]>;
+  /** `isWhole`: `query` is one fact, word for word, and no other fact goes. `ids`: only these facts, which the person marked or was shown. `kept`: what they saw beside them and left. */
+  forgetUserFact?(query: string, isWhole?: boolean, ids?: ReadonlySet<string>, kept?: ReadonlySet<string>): Promise<readonly { readonly content: string; readonly proofSha256: string; readonly verified: boolean; readonly isInOthers?: true; readonly files?: readonly string[] }[]>;
   undoForgetUserFact?(): Promise<readonly { readonly content: string; readonly id: string }[]>;
   /** Durably persist a deliberate user-fact (D4, `/remember <fact>`) and read it back before reporting success;
    *  returns the stored content and optional masking notice; `ok` requires confirmed presence. */
@@ -876,6 +953,8 @@ export interface ChatTuiController {
    * what happens to a mode chosen now.
    */
   permissionModePending?(): boolean;
+  /** Messages that wait until a model is connected, or until somebody has chosen how to go on. */
+  messagesHeld?(): readonly string[];
   /** Every yes that stands: of this chat, and saved for later ones. */
   standingYeses?(): readonly StandingYes[];
   /** That skills of this folder are not used because nobody has said yes to it; undefined when there are none. */
@@ -887,7 +966,7 @@ export interface ChatTuiController {
   /** Update browser autonomy without changing file or shell permission policy. */
   setBrowserAutonomy?(mode: "auto" | "approve"): void;
   /** True when initial provider startup failed (TUI-STARTUP-001) and no live session is active. */
-  hasStartupFailure?(): boolean; askedAtStart?(): StartAsked | undefined;
+  hasStartupFailure?(): boolean; /** The start only misses a service: the ways to connect one open by themselves. */ waitsForService?(): boolean; askedAtStart?(): StartAsked | undefined;
   /**
    * After a sign-out removed the credentials of `removedVendors`: stop every request that would still send one of them.
    * `note` says what the chat does now, and names an environment variable that still holds a key of these vendors.
@@ -907,8 +986,31 @@ export interface ChatTuiController {
   dismissAccessQuestion?(): void;
   /** "Whenever this happens in this chat": `vendor` and the provider in use take over from each other by themselves from now on, and nobody else. */
   agreeToOther?(vendor: string): void;
+  /** A higher cost limit chosen at {@link TuiEventHandlers.onAccessQuestion}: the work goes on, or the kept message is sent. */
+  raiseLimit?(limitUsd: number): void;
+  /** The replies are read aloud from now on although the voice is not in the limit: for this chat, not saved. */
+  speakUncounted?(): void;
+  /**
+   * The cost limit of this chat, for the list under Down: its line, and what Enter opens. Undefined without a limit. `silent`: why
+   * the voice that is on now stays silent under a limit; undefined without a voice, and for one whose price is known.
+   */
+  money?(silent?: string): { readonly line: string; readonly question: TuiAccessQuestion } | undefined;
   /** "Wait and try again" to {@link TuiEventHandlers.onAccessQuestion}: the message goes to the same provider once more. */
   repeatAfterAccessQuestion?(): void;
+  /** "Go on by itself" to {@link TuiEventHandlers.onAccessQuestion}: the chat waits, and the message with it. */
+  waitForLimit?(choice: WaitChoice): void;
+  /** The chat whose work waited is open again: goes on with it, or waits on until its time. */
+  takeUpWork?(work: WaitingWork, atOnce?: true): void;
+  /** Whether this window takes the work up; false, with a line that says so, when another one has answered the question. */
+  claimWork?(work: WaitingWork): boolean;
+  /** A planned message comes round while the chat waits for a choice or a used-up limit: it is held, and nobody has to choose for it. True then. */
+  holdScheduled?(text: string): boolean;
+  /** A key was pressed on the question: waiting has to be chosen now. */
+  holdLimitWait?(): void;
+  /** Esc while the chat waits: it stays where it is, and the message goes back to the box. False when it did not wait. */
+  stopLimitWait?(): boolean;
+  /** A key was pressed: somebody is at the chat. */
+  personIsHere?(): void;
   /** What to tell the person when the managed settings, as they are now, do not allow the model in use: no message is sent to it. */
   modelRuleRefusal?(): string | undefined;
   /** Retry provider startup in-process after fixing credentials (e.g. via /login or /retry-start). */
@@ -986,7 +1088,9 @@ export interface TuiEventHandlers {
    * Text the user sent that did not run, because the session failed to start: put it back into the
    * message box, before what is there now. Called once per text, in the order they were sent.
    */
-  onTextReturned?(text: string): void;
+  onTextReturned?(text: string, hasFailed?: boolean, /** Because a key was refused. */ isKeyRefused?: boolean): void;
+  /** Whether the person has words in the message box now, which nothing may push aside. */
+  isWriting?(): boolean;
   /** The provider in use does not have this model, or not for this account: the models it has are listed, and the message is back in the box. */
   onModelRefused?(refused: { readonly vendor: string; readonly model: string }): void;
   /**
@@ -994,8 +1098,14 @@ export interface TuiEventHandlers {
    * chat goes on with another connection.
    */
   onAccessQuestion?(question: TuiAccessQuestion | undefined): void;
+  /** Until when the chat waits for a used-up plan or limit; undefined when it no longer waits. */
+  onLimitWait?(until: number | undefined): void;
   /** The controller has finished binding the durable session identity. */
   onSessionId?(sessionId: string): void;
+  /** `/connect` needs a key: it is typed unseen. `answer` gets it, or undefined when the person goes back. */
+  onKeyWanted?(key: { readonly name: string; readonly help?: string; readonly answer: (value: string | undefined) => void }): void;
+  /** `/connect` has loaded a server: what names the ones that do not answer looks again. */
+  onServersChanged?(): void;
   onExit(): void;
 }
 
@@ -1003,6 +1113,10 @@ export interface TuiEventHandlers {
 export interface TuiOAuthLoginWaitHooks extends TuiOAuthLoginHooks {
   /** The browser or device step started (after the terms): show the waiting status until `loginOAuth` settles. */
   readonly onWaiting?: (info: PendingLoginInfo) => void;
+  /** Shows the code for another device, and takes the code that a browser on another computer ended on. */
+  readonly card?: TuiSignInCard | undefined;
+  /** The browser is on another computer or a phone: a code takes the place of a page that opens here. */
+  readonly isElsewhere?: boolean | undefined;
 }
 
 /** What `loginOAuth` settles with. */
@@ -1019,13 +1133,33 @@ export interface TuiOAuthLoginResult {
   readonly cancelled?: boolean;
   /** The browser never called back, or the device code was not approved, in time. */
   readonly timedOut?: boolean;
+  /** What the model costs that it begins with, where the service says it. */
+  readonly price?: string;
+  /** What is said when it worked, where the name of the account is known. */
+  readonly says?: string;
+  /** This service has no sign-in in a browser: a key of it is needed, and this is why. */
+  readonly asksKey?: string;
 }
 
 /** See {@link TuiEventHandlers.onAccessQuestion}. */
 export interface TuiAccessQuestion {
+  /** What a choice of the kind "other" shows in its place. */
+  readonly other?: { readonly title?: string; readonly choices: readonly AccessChoice[] };
+  /** The person opened it: no message waits for it. */
+  readonly opened?: true;
   /** The provider that ended it. */
   readonly vendor: string;
+  /** What is asked, when it is not how to go on after this provider ended something. Empty: the line above the card says it. */
+  readonly title?: string;
   readonly choices: readonly AccessChoice[];
+  /**
+   * No card: this stands in the message box, and the next Enter is the first choice. Down shows the other ways, and `said`, what the
+   * service itself said.
+   */
+  readonly inBox?: string;
+  readonly said?: string;
+  /** How often it was tried, from the second time on. */
+  readonly tries?: number;
   /** How many messages wait for the choice: the refused one, and what the person typed after it. */
   readonly waits: number;
 }
@@ -1040,5 +1174,8 @@ export interface StartAsked {
   readonly unavailable: boolean;
 }
 import type { AccessChoice } from "../ended-access.js";
+import type { WaitChoice } from "../limit-wait.js";
+import type { WaitingWork } from "../waiting-work.js";
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import type { TeamWatchEvent, WatchedHelper } from "../../society/member-watch.js";
+import type { Trouble } from "../trouble.js";

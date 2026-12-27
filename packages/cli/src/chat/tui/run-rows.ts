@@ -5,7 +5,7 @@
 import type { TuiMessage } from "./types.js";
 
 /**
- * - `always`   the person's messages, the answer, a message that failed
+ * - `always`   the person's messages, the answer, a message that failed, whether the chat is saved
  * - `account`  who pays, budgets, access, sign-in: each different text once in a run, up to a bound
  * - `between`  what the agent says between two steps
  * - `note`     only in the list; never a text that warns, refuses or asks
@@ -31,6 +31,8 @@ export type RowPlace =
 /** The longest beginning that fits decides. */
 const PLACES: readonly (readonly [string, RowPlace])[] = [
   ["a-final-", "always"],
+  // Written only when it changes, and the last one has to be the true one: it may come twice with the same text.
+  ["sys-chat-saves-", "always"],
   ["a-seg-", "between"],
 
   ["failover-", "account"],
@@ -39,6 +41,9 @@ const PLACES: readonly (readonly [string, RowPlace])[] = [
   ["sys-price-of-newest", "account"],
   ["sys-local-server", "account"],
   ["sentinel-budget-", "account"],
+  ["limit-model-", "account"],
+  ["sys-limit-model", "account"],
+  ["silent-voice-", "account"],
   ["full-access-", "account"],
   ["git-left-alone-", "account"],
   ["permission-mode-", "account"],
@@ -61,6 +66,7 @@ const PLACES: readonly (readonly [string, RowPlace])[] = [
   ["soc-rollup-", "note"],
   ["progress-label-", "note"],
   ["provider-recovery-", "note"],
+  ["stream-cut-", "note"],
   ["provider-recovery-failed-", "other"],
   // The others ask, refuse a message or answer Esc.
   ["autocompact-forecast-", "note"],
@@ -78,6 +84,7 @@ const PLACES: readonly (readonly [string, RowPlace])[] = [
   ["evidence-finalization-", "other"],
   ["goal-iter-", "note"],
   ["replaced-change-", "replaced"],
+  ["wrote-over-", "other"],
   ["normal-turn-goal-open-", "after"],
   ["normal-turn-goal-continuation-", "note"],
   ["normal-turn-goal-continuation-failed-", "other"],
@@ -97,13 +104,13 @@ const PLACES: readonly (readonly [string, RowPlace])[] = [
   ["page-unseen-", "checked"],
 ];
 
-/** The message could not be answered: the engine writes that row as `sys-<number>`. */
-export function isFailedMessage(message: Pick<TuiMessage, "id">): boolean {
-  return /^sys-\d+$/u.test(message.id);
+/** The message could not be answered: the engine writes that row as `sys-<number>`, or in its parts. Without keys it speaks of an earlier try. */
+export function isFailedMessage(message: Pick<TuiMessage, "id" | "trouble">): boolean {
+  return /^sys-\d+$/u.test(message.id) || (message.trouble?.keys.length ?? 0) > 0;
 }
 
 export function whereRowGoes(
-  message: Pick<TuiMessage, "id" | "role" | "text" | "liveStream">,
+  message: Pick<TuiMessage, "id" | "role" | "text" | "liveStream" | "trouble">,
 ): RowPlace {
   if (message.role === "user") return "always";
   // Also a row that takes a half-written answer off the screen: the person was reading it.

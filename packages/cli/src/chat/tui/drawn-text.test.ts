@@ -1,6 +1,7 @@
 import { stripVTControlCharacters } from "node:util";
 import { describe, expect, it } from "vitest";
-import { lineAt, markCells, placesOf, textBetween, withWord, wordAt, type DrawnRows } from "./drawn-text.js";
+import wrapAnsi from "wrap-ansi";
+import { lineAt, markCells, placesOf, rowsOfPlainLine, textBetween, withWord, wordAt, type DrawnRows } from "./drawn-text.js";
 
 const piece = (x: number, text: string, goesOn = false) => ({ x, text, goesOn });
 /** What stands in reverse. */
@@ -20,6 +21,17 @@ describe("textBetween", () => {
 
   it("gives a line that the window has broken as one line, and real lines as lines", () => {
     expect(textBetween(rows, { row: 0, col: 0 })).toBe("The cookie is set twice, so the page goes back.\n\nif (a) {\n  go();\n}");
+  });
+
+  it("gives a line of code that goes on set in as one line", () => {
+    const code: DrawnRows = [
+      [{ ...piece(4, "curl -sS -X POST ", true), setIn: 0 }],
+      [{ ...piece(6, "localhost:4000 ", true), setIn: 2 }],
+      [{ ...piece(6, "-d x"), setIn: 2 }],
+      [piece(4, "ls")],
+    ];
+    expect(textBetween(code, { row: 0, col: 0 })).toBe("curl -sS -X POST localhost:4000 -d x\nls");
+    expect(lineAt(code, 1)).toEqual({ from: 0, to: 2 });
   });
 
   it("begins and ends at the cells that were marked, both included", () => {
@@ -49,6 +61,20 @@ describe("textBetween", () => {
     const wide: DrawnRows = [[piece(0, "中文字 ok 👍🏽 end")]];
     expect(textBetween(wide, { row: 0, col: 2 }, { row: 0, col: 3 })).toBe("文");
     expect(textBetween(wide, { row: 0, col: 7 }, { row: 0, col: 8 })).toBe("ok");
+  });
+});
+
+describe("rowsOfPlainLine", () => {
+  it("breaks a line of plain letters in the places where Ink breaks it", () => {
+    // The same numbers in every run.
+    let seed = 7;
+    const upTo = (most: number): number => (seed = (seed * 48_271) % 2_147_483_647) % (most + 1);
+    const letters = "abcXYZ019-_/.,:;()";
+    for (let round = 0; round < 4_000; round += 1) {
+      const line = Array.from({ length: upTo(9) }, () => Array.from({ length: upTo(upTo(3) === 0 ? 40 : 9) }, () => letters[upTo(letters.length - 1)]).join("")).join(" ".repeat(1 + (upTo(4) === 0 ? upTo(5) : 0)));
+      const width = 1 + upTo(24);
+      expect(rowsOfPlainLine(line, width).join("\n"), JSON.stringify({ line, width })).toBe(wrapAnsi(line, width, { trim: false, hard: true }));
+    }
   });
 });
 
@@ -99,17 +125,17 @@ describe("the marks on a painted row", () => {
     expect(start(row.length + 9)).toBe("  shop, main · stand-in".length);
   });
   it("is left out in a low window where what runs or the context would have to give way", () => {
-    const words = ["Copied, if your terminal allows it", "Copied?"], kept = "  asks first · npm run dev, 12m · 62% context left";
-    expect(withWord(`${kept} · shop · stand-in`, words, 77, true)).toContain("\u001B[58G\u001B[0m\u001B[K · Copied?");
-    expect(withWord(`${kept} · shop`, words, 60, true)).toContain("\u001B[51G\u001B[0m\u001B[K · Copied?");
-    expect(withWord(`${kept} · shop`, words, 59, true)).toBe(`${kept} · shop`);
+    const words = ["Copied, if your terminal allows it", "Copied?"], kept = "  asks first · npm run dev, 12m · 62% of context left";
+    expect(withWord(`${kept} · shop · stand-in`, words, 80, true)).toContain("\u001B[61G\u001B[0m\u001B[K · Copied?");
+    expect(withWord(`${kept} · shop`, words, 63, true)).toContain("\u001B[54G\u001B[0m\u001B[K · Copied?");
+    expect(withWord(`${kept} · shop`, words, 62, true)).toBe(`${kept} · shop`);
     expect(withWord("  asks first · npm run dev, 12m", words, 40, true)).toBe("  asks first · npm run dev, 12m");
   });
   it("never covers what Omega may do: a shorter word, or none", () => {
-    const row = "  asks first · 100% context left";
+    const row = "  asks first · 100% of context left";
     const words = ["Copied, if your terminal allows it", "Copied?"];
     const shown = (columns: number): string => /m\u001B\[K · (.*)$/u.exec(withWord(row, words, columns))?.[1] ?? "";
-    expect([80, 69, 68, 22, 21].map(shown)).toEqual([words[0], words[0], words[1], words[1], ""]);
+    expect([80, 72, 71, 22, 21].map(shown)).toEqual([words[0], words[0], words[1], words[1], ""]);
     for (let columns = 10; columns < 90; columns += 1) {
       const start = /\u001B\[(\d+)G/u.exec(withWord(row, words, columns))?.[1];
       if (start !== undefined) expect(Number(start) - 1, `${columns} columns`).toBeGreaterThanOrEqual("  asks first".length);

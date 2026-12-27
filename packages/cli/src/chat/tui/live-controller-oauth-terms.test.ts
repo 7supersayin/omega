@@ -108,7 +108,7 @@ describe("live TUI browser login: the subscription terms card (X03)", () => {
       confirmTerms: async (request) => { events.push(`card:${request.vendor}:${request.notice}`); return false; },
       onProceed: () => events.push("proceed"),
     });
-    expect(result).toEqual({ ok: false, declined: true, reason: "Subscription terms not acknowledged; nothing changed." });
+    expect(result).toEqual({ ok: false, declined: true, reason: "Not signed in, nothing changed." });
     expect(events).toEqual([`card:openai:${NOTICE}`]);
     expect(messages.slice(before)).toEqual([]);
     expect(openedByController).toEqual([]);
@@ -127,7 +127,7 @@ describe("live TUI browser login: the subscription terms card (X03)", () => {
     expect(events).toEqual(["card", "proceed@0:0"]);
     expect(openedByController).toEqual([AUTHORIZE_URL]);
     const relayed = texts(messages.slice(before));
-    expect(relayed).toContain("Note: Sign in with ChatGPT");
+    expect(relayed).not.toContain("Note: Sign in with ChatGPT"); // it stood on the card
     expect(relayed).toContain(`paste this URL:\n  ${AUTHORIZE_URL}`);
     expect(relayed).not.toMatch(/Re-run interactively|Refusing without acknowledgment/);
     // The stand-in flow stops with no code, so the login itself does not complete.
@@ -154,7 +154,7 @@ describe("live TUI browser login: the subscription terms card (X03)", () => {
     const { controller, messages } = await startController();
     const before = messages.length;
     const result = await controller.loginOAuth!("openai");
-    expect(result).toEqual({ ok: false, declined: true, reason: "Subscription terms not acknowledged; nothing changed." });
+    expect(result).toEqual({ ok: false, declined: true, reason: "Not signed in, nothing changed." });
     expect(texts(messages.slice(before))).not.toMatch(/Re-run interactively|Refusing without acknowledgment/);
     expect(openedByController).toEqual([]);
     controller.stop();

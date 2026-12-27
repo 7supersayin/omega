@@ -36,7 +36,7 @@ export { persistTranscriptToRecord, restoreChatUsageAccounting };
 import { restoreRsiAgentSpec } from "./rsi-session.js";
 import { countTranscriptTurns, failedTurnsFields, summarizedTurnsFields, type TranscriptTurnCount } from "./transcript-turns.js"; import { typedWords } from "./steer-delivery.js";
 import { createPrefixedIdentifier } from "../identifiers.js";
-import { isInteractiveChatIo } from "./terminal-io.js"; import { valueAfter, writeOut } from "./utils.js";
+import { isInteractiveChatIo, writeBesideAnswer } from "./terminal-io.js"; import { valueAfter, writeOut } from "./utils.js";
 
 export const CHAT_EXECUTION_COMPOSITION_ATTESTATION_METADATA_KEY =
   "executionCompositionAttestation" as const;
@@ -382,7 +382,7 @@ export function renderChatSessionStart(options: RenderChatSessionStartOptions): 
       })
     );
     for (const note of options.mcpNotes) {
-      writeOut(options.io, `${note}\n`);
+      writeBesideAnswer(options.io, `${note}\n`);
     } if (options.unreadNote !== undefined) writeOut(options.io, `  ${options.unreadNote}\n`);
     if (resumedSomething(options)) {
       writeOut(options.io, renderResumeMarker(options.sessionId, resumeTurnCount(options), options.durableRunId));

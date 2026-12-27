@@ -49,9 +49,12 @@ async function rowsAfter(
     ...{ memory: new InMemoryMemoryStore(), sessionStore: new InMemoryDurableRunStore() },
     env: { PATH: process.env["PATH"], HOME: workspace, OMEGA_HOME: path.join(workspace, "home") },
   } as unknown as Parameters<typeof chatCommand>[1]);
-  const last = JSON.stringify(requests.at(-1)!.messages);
-  const [, told = ""] = last.split(JSON.stringify(DID_BEFORE).slice(1, -1));
-  return (told.split(/\\n\\n|"/u)[0] ?? "").split("\\n").filter((row) => row.startsWith("- "));
+  const texts = requests.at(-1)!.messages.map(({ content }) => String(content));
+  const [, told = ""] = (texts.find((text) => text.includes(DID_BEFORE)) ?? "").split(DID_BEFORE);
+  return told
+    .split("\n\n")[0]!
+    .split("\n")
+    .filter((row) => row.startsWith("- "));
 }
 
 it("says how each command ended, and ok only of one with the exit code 0", async () => {
@@ -60,16 +63,18 @@ it("says how each command ended, and ok only of one with the exit code 0", async
       ["shell", { command: "exit 3" }],
       ["shell", { command: "echo exitCode=0" }],
     ]),
-  ).toEqual(["- shell: ended with exit code 3, shell: ok"]);
+  ).toEqual(["- shell `exit`: ended with exit code 3, shell `echo`: ok"]);
 }, 60_000);
 
 it("reads the exit code of a command whose output is long, too", async () => {
-  expect(await rowsAfter([["shell", { command: "seq 1 30000" }]])).toEqual(["- shell: ok"]);
+  expect(await rowsAfter([["shell", { command: "seq 1 30000" }]])).toEqual(["- shell `seq`: ok"]);
   expect(await rowsAfter([["shell", { command: "seq 1 30000; exit 4" }]])).toEqual([
-    "- shell: ended with exit code 4",
+    "- shell `seq; exit`: ended with exit code 4",
   ]);
 }, 60_000);
 
 it("does not call a file that is not there read", async () => {
-  expect(await rowsAfter([["file_read", { path: "gone.txt" }]])).toEqual(["- file_read: failed"]);
+  expect(await rowsAfter([["file_read", { path: "gone.txt" }]])).toEqual([
+    '- file_read "gone.txt": failed',
+  ]);
 }, 60_000);

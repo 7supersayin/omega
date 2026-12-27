@@ -9,6 +9,11 @@ export function resumeLine(id: string, json = false): string {
   return `/resume ${ONE_WORD.test(id) ? id : `"${id}"`}${json ? " --json" : ""}`;
 }
 
+/** The command that deletes the saved chat of this name, and no other one. */
+export function deleteLine(id: string): string {
+  return `/delete ${ONE_WORD.test(id) ? id : `"${id}"`} confirm`;
+}
+
 /** What stands behind a command, without the `--json` before or after it. */
 export function behindCommand(line: string): string {
   return line

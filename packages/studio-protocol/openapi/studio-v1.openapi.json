@@ -7646,6 +7646,57 @@
         }
       }
     },
+    "/studio/v1/dev/reload/wait": {
+      "post": {
+        "operationId": "letRunsFinish",
+        "summary": "After a save, lets the runs that are going finish: the changed code is loaded when they have ended, not after the ten seconds they had. For this one restart; new runs wait for the changed code too. It takes no body.",
+        "tags": [
+          "Server"
+        ],
+        "responses": {
+          "200": {
+            "description": "How many runs the changed code waits for.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioReloadWaits"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No valid token: open Studio from the link omega dev printed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Host or Origin is not this local server or an allowed origin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No run is about to be stopped for changed code; always under omega serve, which watches no files.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudioErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/studio/v1/runs/{runId}/drift": {
       "get": {
         "operationId": "getRunDrift",
@@ -9634,7 +9685,7 @@
     "/studio/v1/runs/{runId}/totals": {
       "get": {
         "operationId": "getRunTotals",
-        "summary": "The run line's numbers, derived from what Studio recorded: wall time split into agent time, time a person took and idle time (they add up exactly); model and tool calls; tokens reported; cost over the priced calls, with the models left unpriced and why; and the step rows they add up from.",
+        "summary": "The run line's numbers, derived from what Studio recorded: wall time split into agent time, time a person took and idle time (they add up exactly); model and tool calls; tokens reported; cost over the priced calls, with the models left unpriced and why; and the step rows they add up from. What agents that the run asked used in runs of their own is in `asked` alone.",
         "tags": [
           "Runs"
         ],
@@ -23216,6 +23267,26 @@
               "replay",
               "copy"
             ]
+          },
+          "chat": {
+            "type": "object",
+            "properties": {
+              "turn": {
+                "type": "string",
+                "minLength": 1
+              },
+              "after": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "turn",
+              "after"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -27195,6 +27266,19 @@
           "state",
           "logs",
           "url"
+        ],
+        "additionalProperties": false
+      },
+      "StudioReloadWaits": {
+        "type": "object",
+        "properties": {
+          "runs": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "runs"
         ],
         "additionalProperties": false
       },
@@ -31583,6 +31667,44 @@
           }
         }
       },
+      "StudioAskedTotals": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runs",
+          "modelCalls",
+          "toolCalls",
+          "byModel",
+          "tokens",
+          "cost"
+        ],
+        "properties": {
+          "runs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "modelCalls": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "toolCalls": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "byModel": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StudioModelTotals"
+            }
+          },
+          "tokens": {
+            "$ref": "#/components/schemas/StudioTokenTotals"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/StudioCostTotals"
+          }
+        }
+      },
       "StudioRunTotals": {
         "type": "object",
         "additionalProperties": false,
@@ -31674,6 +31796,9 @@
           "cost": {
             "$ref": "#/components/schemas/StudioCostTotals"
           },
+          "asked": {
+            "$ref": "#/components/schemas/StudioAskedTotals"
+          },
           "steps": {
             "type": "array",
             "items": {
@@ -31739,6 +31864,9 @@
           },
           "cost": {
             "$ref": "#/components/schemas/StudioCostTotals"
+          },
+          "asked": {
+            "$ref": "#/components/schemas/StudioAskedTotals"
           }
         }
       },
@@ -33573,6 +33701,10 @@
               },
               "outputTruncation": {
                 "$ref": "#/components/schemas/StudioChatOutputTruncation"
+              },
+              "noProgress": {
+                "type": "string",
+                "minLength": 1
               },
               "steers": {
                 "type": "array",

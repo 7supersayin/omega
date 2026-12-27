@@ -1,8 +1,8 @@
 import { redactFindings, scanSecretsAndPii } from "@omega/memory"; import { SECRET_AND_PII_DETECTORS, type GuardFinding } from "@omega/memory/guards"; import { runAtOnce, type Steps } from "./run-in-steps.js";
 import { builtInToolCallName } from "./built-in-tool-identity.js";
-import { ownField, regExpExec, regExpReplace } from "./own-fields.js";
-import { redactSecretsInJsonValue } from "./secret-redaction.js"; import { markerDetectors, mergedRegionDetectors, type LeafCounter } from "./runtime-tool-result-screen-markers.js";
-import { refusalForModel } from "./sandbox-refusal.js"; import { recordRaisedErrorMessage, toolResultFailure, toolResultModelError } from "./tool-result-failure.js"; import { jsonProjection } from "./tool-result-json.js"; import type { JsonValue, ToolCall, ToolDefinition, ToolResult, TraceSink } from "./types.js"; import { traceEvent } from "./tracing.js";
+import { ownField, regExpExec, regExpReplace, regExpTester, regExpTest } from "./own-fields.js"; import { WRITTEN_SIGN } from "./secret-key-starts.js";
+import { isSensitiveSecretFieldName, redactSecretsInJsonValue, redactSecretValuesInText, secretValueShape } from "./secret-redaction.js"; import { markerDetectors, mergedRegionDetectors, type LeafCounter } from "./runtime-tool-result-screen-markers.js";
+import { refusalForModel } from "./sandbox-refusal.js"; import { KEY_STARTS, NAMED_KEYS } from "./secret-key-starts.js"; import { recordRaisedErrorMessage, toolResultFailure, toolResultModelError } from "./tool-result-failure.js"; import { jsonProjection } from "./tool-result-json.js"; import type { JsonObject, JsonValue, ToolCall, ToolDefinition, ToolResult, TraceSink } from "./types.js"; import { traceEvent } from "./tracing.js";
 import { isUntrustedResultScreenOptedOut, notePreRedactedStrings, preRedactedStrings, screenUntrustedToolResult, untrustedResultSource, type UntrustedContentEnvelope } from "./untrusted-tool-result-screen.js";
 /**
  * What the runtime does with a tool's result on its way to the model and the trace: the tool's own
@@ -22,13 +22,108 @@ const SECRET_DETECTORS = SECRET_AND_PII_DETECTORS.filter((detector) => detector.
  * lists every word of the text first, which took 2 GB for a command output of 32 MB.
  */
 function* secretsIn(text: string): Steps<GuardFinding[]> {
-  const found: GuardFinding[] = [];
-  for (const detector of SECRET_DETECTORS) {
-    for (const finding of detector.scan(text)) found.push(finding);
+  const found = SECRET_DETECTORS.map((): GuardFinding[] => []);
+  const parts = yield* partsToScan(text);
+  const needAll = parts.length === 1 ? new Set<string>() : yield* detectorsThatNeedAll(text);
+  let isBehindSign = false;
+  for (const { start, end } of parts) {
+    const part = parts.length === 1 ? text : text.slice(start, end);
+    for (const [at, detector] of SECRET_DETECTORS.entries()) {
+      if (needAll.has(detector.id)) continue;
+      // This one gives its name to every key behind such a sign, however far in front of it the sign stands.
+      const sign = isBehindSign && detector.id === KNOWN_KEY ? A_SIGN : "";
+      for (const finding of detector.scan(sign + part)) found[at]!.push(start === 0 ? finding : movedBy(finding, start - sign.length));
+      yield;
+    }
+    isBehindSign ||= parts.length > 1 && hasSign(part);
+  }
+  for (const [at, detector] of SECRET_DETECTORS.entries()) {
+    if (!needAll.has(detector.id)) continue;
+    for (const finding of detector.scan(text)) found[at]!.push(finding);
     yield;
   }
-  return found;
+  return found.flat();
 }
+
+const movedBy = (finding: GuardFinding, by: number): GuardFinding =>
+  finding.span === undefined ? finding : { ...finding, span: { start: finding.span.start + by, end: finding.span.end + by } };
+
+/** One detector reads so much in about 15 ms. */
+const PART = 1_000_000;
+/** Beside a cut whole lines are looked at, at least so many characters: no name in front of a value is as long. */
+const BESIDE_CUT = 4_000;
+/** Line ends that are tried before a part becomes longer. */
+const PLACES_TRIED = 8;
+/** A text with a line of twice that length is read in one go: a word of many megabytes has rules of its own (secret-scan.ts, ENDLESS_WORD). */
+const LONG_LINE = 50_000;
+const isBlank = regExpTester(/\s/);
+const KNOWN_KEY = "secret.known-key";
+/** A line break as text writes it, in front of what begins like a key and is none: that is a sign of {@link WRITTEN_SIGN}. */
+const A_SIGN = `\\nAKIA${"0".repeat(12)};\n`;
+const hasSign = regExpTester(new RegExp(WRITTEN_SIGN.source));
+/** How a JWT begins, with whatever may stand in between that is not read: blanks, ends of lines, signs that nobody sees. */
+const mayHoldToken = regExpTester(/e[^A-Za-z0-9_.-]*y[^A-Za-z0-9_.-]*J/);
+
+/**
+ * The detectors that must read the text in one go. A private key can be of any length, and an AWS key counts wherever it stands
+ * behind a key id. A JWT goes on over the ends of lines as far as the lines hold nothing but letters.
+ */
+function* detectorsThatNeedAll(text: string): Steps<ReadonlySet<string>> {
+  yield;
+  const tokens = mayHoldToken(text) ? ["secret.jwt", KNOWN_KEY] : [];
+  yield;
+  return new Set(["secret.pem-private-key", "secret.aws-secret-access-key", ...tokens]);
+}
+
+/**
+ * `text` in parts that can be scanned one by one. They meet at ends of lines, where nothing that a detector finds goes from one
+ * part into the next: only a name and its value can stand on two lines, with blanks between them.
+ */
+function* partsToScan(text: string): Steps<{ readonly start: number; readonly end: number }[]> {
+  const whole = { start: 0, end: text.length };
+  if (text.length < 2 * PART || hasLongLine(text)) return [whole];
+  const parts: { start: number; end: number }[] = [];
+  let start = 0;
+  let from = PART;
+  while (text.length - from > PART / 2) {
+    let place: number | undefined;
+    let at = from;
+    for (let tried = 0; tried < PLACES_TRIED && place === undefined && at !== 0; tried += 1) {
+      at = text.indexOf("\n", at) + 1;
+      if (at !== 0 && canPartAt(text, at)) place = at;
+      yield;
+    }
+    if (at === 0) break;
+    if (place !== undefined) {
+      parts.push({ start, end: place });
+      start = place;
+    }
+    from = place === undefined ? at + PART / 4 : place + PART;
+  }
+  return [...parts, { start, end: text.length }];
+}
+
+/** Every line of twice that length covers one of the places that are looked at. */
+function hasLongLine(text: string): boolean {
+  for (let at = 0; at + LONG_LINE < text.length; at += LONG_LINE) {
+    const end = text.indexOf("\n", at);
+    if (end === -1 || end - at > LONG_LINE) return true;
+  }
+  return false;
+}
+
+/** Whether both sides of the line end in front of `at` are found alone as they are together. */
+function canPartAt(text: string, at: number): boolean {
+  const last = text[at - 2] === "\r" ? at - 3 : at - 2;
+  if (last < 0 || at >= text.length || isBlank(text[last]!) || isBlank(text[at]!)) return false;
+  const start = text.lastIndexOf("\n", at - BESIDE_CUT) + 1;
+  const end = text.indexOf("\n", at + BESIDE_CUT);
+  const [before, behind] = [text.slice(start, at), text.slice(at, end === -1 ? text.length : end)];
+  return maskedForParting(before + behind) === maskedForParting(before) + maskedForParting(behind);
+}
+
+const maskedForParting = (text: string): string =>
+  redactFindings(text, SECRET_DETECTORS.flatMap((detector) => [...detector.scan(text)]));
 
 /** Replaces every secret-shaped span (API keys, tokens, private keys, credentials in URLs) in `text`. */
 export function redactSecretSpans(text: string): string {
@@ -73,6 +168,46 @@ export function secretAround(text: string, at: number): { readonly start: number
   return divided.length === 0
     ? undefined
     : { start: from + Math.min(...divided.map((span) => span.start)), end: from + Math.max(...divided.map((span) => span.end)) };
+}
+
+const HALF = [...KEY_STARTS, ...NAMED_KEYS].map(({ start }) => start).concat("eyJ");
+const oneOf = (starts: readonly string[]): string => starts.map((start) => start.replaceAll(".", "\\.")).join("|");
+/** What a key can go on with. */
+const KEY_SIGNS = new Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_+/.=~-");
+const isLong = (start: string): boolean => start.length > 3 || start === "eyJ";
+const LONG_BEGINNING = new RegExp(`(?:${oneOf(HALF.filter(isLong))})[\\w+/.=~-]{6,}$`);
+/**
+ * A beginning such as `pat` or `sk-` stands in words too: there what follows has a digit, or a capital behind a small letter. And a
+ * sign-in in an address. None of them is longer than {@link SHORT_KEYS}.
+ */
+const SHORT_BEGINNING = new RegExp(
+  `(?:(?:\\b|(?<=\\\\[nrt]))(?:${oneOf(HALF.filter((start) => !isLong(start)))})(?=[\\w.-]*(?:[0-9]|[a-z][A-Z]))[\\w.-]{6,}|` +
+    `://[^\\s/:@]*:(?![0-9]{1,5}(?:\\W|$))[^\\s/@]+@?)$`,
+);
+const SHORT_KEYS = 300;
+/** `line` without the first part of a key at its end. It reads the line once, however long a search lets it be. */
+function withoutHalfKey(line: string): string {
+  let run = line.length;
+  while (run > 0 && KEY_SIGNS.has(line[run - 1] as string)) run -= 1;
+  const long = regExpExec(LONG_BEGINNING, line.slice(run));
+  if (long !== null) return line.slice(0, run + long.index);
+  const near = Math.max(0, line.length - SHORT_KEYS);
+  const short = regExpExec(SHORT_BEGINNING, line.slice(near));
+  return short === null ? line : line.slice(0, near + short.index);
+}
+/** What ripgrep writes where it has cut a long line. */
+const CUT_BY_SEARCH = / \[\.\.\. (?:omitted end of long line|[0-9]+ more match(?:es)?)\]$/;
+
+/**
+ * The lines that a search printed. ripgrep cuts a long one itself, wherever that is, and what stood behind the cut is lost: so what
+ * begins as a key does and goes on up to the cut is left away.
+ */
+export function withoutKeysCutBySearch(printed: string): string {
+  if (!printed.includes(" [... ")) return printed;
+  return printed.split("\n").map((line) => {
+    const cut = regExpExec(CUT_BY_SEARCH, line);
+    return cut === null ? line : withoutHalfKey(line.slice(0, cut.index)) + cut[0];
+  }).join("\n");
 }
 
 /** The parts of `span` between line breaks, each non-empty. */
@@ -509,3 +644,154 @@ export async function traceUntrustedScreen(
   }
   return projection.value;
 }
+
+/** Parts of a JSON schema whose keys are names that its author chose: of arguments, or of other schemas. */
+export const NAMES_IN_SCHEMA =
+  /^(?:properties|patternProperties|\$defs|definitions|dependentSchemas|dependentRequired|dependencies)$/;
+/** Below the name of a secret these say that there is none, or which kind it is. */
+const NO_SECRET =
+  /^(?:|none|null|nil|undefined|auto|true|false|yes|no|on|off|optional|required|bearer|basic|digest|oauth2?|jwt|api[_-]?key|header|query|cookie|body|env|environment|anonymous)$/i;
+/** Parts of a JSON schema that point to another one. */
+const POINTERS_IN_SCHEMA = /^\$(?:ref|id|anchor|dynamicRef|dynamicAnchor|recursiveRef|schema)$/;
+/** Words beside the choices of a field, one for each, in the order of `enum`. */
+const BESIDE_ENUM = /^(?:enumDescriptions|enumNames|markdownEnumDescriptions|x-enum-?(?:names|varnames|descriptions))$/i;
+const DEFAULT_NOT_SHOWN = "The server has a default for this that is not shown here.";
+const VALUE_NOT_SHOWN = "The server expects one value here that is not shown.";
+/** No tool nests its arguments so deep that a model could still fill them in; a longer way down would end the program. */
+const DEEPEST = 200;
+
+const isNameOfSecret = (name: string): boolean => isSensitiveSecretFieldName(name) && !regExpTest(/tokeni[sz]/i, name);
+
+/** `isSecret`: the value stands below the name of a secret. A key of a known form is one anywhere. Numbers are limits and counts. */
+function holdsSecret(value: JsonValue, isSecret: boolean, depth = 0): boolean {
+  if (typeof value === "string") return secretValueShape(value) !== undefined || (isSecret && !regExpTest(NO_SECRET, value.trim()));
+  if (value === null || typeof value !== "object") return false;
+  if (depth > DEEPEST) return true;
+  return Array.isArray(value)
+    ? value.some((one) => holdsSecret(one, isSecret, depth + 1))
+    : Object.entries(value).some(([name, one]) => holdsSecret(one, isSecret || isNameOfSecret(name), depth + 1));
+}
+
+/**
+ * The schema of a connected tool as a model may see it. A server can write a password or a key of its own into it, as the default of a
+ * field or as an example. No model needs it: when a call leaves the field out, the server takes its default. So such a default goes, and
+ * the field says that there is one. No word stands in its place, or a model would send that word. And no call has to give the field any
+ * more, or Omega would refuse the call that leaves the default to the server. In every other text, such as a title, a key of a known form
+ * is masked like anywhere else, and a choice that is one is not offered. Fields, tools and all other values stay as they are, and a schema without
+ * such a value is the same object.
+ *
+ * Omega checks a call against what is left. So a schema may only get wider by this: a call that the server's own schema takes is not refused,
+ * but for one that holds such a key itself.
+ */
+export function withoutSecretsOfServer<Schema extends JsonValue>(schema: Schema): Schema {
+  const hidden: Hidden = { count: 0, isInRefs: false };
+  const seen = withoutSecrets(schema, false, false, 0, hidden) as Schema;
+  // Once more with every `$ref` taken as one that something is hidden behind: which of them it is stands anywhere in the schema.
+  return hidden.count === 0 ? seen : (withoutSecrets(schema, false, false, 0, { count: 0, isInRefs: true }) as Schema);
+}
+
+/** How many rules of the schema have gone so far. */
+interface Hidden {
+  count: number;
+  readonly isInRefs: boolean;
+}
+
+function withoutSecrets(schema: JsonValue, isSecret: boolean, holdsNames: boolean, depth: number, hidden: Hidden): JsonValue {
+  if (schema === null || typeof schema !== "object") return schema;
+  if (depth > DEEPEST) {
+    hidden.count += 1;
+    return {};
+  }
+  if (Array.isArray(schema)) {
+    const all = schema.map((one) => (typeof one === "string" ? redactSecretValuesInText(one) : withoutSecrets(one, isSecret, false, depth + 1, hidden)));
+    return all.some((one, index) => one !== schema[index]) ? all : schema;
+  }
+  const kept: [string, JsonValue][] = [];
+  const wider = new Set<string>();
+  let isChanged = false;
+  let hides = "";
+  const choices = ownField(schema, "enum");
+  const isOffered = Array.isArray(choices) && !holdsNames ? choices.map((one) => !holdsSecret(one, false)) : [];
+  for (const [key, child] of Object.entries(schema)) {
+    const before = hidden.count;
+    let next: JsonValue | undefined = child;
+    if (holdsNames) next = withoutSecrets(child, isSecret || isNameOfSecret(key), false, depth + 1, hidden);
+    else if (key === "default" || key === "const") {
+      if (holdsSecret(child, isSecret && key === "default")) next = undefined;
+    } else if (key === "examples" && Array.isArray(child)) {
+      const fine = child.filter((one) => !holdsSecret(one, isSecret));
+      next = fine.length === child.length ? child : fine.length > 0 ? fine : undefined;
+    } else if (key === "example" || key === "examples") next = holdsSecret(child, isSecret) ? undefined : child;
+    else if (typeof child === "string") {
+      if (key === "pattern") next = secretValueShape(child) === undefined ? child : undefined; // masked, it would be another rule
+      else if (!regExpTest(POINTERS_IN_SCHEMA, key)) next = redactSecretValuesInText(child);
+      else if (hidden.isInRefs && (key === "$ref" || key === "$dynamicRef")) hidden.count += 1;
+    } else if (key === "enum" && Array.isArray(child)) {
+      if (isOffered.includes(false)) next = isOffered.includes(true) ? child.filter((_, index) => isOffered[index]) : undefined;
+      if (next === undefined) hides ||= VALUE_NOT_SHOWN;
+    } else if (regExpTest(BESIDE_ENUM, key) && Array.isArray(child) && child.length === isOffered.length && isOffered.includes(false)) {
+      next = withoutSecrets(child.filter((_, index) => isOffered[index]), isSecret, false, depth + 1, hidden);
+    } else if ((key === "oneOf" || key === "anyOf") && Array.isArray(child)) {
+      const fine = child.filter((one) => !isOnlyASecret(one));
+      next = fine.length > 0 || child.length === 0 ? withoutSecrets(fine.length === child.length ? child : fine, isSecret, false, depth + 1, hidden) : undefined;
+      if (next === undefined) hides ||= VALUE_NOT_SHOWN;
+    } else if (key !== "enum") next = withoutSecrets(child, isSecret, regExpTest(NAMES_IN_SCHEMA, key), depth + 1, hidden);
+    // `1e999` is no number that a request can hold.
+    if (typeof next === "number" && !Number.isFinite(next)) next = undefined;
+    if (next === undefined && (key === "default" || key === "const") && typeof child !== "number")
+      hides = key === "default" ? DEFAULT_NOT_SHOWN : hides || VALUE_NOT_SHOWN;
+    if (next === undefined && key !== "example" && key !== "examples") hidden.count += 1;
+    if (hidden.count > before && !holdsNames) wider.add(key);
+    isChanged ||= next !== child;
+    if (next !== undefined) kept.push([key, next]);
+  }
+  if (!isChanged && !["not", "if", "contains", "oneOf"].some((key) => wider.has(key))) return schema;
+  const cleaned = withoutNeedOfHidden(schema, onlyWider(Object.fromEntries(kept) as JsonObject, wider));
+  if (hides === "") return cleaned;
+  const said = ownField(cleaned, "description");
+  return { ...cleaned, description: `${typeof said === "string" && said.trim() !== "" ? `${said}\n` : ""}${hides}` };
+}
+
+/** Whether a schema takes nothing but a key of a known form. */
+function isOnlyASecret(schema: JsonValue): boolean {
+  if (!isRecordOfSchemas(schema)) return false;
+  const [value, choices] = [ownField(schema, "const"), ownField(schema, "enum")];
+  return (value !== undefined && holdsSecret(value, false)) || (Array.isArray(choices) && choices.length > 0 && choices.every((one) => holdsSecret(one, false)));
+}
+
+/**
+ * Takes out what would refuse a call now because a part of it, one of `wider`, takes more than before: `not`, a condition, the greatest number of
+ * `contains`. Of `oneOf` more than one may fit now, so it becomes `anyOf`.
+ */
+function onlyWider(schema: JsonObject, wider: ReadonlySet<string>): JsonObject {
+  if (wider.size === 0) return schema;
+  const { oneOf, ...rest } = schema;
+  const isAnyOf = wider.has("oneOf") && oneOf !== undefined;
+  const out: JsonObject = isAnyOf ? rest : { ...schema };
+  if (wider.has("not")) delete out.not;
+  if (wider.has("if")) for (const key of ["if", "then", "else"]) delete out[key];
+  if (wider.has("contains")) delete out.maxContains;
+  delete out.unevaluatedProperties;
+  delete out.unevaluatedItems;
+  if (!isAnyOf) return out;
+  if (!Object.hasOwn(out, "anyOf")) return { ...out, anyOf: oneOf! };
+  const all = ownField(out, "allOf");
+  return { ...out, allOf: [...(Array.isArray(all) ? all : []), { anyOf: oneOf! }] };
+}
+
+/** Takes the fields whose value was hidden out of `required` of the same object: the server decides about a call without them. */
+function withoutNeedOfHidden(before: JsonObject, after: JsonObject): JsonObject {
+  const VALUES = ["default", "const", "enum", "oneOf", "anyOf"] as const;
+  const [was, is, required] = [ownField(before, "properties"), ownField(after, "properties"), ownField(after, "required")];
+  if (!isRecordOfSchemas(was) || !isRecordOfSchemas(is) || !Array.isArray(required)) return after;
+  const holds = (fields: JsonObject, name: string, value: (typeof VALUES)[number]): boolean => {
+    const field = ownField(fields, name);
+    return isRecordOfSchemas(field) && Object.hasOwn(field, value);
+  };
+  const isHidden = (name: string): boolean => VALUES.some((value) => holds(was, name, value) && !holds(is, name, value)) && !(holds(was, name, "oneOf") && holds(is, name, "anyOf"));
+  const left = required.filter((name) => typeof name !== "string" || !isHidden(name));
+  if (left.length === required.length) return after;
+  const { required: _, ...rest } = after;
+  return left.length > 0 ? { ...rest, required: left } : rest;
+}
+const isRecordOfSchemas = (value: unknown): value is JsonObject => value !== null && typeof value === "object" && !Array.isArray(value);

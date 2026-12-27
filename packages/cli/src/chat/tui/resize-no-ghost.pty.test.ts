@@ -168,7 +168,7 @@ describe("live terminal resize across 64 columns", () => {
         await new Promise((r) => setTimeout(r, 250));
       }
       const screen = viewportText(terminal);
-      expect(screen).toMatch(/^Omega in \S/mu);
+      expect(screen).toMatch(/^ *Omega in \S/mu);
       expect(rows.filter((row) => !screen.includes(row)), `missing from the screen:\n${screen}`).toEqual([]);
       expect(screen.match(/What should we do\?/g)).toHaveLength(1);
       expect(stdout.written).not.toContain("\x1b[3J");

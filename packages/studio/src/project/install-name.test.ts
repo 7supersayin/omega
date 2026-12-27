@@ -27,7 +27,7 @@ describe("an entry that imports a package its project does not have", () => {
   it("the core can also be linked in a checkout", () => {
     expect(hintFor("@omega/core")).toBe(
       'Install it (for example `pnpm add "@omega/core@npm:@future-agi/omega-core@^1"` or `npm install "@omega/core@npm:@future-agi/omega-core@^1"`), ' +
-        "or in an Omega source checkout scaffold with `omega init` (or link `@omega/core` to the checkout's `packages/core`), then restart omega dev.",
+        "or in an Omega source checkout scaffold with `omega init` (or link `@omega/core` to the checkout's `packages/core`), then save the file again or restart omega dev.",
     );
   });
 
@@ -36,7 +36,7 @@ describe("an entry that imports a package its project does not have", () => {
     (pkg) => {
       expect(installName(pkg)).toBeUndefined();
       expect(hintFor(pkg)).toBe(
-        `Omega does not publish ${pkg}, and a package that npm has under this name is not Omega's. Correct the import, then restart omega dev.`,
+        `Omega does not publish ${pkg}, and a package that npm has under this name is not Omega's. Correct the import, then save the file or restart omega dev.`,
       );
     },
   );
@@ -53,7 +53,7 @@ describe("an entry that imports a package its project does not have", () => {
 
   it("any other package keeps its own name", () => {
     expect(hintFor("zod")).toBe(
-      "Install it (for example `pnpm add zod` or `npm install zod`), then restart omega dev.",
+      "Install it (for example `pnpm add zod` or `npm install zod`), then save the file again or restart omega dev.",
     );
   });
 });

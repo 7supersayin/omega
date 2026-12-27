@@ -1043,10 +1043,10 @@ export async function resolveConnectBackend(
       ok: true,
       provider: withRouteIdentity(built, {
         ...resolved.route,
-        limits: localServerLimits(meetLimits(
+        limits: localServerLimits(withShippedModelLimits(meetLimits(
           meetLimits(liveLimits, resolved.route.limits),
           (explicitModel === undefined || options.chosenByOmega === true) && credential.authMode !== "oauth" ? defaultModelLimits(vendor, model) : {}
-        ), credential)
+        ), providerId, model) ?? {}, credential)
       }, undefined, authMethod) // an OAuth route is plan-billed: omega chat gives its turns no USD figure
     };
   };
@@ -1808,7 +1808,7 @@ function buildProvider(
         model,
         baseUrl: normalizeOpenAIBaseUrl(customOpenAiBaseUrl),
         apiKey: credential.secret.reveal(),
-        env: effectiveEnv,
+        env: effectiveEnv, ...toolPictures(model, effectiveEnv),
         ...(openAiApiRefusesTemperature(model) ? { supportsTemperature: false } : {}),
         ...(options.totalTimeoutMs !== undefined ? { totalTimeoutMs: options.totalTimeoutMs } : {}),
       ...(options.firstByteTimeoutMs !== undefined ? { firstByteTimeoutMs: options.firstByteTimeoutMs } : {}),
@@ -1954,7 +1954,7 @@ import { RenewedSignIn, type SignInPlace } from "./renewed-sign-in.js";
 import { resolveGatewayAuthPath } from "../gateway-auth-store.js";
 import { keyGoesToOtherServer } from "./own-address.js";
 import { otherServerFor } from "./other-server.js";
-import { savedKeyRefusal } from "./saved-key-address.js";
+import { savedKeyRefusal } from "./saved-key-address.js"; import { toolPictures } from "./tool-pictures.js";
 
 type OAuthTokenManager = ReturnType<typeof createOAuthTokenManager>;
 
@@ -2073,3 +2073,5 @@ function endedRecord(store: OmegaConnectStore, vendor: ConnectVendor, credential
     held: async () => !isReplaced && (await held()),
   };
 }
+// Imported last (imports are hoisted) so the lines above keep the numbers the docs cite.
+import { withShippedModelLimits } from "@omega/core";

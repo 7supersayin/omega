@@ -173,7 +173,7 @@ function foldReply(
       toolCalls: withCollects(toolCalls(streamed.calls, results), openFinishes, askSettlements(events), output === undefined ? secrets : undefined),
       // The run preset the reply ran with (W12); a reply of the agent as written has none.
       ...(view.preset === undefined ? {} : { preset: view.preset }),
-      ...outputTruncationOf(step)
+      ...outputTruncationOf(step), ...noProgressOf(step)
     }
   };
 }
@@ -335,6 +335,14 @@ function outputTruncationOf(step: AgentWorkflowStepResult | undefined): { output
   const output = step?.output;
   const marker = isObject(output) && Object.hasOwn(output, "outputTruncation") ? studioOutputTruncationOf(output.outputTruncation) : undefined;
   return marker === undefined ? {} : { outputTruncation: marker };
+}
+
+/** Why the agent of this step was stopped for going in circles, as the runtime wrote it into the stored output. */
+function noProgressOf(step: AgentWorkflowStepResult | undefined): { noProgress?: string } {
+  const output = step?.output;
+  const stop = isObject(output) && Object.hasOwn(output, "noProgress") ? output.noProgress : undefined;
+  const message = isObject(stop) && Object.hasOwn(stop, "message") ? stop.message : undefined;
+  return typeof message === "string" && message !== "" ? { noProgress: message } : {};
 }
 
 function errorOf(view: StudioRunView, step: AgentWorkflowStepResult | undefined): string | null {

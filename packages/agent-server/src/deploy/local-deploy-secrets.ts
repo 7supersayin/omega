@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
 import path from "node:path";
 import { isEnvironmentName } from "./environment-name.js";
-import { checkDirectory, insideProject, localDeployKeyFile, ownedByMe, quoted } from "./local-revision-mac.js";
+import { checkDirectory, homeRights, insideProject, localDeployKeyFile, ownedByMe, quoted } from "./local-revision-mac.js";
 
 /** The deployment whose kept secret values are read or written: its project folder, resource prefix and name, and the environment that names the Omega home. */
 export interface LocalDeploySecretsOptions {
@@ -50,7 +50,7 @@ function checkDirectories(where: Location, create: boolean): boolean {
       const stat = lstatSync(directory);
       if (!stat.isDirectory() || stat.isSymbolicLink()) throw new LocalDeploySecretsRefused(where.file, `${directory} is not a directory or is a symbolic link`);
       checkDirectory(directory, where.file, (reason) => new LocalDeploySecretsRefused(where.file, reason),
-        create ? "tighten" : directory === where.home ? "allow-readable" : "require");
+        directory === where.home && homeRights(directory) === "leave" ? "leave" : create ? "tighten" : directory === where.home ? "allow-readable" : "require");
     } catch (error) {
       if (error instanceof LocalDeploySecretsRefused) throw error;
       if (!create && missing(error)) return false;

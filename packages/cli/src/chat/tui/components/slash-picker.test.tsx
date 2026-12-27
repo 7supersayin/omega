@@ -1,3 +1,4 @@
+import { messageBoxText } from "../message-box.test-helper.js";
 import { useState, type ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "ink-testing-library";
@@ -6,16 +7,16 @@ import {
   SLASH_MENU_RECENT_MAX,
   SlashMenu,
   filterSlashEntries,
-  highlightMatches,
   slashMenuAction,
   type SlashMenuEntry,
 } from "./SlashMenu.js";
+import { highlightMatches } from "./found-words.js";
 import { defaultTuiTheme, plainTuiTheme } from "../theme.js";
 import { allSlashCommandEntries, unlistedSlashTokens } from "../slash.js";
 // Loaded here, because the command list loads them on first use and a test's time limit should not cover that.
 import "../../command-palette.js";
 import "../../external-platform-surface.js";
-import { resolveSlashMenuEnter } from "../slash-menu-enter.js";
+import { resolveSlashMenuEnter, SLASH_WAITS_FOR_WORDS } from "../slash-menu-enter.js";
 import { SLASH_NAMES_THAT_RAN_ANOTHER } from "../slash-newer-commands.js";
 import { slashRecency } from "../slash-fuzzy.js";
 import { slashMenuOffers, slashMenuPlace } from "../slash-menu-words.js";
@@ -147,9 +148,9 @@ describe("Enter never swaps a command typed in full for another (live catalog)",
       const ranItself =
         outcome.kind === "run" &&
         (outcome.text.toLowerCase() === token || top.name.toLowerCase() === token);
-      // A new name that used to run another command is filled in, never swapped: the next Enter runs it.
+      // A new name that used to run another command is filled in, never swapped: the next Enter runs it. So is one that is nothing without words.
       const filledIn =
-        SLASH_NAMES_THAT_RAN_ANOTHER.has(token) &&
+        (SLASH_NAMES_THAT_RAN_ANOTHER.has(token) || SLASH_WAITS_FOR_WORDS.has(token)) &&
         outcome.kind === "complete" &&
         outcome.name === token;
       if (!ranItself && !filledIn) offenders.push(`${token} → ${JSON.stringify(outcome)}`);
@@ -193,7 +194,7 @@ describe("SlashMenu rows — highlighted matches", () => {
       render(
         <SlashMenu theme={defaultTuiTheme} entries={entries} selected={0} columns={100} />,
       ).lastFrame() ?? "";
-    expect(plain(frame)).toContain("❯ model");
+    expect(plain(frame)).toContain("❯ /model");
   });
 
   it("a value row shows a long id whole, so ids that share a prefix stay apart", () => {
@@ -256,9 +257,7 @@ function Harness(props: HarnessProps) {
 
 /** The draft line inside the composer box. */
 function draftLine(frame: string | undefined): string {
-  const lines = plain(frame).split("\n");
-  const prompt = [...lines].reverse().find((line) => line.includes("❯ "));
-  return (prompt ?? "").replace(/^.*❯ /u, "").replace(/[▍│\s]+$/u, "");
+  return messageBoxText(frame ?? "");
 }
 
 describe("Composer slash picker — keys outrun frames", () => {
@@ -267,7 +266,7 @@ describe("Composer slash picker — keys outrun frames", () => {
     await settle();
     stdin.write("/mo\t");
     await vi.waitFor(() => expect(draftLine(lastFrame())).toBe("/model"));
-    expect(plain(lastFrame())).not.toContain("❯ help");
+    expect(plain(lastFrame())).not.toContain("❯ /help");
   });
 
   it("`/mo` + Enter in one chunk runs /model — Enter runs the highlighted command", async () => {
@@ -319,7 +318,7 @@ describe("Composer slash picker — what each key does", () => {
     );
     await settle();
     stdin.write("/ex");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ exit"));
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /exit"));
     stdin.write("\r");
     await vi.waitFor(() => expect(draftLine(lastFrame())).toBe("/exit"));
     expect(onSubmit).not.toHaveBeenCalled();
@@ -330,7 +329,7 @@ describe("Composer slash picker — what each key does", () => {
     const { stdin, lastFrame } = render(<Harness onSubmit={onSubmit} />);
     await settle();
     stdin.write("/backg");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ background"));
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /background"));
     stdin.write("\r");
     await vi.waitFor(() => expect(draftLine(lastFrame())).toBe("/background"));
     expect(onSubmit).not.toHaveBeenCalled();
@@ -341,14 +340,14 @@ describe("Composer slash picker — what each key does", () => {
     const { stdin, lastFrame } = render(<Harness onSubmit={onSubmit} history={["/status"]} />);
     await settle();
     stdin.write("/");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ status"));
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /status"));
     stdin.write("\t");
     await vi.waitFor(() => expect(draftLine(lastFrame())).toBe("/status"));
     expect(onSubmit).not.toHaveBeenCalled();
     stdin.write("\u0015");
     await vi.waitFor(() => expect(draftLine(lastFrame())).not.toContain("/status"));
     stdin.write("/");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ status"));
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /status"));
     stdin.write("\r");
     await vi.waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
     expect(onSubmit.mock.calls[0]![0]).toBe("/status");
@@ -359,7 +358,7 @@ describe("Composer slash picker — what each key does", () => {
     const { stdin, lastFrame } = render(<Harness onSubmit={onSubmit} />);
     await settle();
     stdin.write("/revi");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ review"));
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /review"));
     stdin.write("\r");
     await vi.waitFor(() => expect(draftLine(lastFrame())).toBe("/review"));
     expect(onSubmit).not.toHaveBeenCalled();
@@ -391,7 +390,7 @@ describe("Composer slash picker — what each key does", () => {
     const { stdin, lastFrame } = render(<Harness />);
     await settle();
     stdin.write("/stat");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ status"));
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /status"));
     expect(plain(lastFrame())).toContain("Enter chooses · Esc back");
     expect(plain(lastFrame())).not.toMatch(/⏎|⇥|1-9|esc dismiss/u);
   });
@@ -408,14 +407,14 @@ describe("Composer slash picker — what each key does", () => {
     await vi.waitFor(() => expect(draftLine(lastFrame()).replace(/[▍ ]/gu, "")).toBe("/mdo"));
   });
 
-  it("Esc closes the menu and keeps the text", async () => {
+  it("Esc closes the menu and takes the beginning of a name back", async () => {
     const { stdin, lastFrame } = render(<Harness />);
     await settle();
     stdin.write("/mo");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ model"));
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /model"));
     stdin.write(ESC);
-    await vi.waitFor(() => expect(plain(lastFrame())).not.toContain("❯ model"));
-    expect(draftLine(lastFrame())).toBe("/mo");
+    await vi.waitFor(() => expect(plain(lastFrame())).not.toContain("❯ /model"));
+    expect(draftLine(lastFrame())).toBe("");
   });
 });
 
@@ -493,8 +492,8 @@ describe("Composer slash picker — value completion", () => {
     const { stdin, lastFrame } = render(<Harness onSubmit={onSubmit} argumentNow={(command) => (command === "/effort" ? "medium" : undefined)} />);
     await settle();
     stdin.write("/effort ");
-    await vi.waitFor(() => expect(plain(lastFrame())).toMatch(/❯ medium .* · now/u));
-    expect(plain(lastFrame()).match(/· now/gu)).toHaveLength(1);
+    await vi.waitFor(() => expect(plain(lastFrame())).toMatch(/❯ medium .* now *$/mu));
+    expect(plain(lastFrame()).match(/ now *$/gmu)).toHaveLength(1);
     expect(plain(lastFrame())).toContain("Enter chooses · Esc back");
     stdin.write(DOWN);
     await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ high"));
@@ -582,23 +581,25 @@ describe("Composer slash picker — a bare / (live catalog)", () => {
     expect(entries.slice(0, 3).every((entry) => entry.recent === true)).toBe(true);
     const lines = plain(render(<SlashMenu theme={defaultTuiTheme} entries={entries} selected={0} columns={60} maxRows={14} />).lastFrame()).split("\n");
     expect(lines).toHaveLength(1 + 10);
-    expect(lines.filter((line) => /^ {4}help +See what you can do here *$/u.test(line)), lines.join("\n")).toHaveLength(1);
+    expect(lines.filter((line) => /^ *\/help +See what you can do here *$/u.test(line)), lines.join("\n")).toHaveLength(1);
   }, 30_000);
 
-  it("← and → move the cursor in the line, as they do everywhere, and change nothing in the list", async () => {
+  it("← and → turn the tabs of a bare /, All first, and come back to it", async () => {
     const catalog = await allSlashCommandEntries();
     const { stdin, lastFrame } = render(<Harness commandEntries={catalog} />);
     await settle();
     stdin.write("/");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ model"));
-    const list = (): string => plain(lastFrame()).split("\n").filter((line) => /^ {2}[❯ ] \w/u.test(line)).join("\n");
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /model"));
+    const list = (): string => plain(lastFrame()).split("\n").filter((line) => /^ *(?:❯ )?\/\w/u.test(line)).join("\n");
     const before = list();
     stdin.write(RIGHT);
     stdin.write(RIGHT);
-    await settle();
-    expect(list()).toBe(before);
+    await vi.waitFor(() => expect(list()).not.toBe(before));
+    stdin.write(LEFT);
+    stdin.write(LEFT);
+    await vi.waitFor(() => expect(list()).toBe(before));
     stdin.write("mo");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ mo"));
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /mo"));
     stdin.write(LEFT);
     await settle();
     stdin.write("d");
@@ -615,7 +616,7 @@ describe("Composer slash picker — recent use never arms a restart (live catalo
     );
     await settle();
     stdin.write("/co");
-    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ continue"));
+    await vi.waitFor(() => expect(plain(lastFrame())).toContain("❯ /continue"));
     stdin.write("\r");
     await vi.waitFor(() => expect(draftLine(lastFrame())).toBe("/continue"));
     expect(onSubmit).not.toHaveBeenCalled();

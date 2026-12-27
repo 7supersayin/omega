@@ -12,7 +12,7 @@ const npmTest = { named: '"npm test" with plain options, in shop', words: "npm t
 const lint = { named: "npm run lint", words: "npm run lint", narrow: "exactly as it was asked", later: true };
 
 function open(current?: PermissionLevel, editsAllowed = false, stand = [npmTest, lint], leftAlone?: string) {
-  const [onLevel, onCancel] = [vi.fn(), vi.fn()];
+  const [onLevel, onCancel, onText] = [vi.fn(), vi.fn(), vi.fn()];
   const onTakeBack = vi.fn((yes: (typeof stand)[number]) => {
     stand = stand.filter((other) => other !== yes);
     return `Your yes to ${yes.words} no longer counts.`;
@@ -27,6 +27,7 @@ function open(current?: PermissionLevel, editsAllowed = false, stand = [npmTest,
       yeses={() => stand}
       onTakeBack={onTakeBack}
       onCancel={onCancel}
+      onText={onText}
       leftAlone={leftAlone}
     />,
   );
@@ -35,7 +36,7 @@ function open(current?: PermissionLevel, editsAllowed = false, stand = [npmTest,
     view.stdin.write(key);
     await vi.waitFor(() => expect(frame()).toContain(shows));
   };
-  return { ...view, frame, press, onLevel, onTakeBack, onCancel };
+  return { ...view, frame, press, onLevel, onTakeBack, onCancel, onText };
 }
 
 describe("what Omega may do without asking", () => {
@@ -47,7 +48,7 @@ describe("what Omega may do without asking", () => {
 
   it("shows every level in plain words with the one of now marked; Enter there keeps it", async () => {
     const view = open("auto-edit");
-    expect(view.frame()).toMatch(/❯ \S[^\n]* · now/u);
+    expect(view.frame()).toMatch(/❯ \S[^\n]* now *$/mu);
     expect(view.frame()).not.toMatch(/auto-edit|default|full-access|posture/u);
     expect(view.frame().match(/Enter chooses · Esc back/gu)).toHaveLength(1);
     view.stdin.write(ENTER);
@@ -57,7 +58,7 @@ describe("what Omega may do without asking", () => {
 
   it("with a yes to all edits of this chat it does not say that it asks first, and Enter on that line takes the yes back", async () => {
     const view = open("default", true);
-    expect(view.frame()).not.toContain("· now");
+    expect(view.frame()).not.toMatch(/ now *$/mu);
     expect(view.frame()).toContain("Now: asks before commands, because you allowed all edits in this chat.");
     expect(view.frame()).toContain("❯ Asks first");
     view.stdin.write(ENTER);
@@ -73,17 +74,28 @@ describe("what Omega may do without asking", () => {
     expect(view.onLevel).toHaveBeenCalledTimes(1);
   });
 
-  it("full access is asked once more with No marked: Enter twice, a held Enter and a digit do not turn it on", async () => {
+  it("full access is asked once more with No marked: Enter twice and a held Enter do not turn it on", async () => {
     const view = open("plan");
     await view.press(DOWN, "❯ Rarely asks");
     view.stdin.write(`${ENTER}${ENTER}`);
     await vi.waitFor(() => expect(view.frame()).toContain("❯ No"));
-    view.stdin.write("2");
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(view.onLevel).not.toHaveBeenCalled();
     view.stdin.write(ENTER);
     await vi.waitFor(() => expect(view.onCancel).toHaveBeenCalledTimes(1));
     expect(view.onLevel).not.toHaveBeenCalled();
+  });
+
+  it("a digit at that question is the message, and an Enter behind it turns nothing on", async () => {
+    const view = open("plan");
+    await view.press(DOWN, "❯ Rarely asks");
+    await view.press(ENTER, "❯ No");
+    view.stdin.write("2");
+    view.stdin.write(ENTER);
+    await vi.waitFor(() => expect(view.onText).toHaveBeenCalledWith("2", false));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(view.onLevel).not.toHaveBeenCalled();
+    expect(view.onCancel).not.toHaveBeenCalled();
   });
 
   it("full access is turned on by its own line; Esc on the question goes back to the levels", async () => {
@@ -100,7 +112,6 @@ describe("what Omega may do without asking", () => {
 
   it("below the levels stands each yes in words; Enter takes one back at once, says so, and the next one is marked", async () => {
     const view = open("full-access");
-    view.stdin.write(`hello${ENTER}`); // typed text is not for this screen
     await view.press(DOWN, "❯ Take back your yes to npm test");
     expect(view.frame()).toContain("  Take back your yes to npm run lint, exactly as it was asked, in later chats too");
     expect(view.onCancel).not.toHaveBeenCalled();

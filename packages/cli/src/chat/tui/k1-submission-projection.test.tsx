@@ -1,3 +1,4 @@
+import { withoutFrame } from "./components/card-frame.test-helper.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Text } from "ink";
 import { ApprovalOverlay } from "./components/ApprovalOverlay.js";
@@ -37,7 +38,7 @@ describe("C26 repair origin paint custody", () => {
       const view = render(<ApprovalOverlay theme={defaultTuiTheme} request={raw} onDecide={onDecide}
         columns={columns} rows={rows} motion="off" />);
       await vi.waitFor(() => expect(view.lastFrame()).toContain("background lane bg-1 · Co\\u202eder asks."));
-      expect(view.lastFrame()?.replace(/\s+/gu, " ")).toContain("It holds characters that cannot be seen; they are shown here as codes.");
+      expect(withoutFrame(view.lastFrame() ?? "").replace(/\s+/gu, " ")).toContain("It holds characters that cannot be seen; they are shown here as codes.");
       expect(view.lastFrame()).not.toContain(String.fromCharCode(0x202e));
       expect(view.lastFrame()).toContain("chmod 777 fixture.txt");
       expect(raw.origin).toBe(origin); expect(raw.command).toBe("chmod 777 fixture.txt");

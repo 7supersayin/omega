@@ -3,9 +3,9 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "docs/public-docs/memory/scopes-and-tenancy.md": {
-      "packages/cli/src/chat/agent-runtime.ts:986": [{ "text": "}", "sha": "d10b36aa74a5" }],
+      "packages/cli/src/chat/agent-runtime.ts:987": [{ "text": "}", "sha": "d10b36aa74a5" }],
       "packages/cli/src/chat/chat-user-id.ts:69-106": [{ "text": "export function parseChatUserId(args: readonly string[]): ChatUserIdResolution {", "sha": "b9bc1fbd4d12" }],
-      "packages/cli/src/chat/memory-tools.ts:254-255": [{ "text": "scope: userId !== undefined ? \"user\" : \"workspace\",", "sha": "f1ab9982b240" }],
+      "packages/cli/src/chat/memory-tools.ts:256-257": [{ "text": "scope: userId !== undefined ? \"user\" : \"workspace\",", "sha": "f1ab9982b240" }],
       "packages/core/src/contexts.ts:242-254": [{ "text": "let recallError: string | undefined;", "sha": "d032d091b19e" }],
       "packages/core/src/durable-task.ts:1732-1746": [{ "text": "const leaseReview = evaluateSharedMemoryLease({", "sha": "6494cc3c5c23" }],
       "packages/core/src/durable-task.ts:216-230": [{ "text": "/** What a `memory_write` step writes and under which lease. */", "sha": "7fa6433ff86a" }],
@@ -54,7 +54,7 @@
       "packages/memory/src/stores/memory.ts:10388-10415": [{ "text": "if (Array.isArray(object)) {", "sha": "9549fbd2dda2" }],
       "packages/memory/src/stores/memory.ts:10433-10438": [{ "text": "? undefined", "sha": "1cfb929fe6f2" }],
       "packages/memory/src/stores/memory.ts:10591-10636": [{ "text": "...(block.metadata !== undefined ? { metadata: block.metadata } : {})", "sha": "cc7087627759" }],
-      "packages/memory/src/stores/memory.ts:10773-10779": [{ "text": "if (explicitExact?.[2] !== undefined) {", "sha": "4f04ad154b71" }],
+      "packages/memory/src/stores/memory.ts:10773-10779": [{ "text": "if (explicitExact?.[2] !== undefined) {", "sha": "1f6e191e1dbf" }],
       "packages/memory/src/stores/memory.ts:11940-11996": [{ "text": "", "sha": "4f3e4526dcfe" }],
       "packages/memory/src/stores/memory.ts:12150-12196": [{ "text": "): TemporalVisibility {", "sha": "99151d80bead" }],
       "packages/memory/src/stores/memory.ts:12213-12265": [{ "text": "// caller that adds an argument gains no reach across organizations. The tenant gate's list and audited delete pass their", "sha": "678c53f22922" }],

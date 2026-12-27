@@ -1,3 +1,4 @@
+import { stoppedSteps, STOPPED_LINE } from "../../../fixtures/agent-step-record.js";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -302,6 +303,12 @@ describe("Teams channel approvals", () => {
     expect(updated?.body.attachments?.[0]?.content.body[0]?.text).toBe("Approved by aad-two");
     expect(updated?.body.attachments?.[0]?.content.actions ?? []).toEqual([]);
     expect(JSON.stringify(f.seen)).not.toContain(f.password); expect(JSON.stringify(f.seen)).not.toContain(f.accessToken);
+  });
+
+  it("the reply after an approval says that the agent was stopped", async () => {
+    const f = await serve(); await f.start(); Object.assign(f.runs[0]!, { steps: stoppedSteps("Approved reply") });
+    await f.post(f.payload()); await f.settle();
+    expect(f.posts).toContainEqual(expect.objectContaining({ method: "POST", body: { type: "message", text: `Approved reply\n\n${STOPPED_LINE}`, replyToId: "root-one" } }));
   });
 
   it("Reject resumes with the rejection and the clicker's reason", async () => {

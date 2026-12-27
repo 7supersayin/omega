@@ -1,6 +1,6 @@
 import { resolveCustomTheme, resolveDesignerTheme } from "./themes.js";
 import { TUI_THEME_NAMES } from "./theme-catalog.js";
-
+import { TOKENS, USUAL_PAGE, type Half } from "./theme-tokens.js";
 export { TUI_THEME_NAMES, TUI_THEME_COUNT } from "./theme-catalog.js";
 
 /**
@@ -13,12 +13,10 @@ export { TUI_THEME_NAMES, TUI_THEME_COUNT } from "./theme-catalog.js";
  *     name chalk has, and those two are SGR 2 and SGR 1, never a colour.
  * Keep this the single source of color so every component reads as one designed product.
  *
- * House language — "forge": warm charcoal + copper. Dense, calm, not a toy. Distinct from the
- * default-ANSI cyan most terminal agents use, and from teal/violet "aurora" leftovers.
- * THREE deliberate accents form the hierarchy:
- *   • brand     = copper   — the product mark + the assistant's voice (the name at the start).
- *   • accent    = brass    — interactive / structural (tools, selection, society, headings).
- *   • highlight = ember    — special / signature (the Ω mark, forge, emphasis).
+ * House language: "Ink", quiet greys on a ground of its own. White, grey and bold carry the order; every colour has one meaning:
+ *   • accent    = a pale blue: what can be chosen or opened, such as a file.
+ *   • signature = periwinkle, out of the star: Omega itself and the one place where the keys are.
+ *   • success   = green, warn = amber, danger = red: how something went. Never decoration.
  * Hex degrades to the nearest ANSI on 16-color terminals; truecolor terminals get the exact tone.
  */
 export interface TuiTheme {
@@ -26,7 +24,7 @@ export interface TuiTheme {
   readonly brand: string;
   readonly accent: string;
   readonly accentBright: string;
-  /** The signature third accent (ember copper) — the Ω mark, forge, special emphasis. */
+  /** The signature second accent — the Ω mark, special emphasis. */
   readonly highlight: string;
   /** Body text. {@link TERMINAL_DEFAULT_FOREGROUND} in every shipped palette. */
   readonly text: string;
@@ -36,15 +34,37 @@ export interface TuiTheme {
   readonly warn: string;
   readonly danger: string;
   readonly border: string;
-  /** The colored card-edge glow (cards glow in copper instead of dull gray outlines). */
+  /** The colored card-edge glow, for the one card that waits for an answer. */
   readonly glow: string;
   /**
-   * A subtle raised-surface background for cards/panels (depth). Omitted on monochrome/plain (no fill).
+   * The surface that cards, lists, code and the message box stand on (depth). Omitted on monochrome/plain (no fill).
    * {@link resolveTuiTheme} drops it only when the background is KNOWN to be other than the one the
    * palette was drawn for: under the terminal's default foreground, a dark fill on a light terminal (or
    * a light fill on a dark one) would hide the text it holds. An unknown background keeps it.
    */
   readonly panel?: string;
+  /** The head of a card or of a table on {@link panel}. Left out: {@link rolesOf} makes one that fits. */
+  readonly raised?: string;
+  /**
+   * The band behind a marked row, and behind the added and removed lines of a diff. Optional like
+   * {@link panel}, and stricter: they are left out unless the background is KNOWN to be the palette's own half. Words on
+   * them take {@link textOnCard}; `muted` and `accent` read on the band, `success` and `danger` on their own lines.
+   */
+  readonly messageBand?: string;
+  readonly diffAdded?: string;
+  readonly diffRemoved?: string;
+  /** The background that the window must have for it: the ground of the default look (own-ground.ts). Left out: the terminal's own. */
+  readonly ground?: string;
+  /** Code inside a sentence. */
+  readonly code: string;
+  /** Omega's name and star, the sign of the marked row, the cursor. Left out: {@link accent}. */
+  readonly signature?: string;
+  /** Code in a block of its own. Left out: {@link highlight}, {@link accent}, {@link success} and {@link warn}. */
+  readonly codeKeyword?: string;
+  readonly codeCall?: string;
+  readonly codeString?: string;
+  readonly codeNumber?: string;
+  readonly codePunctuation?: string;
   /** What the person said. {@link TERMINAL_DEFAULT_FOREGROUND} in every shipped palette. */
   readonly userPrefix: string;
   /** Context-bar fill colors by pressure. */
@@ -75,12 +95,12 @@ export const forgeTuiTheme: TuiTheme = {
   text: TERMINAL_DEFAULT_FOREGROUND,
   muted: "#b8b3a8",        // readable secondary
   dim: "#7a756c",          // tertiary / hints
-  success: "#d4a06a",      // copper — never process-green
+  success: "#d4a06a",      // copper: this palette is warm throughout
   warn: "#e5a24b",         // amber
   danger: "#e5675e",       // rose
   border: "#5c574e",       // warm slate
   glow: "#d4a06a",
-  panel: "#1a1612",        // forge canvas
+  panel: "#1a1612", code: "#f3e6d4",        // forge canvas
   userPrefix: TERMINAL_DEFAULT_FOREGROUND,
   ctxGood: "#d4a06a",
   ctxWarn: "#e5a24b",
@@ -88,44 +108,43 @@ export const forgeTuiTheme: TuiTheme = {
 };
 
 /**
- * Default dark palette — NEUTRAL, one accent.
+ * The default dark palette, "Ink": the colours of theme-tokens.ts under the names that every component knows.
  *
- * This used to be the forge palette above, whose own comment claimed it was "aligned with /app +
- * /console". That alignment stopped being true when the console palette was rewritten from a tinted
- * ramp to a neutral greyscale with a single blue accent: the TUI was then the only surface still
- * carrying a hue, and the comment asserting otherwise was the last thing pointing at it.
- *
- * The hexes below are the console's own tokens, so the two surfaces are the same product again:
- * `--bg-base #171717`, `--line #2e2e2e`, `--text-dim #a1a1a1`, `--accent #4d9dff`, `--accent-hi
- * #6fb1ff`. Body text, the brand and the user's prefix are the terminal's own foreground rather than
- * the console's `--text-hi #ececec`: on a light terminal that near-white was invisible.
- *
- * WARN and DANGER stay warm on purpose. Amber and rose are not decoration here — they are the only
- * two colours that mean something, and a neutral surface is exactly what lets them read. "One
- * accent" is about chrome, not about muting the states a user needs to notice.
- *
- * SUCCESS is the accent, not a green. That much of the old palette's reasoning survives intact:
- * process-green is the reflex choice and it is what makes a terminal look generic.
+ * Body text, the brand and the user's prefix are the terminal's own foreground: only the terminal knows a colour that
+ * reads on its background, and on the look's own ground {@link readablePalette} gives them its words. Green is what went well,
+ * amber what waits for the person, red what failed. A new part takes {@link rolesOf} instead of these names.
  */
-export const defaultTuiTheme: TuiTheme = {
-  brand: TERMINAL_DEFAULT_FOREGROUND, // the assistant voice — the terminal's own text colour
-  accent: "#4d9dff",       // the ONE colour: interactive + structural
-  accentBright: "#6fb1ff", // glow / highlighted rows
-  highlight: "#4d9dff",    // the Ω mark + society + special emphasis
+const ink = (half: Half): TuiTheme => ({
+  brand: TERMINAL_DEFAULT_FOREGROUND,
+  accent: TOKENS.blue[half],
+  accentBright: TOKENS.ice[half],
+  highlight: TOKENS.violet[half],
   text: TERMINAL_DEFAULT_FOREGROUND,
-  muted: "#a1a1a1",        // readable secondary
-  dim: "#6e6e6e",          // tertiary / hints
-  success: "#4d9dff",      // the accent — never process-green
-  warn: "#e5a24b",         // amber — a state, not decoration
-  danger: "#e5675e",       // rose — a state, not decoration
-  border: "#2e2e2e",       // console --line
-  glow: "#4d9dff",
-  panel: "#171717",        // console --bg-base
-  userPrefix: TERMINAL_DEFAULT_FOREGROUND, // the user's voice, plain
-  ctxGood: "#4d9dff",
-  ctxWarn: "#e5a24b",
-  ctxBad: "#e5675e"
-};
+  muted: TOKENS.soft[half],
+  dim: TOKENS.dim[half],
+  success: TOKENS.green[half],
+  warn: TOKENS.amber[half],
+  danger: TOKENS.red[half],
+  border: half === "dark" ? "#6d7384" : "#94928b",
+  glow: TOKENS.blue[half],
+  panel: TOKENS.surface[half],
+  raised: TOKENS.raised[half],
+  messageBand: TOKENS.mark[half],
+  diffAdded: TOKENS.added[half],
+  diffRemoved: TOKENS.removed[half],
+  code: TOKENS.ice[half],
+  signature: TOKENS.accent[half],
+  codeKeyword: TOKENS.keyword[half],
+  codeCall: TOKENS.call[half],
+  codeString: TOKENS.quoted[half],
+  codeNumber: TOKENS.number[half],
+  codePunctuation: TOKENS.punctuation[half],
+  userPrefix: TERMINAL_DEFAULT_FOREGROUND,
+  ctxGood: TOKENS.green[half],
+  ctxWarn: TOKENS.amber[half],
+  ctxBad: TOKENS.red[half]
+});
+export const defaultTuiTheme: TuiTheme = ink("dark");
 
 /** The forge palette for light terminals — copper/umber. Selectable as `/theme forge` on a light bg. */
 export const forgeLightTuiTheme: TuiTheme = {
@@ -141,38 +160,15 @@ export const forgeLightTuiTheme: TuiTheme = {
   danger: "#be123c",
   border: "#c4b8a8",
   glow: "#8b5e34",
-  panel: "#f6f3ee",
+  panel: "#f6f3ee", code: "#4a3b32",
   userPrefix: TERMINAL_DEFAULT_FOREGROUND,
   ctxGood: "#8b5e34",
   ctxWarn: "#b45309",
   ctxBad: "#be123c"
 };
 
-/**
- * Light-terminal palette: NEUTRAL, matching the console's light tokens. Body text is the terminal's
- * own foreground, which a light terminal draws dark. The accent is the console's light-theme blue
- * (`#0b57d0`), which is the WCAG-corrected one, not the dark-theme `#4d9dff` — that fails contrast
- * on white.
- */
-export const lightTuiTheme: TuiTheme = {
-  brand: TERMINAL_DEFAULT_FOREGROUND,
-  accent: "#0b57d0",       // console light --accent (contrast-corrected)
-  accentBright: "#0842a0",
-  highlight: "#0b57d0",
-  text: TERMINAL_DEFAULT_FOREGROUND,
-  muted: "#4b5563",
-  dim: "#6a6a6a",          // console light --text-faint
-  success: "#0b57d0",      // the accent — never process-green
-  warn: "#b45309",         // amber — a state
-  danger: "#be123c",       // rose — a state
-  border: "#d4d4d4",
-  glow: "#0b57d0",
-  panel: "#f7f7f7",
-  userPrefix: TERMINAL_DEFAULT_FOREGROUND,
-  ctxGood: "#0b57d0",
-  ctxWarn: "#b45309",
-  ctxBad: "#be123c"
-};
+/** "Ink" for a light terminal: the same steps on paper. */
+export const lightTuiTheme: TuiTheme = ink("light");
 
 /**
  * Monochrome palette for NO_COLOR, accessibility and clean copy-paste: no colour code at all
@@ -193,6 +189,7 @@ export const plainTuiTheme: TuiTheme = {
   danger: "bold",
   border: "dim",
   glow: "dim",
+  code: "bold",
   userPrefix: TERMINAL_DEFAULT_FOREGROUND,
   ctxGood: TERMINAL_DEFAULT_FOREGROUND,
   ctxWarn: "bold",
@@ -208,20 +205,21 @@ export const plainTuiTheme: TuiTheme = {
  */
 export const neutralTuiTheme: TuiTheme = {
   brand: TERMINAL_DEFAULT_FOREGROUND,
-  accent: "#2f7cf6",       // 3.9:1 on white, 5.3:1 on black
-  accentBright: "#2f7cf6",
-  highlight: "#2f7cf6",
+  accent: "#5f73f0",
+  accentBright: "#5f73f0",
+  highlight: "#9a5cf0",
   text: TERMINAL_DEFAULT_FOREGROUND,
   muted: "#767676",        // 4.5:1 on white, 4.6:1 on black
   dim: "#808080",          // 3.9:1 on white, 5.3:1 on black
-  success: "#2f7cf6",      // the accent — never process-green
-  warn: "#c2410c",         // 5.2:1 on white, 4.1:1 on black
+  success: "#1f8a4c",
+  warn: "#b8620a",
   danger: "#dc2626",       // 4.8:1 on white, 4.3:1 on black
   border: "#808080",
-  glow: "#2f7cf6",
+  glow: "#5f73f0",
+  code: "#9a5cf0",
   userPrefix: TERMINAL_DEFAULT_FOREGROUND,
-  ctxGood: "#2f7cf6",
-  ctxWarn: "#c2410c",
+  ctxGood: "#1f8a4c",
+  ctxWarn: "#b8620a",
   ctxBad: "#dc2626"
 };
 
@@ -229,7 +227,7 @@ export const neutralTuiTheme: TuiTheme = {
 export const nebulaTuiTheme: TuiTheme = {
   brand: TERMINAL_DEFAULT_FOREGROUND, accent: "#e8b4a0", accentBright: "#f0d4c4", highlight: "#c4844a",
   text: TERMINAL_DEFAULT_FOREGROUND, muted: "#c4b8a8", dim: "#8a7e70", success: "#d4a06a", warn: "#e5a24b", danger: "#e5675e",
-  border: "#6a5a4c", glow: "#d4a06a", panel: "#1c1612", userPrefix: TERMINAL_DEFAULT_FOREGROUND,
+  border: "#6a5a4c", glow: "#d4a06a", panel: "#1c1612", code: "#f0d4c4", userPrefix: TERMINAL_DEFAULT_FOREGROUND,
   ctxGood: "#d4a06a", ctxWarn: "#e5a24b", ctxBad: "#e5675e"
 };
 
@@ -237,7 +235,7 @@ export const nebulaTuiTheme: TuiTheme = {
 export const matrixTuiTheme: TuiTheme = {
   brand: TERMINAL_DEFAULT_FOREGROUND, accent: "#f0c080", accentBright: "#f6d9a8", highlight: "#d4a06a",
   text: TERMINAL_DEFAULT_FOREGROUND, muted: "#c4a878", dim: "#8a6e48", success: "#e8a45a", warn: "#f0c080", danger: "#e5675e",
-  border: "#6b4e2e", glow: "#e8a45a", panel: "#14110c", userPrefix: TERMINAL_DEFAULT_FOREGROUND,
+  border: "#6b4e2e", glow: "#e8a45a", panel: "#14110c", code: "#f6d9a8", userPrefix: TERMINAL_DEFAULT_FOREGROUND,
   ctxGood: "#e8a45a", ctxWarn: "#f0c080", ctxBad: "#e5675e"
 };
 
@@ -245,7 +243,7 @@ export const matrixTuiTheme: TuiTheme = {
 export const iceTuiTheme: TuiTheme = {
   brand: TERMINAL_DEFAULT_FOREGROUND, accent: "#d4c4b0", accentBright: "#ebe3d6", highlight: "#d4a06a",
   text: TERMINAL_DEFAULT_FOREGROUND, muted: "#b8aea0", dim: "#7a7268", success: "#d4a06a", warn: "#e5a24b", danger: "#e5675e",
-  border: "#5c564c", glow: "#c9bdb0", panel: "#161412", userPrefix: TERMINAL_DEFAULT_FOREGROUND,
+  border: "#5c564c", glow: "#c9bdb0", panel: "#161412", code: "#ebe3d6", userPrefix: TERMINAL_DEFAULT_FOREGROUND,
   ctxGood: "#d4a06a", ctxWarn: "#e5a24b", ctxBad: "#e5675e"
 };
 
@@ -257,7 +255,7 @@ export type TuiThemeName =
   | "nord-frost"
   | "solarized-light"
   | "paper-light"
-  | "color" | "dark" | "auto" | "light" | "plain" | "nebula" | "matrix" | "ice" | "forge";
+  | "color" | "dark" | "auto" | "terminal" | "light" | "plain" | "nebula" | "matrix" | "ice" | "forge";
 
 
 /**
@@ -280,19 +278,57 @@ let terminalGround: TerminalGround = {};
 /** This terminal said nothing: its background is what an earlier start measured under the same name, and that can have been another window. */
 let groundOnlyRemembered = false;
 let terminalDepth: ColourDepth = "truecolor";
+interface KnownGround {
+  readonly ground: TerminalGround;
+  readonly onlyRemembered: boolean;
+}
+/** What is known without the terminal's own word: an override, COLORFGBG, an earlier start. */
+let unasked: KnownGround = { ground: {}, onlyRemembered: false };
+/** What the terminal has said at this start, and whether it has shown that it takes a colour from us (own-ground.ts). */
+let said: { readonly ground: TerminalGround; readonly isProven: boolean } | undefined;
+
+/**
+ * Whether a look goes by the colour that the terminal says. The usual look does so only in a window that has shown that it takes one from us:
+ * another one may say a colour that nobody sees, such as the terminal inside an editor, which says white or black by the editor's own
+ * setting, whatever window the editor stands in. A terminal with sixteen colours mixes their shades itself, and some do not read on its
+ * own window; there the usual look keeps the terminal's own text colour, which reads in every one. A look that somebody chose goes by it.
+ */
+export function goesByWhatItSays(name: string, isProven: boolean, depth: ColourDepth): boolean {
+  const look = name.toLowerCase();
+  if (look !== DEFAULT_TUI_THEME_NAME && look !== TERMINALS_OWN) return true;
+  return isProven && (look === TERMINALS_OWN || depth !== "ansi16");
+}
+
+/** The terminal has said its colour. It counts for each look by {@link goesByWhatItSays}. */
+export function terminalHasSaid(answer: { readonly background: Half; readonly colour: string }, isProven: boolean): void {
+  said = { ground: { background: answer.background, colour: answer.colour }, isProven };
+}
+
+const groundFor = (name: string): KnownGround =>
+  said !== undefined && goesByWhatItSays(name, said.isProven, terminalDepth) ? { ground: said.ground, onlyRemembered: false } : unasked;
+
+/** This look is on the screen from now on. */
+export function goByGroundOf(name: string): void {
+  ({ ground: terminalGround, onlyRemembered: groundOnlyRemembered } = groundFor(name));
+}
 
 /**
  * Register the launch-time background detection result (tests reset with undefined), its colour when measured, and
  * whether it is only remembered from an earlier start.
  */
 export function setAutoThemeBackground(background: "light" | "dark" | undefined, colour?: string, onlyRemembered = false): void {
-  groundOnlyRemembered = background !== undefined && onlyRemembered;
-  terminalGround = { background, ...(background !== undefined && colour !== undefined ? { colour } : {}) };
+  unasked = {
+    ground: { background, ...(background !== undefined && colour !== undefined ? { colour } : {}) },
+    onlyRemembered: background !== undefined && onlyRemembered,
+  };
+  said = undefined;
+  ({ ground: terminalGround, onlyRemembered: groundOnlyRemembered } = unasked);
 }
 
-/** The terminal's background as it is known now, with its colour when the terminal has said it. */
+/** The background of the window as it is now, with its colour when it is known: the look's own or what the terminal has said. */
 export function measuredGround(): { readonly background?: "light" | "dark" | undefined; readonly colour?: string | undefined } {
-  return terminalGround;
+  const worn = groundWorn();
+  return worn === undefined ? terminalGround : { ...terminalGround, colour: worn };
 }
 
 /** How this terminal is drawn on, as registered below. */
@@ -338,11 +374,35 @@ const corrected = new WeakMap<TuiTheme, Map<string, TuiTheme>>();
  * reads here. {@link resolveTuiTheme} and `applySkin` pass every palette through it.
  */
 export function readableOnThisTerminal(palette: TuiTheme): TuiTheme {
-  const terminal = `${terminalDepth} ${terminalGround.background ?? "unknown"} ${terminalGround.colour ?? ""}`;
+  return drawnOn(palette, terminalGround);
+}
+
+/** From what the chat draws to the table it was made of. */
+const tables = new WeakMap<TuiTheme, TuiTheme>();
+/** The table behind a palette that was corrected for this terminal; whoever changes some of its colours begins there. */
+export const tableOf = (theme: TuiTheme): TuiTheme => tables.get(theme) ?? theme;
+
+/**
+ * The same theme as it is drawn where the whole window has the ground of the default look. Another theme, one of the other half and one in
+ * sixteen colours stay as they are, on the terminal's own background.
+ */
+export function onOwnGround(theme: TuiTheme): TuiTheme {
+  const [table, half] = [tableOf(theme), terminalGround.background];
+  if (half === undefined || terminalDepth === "ansi16" || table.panel !== TOKENS.surface[half]) return theme;
+  return drawnOn(table, { background: half, isLooks: true });
+}
+
+/** What the chat draws with: on the ground of the look in the full-screen chat of a terminal that takes it, else as it was resolved. */
+export const withGround = (theme: TuiTheme, name: string, isFullscreen: boolean): TuiTheme =>
+  isFullscreen && canHaveGround() && name.toLowerCase() !== TERMINALS_OWN ? onOwnGround(theme) : theme;
+
+function drawnOn(palette: TuiTheme, ground: TerminalGround): TuiTheme {
+  const terminal = `${terminalDepth} ${ground.background ?? "unknown"} ${ground.isLooks === true ? "its own" : (ground.colour ?? "")}`;
   const copies = corrected.get(palette) ?? new Map<string, TuiTheme>();
   if (copies.size === 0) corrected.set(palette, copies);
-  const drawn = copies.get(terminal) ?? readablePalette(palette, terminalGround, terminalDepth);
+  const drawn = copies.get(terminal) ?? readablePalette(palette, ground, terminalDepth);
   copies.set(terminal, drawn);
+  if (drawn !== palette) tables.set(drawn, palette);
   return drawn;
 }
 
@@ -354,22 +414,237 @@ export function readableOnThisTerminal(palette: TuiTheme): TuiTheme {
  * `ice`. Its hues never change; their lightness moves where they would not read ({@link readableOnThisTerminal}).
  */
 export function resolveTuiTheme(name: string): TuiTheme {
-  return readableOnThisTerminal(paletteTable(name));
+  const { ground } = groundFor(name);
+  return drawnOn(paletteTable(name, ground), ground);
 }
 
+/**
+ * What a component asks for: a surface to stand on, or the job of a word. One set for each theme and terminal, so that a part never
+ * holds a value and never asks which terminal this is.
+ *
+ * A surface is `undefined` where none can be drawn (the background is not known, sixteen colours, no colour): then a card or a
+ * question that has the keys gets a thin frame, the marked row is reversed, and everything else is held apart by an empty row and bold.
+ */
+export interface Roles {
+  /** False: no fills here, frames instead. */
+  readonly hasSurfaces: boolean;
+  /** False: not even words have a colour (`plain`, `NO_COLOR`). */
+  readonly hasColour: boolean;
+
+  // Surfaces.
+  /** The message box, code, output, cards, lists, tables. */
+  readonly surface: string | undefined;
+  /** The head of a card or a table, the open tab, the title of a question. */
+  readonly raised: string | undefined;
+  /** What the person said. Nothing that Omega writes stands on it. */
+  readonly youBand: string | undefined;
+  /** The same in its first moment, and the row of it that stays at the top while one scrolls. */
+  readonly youLanding: string | undefined;
+  /** The message box: what is not said yet. */
+  readonly box: string | undefined;
+  /** The marked row: the one place where the keys go. */
+  readonly plate: string | undefined;
+  /** The same as `surface`: what failed is said by its red title. */
+  readonly failed: string | undefined;
+  readonly added: string | undefined;
+  /** The words that are new inside an added line. */
+  readonly addedWords: string | undefined;
+  readonly removed: string | undefined;
+  readonly removedWords: string | undefined;
+
+  // Words. `text` and `bright` are for words on a surface; on the page itself `theme.text` is the terminal's own colour.
+  readonly text: string;
+  readonly bright: string;
+  /** `bright` on the page itself: the look's own on its ground, else the terminal's. */
+  readonly brightOnPage: string;
+  /** The second thing: times, tokens, the row that ends a job. */
+  readonly muted: string;
+  /** Hints: the parts make the names of keys in them one step brighter by themselves. On `plate` and changed lines they take `muted`. */
+  readonly dim: string;
+  /** Headings of an answer. */
+  readonly ice: string;
+  /** The one accent: Omega's name and star, the sign of the marked row, the cursor. */
+  readonly accent: string;
+  /** What a click opens: a file, a folder, an address. */
+  readonly omega: string;
+  /** A command that runs. */
+  readonly violet: string;
+  /** Changed, added, passed, done. */
+  readonly good: string;
+  /** Failed, removed. */
+  readonly bad: string;
+  /** What waits for the person: a question, the star at their turn. */
+  readonly waits: string;
+  /** The person's name, on `youBand`. */
+  readonly you: string;
+  /** First and second words on `plate`. */
+  readonly plateInk: string;
+  readonly plateInkQuiet: string;
+  /** `waits` on `plate`. Where no amber reads there it is `plateInk`, and the word is bold. */
+  readonly plateWaits: string;
+  /** `waits` on `box` and `youLanding`, which are a step further off the page. */
+  readonly boxWaits: string;
+  /** The empty part of a bar; never words. */
+  readonly rest: string;
+  /** Code, on `surface` and on changed lines. */
+  readonly keyword: string;
+  readonly call: string;
+  readonly quoted: string;
+  readonly number: string;
+  /** Brackets, signs, comments. */
+  readonly punctuation: string;
+  /** The living star flows from this one through `accent` to `violet` and back. */
+  readonly star: string;
+}
+
+/** One stable set per palette and terminal. */
+const roleSets = new WeakMap<TuiTheme, Map<string, Roles>>();
+
+export function rolesOf(theme: TuiTheme): Roles {
+  const terminal = `${terminalGround.background ?? ""} ${terminalGround.colour ?? ""}`;
+  const sets = roleSets.get(theme) ?? new Map<string, Roles>();
+  if (sets.size === 0) roleSets.set(theme, sets);
+  const roles = sets.get(terminal) ?? makeRoles(theme);
+  sets.set(terminal, roles);
+  return roles;
+}
+
+function makeRoles(theme: TuiTheme): Roles {
+  const surface = theme.panel === "" ? undefined : theme.panel;
+  const shown = shownHex(surface ?? "");
+  const named = {
+    hasColour: theme.accent !== "bold" && theme.accent !== TERMINAL_DEFAULT_FOREGROUND,
+    text: theme.text,
+    bright: theme.text,
+    brightOnPage: theme.text,
+    muted: theme.muted,
+    dim: theme.dim,
+    ice: theme.accentBright,
+    accent: theme.accent,
+    omega: theme.accent,
+    violet: theme.highlight,
+    good: theme.success,
+    bad: theme.danger,
+    waits: theme.warn,
+    keyword: theme.highlight,
+    call: theme.accent,
+    quoted: theme.success,
+    number: theme.warn,
+    punctuation: theme.muted,
+    star: theme.accentBright
+  };
+  if (surface === undefined || shown === undefined) {
+    const none = undefined;
+    return {
+      ...named, hasSurfaces: false, surface: none, raised: none, youBand: none, youLanding: none, box: none, plate: none, failed: none,
+      added: none, addedWords: none, removed: none, removedWords: none, you: theme.userPrefix, plateInk: theme.text, plateInkQuiet: theme.text, plateWaits: theme.text, boxWaits: theme.warn, rest: theme.border
+    };
+  }
+  const half: Half = relativeLuminance(shown) > 0.18 ? "light" : "dark";
+  const isFixed = !surface.startsWith("#");
+  const of = (name: keyof typeof TOKENS): string => TOKENS[name][isFixed ? (`${half}256` as const) : half];
+  const depth: ColourDepth = isFixed ? "ansi256" : "truecolor";
+  // The default look stands on the page; another theme has a surface of its own, and everything else is a step above that one.
+  const measured = terminalGround.background === half ? terminalGround.colour?.toLowerCase() : undefined;
+  // A palette that nobody has corrected yet stands on the ground it was drawn on.
+  const page = theme.ground !== undefined || surface === TOKENS.surface[half] ? undefined : (measured ?? USUAL_PAGE[half]);
+  const isLook = surfacesOn(page, half, depth).surface === surface;
+  const on = surfacesOn(isLook ? page : shown, half, depth);
+  const raised = theme.raised ?? surface;
+  /** A word as the palette has it, where it reads on every surface it may stand on; else in the nearest lightness that does. */
+  const word = (colour: string, ...fills: readonly string[]): string => {
+    const [hex, grounds] = [shownHex(colour), fills.map((fill) => shownHex(fill)!)];
+    if (hex === undefined || grounds.every((ground) => contrastRatio(hex, ground) >= 4.5)) return colour;
+    return isFixed ? nearestFixedColour(hex, grounds, 4.5) : readableColour(hex, grounds, 4.5);
+  };
+  const steps = [surface, raised, on.message, on.landing, on.box, on.mark];
+  const codeOn = [surface, on.added, on.removed, on.addedWords, on.removedWords];
+  /** A colour that only some palettes have, else the one it is a kind of. */
+  const own = (colour: string | undefined, instead: string, ...fills: readonly string[]): string => {
+    if (colour === undefined || !colour.startsWith("#")) return word(instead, ...fills);
+    return isFixed ? nearestFixedColour(colour, fills.map((fill) => shownHex(fill)!), 4.5) : word(colour, ...fills);
+  };
+  const waits = word(theme.warn, surface, raised, on.message);
+  return {
+    hasSurfaces: true,
+    hasColour: true,
+    surface,
+    raised,
+    youBand: on.message,
+    youLanding: on.landing,
+    box: on.box,
+    plate: on.mark,
+    failed: surface,
+    added: on.added,
+    addedWords: on.addedWords,
+    removed: on.removed,
+    removedWords: on.removedWords,
+    text: word(theme.text === TERMINAL_DEFAULT_FOREGROUND ? of("text") : theme.text, ...steps, ...codeOn),
+    bright: of("bright"),
+    brightOnPage: theme.ground !== undefined ? of("bright") : theme.text,
+    muted: word(theme.muted, ...steps),
+    dim: word(theme.dim, surface, raised, on.message, on.landing, on.box),
+    ice: word(theme.accentBright, surface),
+    accent: own(theme.signature, theme.accent, ...steps),
+    omega: word(theme.accent, ...steps),
+    violet: word(theme.highlight, surface, raised),
+    good: word(theme.success, ...steps, on.added),
+    bad: word(theme.danger, ...steps, on.removed),
+    waits,
+    // A skin or a chosen theme may have a colour of its own for the person.
+    you: word(theme.userPrefix.startsWith("#") && !isFixed ? theme.userPrefix : of("mine"), on.message, on.landing, on.box),
+    plateInk: word(of("ink"), on.mark),
+    plateInkQuiet: word(isLook ? of("ink2") : theme.muted, on.mark),
+    plateWaits: contrastRatio(shownHex(waits)!, shownHex(on.mark)!) >= 4.5 ? waits : isFixed ? word(of("ink"), on.mark) : word(theme.warn, on.mark),
+    boxWaits: word(waits, on.landing, on.box),
+    rest: of("rest"),
+    keyword: own(theme.codeKeyword, theme.highlight, ...codeOn),
+    call: own(theme.codeCall, theme.accent, ...codeOn),
+    quoted: own(theme.codeString, theme.success, ...codeOn),
+    number: own(theme.codeNumber, theme.warn, ...codeOn),
+    punctuation: own(theme.codePunctuation, theme.muted, ...codeOn),
+    star: own(theme.signature === undefined ? undefined : TOKENS.star[half], theme.accentBright, surface)
+  };
+}
+
+/** What a picture says for a colour: `2;26;28;34` for `#1a1c22`, `5;234` for one of the 256. */
+function codeOf(colour: string | boolean | undefined): string | undefined {
+  if (typeof colour !== "string") return undefined;
+  const fixed = /^ansi256\((\d+)\)$/u.exec(colour)?.[1];
+  if (fixed !== undefined) return `5;${fixed}`;
+  return /^#[\da-f]{6}$/iu.test(colour) ? `2;${[1, 3, 5].map((at) => Number.parseInt(colour.slice(at, at + 2), 16)).join(";")}` : undefined;
+}
+
+/**
+ * Painted rows in the colours of another palette of the same look: the last words of a chat that had a ground of its own stand in the
+ * shell, on the terminal's background.
+ */
+export function inColoursOf(painted: string, from: TuiTheme, to: TuiTheme): string {
+  if (from === to) return painted;
+  const [before, after] = [rolesOf(from), rolesOf(to)];
+  const codes = new Map<string, string>();
+  for (const role of Object.keys(before) as (keyof Roles)[]) {
+    const [old, own] = [codeOf(before[role]), codeOf(after[role])];
+    if (old !== undefined && own !== undefined && old !== own && !codes.has(old)) codes.set(old, own);
+  }
+  return painted.replace(/(?<=\x1b\[[34]8;)(?:2;\d+;\d+;\d+|5;\d+)(?=m)/gu, (code) => codes.get(code) ?? code);
+}
+
+/** `/theme terminal`: the default look on the terminal's own background. */
+export const TERMINALS_OWN = "terminal";
+
 /** The table behind a name, before any correction for the terminal (`omega theme --json` reports its colours). */
-export function paletteTable(name: string): TuiTheme {
+export function paletteTable(name: string, { background: half }: TerminalGround = terminalGround): TuiTheme {
   const chosen = resolveCustomTheme(name) ?? resolveDesignerTheme(name);
   if (chosen !== undefined) return chosen;
   switch (name.toLowerCase()) {
     case "auto":
-      return terminalGround.background === "light"
-        ? lightTuiTheme
-        : terminalGround.background === "dark" ? defaultTuiTheme : neutralTuiTheme;
+    case TERMINALS_OWN:
+      return half === "light" ? lightTuiTheme : half === "dark" ? defaultTuiTheme : neutralTuiTheme;
     case "light":
       return lightTuiTheme;
     case "forge": // follows the same light/dark detection `auto` uses
-      return terminalGround.background === "light" ? forgeLightTuiTheme : forgeTuiTheme;
+      return half === "light" ? forgeLightTuiTheme : forgeTuiTheme;
     case "plain":
       return plainTuiTheme;
     case "nebula":
@@ -437,4 +712,5 @@ export function resolveSpinnerFrames(name: string): readonly string[] {
 }
 
 // Imported last (hoisted) so the lines above keep their numbers.
-import { readablePalette, relativeLuminance, shownHex, type ColourDepth, type TerminalGround } from "./readable-palette.js";
+import { contrastRatio, nearestFixedColour, readableColour, readablePalette, relativeLuminance, shownHex, surfacesOn, type ColourDepth, type TerminalGround } from "./readable-palette.js";
+import { canHaveGround, groundWorn } from "./own-ground.js";

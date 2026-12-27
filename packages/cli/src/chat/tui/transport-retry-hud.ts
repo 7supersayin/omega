@@ -24,6 +24,7 @@
  */
 
 import type { ModelRequest } from "@omega/core";
+import { noteFailedTry } from "../held-request.js";
 import { tellAgentOfResume, tellAgentOfWait } from "../lane-waits.js";
 import { formatTransportRetryStatus, providerPause, turnRetryReason } from "./turn-retry.js";
 
@@ -50,11 +51,14 @@ export interface TransportRetryHud {
   readonly onRetryResume: (info: { readonly attempt: number; readonly request: ModelRequest }) => void;
 }
 
-/** For the waits of a retry inside the provider (inner-waits.ts): only a limit or an overload has a line, the others are short. */
+/** From here on a wait is long enough that somebody asks what is going on. */
+const LONG_WAIT_MS = 900;
+
+/** For the waits of a retry inside the provider (inner-waits.ts): a limit, an overload and every longer wait has a line. */
 export const pausesOf = (hud: TransportRetryHud): TransportRetryHud => ({
   ...hud,
   onRetry: (info) => {
-    if (providerPause(info.error) !== undefined) hud.onRetry(info);
+    if (providerPause(info.error) !== undefined || info.delayMs >= LONG_WAIT_MS) hud.onRetry(info);
   },
 });
 
@@ -67,6 +71,7 @@ export function createTransportRetryHud(options: TransportRetryHudOptions): Tran
       tellAgentOfWait(error, delayMs);
       if (!options.isForeground(request)) return;
       options.onError?.(error);
+      noteFailedTry(turnRetryReason(error), delayMs);
       const label = formatTransportRetryStatus({
         retry: attempt,
         maxRetries: options.maxRetries(),

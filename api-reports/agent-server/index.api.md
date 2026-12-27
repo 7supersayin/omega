@@ -94,6 +94,7 @@ export interface AgentServerHandle {
 
 // @public (undocumented)
 export interface AgentServerOptions {
+    readonly actsForUsers?: false;
     readonly allowOrigins?: readonly string[];
     readonly auth?: ServeAuthHandlers;
     readonly authenticate?: ServeAuthenticate;
@@ -219,6 +220,15 @@ export const BUILT_IMAGE_REVISION = 1;
 
 // @public
 export const BUNDLE_FILE_IN_CONTEXT = "project.tar.gz";
+
+// @public
+export interface BundleCredentials {
+    readonly files: () => readonly string[];
+    readonly found: (file: {
+        readonly path: string;
+        readonly leftOut: boolean;
+    }) => void;
+}
 
 // @public (undocumented)
 export class BundleError extends Error {
@@ -2112,6 +2122,9 @@ export const LABELS: {
 };
 
 // @public
+export function leaveOutOfBundles(...parts: readonly string[]): void;
+
+// @public
 export function linkOmegaPackages(target: string): string[];
 
 // @public
@@ -3801,6 +3814,7 @@ type ServeAuthDecision = {
     readonly allow: true;
     readonly metadata?: Readonly<Record<string, string>>;
     readonly filter?: Readonly<Record<string, string>>;
+    readonly actsForUsers?: boolean;
 } | {
     readonly allow: false;
     readonly status: 403 | 404;
@@ -4570,6 +4584,9 @@ interface WhatsAppChannelConfig {
 
 // @public
 export function withBundleAllowedSecretFiles<T>(paths: readonly string[], operation: () => T): T;
+
+// @public
+export function withBundleCredentials<T>(credentials: BundleCredentials, operation: () => T): T;
 
 // @public
 export function withBundleSecretFiles<T>(paths: () => readonly string[], operation: () => T): T;

@@ -50,6 +50,7 @@ const FOUND: UpdateCheckState = {
   latestVersion: "1.12.0",
   updateAvailable: true,
   installedBy: "npm",
+  failedAt: START, // npm's background update could not install it, so the person has to
 };
 
 function chat(state: UpdateCheckState | undefined, input: Partial<UpdateWatchInput> = {}) {
@@ -84,7 +85,7 @@ describe("the line about a newer version", () => {
       "npm",
       NPM,
       "linux",
-      "close your Omega windows, run omega update, then open this chat again with: omega chat --session chat-7",
+      "run omega update in another terminal, then type /restart here.",
     ],
     [
       "npm on Windows",
@@ -113,6 +114,15 @@ describe("the line about a newer version", () => {
   ])("names the way for %s", (_name, method, platform, way) => {
     const line = availableLine(method, "1.12.0", platform, () => true);
     expect(line?.("chat-7")).toBe(`Omega 1.12.0 is available. To use it: ${way}`);
+  });
+
+  it("asks to close the windows for npm when the new version cannot lie beside this one", () => {
+    const way =
+      "Omega 1.12.0 is available. To use it: close your Omega windows, run omega update, then open this chat again with: omega chat --session chat-7";
+    const notItsFolder = (dir: string): boolean => !dir.endsWith("/omega");
+    expect(availableLine(NPM, "1.12.0", "linux", notItsFolder)?.("chat-7")).toBe(way);
+    // Open windows of this version cannot read the data that the new one stores.
+    expect(availableLine(NPM, "1.12.0", "linux", () => true, true)?.("chat-7")).toBe(way);
   });
 
   it("asks the owner of an npm folder that this account cannot write", () => {
@@ -145,7 +155,7 @@ describe("the line about a newer version", () => {
   });
 
   it("promises no saved chat where nothing is saved, and quotes an unusual name", () => {
-    const line = availableLine(NPM, "1.12.0", "linux", () => true);
+    const line = availableLine(NPM, "1.12.0", "linux", () => true, true);
     expect(line?.(undefined)).toMatch(/run omega update, then start omega again$/u);
     expect(line?.("my chat")).toMatch(/omega chat --session 'my chat'$/u);
   });
@@ -174,6 +184,23 @@ describe("an open chat", () => {
       open.after(48 * HOUR);
       expect(open.poll()).toBeUndefined();
     }
+  });
+
+  it("says nothing while npm's background update is at work on a version, and then that it is ready", () => {
+    let next = "1.11.0";
+    const { failedAt: _, ...atWork } = FOUND;
+    const open = chat(atWork, { installed: () => next });
+    expect(open.poll()).toBeUndefined();
+    next = "1.12.0";
+    expect(open.poll()).toBe("Omega 1.12.0 is ready. It starts next time, or now with /restart.");
+    expect(open.poll()).toBeUndefined();
+    const { failedAt: __, ...found } = FOUND;
+    for (const why of [
+      { notReady: { version: "1.12.0", why: "data" } },
+      { missingPackage: "playwright" },
+      { sessionsUnclear: "told" },
+    ] as const)
+      expect(chat({ ...found, ...why }).poll(), JSON.stringify(why)).toContain("is available");
   });
 
   it.each<[string, UpdateCheckState | undefined, Partial<UpdateWatchInput>]>([
@@ -263,16 +290,18 @@ describe("a version that was installed under the open chat", () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "omega-installed-")));
   afterAll(() => rmSync(root, { recursive: true, force: true }));
   const method = { kind: "npm-registry", packageName: "@future-agi/omega", prefix: root } as const;
-  const SAYS = "Omega 1.12.3 is installed. /restart uses it, this chat goes on.";
+  const SAYS = "Omega 1.12.3 is ready. It starts next time, or now with /restart.";
 
-  it("is said once for each version, also where automatic updates are off", () => {
+  it("is said once for each version and once a day at most, also where automatic updates are off", () => {
     let installed: string | undefined = "1.12.2";
+    let at = START;
     const watch = createUpdateWatch({
       cwd: root,
       env: { OMEGA_HOME: path.join(root, "home"), OMEGA_NO_AUTO_UPDATE: "1" },
       running: "1.12.2",
       method,
       startCheck: () => undefined,
+      now: () => at,
       installed: () => installed,
     });
     expect(watch.poll()).toBeUndefined();
@@ -285,8 +314,11 @@ describe("a version that was installed under the open chat", () => {
     expect(watch.poll()).toBeUndefined();
     installed = "1.12.3";
     expect(watch.poll()).toBeUndefined();
-    installed = "1.13.0";
-    expect(watch.poll()?.(undefined)).toContain("Omega 1.13.0 is installed.");
+    installed = "1.13.0"; // one line a day, however many versions come
+    expect(watch.poll()).toBeUndefined();
+    at += 24 * HOUR;
+    expect(watch.poll()?.(undefined)).toContain("Omega 1.13.0 is ready.");
+    expect(watch.poll()).toBeUndefined();
   });
 
   it("is read from the package of the file the chat was started with, through its link", () => {

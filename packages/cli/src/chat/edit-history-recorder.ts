@@ -57,6 +57,7 @@ export interface ChatEditHistory {
   readonly reply: () => ChatEditReply;
   /** The files that the model has read in this chat. */
   readonly filesRead?: FilesReadInWindow;
+  /** A person is at this chat and reads what it says (files-seen.ts). */ readonly isPerson?: boolean;
 }
 
 /** What /undo keeps in memory at most, for all changes of a chat together; also the largest file it keeps. */

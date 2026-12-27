@@ -9,8 +9,6 @@
     "size": 888,
     "data": "<the tar.gz, base64>"
   },
-  "env": {},
-  "secretRefs": [],
   "serve": {
     "studio": true
   }

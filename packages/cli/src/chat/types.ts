@@ -45,9 +45,9 @@ export interface ChatCommandIo {
    * (chat-command.ts); every surface that would suggest a slash command or a key to press prints a shell
    * command instead, or nothing.
    */
-  readonly oneShot?: boolean; /** The message came through a pipe: it is text, not what a person typed: nothing in it is a command, a rule to learn, an order or the name of a file to read. */ readonly messageOnly?: boolean; /** A lane's own gate cannot ask, but a person is at the chat's terminal: not a headless run. */ readonly operatorOutOfReach?: boolean;
+  readonly oneShot?: boolean; /** That one turn is read by the person in the terminal: the answer without the rows about the run. */ readonly answerOnly?: boolean; /** The message came through a pipe: it is text, not what a person typed: nothing in it is a command, a rule to learn, an order or the name of a file to read. */ readonly messageOnly?: boolean; /** A lane's own gate cannot ask, but a person is at the chat's terminal: not a headless run. */ readonly operatorOutOfReach?: boolean;
   /** The chat sends this first: `--tui "<prompt>"`, or a message typed in line mode before a model was connected. */
-  readonly firstMessage?: string;
+  readonly firstMessage?: string; /** What was typed while the chat started and was not sent: it stands in the box of the full screen. */ readonly draft?: string;
   /** `--resume <title>` was typed: the word names a saved chat, also at a terminal, and is never the prompt. */
   readonly resumeNamed?: boolean;
   readonly isTty?: boolean;
@@ -97,7 +97,7 @@ export interface ChatCommandIo {
   /** The tool calls allowed with "session", shared with `/clear` and `/approve`. Absent: the gate keeps its own. */
   readonly sessionToolApprovals?: import("./session-tool-approvals.js").SessionToolApprovals;
   /** Optional observer invoked on each tool approval decision for per-turn metrics. */
-  readonly onToolApprovalDecision?: (event: { readonly toolName: string; readonly asked: boolean; readonly approved: boolean; readonly riskLevel?: string; readonly reason?: string }) => void;
+  readonly onToolApprovalDecision?: (event: { readonly toolName: string; readonly asked: boolean; readonly approved: boolean; readonly outcome: "granted" | "denied" | "auto_approved" | "policy_denied"; readonly riskLevel?: string; readonly reason?: string }) => void;
   /** Optional observer invoked when an interactive approval prompt is shown (e.g. for line-mode notifications). */
   readonly onApprovalPrompt?: (request: ChatConfirmRequest) => void;
 }
@@ -122,7 +122,7 @@ export interface CardYes {
   /** What stands above the main lines of the card in place of "command": `files`. */
   readonly about?: string;
   /** What the answer for the chat covers, behind "yes, and ". Absent: the card offers none. */
-  readonly again?: string;
+  readonly again?: string; /** That answer holds until the person's next message only: `yes, for this message`. */ readonly forMessage?: true;
   /** The same in a few words, for a terminal with few rows: `all edits in shop`. */
   readonly brief?: string;
   /**
@@ -131,10 +131,14 @@ export interface CardYes {
    * answer is marked.
    */
   readonly chatFirst?: true;
+  /** For how long that answer holds besides, where a person would not think of it: `also after it changes`. */
+  readonly alsoAfter?: string;
   /** One or two sentences more about that. */
   readonly note?: string;
+  /** The answer for the chat counts once {@link note} stood before the person: it says what can leave this computer. */
+  readonly noteFirst?: true;
   /** Why this is asked about each time, behind "Always asks: ". */
-  readonly always?: string; /** What the person has to know before any yes, where `always` says something else: `this deletes files`. */ readonly warns?: string;
+  readonly always?: string; /** What the person has to know before any yes, where `always` says something else: `this deletes files`. */ readonly warns?: string; /** The question comes again (change-on-card.ts): `always` says why in whole sentences. */ readonly isAnew?: true;
   /** Why Omega asks at all, where that is not plain from the command, behind "Omega asks because ". */
   readonly because?: string;
   /** Whole sentences the person should have read before an answer for the chat. */
@@ -159,6 +163,12 @@ export interface CardYes {
   readonly loadedAlone?: true;
   /** /undo gives the file back as it is now, and nobody else's text can have led to the change: its beginning is enough for a yes. */
   readonly takesBack?: true;
+  /** The line chat says this card in the same words, in place of the call as scripts know it (own-tool-cards.ts). */
+  readonly inBothChats?: true;
+  /** The card is about several new files, whose texts stand on it one behind the other (several-new-files.ts): each with its path from the open folder. */
+  readonly files?: readonly { readonly name: string; readonly lines: number }[];
+  /** With `files`: the own card of each one would mark its yes. Without it the mark never stands on a yes to several. */
+  readonly marksYes?: true;
 }
 
 export interface ChatConfirmRequest extends K1DisplayCarrier {
@@ -178,6 +188,11 @@ export interface ChatConfirmRequest extends K1DisplayCarrier {
    * no scope concept (e.g. file_write, which is diff-reviewed per edit). Never affects fail-closed deny.
    */
   readonly onApprovalScope?: (scope: "session" | "always") => void | Promise<void>;
+  /**
+   * The card shows more calls than the one it is asked for (`yes.files`), and a person has answered the card itself. Only a surface that
+   * showed all of it calls this: an answer from elsewhere, such as an editor's, is for the one call.
+   */
+  readonly onAnswerForAll?: (isYes: boolean) => void;
   /**
    * Who is asking when it is not the foreground turn — `background lane bg-1 · Coder`. A surface shows
    * it with the command so the operator knows an unattended lane is waiting on them, and never offers
@@ -234,7 +249,7 @@ export interface ChatConfirmRequest extends K1DisplayCarrier {
    * calls it leaves the gate's neutral wording ("did not confirm"). `words`: what the person wrote on the card in place of a
    * yes. It is their new order; the call itself stays refused.
    */
-  readonly reportDecline?: (cause: ChatConfirmDeclineCause, words?: string) => void;
+  readonly reportDecline?: (cause: ChatConfirmDeclineCause, words?: string) => void; /** Called by the surface, BEFORE it answers "yes", when an answer saved earlier decided and nobody was asked. */ readonly reportSavedRule?: () => void;
   /**
    * For a surface that shows one card at a time: asks the gate again, right before a card that waited comes up. The answer
    * to an earlier card, another mode or a folder that lost its trust may have settled it: true runs it, false refuses it
@@ -284,7 +299,9 @@ export interface ChatCommandsAfterEdit {
 
 export interface ChatLearnedRecord {
   readonly convention: string;
-  readonly scope: "workspace";
+  /** `user` for a line that the chat of a named user kept by itself; every other convention is the project's. */
+  readonly scope: "workspace" | "user";
+  readonly ownerId?: string;
   readonly projectId: string;
   readonly decision: OmegaAdaptationPromotionGate["decision"];
   readonly gateFingerprint: string;
@@ -382,6 +399,8 @@ export interface ChatTurnRecord {
   readonly input: string;
   readonly events: readonly JsonObject[];
   readonly content: string;
+  /** Why the turn was stopped before it finished, because its last steps brought nothing new; `content` is its last answer. */
+  readonly noProgress?: NonNullable<RunOutput["noProgress"]>;
   /** The session this turn belongs to: `omega chat --session <id>` continues it. */
   readonly sessionId?: string;
   readonly completionFileCheck?: {

@@ -20,7 +20,7 @@
 import { hiddenOptionFilter } from "./help-option-sources.js";
 import { HOSTED_HELP_TITLE, hostedDeployLine } from "./hosted-help.js";
 import { VENDOR_PROFILES, vendorForBackend } from "./connect/vendor-metadata.js";
-import { typedShapeHint, typedWordHint } from "./typed-command.js";
+import { CHAT_FLAG_NAMES, typedShapeHint, typedWordHint } from "./typed-command.js";
 
 /** No help line printed to a user is longer than this. */
 export const HELP_LINE_LIMIT = 160;
@@ -450,6 +450,8 @@ export function unknownCommandHint(word: string, rest: readonly string[] = []): 
   const list = "Run omega --help for the common commands, or omega help --all for every command.";
   if (typed === "studio") return `Did you mean omega dev? ${list}`;
   const limit = typed.length <= 4 ? 1 : 2;
+  const flag = word.trim().startsWith("--") ? CHAT_FLAG_NAMES.find((name) => editDistance(typed, name.slice(2)) <= limit) : undefined;
+  if (flag !== undefined) return `Did you mean omega ${flag}? ${list}`;
   let best: { readonly family: string; readonly distance: number } | undefined;
   for (const family of publicHelpFamilies()) {
     const distance = editDistance(typed, family);

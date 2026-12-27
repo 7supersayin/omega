@@ -43,7 +43,7 @@ import { chatCompletionFileCheck } from "./chat/completion-contract-surface.js";
 import { attestWebChatSurface } from "./web-surface-attestation.js";
 import { directoryTrustAutoApprovalGate, letYesCoverWhatCameLater } from "./chat/directory-trust.js"; import { omegaToolCallEnv } from "./chat/tool-call-ancestry.js";
 import { createWebApprovalHandler, webReducedTrustApprovalRequirement, webReducedTrustNotice } from "./web-approval-gate.js";
-import { inspectBeforeApproval } from "./chat/approval-gate.js";
+import { inspectBeforeApproval } from "./chat/approval-gate.js"; import { companysChecksLine, companysRules } from "./chat/company-rules.js";
 import { loadWebAgentSpec, resolveWebVertexProvider, selectWebToolNames, webAgentFromSpec } from "./web-agent-spec.js";
 import { unrecognisedOptionRefusal } from "./unrecognised-option.js";
 import { createServeSpeechProvider } from "./serve-speech-provider.js";
@@ -413,23 +413,23 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
     : resolvedProvider.provider;
   // The web runtime carries the governed tool set + a sandbox rooted at the selected workspace.
   // The default chat agent declares no tools, so this remains inert for plain chat.
-  const workspaceRoot = options.workspace ?? process.cwd(); letYesCoverWhatCameLater(true); // the page has no question about hooks, and runs none
+  const workspaceRoot = options.workspace ?? process.cwd(); letYesCoverWhatCameLater("asks as answered"); // the page has no question about hooks, and runs none
   const webFetchAllowCidrs = options.webFetchAllowCidrs ?? loadChatConfig(workspaceRoot, options.env ?? process.env).webFetch?.allowCidrs;
-  process.stderr.write(webReducedTrustNotice(directoryTrustAutoApprovalGate({ workspaceRoot, env: options.env ?? process.env }), workspaceRoot)); // ruling 92
+  process.stderr.write(askedFirstNotice("omega web", { workspaceRoot, env: options.env ?? process.env }) ?? webReducedTrustNotice(directoryTrustAutoApprovalGate({ workspaceRoot, env: options.env ?? process.env }), workspaceRoot)); // ruling 92
   // A TOOLKIT IS NOT A TERMINAL FEATURE EITHER. Discovery used to attach `web_search` only when a Brave key was present,
   // so on a box without one (the default) the GUI had NO web search of any kind while the terminal always had a
   // keyless one, because the keyless fallback lived privately inside `chat/tool-runtime.ts`.
   // Measured on the clean HEAD build before this change: chat 41 tools, web 10, and no note anywhere
   // said the GUI could not search. `buildLocalSurfaceTools` is the seam that states the invariant
   // once — a local surface has exactly one `web_search` — so it cannot be true of one surface only.
-  const { tools: fullToolkit, notes: toolkitNotes } = await buildLocalSurfaceTools(webTools(Object.hasOwn(options, "fetchUrl") ? options.fetchUrl : undefined), {
+  const { tools: fullToolkit, notes: toolkitNotes, browserStartNote } = await buildLocalSurfaceTools(webTools(Object.hasOwn(options, "fetchUrl") ? options.fetchUrl : undefined), {
     env: options.env ?? process.env,
     workspaceRoot,
     ...(options.fetchProvider === undefined ? {} : { fetchProvider: options.fetchProvider }),
     ...(webFetchAllowCidrs !== undefined ? { webFetchAllowCidrs } : {})
   });
   // What this machine cannot offer and why (no Playwright browser, for one), for the Tools tab; notes that only say a family is on stay out.
-  const unavailableToolNotes = toolkitNotes.filter((note) => /: unavailable\b/.test(note));
+  const unavailableToolNotes = toolkitNotes.filter((note) => /: unavailable\b/.test(note)); process.stderr.write(companysChecksLine("omega web", options.env ?? process.env));
   // `--tools`: mount only the selected tools. Filtering here (not just in the agent spec) is what makes
   // `none` possible: an agent spec with an empty tool list means "the whole registry".
   const selectedNames = new Set(selectWebToolNames(options.toolSelection, fullToolkit.map((tool) => tool.name)));
@@ -460,7 +460,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
     // trust posture, and in a REDUCED directory a `shell` line and a `file_delete` ran unattended). Keyed to this
     // server's workspace and the shared constructor the chat assemblies use. In a reduced directory every call that
     // reaches the network goes to the gate whatever the tool's own policy says, and the gate refuses it.
-    approvalRequired: webReducedTrustApprovalRequirement(directoryTrustAutoApprovalGate({ workspaceRoot, env: options.env ?? process.env }), options.env ?? process.env),
+    approvalRequired: askedFirstRequirement({ workspaceRoot, env: options.env ?? process.env }, webReducedTrustApprovalRequirement(directoryTrustAutoApprovalGate({ workspaceRoot, env: options.env ?? process.env }), options.env ?? process.env)),
     approveTool: rememberWhatNeededAYes(createWebApprovalHandler({
       trustAllowsAutoApprovals: directoryTrustAutoApprovalGate({
         workspaceRoot,
@@ -472,7 +472,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
       // shell-line guard cannot check in advance is denied (this surface cannot ask).
       inspect: (request) => inspectBeforeApproval(webSandbox(workspaceRoot, webShellConfinement(options)), request)
     })),
-    approvalRiskThreshold: "high"
+    approvalRiskThreshold: "high", middleware: [companysRules({ surface: "omega web", root: workspaceRoot, env: options.env ?? process.env, sandbox: webSandbox(workspaceRoot, webShellConfinement(options)), toolOf: (name) => tools.find((tool) => tool.name === name), ask: "is a no", onAsk: pageNeedsAYes })]
   });
   runSignal.follow(app.runtime); turnMemory.follow(app.runtime); endWithAnAnswer(app.runtime); keepWhatIsTold(app.runtime, options.env, true); listenForRefused(app.runtime.trace); const baseAgent = webAgent(model);
   // Declare the agent's tool inventory explicitly as exactly what the runtime registry holds. An
@@ -585,7 +585,7 @@ export async function createWebChatServer(options: CreateWebChatServerOptions = 
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/tools") {
-      handleTools(tools, res, unavailableToolNotes);
+      handleTools(tools, res, [...unavailableToolNotes, browserStartNote?.()].filter((note) => note !== undefined));
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/capabilities") {
@@ -1182,7 +1182,8 @@ async function handleSpeechTranscribe(
     res.end(JSON.stringify({ text }));
   } catch (error) {
     res.writeHead(502, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: cutForDisplay(maskCaughtErrorText(error, error instanceof Error ? error.message : String(error)), 300) }));
+    const most = error instanceof ModelPolicyRefusedError ? 2_000 : 300; // what permits it stands at the end
+    res.end(JSON.stringify({ error: cutForDisplay(maskCaughtErrorText(error, error instanceof Error ? error.message : String(error)), most) }));
   }
 }
 
@@ -1711,7 +1712,7 @@ async function webPageTurn(
   ].join(" · ");
   return {
     answer,
-    notes: [stoppedInACircle(output.id) ? STOPPED_IN_A_CIRCLE : undefined, formatVerificationCaveat(output), chatCompletionFileCheck(output, workspaceRoot)?.notice, keptLine(output.id)].filter((line) => line !== undefined),
+    notes: [notFinished(output), formatVerificationCaveat(output), chatCompletionFileCheck(output, workspaceRoot)?.notice, keptLine(output.id)].filter((line) => line !== undefined),
     ...(meta.length > 0 ? { meta } : {})
   };
 }
@@ -1720,7 +1721,7 @@ async function webPageTurn(
 import { createWebConversations, type WebTurnRequest, type WebTurnResult } from "./web-conversations.js";
 import { ignoreNewAddressSignal, offerNewAddress, writeLaunchToken } from "./web-launch-address.js";
 import { WEB_PAGE_CONVERSATION } from "./web-page-conversation.js"; import { SHOWN_BEFORE_CHECK } from "./chat/answer-check-wait.js"; import { createWebRunSignal } from "./web-run-signal.js"; import { providerFailureWords } from "./chat/auth-error-hint.js"; import { knownChatTurnCause } from "./chat/known-turn-cause.js";
-import { createWebPageText, inPageTurn, listenForRefused, pageSaysCheck, pageShowsRefused, rememberWhatNeededAYes, webTextOf } from "./web-page-turn.js"; import { refusedAnswerLine, type RefusedAnswer } from "./chat/refused-answer.js"; import { withPlainTeamWords } from "./chat/team-notice.js"; import { createWebTurnMemory, DEFAULT_WEB_SESSION } from "./web-turn-memory.js"; import { endWithAnAnswer, STOPPED_IN_A_CIRCLE, stoppedInACircle } from "./chat/last-answer.js"; import { createWebViews, type WebView } from "./web-views.js";
+import { createWebPageText, inPageTurn, listenForRefused, pageSaysCheck, pageNeedsAYes, pageShowsRefused, rememberWhatNeededAYes, webTextOf } from "./web-page-turn.js"; import { refusedAnswerLine, type RefusedAnswer } from "./chat/refused-answer.js"; import { withPlainTeamWords } from "./chat/team-notice.js"; import { createWebTurnMemory, DEFAULT_WEB_SESSION } from "./web-turn-memory.js"; import { endWithAnAnswer, notFinished } from "./chat/last-answer.js"; import { createWebViews, type WebView } from "./web-views.js";
 
 export interface WebChatServerHandle {
   /** A new address to open, with a new one-time token. It replaces the last one, and opening it ends the login before it. */
@@ -2177,6 +2178,6 @@ function permittedWebModel(env: NodeJS.ProcessEnv, resolved: { provider: ModelPr
   requirePermittedModel(env, resolved.provider.requestModel ?? resolved.model, backend, { address: backend === "gateway" ? env.OMEGA_MODEL_BASE_URL : undefined });
   return resolved;
 }
-import { requirePermittedModel } from "./model-policy.js";
+import { ModelPolicyRefusedError, requirePermittedModel } from "./model-policy.js";
 import { withRankedRecall } from "./chat/ranked-recall.js"; import { modelRetryOption } from "./chat/retry-policy.js";
-import { bodyObject, eachAlone, endsAlone, refuseAddress } from "./web-request.js";
+import { askedFirstNotice, askedFirstRequirement } from "./chat/asked-first.js"; import { bodyObject, eachAlone, endsAlone, refuseAddress } from "./web-request.js";

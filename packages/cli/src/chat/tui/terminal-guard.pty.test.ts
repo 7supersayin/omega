@@ -56,6 +56,25 @@ describe.skipIf(!hasPython || process.platform === "win32")("terminal guard", ()
     },
     40_000,
   );
+  it("gives the pictures back first, on the screen where they stand; the newest list counts", () => {
+    const lines = [
+      `guard.pictures(${JSON.stringify("\u001b_Gi=1\u001b\\")});`,
+      "guard.keep('\\\\p words that begin like it\\n');",
+      `guard.pictures(${JSON.stringify("\u001b\\\u001b_Gq=2,a=d,d=I,i=7\u001b\\")});`,
+      "process.kill(process.pid, 'SIGKILL')",
+    ];
+    const seen = run(lines.join(" "));
+    expect(seen.slice(seen.indexOf("ON\n") + 3)).toContain(
+      "\u001b\\\u001b_Gq=2,a=d,d=I,i=7\u001b\\\u001b[?1000l\u001b[?1049l\\p words that begin like it\n",
+    );
+    expect(seen).not.toContain("Gi=1");
+  }, 40_000);
+  it("says nothing about pictures once they are all given back", () => {
+    const seen = run(
+      `guard.pictures(${JSON.stringify("\u001b_Gi=1\u001b\\")}); guard.pictures(""); process.kill(process.pid, 'SIGKILL')`,
+    );
+    expect(seen.slice(seen.indexOf("ON\n") + 3)).toMatch(/^\u001b\[\?1000l/u);
+  }, 40_000);
   it("a chat that ends in order writes nothing twice", () => {
     expect(run("guard.end(); setTimeout(() => process.exit(0), 100)")).toBe("ON\n");
   }, 40_000);

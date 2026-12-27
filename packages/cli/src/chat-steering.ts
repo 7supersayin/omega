@@ -87,6 +87,27 @@ export function turnToGoOn(history: readonly Message[]): { readonly message: str
   return asked === undefined || syntheticTurnTag(asked) !== undefined ? undefined : { message: String(asked.content), at };
 }
 
+/** The first line of the row with which `/checkpoint-fresh` begins a chat. No person typed it. */
+export const FRESH_SESSION_HEADER = "[CHECKPOINTED FRESH SESSION]";
+
+/**
+ * The last message of the chat when no row of an answer stands behind it: Omega ended hard, or was stopped, before the first
+ * word. `/continue` asks it again, in its place. Undefined for a message that no person typed, and for one with files: the chat
+ * does not keep them, and without them it is another question.
+ */
+export function unansweredMessage(history: readonly Message[]): string | undefined {
+  const message = lastWithoutAnswer(history);
+  return message === undefined || cameWithFiles(message) ? undefined : message;
+}
+
+/** The same, also for a message that came with files. */
+export function lastWithoutAnswer(history: readonly Message[]): string | undefined {
+  const last = history.at(-1);
+  if (last === undefined || typeof last.content !== "string" || !opensTranscriptTurn(last)) return undefined;
+  if (last.content.startsWith(FRESH_SESSION_HEADER)) return undefined;
+  return typedWords(last.content) === last.content && syntheticTurnTag(last) === undefined ? last.content : undefined;
+}
+
 /**
  * Whether the full-screen chat still has the turn that `/continue` would run again, also in a `/compact` summary. After
  * `/rewind`, or in another session, it has not: running it there would do work the user took back. `/resume` of the same
@@ -123,3 +144,4 @@ export function foldSteeringInput(input: string, steer: SteerContext): string {
 export function steerableInterruptNotice(): string {
   return "  ⊘ interrupted — stopped mid-turn. The session is intact; your next message steers from here (it won't restart from scratch).";
 }
+import { cameWithFiles } from "./chat/image-input.js"; // last, so that no line above moves

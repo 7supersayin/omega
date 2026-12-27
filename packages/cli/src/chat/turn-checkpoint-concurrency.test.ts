@@ -216,6 +216,7 @@ describe("checkpointCompletedTurn concurrency and busy-project resilience", () =
 
     let textOut = "";
     let jsonOut = "";
+    let textErr = "";
     const mockRun = { id: "r-busy", traceId: "t-1", status: "completed", content: "ok 2", messages: [], toolResults: [], memoriesWritten: [], memoriesRecalled: [] } as any;
     const baseRender = {
       isTty: false,
@@ -232,8 +233,10 @@ describe("checkpointCompletedTurn concurrency and busy-project resilience", () =
       sessionCost: { priced: false, usd: 0 },
       sessionWarning: failed.sessionWarning
     } as any;
-    renderSuccessfulTurnOutput({ ...baseRender, json: false, io: { stdout: { write: (chunk: string) => { textOut += chunk; } } } as any });
-    expect(textOut).toContain("not saved to session transcript");
+    renderSuccessfulTurnOutput({ ...baseRender, json: false, io: { stdout: { write: (chunk: string) => { textOut += chunk; } }, stderr: { write: (chunk: string) => { textErr += chunk; } } } as any });
+    // Not a terminal: the warning is beside the answer, on stderr.
+    expect(textErr).toContain("not saved to session transcript");
+    expect(textOut).not.toContain("not saved");
     renderSuccessfulTurnOutput({ ...baseRender, json: true, io: { stdout: { write: (chunk: string) => { jsonOut += chunk; } } } as any });
     expect(JSON.parse(jsonOut).sessionWarning).toMatch(/not saved to session transcript/i);
 
@@ -278,7 +281,7 @@ describe("checkpointCompletedTurn concurrency and busy-project resilience", () =
       sessionWarning: undefined,
       traceEvents: housekeeping,
       json: false,
-      io: { stdout: { write: (chunk: string) => { housekeepingTextOut += chunk; } } } as any
+      io: { stdout: { write: (chunk: string) => { housekeepingTextOut += chunk; } }, stderr: { write: (chunk: string) => { housekeepingTextOut += chunk; } } } as any
     });
     expect(housekeepingTextOut).not.toContain("not saved to");
   });

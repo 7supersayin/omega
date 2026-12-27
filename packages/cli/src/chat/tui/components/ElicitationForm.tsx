@@ -1,6 +1,6 @@
 import { Box, Text, type Key } from "ink";
 import { useMemo, useRef, useState } from "react";
-import { cellRows } from "../../cell-width.js";
+import { cellRows, cellWidth } from "../../cell-width.js";
 import type { WithTheme } from "../types.js";
 import { useLiveState } from "../live-state.js";
 import { usePickerInput, type PickerKeyOutcome } from "../picker-input.js";
@@ -12,7 +12,13 @@ import {
   type ElicitationRequest,
   type ElicitationValidationError
 } from "../../elicitation.js";
-import { ChoiceHint, markOf, SEND_HINT } from "./choice-hint.js";
+import { SEND_HINT } from "./choice-hint.js";
+import { rolesOf } from "../theme.js";
+import { wrapWords } from "./approval-card-text.js";
+import { cardWordsWidth } from "./surface/card-words.js";
+import { ChoiceRow } from "./surface/ChoiceRow.js";
+import { QuestionCard } from "./surface/QuestionCard.js";
+import { HintRow, Row } from "./surface/index.js";
 import { consentShortcutsArmed } from "../consent-gesture.js";
 import { usePromptClock } from "./use-shown-ms.js"; import { nextPressCounts, wasPressedAgain } from "../terminal-input-guard.js";
 
@@ -194,8 +200,9 @@ export function ElicitationForm({ theme, request, onSubmit, onDecline, onCancel,
     setValues(next);
   };
 
-  const inner = Math.max(20, columns - 8);
-  const messageLines = useMemo(() => message.split("\n").flatMap((l) => cellRows(printableName(l), inner)), [message, inner]);
+  const inner = cardWordsWidth(columns);
+  const roles = rolesOf(theme);
+  const messageLines = useMemo(() => message.split("\n").flatMap((l) => wrapWords(printableName(l), inner)), [message, inner]);
   const errorFor = (name: string): string | undefined => errors.find((error) => error.field === name)?.message;
 
   /** One answer per request: a key behind it in the same read must not answer again. */
@@ -273,61 +280,68 @@ export function ElicitationForm({ theme, request, onSubmit, onDecline, onCancel,
     }
   }, { breaksAreText: () => true });
 
+  const said = (text: string, color: string) => <Text color={color}>{text}</Text>;
+  const nameOf = (field: ElicitationField): string => `${consentText(field.title)}${field.required ? " (needed)" : ""}`;
+  /** Where the answers begin, behind the longest name; undefined where they need a row of their own. */
+  const widest = fields.reduce((most, field) => Math.max(most, cellWidth(nameOf(field))), 0) + 2;
+  const answersAt = widest <= inner / 2 ? widest : undefined;
+  const fieldRows = (field: ElicitationField, isMarked: boolean) => {
+    const takesLetters = field.kind === "string" || field.kind === "number" || field.kind === "integer";
+    const value = `${displayValue(field, values[field.name] ?? "")}${isMarked && takesLetters ? "▍" : ""}`;
+    const look = { theme, isMarked, hasKeys: armed };
+    if (answersAt === undefined)
+      return [
+        <ChoiceRow key="name" {...look} rows={cellRows(nameOf(field), inner - 2)} />,
+        ...cellRows(value, inner - 4).map((row, i) => <Row key={`value-${i}`} theme={theme} pieces={[{ at: 4, words: row, tone: isMarked ? "bright" : "muted" }]} />)
+      ];
+    const [first = "", ...rest] = cellRows(value, inner - answersAt);
+    return [
+      <ChoiceRow key="name" {...look} rows={[nameOf(field)]} more={first} moreAt={answersAt} />,
+      ...rest.map((row, i) => <Row key={`value-${i}`} theme={theme} pieces={[{ at: answersAt, words: row, tone: isMarked ? "bright" : "muted" }]} />)
+    ];
+  };
+  const { hasSurfaces } = roles;
   return (
-    <Box flexDirection="column" paddingX={2} marginTop={1}>
-      <Text bold color={theme.text}>{`The connector "${consentText(serverName, CONSENT_NAME_MAX)}" asks you`}</Text>
-      {waitingCount > 0 ? <Text color={theme.muted}>{`${waitingCount} more ${waitingCount === 1 ? "waits" : "wait"} behind this one`}</Text> : null}
-      {!armed ? (
-        <Text color={refused ? theme.warn : theme.muted}>
-          {refused
-            ? "You were typing, so Enter sent nothing. Press Down to answer."
-            : "Press Down to answer. What you type now stays in your message."}
-        </Text>
-      ) : null}
+    <Box flexDirection="column" marginTop={1}>
+      <QuestionCard theme={theme} columns={columns} head={wrapWords(`The connector "${consentText(serverName, CONSENT_NAME_MAX)}" asks you`, inner)}>
+        {waitingCount > 0 ? said(`${waitingCount} more ${waitingCount === 1 ? "waits" : "wait"} behind this one`, roles.muted) : null}
+        {!armed
+          ? said(
+              refused
+                ? "You were typing, so Enter sent nothing. Press Down to answer."
+                : "Press Down to answer. What you type now stays in your message.",
+              refused ? roles.waits : roles.muted
+            )
+          : null}
+        {unread ? said("Nothing is sent yet: read it, then press Enter again.", roles.waits) : null}
 
-      {unread ? <Text color={theme.warn}>{"Nothing is sent yet: read it, then press Enter again."}</Text> : null}
-
-      <Box flexDirection="column" marginTop={1}>
-        {messageLines.map((line, i) => (
-          <Text key={i} color={theme.text}>{line.length > 0 ? line : " "}</Text>
-        ))}
-      </Box>
-
-      {fields.length === 0 ? (
-        <Box marginTop={1}>
-          <Text color={theme.muted}>It wants a yes and nothing else.</Text>
+        <Box flexDirection="column" marginTop={!hasSurfaces || waitingCount > 0 || !armed || unread ? 1 : 0}>
+          {messageLines.map((line, i) => (
+            <Text key={i} color={roles.text}>{line.length > 0 ? line : " "}</Text>
+          ))}
         </Box>
-      ) : (
+
         <Box flexDirection="column" marginTop={1}>
-          {fields.map((field, i) => {
-            const focused = i === active;
-            const err = errorFor(field.name);
-            return (
-              <Box key={field.name} flexDirection="column">
-                <Text>
-                  <Text color={theme.accentBright}>{markOf(focused)}</Text>
-                  <Text color={focused ? theme.text : theme.muted} bold={focused}>{consentText(field.title)}</Text>
-                  <Text color={theme.muted}>{field.required ? " (needed)" : ""}</Text>
-                  <Text color={theme.dim}>{"  "}</Text>
-                  <Text color={focused ? theme.accent : theme.muted}>{displayValue(field, values[field.name] ?? "")}</Text>
-                  {focused && (field.kind === "string" || field.kind === "number" || field.kind === "integer") ? (
-                    <Text color={theme.accent}>{"▍"}</Text>
-                  ) : null}
-                </Text>
-                {focused && field.description !== undefined ? (
-                  <Text color={theme.dim}>{`    ${printableName(field.description)}`}</Text>
-                ) : null}
-                {focused && armed && (field.kind === "boolean" || field.kind === "enum") ? <Text color={theme.muted}>{"    Right changes it"}</Text> : null}
-                {err !== undefined ? <Text color={theme.danger}>{`    ${printableName(err)}`}</Text> : null}
-              </Box>
-            );
-          })}
+          {fields.length === 0
+            ? said("It wants a yes and nothing else.", roles.muted)
+            : fields.map((field, i) => {
+                const focused = i === active;
+                const err = errorFor(field.name);
+                return (
+                  <Box key={field.name} flexDirection="column">
+                    {fieldRows(field, focused)}
+                    {focused && field.description !== undefined ? said(`    ${printableName(field.description)}`, roles.dim) : null}
+                    {focused && armed && (field.kind === "boolean" || field.kind === "enum") ? said("    Right changes it", roles.muted) : null}
+                    {err !== undefined ? said(`    ${printableName(err)}`, roles.bad) : null}
+                  </Box>
+                );
+              })}
         </Box>
-      )}
 
-      <Box marginTop={1}>
-        <ChoiceHint theme={theme} text={SEND_HINT} />
-      </Box>
+        <Box marginTop={1}>
+          <HintRow theme={theme} hints={[SEND_HINT]} />
+        </Box>
+      </QuestionCard>
     </Box>
   );
 }

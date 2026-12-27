@@ -321,6 +321,8 @@ const permitted: readonly string[] = [
     // Ruling 5: not a reader. reset() rejects open questions with SlashQuestionCancelled (cancel -> skip/deny), never answers.
     "start | slashQuestions | slashQuestions.reset()",
     "confirm | onApproval | h.onApproval({ ... }) via controlPrompts.run",
+    // The handlers of the chat hand every question on as it is, and look at the branch that the card names.
+    "onApproval | onApproval | h.onApproval({ ... })",
     "createLiveTuiController | slashQuestions | VariableDeclaration slashQuestions",
     "createLiveTuiController | slashQuestions | PropertyAssignment slashQuestions",
   ),

@@ -859,11 +859,11 @@ function policyWaiverExpired(expiresAt: string, checkedAt: string): boolean {
 }
 
 function riskAtLeast(risk: ToolRiskLevel, threshold: ToolRiskLevel): boolean {
-  return riskRank(risk) >= riskRank(threshold);
+  return reachesRisk(risk, threshold);
 }
 
 function riskExceeds(risk: ToolRiskLevel | "none", maxAllowed: ToolRiskLevel | "none"): boolean {
-  return riskRankWithNone(risk) > riskRankWithNone(maxAllowed);
+  return riskRankWithNone(risk) > (maxAllowed === "none" ? 0 : riskLimitRank(maxAllowed));
 }
 
 function riskRankWithNone(risk: ToolRiskLevel | "none"): number {
@@ -1212,18 +1212,7 @@ function maxRisk(risks: readonly ToolRiskLevel[]): ToolRiskLevel | undefined {
   return [...risks].sort((a, b) => riskRank(b) - riskRank(a))[0];
 }
 
-function riskRank(risk: ToolRiskLevel): number {
-  switch (risk) {
-    case "low":
-      return 1;
-    case "medium":
-      return 2;
-    case "high":
-      return 3;
-    case "critical":
-      return 4;
-  }
-}
+import { reachesRisk, riskLimitRank, riskRank } from "./tool-risk-level.js"; // imported here (hoisted): the lines above keep their numbers
 
 function uniqueStrings(values: readonly string[]): string[] {
   return Array.from(new Set(values.filter(Boolean)));

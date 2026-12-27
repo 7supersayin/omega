@@ -45,7 +45,10 @@ class WritesAPage implements ModelProvider {
       return;
     }
     const text = JSON.stringify(call.arguments);
-    for (let at = 0; at < text.length; at += 50)
+    const part = Math.ceil(text.length / 1_000) * 50;
+    for (let at = 0; at < text.length; at += 50) {
+      // Pieces of one moment are heard as one, so the page takes a while here as well.
+      if (at % part === 0) await new Promise((resolve) => setTimeout(resolve, 30));
       yield {
         kind: "model.stream.tool_call_delta",
         toolCallDelta: {
@@ -55,6 +58,7 @@ class WritesAPage implements ModelProvider {
           argumentsDelta: text.slice(at, at + 50),
         },
       };
+    }
     yield { kind: "model.stream.tool_call", toolCall: call };
     yield { kind: "model.stream.completed", response: { content: "", toolCalls: [call] } };
   }

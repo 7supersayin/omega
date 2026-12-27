@@ -10,8 +10,11 @@ export function beginsWithFile(line: string, isCommand?: (word: string) => boole
   return word !== undefined && word.indexOf("/", 1) > 0 && isCommand?.(word.toLowerCase()) !== true;
 }
 
+/** A name with more words than that is none. */
+const MOST_WORDS = 12;
+
 /**
- * The same for a file or a folder at the very top of the disk, `/notes.txt` or `/tmp`, which looks like a command: the disk is asked. Not
+ * The same for a file or a folder at the very top of the disk, `/notes.txt`, `/tmp` or `/My Shot.png`, which looks like a command: the disk is asked. Not
  * on Windows, where such a name belongs to whatever drive the chat stands on.
  */
 export function beginsWithTopFile(
@@ -21,7 +24,9 @@ export function beginsWithTopFile(
 ): boolean {
   const typed = /^\/(?:\\.|[^\s\\])+/u.exec(line)?.[0];
   if (platform === "win32" || typed === undefined || isCommand(typed.toLowerCase())) return false;
-  return existsSync(typed.replace(/\\(.)/gu, "$1"));
+  const first = /^[^\n]*/u.exec(line)![0];
+  const ends = [...first.matchAll(/(?=\s)|$/gu)].slice(0, MOST_WORDS).map(({ index }) => index);
+  return ends.some((end) => existsSync(first.slice(0, end).replace(/\\(.)/gu, "$1")));
 }
 
 /**

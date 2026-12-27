@@ -8,8 +8,9 @@
  * `DurableRunRecord[]` (io injected as a `listRecords` thunk in the tool): tests need no disk
  * store, and the module survives the W2-10 store-v2 migration under the same metadata contract.
  */
-import { withBuiltInToolIdentity, type DurableRunRecord, type JsonObject, type JsonValue, type Message, type ToolDefinition } from "@omega/core";
+import { withBuiltInToolIdentity, type DurableRunRecord, type DurableRunStore, type JsonObject, type JsonValue, type Message, type ToolDefinition } from "@omega/core";
 import { restoreSessionTitle, restoreTranscript } from "./session-controls.js"; import { CHAT_SESSION_USER_METADATA_KEY, sessionUserMatches } from "./chat-user-id.js";
+import type { ChatSessionIndexLookup } from "./session-store-v2.js"; import { ownField } from "../own-fields.js";
 import { CHAT_WORKFLOW_TURN_RECEIPT_PROTOCOL } from "./workflow-turn-receipt.js";
 import { readableCompactSummary } from "./auto-compaction.js"; import { typedWords } from "./steer-delivery.js";
 import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
@@ -127,6 +128,29 @@ export function searchChatSessions(
     hits,
     truncated: allHits.length > hits.length
   };
+}
+
+/** The chats in which these words were said, by id, each with a piece of that text. */
+export async function whereItWasSaid(
+  store: Pick<DurableRunStore, "list"> & Partial<ChatSessionIndexLookup>,
+  words: string,
+  whose: { readonly projectId: string; readonly userId?: string | undefined }
+): Promise<ReadonlyMap<string, string>> {
+  const { projectId } = whose;
+  const userId = ownField(whose, "userId");
+  const records = typeof store.searchCandidates === "function"
+    ? (await store.searchCandidates(words, projectId, userId)).records
+    : await store.list();
+  const { hits } = searchChatSessions(records, words, {
+    projectId,
+    ...(userId !== undefined ? { userId } : {}),
+    maxSessions: Number.MAX_SAFE_INTEGER,
+    maxMatchesPerSession: Number.MAX_SAFE_INTEGER
+  });
+  return new Map(hits.flatMap(({ sessionId, matches }) => {
+    const said = matches.find(({ field }) => field === "content");
+    return said === undefined ? [] : [[sessionId, said.snippet] as const];
+  }));
 }
 
 function searchOneSession(

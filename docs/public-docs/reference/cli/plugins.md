@@ -34,6 +34,8 @@ Subcommands documented in `omega plugins --help`:
 
 Accepted flags: `--json`, `--yes`, `--registry`, `--repin`, `--confine`, `--unconfined`.
 
+With `--json`, `add` answers for a local folder with one JSON object on stdout, also when it installs nothing, for example because the folder has no valid manifest, `--yes` is missing or the list of plugins cannot be saved: `installed` is then `false`, and `errors` says why. Some answers are plain text: a usage error and a Hub reference (`hub:<publisher>/<name>`, or `<publisher>/<name>` when no such folder exists) with exit code `2`, and a web address with exit code `1`.
+
 Run `omega plugins --help` for interactive option descriptions and defaults without performing writes or network calls.
 
 ## Exit codes

@@ -112,7 +112,8 @@ async function chat(
       waits,
     );
     await promptTakesEnter();
-    inst.stdin.write("1");
+    inst.stdin.write("\u001b[B"); // the yes stands below the no
+    inst.stdin.write("\r");
   };
   return { inst, seen, yes, keyIn, project, env, ...homes };
 }
@@ -150,7 +151,7 @@ describe("a chat with a profile saved by `omega profiles use`", { timeout: 60_00
       secret: new RedactedSecret(KEY("other")),
     });
     await yes(`This deletes from the home ${work} of the profile "work".`);
-    await vi.waitFor(() => expect(seen()).toContain(packed("Signed out")), waits);
+    await vi.waitFor(() => expect(seen()).toContain(packed("Deleted from this computer")), waits);
     expect(await keyIn("work")).toBeUndefined();
     expect(defaultIn(settings(base))).toBe("openai");
     expect(defaultIn(projectSettings(project))).toBe("openai");
@@ -165,7 +166,7 @@ describe("a chat with a profile saved by `omega profiles use`", { timeout: 60_00
       secret: new RedactedSecret(KEY("other")),
     });
     await yes(`This deletes from the home ${work} of the profile "work".`);
-    await vi.waitFor(() => expect(seen()).toContain(packed("Signed out")), waits);
+    await vi.waitFor(() => expect(seen()).toContain(packed("Deleted from this computer")), waits);
     expect(defaultIn(settings(base))).toBeUndefined();
     inst.unmount();
   });
@@ -221,7 +222,7 @@ describe("a chat with a profile saved by `omega profiles use`", { timeout: 60_00
     const both = `the home ${work} of the profile "work" and the home ${base}.`;
     await yes(`This deletes from ${both}`);
     await vi.waitFor(() => expect(seen()).toContain(packed(`Deleted from ${both}`)), waits);
-    expect(seen()).toContain(packed("removed openai credential from disk"));
+    expect(seen()).toContain(packed("Deleted from this computer: the OpenAI key"));
     expect([await keyIn("base"), await keyIn("work")]).toEqual([undefined, undefined]);
     expect(defaultIn(settings(base))).toBeUndefined();
     inst.unmount();

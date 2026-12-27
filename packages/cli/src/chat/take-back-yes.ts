@@ -26,7 +26,7 @@ const wordsOf = (text: string): string =>
 
 /** What a row of the lists says beside the command, the file or the tool it names. */
 const BESIDE =
-  /^(?:exactly:|commands that begin with|changes to the one file) | \((?:this exact tool call|every call[^()]*|terminal_exec commands that begin with it)\)$/giu;
+  /^(?:exactly:|commands that begin with|changes to the one file) | \((?:this exact tool call|every call[^()]*|terminal_exec commands that begin with it|not in a shell, and not for a delete or an install)\)$/giu;
 
 /** How a saved answer is named: the script, the tool, or the whole command. */
 export const nameOfRule = (rule: Pick<ApprovalRule, "kind" | "pattern">): string =>
@@ -66,7 +66,7 @@ export function endInChat({ workspaceRoot, state }: Chat, named: string) {
   answers.endCalls(command);
   if (/^edits\b/iu.test(command)) answers.clearEdits();
   if (/^searches\b/iu.test(command)) answers.endPages();
-  if (/^helpers\b/iu.test(command)) answers.endHelpers();
+  if (/^(?:agents|helpers)\b/iu.test(command)) answers.endHelpers();
   const rows = before
     .filter((row) => !answers.allowed.includes(row))
     .map((row) => row.replace(BESIDE, ""));
@@ -194,6 +194,10 @@ export function endStandingYes(chat: Chat, yes: StandingYes): string {
     : says[0]!;
 }
 
+/** Behind a yes that was taken back at that level. */
+export const STILL_FULL_ACCESS =
+  "Full access is on, so commands still run without a question; /mode default ends that.";
+
 /** `store: false` leaves the saved answers as they are: the command is only tried on a copy of the chat. */
 export function takeBackYes(
   chat: Chat,
@@ -228,9 +232,7 @@ export function takeBackYes(
             `Still saved for later chats: ${listed(standing.map((rule) => `${quoted([nameOfRule(rule)])} (/permissions revoke ${rule.id} ends it)`))}.`,
           ]
         : []),
-      ...(state.permissionMode === "full-access"
-        ? ["Full access is on, so commands still run without a question; /mode default ends that."]
-        : []),
+      ...(state.permissionMode === "full-access" ? [STILL_FULL_ACCESS] : []),
       ...stillAllowed(state),
     ],
   };

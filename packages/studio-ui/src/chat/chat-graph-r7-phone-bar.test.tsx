@@ -34,6 +34,10 @@ describe("the Graph view's bar on a phone", () => {
     const action = rules(touch).find((item) => item.selector === ".chat-message .chat-action")?.body ?? "";
     expect(/opacity:\s*1/.test(action) && /pointer-events:\s*auto/.test(action), "Edit and Retry are seen and take a tap").toBe(true);
     expect(/min-height:\s*44px/.test(action), "Edit and Retry are 44 px tall").toBe(true);
+    // Where a reply did not come to its end, Retry is the way on: seen at rest with a mouse too.
+    const rest = rules(chat).find((item) => /\[data-status="interrupted"\].*\.chat-tools > \.chat-action$/.test(item.selector));
+    expect(rest?.selector).toMatch(/\[data-status="failed"\].*\[data-status="cancelled"\]/);
+    expect(/opacity:\s*1/.test(rest?.body ?? "") && /pointer-events:\s*auto/.test(rest?.body ?? "")).toBe(true);
     const input = read("../input/input.css");
     expect(/@media \(pointer: coarse\) \{\s*\.composer-hint \{ display: none; \}/.test(input), "the keyboard hint is hidden on touch").toBe(true);
   });

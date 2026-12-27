@@ -43,6 +43,30 @@ describe("composer draft persistence", () => {
     expect(store.load("one")).toBeUndefined();
   });
 
+  it("keeps no draft with a key straight behind a word, and one that is there goes when the box has it", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "omega-composer-draft-"));
+    dirs.push(dir);
+    const env = { OMEGA_HOME: dir } as NodeJS.ProcessEnv;
+    const store = fileComposerDraftStore(env);
+    const file = tuiComposerDraftFilePath("one", env);
+    const text = `why is that${`sk-ant-${"api03-"}${"aB3dEFgH7jK9sT4uVW2x".repeat(4)}`}`;
+    store.save("one", { text: "why is that", pastes: [] });
+    store.save("one", { text, pastes: [] });
+    expect(existsSync(file)).toBe(false);
+    store.save("one", {
+      text: "see [pasted 3 lines]",
+      pastes: [{ placeholder: "[pasted 3 lines]", payload: text }],
+    });
+    expect(existsSync(file)).toBe(false);
+    writeFileSync(
+      file,
+      `${JSON.stringify({ text, pastes: [] })}
+`,
+    );
+    expect(store.load("one")?.text).toBe(text);
+    expect(existsSync(file)).toBe(false);
+  });
+
   it("uses a private atomic file and clear removes only that session", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "omega-composer-draft-"));
     dirs.push(dir);

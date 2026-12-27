@@ -1,33 +1,30 @@
 import { backgroundWithoutAsking } from "./tui/terminal-background.js";
 import { readablePalette } from "./tui/readable-palette.js";
 import type { TuiTheme } from "./tui/theme.js";
+import { TOKENS, type Half } from "./tui/theme-tokens.js";
 
 /**
  * The colours of the line chat, whose text scrolls through the terminal instead of being drawn as a screen. Secondary
  * text and hints were "bright black" and the faint attribute: several terminal schemes draw the first as their
  * background, and the second halves whatever contrast there was. They are greys now, corrected like every palette
  * (tui/readable-palette.ts) for the background the environment names, and the terminal's own text colour when it names none.
+ * The hues are the ones of the default look (tui/theme-tokens.ts).
  */
-const LINE_PALETTE = {
-  accent: "#d4a06a",
-  accentBright: "#e8c9a0",
-  success: "#c4a574", // copper and brass, as in the forge theme
-  warn: "#e5a24b",
-  danger: "#e5675e",
-  muted: "#a1a1a1",
-  dim: "#808080",
-};
-/** Added and removed lines of a diff, its hunks and its file names. */
-const DIFF_PALETTE = { success: "#3fa34d", danger: "#e5675e", accent: "#4d9dff", muted: "#a1a1a1" };
-/** What an answer's Markdown and code are drawn with on a dark terminal: its own hues, which a light background washes out. */
-const ANSWER_HUES = {
-  cyan: "\x1b[36m",
-  brightCyan: "\x1b[96m",
-  green: "\x1b[32m",
-  yellow: "\x1b[33m",
-  magenta: "\x1b[35m",
-};
-/** The same hues for a light terminal, and for one that does not say, where they must read on black and on white. */
+const linePalette = (half: Half) => ({
+  accent: TOKENS.blue[half] as string,
+  accentBright: TOKENS.ice[half] as string,
+  success: TOKENS.green[half] as string,
+  warn: TOKENS.amber[half] as string,
+  danger: TOKENS.red[half] as string,
+  muted: TOKENS.soft[half] as string,
+  dim: TOKENS.dim[half] as string,
+  highlight: TOKENS.violet[half] as string,
+});
+const LINE_PALETTE = linePalette("dark");
+const LINE_INK = linePalette("light");
+/** The hues of an answer's Markdown and code. */
+type AnswerHue = "cyan" | "brightCyan" | "green" | "yellow" | "magenta";
+/** For a terminal that does not say its background: hues that read on black and on white. */
 const ANSWER_PALETTE = {
   accent: "#2aa5b8",
   accentBright: "#1b8a9e",
@@ -39,7 +36,7 @@ const ANSWER_PALETTE = {
 export interface LineColours {
   readonly line: Readonly<Record<keyof typeof LINE_PALETTE, string>>;
   readonly diff: Readonly<Record<"added" | "removed" | "hunk" | "header", string>>;
-  readonly answer: Readonly<Record<keyof typeof ANSWER_HUES, string>>;
+  readonly answer: Readonly<Record<AnswerHue, string>>;
 }
 
 const drawn = new Map<string, LineColours>();
@@ -62,21 +59,19 @@ export function lineColours(env: NodeJS.ProcessEnv = process.env): LineColours {
         Object.entries(readable).map(([token, colour]) => [token, foreground(String(colour))]),
       ) as Record<keyof T, string>;
     };
-    const diff = codes(DIFF_PALETTE);
-    const answer = codes(ANSWER_PALETTE);
+    const line = codes(background === "dark" ? LINE_PALETTE : LINE_INK);
+    const answer = background === undefined ? codes(ANSWER_PALETTE) : line;
     colours = {
-      line: codes(LINE_PALETTE),
-      diff: { added: diff.success, removed: diff.danger, hunk: diff.accent, header: diff.muted },
-      answer:
-        background === "dark"
-          ? ANSWER_HUES
-          : {
-              cyan: answer.accent,
-              brightCyan: answer.accentBright,
-              green: answer.success,
-              yellow: answer.warn,
-              magenta: answer.highlight,
-            },
+      line,
+      // added and removed lines, the place of a hunk and the name of the file
+      diff: { added: line.success, removed: line.danger, hunk: line.accent, header: line.muted },
+      answer: {
+        cyan: answer.accent,
+        brightCyan: answer.accentBright,
+        green: answer.success,
+        yellow: answer.warn,
+        magenta: answer.highlight,
+      },
     };
     drawn.set(key, colours);
   }

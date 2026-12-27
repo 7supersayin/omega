@@ -14,7 +14,7 @@ import { useDatasetList } from "../datasets/useDatasets.js";
 import { loadProblemFile, type EntryLoadProblem } from "../failure/load-problem.js";
 import { takesConfigurable } from "../presets/preset-form.js";
 import { LazyPresetSheet } from "../presets/LazyPresetSheet.js";
-import { usePresets } from "../presets/usePresets.js";
+import { usePresets } from "../presets/usePresets.js"; import type { NextRun } from "../presets/next-run.js";
 import { runPolicyOf, runProjectOf, type RunOptions } from "../run-options/run-options.js";
 import { ModelPicker } from "../presets/ModelPicker.js";
 import { RunOptionsSheet } from "../run-options/RunOptionsSheet.js";
@@ -87,6 +87,8 @@ export interface WorkspaceActionsInput {
   readonly inputSchema?: InputSchema | null | undefined;
   /** The entry's schemas as the page loaded them (the Schemas sheet shows this read; it makes none of its own). */
   readonly schemas?: Loaded<StudioEntrySchemas> | undefined;
+  /** What a run from here goes out with: Run several inputs sends it and says it. */
+  readonly nextRun?: NextRun | undefined;
   /** Opens a run Run several inputs started. */
   readonly openRun?: (runId: string) => void;
 }
@@ -173,7 +175,7 @@ export function useWorkspaceActions(input: WorkspaceActionsInput): WorkspaceActi
       : sheet === "schemas" && input.schemas !== undefined ? <SchemasSheet schemas={input.schemas} close={close} />
       : sheet === "keyed-store" ? <LazyKeyedStoreSheet close={close} />
       : sheet === "run-many" ? (
-        <Suspense fallback={null}><RunManySheet entryId={entryId} agent={agent} schema={input.inputSchema} policy={runPolicyOf(runOptions)} project={runProjectOf(runOptions)} preset={presets.ref} close={close}
+        <Suspense fallback={null}><RunManySheet entryId={entryId} agent={agent} schema={input.inputSchema} policy={runPolicyOf(runOptions)} project={runProjectOf(runOptions)} preset={presets.ref} nextRun={input.nextRun} close={close}
           {...(input.openRun === undefined ? {} : { openRun: input.openRun })} /></Suspense>
       )
       : sheet === "run-settings" ? (

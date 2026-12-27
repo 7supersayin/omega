@@ -7,7 +7,7 @@ import { KEY_ALONE_MS, TYPING_PAUSE_MS } from "../typing-pause.js";
 import { UndoQuestion } from "./UndoQuestion.js";
 
 const PLAN: UndoPlan = {
-  question: "6 files of your last message: 4 changed, 1 new, 1 deleted. Take back?",
+  question: "Take back 6 files of your last message: 4 changed, 1 new, 1 deleted?",
   notes: [],
   asks: true,
   takes: true,
@@ -26,6 +26,8 @@ const CHANGED: UndoPlan = {
   anyway: "yes (a copy is kept)",
 };
 const HINT = "Enter chooses · Esc no";
+/** Words in their column on the card. */
+const said = (words: string): string => `    ${words}`;
 const UP = "\u001b[A";
 const DOWN = "\u001b[B";
 /** The question has stood long enough for a yes. */
@@ -51,7 +53,10 @@ async function ask(plan: UndoPlan, wait = READABLE_MS) {
     screen.stdin.write(keys);
     await pause(25);
   };
-  const rows = () => (screen.lastFrame() ?? "").split("\n").map((row) => row.trimEnd());
+  /** As they read: the half rows above and below the card are empty, and the star before the title is left out. */
+  const rows = () =>
+    (screen.lastFrame() ?? "").split("\n").map((row) => (/^\s*(?:▄+|▀+)\s*$/u.test(row) ? "" : row.replace(/^(\s*)◆ /u, "$1  ").trimEnd()))
+      .filter((row, at, all) => row !== "" || at === 0 || all[at - 1] !== "");
   return {
     onAnswer,
     typed,
@@ -59,7 +64,7 @@ async function ask(plan: UndoPlan, wait = READABLE_MS) {
     write: (keys: string) => screen.stdin.write(keys),
     rows,
     /** Every row with a mark, without it. */
-    marked: () => rows().flatMap((row) => (row.startsWith("❯ ") ? [row.slice(2)] : [])),
+    marked: () => rows().flatMap((row) => (row.startsWith("  ❯ ") ? [row.slice(4)] : [])),
     frame: () => (screen.lastFrame() ?? "").replace(/\s+/gu, " ").trim(),
   };
 }
@@ -67,26 +72,53 @@ async function ask(plan: UndoPlan, wait = READABLE_MS) {
 describe("the question before /undo", () => {
   it("has its choices below each other, and Yes is marked", async () => {
     const { rows } = await ask(PLAN);
-    expect(rows()).toEqual(["", PLAN.question, "❯ Yes", "  No", HINT, ""]);
+    expect(rows()).toEqual(["", said(PLAN.question), "", "  ❯ Yes", said("No"), "", said(HINT), ""]);
+  });
+
+  it("is marked on No when it passes over what a newer message did", async () => {
+    const plan: UndoPlan = { ...PLAN, notes: ["your last message: what mv did stays"], passesOver: true };
+    const { marked, frame, press, onAnswer } = await ask(plan);
+    expect(marked()).toEqual(["No"]);
+    expect(frame()).toContain("your last message: what mv did stays");
+    await press("\r");
+    expect(onAnswer.mock.calls).toEqual([["leave"]]);
+    // A typed yes is a yes.
+    const typed = await ask(plan);
+    await typed.press("yes");
+    await typed.press("\r");
+    await vi.waitFor(() => expect(typed.onAnswer.mock.calls).toEqual([["take"]]));
   });
 
   it("says what stays, and offers a file that changed since as a choice of its own", async () => {
     const { rows } = await ask(SINCE);
     expect(rows()).toEqual([
       "",
-      PLAN.question,
-      "a.txt changed since and stays as it is",
-      "❯ Yes",
-      "  No",
-      "  Yes, also a.txt (a copy is kept)",
-      HINT,
+      said(PLAN.question),
+      "",
+      said("a.txt changed since and stays as it is"),
+      "",
+      "  ❯ Yes",
+      said("No"),
+      said("Yes, also a.txt (a copy is kept)"),
+      "",
+      said(HINT),
       "",
     ]);
   });
 
   it("marks No where all files changed since, and has no plain yes", async () => {
     const { rows } = await ask(CHANGED);
-    expect(rows()).toEqual(["", CHANGED.question, "  Yes (a copy is kept)", "❯ No", HINT, ""]);
+    expect(rows()).toEqual([
+      "",
+      said("a.txt changed since your last message, so /undo leaves it alone. Take"),
+      said("back anyway?"),
+      "",
+      said("Yes (a copy is kept)"),
+      "  ❯ No",
+      "",
+      said(HINT),
+      "",
+    ]);
   });
 
   it.each([

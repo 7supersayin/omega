@@ -96,8 +96,12 @@ describe("omega at a terminal", () => {
     const chat = start([]);
     await chat.until("shop");
     await chat.until("rust");
-    await chat.wait(1_500);
+    await chat.until("Enter chooses");
     await chat.type("\r");
+    // An Enter that comes before the question could be read is not taken, and the question says when to press again.
+    const isAnswered = (): boolean => /Connect a model|Now press Enter once/u.test(chat.written());
+    for (let at = 0; at < 100 && !isAnswered(); at += 1) await chat.wait(100);
+    if (!chat.written().includes("Connect a model")) await chat.type("\r");
     await chat.until("Connect a model");
     expect(chat.written()).not.toContain("how do you want to start");
     expect(chat.written()).not.toContain("two steps");
@@ -133,8 +137,7 @@ describe("omega setup at a terminal", () => {
       const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
       const setup = start(["setup"], { OPENAI_BASE_URL: address });
       await setup.until("Connect a model");
-      await setup.type("\u001b[B");
-      await setup.type("\r");
+      for (const keys of ["\u001b[B", "\u001b[B", "\u001b[B", "\r"]) await setup.type(keys);
       await setup.until("Paste your API key");
       await setup.type(["sk", "proj", "MADEUP0123456789madeup0123456789"].join("-"));
       await setup.type("\r");
@@ -186,8 +189,10 @@ describe("omega setup at a terminal", () => {
       const address = `127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
       for (const model of ["qwen3", "gpt-6.3-astra"]) {
         const setup = start(["setup"], {}, own);
+        await setup.until("Something else");
+        for (const keys of [...Array<string>(6).fill("\u001b[B"), "\r"]) await setup.type(keys);
         await setup.until("Another service with its own address");
-        for (const keys of ["\u001b[B", "\u001b[B", "\r"]) await setup.type(keys);
+        await setup.type("\r");
         await setup.until("The address of the service");
         await setup.type(address);
         await setup.type("\r");
@@ -336,9 +341,9 @@ describe("a key that is pasted at a question which shows its answer", () => {
 
   it("the address of a service hides it at once", async () => {
     const setup = start(["setup"]);
+    await setup.until("Something else");
+    for (const keys of [...Array<string>(6).fill("\u001b[B"), "\r"]) await setup.type(keys);
     await setup.until("Another service with its own address");
-    await setup.type("\u001b[B");
-    await setup.type("\u001b[B");
     await setup.type("\r");
     await setup.until("The address of the service");
     await setup.type(unknown.slice(0, 9));

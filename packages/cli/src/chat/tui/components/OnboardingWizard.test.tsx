@@ -355,10 +355,9 @@ describe("OnboardingWizard (render + keystrokes)", () => {
     const { stdin, lastFrame } = render(<OnboardingWizard theme={defaultTuiTheme} options={options} {...noop} />);
     await vi.waitFor(() => {
       const frame = lastFrame() ?? "";
-      expect(frame).toContain("welcome");
+      expect(frame).toContain("Welcome");
       expect(frame).toContain(`step 1/${WIZARD_STEP_COUNT}`);
       expect(frame).not.toMatch(/how do you want to start|quick setup|complete setup/u);
-      expect(frame).toContain("▰"); // S28: step progress uses bar segments (▰/▱), distinct from the ●/○ status dots
     });
   });
 
@@ -478,7 +477,7 @@ describe("OnboardingWizard (render + keystrokes)", () => {
     stdin.write("\r"); // model → connectors
     await vi.waitFor(() => {
       const frame = lastFrame() ?? "";
-      expect(frame).toContain("connect your tools");
+      expect(frame).toContain("Connect your tools");
       expect(frame).toContain("Linear");
       expect(frame).toContain("LINE");
       expect(frame).toContain("SMS (Twilio)");
@@ -513,8 +512,8 @@ describe("OnboardingWizard (render + keystrokes)", () => {
     );
     const frame = stripAnsi(lastFrame() ?? "").trimEnd();
     expect(frame).toContain(`step ${CONN + 1}/${WIZARD_STEP_COUNT}`);
-    expect(frame).toContain("connect your tools");
-    expect(frame).toMatch(/▸ .*Connector 001/);
+    expect(frame).toContain("Connect your tools");
+    expect(frame).toMatch(/❯ .*Connector 001/);
     expect(frame).toContain("1-");
     expect(frame).toContain("of 120");
     expect(frame.split("\n").length).toBeLessThanOrEqual(rows);
@@ -537,8 +536,8 @@ describe("OnboardingWizard (render + keystrokes)", () => {
     await vi.waitFor(() => {
       const frame = stripAnsi(view.lastFrame() ?? "").trimEnd();
       expect(frame).toContain(`step ${CONN + 1}/${WIZARD_STEP_COUNT}`);
-      expect(frame).toContain("connect your tools");
-      expect(frame).toMatch(/▸ .*Connector 120/);
+      expect(frame).toContain("Connect your tools");
+      expect(frame).toMatch(/❯ .*Connector 120/);
       expect(frame).not.toContain("Connector 001");
       expect(frame).toContain("of 120");
       expect(frame.split("\n").length).toBeLessThanOrEqual(24);

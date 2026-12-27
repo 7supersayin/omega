@@ -264,6 +264,17 @@ interface GuardedRegExpEntry {
   busy: boolean;
 }
 const guardedCopies = new WeakMap<RegExp, GuardedRegExpEntry>();
+/**
+ * The same copies by flags and source. A pattern written inside a function is another object at each call, and building its
+ * copy costs far more than the match itself; its copy is found here. Bounded: a pattern made from a text is not kept for good.
+ */
+const guardedBySource = new Map<string, GuardedRegExpEntry>();
+const capturedMapGet = Map.prototype.get;
+const capturedMapSet = Map.prototype.set;
+const capturedMapClear = Map.prototype.clear;
+const capturedMapSize = Object.getOwnPropertyDescriptor(Map.prototype, "size")!.get!;
+const MOST_GUARDED_SOURCES = 1_000;
+const LONGEST_GUARDED_SOURCE = 4_000;
 
 function patternFlagMask(pattern: RegExp): number {
   let mask = 0;
@@ -303,6 +314,15 @@ function acquireGuardedEntry(pattern: RegExp): GuardedRegExpEntry | undefined {
   const source = capturedApply(sourceGetter, pattern, []) as string;
   let entry = capturedApply(capturedWeakMapGet, guardedCopies, [pattern]) as GuardedRegExpEntry | undefined;
   if (entry === undefined || entry.mask !== mask || entry.source !== source) {
+    const known = source.length <= LONGEST_GUARDED_SOURCE ? `${mask} ${source}` : undefined;
+    entry = known === undefined ? undefined : capturedApply(capturedMapGet, guardedBySource, [known]) as GuardedRegExpEntry | undefined;
+    if (entry !== undefined) {
+      capturedApply(capturedWeakMapSet, guardedCopies, [pattern, entry]);
+      if (entry.busy) return undefined;
+      entry.busy = true;
+      entry.copy.lastIndex = pattern.lastIndex;
+      return entry;
+    }
     const fresh = Object.create(null) as { source: string; mask: number; copy: RegExp; busy: boolean };
     fresh.source = source;
     fresh.mask = mask;
@@ -310,6 +330,10 @@ function acquireGuardedEntry(pattern: RegExp): GuardedRegExpEntry | undefined {
     fresh.busy = false;
     entry = fresh;
     capturedApply(capturedWeakMapSet, guardedCopies, [pattern, entry]);
+    if (known !== undefined) {
+      if ((capturedApply(capturedMapSize, guardedBySource, []) as number) >= MOST_GUARDED_SOURCES) capturedApply(capturedMapClear, guardedBySource, []);
+      capturedApply(capturedMapSet, guardedBySource, [known, entry]);
+    }
   }
   if (entry.busy) return undefined;
   entry.busy = true;

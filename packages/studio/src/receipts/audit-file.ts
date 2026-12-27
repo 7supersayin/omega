@@ -12,6 +12,8 @@ import { makeEntry, type OmegaOperationAuthorization } from "@omega/core";
 import type { StudioReceipt } from "@omega/studio-protocol";
 import { explainLockedStore, openStudioSqlite, sqliteTransaction, sqliteWrite, type SqliteConnection } from "../store/sqlite.js";
 import type { StudioReceiptRow } from "./receipt-chain.js";
+import type { StoredStart } from "../names/evidence.js";
+import { storedStarts } from "../names/name-table.js";
 import { checkReceiptChain, type StudioReceiptHead, type StudioReceiptPlace } from "./receipt-verify.js";
 
 // Keep both statements' text as it is: `ensureHeadSchema` compares it with what each file stores, so any edit (even
@@ -135,6 +137,9 @@ export class StudioAuditFile {
       }
     });
   }
+
+  /** Who started each run, by the receipts here. */
+  starts(): readonly StoredStart[] { return storedStarts(this.db); }
 
   /** The stored head, or null when it is missing or not a head. */
   head(strict = false): StudioReceiptHead | null {

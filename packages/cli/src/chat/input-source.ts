@@ -1,4 +1,4 @@
-import { spawnSyncForPerson as spawnSync } from "../own-programs.js";
+import { youPrompt } from "./who-speaks-in-lines.js"; import { spawnSyncForPerson as spawnSync } from "../own-programs.js";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import {
   completeSlashCommand,
   type ChatCompletionSource
 } from "./input-completion.js";
-import { askAgainAfterStop } from "../after-stop.js";
+import { askAgainAfterStop } from "../after-stop.js"; import { hideKeysOnLine, holdsHiddenKey } from "./hidden-on-line.js";
 import { attachPasteInput, insertPaste, submitEditedLine } from "./pasted-input.js"; import { readSharedStore } from "../output-mask-stream.js"; import { nameOnScreen } from "./terminal-text-sanitizer.js";
 import type { ChatCommandIo } from "./types.js";
 
@@ -288,13 +288,13 @@ function interactiveLineSource(
     });
   };
   readSharedStore(); // the output mask holds the last word of every write until it knows the saved keys, and typed text is such a word
-  const rl = createInterface({ input, output: process.stdout, terminal: true, historySize: 1000, completer }); endWithClosedTerminal(rl);
+  const rl = createInterface({ input, output: process.stdout, terminal: true, historySize: 1000, completer }); endWithClosedTerminal(rl); hideKeysOnLine(rl);
   const editor = rl as Pick<EditableReadline, "line" | "cursor">;
-  const initialHistory = readlineHistoryFromInputs(options.history ?? [], 1000);
+  const initialHistory = readlineHistoryFromInputs(options.history ?? [], 1000).filter((line) => !holdsHiddenKey(line));
   if (initialHistory.length > 0) {
     (rl as typeof rl & { history: string[] }).history = initialHistory;
   }
-  rl.setPrompt("▸ ");
+  rl.setPrompt(youPrompt());
   const queue = options.bufferedLineQueue ?? createChatBufferedLineQueueController();
   let pending: ((result: IteratorResult<string>) => void) | null = null;
   let closed = false;
@@ -397,6 +397,7 @@ function interactiveLineSource(
             return Promise.resolve({ value: undefined as unknown as string, done: true });
           }
           paste.refresh();
+          if (question === undefined && editor.line === "") process.stdout.write("\n"); // air between Omega's part and the person's
           rl.prompt(true);
           const draft = question === undefined ? options.takeDraft?.() : undefined;
           if (draft !== undefined && editor.line === "") insertPaste(rl, draft);

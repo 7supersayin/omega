@@ -221,7 +221,8 @@ export function namesOfPattern(dir: string, pattern: string): readonly string[] 
   const plain = regExpReplace(last, /[.+^${}()|\\]/gu, "\\$&")
     .replaceAll("*", ".*")
     .replaceAll("?", ".");
-  const names = new RegExp(`^${plain}$`, "u");
+  // `s`: a name can hold a line break, and the shell puts it there as well.
+  const names = new RegExp(`^${plain}$`, "su");
   try {
     return readdirSync(path.resolve(dir, head))
       .filter((name) => regExpTest(names, name) && (last.startsWith(".") || !name.startsWith(".")))

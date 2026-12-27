@@ -174,7 +174,7 @@ describe("ruling 330 (1): --no-learned-skills loads none, in omega chat (both su
     expect(model.log.length).toBeGreaterThan(0);
     expect(model.log[0]!.request.tools).not.toContain(LOAD_SKILL_TOOL_NAME);
     expect(model.log[0]!.request.system).not.toContain(INDEX_HEADING);
-    expect(off.text).toContain(`Stored skills: none loaded. ${OFF_REASON}.`);
+    expect(off.notes).toContain(`Stored skills: none loaded. ${OFF_REASON}.`);
     const before = model.log.length;
     const on = await runChatSession({ root, model, args: [], input: ["Which tools do you have?"] });
     expect(on.code).toBe(0);

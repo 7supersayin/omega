@@ -18,7 +18,7 @@ import { OmegaConnectStore } from "../connect/store.js";
 import { removeSavedModel } from "./config.js";
 import { endedAccess } from "./ended-access.js";
 import { createModelCallMeter } from "./model-call-meter.js";
-import { priceOfNewest } from "./newest-model-of-key.js";
+import { firstModelWords, priceOfNewest } from "./newest-model-of-key.js";
 import { usualCostsLess } from "./other-models.js";
 import { resolveDefaultConnectBackend } from "./previous-default-model.js";
 import { refusedModelAdvice } from "./refused-model-advice.js";
@@ -323,6 +323,10 @@ describe("what a person hears of prices and plans", () => {
     expect(priceOfNewest("openai", "gpt-6.3-astra", env)).toBeUndefined(); // nobody asked for the list
     const own = { ...env, OPENAI_BASE_URL: "http://127.0.0.1:9/v1" }; // OpenAI's prices are not those of this server
     expect(priceOfNewest("openai", "gpt-6.3-astra", own, both)).toBeUndefined();
+    // The same behind the words of a first start, which have the name in front already.
+    expect(firstModelWords("openai", env, both)("gpt-6.3-astra")).toBe("GPT 6.3 Astra answers. GPT 6.2 Sol costs about a quarter; /model changes it.");
+    expect(firstModelWords("openai", env, both)("gpt-6.2-sol")).toBe("GPT 6.2 Sol answers. /model changes it.");
+    expect(firstModelWords("openai", env)("gpt-6.3-astra")).toBe("GPT 6.3 Astra answers. /model changes it.");
   });
 
   it("the models of Google that need a paid plan", () => {

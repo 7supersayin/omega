@@ -48,11 +48,21 @@ interface Writer {
 
 const cli = (file: string) => `packages/cli/src/${file}`;
 
+/** The names that chat/home-entries.ts looks at before a start. It writes none of them. */
+const HOME_ENTRIES = [
+  ...readFileSync(path.join(REPO, cli("chat/home-entries.ts")), "utf8").matchAll(/^ {2}"([^"]+)",$/gm)
+].map((match) => match[1]!);
+
 /** Every source that resolves the Omega home or a per-user directory, and what it writes there. Reviewed against the code. */
 export const WRITERS: Readonly<Record<string, Writer>> = {
   // Reads profiles.json for the name of the saved profile; chat/profiles.ts writes it.
   [cli("connect/store.ts")]: { writes: ["connect.json", "connect.lock", "profiles"], other: ["profiles.json"] },
   [cli("account/session-store.ts")]: { writes: ["account.json"] },
+  [cli("chat/home-entries.ts")]: { writes: [], other: HOME_ENTRIES },
+  [cli("chat/omega-dir.ts")]: { writes: ["drive-noted"] },
+  [cli("doctor/home-drive.ts")]: { writes: [] },
+  [cli("connect/local-model-file.ts")]: { writes: [], other: ["config.json"] },
+  [cli("connect/hook-word.ts")]: { writes: ["hook.key"] },
   [cli("chat/default-model-notice.ts")]: { writes: ["default-model-notices.json"], other: ["trajectories.jsonl"] },
   [cli("providers/provider-store.ts")]: { writes: ["providers.json", "providers.lock"] },
   [cli("chat/custom-providers/path.ts")]: { writes: ["providers.json"] },
@@ -99,7 +109,8 @@ export const WRITERS: Readonly<Record<string, Writer>> = {
   [cli("update/auto-update.ts")]: { writes: ["auto-update.lock", "owner.json"] },
   // The home is only the folder that the detached look for a new version runs in.
   [cli("update/update-command.ts")]: { writes: [], other: ["package.json"] },
-  [cli("update/package-manager-update.ts")]: { writes: ["auto-update.log"], other: ["package.json"] },
+  [cli("update/package-manager-update.ts")]: { writes: ["auto-update.log"] },
+  [cli("update/use-file.ts")]: { writes: ["plain-start"], other: ["package.json"] },
   // Reads the size of npm's cache disk (~/.npm); it writes beside the installed package, not in the home.
   [cli("update/staged-install.ts")]: { writes: [], other: ["package.json", "omega.ps1"] },
   // The compiled form of the program, and an empty file beside it while a program runs that could write it.
@@ -111,7 +122,7 @@ export const WRITERS: Readonly<Record<string, Writer>> = {
   // omega doctor reads the files of the home and of the project to check them, and names the home in what it says.
   [cli("doctor/doctor-command.ts")]: {
     writes: [],
-    other: ["providers.json", "omega.agent.json", "memory.json", "hooks.json", "installations.json", "first-run.json"]
+    other: ["providers.json", "omega.agent.json", "omega.studio.json", "memory.json", "hooks.json", "installations.json", "first-run.json"]
   },
   // omega doctor reads who may reach the gateway from these files and writes nothing.
   [cli("doctor/access-control.ts")]: { writes: [], other: ["gateway.json", "gateway-pairing.json", "gateway-identity.json"] },
@@ -182,6 +193,8 @@ export const WRITERS: Readonly<Record<string, Writer>> = {
   },
   [cli("chat/directory-trust-command.ts")]: { writes: [] },
   [cli("connect/project-provider-boundary.ts")]: { writes: ["project-providers.json"], derived: ["project-providers.json.lock"], via: cli("chat/directory-trust.ts") },
+  // A digest of each tool permission grant made here and of each request a run queued.
+  [cli("own-permission-grants.ts")]: { writes: ["tool-permission-grants.json"], derived: ["tool-permission-grants.json.lock"] },
   [cli("chat/approval-rules.ts")]: { writes: ["approval-rules.key"], other: ["approval-rules.json"] },
   [cli("chat/local-diagnostics.ts")]: { writes: ["local-diagnostics.key"], other: ["local-diagnostics.json"] },
   [cli("chat/session-handoff.ts")]: { writes: ["session-handoff.key"], other: ["handoff-runs.json"] },
@@ -226,7 +239,7 @@ export const WRITERS: Readonly<Record<string, Writer>> = {
     writes: [],
     other: ["state-version.json", "memory.json", "chat-memory.json", "chat.config.json", "config.json", "connect.json"]
   },
-  [cli("update/registry-rollback.ts")]: { writes: ["registry-install-history.json"], other: ["package.json"] },
+  [cli("update/registry-rollback.ts")]: { writes: ["registry-install-history.json"] },
   [cli("telemetry/config.ts")]: { writes: ["telemetry.json"], other: ["config.json", "chat.config.json"] },
   [cli("society/brain-dir.ts")]: { writes: ["brain"] },
   [cli("chat/trajectdb-bridge.ts")]: {
@@ -236,6 +249,10 @@ export const WRITERS: Readonly<Record<string, Writer>> = {
   // Read-only / workspace-scoped / confinement policy readers referencing home or $OMEGA_HOME without writing there.
   [cli("chat-command.ts")]: { writes: [], other: ["trajectories.jsonl"] },
   [cli("chat/tui/background-question.ts")]: { writes: [], other: ["tui-preferences.json"] },
+  // The first picture looks whether this folder has its answer; chat/directory-trust.ts writes it.
+  [cli("chat/tui/fast-boot.tsx")]: { writes: [], other: ["decisions.json"] },
+  [cli("chat/tui/editor-links.ts")]: { writes: [], other: ["tui-preferences.json"] },
+  [cli("chat/kept-level.ts")]: { writes: ["kept-levels.json"] },
   [cli("chat/tui/fast-boot-start.ts")]: {
     writes: [],
     other: ["config.json", "managed-settings.json", "chat.config.json", "models.json"]

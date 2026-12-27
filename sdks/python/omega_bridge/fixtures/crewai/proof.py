@@ -77,7 +77,7 @@ BOOTSTRAP_SHA256 = {"RED": BOOT_RED, "HEAD": BOOT_HEAD}
 # HEAD when registry.py changes; run-proof.sh must carry the same two bindings.
 REGISTRY_SHA256 = {
     "RED": "4d77cf5e76db0c15df5eb99730625665acd0f3db4af5ac8a5cf064d9e3efdbcf",
-    "HEAD": "7fa1ad7cc466eb5aa97f1384754f5378cd0a3d666c079c23efe5090902bd8e7f",
+    "HEAD": "8db19cf3e8304d3740f3378daa0bb5a8a04717ca08ac67288ad7f0deb8aa8a84",
 }
 SOURCES = {
     "LICENSE": "28868731966f4aa37f02879839aabc797137e27ddde4e274ef9cf965f9a71774",
@@ -489,6 +489,7 @@ def parent(args):
             "test_find_native_crew_instances_distinct_and_replay",
             "test_declares_only_verified_optional_offline_controls[flow]",
             "test_declares_only_verified_optional_offline_controls[crew]",
+            "test_names_the_key_that_a_crew_cannot_answer_without",
             "test_flow_previous_uses_native_inputs_current_wins_and_is_json",
             "test_flow_dict_state_and_none_result_are_not_fabricated",
             "test_native_session_is_closed_without_cancellation_claim",
@@ -497,16 +498,16 @@ def parent(args):
             "test_native_model_frames_filter_reasoning_tools_and_state[content-off]",
             "test_crew_copy_uses_official_chat_input_without_durable_history_duplication",
         }
-        red_shape = (len(rows) == 13 and {row["name"] for row in rows} == expected_names
+        red_shape = (len(rows) == 14 and {row["name"] for row in rows} == expected_names
                      and [row["name"] for row in rows if row["status"] == "FAIL"]
                      == ["test_crewai_adapter_is_installed"]
-                     and sum(row["status"] == "SKIP" for row in rows) == 12)
+                     and sum(row["status"] == "SKIP" for row in rows) == 13)
         write_json(out / "unit-cases.json", {"returncode": process.returncode, "cases": rows,
                    "expected_baseline_red_shape_matches": red_shape if args.arm == "RED" else None})
-        require(len(rows) == 13 and {row["name"] for row in rows} == expected_names,
-                "expected exactly the 13 sealed test names; inspect collection output")
+        require(len(rows) == 14 and {row["name"] for row in rows} == expected_names,
+                "expected exactly the 14 sealed test names; inspect collection output")
         if args.arm == "RED":
-            require(red_shape, "baseline did not produce the expected missing-feature failure and twelve dependent skips")
+            require(red_shape, "baseline did not produce the expected missing-feature failure and thirteen dependent skips")
         require(process.returncode == 0 and all(row["status"] == "PASS" for row in rows),
                 "actual SDK tests failed or skipped; inspect unit-cases.json")
         return {"passed": len(rows)}

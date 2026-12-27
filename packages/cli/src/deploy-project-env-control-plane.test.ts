@@ -209,7 +209,7 @@ describe("omega deploy --control-plane sends the langgraph.json env file as secr
     expect(result.code).toBe(0);
     const body = bodyOf(creates()[0]!);
     expect(Object.hasOwn(body, "secrets")).toBe(false);
-    expect(body.env).toEqual({});
+    expect(Object.hasOwn(body, "env")).toBe(false);
     expect(result.err.some((line) => line.startsWith("sending keys:"))).toBe(false);
   });
 

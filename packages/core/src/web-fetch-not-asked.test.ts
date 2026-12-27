@@ -4,7 +4,12 @@ import { ProviderRegistry } from "./models.js";
 import { OmegaRuntime } from "./runtime.js";
 import { ToolRegistry } from "./tools.js";
 import type { JsonObject, Message, ToolApprovalRequest } from "./types.js";
-import { createHttpWebFetchPort, createWebFetchTool, type WebFetchPort } from "./web-research.js";
+import {
+  createHttpWebFetchPort,
+  createWebFetchManyTool,
+  createWebFetchTool,
+  type WebFetchPort,
+} from "./web-research.js";
 
 /** A port that reaches nothing: each look-up and each request is noted and fails. */
 function portOf(options: Parameters<typeof createHttpWebFetchPort>[0] = {}) {
@@ -25,7 +30,7 @@ function portOf(options: Parameters<typeof createHttpWebFetchPort>[0] = {}) {
 }
 
 /** One run in which the model fetches once: the questions, and what the model reads. The answer to each question is no. */
-async function run(port: WebFetchPort, args: JsonObject, asks = true) {
+async function run(port: WebFetchPort, args: JsonObject, asks = true, name = "web_fetch") {
   const asked: ToolApprovalRequest[] = [];
   const requests: Message[][] = [];
   const runtime = new OmegaRuntime({
@@ -36,12 +41,14 @@ async function run(port: WebFetchPort, args: JsonObject, asks = true) {
         requests.push([...messages]);
         return Promise.resolve(
           requests.length === 1
-            ? { content: "", toolCalls: [{ id: "c", name: "web_fetch", arguments: args }] }
+            ? { content: "", toolCalls: [{ id: "c", name, arguments: args }] }
             : { content: "done" },
         );
       },
     }),
-    tools: new ToolRegistry().register(createWebFetchTool(port)),
+    tools: new ToolRegistry()
+      .register(createWebFetchTool(port))
+      .register(createWebFetchManyTool(port)),
     ...(asks ? { approvalRequired: () => "Each page is asked about." } : {}),
     approveTool: (request) => {
       asked.push(request);
@@ -54,7 +61,7 @@ async function run(port: WebFetchPort, args: JsonObject, asks = true) {
     name: "a",
     model: "scripted",
     instructions: "Read.",
-    tools: ["web_fetch"],
+    tools: ["web_fetch", "web_fetch_many"],
   };
   await runtime.run({ ...agent, sandbox: { mode: "none" } }, { input: "go" });
   return { asked, told: JSON.stringify(requests[1]!.filter(({ role }) => role === "tool")) };
@@ -100,6 +107,29 @@ describe("an address that web_fetch refuses by itself", () => {
       expect(reached).toEqual([]);
     },
   );
+});
+
+describe("several addresses in one call", () => {
+  const many = (...urls: string[]): JsonObject => ({ requests: urls.map((url) => ({ url })) });
+
+  it("no question when each is refused by itself, and the model reads what it reads after a try", async () => {
+    const { port, reached } = portOf();
+    const { asked, told } = await run(port, many(...REFUSED), true, "web_fetch_many");
+    expect(asked).toEqual([]);
+    expect(told).toContain(`web_fetch_many[${REFUSED.length - 1}] failed: Refusing a `);
+    expect(told).toBe((await run(port, many(...REFUSED), false, "web_fetch_many")).told);
+    expect(reached).toEqual([]);
+  });
+
+  it.each([
+    ["with a public one among them", many(REFUSED[0]!, "https://example.com/")],
+    ["with a request that is none", { requests: [{ url: REFUSED[0]! }, "x"] }],
+    ["with none", { requests: [] }],
+  ])("a question %s", async (_what, args) => {
+    const { port, reached } = portOf();
+    expect((await run(port, args as JsonObject, true, "web_fetch_many")).asked).toHaveLength(1);
+    expect(reached).toEqual([]);
+  });
 });
 
 describe("everything else is asked about as before, and nothing is looked up before the answer", () => {

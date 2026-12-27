@@ -156,7 +156,8 @@ The git-checkout install path is **unchanged** — it still does `git pull --ff-
 touches the release server.
 
 ### Startup notice
-On launch Omega prints an **instant, cached** notice if the last refresh saw a newer version, then (if a
+On launch Omega prints an **instant, cached** notice if the last refresh saw a version newer than the one that
+runs, at a terminal once for each version (an open chat that named it first counts too), then (if a
 24h refresh is due and `OMEGA_NO_UPDATE_CHECK` is unset) spawns a **detached** `omega update --check` so
 the cache is fresh next launch. Startup never blocks on the network. Opt out with `OMEGA_NO_UPDATE_CHECK=1`.
 The refresh only ever asks a server the user named (`OMEGA_RELEASE_BASE_URL` or `releaseBaseUrl` in

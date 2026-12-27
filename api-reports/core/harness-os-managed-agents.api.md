@@ -1459,6 +1459,7 @@ interface ContextAssembleResult {
 interface ContextDecision {
     // (undocumented)
     readonly action: ContextAction;
+    readonly noProgress?: true;
     // (undocumented)
     readonly reason: string;
 }
@@ -3936,6 +3937,9 @@ export interface ManagedModelSpendReservation {
 
 // @public
 export interface ManagedModelSpendSettlement {
+    readonly cacheReadInputTokens?: number;
+    readonly cacheWrite1hInputTokens?: number;
+    readonly cacheWriteInputTokens?: number;
     // (undocumented)
     readonly conservative: boolean;
     // (undocumented)
@@ -3963,6 +3967,9 @@ export function managedModelUsageComponentTotal(usage: {
 // @public
 export interface ManagedModelUsageRecord {
     readonly accountingStatus: "reported" | "missing" | "invalid";
+    readonly cacheReadInputTokens?: number;
+    readonly cacheWrite1hInputTokens?: number;
+    readonly cacheWriteInputTokens?: number;
     readonly costUsd?: number;
     // (undocumented)
     readonly inputTokens?: number;
@@ -4652,6 +4659,7 @@ export interface ManagedTaskResult {
     readonly executionCompositionAttestation?: OmegaExecutionCompositionAttestation;
     // (undocumented)
     readonly failureCode?: string;
+    readonly failureLimit?: OmegaRunFailureLimit;
     // (undocumented)
     readonly failureReason?: string;
     readonly finalMessage?: AgentNarration;
@@ -6469,6 +6477,12 @@ interface OmegaReliabilitySignal {
 }
 
 // @public
+interface OmegaRunFailureLimit {
+    readonly dimension: "tokens" | "usd" | "time" | "model_calls" | "tool_calls" | "turns" | "output_limit_repeated";
+    readonly limit: number;
+}
+
+// @public
 interface OmegaRuntimeOptions extends RuntimeMiddlewareOptions, ContextRepairPolicyRuntimeOptions, StandingDirectiveRuntimeOptions {
     readonly adversarialVerify?: AdversarialVerifyRuntimeOptions;
     readonly approvalRequired?: (tool: ToolDefinition | undefined, call: ToolCall) => string | undefined;
@@ -6602,6 +6616,9 @@ interface OmegaSpeechSynthesizeResult {
     readonly contentType: string;
     // (undocumented)
     readonly format: string;
+    readonly model?: string;
+    readonly spokenText?: string;
+    readonly usage?: ModelUsage;
 }
 
 // @public (undocumented)
@@ -7321,6 +7338,16 @@ interface RunInput {
     readonly recallText?: string;
 }
 
+// @public
+interface RunNoProgress {
+    readonly message: string;
+    readonly repeatedCall?: {
+        readonly toolName: string;
+        readonly times: number;
+        readonly answersChanged?: true;
+    };
+}
+
 // @public (undocumented)
 interface RunOutput {
     readonly actionFollowThrough?: {
@@ -7354,6 +7381,7 @@ interface RunOutput {
         readonly effective: string;
         readonly source: "run" | "agent" | "subagent";
     };
+    readonly noProgress?: RunNoProgress;
     readonly outputTruncation?: OutputTruncation;
     readonly reasoning?: readonly ModelReasoningBlock[];
     readonly reliabilitySignals?: OmegaReliabilitySignal[];

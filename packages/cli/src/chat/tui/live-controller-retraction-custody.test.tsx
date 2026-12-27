@@ -62,7 +62,7 @@ class RetractingProvider implements ModelProvider {
     this.requests.push(request);
     const call = ++this.calls;
     if (call === 1) {
-      yield { kind: "model.stream.delta", content: DRAFT };
+      yield { kind: "model.stream.delta", content: `${DRAFT} ` }; // a word stands on the screen as soon as it is whole
       if (this.holdDraft) await this.finishDraft.wait;
       // No provider-supplied retraction: the real runtime must derive it from this response.
       yield { kind: "model.stream.completed", response: {

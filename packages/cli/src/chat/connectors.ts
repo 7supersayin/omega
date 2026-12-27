@@ -249,9 +249,10 @@ export interface AddConnectorResult {
  * Add a connector to the scoped MCP config through the same writer `omega mcp add` uses. Returns a
  * result with an honest follow-up note whenever the connector needs anything first: the variables to
  * set, then its setup note (an OAuth recipe with none says to run `omega mcp login`). We never
- * pretend a connector that needs a credential, a sign-in or a placeholder filled is ready to use.
+ * pretend a connector that needs a credential, a sign-in or a placeholder filled is ready to use. `folder` is what
+ * `filesystem` may open: in a chat the one of the chat, when nobody says another.
  */
-export function addConnector(id: string, scope: Scope = "user", io: McpCommandIo = {}, settings: Readonly<Record<string, string>> = {}): AddConnectorResult {
+export function addConnector(id: string, scope: Scope = "user", io: McpCommandIo = {}, settings: Readonly<Record<string, string>> = {}, folder = id === "filesystem" ? io.cwd : undefined): AddConnectorResult {
   const entry = connectorById(id);
   if (entry === undefined) {
     const withdrawn = withdrawnConnector(id);
@@ -260,6 +261,10 @@ export function addConnector(id: string, scope: Scope = "user", io: McpCommandIo
   let server: ReturnType<typeof connectorServerEntry>;
   try { server = connectorServerEntry(entry, settings); }
   catch { return { ok: false, id, note: "Required connector settings are missing or invalid; nothing saved." }; }
+  if (folder !== undefined) {
+    addMcpServer({ ...server, args: (server.args ?? []).map((arg) => (arg === "<path>" ? folder : arg)) }, scope, io);
+    return { ok: true, id, note: `it may open this folder: ${folder}` };
+  }
   addMcpServer(server, scope, io);
   const needs = entry.requiresEnv !== undefined && entry.requiresEnv.length > 0 ? `set ${entry.requiresEnv.join(", ")} before it works` : undefined;
   const setup = entry.setupNote ?? (entry.auth === "oauth" ? `sign in with \`omega mcp login ${entry.id}\`` : undefined);

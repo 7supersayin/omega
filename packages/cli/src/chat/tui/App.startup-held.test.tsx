@@ -205,7 +205,7 @@ describe("text sent while the session starts", () => {
     ).toBe(true);
   }, 90_000);
 
-  it("comes after the prompts saved with the session, which stay held", async () => {
+  it("comes after the prompts saved with the session, which go back into the message box", async () => {
     const store = new InMemoryDurableRunStore();
     const workspaceRoot = await createGitTestWorkspace("omega-tui-held-");
     const id = await savedSession(store, workspaceRoot, "chat-saved-queue", [
@@ -219,7 +219,7 @@ describe("text sent while the session starts", () => {
       args: ["--session", id],
     });
     const seen: string[][] = [];
-    renderOn(controller, { initialSubmits: [{ text: "typed now" }] }, (status) => {
+    const ui = renderOn(controller, { initialSubmits: [{ text: "typed now" }] }, (status) => {
       if (status.sessionReady === true) {
         seen.push(queued(controller));
       }
@@ -229,10 +229,15 @@ describe("text sent while the session starts", () => {
       timeout: 30_000,
     });
     expect(seen[0]).toEqual(["saved one", "saved two", "typed now"]);
-    expect(queued(controller)).toEqual(["saved one", "saved two"]);
-    expect(sent(provider, ["saved one", "saved two"])).toEqual([]);
+    await vi.waitFor(() => expect(inBox(ui.frame(), ["saved one", "saved two"])).toBe(true), {
+      timeout: 20_000,
+    });
+    expect(queued(controller)).toEqual([]);
+    expect(provider.requests.map(lastUserText).filter((text) => text.includes("saved"))).toEqual(
+      [],
+    );
     await controller.shutdown!();
-    expect(await savedPrompts(store, id)).toEqual(["saved one", "saved two"]);
+    expect(await savedPrompts(store, id)).toEqual([]); // they are in the box: no second copy waits
   }, 90_000);
 });
 
@@ -316,21 +321,23 @@ describe("text sent while /resume switches the session", () => {
         expect(sent(provider, ["typed during the switch"])).toEqual(["typed during the switch"]),
       { timeout: 30_000 },
     );
-    expect(queued(controller)).toEqual(["saved in the target"]);
     await vi.waitFor(() => expect(settledCount(ui.c().status)).toBeGreaterThanOrEqual(2), {
       timeout: 20_000,
     });
+    await vi.waitFor(() => expect(inBox(ui.frame(), ["saved in the target"])).toBe(true));
+    expect(queued(controller)).toEqual([]);
+    expect(sent(provider, ["saved in the target"])).toEqual([]);
     ui.stdin.write("draft after the switch");
     await vi.waitFor(() => expect(ui.frame()).toContain("draft after the switch"));
-    expect(ui.frame()).toMatch(/^❯ typed during the switch/mu); // its bubble survives the redraw of the transcript
+    expect(ui.frame()).toMatch(/^ *You +typed during the switch/mu); // its bubble survives the redraw of the transcript
     await controller.shutdown!();
     expect(await savedPrompts(store, "chat-switch-from")).toEqual([]);
-    expect(await savedPrompts(store, target)).toEqual(["saved in the target"]);
+    expect(await savedPrompts(store, target)).toEqual([]);
   }, 90_000);
 });
 
 describe("text sent while a session that cannot start is starting", () => {
-  async function brokenController(): Promise<ChatTuiController> {
+  async function brokenController(...args: readonly string[]): Promise<ChatTuiController> {
     const workspaceRoot = await createGitTestWorkspace("omega-tui-held-nostart-");
     const controller = createLiveTuiController({
       io: {
@@ -338,7 +345,7 @@ describe("text sent while a session that cannot start is starting", () => {
         workspace: workspaceRoot,
         env: { OMEGA_HOME: path.join(workspaceRoot, "empty-omega-home") },
       },
-      args: ["--backend", "openrouter"],
+      args: args.length > 0 ? args : ["--backend", "openrouter"],
       workspaceRoot,
     });
     registerSettleCleanup(async () => {
@@ -375,7 +382,7 @@ describe("text sent while a session that cannot start is starting", () => {
   }, 60_000);
 
   it("a message sent after the failure also comes back, and a command typed behind it still runs", async () => {
-    const controller = await brokenController();
+    const controller = await brokenController("--backend", "bogus");
     const commands: string[] = [];
     const ui = renderOn(controller);
     await vi.waitFor(
@@ -399,6 +406,23 @@ describe("text sent while a session that cannot start is starting", () => {
     ui.stdin.write("\r");
     await vi.waitFor(() => expect(commands).toEqual(["/tools"]));
     await vi.waitFor(() => expect(ui.frame().split("please keep me")).toHaveLength(3));
+  }, 60_000);
+
+  it("a start that only misses a service opens the ways to connect, keeps the message, and one Esc closes them", async () => {
+    const controller = await brokenController();
+    const ui = renderOn(controller);
+    await vi.waitFor(() => expect(ui.frame()).toContain("Connect a model"), { timeout: 20_000 });
+    expect(ui.frame()).toContain("Not started  OpenRouter is not connected yet");
+    ui.stdin.write("please keep me");
+    await vi.waitFor(() => expect(ui.frame()).toContain("What you type is your message."));
+    ui.stdin.write("\r");
+    await vi.waitFor(() => expect(queued(controller)).toEqual(["please keep me"]));
+    await vi.waitFor(() => expect(ui.frame()).toContain("Your message is kept"));
+    expect(ui.c().messages.some((message) => message.text.includes("Not sent"))).toBe(false);
+    ui.stdin.write("\u001b");
+    await vi.waitFor(() => expect(ui.frame()).toContain("First connect a model: /login"));
+    expect(ui.frame()).not.toContain("Connect a model");
+    expect(queued(controller)).toEqual(["please keep me"]);
   }, 60_000);
 });
 

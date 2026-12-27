@@ -62,6 +62,19 @@ describe("OMEGA_RUNTIME_CURIOSITY_PROTOCOL", () => {
 // ---------------------------------------------------------------------------
 
 describe("RuntimeCuriosity — stuck agent proposes exploration", () => {
+  it("names an action that holds a whole text by its first words", () => {
+    const hintFor = (toolSignature: string): string => {
+      const rc = new RuntimeCuriosity(baseOptions());
+      const hints = [1, 2, 3, 4, 5, 6].map((turn) => rc.observeTurn({ ...stuckTurn(turn), toolSignature }).hint);
+      return hints.find((hint) => hint !== undefined)!;
+    };
+    const short = `shell:{"command":"${"word ".repeat(390)}"}`;
+    expect(hintFor(short)).toContain(`in "${short}"`);
+    const long = hintFor(`shell:{"command":"cat > a.txt ${"word ".repeat(30_000)}"}`);
+    expect(long).toContain('in "shell:{"command":"cat > a.txt word word');
+    expect(long.length).toBeLessThan(600);
+  });
+
   it("yields a non-null proposal and a [CURIOSITY] hint naming the stuck region", () => {
     const rc = new RuntimeCuriosity(baseOptions());
     let proposed = false;

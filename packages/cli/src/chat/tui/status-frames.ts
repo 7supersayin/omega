@@ -14,6 +14,7 @@ export function changesTheState(status: Partial<TuiStatus>): boolean {
     status.sessionReady !== undefined ||
     status.model !== undefined ||
     status.mode !== undefined ||
+    status.branch !== undefined ||
     "societyWait" in status ||
     "managed" in status
   );

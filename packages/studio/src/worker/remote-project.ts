@@ -6,6 +6,7 @@
 import type { AgentWorkflowRunOutput, MemoryScopeIdentity, OmegaWorkflowLike } from "@omega/core";
 import { entryFingerprint } from "../graph/fingerprint.js";
 import { StudioProtocolError, type StudioRunMemory } from "@omega/studio-protocol";
+import type { MemoryNames } from "../names/evidence.js";
 import { MEMORY_UNAVAILABLE } from "../runs/memory-list.js";
 import type { MemoryMutation, MemoryMutationResult } from "../runs/memory-write.js";
 import type { StudioWorkflowApp } from "../runs/executor.js";
@@ -63,6 +64,10 @@ function remoteEntry(entry: StudioWorkerEntry, generation: number, execute: Stud
       listMemory: async (identity: MemoryScopeIdentity, search?: StudioParentCalls["listMemory"][0]["search"]): Promise<StudioRunMemory> => {
         const result = await listMemory(generation, { entryId: entry.id, identity, ...(search === undefined ? {} : { search }) });
         return Object.hasOwn(result, "available") ? result as StudioRunMemory : MEMORY_UNAVAILABLE;
+      },
+      memoryNames: async (namesBefore: string): Promise<readonly MemoryNames[] | undefined> => {
+        const result = await listMemory(generation, { entryId: entry.id, identity: {}, namesBefore });
+        return "names" in result ? result.names : undefined;
       },
       writeMemory: async (identity: MemoryScopeIdentity, mutation: MemoryMutation): Promise<MemoryMutationResult> => {
         const result = await listMemory(generation, { entryId: entry.id, identity, mutation });

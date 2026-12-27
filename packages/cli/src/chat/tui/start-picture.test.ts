@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { showFor, startLook, startMoves, starSize, type StartLookInput } from "./start-picture.js";
+import {
+  cardFitsBelow,
+  rowsAboveStart,
+  showFor,
+  starSize,
+  startLook,
+  type StartLookInput,
+  startMoves,
+} from "./start-picture.js";
 import { setAutoThemeBackground } from "./theme.js";
 
 const ITERM = {
@@ -110,10 +118,48 @@ describe("which star a start has", () => {
     expect(starSize("arrives", 220, 50)).toBe("large");
     expect(starSize("stands", 220, 50)).toBe("small");
     expect(starSize("arrives", 80, 24)).toBe("small");
-    expect(starSize("arrives", 100, 30)).toBe("large");
+    expect(starSize("arrives", 100, 32)).toBe("large");
+    expect(starSize("arrives", 100, 31)).toBe("small"); // the message box has its empty rows there
     expect(starSize("arrives", 100, 29)).toBe("small");
     expect(starSize("stands", 60, 21)).toBe("small");
     expect(starSize("arrives", 59, 50)).toBeUndefined();
     expect(starSize("arrives", 80, 20)).toBeUndefined();
+  });
+
+  it("is the large one at every start of the full-screen chat where the window has room for the whole start, and else as before", () => {
+    expect(starSize("stands", 200, 50, true)).toBe("large");
+    expect(starSize("stands", 150, 40, true)).toBe("large");
+    expect(starSize("stands", 149, 40, true)).toBe("small");
+    expect(starSize("stands", 150, 39, true)).toBe("small");
+    for (const show of ["arrives", "stands"] as const)
+      for (const [columns, rows] of [
+        [120, 34],
+        [100, 30],
+        [80, 24],
+        [60, 21],
+        [59, 50],
+        [80, 20],
+      ] as const)
+        expect(starSize(show, columns, rows, true)).toBe(starSize(show, columns, rows));
+  });
+});
+
+describe("the place of the start in the full-screen chat", () => {
+  it("is row 12 of a high window, so far up in a lower one that a question fits below the star, and the first rows of a small one", () => {
+    expect(rowsAboveStart("large", 200, 50)).toBe(11);
+    expect(rowsAboveStart("large", 200, 80)).toBe(11);
+    expect(rowsAboveStart("large", 200, 45)).toBe(6);
+    expect(rowsAboveStart("large", 150, 40)).toBe(1);
+    expect(rowsAboveStart("large", 120, 34)).toBe(1);
+    expect(rowsAboveStart("small", 80, 24)).toBe(0);
+    expect(rowsAboveStart(undefined, 200, 50)).toBe(1); // words alone begin where every chat does
+  });
+
+  it("leaves 18 rows below the star for a question in every window that shows the whole start", () => {
+    for (let rows = 40; rows <= 120; rows += 1)
+      expect(cardFitsBelow("large", 150, rows), `${rows} rows`).toBe(true);
+    expect(cardFitsBelow("large", 149, 39)).toBe(false);
+    expect(cardFitsBelow("small", 149, 39)).toBe(true);
+    expect(cardFitsBelow("small", 80, 24)).toBe(false);
   });
 });

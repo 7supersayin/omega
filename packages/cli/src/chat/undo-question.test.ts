@@ -14,6 +14,7 @@ import { withBuiltInToolIdentity, type JsonObject } from "@omega/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { beginReply, createEditHistoryMiddleware } from "./edit-history-recorder.js";
 import { createEditHistorySlashCommands } from "./edit-history-surface.js";
+import { PassedMessages } from "./passed-messages.js";
 import type { ChatEditDelta, ChatEditReply } from "./types.js";
 import { UNDO_PLAN_CHANGED, planUndo } from "./undo-plan.js";
 
@@ -21,11 +22,18 @@ let root = "";
 let undoStack: ChatEditDelta[] = [];
 let redoStack: ChatEditDelta[] = [];
 let message: ChatEditReply;
+let messages: ChatEditReply[] = [];
+let passedMessages: PassedMessages;
+/** The person sends a message. */
+const next = (turn: number, words: string): void =>
+  void messages.push((message = beginReply(turn, words)));
 let tools: ReturnType<typeof createEditHistoryMiddleware>;
 beforeEach(() => {
   root = mkdtempSync(path.join(tmpdir(), "omega-undo-question-"));
   [undoStack, redoStack] = [[], []];
-  message = beginReply(1, "first message");
+  messages = [];
+  passedMessages = new PassedMessages(messages);
+  next(1, "first message");
   const history = { undoStack, redoStack, reply: () => message };
   tools = createEditHistoryMiddleware({ workspaceRoot: root, history });
   for (const name of ["a", "b", "c", "d", "gone", "old"]) put(name, `${name} before`);
@@ -76,6 +84,7 @@ async function send(line: string, answer?: string | (() => string | undefined), 
     undoStack,
     redoStack,
     getLastMessage: () => message,
+    passedMessages,
     ...(answer === undefined
       ? {}
       : {
@@ -89,6 +98,120 @@ async function send(line: string, answer?: string | (() => string | undefined), 
   return { asked, said: said.trim() };
 }
 
+describe("/undo past newer messages that ran commands", () => {
+  const rows = async (answer = "n"): Promise<string[]> =>
+    (await send("/undo", answer)).asked.flatMap((text) =>
+      text.split("\n").filter((row) => row.includes("stays")),
+    );
+
+  it("names them although a word of thanks came after, until it was told", async () => {
+    await write("made");
+    next(2, "publish it");
+    await write("b");
+    next(3, "publish the other one too");
+    await shell("npm publish");
+    next(4, "thanks");
+    const said = ['  your message "publish the other one too": what npm publish did stays'];
+    expect(await rows()).toEqual(said);
+    // A no tells nothing off.
+    expect(await rows("y")).toEqual(said);
+    expect(await rows()).toEqual([]);
+  });
+
+  it("puts several into one row, also when two have the same words", async () => {
+    await write("made");
+    for (const turn of [2, 3]) {
+      next(turn, "tidy up");
+      await shell("bash", ["-c", 'for f in *.png; do mv "$f" pictures/; done']);
+    }
+    expect(await rows()).toEqual(["  your last message and 1 before it: what mv did stays"]);
+  });
+
+  it("does not name what only looked, and nothing that /rewind has taken back", async () => {
+    await write("made");
+    next(2, "look");
+    await shell("git status");
+    expect(await rows()).toEqual([]);
+    next(3, "move it");
+    await shell("mv old older");
+    passedMessages.tellBehindTurn(2);
+    expect(await rows()).toEqual([]);
+  });
+
+  it("names a file that a newer message only wrote with a command", async () => {
+    await write("made");
+    next(2, "tidy up");
+    await shell("mv old older");
+    next(3, "and a page");
+    await shell("cat > page.html <<'EOF'\n<h1>rm a</h1>\n\"$HOME/x\" y\nEOF");
+    const { asked, said } = await send("/undo", "");
+    expect(asked[0]).toContain(
+      "your last message and 1 before it: not taken back: page.html, changed by a command (/rewind --files shows them and asks)",
+    );
+    expect(asked[0]).toContain("your last message and 1 before it: what mv did stays");
+    expect(asked[0]).not.toContain("what mv, ");
+    expect(said).not.toContain("page.html"); // told before, not twice
+  });
+
+  it.each([
+    ["~/bin/deploy.sh now", "~/bin/deploy.sh now"],
+    ['"$HOME/bin/deploy" prod', "a command"],
+    ["'/opt/my tool/run' x", "a command"],
+    ["$(cat run.txt) now", "a command"],
+    ["echo $(rm $(mv a b)) && '/opt/x y/z' && `cp b c`", "mv, rm, cp and 1 more"],
+    ["(cd app; rm -rf dist) && VERSION=$(git describe) npm publish", "rm, npm publish"],
+    ["/usr/bin/mv a b", "/usr/bin/mv"],
+    ["curl -X POST https://example.com/hook", "curl"],
+    ["curl -so page.html https://example.com", "curl"],
+  ])("names what %s did", async (line, names) => {
+    await write("made");
+    next(2, "go on");
+    await shell(line);
+    expect(await rows()).toEqual([`  your last message: what ${names} did stays`]);
+  });
+
+  it("says nothing of a message that only looked", async () => {
+    await write("made");
+    next(2, "does it run?");
+    for (const line of [
+      "curl -sS http://localhost:3000 | head -5",
+      "ps aux | grep node && lsof -i :3000",
+      "docker ps && gh pr view 1",
+      "V=$(git rev-parse HEAD); echo $V # rm a",
+      'for f in *.js; do cat "$f"; done',
+      "if [ -f a ]; then echo '$(rm a)'; fi; (( 1 + 1 ))",
+    ])
+      await shell(line);
+    expect(await rows()).toEqual([]);
+  });
+
+  it("names them again after /redo, and still nothing that /rewind has taken back", async () => {
+    await write("made");
+    next(2, "move it");
+    await shell("mv old older");
+    next(3, "publish it");
+    await shell("npm publish");
+    const said = ["  your last message and 1 before it: what mv, npm publish did stays"];
+    expect(await rows("y")).toEqual(said);
+    await send("/redo", "");
+    expect(await rows("y")).toEqual(said);
+    await send("/redo", "");
+    passedMessages.tellBehindTurn(2);
+    expect(await rows("y")).toEqual(['  your message "move it": what mv did stays']);
+    await send("/redo", "");
+    expect(await rows()).toEqual(['  your message "move it": what mv did stays']);
+  });
+
+  it("says it in the receipt when --force leaves the question out", async () => {
+    await write("made");
+    next(2, "move it");
+    await shell("mv old older");
+    expect((await send("/undo --force", "")).said).toContain(
+      "your last message: what mv did stays",
+    );
+  });
+});
+
 describe("/undo of the last message", () => {
   it("says in one line what it takes back, does it on Enter, and /redo brings all of it", async () => {
     const before = files();
@@ -96,7 +219,9 @@ describe("/undo of the last message", () => {
     const after = files();
     const { asked, said } = await send("/undo", "");
     expect(asked).toEqual([
-      "\n  6 files of your last message: 4 changed, 1 new, 1 deleted. Take back?\n  Enter yes · n no\n",
+      expect.stringMatching(
+        /^\n {2}Take back 6 files of your last message: 4 changed, 1 new, 1 deleted\?\n {2}\S+, \S+, \S+ and 3 more\n {2}Enter yes · n no\n$/u,
+      ),
     ]);
     expect(said).toMatch(/^↩ undid 6 file changes: .* · \/redo to reapply$/u);
     expect(files()).toEqual(before);
@@ -133,7 +258,7 @@ describe("/undo of the last message", () => {
     await call("file_move", { from: "old", to: "new" }, () => renameSync(at("old"), at("new")));
     await write("a");
     const { asked } = await send("/undo", "");
-    expect(asked[0]).toContain("2 files of your last message: 1 changed, 1 moved. Take back?");
+    expect(asked[0]).toContain("Take back 2 files of your last message: 1 changed, 1 moved?");
     expect(files()).toMatchObject({ a: "a before", old: "old before" });
     expect(existsSync(at("new"))).toBe(false);
   });
@@ -148,8 +273,10 @@ describe("a file that changed since", () => {
 
   it("is named, and stays as it is on Enter", async () => {
     const { asked, said } = await send("/undo", "");
-    expect(asked[0]).toBe(
-      "\n  5 files of your last message: 3 changed, 1 new, 1 deleted. Take back?\n  a changed since and stays as it is\n  Enter yes · 2 also a (a copy is kept) · n no\n",
+    expect(asked[0]).toEqual(
+      expect.stringMatching(
+        /^\n {2}Take back 5 files of your last message: 3 changed, 1 new, 1 deleted\?\n {2}\S+, \S+, \S+ and 2 more\n {2}a changed since and stays as it is\n {2}Enter yes · 2 also a \(a copy is kept\) · n no\n$/u,
+      ),
     );
     expect(said).toMatch(/^↩ undid 5 file changes: .* · left as it is: a · \/redo to reapply$/u);
     expect(files()).toMatchObject({ a: mine, b: "b before", gone: "gone before" });
@@ -266,7 +393,7 @@ describe("one message further back", () => {
     await write("a");
     message = beginReply(2, `second\nmessage ${"with many words ".repeat(5)}`);
     await sixFiles();
-    message = beginReply(3, "thanks!");
+    next(3, "thanks!");
     const second = await send("/undo", "");
     expect(second.asked[0]).toContain(
       '5 files of your earlier message "second message with many words with many…": 3 changed',
@@ -274,7 +401,7 @@ describe("one message further back", () => {
     expect(files()).toMatchObject({ a: "a after", b: "b before" });
     const first = await send("/undo", "");
     expect(first.asked[0]).toContain(
-      'a of your earlier message "first message": changed. Take back?',
+      'Take back the change in a from your earlier message "first message"?',
     );
     expect(files()).toMatchObject({ a: "a before" });
     expect((await send("/undo", "")).said).toContain("Nothing to undo");
@@ -314,14 +441,14 @@ describe("what the commands of the message did", () => {
 
   it("is not told of another message", async () => {
     await shell("npm install");
-    message = beginReply(2, "next");
+    next(2, "next");
     await write("a");
     expect((await send("/undo", "")).said).not.toContain("npm");
   });
 
   it("of the last message are named when the question is about the message before", async () => {
     await sixFiles();
-    message = beginReply(2, "publish it");
+    next(2, "publish it");
     await shell("npm publish");
     const { asked } = await send("/undo", "n");
     expect(asked[0]).toContain('of your earlier message "first message"');
@@ -362,7 +489,8 @@ it("the plan changes nothing, however often it is made", async () => {
   await sixFiles();
   put("a", "mine");
   const [before, stack] = [files(), [...undoStack]];
-  const plan = () => planUndo({ undoStack }, { workspaceRoot: root, lastMessage: message });
+  const plan = () =>
+    planUndo({ undoStack }, { workspaceRoot: root, lastMessage: message, replies: [message] });
   expect(plan()).toEqual(plan());
   expect([files(), undoStack]).toEqual([before, stack]);
   expect(existsSync(at(".omega"))).toBe(false);

@@ -2179,6 +2179,7 @@ interface ContextAssembleResult {
 interface ContextDecision {
     // (undocumented)
     readonly action: ContextAction;
+    readonly noProgress?: true;
     // (undocumented)
     readonly reason: string;
 }
@@ -3261,6 +3262,7 @@ interface EvalCaseResult {
     readonly runId: string;
     readonly samples?: readonly EvalCaseResult[];
     readonly score: number;
+    readonly stopped?: string;
     readonly tags?: string[];
     readonly traceEvents: TraceEvent[];
     readonly traceId: string;
@@ -4592,6 +4594,15 @@ interface ModelProviderSpendBinding {
 }
 
 // @public
+interface ModelRateLimitBackoffOptions {
+    readonly random?: () => number;
+    readonly totalMs: number | ((refusal: {
+        readonly error: unknown;
+        readonly request: ModelRequest;
+    }) => number);
+}
+
+// @public
 interface ModelReasoningBlock {
     readonly redacted?: boolean;
     readonly text: string;
@@ -4706,6 +4717,11 @@ interface ModelRetryInfo {
     readonly connectionClass?: ModelConnectionClass;
 }
 
+// @public
+interface ModelRetryInfo {
+    readonly rateLimitPause?: true;
+}
+
 // @public (undocumented)
 interface ModelRetryOptions {
     readonly baseDelayMs?: number;
@@ -4738,6 +4754,11 @@ interface ModelRetryOptions {
 // @public
 interface ModelRetryOptions {
     readonly connectionBackoff?: ModelConnectionBackoffOptions;
+}
+
+// @public
+interface ModelRetryOptions {
+    readonly rateLimitBackoff?: ModelRateLimitBackoffOptions | undefined;
 }
 
 // @public
@@ -6580,6 +6601,9 @@ interface OmegaSpeechSynthesizeResult {
     readonly contentType: string;
     // (undocumented)
     readonly format: string;
+    readonly model?: string;
+    readonly spokenText?: string;
+    readonly usage?: ModelUsage;
 }
 
 // @public (undocumented)
@@ -7640,6 +7664,16 @@ interface RunInput {
     readonly recallText?: string;
 }
 
+// @public
+interface RunNoProgress {
+    readonly message: string;
+    readonly repeatedCall?: {
+        readonly toolName: string;
+        readonly times: number;
+        readonly answersChanged?: true;
+    };
+}
+
 // @public (undocumented)
 interface RunOutput {
     readonly actionFollowThrough?: {
@@ -7673,6 +7707,7 @@ interface RunOutput {
         readonly effective: string;
         readonly source: "run" | "agent" | "subagent";
     };
+    readonly noProgress?: RunNoProgress;
     readonly outputTruncation?: OutputTruncation;
     readonly reasoning?: readonly ModelReasoningBlock[];
     readonly reliabilitySignals?: OmegaReliabilitySignal[];
@@ -8149,7 +8184,7 @@ interface RuntimeToolResultDirective {
     readonly action: RuntimeToolResultAction;
     // (undocumented)
     readonly messages?: Message | readonly Message[];
-    // (undocumented)
+    readonly noProgress?: RunNoProgress;
     readonly reason?: string;
 }
 
@@ -8606,6 +8641,7 @@ interface SimulationTurnResult {
     readonly runId: string;
     // (undocumented)
     readonly score: number;
+    readonly stopped?: string;
     // (undocumented)
     readonly traceEvents: TraceEvent[];
     // (undocumented)

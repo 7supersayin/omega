@@ -686,7 +686,7 @@ describe("session lifecycle slash commands", () => {
     expect(human.output()).toContain("Workflow: needs setup: next action Inspect /fork --json before claiming forked session readiness.");
     expect(human.output()).toContain("inspect=/route last --json");
     expect(human.output()).toContain("control=/route elastic|auto|direct|organism|society");
-    expect(human.output()).toContain("Resume with: omega chat --session branch-human");
+    expect(human.output()).toContain("From a terminal: omega chat --session branch-human");
 
     await h.run("/fork branch-workflow --json");
     const duplicate = jsonLines(h.output())[1] as {
@@ -842,7 +842,7 @@ describe("session lifecycle slash commands", () => {
 
   it("emits typed JSON command errors for malformed lifecycle arguments before mutating", async () => {
     for (const line of [
-      "/fork a b c --json",
+      "/fork a --turn 2 --json",
       "/delete confirm extra --json",
       "/delete extra",
       "/resume a b"
@@ -950,9 +950,7 @@ describe("session lifecycle slash commands", () => {
 
     const human = await createHarness();
     await human.run("/delete");
-    expect(human.output()).toContain("Command not run: /delete missing confirmation.");
-    expect(human.output()).toContain("Valid: /delete confirm | /delete confirm --json");
-    expect(human.output()).toContain("Search: /help delete");
+    expect(human.output()).toBe("\n  This deletes all messages of this chat.\n  /delete confirm deletes them.\n");
     expect(human.store.creates).toBe(0);
     expect(human.store.updates).toBe(0);
   });
@@ -1751,7 +1749,7 @@ describe("/offload — session handoff to the personal service", () => {
 });
 
 describe("/delete confirm and what is saved beside the transcript", () => {
-  async function savedChats(markTurnsDeleted?: (sessionId: string) => void) {
+  async function savedChats(markTurnsDeleted?: (sessionId: string) => void, more: Partial<Parameters<typeof createSessionLifecycleSlashCommands>[0]> = {}) {
     const root = await mkdtemp(path.join(tmpdir(), "omega-delete-index-"));
     const store = new ChatSessionStoreV2(path.join(root, "chat-sessions.json"), { notify: () => undefined });
     const chat = (sessionId: string, history: readonly Message[]) => store.create({
@@ -1776,7 +1774,8 @@ describe("/delete confirm and what is saved beside the transcript", () => {
       afterArchive: async () => undefined,
       afterDelete: async () => undefined,
       ...(markTurnsDeleted !== undefined ? { markTurnsDeleted } : {}),
-      afterResume: async () => undefined
+      afterResume: async () => undefined,
+      ...more
     });
     const run = async (line: string): Promise<string> => {
       const before = chunks.length;
@@ -1802,6 +1801,24 @@ describe("/delete confirm and what is saved beside the transcript", () => {
     };
     return { root, store, run, chat, current, other, outputs, longOutput, holding, index: path.join(root, "chat-sessions.v2", "search-index.json") };
   }
+
+  it("tells the person who deletes it in plain words, with every place that still has words of it", async () => {
+    const wordsLeft = () => ({ turns: 2, turnFiles: ["/h/turns.jsonl"], ofUser: false, unclearTurns: 0, unclearFiles: [], unread: [], servers: [], prompts: 1, unclearPrompts: 0, promptFile: "/h/prompts.jsonl", drafts: [] });
+    for (const forPerson of [true, false]) {
+      const { root, run } = await savedChats(undefined, { wordsLeft, forPerson });
+      try {
+        const said = await run("/delete confirm");
+        for (const file of ["/h/turns.jsonl", "/h/prompts.jsonl"]) expect(said).toContain(file);
+        if (forPerson) {
+          expect(said).toContain("\n  This chat is deleted. Your files stay.\n");
+          expect(await run("/delete confirm")).toContain("\n  There are no messages in this chat to delete. Your files stay.\n");
+          expect(said).not.toMatch(/current-session|durable record|transcript|session|workflow|"at"/iu);
+        } else expect(said).toContain("Deleted the stored transcript of session current-session: 1 message removed from the durable record.");
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    }
+  });
 
   it("leaves no piece of the deleted text there, and the next search finds the other chats", async () => {
     const { root, run, index } = await savedChats();

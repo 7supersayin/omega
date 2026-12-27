@@ -436,7 +436,7 @@ try {
   });
 
   await step(5, "/compact, quit, resume, /history", async () => {
-    const compacted = await slash("/compact --keep-recent 2", /compacted|nothing folded|Nothing to compact/i, 120_000);
+    const compacted = await slash("/compact --keep-recent 2", /summed up|sum up/i, 120_000);
     const didCompact = /compacted/.test(compacted);
     await quitChat();
     await startChat("dana", "dana-1");

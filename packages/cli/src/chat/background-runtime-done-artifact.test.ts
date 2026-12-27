@@ -14,6 +14,7 @@ import {
   type ModelResponse,
 } from "@omega/core";
 import { createChatBackgroundRuntime } from "./background-runtime.js";
+import { taskTreeLaneBaseFor } from "./background-worktree-base.js";
 import { formatBackgroundArtifact, formatBackgroundTasks } from "./background-tasks.js";
 import { browserOriginPolicyFromConfig } from "./browser-origin-policy.js";
 
@@ -723,6 +724,51 @@ exec '${real}' "$@"
       await runtime.recordMergeReceipt({ taskId: "bg-1", artifactId: lane.artifact!.id, turn: 1, deltas: [{ path: "new.txt", before: null, after: "work" }] });
       expect(lane.artifact?.mergeReceipts?.at(-1)?.status).toBe("applied");
       expect(existsSync(checkout)).toBe(stays);
+    }
+  });
+
+  it("a merge that left a file out says so, and the next lane starts from the project as before", async () => {
+    const { runtime, lane, checkout } = await finished((own) => { writeNew(own); writeFileSync(path.join(own, "left-out.txt"), "work\n"); });
+    writeFileSync(path.join(workspaces.at(-1)!, "new.txt"), "reviewed\n");
+    await runtime.recordMergeReceipt({ taskId: "bg-1", artifactId: lane.artifact!.id, turn: 1, deltas: [{ path: "new.txt", before: null, after: "reviewed\n" }] });
+    const receipt = lane.artifact!.mergeReceipts!.at(-1)!;
+    expect([receipt.status, receipt.pending]).toEqual(["applied", ["left-out.txt", "new.txt"]]);
+    expect(existsSync(checkout)).toBe(false);
+    expect(readFileSync(receipt.notComplete!.keptIn!, "utf8")).toContain("left-out.txt");
+    const node = (id: string, dependsOn: string[]) => ({ source: "dispatch_task_tree", rootTask: "t", node: { id, dependsOn } });
+    const draft = { ...lane, origin: node("draft", []) } as unknown as Parameters<typeof taskTreeLaneBaseFor>[1][number];
+    expect(taskTreeLaneBaseFor(node("polish", ["draft"]) as unknown as Parameters<typeof taskTreeLaneBaseFor>[0], [draft])).toMatchObject({ kind: "dependencies", sources: [], mergedTaskIds: ["bg-1"] });
+  });
+
+  it("a merge names the checkout for a file that the task committed and then changed again, and keeps it", async () => {
+    const { runtime, lane, checkout } = await finished((own) => { commitNew(own); writeFileSync(path.join(own, "new.txt"), "changed again\n"); });
+    writeFileSync(path.join(workspaces.at(-1)!, "new.txt"), "work\n");
+    await runtime.recordMergeReceipt({ taskId: "bg-1", artifactId: lane.artifact!.id, turn: 1, deltas: [{ path: "new.txt", before: null, after: "work\n" }] });
+    const receipt = lane.artifact!.mergeReceipts!.at(-1)!;
+    expect([receipt.status, receipt.pending]).toEqual(["applied", ["new.txt"]]);
+    expect(receipt.notComplete!.text.join("\n")).toContain(`What it left last is in its checkout, ${checkout}.`);
+    expect(readFileSync(path.join(checkout, "new.txt"), "utf8")).toBe("changed again\n");
+  });
+
+  it("a second merge takes as settled what the first one settled", async () => {
+    const { runtime, lane, checkout } = await finished((own) => { writeNew(own); writeFileSync(path.join(own, "README.md"), "task\n"); });
+    const project = workspaces.at(-1)!;
+    const pending = async (turn: number): Promise<readonly string[] | undefined> => {
+      await runtime.recordMergeReceipt({ taskId: "bg-1", artifactId: lane.artifact!.id, turn, deltas: [] });
+      return lane.artifact?.mergeReceipts?.at(-1)?.pending;
+    };
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now - 60_000);
+    try {
+      runtime.prepareMergeTask("bg-1");
+      writeFileSync(path.join(project, "README.md"), "both\n");
+      expect(await pending(1)).toEqual(["new.txt"]);
+      clock.mockReturnValue(now + 60_000);
+      runtime.prepareMergeTask("bg-1");
+      nodeFs.copyFileSync(path.join(checkout, "new.txt"), path.join(project, "new.txt"));
+      expect(await pending(2)).toBeUndefined();
+    } finally {
+      clock.mockRestore();
     }
   });
 });

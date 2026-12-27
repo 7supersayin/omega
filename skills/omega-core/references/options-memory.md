@@ -1574,7 +1574,7 @@ Fields: `reason`, `requestedBy`, `now`.
 
 Import from `@future-agi/omega-memory`; declared in `packages/memory/src/memory-deletion.ts`; reached from `seed type`.
 
-Fields: `cascadeLinks`, `redactAuditContent`, `reason`, `requestedBy`, `now`, `verifyAttempts`, `verifyRetryDelayMs`, `remoteMirrors`.
+Fields: `cascadeLinks`, `redactAuditContent`, `reason`, `requestedBy`, `now`, `verifyAttempts`, `verifyRetryDelayMs`, `remoteMirrors`, `keepSummaryIds (from VerifiableDeleteOptions)`.
 
 ## VerifyPortableMemoryOptions
 

@@ -1,73 +1,52 @@
-/* The society (UX spec §4.15, §8.2): the societies on one row, members in role lanes under it, message lines only
-   for the selected member, and the event scrubber in the strip. A working member pulses (not under reduced motion). */
+/* The society (UX spec §4.15, §8.2): the societies on one row, their members in one table, and the event scrubber in the strip. */
 
 .society-canvas { overflow: auto; }
-.society-plane { position: relative; display: grid; gap: 20px; padding: 20px 24px; min-width: min-content; }
 .society-nodes { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px; }
 .society-node {
   display: grid; gap: 2px; width: 220px; padding: 8px 12px; border-radius: var(--radius); border: 1px dashed var(--border-strong);
-  background: var(--surface); color: var(--text); font-size: 12px; line-height: 1.3;
+  background: var(--surface); color: var(--text); font-size: 13px; line-height: 1.3;
 }
 .society-node[data-root="true"] { border-style: solid; }
 .society-node[data-status="contracted"] { color: var(--text-2); background: transparent; }
-.society-node[data-verified="false"] { border-color: var(--error); }
 .society-node-kicker { color: var(--muted); }
 .society-node-goal { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .society-node-meta { color: var(--text-2); }
-.society-lanes { display: flex; gap: 16px; align-items: flex-start; }
-.society-nodes, .society-lanes { position: relative; z-index: 1; }
-.society-lane { flex: 1 1 160px; min-width: 150px; max-width: 220px; display: grid; gap: 8px; }
-.society-lane-title { margin: 0; font-size: 12px; font-weight: 600; color: var(--text-2); text-transform: none; }
-.society-members { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.society-member {
-  width: 100%; display: grid; gap: 2px; padding: 8px 12px; border-radius: var(--radius); border: 1px solid var(--border-strong);
-  background: var(--surface); color: var(--text); text-align: left; cursor: pointer; font-size: 12px; line-height: 1.3;
-}
-.society-member:hover { border-color: var(--primary); }
-.society-member[data-selected="true"] { outline: 2px solid var(--focus); outline-offset: 2px; }
-.society-member[data-working="true"] { border-color: var(--info); animation: pulse 1.6s ease-in-out infinite; }
-.society-member-name { font-weight: 600; font-size: 13px; }
-.society-member-state { color: var(--text-2); }
-.society-edges { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-.society-edge { stroke: var(--primary); stroke-width: 1.5; stroke-dasharray: 4 3; }
-@media (prefers-reduced-motion: reduce) {
-  .society-member[data-working="true"] { animation: none !important; }
-}
 
-/* Board v2: the table owns the viewport; the rail and rollups stay small as member count grows. */
+/* The table owns the viewport; the rail and rollups stay small as member count grows. */
 .society-board { display: grid; gap: 16px; padding: 18px 20px; min-width: 0; }
 .society-board-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
 .society-board-header > div { display: grid; gap: 3px; }
-.society-board-kicker { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+.society-board-kicker { color: var(--muted); font-size: 13px; }
 .society-board-header strong { font-size: 15px; }
 .society-board-spend { color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .society-cut-off { margin: 0; color: var(--text-2); font-size: 13px; }
 .society-board-columns { display: grid; grid-template-columns: minmax(170px, 220px) minmax(0, 1fr); gap: 18px; align-items: start; }
 .society-needs { border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 12px; background: var(--surface); }
 .society-needs h2 { display: flex; justify-content: space-between; margin: 0 0 10px; font-size: 13px; }
-.society-needs h2 span { color: var(--error); font-variant-numeric: tabular-nums; }
+.society-needs h2 span { color: var(--text-2); font-variant-numeric: tabular-nums; }
 .society-needs ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
-.society-needs-item { display: grid; gap: 3px; width: 100%; border: 0; border-left: 2px solid var(--error); background: transparent; color: var(--text); padding: 4px 6px; text-align: left; cursor: pointer; }
+.society-needs-item { display: grid; gap: 3px; width: 100%; border: 0; background: transparent; color: var(--text); padding: 4px 6px; text-align: left; cursor: pointer; }
 .society-needs-item:hover, .society-needs-item[data-selected="true"] { background: var(--surface-2); }
 .society-needs-item strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.society-needs-item span { color: var(--text-2); font-size: 11px; }
+.society-needs-item span { color: var(--text-2); font-size: 13px; }
 .society-board-main { min-width: 0; display: grid; gap: 12px; }
 .society-rollups { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
-.society-rollup { display: grid; gap: 2px; min-width: 125px; border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; font-size: 12px; }
-.society-rollup span, .society-rollup small { color: var(--text-2); }
+.society-rollup { display: grid; gap: 2px; min-width: 125px; border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; font-size: 13px; }
+.society-rollup span, .society-rollup small { color: var(--text-2); font-size: 13px; }
 .society-table-wrap { overflow: auto; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); }
-.society-table { width: 100%; min-width: 780px; border-collapse: collapse; font-size: 12px; }
-.society-table th { position: sticky; top: 0; z-index: 1; background: var(--surface-2); color: var(--text-2); font-weight: 600; text-align: left; white-space: nowrap; }
+.society-table { width: 100%; min-width: 780px; border-collapse: collapse; font-size: 13px; }
+.society-table th { position: sticky; top: 0; z-index: 1; background: var(--surface); color: var(--text-2); font-weight: 600; text-align: left; white-space: nowrap; }
 .society-table th, .society-table td { border-bottom: 1px solid var(--border); padding: 9px 10px; vertical-align: top; }
 .society-table tbody tr:last-child td { border-bottom: 0; }
-.society-table tbody tr[data-selected="true"] { background: color-mix(in srgb, var(--primary) 8%, transparent); }
+.society-table tbody tr:is(:hover, [data-selected="true"]) { background: var(--surface-2); }
+.society-table td:nth-child(4) { min-width: 240px; }
 .society-table .society-row-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .society-table td:nth-child(2), .society-table td:nth-child(5), .society-table td:nth-child(6) { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .society-row-button { border: 0; background: transparent; color: var(--text); padding: 0; cursor: pointer; font: inherit; display: inline-block; }
 .society-row-button::first-letter { text-transform: uppercase; }
 .society-last-line { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
 .society-table-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 10px 6px; }
-.society-table-window { margin: 0; padding: 8px 0; color: var(--muted); font-size: 11px; }
+.society-table-window { margin: 0; padding: 8px 0; color: var(--muted); font-size: 13px; }
 .society-table-pages { display: flex; gap: 6px; }
 .society-table-pages button { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); color: var(--text); padding: 4px 8px; font: inherit; cursor: pointer; }
 .society-table-pages button:disabled { opacity: .45; cursor: default; }
@@ -79,7 +58,7 @@
 
 /* The event scrubber */
 .society-scrubber { gap: 12px; }
-.society-range { flex: 1 1 auto; min-width: 120px; max-width: 520px; accent-color: var(--primary); }
+.society-range { flex: 1 1 auto; min-width: 120px; max-width: 520px; accent-color: var(--text-2); }
 .society-event-words { color: var(--text-2); font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
 .society-scrubber .strip-meta { margin-left: 0; }
 
@@ -96,11 +75,11 @@
 /* Post-run review queue: quality order is part of the interaction, not just a color. */
 .society-review { margin: 0 24px 20px; padding: 14px 16px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); }
 .society-review-heading { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
-.society-review-heading h2 { margin: 0; font-size: 14px; }
-.society-review-heading span { color: var(--text-2); font-size: 12px; }
+.society-review-heading h2 { margin: 0; font-size: 15px; }
+.society-review-heading span { color: var(--text-2); font-size: 13px; }
 .society-review-heading button { margin-left: auto; }
 .society-review ol { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 7px; }
-.society-review li { display: grid; grid-template-columns: minmax(90px, .7fr) 90px minmax(120px, 1fr) minmax(120px, 1fr) auto auto; gap: 8px; align-items: center; font-size: 12px; }
+.society-review li { display: grid; grid-template-columns: minmax(90px, .7fr) 90px minmax(120px, 1fr) minmax(120px, 1fr) auto auto; gap: 8px; align-items: center; font-size: 13px; }
 .society-review li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .society-review-verdict { font-weight: 600; text-transform: capitalize; }
 .society-review-failed { color: var(--error); }

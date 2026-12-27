@@ -17,6 +17,7 @@ export interface ChatSharedHealthRefInput {
     readonly outputTokens: number;
     readonly priced: boolean;
     readonly usd?: number;
+    readonly voiceNotCounted?: true;
   };
   readonly tools?: {
     readonly total: number;
@@ -58,6 +59,7 @@ export interface ChatSharedHealthRef {
     readonly outputTokens: number;
     readonly priced: boolean;
     readonly usd?: number;
+    readonly voiceNotCounted?: true;
   };
   readonly tools?: {
     readonly total: number;
@@ -104,7 +106,8 @@ export function buildChatSharedHealthRef(health: ChatSharedHealthRefInput): Chat
         inputTokens: health.cost.inputTokens,
         outputTokens: health.cost.outputTokens,
         priced: health.cost.priced,
-        ...(health.cost.usd !== undefined ? { usd: health.cost.usd } : {})
+        ...(health.cost.usd !== undefined ? { usd: health.cost.usd } : {}),
+        ...(health.cost.voiceNotCounted === true ? { voiceNotCounted: true as const } : {})
       }
     } : {}),
     ...(health.tools !== undefined ? {

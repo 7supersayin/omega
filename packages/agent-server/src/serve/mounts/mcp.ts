@@ -9,6 +9,7 @@ import { resolveInterrupt, StudioClient, StudioClientError } from "@omega/studio
 import { APPROVAL_SCHEMA, matchesFormContent } from "./mcp-form-questions.js";
 import type { ServeMount, ServeMountContext } from "./types.js";
 import { ASK_PRINCIPAL_HEADER, serveAskPrincipals } from "../ask-principal.js";
+import { runCallerHeader, serveRunCallers } from "../auth/run-caller.js";
 import { MCP_ROUND_NOT_APPLIED, type McpContinuationBinding } from "./mcp-continuation.js";
 import { forwardTraceContext, receiptActor } from "./studio.js";
 import { ranWithPreset, resolvePresetTarget, resolveTarget, type AssistantTarget } from "./assistant-target.js";
@@ -168,6 +169,7 @@ async function handleMcp(c: ServeMountContext): Promise<void> {
         headers.delete(ASK_PRINCIPAL_HEADER);
         const askPrincipal = serveAskPrincipals.get(c.req);
         if (askPrincipal !== undefined) headers.set(ASK_PRINCIPAL_HEADER, askPrincipal);
+        for (const [name, value] of Object.entries(runCallerHeader(serveRunCallers.get(c.req)))) headers.set(name, value);
         const decidedScope = Object.hasOwn(decided, "scope") ? decided.scope : undefined;
         if (decidedScope !== undefined) headers.set("x-omega-thread-scope", JSON.stringify(decidedScope));
         if (actor !== undefined) headers.set("x-omega-actor", actor);

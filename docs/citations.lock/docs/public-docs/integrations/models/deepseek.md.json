@@ -44,12 +44,12 @@
       "packages/core/src/one-key-gateway.ts:1018-1034": [{ "text": "function oneKeyGatewayFetch(base: typeof fetch, context: GatewayFetchContext): typeof fetch {", "sha": "390cb1d79aed" }],
       "packages/core/src/one-key-gateway.ts:390-398": [{ "text": "/**", "sha": "f63dddc76ef3" }],
       "packages/core/src/one-key-gateway.ts:518-560": [{ "text": "export function oneKeyGatewayRoute(", "sha": "746d48c5fed4" }],
-      "packages/core/src/runtime.ts:10608-10611": [{ "text": "const unsupported = unsupportedModalities(provider, requiredModalitiesForRequest(providerRequest));", "sha": "e4221fa25853" }],
-      "packages/core/src/runtime.ts:5459-5466": [{ "text": "const pidCap = pidDecision?.maxOutputTokens;", "sha": "1cc31a18067f" }, { "text": "const pidCap = pidDecision?.maxOutputTokens;", "sha": "1cc31a18067f" }],
-      "packages/core/src/runtime.ts:5459-5505": [{ "text": "const pidCap = pidDecision?.maxOutputTokens;", "sha": "05ac9ada3f25" }],
-      "packages/core/src/runtime.ts:5483-5485": [{ "text": "...(modelSettings?.temperature !== undefined", "sha": "be564fe14410" }],
-      "packages/core/src/runtime.ts:5486": [{ "text": "...(modelSettings?.topP !== undefined ? { topP: modelSettings.topP } : {}),", "sha": "0ee6c384c21f" }],
-      "packages/core/src/spend-budget.ts:1068-1076": [{ "text": "private missingPriceDecision(providerId: string): OmegaSpendBudgetDecision {", "sha": "3d5a43eb38bb" }, { "text": "private missingPriceDecision(providerId: string): OmegaSpendBudgetDecision {", "sha": "3d5a43eb38bb" }]
+      "packages/core/src/runtime.ts:10679-10682": [{ "text": "const unsupported = unsupportedModalities(provider, requiredModalitiesForRequest(providerRequest));", "sha": "e4221fa25853" }],
+      "packages/core/src/runtime.ts:5464-5471": [{ "text": "const pidCap = pidDecision?.maxOutputTokens;", "sha": "1cc31a18067f" }, { "text": "const pidCap = pidDecision?.maxOutputTokens;", "sha": "1cc31a18067f" }],
+      "packages/core/src/runtime.ts:5464-5510": [{ "text": "const pidCap = pidDecision?.maxOutputTokens;", "sha": "cea1a4d09db3" }],
+      "packages/core/src/runtime.ts:5488-5490": [{ "text": "...(modelSettings?.temperature !== undefined", "sha": "be564fe14410" }],
+      "packages/core/src/runtime.ts:5491": [{ "text": "...(modelSettings?.topP !== undefined ? { topP: modelSettings.topP } : {}),", "sha": "0ee6c384c21f" }],
+      "packages/core/src/spend-budget.ts:1069-1077": [{ "text": "private missingPriceDecision(providerId: string): OmegaSpendBudgetDecision {", "sha": "3d5a43eb38bb" }, { "text": "private missingPriceDecision(providerId: string): OmegaSpendBudgetDecision {", "sha": "3d5a43eb38bb" }]
     }
   }
 }

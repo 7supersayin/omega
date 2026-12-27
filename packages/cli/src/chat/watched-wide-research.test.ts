@@ -57,7 +57,7 @@ describe("wide_research on the team board", () => {
         .map((piece) => piece.text)
         .join("");
     expect(openHelpers(board)).toBe(2);
-    expect(row()).toMatch(/team +0 of 5 done, 2 work, 3 to come .*\/team opens it/u);
+    expect(row()).toMatch(/Team +0 of 5 done, 2 work, 3 to come .*\/team opens it/u);
     for (let index = 0; index < 5; index += 1) {
       next();
       await rest();
@@ -85,7 +85,7 @@ describe("wide_research on the team board", () => {
       .rows.map((line) => line.map((piece) => piece.text).join(""))
       .join("\n");
     expect(text).toContain("Read what they found");
-    expect(text).toContain("4 of 5 done · 1 failed");
+    expect(text).toContain("1 failed · 4 done");
     expect(text).not.toContain("to come");
     // The tool gives the model what it gave before.
     const other = provider("initech");

@@ -7,7 +7,7 @@ import {
   type DiffFileSummary,
   type DiffLineKind,
 } from "./markdown-format.js";
-import { count, plural, wrapped } from "./step-words.js";
+import { countsInWords, plural, wrapped } from "./step-words.js";
 import type { TuiTheme } from "./theme.js";
 
 export interface ChangedFile extends DiffFileSummary {
@@ -17,9 +17,13 @@ export interface ChangedFile extends DiffFileSummary {
 
 export interface DiffRow {
   readonly kind: DiffLineKind;
-  /** The old and the new number of the line; blank in the rows that a long line goes on in. */
+  /** The number of the line: in the new file, or in the old one for a line that goes. Blank where a long line goes on. */
   readonly numbers: string;
   readonly text: string;
+  /** The rest of a long line. */
+  readonly goesOn?: true;
+  /** The file is new, or it is gone. */
+  readonly isWholeFile?: true;
 }
 
 export function changedFiles(diff: string): readonly ChangedFile[] {
@@ -56,6 +60,10 @@ function readable(path: string): string {
   );
 }
 
+/** Every line of such a file comes or goes. */
+export const isWholeFile = (state: DiffFileState | undefined): boolean =>
+  state === "added" || state === "deleted";
+
 /** How many digits the largest line number of these files has. */
 function digitsOf(files: readonly ChangedFile[]): number {
   let largest = 0;
@@ -79,22 +87,21 @@ export function diffRows(
   withoutNumbers = false,
 ): readonly DiffRow[] {
   const digits = withoutNumbers ? 0 : digitsOf(files);
-  const blank = withoutNumbers ? "" : " ".repeat(2 * digits + 1);
-  const room = Math.max(8, width - blank.length - 3);
+  const blank = " ".repeat(digits);
+  // Behind the number stands an empty cell, and the rest of a long line stands one cell further in, under its text.
+  const room = Math.max(8, width - digits - 2);
   const number = (n: number | undefined): string => String(n ?? "").padStart(digits);
   return files.flatMap((file) => {
     const lines = annotateDiffLines(file.text.replace(/\n+$/u, "").split("\n")).filter(
       ({ kind }) => kind !== "header" && kind !== "meta",
     );
+    const whole = isWholeFile(file.state) ? { isWholeFile: true as const } : {};
     const rows = lines.flatMap(({ kind, text, oldNo, newNo }): DiffRow[] =>
-      wrapped(text, room).map((part, index) => ({
-        kind,
-        numbers:
-          index === 0 && kind !== "hunk" && !withoutNumbers
-            ? `${number(oldNo)} ${number(newNo)}`
-            : blank,
-        text: part,
-      })),
+      wrapped(text, room).map((part, index) =>
+        index === 0
+          ? { kind, numbers: withoutNumbers ? "" : number(newNo ?? oldNo), text: part, ...whole }
+          : { kind, numbers: blank, text: ` ${part}`, goesOn: true, ...whole },
+      ),
     );
     if (rows.length === 0) rows.push({ kind: "meta", numbers: blank, text: withoutLines(file) });
     return files.length === 1
@@ -103,11 +110,11 @@ export function diffRows(
   });
 }
 
-/** The same without the marks of a diff: the numbers say where a stretch stands, and `…` that lines lie between two of them. */
+/** The same without the marks of a diff: the numbers say where a stretch stands, and one quiet row that lines lie between two. */
 export function plainRows(rows: readonly DiffRow[]): readonly DiffRow[] {
   return rows
-    .map((row) => (row.kind === "hunk" ? { ...row, text: "…" } : row))
-    .filter((row, at) => at > 0 || row.kind !== "hunk");
+    .filter(({ kind }, at) => kind !== "hunk" || (at > 0 && rows[at - 1]!.kind !== "file"))
+    .map((row) => (row.kind === "hunk" ? { ...row, text: "⋯" } : row));
 }
 
 function withoutLines(file: ChangedFile): string {
@@ -133,10 +140,16 @@ export function stateColor(theme: TuiTheme, state: DiffFileState): string {
   }
 }
 
+/** What is compared when nothing else was asked for. */
+const USUAL = "working tree";
+/** ` since the last commit`, or ` · staged` and ` · main` where the person has said what to compare. */
+export const comparedInWords = (label: string): string =>
+  label === USUAL ? " since the last commit" : ` · ${label}`;
+
 /** What stays in the chat of a diff that was shown over it. */
 export function changesInWords(diff: string, label: string): string {
   const { files, totalAdded, totalRemoved } = summarizeDiff(diff);
-  return `${plural(files.length, "file")} changed, +${count(totalAdded)} −${count(totalRemoved)} · ${label}`;
+  return `${plural(files.length, "file")} changed${comparedInWords(label)}, ${countsInWords(totalAdded, totalRemoved)}`;
 }
 
 /** The longest diff that stands in the chat; the chat keeps no more of a tool's output. */

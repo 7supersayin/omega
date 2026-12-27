@@ -253,8 +253,9 @@ export const STUDIO_RUN_COMPONENT_SCHEMAS: Readonly<Record<string, Schema>> = {
   StudioCronDeleted: object({ id: text, deleted: { const: true } }),
   StudioThreadRun: object({
     id: text, status: runStatus, toolCallWaiting: { type: "boolean" }, nativeInterrupt: { type: "boolean" }, bridgeCheckpointAt: text,
-    parentRunId: text, relation: { enum: ["fork", "replay", "copy"] }
-  }, ["nativeInterrupt", "bridgeCheckpointAt", "parentRunId", "relation"]),
+    parentRunId: text, relation: { enum: ["fork", "replay", "copy"] },
+    chat: object({ turn: text, after: nullableText })
+  }, ["nativeInterrupt", "bridgeCheckpointAt", "parentRunId", "relation", "chat"]),
   StudioThreadTtl: object({ strategy: { const: "delete" }, ttlMinutes: { type: "integer", minimum: 1, maximum: 525600 } }),
   StudioThread: object(threadFields, ["model", "ttl", "extracted", "values", "interrupts"]),
   // A listThreads item under `select`: only the selected fields, always with id.

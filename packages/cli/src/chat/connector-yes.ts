@@ -12,6 +12,7 @@ import { asksData, farActOfTool, onlyLooks, searches, type ToolOfServer } from "
 import { UNTIL_CLOSED } from "./kept-families.js";
 import { holdsSecrets } from "./looking-commands.js";
 import { hasHiddenApprovalText, nameOnScreen } from "./terminal-text-sanitizer.js";
+import type { StepRule } from "./sends-or-deletes.js";
 import type { CardYes } from "./types.js";
 
 interface Server {
@@ -204,7 +205,13 @@ export interface ConnectorYes {
   readonly key?: string;
   /** The same for the lists: `every call`. */
   readonly covers?: string;
-  readonly card: Pick<CardYes, "always" | "again" | "brief" | "note" | "lasting">;
+  readonly card: Pick<CardYes, "always" | "again" | "brief" | "note" | "lasting" | "because">;
+  /** It holds for the chat alone, and no answer is saved. */
+  readonly onlyChat?: true;
+  /** One that was given before does not count any more: the person is asked anew. */
+  readonly isOver?: boolean;
+  /** What asks all the same when the browser has looked at the thing (sends-or-deletes.ts). */
+  readonly stepRule?: StepRule;
 }
 
 /** What a yes on the card of this call can cover. Undefined for any other tool, and where only a yes for this very call can be offered. */

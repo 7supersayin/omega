@@ -7131,6 +7131,26 @@
             "replay",
             "copy"
           ]
+        },
+        "chat": {
+          "type": "object",
+          "properties": {
+            "turn": {
+              "type": "string",
+              "minLength": 1
+            },
+            "after": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "turn",
+            "after"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

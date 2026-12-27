@@ -14,7 +14,7 @@ import {
 } from "@omega/core";
 import { describe, expect, it } from "vitest";
 import { createNoProgressWatch, noProgressQuestion, noProgressStop } from "./no-progress.js";
-import { endWithAnAnswer, stoppedInACircle } from "./last-answer.js";
+import { answerOf, endWithAnAnswer, notFinished } from "./last-answer.js";
 
 const agent = {
   id: "a",
@@ -32,6 +32,9 @@ const thresholds = {
   stallTurns: 1_000_000,
   maxFreshStarts: 1,
 };
+
+const LINE =
+  "Not finished: the last steps brought nothing new, so Omega stopped. The same step came 5 times: using Look.";
 
 /** A model that asks for the same step for as long as it has tools, `steps` times at most. */
 function chat(steps = 1_000) {
@@ -78,7 +81,8 @@ describe("a run that goes round in a circle", () => {
     const { run } = chat();
     const output = await run();
     expect(output.content).toBe("");
-    expect(stoppedInACircle(output.id)).toBe(false);
+    // Core says that it went round in a circle; the answer is still empty.
+    expect(notFinished(output)).toContain("The same step came 4 times");
   });
 
   it("ends one step later with a last answer without tools, and is known as not finished", async () => {
@@ -86,7 +90,7 @@ describe("a run that goes round in a circle", () => {
     endWithAnAnswer(one.runtime);
     const output = await one.run();
     expect(output.content).toBe("Not finished: the door is locked.");
-    expect(stoppedInACircle(output.id)).toBe(true);
+    expect(notFinished(output)).toBe(LINE);
     // Two looks, the fresh start, two looks, and the one more.
     expect(one.looks()).toBe(5);
     expect(JSON.stringify(one.requests.at(-1)!.messages)).toContain(
@@ -100,7 +104,7 @@ describe("a run that goes round in a circle", () => {
     endWithAnAnswer(one.runtime);
     const output = await one.run();
     expect(output.content).toBe("It is open.");
-    expect(stoppedInACircle(output.id)).toBe(false);
+    expect(notFinished(output)).toBeUndefined();
   });
 
   it("does so in every run anew, and in two runs at the same time", async () => {
@@ -108,7 +112,7 @@ describe("a run that goes round in a circle", () => {
     endWithAnAnswer(one.runtime);
     for (const output of [await one.run(), ...(await Promise.all([one.run(), one.run()]))]) {
       expect(output.content).toBe("Not finished: the door is locked.");
-      expect(stoppedInACircle(output.id)).toBe(true);
+      expect(notFinished(output)).toBe(LINE);
     }
   });
 
@@ -210,12 +214,13 @@ describe("a run that goes round in a circle", () => {
       answer: output.content,
       step,
       asked: asked.length,
-      stopped: stoppedInACircle(output.id),
+      stopped: notFinished(output) !== undefined,
+      line: notFinished(output),
     };
   }
 
   it("asks once and then ends a run without a watch of its own whose new steps find nothing", async () => {
-    expect(await searching(400, () => false)).toEqual({
+    expect(await searching(400, () => false)).toMatchObject({
       answer: "Not found; the old modules are left.",
       step: 66,
       asked: 1,
@@ -225,17 +230,24 @@ describe("a run that goes round in a circle", () => {
 
   it("lets it go on when its model says what it looks for", async () => {
     const run = await searching(400, () => false, "It must be in one of the old modules.");
-    expect(run).toEqual({ answer: "All done.", step: 400, asked: 2, stopped: false });
+    expect(run).toMatchObject({ answer: "All done.", step: 400, asked: 2, stopped: false });
+  });
+
+  it("says how many steps found nothing", async () => {
+    const { line } = await searching(400, () => false);
+    expect(line).toBe(
+      "Not finished: the last steps brought nothing new, so Omega stopped. The last 66 steps found nothing.",
+    );
   });
 
   it("does not come near a run of a thousand steps that finds something now and then", async () => {
     const run = await searching(1_000, (step) => step % 30 === 0);
-    expect(run).toEqual({ answer: "All done.", step: 1_000, asked: 0, stopped: false });
+    expect(run).toMatchObject({ answer: "All done.", step: 1_000, asked: 0, stopped: false });
   }, 60_000);
 
   it("does not end a run of a thousand steps that do their work without a word", async () => {
     const run = await searching(1_000, () => false, "", "save_row");
-    expect(run).toEqual({ answer: "All done.", step: 1_000, asked: 1, stopped: false });
+    expect(run).toMatchObject({ answer: "All done.", step: 1_000, asked: 1, stopped: false });
   }, 60_000);
 
   it("lets the words of the model reach the watch of its run, also without a context manager", async () => {
@@ -261,5 +273,47 @@ describe("a run that goes round in a circle", () => {
     await runtime.run(agent, { input: "find it" });
     for (let word = 50; word < 200; word += 1) search(word);
     expect(watch.stopped()).toBe(false);
+  });
+});
+
+describe("what is said of such a run", () => {
+  const LAST = "Not finished: the last steps brought nothing new, so Omega stopped.";
+  const stopped = (toolName: string, times: number, more = {}) => ({
+    noProgress: { message: "The run was stopped.", repeatedCall: { toolName, times, ...more } },
+  });
+
+  it.each([
+    [stopped("file_read", 17), `${LAST} The same step came 17 times: reading 1 file.`],
+    [
+      stopped("file_read and grep", 17),
+      `${LAST} The same step came 17 times: reading 1 file · searching the code.`,
+    ],
+    [
+      stopped("shell", 320, { answersChanged: true }),
+      `${LAST} The same step came 320 times: running 1 command.`,
+    ],
+    [
+      {
+        noProgress: {
+          message: "The run was stopped before it finished: its last 66 steps found nothing.",
+        },
+      },
+      `${LAST} The last 66 steps found nothing.`,
+    ],
+    // No one step came again: the line of before says it all.
+    [{ noProgress: { message: "Its last 6 rounds brought nothing new." } }, LAST],
+    [{}, undefined],
+  ])("names the step in words of the screen (%j)", (run, line) => {
+    expect(notFinished(run)).toBe(line);
+  });
+
+  it("stands below the answer for whoever reads the run as a result", () => {
+    const { noProgress } = stopped("file_read", 17);
+    const line = notFinished({ noProgress });
+    expect(answerOf({ content: "The door is locked.\n", noProgress })).toBe(
+      `The door is locked.\n\n${line}`,
+    );
+    expect(answerOf({ content: "", noProgress })).toBe(line);
+    expect(answerOf({ content: " It is open. " })).toBe(" It is open. ");
   });
 });

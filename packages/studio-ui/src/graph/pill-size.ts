@@ -1,5 +1,5 @@
 // How much room a pill on the map takes (STUDIO-10X §6.5): one concern, pure. Every pill (a forward edge's condition,
-// "route = refund", and a loop's, "needs work · max 3") is 12 px type on a 20 px line with 8 px padding and a 1 px
+// "route = refund", and a loop's, "needs work · max 3") is 13 px type on a 20 px line with 8 px padding and a 1 px
 // border, and the map draws it no wider than the room the layout kept for it (pills.ts places it in that room). The
 // room is the text's width read glyph by glyph from an upper bound for its class at 12 px (Inter, the map's face, and
 // the system face a wide glyph falls back to): a CJK or other wide glyph is a full em and a little, an emoji wider, a
@@ -7,7 +7,7 @@
 // wider, the condition part ends in "…" (the whole text is one hover away) and a loop's ceiling is still never cut,
 // because it is drawn apart from the part that can be cut (EdgeLine).
 
-/** Space between a lane and its pill, a pill's height (12 px type on a 20 px line, and its border), and the space kept clear around it. */
+/** Space between a lane and its pill, a pill's height (13 px type on a 20 px line, and its border), and the space kept clear around it. */
 export const PILL_GAP = 6;
 export const PILL_HEIGHT = 22;
 export const PILL_CLEAR = 3;
@@ -37,7 +37,10 @@ function glyphWidth(glyph: string): number {
   return /\p{L}/u.test(glyph) ? 9 : 12;
 }
 
-/** The width of a pill's text at 12 px, at most: the sum of each glyph's upper bound. */
+/** The bounds of the glyphs are measured at 12 px; a pill's type is 13 px. */
+const TYPE_SCALE = 13 / 12;
+
+/** The width of a pill's text, at most: the sum of each glyph's upper bound. */
 export function textWidth(text: string): number {
   let width = 0;
   for (const glyph of text) width += glyphWidth(glyph);
@@ -45,7 +48,7 @@ export function textWidth(text: string): number {
 }
 
 /** The width the map keeps for a pill with this text (nothing without text); the drawn pill is never wider. */
-export const pillWidth = (text: string | undefined): number => text === undefined ? 0 : Math.ceil(textWidth(text) + PILL_FRAME);
+export const pillWidth = (text: string | undefined): number => text === undefined ? 0 : Math.ceil(textWidth(text) * TYPE_SCALE + PILL_FRAME);
 
 /** How far a loop's pill reaches beyond its lane: the gap, then the pill (nothing without text). */
 export const pillReach = (text: string | undefined): number => text === undefined ? 0 : PILL_GAP + pillWidth(text);

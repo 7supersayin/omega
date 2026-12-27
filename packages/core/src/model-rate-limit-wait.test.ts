@@ -1,4 +1,4 @@
-// A rate limit is mostly counted by the minute. Omega's own commands let a call wait until the minute is over, where the
+// A rate limit is mostly counted by the minute. `rateLimitBackoff` lets a call wait until the minute is over, where the
 // usual tries are over in a few seconds.
 import { describe, expect, it } from "vitest";
 import { ModelProviderHttpError } from "./model-provider-http-error.js";
@@ -10,13 +10,6 @@ import {
 } from "./model-retry.js";
 import { withRefusedRetry } from "./models.js";
 import type { ModelProvider, ModelRequest, ModelResponse, ModelStreamEvent } from "./types.js";
-
-/** What Omega's own commands put into the options: no public option has a name for it. */
-const waitsFor = (totalMs: unknown): object => ({
-  [Symbol.for("omega.model-retry.rate-limit-backoff")]: { totalMs },
-});
-const isPause = (info: object): boolean =>
-  (info as Record<symbol, unknown>)[Symbol.for("omega.model-retry.rate-limit-pause")] === true;
 
 const request = {
   agent: { id: "a", name: "A", instructions: "", model: "m" },
@@ -53,7 +46,7 @@ function setUp(
     },
   };
   const all = withRefusedRetry({
-    ...waitsFor(90_000),
+    rateLimitBackoff: { totalMs: 90_000 },
     sleep: async (ms) => {
       waits.push(ms);
       clock += ms;
@@ -219,10 +212,10 @@ describe("what is not waited out", () => {
 
   it("anything without the option, with no retry at all, or where the caller leaves this one to the usual tries", async () => {
     for (const [options, requests] of [
-      [{ [Symbol.for("omega.model-retry.rate-limit-backoff")]: undefined }, 4],
+      [{ rateLimitBackoff: undefined }, 4],
       [{ maxRetries: 0 }, 1],
-      [waitsFor(0), 4],
-      [waitsFor(() => 0), 4],
+      [{ rateLimitBackoff: { totalMs: 0 } }, 4],
+      [{ rateLimitBackoff: { totalMs: () => 0 } }, 4],
     ] as const) {
       const { provider, sent } = setUp(() => limited(), options);
       await failure(provider.generate(request));
@@ -236,7 +229,7 @@ describe("what is not waited out", () => {
     const provider = createRetryingModelProvider(
       inner,
       withRefusedRetry({
-        ...waitsFor(90_000),
+        rateLimitBackoff: { totalMs: 90_000 },
         onRetry: () => setTimeout(() => stop.abort(new Error("stopped")), 5),
       }),
     );
@@ -259,7 +252,7 @@ it("tells the host which retry is one of these, and a wrapper around the wrapper
   );
   const around = createRetryingModelProvider(createRetryingModelProvider(inner, options), {
     sleep: async () => {},
-    onRetry: (info) => told.push([info.attempt, isPause(info)]),
+    onRetry: ({ attempt, rateLimitPause }) => told.push([attempt, rateLimitPause === true]),
   });
   await around.generate(request);
   expect(told).toEqual([
@@ -268,5 +261,7 @@ it("tells the host which retry is one of these, and a wrapper around the wrapper
     [3, false],
   ]);
   expect(sent).toHaveLength(4);
-  expect(() => createRetryingModelProvider(inner, waitsFor(Number.NaN))).toThrow(/totalMs/u);
+  expect(() =>
+    createRetryingModelProvider(inner, { rateLimitBackoff: { totalMs: Number.NaN } }),
+  ).toThrow(/totalMs/u);
 });

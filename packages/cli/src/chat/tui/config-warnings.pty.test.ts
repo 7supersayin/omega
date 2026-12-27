@@ -64,7 +64,7 @@ function machine(files: { readonly user?: string; readonly project?: string }): 
 
 const TYPED = "half a sentence";
 
-/** The rows of the full-screen chat after the trust question, with a text typed while it starts; `asked` is before the answer. */
+/** The rows of the chat after the trust question, kept by the terminal so that they can be read afterwards, with a text typed while it starts; `asked` is before the answer. */
 async function fullScreen(
   files: Parameters<typeof machine>[0],
 ): Promise<{ asked: string[]; rows: string[] }> {
@@ -81,7 +81,7 @@ async function fullScreen(
     ["quiet", 1.5, 20],
     ["sleep", 1],
   ];
-  const spec = { argv: [...OMEGA, "chat", "--backend", "echo"], cwd: work, env, cols, rows, steps };
+  const spec = { argv: [...OMEGA, "chat", "--backend", "echo", "--no-fullscreen"], cwd: work, env, cols, rows, steps };
   const child = spawnSync("python3", ["-I", DRIVER, JSON.stringify(spec)], {
     encoding: "utf8",
     timeout: 280_000,
@@ -121,7 +121,9 @@ function lineMode(files: Parameters<typeof machine>[0]): string {
     { cwd: work, env, encoding: "utf8", timeout: 120_000 },
   );
   expect(run.status, run.stdout + run.stderr).toBe(0);
-  return run.stdout;
+  // A prompt as an argument is a script: the warnings are on stderr.
+  expect(run.stdout).not.toContain("config warning");
+  return run.stderr;
 }
 
 const flat = (rows: readonly string[]): string => rows.join(" ").replace(/\s+/gu, " ");
@@ -170,7 +172,7 @@ describe.skipIf(process.platform === "win32")("config warnings at startup", () =
     expect(text).not.toContain("mmmmmmmm");
   }, 300_000);
 
-  it("--no-tui prints every one", () => {
+  it("--no-tui prints every one on stderr", () => {
     expect(lineMode({ project: BROKEN })).toContain(`⚠ ${NOT_PARSED}`);
     const printed = lineMode(FIVE);
     for (const warning of FIRST_THREE) expect(count(printed, `⚠ ${warning}`)).toBe(1);

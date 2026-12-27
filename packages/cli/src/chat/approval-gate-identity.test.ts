@@ -144,6 +144,16 @@ describe("the chat gate: a tool that takes a built-in's name without Omega's ide
     expect(shell.decision).toMatchObject({ approved: true, reason: "Risk low; within auto-approve limit." });
   });
 
+  it("the card shows the highest risk for a risk that is no level, and reads a known word in any case", async () => {
+    const shown = async (word: string): Promise<unknown> => {
+      const risk = word as "high";
+      return (await decide("default", { ...notOmegas("team_tool"), risk, annotations: { risk } })).cards[0]?.risk;
+    };
+    expect(await shown("moderate")).toBe("critical");
+    expect(await shown("High")).toBe("high");
+    expect(await shown("high")).toBe("high");
+  });
+
   it("a task-tree tool's name and its local provenance, without Omega's identity, do not get the orchestration card", async () => {
     const provenance = { kind: "local" as const, source: "@omega/cli/chat/task-tree-run-tool" };
     const request = { ...notOmegas("run_task_tree"), arguments: { task: "audit the repo" }, annotations: { risk: "high" as const, provenance } };

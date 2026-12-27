@@ -8,7 +8,8 @@ import type {
   StudioCheckpoint, StudioForkPatchOperation, StudioForkPlan, StudioGraphDocument, StudioGraphNode, StudioRunView
 } from "@omega/studio-protocol/client";
 import { kindWord } from "../graph/node-words.js";
-import { diffJson, toJsonPatch, type Json } from "../state/json-patch.js";
+import { holdsHidden } from "../run-options/hidden-parts.js";
+import { diffJson, jsonEqual, toJsonPatch, type Json } from "../state/json-patch.js";
 import { deploymentStopView } from "../deployment/stop-state.js";
 import { stopKindOf, stopRefusalText } from "../deployment/stop-words.js";
 
@@ -117,9 +118,46 @@ export function stepBeforeWords(before: StepBefore, nameOf: (id: string) => stri
   return before.nodeId === undefined ? `Replay from step ${before.step}` : `Edit ${nameOf(before.nodeId)} at step ${before.step}`;
 }
 
-/** The operations that turn `before` into `after`: only the changed fields (the whole output when its root changed). */
+/** Whether an entry with a hidden value reads like one of another place: nearer to that one than to its own, or one of several alike is gone. */
+function readsLikeAnother(before: readonly Json[], after: readonly Json[]): boolean {
+  const far = (one: Json, other: Json) => diffJson(one, other).length;
+  const times = (list: readonly Json[], entry: Json) => list.filter((other) => jsonEqual(other, entry)).length;
+  return after.some((entry, index) => {
+    if (!holdsHidden(entry)) return false;
+    const own = index < before.length ? far(before[index]!, entry) : Number.POSITIVE_INFINITY;
+    return own > 0 && before.some((other) => far(other, entry) < own);
+  }) || (after.length < before.length && before.some((entry) => holdsHidden(entry) && times(after, entry) > 0 && times(after, entry) < times(before, entry)));
+}
+
+/** The places that are taken out, where every entry left is as it was shown and in its order, and no two with a hidden value read alike. */
+function takenOut(before: readonly Json[], after: readonly Json[]): readonly number[] | undefined {
+  const hidden = before.filter(holdsHidden);
+  if (after.length >= before.length || hidden.length === 0) return undefined;
+  if (hidden.some((entry, index) => hidden.slice(index + 1).some((other) => jsonEqual(entry, other)))) return undefined;
+  let left = 0;
+  const gone = before.flatMap((entry, index) => {
+    if (left < after.length && jsonEqual(entry, after[left]!)) { left += 1; return []; }
+    return [index];
+  });
+  return left === after.length ? gone : undefined;
+}
+
+function listAs(before: readonly Json[], after: readonly Json[]): "list" | "entries" | "parts" | readonly number[] {
+  const gone = takenOut(before, after);
+  if (gone !== undefined) return gone;
+  if (readsLikeAnother(before, after)) return "list";
+  const changed = before.flatMap((entry, index) => index < after.length && jsonEqual(entry, after[index]!) ? [] : [after[index]]);
+  return changed.length > 1 && changed.some(holdsHidden) ? "entries" : "parts";
+}
+
+/**
+ * The operations that turn `before` into `after`: only the changed fields (the whole output when its root changed). A list goes whole
+ * when an entry with a hidden value reads like one of another place: place by place it would get that place's value. The server then
+ * puts each value back to its own entry, or says that it is not clear. Where several entries change, each one that keeps a hidden value
+ * goes with the word in it, so that the server need not guess whether two lists were compared. Entries that are only taken out are named.
+ */
 export function editPatch(nodeId: string, before: Json, after: Json): StudioForkPatchOperation[] {
-  return toJsonPatch(diffJson(before, after)).map((op) => op.op === "remove"
+  return toJsonPatch(diffJson(before, after, listAs)).map((op) => op.op === "remove"
     ? { nodeId, op: "remove", path: op.path }
     : { nodeId, op: op.op, path: op.path, value: op.value as Exclude<StudioForkPatchOperation["value"], undefined> });
 }
@@ -228,6 +266,8 @@ export function refusalWords(code: string, message: string, details: Readonly<Re
     case "fork_child_level": return { text: message, ...(step === undefined ? {} : { step }) };
     // A stopped deployment: nothing ran; the words say how to resume and who can (deployment/stop-words.ts).
     case "deployment_stopped": return { text: stopRefusalText(stopKindOf(message), deploymentStopView().served, deploymentStopView().serveOwn === true) };
+    // The server names the place in the edit and what to do there (kept-fork-patch.ts).
+    case "invalid_request": return { text: typeof details?.field === "string" && /^(?:values|patch)/u.test(details.field) ? message : `Something went wrong: ${message}` };
     default: return { text: `Something went wrong: ${message}` };
   }
 }

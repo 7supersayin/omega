@@ -76,10 +76,10 @@ export function parseInputHistoryJsonl(
   return out.slice(-cap);
 }
 
-/** The file without its lines that hold a key; every other line stays as it is, also one that can not be read. */
+/** The file without its lines that must not stay; every other line stays as it is, also one that can not be read. */
 function withoutKeyLines(raw: string): string {
   const lines = raw.split("\n");
-  const kept = lines.filter((line) => !holdsKey(line) && !parseInputHistoryJsonl(line).some(holdsKey));
+  const kept = lines.filter((line) => !holdsKey(line) && !parseInputHistoryJsonl(line).some(mustNotStay));
   return kept.length === lines.length ? raw : kept.join("\n");
 }
 
@@ -138,7 +138,7 @@ export function fileTuiInputHistoryStore(
         // would dump the payload back into the composer, and one entry could balloon the file.
         return;
       }
-      if (holdsKey(line)) return;
+      if (mustNotStay(line)) return;
       if (!primed) {
         prime(); // dedup works against the previous session's newest entry too
       }
@@ -203,3 +203,10 @@ export function memoryTuiInputHistoryStore(
     },
   };
 }
+
+import { regExpTest } from "../../own-fields.js"; // last, so the documented line numbers above stay
+import { SERVER_VALUES } from "../hidden-keys.js";
+
+/** `/mcp add` with a value for the server, which is often a key that looks like none. */
+const givesAServerValues = (line: string): boolean => regExpTest(/^\/mcp\s+add\s/iu, line) && regExpTest(SERVER_VALUES, line);
+const mustNotStay = (line: string): boolean => holdsKey(line) || givesAServerValues(line);

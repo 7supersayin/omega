@@ -15,12 +15,12 @@
       "packages/core/src/models.ts:295-303": [{ "text": "/**", "sha": "81d986e1921c" }],
       "packages/core/src/models.ts:6972-6982": [{ "text": "modelProviderChallengeGate(smoke),", "sha": "ebe012667d7b" }],
       "packages/core/src/models.ts:7201-7224": [{ "text": "/** Throws a value-free `TypeError` naming the first Responses-only option set, for a route that is not the OpenAI Responses route. */", "sha": "99eea28c0b24" }],
-      "packages/core/src/models.ts:7225-7239": [{ "text": "* only for a model string with a colon, so `runAgent` with `model: \"gpt-6-luna\"` and no `providers`", "sha": "58472270d932" }],
+      "packages/core/src/models.ts:7225-7239": [{ "text": "* only for a model string with a colon, so `runAgent` with `model: \"gpt-6-luna\"` and no `providers`", "sha": "6a5aad7ec8a3" }],
       "packages/core/src/models.ts:8176-8190": [{ "text": "const serialized: JsonValue[] = [];", "sha": "049404616a65" }],
-      "packages/core/src/models.ts:947-958": [{ "text": "/**", "sha": "370ad267906f" }],
+      "packages/core/src/models.ts:947-958": [{ "text": "/**", "sha": "097d55c40573" }],
       "packages/core/src/models.ts:959-964": [{ "text": "/**", "sha": "6bc3d8c74469" }],
-      "packages/core/src/runtime.ts:5459-5466": [{ "text": "const pidCap = pidDecision?.maxOutputTokens;", "sha": "1cc31a18067f" }],
-      "packages/core/src/spend-budget.ts:1068-1072": [{ "text": "private missingPriceDecision(providerId: string): OmegaSpendBudgetDecision {", "sha": "e15225f29437" }]
+      "packages/core/src/runtime.ts:5464-5471": [{ "text": "const pidCap = pidDecision?.maxOutputTokens;", "sha": "1cc31a18067f" }],
+      "packages/core/src/spend-budget.ts:1069-1073": [{ "text": "private missingPriceDecision(providerId: string): OmegaSpendBudgetDecision {", "sha": "e15225f29437" }]
     }
   }
 }

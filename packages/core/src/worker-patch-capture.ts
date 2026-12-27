@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { nowIso } from "./id.js";
+import { nowIso } from "./id.js"; import { riskWordsNote, toolRiskLevel } from "./tool-risk-level.js";
 import { SECRET_TEXT_REDACTION_RULES } from "./secret-redaction.js"; import { replaceSecretShape } from "./private-key-blocks.js";
 import {
   comparePatchContentDigests,
@@ -626,13 +626,13 @@ export function evaluateOmegaWorkerPatchPolicy(
   const metrics = patchPolicyMetrics(capture, policy);
   let findings = patchPolicyFindings(capture, policy, metrics);
   const riskBeforeRiskCap = patchPolicyRiskLevel(findings);
-  if (PATCH_RISK_ORDER[riskBeforeRiskCap] > PATCH_RISK_ORDER[policy.maxRiskLevel]) {
+  if (PATCH_RISK_ORDER[riskBeforeRiskCap] > PATCH_RISK_ORDER[toolRiskLevel(policy.maxRiskLevel) ?? "low"]) {
     findings = [
       ...findings,
       patchPolicyFinding({
         kind: "risk_level_threshold",
         severity: "blocking",
-        summary: `Patch risk ${riskBeforeRiskCap} exceeds max allowed risk ${policy.maxRiskLevel}.`,
+        summary: `Patch risk ${riskBeforeRiskCap} exceeds max allowed risk ${policy.maxRiskLevel}.${riskWordsNote(undefined, policy.maxRiskLevel)}`,
         metadata: { maxRiskLevel: policy.maxRiskLevel, observedRiskLevel: riskBeforeRiskCap }
       })
     ];

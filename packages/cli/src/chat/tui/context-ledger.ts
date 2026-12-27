@@ -48,6 +48,8 @@ const CONTEXT_WINDOWS: ReadonlyArray<{ readonly match: RegExp; readonly tokens: 
   { match: /claude|opus|sonnet|haiku/i, tokens: 200_000 },
   { match: /gpt-4\.1/i, tokens: 1_047_576 },
   { match: /gpt-5|codex/i, tokens: 400_000 },
+  // The catalog gives it no window. It holds more, but above this OpenAI bills a request at twice the price, so the chat folds before that.
+  { match: /gpt-6\.2-sol/i, tokens: 272_000 },
   { match: /grok/i, tokens: 131_072 },
   { match: /deepseek/i, tokens: 65_536 }, // vendor-documented 64k
 ];

@@ -9,7 +9,6 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { buildCatalog } from "@omega/hub";
 import { capabilityPacksCommand } from "../capability-packs-command.js";
-import { regExpTest } from "../own-fields.js";
 import { mcpCommand } from "../mcp-command.js";
 import { pluginCommand } from "../plugin-command.js";
 import { addCommand, type HubAddDelegates } from "./hub-add.js";
@@ -19,7 +18,7 @@ import { newCommand } from "./hub-new.js";
 import { runCommand, runEntry } from "./hub-run.js";
 import { readManifest } from "@omega/hub";
 import { checkoutRequired, findBundledHubResolve, findCheckout, type HubCheckout } from "./hub-runner.js";
-import { checkoutCommit, parseGithubFrom, resolveSource } from "./hub-source.js";
+import { checkoutCommit, isOmegasOwn, parseGithubFrom, resolveSource } from "./hub-source.js";
 import { registryCommand, usesRegistry } from "./hub-registry-command.js";
 import { checkLocalCopy } from "./registry/blocklist.js";
 import { DEFAULT_REGISTRY } from "./registry/config.js";
@@ -249,7 +248,7 @@ export async function hubCommand(args: readonly string[], io: HubCommandIo = {})
         mcp: io.delegates?.mcp ?? ((mcpArgs) => mcpCommand(mcpArgs, { cwd, env }))
       };
       const dir = parsed.values.get("--dir");
-      return await addCommand(entry, from, checkout, { ...(dir !== undefined ? { dir } : {}), ...(checkout === null ? { runHint: noCheckoutRun(entry.id) } : {}), install: parsed.flags.has("--install"), yes: parsed.flags.has("--yes"), force: parsed.flags.has("--force") }, { cwd, out, now: io.now ?? (() => new Date().toISOString()), delegates });
+      return await addCommand(entry, from, checkout, { ...(dir !== undefined ? { dir } : {}), ...(checkout === null ? { runHint: noCheckoutRun(entry.id) } : {}), install: parsed.flags.has("--install"), yes: parsed.flags.has("--yes"), force: parsed.flags.has("--force") }, { cwd, env, out, now: io.now ?? (() => new Date().toISOString()), delegates });
     }
     if (sub === "run") {
       const parsed = parse(["--from", "--live", "--any-model", "--env-file", "--yes", "--local", "--allow-removed"]);
@@ -304,14 +303,8 @@ export async function hubCommand(args: readonly string[], io: HubCommandIo = {})
         ...(checkout?.tsx !== undefined ? { tsx: checkout.tsx } : {}),
         ...(runtimeResolve !== undefined ? { runtimeResolve } : {})
       };
-      const githubSource = parseGithubFrom(fromOpt);
-      const isTrustedOfficialRef =
-        githubSource !== null &&
-        githubSource.owner.toLowerCase() === "future-agi" &&
-        githubSource.repo.toLowerCase() === "omega" &&
-        (githubSource.ref === "main" || regExpTest(/^v\d+\.\d+\.\d+$/, githubSource.ref));
       const question =
-        isTrustedOfficialRef && manifest?.author?.kind === "maintainer"
+        isOmegasOwn(from) && manifest?.author?.kind === "maintainer"
           ? undefined
           : `This runs code from ${consentText(entry.id, CONSENT_NAME_MAX)} (${consentText(from.label)}, by @${consentText(String(manifest?.author?.github), CONSENT_NAME_MAX)}) on your machine. Continue?`;
       return await runEntry({ dir: entryDir, label: `${entry.id} (${from.label})` }, effectiveCheckout, runOpts, runIo, question);

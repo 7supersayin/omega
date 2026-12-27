@@ -12,7 +12,7 @@ import {
   admitScheduleTrigger,
   checkMonitorTick,
   type MonitorOrigin,
-  ScheduleRefusedError,
+  type ScheduleRefusedError,
 } from "./schedule-monitor-admission.js";
 import { toolRulesForSchedule } from "./tool-rule-commands.js";
 import type { ChatConfirmRequest } from "./types.js";
@@ -123,6 +123,14 @@ describe("a tool rule about a command that a schedule runs", () => {
         expect(await checkMonitorTick(check!, inspect, rules()), command).toEqual({ run: true });
       }
     }
+  });
+
+  it("a rule of the person's own about a file says no more than before of a command", async () => {
+    manage(undefined);
+    const own = { deny: ["Read(./secret.txt)"], ask: ["Edit(./out.txt)"] };
+    const { check, cards } = await schedule("cat secret.txt > out.txt", "operator", own, true);
+    expect(cards).toEqual([]);
+    expect(await checkMonitorTick(check!, inspect, rules(own))).toEqual({ run: true });
   });
 
   it("refuses where the managed settings cannot be read", async () => {

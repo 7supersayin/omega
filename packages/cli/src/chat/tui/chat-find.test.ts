@@ -326,6 +326,27 @@ describe("finding words in the chat", () => {
     expect((await type("apple"))[0]).toBe("found");
   });
 
+  it("looks again when the words are gone from where they were found, further up and further down", async () => {
+    const texts = ["a pear", "nothing", "one pear", "nothing", "two pears"];
+    const { find, seen, type } = chatOf(texts);
+    find.open();
+    expect(await type("pear")).toEqual(["found", "m4:0:4-7"]);
+    texts[4] = "other words";
+    find.rowsChanged();
+    await settle();
+    expect(seen.place).toBe("m2:0:4-7");
+    texts[0] = texts[2] = "other words";
+    texts[3] = "a late pear";
+    find.rowsChanged();
+    await settle();
+    expect(seen.place).toBe("m3:0:7-10");
+    texts[3] = "other words";
+    find.rowsChanged();
+    await settle();
+    // The messages still hold them, and show them no more.
+    expect([find.snapshot().result, seen.place]).toEqual(["folded", undefined]);
+  });
+
   it("says when only a folded part holds them", async () => {
     const { find, type } = chatOf([
       { source: "const pear = 1;", drawn: "12 more lines" },

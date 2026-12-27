@@ -6,10 +6,12 @@
 /** Names and aliases no command answered to in 1.9.0. */
 export const SLASH_NAMES_AFTER_1_9_0: ReadonlySet<string> = new Set([
   "/add-repo",
+  "/budget",
   "/build",
   "/checkpoint-fresh",
   "/claims",
   "/continue-fresh",
+  "/editor",
   "/fresh-start",
   "/hardware-cursor",
   "/ime",

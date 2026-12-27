@@ -76,7 +76,7 @@ export function formatBrowserPageChangingTools(): string {
  * this sentence is safe; the sentence being stricter than the gate is what was not.
  */
 export const BROWSER_APPROVAL_INVARIANT =
-  `page-changing browser actions (${formatBrowserPageChangingTools()}) are approval-gated per call; ` +
+  `page-changing browser actions (${formatBrowserPageChangingTools()}) are approval-gated per call, or for one site until you close Omega when you say so on its card; ` +
   "read-only actions follow browser autonomy (/browser)";
 
 /**
@@ -166,13 +166,15 @@ export function opensWebAddress(args: unknown): boolean {
 }
 /** A file, or a page of a server on this very computer: the address itself goes nowhere else. */
 export function staysHere(address: string): boolean {
-  // A browser takes `localhost:3000` for `http://localhost:3000`.
-  const whole = regExpTest(/^[a-z][a-z\d+.-]*:(?!\d)/iu, address) ? address : `http://${address}`;
+  const whole = wholeAddress(address);
   if (!URL.canParse(whole)) return false;
-  const { protocol, hostname, pathname } = new URL(whole);
+  const { protocol, hostname, pathname } = new URL(whole); if (protocol === "about:") return true;
   // `file:////server/share` names another computer in the path.
   if (protocol === "file:") return hostname === "" && !regExpTest(/^\/(?:[\\/]|%2f|%5c)/iu, pathname);
   return (protocol === "http:" || protocol === "https:") && isThisComputer(hostname);
 }
 import { ownField, regExpTest } from "../own-fields.js";
 import { isThisComputer } from "./yes-kinds.js";
+/** A browser takes `localhost:3000` for `http://localhost:3000`. */
+export const wholeAddress = (address: string): string =>
+  regExpTest(/^[a-z][a-z\d+.-]*:(?!\d)/iu, address) ? address : `http://${address}`;

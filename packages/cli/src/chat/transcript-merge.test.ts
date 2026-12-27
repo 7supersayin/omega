@@ -1052,7 +1052,7 @@ describe("one session open in two windows", () => {
     chmodSync(file, 0o600);
     const line = await runLineChat(workspace, echo(), ["/exit"], ["--session", "shared"]);
     expect(line.out).toContain(
-      "This chat is also open in another window. What you write in one does not show in the other. /resume shared brings it in, /fork <name> goes on here alone.",
+      "This chat is also open in another window. What you write in one does not show in the other. Choose this chat in /resume to bring in what was written there, or /fork to go on here alone.",
     );
     // The notice about the folder is for a chat with another session (another-chat.pty.test.ts).
     expect(line.out).not.toContain("Another chat is open");

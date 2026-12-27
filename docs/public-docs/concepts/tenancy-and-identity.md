@@ -103,7 +103,7 @@ no userId: recalled 0
 
 <details><summary>Source</summary>
 
-The fields on a run: `packages/core/src/types.ts:1504-1557`. The recall query: `packages/core/src/contexts.ts:242-254`. The automatic writes: `packages/core/src/runtime.ts:9827-9881`. The query fields and their fail-closed rule: `packages/memory/src/types.ts:1071-1096`. The tenant gate: `packages/memory/src/stores/memory.ts:12010-12016`, `packages/memory/src/stores/memory.ts:12244-12296`.
+The fields on a run: `packages/core/src/types.ts:1504-1557`. The recall query: `packages/core/src/contexts.ts:242-254`. The automatic writes: `packages/core/src/runtime.ts:9891-9945`. The query fields and their fail-closed rule: `packages/memory/src/types.ts:1071-1096`. The tenant gate: `packages/memory/src/stores/memory.ts:12010-12016`, `packages/memory/src/stores/memory.ts:12244-12296`.
 
 </details>
 
@@ -120,7 +120,7 @@ The fields on a run: `packages/core/src/types.ts:1504-1557`. The recall query: `
 
 <details><summary>Source</summary>
 
-`packages/core/src/harness-os/process-queue/queue.ts:4-12`, `packages/core/src/harness-os/process-queue/scheduler.ts:6-14`, `packages/core/src/harness-os/process-queue/scheduler.ts:38-39`, `packages/core/src/operation-authorization.ts:54-67`, `packages/core/src/harness-os/syscall/table.ts:244-254`, `packages/core/src/runtime.ts:7932-7942`, `packages/gateway/src/pairing.ts:1-11`, `packages/gateway/src/identity-store.ts:1-6`, `packages/gateway/src/session-key.ts:1-25`, `packages/gateway/src/runner.ts:133-136`, `packages/core/src/harness-os/tenant-lease/types.ts:1-24`. The work-queue case is pinned by `examples/docs/concepts/b/tenancy-and-identity.test.ts`. The durable journal's default keys: `packages/core/src/durable-task.ts:3064-3096`. Its epoch-level replay, recovery planning and compensation list the task and epoch and check the entries' tenancy first: `packages/core/src/durable-task.ts:1077-1083`, `packages/core/src/durable-task.ts:1360-1365`, `packages/core/src/durable-task.ts:2215-2223`, `packages/core/src/durable-task-epoch-tenancy.ts:145-207`. The journal cases are pinned by `examples/docs/help/known-issues/durable-runs.test.ts`.
+`packages/core/src/harness-os/process-queue/queue.ts:4-12`, `packages/core/src/harness-os/process-queue/scheduler.ts:6-14`, `packages/core/src/harness-os/process-queue/scheduler.ts:38-39`, `packages/core/src/operation-authorization.ts:54-67`, `packages/core/src/harness-os/syscall/table.ts:244-254`, `packages/core/src/runtime.ts:7996-8006`, `packages/gateway/src/pairing.ts:1-11`, `packages/gateway/src/identity-store.ts:1-6`, `packages/gateway/src/session-key.ts:1-25`, `packages/gateway/src/runner.ts:133-136`, `packages/core/src/harness-os/tenant-lease/types.ts:1-24`. The work-queue case is pinned by `examples/docs/concepts/b/tenancy-and-identity.test.ts`. The durable journal's default keys: `packages/core/src/durable-task.ts:3064-3096`. Its epoch-level replay, recovery planning and compensation list the task and epoch and check the entries' tenancy first: `packages/core/src/durable-task.ts:1077-1083`, `packages/core/src/durable-task.ts:1360-1365`, `packages/core/src/durable-task.ts:2215-2223`, `packages/core/src/durable-task-epoch-tenancy.ts:145-207`. The journal cases are pinned by `examples/docs/help/known-issues/durable-runs.test.ts`.
 
 </details>
 
@@ -128,14 +128,14 @@ The fields on a run: `packages/core/src/types.ts:1504-1557`. The recall query: `
 
 > [!WARNING]
 > **Limits.**
-> - The runtime does not authenticate these fields. It isolates by the ids the caller passes, so authenticate the user before you set `userId`. A gateway sender's id is only as trustworthy as the webhook's signature check.
+> - The runtime does not authenticate these fields. It isolates by the ids the caller passes, so authenticate the user before you set `userId`. From callers who sign in through the project's own authentication, `omega serve` takes only a `userId` that the sign-in returns or that the caller used before ([Whom a run is for](../deploy/run-api.md#whom-a-run-is-for)). A gateway sender's id is only as trustworthy as the webhook's signature check.
 > - `orgId` scopes recall and is stamped on the runtime's automatic writes. Those writes are `session` records owned by `userId` by default; `memory.scopes` can pick `user` or `agent`, and `memory.writeScope` any scope, `org` included.
 > - `MemoryStore.list()` returns every tenant's records in a scope unless the call passes `{ identity }`; a `"multi-tenant"` store refuses the call without one. Pass it, or filter the result with `filterMemoryRecordsForScopeIdentity` ([details](../help/known-issues.md#list-and-delete-act-for-every-tenant-unless-you-pass-an-identity)).
 > - Learning items promoted by the learning engine go only to the `agent` or `global` scope, because the engine knows no user, workspace, org or session.
 
 <details><summary>Source</summary>
 
-`packages/core/src/types.ts:1523-1541`, `packages/gateway/src/runner.ts:135-136`, `packages/core/src/runtime.ts:9829-9881`, `packages/memory/src/stores/memory.ts:337-341`, `packages/memory/src/stores/memory.ts:12221-12227`, `packages/core/src/learning.ts:1841-1848`, `packages/core/src/learning.ts:7547-7548`.
+`packages/core/src/types.ts:1523-1541`, `packages/gateway/src/runner.ts:135-136`, `packages/core/src/runtime.ts:9893-9945`, `packages/memory/src/stores/memory.ts:337-341`, `packages/memory/src/stores/memory.ts:12221-12227`, `packages/core/src/learning.ts:1841-1848`, `packages/core/src/learning.ts:7547-7548`.
 
 </details>
 

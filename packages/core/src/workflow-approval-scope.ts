@@ -1,7 +1,7 @@
 import { approvalBindingKey } from "./approval-arguments.js";
 import { canonicalJson } from "./canonical-json.js";
 import { ownField } from "./own-fields.js";
-import { checkpointApprovalBindings, handoffReviewRoute, workflowApprovalAliasReused } from "./workflow-approval-bindings.js";
+import { checkpointApprovalBindings, currentApprovalIds, handoffReviewRoute, noteEarlierApprovalIds, workflowApprovalAliasReused } from "./workflow-approval-bindings.js";
 import type { JsonObject, JsonValue } from "./types.js";
 import type { AgentWorkflowCheckpoint, AgentWorkflowRunInput } from "./workflow.js";
 
@@ -71,8 +71,10 @@ export function workflowApprovalScope(
   // SDK replays and failed-step retries may supply legacy preapprovals before a gate waits.
   // A synthetic child fork can also reopen siblings before any approval is presented.
   if (!bound && (checkpoint.phase !== "waiting" || (pending.length === 0 && ownField(checkpoint.state, "childForkState") === true))) return undefined;
-  for (const [key, value] of entries) {
-    const exact = key.startsWith("approval:v1:");
+  const current = currentApprovalIds(checkpoint, bound ? pending : []);
+  for (const [given, value] of entries) {
+    const exact = given.startsWith("approval:v1:");
+    const key = exact ? current.get(given) ?? given : given;
     const matches = pending.filter(gate => exact ? gate.id === key : approvalReadsAlias(gate, key));
     if (exact && matches.length === 0) throw new WorkflowApprovalBindingError("Approval decision does not match this waiting checkpoint and review input.");
     const nodeMatches = exact ? [] : pending.filter(gate => gate.nodeId === key);
@@ -96,6 +98,10 @@ export function workflowApprovalScope(
   }
   return {
     selected: [...selected.values()].map(({ id, nodeId, input, approvalId, waiting }) => ({ id, nodeId, input, approvalId, path: waiting.path, handoffRoute: handoffReviewRoute(waiting) })),
+    /** `next` is the waiting checkpoint of this resume's first superstep: the approvals left open there can still be answered by their earlier ids. */
+    noteEarlierIds(next: AgentWorkflowCheckpoint): void {
+      if (runId !== undefined && childRunId === undefined) noteEarlierApprovalIds(runId, checkpoint, new Set(selected.keys()), next);
+    },
     bindChild(nodeId: string, id: string, key: string): void {
       const local = byNode.get(nodeId)!;
       if (Object.hasOwn(local, key)) throw new WorkflowApprovalBindingError("More than one decision was supplied for this approval gate.");

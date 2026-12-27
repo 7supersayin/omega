@@ -173,7 +173,7 @@ export interface CreateTrajectDbBridgeOptions {
 }
 
 export interface TrajectDbBridge {
-  /** Marks the past turns of a deleted chat, so that no chat recalls them. Throws when it cannot. */ markChatDeleted?(sessionId: string): void; /** Keeps the turns that `is` names out of every chat (deleted-chat-turns.ts); `look` only tells which they are. Throws when it cannot. */ forgetTurns?(is: NamesTurn, options?: { readonly look?: boolean }): readonly string[]; /** Takes that back. */ recallTurnsAgain?(ids: readonly string[]): void; readonly storePath: string; /** The servers this bridge has sent a record to, also when the answer was an error, and the one that answers now: an earlier chat can have sent it some. */ servers?(): readonly string[];
+  /** Marks the past turns of a deleted chat, so that no chat recalls them. Throws when it cannot. */ markChatDeleted?(sessionId: string): void; /** Keeps the turns that `is` names out of every chat (deleted-chat-turns.ts); `look` only tells which they are. Throws when it cannot. */ forgetTurns?(is: NamesTurn, options?: { readonly look?: boolean }): readonly string[]; /** Takes that back. */ recallTurnsAgain?(ids: readonly string[]): void; /** The chats of this folder and this user that are marked as deleted, by their sessions, and when that was. Undefined where the name that is stored for the folder can be that of another one. */ chatsMarkedDeleted?(): ReadonlyMap<string, string> | undefined; readonly storePath: string; /** The servers this bridge has sent a record to, also when the answer was an error, and the one that answers now: an earlier chat can have sent it some. */ servers?(): readonly string[];
   getStatus(): TrajectDbBridgeStatus;
   isRecallEnabled(): boolean;
   setRecallEnabled(enabled: boolean): { readonly recallEnabled: boolean; readonly persisted: boolean };
@@ -946,7 +946,7 @@ export function createTrajectDbBridge(options: CreateTrajectDbBridgeOptions): Tr
       return all.slice(-clamped).reverse();
     },
     forgetTurns: (is, look) => forgetTurns([storePath, legacyDefaultStorePath, defaultTrajectDbStorePath(env, scopedUserId)], (turn) => ownField(turn, "userId") === scopedUserId && is(turn), look?.look === true), recallTurnsAgain: (ids) => recallTurnsAgain([storePath, legacyDefaultStorePath, defaultTrajectDbStorePath(env, scopedUserId)], ids),
-    markChatDeleted: (sessionId) => markChatDeleted([storePath, legacyDefaultStorePath, defaultTrajectDbStorePath(env, scopedUserId)], { sessionId: trajectoryText(sessionId, "name"), workspace: trajectoryText(options.workspaceRoot, "folder"), ...(scopedUserId !== undefined ? { userId: trajectoryText(scopedUserId, "name") } : {}) }), async search(
+    chatsMarkedDeleted: () => { const folder = path.resolve(options.workspaceRoot); if (![folder, realFolder(folder)].some((name) => storedFolderIsClear(name, env))) return undefined; const isHere = recordsOfFolder(folder, env); return chatsMarkedDeleted([storePath, legacyDefaultStorePath, defaultTrajectDbStorePath(env, scopedUserId)], (chat) => { const user = ownField(chat, "userId"); return isHere(chat) && (user === scopedUserId || (scopedUserId !== undefined && user === trajectoryText(scopedUserId, "name"))); }); }, markChatDeleted: (sessionId) => markChatDeleted([storePath, legacyDefaultStorePath, defaultTrajectDbStorePath(env, scopedUserId)], { sessionId: trajectoryText(sessionId, "name"), workspace: trajectoryText(options.workspaceRoot, "folder"), ...(scopedUserId !== undefined ? { userId: trajectoryText(scopedUserId, "name") } : {}) }), async search(
       query: string,
       opts?: { readonly limit?: number; readonly workspace?: string; readonly withoutDeleted?: boolean; readonly admits?: (turn: ChatTrajectoryRecord) => boolean }
     ): Promise<readonly TrajectorySearchHit[]> {
@@ -1433,5 +1433,5 @@ export function recordsOfFolder(workspace: string, env: NodeJS.ProcessEnv): (rec
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { deletedTurnIds, forgetTurns, markChatDeleted, recallTurnsAgain, type NamesTurn } from "./deleted-chat-turns.js";
+import { chatsMarkedDeleted, deletedTurnIds, forgetTurns, markChatDeleted, recallTurnsAgain, type NamesTurn } from "./deleted-chat-turns.js";
 import { RAN_AT } from "./places-of-words.js";

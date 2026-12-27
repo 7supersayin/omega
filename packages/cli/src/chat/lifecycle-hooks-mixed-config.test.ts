@@ -181,6 +181,7 @@ describe("mixed valid/invalid hooks.json", () => {
     };
     const approveTool: ToolApprovalHandler = () => ({ approved: true });
     const warnings: string[] = [];
+    const runtimeStdout: string[] = [];
     const audits: LifecycleHookAuditRecord[] = [];
     const warn = createLifecycleHookConfigWarner((line) => warnings.push(line));
 
@@ -197,7 +198,7 @@ describe("mixed valid/invalid hooks.json", () => {
       trace: new InMemoryTraceSink(),
       isTty: false,
       json: true,
-      io: { env },
+      io: { env, stdout: { write: (text: string) => (runtimeStdout.push(text), true) } },
       forgeHost: { workspaceRoot: workspace },
       onLifecycleHookAudit: (audit) => {
         audits.push(audit);
@@ -213,6 +214,7 @@ describe("mixed valid/invalid hooks.json", () => {
     expect(audits.some((audit) => audit.event === "PreToolUse" && audit.blocked)).toBe(true);
     expect(audits.length).toBeGreaterThan(1);
     expect(warnings).toHaveLength(1);
+    expect(runtimeStdout).toEqual([]);
     expect(warnings[0]).toContain('Unsupported hook event "SessionStartTypo"');
     expect(warnings[0]).toContain("valid hooks still run");
   });

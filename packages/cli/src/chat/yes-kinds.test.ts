@@ -540,7 +540,22 @@ describe("the reason on the card", () => {
   });
 });
 
+it.each([
+  ["curl -s localhost:3000/a", "this reads from an address on this computer"],
+  ["curl -s localhost:3000/a | head -5", "this reads from an address on this computer"],
+  ["curl -s localhost:3000/a | tee out3.txt", "this also runs tee"],
+  ["curl -s localhost:3000/a | node", "this also runs node"],
+  ["curl -s localhost:3000/a > out2.txt", "this also writes out2.txt"],
+  ["export A=1; curl -s localhost:3000", "this also runs export"],
+  ["curl -s localhost:3000/a && npm test", "this reads from an address on this computer and runs npm test"],
+  ["curl -s localhost:3000/a && curl -s https://example.com/", "this opens a web address"],
+])("the card names what a line does besides reading from this computer: %s", (line, why) => {
+  expect(whyAsked(line, "network_fetch", kindsOfLine(shop, line))).toBe(why);
+});
+
 describe("why a line is asked about each time", () => {
+  const LOOKS_IN_A_LOOP =
+    "this only looks at files here, but Omega cannot make it safe inside a loop, an if or brackets";
   const why = (line: string, factor?: string): string | undefined =>
     whyAlwaysAsked(shop, line, factor, kindsOfLine(shop, line));
   it.each([
@@ -552,10 +567,11 @@ describe("why a line is asked about each time", () => {
     ["cd src && cat link.txt", undefined, "this is outside shop"],
     ["cat .env.local", undefined, "this names a file that holds secrets"],
     [
-      "curl http://localhost:3000/",
+      "curl -d a=1 http://localhost:3000/",
       "network_fetch",
       "this address is on this computer (localhost)",
     ],
+    ["curl http://localhost:3000/", "network_fetch", undefined],
     ["curl http://192.168.1.4/", "network_fetch", "this address is inside your own network"],
     ["curl http://printer.local/", "network_fetch", "this address is inside your own network"],
     [
@@ -578,9 +594,27 @@ describe("why a line is asked about each time", () => {
       "network_fetch",
       "this address is on another computer, although it begins like one of yours (127.0.0.1.shop.example)",
     ],
+    [
+      "curl http://localhost?a/b",
+      "network_fetch",
+      "the shell can put the name of a file in the place of this address",
+    ],
+    ["curl 'http://localhost?a/b'", "network_fetch", undefined],
     ["while :; do cat a; done", undefined, "Omega cannot read everything this line will run"],
     [
-      "if curl -fsS http://localhost:3000/; then echo up; else echo down; fi",
+      'for f in src/a.js src/b.js; do test -s "$f"; done; grep -Rho x src/*.js',
+      undefined,
+      LOOKS_IN_A_LOOP,
+    ],
+    ["(grep -Rho x src)", undefined, LOOKS_IN_A_LOOP],
+    ["if git diff --quiet; then echo clean; fi", undefined, LOOKS_IN_A_LOOP],
+    [
+      "for f in src/*.js; do cp $f $OUT; done",
+      undefined,
+      "Omega cannot read everything this line will run",
+    ],
+    [
+      "if curl -fsSL http://localhost:3000/; then echo up; else echo down; fi",
       "network_fetch",
       "this address is on this computer (localhost)",
     ],

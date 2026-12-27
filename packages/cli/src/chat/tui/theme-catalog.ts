@@ -9,6 +9,7 @@ export const BUILT_IN_THEME_NAMES = [
   "color",
   "dark",
   "auto",
+  "terminal",
   "light",
   "plain",
   "forge",

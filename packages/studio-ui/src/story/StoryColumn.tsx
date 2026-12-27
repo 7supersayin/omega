@@ -34,7 +34,8 @@ import { bridgedPause, pausedWhere } from "../interrupts/paused-nodes.js";
 import type { Json } from "../state/json-patch.js";
 import { pageStatusRunId } from "./page-status.js";
 import { conversationLine } from "./run-line.js";
-import { activeDecision, isOpenDecision, storyPrimary } from "./primary.js";
+import { askedNow } from "../interrupts/kept-drafts.js";
+import { activeDecision, isOpenDecision, shownDecisions, storyPrimary } from "./primary.js";
 import { LEVEL_WORD, nextLevel, useReadingLevel } from "./reading-level.js";
 import { NewStepsPill } from "./NewStepsPill.js";
 import { nodeTitle, stepCount, stepsSoFar, turnRows, whyStep } from "./step-rows.js";
@@ -136,6 +137,8 @@ export interface StoryColumnProps {
   readonly onOriginal?: (runId: string | undefined) => void;
   /** The run whose Continue the bar under the turns holds (a paused last turn), else undefined: a step view offers its own otherwise. */
   readonly onBarRun?: (runId: string | undefined) => void;
+  /** The question whose card a person opened here: the address names it, so the same row of the waiting list opens its own again. */
+  readonly onAsk?: ((interruptId: string) => void) | undefined;
   /** Filled with how [ ] Home End move along the selected turn's step rows (the page's keys call it). */
   readonly stepper?: MutableRefObject<((move: StepMove) => void) | undefined>;
   /** Send starts a turn that keeps no conversation ("Send without a conversation", in Run settings): the composer says so while it is on. */
@@ -283,7 +286,7 @@ export function StoryColumn(props: StoryColumnProps): ReactElement {
   const bridged = pausedRow ?? (lastContinuing && lastRecord?.status === "waiting" && keptBridge.current?.runId === last?.version.runId
     && !lastRecord.decisions.some(isOpenDecision) ? keptBridge.current : undefined);
   const bridgedAt = bridged === undefined ? undefined : pausedWhere(bridged, graph);
-  const phase: ComposerPhase = plan.branch !== undefined
+  const phase: ComposerPhase = plan.branch !== undefined && plan.branch.inChat !== true
     ? { kind: "elsewhere", note: `Turn ${plan.branch.turnNumber} continues Branch ${plan.branch.continued.number}. Open that branch to send a message.` }
     : lastRecord === undefined ? { kind: "idle" }
       : isRunExecuting(lastRecord.status) ? { kind: "running" }
@@ -307,7 +310,14 @@ export function StoryColumn(props: StoryColumnProps): ReactElement {
   const lastInput = chatTurnMessage(lastRead) ?? lastRead;
 
   // The conversation's one filled button (calm rule 2), decided once here and read by every card and the composer.
-  const [chosenDecision, setChosenDecision] = useState<string | undefined>();
+  // A "Decide" pressed here counts until the address names another question, as a row of the waiting list does.
+  // One place says which question's card is open: the address, where the page keeps it (`onAsk`), else this column. Two could
+  // differ, and the person would approve another question than the one whose row was opened.
+  const [chosenHere, setChosenHere] = useState<string | undefined>();
+  const chosenCard = props.onAsk === undefined ? chosenHere ?? route.ask : route.ask;
+  const open = plan.shown.flatMap(({ version }) => conversation.runs.get(version.runId)?.decisions ?? []).filter(isOpenDecision);
+  const chosenDecision = askedNow(chosenCard, open);
+  const setChosenDecision = props.onAsk ?? setChosenHere;
   const [refusedRetries, setRefusedRetries] = useState<ReadonlySet<string>>(new Set());
   const onRetryPlan = useCallback((runId: string, refused: boolean) => setRefusedRetries((set) => {
     if (set.has(runId) === refused) return set;
@@ -315,13 +325,19 @@ export function StoryColumn(props: StoryColumnProps): ReactElement {
     if (refused) next.add(runId); else next.delete(runId);
     return next;
   }), []);
-  const decision = activeDecision(plan.shown.map(({ version }) => conversation.runs.get(version.runId)?.decisions ?? []), chosenDecision,
+  // The card that is open stays, also when its question is asked anew: one that came between could be approved in its place.
+  const lastCard = useRef<string | undefined>(undefined);
+  const openCard = askedNow(lastCard.current, open);
+  const decision = activeDecision(plan.shown.map(({ version }) => shownDecisions(conversation.runs.get(version.runId), [chosenDecision, openCard], route.tab === "decision")), chosenDecision,
     plan.shown.map(({ version }) => {
       const record = conversation.runs.get(version.runId);
-      return record === undefined ? [] : turnRows(record, graph).map((row) => row.nodeId);
-    }));
+      if (record === undefined) return [];
+      // A run that takes long to read: the graph says which of its steps comes first, where the questions only say who asked first.
+      return record.view === undefined && graph !== undefined ? graph.nodes.map((node) => node.id) : turnRows(record, graph).map((row) => row.nodeId);
+    }), openCard);
+  useEffect(() => { if (decision !== undefined) lastCard.current = decision; }, [decision]);
   const primary = storyPrimary({
-    elsewhere: props.sendSecondary === true, decision, anyRunning, branch: plan.branch !== undefined,
+    elsewhere: props.sendSecondary === true, decision, anyRunning, branch: plan.branch !== undefined && plan.branch.inChat !== true,
     last: last === undefined || lastRecord === undefined ? undefined : { runId: last.version.runId, status: lastRecord.status },
     canRetryLast: canRetry && last !== undefined && !refusedRetries.has(last.version.runId)
   });

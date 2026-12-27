@@ -48,6 +48,8 @@ export interface CdSlashCommandInput {
   readonly launchArgs: readonly string[];
   /** Absent, or undefined: the launch arguments still name what this chat runs on. */
   readonly getRoute?: () => CdRoute | undefined;
+  /** Why nothing can be sent on the model in use under the cost limit: a chat with both does not start. */
+  readonly limitNote?: () => string | undefined;
   /** What is set in the chat now: it goes along. */
   readonly getSettings?: () => ChatSettingsNow;
   /** The tokens and money this chat has counted (`/cost`, `--token-budget`, `--cost-budget-usd`): the saved chat there goes on from them. */
@@ -126,7 +128,7 @@ async function runCd(input: CdSlashCommandInput, rawTarget: string, json: boolea
   }
   const target = resolveCdTarget(rawTarget, current);
   if (!isDirectory(target)) {
-    say({ moved: false, reason: "not-a-folder", target, current }, `  Not moved: ${target} is not a folder. This chat stays in ${current}.`);
+    say({ moved: false, reason: "not-a-folder", target, current }, `  Not moved: ${target} is not a folder. This chat stays in ${current}. ${existsSync(target) ? "Name the folder it lies in, or another one." : "Check the path and /cd again, or make that folder first."}`);
     return;
   }
   if (target === current) {
@@ -153,22 +155,27 @@ async function runCd(input: CdSlashCommandInput, rawTarget: string, json: boolea
   const stay = ({ reason, why }: { readonly reason: string; readonly why: string }): void =>
     say({ moved: false, reason, detail: why, target, current }, `  Not moved: ${why} This chat stays in ${current}.`);
   if (provider.refusal !== undefined) return stay(provider.refusal);
+  const unheld = input.limitNote?.();
+  if (unheld !== undefined) return stay({ reason: "cost-limit", why: `the chat could not start there. ${unheld} Choose another model with /model, then /cd again.` });
   let saved = true;
 
   // Directory trust for the target, as a launch there would ask.
   if (!trusted) {
+    openOwnOmegaDir(target);
     const providers = projectProviderEntries(target, own); // read before the question: the answer covers what it shows
+    const permission = projectPermissionSettings(target);
     const review = reviewFolder({ workspaceRoot: target, env: own });
-    const answer = await askTrust(input, target, json, providers, provider.ask?.text, review);
+    const answer = await askTrust(input, target, json, permission, providers, provider.ask?.text, review);
     if (answer !== "yes") {
       say(
         { moved: false, reason: answer === "no" ? "trust-declined" : "no-answer", target, current },
         answer === "no"
-          ? `  Not moved: ${target} was not trusted. This chat stays in ${current}.`
+          ? `  Not moved: ${target} was not trusted. This chat stays in ${current}. To go there, /cd again and trust it, or start omega chat there without trust: it then asks before it runs a command.`
           : `  Not moved: nobody could answer the trust question here. Trust ${target} first (omega permissions trust-directory trusted, run there), then /cd again.`
       );
       return;
     }
+    if (permissionSettingsChanged(permission, target)) return stay({ reason: "approval-settings-changed", why: `the approval settings of ${target} changed while the question was open; /cd again to see them.` });
     try {
       const gitRoot = resolveGitRoot(target);
       recordDirectoryTrustDecision({ workspaceRoot: target, decision: "trusted", sessionId: input.getSessionId(), ...(gitRoot !== undefined ? { gitRoot } : {}), env: own });
@@ -203,6 +210,14 @@ async function runCd(input: CdSlashCommandInput, rawTarget: string, json: boolea
     if (!own.ok || !sameRules(own.profile, found.profile)) return stay({ reason: "permission-profile", why: `the permission profile ${printableText(settings.profile)} has other rules in that folder than here. Choose another one with /permission-profile, or start omega chat in ${target}.` });
   }
 
+  const next = settings === undefined ? undefined : settingsThere(settings, input.launchArgs, target, profile.there);
+  const startArgs = (sessionId: string): string[] => {
+    const kept = cdRelaunchArgs(input.launchArgs, target, sessionId, routeThere);
+    return settings === undefined || next === undefined ? kept : argsWithSettings(kept, settings, next.fullAccess, env);
+  };
+  const stops = networkRuleRefusal(startArgs(input.getSessionId()), target, profile.there);
+  if (stops !== undefined) return stay({ reason: "network-rule", why: printableText(stops) });
+
   // Carry the conversation into the target folder's store.
   await input.persistCurrent().catch(() => undefined);
   const fromSession = input.getSessionId();
@@ -216,7 +231,7 @@ async function runCd(input: CdSlashCommandInput, rawTarget: string, json: boolea
     carried = await createForkedSession(store, input.getAgentSpec(), fromSession, projectId, history, "", userId, input.getUsage?.());
   }
   if (!carried.ok) {
-    say({ moved: false, reason: "history-not-carried", detail: carried.reason, target, current }, `  Not moved: the history could not be saved in ${target} (${carried.reason ?? "unknown error"}). This chat stays in ${current}.`);
+    say({ moved: false, reason: "history-not-carried", detail: carried.reason, target, current }, `  Not moved: the history could not be saved in ${target} (${carried.reason ?? "unknown error"}). This chat stays in ${current}. ${/EACCES|EPERM|EROFS/u.test(carried.reason ?? "") ? "Get the right to write in that folder" : "Look into that"} and /cd again, or choose another folder.`);
     return;
   }
   if (carried.durableRunId !== undefined) {
@@ -235,9 +250,7 @@ async function runCd(input: CdSlashCommandInput, rawTarget: string, json: boolea
       waitingLine = `The messages that still waited were not sent. They are kept in the chat of ${printableName(current)}.`;
     });
   }
-  const next = settings === undefined ? undefined : settingsThere(settings, input.launchArgs, target, profile.there);
-  const kept = cdRelaunchArgs(input.launchArgs, target, carried.sessionId, routeThere);
-  const args = settings === undefined || next === undefined ? kept : argsWithSettings(kept, settings, next.fullAccess, env);
+  const args = startArgs(carried.sessionId);
   const profileLine = profile.changed ? `This chat runs in the ${profile.name} profile now.` : undefined;
   const noteLines = [profileLine, waitingLine, ...(next?.notes ?? [])].filter((line) => line !== undefined);
   await input.endCommands?.().catch(() => undefined);
@@ -248,10 +261,11 @@ async function runCd(input: CdSlashCommandInput, rawTarget: string, json: boolea
   );
 }
 
-async function askTrust(input: CdSlashCommandInput, target: string, json: boolean, providers: readonly ProjectProviderEntry[], runsOn: string | undefined, review: FolderReview): Promise<CdAnswer> {
+async function askTrust(input: CdSlashCommandInput, target: string, json: boolean, permission: ProjectPermissionSettings | undefined, providers: readonly ProjectProviderEntry[], runsOn: string | undefined, review: FolderReview): Promise<CdAnswer> {
+  const approvals = permission !== undefined ? ` Its files change what chat may do here: ${permission.items.join(", ")}.` : "";
   const listed = providers.length > 0 ? ` Its .omega/models.json connects to: ${providers.map((entry) => printableText(projectProviderLine(entry))).join("; ")}.` : "";
   const starts = review.things.length > 0 ? ` It starts by itself: ${review.things.map(folderThingInWords).join("; ")}.` : "";
-  const connects = `${listed}${starts}${runsOn !== undefined ? ` ${printableText(runsOn)}` : ""}`;
+  const connects = `${approvals}${listed}${starts}${runsOn !== undefined ? ` ${printableText(runsOn)}` : ""}`;
   return askYesNo(
     input,
     json,
@@ -317,6 +331,7 @@ function settingsThere(now: ChatSettingsNow, launchArgs: readonly string[], targ
 }
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { networkRuleRefusal } from "./cd-network.js";
 import { readChatConfigScopes } from "./config.js";
 import { checkManagedModePolicy, loadManagedSettings } from "./managed-settings.js";
 import { resolvePermissionProfile, type PermissionProfile } from "./permission-profiles.js";
@@ -324,3 +339,5 @@ import { isDeepStrictEqual } from "node:util";
 import { outsideLines, printableName, terminalColumns, wrapOutside } from "../consent-text.js";
 import { allowFolder, folderThingInWords, reviewFolder } from "./folder-review.js";
 import type { FolderReview } from "./folder-things.js";
+import { openOwnOmegaDir } from "./omega-dir.js";
+import { permissionSettingsChanged, projectPermissionSettings, type ProjectPermissionSettings } from "./directory-trust-permissions.js";

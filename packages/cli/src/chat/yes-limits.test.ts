@@ -532,15 +532,16 @@ describe("why Omega asks", () => {
     ["env | head -2", /settings|environment/u],
     ["printenv PATH", /settings|environment/u],
     ["ps aux | head -3", /programs/u],
-    ["echo b >> src/notes.txt", /adds to src\/notes\.txt/u],
+    ["echo b >> src/notes.txt", /add something to src\/notes\.txt/u],
     ["echo $HOME", /\$HOME/u],
-    ["echo b > src/notes.txt", /writes over src\/notes\.txt/u],
-    ["cp src/a.js src/b.js && cp src/a.js src/b.js", /replaces b\.js/u],
+    ["echo b > src/notes.txt", /What is in src\/notes\.txt now will be lost/u],
+    ["cp src/a.js src/b.js && cp src/a.js src/b.js", /this replaces b\.js/u],
   ])("says what %s does", async (line, why) => {
     expect(await asks(line)).toBe(true);
-    const { always, because } = cards[0]!.yes!;
-    expect(`${always ?? ""}${because ?? ""}`).toMatch(why);
-    expect(`${always ?? ""}${because ?? ""}`).not.toMatch(/cannot read|comes from the web/u);
+    const { title, warns, always, because } = cards[0]!.yes!;
+    const says = [title, warns, always, because].join(" ");
+    expect(says).toMatch(why);
+    expect(says).not.toMatch(/cannot read|comes from the web/u);
   });
 });
 

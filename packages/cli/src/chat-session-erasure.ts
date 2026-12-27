@@ -33,6 +33,7 @@ import { CHAT_SESSION_USER_METADATA_KEY } from "./chat/chat-user-id.js";
 import { CHAT_SESSION_METADATA_KEY, countTurns, loadSessionTranscript, restoreBackgroundTaskRecords, restoreTranscript } from "./chat/session-controls.js"; import { listLiveSessions, type LiveSessionEntry, processIsGone } from "./chat/live-sessions.js"; import { canStillRun } from "./chat/lane-checkout-marks.js"; import { wordToCopy } from "./copy-line.js";
 import { CHAT_SESSION_INDEX_PROTOCOL, ChatSessionStoreV2, chatSessionRecordFileName, chatSessionStoreV2Root, LinkedChatSessionStoreError, refuseLinkedChatSessionStore } from "./chat/session-store-v2.js";
 import { TOOL_OUTPUT_DIRECTORY, savedToolOutputFiles, toolOutputSessionDirectory } from "./chat/tui/tool-output-artifacts.js"; import { isEmptyAfterErase, noteErasedChats } from "./chat/erased-chats.js";
+import { nameSessionFiles } from "./chat/name-session-files.js"; import { projectOfChats } from "./chat/plans-of-user.js";
 
 /** The session store `omega chat` writes when no `--session-store` is given, relative to the current folder. */
 export const DEFAULT_CHAT_SESSION_STORE = ".omega/chat-sessions.json";
@@ -99,6 +100,19 @@ export async function listChatSessionRecords(storePath: string): Promise<Durable
     .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
 }
 
+/**
+ * The saved chat files of the store that are links, by their name beside it. An erase takes none of them: only the link
+ * would go, and the words it leads to would stay.
+ */
+export async function linkedChatFiles(storePath: string): Promise<string[]> {
+  const root = chatSessionStoreV2Root(storePath);
+  const files = await readdir(path.join(root, "records"), { withFileTypes: true }).catch(() => []);
+  return files
+    .filter((file) => file.isSymbolicLink() && file.name.endsWith(".json"))
+    .map((file) => path.join(path.basename(root), "records", file.name))
+    .sort();
+}
+
 /** Whether `record` (a chat session record) is selected; see the module comment. */
 export function chatSessionEraseSelects(record: DurableRunRecord, selection: ChatSessionEraseSelection): boolean {
   const sessionId = metadataString(record.metadata, CHAT_SESSION_METADATA_KEY);
@@ -116,6 +130,22 @@ export function chatSessionEraseSelects(record: DurableRunRecord, selection: Cha
 /** The name and the user of a saved session, and when it began. */
 export function chatSessionOwner(record: DurableRunRecord): { readonly sessionId: string; readonly userId: string | undefined; readonly since: string } {
   return { sessionId: metadataString(record.metadata, CHAT_SESSION_METADATA_KEY) ?? "", userId: nonEmpty(metadataString(record.metadata, CHAT_SESSION_USER_METADATA_KEY)), since: record.createdAt };
+}
+
+/** The saved chats with these names, each with its one project. Of a chat of another user nothing is said. */
+export async function projectsOfChats(
+  storePath: string,
+  names: readonly string[],
+  userId: string | undefined,
+): Promise<(ReturnType<typeof chatSessionOwner> & { readonly projectId: string })[]> {
+  const selection = { sessionIds: names, ...(userId === undefined ? {} : { ownerId: userId }) };
+  return (await listChatSessionRecords(storePath)).flatMap((record) => {
+    const saved = chatSessionOwner(record);
+    const [projectId, ...others] = projectIds(record);
+    return projectId !== undefined && others.length === 0 && names.includes(saved.sessionId) && chatSessionEraseSelects(record, selection)
+      ? [{ ...saved, projectId }]
+      : [];
+  });
 }
 
 export function chatSessionMatch(record: DurableRunRecord): ChatSessionMatch {
@@ -156,9 +186,9 @@ export interface TaskAtWork {
  */
 export async function tasksAtWorkWith(storePath: string, records: readonly DurableRunRecord[], env: NodeJS.ProcessEnv = process.env): Promise<TaskAtWork[]> {
   if (records.length === 0) return [];
-  const wanted = new Set(records.map((record) => chatSessionMatch(record).sessionId));
+  const wanted = new Set(records.map((record) => chatSessionOwner(record).sessionId));
   const tasks = (await listChatSessionRecords(storePath)).flatMap((record) => {
-    const saved = chatSessionMatch(record).sessionId; // a window saves the tasks of all its chats with the one that it was opened with
+    const saved = chatSessionOwner(record).sessionId; // a window saves the tasks of all its chats with the one that it was opened with
     return restoreBackgroundTaskRecords(record, { preserveRunning: true }).flatMap((task) =>
       task.status === "running" && task.carriedTurns > 0 && task.continued !== true ? [{ task, saved }] : []);
   });
@@ -222,6 +252,8 @@ export async function eraseChatSessions(
   options: { readonly reason: string; readonly requestedBy: string }
 ): Promise<ChatSessionErasureReceipt[]> {
   if (records.length === 0) return [];
+  // Only these chats say whose a plan, a shared page or an offloaded run of an earlier release is. If it cannot be written there, nothing is erased.
+  nameSessionFiles(records.map((record) => chatSessionMatch(record).sessionId), projectOfChats(storePath), storePath);
   const root = chatSessionStoreV2Root(storePath);
   const recordsDir = path.join(root, "records");
   const indexPath = path.join(root, "index.json");
@@ -444,7 +476,7 @@ async function names(dir: string): Promise<string[]> {
  * 0600 temporary file and rename, the store's own write convention: no partial file at the final path. Through a link the person made, the file it
  * leads to is written: a new file in the place of the link would leave the erased text in the old one. One that came with the project is replaced.
  */
-async function writeJsonAtomic(link: string, value: unknown): Promise<void> {
+export async function writeJsonAtomic(link: string, value: unknown): Promise<void> {
   const file = cameWithUntrustedFolder(link, process.env, true) ? link : await realpath(link).catch(() => link);
   const temporary = `${file}.${process.pid}.erase.tmp`;
   await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });

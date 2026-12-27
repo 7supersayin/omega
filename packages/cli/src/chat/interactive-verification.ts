@@ -32,7 +32,7 @@
  */
 import type { AdversarialVerifyToolCall, AdversarialVerifyTurnEvidence, RunInput, RunOutput } from "@omega/core";
 import { ownField } from "../own-fields.js";
-import { safeTuiDetailText } from "./tui/error-safety.js"; import { asksForALook, type LookFor, namesNothing, personalCaveat, STILL_OPEN } from "./look-verdict.js"; import { isAHelperMissing } from "./team-notice.js"; import { CHAT_COMPLETION_AUDIT_ENV } from "./completion-audit-posture.js";
+import { safeTuiCommandLine, safeTuiDetailText } from "./tui/error-safety.js"; import { asksForALook, type LookFor, namesNothing, personalCaveat, STILL_OPEN } from "./look-verdict.js"; import { isAHelperMissing } from "./team-notice.js"; import { CHAT_COMPLETION_AUDIT_ENV } from "./completion-audit-posture.js";
 
 export const CHAT_VERIFY_RETRIES_ENV = "OMEGA_CHAT_VERIFY_RETRIES";
 /** One repair: enough to fix a concrete flaw the skeptic names, never a multi-minute argument. */
@@ -128,9 +128,9 @@ export function chatTurnReviewEvidence(review: ChatTurnReview): AdversarialVerif
     ...(reproducer !== undefined
       ? {
           redGreen: {
-            failingCommand: safeTuiDetailText(reproducer.failingCommand, TURN_COMMAND_MAX_CHARS),
+            failingCommand: shownCommand(reproducer.failingCommand),
             ...(reproducer.passingCommand !== undefined
-              ? { passingCommand: safeTuiDetailText(reproducer.passingCommand, TURN_COMMAND_MAX_CHARS) }
+              ? { passingCommand: shownCommand(reproducer.passingCommand) }
               : {}),
             ...(review.evidence === undefined && reproducer.withdrawn !== undefined ? { withdrawn: reproducer.withdrawn } : {}),
           },
@@ -253,7 +253,7 @@ export function turnCheckCaveat(output: Pick<RunOutput, "metadata"> | undefined,
 }
 
 /** A command of the turn as it may be shown and recorded: secrets masked, on one line, bounded. */
-export const shownCommand = (command: string): string => safeTuiDetailText(command, TURN_COMMAND_MAX_CHARS);
+export const shownCommand = (command: string): string => safeTuiCommandLine(command, TURN_COMMAND_MAX_CHARS);
 
 /** What Omega says itself, without a model, when the last test run of a turn that was to do work failed. */
 export const failedTestLine = (command: string): string => `⚠ The last test run failed: ${shownCommand(command)}`;

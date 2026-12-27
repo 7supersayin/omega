@@ -159,6 +159,8 @@ export interface StudioChatAgentMessage {
   readonly preset?: StudioRunPreset;
   /** The model's output limit cut this reply (R605): the provider's own stop, as the run stored it; absent otherwise. */
   readonly outputTruncation?: StudioChatOutputTruncation;
+  /** Why the agent was stopped before it had an answer: it went in circles. `text` is then empty or only what it said on the way. */
+  readonly noProgress?: string;
   /** Steers sent to this reply's run or its asked runs, in chronological order. Absent when none were sent. */
   readonly steers?: readonly StudioRunSteer[];
 }

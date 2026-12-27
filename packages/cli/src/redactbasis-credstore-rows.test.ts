@@ -14,7 +14,11 @@ describe("CREDSTORE REDACTBASIS approved copy", () => {
   it("RB-OMEGA-0345: auth help states stored-preview suffix limits", async () => {
     const out = capture();
     expect(await authCommand(["--help"], { stdout: out.stdout, env: {} })).toBe(0);
-    expect(out.text().split("\n")).toContain("  status                                   show configured backends; stored credential previews show at most the final four characters (values shorter than eight show no tail)");
+    expect(out.text()).toContain([
+      "  status  [--json]                         show configured backends; stored credential previews show at most",
+      "                                           the final four characters (values shorter than 20 show no tail)",
+      ""
+    ].join("\n"));
   });
 
   it("RB-OMEGA-0351: missing MCP key guidance scopes masking and local storage", () => {
@@ -24,7 +28,7 @@ describe("CREDSTORE REDACTBASIS approved copy", () => {
   });
 
   it("RB-OMEGA-0352: rejected MCP key guidance scopes masking and local storage", () => {
-    const hint = classifyMcpFailure(server, "MCP HTTP 401: Unauthorized", { NOTION_TOKEN: "fixture-not-a-credential" });
+    const hint = classifyMcpFailure(server, "MCP HTTP 401: Unauthorized", {}, undefined, new Set(["NOTION_TOKEN"])); // saved with /mcp key: one of the shell is changed there
     expect(hint.kind).toBe("needs-key");
     expect(hint.headline).toContain("NOTION_TOKEN may be wrong or expired · update it: /mcp key NOTION_TOKEN (input masked; saved locally for MCP authentication)");
   });

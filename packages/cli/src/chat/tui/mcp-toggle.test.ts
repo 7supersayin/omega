@@ -101,7 +101,7 @@ describe("REVIEW-23 — exotic server names: unload matches core's NORMALIZED br
     expect(tools).toEqual([]);
     expect([...mcpNames]).toEqual([]);
     // Honest receipt: the true unload count, never "no tools were loaded this session".
-    expect(formatMcpDisabledNote("café", removed.length)).toContain("2 tools unloaded from this session");
+    expect(formatMcpDisabledNote("café", removed.length)).toContain("no longer has its 2 tools");
   });
 });
 
@@ -183,19 +183,19 @@ describe("rebuildToolSearchIndex — search never advertises an unloaded tool", 
 describe("receipt copy — true counts, config kept, no remove guidance", () => {
   it("disable receipt states the real unload count and the exact re-enable command", () => {
     expect(formatMcpDisabledNote("notion", 12)).toBe(
-      "✓ disabled \"notion\" — 12 tools unloaded from this session; config kept. /mcp enable notion re-loads them."
+      "✓ notion is turned off. Omega no longer has its 12 tools, and its settings are kept: /mcp enable notion turns it on again."
     );
-    expect(formatMcpDisabledNote("gh", 1)).toContain("1 tool unloaded");
-    expect(formatMcpDisabledNote("gh", 0)).toContain("no tools were loaded this session");
+    expect(formatMcpDisabledNote("gh", 1)).toContain("its 1 tool,");
+    expect(formatMcpDisabledNote("gh", 0)).toContain("Omega had no tools of it");
     expect(formatMcpDisabledNote("gh", 0)).not.toContain("remove");
   });
 
   it("enable receipt claims a tool delta only when the re-bridge really added tools", () => {
     expect(formatMcpEnabledNote("notion", { ok: true, note: "reconnected", added: 12 })).toBe(
-      "✓ enabled \"notion\" — +12 tools loaded. Callable now — no restart."
+      "✓ notion is turned on: 12 tools, ready now."
     );
     const failed = formatMcpEnabledNote("notion", { ok: false, note: "reconnect added no new tools: spawn failed" });
-    expect(failed).toContain("✓ enabled \"notion\" in config");
+    expect(failed).toContain("✓ notion is turned on in the settings.");
     expect(failed).toContain("spawn failed");
     expect(failed).not.toContain("+");
   });

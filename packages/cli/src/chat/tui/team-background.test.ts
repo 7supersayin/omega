@@ -177,10 +177,10 @@ describe("background tasks on the team board", () => {
     expect(boards.running).toBe(board);
     expect(boards.ended).toBeUndefined();
     expect(board.endedAt).toBeUndefined();
-    expect(rowOf(board)).toMatch(/team +3 work in the background .*\/team opens it/u);
+    expect(rowOf(board)).toMatch(/Team +3 work in the background .*\/team opens it/u);
     // How long they are at it is there in the smallest window too.
-    expect(rowOf(board, 60)).toMatch(/team +3 work in the background · \d+s +\/team opens it$/u);
-    expect(rowOf(board, 50)).toMatch(/team +3 work · \d+s +\/team opens it$/u);
+    expect(rowOf(board, 60)).toMatch(/Team +3 work in the background · \d+s +\/team opens it$/u);
+    expect(rowOf(board, 50)).toMatch(/Team +3 work · \d+s +\/team opens it$/u);
     expect(drawn(board)).toMatch(/In the background · 0 done so far · 3 work/u);
     expect(drawn(board)).toMatch(/Omega, this chat +✓ has answered/u);
     expect(drawn(board)).not.toMatch(/Ended|stopped|no end/u);
@@ -200,7 +200,7 @@ describe("background tasks on the team board", () => {
       ["HP Spectre x360", "done"],
     ]);
     expect(rowOf(board)).toContain(
-      "3 helpers: 2 done, 1 gave no result · Dell XPS 13: the provider had too many requests",
+      "3 agents: 2 done, 1 gave no result · Dell XPS 13: the provider had too many requests",
     );
   });
 
@@ -216,7 +216,7 @@ describe("background tasks on the team board", () => {
     expect(openHelpers(board)).toBe(3);
     expect(rowOf(board)).toMatch(/0 of 6 done, 3 work, 3 to come in the background/u);
     expect(drawn(board)).not.toMatch(/Ended|stopped|no end|not begun/u);
-    expect(drawn(board)).toMatch(/└ Researcher +● working[^\n]*\n[^\n]*waits for its 2 helpers/u);
+    expect(drawn(board)).toMatch(/└ Researcher +● working[^\n]*\n[^\n]*waits for its 2 agents/u);
     expect(drawn(board)).toMatch(/├ laptop-1 +● working/u);
     // Another message in between has nothing to do with them.
     says("what is two and two");
@@ -231,7 +231,7 @@ describe("background tasks on the team board", () => {
     end(one, "done", "All five are good.");
     expect(board.endedAt).toBeDefined();
     expect(board.counts()).toMatchObject({ all: 6, done: 6, stopped: 0, failed: 0 });
-    expect(rowOf(board)).toContain("6 helpers: 6 done");
+    expect(rowOf(board)).toContain("6 agents: 6 done");
   });
 
   it("a task the person started has a board of its own, whatever is asked meanwhile", async () => {
@@ -242,7 +242,7 @@ describe("background tasks on the team board", () => {
     await rest();
     const board = boards.running!;
     expect(board.job).toBe(TASKS_IN_THE_BACKGROUND);
-    expect(rowOf(board)).toMatch(/team +0 of 3 done|team +3 work in the background/u);
+    expect(rowOf(board)).toMatch(/Team +0 of 3 done|Team +3 work in the background/u);
     expect(drawn(board)).toMatch(/Omega, this chat +○ is free for you/u);
     says("a job with its own team");
     to.onTeamWatch({ kind: "forming", at: Date.now(), talk: false });
@@ -297,12 +297,12 @@ describe("background tasks on the team board", () => {
     const board = boards.running!;
     boards.asking([{ id: "c1", what: "https://example.com/prices", by: laneHelper(one) }]);
     expect(board.omegaAsks).toBeUndefined();
-    expect(rowOf(board)).toMatch(/helper +Researcher needs you/u);
+    expect(rowOf(board)).toMatch(/Agent +Researcher needs you/u);
     expect(rowOf(board)).not.toContain("/team");
     boards.answered("c1", "yes, once");
     boards.asking([]);
     expect(rowOf(board)).toMatch(/Researcher works in the background .*\/team opens it/u);
-    expect(rowOf(board, 60)).toMatch(/helper +Researcher works · \d+s +\/team opens it$/u);
+    expect(rowOf(board, 60)).toMatch(/Agent +Researcher works · \d+s +\/team opens it$/u);
     expect(board.feed.kept.map(({ kind }) => kind)).toEqual([
       "wish",
       "tasks",
@@ -338,7 +338,7 @@ describe("background tasks on the team board", () => {
     reports.settled();
     // The message was stopped, the background task was not: the row says of whom it is true.
     expect(rowOf(board)).toContain(
-      "team    3 tasks: 1 done, 2 gave no result · a.ts: you stopped it",
+      "Team    3 tasks: 1 done, 2 gave no result · a.ts: you stopped it",
     );
   });
 
@@ -359,7 +359,7 @@ describe("background tasks on the team board", () => {
     for (const one of two) reports.began(one, "omega");
     boards.messageEnded("ended", "Later.");
     const board = boards.running!;
-    expect(rowOf(board)).toMatch(/team +0 of 3 done, 2 work, 1 to come in the background/u);
+    expect(rowOf(board)).toMatch(/Team +0 of 3 done, 2 work, 1 to come in the background/u);
     for (const one of two) end(one, "done", "Good.");
     expect(rowOf(board)).toContain("3 tasks: 2 done, 1 not begun");
     expect(drawn(board)).toMatch(/2 of 3 done · 1 not begun/u);
@@ -390,14 +390,14 @@ describe("background tasks on the team board", () => {
       return board;
     };
     const whole = played("done", "ended");
-    expect(rowOf(whole)).toMatch(/2 helpers: 2 done|2 tasks: 2 done/u);
+    expect(rowOf(whole)).toMatch(/2 agents: 2 done|2 tasks: 2 done/u);
     expect(drawn(whole)).not.toMatch(/not begun|never begun|to come/u);
     // Where one failed, or you stopped it, somebody may miss the rest: it is said.
     expect(rowOf(played("failed", "ended"))).toContain("2 not begun");
     expect(rowOf(played("done", "stopped by you"))).toContain("2 not begun");
   });
 
-  it("the row and /team name the same team, also when background tasks end after a later team", () => {
+  it("the row and /Team name the same team, also when background tasks end after a later team", () => {
     const { boards, to, reports, task, end, says } = chat();
     says(WISH);
     const two = LAPTOPS.slice(0, 2).map((name, index) => task(`bg-${index + 1}`, name));
@@ -556,7 +556,7 @@ describe("background tasks on the team board", () => {
     const esc = work("stopped by you");
     for (const one of esc.both) esc.end(one, "done", "Good.");
     expect(esc.board.endedHow).toBe("ended");
-    expect(rowOf(esc.board)).toContain("team    2 helpers: 2 done");
+    expect(rowOf(esc.board)).toContain("Team    2 agents: 2 done");
     expect(drawn(esc.board)).toMatch(/Ended after/u);
     // One is stopped, the other one finishes.
     const one = work("ended");
@@ -590,7 +590,7 @@ describe("background tasks on the team board", () => {
       metadata: { memberId: "m", objective: "Read src/a.ts" },
     });
     expect(openHelpers(boards.message!)).toBe(2);
-    expect(text(stopRow(boards.message!, 110))).toContain("Stop the helper?");
+    expect(text(stopRow(boards.message!, 110))).toContain("Stop the agent?");
   });
 
   it("is kept with the chat, also what ended after the message", async () => {

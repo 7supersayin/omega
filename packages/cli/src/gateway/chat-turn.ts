@@ -17,6 +17,7 @@
 import { createLiveTuiController } from "../chat/tui/live-controller.js"; import { chatBegins } from "../chat/far-start.js";
 import type { ChatCommandIo } from "../chat/types.js";
 import type { TuiEventHandlers } from "../chat/tui/types.js";
+import { tuiTurnQueueOf } from "../chat/tui/turn-queue.js";
 import type { MessageSource } from "@omega/gateway";
 import { chatReplyForFailedTurn, gatewayControllerArgs } from "./gateway-turn-policy.js";
 
@@ -59,6 +60,20 @@ export async function createChatTurnRunner(opts: {
     completionAudit: "full", headless: true, // nobody can answer a card here: a team tool's tests are refused, not asked
   });
 
+  // A message that comes while the chat sums itself up is held in the chat's queue. The full screen sends it when the chat says that it is
+  // free again; here nobody else does, and the person would never get an answer. Only the message of this turn: what an earlier start left
+  // in the queue stays there.
+  const queue = tuiTurnQueueOf(controller);
+  const lastHeld = (): number | undefined => queue?.snapshot().items.at(-1)?.id;
+  let held: number | undefined;
+  const sendHeld = (): void => {
+    const item = queue?.snapshot().items.find(({ id }) => id === held);
+    held = undefined;
+    if (item === undefined || queue?.remove(item.id).status !== "removed") return;
+    acc = lastSystem = paused = "";
+    controller.submit(item.input);
+  };
+
   const handlers: TuiEventHandlers = {
     onMessage: (m) => {
       // Match the controller's message contract: accepted assistant text replaces the live draft.
@@ -74,7 +89,10 @@ export async function createChatTurnRunner(opts: {
     onStreamEnd: () => { const r = resolveTurn; resolveTurn = undefined; r?.(acc.length > 0 ? acc : lastSystem); },
     onTool: () => {},
     onThinking: () => {},
-    onStatus: (s) => { if (s.model !== undefined) { model = s.model; } },
+    onStatus: (s) => {
+      if (s.model !== undefined) { model = s.model; }
+      if (s.settledTurn === true && held !== undefined) queueMicrotask(sendHeld); // after what the chat still does with this frame
+    },
     onApproval: (req) => { controller.resolveApproval(req.id, "deny"); }, // G3: no interactive prompt in a DM
     onModelOptions: () => {},
     onExit: () => {}
@@ -88,7 +106,10 @@ export async function createChatTurnRunner(opts: {
     paused = "";
     const reply = await new Promise<string>((resolve) => {
       resolveTurn = resolve;
+      const before = lastHeld();
       controller.submit(text);
+      const now = lastHeld();
+      held = now === before ? undefined : now;
     });
     if (reply.length === 0) return "(no response)";
     const { chat, log } = chatReplyForFailedTurn(reply);

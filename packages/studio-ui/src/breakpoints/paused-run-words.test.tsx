@@ -79,11 +79,11 @@ describe("step 4: the map's pause bar", () => {
     expect(html).toMatch(/^<div class="bp-bar"><details data-testid="pause-points">.*?<\/details><div role="status"[^>]*>Saved for next run<\/div><\/div>/);
   });
 
-  it("the bar is padded, takes its own row, and is drawn on the surface so it does not sit on a card", () => {
+  it("the bar is padded, takes its own row, and has the page's own ground so it does not sit on a card", () => {
     const bar = rule(".bp-bar");
     expect(px(bar, "padding-left") || px(bar, "padding")).toBeGreaterThanOrEqual(12);
     expect(bar).toMatch(/flex:\s*none/);
-    expect(bar).toMatch(/background:\s*var\(--surface\)/);
+    expect(bar).toMatch(/background:\s*var\(--bg\)/);
     expect(bar).toMatch(/z-index:\s*3/);
   });
 

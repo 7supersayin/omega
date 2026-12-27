@@ -69,10 +69,17 @@ export function shouldShowStartupProgress(input: {
   return !args.slice(0, end < 0 ? undefined : end).some((arg) => arg === "--json" || arg === "--help" || arg === "-h");
 }
 
+/** The commands beside the chat that look at much before they print a word. They ask in ordinary lines, so nothing else changes for them. */
+const SLOW_TO_SPEAK: ReadonlySet<string> = new Set(["doctor", "setup"]);
+
+function waitsForFirstWords(argv: readonly string[]): boolean {
+  return SLOW_TO_SPEAK.has(argv[2] ?? "") && !argv.some((arg) => arg === "--json" || arg === "--help" || arg === "-h");
+}
+
 let timer: ReturnType<typeof setInterval> | undefined;
 let startedAt = 0;
 let painted = false;
-let restoreStdoutWrite: (() => void) | undefined;
+let restoreWrites: (() => void) | undefined;
 /**
  * The stderr writer in place when the indicator started. The bin wraps stderr later with its secret
  * masker, which holds back the last bytes of each write; through it, the final erase stayed half
@@ -135,8 +142,8 @@ export function stopStartupProgress(): void {
     writeStderr(CLEAR_LINE);
     painted = false;
   }
-  restoreStdoutWrite?.();
-  restoreStdoutWrite = undefined;
+  restoreWrites?.();
+  restoreWrites = undefined;
 }
 
 /**
@@ -144,24 +151,29 @@ export function stopStartupProgress(): void {
  *
  * The indicator cannot know which command path will produce output — a help screen, a receipt, or
  * Ink taking the whole screen — so instead of predicting, it stands down the instant anything else
- * writes to stdout. Our own writes go to stderr, so this can never re-enter.
+ * writes, on stdout or on stderr: a message there stood behind "starting Omega… 2.7s" on the same row.
+ * Our own writes use the writer that was in place before, so this can never re-enter.
  */
 function armOutputGuard(): void {
   // Keep the ORIGINAL reference, not a bound copy: restoring a bound copy would leave the stream
   // permanently wrapped, so a later reader could not tell the guard had ever been installed.
-  const original = process.stdout.write;
-  restoreStdoutWrite = () => {
-    if (process.stdout.write === guard) process.stdout.write = original; // fw107b r26: never over a later wrapper (the output mask)
-  };
-  const guard = ((...args: unknown[]) => {
-    stopStartupProgress();
-    return (original as (...rest: unknown[]) => boolean).apply(process.stdout, args);
-  }) as typeof process.stdout.write; process.stdout.write = guard;
+  const restore = [process.stdout, process.stderr].map((stream) => {
+    const original = stream.write;
+    const guard = ((...args: unknown[]) => {
+      stopStartupProgress();
+      return (original as (...rest: unknown[]) => boolean).apply(stream, args);
+    }) as typeof stream.write;
+    stream.write = guard;
+    return () => {
+      if (stream.write === guard) stream.write = original; // fw107b r26: never over a later wrapper (the output mask)
+    };
+  });
+  restoreWrites = () => restore.forEach((giveBack) => giveBack());
 }
 
 if (
   shouldShowStartupProgress({
-    argv: process.argv,
+    argv: waitsForFirstWords(process.argv) ? [...process.argv.slice(0, 2), "chat"] : process.argv,
     env: process.env,
     stdoutIsTty: process.stdout.isTTY === true,
     stderrIsTty: process.stderr.isTTY === true
@@ -169,4 +181,12 @@ if (
 ) {
   startStartupProgress();
   process.once("exit", stopStartupProgress);
+}
+
+/**
+ * Erase the line before a notice is printed on stderr, which the guard above does not see. Without this the notice starts
+ * behind the elapsed time. The indicator goes on below the notice with its next tick. Nothing happens when it does not run.
+ */
+export function clearStartupProgressLine(): void {
+  if (timer !== undefined) writeStderr(CLEAR_LINE);
 }

@@ -145,6 +145,8 @@ export function keyNotUsedNotice(key: string, why: KeyNotUsed, keys: string): st
   switch (why) {
     case "new":
       return `too early, this had only just opened: press ${it} again`;
+    case "pause": // an arrow first: behind one that did not count, Enter chooses nothing either
+      return "That was too fast. Wait a second, then Up or Down, then Enter.";
     case "stop":
       return `${it} was typed while the chat was stopped: press it again`;
     case "arrow":

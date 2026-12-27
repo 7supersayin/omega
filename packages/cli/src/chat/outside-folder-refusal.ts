@@ -164,7 +164,7 @@ export function mayBeAskedAbout(file: string, real: string): boolean {
 
 /** Another computer, a hidden stream (`a.txt:b`), a short name (`PROGRA~1`), a name that Windows reads as another one. */
 const ODD_ON_WINDOWS =
-  /^[\\/]{2}|^.{2,}:|~\d|[. ](?:[\\/]|$)|(?:^|[\\/])(?:con|prn|aux|nul|com\d|lpt\d)(?:[.\\/]|$)/iu;
+  /^[\\/]{2}|^.{2,}:|~\d|[. ](?:[\\/]|$)|(?:^|[\\/])(?:con|prn|aux|nul|com[\d¹²³]|lpt[\d¹²³]|conin\$|conout\$)(?:[.\\/]|$)/iu;
 
 /**
  * One list for both questions: which files Omega never changes outside the open folder, whatever anybody answers, and for

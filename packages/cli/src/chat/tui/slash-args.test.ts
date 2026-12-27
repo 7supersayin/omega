@@ -105,6 +105,7 @@ describe("slash-args (S3 — pure)", () => {
         "color",
         "dark",
         "auto",
+        "terminal",
         "light",
         "plain",
         "forge",

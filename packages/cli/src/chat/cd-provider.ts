@@ -40,7 +40,7 @@ export const knownRoute = (route: CdRoute, current: string, env: NodeJS.ProcessE
   (chatProviderCatalogEntryForBackend(route.backend) !== undefined ||
     routeFromFile(route, current, env));
 
-/** The route the relaunch has to name, because the launch arguments name another backend or none for a provider of a file. */
+/** The route the relaunch has to name, because the launch arguments name another backend or model, or none for a provider of a file. */
 export function routeToCarry(
   launchArgs: readonly string[],
   route: CdRoute | undefined,
@@ -51,7 +51,9 @@ export function routeToCarry(
   const fromFile = routeFromFile(route, current, env);
   const launched = requestedChatBackend(launchArgs);
   if (launched === undefined) return fromFile ? route : undefined;
-  return chatProviderBackendId(launched) === route.backend ? undefined : route;
+  if (chatProviderBackendId(launched) !== route.backend) return route;
+  const model = valueAfter(launchArgs, "--model");
+  return model === undefined || model === "auto" || model === route.model ? undefined : route;
 }
 
 export interface CdProviderCheck {

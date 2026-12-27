@@ -43,6 +43,7 @@ import { setupRevisionRecovery } from "./revision-recovery.js";
 import { setupRevisionTickets } from "./revision-tickets.js";
 import { revisionOverlapEnabled, setupRevisionWork } from "./revision-work.js";
 import { setupRevisionCrons } from "../runs/revision-crons.js";
+import { SqliteNameTable, type NameTable } from "../names/name-table.js";
 
 export { StudioRunNotices, STUDIO_ANY_CALLBACK_ORIGIN, type StudioRunEventsOptions, type StudioRunNoticeRow, type StudioRunNoticeState } from "../runs/run-index.js";
 
@@ -97,6 +98,8 @@ export interface StudioDevStoreOptions {
     readonly graphs?: StudioRunGraphRecords;
     readonly lineage?: StudioRunLineageRecords;
     readonly forks?: StudioForkRecords;
+    /** What these runs prove about names (names/name-table.ts), on their own database. Absent: kept in the SQLite file. */
+    readonly names?: NameTable;
     /** The managed-revision gates on the database that holds these runs (`openPostgresRevisionLedger`); closed with this store. Absent: the SQLite file's ledger. */
     readonly revisionLedger?: RevisionLedger & { close?(): Promise<void> };
     /** Opens a server's cron store on the database that holds these runs (the run store's `crons`). Absent: crons are not available with this run store. */
@@ -215,6 +218,12 @@ export class StudioDevStore {
       this.revisionLedger = new SqliteRevisionLedger(db, location, this.revisionOwnership);
     }
   }
+
+  /** What this store proves about the names callers give their runs (names/names.ts): the run store URL's own, when it has one. */
+  get names(): NameTable { return this.external?.names ?? this.localNames; }
+  /** The same for the runs of this store's own SQLite file. */
+  get localNames(): NameTable { return this.fileNames ??= new SqliteNameTable(this.db); }
+  private fileNames: NameTable | undefined;
 
   /** Studio's own connection to the store, for feature tables kept beside the run index (interrupts, keys). */
   get sqlite(): SqliteConnection { return this.db; }

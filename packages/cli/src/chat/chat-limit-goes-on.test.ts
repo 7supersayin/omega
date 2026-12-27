@@ -2,7 +2,7 @@
  * `--max-budget-usd` stops a chat. What a person or a script reads then names the command that goes on with this chat, and
  * that command does: the message it was working on is saved, with a limit above what is spent.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -104,6 +104,26 @@ describe("a chat goes on after its cost limit", () => {
     },
     30_000,
   );
+
+  it("a script is given no command for a chat that could not be saved", async () => {
+    const folder = mkdtempSync(path.join(tmpdir(), "omega-chat-limit-"));
+    folders.push(folder);
+    const project = mkdtempSync(path.join(tmpdir(), "omega-chat-limit-project-"));
+    folders.push(project);
+    writeFileSync(path.join(project, ".omega"), "a file in the way of the saved chats");
+    const limit = ["--max-budget-usd", "0.5", "--no-tui", "--lean", "--no-learning"];
+    const { code, text } = await chat(
+      ["--model", "gpt-4.1", "--workspace", project, ...limit, "-p", "find the blue horse"],
+      folder,
+      paidModel().provider,
+    );
+    expect(code).toBe(CHAT_HARD_BUDGET_EXIT_CODE);
+    expect(text).toContain(
+      "Cost limit reached ($0.60 of $0.50 used), so no further call was sent.",
+    );
+    expect(text).not.toContain("This chat is saved");
+    expect(text).not.toMatch(/--session|--continue/u);
+  }, 30_000);
 
   it("a person is given --continue, with the options the chat was started with", () => {
     rememberLaunch([], {});

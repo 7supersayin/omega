@@ -5,7 +5,7 @@ Pass `authenticate` (identity) and `auth` (authorization) to `startAgentServer`.
 
 <details><summary>Source</summary>
 
-Programmatic options and configuration exclusivity: `packages/agent-server/src/serve/agent-server.ts:124-143`; `packages/agent-server/src/serve/agent-server.ts:263-268`. Hook types: `packages/agent-server/src/serve/auth/actions.ts:278-328`; `packages/agent-server/src/serve/auth/actions.ts:524-531`.
+Programmatic options and configuration exclusivity: `packages/agent-server/src/serve/agent-server.ts:124-149`; `packages/agent-server/src/serve/agent-server.ts:269-275`. Hook types: `packages/agent-server/src/serve/auth/actions.ts:279-333`; `packages/agent-server/src/serve/auth/actions.ts:529-536`.
 
 </details>
 
@@ -17,7 +17,7 @@ Programmatic options and configuration exclusivity: `packages/agent-server/src/s
 
 <details><summary>Source</summary>
 
-Required options: `packages/agent-server/src/serve/agent-server.ts:77-97`; hook admission: `packages/agent-server/src/serve/front-server.ts:516-523`; policy selection and default authorization: `packages/agent-server/src/serve/auth/actions.ts:589-599`; `packages/agent-server/src/serve/auth/actions.ts:651-659`.
+Required options: `packages/agent-server/src/serve/agent-server.ts:77-97`; hook admission: `packages/agent-server/src/serve/front-server.ts:517-524`; policy selection and default authorization: `packages/agent-server/src/serve/auth/actions.ts:594-604`; `packages/agent-server/src/serve/auth/actions.ts:656-664`.
 
 </details>
 
@@ -39,7 +39,7 @@ Hook exceptions, rejected promises and malformed identities produce generic `401
 
 <details><summary>Source</summary>
 
-Hook contract: `packages/agent-server/src/serve/auth/actions.ts:278-293`; admission and identity validation: `packages/agent-server/src/serve/front-server.ts:516-523`; `packages/agent-server/src/serve/front-server.ts:1487-1525`. Body-preservation and rejection test source: `packages/agent-server/src/serve/custom-auth.test.ts:96-137`.
+Hook contract: `packages/agent-server/src/serve/auth/actions.ts:279-294`; admission and identity validation: `packages/agent-server/src/serve/front-server.ts:517-524`; `packages/agent-server/src/serve/front-server.ts:1491-1529`. Body-preservation and rejection test source: `packages/agent-server/src/serve/custom-auth.test.ts:96-137`.
 
 </details>
 
@@ -51,7 +51,7 @@ The policy rules, the operation each permission covers and the `filter` rules ar
 
 <details><summary>Source</summary>
 
-Server API, handle and forwarding: `packages/agent-server/src/index.ts:5-14`; `packages/agent-server/src/serve/agent-server.ts:176-206`; `packages/agent-server/src/serve/agent-server.ts:228-256`; `packages/agent-server/src/serve/agent-server.ts:518-521`; `packages/agent-server/src/serve/agent-server.ts:640-646`.
+Server API, handle and forwarding: `packages/agent-server/src/index.ts:5-14`; `packages/agent-server/src/serve/agent-server.ts:182-212`; `packages/agent-server/src/serve/agent-server.ts:234-262`; `packages/agent-server/src/serve/agent-server.ts:528-531`; `packages/agent-server/src/serve/agent-server.ts:650-656`.
 
 </details>
 
@@ -76,7 +76,7 @@ Exercise a protected operation with an accepted user, a rejected identity and an
 
 <details><summary>Source</summary>
 
-Run-start classification and drain check: `packages/agent-server/src/serve/front-server.ts:171-178`; `packages/agent-server/src/serve/front-server.ts:187-190`; `packages/agent-server/src/serve/front-server.ts:1001-1006`. Admission order: `packages/agent-server/src/serve/front-server.ts:473-524`; `packages/agent-server/src/serve/front-server.ts:565-566`. Origin, open-path and drain test source: `packages/agent-server/src/serve/custom-auth.test.ts:244-267`.
+Run-start classification and drain check: `packages/agent-server/src/serve/front-server.ts:172-179`; `packages/agent-server/src/serve/front-server.ts:188-191`; `packages/agent-server/src/serve/front-server.ts:1002-1007`. Admission order: `packages/agent-server/src/serve/front-server.ts:474-525`; `packages/agent-server/src/serve/front-server.ts:566-567`. Origin, open-path and drain test source: `packages/agent-server/src/serve/custom-auth.test.ts:244-267`.
 
 </details>
 

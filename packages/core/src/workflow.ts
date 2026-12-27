@@ -60,7 +60,7 @@ import {
   WorkflowChildRunLimitError,
   runBounded,
   usesIsolatedChildSession,
-  workflowStateBarrierFromCheckpoint,
+  stepTraceParent, workflowStateBarrierFromCheckpoint,
   type WorkflowStateBarrier,
   type WorkflowParentLink
 } from "./workflow-nested.js";
@@ -1774,7 +1774,7 @@ export class AgentWorkflowRunner {
           if (handoffReplayAttempt !== undefined) checkpoint.state.handoffReplay = {
             runId: id, ...(seed.resumedFromRunId === undefined ? {} : { lineageId: seed.resumedFromRunId })
           };
-          if (deferBarrier) checkpoint.state.deferredChildBarrier = true;
+          if (deferBarrier) checkpoint.state.deferredChildBarrier = true; if (superstep === seed.startSuperstep) seed.approvalScope?.noteEarlierIds(checkpoint);
           state.checkpoints.push(checkpoint);
           await recordWorkflowCheckpoint(this.runtime, traceId, id, workflow.id, checkpoint);
           await this.emit({
@@ -2035,7 +2035,7 @@ export class AgentWorkflowRunner {
         traceEvent(traceId, id, "workflow.failed", {
           workflowId: workflow.id,
           error: errorText, ...(deliberationRecordError !== undefined ? { deliberationRecordError } : {}),
-          ...(gatewayMetadata !== undefined ? { metadata: gatewayMetadata } : {}), ...(terminal.refusal !== undefined ? { outcome: terminal.status, refusal: { ...terminal.refusal } } : {})
+          ...(gatewayMetadata !== undefined ? { metadata: gatewayMetadata } : {}), ...(terminal.refusal !== undefined ? { outcome: terminal.status, refusal: { ...terminal.refusal } } : {}), ...(input.signal?.aborted === true ? { stopReason: "cancelled" } : {})
         })
       );
       await this.emit({
@@ -2645,7 +2645,7 @@ export class AgentWorkflowRunner {
       // A matched route's context lease cuts the shared memory blocks the step reads to the ones it lends.
       const agent = leasedRunSpec(multiAgentRunSpec(this.resolveAgent(node), this.agents.size > 1 || runsSeveralAgents(this.agents.keys(), workflow)), routeLimits);
       const stepHistory = resolveWorkflowAgentHistory(node, this.runtime.providers.has(agent.model) ? this.runtime.providers.get(agent.model) : undefined);
-      const baseRunInput = toRunInput(nodeInput, input, compiledAgentFlows.has(workflow));
+      const baseRunInput = toRunInput(nodeInput, input, compiledAgentFlows.has(workflow), workflowRunId);
       const runInput = stepHistory === undefined ? baseRunInput : { ...baseRunInput, history: stepHistory };
       // An explicit `tools: []` means "no tools" here too, as it does on the app.run paths. Without the
       // strict allowlist the runtime would offer every registered tool to the step, including ones with
@@ -2724,6 +2724,8 @@ export class AgentWorkflowRunner {
       if (blocked !== undefined) {
         throw markCoreRefusal(new OmegaGuardrailBlockedError(blocked, output), "policy");
       }
+      // Nor is the silence of a run that its host stopped: it was asked for a last answer and gave none.
+      const unanswered = noLastAnswerMessage(output); if (unanswered !== undefined) throw new Error(unanswered);
       // A tool's own Command result routes the step and writes state; it takes the place of a handoff route.
       const toolCommand = workflowToolCommand(output.toolResults, (name) => toolReturnsCommand(this.runtime.tools.get(name)));
       if (toolCommand !== undefined) {
@@ -3663,7 +3665,7 @@ function resolveNodeInput(
     const inputFrom = ownField(config, "inputFrom");
     if (typeof inputFrom === "string") {
       const selected = compiledFlowNodeInput(state, inputFrom.split("."));
-      if (selected !== undefined) return selected;
+      if (selected !== undefined) return withStopReasons(selected, node, state, workflow);
     }
     const predecessors = compiledAgentFlowFanIns.get(node);
     if (predecessors !== undefined) {
@@ -3678,10 +3680,10 @@ function resolveNodeInput(
   }
   const root = workflowTemplateRoot(state, remainingSteps);
   if (typeof config.inputFrom === "string") {
-    return selectWorkflowInputPath(root, config.inputFrom);
+    return withStopReasons(selectWorkflowInputPath(root, config.inputFrom), node, state, workflow);
   }
   if (config.input !== undefined) {
-    return interpolateJson(config.input, root);
+    return withStopReasons(interpolateJson(config.input, root), node, state, workflow);
   }
   const reduce = ownField(node, "reduce");
   if (reduce !== undefined) {
@@ -3691,10 +3693,10 @@ function resolveNodeInput(
       .filter((edge) => edge.target === node.id && edge.loop === undefined && state.matchedEdges.has(edge.id))
       .filter((edge, index, edges) => !Object.hasOwn(state.sendInstances, edge.source) || edges.findIndex((other) => other.source === edge.source) === index)
       .map((edge) => state.nodeOutputs.get(edge.source) ?? null);
-    if (outputs.length > 0) return cloneFor(state, reduceWorkflowInputs(reduce, outputs));
+    if (outputs.length > 0) return withStopReasons(cloneFor(state, reduceWorkflowInputs(reduce, outputs)), node, state, workflow);
   }
   if (explicitInput !== undefined) {
-    return cloneFor(state, explicitInput);
+    return withStopReasons(cloneFor(state, explicitInput), node, state, workflow);
   }
   return defaultNodeInput(state);
 }
@@ -3805,14 +3807,14 @@ function callerWorkflowInput(input: AgentWorkflowRunInput): AgentWorkflowRunInpu
   return normalized;
 }
 
-function toRunInput(value: JsonValue | ContentPart[], input: AgentWorkflowRunInput, compiledFlow: boolean): RunInput {
+function toRunInput(value: JsonValue | ContentPart[], input: AgentWorkflowRunInput, compiledFlow: boolean, workflowRunId: string): RunInput {
   return {
     input: Array.isArray(value) && value.every(isContentPart) ? value : valueToText(value, compiledFlow),
     ...(ownField(input, "sessionId") !== undefined ? { sessionId: ownField(input, "sessionId")! } : {}), // the workflow run's ids, never Object.prototype's (P-POLL PP-48)
     ...(workflowScopeId(input, "userId") !== undefined ? { userId: workflowScopeId(input, "userId")! } : {}), ...(ownField(input, "orgId") !== undefined ? { orgId: ownField(input, "orgId")! } : {}),
     ...(workflowScopeId(input, "workspaceId") !== undefined ? { workspaceId: workflowScopeId(input, "workspaceId")! } : {}),
     ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
-    ...(ownField(input, "traceParent") !== undefined ? { traceParent: ownField(input, "traceParent")! } : {}),
+    ...stepTraceParent(input, workflowRunId),
     ...(input.signal !== undefined ? { signal: input.signal } : {})
   };
 }
@@ -3890,7 +3892,7 @@ export function runOutputToJson(output: RunOutput): JsonObject {
     content: jsonForWorkflowValue(output.content),
     toolResults: output.toolResults.map(toolResultToJson),
     learningItems: output.learningItems.length, memoriesWritten: output.memoriesWritten.length,
-    ...(ownField(output, "outputTruncation") === undefined ? {} : { outputTruncation: outputTruncationToJson(ownField(output, "outputTruncation")!) }),
+    ...(ownField(output, "outputTruncation") === undefined ? {} : { outputTruncation: outputTruncationToJson(ownField(output, "outputTruncation")!) }), ...noProgressToJson(output),
     ...guardrailOutcomesJson(output.guardrails)
   };
 }
@@ -5629,7 +5631,69 @@ function resolveWorkflowAgentHistory(
   return validated;
 }
 
-// Imported last (imports are hoisted) so the lines above keep their numbers: the docs cite them.
+/**
+ * The input of an agent step that reads the answer of an earlier agent, with the reason added when that agent was
+ * stopped before it finished: its text alone, or its silence, would read as an answer.
+ */
+function withStopReasons(input: JsonValue | ContentPart[], node: AgentWorkflowNode, state: WorkflowExecutionState, workflow: AgentWorkflow): JsonValue | ContentPart[] {
+  if (node.kind !== "agent" || !anyStopped(state.nodeOutputs.values())) return input;
+  const reasons = stopReasons(node, state, workflow);
+  if (reasons.length === 0) return input;
+  if (Array.isArray(input) && input.length > 0 && input.every(isContentPart)) return [...input, { type: "text", text: reasons.join("\n") }];
+  return [valueToText(input, compiledAgentFlows.has(workflow)), ...reasons].filter((text) => text !== "").join("\n\n");
+}
+
+/** A quick look first: a large graph asks this before each of its agents. */
+function anyStopped(outputs: Iterable<JsonValue | ContentPart[]>): boolean {
+  for (const output of outputs) if (isJsonObject(output) && Object.hasOwn(output, "noProgress")) return true;
+  return false;
+}
+
+function stoppedMessage(output: JsonValue | ContentPart[] | undefined): string | undefined {
+  return isJsonObject(output) ? noProgressMessage(output as Pick<RunOutput, "noProgress">) : undefined;
+}
+
+/** A step of these kinds hands its input on, so the agent whose words it holds is behind it. */
+const PASSES_INPUT_ON: ReadonlySet<AgentWorkflowNode["kind"]> = new Set(["input", "decision", "output"]);
+
+/** Why the agents were stopped whose text `node` reads, one sentence each. A row of steps can be long, so this keeps a list. */
+function stopReasons(node: AgentWorkflowNode, state: WorkflowExecutionState, workflow: AgentWorkflow): string[] {
+  const nodes = new Map(workflow.nodes.map((entry) => [entry.id, entry])), seen = new Set<string>(), reasons: string[] = [];
+  const open = inputSources(node, state, workflow).reverse();
+  for (let next = open.pop(); next !== undefined; next = open.pop()) {
+    const [id, field] = next, earlier = nodes.get(id), read = `${id}.${field}`;
+    if (earlier === undefined || seen.has(read)) continue;
+    seen.add(read);
+    if (PASSES_INPUT_ON.has(earlier.kind)) {
+      // It hands its input on, so a source it does not take a field of is asked for the field its reader takes.
+      for (const [source, taken = field] of inputSources(earlier, state, workflow).reverse()) open.push([source, taken]);
+      continue;
+    }
+    // Whoever reads the whole record reads `noProgress` in it.
+    const message = field === "content" ? stoppedMessage(state.nodeOutputs.get(id)) : undefined;
+    if (message !== undefined) reasons.push(`${earlier.label ?? id} did not finish. ${message}`);
+  }
+  return reasons;
+}
+
+/** The steps whose outputs `resolveNodeInput` reads for this one, each with the field it takes, or none for the whole output. */
+function inputSources(node: AgentWorkflowNode, state: WorkflowExecutionState, workflow: AgentWorkflow): (readonly [string, string | undefined])[] {
+  const config = configOf(node), input = ownField(config, "input"), inputFrom = ownField(config, "inputFrom");
+  if (typeof inputFrom === "string" || input !== undefined) {
+    const paths = typeof inputFrom === "string" ? [inputFrom] : Array.from(JSON.stringify(input).matchAll(/\{\{\s*([^}]+?)\s*\}\}/g), (match) => match[1]!);
+    return paths.flatMap((path) => {
+      const [section, id, ...fields] = path.replace(/^\$\./, "").split(".");
+      return section === "nodes" && id !== undefined ? [[id, fields.includes("content") ? "content" : fields[0]] as const] : [];
+    });
+  }
+  const reduce = ownField(node, "reduce"), field = reduce !== undefined && Object.hasOwn(reduce, "content") ? "content" : undefined;
+  return workflow.edges
+    .filter((edge) => edge.target === node.id && edge.loop === undefined && state.matchedEdges.has(edge.id) && !state.commandPayloads.has(edge.source))
+    .map((edge) => [edge.source, field] as const);
+}
+
+// Imported last (imports are hoisted) so the lines above keep the numbers the docs cite.
+import { noLastAnswerMessage, noProgressMessage, noProgressToJson } from "./no-progress.js";
 import { inputOfCall } from "./given-call-id.js";
 import { asTurn } from "./shell-background-jobs.js";
 

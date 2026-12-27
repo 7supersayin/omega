@@ -124,7 +124,7 @@ describe("QuickHelp (Ink shell)", () => {
       <QuickHelp theme={defaultTuiTheme} mode="idle" history={[]} commands={CATALOG} onClose={() => {}} />
     ).lastFrame() ?? "";
     expect(frame).toMatch(/^\s*Keys$/mu);
-    expect(frame.trimEnd()).toMatch(/\n  Esc back$/u);
+    expect(frame.trimEnd()).toMatch(/\n *Esc back *(?:\n[ ▄▀]*)?$/u);
     expect(frame).toContain("command palette");
     expect(frame).toContain("You have not used these yet");
     expect(frame).toContain("/schedule");

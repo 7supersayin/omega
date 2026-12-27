@@ -29,10 +29,14 @@ import {
   measuredBackground,
   nodeTerminalBackgroundIo,
   OSC11_QUERY,
+  queryTerminalBackground,
   shouldQueryTerminalBackground,
   type TerminalBackgroundIo,
 } from "./terminal-background.js";
+import { giveBack, isGround, isLeftBehind, setTo, TAKE_BACK_LEFT_BEHIND, toTry, triedOnScreen, tryGround, tryOnScreen } from "./own-ground.js";
+import { answersCame, answersDue, forgetAnswers, hearOutTerminal } from "./late-answers.js";
 import { createTerminalReplyFilter, type TerminalReplyFilter } from "./terminal-input.js";
+import { TOKENS } from "./theme-tokens.js";
 
 /** So long after the question an answer is still expected, for a link that stands still for a while. */
 const ANSWER_EXPECTED_MS = 60_000;
@@ -59,13 +63,20 @@ const PLACE_BEGUN = /^\x1b\[\d{1,5}(?:;\d{0,5})?$/u;
 export interface BackgroundQuestion {
   /** What the terminal said, or `undefined` so far. */
   readonly answer: () => MeasuredBackground | undefined;
-  /** Whether nothing has come yet and something still can: whoever reads the terminal next would get it as typed text. */
+  /** Whether it has shown that it takes another background (own-ground.ts); undefined while that is still open. */
+  readonly takesGround: () => boolean | undefined;
+  /** Whether an answer can still come: whoever reads the terminal next would get it as typed text. */
   readonly isOut: () => boolean;
-  /** Calls `listener` when an answer comes after now. Returns the way to stop. */
+  /** Whoever leaves has waited long enough for it. */
+  readonly forget: () => void;
+  /** Calls `listener` when an answer comes after now that changes what is drawn or what gives the window back. Returns the way to stop. */
   readonly onAnswer: (listener: () => void) => () => void;
   /** Ends the reading here. What was typed, and an answer that is not whole, is left for the next reader. */
   readonly handOver: () => void;
-  /** {@link handOver}, and the terminal is as it was before: when everything is said, or no screen follows. */
+  /**
+   * {@link handOver}, and the terminal is as it was before: when everything is said, or no screen follows. What is still on its
+   * way is heard out here, because nobody else would read it.
+   */
   readonly giveUp: () => void;
   /** Takes the terminal's replies out of Ink's key events, in one piece or in many. */
   readonly replies: TerminalReplyFilter;
@@ -75,8 +86,6 @@ export interface BackgroundQuestion {
 export interface BackgroundQuestionIo extends TerminalBackgroundIo {
   /** Puts the terminal back as it was before the question. */
   readonly leave?: () => void;
-  /** Ctrl-C while nothing listens for keys yet: it ends the program, as it does without the question. */
-  readonly interrupt?: () => void;
 }
 
 let asked: BackgroundQuestion | undefined;
@@ -126,8 +135,8 @@ export function askBeforeFirstScreen(
   const leave = (): void => {
     if (!wasRaw) process.stdin.setRawMode(false);
   };
-  const interrupt = (): void => void process.kill(process.pid, "SIGINT");
-  return askBackground({ ...terminal, leave, interrupt }, Date.now, { colour, widths });
+  // Whatever look is chosen: another one can be chosen later, and the usual one goes by the colour only when the window takes ours.
+  return askBackground({ ...terminal, leave }, Date.now, { colour, widths, ground: colour });
 }
 
 function savedTheme(env: NodeJS.ProcessEnv): string | undefined {
@@ -143,29 +152,109 @@ function savedTheme(env: NodeJS.ProcessEnv): string | undefined {
   }
 }
 
+/** The same trial for a start that waits for the answers of the terminal: its own background when it takes another one. */
+export async function groundOffered(io: TerminalBackgroundIo, own: MeasuredBackground): Promise<string | undefined> {
+  const ground = toTry(TOKENS.page[own.background], own.colour);
+  const inOneBreath = await queryTerminalBackground(io, undefined, tryGround(ground, own.colour, OSC11_QUERY));
+  if (inOneBreath === undefined || isGround(inOneBreath.colour, ground)) return inOneBreath && own.colour;
+  // It said its own colour. Some terminals answer when all that was written is done, so it is taken back after the answer.
+  const slowly = await queryTerminalBackground(io, undefined, setTo(ground) + OSC11_QUERY);
+  io.write(giveBack(own.colour));
+  return isGround(slowly?.colour, ground) ? own.colour : undefined;
+}
+
 /** Asks. The io reads the terminal from now on, until {@link BackgroundQuestion.handOver}. */
 export function askBackground(
   io: BackgroundQuestionIo,
   now: () => number = Date.now,
-  asks: { readonly colour: boolean; readonly widths: boolean } = { colour: true, widths: false },
+  asks: { readonly colour: boolean; readonly widths: boolean; readonly ground?: boolean } = { colour: true, widths: false },
 ): BackgroundQuestion {
   let measured: MeasuredBackground | undefined;
   let expectedUntil = now() + ANSWER_EXPECTED_MS;
-  let isHeard = false;
+  /** Closing questions whose answer has not come. */
+  let open = 1;
+  /** The ground that was tried and is not answered yet. */
+  let tried: string | undefined;
+  let takesGround: boolean | undefined;
+  /** The trial on the chat's screen has begun or waits for it (own-ground.ts): there is no third one. */
+  let isLastTrial = false;
+  let tookBack = false;
+  const isAskedAgain = (): void => {
+    open += 1;
+    answersDue();
+    expectedUntil = now() + COLOUR_AFTER_DA1_MS;
+  };
+  const askAgain = (question: string): void => {
+    isAskedAgain();
+    try {
+      io.write(question + DA1_QUERY);
+    } catch {
+      tried = undefined;
+    }
+  };
+  const write = (order: string): void => {
+    if (order === "") return;
+    try {
+      io.write(order);
+    } catch {
+      // the terminal is gone
+    }
+  };
+  const heardAll = (): void => {
+    for (const listener of [...listeners]) listener();
+  };
   const listeners = new Set<() => void>();
   const replied = (reply: string): void => {
     if (heardPlace(reply)) return;
-    isHeard = true;
     if (reply.startsWith(`${ESC}[`)) {
+      open -= 1;
+      if (open <= 0 && tried !== undefined) {
+        tried = undefined; // it has said nothing about it
+        takesGround = false;
+        write(triedOnScreen(false));
+        heardAll();
+      }
+      answersCame();
       expectedUntil = Math.min(
         expectedUntil,
-        measured === undefined && asks.colour ? now() + COLOUR_AFTER_DA1_MS : now(),
+        open > 0 || (measured === undefined && asks.colour) ? now() + COLOUR_AFTER_DA1_MS : now(),
       );
       return;
     }
-    if (measured !== undefined) return;
-    measured = measuredBackground(reply.replace("\x9c", "\x07")); // the 8-bit end says the same as BEL
-    if (measured !== undefined) for (const listener of [...listeners]) listener();
+    const said = measuredBackground(reply.replace("\x9c", "\x07")); // the 8-bit end says the same as BEL
+    if (said === undefined) return;
+    if (measured !== undefined) {
+      if (tried === undefined) return;
+      const ground = tried;
+      tried = undefined;
+      const takesIt = isGround(said.colour, ground);
+      if (!takesIt && !isLastTrial) {
+        // It may take the ground and only be slow to say so: some answer when everything that was written is done.
+        isLastTrial = true;
+        write(tryOnScreen(ground, measured.colour, measured.background, () => {
+          tried = ground;
+          isAskedAgain();
+          return OSC11_QUERY + DA1_QUERY;
+        }));
+        heardAll(); // it may have our colour now
+        return;
+      }
+      takesGround = takesIt;
+      write(triedOnScreen(takesIt));
+      heardAll();
+      return;
+    }
+    if (!tookBack && isLeftBehind(said.colour)) {
+      tookBack = true; // of a chat that nobody could end: the terminal's own comes with the next answer
+      askAgain(TAKE_BACK_LEFT_BEHIND + OSC11_QUERY);
+      return;
+    }
+    measured = said;
+    if (asks.ground === true) {
+      tried = toTry(TOKENS.page[said.background], said.colour);
+      askAgain(tryGround(tried, said.colour, OSC11_QUERY));
+    }
+    heardAll();
   };
 
   let read = "";
@@ -183,16 +272,23 @@ export function askBackground(
     }
   });
   if (asks.widths) widthsAsked();
+  answersDue();
   try {
     io.write((asks.widths ? WIDTH_QUERY : "") + (asks.colour ? OSC11_QUERY : "") + DA1_QUERY);
   } catch {
     expectedUntil = now(); // nobody was asked
+    forgetAnswers();
   }
 
   let reading = true;
   const question: BackgroundQuestion = {
+    forget: () => {
+      open = 0;
+      forgetAnswers();
+    },
     answer: () => measured,
-    isOut: () => !isHeard && now() < expectedUntil,
+    takesGround: () => takesGround,
+    isOut: () => open > 0 && now() < expectedUntil,
     onAnswer: (listener) => {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -206,6 +302,7 @@ export function askBackground(
     },
     giveUp: () => {
       if (!reading) return;
+      hearOutTerminal(read);
       question.handOver();
       io.leave?.();
     },

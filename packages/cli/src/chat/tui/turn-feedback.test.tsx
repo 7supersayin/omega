@@ -33,7 +33,7 @@ describe("settled turn feedback", () => {
     expect(frame.split("\n").length).toBeLessThanOrEqual(12);
     expect(frame).toContain("/work/short-project");
     expect(frame).toContain("❯ Yes");
-    expect(frame).toContain("This answer counts for this chat only.");
+    expect(frame).toContain("For this chat only.");
     view.unmount();
   });
   it("reports failed and interrupted work separately even when history is compacted", () => {
@@ -80,6 +80,62 @@ describe("settled turn feedback", () => {
     expect(answerEvidence(request, "title", [{ ...result, ok: false }], [])).toContain(
       "no tool result",
     );
+  });
+  it.each([
+    "please run `touch /etc/marker && cat notes.txt` with the shell tool",
+    "run `ls` with the shell tool",
+    "Look at the notes first. Then run `./build.sh` using your shell tool, and tell me the result",
+    "Look at the notes first.\nThen run `npm test` through the shell tool",
+  ])("counts the shell for a command line in backticks: %s", (request) => {
+    const shell = { name: "shell", ok: true, content: { stdout: "notes\n", stderr: "", exitCode: 0 } };
+    const failed = { name: "shell", ok: true, content: { stdout: "", stderr: "touch: cannot touch '/etc/marker': Permission denied\n", exitCode: 1 } };
+    expect(answerEvidence(request, "done", [shell], [])).toBe("Tool ran · result received");
+    expect(answerEvidence(request, "done", [failed], [])).toBe("Tool ran but failed · no tool result");
+    // Another tool's result says nothing about the shell.
+    expect(answerEvidence(request, "done", [{ name: "file_read", ok: true, content: "notes" }], [])).toBe("Tool not run · no tool result");
+    expect(answerEvidence(request, "done", [], [])).toBe("Tool not run · no tool result");
+  });
+  it.each([
+    ["file_read", "Use file_read instead of using the shell tool"],
+    ["file_read", "use file_read to show notes.txt, do not read it with the shell tool"],
+    ["file_read", "Use file_read to show notes.txt, not with the shell tool"],
+    ["file_read", "use file_read with this tool budget: 3 calls"],
+    ["web_search", "Use web_search with one tool call to find the release date"],
+    ["web_search", "Use web_search, do not look it up with the browser tool"],
+    ["web_search", "use web_search to find the docs, then write notes.md with the file_write tool"],
+    ["web_fetch", "use the web_fetch tool with the shell tool as a fallback"],
+    ["web_fetch", "call `fetch https://example.org`"],
+    ["web_fetch", "run `fetch https://example.org` with the shell tool"],
+    ["docs", "Use the docs tool first. Then run `ls` with the shell tool"],
+    ["docs.search", "run `search omega` with the shell tool as a fallback"],
+  ])("keeps %s as the tool of: %s", (name, request) => {
+    const named = { name, ok: true, content: "text" };
+    const shell = { name: "shell", ok: true, content: { stdout: "", stderr: "", exitCode: 0 } };
+    expect(answerEvidence(request, "done", [named], [])).toBe("Tool ran · result received");
+    expect(answerEvidence(request, "done", [shell], [])).toBe("Tool not run · no tool result");
+    expect(answerEvidence(request, "done", [{ ...named, ok: false, content: null }, shell], [])).toBe("Tool ran but failed · no tool result");
+  });
+  it("does not take a command the request rules out for a request", () => {
+    const shell = { name: "shell", ok: true, content: { stdout: "", stderr: "", exitCode: 0 } };
+    for (const request of [
+      "do not run `npm test` with the shell tool",
+      "Do not\nrun `npm test` with the shell tool",
+      "Why does it fail when I\nrun `npm test` with the shell tool?",
+      "run `npm test` instead of using the shell tool",
+    ])
+      expect(answerEvidence(request, "done", [shell], []), request).toBe("Tool not run · no tool result");
+    // A command line alone asks for no tool by name, so it still gets no note.
+    expect(answerEvidence("run `npm test`", "done", [shell], [])).toBe("");
+  });
+  it.each([
+    ["blank lines", "\n"],
+    ["spaces", " "],
+  ])("reads a request with a long run of %s in a pasted text at once", (_name, blank) => {
+    const shell = { name: "shell", ok: true, content: { stdout: "", stderr: "", exitCode: 0 } };
+    const request = `Use the docs tool on this page:${blank.repeat(50_000)}then run \`ls\` with the shell tool`;
+    const started = performance.now();
+    expect(answerEvidence(request, "done", [shell], [])).toBe("Tool not run · no tool result");
+    expect(performance.now() - started).toBeLessThan(2_000);
   });
   it("lists bare links and existing workspace files, excluding outside paths", () => {
     const links = answerLinks(

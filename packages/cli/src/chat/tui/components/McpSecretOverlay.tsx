@@ -1,21 +1,24 @@
-import { Box, Text } from "ink";
 import type { WithTheme } from "../types.js";
 import { apiKeyOverlayAction } from "./ApiKeyOverlay.js";
 import { useLiveState } from "../live-state.js";
 import { usePickerInput } from "../picker-input.js";
-import { ChoiceHint, FIELD_HINT, MARKED } from "./choice-hint.js";
+import { ChoiceHint, FIELD_HINT } from "./choice-hint.js";
+import { ListFrame, ListNote } from "./ListFrame.js";
+import { FieldRow, hiddenValue } from "./surface/FieldRow.js";
 
 export interface McpSecretOverlayProps extends WithTheme {
   /** The env var the value is stored under (e.g. NOTION_TOKEN). Shown; the VALUE is never echoed. */
   readonly envVarName: string;
   readonly purpose?: "mcp" | "chat";
+  /** What the key is, in the words of the list of servers. */
+  readonly help?: string;
   readonly onSubmit: (value: string) => void;
   readonly onCancel?: () => void;
   readonly columns?: number;
 }
 
 /** A secret for a connector or for the commands of this chat. What is typed is never drawn, and it is kept in the governed 0600 file. */
-export function McpSecretOverlay({ theme, envVarName, purpose = "mcp", onSubmit, onCancel, columns }: McpSecretOverlayProps) {
+export function McpSecretOverlay({ theme, envVarName, purpose = "mcp", help, onSubmit, onCancel, columns }: McpSecretOverlayProps) {
   const [value, setValue, readValue] = useLiveState("");
 
   usePickerInput((ch, k) => {
@@ -38,23 +41,21 @@ export function McpSecretOverlay({ theme, envVarName, purpose = "mcp", onSubmit,
   }, { enterComesAlone: true });
 
   return (
-    <Box flexDirection="column" paddingX={2} marginTop={1} {...(columns !== undefined ? { width: Math.max(8, columns) } : {})}>
-      <Text bold color={theme.text} wrap="truncate-end">
-        {`Paste the value of ${envVarName}`}
-      </Text>
-      <Text color={theme.muted}>
-        {purpose === "chat"
-          ? "It is saved on this computer for you alone. Commands in this chat get this one value."
-          : "It is saved on this computer for you alone, in ~/.omega/mcp-secrets.json."}
-      </Text>
-      <Box marginTop={1}>
-        <Text color={theme.accentBright}>{MARKED}</Text>
-        <Text color={value.length > 0 ? theme.text : theme.muted}>{value.length > 0 ? "•".repeat(Math.min(value.length, 40)) : "it stays hidden"}</Text>
-        <Text color={theme.accent}>▍</Text>
-      </Box>
-      <Box marginTop={1}>
-        <ChoiceHint theme={theme} text={FIELD_HINT} />
-      </Box>
-    </Box>
+    <ListFrame
+      theme={theme}
+      title={`Paste the value of ${envVarName}`}
+      columns={columns}
+      head={<>
+        {help === undefined ? null : <ListNote theme={theme}>{help}</ListNote>}
+        <ListNote theme={theme}>
+          {purpose === "chat"
+            ? "It is saved on this computer for you alone. Commands in this chat get this one value."
+            : "It is saved on this computer for you alone, in ~/.omega/mcp-secrets.json."}
+        </ListNote>
+      </>}
+      foot={<ChoiceHint theme={theme} text={FIELD_HINT} />}
+    >
+      <FieldRow theme={theme} value={hiddenValue(value)} hint="it stays hidden" />
+    </ListFrame>
   );
 }

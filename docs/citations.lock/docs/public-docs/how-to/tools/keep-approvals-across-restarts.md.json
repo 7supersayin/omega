@@ -3,10 +3,10 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "docs/public-docs/how-to/tools/keep-approvals-across-restarts.md": {
-      "packages/cli/src/permissions-command.ts:217-252": [{ "text": "async function permissionsDecide(args: string[], approved: boolean): Promise<number> {", "sha": "d71006e83c75" }],
-      "packages/cli/src/permissions-command.ts:223-226": [{ "text": "const expiresAt = valueAfter(args, \"--expires-at\");", "sha": "80ef039294f2" }],
-      "packages/cli/src/permissions-command.ts:254-269": [{ "text": "async function permissionsRevoke(args: string[]): Promise<number> {", "sha": "1f45e5e03031" }],
-      "packages/cli/src/permissions-command.ts:365-381": [{ "text": "const raw = valueAfter(args, \"--arguments\");", "sha": "64d911dc2480" }],
+      "packages/cli/src/permissions-command.ts:226-261": [{ "text": "async function permissionsDecide(args: string[], approved: boolean): Promise<number> {", "sha": "62fa0d375be9" }],
+      "packages/cli/src/permissions-command.ts:232-235": [{ "text": "const expiresAt = valueAfter(args, \"--expires-at\");", "sha": "80ef039294f2" }],
+      "packages/cli/src/permissions-command.ts:263-285": [{ "text": "async function permissionsRevoke(args: string[]): Promise<number> {", "sha": "06580e542611" }],
+      "packages/cli/src/permissions-command.ts:381-397": [{ "text": "const raw = valueAfter(args, \"--arguments\");", "sha": "64d911dc2480" }],
       "packages/cli/src/permissions-command.ts:94-96": [{ "text": "function permissionStorePathFromArgs(args: string[]): string {", "sha": "6c3ed7895541" }],
       "packages/core/src/permissions.ts:1006-1035": [{ "text": "function createPermissionRequestRecord(", "sha": "3beb1dc1a9ba" }],
       "packages/core/src/permissions.ts:1068": [{ "text": "...(decision.expiresAt !== undefined ? { expiresAt: decision.expiresAt } : {}),", "sha": "d5ba531e1095" }],
@@ -14,8 +14,8 @@
       "packages/core/src/permissions.ts:1170-1172": [{ "text": "if (isExpired(grant.expiresAt)) {", "sha": "47934c9497b1" }],
       "packages/core/src/permissions.ts:1182-1184": [{ "text": "if (!grantCoversArguments(grant, approval.arguments)) {", "sha": "01a022498eef" }],
       "packages/core/src/permissions.ts:1232-1237": [{ "text": "function mostRestrictiveDuration(permissions: readonly ToolPermissionRequirement[]): ToolPermissionDuration {", "sha": "80c764f71d6e" }],
-      "packages/core/src/permissions.ts:1507-1511": [{ "text": "function assertReadablePermissionExpiry(expiresAt: string | undefined): void {", "sha": "9df8cda659f7" }],
-      "packages/core/src/permissions.ts:1521-1524": [{ "text": "function grantArgumentsMatch(grant: PermissionGrantRecord, args: JsonObject): boolean {", "sha": "1d1a641636e8" }],
+      "packages/core/src/permissions.ts:1494-1498": [{ "text": "function assertReadablePermissionExpiry(expiresAt: string | undefined): void {", "sha": "9df8cda659f7" }],
+      "packages/core/src/permissions.ts:1508-1511": [{ "text": "function grantArgumentsMatch(grant: PermissionGrantRecord, args: JsonObject): boolean {", "sha": "1d1a641636e8" }],
       "packages/core/src/permissions.ts:435-454": [{ "text": "/**", "sha": "6a210d9406f2" }],
       "packages/core/src/permissions.ts:681-685": [{ "text": "const current = await requirePermissionRequest(this.store, id);", "sha": "c4773015ab7e" }],
       "packages/core/src/permissions.ts:737-742": [{ "text": "async revokeGrant(id: string, reason = \"Permission grant revoked.\"): Promise<PermissionGrantRecord> {", "sha": "37abc232f579" }],
@@ -24,7 +24,7 @@
       "packages/core/src/permissions.ts:826-832": [{ "text": "export function createPermissionApprovalHandler(", "sha": "c5ded5ba01ea" }],
       "packages/core/src/permissions.ts:879-911": [{ "text": "export async function assertToolPermissionGrant<TInput extends JsonObject = JsonObject>(", "sha": "34b56ea4e42e" }],
       "packages/core/src/permissions.ts:948-979": [{ "text": "export function summarizePermissionRequest(record: PermissionRequestRecord): JsonObject {", "sha": "c51a19fb66b7" }],
-      "packages/core/src/runtime.ts:11081-11097": [{ "text": "const asked: ToolApprovalDecision = this.approveTool", "sha": "d4a31e2a4d3d" }]
+      "packages/core/src/runtime.ts:11152-11168": [{ "text": "const asked: ToolApprovalDecision = this.approveTool", "sha": "d4a31e2a4d3d" }]
     }
   }
 }

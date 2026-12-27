@@ -183,9 +183,9 @@ describe("the hardware cursor option", () => {
     await vi.waitFor(
       () => {
         const rows = viewportRows(h.terminal);
-        const row = rows.findIndex((text) => text.includes("❯ hello"));
+        const row = rows.findIndex((text) => text.includes("hello"));
         expect(row).toBeGreaterThanOrEqual(0);
-        expect(h.terminal.buffer.active.cursorX).toBe(rows[row]!.indexOf("❯ hello") + "❯ hello".length);
+        expect(h.terminal.buffer.active.cursorX).toBe(rows[row]!.indexOf("hello") + "hello".length);
       },
       { timeout: 4000 },
     );
@@ -208,11 +208,11 @@ describe("the hardware cursor option", () => {
     await vi.waitFor(
       () => {
         const rows = viewportRows(h.terminal);
-        const row = rows.findIndex((text) => text.includes("❯ hello"));
+        const row = rows.findIndex((text) => text.includes("hello"));
         expect(row).toBeGreaterThanOrEqual(0);
         const buffer = h.terminal.buffer.active;
         expect({ x: buffer.cursorX, y: buffer.cursorY }).toEqual({
-          x: rows[row]!.indexOf("❯ hello") + "❯ hello".length,
+          x: rows[row]!.indexOf("hello") + "hello".length,
           y: row,
         });
       },
@@ -229,7 +229,7 @@ describe("the hardware cursor option", () => {
     await vi.waitFor(
       () => {
         expect(viewportRows(h.terminal).join("\n")).toContain("streamed line 11");
-        expectCursorAfter(h, "\u276f hello", "\u276f hello");
+        expectCursorAfter(h, "hello", "hello");
       },
       { timeout: 4000 },
     );
@@ -242,10 +242,10 @@ describe("the hardware cursor option", () => {
     await vi.waitFor(
       () => {
         const rows = viewportRows(h.terminal);
-        const row = rows.findIndex((text) => text.includes("❯ hell"));
+        const row = rows.findIndex((text) => text.includes("hell"));
         expect(row).toBeGreaterThanOrEqual(0);
         expect(h.terminal.buffer.active.cursorX).toBe(
-          rows[row]!.indexOf("❯ hell") + "❯ hell".length,
+          rows[row]!.indexOf("hell") + "hell".length,
         );
       },
       { timeout: 4000 },

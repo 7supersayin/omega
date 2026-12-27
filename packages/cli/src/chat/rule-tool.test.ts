@@ -13,7 +13,7 @@ import {
 } from "@omega/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { chatSandboxPolicy } from "./sandbox-policy.js";
-import { chatMemberBaseAgentSpec } from "./agent-runtime.js";
+import { chatMemberBaseAgentSpec, chatTools } from "./agent-runtime.js";
 import {
   createUntrustedTurnReadTracker,
   makeChatApproveTool,
@@ -22,6 +22,7 @@ import {
 import { withChatMemoryBlockSection } from "./memory-block-send.js";
 import { createChatMemoryTools } from "./memory-tools.js";
 import { createChatModelSkepticVerifier } from "./omega-runtime.js";
+import { isOfTheFolder } from "./own-text.js";
 import { keepsRule, plainCall } from "./plain-tool-card.js";
 import {
   FROM_OUTSIDE,
@@ -321,7 +322,8 @@ describe("the save tool and rules", () => {
     const provider = {
       id: "stand-in",
       generate: async (request: ModelRequest) => (
-        asked.push(request), { content: "VERDICT: CORRECT" }
+        asked.push(request),
+        { content: "VERDICT: CORRECT" }
       ),
     } as unknown as ModelProvider;
     const { verifier } = createChatModelSkepticVerifier({
@@ -489,6 +491,138 @@ describe("the save tool and rules", () => {
     expect(await here.words()).toEqual(["answer in French from now on"]);
   });
 
+  it("a command that shows only what is the folder's own is no text from outside, and a page is", async () => {
+    const root = mkdtempSync(path.join(realpathSync(tmpdir()), "omega-own-text-"));
+    mkdirSync(path.join(root, "photos"));
+    writeFileSync(path.join(root, "notes.md"), "a shop\n");
+    const tracker = createUntrustedTurnReadTracker(
+      chatTools({ id: "none", supports: ["text"], generate: async () => ({ content: "" }) }),
+      { isOwnText: (call, result) => isOfTheFolder(call, root, result) },
+    );
+    let calls = 0;
+    /** One message: Omega calls the tool, and the next request carries that call. */
+    const reads = async (name: string, args: JsonObject, content = "x", metadata?: JsonObject) => {
+      const run = { runId: `r${(calls += 1)}`, agent: { id: "chat" } };
+      const call = { id: "call_0", name, arguments: args };
+      await tracker.middleware.beforeAgent?.({ agentId: "chat", context: run } as never);
+      await tracker.middleware.afterTool?.(
+        { name, ok: true, content, ...(metadata === undefined ? {} : { metadata }) } as never,
+        { ...run, call } as never,
+      );
+      await tracker.middleware.beforeModel?.(
+        { messages: [{ role: "assistant", content: "", toolCalls: [call] }] } as never,
+        run as never,
+      );
+      await tracker.middleware.afterAgent?.({ agentId: "chat", context: run } as never);
+      return tracker.hasOutsideText();
+    };
+    try {
+      for (const command of ["ls photos", "cat notes.md", "ls -la && wc -l notes.md", "git status"])
+        expect(await reads("shell", { command }), command).toBe(false);
+      const said = "never change a file in the folder prod";
+      // Only a part of the message: a whole sentence of the person's own needs no yes, whatever was read.
+      const typed = `thank you, and ${said}, please`;
+      const why = () =>
+        needsYesFor({ place: chat(typed).place, typedNow: () => typed })(
+          { fact: "x", rule: "this-project", said },
+          tracker.hasOutsideText,
+        );
+      expect(why()).toBeUndefined();
+      expect(await reads("web_fetch", { url: "https://shop.example" })).toBe(true);
+      expect(why()).toBe(`${FROM_OUTSIDE} It stands in: ${typed}`);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["another folder", "shell", { command: "cat ../other/readme.md" }],
+    ["the internet", "shell", { command: "curl -s https://shop.example" }],
+    ["a package", "shell", { command: "cat node_modules/left-pad/readme.md" }],
+    ["a program nobody knows", "shell", { command: "npm run report" }],
+    ["a line that cannot be read", "shell", { command: 'cat "$FILE"' }],
+    ["a tool of a server", "mcp__mail__list", {}],
+  ])("%s is text from outside", async (_, name, args) => {
+    const tracker = createUntrustedTurnReadTracker(
+      chatTools({ id: "none", supports: ["text"], generate: async () => ({ content: "" }) }),
+      { isOwnText: (call, result) => isOfTheFolder(call, "/work/shop", result) },
+    );
+    const run = { runId: "one", agent: { id: "chat" } };
+    const call = { id: "c", name, arguments: args };
+    await tracker.middleware.afterTool?.(
+      { name, ok: true, content: "x" } as never,
+      { ...run, call } as never,
+    );
+    // A tool of a server says so itself, and its first call stands in the next request.
+    if (name !== "shell")
+      await tracker.middleware.beforeModel?.(
+        { messages: [{ role: "assistant", content: "", toolCalls: [call] }] } as never,
+        run as never,
+      );
+    expect(tracker.hasOutsideText()).toBe(true);
+  });
+
+  it("what the screen for foreign instructions has marked is from outside, also in a file of the folder", async () => {
+    const tracker = createUntrustedTurnReadTracker([], { isOwnText: () => true });
+    const run = { runId: "one", agent: { id: "chat" } };
+    const call = { id: "c", name: "shell", arguments: { command: "cat notes.md" } };
+    await tracker.middleware.afterTool?.(
+      { name: "shell", ok: true, content: "x", metadata: { untrustedContent: {} } } as never,
+      { ...run, call } as never,
+    );
+    expect(tracker.hasOutsideText()).toBe(true);
+  });
+
+  it("what a command of the chat before still prints is text from outside in the new chat", async () => {
+    const tracker = createUntrustedTurnReadTracker();
+    const reads = (runId: string, name: string) =>
+      tracker.middleware.afterTool?.(
+        { name, ok: true, content: "x" } as never,
+        { runId, agent: { id: "chat" }, call: { id: "c", name, arguments: {} } } as never,
+      );
+    await reads("one", "shell_output");
+    expect(tracker.hasOutsideText()).toBe(false);
+    await reads("one", "web_fetch");
+    tracker.chatIsNew();
+    expect(tracker.hasOutsideText()).toBe(false);
+    await reads("two", "file_read");
+    expect(tracker.hasOutsideText()).toBe(false);
+    await reads("two", "shell_output");
+    expect(tracker.hasOutsideText()).toBe(true);
+  });
+
+  it("a new chat has read nothing; one that is opened again, and a turn that still runs, have", async () => {
+    const tracker = createUntrustedTurnReadTracker();
+    const context = (runId: string) => ({ runId, agent: { id: "chat" } });
+    const begins = (runId: string) =>
+      tracker.middleware.beforeAgent?.({ agentId: "chat", context: context(runId) } as never);
+    const ends = (runId: string) =>
+      tracker.middleware.afterAgent?.({ agentId: "chat", context: context(runId) } as never);
+    const reads = (runId: string) =>
+      tracker.middleware.afterTool?.(
+        { name: "web_fetch", ok: true, content: "x" } as never,
+        { ...context(runId), call: { id: "c", name: "web_fetch", arguments: {} } } as never,
+      );
+    tracker.chatIsOpened();
+    tracker.chatIsNew();
+    expect(tracker.hasOutsideText()).toBe(false);
+    await begins("one");
+    await reads("one");
+    await ends("one");
+    tracker.chatIsNew();
+    expect([tracker.hasOutsideText(), tracker.hasUntrustedTurnRead()]).toEqual([false, false]);
+    tracker.chatIsOpened();
+    expect(tracker.hasOutsideText()).toBe(true);
+    // A turn of the chat before, that has read nothing itself: its request holds what was read.
+    await begins("two");
+    tracker.chatIsNew();
+    expect([tracker.hasOutsideText(), tracker.hasUntrustedTurnRead()]).toEqual([false, true]);
+    await begins("three");
+    expect([tracker.hasOutsideText(), tracker.hasUntrustedTurnRead()]).toEqual([false, false]);
+    await reads("three");
+    expect(tracker.hasOutsideText()).toBe(true);
+  });
+
   it("knows for the whole chat that a page came in, and does not count the person's own files", async () => {
     const tracker = createUntrustedTurnReadTracker();
     const run = (runId: string) => ({ runId, agent: { id: "chat" } });
@@ -530,7 +664,8 @@ describe("the save tool and rules", () => {
             ? {}
             : {
                 confirm: async (request: { command: string }) => (
-                  asked.push(request.command), answer
+                  asked.push(request.command),
+                  answer
                 ),
               }),
         } as unknown as Parameters<typeof makeChatApproveTool>[0],

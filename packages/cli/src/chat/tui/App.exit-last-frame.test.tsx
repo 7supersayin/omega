@@ -11,8 +11,8 @@ vi.mock("../reusable-login.js", async (importOriginal) => ({
 import { ChatApp } from "./App.js";
 import { createScriptedController } from "./stories/story-helpers.js";
 
-it.each(["/exit", "/quit"])(
-  "%s leaves no command, no list and no message box behind",
+it.each(["/exit", "/quit", "Ctrl+C twice", "Ctrl+D"])(
+  "%s leaves no command, no list, no hint and no message box behind",
   async (command) => {
     const status = {
       model: "sim-model",
@@ -39,12 +39,19 @@ it.each(["/exit", "/quit"])(
     );
     const frame = (): string => app.lastFrame() ?? "";
     await vi.waitFor(() => expect(frame()).toContain("What should we do?"));
-    app.stdin.write(command);
-    await vi.waitFor(() => expect(frame()).toContain(`❯ ${command}`));
-    app.stdin.write("\r");
+    if (command.startsWith("/")) {
+      app.stdin.write(command);
+      await vi.waitFor(() => expect(frame()).toMatch(new RegExp(`^[ │]*${command}`, "mu")));
+      app.stdin.write("\r");
+    } else if (command === "Ctrl+D") app.stdin.write("\x04");
+    else {
+      app.stdin.write("\x03");
+      await vi.waitFor(() => expect(frame()).toContain("Ctrl+C again leaves"));
+      app.stdin.write("\x03");
+    }
     await vi.waitFor(() => expect(atStop).not.toEqual([]));
-    expect(atStop[0]).toMatch(/^Omega in /u);
-    expect(atStop[0]).not.toMatch(/What should we do|❯|─/u);
+    expect(atStop[0]).toMatch(/^ *Omega in /u);
+    expect(atStop[0]).not.toMatch(/What should we do|❯|─|again leaves|asks first/u);
     expect(atStop[0]).not.toContain(command);
     app.unmount();
   },

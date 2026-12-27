@@ -9,8 +9,8 @@
  * And here every run gets the watch of `no-progress.ts`: a message, a task in the background and a helper bring one of
  * their own, and any other run, such as `/delegate`, a step of a workflow or `omega chat -p`, gets one from here.
  */
-import type { Message, OmegaRuntime, RuntimeToolResultHandlerOutput } from "@omega/core";
-import { ownField } from "../own-fields.js";
+import type { Message, OmegaRuntime, RunOutput, RuntimeToolResultHandlerOutput } from "@omega/core";
+import { ownField, regExpExec } from "../own-fields.js";
 import { keepLongMessagesGoing } from "./long-message-monitor.js";
 import {
   createNoProgressWatch,
@@ -18,6 +18,7 @@ import {
   noProgressStop,
   watchOf,
 } from "./no-progress.js";
+import { runningToolsPhrase } from "./tui/live-activity.js";
 import { contentToText } from "./utils.js";
 
 /** Below the last answer of such a run: the model may leave out that it is not finished. */
@@ -32,17 +33,66 @@ const ASKS_FOR_LAST_ANSWER: Message = {
     "[no progress] Your last steps brought nothing new, so the work stops here. Say in plain words that it is not finished, what is done, what you tried again and again and what came back, and what you need to go on. Do not call another tool.",
   metadata: { omegaSyntheticTurn: "steering" },
 };
-const REMEMBERED_RUNS = 1_000;
 
-/** Runs that ended so, by their id, the newest last. */
-const stopped = new Set<string>();
+/**
+ * What to say of a run that ended so, with the step that came again and again when there was one; undefined for every
+ * other run. Core says in `noProgress` that it was one ({@link RunOutput.noProgress}).
+ */
+export function notFinished(run: Pick<RunOutput, "noProgress">): string | undefined {
+  const { stood, step, times, found } = standstill(run);
+  if (!stood) return undefined;
+  if (step !== undefined)
+    return `${STOPPED_IN_A_CIRCLE} The same step came ${times} times: ${step}.`;
+  return found === undefined
+    ? STOPPED_IN_A_CIRCLE
+    : `${STOPPED_IN_A_CIRCLE} The last ${found} steps found nothing.`;
+}
 
-/** Whether the run with this id ended because it went round in a circle. */
-export const stoppedInACircle = (runId: string): boolean => stopped.has(runId);
+/** Such a row begins with this; the full screen puts a cross in front of it. */
+export const NOT_FINISHED = "Not finished: ";
 
-function remember(runId: string): void {
-  stopped.add(runId);
-  if (stopped.size > REMEMBERED_RUNS) stopped.delete(stopped.values().next().value!);
+/**
+ * The same as the one row that stands below the answer in the full screen. `inARow`: how many steps brought nothing new, for a run that the screen's
+ * own watch ended without a word of its own.
+ */
+export function notFinishedRow(
+  run: Pick<RunOutput, "noProgress">,
+  inARow?: number,
+): string | undefined {
+  const { stood, step, times, found } = standstill(run);
+  if (!stood && inARow === undefined) return undefined;
+  if (step !== undefined) return `${NOT_FINISHED}the same step came ${times} times, ${step}.`;
+  return found === undefined
+    ? `${NOT_FINISHED}the last ${inARow === undefined ? "" : `${inARow} `}steps brought nothing new.`
+    : `${NOT_FINISHED}the last ${found} steps found nothing.`;
+}
+
+/** Where a run stood still: at one step that came again and again, or after so many that found nothing. */
+function standstill(run: Pick<RunOutput, "noProgress">): {
+  readonly stood: boolean;
+  readonly step?: string;
+  readonly times?: number;
+  readonly found?: string | undefined;
+} {
+  const stop = ownField(run, "noProgress");
+  if (stop === undefined) return { stood: false };
+  const call = ownField(stop, "repeatedCall");
+  if (call === undefined)
+    // the words of noProgressStop
+    return { stood: true, found: regExpExec(/last (\d+) steps found nothing\.$/u, stop.message)?.[1] };
+  // Core joins the tools of one step so; no name of a tool holds a space.
+  const step = runningToolsPhrase(
+    call.toolName.split(" and ").map((name, at) => ({ id: String(at), name, state: "running" })),
+  );
+  return { stood: true, step: step ?? "a tool", times: call.times };
+}
+
+/** The answer of a run for whoever reads it as a result, with {@link notFinished} below it. */
+export function answerOf(run: Pick<RunOutput, "content" | "noProgress">): string {
+  const answer = contentToText(run.content);
+  const line = notFinished(run);
+  if (line === undefined) return answer;
+  return [answer.trim(), line].filter((part) => part.length > 0).join("\n\n");
 }
 
 /** From now on every run of `runtime` has a watch, and one that goes round in a circle ends with a last answer. */
@@ -83,10 +133,8 @@ export function endWithAnAnswer(runtime: OmegaRuntime): void {
             if (watch !== undefined && watch !== own) return told;
             const stop = noProgressStop(own, context.call, result, undefined, context.runId);
             if (stop === undefined) return withMessages(told, noProgressQuestion(own));
-            remember(context.runId);
             return { ...stop, messages: [...messagesOf(told), ...stop.messages] };
           }
-          remember(context.runId);
           return {
             action: "finalize",
             reason: "no_progress",

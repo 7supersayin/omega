@@ -4,7 +4,7 @@
   "docs": {
     "docs/public-docs/how-to/deploy/pair-users-with-a-bot.md": {
       "packages/cli/src/gateway/gateway-manage.ts:143-154": [{ "text": "if (subcommand === \"unpair\") {", "sha": "5c42dfebbb92" }],
-      "packages/cli/src/gateway/gateway-manage.ts:157-177": [{ "text": "if (subcommand === \"approve\") {", "sha": "af1561704768" }],
+      "packages/cli/src/gateway/gateway-manage.ts:157-177": [{ "text": "if (subcommand === \"approve\") {", "sha": "54dd49c0998a" }],
       "packages/cli/src/gateway/gateway-manage.ts:30": [{ "text": "export const GATEWAY_SUBCOMMANDS = [\"connect\", \"disconnect\", \"approve\", \"status\", \"list\", \"unpair\"] as const;", "sha": "6f0db0f885b9" }],
       "packages/cli/src/gateway/gateway-manage.ts:34": [{ "text": "export const GATEWAY_DEFAULT_ACCOUNT = \"owner\";", "sha": "339465880be2" }],
       "packages/gateway/src/fs-stores.ts:25-28": [{ "text": "export function gatewayHomeDir(env: NodeJS.ProcessEnv = process.env): string {", "sha": "69644db2041b" }],

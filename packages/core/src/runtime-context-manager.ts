@@ -375,7 +375,7 @@ export interface ContextReviewInput {
   readonly rotSignals: readonly OmegaContextRotSignal[];
   /** The key (tool and arguments) of a tool call the agent keeps repeating, when there is one. */
   readonly repeatedToolKey?: string;
-  /** How many turns in a row made that same call (the first counts as 1). */
+  /** How many turns in a row made that same call and learned nothing new (the first counts as 1). */
   readonly repeatCount: number;
   /** How many turns have passed since the last new successful tool result. */
   readonly turnsSinceCoreProgress: number;

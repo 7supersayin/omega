@@ -120,6 +120,10 @@ const ASKS: readonly (readonly [string, string])[] = [
     "this can change things on another computer (docker on another host)",
   ],
   [
+    "psql -h localhost.shop.example -c \"delete from orders\"",
+    "this can change things on another computer (psql on another host)",
+  ],
+  [
     "docker -H tcp://10.0.0.5:2375 rm -f shop",
     "this can change things on another computer (docker on another host)",
   ],

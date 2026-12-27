@@ -2210,7 +2210,7 @@ export const omegaAgentSpecSchema: {
                 };
                 trustLevel: {
                     type: string;
-                    enum: ("local" | "trusted" | "review_required" | "external")[];
+                    enum: ("local" | "external" | "trusted" | "review_required")[];
                 };
                 trustDomain: {
                     type: string;
@@ -2673,7 +2673,7 @@ export const omegaRuntimeAdapterSchema: {
         };
         RuntimeAdapterRuntimeProtocol: {
             type: string;
-            enum: ("omega" | "openapi" | "mcp" | "a2a" | "realtime" | "custom" | "webhook" | "ag_ui")[];
+            enum: ("omega" | "openapi" | "mcp" | "a2a" | "custom" | "realtime" | "webhook" | "ag_ui")[];
         };
         RuntimeAdapterCapability: {
             type: string;
@@ -2681,7 +2681,7 @@ export const omegaRuntimeAdapterSchema: {
         };
         RuntimeAdapterAuth: {
             type: string;
-            enum: ("none" | "api_key" | "oauth" | "webhook_secret" | "pairing" | "local_profile" | "service_account")[];
+            enum: ("none" | "oauth" | "api_key" | "webhook_secret" | "pairing" | "local_profile" | "service_account")[];
         };
         RuntimeAdapterRisk: {
             type: string;
@@ -2693,7 +2693,7 @@ export const omegaRuntimeAdapterSchema: {
         };
         RuntimeAdapterFindingSeverity: {
             type: string;
-            enum: ("critical" | "info" | "warning")[];
+            enum: ("critical" | "warning" | "info")[];
         };
         RuntimeAdapterFindingKind: {
             type: string;

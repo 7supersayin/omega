@@ -68,6 +68,7 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(async () => {
+  vi.useRealTimers();
   await act(async () => root.unmount());
   host.remove();
 });
@@ -85,13 +86,111 @@ describe("Continue of a run that was cut off", () => {
     await act(async () => ask("run_1"));
     expect(sheet()?.textContent).toContain("Run Pay Ben again?");
     expect(sheet()?.textContent).toContain(
-      "The step Pay Ben starts again from its beginning; what it already did outside the graph can happen a second time. That can be a payment or a mail.",
+      "The step Pay Ben starts again from its beginning; what it already did outside the graph can happen a second time. A payment or a mail would go out twice; a step that only reads does no harm.",
     );
     expect(document.activeElement?.getAttribute("data-testid")).toBe("continue-again-keep");
     expect(go).not.toHaveBeenCalled();
     await press("continue-again-confirm");
     expect(go.mock.calls).toEqual([["run_1"]]);
     expect(sheet()).toBeNull();
+  });
+
+  const at = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+  const FIRST = { clientX: 700, clientY: 600 };
+  const event = (type: string, target: EventTarget, where = FIRST, pointerType = "mouse") =>
+    act(async () => {
+      const made = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        detail: 1,
+        ...where,
+      });
+      target.dispatchEvent(Object.assign(made, { pointerType }));
+    });
+  const click = async (id: string, where = FIRST, pointerType = "mouse") => {
+    await event("pointerdown", at(id), where, pointerType);
+    await event("click", at(id), where, pointerType);
+  };
+  /** Continue is pressed at `FIRST`, and the question comes. */
+  const pressed = async (pointerType = "mouse") => {
+    await event("pointerdown", host, FIRST, pointerType);
+    await act(async () => ask("run_1"));
+  };
+
+  it("takes the second press of a double click for no answer, a slow one too, and closes only for a press beside it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await draw(view("run_1", ["ben"]));
+    for (const between of [60, 120, 220, 350, 600, 900]) {
+      for (const under of ["continue-again-backdrop", "continue-again-confirm"]) {
+        await pressed();
+        vi.setSystemTime(Date.now() + between);
+        await click(under, { clientX: 704, clientY: 597 });
+        expect(sheet(), `${under} after ${String(between)} ms`).not.toBeNull();
+        vi.setSystemTime(Date.now() + 1_100);
+        // Text that is marked with the mouse and let go beside the question.
+        await event("pointerdown", at("continue-again"));
+        await event("click", at("continue-again-backdrop"));
+        expect(sheet()).not.toBeNull();
+        await click("continue-again-backdrop");
+        expect(sheet()).toBeNull();
+      }
+    }
+    expect(go).not.toHaveBeenCalled();
+    await pressed();
+    vi.setSystemTime(Date.now() + 1_100);
+    await click("continue-again-confirm");
+    expect(go.mock.calls).toEqual([["run_1"]]);
+  });
+
+  it.each(["mouse", "touch"])("hears a quick answer elsewhere at once, by %s", async (pointer) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    await draw(view("run_1", ["ben"]));
+    await pressed(pointer);
+    vi.setSystemTime(Date.now() + 150);
+    await click("continue-again-confirm", { clientX: 640, clientY: 420 }, pointer);
+    expect(go.mock.calls).toEqual([["run_1"]]);
+    await pressed(pointer);
+    vi.setSystemTime(Date.now() + 150);
+    await click("continue-again-backdrop", { clientX: 4, clientY: 4 }, pointer);
+    expect(sheet()).toBeNull();
+    expect(go).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes a second Enter, or one that is held, for no answer, and Tab and Enter for one at once", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const key = (key: string, repeat = false) =>
+      act(async () => {
+        const target = document.activeElement!;
+        const made = new KeyboardEvent("keydown", { key, repeat, bubbles: true, cancelable: true });
+        // The browser presses the button for a key that nobody took.
+        if (target.dispatchEvent(made) && key === "Enter") (target as HTMLElement).click();
+      });
+    const byKey = async () => {
+      await act(async () => {
+        host.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        ask("run_1");
+      });
+      expect(document.activeElement).toBe(at("continue-again-keep"));
+    };
+    await draw(view("run_1", ["ben"]));
+    await byKey();
+    vi.setSystemTime(Date.now() + 120);
+    await key("Enter");
+    expect(sheet()).not.toBeNull();
+    vi.setSystemTime(Date.now() + 2_000);
+    await key("Enter", true);
+    expect(sheet()).not.toBeNull();
+    await key("Enter");
+    expect(sheet()).toBeNull();
+    await byKey();
+    vi.setSystemTime(Date.now() + 120);
+    await key("Control");
+    await key("Enter");
+    expect(sheet()).not.toBeNull();
+    await key("Tab");
+    await act(async () => at("continue-again-confirm").focus());
+    await key("Enter");
+    expect(go.mock.calls).toEqual([["run_1"]]);
   });
 
   it("goes away without a run on Not now, on Esc and with another turn, and shows the step on demand", async () => {

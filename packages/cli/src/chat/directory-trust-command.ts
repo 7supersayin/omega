@@ -137,7 +137,9 @@ export async function trustDirectoryCommand(args: readonly string[], io: TrustDi
     (outcome === "refused" || outcome === "declined" ? io.stderr : json ? undefined : io.stdout)?.write(`${wrapOutside(message, terminalColumns())}\n`);
   };
   // Read before the question: the answer covers the providers it shows, not an edit made while it is open.
+  if (decision === "trusted" && io.isTty) openOwnOmegaDir(directory);
   const providers = decision === "trusted" ? projectProviderEntries(directory, io.env) : [];
+  const permission = projectPermissionSettings(directory);
   const unconfirmed = decision === "trusted" && previous === "trusted" ? unconfirmedProjectProviders(directory, io.env) : [];
   const review = reviewFolder({ workspaceRoot: directory, env: io.env });
   const waits = decision === "trusted" && previous === "trusted" ? leftOutInWords(review, true) : [];
@@ -184,6 +186,10 @@ export async function trustDirectoryCommand(args: readonly string[], io: TrustDi
         : unconfirmed.length > 0
         ? `Not confirmed: ${shown} stays trusted, and ${unconfirmed.map((entry) => printableName(entry.id)).join(", ")} stays out of use.`
         : `Not recorded: ${shown} stays ${previous ?? (resetsLog ? "reduced" : "undecided")}.`);
+      return 1;
+    }
+    if (decision === "trusted" && permissionSettingsChanged(permission, directory)) {
+      report("refused", `omega permissions trust-directory: not recorded. The approval settings of ${shown} changed while the question was open; run it again to see them.`);
       return 1;
     }
   }
@@ -264,6 +270,8 @@ function trustDirectoryHelpDetails(): string {
 // Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
 import { confirmProjectProviders, projectProviderEntries, projectProviderLine, unconfirmedProjectProviders, type ProjectProviderEntry } from "../connect/project-provider-boundary.js";
 import { printableText } from "./directory-trust-inventory.js";
+import { openOwnOmegaDir } from "./omega-dir.js";
+import { permissionSettingsChanged, projectPermissionSettings } from "./directory-trust-permissions.js";
 import { withDirectoryTrustInventory } from "./directory-trust-status.js";
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.

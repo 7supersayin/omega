@@ -7,7 +7,7 @@
       "packages/core/src/adaptation-promotion-gate.ts:67-137": [{ "text": "export function createOmegaAdaptationPromotionGate(", "sha": "d5143c0c5f99" }],
       "packages/core/src/adaptation-selector.ts:146-261": [{ "text": "export function selectOmegaAdaptationMode(", "sha": "7f6701462883" }],
       "packages/core/src/benchmark-learning-bridge.ts:67-103": [{ "text": "export function benchmarkOutcomeToLearningExperience(", "sha": "4a64314e8012" }],
-      "packages/core/src/causal-attribution.ts:505-537": [{ "text": "export function proposeRollback(input: ProposeRollbackInput): OmegaRollbackProposal {", "sha": "f2311a5e0c04" }],
+      "packages/core/src/causal-attribution.ts:543-575": [{ "text": "export function proposeRollback(input: ProposeRollbackInput): OmegaRollbackProposal {", "sha": "f2311a5e0c04" }],
       "packages/core/src/learning-dataset.ts:93-106": [{ "text": "export function weakTaskDatasetRowFromLearningExperience(", "sha": "b7dcb26c3234" }],
       "packages/core/src/learning-genealogy.ts:236-421": [{ "text": "export function buildLearningGenealogy(input: BuildLearningGenealogyInput): OmegaLearningGenealogy {", "sha": "d448f71fb573" }],
       "packages/core/src/learning.ts:7330-7338": [{ "text": "function isPromotionBlocked(metadata?: JsonObject): boolean {", "sha": "15a737eeb718" }],

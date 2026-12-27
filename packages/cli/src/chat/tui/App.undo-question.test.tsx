@@ -32,7 +32,7 @@ const STATUS: TuiStatus = {
   statusLabel: "ready",
 };
 const PLAN: UndoPlan = {
-  question: "3 files of your last message: 2 changed, 1 new. Take back?",
+  question: "Take back 3 files of your last message: 2 changed, 1 new?",
   notes: ["what npm install did stays"],
   asks: true,
   takes: true,
@@ -67,7 +67,7 @@ it("asks with its choices below each other, and Enter takes back exactly what it
   const { undoEdits, stdin, frame, shows } = await chat(PLAN);
   await shows(PLAN.question);
   expect(frame()).toContain("what npm install did stays");
-  expect(frame()).toMatch(/^❯ Yes *\n {2}No *\nEnter chooses · Esc no *$/mu);
+  expect(frame()).toMatch(/^ +(?:You +)?❯ Yes *\n +No *\n(?: *\n)? *Enter chooses · Esc no *$/mu);
   expect(undoEdits).not.toHaveBeenCalled();
   await readable();
   stdin.write("\r");
@@ -175,5 +175,5 @@ it.each([
 ] as const)("asks nothing for %s", async (_what, plan, line, calls) => {
   const { undoEdits, frame } = await chat(plan, line);
   await vi.waitFor(() => expect(undoEdits.mock.calls).toEqual(calls));
-  expect(frame()).not.toContain("Take back?");
+  expect(frame()).not.toContain("Take back 3 files");
 });

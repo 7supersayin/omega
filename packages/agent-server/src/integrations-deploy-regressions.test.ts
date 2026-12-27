@@ -63,10 +63,10 @@ describe("agent-server deploy and ACP regressions", () => {
     expect(backendOnly(backend, { [`${vendor.toUpperCase()}_API_KEY`]: "test-key" }).id).toBe(`${backend}:${model}`);
   });
 
-  // As each names it in its own public list, read 2026-12-23. Helicone does not list the newer one.
+  // As each names it in its own public list, read 2026-12-25. Helicone does not list the newer one.
   it.each([
     ["openai", "OPENAI_API_KEY", "gpt-6-luna"],
-    ["helicone", "HELICONE_API_KEY", "gpt-4o-mini"],
+    ["helicone", "HELICONE_API_KEY", "gpt-oss-120b"],
   ])("gives OMEGA_BACKEND=%s OpenAI's small model as that vendor lists it", (backend, keyName, model) => {
     expect(backendOnly(backend, { [keyName]: "test-key" }).id).toBe(`${backend}:${model}`);
   });
@@ -89,7 +89,7 @@ describe("agent-server deploy and ACP regressions", () => {
             sent.push({ url: String(url), body });
             if (body.model === options.refused) return Response.json({ error: { ...REFUSED.error, code: options.code ?? REFUSED.error.code } }, { status: options.status ?? 404 });
             const output = [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }];
-            if (body.stream === true && String(url).endsWith("/chat/completions"))
+            if (body.stream === true && String(url).includes("/chat/completions"))
               return new Response(
                 `data: ${JSON.stringify({ id: "r", choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
                 { headers: { "content-type": "text/event-stream" } },
@@ -171,6 +171,27 @@ describe("agent-server deploy and ACP regressions", () => {
       expect(after.sent[0]!.body).toMatchObject({ model: "gpt-6-luna", reasoning_effort: "none" });
     });
 
+    it.each([
+      [[], "gpt-6-luna"],
+      [["gpt-6-luna", "house-1"], "gpt-6-luna"],
+      [["house-1", "text-embedding-1"], "house-1"],
+    ])("goes on at an own address that names %j and refuses the model before it, with %s", async (listed, next) => {
+      for (const stream of [false, true]) {
+        const env = { OPENAI_BASE_URL: "http://127.0.0.1:4000/v1", OPENAI_API_KEY: "test-key" };
+        const { answer, sent, log } = await turn(env, { refused: "gpt-4o-mini", listed, stream });
+        expect(answer).toBe("ok");
+        expect(sent.map(({ body }) => body.model)).toEqual(["gpt-4o-mini", next]);
+        expect(log).toEqual([`Your model server has no gpt-4o-mini; using openai:${next}. To choose another: OMEGA_MODEL\n`]);
+      }
+    });
+
+    it("names the models of an own address that has several, and guesses none", async () => {
+      const env = { OMEGA_MODEL_BASE_URL: "http://127.0.0.1:4000/v1", OMEGA_MODEL_API_KEY: "test-key" };
+      const { answer, sent } = await turn(env, { refused: "gpt-4o-mini", listed: ["a", "b", "c", "d"] });
+      expect(answer).toBe('Your model server has no model "gpt-4o-mini". It has a, b, c and 1 more. Set OMEGA_MODEL to one of them.');
+      expect(sent).toHaveLength(1);
+    });
+
     it.each(["OPENAI", "OMEGA_MODEL"])("stays on the model before it at an own %s_BASE_URL, also after OpenAI has ended that", async (name) => {
       const env = { [`${name}_BASE_URL`]: "http://127.0.0.1:4000/v1", [`${name}_API_KEY`]: "test-key" };
       const before = await turn(env);
@@ -209,6 +230,49 @@ describe("agent-server deploy and ACP regressions", () => {
       const { answer, sent } = await turn({ OMEGA_API_KEY: key, AGENTCC_API_KEY: key }, { listed: ["openai/gpt-4o-mini"] });
       expect(answer).toBe("ok");
       expect(sent.map(({ body }) => body.model)).toEqual(["openai/gpt-4o-mini"]);
+    });
+
+    describe("Azure, where a model is a deployment of the person's own", () => {
+      const AZURE = { OMEGA_BACKEND: "azure", AZURE_OPENAI_API_KEY: "test-key", AZURE_OPENAI_ENDPOINT: "https://mine.openai.azure.com" };
+      const refusal = { refused: "gpt-4o-mini", code: "DeploymentNotFound" };
+
+      it.each([false, true])("goes on with a deployment that has the usual name (stream: %s)", async (stream) => {
+        const { answer, sent } = await turn(AZURE, { stream });
+        expect(answer).toBe("ok");
+        expect(sent.map(({ body }) => body.model)).toEqual(["gpt-4o-mini"]);
+      });
+
+      it.each([
+        [404, false],
+        [404, true],
+        [410, false],
+      ])("asks for the deployment's name when none is set and Azure answers %i (stream: %s)", async (status, stream) => {
+        const { answer, sent } = await turn(AZURE, { ...refusal, status, stream });
+        expect(answer).toMatch(
+          /^Azure needs the name of your own deployment\. Set it as OMEGA_MODEL=azure:<your deployment name>\. No name is set, so Omega tried gpt-4o-mini\. Azure's answer: .*DeploymentNotFound/u,
+        );
+        expect(sent).toHaveLength(1);
+      });
+
+      it("names the deployment that it tried at Azure AI Foundry", async () => {
+        const { answer } = await turn(
+          { OMEGA_BACKEND: "azure-foundry", AZURE_AI_API_KEY: "test-key", AZURE_AI_PROJECT_ENDPOINT: "https://mine.services.ai.azure.com/api/projects/p" },
+          { ...refusal, refused: "gpt-6-luna" },
+        );
+        expect(answer).toContain("Set it as OMEGA_MODEL=azure-foundry:<your deployment name>. No name is set, so Omega tried gpt-6-luna.");
+      });
+
+      it("leaves every other error, and the one about a name that is set, as Azure gives it", async () => {
+        for (const [env, options] of [
+          [AZURE, { ...refusal, status: 403 }],
+          [{ ...AZURE, OMEGA_MODEL: "azure:gpt-4o-mini" }, refusal],
+          [{ ...AZURE, OMEGA_MODEL: "gpt-4o-mini" }, refusal],
+        ] as const) {
+          const { answer } = await turn(env, options);
+          expect(answer).toContain("DeploymentNotFound");
+          expect(answer).not.toContain("your own deployment");
+        }
+      });
     });
 
     it("shows any other refusal of the gateway", async () => {

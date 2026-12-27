@@ -27,7 +27,7 @@ Issues: 2 error(s), 0 warning(s), 0 info
 
 <details><summary>Source</summary>
 
-`packages/cli/src/cli-main.ts:2090-2104` and the runner's check (`packages/core/src/workflow.ts:967-971`).
+`packages/cli/src/cli-main.ts:2093-2107` and the runner's check (`packages/core/src/workflow.ts:967-971`).
 
 </details>
 
@@ -80,7 +80,7 @@ Output: {"waiting":{"kind":"approval","nodeId":"sign-off","reason":"A release ma
 
 <details><summary>Source</summary>
 
-`resolveAgent` (`packages/core/src/workflow.ts:3166-3188`).
+`resolveAgent` (`packages/core/src/workflow.ts:3168-3190`).
 
 </details>
 
@@ -113,7 +113,7 @@ Runs: 1
 
 <details><summary>Source</summary>
 
-`workflowResume` (`packages/cli/src/cli-main.ts:5289-5298`).
+`workflowResume` (`packages/cli/src/cli-main.ts:5292-5301`).
 
 </details>
 
@@ -168,7 +168,7 @@ Output: {"notes":"Echo: Faster cold start","approved":true}
 
 <details><summary>Source</summary>
 
-`packages/cli/src/cli-main.ts:5126-5151`.
+`packages/cli/src/cli-main.ts:5129-5154`.
 
 </details>
 
@@ -218,7 +218,7 @@ export async function main(
 
 <details><summary>Source</summary>
 
-`executeWaitNode` (`packages/core/src/workflow.ts:3937-3986`) and the lookup, `resumeKey` first and then the step's id (`packages/core/src/workflow.ts:4201-4210`).
+`executeWaitNode` (`packages/core/src/workflow.ts:3939-3988`) and the lookup, `resumeKey` first and then the step's id (`packages/core/src/workflow.ts:4203-4212`).
 
 </details>
 
@@ -239,7 +239,7 @@ Error: Checkpoint workflow_checkpoint_<id> references unknown workflow node: rep
 
 <details><summary>Source</summary>
 
-`validateResumeCheckpoint` (`packages/core/src/workflow.ts:4513-4526`).
+`validateResumeCheckpoint` (`packages/core/src/workflow.ts:4515-4528`).
 
 </details>
 

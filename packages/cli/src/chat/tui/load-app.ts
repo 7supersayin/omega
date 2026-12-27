@@ -43,7 +43,27 @@ export async function loadInParts(
   }
 }
 
-export async function loadChatApp(): Promise<typeof import("./entry.js")> {
-  await loadInParts(CHAT_APP_PARTS);
+/** The part that the most of the others need. */
+const CORE = "chat/tui/app-parts/core.ts";
+type Packed = readonly (string | (() => Promise<unknown>))[];
+/**
+ * In the installed program: the files with the app's code, in portions that each hold the loop for a moment only. bundle.mjs
+ * (bundle-chat-parts.mjs) writes them in place of these words: first what reads the folder, then the rest. The workspace build loads the
+ * parts above.
+ */
+const PACKED_FOLDER: Packed = ["omega-packed-folder"];
+const PACKED_APP: Packed = ["omega-packed-app"];
+const packed = (files: Packed) =>
+  files.filter((load) => typeof load === "function").map((load) => ["packed", load] as const);
+
+/** `behindFolder` runs between two parts, once the code that reads the folder is there. */
+export async function loadChatApp(
+  behindFolder?: () => Promise<void>,
+): Promise<typeof import("./entry.js")> {
+  const isPacked = packed(PACKED_APP).length > 0;
+  const at = CHAT_APP_PARTS.findIndex(([file]) => file === CORE) + 1;
+  await loadInParts(isPacked ? packed(PACKED_FOLDER) : CHAT_APP_PARTS.slice(0, at));
+  await behindFolder?.();
+  await loadInParts(isPacked ? packed(PACKED_APP) : CHAT_APP_PARTS.slice(at));
   return import("./entry.js");
 }

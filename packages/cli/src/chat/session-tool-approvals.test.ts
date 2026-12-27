@@ -284,7 +284,7 @@ it("/approve lists the allowed tools and clears them; a copied state stays apart
     ({ name }) => name === "/approve",
   )!;
   void command.run("/approve", {});
-  expect(text).toContain("1 session approval");
+  expect(text).toContain("You have allowed 1 thing in this chat:");
   expect(text).toContain("work_note (this exact tool call)");
   void command.run("/approve clear", {});
   expect(state.approvedToolCalls.tools).toEqual([]);
@@ -407,4 +407,16 @@ describe("the full-screen chat", () => {
       await (ctrl.shutdown?.() ?? Promise.resolve(ctrl.stop()));
     }
   }, 120_000);
+});
+
+it("counts one no once, also when the line is a kind of its own", () => {
+  const answers = new SessionToolApprovals();
+  const line = "line git commit -m a in /shop";
+  answers.noteNo([line, line], "git commit -m a");
+  expect(answers.saidNo([line])).toBe("git commit -m a");
+  answers.nextMessage("go on");
+  expect(answers.saidNo([line])).toBeUndefined();
+  answers.noteNo([line, line], "git commit -m a");
+  answers.nextMessage("go on");
+  expect(answers.saidNo([line])).toBe("git commit -m a");
 });

@@ -1,5 +1,6 @@
-// Home's keys (STUDIO-10X §6.2, §10): one concern. Focus starts in the first card's ask box (or its Run), so typing
-// and Enter is a first run; ↑/↓ move between cards; `1` `2` `3` send the focused card's first, second or third
+// Home's keys (STUDIO-10X §6.2, §10): one concern. Focus starts in the first card's ask box (or its Run) when it is on screen, so typing
+// and Enter is a first run; ↑/↓ move between the rows, from the first question that waits over the chats to the agents
+// (their cards), Down starts at the first one on the screen when nothing has the keys, and Enter opens the one they are at; `1` `2` `3` send the focused card's first, second or third
 // example (as a click on its chip would); `g r` jumps to Recent. Text fields take their own letter keys, but the
 // arrows still move between cards and Alt+Shift+M reaches Monitor from an ask box.
 
@@ -8,6 +9,8 @@ import { keysReach } from "../app/modal-stack.js";
 import { touchFirst } from "../input/touch-first.js";
 
 const CARD = ".agent-card";
+/** Every row the arrows go to: a question that waits, a chat, an agent, what did not load. */
+const ROW = `a.wait-row, a.recent-row, ${CARD}, .attention-summary`;
 
 /** Focuses `cards[index]`'s ask box (or Run) when `primary`, else the card itself. */
 export function focusCard(cards: readonly (HTMLElement | null)[], index: number, primary: boolean): void {
@@ -33,8 +36,11 @@ export function useHomeKeys(root: RefObject<HTMLElement | null>, second: boolean
     if (active === null || active === document.body || active === document.documentElement) {
       if (cards !== undefined) focusCard(cards.current ?? [], 0, true);
       else {
-        const card = root.current?.querySelector<HTMLElement>(CARD);
-        (card?.querySelector<HTMLElement>("[data-card-primary]") ?? card)?.focus();
+        const page = root.current, card = page?.querySelector<HTMLElement>(CARD);
+        const box = card?.querySelector<HTMLElement>("[data-card-primary]") ?? card, first = page?.querySelector<HTMLElement>(ROW);
+        // Below the window's edge the box would scroll away what waits for the person: then the first row has the keys.
+        if (page != null && box != null && box.getBoundingClientRect().bottom > page.getBoundingClientRect().bottom) first?.focus({ preventScroll: true });
+        else box?.focus();
       }
     }
   }, [ready, root, cards]);
@@ -55,13 +61,19 @@ export function useHomeKeys(root: RefObject<HTMLElement | null>, second: boolean
         return;
       }
       const list = cards !== undefined ? (cards.current ?? []).filter((item): item is HTMLElement => item !== null)
-        : [...element.querySelectorAll<HTMLElement>(CARD)];
+        : [...element.querySelectorAll<HTMLElement>(ROW)];
       const card = cards !== undefined ? (list.find((item) => item.contains(target)) ?? null)
-        : (inside ? target.closest<HTMLElement>(CARD) : null);
+        : (inside ? target.closest<HTMLElement>(ROW) : null);
       const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
       if (step && card) {
         event.preventDefault();
         (list[list.indexOf(card) + step] ?? card).focus();
+        return;
+      }
+      if (step === 1 && target === document.body) {
+        // Nothing has the keys yet (a phone, a click beside the rows): Down goes to the first row on the screen.
+        const first = list.find((item) => item.getBoundingClientRect().bottom >= element.getBoundingClientRect().top);
+        if (first !== undefined) { event.preventDefault(); first.focus(); }
         return;
       }
       if (target.closest("input,textarea,select,[contenteditable]")) return;

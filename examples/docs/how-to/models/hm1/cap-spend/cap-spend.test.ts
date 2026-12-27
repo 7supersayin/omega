@@ -20,10 +20,10 @@ test("step 2: under a cap the run answers, and usage carries the cost at your pr
   assert.ok(caps[1]! < caps[0]!, "the second call has less money left");
 });
 
-test("step 2, annotation 1: with money to spare, each call is capped at reserveOutputTokens, 1,024 by default", async (t) => {
+test("step 2, annotation 1: with money to spare, each call is capped at 1,024 tokens and what a sixteenth of the budget pays for", async (t) => {
   t.mock.method(console, "log", () => {});
   const { requests } = await withReplay({ exchanges: orderTurns() }, () => ask("Where is order A-1042?", 1));
-  assert.deepEqual(requests.map((request) => request.body.max_output_tokens), [1024, 1024]);
+  assert.deepEqual(requests.map((request) => request.body.max_output_tokens), [4148, 4148]);
 });
 
 test("step 3: a cap the next call could pass refuses that call before it is sent", async (t) => {

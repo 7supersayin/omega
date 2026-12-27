@@ -307,9 +307,14 @@ describe("the answer for the whole message, where nothing was read", () => {
       });
       expect(done).toEqual([...stays.map((url) => `browser ${url}`), "search laptops"]);
       expect(cards).toHaveLength(1);
-      await say("and the phones", [browser(port(2)), ["web_fetch", { url: port(1) }]], ["once"]);
+      // The browser has shown pages by now, so it asks about such an address as web_fetch does.
+      await say(
+        "and the phones",
+        [browser(port(2)), ["web_fetch", { url: port(1) }]],
+        ["once", "once"],
+      );
       expect(done).toEqual([`browser ${port(2)}`, "page made-up-1.example:8443"]);
-      expect(cards).toHaveLength(1);
+      expect(cards).toHaveLength(2);
     },
   );
 

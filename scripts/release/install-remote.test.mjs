@@ -749,3 +749,34 @@ test("a version without the daily check gets no file for it and no line about it
     }
   });
 });
+
+test("a no to the daily check outlives a version that does not have the check", async () => {
+  await withTemp(async (dir) => {
+    const file = path.join(dir, "share", "omega", ".omega-daily-check");
+    const older = await releaseServer(path.join(dir, "older"), "0.0.6");
+    const newer = await releaseServer(path.join(dir, "newer"), "0.0.7", { hasDailyCheck: true });
+    const install = async (shell, server, ...args) => {
+      const result = await run(shell, [INSTALLER, "--base-url", server.url, ...args], { cwd: dir, env: isolated(dir) });
+      assert.equal(result.code, 0, result.stderr);
+      if (server === older) assert.doesNotMatch(result.stdout, /daily|once a day/);
+      return existsSync(file) ? (await readFile(file, "utf8")).split("\n")[1] : undefined;
+    };
+    try {
+      for (const shell of SHELLS) {
+        for (const first of [newer, older]) {
+          await rm(path.join(dir, "share"), { recursive: true, force: true });
+          assert.equal(await install(shell, first, "--no-daily-check"), "off");
+          assert.equal(await install(shell, older), "off");
+          assert.equal(await install(shell, newer), "off");
+        }
+        await rm(path.join(dir, "share"), { recursive: true, force: true });
+        assert.equal(await install(shell, newer), "on");
+        assert.equal(await install(shell, older), undefined);
+        assert.equal(await install(shell, newer), "on");
+      }
+    } finally {
+      await older.close();
+      await newer.close();
+    }
+  });
+});

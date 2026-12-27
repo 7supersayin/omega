@@ -1,21 +1,32 @@
-import { Box, Text } from "ink";
+import { useStdout } from "ink";
 import { useRef } from "react";
 import type { WithTheme } from "../types.js";
-import type { McpToolChecklistItem } from "../../mcp-tool-selection.js";
+import type { McpToolChecklistItem, McpToolRiskGrade } from "../../mcp-tool-selection.js";
 import { useLiveState } from "../live-state.js";
 import { usePickerInput } from "../picker-input.js";
-import { CHOICE_HINT, ChoiceHint, markOf } from "./choice-hint.js";
+import { ChoiceHint } from "./choice-hint.js";
 import { linesInView } from "./ChoiceScreen.js";
+import { airRows, ListFrame, ListNote, ListRow } from "./ListFrame.js";
 
 export interface McpToolsChecklistOverlayProps extends WithTheme {
   readonly server: string;
   readonly items: readonly McpToolChecklistItem[];
+  /** Somebody chose before. Without a choice Omega has all tools, and the ticks are only a proposal. */
+  readonly isChosen?: boolean;
   readonly onToggle: (index: number) => void;
   readonly onSave: () => void;
   readonly onClose: () => void;
+  /** Text is the begin of a message and goes there; the caller closes the page. */
+  readonly onText?: ((text: string, isPaste: boolean) => void) | undefined;
   readonly columns?: number;
   readonly maxVisible?: number;
 }
+
+const GRADE: Readonly<Record<McpToolRiskGrade, string>> = {
+  "read-only": "only looks",
+  mutating: "changes something",
+  unknown: "may change something",
+};
 
 /** Keys this soon after the overlay opens, or after a key dropped as type-ahead, are not meant for it. */
 export const MCP_TOOLS_CHECKLIST_TYPE_AHEAD_MS = 300;
@@ -29,9 +40,11 @@ export function McpToolsChecklistOverlay({
   theme,
   server,
   items,
+  isChosen = true,
   onToggle,
   onSave,
   onClose,
+  onText,
   columns,
   maxVisible = 12,
 }: McpToolsChecklistOverlayProps) {
@@ -39,7 +52,8 @@ export function McpToolsChecklistOverlay({
   const [sel, setSel, liveSel] = useLiveState(1);
   const quietUntil = useRef(Date.now() + MCP_TOOLS_CHECKLIST_TYPE_AHEAD_MS);
   const marked = Math.min(sel, items.length);
-  const { start, end } = linesInView(items.length, Math.max(0, marked - 1), maxVisible);
+  const { stdout } = useStdout();
+  const { start, end } = linesInView(items.length, Math.max(0, marked - 1), maxVisible - airRows(stdout?.rows));
 
   usePickerInput((ch, key, pasted) => {
     if (key.escape || (key.ctrl && ch === "c")) {
@@ -67,39 +81,31 @@ export function McpToolsChecklistOverlay({
     }
     if (!/^ +$/u.test(ch)) return ch.length > 0 ? "drop" : undefined; // typed text, and the Enter that ends it, is not for this list
     if (at > 0) for (const _space of ch) onToggle(at - 1);
-  });
+  }, { onText });
 
+  const ticked = items.filter((item) => item.checked).length;
+  const note = isChosen
+    ? `${ticked} of ${items.length} tools are on. Enter switches the marked one.`
+    : `Omega has all ${items.length} now. Save leaves it only the ticked ones; Enter ticks and unticks.`;
   return (
-    <Box flexDirection="column" paddingX={2} marginTop={1} {...(columns !== undefined ? { width: Math.max(8, columns) } : {})}>
-      <Text color={theme.text} bold wrap="truncate-end">
-        {`What Omega may use of ${server}`}
-      </Text>
-      <Text color={theme.muted} wrap="truncate-end">
-        {items.length === 0 ? "It has no tools." : `${items.filter((item) => item.checked).length} of ${items.length} tools are on. Enter switches the marked one.`}
-      </Text>
-      <Box marginTop={1} flexDirection="column">
-        <Text wrap="truncate-end">
-          <Text color={theme.accentBright}>{markOf(marked === 0)}</Text>
-          <Text color={theme.text} bold={marked === 0}>
-            Save
-          </Text>
-        </Text>
-        {items.slice(start, end).map((item, offset) => {
-          const isMarked = start + offset + 1 === marked;
-          return (
-            <Text key={item.tool} wrap="truncate-end">
-              <Text color={theme.accentBright}>{markOf(isMarked)}</Text>
-              <Text color={theme.text} bold={isMarked}>
-                {`${item.checked ? "[x]" : "[ ]"} ${item.tool}`}
-              </Text>
-              <Text color={theme.muted}>{`  ${item.grade}`}</Text>
-            </Text>
-          );
-        })}
-      </Box>
-      <Box marginTop={1}>
-        <ChoiceHint theme={theme} text={items.length > end - start && marked > 0 ? `${CHOICE_HINT} · ${marked} of ${items.length}` : CHOICE_HINT} />
-      </Box>
-    </Box>
+    <ListFrame
+      theme={theme}
+      title={`What Omega may use of ${server}`}
+      columns={columns}
+      note={items.length > end - start ? `${start + 1} to ${end} of ${items.length}` : undefined}
+      head={<ListNote theme={theme}>{items.length === 0 ? "It has no tools." : note}</ListNote>}
+      foot={<ChoiceHint theme={theme} />}
+    >
+      <ListRow theme={theme} isMarked={marked === 0} words="Save" />
+      {items.slice(start, end).map((item, offset) => (
+        <ListRow
+          key={item.tool}
+          theme={theme}
+          isMarked={start + offset + 1 === marked}
+          words={`${item.checked ? "[x]" : "[ ]"} ${item.tool}`}
+          more={GRADE[item.grade]}
+        />
+      ))}
+    </ListFrame>
   );
 }

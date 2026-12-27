@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { nowIso } from "./id.js";
 import type { JsonObject, JsonValue } from "./types.js";
-import { commandsForPowerShell, formatOmegaShellArgv, omegaShellCommandWordDetails, readShellSegments, withNamesAsWritten, type MadeNames, type OmegaShellCommandWordDetails } from "./worker-command-segments.js";
+import { commandsForPowerShell, commandsWrittenOut, formatOmegaShellArgv, omegaShellCommandWordDetails, readShellSegments, withNamesAsWritten, type MadeNames, type OmegaShellCommandWordDetails, withPartsRated } from "./worker-command-segments.js";
 
 export { formatOmegaShellArgv, omegaShellCommandSegments, splitOmegaShellCommandSegments } from "./worker-command-segments.js";
 export type { OmegaShellCommandSegments } from "./worker-command-segments.js";
@@ -611,13 +611,18 @@ function classifyInBothSpellings(rawCommand: string): OmegaCommandRiskAssessment
     factors.push(...(deployment !== undefined ? [deployment] : []), ...(movesSearch ? ["env_command_injection"] : []));
     level = "high"; // a line not read to its end, or one that decides where programs are found, is asked about, never rated low
   }
+  const written = commandsWrittenOut(command, 4), texts = [command, ...(written ?? [])];
+  if (written === undefined) {
+    if (!factors.includes(TOO_LARGE_TO_GRADE)) factors.push(TOO_LARGE_TO_GRADE);
+    level = "high";
+  }
   for (const rule of BUILTIN_RISK_RULES) {
-    if (regExpTest(rule.pattern, command) || removeShapeMatches(rule.factor, command)) {
+    if (texts.some((text) => regExpTest(rule.pattern, text)) || removeShapeMatches(rule.factor, command)) {
       factors.push(rule.factor);
       if (RISK_ORDER[rule.level] > RISK_ORDER[level]) level = rule.level;
     }
   }
-  return { level, factors };
+  return withOwnSign(command, { level, factors });
 }
 
 /**
@@ -749,7 +754,7 @@ export function createOmegaWorkerCommandApproval(
     reasons.push(`matched require-approval rule "${approvalRule}"`, ...(graded.onlyInPowerShell ? [inPowerShellReason(command)] : []));
   } else if ((tooLarge || graded.asks || RISK_ORDER[risk.level] > RISK_ORDER[maxRisk]) && (!unlisted || asksAsWritten(command, policy, maxRisk))) {
     const unread = staysDenied(command, policy, graded, maxRisk); decision = unread || (tooLarge && graded.denies) ? "denied" : "requires_approval"; // a deny rule may match a command never read
-    reasons.push(tooLarge ? TOO_LARGE_TO_GRADE_REASON : graded.asks ? NOT_READ_REASON : `risk ${risk.level} exceeds auto-approve max ${maxRisk}${limitNote}`, ...(unread ? [noAllowRuleReason(policy, "denied", command, graded.notCovered)] : []));
+    reasons.push(tooLarge ? (graded.manyWords === true ? TOO_MANY_WORDS_REASON : TOO_LARGE_TO_GRADE_REASON) : graded.asks ? NOT_READ_REASON : `risk ${risk.level} exceeds auto-approve max ${maxRisk}${limitNote}`, ...(unread ? [noAllowRuleReason(policy, "denied", command, graded.notCovered)] : []));
   } else if (ownField(policy, "allow") !== undefined || configuredDefaultDecision !== undefined) {
     if (allowRule !== undefined) {
       decision = "allowed";
@@ -1043,7 +1048,7 @@ function noAllowRuleReason(policy: OmegaWorkerCommandApprovalPolicy, decision: O
 // Command-approval hardening, kept at the end of the file so the lines above, which the docs cite, do not move.
 import { higherRisk } from "./higher-risk.js";
 import { withPlainProgramNames } from "./program-names.js";
-import { ShellReadBudget, ShellReadingTooLarge, TOO_LARGE_TO_GRADE, readOnce, readShellLineAtAnyDepth, spendShellReading, withinOwnShellReadBudget, withinShellReadBudget } from "./worker-command-segments.js"; import { judgesByRulesAlone, ratesProgramOfLine } from "./confined-line.js";
+import { ShellReadBudget, ShellReadingTooLarge, TOO_LARGE_TO_GRADE, readOnce, readShellLineAtAnyDepth, spendShellReading, startsOfCommands, withinOwnShellReadBudget, withinShellReadBudget } from "./worker-command-segments.js"; import { judgesByRulesAlone, ratesProgramOfLine } from "./confined-line.js";
 
 /** What one judgement read of a line: every part of it was read within one {@link ShellReadBudget}. */
 interface LineRules {
@@ -1061,6 +1066,8 @@ interface LineRules {
   readonly rulesToAdd: readonly string[];
   /** The line asked for more reading than its budget: it was not graded, and it is asked about. */
   readonly tooLarge: boolean;
+  /** Because the shell makes too many words of one word of it. */
+  readonly manyWords?: boolean;
   /** The line may hold more than was read of it. */
   readonly notRead: boolean;
   /** So it is asked about: the policy has a deny or require-approval rule that may name what was not read. */
@@ -1071,6 +1078,10 @@ interface LineRules {
 
 /** The reason given for a line too large, or too deeply chained, to grade within its budget. */
 const TOO_LARGE_TO_GRADE_REASON = "the command is too large or too deeply chained to grade against the rules; save it as a script file and run that file";
+
+/** The same for a word that the shell makes too many words of, such as JSON without quotes. */
+const TOO_MANY_WORDS_REASON = "the command is too large or too deeply chained to grade against the rules; the shell makes many thousands of words of one word in it: "
+  + "put that text in quotes, or into a file";
 
 /** The reason added where only PowerShell runs what a rule names ({@link LineRules.onlyInPowerShell}). */
 function inPowerShellReason(command: string): string {
@@ -1131,7 +1142,9 @@ function gradeAsWritten(command: string, policy: OmegaWorkerCommandApprovalPolic
       const denyRule = firstRuleMatchingAny(deny, named), approvalRule = firstRuleMatchingAny(asking, named);
       const denyThere = denyRule === undefined ? firstRuleMatchingAny(deny, more) : undefined, askThere = approvalRule === undefined ? firstRuleMatchingAny(asking, more) : undefined;
       const asks = ends && notRead && (denies || ownField(policy, "requireApprovalFor")?.some((rule) => rule.trim() !== "") === true);
-      const risk = rates ? classifyCandidates(candidates, names ? classifyOmegaCommandRisk : classifyAsWritten) : NOT_RATED;
+      const read = rates ? [...segments.inPowerShell, ...more] : []; // as PowerShell reads a text for it
+      spendShellReading(read.reduce((sum, text) => sum + text.length, 0));
+      const risk = rates ? withPartsRated(() => classifyCandidates([...candidates, ...read], names ? classifyOmegaCommandRisk : classifyAsWritten)) : NOT_RATED;
       return {
         candidates,
         risk: asks && !risk.factors.includes("nested_too_deep") ? ratedNotRead(risk) : risk,
@@ -1149,7 +1162,7 @@ function gradeAsWritten(command: string, policy: OmegaWorkerCommandApprovalPolic
     });
   } catch (error) {
     if (!(error instanceof ShellReadingTooLarge || error instanceof RangeError)) throw error; // RangeError: nested too deep
-    return { candidates: [command], risk: { level: "high", factors: [TOO_LARGE_TO_GRADE] }, denyRule: firstMatchingRule(deny, command), approvalRule: undefined, onlyInPowerShell: false, allowRule: undefined, notCovered: undefined, rulesToAdd: [], notRead: false, asks: false, tooLarge: true, denies };
+    return { candidates: [command], risk: { level: "high", factors: [TOO_LARGE_TO_GRADE] }, denyRule: firstMatchingRule(deny, command), approvalRule: undefined, onlyInPowerShell: false, allowRule: undefined, notCovered: undefined, rulesToAdd: [], notRead: false, asks: false, tooLarge: true, manyWords: error instanceof ShellReadingTooLarge && error.manyWords, denies };
   }
 }
 
@@ -1251,7 +1264,7 @@ let lastRemoval: { command: string; factors: ReadonlySet<string> } | undefined;
 function removalFactors(command: string): ReadonlySet<string> {
   const factors = new Set<string>();
   const program = (word: string | undefined): string => (word ?? "").slice((word ?? "").lastIndexOf("/") + 1);
-  for (const words of [...readShellLineAtAnyDepth(command).commands, ...whitespaceCommands(command)]) {
+  for (const words of [...readShellLineAtAnyDepth(command).commands, ...[command, ...(commandsWrittenOut(command, 4) ?? [])].flatMap(whitespaceCommands)]) {
     let recursive = false, force = false, root = false;
     for (let at = words.length - 1; at >= 0; at -= 1) {
       const word = words[at]!;
@@ -1307,13 +1320,6 @@ function withoutTrailing(text: string, characters: string): string {
 function withNestingTooDeep(candidates: readonly string[], risk: OmegaCommandRiskAssessment): OmegaCommandRiskAssessment {
   if (!candidates.some((candidate) => readShellLineAtAnyDepth(candidate).tooDeep)) return risk;
   return ratedNotRead(risk);
-}
-
-/** What stands at each place of a line where a shell may start a command: a rule may name one there that the reading did not find. */
-function startsOfCommands(line: string): readonly string[] {
-  spendShellReading(line.length);
-  const pieces = line.split(/[\n;&|(){}`"']/).map((piece) => piece.trim().replace(/^(?:(?:!|do|then|else|elif|if|while|until|time)\s+)+/, ""));
-  return [...new Set(pieces)].filter((piece) => piece !== "");
 }
 
 function ratedNotRead(risk: OmegaCommandRiskAssessment): OmegaCommandRiskAssessment {
@@ -1479,3 +1485,4 @@ function gradeFilledScripts(command: string, policy: OmegaWorkerCommandApprovalP
 function isWordOfScript(program: string, text: string, index: number): boolean {
   return ratesCommand() && index > 0 && isShellProgram(program) && regExpTest(SETS_PATH, text);
 }
+import { withOwnSign } from "./own-sign-command-risk.js";

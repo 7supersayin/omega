@@ -412,9 +412,9 @@ export class OmegaConnectStore {
   }
 
   private async writeUnlocked(text: string): Promise<void> {
-    await mkdir(this.dir, { recursive: true, mode: DIR_MODE });
-    // Tighten the dir mode even if it pre-existed with looser perms.
-    await chmod(this.dir, DIR_MODE).catch(() => undefined);
+    const made = await mkdir(this.dir, { recursive: true, mode: DIR_MODE });
+    // Tighten the dir mode even if it pre-existed with looser perms, but only where the folder is Omega's own.
+    if (mayClose(this.dir, made)) await chmod(this.dir, DIR_MODE).catch(() => undefined);
     const tmp = `${this.file}.tmp-${process.pid.toString(36)}`;
     const handle = await open(tmp, "wx", FILE_MODE);
     try {
@@ -425,8 +425,8 @@ export class OmegaConnectStore {
   }
 
   private async withLock<T>(operation: () => Promise<T>): Promise<T> {
-    await mkdir(this.dir, { recursive: true, mode: DIR_MODE });
-    await chmod(this.dir, DIR_MODE).catch(() => undefined);
+    const made = await mkdir(this.dir, { recursive: true, mode: DIR_MODE });
+    if (mayClose(this.dir, made)) await chmod(this.dir, DIR_MODE).catch(() => undefined);
     return (await import("./core-file-lock.js")).withFileLock(this.lockFile, operation, {
       timeoutMs: LOCK_TIMEOUT_MS,
       staleMs: STALE_LOCK_MS
@@ -779,3 +779,4 @@ export function savedProfileHomeDir(env: NodeJS.ProcessEnv = process.env): strin
 let savedProfile: { readonly identity: string; readonly name: string } | undefined;
 import { readFileSync, statSync } from "node:fs";
 import { ownField } from "../own-fields.js";
+import { mayClose } from "../chat/omega-dir.js";

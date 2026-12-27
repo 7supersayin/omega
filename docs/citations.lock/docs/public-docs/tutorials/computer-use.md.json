@@ -10,8 +10,8 @@
       "packages/computer-use-provider/src/desktop.ts:127": [{ "text": "openViewer?(): Promise<ComputerViewerEndpoint>;", "sha": "d6e0d1f7109a" }],
       "packages/computer-use-provider/src/docker-desktop.ts:78-106": [{ "text": "/** The `docker run` arguments (after the CLI name) for a desktop container. Exported for tests and reviews. */", "sha": "f0d0c6932553" }],
       "packages/computer-use-provider/src/governance.ts:29-59": [{ "text": "export function createComputerUseApprovalHandler(controller: ComputerUseController): ToolApprovalHandler {", "sha": "3d70e4e22111" }],
-      "packages/computer-use-provider/src/policy.ts:109-141": [{ "text": "export function decideComputerAction(input: ComputerActionDecisionInput): ComputerActionDecision {", "sha": "85841dacfefe" }],
       "packages/computer-use-provider/src/policy.ts:11-27": [{ "text": "export const COMPUTER_ACTION_RISK: Readonly<Record<ComputerActionType, ToolRiskLevel>> = Object.freeze({", "sha": "e79c0a60ce57" }],
+      "packages/computer-use-provider/src/policy.ts:122-156": [{ "text": "export function decideComputerAction(input: ComputerActionDecisionInput): ComputerActionDecision {", "sha": "74ee247524d9" }],
       "packages/computer-use-provider/src/tools.ts:23-33": [{ "text": "export const OMEGA_COMPUTER_USE_TOOL_NAMES = [", "sha": "be202b579e36" }],
       "packages/computer-use-provider/src/tools.ts:40": [{ "text": "export const OMEGA_COMPUTER_USE_EXTENDED_TOOL_NAMES = [\"computer_zoom\", \"computer_hold_key\", \"computer_cursor_position\", \"computer_open_url\"] as const;", "sha": "fe780ae4bfa6" }]
     }

@@ -26,7 +26,7 @@ describe("retry jitter documentation", () => {
       "onRetryResume",
       // Later ModelRetryOptions declarations in model-retry.ts add these, so the manifest names where each comes from.
       ...["resendGatewayErrorStatus", "resendGatewayErrorRunBudget",
-      "resendInternalServerErrorStatus", "connectionBackoff"]
+      "resendInternalServerErrorStatus", "connectionBackoff", "rateLimitBackoff"]
         .map((name) => ({ name, from: "ModelRetryOptions", in: "packages/core/src/model-retry.ts" }))
     ]);
     assert.equal(list.counts.fields, list.types.reduce((sum, type) => sum + type.fields.length, 0));

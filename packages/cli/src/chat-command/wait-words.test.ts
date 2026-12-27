@@ -22,6 +22,22 @@ function start(records: readonly ChatToolCallRecord[] = []) {
 }
 const MINUTE = 60_000;
 
+it("says once how to go on after Ctrl+C, where somebody can press it", () => {
+  const said: string[] = [];
+  const words = createWaitWords(
+    (line) => said.push(line),
+    () => [],
+    " Ctrl+C ends it.",
+  );
+  const asked = { kind: "model.requested", runId: "r", data: { model: "m" } };
+  words.trace(asked as unknown as TraceEvent);
+  vi.advanceTimersByTime(4 * MINUTE);
+  expect(said).toEqual([
+    "Still waiting for the model m, 1 minute. Ctrl+C ends it.\n",
+    "Still waiting for the model m, 3 minutes.\n",
+  ]);
+});
+
 it("says after a minute, then every two, that the model is silent", () => {
   const { said, words, ask } = start();
   ask();
@@ -106,8 +122,15 @@ it("tells a long answer from silence, and is quiet while a person reads it", () 
   expect(said[1]).toBe("Still waiting for the model at 10.0.0.5:8000, 1 minute.\n");
 });
 
+it("says nothing of a limit of 0, which the usual one has replaced", () => {
+  const { said, event, ask } = start(calls(["a", { command: "make", timeoutMs: 0 }]));
+  ask();
+  event("tool.started", { name: "shell", callId: "a" });
+  vi.advanceTimersByTime(1.2 * MINUTE);
+  expect(said).toEqual(["Still waiting for the command `make`, 1 minute.\n"]);
+});
+
 it.each([
-  [0, "It has no time limit."],
   [90_000, "It is stopped after 90 s."],
   [600_000, "It is stopped after 10 minutes."],
 ])("names a limit of %i ms as it is: %s", (timeoutMs, words) => {

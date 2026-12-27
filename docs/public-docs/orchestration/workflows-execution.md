@@ -215,7 +215,7 @@ ask step records: 1
 
 <details><summary>Source</summary>
 
-`packages/core/src/workflow.ts:4062-4068`, `packages/studio/src/interrupts/decision.ts:61-72`, `packages/studio/src/interrupts/decision.ts:108-115`, `packages/studio-protocol/src/conformance/json-schema.ts:18-23`, `packages/studio-protocol/src/conformance/json-schema.ts:140-148`, `packages/studio-protocol/src/conformance/json-schema.ts:206-211`, `packages/studio-protocol/src/conformance/json-schema.ts:236`, `packages/studio/src/resume-input.ts:145-152`.
+`packages/core/src/workflow.ts:4064-4070`, `packages/studio/src/interrupts/decision.ts:61-72`, `packages/studio/src/interrupts/decision.ts:108-115`, `packages/studio-protocol/src/conformance/json-schema.ts:18-23`, `packages/studio-protocol/src/conformance/json-schema.ts:140-148`, `packages/studio-protocol/src/conformance/json-schema.ts:206-211`, `packages/studio-protocol/src/conformance/json-schema.ts:236`, `packages/studio/src/resume-input.ts:146-153`.
 
 </details>
 
@@ -385,7 +385,7 @@ These steps pause a whole workflow. With [`expiresAfterMs`](workflows-options.md
 
 <details><summary>Source</summary>
 
-Both steps and the decision forms: `packages/core/src/workflow.ts:3797-4053`.
+Both steps and the decision forms: `packages/core/src/workflow.ts:3799-4055`.
 
 </details>
 
@@ -411,7 +411,7 @@ Both steps and the decision forms: `packages/core/src/workflow.ts:3797-4053`.
 
 <details><summary>Source</summary>
 
-`packages/core/src/workflow.ts:1098-1107`, `packages/core/src/workflow.ts:1214-1250`, `packages/studio/src/interrupts/decision-goto.ts:30`, `packages/studio/src/interrupts/decision-update.ts:7`, `packages/studio/src/interrupts/decision-update.ts:45-77`, `packages/core/src/workflow.ts:1655-1657`, `packages/studio-protocol/src/run.ts:326`.
+`packages/core/src/workflow.ts:1098-1107`, `packages/core/src/workflow.ts:1214-1250`, `packages/studio/src/interrupts/decision-goto.ts:30`, `packages/studio/src/interrupts/decision-update.ts:7`, `packages/studio/src/interrupts/decision-update.ts:45-77`, `packages/core/src/workflow.ts:1655-1657`, `packages/studio-protocol/src/run.ts:331`.
 
 </details>
 
@@ -519,7 +519,7 @@ distinct run ids: 3
 
 <details><summary>Source</summary>
 
-Resume, Continue and run command: `packages/studio-protocol/src/run.ts:245-248`, `packages/studio-protocol/src/run.ts:275-278`, `packages/studio-protocol/src/run.ts:312-314`. Interrupt decisions: `packages/studio-protocol/src/interrupt.ts:202`, `packages/studio-protocol/src/interrupt.ts:211-213`. Fork and state write: `packages/studio-protocol/src/fork.ts:190`, `packages/studio-protocol/src/fork.ts:353`. The 409: `packages/studio/src/run-execution.ts:653-659`, `packages/core/src/workflow-graph-fingerprint.ts:41-43`, `packages/studio/src/routes/run-actions.ts:51`; forks: `packages/studio/src/fork/fork-plan.ts:111-119`, `packages/studio/src/fork/fork-plan.ts:139`; batches: `packages/studio-protocol/src/interrupt.ts:165-174`, `packages/studio/src/interrupts/decisions.ts:185`. Commands with `update` or `goto`: `packages/studio/src/interrupts/decisions.ts:343`, `packages/studio/src/runs/run-command.ts:166`.
+Resume, Continue and run command: `packages/studio-protocol/src/run.ts:250-253`, `packages/studio-protocol/src/run.ts:280-283`, `packages/studio-protocol/src/run.ts:317-319`. Interrupt decisions: `packages/studio-protocol/src/interrupt.ts:202`, `packages/studio-protocol/src/interrupt.ts:211-213`. Fork and state write: `packages/studio-protocol/src/fork.ts:190`, `packages/studio-protocol/src/fork.ts:353`. The 409: `packages/studio/src/run-execution.ts:663-669`, `packages/core/src/workflow-graph-fingerprint.ts:41-43`, `packages/studio/src/routes/run-actions.ts:51`; forks: `packages/studio/src/fork/fork-plan.ts:130-138`, `packages/studio/src/fork/fork-plan.ts:160`; batches: `packages/studio-protocol/src/interrupt.ts:165-174`, `packages/studio/src/interrupts/decisions.ts:192`. Commands with `update` or `goto`: `packages/studio/src/interrupts/decisions.ts:350`, `packages/studio/src/runs/run-command.ts:166`.
 
 </details>
 
@@ -574,7 +574,7 @@ Only a failure a retry could see reaches a handler. A cancelled run, a run limit
 
 <details><summary>Source</summary>
 
-Checkpoint phases and fields: `packages/core/src/workflow.ts:452-471`. The `finished` checkpoint after a completed round: `packages/core/src/workflow.ts:1929-1950`. Resume restores state: `packages/core/src/workflow.ts:1006-1055`. Checkpoint references and resume frontier: `packages/core/src/workflow.ts:4364-4425`. Graph check: `assertWorkflowGraphUnchanged` in `packages/core/src/workflow-graph-fingerprint.ts`.
+Checkpoint phases and fields: `packages/core/src/workflow.ts:452-471`. The `finished` checkpoint after a completed round: `packages/core/src/workflow.ts:1929-1950`. Resume restores state: `packages/core/src/workflow.ts:1006-1055`. Checkpoint references and resume frontier: `packages/core/src/workflow.ts:4366-4427`. Graph check: `assertWorkflowGraphUnchanged` in `packages/core/src/workflow-graph-fingerprint.ts`.
 
 </details>
 
@@ -734,7 +734,7 @@ Every mode's chunks have the same shapes as `streamWorkflow`'s, with the entrypo
 
 <details><summary>Source</summary>
 
-The event kinds and the awaited handler: `packages/core/src/workflow.ts:499-513`, `packages/core/src/workflow.ts:3194-3203`. The CLI's `--stream`: `packages/cli/src/cli-main.ts:2143-2157`. Model events summarize content and responses rather than copying the generated text: `packages/core/src/workflow.ts:2610-2643`, `packages/core/src/streaming.ts:399-450`, `packages/core/src/streaming.ts:480-515`.
+The event kinds and the awaited handler: `packages/core/src/workflow.ts:499-513`, `packages/core/src/workflow.ts:3196-3205`. The CLI's `--stream`: `packages/cli/src/cli-main.ts:2146-2160`. Model events summarize content and responses rather than copying the generated text: `packages/core/src/workflow.ts:2610-2643`, `packages/core/src/streaming.ts:399-450`, `packages/core/src/streaming.ts:480-515`.
 
 </details>
 
@@ -803,7 +803,7 @@ records in the store: 1; still waiting: 0
 
 <details><summary>Source</summary>
 
-The stores and the helpers: `packages/core/src/workflow-runs.ts:449-1150`, `packages/core/src/sqlite.ts:1858-1962`. Continuing a record in place: `packages/core/src/workflow-run-lineage.ts:115-162`.
+The stores and the helpers: `packages/core/src/workflow-runs.ts:449-1154`, `packages/core/src/sqlite.ts:1858-1962`. Continuing a record in place: `packages/core/src/workflow-run-lineage.ts:115-162`.
 
 </details>
 
@@ -904,6 +904,6 @@ The [CLI reference](../reference/cli.md#omega-workflow) lists every flag.
 
 <details><summary>Source</summary>
 
-The commands: `packages/cli/src/cli-main.ts:2193-2239`, `packages/cli/src/cli-main.ts:2277-2350`, `packages/cli/src/workflow-run-store-command.ts:24-104`. Answering a wait step: `packages/cli/src/workflow-resume-claim.ts:165-214`, `packages/cli/src/cli-main.ts:5452-5453`, `packages/cli/src/cli-main.ts:5483-5490`. Input parsing: `packages/cli/src/cli-main.ts:9654-9660`. The one provider and the tools: `packages/cli/src/cli-main.ts:7913-7932`, `packages/cli/src/cli-main.ts:5397-5410`, `packages/core/src/project-capabilities.ts:7-23`. Store selection: `packages/cli/src/run-stores.ts:22-25`, `packages/cli/src/delegated-work-artifact-store.ts:29-31`. The server message: `packages/cli/src/omega-server-unreachable.ts:24-26`.
+The commands: `packages/cli/src/cli-main.ts:2196-2242`, `packages/cli/src/cli-main.ts:2280-2353`, `packages/cli/src/workflow-run-store-command.ts:24-104`. Answering a wait step: `packages/cli/src/workflow-resume-claim.ts:165-214`, `packages/cli/src/cli-main.ts:5455-5456`, `packages/cli/src/cli-main.ts:5486-5493`. Input parsing: `packages/cli/src/cli-main.ts:9657-9663`. The one provider and the tools: `packages/cli/src/cli-main.ts:7916-7935`, `packages/cli/src/cli-main.ts:5400-5413`, `packages/core/src/project-capabilities.ts:7-23`. Store selection: `packages/cli/src/run-stores.ts:22-25`, `packages/cli/src/delegated-work-artifact-store.ts:29-31`. The server message: `packages/cli/src/omega-server-unreachable.ts:24-26`.
 
 </details>

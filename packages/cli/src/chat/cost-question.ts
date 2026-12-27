@@ -5,6 +5,7 @@
  */
 import type { ModelProvider } from "@omega/core";
 import { routeBilling } from "../providers/resolve-selection.js";
+import { omegaWrote } from "./request-lines.js";
 import {
   CHAT_GATEWAY_NO_COST_REASON,
   CHAT_LOCAL_REASON,
@@ -29,11 +30,27 @@ const ABOUT_THIS_CHAT =
 const COST_QUESTIONS =
   /\b(?:kostet|gekostet|kosten|wie teuer|co[uû]te|combien|cuesta|cu[aá]nto|custa|quanto|kitna|kitne|kharcha)|стоит|стоимость|сколько|费用|費用|多少钱|料金|いくら|얼마/iu;
 
-/** Whether a message asks what this chat costs or uses. One too many only sends the facts along. */
+/** A sum of money, or a word for it. */
+const MONEY =
+  /[$€£]\s?\d|\b\d+(?:[.,]\d+)?\s?(?:[$€£]|dollars?|bucks|euros?|usd|eur|cents?)|\b(?:dollars?|euros?|bucks|costs?|spend|spending|money|budget|bill|pay)\b/iu;
+/** A bound for it: "no more than", "stop at", "cap". */
+const BOUND =
+  /\b(?:budget|limit|cap|max(?:imum)?|at most|more than|less than|under|below|up to|stop (?:at|when|if|once|after|before))\b/iu;
+const HERE =
+  /\b(?:i|i'm|me|my|we|us|our|you|your|this|here|chat|session|omega|please|is there)\b/iu;
+/** A task for the project: "add a price limit to the form". */
+const TASK =
+  /^\W*(?:please )?(?:add|build|change|create|delete|fix|implement|make (?!sure)|move|refactor|remove|rename|replace|update|use|write)\b/iu;
+
+/** Whether a person wishes to spend no more than so much here: "stop at ten dollars please", "what is my budget?". */
+const wishesLimit = (text: string): boolean =>
+  MONEY.test(text) && BOUND.test(text) && HERE.test(text) && !TASK.test(text);
+
+/** Whether a message asks what this chat costs or uses, or wishes a limit for it. One too many only sends the facts along. */
 function asksAboutCost(message: string): boolean {
   const text = message.trim();
   if (text.length > LONGEST_QUESTION) return false;
-  if (COST_QUESTIONS.test(text)) return true;
+  if (COST_QUESTIONS.test(text) || wishesLimit(text)) return true;
   if (
     text.length <= SHORT_QUESTION &&
     COST_ALONE.test(text) &&
@@ -46,11 +63,19 @@ function asksAboutCost(message: string): boolean {
 export interface ChatCostFacts {
   readonly cost: Pick<
     ChatSessionCost,
-    "inputTokens" | "outputTokens" | "usd" | "priced" | "unpricedTurns" | "unpricedReasons"
+    | "inputTokens"
+    | "outputTokens"
+    | "usd"
+    | "priced"
+    | "unpricedTurns"
+    | "unpricedReasons"
+    | "voiceNotCounted"
   >;
   readonly model: string;
   /** The route the active provider declares; it says who is billed before a first answer has been counted. */
   readonly route?: ModelProvider["route"];
+  /** The cost limit of the chat in US dollars; undefined without one. */
+  readonly limitUsd?: number | undefined;
 }
 
 /** The note for the turn that answers `message`, or undefined when it does not ask about money or use. */
@@ -61,14 +86,19 @@ export function costFactsForQuestion(message: string, facts: ChatCostFacts): str
     cost.inputTokens + cost.outputTokens > 0
       ? `${count(cost.inputTokens)} tokens in and ${count(cost.outputTokens)} tokens out so far, without the answer you are writing.`
       : "nothing counted yet.";
-  return [
-    "# What this chat costs",
-    "If the person asks what Omega, this chat or its model costs or uses, answer with these facts in a sentence or two, and say " +
-      "that `/cost` shows them at any time. For a question about another price they mean nothing.",
-    `- Used: ${used} Model now: ${facts.model}.`,
-    `- Cost so far: ${soFar(cost)}`,
-    `- Who pays from here on: ${payer(facts.route)}`,
-  ].join("\n");
+  // All of it is Omega's own: a line that nobody knows counts as something of the person's that was read (request-lines.ts).
+  return omegaWrote(
+    [
+      "# What this chat costs",
+      "If the person asks what Omega, this chat or its model costs or uses, answer with these facts in a sentence or two, and say " +
+        "that `/cost` shows them at any time. For a question about another price they mean nothing.",
+      `- Used: ${used} Model now: ${facts.model}.`,
+      `- Cost so far: ${soFar(cost)}`,
+      `- Who pays from here on: ${payer(facts.route)}`,
+      `- Cost limit: ${facts.limitUsd === undefined ? "none" : `$${facts.limitUsd}`}. The person sets one for this chat by typing \`/budget 10\` for $10; you cannot. \`/budget\` alone shows what is left.`,
+      "- If they want to spend no more than some amount, tell them to type that command with the amount in dollars. Do not promise to stop by yourself: only the limit stops the chat.",
+    ].join("\n"),
+  );
 }
 
 /** The sum of the answers with a price, and why the others have none. They can be of a model or a sign-in used before. */
@@ -80,7 +110,11 @@ function soFar(cost: ChatCostFacts["cost"]): string {
     answers === 0
       ? ""
       : ` ${answers} more ${answers === 1 ? "answer has" : "answers have"} no sum: ${without.join(", ")}.`;
-  return `${dollars(cost.usd)}, by the price of each model.${rest}`;
+  const voice =
+    cost.voiceNotCounted === true
+      ? " The replies that were read aloud are not in it: nobody knows what that voice costs."
+      : "";
+  return `${dollars(cost.usd)}, by the price of each model.${rest}${voice}`;
 }
 
 function withoutPrice(reason: string): string {

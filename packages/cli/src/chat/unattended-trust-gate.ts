@@ -170,16 +170,21 @@ export function reducedForgeApprovalRequirement(
       : undefined;
 }
 
-/** The first requirement that asks wins; `undefined` entries are skipped. */
+/** What the gate is told when only a rule of `tools.deny` or `tools.ask` brings a call to it: without the rule it would have run (tool-rules-in-force.ts). */
+export const RULE_NAMES_CALL = "A rule of tools.deny or tools.ask names this call.";
+
+/** The first requirement that asks wins; `undefined` entries are skipped. {@link RULE_NAMES_CALL} is the reason only where there is no other one. */
 export function firstApprovalRequirement(
   ...requirements: readonly (((tool: ToolDefinition | undefined, call: ToolCall) => string | undefined) | undefined)[]
 ): (tool: ToolDefinition | undefined, call: ToolCall) => string | undefined {
   return (tool, call) => {
+    let onlyARule: string | undefined;
     for (const requirement of requirements) {
       const reason = requirement?.(tool, call);
-      if (reason !== undefined) return reason;
+      if (reason === RULE_NAMES_CALL) onlyARule = reason;
+      else if (reason !== undefined) return reason;
     }
-    return undefined;
+    return onlyARule;
   };
 }
 
@@ -207,10 +212,13 @@ export function reducedTrustSessionNotice(input: {
  * `fullAccess`: the session starts in full access. `nobodyCanAnswer`: why nobody can answer this session (a pipe, a
  * one-shot prompt), so the run stops at the first command or network tool (reduced-run-stop.ts).
  */
-export function chatReducedTrustNotice(input: { readonly workspaceRoot: string; readonly env?: NodeJS.ProcessEnv; readonly fullAccess?: boolean; readonly nobodyCanAnswer?: string | undefined }): string {
-  return directoryTrustAllowsRelaxations(input)
-    ? ""
-    : reducedTrustSessionNotice({ surface: "omega chat", directory: input.workspaceRoot, outcome: input.fullAccess === true ? "full-access" : input.nobodyCanAnswer !== undefined ? "stop" : "ask" });
+export function chatReducedTrustNotice(input: { readonly workspaceRoot: string; readonly env?: NodeJS.ProcessEnv; readonly fullAccess?: boolean; readonly nobodyCanAnswer?: string | undefined; readonly answerOnly?: boolean }): string {
+  if (directoryTrustAllowsRelaxations(input)) return "";
+  if (input.answerOnly === true && input.fullAccess !== true && input.nobodyCanAnswer !== undefined)
+    return "This folder is not trusted yet, so Omega stops where it would run a command. To trust it, type: omega\n";
+  const outcome = input.fullAccess === true ? "full-access" : input.nobodyCanAnswer !== undefined ? "stop" : "ask";
+  const ownLines = outcome === "full-access" ? "" : " Lines you start with ! do not wait for this: they have checks of their own.";
+  return `${reducedTrustSessionNotice({ surface: "omega chat", directory: input.workspaceRoot, outcome }).trimEnd()}${ownLines}\n`;
 }
 
 /** The session line's clause for each outcome ({@link reducedTrustSessionNotice}). */

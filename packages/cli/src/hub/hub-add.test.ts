@@ -104,7 +104,7 @@ describe("omega hub add", () => {
     const fetchTar = vi.fn(async () => new Response(new Uint8Array(tar))) as unknown as typeof fetch;
     const { io, text } = captureIo({ cwd: hub.work, fetch: fetchTar });
     expect(await hubCommand(["add", "remote-agent", "--from", "github:future-agi/omega@v1.0.0"], io)).toBe(0);
-    expect(fetchTar).toHaveBeenCalledWith("https://codeload.github.com/future-agi/omega/tar.gz/v1.0.0");
+    expect(fetchTar).toHaveBeenCalledWith("https://codeload.github.com/future-agi/omega/tar.gz/refs/tags/v1.0.0");
     const lock = JSON.parse(readFileSync(path.join(hub.work, ".omega", "hub.lock.json"), "utf8"));
     expect(lock.entries["remote-agent"]).toMatchObject({ source: "github:future-agi/omega@v1.0.0", commit: "e".repeat(40) });
     expect(text()).toContain("Copied 6 files of remote-agent");

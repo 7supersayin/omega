@@ -290,7 +290,7 @@ export function applyTuiEvent(state: TuiAppState, event: TuiEvent): TuiAppState 
       return { ...state, onboarding: event.show };
     case "localEcho": {
       const flushed = flushToolRun(state);
-      return { ...state, toolRun: [], messages: [...flushed.messages, { id: nextId("u"), role: "user", text: withShortKeys(event.text), ...(event.steered === true ? { steered: true as const } : {}) }] };
+      return { ...state, toolRun: [], messages: [...flushed.messages, { id: nextId("u"), role: "user", text: withShortKeys(event.text), at: Date.now(), ...(event.steered === true ? { steered: true as const } : {}) }] };
     }
     case "system": {
       const flushed = flushToolRun(state);

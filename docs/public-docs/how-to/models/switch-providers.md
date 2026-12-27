@@ -103,7 +103,7 @@ AGENT_MODEL=google:gemini-3.5-flash node --import tsx examples/docs/how-to/model
 
 <details><summary>Source</summary>
 
-`runAgent` builds the provider from a model string with a colon when no `providers` are given: `packages/core/src/framework.ts:2989-2995`. The prefixes and their key variables: `packages/core/src/models.ts:6972-6982`, `packages/core/src/models.ts:7201-7202`. A missing price refuses the call: `packages/core/src/spend-budget.ts:1068-1076`. Built-in prices: `packages/core/src/spend-budget.ts:110-128`.
+`runAgent` builds the provider from a model string with a colon when no `providers` are given: `packages/core/src/framework.ts:2989-2995`. The prefixes and their key variables: `packages/core/src/models.ts:6972-6982`, `packages/core/src/models.ts:7201-7202`. A missing price refuses the call: `packages/core/src/spend-budget.ts:1069-1077`. Built-in prices: `packages/core/src/spend-budget.ts:110-128`.
 
 </details>
 

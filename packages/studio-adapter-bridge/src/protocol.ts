@@ -998,9 +998,17 @@ export type BridgeFrame =
   | { readonly kind: "final"; readonly output: JsonValue; readonly save?: JsonValue; readonly threadId?: string }
   /** A kept stateless run's thread id (`onCompletion: "keep"`), the first frame of the run. */
   | { readonly kind: "thread"; readonly threadId: string }
-  | { readonly kind: "checkpoint"; readonly checkpointId: string; readonly next: readonly string[] }
+  | { readonly kind: "checkpoint"; readonly checkpointId: string; readonly next: readonly string[]; readonly messages?: BridgeCheckpointMessages }
   | { readonly kind: "cancelled" }
   | { readonly kind: "error"; readonly message: string; readonly code: string | null; readonly threadId?: string };
+
+/** Where the `messages` of a checkpoint's state end: how many it holds, and the newest one's id. Never a message. */
+export interface BridgeCheckpointMessages {
+  readonly count: number;
+  readonly newest: string;
+  /** `false`: an edit there cannot go on, because a step after it is a graph of its own. Absent otherwise. */
+  readonly edit?: false;
+}
 
 /** The LangGraph stream modes a `native` frame carries. */
 export type BridgeNativeMode = "values" | "updates" | "messages" | "custom" | "debug";
@@ -1443,7 +1451,9 @@ function parseFrameBody(kind: string, data: unknown): BridgeFrame | undefined {
       return { kind: "final", output: jsonOf(field(body, "output")), ...save };
     }
     case "checkpoint": {
-      if (body === undefined || Object.keys(body).sort().join() !== "checkpointId,next") return fail("is not exactly a checkpoint id and next nodes");
+      if (body === undefined || !["checkpointId,next", "checkpointId,messages,next"].includes(Object.keys(body).sort().join())) {
+        return fail("is not exactly a checkpoint id and next nodes");
+      }
       const id = field(body, "checkpointId");
       const next = field(body, "next");
       if (typeof id !== "string" || !/^[A-Za-z0-9._:-]{1,200}$/.test(id)) return fail("has no SDK checkpoint id");
@@ -1451,7 +1461,15 @@ function parseFrameBody(kind: string, data: unknown): BridgeFrame | undefined {
       if (!Array.isArray(next) || !next.every((node) => typeof node === "string" && /^[^\p{Cc}]{1,200}$/u.test(node))) {
         return fail("names next nodes that are not bounded printable text");
       }
-      return { kind: "checkpoint", checkpointId: id, next: [...next] as string[] };
+      if (!Object.hasOwn(body, "messages")) return { kind: "checkpoint", checkpointId: id, next: [...next] as string[] };
+      const messages = field(body, "messages");
+      const count = isPlainObject(messages) ? field(messages, "count") : undefined;
+      const newest = isPlainObject(messages) ? field(messages, "newest") : undefined;
+      const fixed = isPlainObject(messages) && Object.hasOwn(messages, "edit");
+      if (!isPlainObject(messages) || Object.keys(messages).sort().join() !== (fixed ? "count,edit,newest" : "count,newest")
+        || (fixed && field(messages, "edit") !== false) || !Number.isSafeInteger(count) || (count as number) < 1
+        || typeof newest !== "string" || !/^[^\p{Cc}]{1,200}$/u.test(newest)) return fail("does not say where its messages end");
+      return { kind: "checkpoint", checkpointId: id, next: [...next] as string[], messages: { count: count as number, newest, ...(fixed ? { edit: false as const } : {}) } };
     }
     case "error": {
       const message = body === undefined ? undefined : field(body, "message");

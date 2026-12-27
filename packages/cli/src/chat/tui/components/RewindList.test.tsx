@@ -4,6 +4,7 @@ import type { RewindFiles, RewindPoint } from "../../rewind-list.js";
 import { CONSENT_SHORTCUT_ARM_MS } from "../consent-gesture.js";
 import { defaultTuiTheme } from "../theme.js";
 import { RewindList } from "./RewindList.js";
+import { rowsInFrame } from "./list-frame.test-helper.js";
 
 const DOWN = "\u001b[B";
 const UP = "\u001b[A";
@@ -55,7 +56,7 @@ async function open(points = POINTS, { rows = 40, columns = 120, wait = READABLE
       await pause(key === ENTER ? READABLE_MS : 30);
     }
   };
-  const lines = () => (screen.lastFrame() ?? "").split("\n").map((line) => line.trimEnd());
+  const lines = () => rowsInFrame(screen.lastFrame());
   return {
     screen,
     onChoose,
@@ -71,13 +72,11 @@ describe("the list behind /rewind", () => {
     const { lines } = await open();
     expect(lines()).toEqual([
       "",
-      "  Go back to before which message?",
-      "",
-      "  ❯ and the docs",
-      "    fix the login page  changed login.js, new.js",
-      "    what is this?",
-      "",
-      "  Enter chooses · Esc back",
+      "Go back to before which message?",
+      "❯ and the docs",
+      "fix the login page  changed login.js, new.js",
+      "what is this?",
+      "Up and Down choose · Enter chooses · Esc back",
     ]);
   });
 
@@ -86,15 +85,13 @@ describe("the list behind /rewind", () => {
     await press(DOWN, ENTER);
     expect(lines()).toEqual([
       "",
-      '  Go back to before "fix the login page"?',
-      "  cart.js stays as it is: you or a command changed it since.",
-      "  What npm install did is not taken back.",
-      "",
-      "  ❯ Chat and files  login.js as it was, new.js goes away",
-      "    Only the chat   the files stay as they are",
-      "    Not now",
-      "",
-      "  Enter chooses · Esc back",
+      'Go back to before "fix the login page"?',
+      "cart.js stays as it is: you or a command changed it since.",
+      "What npm install did is not taken back.",
+      "❯ Chat and files  login.js as it was, new.js goes away",
+      "Only the chat   the files stay as they are",
+      "Not now",
+      "Up and Down choose · Enter chooses · Esc back",
     ]);
     expect(onChoose).not.toHaveBeenCalled();
     await pause(LET_GO_MS);
@@ -116,14 +113,14 @@ describe("the list behind /rewind", () => {
     const { press, lines } = await open();
     await press(ENTER);
     expect(lines().join("\n")).not.toContain("Chat and files");
-    expect(lines()).toContain("  ❯ Only the chat   the files stay as they are");
+    expect(lines()).toContain("❯ Only the chat   the files stay as they are");
   });
 
   it("goes back one step with each Esc", async () => {
     const { onCancel, press, marked } = await open();
     await press(DOWN, ENTER, ESC);
     await pause(80);
-    expect(marked()).toEqual(["  ❯ fix the login page  changed login.js, new.js"]);
+    expect(marked()).toEqual(["❯ fix the login page  changed login.js, new.js"]);
     expect(onCancel).not.toHaveBeenCalled();
     await press(ESC);
     await pause(80);
@@ -134,7 +131,7 @@ describe("the list behind /rewind", () => {
     const early = await open(POINTS, { wait: 20 });
     early.screen.stdin.write(ENTER);
     await pause(60);
-    expect(early.lines()[1]).toBe("  Go back to before which message?");
+    expect(early.lines()[1]).toBe("Go back to before which message?");
     // The first of two opens the question, the second answers nothing, however long the key is held.
     const { onChoose, press, lines, screen } = await open();
     await press(DOWN);
@@ -143,9 +140,9 @@ describe("the list behind /rewind", () => {
       await pause(60);
       screen.stdin.write(ENTER);
     }
-    expect(lines()[1]).toBe('  Go back to before "fix the login page"?');
+    expect(lines()[1]).toBe('Go back to before "fix the login page"?');
     expect(onChoose).not.toHaveBeenCalled();
-    expect(lines().at(-1)).toBe("  That was too early: press Enter again · Esc back");
+    expect(lines().at(-1)).toBe("That was too early: press Enter again · Esc back");
     await pause(LET_GO_MS);
     await press(ENTER);
     expect(onChoose).toHaveBeenCalledTimes(1);
@@ -154,7 +151,7 @@ describe("the list behind /rewind", () => {
   it("types nothing into the list", async () => {
     const { onChoose, onCancel, press, marked } = await open();
     await press("2", "hello\r");
-    expect(marked()).toEqual(["  ❯ and the docs"]);
+    expect(marked()).toEqual(["❯ and the docs"]);
     expect(onChoose).not.toHaveBeenCalled();
     expect(onCancel).not.toHaveBeenCalled();
   });
@@ -168,11 +165,13 @@ describe("the list behind /rewind", () => {
         "d.js",
       ]),
     );
-    const { press, lines, marked } = await open(many, { rows: 24, columns: 80 });
-    expect(lines().length).toBeLessThanOrEqual(24 - 5);
+    const { press, lines, marked, screen } = await open(many, { rows: 24, columns: 80 });
+    // With the empty rows, which `lines` leaves out.
+    const height = (): number => (screen.lastFrame() ?? "").split("\n").length;
+    expect(height()).toBeLessThanOrEqual(24 - 5);
     for (let at = 0; at < 25; at += 1) await press(DOWN);
     expect(marked()[0]).toContain("message number 15 ");
     expect(lines().every((line) => line.length <= 80)).toBe(true);
-    expect(lines().length).toBeLessThanOrEqual(24 - 5);
+    expect(height()).toBeLessThanOrEqual(24 - 5);
   });
 });

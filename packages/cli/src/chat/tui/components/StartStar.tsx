@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Box, type DOMElement, Text, Transform, useInput, useStdout } from "ink";
 import { prepareRows } from "../ink-rows.js";
 import { subscribeMotion } from "../motion.js";
@@ -19,8 +19,9 @@ import { STAR_DRAWING } from "../start-star-data.js";
  * - `moves`: the dust falls in and becomes the star, then the spark runs round it.
  * - `rests`: the star at rest.
  * - `printed`: the same, for the scrollback, where it has to be there at once.
+ * - `away`: a question needs its rows. Its place stays dark, so that no word beside it moves.
  */
-export type StarPhase = "comes" | "waits" | "moves" | "rests" | "printed";
+export type StarPhase = "comes" | "waits" | "moves" | "rests" | "printed" | "away";
 
 export interface StartStarProps {
   readonly look: StartLook;
@@ -31,6 +32,10 @@ export interface StartStarProps {
   readonly wordRows: number;
   /** Rows of words that come a moment later, below the others: those stay where they are, as long as there is room. */
   readonly laterRows?: number;
+  /** The words begin beside the first row of the star; else they stand at its middle. */
+  readonly isAtTop?: boolean;
+  /** Free columns between the star and the words. */
+  readonly gap?: number;
   /** Called when the motion is over: by itself, for a key, or because the terminal is too slow. */
   readonly onRest?: () => void;
 }
@@ -50,6 +55,30 @@ const shared: { key: string; star: Star | undefined; seconds: number; isStill: b
 /** What Ink has written of it: the first screen loads the chat only when the star is out. */
 const onScreen: { star: "none" | "comes" | "stands" } = { star: "none" };
 export const starOnScreen = (): typeof onScreen.star => onScreen.star;
+
+/** The rows of the star itself; below them there are only a few points of the sky. */
+const BODY_ROWS: Readonly<Record<StarSize, number>> = { large: 19, small: 12 };
+/** The place of the star that is drawn now. */
+const drawnAt: { box: DOMElement | null; size: StarSize } = { box: null, size: "small" };
+const [DISPLAY_FLEX, DISPLAY_NONE] = [0, 1];
+
+/**
+ * A star of which the window shows only a part is not drawn: a list over the message box can take its rows. Its place stays as it is.
+ * `roomBelow` says how many rows the window has from the first row of the star on. Asked in every layout, before the picture is painted.
+ * True when it is there again and has to be laid out.
+ */
+export function drawWholeStarOnly(roomBelow: (box: DOMElement) => number): boolean {
+  const { box, size } = drawnAt;
+  if (box?.yogaNode === undefined) return false;
+  const wanted = roomBelow(box) >= BODY_ROWS[size] ? DISPLAY_FLEX : DISPLAY_NONE;
+  let isBack = false;
+  for (const { yogaNode } of box.childNodes) {
+    if (yogaNode === undefined || yogaNode.getDisplay() === wanted) continue;
+    yogaNode.setDisplay(wanted);
+    isBack ||= wanted === DISPLAY_FLEX;
+  }
+  return isBack;
+}
 
 /** Whether the star of this start rests already, also when it was the first screen that a key was pressed on. */
 export const starIsStill = (): boolean => shared.isStill;
@@ -94,6 +123,8 @@ export function StartStar({
   words,
   wordRows,
   laterRows = 0,
+  isAtTop = false,
+  gap = STAR_GAP,
   onRest,
 }: StartStarProps) {
   const { stdout } = useStdout();
@@ -110,8 +141,21 @@ export function StartStar({
       : { key, at: -1, rows: DARK[size] },
   );
   // In another size, or on another ground, no frame holds a row of the star before.
+  useLayoutEffect(() => {
+    Object.assign(drawnAt, { box: place.current, size });
+    return () => {
+      if (drawnAt.box === place.current) drawnAt.box = null;
+    };
+  }, [size]);
+  const isDark = phase === "comes" || phase === "away";
   const rows =
-    drawn.key === key ? drawn.rows : phase === "comes" ? DARK[size] : rowsAt(look, size, seconds);
+    phase === "away"
+      ? DARK[size]
+      : drawn.key === key
+        ? drawn.rows
+        : isDark
+          ? DARK[size]
+          : rowsAt(look, size, seconds);
   const shown = useRef(drawn);
   const draw = useCallback(
     (at: number) => {
@@ -126,8 +170,10 @@ export function StartStar({
     [key],
   );
   useEffect(() => {
-    if (phase !== "comes") draw(isStill ? STAR_RESTS_AT : shared.seconds);
-  }, [draw, isStill, phase]);
+    // Kept, so that the words beside it stay as they are while a question needs its rows.
+    if (isStill) shared.seconds = STAR_RESTS_AT;
+    if (!isDark) draw(shared.seconds);
+  }, [draw, isStill, isDark]);
 
   const rest = useCallback(() => {
     shared.isStill = true;
@@ -136,7 +182,7 @@ export function StartStar({
   }, [onRest]);
   // Whoever types wants to work: at the first key everything stands still. So it does when the window changes its size: the terminal folds
   // what stands there, and what is printed once is folded once.
-  useInput(rest, { isActive: !isStill });
+  useInput(rest, { isActive: !isStill && phase !== "away" });
   useEffect(() => {
     if (isStill || stdout === undefined) return;
     stdout.on("resize", rest);
@@ -171,26 +217,38 @@ export function StartStar({
         ref={place}
         width={cells.columns}
         height={cells.rows}
+        flexDirection="column"
         flexShrink={0}
-        marginRight={STAR_GAP}
+        marginRight={gap}
       >
-        <Transform
-          transform={(_, index) => {
-            onScreen.star = rows === DARK[size] ? "comes" : "stands";
-            return rows[index] ?? "";
-          }}
-        >
-          <Text wrap="truncate-end">{DARK[size].join("\n")}</Text>
-        </Transform>
+        {/* A text for each row: of one that the window has cut at its top Ink counts the rows from the first that is seen. */}
+        {rows.map((row, index) => (
+          <Transform
+            key={index}
+            transform={() => {
+              onScreen.star = rows === DARK[size] ? "comes" : "stands";
+              return row;
+            }}
+          >
+            <Text wrap="truncate-end">{DARK[size][index]}</Text>
+          </Transform>
+        ))}
       </Box>
       <Box
         flexDirection="column"
         flexGrow={1}
         flexShrink={1}
-        marginTop={Math.max(
-          0,
-          Math.min(Math.floor((cells.rows - wordRows) / 2), cells.rows - wordRows - laterRows),
-        )}
+        marginTop={
+          isAtTop
+            ? 0
+            : Math.max(
+                0,
+                Math.min(
+                  Math.floor((cells.rows - wordRows) / 2),
+                  cells.rows - wordRows - laterRows,
+                ),
+              )
+        }
       >
         {words(seconds)}
       </Box>

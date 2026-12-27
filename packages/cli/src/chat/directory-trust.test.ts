@@ -130,7 +130,7 @@ describe("integrity — hash chain, fail-closed, atomic 0600", () => {
   });
 
   it("a store directory an older build left 0755 loses its group/other bits on the next write", () => {
-    const env = makeEnv();
+    const env = { OMEGA_HOME: path.join(makeEnv()["OMEGA_HOME"]!, ".omega") };
     const storeDir = path.dirname(directoryTrustStorePath(env));
     mkdirSync(storeDir, { recursive: true, mode: 0o755 });
     chmodSync(storeDir, 0o755);

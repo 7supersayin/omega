@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatApp } from "./App.js";
 import { createTrackedInkRenderer } from "./ink-test-renderer.test-helper.js";
 import { createLiveTuiController } from "./live-controller.js";
+import { messageBoxText } from "./message-box.test-helper.js";
 import type { ChatTuiController, TuiStatus } from "./types.js";
 
 /**
@@ -150,12 +151,12 @@ describe("a chat on an address that was saved without a model", () => {
     expect(frame()).toContain("asks first");
     expect(frame()).toContain("has not answered yet");
     for (const letter of "hello there") stdin.write(letter);
-    await sees("❯ hello there");
+    await sees("hello there");
     stdin.write("\r");
     await sees("Your message is kept");
     await sees("Which model does this server have?");
     stdin.write("stub-large");
-    await sees("❯ stub-large");
+    await sees(/^ *stub-large▏/mu);
     stdin.write("\r");
     await sees("All fine.");
     expect(asked).toEqual([expect.stringMatching(/^stub-large: .*hello there/u)]);
@@ -168,23 +169,24 @@ describe("a chat on an address that was saved without a model", () => {
 
   it("a name with a slip leads to the models that the server has, and is never saved", async () => {
     hangs = true;
-    const { stdin, sees } = open("--backend", "own");
+    const { stdin, sees, frame } = open("--backend", "own");
     await sees("Which model does this server have?");
     stdin.write("stub-lrage");
-    await sees("❯ stub-lrage");
+    await sees(/^ *stub-lrage▏/mu);
     hangs = false;
     has = ["stub-large", "stub-small"];
     stdin.write("\r");
-    await sees("main · stub-lrage");
+    await sees(/ stub-lrage *$/mu);
     stdin.write("hello there");
-    await sees("❯ hello there");
+    await sees("hello there");
     stdin.write("\r");
     await sees("own does not have stub-lrage");
     await sees(/❯ stub-large/u);
     await new Promise((done) => setTimeout(done, 1_200)); // an Enter right after a list opened is not taken
     stdin.write("\r");
-    await sees("main · stub-large");
-    await sees("❯ hello there"); // the message is back in the box
+    await sees(/ stub-large *$/mu);
+    await vi.waitFor(() => expect(messageBoxText(frame())).toBe("hello there"), 5_000); // the message is back in the box
+    await new Promise((done) => setTimeout(done, 1_200)); // nor is one right after a message came back
     stdin.write("\r");
     await sees("All fine.");
     expect(asked).toEqual([expect.stringMatching(/^stub-large: .*hello there/u)]);
@@ -196,7 +198,7 @@ describe("a chat on an address that was saved without a model", () => {
     const { stdin, sees } = open("--backend", "own");
     await sees("Which model does this server have?");
     stdin.write("hello there");
-    await sees("❯ hello there");
+    await sees("hello there");
     stdin.write("\r");
     await sees("Your message is kept");
     await sees("Which model does this server have?");
@@ -211,7 +213,7 @@ describe("a chat on an address that was saved without a model", () => {
     const { stdin, sees } = open("--backend", "own");
     await sees("does not say which models it has");
     stdin.write("/");
-    await sees(/❯ model +Choose the AI model/u);
+    await sees(/❯ \/model +Choose the AI model/u);
     stdin.write("\r");
     await sees("Which model does this server have?");
     stdin.write("\u001b");

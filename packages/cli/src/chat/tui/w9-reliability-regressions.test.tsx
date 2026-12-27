@@ -81,6 +81,17 @@ describe("1. stateful streaming terminal-escape sanitizer", () => {
     expect(out).toContain("Hello RED SAFE\nNEXTOVERWRITE");
   });
 
+  it("leaves a row of JSON as the model wrote it when it comes in one piece, and still hides what its field says is secret", () => {
+    for (const piece of ['{"id": 1, "tags": ["a", "b"]}\n', "[1, 2]\n", "\n  [ ]", '{\n  "id": 1\n}\n']) {
+      const sanitizer = createStreamTerminalSanitizer();
+      expect(sanitizer.push(piece) + sanitizer.push("[3, 4]\n") + sanitizer.flush()).toBe(`${piece}[3, 4]\n`);
+    }
+    const sanitizer = createStreamTerminalSanitizer();
+    const out = sanitizer.push('{"id": 1, "password": "Fixture7Value9Shaped3Body5"}\n') + sanitizer.push("next") + sanitizer.flush();
+    expect(out).not.toContain("Fixture7");
+    expect(out.endsWith("}\nnext"), out).toBe(true);
+  });
+
   it("wires stateful buffering through safeTuiHandlers and flushes/resets cleanly on boundaries", () => {
     const deltas: string[] = [];
     const messages: string[] = [];
@@ -227,7 +238,7 @@ describe("2. CommonMark nested code fences", () => {
     ].join("\n");
     const inst = render(<Markdown theme={resolveTuiTheme("color")} text={doc} columns={80} />);
     const frame = inst.lastFrame() ?? "";
-    expect(frame.split("\n").map((line) => line.trimEnd())).toEqual(["```bash", "echo STILL_INSIDE_TILDE_FENCE", "```"]);
+    expect(frame.split("\n").map((line) => line.trimEnd())).toEqual([expect.stringMatching(/^▄{80,}$/u), "```bash", "echo STILL_INSIDE_TILDE_FENCE", "```", expect.stringMatching(/^▀{80,}$/u)]);
   });
 
   it("unwraps whole-message ````markdown wrappers while keeping balanced inner fences intact", () => {

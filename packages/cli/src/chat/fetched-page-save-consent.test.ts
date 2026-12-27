@@ -101,6 +101,15 @@ describe("a fetched page that Omega keeps for itself", () => {
     expect(keeps({ profile: profile({ deny: ["file_write"] }) })).toBe(false);
     expect(keeps({ profile: profile() })).toBe(true);
   });
+
+  it("with nobody there it is kept beside a person's own rule about edits, as before, and not beside the company's", () => {
+    const own = profile({ deny: ["Edit"] });
+    expect(keeps({ profile: own, personIsThere: false, mode: "full-access" })).toBe(true);
+    expect(keeps({ profile: own })).toBe(false);
+    expect(keeps({ profile: { ...own, source: "managed" } })).toBe(false);
+    adminFile(JSON.stringify({ tools: { deny: ["Edit"] } }));
+    expect(keeps()).toBe(false);
+  });
 });
 
 describe("the folder of such a page", () => {

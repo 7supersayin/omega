@@ -215,7 +215,7 @@ export class OllamaChatProvider implements ModelProvider {
         const token = this.options.token !== undefined ? await this.options.token() : this.options.apiKey;
         const headers = mergeHeaders({ "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, this.options.defaultHeaders);
         const lookup = modelCall(this.fetchImpl, undefined, { ...(this.options.timeoutMs !== undefined ? { timeoutMs: this.options.timeoutMs } : {}) }, DEFAULT_MODEL_REQUEST_TIMEOUT_MS);
-        const res = await lookup.fetch(`${this.baseUrl().replace(/\/+$/, "")}/api/show`, {
+        const res = await lookup.fetch(`${withoutTrailingSlashes(this.baseUrl())}/api/show`, {
           method: "POST", headers, body: JSON.stringify({ model: this.options.model }), ...(lookup.signal !== undefined ? { signal: lookup.signal } : {})
         });
         if (!res.ok) return undefined;
@@ -326,7 +326,7 @@ export class OllamaChatProvider implements ModelProvider {
       { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
       this.options.defaultHeaders
     );
-    const response = await call.fetch(`${this.baseUrl().replace(/\/+$/, "")}/api/chat`, {
+    const response = await call.fetch(`${withoutTrailingSlashes(this.baseUrl())}/api/chat`, {
       method: "POST",
       headers,
       body: JSON.stringify(body),
@@ -459,3 +459,4 @@ import { refuseProviderFileReference } from "./provider-file-reference.js";
 import { ownField } from "./own-fields.js";
 import { keepModelFetchOnHost } from "./model-no-send.js";
 import { readModelJson, sentHeadersMasked } from "./sent-key-mask.js";
+import { withoutTrailingSlashes } from "./path-segment.js";

@@ -466,7 +466,7 @@ The errors (`packages/core/src/a2a-client.ts:680-694`, `packages/core/src/a2a-cl
 
 <details><summary>Source</summary>
 
-The mount and its public path (`packages/agent-server/src/serve/mounts/a2a.ts:312-316`); the routes (`packages/agent-server/src/serve/mounts/a2a.ts:800`); the card (`packages/agent-server/src/serve/mounts/a2a.ts:898-918`); the method names (`packages/agent-server/src/serve/mounts/a2a.ts:1054-1065`).
+The mount and its public path (`packages/agent-server/src/serve/mounts/a2a.ts:313-317`); the routes (`packages/agent-server/src/serve/mounts/a2a.ts:801`); the card (`packages/agent-server/src/serve/mounts/a2a.ts:900-920`); the method names (`packages/agent-server/src/serve/mounts/a2a.ts:1056-1067`).
 
 </details>
 

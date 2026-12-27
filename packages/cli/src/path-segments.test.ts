@@ -886,7 +886,10 @@ describe("request paths in the source", () => {
       '${origin}/${slashes(page).split("/").map(encodeURIComponent).join("/")}',
     ],
     "chat/share-surface.ts": ["http://127.0.0.1:${port}/s/${token}"],
+    // The address of an editor on this computer (`vscode://file/...`), which a click opens.
+    "chat/tui/editor-links.ts": ["encodeURIComponent(part)"],
     "chat/tui/red-green-shell.ts": ["${base}/${target}"],
+    "chat/written-down.ts": ["encodeURIComponent(truncateText"], // the title of a new issue, a value behind `title=`
     "connect/token-error-body.ts": ["encodeURIComponent(value)"],
     "deploy-control-plane-token.ts": ["encodeURIComponent(id)"],
     "deploy-control-plane.ts": [
@@ -912,7 +915,7 @@ describe("request paths in the source", () => {
   /** Unchecked: the public GitHub repository and ref a user passes to `--from`, the package's own Homebrew formula name, and a pinned update version. */
   const FROM_CONFIGURATION: Listed = {
     "hub/hub-source.ts": [
-      "https://codeload.github.com/${github.owner}/${github.repo}/tar.gz/${github.ref}",
+      'https://codeload.github.com/${github.owner}/${github.repo}/tar.gz/${isOmegasVersion(github) ? "refs/tags/" : ""}${github.ref}',
     ],
     "update/homebrew-formula.ts": [
       "https://formulae.brew.sh/api/formula/${trimmed}.json",

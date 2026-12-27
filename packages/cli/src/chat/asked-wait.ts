@@ -21,16 +21,19 @@ const MONTHS =
     " ",
   );
 
+const dayOf = (date: Date): number =>
+  Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
+const clockTime = (date: Date): string =>
+  [date.getHours(), date.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":");
+
 /**
  * The day (none for today) and the time of `at` on the clock of this computer, not earlier than it is. A wait is counted from
  * when it is read, so the same moment can come out a little later the second time: 3 seconds make no other minute.
  */
 function dayAndTime(at: number, now: number): { readonly day?: string; readonly time?: string } {
   const end = new Date(Math.ceil((at - 3_000) / 60_000) * 60_000);
-  const dayOf = (date: Date): number =>
-    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
   const days = dayOf(end) - dayOf(new Date(now));
-  const time = [end.getHours(), end.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":");
+  const time = clockTime(end);
   if (days <= 0) return { time };
   if (days === 1) return { day: "tomorrow", time };
   if (days < 7) return { day: DAYS[end.getDay()]!, time };
@@ -47,6 +50,19 @@ export function untilMoment(at: number, now = Date.now()): string {
 /** `for 2 hours`, and from a day on the moment, which says more: `until Thursday at 16:00`. */
 export const forHowLong = (ms: number, now = Date.now()): string =>
   ms < 86_400_000 ? `for ${waitInWords(ms)}` : untilMoment(now + ms, now);
+
+/** `10:10`: a moment that is now or over, on the clock of this computer. */
+export const onTheClock = (at: number): string => clockTime(new Date(at));
+
+/** For a moment that is over: `since 12:10`, `since yesterday at 12:10`, `since Monday at 12:10`, `since 3 June`. */
+export function sinceMoment(at: number, now = Date.now()): string {
+  const then = new Date(at);
+  const days = dayOf(new Date(now)) - dayOf(then);
+  const time = clockTime(then);
+  if (days <= 0) return `since ${time}`;
+  if (days >= 7) return `since ${then.getDate()} ${MONTHS[then.getMonth()]}`;
+  return `since ${days === 1 ? "yesterday" : DAYS[then.getDay()]} at ${time}`;
+}
 
 /** `at 14:30`, `tomorrow at 09:00`, `on Monday at 09:00`, `on 1 February`. */
 export function atMoment(at: number, now = Date.now()): string {

@@ -4,9 +4,9 @@ import { loadSkillPacks } from "./skills-registry.js";
 import { slashToken, type ChatSlashCommand } from "../chat-slash-registry.js";
 import type { SentinelStatus } from "../chat-sentinel.js";
 import type { ChatConfig, ChatMcpServerConfig } from "./config.js";
-import { addMcpServer, setMcpServerEnabled } from "../mcp-command.js";
+import { addMcpServer, configuredServerNames, removeMcpServers, setMcpServerEnabled } from "../mcp-command.js";
 import { inspectWorkspaceLifecycleHooks, latestLifecycleHookAudit } from "./lifecycle-hooks.js";
-import { parseMcpAddArgs } from "./mcp-add.js";
+import { isSameMcpLine, mcpNameTakenNote, parseMcpAddArgs, unfinishedMcpServer } from "./mcp-add.js";
 import { discoverSkillFileInventory, type ChatSkillFileInventory } from "./file-backed-inventory.js";
 import { isToolOfMcpServer, mcpBridgeToolOutages, mcpServerToolPrefix, type ChatMcpBridgeDiagnostic } from "./mcp-bridge.js";
 import type { McpSmartRoutingPlan } from "./mcp-tool-selection.js";
@@ -351,7 +351,12 @@ export function createCapabilitySlashCommands<Ctx>(
               return;
             }
             try {
-              addMcpServer(parsed.entry, "user", { cwd: input.workspaceRoot, env: input.io.env ?? process.env });
+              const cmdIo = { cwd: input.workspaceRoot, env: input.io.env ?? process.env };
+              const taken = configuredServerNames("user", cmdIo).find((name) => name.toLowerCase() === parsed.entry.name.toLowerCase());
+              const isThere = taken !== undefined && isSameMcpLine(taken, parsed.entry, cmdIo); // a script may add the same line at each start
+              if (taken !== undefined && !isThere && unfinishedMcpServer(taken, new Map(), cmdIo) === undefined) throw new Error(mcpNameTakenNote(taken, cmdIo, "line"));
+              if (taken !== undefined && !isThere) removeMcpServers((old) => old.name === taken, "user", cmdIo);
+              addMcpServer(parsed.entry, "user", cmdIo);
               const receipt = {
                 protocol: "omega-chat-mcp-add/v1",
                 status: "added",
@@ -362,7 +367,7 @@ export function createCapabilitySlashCommands<Ctx>(
               };
               writeOut(input.io, input.json
                 ? `${JSON.stringify(receipt)}\n`
-                : `Added MCP server '${parsed.entry.name}' (user scope, gated). Run 'omega chat' to use its tools.\n`);
+                : `Added MCP server '${parsed.entry.name}' (user scope, gated). Run 'omega chat' to use its tools.\n${parsed.note !== undefined ? `${parsed.note}\n` : ""}`);
             } catch (error) {
               writeOut(input.io, input.json
                 ? `${JSON.stringify({ protocol: "omega-chat-mcp-add/v1", status: "error", error: error instanceof Error ? error.message : String(error) })}\n`
@@ -749,7 +754,7 @@ function formatMcpInventoryAction(
         return [
           server.name,
           mcpAuthStateAfterConnect(mcpServerAuthState(
-            { name: server.name, envKeys: server.config.envKeys, ...(server.config.authTokenEnv !== undefined ? { authTokenEnv: server.config.authTokenEnv } : {}) },
+            { name: server.name, envKeys: server.config.envKeys, ownEnvKeys: mcpOwnEnvKeys(inventoryInput.mcpServers.find(({ name }) => name === server.name)?.env), ...(server.config.authTokenEnv !== undefined ? { authTokenEnv: server.config.authTokenEnv } : {}) },
             env,
             catalog !== undefined ? { auth: catalog.auth, ...(catalog.requiresEnv !== undefined ? { requiresEnv: catalog.requiresEnv } : {}) } : undefined,
             stored
@@ -1899,7 +1904,7 @@ function formatCapabilityArgumentError(token: string, args: string, json: boolea
 }
 
 // Imported last (hoisted) so the lines above keep their numbers.
-import { mcpSignInCommand } from "./mcp-failure-hints.js";
+import { mcpOwnEnvKeys, mcpSignInCommand } from "./mcp-failure-hints.js";
 
 /** The recipe a server's name stands for. A URL entry that names no key states its own sign-in, so no recipe applies. */
 function inventoryRecipe(server: ReturnType<typeof buildMcpInventory>["servers"][number]): ReturnType<typeof connectorByConfiguredName> {

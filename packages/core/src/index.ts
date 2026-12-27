@@ -482,7 +482,7 @@ export * from "./connectors.js";
 export * from "./runs.js";
 export * from "./streaming.js";
 export * from "./sandbox.js"; export { createForbiddenNameTest, isForbiddenNameFamily } from "./forbidden-names.js";
-export * from "./path-containment.js"; export { lookupSpelling, namesShare } from "./disk-paths.js";
+export * from "./path-containment.js"; export { lookupSpelling, namesShare } from "./disk-paths.js"; export { commandTooLongToStart } from "./command-length.js";
 export * from "./sandbox-remote.js";
 export * from "./wsl.js";
 export * from "./sandbox-shell-confinement.js";
@@ -511,7 +511,7 @@ export * from "./agent-run-batch.js";
 export * from "./model-selection.js";
 export * from "./subagent-model.js";
 export { vendorToolChoiceNoneOptions, withToolChoiceNoneRecovery, withVendorToolChoiceNoneRecovery } from "./tool-choice-none-recovery.js";
-export * from "./speech.js";
+export * from "./speech.js"; export { OPENAI_REALTIME_SPEECH_MODEL, type OmegaOpenAIRealtimeSpeechOptions, type OmegaSpeechSocket, type OmegaSpeechSocketFactory } from "./speech-openai-realtime.js";
 export {
   createOmegaSpeechTextSegmenter,
   type OmegaSpeechSegmentationOptions,
@@ -763,7 +763,7 @@ export * from "./anthropic-files.js";
 export { ProviderFileReferenceError, ProviderFileIdNotAllowedError, PROVIDER_FILE_ID_NOT_ALLOWED_CODE, PROVIDER_FILE_ID_NOT_ALLOWED_MESSAGE, findProviderFileReference, assertNoProviderFileReference } from "./provider-file-reference.js";
 export * from "./vertex-credentials.js";
 export * from "./vertex-gemini-stream.js";
-export * from "./vertex-imagen.js";
+export * from "./vertex-imagen.js"; export * from "./vertex-gemini-image.js";
 export * from "./vertex-veo.js";
 export * from "./vertex-tts.js";
 export * from "./vertex-embedder.js";
@@ -1521,6 +1521,7 @@ export {
 } from "./spend-budget.js";
 export { createSocietyRunLimiter, currentSocietyRunLimiter, withoutSocietyRunTurn, type SocietyRunLimiter } from "./society-run-limiter.js";
 // Declared last so the lines above keep their numbers (docs cite them).
+export { runFailureLimit, type OmegaRunFailureLimit } from "./run-failure-limit.js";
 export { DeferredTraceSink, DEFERRED_TRACE_KINDS, type DeferredTraceSinkOptions } from "./deferred-trace-sink.js";
 export {
   createToolRateLimiter,
@@ -1538,3 +1539,5 @@ export {
 export { inModelCallResends } from "./model-call-resends.js";
 // @internal: the tool rules of @omega/cli are compared with every command of a line.
 export { commandsStartedBy, commandsWrittenIn, type CommandsForRules, type CommandToRead } from "./commands-for-rules.js";
+// @internal: how a step ended, for the steps that @omega/cli keeps of its earlier messages.
+export { endOfStep, exitCodeOfStep } from "./context-dropped-digest.js";

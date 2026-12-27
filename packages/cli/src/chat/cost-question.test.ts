@@ -1,6 +1,7 @@
 import type { ModelProvider } from "@omega/core";
 import { describe, expect, it } from "vitest";
 import { costFactsForQuestion, type ChatCostFacts } from "./cost-question.js";
+import { ChatLines } from "./request-lines.js";
 import {
   CHAT_GATEWAY_NO_COST_REASON,
   CHAT_NO_LIST_PRICE_REASON,
@@ -126,6 +127,23 @@ describe("a question about what the chat costs", () => {
   });
 
   it.each([
+    "i do not want to spend more than 5 dollars here",
+    "can you stop when we reach $5?",
+    "set a limit of 5 dollars for this chat",
+    "is there a way to cap the cost?",
+    "what is my budget?",
+    "stop at ten dollars please",
+    "make sure this doesn't cost more than 2 euros",
+  ])("hears a wish for a limit, and says who can set one: %s", (message) => {
+    const facts = costFactsForQuestion(message, { cost: used, model: "m" });
+    expect(facts).toContain("Do not promise to stop by yourself: only the limit stops the chat.");
+  });
+
+  it.each([
+    "add a limit of 5 dollars to the checkout form",
+    "implement a budget with a maximum per user in our app",
+    "stop the server when the tests are through",
+    "limit the list to 5 rows",
     "hello",
     "what does this project do",
     "fix the bug in add.js",
@@ -143,3 +161,16 @@ describe("a question about what the chat costs", () => {
     expect(costFactsForQuestion(message, { cost: used, model: "m" })).toBeUndefined();
   });
 });
+
+it.each(["how much does this chat cost?", "open a page for the budget of our customer"])(
+  "every line of the facts for %s is known as Omega's own, so nothing counts as read",
+  (message) => {
+    const facts = costFactsForQuestion(message, {
+      cost: { inputTokens: 1_200, outputTokens: 30, usd: 0.02, priced: true },
+      model: "m",
+      limitUsd: 5,
+    });
+    expect(facts).toBeDefined();
+    expect(new ChatLines().foreignIn(facts!)).toEqual([]);
+  },
+);

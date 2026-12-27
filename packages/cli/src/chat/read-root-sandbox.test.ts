@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { LocalSandbox } from "@omega/core";
+import { describe, expect, it, vi } from "vitest";
 import { ReadRootSandbox } from "./read-root-sandbox.js";
 
 describe("read-root sandbox", () => {
@@ -52,6 +53,18 @@ describe("read-root sandbox", () => {
     await expect(sandbox.writeFile(extraFile, "mutated")).rejects.toThrow("escapes root");
     await expect(sandbox.deleteFile(extraFile)).rejects.toThrow("escapes root");
     await expect(sandbox.run({ command: process.execPath, args: ["-e", ""], cwd: extraRoot })).rejects.toThrow("escapes root");
+  });
+
+  it("passes on the error of a run that was stopped as it is", async () => {
+    const primaryRoot = await mkdtemp(path.join(os.tmpdir(), "omega-read-roots-"));
+    const sandbox = new ReadRootSandbox({ primaryRoot, getExtraReadDirs: () => [] });
+    const stopped = AbortSignal.abort();
+    const run = vi.spyOn(LocalSandbox.prototype, "run").mockRejectedValue(stopped.reason);
+    try {
+      await expect(sandbox.run({ command: process.execPath, args: ["-e", ""], signal: stopped })).rejects.toBe(stopped.reason);
+    } finally {
+      run.mockRestore();
+    }
   });
 
   it("honors explicit writable repository roots without widening read-only roots", async () => {

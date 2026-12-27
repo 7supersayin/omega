@@ -70,7 +70,7 @@ describe("story: trust short-card", () => {
     expect(frame).toContain("❯ Yes");
     expect(frame).toContain("Not now, allow nothing more");
     expect(lines.every((line) => line.length <= 40)).toBe(true);
-    expect(frame.replace(/\s+/gu, " ")).toContain("They can read and change all your files and use the internet.");
+    expect(frame.replace(/[│\s]+/gu, " ")).toContain("They can read and change all your files and use the internet.");
   });
 
   it("App gives the first-run trust card the 20x40 fullscreen viewport", async () => {
@@ -113,7 +113,9 @@ describe("story: trust short-card", () => {
       rerender(element);
 
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ Yes"));
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Enter chooses · Esc back"), { timeout: 5_000 });
       const frame = lastFrame() ?? "";
+      expect(frame).toContain("❯ Yes");
       expect(frame).toMatch(/do you trust the folder/i);
       expect(frame).toContain("Not now, allow nothing more");
       expect(frame).toContain("Enter chooses · Esc back");
@@ -156,8 +158,8 @@ describe("story: trust short-card", () => {
       await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/do you trust the folder/i));
       stdin.write("stop, run the tests first");
       stdin.write("\r");
-      await vi.waitFor(() => expect((lastFrame() ?? "").replace(/\s+/gu, " ")).toContain(FOLDER_NOT_SAID));
-      expect(lastFrame() ?? "").not.toMatch(/do you trust the folder/i);
+      await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(/do you trust the folder/i));
+      expect((lastFrame() ?? "").replace(/\s+/gu, " ")).not.toContain(FOLDER_NOT_SAID);
       expect(resolveDirectoryTrust({ workspaceRoot: ws, env }).decision).not.toBe("trusted");
       expect(savedDirectoryTrustDecision({ workspaceRoot: ws, env })).toBeUndefined();
     } finally {

@@ -6,8 +6,8 @@
  *
  * It also decides how a busy period ended (done ✓, failed ✗ with the reason, interrupted ■) from what
  * the controller already says: the closing label, and the classified failure copy it posts
- * (`[TUI-TURN-001]`). No controller change is needed, so every controller (live, remote workspace,
- * managed, demo) gets the same treatment.
+ * (`[TUI-TURN-001]`, or the card of the command the label names). No controller change is needed, so
+ * every controller (live, remote workspace, managed, demo) gets the same treatment.
  *
  * Mutable by design and React-free: the App keeps one instance in a ref.
  */
@@ -15,6 +15,8 @@ import type { TuiToolState } from "./types.js";
 import { reasoningStatusPhrase } from "./reasoning-status.js";
 import {
   appendedChars,
+  commandFailureReason,
+  commandOfLabel,
   isStatusNotice,
   parseFailoverNotice,
   turnFailureReason,
@@ -77,6 +79,8 @@ export function createLiveActivityTracker(now: number = Date.now()): LiveActivit
   let outputChars = 0;
   let thinkingSeen = "";
   let failureReason: string | undefined;
+  /** The line says, or will say, that a command failed: what ends next replaces that, however quick it was. */
+  let commandFailed = false;
   let failover: (FailoverNotice & { at: number }) | undefined;
   let reasoningLabel: string | undefined;
   let phaseLabel = "";
@@ -122,7 +126,9 @@ export function createLiveActivityTracker(now: number = Date.now()): LiveActivit
     }
     // Booting the session is not a turn, and a blink-fast command has nothing to report.
     if (/^(?:starting|compacting\b)/iu.test(firstLabel.trim())) return undefined;
-    if (tools === 0 && outputChars === 0 && elapsedMs < SETTLE_REPORT_MIN_MS) return undefined;
+    // A quick command after a failed one is reported, or the failure on screen would look like its own.
+    if (tools === 0 && outputChars === 0 && elapsedMs < SETTLE_REPORT_MIN_MS && !commandFailed)
+      return undefined;
     return { outcome: "done", elapsedMs, tools, outputChars };
   };
 
@@ -151,8 +157,14 @@ export function createLiveActivityTracker(now: number = Date.now()): LiveActivit
         labelSince = at;
         return undefined;
       }
+      // Another command goes on, so the one that failed beside it is not how this period ends.
+      if (patch.busy === true && commandFailed) failureReason = undefined;
       if (patch.busy === false && busy) {
-        return end(at, label);
+        const ended = end(at, label);
+        if (ended !== undefined)
+          commandFailed =
+            ended.outcome === "failed" && (commandFailed || ended.noResult !== undefined);
+        return ended;
       }
       return undefined;
     },
@@ -183,8 +195,14 @@ export function createLiveActivityTracker(now: number = Date.now()): LiveActivit
     message(role, text, at, failed) {
       lastDataAt = at;
       if (role !== "system") return;
-      const reason = failed ?? turnFailureReason(text);
-      if (reason !== undefined && busy) failureReason = reason;
+      // A command can run beside a turn or another command: only the one the line names can fail this period.
+      const command = commandOfLabel(label) ?? commandOfLabel(firstLabel);
+      const ofCommand = command === undefined ? undefined : commandFailureReason(text, command);
+      const reason = ofCommand ?? failed ?? turnFailureReason(text);
+      if (reason !== undefined && busy) {
+        failureReason = reason;
+        commandFailed = ofCommand !== undefined;
+      }
       const switched = parseFailoverNotice(text);
       if (switched !== undefined) {
         failover = { ...switched, at };

@@ -19,7 +19,8 @@ import path from "node:path";
 import { hasFlag, writeOut } from "../chat/utils.js";
 import type { ChatCommandIo } from "../chat/types.js";
 import { behindCount, decideUpdateAction, gitFetch, gitPullFfOnly, hasUpstream, isGitRepo, rebuildCli, repoToplevel, shortSha } from "./git-update.js";
-import { cachedUpdateNotice, persistUpdateCheckState, readUpdateCheckState, START_LOOK_MS, updateCheckDue, type UpdateCheckState } from "./start-notice.js";
+import { cliVersion } from "../cli-version.js";
+import { cachedUpdateNotice, foundFor, installKeyOf, isSkippedVersion, noteNamed, persistUpdateCheckState, readUpdateCheckState, skipVersion, START_LOOK_MS, stateFor, updateCheckDue, wasNamed, type UpdateCheckState } from "./start-notice.js";
 import { checkBundleUpdate, performBundleUpdate, type BundleUpdateOutcome, type BundleUpdatePlan, type BundleUpdateSeams } from "./bundle-update.js";
 import { isNewerVersion, resolveReleaseSource } from "./release-source.js";
 import { readInstallerReleaseSource, withInstallerReleaseSource, type InstallerReleaseSource } from "./installer-release-source.js";
@@ -270,11 +271,21 @@ export async function runUpdateCommand(
     writeOut(io, text);
     return code;
   }
+  if (args[0] === PLAIN_START_FLAG) {
+    const isNpm = process.platform === "win32" && method.kind === "npm-registry" && method.prefix !== undefined;
+    const [text, code] = switchPlainStart(args, env, isNpm ? npmPackageDir(method.prefix, method.packageName) : undefined);
+    writeOut(io, text);
+    return code;
+  }
   const ALLOWED_UPDATE_FLAGS = new Set(["--check", "--yes", "-y", BACKGROUND_REFRESH_FLAG, AUTO_UPDATE_FLAG]);
   const unknownArg = args.find((arg) => !ALLOWED_UPDATE_FLAGS.has(arg));
   if (unknownArg !== undefined) {
-    writeOut(io, `omega update — unknown option: ${unknownArg} (supported: --check, --yes, --daily-check on|off, rollback)\n`);
+    writeOut(io, `omega update — unknown option: ${unknownArg} (supported: --check, --yes, --daily-check on|off, ${process.platform === "win32" ? "--plain on|off, " : ""}rollback)\n`);
     return 2;
+  }
+  if (method.kind !== "git-checkout" && !hasFlag(args, BACKGROUND_REFRESH_FLAG) && !hasFlag(args, AUTO_UPDATE_FLAG)) {
+    const unknown = unknownAutoUpdateSetting(env, readAutoUpdateConfig(env));
+    if (unknown !== undefined) writeOut(io, `omega update — automatic updates are off: ${unknown}.\n`);
   }
   if (method.kind === "npm-registry" || method.kind === "homebrew") {
     const lookup = seams.fetchLatestVersion;
@@ -368,6 +379,13 @@ const NO_RELEASE_SERVER_MESSAGE =
   "  if installed from a local checkout with `./install.sh`, update via `git pull && ./install.sh` (or switch to the GitHub Releases installer: `curl -fsSL https://raw.githubusercontent.com/future-agi/omega/main/scripts/install-remote.sh | sh -s -- --github`).\n" +
   "  or set OMEGA_RELEASE_BASE_URL (or \"releaseBaseUrl\" in ~/.omega/config.json) to your release host's base URL, then re-run.\n";
 
+function writeReleaseChannelWarning(io: ChatCommandIo, source: { readonly channel: string; readonly rejectedChannel?: string }): void {
+  if (source.rejectedChannel === undefined) return;
+  const line = `omega update — invalid release channel ${JSON.stringify(source.rejectedChannel)}; using ${JSON.stringify(source.channel)} instead.\n`;
+  if (isChatOutputTty(io)) writeOut(io, line);
+  else (io.stderr ?? process.stderr).write(line); // a script's stdout stays as it was
+}
+
 /** Was `--yes`/`-y` passed (the confirm gate that lets a bundle update actually download + swap)? */
 function confirmedYes(args: readonly string[]): boolean {
   return hasFlag(args, "--yes") || hasFlag(args, "-y");
@@ -428,9 +446,10 @@ async function runBundleUpdate(input: {
   const { method, args, io, checkOnly, background, autoUpdate, seams } = input;
   const resolvedInstallDir = seams.installDir ?? bundleInstallDir();
   if (autoUpdate) {
-    if (isAutoUpdateDisabled(input.env, readAutoUpdateConfig(input.env))) {
+    const offReason = autoUpdateOffReason(input.env, readAutoUpdateConfig(input.env));
+    if (offReason !== undefined) {
       if (!background) {
-        writeOut(io, "omega update — automatic updates are disabled (unset OMEGA_NO_AUTO_UPDATE or OMEGA_AUTO_UPDATE=0 to re-enable).\n");
+        writeOut(io, `omega update — automatic updates are disabled: ${offReason}.\n`);
       }
       return 0;
     }
@@ -445,6 +464,9 @@ async function runBundleUpdate(input: {
   // install (installer-release-source.ts), read only for an install whose receipt the update accepts.
   const env = withInstallerReleaseSource(input.env, resolvedInstallDir);
   const source = resolveReleaseSource(env);
+  if (!background) {
+    writeReleaseChannelWarning(io, source);
+  }
   if (source.baseUrl.length === 0) {
     if (!background) {
       writeOut(io, NO_RELEASE_SERVER_MESSAGE);
@@ -751,14 +773,11 @@ async function runRollbackCommand(input: {
     }
     const outcome = rollbackBundleInstall(installDir, seams.installAnchor === undefined ? {} : { anchor: seams.installAnchor });
     if (outcome.kind === "rolled-back") {
-      // Rolled back from a newer release: keep showing the notice, but record skippedVersion so
+      // Rolled back from a newer release: keep showing the notice, but skip that version, so
       // automatic background updates do not silently reinstall the version the user just reverted.
-      persistUpdateCheckState(
-        isNewerVersion(outcome.toVersion, outcome.fromVersion)
-          ? { lastCheck: Date.now(), latestVersion: outcome.fromVersion, updateAvailable: true, skippedVersion: outcome.fromVersion }
-          : {},
-        env
-      );
+      const older = isNewerVersion(outcome.toVersion, outcome.fromVersion);
+      if (older) skipVersion(outcome.fromVersion, env);
+      persistUpdateCheckState(older ? { lastCheck: Date.now(), latestVersion: outcome.fromVersion, updateAvailable: true } : {}, env);
     }
     const [text, code] = renderBundleRollback(outcome, formatRollbackInstruction(plan));
     writeOut(io, text);
@@ -766,15 +785,25 @@ async function runRollbackCommand(input: {
   }
   const prefix = method.kind === "npm-registry" ? registryPrefix(method, seams) : undefined;
   if (method.kind === "npm-registry" && prefix !== undefined) {
-    const sessions = otherSessionsNote({ ...method, prefix }, seams.packageManager ?? {}); // the swap takes the markers away
-    const outcome = await rollbackRegistryInstall({ env, packageName: method.packageName, runningVersion: method.version, prefix, yes: confirmedYes(input.args), ...(seams.packageManager === undefined ? {} : { seams: seams.packageManager }) });
+    const yes = confirmedYes(input.args);
+    const pmSeams = seams.packageManager ?? {};
+    const windows = openWindowsPlace({ ...method, prefix }, pmSeams, env);
+    // Written first, so a background update in this moment, or a stop half way, does not bring the version back.
+    const unskip = yes && method.version !== undefined ? skipVersion(method.version, env) : undefined;
+    const outcome = await rollbackRegistryInstall({
+      env, packageName: method.packageName, runningVersion: method.version, prefix, yes, seams: pmSeams, place: windows.place,
+      useKept: (copy) => useKeptCopy(copy, prefix, method.packageName, env, true)
+    });
+    if (outcome.kind !== "rolled-back") unskip?.();
+    // Again: a second rollback typed in the same moment found the skip there and took it back when it was refused.
+    else if (method.version !== undefined) skipVersion(method.version, env);
     if (outcome.kind !== "nothing-recorded" || plan.kind !== "npm-command") {
       const [text, code] = renderRegistryRollback(outcome, method.packageName);
       writeOut(io, text);
-      if (outcome.kind === "rolled-back") writeOut(io, sessions);
-      if (outcome.kind === "rolled-back" && method.version !== undefined) {
-        // skippedVersion: the background npm update must not reinstall the version the user just left.
-        persistUpdateCheckState({ lastCheck: Date.now(), latestVersion: method.version, updateAvailable: true, skippedVersion: method.version, installedBy: "npm" }, env);
+      if (outcome.kind === "rolled-back") writeOut(io, windows.note());
+      const newest = readUpdateCheckState(env)?.skippedVersion;
+      if (outcome.kind === "rolled-back" && newest !== undefined) {
+        persistUpdateCheckState({ lastCheck: Date.now(), latestVersion: newest, updateAvailable: true, installedBy: "npm" }, env);
       }
       return code;
     }
@@ -807,6 +836,8 @@ export function maybeShowUpdateNotice(
     readonly detectMethod?: () => InstallMethod;
     /** A person at a terminal (default: stdin and stdout are TTYs). Homebrew and npm installs refresh only then. */
     readonly interactive?: boolean;
+    /** The version that runs. */
+    readonly running?: string;
     /** Start the check this much later: the full screen is still being built then, and a second program would slow it. */
     readonly laterMs?: number;
   } = {}
@@ -814,10 +845,17 @@ export function maybeShowUpdateNotice(
   if ((env.OMEGA_NO_UPDATE_CHECK ?? "").length > 0) {
     return undefined;
   }
-  const state = readUpdateCheckState(env);
-  const notice = alreadyInstalled(state) ? undefined : cachedUpdateNotice(state);
+  const found = readUpdateCheckState(env);
+  const key = cachedUpdateNotice(found) === undefined ? undefined : installKey(seams.detectMethod ?? (() => detectInstallMethod()));
+  const state = foundFor(seams.running ?? cliVersion(), stateFor(found, key));
+  const isNews = state?.updateAvailable === true && !alreadyInstalled(state);
+  // What a script writes into a file nobody has read: it stays as it was, and the person still hears of the version.
+  const isRead = seams.interactive ?? process.stdout.isTTY === true;
+  const isKnown = (state?.updateAvailable === true && !isNews) || (isRead && wasNamed(state));
+  const notice = isKnown ? undefined : cachedUpdateNotice(state);
   if (notice !== undefined) {
     writeOut(io, `${notice}\n`);
+    if (isNews && isRead) noteNamed(state, env);
     if (state?.sessionsUnclear === "new" || (state?.installedBy !== undefined && state.autoUpdatedTo !== undefined)) {
       // What a package manager's background update did, or why any did nothing, is announced once, on the next launch.
       const { autoUpdatedFrom: _from, autoUpdatedTo: _to, ...rest } = state;
@@ -826,7 +864,7 @@ export function maybeShowUpdateNotice(
   }
   if (seams.laterMs === undefined) startUpdateCheck(cwd, env, seams);
   else setTimeout(() => startUpdateCheck(cwd, env, seams), seams.laterMs).unref();
-  return notice !== undefined && state?.updateAvailable === true ? state.latestVersion : undefined;
+  return isNews ? state.latestVersion : undefined;
 }
 
 /**
@@ -868,12 +906,14 @@ export function openChatChecks(method: InstallMethod, env: NodeJS.ProcessEnv): b
 
 /** Starts the check in the background when it is due: at a launch, and from a chat that stays open. */
 export function startUpdateCheck(cwd: string, env: NodeJS.ProcessEnv, seams: NonNullable<Parameters<typeof maybeShowUpdateNotice>[3]> = {}): void {
-  const state = readUpdateCheckState(env);
+  const found = readUpdateCheckState(env);
   const now = Date.now();
+  const entry = process.argv[1];
+  let detected: InstallMethod | undefined;
+  const detectMethod = (): InstallMethod => (detected ??= (seams.detectMethod ?? (() => detectInstallMethod(entry)))());
+  const key = found?.lookedFor === undefined && !updateCheckDue(found, now, START_LOOK_MS) ? undefined : installKey(detectMethod);
+  const state = stateFor(found, key);
   if (updateCheckDue(state, now, START_LOOK_MS)) {
-    const entry = process.argv[1];
-    let detected: InstallMethod | undefined;
-    const detectMethod = (): InstallMethod => (detected ??= (seams.detectMethod ?? (() => detectInstallMethod(entry)))());
     // A checkout's own remote, or the server that a person or an installer named, is asked once a day.
     if (!updateCheckDue(state, now) && !ownedByPackageManager(detectMethod)) return;
     if (entry !== undefined && entry.length > 0) {
@@ -889,7 +929,7 @@ export function startUpdateCheck(cwd: string, env: NodeJS.ProcessEnv, seams: Non
           const again = currentProcessCommand(childCommand);
           const isOwned = ownedByPackageManager(detectMethod);
           // Windows that open together ask once: the first one takes this look before npm has answered.
-          if (isOwned) persistUpdateCheckState({ ...state, lastCheck: now }, env);
+          if (isOwned) persistUpdateCheckState({ ...state, lastCheck: now, ...(key === undefined ? {} : { lookedFor: key }) }, env);
           const child = spawnChild(again.command, again.args, isOwned ? ownFolder(env) : { cwd, env });
           // In a chat that is open for days, its folder or this Node can be gone. That is told later, as an event.
           child.on?.("error", () => undefined);
@@ -980,7 +1020,6 @@ async function runAutoBundleUpdate(input: {
   if (background && (await anotherBundleSessionIsRunning())) {
     return 0;
   }
-  const skippedVersion = readUpdateCheckState(env)?.skippedVersion;
   const locked = await withAutoUpdateLock(env, async () => {
     // The launching session can exit while the lock is acquired. Re-check so a second chat cannot be swapped
     // underneath after the first process-table read.
@@ -995,7 +1034,7 @@ async function runAutoBundleUpdate(input: {
       // Another start takes the update over when this one has not ended after ten minutes.
       downloadLimitMs: AUTO_DOWNLOAD_LIMIT_MS,
       ...(background ? {} : { onDownload: downloadLines((line) => writeOut(io, line)) }),
-      ...(skippedVersion !== undefined ? { skipVersion: skippedVersion } : {}),
+      isSkipped: (version) => isSkippedVersion(readUpdateCheckState(env), version),
       env,
       ...(bundleSeams !== undefined ? { seams: bundleSeams } : {})
     });
@@ -1027,8 +1066,7 @@ async function runAutoBundleUpdate(input: {
   persistUpdateCheckState(
     {
       lastCheck: Date.now(),
-      ...cacheFromOutcome(outcome),
-      ...(skippedVersion !== undefined ? { skippedVersion } : {})
+      ...cacheFromOutcome(outcome)
     },
     env
   );
@@ -1045,6 +1083,15 @@ async function runAutoBundleUpdate(input: {
  * could only report "no release server is configured", so it is not spawned. The install is probed only
  * when no server is configured (a source checkout still refreshes via its own git remote).
  */
+function installKey(detectMethod: () => InstallMethod): string | undefined {
+  try {
+    const method = detectMethod();
+    return method.kind === "npm-registry" || method.kind === "homebrew" ? installKeyOf(method) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function ownedByPackageManager(detectMethod: () => InstallMethod): boolean {
   try {
     const kind = detectMethod().kind;
@@ -1073,22 +1120,26 @@ import { maskEchoedSpan } from "../environment-variable-name.js";
 import { installOwnerVerdict } from "./install-owner.js";
 import { AUTO_DOWNLOAD_LIMIT_MS, downloadLines } from "./slow-download.js";
 import { releaseConfigPath } from "./release-source.js";
-import { isAutoUpdateDisabled, isAutoUpdateExplicitlyEnabled, isOfflineMode, readAutoUpdateConfig, withAutoUpdateLock } from "./auto-update.js";
+import { autoUpdateOffReason, isAutoUpdateDisabled, isAutoUpdateExplicitlyEnabled, isOfflineMode, readAutoUpdateConfig, unknownAutoUpdateSetting, withAutoUpdateLock } from "./auto-update.js";
 import { DAILY_CHECK_FLAG, dailyCheckOf, dailyCheckOffer, dailyCheckRuns, runDailyCheck, switchDailyCheck } from "./daily-check.js";
+import { npmPackageDir } from "./ready-copy.js";
+import { PLAIN_START_FLAG, switchPlainStart } from "./use-file.js";
 
 import { HOMEBREW_FORMULA, homebrewTapFormulaUrl, parseHomebrewFormulaVersion } from "./homebrew-formula.js";
 import {
   homebrewKegOf,
   keepUnclearBundle,
   otherBundleProcesses as defaultOtherBundleProcesses,
-  otherSessionsNote,
+  openWindowsPlace,
   packageManagerAdvice,
   runPackageManagerUpdate,
+  useKeptCopy,
   waitForLauncherExit as defaultWaitForLauncherExit,
   type HomebrewKeg,
   type PackageManagerSeams
 } from "./package-manager-update.js";
 import { isCiEnvironment } from "../telemetry/config.js";
+import { isChatOutputTty } from "../chat/terminal-io.js";
 export { homebrewTapFormulaUrl, parseHomebrewFormulaVersion };
 
 /**

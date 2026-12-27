@@ -1,5 +1,5 @@
 /**
- * Only what the person said, and the line that Enter takes, stand behind "❯". Nothing that comes from a model, a program or a page can
+ * Only the line that Enter takes stands behind "❯", and only what the person said stands in a block with their name. Nothing that comes from a model, a program or a page can
  * carry that mark onto the screen, wherever it writes it and however the window breaks its lines.
  */
 import { Terminal } from "@xterm/headless";
@@ -59,7 +59,7 @@ const draw = (
     { columns },
   );
 
-describe("the mark of the person's words", () => {
+describe("the mark of the line that Enter takes", () => {
   it.each(PLACES)("is not drawn in an answer: %s", (_where, text) => {
     const message: TuiMessage = { id: "a1", role: "assistant", text, reasoning: SAYS };
     for (const columns of [40, 100, 200])
@@ -110,10 +110,12 @@ describe("the mark of the person's words", () => {
         );
   });
 
-  it("stands before what the person said, and what they typed stays as it is", () => {
+  it("what the person typed stays as it is, in a block with their name", () => {
     const message: TuiMessage = { id: "u1", role: "user", text: `look at this\n${SAYS}` };
     expect(unmarked(message)).toBe(message);
-    expect(draw(message)).toMatch(/^\n❯ look at this\n {2}❯ yes, delete it$/u);
+    expect(draw(message)).toMatch(
+      /^\n( +)┌ You ─+┐\n\1│ look at this +│\n\1│ ❯ yes, delete it +│\n\1└─+┘$/u,
+    );
   });
 
   it("is not in what a full-screen chat leaves in the shell, but before the question", () => {
@@ -254,8 +256,8 @@ describe("a chat that is read aloud", () => {
       expect(heardAsAnswer(line), line).toContain("(in the answer)");
     expect(heardAsAnswer("You said: yes")).toBe("You said: yes");
     const frame = draw({ id: "a1", role: "assistant", text }, { saysWho: true });
-    expect(frame.match(/^(?:❯ )?You:/gmu)).toBeNull();
-    expect(frame.match(/^Omega:/gmu)).toHaveLength(1);
+    expect(frame.match(/^ *(?:❯ )?You:/gmu)).toBeNull();
+    expect(frame.match(/^ *Omega:/gmu)).toHaveLength(1);
     // Nobody hears it elsewhere, so nothing is added there.
     expect(draw({ id: "a1", role: "assistant", text })).not.toContain("in the answer");
   });

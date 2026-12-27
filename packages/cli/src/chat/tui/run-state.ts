@@ -1,4 +1,6 @@
 /** What is known about the work of the moment: the numbers behind the running rows and the closing rows. */
+import type { Amount } from "./command-amount.js";
+import { Earlier, type Done } from "./run-reached.js";
 import { noProof, type Proof } from "./run-tested.js";
 import type { CommandWords } from "./command-words.js";
 import type { LiveActivityView } from "./live-activity.js";
@@ -27,13 +29,17 @@ export const FIRST_TIME_ROW_MS = 10 * 60_000;
 
 /** The team of the message, in the words of its board (team-draw.ts); the same key opens that board. */
 export interface TeamInRun {
-  /** `team` or `helper`, then the numbers and what one of them said last, in at most `room` cells. Asked for at each drawing: its times run. */
+  /** `team` or `agent`, then the numbers and what one of them said last, in at most `room` cells. Asked for at each drawing: its times run. */
   readonly words: (room: number) => readonly [label: string, text: string];
+  /** Where the chat has a table with a row for each of them: how many work on it, for the first row; undefined before the first one began. */
+  readonly headline?: (() => string) | undefined;
+  /** Then only what no row of the table says: requests that wait, or that nothing is heard of the model. */
+  readonly trouble?: (() => string | undefined) | undefined;
   /** Helpers work or wait for their turn; after them the second row is Omega's own again. */
   readonly atWork: boolean;
   /** Some of them work on while others wait for your answer. */
   readonly othersWork?: boolean;
-  /** `6 helpers done, 1 failed`, for the time after that. */
+  /** `6 agents done, 1 failed`, for the time after that. */
   readonly ended?: string | undefined;
   readonly needYou: number;
   /** The one that needs you, when it is only one. */
@@ -62,8 +68,24 @@ export interface RunFacts {
   readonly used?: { readonly tokens: number; readonly dollars?: number | undefined };
 }
 
+/** What the first rows under Down do right now. Only what is true there may be promised here. */
+export interface DownOffers {
+  /** `see the changed lines, take them back`, after a job that changed files. */
+  readonly changes?: boolean;
+  /** `ask again, or take another model`, while the model is silent. */
+  readonly askAgain?: boolean;
+  /** `go on where it was`, after a stop. */
+  readonly goOn?: boolean;
+}
+
 export interface RunWindow {
+  /** Cells for words, between the margins. */
   readonly columns: number;
+  /** The whole window: from 100 columns on the steps have wide columns. */
+  readonly wide?: number;
+  /** Omega has not spoken yet since the person's message: its name stands above the first step. */
+  readonly beginsOmega?: boolean;
+  readonly down?: DownOffers | undefined;
   readonly rows: number;
   /** `/access on`: the rows change every ten seconds, and what matters is printed once as an ordinary line. */
   readonly calm: boolean;
@@ -127,6 +149,10 @@ export class FileWork {
   /** Whether `/diff` shows anything of it. */
   get inDiff(): boolean {
     return this.size > this.outside.size;
+  }
+  /** Nothing was deleted or moved, and every changed file is known. */
+  get isOnlyChanged(): boolean {
+    return this.size === this.changed.size && this.size > 0 && !this.changed.over;
   }
   get size(): number {
     return this.changed.size + this.deleted.size + this.moved.size;
@@ -257,26 +283,10 @@ export interface RunningStep {
   readonly first: Pick<TuiTool, "whole" | "call">;
   /** Omega's look-up about itself: never named on the running rows. */
   readonly own: boolean;
-  /** The newest line that it printed. */
-  printed?: string;
-}
-
-/** Something that a run has reached: `✓` a step has shown it, `✗` the tests failed, `·` only the agent says it. */
-export interface ReachedMark {
-  readonly kind: "said" | "tests" | "otherTests" | "files";
-  readonly mark: "✓" | "✗" | "·";
-  /** Empty for files: they are named when they are drawn. */
-  readonly text: string;
-  /** The command of the tests. */
-  readonly call?: string;
-}
-
-/** One of the last steps, for the words of what it is at. */
-export interface RecentStep {
-  readonly kind: StepKind;
-  readonly about: string;
-  readonly tests: boolean;
-  readonly tool: string | undefined;
+  /** The newest lines that it printed, when the last one came, and how far it says it is. */
+  printed?: readonly string[];
+  printedAt?: number;
+  amount?: Amount | undefined;
 }
 
 /** What the agent said or thought last. */
@@ -298,8 +308,8 @@ export interface Run {
   restMs: number;
   /** The limit of steps for one go that somebody set, when it paused the run. */
   stepLimit: number | undefined;
-  /** Steps in a row that brought nothing new, when they paused the run. */
-  stepsWithoutNews: number | undefined;
+  /** That Omega ended the work because it stood still, as the row of the engine says it (`notFinishedRow`); gone when it goes on. */
+  notFinished: string | undefined;
   /** What the chat had used when the run began. */
   usedBefore: RunFacts["used"];
   /** `/goal` works in rounds; they are one run. */
@@ -311,6 +321,10 @@ export interface Run {
   readonly times: Record<StepKind, number>;
   /** Calls that a rule or the person said no to. */
   notRun: number;
+  /** Those of them that were to open a page. */
+  notOpenedCalls: number;
+  /** Their pages: one that was tried in several ways is one page. */
+  readonly notOpened: Names;
   failed: number;
   /** Those of them that were commands. */
   failedCommands: number;
@@ -321,6 +335,8 @@ export interface Run {
   unseen: number;
   /** The sentence that tells the person why the last of them could not run, and what helps. */
   whyNotRun?: string | undefined;
+  /** The step that this sentence is about. */
+  lastRefused?: DoneStep | undefined;
   /** Agents have made steps, so they are no longer being prepared. */
   agentsAtWork: boolean;
   /** Why Omega ended the work by itself; gone when it goes on all the same. */
@@ -348,16 +364,13 @@ export interface Run {
   /** Commands that failed, and how often without a success in between. */
   readonly failedInARow: Map<string, number>;
   said: Sentence | undefined;
-  /** In the order in which it was reached. */
-  reached: readonly ReachedMark[];
-  /** Steps that ended well, and how many there were at the last sentence that said a result. */
+  /** The newest steps and what Omega said before them; all older ones are in {@link earlier}. */
+  done: Done[];
+  readonly earlier: Earlier;
+  /** Steps that ended well. */
   endedWell: number;
-  endedAtResult: number;
-  recent: readonly RecentStep[];
   /** What the steps show of the tests. */
   readonly proof: Proof;
-  /** Steps of the run when the tests ran last. */
-  testsAtStep: number;
   /** The newest text while it stands only in the list. */
   unprinted: string | undefined;
   /** The newest text that stands in the chat. */
@@ -383,7 +396,7 @@ export function newRun(id: number, text: string, startedAt: number): Run {
     restSince: undefined,
     restMs: 0,
     stepLimit: undefined,
-    stepsWithoutNews: undefined,
+    notFinished: undefined,
     usedBefore: undefined,
     goal: false,
     steps: 0,
@@ -404,6 +417,8 @@ export function newRun(id: number, text: string, startedAt: number): Run {
       use: 0,
     },
     notRun: 0,
+    notOpenedCalls: 0,
+    notOpened: new Names(),
     failed: 0,
     failedCommands: 0,
     unseen: 0,
@@ -424,12 +439,10 @@ export function newRun(id: number, text: string, startedAt: number): Run {
     stoppedBeside: new Map(),
     failedInARow: new Map(),
     said: undefined,
-    reached: [],
+    done: [],
+    earlier: new Earlier(),
     endedWell: 0,
-    endedAtResult: 0,
-    recent: [],
     proof: noProof(),
-    testsAtStep: 0,
     unprinted: undefined,
     printed: undefined,
     longTexts: 0,
@@ -479,6 +492,8 @@ export interface RunState {
   /** When the person answered a question last. */
   repliedAt: number;
   facts: RunFacts;
+  /** The last work is done, and it changed files. */
+  changedLast?: boolean;
   window: RunWindow;
   /** `/verbose`: the chat draws every step itself. */
   open: boolean;

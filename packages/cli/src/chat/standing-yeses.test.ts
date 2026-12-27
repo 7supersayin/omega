@@ -37,7 +37,7 @@ it("lists every yes of the chat and the saved ones, and each line ends exactly i
     expect.arrayContaining([
       "commands that begin with cargo build",
       "searches and public pages",
-      "helpers that work on a task",
+      "agents that work on a message",
       `edits, new files and renames in ${path.basename(workspaceRoot)}`,
       "make docs (later too)",
     ]),

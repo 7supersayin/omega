@@ -211,6 +211,15 @@ export interface BridgeCheckpoint {
 }
 
 // @public
+interface BridgeCheckpointMessages {
+    // (undocumented)
+    readonly count: number;
+    readonly edit?: false;
+    // (undocumented)
+    readonly newest: string;
+}
+
+// @public
 export interface BridgeChildNamespace {
     // (undocumented)
     readonly checkpoint_ns: string;
@@ -506,6 +515,7 @@ export type BridgeFrame = {
     readonly kind: "checkpoint";
     readonly checkpointId: string;
     readonly next: readonly string[];
+    readonly messages?: BridgeCheckpointMessages;
 } | {
     readonly kind: "cancelled";
 } | {

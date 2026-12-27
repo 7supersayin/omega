@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { askAgainAfterStop } from "../after-stop.js";
 import { endWithClosedTerminal } from "../broken-pipe.js";
 import { ciEnvironment } from "../cli-headless-exit.js";
+import { hideKeysOnLine } from "./hidden-on-line.js";
 import { attachPasteInput, insertPaste } from "./pasted-input.js";
 import type { ChatCommandIo } from "./types.js";
 
@@ -99,6 +100,7 @@ export function lineModeTrustAnswerReader(
             terminal: true,
           });
           endWithClosedTerminal(rl);
+          hideKeysOnLine(rl); // a message can be typed here too
           let settled = false;
           const settle = (answer: string | undefined): void => {
             if (settled) return;

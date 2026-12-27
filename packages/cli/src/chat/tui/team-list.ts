@@ -20,7 +20,7 @@ import {
   type TeamGroup,
   type TeamHelper,
 } from "./team-rows.js";
-import { countOf, money, plainNumber, teamClock } from "./team-words.js";
+import { AGENT, countOf, money, plainNumber, teamClock } from "./team-words.js";
 import { MARKED, UNMARKED } from "./components/choice-hint.js";
 
 export const TEAM_SORTS = [
@@ -915,7 +915,7 @@ function groupTime(item: TeamItem, now: number): string {
 
 function teamDoing(board: TeamBoardModel, { team, of = [] }: TeamItem): string {
   if (team !== undefined && team.about !== "") return team.about;
-  return `${countOf(of.length, "helper")}: ${countWords(board.counts(of), false).join(", ")}`;
+  return `${countOf(of.length, AGENT)}: ${countWords(board.counts(of), false).join(", ")}`;
 }
 
 /** `1 needs you`, `2 work`, `3 done`: only what there is; with `tasks` how many of them are done. */
@@ -978,6 +978,6 @@ function omegaDoing(board: TeamBoardModel): string | undefined {
   );
   if (paused.size === 0) return undefined;
   return paused.size > 2
-    ? `${paused.size} tasks are the last ones: you paused their helpers`
+    ? `${paused.size} tasks are the last ones: you paused their agents`
     : `no new task for ${[...paused].join(" and ")}: you paused ${paused.size === 1 ? "it" : "them"}`;
 }

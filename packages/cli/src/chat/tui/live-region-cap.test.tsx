@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
-import { describe, expect, it, afterEach } from "vitest";
+import { describe, expect, it, afterEach, vi } from "vitest";
 import { Box, Static, Text, type DOMElement } from "ink";
 import { installLiveRegionCap, YOGA_EDGE_TOP } from "./live-region-cap.js";
 import { createTrackedInkRenderer } from "./ink-test-renderer.test-helper.js";
@@ -33,6 +33,9 @@ function Region(props: {
   readonly grow: MutableRefObject<((rows: number) => void) | undefined>;
   readonly uninstall?: MutableRefObject<(() => void) | undefined>;
   readonly transcript?: readonly string[];
+  /** Another one is another box in the same place. */
+  readonly box?: string;
+  readonly node?: MutableRefObject<DOMElement | null>;
 }) {
   const rootRef = useRef<DOMElement | null>(null);
   const liveRef = useRef<DOMElement | null>(null);
@@ -43,8 +46,11 @@ function Region(props: {
     if (props.uninstall !== undefined) props.uninstall.current = uninstall;
     return uninstall;
   }, []);
+  useLayoutEffect(() => {
+    if (props.node !== undefined) props.node.current = rootRef.current;
+  });
   return (
-    <Box ref={rootRef} flexDirection="column">
+    <Box key={props.box ?? "box"} ref={rootRef} flexDirection="column">
       {props.transcript !== undefined ? (
         <Static items={[...props.transcript]}>{(line) => <Text key={line}>{line}</Text>}</Static>
       ) : null}
@@ -174,6 +180,42 @@ describe("live region hard cap (F16)", () => {
     // The offset that keeps the region's bottom does not move the transcript: each static line once, in order.
     expect(frame.indexOf("static 1")).toBeLessThan(frame.indexOf("static 2 committed while held"));
     expect(frame.split("static 2 committed while held").length - 1).toBe(1);
+  });
+
+  it("never touches a box that is gone, and holds the one that took its place", async () => {
+    const grow = { current: undefined }, uninstall = { current: undefined }, node = { current: null } as MutableRefObject<DOMElement | null>;
+    const view = (box: string, liveRows = 20) => <Region liveRows={liveRows} limit={10} grow={grow} uninstall={uninstall} box={box} node={node} />;
+    const app = renderer.render(view("first", 2));
+    app.rerender(view("first"));
+    await settle();
+    expect(height(app.lastFrame())).toBe(10);
+    const first = node.current!.yogaNode!;
+    const calls = [vi.spyOn(first, "setMaxHeight"), vi.spyOn(first, "setPosition"), vi.spyOn(first, "getComputedHeight")];
+    app.rerender(view("second"));
+    await settle();
+    expect(node.current!.yogaNode).not.toBe(first);
+    app.rerender(view("second", 21)); // the reference to a new box comes behind its first layout
+    await settle();
+    expect(height(app.lastFrame())).toBe(10);
+    app.unmount();
+    await settle();
+    for (const call of calls) expect(call).not.toHaveBeenCalled();
+  });
+
+  it("does nothing any more after it was taken off, also inside a layout that somebody put around it", async () => {
+    const grow = { current: undefined }, uninstall: MutableRefObject<(() => void) | undefined> = { current: undefined }, node = { current: null } as MutableRefObject<DOMElement | null>;
+    const app = renderer.render(<Region liveRows={20} limit={10} grow={grow} uninstall={uninstall} node={node} />);
+    await settle();
+    let root = node.current!;
+    while (root.parentNode !== undefined) root = root.parentNode;
+    const inner = root.onComputeLayout!;
+    root.onComputeLayout = () => inner();
+    uninstall.current!();
+    const call = vi.spyOn(node.current!.yogaNode!, "setMaxHeight");
+    app.rerender(<Region liveRows={21} limit={10} grow={grow} node={node} />);
+    await settle();
+    expect(call).not.toHaveBeenCalled();
+    expect(height(app.lastFrame())).toBeGreaterThan(20);
   });
 
   it("leaves the region alone without a limit and after uninstall", async () => {

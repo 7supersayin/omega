@@ -28,7 +28,7 @@ export function noteTurnsFromAnotherWindow(
   note(
     store,
     recordId,
-    `Another window is also saving to this session. Both windows' turns are kept, but this chat does not see the other's: /resume ${sessionId} loads them all, /fork <name> continues here on its own.`,
+    `Another window is also saving to this session. Both windows' messages are kept, but this one does not see the other's. Choose this chat in /resume to bring them in, or /fork to go on here alone.`,
   );
 }
 

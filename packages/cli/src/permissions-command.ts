@@ -114,12 +114,21 @@ async function permissionsList(args: string[]): Promise<number> {
 
 async function permissionsGrants(args: string[]): Promise<number> {
   const storePath = permissionStorePathFromArgs(args);
-  const grants = await new FilePermissionStore(storePath).listGrants({ status: "active" });
+  const store = new OwnPermissionStore(storePath);
+  const grants = await store.listGrants({ status: "active" });
+  const json = hasFlag(args, "--json");
   printPermissionGrantList({
     path: storePath,
     grants,
-    json: hasFlag(args, "--json")
+    json
   });
+  // On stderr: the listing itself stays as scripts know it.
+  const own = store.records(), yes = permissionYesIn(storePath);
+  const notes = json ? [] : grants.flatMap((grant) => {
+    const why = grantNote(own.isOver(grant) ? "over" : yes(grant));
+    return why === undefined ? [] : [`omega permissions: omega run ${why.replace("GRANT", printableName(grant.id))}`];
+  });
+  if (notes.length > 0) process.stderr.write(`${outsideLines(notes, process.stderr)}\n`);
   return 0;
 }
 
@@ -228,7 +237,7 @@ async function permissionsDecide(args: string[], approved: boolean): Promise<num
   const reason =
     valueAfter(args, "--reason") ?? (approved ? "Approved from omega permissions approve." : "Rejected from omega permissions reject.");
   const requestTtlMs = requestTtlMsFromArgs(args);
-  if (approved) await refuseAnotherFoldersCall(storePath, id); const { store, isSigned } = signingStore(storePath), result = await new PermissionController(store, requestTtlMs !== undefined ? { requestTtlMs } : {})
+  if (approved) await refuseAnotherFoldersCall(storePath, id); const store = new OwnPermissionStore(storePath, process.env, permissionYesSigner(storePath)), result = await new PermissionController(store, requestTtlMs !== undefined ? { requestTtlMs } : {})
     .decide(id, {
       approved,
       reason,
@@ -243,7 +252,7 @@ async function permissionsDecide(args: string[], approved: boolean): Promise<num
       }
       throw error;
     });
-  if (!isSigned()) process.stderr.write(NOT_SIGNED); printPermissionDecision({
+  if (!store.signed) process.stderr.write(NOT_SIGNED); printPermissionDecision({
     path: storePath,
     result,
     json: hasFlag(args, "--json")
@@ -257,15 +266,22 @@ async function permissionsRevoke(args: string[]): Promise<number> {
   if (!id) {
     throw new Error("Usage: omega permissions revoke <grantId> [--permission-store .omega/tool-permissions.json] [--reason \"why\"]");
   }
-  const controller = new PermissionController(new FilePermissionStore(storePath));
+  const store = new OwnPermissionStore(storePath);
+  const controller = new PermissionController(store);
   const reason = valueAfter(args, "--reason");
-  const grant = reason !== undefined ? await controller.revokeGrant(id, reason) : await controller.revokeGrant(id);
-  if (hasFlag(args, "--json")) {
-    writeJson({ path: storePath, grant: summarizePermissionGrant(grant) });
-  } else {
-    process.stdout.write(`Grant: ${grant.id}\nStatus: ${grant.status}\nTool: ${grant.toolName}\n`);
+  const held = (await store.listGrants().catch(() => [])).find((grant) => grant.id === id), over = held !== undefined && store.records().isOver(held); // revokeGrant says it when the store cannot be read
+  try {
+    const grant = reason !== undefined ? await controller.revokeGrant(id, reason) : await controller.revokeGrant(id);
+    if (hasFlag(args, "--json")) {
+      writeJson({ path: storePath, grant: summarizePermissionGrant(grant) });
+    } else {
+      process.stdout.write(`Grant: ${grant.id}\nStatus: ${grant.status}\nTool: ${grant.toolName}\n`);
+    }
+    if (!store.known && (held?.status ?? "active") === "active") process.stderr.write(over ? OWN_GRANT_OVER : OWN_GRANT_NOT_KNOWN);
+  } finally {
+    if (!store.forgotten) process.stderr.write(OWN_GRANT_NOT_FORGOTTEN);
   }
-  return 0;
+  return store.forgotten ? 0 : 1;
 }
 
 function printPermissionRequestQueue(input: {
@@ -644,4 +660,20 @@ function folderNote(request: PermissionRequestRecord): { readonly askedIn?: stri
   return folder === undefined ? {} : { askedIn: folder };
 }
 const NOT_SIGNED = "omega permissions: the approval is saved, but it could not be signed with the key in Omega's home directory. `omega run` uses it in a folder you trust, or with --permission-store.\n";
-import { approvalReaches, askedIn, folderToNote, signingStore } from "./permission-yes.js";
+import { NO_RECORD_OF_GRANT, OwnPermissionStore } from "./own-permission-grants.js";
+import { approvalReaches, askedIn, folderToNote, permissionYesIn, permissionYesSigner, type PermissionYes } from "./permission-yes.js";
+
+const OWN_GRANT_NOT_KNOWN =
+  "omega permissions: this Omega home has no record of the grant: an earlier release such as 1.9.0 or your own code made it, or you approved it with another OMEGA_HOME. It is revoked in this store. If an older copy of the store comes back, the grant is active again: revoke it again then, and with the other OMEGA_HOME, too, if there is one.\n";
+const OWN_GRANT_OVER =
+  `omega permissions: the grant did not count here: ${NO_RECORD_OF_GRANT} It is revoked in this store. If you gave it with another copy of this home, run the same command with that OMEGA_HOME, too: there it can still count.\n`;
+const OWN_GRANT_NOT_FORGOTTEN =
+  "omega permissions: the record of the grant in the Omega home could not be removed. If an older copy of the store comes back, omega run would use the grant again. Make the Omega home writable, then run the same command again.\n";
+
+/** When `omega run` does not use a grant that the list shows as active. Nothing for one given here. */
+function grantNote(whose: PermissionYes | "over"): string | undefined {
+  if (whose === "over") return `does not use GRANT: ${NO_RECORD_OF_GRANT} If the call should run, approve its next request with the OMEGA_HOME that runs the task.`;
+  if (whose === "unknown") return "uses GRANT only in a folder you trust, or with --permission-store: it is not signed for this folder on this computer.";
+  if (whose !== "here") return "uses GRANT only with --permission-store: it belongs to another folder, or to this one before it was moved.";
+  return undefined;
+}

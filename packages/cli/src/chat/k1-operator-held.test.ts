@@ -277,7 +277,7 @@ describe("C26 repair background approval provenance", () => {
       await promptTakesEnter();
       // Up, past a wider yes where the card has one: the plain yes stands first.
       for (let ups = 0; ups < 3; ups += 1) view.stdin.write(`${String.fromCharCode(27)}[A`);
-      await vi.waitFor(() => expect(view.lastFrame()).toMatch(/^ *❯ Yes *$/mu));
+      await vi.waitFor(() => expect(view.lastFrame()).toMatch(/^ *(?:You +)?❯ Yes *$/mu));
       expect(view.lastFrame()).toContain(`${request.origin} asks.`); expect(ran).toEqual([]); expect(decide).not.toHaveBeenCalled();
       view.stdin.write(String.fromCharCode(13));
       await vi.waitFor(() => expect(decide).toHaveBeenCalledWith("once"));

@@ -4,7 +4,7 @@
  * no address but the host of a server that is no known provider's. A chat is a file of the project, which others can write too: on a router the model says who reads the chat,
  * and everywhere it says what a message costs. So the route is signed with a key of the person's own home, for this chat.
  */
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type {
   DurableRunPatch,
   DurableRunRecord,
@@ -245,7 +245,8 @@ const keptAt = (route: ChatSessionRoute, place: string) => ({
 
 /**
  * Keeps where a message goes, before it goes there, when that is no provider's: a chat can end without an answer, and a chat of
- * a script is opened again too. Each message says it anew, with its time, so that another window of the chat sees that more was said.
+ * a script is opened again too. Each message says it anew, with its time and a name of its own, so that another window of the chat
+ * sees that more was said: two messages can fall into the same millisecond.
  */
 export async function saveWhereItIsSaid(
   store: DurableRunStore,
@@ -262,6 +263,7 @@ export async function saveWhereItIsSaid(
         ...there,
         ...signed(there, recordId, env),
         at: new Date().toISOString(),
+        id: randomUUID(),
       },
     });
   } catch {

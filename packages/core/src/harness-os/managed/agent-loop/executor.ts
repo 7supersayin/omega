@@ -1932,7 +1932,7 @@ async function runAgentGoal(
               outputTokens: settlement.chargedUsage.outputTokens,
               totalTokens: settlement.chargedUsage.totalTokens,
               costUsd: settlement.chargedSpend.usd,
-              conservative: settlement.conservative
+              conservative: settlement.conservative, ...settlement.cachedInput
             },
             {
               costUsd: settlement.reservationAdjustment.usd,
@@ -2733,7 +2733,7 @@ async function runAgentGoal(
     failureKind: string,
     reason: string,
     error: unknown,
-    admissionRefusal?: ManagedTaskResult["admissionRefusal"]
+    admissionRefusal?: ManagedTaskResult["admissionRefusal"], failureLimit?: OmegaRunFailureLimit
   ): void => {
     observations?.emit(kind, {
       protocol: MANAGED_TERMINAL_FAILURE_OBSERVATION_PROTOCOL,
@@ -2744,7 +2744,7 @@ async function runAgentGoal(
       failureReason: reason.slice(0, 1_000),
       committedSteps: committedResults.length,
       ...observationErrorChain(error),
-      ...(admissionRefusal !== undefined ? { admissionRefusal: { ...admissionRefusal } } : {})
+      ...(admissionRefusal !== undefined ? { admissionRefusal: { ...admissionRefusal } } : {}), ...(failureLimit !== undefined ? { failureLimit: { ...failureLimit } } : {})
     });
   };
   const assembled = (
@@ -2843,8 +2843,8 @@ async function runAgentGoal(
       const reason = error instanceof Error && error.message.length > 0
         ? error.message
         : `Task exceeded perTask.maxWallMs (${deadline.maxWallMs} ms).`;
-      observeTerminal("run.failed", "budget_exceeded", reason, error);
-      return { kind: "failed", result: assembled(committedResults, "failed", "budget_exceeded", reason, undefined, durableModelSpend(), organActivation?.receipt()) };
+      const failureLimit = { dimension: "time" as const, limit: deadline.maxWallMs! }; observeTerminal("run.failed", "budget_exceeded", reason, error, undefined, failureLimit);
+      return { kind: "failed", result: { ...assembled(committedResults, "failed", "budget_exceeded", reason, undefined, durableModelSpend(), organActivation?.receipt()), failureLimit } };
     }
     const reason = error instanceof Error ? error.message : String(error);
     const code = error instanceof OmegaSpendBudgetExceededError ||
@@ -2852,10 +2852,10 @@ async function runAgentGoal(
       ? "budget_exceeded"
       : "executor_failed";
     const admissionRefusal = error instanceof ModelProviderHttpError ? error.admissionRefusal : undefined;
-    observeTerminal("run.failed", code, reason, error, admissionRefusal);
+    const failureLimit = runFailureLimit(error) ?? turnsUsedUp(error, cfg.maxTurns); observeTerminal("run.failed", code, reason, error, admissionRefusal, failureLimit);
     return { kind: "failed", result: {
       ...assembled(committedResults, "failed", code, reason, undefined, durableModelSpend(), organActivation?.receipt()),
-      ...(admissionRefusal !== undefined ? { admissionRefusal } : {})
+      ...(admissionRefusal !== undefined ? { admissionRefusal } : {}), ...(failureLimit !== undefined ? { failureLimit } : {})
     } };
   } finally {
     deadline.dispose();
@@ -3159,7 +3159,7 @@ function inspectReportedModelUsage(
       ...(outputTokens !== undefined ? { outputTokens } : {}),
       ...(reasoningTokens !== undefined ? { reasoningTokens } : {}),
       totalTokens,
-      ...(costUsd !== undefined ? { costUsd } : {})
+      ...(costUsd !== undefined ? { costUsd } : {}), ...cachedInputUsage(usage, inputTokens)
     }
   };
 }
@@ -3383,24 +3383,36 @@ function trustedDeploymentVersion(ctx: ManagedTaskExecutionContext): number {
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { maskModelRequestForProvider } from "../../../provider-secret-mask.js"; import { isOneKeyFailoverForbidden } from "../../../one-key-gateway.js";
 import { keepInternalCallsOnGenerate, overridesOnlyGenerate } from "../../../provider-generate-layer.js";
+import { cachedInputUsage } from "../../../spend-usage.js";
+import { type OmegaRunFailureLimit, runFailureLimit } from "../../../run-failure-limit.js"; import { OmegaFinalResponseRequiredError } from "../../../runtime.js";
+
+/** A run that has used up its turns is asked once more for its answer. When that brings none, it is the turns that ran out. */
+function turnsUsedUp(error: unknown, maxTurns: number): OmegaRunFailureLimit | undefined {
+  return error instanceof OmegaFinalResponseRequiredError && error.turn >= maxTurns
+    ? { dimension: "turns", limit: maxTurns }
+    : undefined;
+}
 
 /**
- * `: tool 'mail_send', at 'headers'`, for whoever has to repair it. Each tool is attested alone, so no name is read out of a sentence that
- * holds a server's text; and of that text only the plain name of the tool and one of the known names of a field are repeated.
+ * `: tool 'mail_send', at 'headers'`, for whoever has to repair it. In the end the tool is attested alone, so no name is read out of a sentence that
+ * holds a server's text. Of that text only the plain name of the tool is repeated, and the known name of the field that the check says itself.
  */
 function toolWithKey({ declaration, composition }: AttestOmegaSurfaceInput): string {
-  for (const name of composition.mountedToolNames) {
+  const refusal = (tools: readonly string[]): string => {
     const { promptHash } = attestOmegaSurface({
       declaration,
-      composition: { ...composition, agent: { ...composition.agent, tools: [name] }, mountedToolNames: [name] }
+      composition: { ...composition, agent: { ...composition.agent, tools: [...tools] }, mountedToolNames: tools }
     }).attestation.facts;
-    const [, place] = promptHash.known ? [] : promptHash.reason.split(`execution composition rejects secret-bearing key tool.${name}.`);
-    if (place === undefined || !/^[\w.@/-]{1,64}$/u.test(name)) continue;
-    const field = KNOWN_FIELD.exec(place)?.[1];
-    return `: tool '${name}'${field === undefined ? "" : `, at '${field}'`}`;
+    return !promptHash.known && promptHash.reason.includes("execution composition rejects secret-bearing key tool.") ? promptHash.reason : "";
+  };
+  let left = composition.mountedToolNames;
+  while (left.length > 1) {
+    const half = left.slice(0, Math.ceil(left.length / 2));
+    left = refusal(half) === "" ? left.slice(half.length) : half;
   }
-  return "";
+  const [name] = left;
+  const reason = name === undefined ? "" : refusal([name]);
+  if (name === undefined || reason === "" || !/^[\w.@/-]{1,64}$/u.test(name)) return "";
+  const field = / \(below "([\w-]+)"\)$/u.exec(reason)?.[1];
+  return `: tool '${name}'${field === undefined ? "" : `, at '${field}'`}`;
 }
-/** The names that the check knows (execution-composition-attestation.ts). */
-const KNOWN_FIELD =
-  /(?:^|\.)(api[_-]?key|access[_-]?token|auth(?:orization)?|credential|secret|password|cookie|headers?|env(?:ironment)?)(?=[.[]|$)/i;

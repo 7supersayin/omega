@@ -133,9 +133,14 @@ function isOrdinary(request: ApprovalTierInput): boolean {
 
 /** The option a bare, ARMED Enter commits on this card when the person has not moved the highlight. */
 export function approvalEnterDefault(request: ApprovalTierInput): ApprovalEnterDefault {
+  if (isForSeveral(request)) return "deny";
   if (isEditCard(request) && !approvalNeedsCare(request) && request.hasHiddenControlCharacters !== true) return isEditsFirst(request) ? "session" : "once";
   return isOrdinary(request) ? "once" : "deny";
 }
+
+/** Several new files on one card, of which the own card of one would not mark its yes (several-new-files.ts). */
+const isForSeveral = (request: ApprovalTierInput): boolean =>
+  request.yes?.files !== undefined && request.yes.marksYes !== true;
 
 /** A change to a file whose card begins with the yes for all edits of the chat. The gate decides that (edit-yes.ts). */
 export const isEditsFirst = (request: ApprovalTierInput): boolean =>
@@ -165,6 +170,7 @@ export function approvalEnterDefaultReason(request: ApprovalTierInput): string {
   if (request.takeover !== undefined) return "browser sign-in: resume only after you finished signing in";
   if (request.allowedDecisions !== undefined && !request.allowedDecisions.includes("once")) return "this card does not offer once";
   if (request.yes?.always !== undefined) return `asked each time: ${request.yes.always}`;
+  if (isForSeveral(request)) return "several new files: more than an Enter alone gives on the card of one";
   const factor = request.factor?.trim().toLowerCase();
   if (factor === "file_delete") return "a delete is never the default: /undo can bring back only a file it could keep";
   if (isDenyTierFactor(factor)) return `a ${factor} action is never the default`;

@@ -86,7 +86,7 @@ describe.skipIf(process.platform === "win32")("PW", () => {
   let needle: string;
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(tmpdir(), "omega-private-write-"));
-    home = path.join(root, "home");
+    home = path.join(root, ".omega");
     fs.mkdirSync(home, { mode: 0o700 });
     file = path.join(home, "case.json");
     needle = ["fixture", randomUUID(), randomUUID()].join("-");

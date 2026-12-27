@@ -147,7 +147,7 @@ Stand-in and its tests: `sdks/python/omega_bridge/fixtures/claude-agent-sdk-pyth
 [^environment]: `packages/studio-adapter-bridge/src/process.ts:67–117`.
 [^p4]: `sdks/python/omega_bridge/adapters/claude_agent_sdk.py:33–34`.
 [^pydantic]: `sdks/python/omega_bridge/adapters/pydantic_ai.py:21–22`.
-[^activation]: `packages/studio/src/boundary/protected-project-loader.ts:325–368`.
+[^activation]: `packages/studio/src/boundary/protected-project-loader.ts:331–374`.
 [^activation-doc]: [Python discovery and requested environment names](python-discovery.md), especially “Selection and precedence,” “Configuration authority” and “Probe, select, mask, restart.”
 [^launcher]: `packages/studio-adapter-bridge/src/runtimes.ts:7–13`.
 [^configured]: `sdks/python/omega_bridge/fixtures/gateway-routing/configured-bridge/omega.studio.json:1–8`.

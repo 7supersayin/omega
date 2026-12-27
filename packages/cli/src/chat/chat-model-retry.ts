@@ -22,6 +22,7 @@ import {
 import { askedWaitMs } from "./asked-wait.js";
 import { tellAgentOfResume, tellAgentOfWait } from "./lane-waits.js";
 import { hearInnerWaits, sayProviderPause } from "./inner-waits.js";
+import { providerCredential } from "../connect/provider-credential.js";
 import { noteHeldRequests } from "./held-request.js";
 import { readWithin } from "./model-call-account.js";
 import {
@@ -29,8 +30,6 @@ import {
   exceptUsedUpPlan,
   isTransientChatError,
   RATE_LIMIT_BACKOFF,
-  isRateLimitPause,
-  rateLimitBackoff,
   retryDelayMs,
 } from "./retry-policy.js";
 import { contentToText } from "./utils.js";
@@ -457,7 +456,7 @@ export function withLineModelRetry(
         ...(resendsCut ? countedInCall(options) : options),
         jitter: "none",
         random: () => 1 - Number.EPSILON,
-        ...rateLimitBackoff(rateLimits ? { ...RATE_LIMIT_BACKOFF, random: Math.random } : { totalMs: 0 }),
+        rateLimitBackoff: rateLimits ? { ...RATE_LIMIT_BACKOFF, random: Math.random } : { totalMs: 0 },
         ...(maxRetries === undefined ? { maxRetries: most } : namedModelRetries(most)),
       },
       "fixed",
@@ -476,7 +475,13 @@ export function withLineModelRetry(
         options,
       )
     : retrying;
-  return script ? asking : noteHeldRequests(asking, () => true);
+  return script
+    ? asking
+    : noteHeldRequests(
+        asking,
+        () => true,
+        () => providerCredential(provider)?.vendor ?? provider.route?.providerId ?? provider.id,
+      );
 }
 
 /** `onRetry`, and the background agent whose call it is hears of the wait too. */
@@ -507,7 +512,7 @@ function countedInCall(
       return options.sleep?.(wait) ?? pause(wait, lineCall.getStore()?.signal);
     },
     onRetry: (info) => {
-      if (isRateLimitPause(info)) takeBack(lineCall.getStore());
+      if (info.rateLimitPause === true) takeBack(lineCall.getStore());
       options.onRetry?.({ ...info, attempt: sends(info.attempt) });
     },
     onRetryResume: (info) => options.onRetryResume?.({ ...info, attempt: sends(info.attempt) }),

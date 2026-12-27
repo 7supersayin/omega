@@ -22,7 +22,8 @@ import { busyRunsOf, threadBusyRefusal } from "../runs/multitask.js";
 import { runState } from "../threads/history-view.js";
 import { threadFromState } from "../threads/run-start.js";
 import { readRunView } from "../threads/run-views.js";
-import { threadHistoryPlace } from "../threads/thread-head.js"; import { BRIDGE_NAMESPACE_READ_LIMIT } from "../threads/bridge-subgraph-read.js";
+import { threadHistoryPlace } from "../threads/thread-head.js";
+import { bridgeValuesAt } from "../threads/bridge-native-state.js";
 import { admitOnThread } from "../threads/thread-admission.js";
 import { studioServerAuthUser, withStudioServerAuthUser } from "../receipts/auth-user.js";
 
@@ -301,11 +302,8 @@ export async function updateBridgeThreadState(context: StudioRouteContext, threa
 async function keptNativeValues(state: StudioServerState, app: BridgeThreadHistoryApp, threadId: string, { values, checkpointNs }: BridgeStateWrite, sdk: string): Promise<JsonObject> {
   const { secrets } = state;
   if (secrets === undefined || secrets.forms().length === 0 || !holdsHidden(values)) return values;
-  const history = await app.readBridgeHistory?.(threadId, BRIDGE_NAMESPACE_READ_LIMIT, checkpointNs);
-  if (history?.status === "busy") throw new StudioProtocolError("thread_busy", "The bridge thread is busy", 409, { threadId });
-  const rows = history?.status === "ok" ? history.checkpoints : [];
-  const held = (checkpointNs === undefined ? rows.find((row) => row.checkpoint_id === sdk) : rows[0])?.values;
-  return isObject(held) && !hidesAny(held, secrets) ? values : valuesWithKeptHidden(values, isObject(held) ? held : undefined, secrets);
+  const held = await bridgeValuesAt(app, threadId, sdk, checkpointNs);
+  return held !== undefined && !hidesAny(held, secrets) ? values : valuesWithKeptHidden(values, held, secrets);
 }
 
 /**

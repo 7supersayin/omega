@@ -240,7 +240,7 @@ describe("a file outside the open folder", () => {
         role: "assistant",
         text: "Both lie outside.",
       });
-      expect(closing!.text.split("\n")[0]).toBe("– Not run: 2 changes (outside the open folder)");
+      expect(closing!.text.split("\n")[0]).toMatch(/^– Not run: \S.* and 1 more \(outside the open folder\)$/u);
       expect(closing!.text).toContain("c.js");
     } finally {
       tally.dispose();
@@ -279,7 +279,7 @@ describe("a file outside the open folder", () => {
       tally.step({ ...step, state: "failed", output });
       const closing = tally.message({ id: "a-final", role: "assistant", text: "It lies outside." });
       const rows = closing[0]!.text.split("\n");
-      expect(rows[0]).toMatch(/^– Not run: .*\(outside the open folder\)/u);
+      expect(rows[0]).toMatch(/^– Not changed: .*\(outside the open folder\)/u);
       expect(rows.slice(1).join("").replace(/\s/gu, "")).toBe(reason!.replace(/\s/gu, ""));
       expect(rows.every((row) => row.length <= 60)).toBe(true);
     } finally {

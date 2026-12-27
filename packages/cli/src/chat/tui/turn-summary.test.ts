@@ -4,6 +4,7 @@ import { isFileWriterTool } from "./tool-diff-evidence.js";
 import {
   formatTurnDuration,
   formatWorkedSeparator,
+  settledToolCount,
   filesTouchedInDiffs,
   countFilesTouched,
   writerCardDiffs,
@@ -28,6 +29,13 @@ describe("formatTurnDuration", () => {
   it("clamps negative / non-finite to 0s", () => {
     expect(formatTurnDuration(-5000)).toBe("0s");
     expect(formatTurnDuration(Number.NaN)).toBe("0s");
+  });
+});
+
+describe("settledToolCount", () => {
+  it("counts refused and completed cards from the settled ledger", () => {
+    expect(settledToolCount(1, 2)).toBe(3);
+    expect(settledToolCount(Number.NaN, -4)).toBe(0);
   });
 });
 

@@ -211,6 +211,7 @@ export function withoutWrapper(command: PlainCommand): PlainCommand {
   return { ...command, variables, words: [first, ...rest] };
 }
 
+export const CANNOT_READ_IT = "Omega cannot read everything this line will run";
 /** Why a line is not read, for the card behind "Always asks: ". */
 export function whyNotRead(line: string): string {
   const variable = regExpExec(/\$\{?(\w+)\}?/u, line);
@@ -218,7 +219,7 @@ export function whyNotRead(line: string): string {
     return `Omega does not look up what $${variable[1]} holds`;
   const program = programInLine(line);
   return program === undefined
-    ? "Omega cannot read everything this line will run"
+    ? CANNOT_READ_IT
     : `the program that ${program} runs stands in the line itself, and Omega does not check what it does`;
 }
 /** `python3 - <<'EOF'`, where the text is all of the line and the shell puts nothing into it. Undefined for every other form. */

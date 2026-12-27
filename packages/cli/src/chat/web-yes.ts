@@ -9,14 +9,18 @@
 import { webFetchRequestUrl, type JsonObject, type ToolCall } from "@omega/core";
 import { ownField } from "../own-fields.js";
 import {
+  AFTER_READING_IT,
+  HOLDS_READ,
   isSurelyOwnAddress,
   ownNetworkHost,
+  siteOfAddress,
   type AboutAddress,
   type CardFacts,
   type WebConcern,
 } from "./card-facts.js";
 import { redactApprovalVisibleText } from "./sensitive-text-redaction.js";
 import type { SessionToolApprovals, Standing } from "./session-tool-approvals.js";
+import { staysHere, wholeAddress } from "./browser-approval-posture.js";
 import type { CardYes } from "./types.js";
 
 /** The tools whose calls the answer about the web covers. */
@@ -28,8 +32,12 @@ export const WEB_CALLS: ReadonlySet<string> = new Set([
 ]);
 
 export interface WebAnswer {
+  /** It is a page of Omega's own browser, and asks as one of web_fetch does. */
+  readonly inBrowser?: true;
   /** An earlier answer covers the call. */
   readonly covered: boolean;
+  /** Why no answer that lasts covers this very address: it is asked about for itself. */
+  readonly objection?: string | undefined;
   /** The lines of the card in place of the tool's arguments. */
   readonly shows: string;
   readonly card: CardYes;
@@ -78,6 +86,8 @@ export function answerToWeb(
   answers: SessionToolApprovals,
   standing: Standing,
   callId?: string,
+  /** The page is one of Omega's own browser. */
+  inBrowser = false,
 ): WebAnswer | undefined {
   const { facts } = answers;
   if (tool === "web_search") {
@@ -111,6 +121,7 @@ export function answerToWeb(
     const no = (found?: WebConcern): string => whatNoDoes(facts, asked, false, false, found).says;
     return {
       covered: false,
+      objection: always,
       shows,
       card: { title, about, always, no: no() },
       no,
@@ -124,12 +135,15 @@ export function answerToWeb(
   const first = (why: "objectionToPage" | "alwaysAsksAbout"): string | undefined =>
     pages
       .map(({ address, apart }, at) => facts[why](address, apart === true, addresses.slice(0, at)))
-      .find((one) => one !== undefined);
+      .find((one) => one !== undefined) ??
+    (inBrowser && pages.some(({ address }) => runsForStrangers(address, facts))
+      ? AFTER_READING_IT
+      : undefined);
   const opens = (): void => {
     facts.allowMorePages();
     for (const address of addresses) facts.noteOpened(address);
   };
-  return answer(
+  const answered = answer(
     answers,
     standing,
     shows,
@@ -141,7 +155,14 @@ export function answerToWeb(
     callId !== undefined && facts.replyOf(callId).filter(({ name }) => name === tool).length > 1,
     addresses,
   );
+  return inBrowser ? { ...answered, inBrowser } : answered;
 }
+
+/** On these sites a page brings programs of whoever wrote it, and in a browser they run and can read its address. */
+const runsForStrangers = (address: string, facts: CardFacts): boolean =>
+  new URL(address).hostname === "docs.rs" &&
+  facts.about(address, false).isGuess &&
+  !facts.isKnownToBrowser(address);
 
 /** One call for many pages is about what weighs most; it counts as typed when each of them was. */
 function aboutAll(facts: CardFacts, pages: readonly Page[]): AboutAddress {
@@ -188,14 +209,47 @@ function answer(
   const no = (found?: WebConcern): string =>
     whatNoDoes(facts, asked, offersAll(found), isForWeb, found).says;
   const rest = {
+    objection,
     opens,
     no,
     ended: () => endedFor(facts, asked),
     unasked: (found?: WebConcern) => unaskedFor(facts, asked, found),
     asks: (found?: WebConcern) => asksFor(facts, asked, offersAll(found), isForWeb, found),
   };
+  // Omega made the page up after it had read something of the person's. One yes can speak for all of them in this message, but for no
+  // address that could take along what was read, and not for helpers, whose pages have a card of their own. In a chat that was opened
+  // again nobody can tell, nor what a picture holds, and where Omega remembers something of the person's they were told that it asks: there
+  // each page has its card.
+  const isFromFiles = objection === AFTER_READING_IT && facts.hasReadOnlyFiles;
+  const holdsRead = isFromFiles && facts.holdsRead(addresses);
+  if (isFromFiles && !facts.hasHelpers && facts.knowsWhatWasRead && !holdsRead) {
+    const sites = addresses.map(siteOfAddress);
+    if (!isLeftOut(facts.webAnswer, asked) && answers.allowsMadeUpForMessage(standing, sites))
+      return {
+        covered: true,
+        shows,
+        card,
+        ...rest,
+        opens: () => {
+          answers.madeUpOpened(sites);
+          opens();
+        },
+      };
+    return {
+      covered: false,
+      shows,
+      card: { ...card, because: objection, no: no(), ...FOR_THIS_MESSAGE },
+      keep: answers.madeUpOnCard(standing, sites),
+      ...rest,
+    };
+  }
   if (objection !== undefined && !isFirstOfTeam)
-    return { covered: false, shows, card: { ...card, because: objection, no: no() }, ...rest };
+    return {
+      covered: false,
+      shows,
+      card: { ...card, because: holdsRead ? HOLDS_READ : objection, no: no() },
+      ...rest,
+    };
   if (
     objection === undefined &&
     !isLeftOut(facts.webAnswer, asked) &&
@@ -219,14 +273,23 @@ function answer(
       ...(isForAll ? forAll(facts, card, isNamed) : {}),
       no: no(),
       note: facts.hasRead
-        ? "Omega then opens the pages that you, a search or another page named. It has read something of yours, so it still asks before it opens an address it made up."
-        : "Omega then opens any public page by itself. It still asks when an address looks like it holds a key, and after it has read something of yours before it opens an address it made up.",
+        ? "Omega then opens pages that you, a search or another page named. It has read something of yours, so it still asks about addresses it made up, except on a few sites such as nodejs.org."
+        : "Omega then opens any public page. What you type in this chat can stand in its address. It still asks if an address seems to hold a key. Once it has read something of yours, it asks about addresses it made up, except on a few sites such as nodejs.org.",
+      noteFirst: true,
     },
     keep: answers.pagesOnCard(standing, true),
     ...(isNamed ? { keepForQuestion: answers.pagesOnCard(standing, false) } : {}),
     ...rest,
   };
 }
+
+/** The third answer on such a card. */
+const FOR_THIS_MESSAGE = {
+  again: "don't ask again for pages it makes up, for this message",
+  brief: "pages it makes up",
+  forMessage: true,
+  note: "Omega then opens the pages it makes up until your next message. When it sees a name, a number or a code in the address that it has read, it still asks.",
+} as const satisfies Partial<CardYes>;
 
 /** The person has said no for this message: that counts more than an earlier yes. */
 const isLeftOut = (last: CardFacts["webAnswer"], { isSearch }: Asked): boolean =>
@@ -237,7 +300,7 @@ function forAll(facts: CardFacts, { about }: CardYes, isNamed: boolean): Partial
   return {
     title: "search and read public pages for this",
     coversMessage: true,
-    ...(facts.hasHelpers ? { who: "Omega and its helpers" } : {}),
+    ...(facts.hasHelpers ? { who: "Omega and its agents" } : {}),
     brief: facts.hasRead ? "searches and the pages they find" : "every public page",
     ...(isNamed ? {} : { once: about === "addresses" ? "yes, these pages" : "yes, this page" }),
   };
@@ -332,7 +395,7 @@ function unaskedFor(facts: CardFacts, asked: Asked, found?: WebConcern): Unasked
     (about.holdsSecret === true || found === "address")
   )
     return refused(
-      "a helper made up this address, and it holds something that looks like a key or a password",
+      "an agent made up this address, and it holds something that looks like a key or a password",
       "Nobody named this address, and it holds something that looks like a key or a password",
       "; a page that the person, a search or another page named can be opened",
     );
@@ -374,6 +437,25 @@ export function browserLeftOut(tool: string, args: unknown, facts: CardFacts): U
   return isOver || (facts.hasHelpers && objection !== undefined && facts.saidNoTo(about.concern))
     ? unaskedFor(facts, { shows: href, about, objection })
     : thisPage;
+}
+
+/**
+ * Once something of the person's stands in the chat, read or remembered, the browser asks about an address as web_fetch does, for as long
+ * as the chat goes on, when Omega made the address up and something could go along in it: a number, a code, a search on a site that nobody
+ * named, words of what was read. Not when a search, a page, a file or a command brought it. Files, this computer and the person's own network never ask for that.
+ */
+export function browserAsksLikeFetch(address: string, facts: CardFacts): boolean {
+  if (!facts.hasRead) return false;
+  const url = wholeAddress(address);
+  if (!URL.canParse(url)) return true;
+  const { protocol, href } = new URL(url);
+  if (protocol !== "http:" && protocol !== "https:") return false;
+  if (staysHere(href) || isSurelyOwnAddress(href)) return false;
+  return (
+    !facts.about(href, false).isTyped &&
+    (facts.objectionToPage(href, false) !== undefined || runsForStrangers(href, facts)) &&
+    !facts.isKnownToBrowser(href)
+  );
 }
 
 /** Sends the calls that the answer for the message can leave out to the gate: a search in a trusted folder does not go there by itself. */

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -13,6 +13,8 @@ import {
   type SetupWay,
   type SetupWaysHost,
 } from "./setup-connect.js";
+import { setManagedSettingsSystemPathForTests } from "./chat/managed-settings.js";
+import { wayWithoutKey } from "./chat/ways-without-key.js";
 import { linesFor, type Filled, type ListLine, type Picked } from "./setup-list.js";
 
 const scratch = mkdtempSync(path.join(tmpdir(), "omega-setup-connect-"));
@@ -83,7 +85,11 @@ async function ask(
   return { way, shown };
 }
 
-const PASTE = "Paste an API key";
+/** The row of the card that begins with this name, as it stands there with `width` cells for the names. */
+const row = (name: string, more: string, width = 19): string => `${name.padEnd(width)}${more}`;
+const PASTE = row("API key", "you pay for what you use");
+const NO_KEY_ROW = row("I have no key yet", "start without paying");
+const OTHERS = row("Something else", "more accounts, your own server");
 const OWN = "Another service with its own address";
 const modelList =
   (...ids: readonly string[]): typeof fetch =>
@@ -92,20 +98,64 @@ const modelList =
 
 describe("the ways to connect a model in omega setup", () => {
   it("shows only what can work here, with what was found by its name", () => {
-    expect(setupWayLines([], []).map(({ words }) => words)).toEqual([
-      "Sign in with ChatGPT, Claude or another account",
-      PASTE,
-      OWN,
-      "Future AGI gateway",
+    const seven = [
+      "ChatGPT",
+      "Claude",
+      "GitHub Copilot",
+      "API key",
+      "Future AGI",
+      "I have no key yet",
+      "Something else",
+    ];
+    const names = (...given: Parameters<typeof setupWayLines>) =>
+      setupWayLines(...given).map(({ words }) => words.split(/ {2,}/u)[0]);
+    expect(names([], [])).toEqual(seven);
+    expect(names(["codex", "claude-code"], ["ollama"])).toEqual([
+      "Codex login",
+      "Claude Code login",
+      "Ollama",
+      ...seven,
     ]);
-    expect(setupWayLines(["codex", "claude-code"], ["ollama"]).map(({ words }) => words)).toEqual([
-      "Sign in with ChatGPT, Claude or another account",
-      PASTE,
-      "Use a login found on this computer: Codex, Claude Code",
-      "Use a model on this computer: Ollama",
-      OWN,
-      "Future AGI gateway",
+    expect(names([], [], false)).toEqual(seven.filter((name) => name !== "Future AGI")); // the rules of a company forbid it
+    expect(setupWayLines([], []).map(({ words }) => words)).toEqual(
+      expect.arrayContaining([PASTE, NO_KEY_ROW, OTHERS]),
+    );
+  });
+
+  it("who has no key yet gets the page where one is made, and what it costs", async () => {
+    const google = "Google AI Studio: Free with a Google account. Google may use what you send.";
+    const { way, shown } = await ask([NO_KEY_ROW, google, BACK, google, "AQ.made-up"]);
+    expect(way).toEqual({ kind: "key", vendor: "google", key: "AQ.made-up" });
+    expect(shown.at(-1)).toBe(
+      "Paste your key of Google (Gemini) | Make a key at https://aistudio.google.com/apikey and copy it. Free with a Google account. Google may use what you send. | (hidden)",
+    );
+  });
+
+  it("an account without credit starts with a free model", async () => {
+    const { way } = await ask([
+      NO_KEY_ROW,
+      "OpenRouter: Free models with an account, 50 requests a day.",
+      "sk-or-v1-made-up",
     ]);
+    expect(way).toEqual({
+      kind: "key",
+      vendor: "openrouter",
+      key: "sk-or-v1-made-up",
+      model: "openrouter/free",
+    });
+  });
+
+  it("a program for this computer needs no key", async () => {
+    const ollama = wayWithoutKey("ollama")!;
+    expect(ollama.says).toMatch(/^Free on your own computer\. [\d.]+ [GM]B to download\.$/u);
+    const { way, shown } = await ask([
+      NO_KEY_ROW,
+      `Ollama: ${ollama.says}`,
+      "Ollama runs now: use it",
+    ]);
+    expect(way).toEqual({ kind: "local", vendor: "ollama" });
+    expect(shown.at(-1)).toContain("https://ollama.com/download");
+    expect(shown.at(-1)).toContain(`In another terminal: ${ollama.command}`);
   });
 
   it("a key that shows whose it is asks nothing more", async () => {
@@ -140,21 +190,14 @@ describe("the ways to connect a model in omega setup", () => {
     expect(shown[1]).toContain("There is no key yet.");
   });
 
-  it("a plan shows the terms of its company once, and No goes back to the plans", async () => {
-    const chatgpt = "ChatGPT (OpenAI)";
-    const { way, shown } = await ask(
-      [
-        "Sign in with ChatGPT, Claude or another account",
-        chatgpt,
-        "No, go back",
-        chatgpt,
-        "Yes, go on",
-      ],
-      { knowsTerms: () => false },
-    );
+  it("a plan shows the terms of its company once, and No goes back to the card", async () => {
+    const chatgpt = row("ChatGPT", "with your plan: Plus, Pro, Business");
+    const { way, shown } = await ask([chatgpt, "No, go back", chatgpt, "Yes, go on"], {
+      knowsTerms: () => false,
+    });
     expect(way).toEqual({ kind: "plan", vendor: "openai", acceptsTerms: true });
-    expect(shown[2]).toMatch(/^The terms of ChatGPT \(OpenAI\) \| .*ChatGPT/u);
-    expect((await ask(["Sign in with ChatGPT, Claude or another account", chatgpt])).way).toEqual({
+    expect(shown[1]).toMatch(/^The terms of ChatGPT \(OpenAI\) \| .*ChatGPT/u);
+    expect((await ask([chatgpt])).way).toEqual({
       kind: "plan",
       vendor: "openai",
       acceptsTerms: false,
@@ -172,19 +215,35 @@ describe("the ways to connect a model in omega setup", () => {
     ).toEqual([]);
   });
 
-  it("uses a login that was found: the only one at once, one of several after a question", async () => {
-    const one = "Use a login found on this computer: Codex";
-    expect((await ask([one], { found: ["codex"] })).way).toEqual({
+  it("uses a login that was found, each by its own row", async () => {
+    const codex = row("Codex login", "found on this computer: your ChatGPT plan");
+    expect((await ask([codex], { found: ["codex"] })).way).toEqual({
       kind: "found",
       login: "codex",
       acceptsTerms: false,
     });
-    const two = "Use a login found on this computer: Codex, Claude Code";
-    expect((await ask([two, "Claude Code"], { found: ["codex", "claude-code"] })).way).toEqual({
+    const claude = row("Claude Code login", "found on this computer: your Claude plan");
+    expect((await ask([claude], { found: ["codex", "claude-code"] })).way).toEqual({
       kind: "found",
       login: "claude-code",
       acceptsTerms: false,
     });
+  });
+
+  it("Claude runs through Claude Code here, and every other account stands behind Something else", async () => {
+    expect((await ask([row("Claude", "with your plan: Pro, Max")])).way).toEqual({
+      kind: "plan",
+      vendor: "claude-code",
+      acceptsTerms: false,
+    });
+    const { way, shown } = await ask([OTHERS, BACK, OTHERS, "Poe"]);
+    expect(way).toEqual({ kind: "plan", vendor: "poe", acceptsTerms: false });
+    expect(shown.map((screen) => screen.split(" | ")[0])).toEqual([
+      "Connect a model",
+      "Something else",
+      "Connect a model",
+      "Something else",
+    ]);
   });
 
   it("asks for the key of the same company again after it was refused", async () => {
@@ -198,7 +257,7 @@ describe("a service with its own address in omega setup", () => {
   it("asks for the address, the key and the model, and nothing else", async () => {
     const asked: { readonly url: string; readonly key: string | null }[] = [];
     const { way, shown } = await ask(
-      [OWN, "models.example.com/v1/chat/completions", "made-up", "gpt-6.3-astra"],
+      [OTHERS, OWN, "models.example.com/v1/chat/completions", "made-up", "gpt-6.3-astra"],
       {
         fetch: async (url, init) => {
           asked.push({ url: String(url), key: new Headers(init?.headers).get("authorization") });
@@ -218,41 +277,83 @@ describe("a service with its own address in omega setup", () => {
         model: "gpt-6.3-astra",
       },
     });
-    expect(shown[2]).toBe(
+    expect(shown[3]).toBe(
       "The key for models.example.com | Press Enter if it needs none. | (hidden)",
     );
-    expect(shown[3]).toBe(
+    expect(shown[4]).toBe(
       "Which model of models.example.com? | gpt-6.3-astra | text-embedding-3-large",
     );
   });
 
+  it("words are no key: they are not taken, whosever key is asked for", async () => {
+    const words = "q1 hello there";
+    const NONE = "A key has no spaces, and this has one. Paste only the key.";
+    for (const [before, back] of [
+      [[PASTE], 2],
+      [[OTHERS, OWN, "https://a.example.com"], 4],
+      [[row("Future AGI", "your company's gateway"), "Paste its key"], 3],
+    ] as const) {
+      const { shown } = await ask([
+        ...before,
+        words,
+        ...Array.from({ length: back }, (): typeof BACK => BACK),
+      ]);
+      expect(shown.join("\n"), before[0]).toContain(NONE);
+      expect(shown.join("\n"), before[0]).not.toContain(words);
+    }
+  });
+
   it("never shows a key that is pasted where the address belongs", async () => {
-    const { shown } = await ask([OWN, "sk-ant-api03-made-up", BACK, BACK]);
-    expect(shown[1]).toContain("(hidden)");
-    expect(shown[1]).toContain("That looks like a key. First the address");
+    const { shown } = await ask([OTHERS, OWN, "sk-ant-api03-made-up", BACK, BACK, BACK]);
+    expect(shown[2]).toContain("(hidden)");
+    expect(shown[2]).toContain("That looks like a key. First the address");
     expect(shown.join("\n")).not.toContain("made-up");
   });
 
   it("a key that is not accepted is asked for again, and a service that does not answer asks for the address again", async () => {
-    const wrong = await ask([OWN, "https://a.example.com", "made-up", BACK, BACK, BACK], {
-      fetch: async () => new Response("{}", { status: 401 }),
-    });
-    expect(wrong.shown[3]).toBe(
+    const wrong = await ask(
+      [OTHERS, OWN, "https://a.example.com", "made-up", BACK, BACK, BACK, BACK],
+      {
+        fetch: async () => new Response("{}", { status: 401 }),
+      },
+    );
+    expect(wrong.shown[4]).toBe(
       "The key for a.example.com | a.example.com did not accept this key. | (hidden)",
     );
     expect(wrong.way).toEqual({ kind: "leave" });
-    const silent = await ask([OWN, "https://a.example.com", "", BACK, BACK]);
-    expect(silent.shown[3]).toContain("a.example.com did not answer.");
+    const silent = await ask([OTHERS, OWN, "https://a.example.com", "", BACK, BACK, BACK]);
+    expect(silent.shown[4]).toContain("a.example.com did not answer.");
   });
 
   it("a service without a list of models asks for the name of one", async () => {
-    const { way } = await ask([OWN, "http://localhost:8000/v1", "", "my-model"], {
+    const { way } = await ask([OTHERS, OWN, "http://localhost:8000/v1", "", "my-model"], {
       fetch: async () => new Response("{}", { status: 404 }),
     });
     expect(way).toMatchObject({
       kind: "service",
       service: { id: "local-8000", hasList: false, key: "", model: "my-model" },
     });
+  });
+
+  it("sends no key to an address that the rules of the company do not name", async () => {
+    const policy = path.join(scratch, "managed.json");
+    writeFileSync(policy, JSON.stringify({ auth: { allowedProviders: ["custom"] } }));
+    setManagedSettingsSystemPathForTests(policy);
+    let asked = 0;
+    try {
+      const { shown } = await ask(
+        [OTHERS, OWN, "https://models.example.com/v1", "made-up-key", BACK, BACK, BACK],
+        {
+          fetch: async () => {
+            asked += 1;
+            return Response.json({ object: "list", data: [{ id: "m" }] });
+          },
+        },
+      );
+      expect(asked, shown.join("\n")).toBe(0);
+    } finally {
+      setManagedSettingsSystemPathForTests(undefined);
+    }
   });
 
   it("takes an address as people write it, and tells it from a key", () => {

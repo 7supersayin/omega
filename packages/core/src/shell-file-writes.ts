@@ -33,6 +33,7 @@ import { ownField } from "./own-fields.js";
 import { COMMAND_WRAPPERS, GENERIC_LAUNCHERS, scanWrapper } from "./shell-line-wrappers.js";
 import path from "node:path";
 import { gitConfigKeyRunsCode } from "./shell-line-git-config.js";
+import { sedScriptOf, sedScriptWrites } from "./sed-script-writes.js";
 import { shellLineRedirects } from "./shell-redirects.js";
 
 /**
@@ -61,7 +62,7 @@ export interface ShellWriteTargetOptions {
  */
 export function shellCommandWriteTargets(command: string, options: ShellWriteTargetOptions = {}): readonly string[] {
   if (options.args !== undefined) {
-    return writerArgvTargets([command, ...options.args]);
+    return writerArgvTargets([command, ...options.args], 0, false, "all");
   }
   const targets: string[] = [];
   if (options.shellEvaluated !== false) {
@@ -120,11 +121,38 @@ function writerCommandTargets(command: string, depth = 0): readonly string[] {
   const whole = command.replace(/\\\r?\n/gu, "").replace(/"[^"]*"|'[^']*'/gu, (text) => text.replace(/[;|&\n<>`$]/gu, "_"));
   const bare = whole.replace(/(?:&|(?<![^\s(])\d+)?(?:[<>]&[ \t]*-|(?:<{1,3}|<>|>{1,2}\|?)&?[ \t]*(?:"[^"]*"|'[^']*'|[^\s;|&<>()"'])+)/gu, " ");
   for (const line of new Set([command, whole, bare])) for (const segment of splitSegments(line)) collect(targets, writerArgvTargets(tokenize(segment), depth));
+  // A script of sed counts to its last sign, so there the words are read as the shell reads them.
+  if (command.includes("sed"))
+    for (const segment of splitSegments(command.replace(/\\\r?\n/gu, "").replace(QUOTED, (text) => text.replace(/[;|&\n<>`$]/gu, setAside))))
+      if (segment.includes("sed")) collect(targets, writerArgvTargets(wordsAsRead(segment), depth, false, "scripts"));
   return targets;
 }
 
-/** `depth`: how many lines this one stands in as a word. `isOnly`: only the program that stands there counts, not one behind it. */
-function writerArgvTargets(all: readonly string[], depth = 0, isOnly = false): readonly string[] {
+/** Programs that start another one for each file. */
+const STARTS_OTHERS = /^(?:g?find|fd|fdfind)$/u;
+/** Text in quotes, and a sign behind a backslash. */
+const QUOTED = /"(?:[^"\\]|\\[\s\S])*"|'[^']*'|\\[\s\S]/gu;
+/** Signs in quotes that would end a command stand aside, in a part of Unicode that nobody writes with, until the words are read. */
+const ASIDE = 0xe000;
+const setAside = (sign: string): string => String.fromCharCode(ASIDE + sign.charCodeAt(0));
+const broughtBack = (text: string): string => text.replace(/[\ue000-\ue07f]/gu, (sign) => String.fromCharCode(sign.charCodeAt(0) - ASIDE));
+/** The words of a command without their quotes: `'s/a/b/w '"$OUT"` is one. */
+function wordsAsRead(segment: string): readonly string[] {
+  const words = segment.match(/(?:\$?"(?:[^"\\]|\\[\s\S])*"|\$?'[^']*'|\\[\s\S]|[^\s"'\\])+/gu) ?? [];
+  return words.map((word) =>
+    broughtBack(
+      word.replace(/\$?"((?:[^"\\]|\\[\s\S])*)"|(\$?)'([^']*)'|\\([\s\S])/gu, (_all, double: string | undefined, dollar: string | undefined, single: string | undefined, escaped: string | undefined) =>
+        double !== undefined ? double.replace(/\\(["\\])/gu, "$1") : single !== undefined ? (dollar === "" ? single : single.replaceAll("\\n", "\n")) : (escaped ?? "")
+      )
+    )
+  );
+}
+
+/**
+ * `depth`: how many lines this one stands in as a word. `isOnly`: only the program that stands there counts, not one behind it.
+ * `reads`: "scripts" where only a script of sed is asked for, because its words stand here as the program gets them, "all" for both.
+ */
+function writerArgvTargets(all: readonly string[], depth = 0, isOnly = false, reads: "words" | "scripts" | "all" = "words"): readonly string[] {
   const targets: string[] = [];
   const { words, getsMore, isSure, text } = startedIn(all);
   const inside = (line: string): readonly string[] => (depth < DEEP_ENOUGH ? writerCommandTargets(line, depth + 1) : []);
@@ -138,13 +166,16 @@ function writerArgvTargets(all: readonly string[], depth = 0, isOnly = false): r
       if (!mayWrite(word)) continue;
       steps += words.length - index;
       if (steps > MOST_STEPS) return ["."]; // not read to its end, so it counts as one that writes
-      collect(targets, writerArgvTargets(words.slice(index), depth, true));
+      collect(targets, writerArgvTargets(words.slice(index), depth, true, reads));
     }
     if (targets.length > 0) return targets;
   }
   // On a Mac the programs of GNU have a `g` in front.
   const verb = basename(words[0] ?? "").replace(/^g(?=(?:cp|dd|install|ln|mv|sed|sort|tee|touch|uniq)$)/u, "");
   const rest = words.slice(1);
+  const byScript = verb === "sed" && reads !== "words" ? sedScriptWrites(sedScriptOf(rest)).filter((file) => !isDevicePath(file)) : [];
+  if (reads === "scripts" && !STARTS_OTHERS.test(verb)) return byScript;
+  collect(targets, byScript);
   if (verb === "tee") {
     // Every non-flag argument is a file tee writes (`-a` appends, `-i`/`--ignore-interrupts` do not
     // take a value).
@@ -161,7 +192,7 @@ function writerArgvTargets(all: readonly string[], depth = 0, isOnly = false): r
       collect(targets, [destination]);
     } else if (getsMore) collect(targets, ["."]);
   } else if (verb === "sed" || verb === "perl" || verb === "ruby") {
-    // In-place editing only: `-i`, `-i.bak`, `--in-place`. Without it these write nothing.
+    // In-place editing: `-i`, `-i.bak`, `--in-place`. Without it `perl` and `ruby` write nothing here.
     if (!rest.some((word) => word === "-i" || word.startsWith("-i.") || word === "--in-place" || /^-[a-hj-z]*i[a-z]*$/u.test(word))) {
       return targets;
     }
@@ -188,7 +219,7 @@ function writerArgvTargets(all: readonly string[], depth = 0, isOnly = false): r
     let from = -1;
     for (const [index, word] of [...words, "-exec"].entries()) {
       if (!STARTS_FOR_EACH.test(word)) continue;
-      if (from >= 0) collect(targets, writerArgvTargets(words.slice(from, index).filter((each) => !/^(?:\\|\\?;|\+)$/u.test(each)), depth, isOnly));
+      if (from >= 0) collect(targets, writerArgvTargets(words.slice(from, index).filter((each) => !/^(?:\\|\\?;|\+)$/u.test(each)), depth, isOnly, reads));
       from = index + 1;
     }
     collect(targets, words.filter((_word, index) => /^-f(?:printf?|print0|ls)$/u.test(words[index - 1] ?? "")));

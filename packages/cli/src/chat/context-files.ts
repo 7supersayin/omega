@@ -11,6 +11,11 @@ import {
   formatWorkflowCockpitSummary,
   type ChatWorkflowCockpitSummary
 } from "./workflow-cockpit-summary.js";
+import { laidOutLine, printableName } from "../consent-text.js";
+import { personTypesLines } from "./own-slash-commands.js";
+import { saveAnswer } from "./save-answer.js";
+import { givenText } from "./start-and-end.js";
+import type { ChatCommandIo } from "./types.js";
 import { textAndBytes } from "./utils.js";
 
 const FILE_MENTION_MAX_LINES = 400;
@@ -34,9 +39,7 @@ const WORKSPACE_INDEX_MAX_SYMBOLS = 1_200;
 export const LOAD_PROMPT_MAX_LINES = 2_000;
 export const LOAD_PROMPT_MAX_CHARS = 120_000;
 
-interface ChatContextIo {
-  readonly stdout?: Pick<NodeJS.WriteStream, "write">;
-}
+type ChatContextIo = Pick<ChatCommandIo, "stdout" | "isTty" | "oneShot" | "personTyped" | "stdin" | "stdinIsTty">;
 
 export interface ChatPinnedContext {
   readonly path: string;
@@ -192,8 +195,8 @@ export async function handlePinCommand(
     writeOut(io, `${JSON.stringify({ pin: { ...result, ...metadata } })}\n`);
     return;
   }
-  const ok = result.added.map((pin) => `    ✓ ${pin.mode.padEnd(9)} ${pin.path}${pin.readOnlyFallback === true ? " (read-only: /add-dir grants read access only)" : ""}`).join("\n");
-  const bad = result.failed.map((item) => `    ⚠ ${item.path}: ${item.error}`).join("\n");
+  const ok = result.added.map((pin) => `    ✓ ${pin.mode.padEnd(9)} ${printableName(pin.path)}${pin.readOnlyFallback === true ? " (read-only: /add-dir grants read access only)" : ""}`).join("\n");
+  const bad = result.failed.map((item) => `    ⚠ ${printableName(item.path)}: ${laidOutLine(item.error)}`).join("\n");
   writeOut(io, `\n  pinned context (${result.total} total):\n${[ok, bad, workflow].filter(Boolean).join("\n")}\n`);
 }
 
@@ -290,21 +293,24 @@ export function handleDropPinnedContext(
 export async function applyPinnedContext(
   input: string,
   pins: readonly ChatPinnedContext[],
-  sandbox: LocalSandbox
+  sandbox: LocalSandbox,
+  /** In the chat a long file goes with its start and its end. A script gets its first lines, as ever. */
+  options: { readonly forPerson?: true } = {}
 ): Promise<{ readonly input: string; readonly notices: readonly string[] }> {
   if (pins.length === 0) {
     return { input, notices: [] };
   }
   const blocks: string[] = [];
   const notices: string[] = [];
+  const cuts: string[] = [];
   for (const pin of pins) {
     try {
-      blocks.push(await renderPinnedContextBlock(pin, sandbox));
+      blocks.push(await renderPinnedContextBlock(pin, sandbox, options.forPerson === true ? (said) => cuts.push(`${printableName(pin.path)} ${said}`) : undefined));
     } catch (error) {
       blocks.push(`<pinned-error path="${pin.path}" mode="${pin.mode}">${(error instanceof Error ? error.message : String(error)).slice(0, 160)}</pinned-error>`);
     }
   }
-  notices.push(`  ↳ pinned context: ${pins.length} item${pins.length === 1 ? "" : "s"}`);
+  notices.push(`  ↳ pinned context: ${[`${pins.length} item${pins.length === 1 ? "" : "s"}`, ...cuts].join(". ")}`);
   return {
     input: `${input}\n\nPinned context:\n${blocks.join("\n\n")}`,
     notices
@@ -325,12 +331,12 @@ export async function handleListCommand(
     }
     const shown = entries.slice(0, 80);
     const more = entries.length > shown.length ? `\n    … ${entries.length - shown.length} more` : "";
-    writeOut(io, `\n  ${rel} (${entries.length} ${entries.length === 1 ? "entry" : "entries"}):\n    ${shown.join("\n    ")}${more}\n`);
+    writeOut(io, `\n  ${printableName(rel)} (${entries.length} ${entries.length === 1 ? "entry" : "entries"}):\n    ${shown.map((entry) => printableName(entry)).join("\n    ")}${more}\n`);
   } catch (error) {
     const detail = (error instanceof Error ? error.message : String(error)).slice(0, 120);
     writeOut(io, json
       ? `${JSON.stringify({ ls: { path: rel, error: detail } })}\n`
-      : `\n  ⚠ could not list ${rel}: ${detail}\n`);
+      : `\n  ⚠ could not list ${printableName(rel)}: ${laidOutLine(detail)}\n`);
   }
 }
 
@@ -1042,9 +1048,11 @@ async function workspaceSourcesFromInventory(
 async function workspaceMapFromInventory(
   sandbox: Sandbox,
   snapshot: WorkspaceInventorySnapshot,
-  queryInput?: string
+  queryInput?: string,
+  topLevelFirst = false
 ): Promise<ChatWorkspaceMap> {
-  const allEntries = snapshot.entries.filter((entry) => !entry.ignored && isWorkspaceMapAutoContextPath(entry.path)).map((entry) => entry.path);
+  const listed = snapshot.entries.filter((entry) => !entry.ignored && isWorkspaceMapAutoContextPath(entry.path)).map((entry) => entry.path);
+  const allEntries = topLevelFirst && !queryInput?.trim() ? withTopLevelFirst(listed, listed.filter((entry) => !entry.includes("/"))) : listed;
   const filtered = allEntries.slice(0, WORKSPACE_MAP_MAX_ENTRIES);
   const symbols = snapshot.entries.filter((entry) => !entry.ignored && isWorkspaceMapAutoContextPath(entry.path)).flatMap((entry) => entry.symbols ?? []);
   const query = normalizeWorkspaceMapQuery(queryInput);
@@ -1095,8 +1103,17 @@ async function workspaceMapFromInventory(
   };
 }
 
-async function buildLegacyWorkspaceMap(sandbox: LocalSandbox, queryInput?: string): Promise<ChatWorkspaceMap> {
-  const entries = await collectWorkspaceMapEntries(sandbox, ".", 0, []);
+/** A list too long to show starts with the top level, so one large folder does not hide the others. A list that fits is unchanged. */
+function withTopLevelFirst(entries: readonly string[], topLevel: readonly string[]): readonly string[] {
+  return entries.length > WORKSPACE_MAP_MAX_ENTRIES ? [...new Set([...topLevel, ...entries])] : entries;
+}
+
+async function buildLegacyWorkspaceMap(sandbox: LocalSandbox, queryInput?: string, topLevelFirst = false): Promise<ChatWorkspaceMap> {
+  const walked = await collectWorkspaceMapEntries(sandbox, ".", 0, []);
+  // The walk stops at its limit, often inside the first large folder, so the top level is listed on its own.
+  const entries = topLevelFirst && !queryInput?.trim()
+    ? withTopLevelFirst(walked, (await sandbox.listFiles(".").catch(() => [])).sort().filter((entry) => isWorkspaceMapAutoContextPath(entry))).slice(0, WORKSPACE_MAP_COLLECT_LIMIT)
+    : walked;
   const filtered = entries.slice(0, WORKSPACE_MAP_MAX_ENTRIES);
   const sources = new Map<string, string>();
   const { symbols, omitted } = await collectWorkspaceSymbols(sandbox, filtered, queryInput?.trim() ? sources : undefined);
@@ -1142,10 +1159,10 @@ async function buildLegacyWorkspaceMap(sandbox: LocalSandbox, queryInput?: strin
 export async function buildWorkspaceMap(
   sandbox: LocalSandbox,
   queryInput?: string,
-  options: { readonly waitForInventory?: boolean; readonly refresh?: boolean; readonly signal?: AbortSignal } = {}
+  options: { readonly waitForInventory?: boolean; readonly refresh?: boolean; readonly signal?: AbortSignal; readonly topLevelFirst?: boolean } = {}
 ): Promise<ChatWorkspaceMap> {
   if (!supportsWorkspaceInventoryPersistence(sandbox)) {
-    return buildLegacyWorkspaceMap(sandbox, queryInput);
+    return buildLegacyWorkspaceMap(sandbox, queryInput, options.topLevelFirst);
   }
   const snapshot = await workspaceInventoryFor(sandbox).snapshot({
     waitForReady: options.waitForInventory !== false,
@@ -1155,10 +1172,10 @@ export async function buildWorkspaceMap(
   if (options.waitForInventory === false && snapshot.entries.length === 0 && snapshot.status.source === "empty") {
     // Keep the first cold map useful while the persistent inventory warms. The bounded legacy view is
     // only a cold-start fallback; later maps consume the saved index and never rediscover the tree here.
-    const coldMap = await buildLegacyWorkspaceMap(sandbox, queryInput);
+    const coldMap = await buildLegacyWorkspaceMap(sandbox, queryInput, options.topLevelFirst);
     return { ...coldMap, inventory: snapshot.status };
   }
-  return workspaceMapFromInventory(sandbox, snapshot, queryInput);
+  return workspaceMapFromInventory(sandbox, snapshot, queryInput, options.topLevelFirst);
 }
 
 export async function searchWorkspaceInventory(
@@ -1201,26 +1218,28 @@ export async function searchWorkspaceInventory(
 export function formatWorkspaceMap(
   map: ChatWorkspaceMap,
   json: boolean,
-  workflow?: ChatWorkflowCockpitSummary
+  workflow?: ChatWorkflowCockpitSummary,
+  onTerminal = false
 ): string {
   if (json) {
     return `${JSON.stringify({ map: { ...map, ...(workflow !== undefined ? { workflow } : {}) } })}\n`;
   }
-  const rows = map.entries.slice(0, 80).map((entry) => `    ${entry}`).join("\n");
+  const rows = map.entries.slice(0, 80).map((entry) => `    ${printableName(entry)}`).join("\n");
   const more = map.entries.length > 80 ? `\n    … ${map.entries.length - 80} more` : "";
-  const symbolRows = map.symbols.slice(0, 32).map((symbol) => `    ${symbol.path}:${symbol.line}  ${symbol.kind} ${symbol.name}`).join("\n");
+  const symbolRows = map.symbols.slice(0, 32).map((symbol) => `    ${printableName(symbol.path)}:${symbol.line}  ${symbol.kind} ${symbol.name}`).join("\n");
   const symbolMore = map.symbols.length > 32 ? `\n    … ${map.symbols.length - 32} more symbols` : "";
   const truncated = map.truncated ? "\n    (workspace map capped; use /ls <dir> for details)" : "";
   const query = map.query !== undefined
     ? `\n  query: ${map.query.input} (${map.query.matchedEntries}/${map.query.totalEntries} entries · ${map.query.matchedSymbols}/${map.query.totalSymbols} symbols matched)`
     : "";
   const inventory = map.inventory !== undefined
-    ? `\n  inventory: ${map.inventory.status}${map.inventory.scanInProgress ? " (background scan)" : ""} · ${map.inventory.source} · ${map.inventory.scannedEntries} paths`
+    ? `\n  inventory: ${map.inventory.status}${map.inventory.scanInProgress ? (onTerminal ? " (background scan; run /map again in a moment)" : " (background scan)") : ""} · ${map.inventory.source} · ${map.inventory.scannedEntries} paths`
     : "";
   const omitted = map.omitted.length > 0
     ? `\n    (${map.omitted.map((item) => `${item.count} ${item.kind}`).join(", ")} omitted)`
     : "";
-  const repairs = map.repairLinks.slice(0, 5).map((link) => `    ${link.command.padEnd(24)} ${link.reason}`).join("\n");
+  const links = onTerminal ? map.repairLinks.filter((link, index, all) => all.findIndex((other) => other.command === link.command) === index) : map.repairLinks;
+  const repairs = links.slice(0, 5).map((link) => `    ${link.command.padEnd(24)} ${link.reason}`).join("\n");
   const workflowLine = workflow !== undefined
     ? `\n  Workflow: ${formatWorkflowCockpitSummary(workflow)}`
     : "";
@@ -1281,6 +1300,19 @@ export async function handleSaveLatestAssistant(
       : `\n  Nothing to save yet (no completed assistant reply).${workflow}\n`);
     return;
   }
+  if (!json && personTypesLines(io)) {
+    const said = await saveAnswer({
+      typed: rel,
+      text: latestAssistantMessage,
+      sandbox,
+      isForced: options.force === true,
+      ...(options.recordUndo === undefined ? {} : {
+        onReplaced: (old) => options.recordUndo?.({ path: old.path, before: old.text, ...(old.bytes !== undefined ? { beforeBytes: old.bytes } : {}), after: latestAssistantMessage })
+      })
+    });
+    writeOut(io, `\n  ${said}\n`);
+    return;
+  }
   let previousContent: ReturnType<typeof textAndBytes> | undefined;
   try {
     previousContent = textAndBytes(await sandbox.readFileBytes(rel));
@@ -1321,8 +1353,13 @@ async function validateContextPath(rel: string, sandbox: LocalSandbox): Promise<
   await sandbox.listFiles(rel);
 }
 
-async function renderPinnedContextBlock(pin: ChatPinnedContext, sandbox: LocalSandbox): Promise<string> {
+async function renderPinnedContextBlock(pin: ChatPinnedContext, sandbox: LocalSandbox, onCut?: (said: string) => void): Promise<string> {
   try {
+    if (onCut !== undefined) {
+      const { text, cut } = await givenText(sandbox, pin.path);
+      if (cut !== undefined) onCut(cut.said);
+      return `<pinned-file path="${pin.path}" mode="${pin.mode}"${cut === undefined ? "" : ` shown="${cut.shown}"`}>\n${text}\n</pinned-file>`;
+    }
     const raw = await sandbox.readFile(pin.path);
     const lines = raw.split("\n");
     const truncated = lines.length > FILE_MENTION_MAX_LINES;

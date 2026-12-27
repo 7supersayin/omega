@@ -32,11 +32,13 @@ export interface PermissionPickerProps extends WithTheme {
   /** Ends one of them, and says so in a sentence. */
   readonly onTakeBack: (yes: StandingYes) => string;
   readonly onCancel: () => void;
+  /** Text is the begin of a message and goes there; the caller closes the page. No letter of it may change a level. */
+  readonly onText: (text: string, isPaste: boolean) => void;
   /** What Omega leaves alone in this folder until the person trusts it. */
   readonly leftAlone?: string | undefined;
 }
 
-/** The title, a note, the empty rows, the hint, the two rows at the bottom, and one row of the chat. */
+/** The frame, the title, a note, the empty row above, the hint, the rows at the bottom, and one row of the chat. */
 const OTHER_ROWS = 10;
 
 const startsWithCapital = (words: string): string =>
@@ -51,6 +53,7 @@ export function PermissionPicker({
   yeses,
   onTakeBack,
   onCancel,
+  onText,
   leftAlone,
 }: PermissionPickerProps) {
   const [full, setFull] = useState<"asked" | "left">();
@@ -70,6 +73,7 @@ export function PermissionPicker({
         digits={false} // it is taken with the arrows and Enter only
         onChoose={(yes) => (yes ? onLevel("full-access") : onCancel())}
         onBack={() => setFull("left")}
+        onText={onText}
       />
     );
   const editsAnyway = editsAllowed && current === "default";
@@ -91,7 +95,8 @@ export function PermissionPicker({
         ...LEVELS.map((level) => ({
           value: level,
           words: startsWithCapital(levelWords(level)),
-          more: `${MEANS[level]}${level === current && !editsAnyway ? " · now" : ""}`,
+          more: MEANS[level],
+          isNow: level === current && !editsAnyway,
         })),
         ...standing.map((yes) => ({
           value: yes,
@@ -115,6 +120,7 @@ export function PermissionPicker({
         else onLevel(chosen);
       }}
       onBack={onCancel}
+      onText={onText}
     />
   );
 }

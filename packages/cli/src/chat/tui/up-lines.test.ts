@@ -1,6 +1,6 @@
 /** Up in an empty message box offers the person's own words, not how the last chat was left. */
 import { describe, expect, it } from "vitest";
-import { upLines } from "./up-lines.js";
+import { ranSinceMessage, upLines } from "./up-lines.js";
 
 /** What Up shows, press after press. */
 const presses = (history: readonly string[], older: number): readonly string[] =>
@@ -48,4 +48,19 @@ describe("the lines that Up offers", () => {
       "/home/me/a.txt is empty",
     ]);
   });
+});
+
+it("knows whether a command was typed after the last message", () => {
+  const rows = (...typed: string[]) =>
+    typed.flatMap((text) => [
+      { role: "user", text },
+      { role: "system", text: "what it printed, /model among it" },
+    ]);
+  expect(ranSinceMessage(rows("make it blue"))).toBe(false);
+  expect(ranSinceMessage(rows("make it blue", "/help"))).toBe(true);
+  expect(ranSinceMessage(rows("make it blue", "! ls"))).toBe(true);
+  expect(ranSinceMessage(rows("/help", "make it blue"))).toBe(false);
+  expect(ranSinceMessage([])).toBe(false);
+  expect(ranSinceMessage(rows("make it blue"), "/keys")).toBe(true);
+  expect(ranSinceMessage(rows("make it blue"), "make it blue")).toBe(false);
 });

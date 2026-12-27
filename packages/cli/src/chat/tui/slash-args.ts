@@ -192,9 +192,9 @@ const SLASH_ARG_CHOICES: Record<string, readonly SlashArgChoice[]> = {
   "/societymode": SOCIETY_MODE_CHOICES,
   "/society_mode": SOCIETY_MODE_CHOICES,
   "/fast": [
-    { value: "on", summary: "fast tier on where the model has one (else low effort)" },
+    { value: "on", summary: "faster answers, on every model that can" },
     { value: "off", summary: "standard speed" },
-    { value: "status", summary: "show current state" }
+    { value: "status", summary: "show the speed of now" }
   ],
   "/indicator": INDICATOR_CHOICES,
   "/spinner": INDICATOR_CHOICES,

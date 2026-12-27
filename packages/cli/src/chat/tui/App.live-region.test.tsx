@@ -218,7 +218,7 @@ describe("live streaming region vs. the terminal height (F16)", () => {
 
       const text = terminalText(terminal);
       expect(text).toContain("const v29 = 29 * 2;");
-      expect(text, text.split("\n").filter((line) => line.trim().length > 0).slice(-12).join("\n")).toMatch(/^Done\.$/m);
+      expect(text, text.split("\n").filter((line) => line.trim().length > 0).slice(-12).join("\n")).toMatch(/^ *Done\.$/m);
       // The root cause, witnessed directly: Ink only clears the whole screen when a frame of the
       // repainting region reached the terminal height. That must never happen.
       expect(stdout.written).not.toContain("\u001B[2J");
@@ -237,7 +237,7 @@ describe("live streaming region vs. the terminal height (F16)", () => {
     await streamText(harness, LONG_ANSWER, 0, third);
     harness.stdin.type("/"); // opens the slash menu under the composer
     await streamText(harness, LONG_ANSWER, third, third + 400);
-    expect(viewport(harness.terminal), "the slash menu is open mid-stream").toContain("Enter chooses · Esc back");
+    expect(viewport(harness.terminal), "the slash menu is open mid-stream").toMatch(/Enter chooses · .*Esc back/u);
     harness.stdin.type(ESC);
     await pause(80);
     harness.stdin.type("\u0015"); // Ctrl-U clears the draft
@@ -252,8 +252,8 @@ describe("live streaming region vs. the terminal height (F16)", () => {
     // Soft: a regression reports every symptom at once (the clear-screen AND the lost prompt line).
     const text = terminalText(harness.terminal);
     expect.soft(harness.stdout.written.slice(writtenBefore), "Ink cleared the screen: a frame reached the terminal height").not.toContain("\u001B[2J");
-    expect.soft(text, lastLines(text)).toMatch(/^❯ show me the long answer$/m);
-    expect.soft(text, lastLines(text)).toMatch(/^Done\.$/m);
+    expect.soft(text, lastLines(text)).toMatch(/^ *(?:│ |You +)?show me the long answer *│?$/m);
+    expect.soft(text, lastLines(text)).toMatch(/^ *Done\.$/m);
   }, 30_000);
 
   it("an approval card raised while tools and a tall answer are live keeps a 24-row terminal intact", async () => {
@@ -276,7 +276,7 @@ describe("live streaming region vs. the terminal height (F16)", () => {
 
     const text = terminalText(harness.terminal);
     expect.soft(harness.stdout.written.slice(writtenBefore), "Ink cleared the screen: a frame reached the terminal height").not.toContain("\u001B[2J");
-    expect.soft(text, lastLines(text)).toMatch(/^❯ run the tools$/m);
-    expect.soft(text, lastLines(text)).toMatch(/^Done\.$/m);
+    expect.soft(text, lastLines(text)).toMatch(/^ *(?:│ |You +)?run the tools *│?$/m);
+    expect.soft(text, lastLines(text)).toMatch(/^ *Done\.$/m);
   }, 30_000);
 });

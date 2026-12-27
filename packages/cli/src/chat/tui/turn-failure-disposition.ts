@@ -22,6 +22,7 @@ import { isTurnRetryWindowExpiredError } from "./turn-retry.js";
 import { safeTuiDetailText } from "./error-safety.js";
 import { CUT_ANSWER_HEADLINE, CUT_ANSWER_KEPT, isAnswerCutError } from "../cut-answer.js";
 import { signedOutErrorIn } from "./signed-out.js";
+import { saidOnce, stoppedAnswerLine } from "../../connect/local-answer-end.js";
 import { rulesRefusedErrorIn } from "../rules-in-use.js";
 import { type AskedModel, refusedModelAdvice } from "../refused-model-advice.js";
 
@@ -44,10 +45,13 @@ export const TURN_FAILED_CUT_OFF_MARKER =
 export class HostRejectedAnswerError extends Error {
   /** True when the operator chose deny on this turn's orchestration-script card; only the card's wording reads it. */
   readonly scriptDeclined: boolean;
-  constructor(message: string, scriptDeclined = false) {
+  /** The whole card of a run that went round in a circle and whose last answer is empty: there was no draft to withhold. */
+  readonly stopCard: string | undefined;
+  constructor(message: string, scriptDeclined = false, stopCard?: string) {
     super(message);
     this.name = "HostRejectedAnswerError";
     this.scriptDeclined = scriptDeclined;
+    this.stopCard = stopCard;
   }
 }
 
@@ -95,7 +99,9 @@ export function turnFailureDisposition(input: {
   if (input.answerCommitted || input.streamedText.trim().length === 0) {
     return { liveStream: "fold", salvagedReply: "" };
   }
-  return { liveStream: "fold", salvagedReply: input.streamedText };
+  // The screen keeps all of it. A model that reads the same line two hundred times goes on with it.
+  const isStopped = input.error instanceof Error && stoppedAnswerLine(input.error.message) !== undefined;
+  return { liveStream: "fold", salvagedReply: isStopped ? saidOnce(input.streamedText) : input.streamedText };
 }
 
 /**
@@ -117,6 +123,7 @@ export function formatTuiTurnFailure(error: unknown, timing?: { elapsedMs: numbe
       `[${TUI_TURN_CODE}]`
     ].join("\n");
   }
+  if (error instanceof HostRejectedAnswerError && error.stopCard !== undefined) return `${error.stopCard}\n[${TUI_TURN_CODE}]`;
   if (error instanceof HostRejectedAnswerError) {
     return [
       HOST_REJECTED_ANSWER_HEADLINE,
@@ -151,7 +158,7 @@ export function formatTuiTurnFailure(error: unknown, timing?: { elapsedMs: numbe
   }
   const refused = refusedModelAdvice(error instanceof Error ? error.message : typeof error === "string" ? error : "", asked);
   if (refused !== undefined) {
-    return [CLASSIFIED_TURN_FAILURE_HEADLINES.model, refused.what, `Fix: ${refused.inChat}`, `[${TUI_TURN_CODE}]`].join("\n");
+    return [CLASSIFIED_TURN_FAILURE_HEADLINES.model, refused.what, `Fix: ${refused.inScreen ?? refused.inChat}`, `[${TUI_TURN_CODE}]`].join("\n");
   }
   return formatTuiTurnError(error);
 }

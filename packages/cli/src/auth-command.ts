@@ -5,7 +5,7 @@ import { gatewayCompletionsBaseUrl, loadGatewayAuth, loadGatewayAuthStrict, reso
 import { logoutGatewaySession } from "./gateway-client.js";
 import { createInterface } from "node:readline";
 import { defaultOpenBrowser, openBrowserWithResult } from "./open-browser.js";
-import { RedactedSecret } from "./connect/redacted-secret.js";
+import { LAST4_DISPLAY_MIN_LENGTH, RedactedSecret } from "./connect/redacted-secret.js";
 import {
   OmegaConnectStore,
   canChatOn,
@@ -38,7 +38,7 @@ import {
   resolveOAuthProviderConfigAsync
 } from "./connect/providers.js";
 import { localServerLine, looksLikePastedCredential, resolveVendorArgument, twoVendorsRefusal, UNKNOWN_VENDOR_EXIT_CODE, unknownVendorMessage, vendorForEverydayName, vendorListText, vendorNameFlag, withVendorIds } from "./connect/vendor-argument.js";
-import { checkLoadedModelPolicy, checkManagedLoginPolicy, loadManagedSettings, type ManagedLoginMethod } from "./chat/managed-settings.js";
+import { checkLoadedModelPolicy, checkManagedLoginPolicy, loadManagedSettings, managedLoginRefusal, type ManagedLoginMethod } from "./chat/managed-settings.js";
 import { getTelemetryClient, type LoginFailureReason } from "./telemetry/index.js"; import { ownField } from "./own-fields.js";
 import {
   OAuthError,
@@ -124,6 +124,8 @@ export interface AuthCommandIo {
   readonly readQwen?: typeof readQwenCredential;
   /** False when `prompt` only handles terms cards (TUI) and cannot read a pasted OAuth code. */
   readonly supportsCodePastePrompt?: boolean;
+  /** Takes the address and the code of a sign-in in the place of the lines that say them, and why a paste was no use. */
+  readonly signInCard?: SignInCard | undefined;
   /**
    * Finds the user's Claude Code binary for the Claude subscription route (tests inject a fixed answer).
    * Omega never reads Claude Code's credentials.
@@ -794,7 +796,7 @@ export async function loginCommand(typed: readonly string[], io: AuthCommandIo):
     const env = io.env ?? process.env;
     const store = io.store ?? savedKeyStore(env);
     try {
-      const code = await anthropicConsoleLogin(io, store, env, valueAfter(args, "--key") ?? (await misplacedLoginKey(args, store)), hasFlag(args, "--yes"));
+      const code = await anthropicConsoleLogin(io, store, env, valueAfter(args, "--key") ?? (await misplacedLoginKey(args, store)), hasFlag(args, "--yes"), valueAfter(args, "--org"));
       if (code === 0 && io.store === undefined) noteSavedProfileHome(env, io.stderr ?? process.stderr);
       return code;
     } catch (error) {
@@ -827,7 +829,7 @@ export async function loginCommand(typed: readonly string[], io: AuthCommandIo):
         ...(enterpriseUrl !== undefined ? ["--enterprise-url", enterpriseUrl] : []),
         ...(clientId !== undefined ? ["--client-id", clientId] : []),
         ...(valueAfter(args, "--resource") !== undefined ? ["--resource", valueAfter(args, "--resource")!] : []),
-        ...(account !== undefined ? ["--account", account] : []),
+        ...(account !== undefined ? ["--account", account] : []), ...(valueAfter(args, "--org") !== undefined ? ["--org", valueAfter(args, "--org")!] : []),
         ...(hasFlag(args, "--yes") ? ["--yes"] : []),
         ...(hasFlag(args, "--accept-subscription-terms") ? ["--accept-subscription-terms"] : []),
         ...(hasFlag(args, "--device") ? ["--device"] : []),
@@ -945,8 +947,14 @@ async function anthropicConsoleLogin(
   store: OmegaConnectStore,
   env: NodeJS.ProcessEnv,
   key: string | undefined,
-  yes: boolean
+  yes: boolean,
+  org?: string
 ): Promise<number> {
+  const refusal = managedLoginRefusal(env, "api-key", ["anthropic"], org);
+  if (refusal !== undefined) {
+    writeErr(io, `${refusal}\n`);
+    return 2;
+  }
   const pasted = key ?? (await readAnthropicConsoleKey(claudeRouteContext(io, env)));
   if (pasted === undefined) {
     return 1;
@@ -2525,7 +2533,8 @@ async function oauthLogin(
         ...(io.now !== undefined ? { now: io.now } : {}),
         ...(io.sleep !== undefined ? { sleep: io.sleep } : {}),
         ...(io.pollIntervalMs !== undefined ? { pollIntervalMs: io.pollIntervalMs } : {}),
-        ...(io.onDevicePrompt !== undefined ? { onDevicePrompt: io.onDevicePrompt } : {})
+        ...(io.onDevicePrompt !== undefined ? { onDevicePrompt: io.onDevicePrompt } : {}),
+        card: io.signInCard
       });
     } else if (flowVariant === "code-paste") {
       if (io.supportsCodePastePrompt === false || (io.prompt === undefined && io.isTty !== true)) {
@@ -2540,6 +2549,8 @@ async function oauthLogin(
         provider,
         prompt: (q, opts) => prompt(q, opts), ...(prompt === readLine ? { closePrompt: closeInteractivePrompt } : {}),
         log: (line) => writeOut(io, line),
+        ...(signal !== undefined ? { signal } : {}),
+        card: io.signInCard,
         ...(io.fetch !== undefined ? { fetch: io.fetch } : {}),
         ...(io.now !== undefined ? { now: io.now } : {})
       });
@@ -2553,6 +2564,7 @@ async function oauthLogin(
         ...(signal !== undefined ? { signal } : {}),
         ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
         log: (line) => writeOut(io, line),
+        card: io.signInCard,
         openBrowser,
         ...(io.fetch !== undefined ? { fetch: io.fetch } : {}),
         ...(io.now !== undefined ? { now: io.now } : {}),
@@ -2780,7 +2792,8 @@ function authHelp(): string {
     "                                           --anthropic reads Claude Code's existing OAuth credential file (or macOS Keychain)",
     "                                           into ~/.omega/connect.json; the source is never modified",
     "                                           use the interactive Claude Code choice for `omega chat --backend claude-code`",
-    "  status  [--json]                         show configured backends without printing secrets",
+    "  status  [--json]                         show configured backends; stored credential previews show at most",
+    `                                           the final four characters (values shorter than ${LAST4_DISPLAY_MIN_LENGTH} show no tail)`,
     "  logout  [--<vendor> | <vendor>] [--yes]  remove a stored credential",
     "  logout  --claude-token [--yes]           remove only a stored Anthropic OAuth token; asks first (type y), or --yes",
     "  list | providers | switch | remove | refresh",
@@ -2958,6 +2971,11 @@ async function runInteractiveLoginPicker(
     }
     const providerId = await promptChoiceWithoutKeyEcho(io, prompt, "Provider id (press Enter to derive from host): ");
     const apiKey = (await prompt("Paste API key (input hidden, or press Enter for keyless local endpoint): ", { masked: true })).trim();
+    const noKey = spaceInKeyReason(pastedApiKey(apiKey));
+    if (noKey !== undefined) {
+      writeErr(io, `${noKey} Nothing stored.\n`);
+      return 1;
+    }
     const { providersRegistryCommand } = await import("./models-registry-command.js");
     const env = io.env ?? process.env;
     const providerStore = env["OMEGA_PROVIDERS_FILE"]?.trim()
@@ -3001,6 +3019,7 @@ async function runInteractiveLoginPicker(
 import { maskCaughtErrorText, maskEchoedSpan, maskEchoedValue } from "./environment-variable-name.js";
 import { hasUsableOAuthClient, isPlaceholderOAuthClientId, OPENCODE_CONSOLE_ORGS_URL, placeholderOAuthClientIdRefusal } from "./connect/providers.js";
 import { isOAuthLoginCancelled } from "./connect/oauth-flow.js";
+import type { SignInCard } from "./connect/sign-in-card.js";
 import { looksLikeTypedKey, mayBePieceOfKey } from "./chat/credential-value.js";
 
 /** Classify a failed OAuth login from its status (408 timeout, 403 denied) and the flow's own expiry code. */
@@ -3032,7 +3051,7 @@ function logoutProviderStore(store: OmegaConnectStore, env: NodeJS.ProcessEnv): 
   return fromEnv.file !== defaultFromEnv.file ? fromEnv : new OmegaProviderStore({ env, dir: store.dir });
 }
 import { detectReusableLoginEntries, reusableLoginDetectedNotice, reusableLoginLabel } from "./chat/reusable-login.js";
-import { incompleteApiKeyReason, keyUnlessStored, misplacedApiKey, pastedApiKey, pasteHint } from "./auth/pasted-api-key.js";
+import { incompleteApiKeyReason, keyUnlessStored, misplacedApiKey, pastedApiKey, pasteHint, spaceInKeyReason } from "./auth/pasted-api-key.js";
 import { LOCAL_SERVER_VENDORS, VENDOR_ARGUMENT_VALUE_FLAGS } from "./connect/vendor-argument.js";
 
 /** The key of `omega login openai sk-...`, unless the command signs in another way or the word could replace a stored credential by mistake. */

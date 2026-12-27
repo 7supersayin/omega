@@ -57,7 +57,7 @@
       "packages/core/src/models.ts:5267-5272": [{ "text": "...this.extraHeaders()", "sha": "2c19e88a459e" }],
       "packages/core/src/runtime-context-manager.ts:1463": [{ "text": "const replaced = priorSummary === undefined ? toSummarize : [priorSummary, ...toSummarize];", "sha": "1d3c07c7bf6d" }],
       "packages/core/src/runtime-context-manager.ts:1497-1501": [{ "text": "function fenceProgressSummary(message: Message): Message {", "sha": "ee5a2555582c" }],
-      "packages/core/src/runtime.ts:9430-9438": [{ "text": ");", "sha": "25fdd30b0747" }]
+      "packages/core/src/runtime.ts:9494-9502": [{ "text": ");", "sha": "25fdd30b0747" }]
     }
   }
 }

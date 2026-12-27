@@ -22,7 +22,17 @@ const OVERFLOW_TEXT: readonly RegExp[] = [
   /\binput token count \(\d[\d,]*\) exceeds\b/iu,
   /\btoo large for model with \d[\d,]* maximum context length\b/iu,
   /\bloaded with context length of only \d/iu,
+  /\bgreater than the context length\b/iu,
+  /\bn_keep\b.{0,20}\bn_ctx\b/iu,
 ];
+
+/** The words of a server on the person's own computer, which loads a model with a window that they can change there. */
+const OWN_WINDOW = /\bn_ctx\b|\bload the model with a larger context\b|\bloaded with context length of only \d/iu;
+/** What helps when the turn failed with `message`. */
+export const windowFullFix = (message: string): string =>
+  regExpTest(OWN_WINDOW, message)
+    ? "Load the model with a longer context in its server, or choose another model with /model."
+    : CONTEXT_WINDOW_FULL_FIX;
 
 /** A per-minute token limit also speaks of large requests; that is a wait, not a full chat. */
 const RATE_TEXT = /\brate[ _-]?limit|\btokens per min|\btoo many requests\b/iu;

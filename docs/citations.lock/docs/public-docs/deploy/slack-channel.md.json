@@ -6,7 +6,7 @@
       "packages/agent-server/src/channels/slack-handler.ts:1016-1026": [{ "text": "idempotencyKey: `slack:${createHash(\"sha256\").update(token).digest(\"hex\")}`, ...scope(actor) }));", "sha": "f052f71e8ae3" }],
       "packages/agent-server/src/channels/slack-handler.ts:641-643": [{ "text": "const openPreview = (event: MessageEvent, item: ChannelInboxItem<MessageEvent>): Preview | undefined => {", "sha": "9a448f4fa7ea" }],
       "packages/agent-server/src/channels/slack-handler.ts:80": [{ "text": "readonly streaming?: boolean;", "sha": "6ab594603493" }],
-      "packages/agent-server/src/serve/agent-server.ts:471": [{ "text": "const inbox = new ChannelInbox({ store: devStore });", "sha": "8eb74ea3c5b8" }],
+      "packages/agent-server/src/serve/agent-server.ts:481": [{ "text": "const inbox = new ChannelInbox({ store: devStore });", "sha": "8eb74ea3c5b8" }],
       "packages/agent-server/src/serve/mounts/channel-inbox.ts:215-229": [{ "text": "admit<T>(input: ChannelInboxInput<T>, notification?: ChannelInboxItem): ChannelInboxItem<T> {", "sha": "263c704eee6c" }],
       "packages/agent-server/src/serve/mounts/channel-inbox.ts:502-512": [{ "text": "prune(reserve = 0): void {", "sha": "e6cf73be20dd" }],
       "packages/agent-server/src/serve/mounts/channel-send.ts:338": [{ "text": "/** A final reply's retries: the first attempt and up to five more, a stated Retry-After honoured with at most 10 percent of jitter on top. */", "sha": "3746e057c0bb" }],
@@ -17,7 +17,7 @@
       "packages/studio-ui/src/story/HeldNote.tsx:16-28": [{ "text": "export function HeldNote({ view }: { readonly view: StudioRunView | undefined }) {", "sha": "23a4f5f545ec" }],
       "packages/studio-ui/src/story/TurnMenu.tsx:145-146": [{ "text": "<button type=\"button\" className=\"text-button turn-more\" aria-haspopup=\"menu\" aria-expanded={open} aria-label=\"More for this turn\" title=\"More\"", "sha": "b19bcf3f5403" }],
       "packages/studio-ui/src/story/TurnMenu.tsx:160-162": [{ "text": "{exported !== undefined && exported.view !== undefined && (", "sha": "998dfc006405" }],
-      "packages/studio-ui/src/story/story.css:219-221": [{ "text": "/* On an earlier turn its Why? shows on hover or focus (while unseen it takes no click); its ⋯ stays in sight, in ink that reads at AA on the story and its hover tint. */", "sha": "11bd26ec97ad" }],
+      "packages/studio-ui/src/story/story.css:217-219": [{ "text": "/* On an earlier turn its Why? shows on hover or focus (while unseen it takes no click); its ⋯ stays in sight, in ink that reads at AA on the story and its hover tint. */", "sha": "11bd26ec97ad" }],
       "packages/studio-ui/src/team/turn-team.tsx:21-52": [{ "text": "export function TurnTeam({ runId, answer }: TurnTeamProps): ReactElement | null {", "sha": "09fca931f136" }],
       "packages/studio/src/runs/agent-run-tap.ts:26-37": [{ "text": "/** Wraps `trace.record` so the agent runs tool steps start are stored in their Studio run's log through `emit`. */", "sha": "7e440249ef73" }]
     }

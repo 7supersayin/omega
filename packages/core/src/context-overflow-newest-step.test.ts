@@ -75,6 +75,73 @@ describe("a step that is too long for the window by itself", () => {
     }
   });
 
+  it("tells of each of many mails how it ended when there is no room for more", () => {
+    const run = new Run();
+    for (let n = 0; n < 10; n += 1) run.step("send_mail", [receipt(n, 2_000)]);
+    const failed = JSON.stringify({
+      ok: false,
+      error: "The mailbox is full.",
+      page: "x".repeat(6_000),
+    });
+    run.step(
+      "send_mail",
+      Array.from({ length: 70 }, (_, n) => (n === 7 ? failed : receipt(n, 6_800))),
+    );
+    const fit = new ContextOverflowGuard().fit(run.request(LIMITS));
+    expect(fit.trim).toMatchObject({ fits: true });
+    const newest = results(fit.messages).slice(-70);
+    expect(newest[7]).toMatch(
+      /^\[error: The mailbox is full\.\] The answer, 6\d{3} characters, is left out here\.$/,
+    );
+    for (const text of newest.filter((_, n) => n !== 7))
+      expect(text).toMatch(/^\[ran\] \S.{8,60}\u2026 \(68\d\d characters, the rest is left out\)$/);
+    // The calls themselves stay, so nobody is written to twice.
+    expect(fit.messages.filter(({ role }) => role === "assistant").at(-1)!.toolCalls).toHaveLength(
+      70,
+    );
+  });
+
+  it("never says that all went well: it gives the words the tool began with", () => {
+    const long = "y".repeat(7_000);
+    const answers = [
+      `Permission denied for this mailbox, ask its owner. ${long}`,
+      `Not sent: the address does not exist. ${long}`,
+      JSON.stringify({ status: "failed", page: long }),
+      JSON.stringify({ delivered: false, page: long }),
+      JSON.stringify({ content: [{ type: "text", text: `Rejected by the server.\n${long}` }] }),
+      `\u90ae\u7bb1\u5df2\u6ee1`.repeat(1_700),
+    ];
+    const run = new Run();
+    run.step(
+      "send_mail",
+      Array.from({ length: 70 }, (_, n) => answers[n % answers.length]!),
+    );
+    const fit = new ContextOverflowGuard().fit(run.request(LIMITS));
+    expect(fit.trim).toMatchObject({ fits: true });
+    const newest = results(fit.messages).slice(-70);
+    for (const text of newest) expect(text).not.toMatch(/^\[ok\]/);
+    expect(newest.slice(0, 5)).toEqual([
+      expect.stringContaining("Permission denied"),
+      expect.stringContaining("Not sent: the address does not exist"),
+      expect.stringContaining('{"status":"failed"'),
+      expect.stringContaining('{"delivered":false'),
+      expect.stringContaining("Rejected by the server."),
+    ]);
+  });
+
+  it("does not pretend to have read a file for which there is no room", () => {
+    const run = new Run();
+    run.step(
+      "file_read",
+      Array.from({ length: 60 }, (_, n) => receipt(n, 6_800)),
+      true,
+    );
+    const request = run.request(LIMITS);
+    expect(results(new ContextOverflowGuard().fit(request).messages)).toEqual(
+      results(request.messages),
+    );
+  });
+
   it("is one long file on the first step, of which the model can ask for a part", () => {
     const run = new Run();
     run.step("file_read", [receipt(1, 200_000)], true);

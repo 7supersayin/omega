@@ -69,6 +69,13 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
+it("asks about a pattern that stands for a file with secrets whose name holds a line break", () => {
+  expect(looksAt("cat left/*.env")).toBeDefined();
+  put("left/a\nb.env", "K=MARK1\n");
+  expect(looksAt("cat left/*.env")).toBeUndefined();
+  rmSync(path.join(root, "left/a\nb.env"));
+});
+
 it.each([
   "git diff",
   "git diff HEAD~1",

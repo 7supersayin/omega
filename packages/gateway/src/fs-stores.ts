@@ -10,7 +10,7 @@
  *   gateway-salt           — per-install pairing salt, created once and shared by daemon and CLI (`gatewayPairingSalt`)
  *   gateway-dedupe.json    — bounded inbound message claims of the local `omega gateway` (`createFsGatewayDedupeStore`)
  */
-import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, readlinkSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { homedir, hostname } from "node:os";
 import path from "node:path";
@@ -28,8 +28,8 @@ export function gatewayHomeDir(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 function ensureDir(dir: string): void {
-  mkdirSync(dir, { recursive: true, mode: DIR_MODE });
-  try { chmodSync(dir, DIR_MODE); } catch { /* best-effort tighten */ }
+  const made = mkdirSync(dir, { recursive: true, mode: DIR_MODE });
+  try { if (made !== undefined || isOwnFolder(dir)) chmodSync(dir, DIR_MODE); } catch { /* best-effort tighten */ }
 }
 
 /** Read a JSON value from a file, or a fallback when it is missing/unreadable/malformed (fail-soft). */
@@ -397,4 +397,13 @@ export function removeGatewayPlatform(platform: string, env: NodeJS.ProcessEnv =
   delete platforms[platform];
   writeJson(configPath(env), { platforms });
   return true;
+}
+
+/**
+ * Whether a folder that was there before is Omega's own: a `.omega` of this user, or a folder in one. Only such a one
+ * is closed to other users. Any other may serve others too, so it keeps its rights, and only the files are private.
+ */
+function isOwnFolder(dir: string): boolean {
+  const info = lstatSync(dir);
+  return info.isDirectory() && info.uid === process.getuid?.() && realpathSync(dir).split(path.sep).includes(".omega");
 }

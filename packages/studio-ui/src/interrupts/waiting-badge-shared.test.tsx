@@ -16,7 +16,10 @@ const item = {
   createdAt: "2026-12-25T00:00:00.000Z",
 } as unknown as StudioInterrupt;
 const page = vi.hoisted(() => ({ info: {} as { sharedLink?: true } }));
-vi.mock("../changes/ProjectProvider.js", () => ({ useWaiting: () => ({ decisions: [item] }) }));
+vi.mock("../changes/ProjectProvider.js", () => ({
+  useWaiting: () => ({ decisions: [item] }),
+  useProject: () => ({ project: { threads: {} } }),
+}));
 vi.mock("../connection/ConnectionProvider.js", () => ({
   useOptionalConnection: () => ({ connection: { info: page.info } }),
 }));

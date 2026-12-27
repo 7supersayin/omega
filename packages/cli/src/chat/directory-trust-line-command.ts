@@ -3,6 +3,7 @@ import { CHAT_TRUST_COMMAND_PALETTE_ENTRY } from "./command-palette.js";
 import { forgetProjectProviders, forgottenProvidersNote } from "../connect/project-provider-boundary.js"; import { forgetDirectoryTrustDecision, resolveGitRoot } from "./directory-trust.js";
 import { runLineModeTrustCard } from "./directory-trust-line-card.js";
 import { hasControlPromptTransport, withControlPrompt } from "./terminal-io.js";
+import { forgetLeftOpen } from "./left-open-folder.js";
 import { nextStartHere } from "./trust-answer-kept.js";
 import type { ChatCommandIo } from "./types.js"; import type { ChatPermissionMode } from "./operator-state.js";
 import { writeOut } from "./utils.js";
@@ -40,6 +41,7 @@ export function createDirectoryTrustLineCommand<Ctx>(input: DirectoryTrustLineCo
       if (words.length === 1 && words[0]!.toLowerCase() === "reset") {
         const result = forgetDirectoryTrustDecision({ workspaceRoot: input.workspaceRoot, env });
         const forgotten = forgetProjectProviders(input.workspaceRoot, env); // asked about again with the folder
+        forgetLeftOpen({ workspaceRoot: input.workspaceRoot, env });
         const next = nextStartHere(input.workspaceRoot, env);
         const message = (result.outcome === "forgotten"
           ? `Forgot the saved trust decision for this directory (it was ${result.decision}). This session stays ${result.session}; the next launch here ${next}.`

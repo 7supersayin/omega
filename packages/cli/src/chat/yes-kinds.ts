@@ -3,7 +3,8 @@
  * covers it. The kinds: it only looks; it runs a script or tool of the project ({@link CommandFamily}); it makes new
  * files. Everything else is allowed word for word or asked about each time. Nothing here runs a command of the line.
  */
-import { accessSync, constants } from "node:fs";
+import { printableName } from "../consent-text.js";
+import { readdirSync, type Dirent, accessSync, constants } from "node:fs";
 import path from "node:path";
 import { regExpExec, regExpTest } from "../own-fields.js";
 import { describeApprovalFactor } from "./approval-risk-gloss.js";
@@ -16,6 +17,7 @@ import {
   type NoFamily,
 } from "./command-families.js";
 import {
+  openFolder,
   exists,
   HOLDS_SECRETS,
   holdsSecrets,
@@ -34,6 +36,7 @@ import {
   type OpenFolder,
 } from "./looking-commands.js";
 import {
+  CANNOT_READ_IT,
   readPlainCommandLine,
   whyNotRead,
   withReplacedParts,
@@ -42,6 +45,7 @@ import {
   type PlainWord,
 } from "./plain-command-line.js";
 import { farAct } from "./far-acts.js";
+import { curlHere, isYesToThisComputer } from "./curl-here.js";
 import { readGit } from "./git-reads.js";
 import { whatWordsSend } from "./script-text.js";
 import { unrolled, type Unrolled } from "./unrolled-line.js";
@@ -192,9 +196,7 @@ export function kindsOfLine(
       continue;
     }
     const own = withoutWrapper(rest);
-    const variables = own.variables.filter(
-      (one) => !regExpTest(PLAIN_VARIABLE, one) && !regExpTest(OTHER_VARIABLE, one),
-    );
+    const variables = own.variables.filter((one) => !changesNoProgram(one));
     const made = filesMade(folder, { ...own, variables }, dir, earlier, runs, untilHere);
     if (made !== undefined) {
       steps.push(
@@ -217,7 +219,7 @@ export function kindsOfLine(
     if (isFamily(family)) {
       steps.push({ kind: "runs", family });
       changes.push(...family.changes);
-      if (family.ratedWithout !== undefined) unrated.push({ ...family.ratedWithout, text: "" });
+      if (family.ratedWithout !== undefined) unrated.push({ text: "", ...family.ratedWithout });
       place ??= family.place;
       continue;
     }
@@ -232,11 +234,111 @@ export function kindsOfLine(
   return { steps, changes, ratedLine: withReplacedParts(line, unrated), place: place ?? dir };
 }
 
+/**
+ * Programs that only print what they read here, and can send it nowhere. Shorter than what {@link lookOf} knows: git, tests, builds and
+ * type checks start programs that a project or a setting names.
+ */
+const SENDS_NOTHING: ReadonlySet<string> = new Set(
+  "cat cd cut diff du echo file find grep head ls nl pwd rg sed sort stat tail tr tree uniq wc".split(
+    " ",
+  ),
+);
+
+/**
+ * What Omega changes in `line` when it runs, if each of its commands only looks inside the open folder and can send nothing. Undefined
+ * for every other line, and for one that Omega does not read to its end.
+ */
+export function looksAndSendsNothing(
+  folder: OpenFolder,
+  line: string,
+  cwd?: string,
+): readonly LineChange[] | undefined {
+  const programs = readPlainCommandLine(line)?.map(({ words }) => words[0]);
+  if (programs?.every(({ text, quoted }) => !quoted && SENDS_NOTHING.has(text)) !== true)
+    return undefined;
+  const kinds = kindsOfLine(folder, line, cwd);
+  if (kinds?.steps.every(({ kind }) => kind === "looks") !== true) return undefined;
+  // `rg` takes options from a file that RIPGREP_CONFIG_PATH names, and `--pre` there starts a program for each file.
+  const withoutSettings = programs.flatMap(({ text, end }) =>
+    text === "rg" ? [{ start: end, end, text: " --no-config" }] : [],
+  );
+  return [...withoutSettings, ...kinds.changes];
+}
+
+/** So many names of a folder are looked at, and so many files are named. */
+const MOST_NAMES = 5_000;
+const MOST_NAMED = 3;
+/** Folders in which nobody looks for a file of their own. `.git` and `.omega` are left out of every search. */
+const NOT_NAMED = /^(?:\.git|\.omega|node_modules)$/u;
+
+/**
+ * What a search through folders in `line` says about the files that Omega kept out of it, because they can hold secrets. Undefined when it
+ * kept none out. Without it "found nothing" would read as "stands nowhere".
+ */
+export function saysLeftOut(root: string, line: string, cwd = "."): string | undefined {
+  const folder = openFolder(root);
+  const start = folder === undefined ? undefined : realPlace(path.resolve(folder.root, cwd));
+  if (folder === undefined || start === undefined) return undefined;
+  const found = new Set<string>();
+  let dir = start;
+  let left = MOST_NAMES;
+  for (const command of readPlainCommandLine(line) ?? []) {
+    const [program, ...rest] = command.words;
+    if (program.text === "cd") dir = followCd(folder, command, dir) ?? dir;
+    const isRg = program.text === "rg";
+    if (command.afterPipe || (!isRg && program.text !== "grep")) continue;
+    const options = rest.filter(({ text }) => text.startsWith("-")).map(({ text }) => text);
+    if (!isRg && !options.some((one) => regExpTest(/^-[a-zA-Z]*[rR]/u, one))) continue;
+    // Files of another ending were not asked for.
+    const globs = rest.flatMap(({ text }, at) =>
+      isRg && at > 0 && regExpTest(/^(?:-g|--glob)$/u, rest[at - 1]!.text) ? [`--include=${text}`] : [],
+    );
+    const endings = [...options, ...globs].flatMap(
+      (one) => regExpExec(/^(?:--include=|--glob=|-g)\*(\.\w+)$/u, one)?.[1] ?? [],
+    );
+    const places = rest
+      .filter(({ text }) => !text.startsWith("-"))
+      .map(({ text }) => path.resolve(dir, text))
+      .filter(isFolder);
+    const folders = places.length > 0 ? places : [dir];
+    for (const place of folders) {
+      if (left < 0) break;
+      for (const entry of entriesOf(place)) {
+        left -= 1;
+        if (left < 0) break;
+        // `rg` passes over names with a dot in front by itself.
+        if (regExpTest(NOT_NAMED, entry.name) || (isRg && entry.name.startsWith("."))) continue;
+        const file = path.join(place, entry.name);
+        const name = path.relative(folder.root, file);
+        if (holdsSecrets(name)) {
+          if (endings.length === 0 || endings.some((one) => name.endsWith(one))) found.add(name);
+        } else if (entry.isDirectory()) folders.push(file);
+      }
+    }
+  }
+  if (found.size === 0) return undefined;
+  const names = [...found].sort();
+  const more = names.length - MOST_NAMED;
+  return `Left out, because they can hold secrets: ${names.slice(0, MOST_NAMED).map(printableName).join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
+}
+
+function entriesOf(folder: string): readonly Dirent[] {
+  try {
+    return readdirSync(folder, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+}
+
 /** A line that {@link readPlainCommandLine} does not read. */
 const NOT_READ = "(";
 /** `NAME=value` in front of a command that makes a file. No program is found or changed by it. */
 const OTHER_VARIABLE =
   /^(?!\w*(?:PATH|ENV|IFS|OPT|SHELL|PRELOAD|HOME|TMP|BACKUP|POSIX|VERSION)|(?:LD|DYLD|GIT|BASH|PERL|PYTHON|RUBY|NODE)_?)[A-Za-z_]\w*=[\w.:@%+-]*$/u;
+
+/** Whether a command that makes a file does the same with this in front. */
+export const changesNoProgram = (variable: string): boolean =>
+  regExpTest(PLAIN_VARIABLE, variable) || regExpTest(OTHER_VARIABLE, variable);
 
 /** A loop that only looks is read as its commands, one for each value, up to so many. */
 const MOST_LOOKS = 20;
@@ -268,7 +370,7 @@ function kindsOfUnrolled(
   if (found === undefined) return undefined;
   const kinds = kindsOfForm(folder, line, found, cwd, isItsOutput);
   if (kinds === undefined || kinds.changes.length > 0) return undefined;
-  const onlyLooks = kinds.steps.every(({ kind }) => kind === "looks");
+  const onlyLooks = onlyLook(kinds);
   const isRead = onlyLooks
     ? found.values <= MOST_LOOKS
     : !found.isPiped &&
@@ -811,6 +913,41 @@ const SHOWS: ReadonlyMap<string, string> = new Map([
 /** `node -e "…"` and its like. */
 const RUNS_ITS_WORDS = /^(?:node|bun|deno|python3?|ruby|perl|php)$/u;
 const ITS_WORDS = /^(?:-[a-z]*[ecpr]|--(?:eval|print)|eval)$/u;
+/** For a line that Omega cannot follow to its end. That it writes is what a person wants to know first. */
+const WRITES_AND_MORE = "this writes a file, and Omega cannot tell everything that the line does";
+/** Whether a reason says no more than that a file is written, moved or replaced: the headline of a card can say which one, and how. */
+export const saysOnlyThatItWrites = (why: string): boolean =>
+  why === WRITES_AND_MORE ||
+  why === CANNOT_READ_IT ||
+  why === BECAUSE.get("writes_workspace_file") ||
+  regExpTest(ABOUT_A_FILE, why);
+/** What the gate reads from the words of a line alone. A place with keys is not among it: a file can be meant. */
+const ACTS: ReadonlySet<string> = new Set(
+  [...BY_FACTOR.values(), ...BECAUSE.values()].filter((why) =>
+    regExpTest(/^this (?!writes a file$|reaches )/u, why),
+  ),
+);
+/**
+ * Such a reason for a line that is known to do something else in every part: then the words stand in a text, as in
+ * `echo "sudo reboot" > run.sh`. Undefined for every other reason.
+ */
+export const asText = (why: string): string | undefined =>
+  ACTS.has(why)
+    ? `a command that ${why.slice("this ".length).split(",")[0]!} stands in this line as text; it does not run now`
+    : undefined;
+/** A yes to `curl` on this computer covers that alone, so the card names what the line does besides. Undefined for a second `curl`. */
+function whyBesideCurl(steps: readonly LineStep[]): string | undefined {
+  for (const step of steps) {
+    if (step.kind === "makes" && step.files[0] !== undefined)
+      return `this also writes ${path.basename(step.files[0])}`;
+    if (step.kind === "other")
+      return ["curl", "wget"].includes(step.program) ? undefined : `this also runs ${step.program}`;
+  }
+  const others = steps.flatMap((step) =>
+    step.kind === "runs" && !isYesToThisComputer(step.family.name) ? [step.family.name] : [],
+  );
+  return `this reads from an address on this computer${others[0] === undefined ? "" : ` and runs ${others[0]}`}`;
+}
 /** Undefined when the folder alone is the reason: every command asks there. */
 export function whyAsked(
   line: string,
@@ -820,6 +957,10 @@ export function whyAsked(
   for (const step of kinds?.steps ?? []) {
     if (step.kind === "other" && regExpTest(ABOUT_A_FILE, step.why)) return step.why;
     if (step.kind === "runs" && step.loses !== undefined) return step.loses;
+    if (step.kind === "runs" && isYesToThisComputer(step.family.name)) {
+      const why = whyBesideCurl(kinds!.steps);
+      if (why !== undefined) return why;
+    }
     if (step.kind === "other" && step.why.startsWith(CANNOT_SEE)) return step.why;
   }
   if (factor === "opaque_or_egress_shape") {
@@ -845,6 +986,11 @@ export function whyAsked(
     return undefined;
   return BECAUSE.get(factor) ?? describeApprovalFactor(factor);
 }
+
+const onlyLook = ({ steps }: LineKinds): boolean => steps.every(({ kind }) => kind === "looks");
+/** Omega runs such a command with an option of its own, and can put that only into a line without any of these. */
+const LOOKS_IN_A_LOOP =
+  "this only looks at files here, but Omega cannot make it safe inside a loop, an if or brackets";
 
 /**
  * Why no yes covers a line ahead, for the card; undefined when the same line may be allowed again. `factor` is the
@@ -876,12 +1022,13 @@ export function whyAlwaysAsked(
     const inner = kindsOfForm(folder, line, form, ".");
     const why = inner === undefined ? undefined : whyAlwaysAsked(folder, form.form, factor, inner);
     if (why !== undefined) return why;
+    if (inner !== undefined && inner.changes.length > 0 && onlyLook(inner)) return LOOKS_IN_A_LOOP;
   }
   if (kinds === undefined || commands === undefined) {
     const why = whyNotRead(line);
     // `for f in *; do cp $f out; done`: that it writes is what a person wants to know first.
     return factor === "writes_workspace_file" && why.startsWith("Omega cannot read")
-      ? "this writes a file, and Omega cannot read the whole line"
+      ? WRITES_AND_MORE
       : why;
   }
   for (const step of kinds.steps) {
@@ -898,10 +1045,14 @@ export function whyAlwaysAsked(
   if (factor === "package_install" || commands.some(installs))
     return "this installs packages, and what they bring can run on this computer";
   for (const { words } of commands) {
-    if (words[0].text !== "curl" && words[0].text !== "wget") continue;
+    if ((words[0].text !== "curl" && words[0].text !== "wget") || curlHere(words) !== undefined)
+      continue;
     const rest = words.slice(1).map(({ text }) => text);
     const host = rest.map(hostOf).find((one) => one !== undefined && inOwnNetwork(one));
-    if (host !== undefined) return `this address is ${whereOwnHostIs(host)}`;
+    if (host !== undefined)
+      return words.some((word) => word.pattern === true && regExpTest(OPEN_HOST, word.text))
+        ? "the shell can put the name of a file in the place of this address"
+        : `this address is ${whereOwnHostIs(host)}`;
     if (
       !rest.every(
         (one) =>
@@ -913,6 +1064,9 @@ export function whyAlwaysAsked(
   }
   return undefined;
 }
+
+/** An address without quotes that has a sign for file names before its first slash. */
+const OPEN_HOST = /^(?:https?:\/\/)?[^/]*[?*[]/iu;
 
 /** The gate's stops for lines that delete, throw away or replace what cannot be brought back. */
 const DESTROYS =

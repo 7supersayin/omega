@@ -72,33 +72,42 @@ export function installLiveRegionCap(target: LiveRegionCapTarget): () => void {
   const inkRoot = region !== null ? inkRootOf(region) : undefined;
   const layout = inkRoot?.onComputeLayout;
   if (region === null || inkRoot === undefined || layout === undefined) return () => {};
-  let capped = false;
+  let isInstalled = true;
+  let capped: DOMElement | undefined;
+  /**
+   * The box can go while layouts go on: when the App ends, and when it draws itself anew after a drawing error. Its node is freed then, and
+   * a call on it writes into memory that is somebody else's by now: the layout engine breaks, much later and somewhere else. React empties
+   * the reference first.
+   */
   const uncap = (): void => {
-    if (capped) {
-      region.yogaNode?.setMaxHeight(undefined);
-      region.yogaNode?.setPosition(YOGA_EDGE_TOP, undefined);
+    if (capped !== undefined && capped === target.root()) {
+      capped.yogaNode?.setMaxHeight(undefined);
+      capped.yogaNode?.setPosition(YOGA_EDGE_TOP, undefined);
     }
-    capped = false;
+    capped = undefined;
   };
   const cappedLayout = (): void => {
     uncap();
     layout();
-    const node = region.yogaNode;
+    const now = isInstalled ? target.root() : null;
+    const node = now?.yogaNode;
     const limit = target.limit();
-    if (node === undefined || limit === undefined) return;
+    if (now === null || node === undefined || limit === undefined) return;
     if (node.getComputedHeight() <= limit) return;
     // The live block (when there is one) gives its rows first.
     node.setMaxHeight(limit);
-    capped = true;
+    capped = now;
     layout();
     // Past that, the chrome itself is taller than the limit: keep its bottom, move its top above the frame.
-    const over = inFlowBottom(region) - node.getComputedHeight();
+    const over = inFlowBottom(now) - node.getComputedHeight();
     if (over <= 0) return;
     node.setPosition(YOGA_EDGE_TOP, -over);
     layout();
   };
   inkRoot.onComputeLayout = cappedLayout;
   return () => {
+    // Somebody else may have put a layout around this one: then it stays there, and does nothing any more.
+    isInstalled = false;
     if (inkRoot.onComputeLayout === cappedLayout) inkRoot.onComputeLayout = layout;
     uncap();
   };

@@ -51,6 +51,7 @@ export interface HubCheckOptions {
 interface EntryReport {
   readonly id: string;
   findings: HubFinding[];
+  warnings?: readonly HubFinding[];
   recorded?: string;
   skipped?: { test: string; reason: string }[];
 }
@@ -211,7 +212,11 @@ export async function checkCommand(checkout: HubCheckout, options: HubCheckOptio
     await checkEntryRuns(id, manifest, entryDir, filesRootOf(root, entryDir, manifest), checkout, options, io.env, reports.get(id) as EntryReport);
   });
   const statics = staticBefore ?? validateAll(root, { ids, hubDir: hubName, today, words });
-  for (const entry of statics.entries) (reports.get(entry.id) as EntryReport).findings.unshift(...entry.findings);
+  for (const entry of statics.entries) {
+    const report = reports.get(entry.id) as EntryReport;
+    report.findings.unshift(...entry.findings);
+    if (entry.warnings?.length) report.warnings = entry.warnings;
+  }
 
   let pr: HubFinding[] = [];
   if (options.base) {
@@ -231,7 +236,7 @@ export async function checkCommand(checkout: HubCheckout, options: HubCheckOptio
   const all = [...reports.values()];
   const ok = all.every((report) => report.findings.length === 0) && pr.length === 0;
   if (options.json) {
-    out(`${JSON.stringify({ schema: "omega-hub-check/v1", ok, entries: all.map((report) => ({ id: report.id, ok: report.findings.length === 0, ...(report.recorded ? { recorded: report.recorded } : {}), findings: report.findings, skipped: report.skipped })), pr })}\n`);
+    out(`${JSON.stringify({ schema: "omega-hub-check/v1", ok, entries: all.map((report) => ({ id: report.id, ok: report.findings.length === 0, ...(report.recorded ? { recorded: report.recorded } : {}), findings: report.findings, ...(report.warnings ? { warnings: report.warnings } : {}), skipped: report.skipped })), pr })}\n`);
     return ok ? 0 : 1;
   }
   let skippedEntries = 0;
@@ -243,6 +248,7 @@ export async function checkCommand(checkout: HubCheckout, options: HubCheckOptio
     else if (count) out(`SKIPPED ${report.id} (R1-R15; ${count} test${count === 1 ? "" : "s"} skipped)\n`);
     else out(`PASS ${report.id} (R1-R15)\n`);
     for (const item of report.findings) out(`  FAIL ${item.rule} ${item.code}  ${item.file}: ${item.message}\n${item.fix ? `       fix: ${item.fix}\n` : ""}`);
+    for (const item of report.warnings ?? []) out(`  WARN ${item.rule} ${item.code}  ${item.file}: ${item.message}\n       fix: ${item.fix}\n`);
     if (report.skipped) {
       skippedEntries++;
       skippedCount += count;

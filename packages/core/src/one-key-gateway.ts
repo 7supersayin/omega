@@ -1148,8 +1148,8 @@ async function settleGatewayAnswer(
     throw new OneKeyGatewayNoCodeError(response.status, retryAfterMsFromHeaders(response.headers), replaySafe, attempt.settled(replaySafe), masked, context.modelSpec);
   }
   // Complete generic 400s remain terminal to routers, retries, failover and tool-choice recovery.
-  // Only runtime context refit may consume this non-final authoritative-false capability;
-  // diagnostic matching/trimming is still required there. It never clears the shared policy veto.
+  // Only a smaller request (runtime context refit, a spend ledger's shorter answer) may consume this non-final
+  // authoritative-false capability; diagnostic matching is still required there. It never clears the shared policy veto.
   const contextRefit = response.status === 400 && (answer === undefined || answer.code === "")
     && gatewayEvidence.dispatched === false && !final ? "http400-authoritative-false" as const : undefined;
   throw new OneKeyGatewayNoCodeError(response.status, retryAfterMsFromHeaders(response.headers), false,

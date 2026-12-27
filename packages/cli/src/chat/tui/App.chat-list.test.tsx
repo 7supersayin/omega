@@ -50,6 +50,7 @@ function start(
   others: readonly OtherFolderChat[] | "never",
   answer?: string,
   opensChatList = true,
+  notLookedInto?: string,
 ) {
   let handlers: TuiEventHandlers | undefined;
   const base = createMockTuiController({
@@ -68,6 +69,7 @@ function start(
     listOtherFolderChats: () =>
       others === "never" ? new Promise<never>(() => {}) : Promise.resolve(others),
     openOtherFolderChat,
+    foldersNotLookedInto: () => notLookedInto,
   };
   const screen = render(
     <ChatApp
@@ -111,6 +113,18 @@ describe("omega chat --resume without a title", () => {
     app.ready();
     await app.shows("There are no saved chats yet.");
     expect(app.frame()).not.toContain("Enter chooses");
+  });
+
+  it("says with it which folders were not looked into", async () => {
+    const sentence =
+      "Not looked into: api, because you have not trusted it. Start omega there to see its chats.";
+    const app = start([], [], undefined, true, sentence);
+    app.ready();
+    await vi.waitFor(() =>
+      expect(app.frame().replace(/\s+/gu, " ")).toContain(
+        `There are no saved chats yet. ${sentence}`,
+      ),
+    );
   });
 
   it("comes also when another folder never answers", async () => {

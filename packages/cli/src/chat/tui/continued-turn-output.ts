@@ -14,6 +14,7 @@ import { parseChatWorkflowTaskTreeContinuationControl } from "../workflow-task-t
 import { PROVIDER_RECOVERY_FAILURE_HEADLINE } from "./provider-recovery-copy.js";
 import type { CandidateResolutionEvidenceReadiness } from "../candidate-resolution.js";
 import { withTurnOrigin } from "../transcript-turns.js";
+import { deriveToolResultState } from "./tool-result-status.js";
 
 function textOf(content: string | readonly unknown[] | undefined): string {
   if (typeof content === "string") {
@@ -369,14 +370,14 @@ export function summarizeToolTraceResults(toolResults: readonly ToolResult[]): s
       ? clipRecoveryText(result.content, 1_200)
       : clipRecoveryText(JSON.stringify(scrubRecoveryJson(result.content)), 1_200);
     const preview = content.replace(/\s+/g, " ").trim();
-    const status = result.ok ? "ok" : "failed";
+    const status = deriveToolResultState(result);
     const error = result.error !== undefined ? ` error=${clipRecoveryText(result.error, 400)}` : "";
     return `${index + 1}. ${result.name}#${result.id} ${status}${error}: ${preview}`;
   });
   const omittedIdentities = toolResults
     .map((result, index) => ({ result, index }))
     .filter(({ index }) => !selectedIndexes.has(index))
-    .map(({ result, index }) => `${index + 1}:${result.name}#${result.id}:${result.ok ? "ok" : "failed"}`)
+    .map(({ result, index }) => `${index + 1}:${result.name}#${result.id}:${deriveToolResultState(result)}`)
     .join(", ");
   const omitted = omittedIdentities.length > 0
     ? `Other completed tool identities (content omitted): ${clipRecoveryText(omittedIdentities, 2_000)}\n`

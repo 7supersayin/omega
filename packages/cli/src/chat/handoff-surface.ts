@@ -16,7 +16,7 @@ import {
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
 import type { ChatCommandIo } from "./types.js";
 import { truncateText, writeOut } from "./utils.js";
-import { goOnCommand, onNextLine } from "./go-on-command.js";
+import { goOnCommand, onNextLine } from "./go-on-command.js"; import { withVoiceNote } from "./voice-words.js";
 
 const HANDOFF_PROTOCOL = "omega-chat-handoff/v0";
 const HANDOFF_ALIASES = ["/handover"] as const;
@@ -59,6 +59,7 @@ export interface ChatHandoffCost {
   readonly outputTokens: number;
   readonly usd: number;
   readonly priced: boolean;
+  readonly voiceNotCounted?: boolean;
 }
 
 export interface ChatM1ReleaseHandoffPackageReference {
@@ -133,6 +134,7 @@ export interface ChatHandoffReceipt {
       readonly inputTokens: number;
       readonly outputTokens: number;
       readonly usd?: number;
+      readonly voiceNotCounted?: true;
     };
   };
   readonly instructions: {
@@ -433,7 +435,8 @@ export function buildHandoffReceipt(input: BuildHandoffReceiptInput): ChatHandof
       cost: {
         inputTokens: input.cost.inputTokens,
         outputTokens: input.cost.outputTokens,
-        ...(input.cost.priced ? { usd: Number(input.cost.usd.toFixed(4)) } : {})
+        ...(input.cost.priced ? { usd: Number(input.cost.usd.toFixed(4)) } : {}),
+        ...(input.cost.voiceNotCounted === true ? { voiceNotCounted: true as const } : {})
       }
     },
     instructions: {
@@ -971,7 +974,7 @@ export function formatHandoffReceipt(receipt: ChatHandoffReceipt, json: boolean)
     return `${JSON.stringify({ handoff: receipt })}\n`;
   }
   const cost = receipt.runtime.cost.usd !== undefined
-    ? `${receipt.runtime.cost.inputTokens} tok in · ${receipt.runtime.cost.outputTokens} out · ~$${receipt.runtime.cost.usd.toFixed(2)}`
+    ? `${receipt.runtime.cost.inputTokens} tok in · ${receipt.runtime.cost.outputTokens} out · ${withVoiceNote(`~$${receipt.runtime.cost.usd.toFixed(2)}`, receipt.runtime.cost)}`
     : `${receipt.runtime.cost.inputTokens} tok in · ${receipt.runtime.cost.outputTokens} out`;
   const instructionSources = receipt.instructions.sources.length > 0
     ? receipt.instructions.sources

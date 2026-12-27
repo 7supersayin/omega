@@ -80,9 +80,15 @@ export const SLASH_ENTER_GUARDED: ReadonlySet<string> = new Set([
 
 /**
  * Commands that open a card of their own when nothing stands behind them, although values can be typed there too: Enter opens the card at
- * once. A command with values and no card (`/effort`) is filled in, and its values are listed above the message box.
+ * once. A command with values and no card (`/verbose`) is filled in, and its values are listed above the message box.
  */
-const SLASH_OPENS_A_CARD: ReadonlySet<string> = new Set(["/mode", "/permissions", "/trust", "/theme", "/skin", "/indicator", "/keymap"]);
+const SLASH_OPENS_A_CARD: ReadonlySet<string> = new Set(["/mode", "/permissions", "/fast", "/effort", "/trust", "/theme", "/skin", "/indicator", "/keymap", "/delete"]);
+
+/**
+ * Commands that are nothing without words, and whose words go to nobody but the person: typed in full too, Enter waits for them in the
+ * message box. Sent bare, the next message was the report, and it went to the model.
+ */
+export const SLASH_WAITS_FOR_WORDS: ReadonlySet<string> = new Set(["/bug", "/feedback"]);
 
 /** Whether Enter opens the card of this command. A person's own command under such a name is theirs. */
 export function slashOpensACard({ name, builtinName, source }: Pick<SlashMenuCandidate, "name" | "builtinName" | "source">): boolean {
@@ -94,7 +100,7 @@ export function slashOpensACard({ name, builtinName, source }: Pick<SlashMenuCan
  *
  *  - Tab and 1-9 put the highlighted command in the composer and wait (they never run anything);
  *  - Enter on a command typed in full runs it — the name, one of its aliases, or (F15) any known token;
- *    a new name that used to run another command ({@link SLASH_NAMES_THAT_RAN_ANOTHER}) is filled in first;
+ *    a new name that used to run another command ({@link SLASH_NAMES_THAT_RAN_ANOTHER}) is filled in first, and so are `/bug` and `/feedback`;
  *  - Enter on a row the user reached — by typing a prefix of it, by its letters (`/mdl` → `/model`), or
  *    by moving the highlight — runs THAT row, which is marked. It fills the
  *    name instead when the command needs an argument first, and, from a partial query only, when the
@@ -113,6 +119,9 @@ export function resolveSlashMenuEnter(input: SlashMenuEnterInput): SlashMenuEnte
     return complete;
   }
   if (!input.navigated && input.picked.source !== "own" && equalsCommand(typed, input.picked.name) && SLASH_NAMES_THAT_RAN_ANOTHER.has(typed.toLowerCase())) {
+    return complete;
+  }
+  if (equalsCommand(typed, input.picked.name) && input.picked.source !== "own" && SLASH_WAITS_FOR_WORDS.has(typed.toLowerCase())) {
     return complete;
   }
   if (equalsCommand(typed, input.picked.name)) {
@@ -268,7 +277,7 @@ export type SlashArgEnterOutcome =
  * the hint line names) or moved to it; on an untouched, empty value it runs the bare command, which
  * reports the current setting — never row 0 by default. A 1-9 quick-pick runs its row. Three cases fill
  * instead: a value that needs more after it (with a trailing space), and, from a partial value or a digit,
- * one that widens what Omega may do or discards something. In an open list (`/model`), un-navigated Enter runs
+ * one that widens what Omega may do or discards something; a misspelled one of those runs as typed. In an open list (`/model`), un-navigated Enter runs
  * exactly what was typed.
  */
 export function resolveSlashArgEnter(input: SlashArgEnterInput): SlashArgEnterOutcome {
@@ -286,7 +295,8 @@ export function resolveSlashArgEnter(input: SlashArgEnterInput): SlashArgEnterOu
       return { kind: "run", text: `${input.command} ${partial}` };
     }
     if (input.pickedFillFirst === true && !equalsCommand(partial, input.picked)) {
-      return fillChosen;
+      // A misspelled value (`full-acess`) is no part of the listed one: it runs as typed, and the command names its values.
+      return input.picked.toLowerCase().includes(partial.toLowerCase()) ? fillChosen : { kind: "run", text: `${input.command} ${partial}` };
     }
   }
   return input.pickedTakesMore === true ? fillChosen : { kind: "run", text: chosen };

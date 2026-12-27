@@ -2,7 +2,7 @@ import type { ChatProfileSelection } from "./types.js";
 
 /** Commands a chat prints for another terminal, and whose answer or setting is saved in the profile they run in. */
 const PROFILE_COMMANDS =
-  /omega (?:permissions trust-directory|plugins (?:add|enable)|mcp trust)\b/gu;
+  /omega (?:permissions trust-directory|plugins (?:add|enable)|mcp trust|providers add)\b/gu;
 
 /**
  * A profile the project chose is set for this chat only, not in another terminal, and an answer is saved per profile: a

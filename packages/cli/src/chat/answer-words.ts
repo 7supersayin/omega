@@ -164,6 +164,33 @@ const GO_ON_WORDS: ReadonlySet<string> = new Set([
 export const isGoOn = (text: string): boolean =>
   bareWords(text).some((words) => GO_ON_WORDS.has(words));
 
+const WHOLE_THANKS: ReadonlySet<string> = new Set([
+  "vielen dank",
+  "danke schön",
+  "merci beaucoup",
+  "muchas gracias",
+  "muito obrigado",
+]);
+/** A thank-you or a good-bye, or "that's all". */
+const THANKS =
+  /(?:^| )(?:thanks|thank (?:you|u)|thx|ty|cheers|bye|goodbye|(?:that's|thats|that is|that was) (?:all|it))(?= |$)/u;
+/** What people say around it. One word that is not here, and it is a request: "thanks, now help again". */
+const BESIDE_THANKS: ReadonlySet<string> = new Set(
+  (
+    "thanks thank thx ty cheers bye goodbye you u so very much many a lot again for today now tonight that that's thats is was all it it's i i'm " +
+    "you're and omega great perfect good nice ok okay cool awesome super lovely amazing wonderful best really just fine yes job night day evening " +
+    "weekend have see later tomorrow done looks works worked needed wanted"
+  ).split(" "),
+);
+/** The whole text is thanks: "Thank you, that is all for today". A question is none. */
+export function saysThanks(text: string): boolean {
+  if (/[?？]/u.test(text)) return false;
+  const [words = ""] = bareWords(text);
+  if (WHOLE_THANKS.has(words)) return true;
+  const bare = words.replace(/ (?:for )?(?:all )?(?:your|the) help(?= |$)/gu, "");
+  return THANKS.test(bare) && bare.split(" ").every((word) => BESIDE_THANKS.has(word));
+}
+
 const GREETINGS: ReadonlySet<string> = new Set([
   "hi",
   "hi there",

@@ -487,7 +487,59 @@ export const KEYBOARD_ENHANCE_DISABLE = "\x1b[<u\x1b[>4;0m";
 export interface TtyControlStream {
   readonly fd?: number;
   readonly isTTY?: boolean;
+  /** Flush bytes held by the process-wide output masker before bypassing the stream queue. */
+  readonly flushPendingOutput?: () => void;
+  /** What is written and has not reached the terminal yet. */
+  readonly writableLength?: number;
   write(value: string): unknown;
+}
+
+/**
+ * Puts `sequence` behind what `output` still holds, past every wrapper of its `write`. The chat's output does not block, so a big first
+ * picture reaches the terminal in pieces: what goes to the descriptor meanwhile lands in the middle of a colour and is read as text. A
+ * program that ends first still writes it, with `atExit`. False when nothing is held back, and while the program is ending: nothing that waits then
+ * reaches the terminal any more, so all that waited is written before that, in its order. The last one counts: "mouse off" and not "mouse on".
+ */
+export function writeBehindQueue(output: TtyControlStream, sequence: string, atExit: () => void): boolean {
+  const write = (Object.getPrototypeOf(output) as { readonly write?: unknown } | null)?.write;
+  if ((output.writableLength ?? 0) === 0 || typeof write !== "function") return false;
+  if (isEnding()) {
+    for (const one of [...waiting]) one();
+    return false;
+  }
+  const one = (): void => {
+    process.off("exit", one);
+    if (waiting.delete(one)) atExit();
+  };
+  waiting.add(one);
+  process.once("exit", one);
+  write.call(output, sequence, () => {
+    process.off("exit", one);
+    waiting.delete(one);
+  });
+  return true;
+}
+
+/** What waits behind a frame, in its order. Each writes itself directly when the program ends first. */
+const waiting = new Set<() => void>();
+const isEnding = (): boolean => (process as { readonly _exiting?: boolean })._exiting === true;
+
+/**
+ * The same for something large, such as a picture: always through the queue of `output`, never to the descriptor, which takes in what it has room
+ * for and drops the rest. `done` comes when the terminal has all of it, or is gone.
+ */
+export function writeThroughQueue(output: TtyControlStream, text: string, done: () => void): void {
+  try { output.flushPendingOutput?.(); } catch { /* what is held back comes later then */ }
+  const write = (Object.getPrototypeOf(output) as { readonly write?: unknown } | null)?.write;
+  try {
+    if (typeof write === "function") write.call(output, text, () => done());
+    else {
+      output.write(text);
+      done();
+    }
+  } catch {
+    done(); // the terminal is gone
+  }
 }
 
 /**
@@ -499,24 +551,121 @@ export interface TtyControlStream {
  * unterminated `\x1b[>` until the next repaint, and on exit `entry.tsx`'s `writeSync` restore
  * raced ahead of the buffered `2004l`, printing literal `2004l` to the shell. Checking `isatty(fd)`
  * keeps non-TTY test streams (e.g. Vitest spies with a mocked `isTTY: true`) on `output.write`.
+ *
+ * A big picture can still be on its way: then the sequence takes its turn behind it ({@link writeBehindQueue}), or `[?1000h` would stand in
+ * the star.
  */
 export function writeTtyControlSequence(output: TtyControlStream, sequence: string): void {
-  if (typeof output.fd === "number" && isatty(output.fd)) {
-    try {
-      writeSync(output.fd, sequence);
-      return;
-    } catch {
-      // EIO/EBADF: the terminal is already gone.
-    }
+  let rest: string | Uint8Array = sequence;
+  // Control modes share the terminal with masked stdout. Flush a held escape prefix before
+  // the direct fd write, otherwise the prefix can arrive after this sequence and split CSI.
+  try { output.flushPendingOutput?.(); } catch { /* best effort; the direct write still restores the mode */ }
+  const { fd } = output;
+  if (typeof fd === "number" && isatty(fd)) {
+    // Before the shell or an editor gets the terminal it goes there at once: the process stands still then, and nothing that waits is written.
+    // It never overtakes another one: a "mouse on" that waits would come out behind this "mouse off".
+    const isNow = isHandedOver && waiting.size === 0 && !hasRest;
+    if (!isNow && writeBehindQueue(output, sequence, () => void writeNow(fd, sequence, roomLeft()))) return;
+    rest = writeNow(fd, sequence, isNow || isEnding() ? roomLeft() : 0);
+    if (rest === "") return;
+    hasRest = isHandedOver;
   }
   try {
-    output.write(sequence);
+    output.write(rest as string);
   } catch {
     // stdout may already be gone.
   }
 }
 
+/** So long at the most all the last orders for a terminal that is full wait together for room in it (ms). Nothing else runs meanwhile. */
+const WRITTEN_NOW_MS = 300;
+let roomUntil: number | undefined;
+const roomLeft = (): number => Math.max(0, (roomUntil ??= performance.now() + WRITTEN_NOW_MS) - performance.now());
+
+/**
+ * Writes to the descriptor, and gives back what it did not take: a terminal that has not drawn the last frame yet takes nothing for a moment, or
+ * only the beginning. It is tried again for `withinMs`.
+ */
+function writeNow(fd: number, text: string, withinMs: number): string | Uint8Array {
+  const all = Buffer.from(text);
+  let done = 0;
+  const until = performance.now() + withinMs;
+  for (;;) {
+    try {
+      done += writeSync(fd, all, done);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EAGAIN") return text; // EIO/EBADF: the terminal is already gone.
+    }
+    if (done === all.length) return "";
+    if (performance.now() >= until) return done === 0 ? text : all.subarray(done);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4);
+  }
+}
+
 let keyboardEnhanceActive = false;
+/** The chat gives the terminal to the shell or an editor, from the first mode it switches off until the last one it switches on. */
+let isHandedOver = false;
+/** A part of a last order found no room and waits in the queue: what comes behind it waits there too. */
+let hasRest = false;
+/** The last who waited for the terminal has seen it take nothing. */
+let isFull = false;
+
+/** A terminal that takes nothing for so long (ms) stands still: somebody has stopped it, or its line is gone. */
+const STANDS_STILL_MS = 300;
+/** So long at the most somebody waits for a terminal that takes it slowly (ms). */
+const WRITTEN_WITHIN_MS = 3_000;
+const LOOK_MS = 25;
+
+/** Bytes that the terminal has not taken, with those of a piece that is half through. */
+const bytesLeft = (output: TtyControlStream): number =>
+  (output.writableLength ?? 0) +
+  ((output as { readonly _handle?: { readonly writeQueueSize?: number } | null })._handle?.writeQueueSize ?? 0);
+
+/**
+ * Runs `then` once the terminal has all that was written so far, at once when nothing waits, and soon when the terminal stands still. Before the
+ * terminal is given away: a last frame that is still on its way would be cut, and a process that is stopped writes nothing more. When the chat
+ * closes meanwhile there is nothing to give away any more, and `then` does not run.
+ */
+export function whenWritten(output: TtyControlStream, then: () => void): void {
+  try { output.flushPendingOutput?.(); } catch { /* what is held back comes later then */ }
+  isFull = false;
+  if ((output.writableLength ?? 0) === 0) return then();
+  const wasOpen = keyboardEnhanceActive;
+  let [waited, still, left] = [0, 0, bytesLeft(output)];
+  let isDone = false;
+  const go = (): void => {
+    if (isDone) return;
+    isDone = true;
+    clearInterval(timer);
+    if (!wasOpen || keyboardEnhanceActive) then();
+  };
+  const timer = setInterval(() => {
+    const now = bytesLeft(output);
+    waited += LOOK_MS;
+    still = now < left ? 0 : still + LOOK_MS;
+    left = now;
+    isFull = still >= STANDS_STILL_MS;
+    if (isFull || waited >= WRITTEN_WITHIN_MS) go();
+  }, LOOK_MS);
+  writeThroughQueue(output, "\u000f", go); // a sign that does nothing on a terminal
+}
+
+let isStopping = false;
+
+/**
+ * For the key that stops the chat: `stop` runs when the terminal has the last frame ({@link whenWritten}). Gives back what `stop` says, or true
+ * while it waits. Pressed again meanwhile it is one stop.
+ */
+export function stopWhenWritten(output: TtyControlStream, stop: () => boolean): boolean {
+  if (isStopping) return true;
+  isStopping = true;
+  let isStopped = true;
+  whenWritten(output, () => {
+    isStopping = false;
+    isStopped = stop();
+  });
+  return isStopped;
+}
 
 /** True while an {@link enableKeyboardEnhance} push is active and has not yet been popped. */
 export function isKeyboardEnhanceActive(): boolean {
@@ -529,16 +678,24 @@ export function enableKeyboardEnhance(output: TtyControlStream): boolean {
     return false;
   }
   keyboardEnhanceActive = true;
+  isHandedOver = hasRest = isFull = isStopping = false;
+  roomUntil = undefined;
   writeTtyControlSequence(output, KEYBOARD_ENHANCE_ENABLE);
   return true;
 }
 
-/** Pop enhanced keyboard reporting if and only if active (prevents double-popping the parent shell). */
-export function disableKeyboardEnhance(output: TtyControlStream): boolean {
+/**
+ * Pop enhanced keyboard reporting if and only if active (prevents double-popping the parent shell). `isForOthers`: the shell or an editor gets the
+ * terminal right behind it, so this and what follows does not wait. A chat that closes waits: there its last orders come last.
+ */
+export function disableKeyboardEnhance(output: TtyControlStream, isForOthers = false): boolean {
   if (!keyboardEnhanceActive) {
     return false;
   }
   keyboardEnhanceActive = false;
+  isHandedOver = isForOthers;
+  hasRest = false;
+  roomUntil = isForOthers && isFull ? 0 : undefined;
   writeTtyControlSequence(output, KEYBOARD_ENHANCE_DISABLE);
   return true;
 }
@@ -786,6 +943,202 @@ const CTRL_C_ALONE = /^(?:\u0003|\u001b\[99;5(?::1)?u)$/;
 export function pastedText(text: string): string {
   const [event] = pasteEvent(normalizeNewlines(text));
   return event?.kind === "paste" ? event.text : "";
+}
+
+// ── Answers to a question about the terminal itself ───────────────────────────────────────────────
+
+/**
+ * What a terminal answers when a chat that is already open asks for its name, the size of a cell and whether it draws pictures
+ * (pictures-here.ts), and `ESC [ 0 n` as the last one. Older versions of iTerm2 made such an answer to typed text: `GOK` stood in the message box.
+ */
+const ANSWER_END = "(?:\\u001b\\\\|\\u009c|\\u0007)";
+const ANSWER_FIRST = new RegExp(
+  `^\\u001b(?:P>\\|[ -~]{0,200}${ANSWER_END}|_G[ -~]{0,400}${ANSWER_END}|\\[6;\\d{1,5};\\d{1,5}t|\\[0n)`,
+  "u",
+);
+/** The beginning of one, cut anywhere behind its ESC. */
+const ANSWER_BEGUN =
+  /^\u001b(?:P(?:>(?:\|[ -~]{0,200}\u001b?)?)?|_(?:G(?:[A-Za-z](?:=[ -~]{0,400}\u001b?)?)?)?|\[(?:6(?:;\d{0,5}){0,2}|0)?)$/u;
+/** Its first two signs alone are a key as well: Alt+P, Alt+_ or Alt+[. */
+const ANSWER_KEY = /^\u001b[P_[]$/u;
+/** From here on it can be nothing that a person presses. In one piece such a beginning is known, however long ago its ESC came. */
+const ANSWER_KNOWN = /^\u001b(?:P>|_G|\[[06])/u;
+/** Nor a key that was cut between two reads, so nobody gets its letters: it waits for its end, and keys go past it. */
+const ANSWER_SURE = /^\u001b(?:P>\||_G[A-Za-z]=|\[6;\d)/u;
+const ANSWER_TEXT = /^\u001b[P_]/u;
+/** Ctrl+Page Down and its like, when it was cut after all. */
+const CUT_KEY = /^\u001b\[6;[\d:;]*~/u;
+/** The last answer. */
+export const LAST_ANSWER = "\u001b[0n";
+/** So long after the question (ms) such a key waits until it is known whether it is one. */
+const ANSWER_AWAITED_MS = 3_000;
+/** The pieces of one answer follow each other sooner (ms). A single letter that comes later was typed. */
+const ANSWER_PIECE_MS = 1_000;
+/**
+ * The same behind Esc and behind something that the chat has already got as a key: after a key pressed by hand the next one comes later. So long
+ * Esc waits while an answer is out, because it closes and stops things and can be the first byte of one.
+ */
+const ANSWER_BEHIND_KEY_MS = 50;
+/** The rest of one that broke off does not come any more after this (ms). */
+const ANSWER_LOST_MS = 10_000;
+/** After so long without an answer (ms) Esc waits no longer. One that comes still is taken out, but for an Esc that a read cuts off from it. */
+const ANSWER_GIVEN_UP_MS = 30_000;
+
+export interface AnswerReader {
+  /** What is left of an event of Ink for the chat, in its order: nothing while it is part of an answer. */
+  take(event: string): readonly string[];
+}
+
+/**
+ * Takes the answers out of the events of the keyboard. `heard` gets each one whole. Until the last one has come it goes on looking, however late
+ * that is. `giveLater` gets a key that has waited for the rest of an answer in vain.
+ *
+ * What still reaches the chat, because it cannot be told from a key: an Esc, when nothing follows it for 50 ms and it was the first byte of an answer
+ * or of its end; Alt+P, Alt+_ or Alt+[, when an answer stops for 50 ms behind its first two signs (for a second right after the question); and a letter
+ * that comes alone between two pauses of more than a second. The rest of such an answer is taken out, when it comes within ten seconds. And a letter
+ * that is pressed while half of an answer is there counts as a piece of it: terminals write an answer in one go, so keys come before or behind it.
+ */
+export function createAnswerReader(
+  heard: (answer: string) => void,
+  giveLater: (key: string) => void,
+  now: () => number = () => Date.now(),
+): AnswerReader {
+  const askedAt = now();
+  let heardAt = askedAt;
+  /** What has come of one that is not whole, from its ESC on, and when the last of it came. */
+  let begun = "";
+  let cameAt = askedAt;
+  /** What of it the chat gets as keys when it is none after all. Empty when it has them already, and when no key begins so. */
+  let owed = "";
+  /** A key came in the middle of what has begun. Terminals write an answer in one go, so nobody does that but a person whose answer broke off. */
+  let isMixed = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** Nothing has followed: what can be a key is one. */
+  const giveOn = (): void => {
+    const key = owed;
+    owed = "";
+    cameAt = now();
+    if (key === "") return;
+    // A letter by hand in the middle of an answer is no part of it.
+    if (key !== "\u001b" && regExpTest(ANSWER_SURE, begun)) begun = begun.slice(0, -key.length);
+    giveLater(key);
+  };
+
+  /** Takes `text` when it is an answer or the beginning of one, and puts what stands behind it to `left`. */
+  const isAnswer = (text: string, keys: string, left: string[]): boolean => {
+    const answer = ANSWER_FIRST.exec(text)?.[0];
+    if (answer === undefined && text !== "\u001b" && !regExpTest(ANSWER_BEGUN, text)) return false;
+    cameAt = now();
+    if (answer !== undefined || !text.startsWith(begun)) isMixed = false;
+    if (answer !== undefined) {
+      begun = owed = "";
+      heardAt = cameAt;
+      heard(answer);
+      const behind = text.slice(answer.length);
+      if (behind !== "") left.push(...(behind.startsWith("\u001b") ? take(behind) : [behind]));
+      return true;
+    }
+    begun = text;
+    // Inside of one that is sure only the Esc at its end can be a key: the first byte of its end, or pressed by hand.
+    const isEsc = text.endsWith("\u001b");
+    owed = !regExpTest(ANSWER_SURE, text) ? keys : isEsc ? "\u001b" : "";
+    if (isEsc && cameAt - heardAt > ANSWER_GIVEN_UP_MS) {
+      left.push(owed);
+      owed = "";
+    } else if (isEsc || regExpTest(ANSWER_KEY, text)) {
+      // What can be a key as well is given on when nothing follows. Only at the beginning an answer in slow pieces is likely.
+      const isShort = isEsc || cameAt - askedAt > ANSWER_AWAITED_MS;
+      timer = setTimeout(giveOn, isShort ? ANSWER_BEHIND_KEY_MS : ANSWER_PIECE_MS);
+    }
+    return true;
+  };
+
+  /** Whether `event` is the next piece of what has begun, and no key by hand. */
+  const isPiece = (event: string): boolean => {
+    const text = begun + event;
+    if (isMixed && event.length === 1 && event !== "\u001b") return regExpTest(ANSWER_FIRST, text);
+    const isSoon =
+      now() - cameAt <=
+      (owed === "" && !regExpTest(ANSWER_SURE, begun) ? ANSWER_BEHIND_KEY_MS : ANSWER_PIECE_MS);
+    if (isSoon || (event.length > 1 && regExpTest(ANSWER_KNOWN, text))) return true;
+    // A letter alone after a pause: only behind a beginning that nobody types, when it is its end, its third sign or a figure of a size.
+    const isHeld = owed !== "" || regExpTest(ANSWER_SURE, begun);
+    return (
+      isHeld &&
+      begun.length > 2 &&
+      (regExpTest(ANSWER_FIRST, text) || /^\u001b(?:\[6;|P>$)/u.test(begun))
+    );
+  };
+
+  const take = (event: string): readonly string[] => {
+    // Esc by hand and the first byte of an answer in one read: Ink makes one event of them.
+    const behind = event.startsWith("\u001b\u001b") ? event.slice(1) : "";
+    if (
+      behind === "\u001b" ||
+      (behind !== "" && (regExpTest(ANSWER_FIRST, behind) || regExpTest(ANSWER_BEGUN, behind)))
+    )
+      return [...take("\u001b"), ...take(behind)];
+    clearTimeout(timer);
+    const left: string[] = [];
+    if (now() - cameAt > ANSWER_LOST_MS) begun = owed = "";
+    if (begun !== "") {
+      const isNext = isPiece(event);
+      if (isNext && isAnswer(begun + event, owed + event, left)) return left;
+      if (regExpTest(ANSWER_TEXT, begun) && begun.endsWith("\u001b")) {
+        // Esc was pressed in the middle of it.
+        if (owed !== "") left.push(owed);
+        owed = "";
+        begun = begun.slice(0, -1);
+        if (isNext && isAnswer(begun + event, "", left)) return left;
+      }
+      const text = begun + event;
+      if (!isNext && event.length === 1 && regExpTest(ANSWER_SURE, begun) && isAnswer(text, "", left)) {
+        // One letter after a long pause: typed, or the last one before the end, which comes in the same read then.
+        owed = event;
+        timer = setTimeout(giveOn, ANSWER_BEHIND_KEY_MS);
+        return left;
+      }
+      if (!isNext && event.length === 1 && text.length <= 3 && regExpTest(ANSWER_BEGUN, text)) {
+        // Esc, and after a while a letter or two: by hand most likely, but a slow answer can go on behind them.
+        begun = text;
+        cameAt = now();
+        left.push(owed + event);
+        owed = "";
+        return left;
+      }
+      // It was none, or it waits for its end. The key that waited comes first, then what came now; a key that was cut stands together again.
+      if (!regExpTest(ANSWER_SURE, begun) || regExpTest(CUT_KEY, text)) {
+        const key = regExpTest(CUT_KEY, text) ? begun : owed;
+        begun = owed = "";
+        if (key.startsWith("\u001b[") && !event.startsWith("\u001b")) return [...left, key + event];
+        if (key !== "") left.push(key);
+      } else isMixed = true;
+    }
+    // Behind a key by hand it can be the first of an answer itself.
+    if (!event.startsWith("\u001b") || !isAnswer(event, event, left)) left.push(event);
+    return left;
+  };
+  return { take };
+}
+
+let answers: AnswerReader | undefined;
+/** The guard that is there now. */
+let giveOn: (key: string) => void = () => {};
+
+/** From now on answers are looked for in all that is typed, until the last one has come. Asked before {@link LAST_ANSWER} is asked for. */
+export function awaitAnswers(heard: (answer: string) => void, now?: () => number): void {
+  const reader: AnswerReader = createAnswerReader((answer) => {
+    if (answer === LAST_ANSWER && answers === reader) answers = undefined;
+    heard(answer);
+  }, (key) => giveOn(key), now);
+  answers = reader;
+}
+
+/** An event of Ink without what the terminal has answered. As it is when nothing was asked. `giveLater` gets a key that had to wait for a moment. */
+export function withoutAnswers(event: string, giveLater: (key: string) => void): readonly string[] {
+  if (answers === undefined) return [event];
+  giveOn = giveLater;
+  return answers.take(event);
 }
 
 // Imported last (imports are hoisted) so the lines above keep the numbers the docs cite.

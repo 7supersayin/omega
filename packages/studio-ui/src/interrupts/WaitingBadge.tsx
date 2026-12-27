@@ -2,12 +2,12 @@
 // it waits for the person at the machine). It opens the waiting
 // list: one row per pending decision across runs (what waits, which run, how long it has waited); a row opens
 // that run with its decision panel. Esc or a click elsewhere closes the list. A row names its step as the decision card
-// does (its label, else its id in words) and, for a tool step's question (workflowInterrupt), quotes the question.
+// does (its label, else its id in words), with the name of its chat, and, for a tool step's question (workflowInterrupt), quotes the question.
 
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import type { StudioInterrupt } from "@omega/studio-protocol/client";
+import type { StudioInterrupt, StudioThread } from "@omega/studio-protocol/client";
 import { routeHash } from "../router/routes.js";
-import { useWaiting } from "../changes/ProjectProvider.js";
+import { useProject, useWaiting } from "../changes/ProjectProvider.js";
 import { useOptionalConnection } from "../connection/ConnectionProvider.js";
 import { onSharedLink } from "../connection/caller-may.js";
 import { humanize } from "../graph/node-words.js";
@@ -21,6 +21,7 @@ const KIND_WORD = { approval: "needs approval", wait: "needs an answer", breakpo
 export function WaitingBadge(): ReactElement | null {
   const { decisions: pending } = useWaiting();
   const shared = onSharedLink(useOptionalConnection()?.connection.info);
+  const { project } = useProject();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -51,7 +52,7 @@ export function WaitingBadge(): ReactElement | null {
                 <a href={decisionLink(item)} data-testid="waiting-row" data-interrupt-id={item.id} onClick={() => setOpen(false)}>
                   <span className="waiting-what">{waitingName(item)} {KIND_WORD[item.kind]}</span>
                   {waitingQuestion(item) !== undefined && <span className="waiting-question" data-testid="waiting-question">“{waitingQuestion(item)}”</span>}
-                  <span className="waiting-where">run {shortId(item.runId)} · waiting {since(item.createdAt)}</span>
+                  <span className="waiting-where">{chatName(project.threads[item.threadId ?? ""]) ?? `run ${shortId(item.runId)}`} · waiting {since(item.createdAt)}</span>
                 </a>
               </li>
             ))}
@@ -67,14 +68,19 @@ export function waitingName(item: StudioInterrupt): string {
   return decisionTitle(item, item.label ?? humanize(item.nodeId));
 }
 
-/** The run's screen with its decision panel open. */
+/** The run's screen with this question's card open: a run can ask several at once. */
 export function decisionLink(item: StudioInterrupt): string {
-  const selection = { runId: item.runId, xray: 0, tab: "decision" as const };
+  const selection = { runId: item.runId, xray: 0, tab: "decision" as const, ask: item.id };
   return item.threadId !== null
     ? routeHash({ kind: "thread", threadId: item.threadId, ...selection })
     : routeHash({ kind: "entry", entryId: item.entryId ?? item.workflowId, ...selection });
 }
 
+
+/** The chat's own name; a chat that has none is told apart by its run. */
+function chatName(thread: Pick<StudioThread, "id" | "name"> | undefined): string | undefined {
+  return thread === undefined || thread.name === thread.id ? undefined : `“${thread.name}”`;
+}
 
 function since(at: string): string {
   const seconds = Math.max(0, Math.round((Date.now() - Date.parse(at)) / 1000));

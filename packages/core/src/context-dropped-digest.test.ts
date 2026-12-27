@@ -4,6 +4,7 @@ import { DROPPED_DIGEST_METADATA_KEY, droppedActionsDigest, droppedContextDigest
 import { ContextViewWindow } from "./context-view-window.js";
 import { RuntimeContextManager } from "./runtime-context-manager.js";
 import { APPROVAL_REJECTION_CONTINUATION_INSTRUCTION } from "./tool-approval-rejection.js";
+import { writeRepeatReceipt } from "./tool-guards.js";
 import type { Message } from "./types.js";
 
 /** One tool call and its result, as the runtime records them (the result is the tool's JSON, as a string). */
@@ -27,7 +28,92 @@ it("a message the program marks as not the user's is listed as such, and not cou
   expect(alone).toContain("- (not the user's) [Earlier conversation summary]");
 });
 
+/** What the runtime gives back in place of a second call that it did not make. */
+const receipt = (argument: string | undefined): string =>
+  JSON.stringify(writeRepeatReceipt({ id: "c2", name: "send_mail", arguments: {} }, argument, "c1").result.content);
+
 describe("droppedActionsDigest", () => {
+  it.each<[string, string, string]>([
+    ["send_mail", '{"status":"failed","reason":"mailbox full"}', 'may have failed: {"status":"failed","reason":"mailbox full"}'],
+    ["send_mail", '{"content":[{"type":"text","text":"{\\"result\\":\\"error\\"}"}]}', 'may have failed: {"result":"error"}'],
+    ["send_mail", '{"content":[{"type":"text","text":"The address is unknown."}],"isError":true}', "failed: The address is unknown."],
+    ["send_mail", "Error report sent.", "error: Error report sent."],
+    ["send_mail", "Could not reach the mailbox.", "may have failed: Could not reach the mailbox."],
+    // Nothing says "error" here, and it did not happen all the same.
+    ["send_mail", "Message not sent: the address is invalid.", "may have failed: Message not sent: the address is invalid."],
+    ["send_mail", "Your mail hasn\u2019t been delivered yet.", "may have failed: Your mail hasn\u2019t been delivered yet."],
+    ["send_mail", "Dry run: 1 message would be sent.", "may have failed: Dry run: 1 message would be sent."],
+    ["send_mail", '{"content":[{"type":"text","text":"Message not sent: no such address."}],"isError":true}', "failed: Message not sent: no such address."],
+    ["send_mail", "Rate limit exceeded.", "may have failed: Rate limit exceeded."],
+    ["pay_bill", "Payment declined by the bank.", "may have failed: Payment declined by the bank."],
+    ["send_mail", '{"sent":false}', 'may have failed: {"sent":false}'],
+    ["send_mail", '{"status":"requires_confirmation"}', 'may have failed: {"status":"requires_confirmation"}'],
+    ["send_mail", '{"status":"sent","errors":[]}', "ok"],
+    ["send_mail", "Message sent.", "ok"],
+    ["rename_page", "Renamed. Nothing else was changed.", "ok"],
+    ["run_checks", "12 passed, 0 failed", "ok"],
+    ["send_mail", "Invitation sent. It was not accepted yet.", "ok"],
+    // It repeats what it was given: that is about a refusal and is none.
+    ["send_mail", 'Message sent: "Your parcel was not delivered yet"', "ok"],
+    ["create_issue", "Issue created: Payment declined at checkout", "ok"],
+    ["send_mail", "Email sent to 3 recipients, 0 rejected.", "ok"],
+    ["send_mail", "Mailbox full", "may have failed: Mailbox full"],
+    ["send_mail", "User not found", "may have failed: User not found"],
+    ["send_mail", "Please confirm by calling again.", "may have failed: Please confirm by calling again."],
+    ["send_mail", "Failed jobs list mailed.", "ok"],
+    ["send_mail", "Sending the mail failed.", "may have failed: Sending the mail failed."],
+    ["publish_page", `Published. ${"The page tells what we do. ".repeat(20)}A letter that was not sent is no trouble.`, "ok"],
+    ["shell", "exitCode=0\nthe mail was not sent", "exit 0"],
+    ["send_mail", "Queued.", "ok"],
+    // What a file holds is no end of the call that read it.
+    ["file_read", '{"status":"failed"}', "ok"],
+    // The line chat gives a command's result as a text, and a long one is cut: then it is no whole JSON any more.
+    ["shell", "exitCode=3\nexitCode=0", "exit 3"],
+    ["shell", "exitCode=0\n1 passed", "exit 0"],
+    ["shell", "exitCode=1 timedOut=true\nhalf of it", "timed out (exit 1)"],
+    ["shell", '{"exitCode":3,"stdout":"{\\"exitCode\\":0} \u2026 cut', "exit 3"],
+    ["shell", '{"exitCode":1,"timedOut":true,"stdout":"1 \u2026 cut', "timed out (exit 1)"],
+    // Orders of somebody else were found in what a command printed: the runtime put a frame around that text.
+    ["shell", '{"result":"exitCode=11\\nread this","untrustedContent":{"source":"undetermined"}}', "exit 11"],
+    ["look_up", '{"result":"exitCode=11\\nread this"}', "ok"],
+    // A repeat that Omega did not make: the call before it went well, and "failed" would ask for a third one.
+    ["send_mail", receipt("messageKey"), "not run again, it was done before"],
+    ["send_mail", receipt(undefined), "not run again, it was done before"],
+    ["list_orders", '{"ok":true,"protocol":"omega-runtime-tool-repeat-guard/v0","repeated":true,"unchangedSincePriorCall":true}', "not run again, it was done before"],
+    // A calendar can say the same of an entry that comes every week.
+    ["add_entry", '{"id":"e1","repeated":true}', "ok"],
+    // The list goes into later requests: the words of the answer go through its masks as well.
+    ["log_in", '{"status":"failed","pin":"4711","user":"ann"}', 'may have failed: {"status":"failed","pin":"[redacted]","user":"ann"}'],
+    ["log_in", "Could not log in with password=example-only", "may have failed: Could not log in with password=[redacted]"],
+    ["log_in", "Could not log in: the password is wrong.", "may have failed: Could not log in: the password is wrong."],
+  ])("says how a call of %s ended that gave back %j", (name, answer, end) => {
+    const digest = droppedActionsDigest([
+      { role: "assistant", content: "", toolCalls: [{ id: "c1", name, arguments: {} }] },
+      { role: "tool", name, toolCallId: "c1", content: answer }
+    ])!;
+    expect(String(digest.content).split("\n").find((row) => row.startsWith("1. "))).toBe(`1. ${name} \u2192 ${end}`);
+  });
+
+  it("a call that a person changed on its card ended as it did with the changed arguments, in the tool's own words", () => {
+    const digest = droppedActionsDigest([
+      { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "send_mail", arguments: { to: "ann" } }, { id: "c2", name: "shell", arguments: { command: "make" } }] },
+      { role: "tool", name: "send_mail", toolCallId: "c1", content: '{"approval":"edited","arguments":{"to":"bob","pin":"4711"},"result":{"status":"failed"}}' },
+      { role: "tool", name: "shell", toolCallId: "c2", content: '{"approval":"edited","arguments":{"command":"make all"},"result":{"exitCode":4}}' }
+    ])!;
+    expect(String(digest.content)).toContain('bob, pin: [redacted]) \u2192 may have failed: {"status":"failed"}\n');
+    expect(String(digest.content)).toContain("shell `make all` \u2192 exit 4");
+  });
+
+  it("a write that failed is not among the files written", () => {
+    const digest = droppedActionsDigest([
+      { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "file_write", arguments: { path: "a.md" } }, { id: "c2", name: "file_write", arguments: { path: "b.md" } }] },
+      { role: "tool", name: "file_write", toolCallId: "c1", content: '{"isError":true,"content":[{"type":"text","text":"The disk is full."}]}' },
+      { role: "tool", name: "file_write", toolCallId: "c2", content: '{"bytes":3}' }
+    ])!;
+    expect(String(digest.content)).toContain("a.md \u2192 failed: The disk is full.");
+    expect(String(digest.content)).toContain("Files you wrote or edited in that part: b.md.");
+  });
+
   it("lists each dropped action with its argument and outcome, collapses paging, and lists files written", () => {
     const digest = droppedActionsDigest([
       { role: "user", content: "Draft the disclosure statement." },

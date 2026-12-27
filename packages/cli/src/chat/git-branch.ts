@@ -96,6 +96,15 @@ async function readBranchAsync(workspaceRoot: string): Promise<string | undefine
   }
 }
 
+/** The branch and the last commit of the project in `workspaceRoot`, to see whether it has moved on; undefined without one. */
+export async function projectState(workspaceRoot: string): Promise<string | undefined> {
+  const [branch, commit] = await Promise.all([
+    readBranchAsync(workspaceRoot),
+    runGitAsync(workspaceRoot, ["rev-parse", "--verify", "--quiet", "HEAD"]),
+  ]);
+  return branch === undefined && commit === undefined ? undefined : `${branch ?? ""} ${commit ?? ""}`;
+}
+
 /**
  * Current branch label for `workspaceRoot`, or `undefined` when not determinable. Memoized with a short
  * TTL. `now`/`read` are injectable so tests can drive the cache without spawning a real process.

@@ -72,7 +72,7 @@ async function openTrust(columns = 100, rows = 40) {
   for (const sign of "/trust") view.stdin.write(sign);
   await wait(200);
   view.stdin.write(ENTER);
-  const frame = (): string => (view.lastFrame() ?? "").replace(/\s+/gu, " ");
+  const frame = (): string => (view.lastFrame() ?? "").replace(/[│\s]+/gu, " ");
   await vi.waitFor(() => expect(frame()).toMatch(/trust the folder/iu), { timeout: 5_000 });
   await wait(1_300);
   const press = async (...keys: readonly string[]): Promise<void> => {
@@ -111,7 +111,7 @@ it.each([
     'New in this project since you said yes, and left out: "touch new", when a chat starts (.omega/hooks.json).',
   );
   expect(frame()).toMatch(
-    /Yes, use it too ❯ Yes, but leave out what is new No, do not trust this folder/u,
+    /Yes, use it too (?:You )?❯ Yes, but leave out what is new No, do not trust this folder/u,
   );
   await press(...keys);
   expect(waits()).toEqual(left);
@@ -127,7 +127,7 @@ it("a check that is gone: the question says so, and Enter keeps every step askin
   const { frame, press } = await openTrust();
   expect(frame()).toContain('is gone: "check", before each step');
   expect(frame()).toMatch(
-    /Yes, go on without it ❯ Yes, but ask me before each change No, do not trust this folder/u,
+    /Yes, go on without it (?:You )?❯ Yes, but ask me before each change No, do not trust this folder/u,
   );
   await press(ENTER);
   expect(reviewFolder(folder)).toMatchObject({ asks: false, missing: [{ name: "check" }] });
@@ -142,16 +142,30 @@ it("more than one question holds: each yes covers what it names, and the next qu
 }, async () => {
   hooks({});
   trustFolderAsItIs(folder);
-  const long = (name: string): string => `touch ${name}${"-x".repeat(35)}`;
+  const long = (name: string): string => `touch ${name}${"-x".repeat(12)}`;
   hooks({ SessionStart: ["a", "b", "c", "d"].map(long) });
   const { frame, press } = await openTrust(80, 24);
   expect(frame()).not.toContain("of its own");
   await press("1", REST, ENTER);
   await wait(2_000);
-  expect(waits()).toHaveLength(2);
-  expect(frame()).toMatch(/Yes, use it too ❯ Yes, but leave out what is new/u);
+  expect(waits(), frame()).toHaveLength(2);
+  expect(frame()).toMatch(/Yes, use it too (?:You )?❯ Yes, but leave out what is new/u);
   await press("1", REST, ENTER);
   expect(waits()).toEqual([]);
+});
+
+it("a long command that came later is read whole at 80x24, and can be let in there", {
+  timeout: 40_000,
+}, async () => {
+  hooks({});
+  trustFolderAsItIs(folder);
+  const [first, second] = ["a", "b"].map((name) => `touch ${name}${"-x".repeat(35)}`);
+  hooks({ SessionStart: [first!, second!] });
+  const { frame, press } = await openTrust(80, 24);
+  expect(frame()).toContain("1 more waits, asked after this.");
+  await press("1", REST, ENTER);
+  await wait(2_000);
+  expect(waits(), frame()).toEqual([second]);
 });
 
 it("a window of a few rows names it too, before what the folder had already", {

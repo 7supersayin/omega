@@ -223,7 +223,7 @@ it("counts the choices that have no row, and says when not even the marked one f
       title: "How do you want to go on?",
       footer: "keys",
       says: false,
-      columns: 40,
+      width: 38,
       rows,
       draft,
     });
@@ -232,4 +232,7 @@ it("counts the choices that have no row, and says when not even the marked one f
   expect(plan(7, 8)).toMatchObject({ shown: [3, 4, 5, 6, 7], hidden: 3 });
   expect(plan(1, 4)).toMatchObject({ shown: [1], cut: true, hidden: 7 });
   expect(plan(1, 60)).toMatchObject({ whole: true, hidden: 0 });
+  const airy = (rows: number) =>
+    planAccessCard({ texts: ["a", "b"], short: "a", at: 0, title: "t", footer: "keys", says: false, width: 38, air: [4, 2], rows, draft: false }).air;
+  expect([10, 9, 8, 7, 6].map(airy)).toEqual([4, 2, 2, 0, 0]);
 });

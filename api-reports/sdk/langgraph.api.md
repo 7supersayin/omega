@@ -333,6 +333,7 @@ class FleetClient {
     readonly triggers: FleetTriggersClient;
     // (undocumented)
     readonly url: string;
+    waitForRun(runId: string, agent?: string, options?: FleetWaitOptions): Promise<FleetRun>;
 }
 
 // @public
@@ -850,6 +851,13 @@ interface FleetTriggersClient {
     receipts(id: string, options?: FleetRequestOptions): Promise<FleetTriggerReceipt[]>;
     // (undocumented)
     rotate(id: string, options?: FleetTriggerRotateOptions): Promise<FleetTriggerRotateResult>;
+}
+
+// @public
+interface FleetWaitOptions extends FleetRequestOptions {
+    readonly pollIntervalMs?: number;
+    // (undocumented)
+    readonly surface?: FleetSurface;
 }
 
 // @public
@@ -3691,13 +3699,10 @@ interface RemoteRunRequest extends RemoteRunPolicy {
     readonly model?: string;
     readonly onCompletion?: "delete" | "keep";
     readonly preset?: RemoteAssistantRef | null;
-    // (undocumented)
     readonly sessionId?: string;
-    // (undocumented)
     readonly userId?: string;
     readonly webhook?: string | null;
     readonly webhookContext?: Readonly<Record<string, string | number | boolean | null>> | null;
-    // (undocumented)
     readonly workspaceId?: string;
 }
 

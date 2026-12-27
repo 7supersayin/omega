@@ -473,11 +473,11 @@ describe.skipIf(process.platform === "win32")("live activity in a real terminal"
     const session = await chatAtComposer();
     try {
       await session.submit("/background BGTASK collect the release notes");
-      const works = /^ {2}helper {2}Researcher works in the background · \d+s.* +\/team opens it *$/m;
+      const works = /^ *Agent +Researcher works in the background · \d+s.* +\/team opens it *$/m;
       await session.until(works, "the background row", 60_000);
       // Said once: not below the input again.
       expect(await session.viewport()).not.toMatch(/[◦✓] task\s/);
-      const done = /^ {2}helper {2}Researcher is done · \d+s +\/team shows it *$/m;
+      const done = /^ *Agent +Researcher is done · \d+s +\/team shows it *$/m;
       await session.until(done, "the background finish", 120_000);
       // Idle: the row stands still, and nothing repaints.
       await sleep(9_000);
@@ -500,7 +500,7 @@ describe.skipIf(process.platform === "win32")("live activity in a real terminal"
     );
     try {
       await session.submit("CALM-ANSWER please");
-      await session.until(/● Thinking · \d+s · Esc stops/, "the running row", 60_000);
+      await session.until(/\S (?:Thinking|Waiting for \S.*) · \d+s · Esc stops/, "the running row", 60_000);
       let repaints = 0;
       for (const end = Date.now() + 5_000; repaints !== session.repaints; await sleep(700)) {
         expect(Date.now(), "the screen kept repainting").toBeLessThan(end);

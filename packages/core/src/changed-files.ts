@@ -3,7 +3,10 @@
 // a folder can hold a million files. Asked one by one through Node's file threads they take half a minute; the `find` of the system
 // takes a second or three.
 
+import { lstat, type Stats } from "node:fs";
+import { readdir, readlink } from "node:fs/promises";
 import { availableParallelism } from "node:os";
+import path from "node:path";
 import { spawn } from "./own-programs.js";
 
 export interface FoundIn {
@@ -160,4 +163,138 @@ export async function findChangedIn(
   const isComplete = !signal.aborted || isChanged;
   ended.abort();
   return { isChanged, links, folders, others, isComplete };
+}
+
+/** Entries that are asked for at the same time. */
+const AT_ONCE = 64;
+
+export interface MetadataTreeEntry {
+  readonly absolute: string;
+  readonly relative: string;
+}
+
+export interface MetadataTreeOptions {
+  /** Left out, with everything below it. */
+  readonly isExempt: (absolute: string) => boolean;
+  /** A folder whose own size and times say nothing, because something below it may change. */
+  readonly hasExemptBelow: (absolute: string) => boolean;
+  readonly signal?: AbortSignal | undefined;
+  readonly onLink?: ((absolute: string, target: string) => void) | undefined;
+}
+
+/**
+ * What stands in a folder and below it, without opening a file or following a link: one record for each entry, with its
+ * path, kind, mode, size and times, and where a link leads.
+ *
+ * This runs before and after every command. Each entry is looked at with one callback, not with promises: the disk answers in
+ * a few microseconds, and in a process with context storages each promise costs more than that. Folders and links are few.
+ *
+ * The records are in no order. Rejects at the first error that is not a missing entry, and when `signal` has aborted.
+ */
+export function metadataTreeRecords(
+  root: MetadataTreeEntry,
+  options: MetadataTreeOptions,
+): Promise<string[]> {
+  const { isExempt, hasExemptBelow, signal, onLink } = options;
+  return new Promise((resolve, reject) => {
+    const records: string[] = [];
+    const pending: (MetadataTreeEntry | undefined)[] = [root];
+    let cursor = 0;
+    let active = 0;
+    let settled = false;
+
+    const done = (record: string): void => {
+      active -= 1;
+      if (settled) return;
+      records.push(record);
+      pump();
+    };
+    const failed = (entry: MetadataTreeEntry, error: unknown): void => {
+      if (settled) return;
+      if ((error as NodeJS.ErrnoException | undefined)?.code === "ENOENT")
+        return done(`${entry.relative}\0missing`);
+      settled = true;
+      reject(error);
+    };
+    /** `then` for an answer of the disk; what it throws counts like an error of the disk. */
+    const answered =
+      <T>(entry: MetadataTreeEntry, then: (answer: T) => void) =>
+      (answer: T): void => {
+        if (settled) return;
+        try {
+          then(answer);
+        } catch (thrown) {
+          failed(entry, thrown);
+        }
+      };
+    const look = (entry: MetadataTreeEntry): void => {
+      try {
+        signal?.throwIfAborted();
+      } catch (error) {
+        return failed(entry, error);
+      }
+      const seen = answered(entry, (info: Stats) => {
+        const kind = info.isDirectory()
+          ? "dir"
+          : info.isFile()
+            ? "file"
+            : info.isSymbolicLink()
+              ? "symlink"
+              : "other";
+        const record = (target = "", bare = false): string =>
+          [
+            entry.relative,
+            kind,
+            String(info.mode),
+            bare ? "exempt-dir-size" : String(info.size),
+            bare ? "exempt-dir-mtime" : String(info.mtimeMs),
+            bare ? "exempt-dir-ctime" : String(info.ctimeMs),
+            target,
+          ].join("\0");
+        if (kind === "dir") {
+          readdir(entry.absolute).then(
+            answered(entry, (names: string[]) => {
+              const written = record("", hasExemptBelow(entry.absolute));
+              // One by one: a very wide folder has more entries than a call takes arguments.
+              for (const name of names) {
+                const absolute = path.join(entry.absolute, name);
+                if (!isExempt(absolute))
+                  pending.push({
+                    absolute,
+                    relative: entry.relative === "." ? name : `${entry.relative}/${name}`,
+                  });
+              }
+              done(written);
+            }),
+            (error: unknown) => failed(entry, error),
+          );
+        } else if (kind === "symlink") {
+          readlink(entry.absolute).then(
+            answered(entry, (target: string) => {
+              onLink?.(entry.absolute, target);
+              done(record(target));
+            }),
+            (error: unknown) => failed(entry, error),
+          );
+        } else {
+          done(record());
+        }
+      });
+      lstat(entry.absolute, (error, info) => (error === null ? seen(info) : failed(entry, error)));
+    };
+    const pump = (): void => {
+      while (!settled && active < AT_ONCE && cursor < pending.length) {
+        const entry = pending[cursor];
+        pending[cursor] = undefined;
+        cursor += 1;
+        if (entry === undefined || isExempt(entry.absolute)) continue;
+        active += 1;
+        look(entry);
+      }
+      if (settled || active > 0 || cursor < pending.length) return;
+      settled = true;
+      resolve(records);
+    };
+    pump();
+  });
 }

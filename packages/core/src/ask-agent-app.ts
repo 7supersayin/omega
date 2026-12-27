@@ -340,7 +340,7 @@ function appDirectory(entry: AskAgentApp, callerFrame: AskAgentFrame): AskAgentD
         askId: request.askId, agentId: caller.agentId, agentName: caller.agentName, runId: caller.runId, traceId: caller.traceId,
         depth: frame.depth, chain, ...(request.callId === undefined ? {} : { callId: request.callId })
       };
-      const held: { turn?: JsonObject } = {};
+      const held: { turn?: JsonObject; live?: object } = {};
       const options = {
         sessionId,
         ...(userId !== undefined ? { userId } : {}),
@@ -351,10 +351,10 @@ function appDirectory(entry: AskAgentApp, callerFrame: AskAgentFrame): AskAgentD
         maxHandoffs: 0,
         // The asked agent checkpoints its pending turn before an approval wait unwinds its run: that turn resumes it.
         onToolApprovalPending: (turn: { readonly index: number; readonly messages: readonly Message[] }) => {
-          held.turn = JSON.parse(JSON.stringify({ index: turn.index, messages: turn.messages })) as JsonObject;
+          held.turn = JSON.parse(JSON.stringify({ index: turn.index, messages: turn.messages })) as JsonObject; held.live = turn;
         },
-        ...(resumedTurn !== undefined ? { pendingToolTurn: resumedTurn } : {})
-      };
+        ...(resumedTurn !== undefined ? { pendingToolTurn: resumedAskTurn(resumedTurn as object, ownField(resume!, "calls")) } : {})
+      }; if (askCanWait(request)) savedTurnHook(options.onToolApprovalPending); // a call of the asked agent can then wait with the ask
       let output: RunOutput;
       try {
         output = await frames.run(frame, () => stamps.run({ askedBy, used: false }, () =>
@@ -363,7 +363,7 @@ function appDirectory(entry: AskAgentApp, callerFrame: AskAgentFrame): AskAgentD
       } catch (error) {
         const turn = held.turn;
         if (turn === undefined || request.signal.aborted) throw error;
-        throw new AskAgentApprovalPending({ sessionId, input, pendingToolTurn: turn }, error instanceof Error ? error : new Error(String(error)));
+        throw new AskAgentApprovalPending(pausedAskState({ sessionId, input, pendingToolTurn: turn }, held.live!), error instanceof Error ? error : new Error(String(error)));
       }
       try {
         await entry.host.trace().record(traceEvent(output.traceId, output.id, "agent.ask.received", {
@@ -386,4 +386,36 @@ function appDirectory(entry: AskAgentApp, callerFrame: AskAgentFrame): AskAgentD
       };
     }
   };
+}
+
+import { askCanWait, resumeTurnCalls, savedTurnCalls, savedTurnHook, withoutArtifacts } from "./paused-turn-calls.js";
+
+/** The turn an asked agent resumes, with what its calls did before the wait: a finished call is not run again. */
+function resumedAskTurn(turn: object, calls: unknown): object {
+  // The asked agent's session is named in every run of an ask, so its own journal always finds its records.
+  return resumeTurnCalls(turn, calls, false);
+}
+
+/** The ask tool refuses to save a state over 256 KiB, the few ids it adds included (ask-agent.ts). */
+const MAX_STATE_WITH_RESULTS_BYTES = 252 * 1024;
+
+/**
+ * The state a waiting ask saves. What does not fit is left out, the largest first: artifacts, media and the text of memories and learning
+ * items, none of which the model read, then whole results. A call without its result is not run again, and says so. When even the list of calls does not fit, the state is saved as an earlier version saved it,
+ * unless a call of the turn waits inside itself: the ask then refuses the whole state as too large, for a run that starts over would do its finished steps again.
+ */
+function pausedAskState(state: JsonObject, turn: object): JsonObject {
+  const calls = savedTurnCalls(turn);
+  if (calls === undefined) return state;
+  const bytes = (value: JsonObject): number => Buffer.byteLength(JSON.stringify(value), "utf8");
+  let over = bytes({ ...state, calls }) - MAX_STATE_WITH_RESULTS_BYTES;
+  for (const cut of [withoutArtifacts, ({ finished: _left, ...call }: JsonObject): JsonObject => call]) {
+    const smaller = calls.map((call, index) => ({ index, less: cut(call), saves: bytes(call) - bytes(cut(call)) }));
+    for (const { index, less, saves } of smaller.sort((a, b) => b.saves - a.saves)) {
+      if (over <= 0 || saves <= 0) break;
+      calls[index] = less;
+      over -= saves;
+    }
+  }
+  return over <= 0 || calls.some((call) => Object.hasOwn(call, "waiting")) ? { ...state, calls } : state;
 }

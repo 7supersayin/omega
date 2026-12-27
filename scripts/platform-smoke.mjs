@@ -111,6 +111,18 @@ try {
     throw new Error(`platform smoke returned no echo reply: ${JSON.stringify(reply)}`);
   }
 
+  // An update that is put beside an open omega works with links, renames and the system's list of processes.
+  if (process.platform === "darwin") {
+    const files = ["src/update/ready-copy.test.ts", "src/update/look-often.test.ts", "src/update/package-manager-update.test.ts",
+      "src/update/registry-rollback.test.ts", "src/chat/become-command.test.ts", "src/chat/own-children.test.ts", "src/chat/starter-ancestry.test.ts", "scripts/launcher-goes-back.test.mjs"];
+    const tests = spawnSync("pnpm", ["--filter", "@omega/cli", "exec", "vitest", "run", ...files], {
+      cwd: root,
+      stdio: "inherit",
+      timeout: 600_000,
+    });
+    if (tests.error || tests.status !== 0) throw new Error("platform smoke failed: the update tests");
+  }
+
   process.stdout.write(`platform smoke passed: omega ${version}\n`);
 } finally {
   rmSync(home, { recursive: true, force: true });

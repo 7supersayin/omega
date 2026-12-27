@@ -43,7 +43,7 @@ function isRegularNonSymlinkFile(filePath: string): boolean {
 function readJsonObject(filePath: string): Record<string, unknown> | undefined {
   if (!isRegularNonSymlinkFile(filePath)) return undefined;
   try {
-    const parsed: unknown = readJsonFileSync(filePath);
+    const parsed: unknown = readPlainJsonSync(filePath);
     return isPlainObject(parsed) ? parsed : undefined;
   } catch {
     return undefined;
@@ -81,7 +81,7 @@ function needsPlaintextMemoryMigrationFast(filePath: string, env: NodeJS.Process
 /** A project's config file as the chat reads it: through a link too, and a damaged one as if it were not there. */
 function readProjectConfig(filePath: string): Record<string, unknown> | undefined {
   try {
-    const parsed = readJsonFileSync(filePath);
+    const parsed = readPlainJsonSync(filePath);
     return isPlainObject(parsed) ? parsed : undefined;
   } catch {
     return undefined;
@@ -234,4 +234,4 @@ export function shouldStepAsideForChatFastBoot(
 }
 
 // Imported last (hoisted) so the lines above keep their numbers.
-import { readJsonFileSync } from "./json-file.js";
+import { readPlainJsonSync } from "./plain-file.js";

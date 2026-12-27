@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { ownField } from "../../own-fields.js";
 import { persistDefaultUserChatBackend, setProjectChatModelChoice, userChatConfigPath } from "../config.js";
+import { keepTakenModel } from "../newest-model-of-key.js";
 import {
   cheaperAlternative,
   estimateModelDailyCost,
@@ -38,6 +39,8 @@ export interface TuiModelSwitchPersistOptions {
   readonly savesFor?: "person" | "same-provider";
   readonly env?: NodeJS.ProcessEnv;
   readonly works?: (backend: string) => boolean;
+  /** Omega took the model by itself, so it is not written down as a choice of the person: a newer default takes its place. */
+  readonly isTakenByOmega?: boolean;
   /** Injectable for tests; defaults to the real project-config writer {@link setProjectChatModelChoice}. */
   readonly persistModelChoice?: (workspaceRoot: string, backend: string, model: string) => void;
 }
@@ -197,12 +200,12 @@ function buildCheaperSuggestion(cheaper: CheaperAlternative): string {
   return `cheaper: ${cheaper.modelId} ${cheaper.label} — saves ${formatDailyCost(cheaper.savingUsd)} at your volume`;
 }
 
-function saveForPerson(vendor: string, model: string, { savesFor, env, works }: TuiModelSwitchPersistOptions): boolean {
+function saveForPerson(vendor: string, model: string, { savesFor, env, works, isTakenByOmega }: TuiModelSwitchPersistOptions): boolean {
   const file = userChatConfigPath(env);
   const theirs = savesFor === "person" ? backendIn(file) : undefined;
   return persistDefaultUserChatBackend(path.dirname(file), vendor, model, {
     onlyIfUnset: true,
-    isChosen: true,
+    isChosen: isTakenByOmega !== true,
     ...(theirs !== undefined && works?.(theirs) !== true ? { replaceIfBackend: theirs } : {}),
   });
 }
@@ -226,9 +229,11 @@ export function persistSwitchOutcome(
     return result;
   }
   try {
-    if (persist.persistModelChoice !== undefined) persist.persistModelChoice(persist.workspaceRoot, result.vendor, result.model);
-    else setProjectChatModelChoice(persist.workspaceRoot, result.vendor, result.model, named);
-    const isForPerson = named && persist.savesFor !== undefined && saveForPerson(result.vendor, result.model, persist);
+    const { isTakenByOmega = false } = persist;
+    const model = isTakenByOmega ? keepTakenModel(result.vendor, result.model, persist.env ?? process.env) : result.model;
+    if (persist.persistModelChoice !== undefined) persist.persistModelChoice(persist.workspaceRoot, result.vendor, model);
+    else setProjectChatModelChoice(persist.workspaceRoot, result.vendor, model, named && !isTakenByOmega);
+    const isForPerson = named && persist.savesFor !== undefined && saveForPerson(result.vendor, model, persist);
     return { ...result, savedForProject: true, ...(isForPerson ? { savedForPerson: true } : {}) };
   } catch {
     // Fail-soft: the live switch already succeeded; only durability was lost — so no "(saved)" claim.

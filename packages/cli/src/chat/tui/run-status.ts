@@ -8,15 +8,17 @@
  * (step-source.ts), so step 1,000,000 costs what step 5 costs and nothing about single steps is printed.
  */
 import { withShortKeys } from "../typed-keys.js";
-import { commandWords, type CommandWords } from "./command-words.js";
+import { commandWords, type CommandWords, wordsOfFailure } from "./command-words.js";
+import { exitCodeOnCard } from "./tool-result-status.js";
 import { ownStopInNotice } from "./context-recovery-notice.js";
 import { DEFAULT_MOTION_LEVEL, motionIntervalMs } from "./motion.js";
 import { screenNotice } from "./plain-screen.js";
-import { createRunBlock, pausedWords, type BlockRow } from "./run-block.js";
-import { closingRows, lateOwnStop, timeRow, type RunEnd } from "./run-closing.js";
+import { CARD_AFTER_MS, createRunBlock, pausedWords, SIDE_AFTER_MS, type BlockRow } from "./run-block.js";
+import { closingRows, lateOwnStop, NAMED_FILES, timeRow, type RunEnd } from "./run-closing.js";
 import { isSameAnswer } from "../refused-answer.js";
 import { Beside } from "./run-beside.js";
-import { noteReached, noteSaid, RECENT_STEPS } from "./run-reached.js";
+import { amountIn } from "./command-amount.js";
+import { foldDone, noteDone, noteSaid } from "./run-reached.js";
 import { splitOutputTruncationNotice } from "../../output-truncation.js";
 import { isFailedMessage, whereRowGoes } from "./run-rows.js";
 import {
@@ -34,7 +36,7 @@ import {
   type RunState,
   type RunWindow,
 } from "./run-state.js";
-import { ChatFiles } from "./file-changes.js";
+import { changedInMessage, ChatFiles } from "./file-changes.js";
 import {
   createKeptSteps,
   type KeptRows,
@@ -46,8 +48,10 @@ import {
 import { finishedRow, runningRow, stepCard } from "./step-record.js";
 import { besideStillOpen, noteProof, testedWords } from "./run-tested.js";
 import { stepName } from "./step-names.js";
+import { moreOfIt } from "./whole-output.js";
 import { createStepMemory, type StepRow, type StepSource } from "./step-source.js";
 import {
+  commandLine,
   count,
   fit,
   isFileWork,
@@ -58,6 +62,7 @@ import {
   plainOutput,
   plainSentences,
   readSavedOutput,
+  runsAgents,
   stepAbout,
   stepKind,
   writtenCall,
@@ -75,6 +80,8 @@ export interface RunView {
 export interface RunTallyOptions {
   readonly now?: () => number;
   readonly model?: () => ModelActivity | undefined;
+  /** The model by the name that the screen has for it: "Waiting for Opus 5.6". */
+  readonly modelName?: () => string | undefined;
   /** Rows that come with the time, not with an event. */
   readonly print?: (rows: readonly TuiMessage[]) => void;
   /** A line to say once, above the first closing row. */
@@ -98,6 +105,8 @@ export interface RunTally {
   readonly isWhole: () => boolean;
   /** So far this text is the refused answer that stands right above it. */
   readonly isRepeat: (text: string) => boolean;
+  /** This text is finished and stands in the running rows now: no message comes for it. */
+  readonly isInRows: (text: string) => boolean;
   readonly steps: StepSource;
   readonly fitTo: (window: RunWindow) => void;
   readonly facts: (facts: RunFacts) => void;
@@ -208,7 +217,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     window: { columns: 80, rows: 24, calm: false, key: true },
     open: false,
   };
-  const block = createRunBlock(s, now, () => options.model?.());
+  const block = createRunBlock(s, now, () => options.model?.(), () => options.modelName?.());
 
   let runs = 0;
   let printedRows = 0;
@@ -250,6 +259,16 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     if (timer !== undefined) return;
     timer = setTimeout(redraw, Math.max(0, every(REDRAW_MS) - (now() - drawnAt)));
     timer.unref?.();
+  };
+  /** A command that is not over at once opens its card, or gets its row: that moment has no event of its own. */
+  let cardTimer: ReturnType<typeof setTimeout> | undefined;
+  const drawAfter = (ms: number): void => {
+    if (s.window.calm || cardTimer !== undefined) return;
+    cardTimer = setTimeout(() => {
+      cardTimer = undefined;
+      if (s.running.size > 0 || s.side !== undefined) changed();
+    }, ms + 20);
+    cardTimer.unref?.();
   };
   /** A new situation (a question, a stop, the end) never waits for its turn. */
   const changedNow = (): void => {
@@ -295,6 +314,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     s.answered = false;
     s.side = undefined;
     s.quietSince = now();
+    s.changedLast = false;
     ownStopSaid = false;
     block.forget();
     return s.run;
@@ -315,7 +335,6 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     run.phase = "working";
     run.cut = undefined;
     run.answerUnchecked = false;
-    run.stepsWithoutNews = undefined;
     // "I stopped at the limit" is no longer true once it goes on.
     run.said = undefined;
     s.quietSince = now();
@@ -346,14 +365,23 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     // Without an answer the last words of the agent stand in its place. Beside a short answer only a long text does.
     if (answer.trim() !== "" && (isLong(answer) || !isLong(run.unprinted ?? ""))) leaveInList(run);
     ownStopSaid = how === "done" && run.ownStop !== undefined;
+    const isUnfinished = how === "done" && run.notFinished !== undefined;
     files.last =
       how === "done" && run.steps > run.ownSteps
         ? { names: [...run.files.changed.all, ...run.files.moved.all], since: run.startedAt }
         : undefined;
-    if ((run.steps > run.ownSteps || ownStopSaid) && !s.open) {
+    s.changedLast = files.last !== undefined && files.last.names.length > 0;
+    const hasSteps = run.steps > run.ownSteps;
+    // A stop leaves a row also when nothing had been done yet: else the answer ends in the middle and nobody says why.
+    if (how === "stopped" && !hasSteps && !ownStopSaid && run.phase === "stopped" && !s.open)
+      out.push(systemRow("run-stopped", closingRows(s, run, how, now())));
+    if ((hasSteps || ownStopSaid) && !s.open && !isUnfinished) {
       const once = options.firstClosing?.();
       if (once !== undefined) out.push(systemRow("run-once", once));
-      const text = closingRows(s, run, how, now(), beside.words(run, answer), options.leftAs);
+      const changed = how === "done" && run.files.isOnlyChanged ? changedInMessage(files, run.id, NAMED_FILES, memory.output) : undefined;
+      // Files that others changed for the message are known by name only.
+      const changes = changed?.length === run.files.size ? changed : undefined;
+      const text = closingRows(s, run, how, now(), beside.words(run, answer), options.leftAs, changes);
       const made = files.take(run.files);
       const shown = run.files.shown();
       testsFailSaid = how === "done" && testedWords(run)?.failed === true;
@@ -377,9 +405,22 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
           role: "system",
           text,
           ...(shown.length === 0 ? {} : { files: shown }),
+          ...(changes === undefined ? {} : { changes: { files: changes, most: s.window.rows >= 40 ? 12 : 6 } }),
         });
     }
     out.push(...unprintedWords(run));
+    // Below the answer, also while the list of the steps is open: whoever reads the answer has to know it.
+    if (isUnfinished) {
+      const files = run.files.shown();
+      const row: TuiMessage = {
+        id: `run-closed-${run.id}`,
+        role: "system",
+        text: closingRows(s, run, how, now()),
+        ...(files.length === 0 ? {} : { files }),
+      };
+      if (answer.trim() === "") out.push(row);
+      else run.after.unshift(row);
+    }
     last = { run: run.id, asked: run.text, answer };
     s.run = undefined;
     asked = "";
@@ -406,7 +447,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
    * the chat whole, whatever its length. The same words again after `/continue` stand right above already.
    */
   const lastWords = (run: Run, row: TuiMessage): readonly TuiMessage[] => {
-    said(run, row.text);
+    said(run, row.text, true);
     leaveInList(run);
     if (run.printed === row.text) return [];
     run.printed = row.text;
@@ -414,6 +455,8 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
   };
   /** The answer that a second look refused, as it stands on the screen: only there one line can speak of it. */
   let refusedOnScreen: string | undefined;
+  /** The newest text that went into the running rows, until the next one is written. */
+  let inRows = "";
   const orItStays = (row: TuiMessage): readonly TuiMessage[] => {
     if (isSameAnswer(row.text, refusedOnScreen)) return [];
     // The same words once more, only that this one was cut for good.
@@ -430,6 +473,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     if (run !== undefined && row.id.startsWith(REFUSED_ANSWER)) {
       leaveInList(run);
       run.printed = row.text;
+      foldDone(run);
       s.quietSince = now();
       changedNow();
       return orItStays(row);
@@ -467,7 +511,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     s.window.calm ? [systemRow("run-now", text)] : [];
 
   /** A row of the list that is no step. */
-  const list = (word: string, said: string, wholly: string): void => {
+  const list = (word: string, said: string, wholly: string, saved?: TuiMessage["leftOut"]): void => {
     const [text, whole] = [withShortKeys(said), withShortKeys(wholly)]; // as the chat shows them
     const what = fit(oneLine(text), 400);
     const row: StepRow = {
@@ -480,6 +524,9 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
       right: [],
       tail: [],
       ...(whole.trim() !== what ? { output: whole.trim() } : {}),
+      ...(saved?.outputPath === undefined
+        ? {}
+        : { outputPath: saved.outputPath, facts: { lines: saved.all, end: [] } }),
     };
     memory.put(row);
     kept.step(row, memory.failed());
@@ -579,25 +626,28 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     ownStopSaid = true;
     return [systemRow("run-closed-own-stop", lateOwnStop(s, why))];
   };
-  const said = (run: Run, whole: string): void => {
+  /** `isInChat`: it is printed there, so the steps before it are over; else it stands above the steps that follow. */
+  const said = (run: Run, whole: string, isInChat: boolean): void => {
     const text = whole.trim();
     const shown = plainSentences(text.slice(0, 2_000));
-    if (shown !== "") {
-      run.said = { text: shown, at: now(), steps: run.steps };
-      noteSaid(run, shown);
-    }
+    if (shown !== "") run.said = { text: shown, at: now(), steps: run.steps };
     list("said", shown === "" ? text : shown, text);
+    if (isInChat) foldDone(run);
+    else noteSaid(run, shown, memory.nextSeq());
     s.quietSince = now();
     s.written = NOTHING_WRITTEN;
-    changed();
+    // What was being written and the row that takes its place change in one picture.
+    changedNow();
   };
   /** What the agent says between two steps. A long text stays in the chat, up to three of them. */
   const between = (row: TuiMessage): readonly TuiMessage[] => {
     const run = current();
-    said(run, row.text);
+    const isRemark = !isLong(row.text) || run.longTexts >= LONG_TEXTS_IN_A_RUN;
+    said(run, row.text, !isRemark);
     leaveInList(run);
     if (s.open) return [];
-    if (!isLong(row.text) || run.longTexts >= LONG_TEXTS_IN_A_RUN) {
+    if (isRemark) {
+      inRows = row.text;
       run.unprinted = row.text;
       return [];
     }
@@ -615,12 +665,10 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
       changedNow();
       return spoken(`${pausedWords(run)}. /continue goes on where it was.`);
     }
+    // The work ends here: its answer follows, and below that the one row that says so.
     if (row.id.startsWith("no-progress-")) {
-      const run = current();
-      run.stepsWithoutNews = Number(/last (\d+) steps/u.exec(row.text)?.[1] ?? run.steps);
-      rest("paused");
-      changedNow();
-      return spoken(`${pausedWords(run)}. /continue goes on where it was.`);
+      current().notFinished = row.text;
+      return [];
     }
     if (row.id.startsWith("interrupt-")) {
       note(row);
@@ -648,10 +696,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
       refusedOnScreen = rows.includes(row) ? row.text : undefined;
     if ((row.liveStream ?? (row.role === "assistant" ? "discard" : "keep")) !== "keep") {
       s.written = NOTHING_WRITTEN;
-      if (row.role !== "assistant") {
-        block.takenBack();
-        changedNow();
-      }
+      if (row.role !== "assistant") changedNow();
     }
     return rows;
   };
@@ -662,6 +707,12 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     switch (whereRowGoes(row)) {
       case "always":
         if (row.role === "assistant") return answered(row);
+        // It stood still, and its last answer is empty: the same one row as below an answer, and nothing about a failure.
+        if (s.run?.phase === "working" && isFailedMessage(row) && row.text.startsWith("✗ Not finished: ")) {
+          s.run.notFinished = row.text.split("\n")[0]!.slice(2);
+          const half = row.liveStream === "fold" && written.trim() !== "" ? [answerRow(written)] : [];
+          return [...half, ...finish("done")];
+        }
         return [
           ...(s.run?.phase === "working" && isFailedMessage(row)
             ? finish("fault", row.liveStream === "fold" ? written : "")
@@ -701,19 +752,31 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
       note(row);
       return row;
     }
-    list(
-      "you",
-      `! ${command}`,
-      body.map((index) => lines[index]!.replace(/^\s*│ ?/u, "")).join("\n"),
-    );
-    if (s.open || body.length <= SHELL_LINES) return row;
-    const more = `  │ … ${count(body.length - 2 * SHELL_ENDS)} more lines · ${s.window.key ? "Ctrl+O" : "/steps"} opens all`;
+    const { leftOut } = row;
+    // The list shows this text when there is no file, or when it is gone.
+    const notKept = leftOut === undefined ? "" : `${moreOfIt(leftOut.lines, leftOut.chars)}, not kept`;
+    const printed = body.map((index, at) => at === leftOut?.top ? notKept : lines[index]!.replace(/^\s*│ ?/u, ""));
+    list("you", `! ${command}`, printed.join("\n"), leftOut);
+    if (s.open || (leftOut === undefined && body.length <= SHELL_LINES)) return row;
+    // Of a very long output only the ends came, with a row between them that says so.
+    const above = leftOut === undefined ? body : body.slice(0, leftOut.top);
+    const below = leftOut === undefined ? body : body.slice(leftOut.top + 1);
+    const top = above.slice(0, SHELL_ENDS);
+    const end = below.slice(-SHELL_ENDS);
+    const hidden =
+      leftOut === undefined
+        ? body.length - top.length - end.length
+        : leftOut.lines + above.length - top.length + below.length - end.length;
+    const opens = `${s.window.key ? "Ctrl+O" : "/steps"} opens all`;
+    const how = leftOut !== undefined && leftOut.outputPath === undefined ? ", not kept" : ` · ${opens}`;
     return {
       ...row,
       text: [
-        ...lines.slice(0, body[SHELL_ENDS]!),
-        more,
-        ...lines.slice(body.at(-SHELL_ENDS)!),
+        ...lines.slice(0, body[0]),
+        ...top.map((index) => lines[index]!),
+        `  │ ${moreOfIt(hidden, leftOut?.chars ?? 0)}${how}`,
+        ...end.map((index) => lines[index]!),
+        ...lines.slice(body.at(-1)! + 1),
       ].join("\n"),
     };
   };
@@ -729,7 +792,8 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     if (run.phase === "paused") goOn();
     const before = s.running.get(tool.id);
     if (tool.state === "running") {
-      if (before === undefined)
+      if (before === undefined) {
+        block.thoughtEnds();
         s.running.set(tool.id, {
           row: startStep(run, tool),
           kind: stepKind(tool),
@@ -740,11 +804,13 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
           },
           own: isOwnStep(tool.name),
         });
+        drawAfter(CARD_AFTER_MS);
+      }
     } else {
       s.running.delete(tool.id);
       const started = before?.row ?? startStep(run, tool);
       const done = { ...tool, ...before?.first };
-      const { row, kind, end } = finishedRow(done, started, {
+      const { row, kind, end, about } = finishedRow(done, started, {
         wasRunning: before !== undefined,
         drawn: s.open,
         now: now(),
@@ -755,18 +821,27 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
       if (end.state === "ok") files.note(kind, row, end);
       kept.step(row, failedBefore, workOf(kind, end));
       const { call } = done;
-      const command = before?.command ?? wordsOf({ ...done, detail: row.what });
-      const counted = { kind, about: row.what, command, call, end, elapsedMs: row.elapsedMs };
+      const words = before?.command ?? wordsOf({ ...done, detail: about });
+      const command =
+        words !== undefined && end.state === "failed"
+          ? wordsOfFailure(words, commandLine(done), exitCodeOnCard(done) ?? 1)
+          : words;
+      const counted = { kind, about, command, call, end, elapsedMs: row.elapsedMs };
       // The event has only the beginning of a long output, and a test program says at the end how it went.
       const saved =
         command?.testsToo === true && tool.outputPath !== undefined
           ? readOutput(tool.outputPath)
           : undefined;
       const output = saved ?? tool.output ?? "";
-      countStep(run, tool.name, counted, output);
+      countStep(run, tool.name, counted, output, row.seq);
+      if (kind === "open") countPage(run, end.state, pageOf(done.whole ?? about));
       beside.note(run, tool.name, counted, tool.raw);
-      if (!isOwnStep(tool.name))
-        noteProof(run.proof, tool.name, counted, output, /^exit 0\b/u.test(tool.summary ?? ""));
+      if (!isOwnStep(tool.name)) {
+        // How its helpers ended says the row of the team: that one of them is not confirmed is no failure of the work.
+        const isTold = runsAgents(tool.name) && s.facts.team?.ended !== undefined && end.state === "failed";
+        const told = isTold ? { ...counted, end: { ...end, state: "ok" as const } } : counted;
+        noteProof(run.proof, tool.name, told, output, /^exit 0\b/u.test(tool.summary ?? ""));
+      }
       s.quietSince = now();
     }
     changed();
@@ -781,6 +856,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     if (isTeamStep(tool.name)) run.agentsAtWork = true;
     run.cut = undefined;
     run.ownStop = undefined;
+    run.notFinished = undefined;
     const row = runningRow(tool, {
       seq: memory.nextSeq(),
       n: memory.nextNumber(),
@@ -791,7 +867,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     memory.put(row);
     return row;
   };
-  const countStep = (run: Run, name: string, done: DoneStep, output: string): void => {
+  const countStep = (run: Run, name: string, done: DoneStep, output: string, seq: number): void => {
     const { kind, about, end } = done;
     for (const file of isFileWriterTool(name) ? end.files : []) {
       if (touched.size < NAMES_KEPT || touched.has(file))
@@ -801,13 +877,15 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
       run.times[kind] += 1;
       if (kind === "read") run.read.add(about);
       const own = end.files.length > 0 ? end.files : [about];
-      if (kind === "change")
+      // Written once more as it was: nobody has to look at it.
+      if (kind === "change" && end.unchanged !== true)
         for (const file of own)
           run.files.change(file, end.outside, end.created?.includes(file) === true);
       if (kind === "delete") for (const file of own) run.files.delete(file);
       if (kind === "move" && end.moved !== undefined) run.files.move(...end.moved);
       else if (kind === "move" || kind === "copy") run.files.change(end.moved?.[1] ?? about);
     }
+    if (end.state === "unclear") run.times[kind] += 1;
     if (end.state === "failed") {
       run.failed += 1;
       if (kind === "run") run.failedCommands += 1;
@@ -818,23 +896,30 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     if (isOwnStep(name)) return;
     if (end.state === "notRun") {
       run.notRun += 1;
-      run.whyNotRun = end.tail[0] ?? run.whyNotRun;
+      if (end.tail[0] !== undefined) {
+        run.whyNotRun = end.tail[0];
+        run.lastRefused = done;
+      }
     }
     if (run.named.length < 4) run.named.push(done);
     run.lastStep = done;
-    const tests = done.command?.tests === true;
-    if (tests && end.state !== "notRun") run.testsAtStep = run.steps;
-    if (end.state !== "notRun")
-      run.recent = [...run.recent, { kind, about, tests, tool: name }].slice(-RECENT_STEPS);
     const isWork = kind === "run" || isFileWork(kind);
     if (isWork) run.lastWork = done;
     if (isFileWork(kind) && end.state !== "notRun") run.lastChange = done;
-    noteReached(run, done, output);
-    if (end.state === "cut") run.cut = { about: stepName(done), afterMs: done.elapsedMs ?? 0 };
+    if (end.state === "ok") run.endedWell += 1;
+    noteDone(run, name, done, output, seq);
+    // That a team was stopped, and how far it had come, stands in a row of its own.
+    if (end.state === "cut" && !runsAgents(name)) run.cut = { about: stepName(done), afterMs: done.elapsedMs ?? 0 };
     if (!onlyLooks(name) && end.state !== "notRun") noteCutOff(run, done);
     if (kind === "run" && end.state === "cut") run.lastCommand = done;
-    if (kind === "run" && (end.state === "ok" || end.state === "failed"))
+    if (kind === "run" && end.state !== "cut" && end.state !== "notRun")
       countCommand(run, done, end.state === "failed");
+  };
+  const countPage = (run: Run, state: DoneStep["end"]["state"], page: string): void => {
+    if (state === "ok") run.notOpened.delete(page);
+    if (state !== "notRun") return;
+    run.notOpenedCalls += 1;
+    run.notOpened.add(page);
   };
   /** Work that was cut off may be half done. That stays open until the same command or change runs again. */
   const noteCutOff = (run: Run, done: DoneStep): void => {
@@ -880,8 +965,10 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     refusedOnScreen = undefined;
     let out: readonly TuiMessage[] = [];
     if (s.busy) {
-      if (SIDE_WORK.test(s.label)) s.side = { label: s.label, since: now() };
-      else out = goOnOrStart();
+      if (SIDE_WORK.test(s.label)) {
+        s.side = { label: s.label, since: now() };
+        drawAfter(SIDE_AFTER_MS);
+      } else out = goOnOrStart();
     } else {
       s.side = undefined;
       out = cameToRest();
@@ -926,6 +1013,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     isWhole: () => s.written.checkedSince !== undefined,
     isRepeat: (text) =>
       text.trim() !== "" && refusedOnScreen?.trim().startsWith(text.trim()) === true,
+    isInRows: (text) => text.trim() !== "" && inRows.trim().startsWith(text.trim()),
     steps: memory,
     fitTo: (window) => {
       if (JSON.stringify(window) === JSON.stringify(s.window)) return;
@@ -970,9 +1058,10 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     step,
     printing: (id, lines) => {
       const running = s.running.get(id);
-      const newest = lines.at(-1);
-      if (running === undefined || newest === undefined) return;
-      running.printed = newest;
+      if (running === undefined || lines.length === 0) return;
+      running.printed = lines;
+      running.printedAt = now();
+      running.amount = amountIn(lines, running.amount);
       memory.printing(running.row, lines);
       changed();
     },
@@ -981,12 +1070,15 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
       if (s.run === undefined && s.busy && s.side === undefined) begin();
       const before = block.showsText();
       const { head, chars, lines } = s.written;
+      inRows = "";
+      if (chars === 0) block.thoughtEnds();
       s.written = {
         head: head.length < 600 ? (head + text).slice(0, 600) : head,
         chars: chars + text.length,
         lines: lines + text.split("\n").length - 1,
       };
-      if (block.showsText() !== before) redraw();
+      // The text itself is drawn at once, so the row below it may not lag behind.
+      if (block.showsText() !== before || chars === 0) redraw();
       else changed();
     },
     writing: (writing) => {
@@ -1054,6 +1146,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
       s.written = NOTHING_WRITTEN;
       s.call = undefined;
       s.answered = false;
+      s.changedLast = false;
       otherRows.engine = otherRows.app = 0;
       touched.clear();
       files.clear();
@@ -1068,7 +1161,9 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     },
     reopened: (messages) => {
       const above = messages.filter(({ id }) => !id.startsWith("run-closed-"));
-      if (!above.some(({ role }) => role === "assistant")) return messages;
+      // A chat whose only message was left without an answer has steps, too.
+      if (!above.some(({ role, id }) => role === "assistant" || id.endsWith("-end")))
+        return messages;
       const number =
         options.place?.()?.newestMessage?.()?.number ??
         above.reduce(
@@ -1131,7 +1226,8 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
       kept.close();
       clearInterval(clock);
       clearTimeout(timer);
-      clock = timer = undefined;
+      clearTimeout(cardTimer);
+      clock = timer = cardTimer = undefined;
       listeners.clear();
     },
     files,
@@ -1164,4 +1260,12 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
 function isLong(text: string): boolean {
   const body = text.trim();
   return isLongText(body.length, body.split("\n").length);
+}
+
+/** The address without the place in the page: `/guide#start` is the page `/guide`. */
+function pageOf(address: string): string {
+  if (!URL.canParse(address)) return address;
+  const url = new URL(address);
+  url.hash = "";
+  return url.href;
 }

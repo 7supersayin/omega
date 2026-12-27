@@ -45,8 +45,12 @@ let file: FileMemoryStore;
 beforeEach(async () => {
   dir = await mkdtemp(path.join(tmpdir(), "omega-forget-every-chat-"));
   file = new FileMemoryStore(path.join(dir, "memory.json"));
+  vi.stubEnv("OMEGA_HOME", path.join(dir, "omega-home")); // the full screen writes a record there as it starts
 });
-afterEach(() => rm(dir, { recursive: true, force: true }));
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await rm(dir, { recursive: true, force: true });
+});
 
 const remember = (fact: string, chat: MemoryProjectScope) =>
   rememberVerifiedUserFact(withChatUserMemory(file, chat.userId), fact, chat, "test");
@@ -158,10 +162,13 @@ it("says beforehand that many messages take a while", async () => {
 }, 30_000);
 
 it("does not call a fact gone while something else has its words, and says what to do", async () => {
-  // One erase takes five facts at most. These seven are the same words.
-  for (let index = 0; index < 7; index += 1)
-    await remember(FACT.replace("weekly", " ".repeat(index) + "weekly"), chatOf("first"));
-  const report = await forget(file, chatOf("first"));
+  // These seven are the same words, and the person marked five of them.
+  const ids = new Set<string>();
+  for (let index = 0; index < 7; index += 1) {
+    const { id } = await remember(FACT.replace("weekly", " ".repeat(index) + "weekly"), chatOf("first"));
+    if (index < 5) ids.add(id!);
+  }
+  const report = await forgetUserFactsReport(file, "weekly files three stars", chatOf("first"), { ids });
   expect(report.erased.map(({ verified }) => verified)).toEqual([
     false,
     false,
@@ -380,7 +387,7 @@ it("the model's own forget tool reaches the same copies and tells the model when
     })
       .find(({ name }) => name === "forget")!
       .execute({ query }, {} as never) as Promise<Record<string, unknown>>;
-  expect(await run("weekly files three stars")).toMatchObject({
+  expect(await run(FACT)).toMatchObject({
     ok: true,
     forgotten: 1,
     copiesErased: 2,
@@ -389,13 +396,13 @@ it("the model's own forget tool reaches the same copies and tells the model when
   expect(await texts()).toEqual(["Write the files."]);
   await remember(FACT, chatOf("first"));
   await keep(`I noted it: ${FACT}.`, chatOf("hers", "ada"));
-  const answer = await run("weekly files three stars");
+  const answer = await run(FACT);
   expect(answer.note).toContain("NOT verified absent: same words elsewhere");
   expect(answer.proof).toEqual([expect.objectContaining({ verified: false })]);
   // A chat with a user hears nothing of the message of another one, which is cleaned all the same.
   await remember(FACT, chatOf("first"));
   await keep(`${recalledFactsBlock([FACT])}Bo's own question.`, chatOf("his", "bo"));
-  const hers = await run("weekly files three stars", "ada");
+  const hers = await run(FACT, "ada");
   expect(hers.note).toContain(`Tell them this too: ${SAID}`);
   expect(hers.copiesErased).toBe(1);
   expect((await texts()).sort()).toEqual(["Bo's own question.", "Write the files."]);
@@ -415,15 +422,17 @@ it("finds what an earlier erase had left, when the fact itself is long gone", as
 });
 
 it("leaves the message of a fact that is still remembered, until that one goes", async () => {
+  const ids = new Set<string>();
   for (const number of [1, 2, 3, 4, 5, 6]) {
-    await remember(`Other thing ${number}`, chatOf("first"));
+    const { id } = await remember(`Other thing ${number}`, chatOf("first"));
+    if (number < 6) ids.add(id!);
     await keep(
       `${recalledFactsBlock([`Other thing ${number}`])}Message ${number}.`,
       chatOf("second"),
     );
   }
-  // One erase takes five facts at most.
-  await forget(file, chatOf("third"), "other thing");
+  // The person marked five of them.
+  await forgetUserFactsReport(file, "other thing", chatOf("third"), { ids });
   const left = await texts();
   const [fact] = left.filter((text) => text.startsWith("Other thing"));
   expect(left.filter((text) => ownWords(text) !== text)).toEqual([

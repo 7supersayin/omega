@@ -340,7 +340,7 @@ describe("/undo after a turn that wrote files through the shell", () => {
     });
     expect(readFileSync(a, "utf8")).toBe("one\n");
     controller.redoEdits!();
-    await vi.waitFor(() => expect(messages.at(-1)).toContain("nothing to redo"));
+    await vi.waitFor(() => expect(messages.at(-1)).toContain("Nothing to redo"));
   }, 90_000);
 
   it("keeps a good edit when a later call with the same id fails", async () => {

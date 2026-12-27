@@ -53,7 +53,7 @@ describe("Edit state's form", () => {
     const field = rulesFor(".text-field", inputCss);
     expect(field, "the fields' border").toMatch(/border:\s*1px solid var\(--border-strong\)/);
     expect(field, "the fields' rounded corners").toMatch(/border-radius:\s*var\(--radius\)/);
-    expect(field, "the surface background, light and dark").toMatch(/background:\s*var\(--surface\)/);
+    expect(field, "a field's surface, light and dark").toMatch(/background:\s*var\(--surface-2\)/);
     const box = rulesFor(".fork-stage textarea");
     expect(box, "inner padding").toMatch(/padding:\s*10px/);
     expect(box, "a text box grows with its value, not the one-line field's height").toMatch(/height:\s*auto/);

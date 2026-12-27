@@ -367,6 +367,8 @@ describe("the wait for a worker", () => {
       (
         Object.assign(Object.create(StudioWorkerHost.prototype) as object, {
           ready,
+          runsEnded: Promise.resolve(),
+          options: {},
           state: "ready",
           current: {},
         }) as unknown as { whenReady(): Promise<void> }
@@ -374,6 +376,7 @@ describe("the wait for a worker", () => {
     await waiting(Promise.resolve());
     expect(vi.getTimerCount()).toBe(0);
     const never = waiting(new Promise(() => undefined)).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(0); // the minute is counted from the end of the runs that may finish first
     expect(vi.getTimerCount()).toBe(1);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(await never).toMatchObject({

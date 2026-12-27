@@ -10,7 +10,7 @@
  * reuses a pid or a group id is left alone. When every command exited cleanly with no surviving group members and no
  * background/daemonized spawn was requested, `dispose()` skips scanning the host process table entirely.
  */
-import { execFile, execFileSync } from "./own-programs.js";
+import { execFile, execFileSync, spawnSync } from "./own-programs.js";
 import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 
@@ -733,12 +733,35 @@ export const SANDBOX_COMMAND_REAPER_SCRIPT = [
   "sys.exit(128 + os.WTERMSIG(status) if os.WIFSIGNALED(status) else os.WEXITSTATUS(status))",
 ].join("\n");
 
+let reaperPython: { readonly path: string | undefined } | undefined;
+
+/**
+ * The `python3` that can run {@link SANDBOX_COMMAND_REAPER_SCRIPT}, asked once per process. The python3-minimal of Debian and Ubuntu
+ * has no ctypes module: every command would end with its error, so such a host counts as one without `python3`.
+ */
+function pythonForReaper(): string | undefined {
+  if (reaperPython === undefined) {
+    const found = linuxPython3Path();
+    // Isolated and from `/`, as the script itself. Only a plain "no such module" (exit 1) counts, not a check that was cut off.
+    const lacksCtypes =
+      found !== undefined &&
+      spawnSync(found, [...LINUX_LANDLOCK_PYTHON_FLAGS, "-c", "import ctypes"], {
+        cwd: "/",
+        env: { PATH: "/usr/bin:/bin" },
+        stdio: "ignore",
+        timeout: 5_000,
+      }).status === 1;
+    reaperPython = { path: lacksCtypes ? undefined : found };
+  }
+  return reaperPython.path;
+}
+
 /**
  * The command under {@link SANDBOX_COMMAND_REAPER_SCRIPT} when it has a command token (its read-only paths are put back after
- * it) on Linux with `python3`; otherwise as it is, and the process group and the token are what end its processes.
+ * it) on Linux with a `python3` that has ctypes; otherwise as it is, and the process group and the token are what end its processes.
  */
 export function withSandboxCommandReaper<T extends { readonly command: string; readonly args: readonly string[] }>(confined: T, commandToken: string | undefined): T {
-  const python = commandToken !== undefined && process.platform === "linux" ? linuxPython3Path() : undefined;
+  const python = commandToken !== undefined && process.platform === "linux" ? pythonForReaper() : undefined;
   if (python === undefined) return confined;
   const scope = confined.args[2] === "-c" && confined.args[3] === LINUX_LANDLOCK_EXEC_SCRIPT ? "scope" : "-";
   return { ...confined, command: python, args: [...LINUX_LANDLOCK_PYTHON_FLAGS, "-c", SANDBOX_COMMAND_REAPER_SCRIPT, scope, confined.command, ...confined.args] };
@@ -1026,7 +1049,6 @@ function linesIgnoringTerm(pgid: number): number[] {
 // Deleting a folder (remove-tree.ts says how).
 import { chmodSync, closeSync, constants, fstatSync, lstatSync, openSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { spawnSync } from "./own-programs.js";
 
 const WINDOWS_OPTIONS = { recursive: true, force: true, maxRetries: 3, retryDelay: 100 } as const;
 /** `O_PATH`, which Node does not name: a folder can be opened so without the right to read it. */

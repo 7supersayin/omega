@@ -33,8 +33,8 @@ interface FleetContext {
 }
 
 interface HttpResult {
-  /** The request did not reach the server. */
-  readonly neverSent?: boolean;
+  /** No answer came, and at least one request may have reached the server. */
+  readonly unanswered?: boolean;
   readonly ok: boolean;
   readonly status: number;
   readonly value: unknown;
@@ -65,6 +65,8 @@ const RECONNECT_DELAY_MS = 250;
 const WORKING_CONNECTION_MS = 5_000;
 const TEXT_FIELDS = ["delta", "text", "content", "token", "message"] as const;
 const DEFAULT_WAIT_MS = 60_000;
+/** `--exit-status`: the run is not over yet, or the connection to it was lost. */
+const EXIT_RUN_NOT_OVER = 4;
 const STATUS_REQUEST_MS = 45_000;
 const TERMINAL_STREAM_EVENTS = new Set([
   "done",
@@ -94,7 +96,7 @@ export const FLEET_COMMAND_LINES: readonly string[] = [
   "omega fleet inspect <agent> [--workspace] [--url <url>] [--api-key <key>] [--token-file <path>] [--mode <auto|console|workspace|studio>] [--json]",
   "omega fleet create (--markdown <file> | --name <name> --role <role> --purpose <text> [--responsibility <text>...] [--work-mode <mode>] [--connector-binding <id>...] [--model <id>]) [--url <url>] [--api-key <key>] [--json]",
   "omega fleet deploy <agent> [--workspace] [--url <url>] [--api-key <key>] [--token-file <path>] [--mode <auto|console|workspace|studio>] [--json]",
-  "omega fleet invoke <agent> [--input <text> | <prompt>] [--stream | --async] [--title <text>] [--idempotency-key <key>] [--workspace] [--url <url>] [--api-key <key>] [--json]",
+  "omega fleet invoke <agent> [--input <text> | <prompt>] [--stream | --async] [--timeout <seconds>] [--exit-status] [--title <text>] [--idempotency-key <key>] [--workspace] [--url <url>] [--api-key <key>] [--json]",
   "omega fleet runs [agent] [--status <status>] [--limit <n>] [--workspace] [--url <url>] [--api-key <key>] [--token-file <path>] [--json]",
   "omega fleet logs <runId> [--since <iso>] [--limit <n>] [--os] [--url <url>] [--api-key <key>] [--token-file <path>] [--json]",
   "omega fleet rewind <runId> --step <n|msgId> [--idempotency-key <key>] [--url <url>] [--api-key <key>] [--token-file <path>] [--mode <auto|console|workspace|studio>] [--json]",
@@ -346,7 +348,7 @@ async function runInvoke(args: readonly string[], io: FleetCommandIo): Promise<n
     printSubcommandHelp(io, "invoke");
     return 0;
   }
-  const valueFlags = new Set([...COMMON_VALUE_FLAGS, "--input", "--title", "--idempotency-key", "--model"]);
+  const valueFlags = new Set([...COMMON_VALUE_FLAGS, "--input", "--title", "--idempotency-key", "--model", "--timeout"]);
   const positionals = allPositionals(args, valueFlags);
   const agent = positionals[0];
   const promptInput = flagValue(args, "--input") ?? (positionals.length > 1 ? positionals.slice(1).join(" ") : undefined);
@@ -356,11 +358,26 @@ async function runInvoke(args: readonly string[], io: FleetCommandIo): Promise<n
   }
   const streamMode = hasFlag(args, "--stream");
   const asyncMode = hasFlag(args, "--async") && !streamMode;
+  const waitMs = Math.min(Math.ceil(Number(flagValue(args, "--timeout")) * 1_000), 2 ** 31 - 1);
+  const timed = args.some((arg) => arg === "--timeout" || arg.startsWith("--timeout="));
+  if (timed && (asyncMode || !(waitMs > 0))) {
+    const reason = asyncMode ? "limits the wait, and --async does not wait" : "must be a number of seconds above 0, such as 600";
+    writeErr(io, `--timeout ${reason}. No run was started.\n`);
+    return 2;
+  }
   const ctx = resolveContext(args, io);
   const useWorkspace = hasFlag(args, "--workspace");
   const title = flagValue(args, "--title");
-  const idempotencyKey = flagValue(args, "--idempotency-key");
+  const givenKey = flagValue(args, "--idempotency-key");
+  const ownKey = randomUUID();
+  // The command's own key lets the server know a start that it asks for again because the answer got lost. The agent routes of
+  // a Console keep such a key only as long as the server runs, so a start there is not asked for again.
+  const key = (surface: FleetSurface): { readonly idempotencyKey: string; readonly repeatLost?: boolean } =>
+    givenKey !== undefined ? { idempotencyKey: givenKey } : { idempotencyKey: ownKey, repeatLost: surface !== "os" };
   const order = surfaceOrder(ctx, useWorkspace ? "workspace" : undefined, "os");
+
+  const deadline = timed ? Date.now() + waitMs : undefined;
+  const inTime = deadline === undefined ? {} : { signal: AbortSignal.timeout(waitMs) };
 
   let usedSurface: FleetSurface = order[0] ?? "os";
   const dispatch = await trySurfaces(order, async (surface) => {
@@ -368,26 +385,33 @@ async function runInvoke(args: readonly string[], io: FleetCommandIo): Promise<n
     if (surface === "os") {
       return httpRequest(ctx, "POST", `/os/agents/${seg(agent)}/runs`, {
         body: { input: promptInput, ...(title !== undefined ? { title } : {}) },
-        ...(idempotencyKey !== undefined ? { idempotencyKey } : {})
+        ...key(surface),
+        ...inTime
       });
     }
     if (surface === "workspace") {
       return httpRequest(ctx, "POST", "/workspace/conversations", {
         body: { agentId: agent, input: promptInput, mode: "agent", ...(title !== undefined ? { title } : {}) },
-        ...(idempotencyKey !== undefined ? { idempotencyKey } : {})
+        ...key(surface),
+        ...inTime
       });
     }
     return httpRequest(ctx, "POST", "/studio/v1/runs", {
       body: { entry: agent, input: promptInput },
-      headers: asyncMode || streamMode ? { prefer: "respond-async" } : {},
-      ...(idempotencyKey !== undefined ? { idempotencyKey } : {})
+      // This server answers a start when the run stops. With a time limit it is asked to name the run at once.
+      headers: asyncMode || streamMode ? { prefer: "respond-async" } : timed ? { prefer: "respond-early" } : {},
+      ...key(surface),
+      ...inTime,
+      named: timed && !streamMode
     });
   });
 
   if (!dispatch.ok) {
     const code = renderHttpError(ctx, dispatch, `invoke agent ${agent}`);
-    if (dispatch.status === 0 && dispatch.neverSent !== true) writeErr(io, `The run may have been started. ${STARTS_AGAIN} See the runs with: omega fleet runs ${quotedToCopy(agent) ?? "AGENT"}${suggestedUrl(args, ctx.url)}\n`);
-    return code;
+    // A gateway that gave up on the start says nothing about the server behind it.
+    if (dispatch.unanswered !== true && dispatch.status !== 502 && dispatch.status !== 504) return code;
+    writeErr(io, `The run may have been started. ${STARTS_AGAIN} See the runs with: omega fleet runs ${quotedToCopy(agent) ?? "AGENT"}${suggestedUrl(args, ctx.url)}\n`);
+    return hasFlag(args, "--exit-status") ? EXIT_RUN_NOT_OVER : code;
   }
   let reply = dispatch.value;
   const runObj = unwrapObject(reply, RUN_KEYS);
@@ -398,7 +422,9 @@ async function runInvoke(args: readonly string[], io: FleetCommandIo): Promise<n
     agent,
     id: runId,
     surface: usedSurface,
-    server: suggestedUrl(args, ctx.url)
+    server: suggestedUrl(args, ctx.url),
+    exitStatus: hasFlag(args, "--exit-status"),
+    ...(deadline === undefined ? {} : { deadline })
   };
   if (streamMode) {
     return streamRunEvents(run);
@@ -416,11 +442,15 @@ async function runInvoke(args: readonly string[], io: FleetCommandIo): Promise<n
   }
 
   // Sync wait: poll until settled
-  const deadline = Date.now() + DEFAULT_WAIT_MS;
-  while (!isSettledStatus(runStatus(reply) ?? "running") && Date.now() < deadline) {
+  const until = deadline ?? Date.now() + DEFAULT_WAIT_MS;
+  while (!isSettledStatus(runStatus(reply) ?? "running") && Date.now() < until) {
     await sleepMs(100);
-    const poll = await httpRequest(ctx, "GET", runPath(run));
-    if (!poll.ok) return renderHttpError(ctx, poll, `poll run ${runId}`);
+    const poll = await httpRequest(ctx, "GET", runPath(run), timed ? { signal: AbortSignal.timeout(Math.max(1, until - Date.now())) } : {});
+    if (!poll.ok && timed && Date.now() >= until) break;
+    if (!poll.ok) {
+      const code = renderHttpError(ctx, poll, `poll run ${runId}`);
+      return run.exitStatus ? EXIT_RUN_NOT_OVER : code;
+    }
     reply = poll.value;
   }
   outputRun(ctx, reply);
@@ -434,6 +464,8 @@ interface InvokedRun {
   readonly surface: FleetSurface;
   /** The caller's `--url`, for the commands that are suggested. */
   readonly server: string;
+  readonly exitStatus: boolean;
+  readonly deadline?: number;
 }
 
 function runPath({ surface, agent, id }: InvokedRun): string {
@@ -447,7 +479,7 @@ function runStatus(reply: unknown): string | undefined {
 
 const STARTS_AGAIN = "Calling again starts the work a second time, unless both calls have the same --idempotency-key.";
 
-/** Says on stderr how a run stands that is not done, and what to do next. The exit code is 0 all the same: the run was started. */
+/** Says on stderr how a run stands that is not done, and what to do next. The exit code tells it only with `--exit-status`. */
 function finishRun(run: InvokedRun, status: string | undefined, mention = true): number {
   const word = status?.toLowerCase() ?? "";
   if (DONE_STATUSES.has(word)) return 0;
@@ -461,9 +493,9 @@ function finishRun(run: InvokedRun, status: string | undefined, mention = true):
           ? `waits for an approval or an answer. See it with: omega fleet approvals list --conversation ${wordToCopy(run.id, "ID")}${run.server}`
           : status === undefined
             ? `may still go on: the server did not say how it stands. ${STARTS_AGAIN} See its status with: omega fleet runs ${quotedToCopy(run.agent) ?? "AGENT"}${run.server}`
-            : `is still working (${status}). ${STARTS_AGAIN} See its status with: omega fleet runs ${quotedToCopy(run.agent) ?? "AGENT"}${run.server}`;
+            : `is still working (${status}). To wait longer, use --timeout <seconds>. ${STARTS_AGAIN} See its status with: omega fleet runs ${quotedToCopy(run.agent) ?? "AGENT"}${run.server}`;
   if (ended !== undefined || mention) writeErr(ioOf(run.ctx), `${sanitizeLine(`Run ${run.id} ${next}`)}\n`);
-  return 0;
+  return run.exitStatus ? (ended !== undefined ? 1 : EXIT_RUN_NOT_OVER) : 0;
 }
 
 interface RunStanding {
@@ -475,7 +507,8 @@ interface RunStanding {
 
 /** How the run stands after its events: what the server says when it is asked once more, or else what the last events said. */
 async function askStatus(run: InvokedRun, eventStatus: string | undefined, endType: string | undefined): Promise<RunStanding> {
-  const asked = await httpRequest(run.ctx, "GET", runPath(run), { signal: AbortSignal.timeout(STATUS_REQUEST_MS) });
+  const limitMs = run.deadline === undefined ? STATUS_REQUEST_MS : Math.min(STATUS_REQUEST_MS, Math.max(1_000, run.deadline - Date.now()));
+  const asked = await httpRequest(run.ctx, "GET", runPath(run), { signal: AbortSignal.timeout(limitMs) });
   const reply = asked.ok ? asked.value : undefined;
   const now = runStatus(reply);
   const typed = endType?.toLowerCase().split(".").at(-1);
@@ -782,6 +815,10 @@ async function* readFrames(body: ReadableStream<Uint8Array>): AsyncGenerator<Str
 async function streamRunEvents(run: InvokedRun): Promise<number> {
   const { ctx, agent, id: runId } = run;
   const path = `${runPath(run)}/${run.surface === "studio" ? "stream" : "events"}`;
+  const signal = run.deadline === undefined ? undefined : AbortSignal.timeout(Math.max(1, run.deadline - Date.now()));
+  const timeUp = (): boolean => signal?.aborted === true;
+  /** The code of a run that nobody knows the end of. */
+  const unknownEnd = (code: number): number => (run.exitStatus ? EXIT_RUN_NOT_OVER : code);
   let wrotePlainText = false;
   let wroteAnswer = false;
   let eventStatus: string | undefined;
@@ -861,14 +898,14 @@ async function streamRunEvents(run: InvokedRun): Promise<number> {
           ...(lastEventId !== undefined ? { "last-event-id": lastEventId } : {})
         },
         redirect: "manual",
-        ...(limit !== undefined ? { signal: limit } : {})
+        signal: AbortSignal.any([signal, limit].filter((each) => each !== undefined))
       });
       if (!response.ok || response.body === null) {
         const rawText = await safeReadText(response);
         refused = !RETRYABLE_STATUSES.has(response.status);
         if (!catchingUp && refused) {
           renderHttpError(ctx, { ok: false, status: response.status, value: parseJsonSafe(rawText), rawText }, `stream run ${runId}`);
-          return 1;
+          return unknownEnd(1);
         }
         failure = `HTTP ${response.status}`;
       } else {
@@ -886,7 +923,7 @@ async function streamRunEvents(run: InvokedRun): Promise<number> {
     } catch (err) {
       failure = maskSecrets(err instanceof Error ? err.message : String(err), ctx.token);
     }
-    if (endType !== undefined) break;
+    if (endType !== undefined || timeUp()) break;
     givenUp ??= failure === undefined ? 0 : 1;
     if (!ctx.json) text.shows(answer.shown);
 
@@ -922,7 +959,7 @@ async function streamRunEvents(run: InvokedRun): Promise<number> {
         endLine();
         const what = `The connection was lost (${unread}). Run ${runId} is over (${status}), but part of its text may be missing here.`;
         writeErr(ioOf(ctx), `${sanitizeLine(`${what} See its steps with: omega fleet logs ${wordToCopy(runId, "ID")}${run.server}`)}\n`);
-        return givenUp;
+        return run.exitStatus && ENDED_STATUSES.has(status.toLowerCase()) ? 1 : unknownEnd(givenUp);
       }
       for (const part of rest ?? []) print(part);
       if (ctx.json && !closed) print(streamFrame(undefined, "status", { type: "status", status }));
@@ -932,12 +969,12 @@ async function streamRunEvents(run: InvokedRun): Promise<number> {
       endLine();
       const what = `${failure === undefined ? "The events ended before the run did." : `The connection was lost (${failure}).`} ${attempt} new attempts brought nothing new.`;
       writeErr(ioOf(ctx), `${sanitizeLine(`${what} Run ${runId} may still go on. ${STARTS_AGAIN} See its status with: omega fleet runs ${quotedToCopy(agent) ?? "AGENT"}${run.server}`)}\n`);
-      return givenUp;
+      return unknownEnd(givenUp);
     }
     // The missed events of a run that is over are fetched at once; every other new attempt waits longer.
     if (!learned) {
       attempt += 1;
-      await sleepMs(RECONNECT_DELAY_MS * attempt);
+      await sleepMs(Math.min(RECONNECT_DELAY_MS * 2 ** (attempt - 1), run.deadline === undefined ? Infinity : Math.max(0, run.deadline - Date.now())));
     }
     catchingUp = over;
     if (!over) standing = undefined;
@@ -955,8 +992,8 @@ async function streamRunEvents(run: InvokedRun): Promise<number> {
   }
   // Events that were closed are the end of the run, also when the server does not say how it ended.
   const unsaid = status === undefined ? endType === undefined : !(saidWaits && isWaitingStatus(status));
-  finishRun(run, status, unsaid);
-  return waited ? givenUp ?? 0 : 0;
+  const code = finishRun(run, status, unsaid);
+  return run.exitStatus || !waited ? code : givenUp ?? 0;
 }
 
 /** The text of a finished message of the agent; none for a message of the person or a notice of the server. */
@@ -1879,7 +1916,8 @@ async function trySurfaces(
     const res = await fn(order[i]!);
     if (res.ok) return res;
     last = res;
-    if (i < order.length - 1 && isFallbackResponse(res)) continue;
+    // Work that may be done already is not asked for a second time, on another route.
+    if (i < order.length - 1 && isFallbackResponse(res) && res.unanswered !== true) continue;
     return res;
   }
   return last;
@@ -1895,6 +1933,10 @@ async function httpRequest(
     readonly rawBody?: string;
     readonly headers?: Record<string, string>;
     readonly idempotencyKey?: string;
+    /** The key is the command's own: sent once, and again only when the answer got lost and the server keeps keys (`true`). */
+    readonly repeatLost?: boolean;
+    /** The head of the answer may name the run before the run stops; from then on the run is known, whatever becomes of the answer. */
+    readonly named?: boolean;
     readonly omitAuth?: boolean;
     readonly extraSecrets?: readonly string[];
     readonly signal?: AbortSignal;
@@ -1919,8 +1961,10 @@ async function httpRequest(
     if (headers["content-type"] === undefined) headers["content-type"] = "application/json";
   }
 
-  const canRetry = method === "GET" || options.idempotencyKey !== undefined;
+  const canRetry = method === "GET" || (options.idempotencyKey !== undefined && options.repeatLost === undefined);
   const maxRetries = canRetry ? 2 : 0;
+  let sent = false;
+  let started: string | undefined;
   const target = buildUrl(ctx.url, path, options.query);
 
   for (let attempt = 0; ; attempt += 1) {
@@ -1933,13 +1977,19 @@ async function httpRequest(
         ...(options.signal !== undefined ? { signal: options.signal } : {}),
         ...(body !== undefined ? { body } : {})
       });
+      if (options.named === true) started = startedRunId(response.headers);
+      // The answer to a start can break off: that is no answer, and never a run without a name.
+      if ((options.repeatLost !== undefined || options.named === true) && response.ok && response.body !== null) response = new Response(await response.arrayBuffer(), response);
     } catch (err) {
-      if (attempt < maxRetries && options.signal?.aborted !== true) {
+      sent ||= !neverSent(err);
+      if (started !== undefined) return { ok: true, status: 200, value: { run: { id: started, status: "running" } }, rawText: "" };
+      if (attempt < (options.repeatLost === true ? 2 : maxRetries) && options.signal?.aborted !== true) {
         await sleepMs(50 * Math.pow(2, attempt));
         continue;
       }
-      const msg = maskSecrets(err instanceof Error ? err.message : String(err), ctx.token, options.extraSecrets);
-      return { ok: false, status: 0, value: { error: { message: msg } }, rawText: msg, neverSent: neverSent(err) };
+      const late = options.signal?.aborted === true ? "no answer came in time" : undefined;
+      const msg = late ?? maskSecrets(err instanceof Error ? err.message : String(err), ctx.token, options.extraSecrets);
+      return { ok: false, status: 0, value: { error: { message: msg } }, rawText: msg, unanswered: sent };
     }
 
     if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
@@ -1952,14 +2002,16 @@ async function httpRequest(
     }
 
     const rawText = await safeReadText(response);
-    if (response.ok) {
-      return { ok: true, status: response.status, value: parseJsonSafe(rawText) ?? {}, rawText };
+    // A start that failed after its head was sent has the status of the failure in its body.
+    const status = (options.named === true ? startFailureStatus(rawText) : undefined) ?? response.status;
+    if (response.ok && status === response.status) {
+      return { ok: true, status, value: parseJsonSafe(rawText) ?? {}, rawText };
     }
-    if (attempt < maxRetries && RETRYABLE_STATUSES.has(response.status)) {
+    if (attempt < maxRetries && RETRYABLE_STATUSES.has(status)) {
       await sleepMs(50 * Math.pow(2, attempt));
       continue;
     }
-    return { ok: false, status: response.status, value: parseJsonSafe(rawText) ?? {}, rawText };
+    return { ok: false, status, value: parseJsonSafe(rawText) ?? {}, rawText, ...(method !== "GET" && sent ? { unanswered: true } : {}) };
   }
 }
 
@@ -2259,6 +2311,23 @@ function isFinalRefusal(status: number): boolean {
 function isFallbackResponse(res: HttpResult): boolean {
   if (FALLBACK_STATUSES.has(res.status)) return true;
   return res.status === 403 && extractResponseErrorCode(res.value) === ROUTE_NOT_IN_MANIFEST_CODE;
+}
+
+/** The run that `omega serve` names in the head of its answer to a start. */
+function startedRunId(headers: Headers | undefined): string | undefined {
+  const id = /\/studio\/v1\/runs\/([^/?#]+)$/u.exec(headers?.get("content-location") ?? "")?.[1];
+  try {
+    return id === undefined ? undefined : decodeURIComponent(id);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The status in the body of a start that failed after its head was sent: `{ status, error }`. A run's status is a word. */
+function startFailureStatus(text: string): number | undefined {
+  const body = parseJsonSafe(text);
+  const status = isRecord(body) && Object.hasOwn(body, "error") && isRecord(body.error) && Object.hasOwn(body, "status") ? body.status : undefined;
+  return typeof status === "number" ? status : undefined;
 }
 
 // Imported last (imports are hoisted) so the cited line numbers above are unchanged.

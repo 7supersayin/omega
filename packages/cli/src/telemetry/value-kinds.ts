@@ -110,11 +110,11 @@ export const KNOWN_CHAT_COMMANDS: ReadonlySet<string> = new Set(
     ...words(`
   ? about acceptance access accessibility actions activity add add-dir address after after-turn again agent agents
   allowed-tools android animation answer app approve apps architect archive ask attach audit auth autofix-pr autonomy backend
-  background bashes batch bg billing blame blocked blockers branch browser btw bug build cancel cancel-task capabilities capability
+  background bashes batch bg billing blame blocked blockers branch browser btw budget bug build cancel cancel-task capabilities capability
   cd changelog channel channels cheatsheet checkpoint checkpoint-fresh chrome claims claude-api clear cloud cls cockpit code code-review color
   commands commit compact compat components compress config connect connections connectors context continue continue-task copy
   copy-context correct cost credits daily-driver dashboard debug debug-config deep-research delegate delete desktop details
-  diff disable docs doctor dogfood dogfood-tty dream drop effort enable eval evidence every evolve exit experimental export
+  diff disable docs doctor dogfood dogfood-tty dream drop editor effort enable eval evidence every evolve exit experimental export
   extensions extra-usage fast feature features feedback fewer-permission-prompts find first-task focus forge forged forget
   fork framework get-started getstarted git glance goal handoff handover hardware-cursor health heapdump help history home hooks ide image ime
   import indicator init insights install-github-app install-slack-app instructions ios keybindings keymap keys language last last-reply

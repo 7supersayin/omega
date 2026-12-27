@@ -49,10 +49,10 @@ describe("retained auth handlers preserve a refused onboarding completion", () =
         await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Which company is this key from?")); await new Promise((r) => setTimeout(r, 60));
         stdin.write("openai"); await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ OpenAI")); stdin.write("\r");
       }
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("OpenAI is connected. Choose a model:")); await new Promise((r) => setTimeout(r, 900));
-      stdin.write("gpt-5.5"); await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ gpt-5.5")); await new Promise((r) => setTimeout(r, 400)); stdin.write("\r");
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("OpenAI is connected.")); await new Promise((r) => setTimeout(r, 900));
+      stdin.write("gpt-5.5"); await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ GPT 5.5")); await new Promise((r) => setTimeout(r, 400)); stdin.write("\r");
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`setup refused after ${method}.`));
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("OpenAI is connected. Choose a model:")); // for another try
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("OpenAI is connected.")); // for another try
       expect(lastFrame() ?? "").not.toMatch(/TUI-PROVIDER-002|setup complete/);
       expect(completeOnboarding).toHaveBeenCalledWith("openai", "gpt-5.5");
       expect(loginReuse).toHaveBeenCalledTimes(method === "reuse" ? 1 : 0);

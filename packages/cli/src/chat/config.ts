@@ -265,9 +265,9 @@ type MutableChatConfig = {
   -readonly [Key in keyof ChatConfig]: ChatConfig[Key];
 };
 
-export function readJsonFileSafely(file: string): Record<string, unknown> | undefined {
+export function readJsonFileSafely(file: string, most?: number): Record<string, unknown> | undefined {
   try {
-    const parsed = readJsonFileSync(file);
+    const parsed = readPlainJsonSync(file, most);
     return parsed !== null && typeof parsed === "object" ? (parsed as Record<string, unknown>) : undefined;
   } catch {
     return undefined;
@@ -282,7 +282,7 @@ function readJsonFileWithDiagnostics(
     return { raw: undefined, diagnostics: [] };
   }
   try {
-    const parsed = readJsonFileSync(file);
+    const parsed = readPlainJsonSync(file);
     if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
       return { raw: parsed as Record<string, unknown>, diagnostics: [] };
     }
@@ -588,7 +588,7 @@ export function persistDefaultUserChatBackend(
     return withChatConfigFileLock(file, () => {
       let raw: Record<string, unknown> = {};
       if (existsSync(file)) {
-        const parsed: unknown = readJsonFileSync(file);
+        const parsed: unknown = readPlainJsonSync(file);
         if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
           return false;
         }
@@ -642,7 +642,7 @@ export function repairDefaultUserChatBackendOnLogout(
   if (!existsSync(file)) return false;
   try {
     return withChatConfigFileLock(file, () => {
-      const parsed: unknown = readJsonFileSync(file);
+      const parsed: unknown = readPlainJsonSync(file);
       if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
         return false;
       }
@@ -684,7 +684,7 @@ export function repairProjectChatBackendOnLogout(
   const file = projectChatConfigPath(workspaceRoot);
   if (!existsSync(file)) return false;
   try {
-    const parsed: unknown = readJsonFileSync(file);
+    const parsed: unknown = readPlainJsonSync(file);
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
       return false;
     }
@@ -858,6 +858,7 @@ export function loadChatConfigWithDiagnostics(
   for (const server of merged.config.mcpServers ?? []) {
     for (const [name, value] of Object.entries(server.env ?? {})) {
       if (isSensitiveSecretFieldName(name, [], { passphrase: false })) {
+        if (typeof value !== "string") throw notText(server.name, name, value, merged.user, workspaceRoot, env);
         try { registerHeldSecretValues([value]); } catch (error) {
           markMcpCredentialAdmissionError(error);
           throw error;
@@ -1231,7 +1232,7 @@ export function resolveChatProfileEnvironment(
   }
 
   const diagnostics: ChatConfigDiagnostic[] = [];
-  for (const file of [projectChatConfigPath(workspaceRoot), path.join(workspaceRoot, ".omega", "config.json")]) {
+  for (const file of projectProfileFiles(workspaceRoot)) {
     const project = pickChatConfig(readJsonFileSafely(file));
     if (project.profile === undefined) continue;
     if (directoryTrustAllowsRelaxations({ workspaceRoot, env }) && getProfile(env, project.profile) !== undefined) {
@@ -1273,7 +1274,7 @@ export function readChatConfigFileForWrite(file: string, keepCopy = true): Recor
   }
   let reason = "";
   try {
-    const text = readTextFileSync(file);
+    const text = readPlainTextSync(file);
     if (text.trim() === "") return {}; // an empty file (`touch config.json`) holds no setting that could be lost
     const parsed = parseJsonText(text);
     if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
@@ -1484,6 +1485,33 @@ export function projectChatConfigTrustGatedSetupFields(workspaceRoot: string): r
   const read = readJsonFileWithDiagnostics(projectChatConfigPath(workspaceRoot), "project");
   const setup = pickChatConfig(read.raw).setup;
   return setup === undefined ? [] : TRUST_GATED_PROJECT_SETUP_FIELDS.filter((field) => Object.hasOwn(setup, field));
+}
+
+/**
+ * What the project's chat config sets that applies only once the folder is trusted: each path with its value. It is read
+ * from what {@link withholdTrustGatedProjectSetup} takes out, so a setting that waits for trust is in it by itself.
+ */
+export function projectChatSettingsForTrust(workspaceRoot: string, most?: number): readonly { readonly path: string; readonly value: unknown }[] {
+  const file = projectChatConfigPath(workspaceRoot);
+  const project = pickChatConfig(readJsonFileSafely(file, most));
+  const kept = withholdTrustGatedProjectSetup(project, file).project;
+  return Object.entries(project).flatMap(([key, value]) => {
+    if (key !== "setup") return Object.hasOwn(kept, key) ? [] : [{ path: key, value: value as unknown }];
+    return Object.entries(value as object).filter(([field]) => !Object.hasOwn(kept.setup ?? {}, field)).map(([field, set]) => ({ path: `setup.${field}`, value: set as unknown }));
+  });
+}
+
+/** The profile the project's own files choose, read as {@link resolveChatProfileEnvironment} reads them. */
+export function projectChatProfileChoice(workspaceRoot: string, most?: number): { readonly name: string; readonly file: string } | undefined {
+  for (const file of projectProfileFiles(workspaceRoot)) {
+    const name = pickChatConfig(readJsonFileSafely(file, most)).profile;
+    if (name !== undefined) return { name, file };
+  }
+  return undefined;
+}
+
+function projectProfileFiles(workspaceRoot: string): readonly string[] {
+  return [projectChatConfigPath(workspaceRoot), path.join(workspaceRoot, ".omega", "config.json")];
 }
 
 /** The project config with its trust-gated `setup` fields removed, and one diagnostic naming them (no values). */
@@ -1873,7 +1901,7 @@ export function persistUserChatTrajectDbConfig(
   }
 }
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { parseJsonText, readJsonFileSync, readTextFileSync } from "../json-file.js";
+import { parseJsonText } from "../json-file.js"; import { readPlainJsonSync, readPlainTextSync } from "../plain-file.js";
 
 /** The folder of the config that a chat reads, for a key saved in `storeDir`: the home of a saved profile holds keys only. */
 export function chatConfigHome(storeDir: string, env: NodeJS.ProcessEnv): string {
@@ -1946,4 +1974,14 @@ export function projectChatConfigPermissionMode(workspaceRoot: string): string |
   return mode === "default" || mode === "plan" ? undefined : mode;
 }
 import { hasGit } from "./repository-on-disk.js"; // last, so no line above moves
+
+/** A key of an MCP server that is a number, say: which file, which entry and what to write. Never the value. */
+function notText(server: string, name: string, value: unknown, user: ChatConfig, workspaceRoot: string, env: NodeJS.ProcessEnv): Error {
+  const isOwn = (user.mcpServers ?? []).some((one) => one.name === server && ownField(one.env ?? {}, name) === value);
+  const kind = value === null ? "null" : Array.isArray(value) ? "a list" : typeof value === "object" ? "an object" : typeof value === "boolean" ? "true or false" : `a ${typeof value}`;
+  const file = isOwn ? userChatConfigPath(env) : projectChatConfigPath(workspaceRoot);
+  const error = new TypeError(`${JSON.stringify(name)} of the MCP server ${JSON.stringify(server)} is ${kind} in ${file}. Write it as text, in quotes: ${JSON.stringify(name)}: "..."`);
+  markMcpCredentialAdmissionError(error);
+  return error;
+}
 import { replaceFileOnDiskSync } from "../replace-file.js";

@@ -11,7 +11,7 @@ import { render } from "ink-testing-library";
 import { ChatApp } from "../App.js";
 import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
 import {
-  SessionPicker,
+  SessionPicker, sessionPickerRowTexts,
   filterSessions,
   relativeAge,
   shortSessionId
@@ -52,19 +52,23 @@ describe("story: session picker copy (public helpers)", () => {
 });
 
 describe("story: session picker copy (render)", () => {
-  it("cuts a long /title at 60 characters, the last one an ellipsis (TUI-B04 X31)", () => {
-    const long = "ABCDEFGHIJKLMNOPQRSTUVWXYZ-payment-".repeat(3);
+  it("cuts a long /title at 100 characters, or where the window ends, the last one an ellipsis (TUI-B04 X31)", () => {
+    const long = "ABCDEFGHIJKLMNOPQRSTUVWXYZ-payment-".repeat(4);
     const titled: readonly ChatSessionSummary[] = [
       { id: "a3f9c2d1e0", turns: 2, createdAt: "2026-06-23T10:00:00Z", current: false, title: long }
     ];
     const { lastFrame } = render(
-      <SessionPicker theme={defaultTuiTheme} sessions={titled} now={NOW} columns={120} onResume={() => {}} onCancel={() => {}} />
+      <SessionPicker theme={defaultTuiTheme} sessions={titled} now={NOW} columns={100} onResume={() => {}} onCancel={() => {}} />
     );
     const frame = lastFrame() ?? "";
-    expect(frame).toContain(`${long.slice(0, 59)}…`);
-    expect(frame).not.toContain(long.slice(0, 60));
+    // The page is no wider than 120 columns, so its end comes first in a wide window.
+    const wide = sessionPickerRowTexts(titled, 240, NOW)[0]?.summary ?? "";
+    expect(wide).toBe(`${long.slice(0, wide.length - 1)}…`);
+    expect(wide.length).toBeGreaterThan(70);
+    expect(wide.length).toBeLessThanOrEqual(100);
+    expect(frame).toMatch(/❯ ABCDEFGHIJKLMNOPQRSTUVWXYZ-payment-ABCDEFG[\w-]*… {2}\S.* · 2 messages/u);
     expect(frame).toContain("Open a saved chat");
-    expect(frame).toContain("Enter chooses · Esc back");
+    expect(frame).toMatch(/Enter chooses · .*Esc back/u);
   });
 
   it("empty copy tells the operator sessions are saved as they chat", () => {

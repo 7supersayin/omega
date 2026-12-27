@@ -73,7 +73,7 @@ describe("live controller — onUnknownSlash (F2)", () => {
     const { controller, unknown, messages } = await startController();
     controller.dispatchSlash!("/fix the bug");
     await vi.waitFor(() => expect(unknown).toEqual(["/fix the bug"]), { timeout: 8_000 });
-    expect(messages.some((m) => m.role === "system" && /Unknown (slash )?command/.test(m.text))).toBe(true);
+    expect(messages.some((m) => m.role === "system" && m.text.includes("There is no /fix."))).toBe(true);
   }, 30_000);
 
   it("does not fire for a registered command, nor for a hosted-backend refusal", async () => {

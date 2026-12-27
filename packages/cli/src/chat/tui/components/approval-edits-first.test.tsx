@@ -2,6 +2,7 @@
  * Most of what a chat asks about is a change to a file of the project. In a trusted folder, where /undo takes it back, its card
  * begins with the yes for all edits of the chat, and that line is marked. A key that was meant for something else never gives it.
  */
+import { withoutFrame } from "./card-frame.test-helper.js";
 import { cleanup, render } from "ink-testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { yesToGit } from "../../git-work-card.js";
@@ -10,6 +11,7 @@ import { keyAlone, noAnswerBefore, promptTakesEnter } from "../prompt-ready.test
 import { defaultTuiTheme } from "../theme.js";
 import type { TuiApprovalDecision, TuiApprovalRequest } from "../types.js";
 import { ApprovalOverlay } from "./ApprovalOverlay.js";
+import { cardRows } from "./card-rows.test-helper.js";
 
 vi.setConfig({ testTimeout: 20_000 });
 beforeEach(noAnswerBefore);
@@ -71,8 +73,7 @@ async function cardOf(
     await promptTakesEnter();
     await wait(READ);
   }
-  const rows = (): readonly string[] =>
-    (view.lastFrame() ?? "").split("\n").map((row) => row.trimEnd());
+  const rows = (): readonly string[] => cardRows(view.lastFrame(), columns);
   const press = async (...keys: string[]): Promise<void> => {
     for (const key of keys) {
       view.stdin.write(key);
@@ -81,7 +82,7 @@ async function cardOf(
   };
   return {
     answers,
-    text: () => rows().join("\n"),
+    text: () => withoutFrame(rows().join("\n")),
     press,
     write: (keys: string) => view.stdin.write(keys),
   };
@@ -369,5 +370,57 @@ describe("the usual order", () => {
   it("keeps the plain yes where the card has no answer for the chat", async () => {
     const card = await cardOf(EDITS, { allowedDecisions: ["once", "deny"] });
     expect(card.text()).toContain("❯ Yes\n  No\n");
+  });
+});
+
+describe("what the yes for all edits leaves out", () => {
+  const LEFT_OUT = "Deletes and settings files still ask each time.";
+  const HINT = "Or write what it should do instead.";
+  const { chatFirst: _first, ...usual } = EDITS;
+
+  it.each([
+    [80, 24],
+    [60, 24],
+  ] as const)(
+    "stands on the card while that line is marked, and nothing moves (%i columns)",
+    async (columns, rows) => {
+      const card = await cardOf(usual, {}, true, "", [columns, rows]);
+      const before = card.text();
+      expect(before).toContain(HINT);
+      expect(before).not.toContain(LEFT_OUT);
+      await card.press(DOWN, DOWN);
+      const marked = card.text();
+      expect(marked).toContain("❯ Yes, and all edits in shop in this chat");
+      expect(marked).toContain(LEFT_OUT);
+      expect(marked).not.toContain(HINT);
+      const placesOf = (text: string): readonly string[] =>
+        text
+          .replaceAll("❯", " ")
+          .replace(LEFT_OUT, "·")
+          .replace(HINT, "·")
+          .split("\n")
+          .map((row) => row.replace(/[\s│]+/gu, " ").trim());
+      expect(placesOf(marked)).toEqual(placesOf(before));
+      await card.press(UP);
+      expect(card.text()).toContain(HINT);
+    },
+  );
+
+  it("stands there from the beginning where that line is marked from the beginning", async () => {
+    expect((await cardOf()).text()).toContain(LEFT_OUT);
+  });
+
+  it("stands whole in the opened text, with what the project's own scripts would run", async () => {
+    const card = await cardOf({
+      ...usual,
+      note: "Omega can also give a file new content; /undo takes that back. Deleting a file, a command that writes over one, and settings files still ask.",
+      beware: ["Omega may already run npm test without asking."],
+    });
+    expect(card.text()).toContain("Show the whole text");
+    await card.press("v");
+    await wait(1_200);
+    const opened = card.text().replace(/[\s│]+/gu, " ");
+    expect(opened).toContain("settings files still ask");
+    expect(opened).toContain("may already run npm test");
   });
 });

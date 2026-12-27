@@ -163,7 +163,7 @@ export function keepWords(linkCarriesKey: boolean, caller: StudioCaller | null =
 }
 
 /** An area's small heading in the lists (inline: this module loads when the chip first opens, and its styles with it). */
-const AREA = { margin: "6px 0 1px", fontSize: 11, fontWeight: 600, color: "var(--text-2)", textTransform: "uppercase", letterSpacing: "0.04em" } as const;
+const AREA = { margin: "6px 0 1px", fontSize: 13, fontWeight: 600, color: "var(--text-2)", textTransform: "uppercase", letterSpacing: "0.04em" } as const;
 
 /** The footer's buttons a little narrower than the app's 14 px each side, so the three share one row of the 320 px popover. */
 const PAD = { padding: "0 10px" } as const;
@@ -376,7 +376,7 @@ export function CallerPopover({ caller, capabilities, close, signOut, toLink }: 
           <div><dt>Server</dt><dd>{window.location.host}</dd></div>
         </dl>
         <p className="caller-summary" data-testid="caller-summary">{summaryWords(caller?.may, cannot.flat().map(([words]) => words), serveOwn)}</p>
-        {caller?.may !== undefined && roleRefusesAny && <p className="quiet caller-grant" style={{ margin: "0 0 6px", fontSize: 12 }} data-testid="caller-grant">A project admin can change what your role may do.</p>}
+        {caller?.may !== undefined && roleRefusesAny && <p className="quiet caller-grant" style={{ margin: "0 0 6px", fontSize: 13 }} data-testid="caller-grant">A project admin can change what your role may do.</p>}
         {/* The key stays in this tab's storage (token.ts); framed by a host it is in memory only, so the host hands it over again. */}
         {!isEmbedded() && <p className="quiet caller-reload">{keepWords(linkCarriesKey, caller)}</p>}
         {/* Both grouped lists, closed until asked for, so the popover stays short. */}

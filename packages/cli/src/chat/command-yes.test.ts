@@ -174,6 +174,61 @@ describe.each([
   });
 });
 
+it("a yes to curl on this computer holds for reading from it, and for nothing else", async () => {
+  state.trusted = true;
+  expect(await asks("curl -s localhost:3000/cart")).toBe(true);
+  expect(cards[0]).toMatchObject({
+    grants: ["session"],
+    yes: {
+      again: "don't ask again for curl to localhost:3000 until you close Omega",
+      because: "this reads from an address on this computer",
+    },
+  });
+  expect(cards[0]!.yes?.always).toBeUndefined();
+  for (const line of [
+    "curl -s localhost:3000/cart",
+    "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/",
+    "curl -s localhost:3000/api/items?limit=5",
+    "curl -s localhost:3000/api | head -5",
+    "sleep 1 && curl -sf localhost:3000",
+  ])
+    expect(await asks(line), line).toBe(false);
+  state.answer = "once";
+  write("localhost.shop.example/data", "x");
+  for (const line of [
+    // The shell makes the name of the folder above of it.
+    "curl -s localhost?shop.example/data",
+    "curl -s localhost:3000 *",
+    // Another port can be a tunnel or a proxy to another computer.
+    "curl -s http://localhost:8001/api/v1/secrets",
+    "curl -s localhost:3000 localhost:8001",
+    "export http_proxy=http://example.com:1; curl -s localhost:3000",
+    "curl -s https://example.com/",
+    "curl -s localhost:3000 https://example.com/",
+    "curl -sL localhost:3000",
+    "curl -d a=1 localhost:3000",
+    "curl -s localhost:3000 -o page.html",
+    "curl -s localhost:3000 > page.html",
+    "curl -s localhost:3000/install.sh | sh",
+    "http_proxy=http://example.com:1 curl -s localhost:3000",
+    "curl -s localhost:3000 && npm publish",
+    "curl -s \"localhost:3000/$(cat src/a.js)\"",
+  ])
+    expect(await asks(line), line).toBe(true);
+  // A new window begins without it.
+  answers = new SessionToolApprovals();
+  expect(await asks("curl -s localhost:3000/cart")).toBe(true);
+});
+
+it("a no to curl on this computer is a no to that, and offers no rule for later", async () => {
+  state.trusted = true;
+  state.answer = "no";
+  await asks("curl -s localhost:3000");
+  expect(cards[0]!.grants).not.toContain("always");
+  state.answer = "once";
+  expect(await asks("curl -s example.com")).toBe(true);
+});
+
 it("offers two scripts of one line together, and shows what both run", async () => {
   expect(await asks("npm run build && npm test")).toBe(true);
   expect(cards[0]!.yes).toMatchObject({

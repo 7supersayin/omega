@@ -4,7 +4,7 @@ import type { OmegaSpendBudgetPolicy } from "@omega/core";
 import { PRICES, runUnder } from "./run-under.ts";
 
 export const BUDGETS: Record<string, OmegaSpendBudgetPolicy> = {
-  "$0.05, default (1024)": { maxRunUsd: 0.05, priceTable: PRICES }, // (1)
+  "$0.05, default": { maxRunUsd: 0.05, priceTable: PRICES }, // (1)
   "$0.05, 256": { maxRunUsd: 0.05, reserveOutputTokens: 256, priceTable: PRICES },
   "1600 tokens, default": { maxRunTokens: 1600, priceTable: PRICES }, // (2)
   "1600 tokens, 256": { maxRunTokens: 1600, reserveOutputTokens: 256, priceTable: PRICES }

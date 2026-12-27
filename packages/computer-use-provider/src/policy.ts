@@ -28,6 +28,12 @@ export const COMPUTER_ACTION_RISK: Readonly<Record<ComputerActionType, ToolRiskL
 
 const RISK_ORDER: readonly ToolRiskLevel[] = ["low", "medium", "high", "critical"];
 
+/** The place of a level in {@link RISK_ORDER}, in any case; -1 for a word that is no level. */
+function rankOf(word: unknown): number {
+  const lower = typeof word === "string" ? word.trim().toLowerCase() : "";
+  return RISK_ORDER.findIndex((level) => level === lower);
+}
+
 /** What a person (or your own rule) sees when an action needs approval. */
 export interface ComputerActionApprovalRequest {
   /** The action, after its defaults were filled. */
@@ -91,10 +97,11 @@ export interface ComputerActionDecisionInput {
  * {@link COMPUTER_ACTION_RISK}.
  */
 export function computerActionRisk(action: ComputerAction, policy: ComputerUsePolicy = {}): ToolRiskLevel {
-  // Own fields only: an inherited `risk` (or an inherited entry in it) never lowers or raises a type's risk.
-  const risks = Object.hasOwn(policy, "risk") ? policy.risk : undefined;
-  const override = (type: ComputerActionType): ToolRiskLevel | undefined =>
-    risks !== undefined && risks !== null && Object.hasOwn(risks, type) ? risks[type] : undefined;
+  // A word that is no level counts as the riskiest one, so the action needs approval.
+  const override = (type: ComputerActionType): ToolRiskLevel | undefined => {
+    const word = ownRisk(policy, type);
+    return word === undefined ? undefined : RISK_ORDER[rankOf(word)] ?? "critical";
+  };
   let base = override(action.type) ?? COMPUTER_ACTION_RISK[action.type];
   for (const family of actionFamily(action)) base = maxRisk(base, override(family) ?? COMPUTER_ACTION_RISK[family]);
   if (action.type === "key" && normalizeKeyCombos(action.keys).some(isSystemChord)) return maxRisk(base, "high");
@@ -103,6 +110,12 @@ export function computerActionRisk(action: ComputerAction, policy: ComputerUsePo
     return maxRisk(base, "high");
   }
   return base;
+}
+
+/** The policy's own risk for a type as it is written; undefined when it is not set. An inherited `risk` (or an inherited entry in it) never lowers or raises a type's risk. */
+function ownRisk(policy: ComputerUsePolicy, type: ComputerActionType): unknown {
+  const risks = Object.hasOwn(policy, "risk") ? policy.risk : undefined;
+  return risks !== undefined && risks !== null && Object.hasOwn(risks, type) ? risks[type] || undefined : undefined;
 }
 
 /** Decides one action: refuse during a take-over, refuse denied types and apps off the list, ask at or above the threshold, else allow. */
@@ -134,8 +147,10 @@ export function decideComputerAction(input: ComputerActionDecisionInput): Comput
     }
   }
   const threshold = policy.approvalThreshold ?? "high";
-  if (threshold !== "never" && RISK_ORDER.indexOf(risk) >= RISK_ORDER.indexOf(threshold)) {
-    return { verdict: "ask", risk, reason: `${risk}-risk '${action.type}' needs approval (threshold ${threshold})` };
+  if (threshold !== "never" && RISK_ORDER.indexOf(risk) >= rankOf(threshold)) {
+    const wrong = [action.type, ...actionFamily(action)].map((type) => ownRisk(policy, type)).find((word) => word !== undefined && rankOf(word) < 0);
+    const note = wrong === undefined ? "" : `; the policy's risk ${JSON.stringify(wrong)} is no level: use "low", "medium", "high" or "critical"`;
+    return { verdict: "ask", risk, reason: `${risk}-risk '${action.type}' needs approval (threshold ${threshold})${note}` };
   }
   return { verdict: "allow", risk, reason: `${risk}-risk '${action.type}' is below the approval threshold` };
 }

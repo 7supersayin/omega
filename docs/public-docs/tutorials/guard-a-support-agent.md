@@ -251,7 +251,7 @@ Masking takes the data away from the agent too: after masking, it cannot write t
 
 <details><summary>Source</summary>
 
-The stage runner runs the checks in the order the agent declares them, and a redaction feeds the next check (`packages/core/src/guardrails.ts:240-317`). One trace event per outcome, without the text (`packages/core/src/guardrails.ts:320-336`). The input stage runs before `run.started` is recorded (`packages/core/src/runtime.ts:3068-3093`). The built-in checks are at `packages/core/src/guardrails.ts:468-504`.
+The stage runner runs the checks in the order the agent declares them, and a redaction feeds the next check (`packages/core/src/guardrails.ts:240-317`). One trace event per outcome, without the text (`packages/core/src/guardrails.ts:320-336`). The input stage runs before `run.started` is recorded (`packages/core/src/runtime.ts:3069-3094`). The built-in checks are at `packages/core/src/guardrails.ts:468-504`.
 
 </details>
 
@@ -351,7 +351,7 @@ A blocked answer is still a model call you paid for, and here the password reach
 
 <details><summary>Source</summary>
 
-The output stage rewrites the answer and its transcript message, and drops a blocked handoff (`packages/core/src/runtime.ts:9724-9760`). `runJson` throws on a blocked outcome before it parses anything (`packages/core/src/framework.ts:5276-5279`), with the error defined at `packages/core/src/guardrails.ts:100-111`.
+The output stage rewrites the answer and its transcript message, and drops a blocked handoff (`packages/core/src/runtime.ts:9788-9824`). `runJson` throws on a blocked outcome before it parses anything (`packages/core/src/framework.ts:5276-5279`), with the error defined at `packages/core/src/guardrails.ts:100-111`.
 
 </details>
 
@@ -524,7 +524,7 @@ The tool result carries the same `argumentsEditedBy` list in its `metadata`, and
 
 <details><summary>Source</summary>
 
-`beforeTool` runs before schema validation and approval (`packages/core/src/runtime.ts:7285-7299`), and the `tool.started` event names the middleware that edited the call (`packages/core/src/runtime.ts:7300-7303`). Every call counts toward `toolCallLimits` and a plan that would pass a limit is refused before any of its calls runs (`packages/core/src/runtime-middleware.ts:448-475`); the request past `maxModelCalls` is not sent (`packages/core/src/runtime.ts:4654-4661`).
+`beforeTool` runs before schema validation and approval (`packages/core/src/runtime.ts:7349-7363`), and the `tool.started` event names the middleware that edited the call (`packages/core/src/runtime.ts:7364-7367`). Every call counts toward `toolCallLimits` and a plan that would pass a limit is refused before any of its calls runs (`packages/core/src/runtime-middleware.ts:448-475`); the request past `maxModelCalls` is not sent (`packages/core/src/runtime.ts:4657-4664`).
 
 </details>
 
@@ -731,7 +731,7 @@ Approving with `arguments` runs the reviewer's amount for every covered call whi
 
 <details><summary>Source</summary>
 
-The decision is settled and an edit checked against the schema by `settleApprovalDecision` (`packages/core/src/approval-arguments.ts:55-88`), and the model reads `editedCallMessage` (`packages/core/src/approval-arguments.ts:133-144`). The controller approves a covered call, with a grant's edited arguments, and queues the rest (`packages/core/src/permissions.ts:766-799`). A grant covers a call by tool, agent, user, expiry, permissions, arguments and duration, and a `session` grant by its `sessionId` alone (`packages/core/src/permissions.ts:1166-1196`); `revokeGrant` marks it revoked (`packages/core/src/permissions.ts:736-742`). The CLI reads `--arguments` and `--any-arguments` before it decides anything (`packages/cli/src/permissions-command.ts:325-390`).
+The decision is settled and an edit checked against the schema by `settleApprovalDecision` (`packages/core/src/approval-arguments.ts:55-88`), and the model reads `editedCallMessage` (`packages/core/src/approval-arguments.ts:133-144`). The controller approves a covered call, with a grant's edited arguments, and queues the rest (`packages/core/src/permissions.ts:766-799`). A grant covers a call by tool, agent, user, expiry, permissions, arguments and duration, and a `session` grant by its `sessionId` alone (`packages/core/src/permissions.ts:1166-1196`); `revokeGrant` marks it revoked (`packages/core/src/permissions.ts:736-742`). The CLI reads `--arguments` and `--any-arguments` before it decides anything (`packages/cli/src/permissions-command.ts:341-406`).
 
 </details>
 

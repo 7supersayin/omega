@@ -10,7 +10,7 @@ import {
   loadModelRegistry,
 } from "../../connect/model-registry-overlay.js";
 import { ownField } from "../../own-fields.js";
-import { providerRefusal } from "../../model-policy.js";
+import { companyKeyRefusal } from "../../model-policy.js";
 import { modelsAtAddress, providerIdFromBaseUrl } from "../../models-registry-command.js";
 import { loadCustomProviders } from "../custom-providers.js";
 import { runModelRegistryArgv } from "./model-registry-slash.js";
@@ -81,7 +81,7 @@ export async function askForModels(
   const secret = pastedApiKey(key);
   const name = addressName(url);
   let answer: ServiceAnswer | undefined;
-  const refusal = providerRefusal(host.env, serviceId(url, host).id, url);
+  const refusal = companyKeyRefusal(host.env, serviceId(url, host).id, { address: url, added: true });
   if (refusal !== undefined) return { kind: "address", why: refusal };
   for (const place of places) {
     const found = await modelsAtAddress(

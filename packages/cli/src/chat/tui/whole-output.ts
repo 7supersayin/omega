@@ -5,8 +5,8 @@
  */
 import { redactFindings, scanSecretsAndPii } from "@omega/memory";
 import type { OutputListener, PrintedOutput } from "../printed-output.js";
-import { reasonIn } from "./failure-reason.js";
-import { failureLines, lastLines, linesOf } from "./step-words.js";
+import { lastReasonIn, reasonIn } from "./failure-reason.js";
+import { failureLines, lastLines, linesOf, plural } from "./step-words.js";
 
 /** What the rows say about an output without reading it again. */
 export interface OutputFacts {
@@ -16,6 +16,10 @@ export interface OutputFacts {
   /** Its last lines; of a command that failed, the one that says why with those behind it. */
   readonly end: readonly string[];
   readonly why?: string;
+  /** Of a command that failed: the last line that says why, when several of its commands said something wrong. */
+  readonly lastWhy?: string;
+  /** What stood on stderr of a command that failed: the line there that says why, or an empty text when none does. */
+  readonly errors?: string;
 }
 
 /** Where the output is kept. It can be long: it comes in pieces. */
@@ -24,6 +28,8 @@ export interface OutputFile {
   /** False when nothing more can be written. */
   readonly append: (text: string) => boolean;
   readonly end: () => void;
+  /** Takes the file away again and gives its room back. */
+  readonly remove?: () => void;
 }
 
 export interface WholeOutputOptions {
@@ -32,7 +38,8 @@ export interface WholeOutputOptions {
   /** The characters a card holds. A longer output goes to a file. */
   readonly cardChars: number;
   readonly failed: boolean;
-  readonly open: (first: string) => OutputFile | undefined;
+  /** `chars`: so long will the file be, about. */
+  readonly open: (first: string, chars: number) => OutputFile | undefined;
   /** Characters that a file may still hold. */
   readonly room: () => number;
 }
@@ -54,42 +61,82 @@ const PIECE = 64 * 1024;
 const LONG_LINE = 4 * PIECE;
 /** So much is masked in one go. */
 const AT_ONCE = 2 * PIECE;
+/** What is masked while the chat goes on comes in smaller pieces: a key waits for one of them at most. */
+const SMALL_PIECE = 24 * 1024;
 /** So much of it stays in the memory beside the file. */
 const SHOWN = 64_000;
 /** Characters at the beginning and at the end in which the reason of a failure is looked for. */
 const LOOKED_AT = 4 * 1024 * 1024;
 
+/** A long output takes some steps, and the keys have their turn in between: then it is a promise. */
 export function wholeOutput(
   printed: PrintedOutput,
   options: WholeOutputOptions,
-): WholeOutput | undefined {
-  const raw = [printed.stdout, printed.stderr]
-    .map((text) => (printed.lines === undefined ? text : withPlainGap(text)).trimEnd())
+): WholeOutput | undefined | Promise<WholeOutput | undefined> {
+  const plain = (text: string): string => (printed.lines === undefined ? text : withPlainGap(text));
+  const mask = (text: string): string =>
+    options.mask(withoutSecrets(withoutOldFrames(plain(text))));
+  if (printed.stdout.length + printed.stderr.length <= AT_ONCE)
+    return shortOutput(joined(printed), printed.stderr, mask, options);
+  return longOutput(printed, mask, options);
+}
+
+const joined = ({ stdout, stderr }: Pick<PrintedOutput, "stdout" | "stderr">): string =>
+  [stdout, stderr]
+    .map((text) => text.trimEnd())
     .filter((text) => text !== "")
     .join("\n");
+
+function shortOutput(
+  raw: string,
+  stderr: string,
+  mask: (text: string) => string,
+  options: WholeOutputOptions,
+): WholeOutput | undefined {
   if (raw === "") return undefined;
-  const mask = (text: string): string => options.mask(withoutSecrets(withoutOldFrames(text)));
-  if (raw.length <= AT_ONCE) {
-    const text = mask(raw);
-    const facts = factsOf(text, options.failed, linesOf(text).all);
-    if (text.length <= options.cardChars) return { output: text, facts, saved: Promise.resolve() };
-    const file = options.open(text);
-    file?.end();
-    return {
-      output: beginning(text),
-      ...(file === undefined ? {} : { outputPath: file.outputPath }),
-      facts,
-      saved: Promise.resolve(),
-    };
+  const text = mask(raw);
+  const facts = {
+    ...factsOf(text, options.failed, linesOf(text).all),
+    ...lastReason(text, options.failed),
+    ...errorsOf(stderr, reasonIn(stderr), options.failed, mask),
+  };
+  if (text.length <= options.cardChars) return { output: text, facts, saved: Promise.resolve() };
+  const file = options.open(text, text.length);
+  file?.end();
+  return {
+    output: beginning(text),
+    ...(file === undefined ? {} : { outputPath: file.outputPath }),
+    facts,
+    saved: Promise.resolve(),
+  };
+}
+
+async function longOutput(
+  printed: PrintedOutput,
+  mask: (text: string) => string,
+  options: WholeOutputOptions,
+): Promise<WholeOutput | undefined> {
+  await pause();
+  const raw = joined(printed);
+  await pause();
+  if (raw.length <= AT_ONCE) return shortOutput(raw, printed.stderr, mask, options);
+  const pieces = piecesOf(raw, mask, SMALL_PIECE);
+  let first = "";
+  while (first.length <= SHOWN) {
+    const next = pieces.next();
+    if (next.done === true) break;
+    first += next.value;
+    await pause();
   }
-  const pieces = piecesOf(raw, mask);
-  const first = pieces.next().value!;
-  const found = longFacts(raw, mask, options.failed);
+  const found = {
+    ...(await longFacts(raw, mask, options.failed)),
+    ...errorsOf(printed.stderr, await reasonAt(printed.stderr), options.failed, mask),
+  };
   const facts =
     printed.lines === undefined || printed.lines <= found.lines
       ? found
       : { ...found, lines: printed.lines, kept: found.lines };
-  const file = options.open(first);
+  const file = options.open(first, raw.length);
   return {
     output: beginning(first),
     ...(file === undefined ? {} : { outputPath: file.outputPath }),
@@ -98,8 +145,94 @@ export function wholeOutput(
   };
 }
 
+/** The first and the last lines of a long output of the person's own `! command`, masked. */
+export interface OutputEnds {
+  readonly top: readonly string[];
+  readonly end: readonly string[];
+  /** What stands between the two. An output of very long lines can miss characters and no line. */
+  readonly lines: number;
+  readonly chars: number;
+  /** All lines of the output. */
+  readonly all: number;
+  /** The row that says so. */
+  readonly gap: string;
+  /** The file has all of it, or will have soon. */
+  readonly outputPath?: string;
+  /** A part of it is out of a file with passwords. Its name can stand in the middle, and the end below it is of that file. */
+  readonly holdsPasswords?: boolean;
+}
+
+/** `… 4,812 more lines`: what stands between two parts of an output. */
+export const moreOfIt = (lines: number, chars: number): string =>
+  `… ${lines > 0 ? plural(lines, "more line") : plural(chars, "more character")}`;
+
+/** An output up to this length is masked and drawn whole; each of its rows holds a few characters more. */
+const SHORT = 32 * 1024;
+const TOP = 4 * 1024;
+const END = 8 * 1024;
+/** Many very short lines take longer to draw than to read. */
+const TOP_LINES = 200;
+const END_LINES = 800;
+const COUNTED_AT_ONCE = 1024 * 1024;
+
+const isShort = (text: string): boolean =>
+  text.length <= SHORT && text.length + 4 * countLineEnds(text, 0, text.length) <= SHORT;
+
+/** The keys and the clock of the chat come first. */
+export const pause = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
+/**
+ * Undefined when the output is short. Of a long one only the ends are masked before the chat says how the command ended; the file
+ * gets all of it afterwards. No step of this takes long, however much was printed.
+ */
+export async function outputEnds(
+  { stdout, stderr }: Pick<PrintedOutput, "stdout" | "stderr">,
+  options: Pick<WholeOutputOptions, "mask" | "open" | "room">,
+): Promise<OutputEnds | undefined> {
+  if (isShort(stdout) && isShort(stderr) && isShort(stdout + stderr)) return undefined;
+  await pause();
+  const raw = joined({ stdout, stderr });
+  const mask = (text: string): string =>
+    options.mask(withoutSecrets(withoutOldFrames(withPlainGap(text))));
+  const firstLines = raw.lastIndexOf("\n", TOP) + 1;
+  const topTo =
+    firstLines === 0
+      ? (placeToCut(raw, TOP, mask) ?? 0)
+      : Math.min(firstLines, behindLines(raw, TOP_LINES));
+  await pause();
+  const lastLines = Math.max(lineEnd(raw, raw.length - END), beforeLines(raw, END_LINES));
+  const endFrom = Math.max(
+    topTo,
+    lastLines < raw.length ? lastLines : (placeToCut(raw, raw.length - END, mask) ?? raw.length),
+  );
+  await pause();
+  const top = partOf(raw, 0, topTo, mask).replace(/\n$/u, "");
+  await pause();
+  const end = partOf(raw, endFrom, raw.length, mask);
+  let lines = 0;
+  for (let from = topTo; from < endFrom; from += COUNTED_AT_ONCE) {
+    await pause();
+    lines += countLineEnds(raw, from, Math.min(endFrom, from + COUNTED_AT_ONCE));
+  }
+  const pieces = piecesOf(raw, mask, SMALL_PIECE);
+  const file = options.open(pieces.next().value!, raw.length);
+  if (file !== undefined) void write(file, pieces, options.room);
+  const chars = endFrom - topTo;
+  const where = file === undefined ? ", not kept" : " · /steps opens all";
+  return {
+    top: `${top}${raw[topTo - 1] === "\n" ? "" : "…"}`.split("\n"),
+    end: `${raw[endFrom - 1] === "\n" ? "" : "…"}${end}`.split("\n"),
+    lines,
+    chars,
+    all: countLineEnds(raw, 0, topTo) + lines + countLineEnds(raw, endFrom, raw.length) + 1,
+    gap: `${moreOfIt(lines, chars)}${where}`,
+    ...(file === undefined ? {} : { outputPath: file.outputPath }),
+  };
+}
+
 /** The sentence of the sandbox at the place where it dropped the middle of an output, for the person. */
 function withPlainGap(text: string): string {
+  if (!text.includes("[omega sandbox: ")) return text;
   return text.replace(
     /^\[omega sandbox: (\d+) bytes of std(?:out|err) omitted here; .*\]$/mu,
     (_, bytes: string) =>
@@ -111,27 +244,59 @@ function beginning(text: string): string {
   return text.length <= SHOWN ? text : `${text.slice(0, SHOWN)}\n…(truncated)`;
 }
 
+/** When a command has ended, the chat has its row to draw and the model to ask. The file can wait so long. */
+const SAVED_AFTER_MS = 200;
+
+/** Leaves the chat a third of the time meanwhile. */
 async function write(
   file: OutputFile,
   pieces: Iterator<string, void>,
   room: () => number,
 ): Promise<void> {
+  let wait = SAVED_AFTER_MS;
   try {
     for (;;) {
-      // The keys and the clock of the chat come first.
-      await new Promise((resolve) => setTimeout(resolve, 1));
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      const began = performance.now();
       if (room() <= 0) {
         file.append("\n… The rest is not kept: the outputs of this chat take too much room.\n");
         return;
       }
       const next = pieces.next();
-      if (next.done === true || !file.append(next.value)) return;
+      if (next.done === true) return;
+      if (!file.append(next.value)) {
+        // The disk is full. A half output helps nobody, and the chat needs the room to be saved.
+        file.remove?.();
+        return;
+      }
+      wait = Math.ceil((performance.now() - began) / 2);
     }
   } catch {
     file.append("\n… The rest is not kept: Omega could not hide the keys in it.\n");
   } finally {
     file.end();
   }
+}
+
+function lastReason(text: string, failed: boolean): Pick<OutputFacts, "lastWhy"> {
+  const at = failed ? lastReasonIn(text) : undefined;
+  return at === undefined || at === reasonIn(text)
+    ? {}
+    : { lastWhy: text.slice(at, lineEnd(text, at)).trim() };
+}
+
+/** The outputs come joined to the card, and only here it is known which of them is which. */
+function errorsOf(
+  stderr: string,
+  /** Where the line stands that says why. */
+  at: number | undefined,
+  failed: boolean,
+  mask: (text: string) => string,
+): Pick<OutputFacts, "errors"> {
+  if (!failed || stderr.trim() === "") return {};
+  return {
+    errors: at === undefined ? "" : maskedLines(stderr, at, lineEnd(stderr, at), mask).trim(),
+  };
 }
 
 /** `at`: where the reason of the failure begins in `text`, when that is known already. */
@@ -141,42 +306,79 @@ function factsOf(text: string, failed: boolean, lines: number, at?: number): Out
   return { lines, end, ...(why === undefined ? {} : { why }) };
 }
 
-function longFacts(raw: string, mask: (text: string) => string, failed: boolean): OutputFacts {
+async function longFacts(
+  raw: string,
+  mask: (text: string) => string,
+  failed: boolean,
+): Promise<OutputFacts> {
   let lines = 1;
-  for (let at = raw.indexOf("\n"); at !== -1; at = raw.indexOf("\n", at + 1)) lines += 1;
+  for (let from = 0; from < raw.length; from += COUNTED_AT_ONCE) {
+    lines += countLineEnds(raw, from, Math.min(raw.length, from + COUNTED_AT_ONCE));
+    if (from % LOOKED_AT === 0) await pause();
+  }
   const endFrom = lineStart(raw, raw.length - REACH);
-  const at = failed ? reasonAt(raw) : undefined;
+  const at = failed ? await reasonAt(raw) : undefined;
   const from = at === undefined || at >= endFrom ? endFrom : at;
   const text = maskedLines(raw, from, lineEnd(raw, from + REACH), mask);
   return factsOf(text, failed, lines, from === at ? 0 : undefined);
 }
 
 /** The line that says why the command failed, near the beginning or the end. */
-const reasonAt = (raw: string): number | undefined =>
-  reasonIn(raw, 0, Math.min(LOOKED_AT, raw.length)) ??
-  reasonIn(raw, lineStart(raw, raw.length - LOOKED_AT), raw.length);
+async function reasonAt(raw: string): Promise<number | undefined> {
+  const early = reasonIn(raw, 0, Math.min(LOOKED_AT, raw.length));
+  await pause();
+  return early ?? reasonIn(raw, lineStart(raw, raw.length - LOOKED_AT), raw.length);
+}
 
-/** `raw`, masked, in pieces that end at a line, or inside a very long one where no secret is cut. */
-export function* piecesOf(raw: string, mask: (text: string) => string): Generator<string, void> {
+/** `raw`, masked, in pieces of about `size` that end at a line, or inside a very long one where no secret is cut. */
+export function* piecesOf(
+  raw: string,
+  mask: (text: string) => string,
+  size = PIECE,
+): Generator<string, void> {
+  const keyAt = openKeysIn(raw);
   for (let from = 0; from < raw.length; ) {
-    let to = raw.lastIndexOf("\n", from + PIECE) + 1;
-    if (raw.length - from <= PIECE) to = raw.length;
-    else if (to <= from) to = lineEnd(raw, from + PIECE);
-    if (to - from > LONG_LINE) to = cutInLine(raw, from + PIECE, mask);
-    const whole = (at: number): boolean => at === 0 || at === raw.length || raw[at - 1] === "\n";
-    yield whole(from) && whole(to) ? maskedLines(raw, from, to, mask) : mask(raw.slice(from, to));
+    let to = raw.lastIndexOf("\n", from + size) + 1;
+    if (raw.length - from <= size) to = raw.length;
+    else if (to <= from) to = lineEnd(raw, from + size);
+    if (to - from > LONG_LINE * (size / PIECE)) {
+      const cut = placeToCut(raw, from + size, mask, size / 2);
+      if (cut === undefined) throw new Error("no place to cut");
+      to = cut;
+    }
+    yield partOf(raw, from, to, mask, keyAt);
     from = to;
   }
 }
 
-/** A place near `at` where both sides masked alone are the same as masked together. */
-function cutInLine(raw: string, at: number, mask: (text: string) => string): number {
-  for (let cut = at; cut > at - PIECE / 2; cut -= 509) {
-    const left = raw.slice(cut - REACH, cut);
+type KeyAt = (at: number) => string | undefined;
+
+function partOf(
+  raw: string,
+  from: number,
+  to: number,
+  mask: (text: string) => string,
+  keyAt?: KeyAt,
+): string {
+  const whole = (at: number): boolean => at === 0 || at === raw.length || raw[at - 1] === "\n";
+  return whole(from) && whole(to)
+    ? maskedLines(raw, from, to, mask, keyAt)
+    : mask(raw.slice(from, to));
+}
+
+/** A place in a line, at `at` or a little before it, where both sides masked alone are the same as masked together. */
+function placeToCut(
+  raw: string,
+  at: number,
+  mask: (text: string) => string,
+  back = TOP,
+): number | undefined {
+  for (let cut = at; cut > Math.max(0, at - back); cut -= 509) {
+    const left = raw.slice(Math.max(0, cut - REACH), cut);
     const right = raw.slice(cut, cut + REACH);
     if (mask(left + right) === mask(left) + mask(right)) return cut;
   }
-  throw new Error("no place to cut");
+  return undefined;
 }
 
 /**
@@ -188,11 +390,12 @@ function maskedLines(
   from: number,
   to: number,
   mask: (text: string) => string,
+  keyAt: KeyAt = (at) => openKey(raw, at),
 ): string {
   const start = lineStart(raw, from - REACH);
   const end = lineEnd(raw, to + REACH);
   // The first line keeps the text from being read as one JSON value, whose lines would be drawn anew.
-  const head = openKey(raw, start) ?? "·";
+  const head = keyAt(start) ?? "·";
   const lines = mask(`${head}\n${raw.slice(start, end)}`).split("\n");
   const expected = countLineEnds(raw, start, end) + 2;
   // A key of several lines that became one word: the lines behind it move up, and nothing unmasked comes in.
@@ -350,6 +553,16 @@ export function openKey(raw: string, at: number): string | undefined {
   return end === -1 || end >= at ? head : undefined;
 }
 
+/** {@link openKey} for places that come one behind the other: the text is looked through once, not for each of them. */
+function openKeysIn(raw: string): KeyAt {
+  let next = raw.indexOf(KEY_BEGINS);
+  let hasBegun = false;
+  return (at) => {
+    for (; next !== -1 && next < at; next = raw.indexOf(KEY_BEGINS, next + 1)) hasBegun = true;
+    return hasBegun ? openKey(raw, at) : undefined;
+  };
+}
+
 /** Every secret in `text` hidden, each line of it by itself, so that the lines stay what they are. */
 function withoutSecrets(text: string): string {
   const findings = scanSecretsAndPii(text).flatMap((finding) => {
@@ -385,6 +598,20 @@ function lineStart(text: string, at: number): number {
 function lineEnd(text: string, at: number): number {
   const newline = at >= text.length ? -1 : text.indexOf("\n", at);
   return newline === -1 ? text.length : newline + 1;
+}
+
+/** Behind the first `count` lines. */
+function behindLines(text: string, count: number): number {
+  let at = 0;
+  for (let line = 0; line < count && at < text.length; line += 1) at = lineEnd(text, at);
+  return at;
+}
+
+/** Where the last `count` lines begin. */
+function beforeLines(text: string, count: number): number {
+  let at = text.length;
+  for (let line = 0; line < count && at > 0; line += 1) at = text.lastIndexOf("\n", at - 1);
+  return at <= 0 ? 0 : at + 1;
 }
 
 function countLineEnds(text: string, from: number, to: number): number {

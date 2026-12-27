@@ -495,7 +495,7 @@ function normalizeRelativeWorkspacePath(rawPath: string): string {
   if (typeof rawPath !== "string" || rawPath.length === 0 || rawPath.includes("\u0000")) {
     throw new RewindWorkspaceConfinementError(String(rawPath), "invalid-path", "Checkpoint path must be a non-empty relative path without NUL bytes.");
   }
-  if (path.isAbsolute(rawPath) || rawPath.startsWith("/") || rawPath.startsWith("\\") || regExpTest(WINDOWS_DRIVE_PATTERN, rawPath)) {
+  if (regExpTest(PLAIN_PATH, rawPath)) return rawPath; if (path.isAbsolute(rawPath) || rawPath.startsWith("/") || rawPath.startsWith("\\") || regExpTest(WINDOWS_DRIVE_PATTERN, rawPath)) {
     throw new RewindWorkspaceConfinementError(rawPath, "absolute-path", `Checkpoint path must stay relative to workspace root: ${rawPath}`);
   }
   const slashNormalized = regExpReplace(regExpReplace(rawPath, BACKSLASH_PATTERN, "/"), TRAILING_SLASH_PATTERN, "");
@@ -614,8 +614,8 @@ function fileFinder(canonicalRoot: string): (candidate: string) => { readonly re
     }
     const end = relPath.lastIndexOf("/");
     const parent = relPath.slice(0, Math.max(end, 0));
-    if (!folders.has(parent)) folders.set(parent, tryConfineWorkspacePath(canonicalRoot, parent, true)?.absolutePath);
-    const folder = folders.get(parent);
+    const folder = folderAt(canonicalRoot, folders, parent);
+    // Each file of the project comes through here, so nothing is asked twice.
     return folder === undefined ? undefined : { relPath, absPath: path.join(folder, relPath.slice(end + 1)) };
   };
 }
@@ -720,7 +720,7 @@ async function listGitFiles(canonicalRoot: string, extraArgs: readonly string[],
   }
   const results: string[] = [];
   for (const entry of splitLiteral(raw, "\u0000")) {
-    if (entry.length === 0) continue;
+    if (entry.length === 0) continue; if (regExpTest(PLAIN_PATH, entry)) { results.push(entry); continue; }
     const normalized = regExpReplace(entry, BACKSLASH_PATTERN, "/");
     const segments = splitLiteral(normalized, "/");
     if (segments.some((segment) => RESERVED_SEGMENTS.has(segment))) continue;
@@ -1154,8 +1154,8 @@ export function createRewindCheckpointStore(options: RewindCheckpointStoreOption
     const gitRepo = isHome || gitInFolder(canonicalRoot) !== "open" ? undefined : await detectGitRepo(canonicalRoot, timeoutMs);
     if (gitRepo !== undefined) {
       sureDevice ??= deviceWithChangeTimes(gitRepo.gitDir);
-      const trackedFiles = await listGitFiles(canonicalRoot, [], timeoutMs);
-      const untrackedFiles = await listGitFiles(canonicalRoot, ["--others", "--exclude-standard"], timeoutMs);
+      const [trackedFiles, untrackedFiles] = await Promise.all(
+        [[], ["--others", "--exclude-standard"]].map((which) => listGitFiles(canonicalRoot, which, timeoutMs))) as [string[], string[]];
       const explicitSet = new Set(validatedExplicitManaged);
 
       if (!baselineInitialized) {
@@ -2143,4 +2143,25 @@ export function createRewindCheckpointMiddleware(options: RewindCheckpointMiddle
       return result;
     }
   };
+}
+
+/** A path as git writes nearly all of them: relative, `/` between the names, no empty, `.`, `..`, `.git` or `.omega` among them. It stays as it is. */
+const PLAIN_PATH = /^(?!\/|[a-zA-Z]:)(?!.*(?:^|\/)(?:\.{0,2}|\.git|\.omega)(?:\/|$))[^\\\0]+$/su;
+
+/**
+ * The place of a folder of the workspace, or undefined when it does not count as one. Below a folder that is known to be real
+ * only its own name is looked at. A link, a file or nothing at that name is judged by the whole rule.
+ */
+function folderAt(canonicalRoot: string, known: Map<string, string | undefined>, folder: string): string | undefined {
+  if (known.has(folder)) return known.get(folder);
+  const end = Math.max(folder.lastIndexOf("/"), 0), above = folderAt(canonicalRoot, known, folder.slice(0, end));
+  let place = above === undefined ? undefined : path.join(above, folder.slice(end));
+  try {
+    if (place !== undefined && !lstatSync(place).isDirectory()) place = undefined;
+  } catch {
+    place = undefined;
+  }
+  place ??= tryConfineWorkspacePath(canonicalRoot, folder, true)?.absolutePath;
+  known.set(folder, place);
+  return place;
 }

@@ -52,9 +52,12 @@ function chat() {
     ui,
     home,
     say: (message: TuiMessage) => handlers!.onMessage(message),
-    rows: () => (ui.lastFrame() ?? "").split("\n").map((row) => row.trimEnd()),
+    rows: () => (ui.lastFrame() ?? "").split("\n").map((row) => row.trim()),
   };
 }
+
+/** The row with the words of the person, beside their name or below it. */
+const said = (rows: readonly string[]): number => rows.findIndex((row) => /^(?:You +)?hello$/u.test(row));
 
 describe("a chat that opens after an update", () => {
   it("says what is new in its header, with the line about safety, until the first message, and once", async () => {
@@ -69,28 +72,25 @@ describe("a chat that opens after an update", () => {
       SAFETY.text,
       "",
       "New",
-      ...NEWS.map((line) => `  ${line}`),
+      ...NEWS,
       ALL_NEWS,
     ]);
     say({ id: "u-1", role: "user", text: "hello" });
-    await vi.waitFor(() => expect(rows()).toContain("❯ hello"));
+    await vi.waitFor(() => expect(said(rows())).toBeGreaterThan(0));
     for (const once of [SAFETY.text, "New", ALL_NEWS])
       expect(rows().filter((row) => row === once)).toHaveLength(1);
-    expect(rows().indexOf("❯ hello")).toBeGreaterThan(rows().indexOf(ALL_NEWS));
+    expect(said(rows())).toBeGreaterThan(rows().indexOf(ALL_NEWS));
   });
 
-  it("leaves the line about safety to the chat when the header was printed before it", async () => {
+  it("says in the chat only what the rows at the bottom do not, when the header was printed before the line about safety", async () => {
     const { rows, say } = chat();
     await vi.waitFor(() => expect(rows()).toContain("New"));
     say({ id: "sys-1", role: "system", text: "A note of the start" });
     await vi.waitFor(() => expect(rows().join("\n")).toContain("A note of the start"));
-    say(SAFETY);
-    // Without the header above it the line names Omega itself.
-    await vi.waitFor(() =>
-      expect(rows().filter((row) => row.endsWith("asks before it changes anything."))).toHaveLength(
-        1,
-      ),
-    );
+    const unsaid = "AGENTS.md is not used until you trust this folder: /trust";
+    say({ ...SAFETY, text: `${SAFETY.text} ${unsaid}` });
+    await vi.waitFor(() => expect(rows()).toContain(unsaid));
+    expect(rows().join("\n")).not.toContain(SAFETY.text);
   });
 
   it("says it once: after /clear the header names the folder, and nothing is new any more", async () => {
@@ -98,7 +98,7 @@ describe("a chat that opens after an update", () => {
     await vi.waitFor(() => expect(rows()).toContain("New"));
     say(SAFETY);
     say({ id: "u-1", role: "user", text: "hello" });
-    await vi.waitFor(() => expect(rows()).toContain("❯ hello"));
+    await vi.waitFor(() => expect(said(rows())).toBeGreaterThan(0));
     const headers = (): number => rows().filter((row) => row.startsWith("Omega in ")).length;
     const before = headers();
     ui.stdin.write("/clear");

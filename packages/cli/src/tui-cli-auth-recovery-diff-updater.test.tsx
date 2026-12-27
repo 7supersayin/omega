@@ -279,7 +279,7 @@ describe("TUI /login validation, alias resolution, and failed-start recovery", (
     });
 
     expect(controller.hasStartupFailure?.()).toBe(true);
-    expect(systemMessages.join("\n")).toContain("omega chat");
+    expect(systemMessages.join("\n")).toContain("OpenRouter is not connected yet.");
 
     // /model switch refuses cleanly instead of returning ok
     const sw = await controller.switchModel?.("openrouter", "openai/gpt-4o-mini");

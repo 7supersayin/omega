@@ -9,6 +9,7 @@ import {
   transitionOmegaWorktreeLease,
   type OmegaWorktreeLease,
 } from "@omega/core";
+import { ownField } from "../own-fields.js";
 import type { ChatTaskPlanNode } from "./task-tree-tool.js";
 import type { ChatBackgroundTaskOrigin } from "./background-task-origin.js";
 
@@ -63,7 +64,8 @@ export function taskTreeNodeClaims(node: Pick<ChatTaskPlanNode, "writeScope" | "
 /**
  * Admits task-tree lanes against the workspace's path and resource leases. A lease is held while its lane
  * runs (`laneRunning`), renewed before its TTL runs out, and released once the lane settles or is
- * cancelled, so a dependent node that writes the same files can start right after.
+ * cancelled, so a dependent node that writes the same files can start right after. Lanes that only read
+ * never block each other; a reading and a writing lane on the same files still do.
  */
 export function createTaskTreeClaimCoordinator(
   workspaceRoot: string | undefined,
@@ -197,6 +199,8 @@ export function createTaskTreeClaimCoordinator(
       const existing = current.find(
         (lease) => lease.leaseId.startsWith(leaseIdPrefix) && samePaths(lease.paths, paths),
       );
+      // A researcher lane only reads, so two of them can name the same files or resources.
+      const readOnly = origin.node.lane === "researcher";
       const candidate =
         existing ??
         createOmegaWorktreeLease({
@@ -211,10 +215,15 @@ export function createTaskTreeClaimCoordinator(
             rootTask: origin.rootTask,
             nodeId: origin.node.id,
             resources: [...claims.resources],
+            ...(readOnly ? { readOnly: true } : {}),
           },
         });
       const evaluation = evaluateOmegaWorktreeLeaseConflicts([
-        ...current.filter((lease) => lease.leaseId !== candidate.leaseId),
+        ...current.filter(
+          (lease) =>
+            lease.leaseId !== candidate.leaseId &&
+            !(readOnly && ownField(lease.metadata ?? {}, "readOnly") === true),
+        ),
         candidate,
       ]);
       const conflicts = evaluation.conflicts

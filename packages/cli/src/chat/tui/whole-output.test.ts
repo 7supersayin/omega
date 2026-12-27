@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,16 +6,21 @@ import { safeTuiText } from "./error-safety.js";
 import { wrapped } from "./step-words.js";
 import {
   PAGED_OUTPUT_BYTES,
+  hasRoomFor,
   openOutputRows,
   openToolOutputFile,
   toolOutputHolds,
 } from "./tool-output-artifacts.js";
 import {
   liveLines,
+  outputEnds,
   wholeOutput,
   withoutOldFrames,
   type WholeOutputOptions,
 } from "./whole-output.js";
+
+// Long texts, and other tests beside them.
+vi.setConfig({ testTimeout: 30_000 });
 
 let folder: string;
 beforeEach(() => {
@@ -34,7 +39,7 @@ const options = (more: Partial<WholeOutputOptions> = {}): WholeOutputOptions => 
   ...more,
 });
 const keep = async (stdout: string, more: Partial<WholeOutputOptions> = {}, stderr = "") => {
-  const whole = wholeOutput({ stdout, stderr }, options(more))!;
+  const whole = (await wholeOutput({ stdout, stderr }, options(more)))!;
   await whole.saved;
   const { outputPath } = whole;
   return {
@@ -44,6 +49,148 @@ const keep = async (stdout: string, more: Partial<WholeOutputOptions> = {}, stde
 };
 const rows = (count: number, row = (n: number) => `row ${n} of the build`): string =>
   Array.from({ length: count }, (_, n) => row(n + 1)).join("\n");
+
+describe("what the chat keeps of a long output of the person's own command", () => {
+  const PIECE_AND_REACH = 48 * 1024;
+  /** The ends, the file when all of it is written, and how much was masked in one go. */
+  const ends = async (stdout: string, stderr = "", more: Partial<WholeOutputOptions> = {}) => {
+    const masked: number[] = [];
+    let turns = 0;
+    let isOver = false;
+    const turn = (): void => {
+      turns += 1;
+      if (!isOver) setImmediate(turn);
+    };
+    setImmediate(turn);
+    let written: ReturnType<WholeOutputOptions["open"]>;
+    let onEnd = (): void => undefined;
+    const saved = new Promise<void>((resolve) => {
+      onEnd = resolve;
+    });
+    const given = options(more);
+    const found = await outputEnds(
+      { stdout, stderr },
+      {
+        ...given,
+        mask: (text) => {
+          masked.push(text.length);
+          return given.mask(text);
+        },
+        open: (first, chars) => {
+          const file = given.open(first, chars);
+          written = file && {
+            ...file,
+            end: () => {
+              file.end();
+              onEnd();
+            },
+          };
+          return written;
+        },
+      },
+    );
+    isOver = true;
+    if (written !== undefined) await saved;
+    const filePath = found?.outputPath;
+    const file =
+      filePath === undefined || !existsSync(filePath) ? "" : readFileSync(filePath, "utf8");
+    return { found, file, most: Math.max(0, ...masked), turns };
+  };
+
+  it("leaves a short one alone", async () => {
+    expect((await ends(rows(1_000))).found).toBeUndefined();
+    expect((await ends("")).found).toBeUndefined();
+  });
+
+  it("is the first and the last lines, and the file has all of them", async () => {
+    const text = rows(60_000);
+    const { found, file, most, turns } = await ends(`${text}\n`);
+    expect(file === text).toBe(true);
+    const { top, end, lines, chars } = found!;
+    expect(top[0]).toBe("row 1 of the build");
+    expect(end.at(-1)).toBe("row 60000 of the build");
+    expect(top.length + lines + end.length).toBe(60_000);
+    expect(found!.all).toBe(60_000);
+    expect(found!.gap).toMatch(/^… 59,\d{3} more lines · \/steps opens all$/u);
+    expect(top.length + end.length).toBeLessThan(1_000);
+    expect(chars).toBeGreaterThan(text.length - 16 * 1024);
+    // However long it is, nothing holds the keys for long: little is masked in one go, and the chat has its turn in between.
+    expect(most).toBeLessThan(PIECE_AND_REACH);
+    expect(turns).toBeGreaterThan(5);
+  });
+
+  it("counts many very short lines, and shows few of them", async () => {
+    const { found, file } = await ends("y\n".repeat(100_000));
+    expect(found!.top.length + found!.lines + found!.end.length).toBe(100_000);
+    expect(found!.top.length + found!.end.length).toBeLessThan(1_100);
+    expect(file.split("\n")).toHaveLength(100_000);
+  });
+
+  it("has what went to the second stream at the end", async () => {
+    const { found, file } = await ends(rows(9_000), "it failed\n");
+    expect(found!.end.slice(-2)).toEqual(["row 9000 of the build", "it failed"]);
+    expect(file.endsWith("row 9000 of the build\nit failed")).toBe(true);
+  });
+
+  it("shows the ends of one endless line, and says that they are parts of it", async () => {
+    const line = Array.from({ length: 60_000 }, (_, n) => `part-${n}`).join(" ");
+    const { found, file, most } = await ends(line);
+    const { top, end, lines, chars } = found!;
+    expect(found!.all).toBe(1);
+    expect([top, end, lines].map((part) => (part as string[]).length ?? part)).toEqual([1, 1, 0]);
+    expect(top[0]).toMatch(/^part-0 part-1 .*…$/u);
+    expect(found!.gap).toMatch(/^… \d{3},\d{3} more characters · /u);
+    expect(end[0]).toMatch(/^….* part-59999$/u);
+    expect(top[0]!.length + chars + end[0]!.length - 2).toBe(line.length);
+    expect(file === line).toBe(true);
+    expect(most).toBeLessThan(2 * PIECE_AND_REACH);
+  });
+
+  it("is masked as the whole text is, at both ends and in the file", async () => {
+    const text = rows(30_000, (n) => (n % 7 === 0 ? `row ${n} with ${HELD}` : `row ${n}`));
+    const { found, file } = await ends(text);
+    const whole = mask(text).split("\n");
+    expect(file === whole.join("\n")).toBe(true);
+    const { top, end } = found!;
+    expect(top).toEqual(whole.slice(0, top.length));
+    expect(end).toEqual(whole.slice(-end.length));
+  });
+
+  it("takes a file away that the disk has no room for, and gives the room back", async () => {
+    let room = 100_000;
+    let used = 0;
+    const open: WholeOutputOptions["open"] = (first) => {
+      const file = openToolOutputFile(
+        path.join(folder, "tool-output"),
+        "chat",
+        "call",
+        first,
+        (chars) => {
+          used += chars;
+        },
+      )!;
+      return { ...file, append: (text) => (room -= text.length) > 0 && file.append(text) };
+    };
+    const { found, file } = await ends(rows(60_000), "", { open });
+    expect(room).toBeLessThan(0);
+    expect(file).toBe("");
+    expect(existsSync(found!.outputPath!)).toBe(false);
+    expect(used).toBe(0);
+  });
+
+  it("begins no file on a disk without room for it and for the chat", () => {
+    const missing = path.join(folder, "not", "there");
+    expect(hasRoomFor(missing, 1)).toBe(true);
+    expect(hasRoomFor(missing, 1e16)).toBe(false);
+  });
+
+  it("says so when there is no file", async () => {
+    const { found } = await ends(rows(9_000), "", { open: () => undefined });
+    expect(found).not.toHaveProperty("outputPath");
+    expect(found!.gap).toMatch(/^… 8,\d{3} more lines, not kept$/u);
+    expect(found!.end.at(-1)).toBe("row 9000 of the build");
+  });
+});
 
 describe("the whole output of a command", () => {
   it("keeps every line of a short one on the card, also when they look alike", async () => {
@@ -90,11 +237,11 @@ describe("the whole output of a command", () => {
     );
   });
 
-  it("says where the sandbox dropped the middle, and how many lines came", () => {
+  it("says where the sandbox dropped the middle, and how many lines came", async () => {
     const gap =
       "[omega sandbox: 7340032 bytes of stdout omitted here; kept the first 9 and the last 9 of 7340050 bytes (maxOutputBytes 18)]";
     const stdout = `${rows(9_000)}\n${gap}\n${rows(9_000)}\n`;
-    const whole = wholeOutput({ stdout, stderr: "", lines: 700_000 }, options())!;
+    const whole = (await wholeOutput({ stdout, stderr: "", lines: 700_000 }, options()))!;
     expect(whole.facts).toMatchObject({ lines: 700_000, kept: 18_001 });
     return whole.saved.then(() => {
       const text = readFileSync(whole.outputPath!, "utf8");

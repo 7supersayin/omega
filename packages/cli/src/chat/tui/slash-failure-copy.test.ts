@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { ChatHardBudgetExceededError } from "../hard-budget.js";
 import {
   formatBackendSlashSilentReceipt,
   formatQuickShellSilentReceipt,
@@ -17,6 +18,12 @@ describe("formatSlashCommandFailure (failed backend slash copy)", () => {
     expect(text).toContain("unknown model provider: gpt-9");
     expect(text).toContain("Fix: type /model to pick one, or run `omega models` to see the catalog.");
     expect(text).not.toContain("Try /help /model");
+  });
+
+  it("a command that the cost limit stopped says so, with the whole way on and no help page", () => {
+    const message = `Not sent: this chat has a cost limit, and ${"a-long-name-".repeat(30)}m cannot be held to it. /model changes the model.`;
+    const stop = new ChatHardBudgetExceededError(5, 1, message);
+    expect(formatSlashCommandFailure("/delegate coder look", new Error("run failed", { cause: stop }))).toBe(`/delegate stopped.\n${message}`);
   });
 
   it("token = the FIRST whitespace-delimited word of the submitted line", () => {

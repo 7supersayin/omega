@@ -1,7 +1,7 @@
 /* What waits for you (UX spec §4.11): the header badge and its list, and the DECISION panel. Calm: one filled
    button at a time, words before colour, no error styling for a decision someone else made. */
 .waiting { position: relative; }
-button.waiting-badge { border: 0; cursor: pointer; font: inherit; font-weight: 600; font-size: 13px; }
+button.waiting-badge { border: 0; cursor: pointer; font: inherit; font-weight: 600; }
 /* The pill's icon shows only at a phone's width, where it stands for the words (studio.css). */
 .waiting-badge .waiting-icon { display: none; flex: none; vertical-align: -2px; margin-right: 4px; }
 /* A phone: the count reads "2 waiting" in a 44 px target, and its list opens across the window under the header
@@ -15,16 +15,16 @@ button.waiting-badge { border: 0; cursor: pointer; font: inherit; font-weight: 6
 }
 .waiting-list {
   position: absolute; right: 0; top: calc(100% + 8px); z-index: 30; width: 320px; max-height: 60vh; overflow: auto;
-  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 4px;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 4px;
 }
 .waiting-list ul { list-style: none; margin: 0; padding: 0; }
 .waiting-list a {
-  display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 6px; color: var(--text); text-decoration: none;
+  display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 0; color: var(--text); text-decoration: none;
 }
-.waiting-list a:hover, .waiting-list a:focus-visible { background: var(--surface-2); }
-.waiting-what { font-weight: 600; font-size: 13px; }
-.waiting-question { font-size: 12px; overflow-wrap: anywhere; }
-.waiting-where { color: var(--text-2); font-size: 12px; }
+.waiting-list a:hover, .waiting-list a:focus-visible { background: var(--surface-3); }
+.waiting-what { font-weight: 600; }
+.waiting-question { font-size: 13px; overflow-wrap: anywhere; }
+.waiting-where { color: var(--text-2); font-size: 13px; }
 .decision { display: flex; flex-direction: column; gap: 12px; }
 .decision-asks { margin: 0; }
 .decision-others { display: flex; flex-wrap: wrap; gap: 12px; font-size: 13px; }
@@ -32,7 +32,7 @@ button.waiting-badge { border: 0; cursor: pointer; font: inherit; font-weight: 6
 .decision-form { display: flex; flex-direction: column; gap: 8px; }
 .decision-form .link-button { align-self: flex-start; font-size: 13px; }
 .decision-reason, .decision-raw {
-  width: 100%; resize: vertical; padding: 8px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface);
+  width: 100%; resize: vertical; padding: 8px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-2);
 }
 .decision-reason[aria-invalid="true"] { border-color: var(--error); }
 .decision-foot { display: flex; flex-direction: column; gap: 8px; }
@@ -48,26 +48,30 @@ button.waiting-badge { border: 0; cursor: pointer; font: inherit; font-weight: 6
 .decision-actions .button[data-blocked]:disabled { background: var(--surface-2); border-color: var(--border-strong); color: var(--text-2); opacity: 1; cursor: not-allowed; }
 .decision-blocked { margin: 0; }
 .answer-problems { margin: 0; padding-left: 18px; color: var(--error); font-size: 13px; }
-.decided { background: var(--surface-2); border-radius: var(--radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.decided { background: var(--surface); border-radius: var(--radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
 .decided p { margin: 0; }
 .decided .link-button { align-self: flex-start; font-size: 13px; }
 
 /* The decision card, inline in the story (STUDIO-10X §6.8): one frame for a tool call, an approval and an answer. */
-.decision-card { border: 1px solid var(--warning-line, var(--warning)); border-radius: 10px; background: var(--surface); overflow: hidden; outline: none; }
-.decision-card:focus-visible, .decision-card:focus-within { box-shadow: 0 0 0 3px var(--warning-soft); }
-.decision-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 16px; background: var(--warning-soft); color: var(--warning); font-size: 14px; }
-.decision-head strong { color: var(--text); font-weight: 600; }
+.decision-card { border: 1px solid var(--warning-line, var(--warning)); border-radius: 0; background: var(--surface); overflow: hidden; outline: none; }
+.decision-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 12px 24px 0; background: var(--warning-soft); color: var(--warning); font-size: 15px; }
+/* The amber star before the title says that it needs you. */
+.decision-head > .icon { display: none; }
+.decision-head::before { content: "◆"; font-family: var(--ds-font-mono); font-size: 14px; font-weight: 700; margin-right: 2px; }
+.decision-head strong { color: var(--bright); font-weight: 600; }
 .decision-head .quiet { color: var(--text-2); }
 /* "Waiting for you · 12 s" sits at the right; when the header wraps (390 px) it starts its own line, with no dot first. */
 .decision-wait { margin-left: auto; white-space: nowrap; font-size: 13px; }
-.decision-body { padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 10px; }
+.decision-body { padding: 12px 24px; display: flex; flex-direction: column; gap: 10px; }
 .decision-body .decision-form { gap: 10px; }
 .decision-body .tool-call-line { margin: 0; }
-.decision-body .decision-actions { justify-content: flex-start; flex-direction: row-reverse; }
-.decision-why { margin: 0; font-size: 14px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.decision-body .decision-actions { justify-content: flex-end; flex-direction: row-reverse; }
+.decision-why { margin: 0; font-size: 15px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
 .decision-led { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text-2); overflow-wrap: anywhere; }
 .decision-led q { color: var(--text); }
-.decision-keys { margin: 0; font-size: 12px; text-align: right; }
+.decision-keys { margin: 0; font-size: 13px; }
+/* The letters answer only while the keys are in the card. */
+.decision-card:not(:focus-within) > .decision-body > .decision-keys kbd { color: inherit; }
 .decision-approving { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; background: var(--surface-2); border-radius: var(--radius); }
 .decided-line { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); }
 .decided-line > span:first-of-type { color: var(--text); }
@@ -76,10 +80,10 @@ button.waiting-badge { border: 0; cursor: pointer; font: inherit; font-weight: 6
 .decision-value { max-height: 16rem; overflow: auto; margin: 0; white-space: pre-wrap; word-break: break-word; }
 /* A tool step's question (workflowInterrupt): the question, then the payload's other fields as a quiet list. */
 .decision-question { display: flex; flex-direction: column; gap: 4px; }
-.decision-question > p { margin: 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.decision-question > p { margin: 0; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
 /* A LangGraph interrupt's question keeps the line breaks the graph sent. */
 .decision-question > .decision-question-words { white-space: pre-wrap; }
-.decision-question-fields { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
+.decision-question-fields { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
 
 /* A LangGraph entry's Command beside the answer: goto rows and update rows, each one line that wraps when narrow. */
 .command-editor { border: 1px solid var(--border); border-radius: var(--radius); margin: 0; padding: 8px 12px 10px; display: flex; flex-direction: column; gap: 8px; }
@@ -89,7 +93,7 @@ button.waiting-badge { border: 0; cursor: pointer; font: inherit; font-weight: 6
 .command-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; }
 .command-row .decision-raw { flex: 1 1 12rem; width: auto; }
 .answer-all { gap: 12px; }
-.answer-all-row { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border, currentColor); border-radius: 6px; padding: 10px; }
+.answer-all-row { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border, currentColor); border-radius: 0; padding: 10px; }
 .answer-all-row legend { font-weight: 600; padding: 0 4px; }
 .answer-all textarea:focus-visible, .answer-all button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
@@ -111,10 +115,11 @@ button.waiting-badge { border: 0; cursor: pointer; font: inherit; font-weight: 6
 }
 
 /* A rejection that ends the run says so before it is sent (ApprovalForm). */
-.decision-confirm { border-inline-start: 3px solid var(--warning, currentColor); padding-inline-start: 10px; }
+.decision-confirm { padding: 10px 12px; background: var(--surface-2); }
+.decision-confirm .button { background: var(--surface-3); }
 .decision-confirm p { margin: 0 0 4px; }
 
 /* A required field says so in words beside its label (answer forms). */
 .field-required { font-weight: normal; color: var(--text-muted, inherit); }
-.waiting-scope { margin: 0; padding: 8px 12px 4px; font-size: 12px; color: var(--text-2); }
+.waiting-scope { margin: 0; padding: 8px 12px 4px; font-size: 13px; color: var(--text-2); }
 .waiting-badge { white-space: nowrap; }

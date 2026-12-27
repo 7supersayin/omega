@@ -30,6 +30,15 @@ import {
   type SandboxPolicy
 } from "@omega/core";
 
+/** True when the supplied platform and environment identify the Termux Android userspace. */
+export function isTermuxAndroid(input: {
+  readonly platform: NodeJS.Platform | string;
+  readonly env: NodeJS.ProcessEnv;
+}): boolean {
+  return input.platform === "android" &&
+    (input.env.TERMUX_VERSION !== undefined || input.env.PREFIX?.startsWith("/data/data/com.termux/") === true);
+}
+
 /** What `omega init` writes and prints for the scaffold's sandbox. */
 export interface InitSandboxHostChoice {
   /** The sandbox the spec gets. */

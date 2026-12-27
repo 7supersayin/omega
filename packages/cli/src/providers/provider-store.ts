@@ -389,8 +389,8 @@ export class OmegaProviderStore {
     config: OnDiskConfig,
     options: { readonly skipBackup?: boolean } = {}
   ): Promise<void> {
-    await mkdir(this.dir, { recursive: true, mode: DIR_MODE });
-    await chmod(this.dir, DIR_MODE).catch(() => undefined);
+    const made = await mkdir(this.dir, { recursive: true, mode: DIR_MODE });
+    if (mayClose(this.dir, made)) await chmod(this.dir, DIR_MODE).catch(() => undefined);
     // Never write stored secrets to providers.json.bak: removed or replaced keys must not linger on
     // disk. Only non-secret extra fields (such as custom endpoint metadata) are kept in the backup;
     // when none exist, remove any stale .bak file.
@@ -540,8 +540,8 @@ export class OmegaProviderStore {
   }
 
   private async withLock<T>(operation: () => Promise<T>): Promise<T> {
-    await mkdir(this.dir, { recursive: true, mode: DIR_MODE });
-    await chmod(this.dir, DIR_MODE).catch(() => undefined);
+    const made = await mkdir(this.dir, { recursive: true, mode: DIR_MODE });
+    if (mayClose(this.dir, made)) await chmod(this.dir, DIR_MODE).catch(() => undefined);
     return (await import("../connect/core-file-lock.js")).withFileLock(this.lockFile, operation, {
       timeoutMs: LOCK_TIMEOUT_MS,
       staleMs: STALE_LOCK_MS
@@ -608,3 +608,6 @@ function unusedProviderAccountId(input: AddAccountInput, current: OnDiskConfig, 
   }
   throw new Error("Could not allocate an unused provider account id.");
 }
+
+// Imports are hoisted; this one sits last so the lines above keep the numbers the docs cite.
+import { mayClose } from "../chat/omega-dir.js";

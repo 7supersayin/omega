@@ -1,26 +1,24 @@
 // @vitest-environment jsdom
-// "Edit" on an earlier message of a LangGraph chat: offered on a person's message only where the entry view carries the
-// state-edit flag (`bridgeStateEdit`, what the server's thread-state route takes); "Send edited" writes the message again
-// (same id, edited content) through the thread-state route at the checkpoint where it is the last message, as the node
-// that wrote it, then continues the new paused run and opens its chat. The run it came from is not touched; a refusal is
-// in words, as an alert.
+// "Edit" on an earlier message of a LangGraph chat: offered on a person's message only where the entry applies an edited fork
+// and goes on from it (`bridgeStateEditContinue`); "Send edited" writes the message again (same id, edited content) at the
+// checkpoint where it is the last message, as the node that wrote it, in one new run that answers it, and opens its chat. The
+// run it came from is not touched; a refusal is in words, as an alert.
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StudioClientError, type StudioEntry, type StudioEntrySchemas, type StudioProjectState, type StudioRunView } from "@omega/studio-protocol/client";
 import type { GraphRoute } from "../router/routes.js";
 import { BridgeChatScreen } from "./BridgeChatScreen.js";
-import { STATE_EDIT_FIELD, STATE_EDIT_VALUE } from "./bridge-edit.js";
 import { publishDeploymentStop } from "../deployment/stop-state.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const NATIVE = { [STATE_EDIT_FIELD]: STATE_EDIT_VALUE };
+const NATIVE = { bridgeStateEdit: "native-update-only-v1", bridgeStateEditContinue: true };
 
 const held = vi.hoisted(() => ({
   project: { runs: {}, threads: {}, interrupts: {} } as StudioProjectState,
   entry: {} as Record<string, unknown>,
-  run: undefined as unknown, fork: vi.fn(), updateThreadState: vi.fn(), continueRun: vi.fn(), sendChatMessage: vi.fn()
+  run: undefined as unknown, fork: vi.fn(), sendChatMessage: vi.fn()
 }));
 
 vi.mock("../app/hooks.js", async (original) => ({
@@ -42,7 +40,7 @@ vi.mock("../changes/ProjectProvider.js", async (original) => ({
 }));
 vi.mock("../connection/ConnectionProvider.js", async (original) => ({
   ...await original<typeof import("../connection/ConnectionProvider.js")>(),
-  useConnection: () => ({ connection: { call: <T,>(request: (api: unknown) => T): T => request({ fork: held.fork, updateThreadState: held.updateThreadState, continueRun: held.continueRun, sendChatMessage: held.sendChatMessage }) } })
+  useConnection: () => ({ connection: { call: <T,>(request: (api: unknown) => T): T => request({ fork: held.fork, sendChatMessage: held.sendChatMessage }) } })
 }));
 vi.mock("../app/EntryView.js", async (original) => ({
   ...await original<typeof import("../app/EntryView.js")>(),
@@ -94,46 +92,87 @@ beforeEach(() => {
   held.entry = { ...NATIVE };
   held.run = runView([checkpoint("c0", [], ["__start__"]), checkpoint("c1", [human]), checkpoint("c2", [human, ai], ["router"]), checkpoint("c3", [human, ai, human2]),
     checkpoint("c4", [human, ai, human2, ai2], [])]);
-  held.fork.mockReset(); held.updateThreadState.mockReset(); held.continueRun.mockReset(); held.sendChatMessage.mockReset();
+  held.fork.mockReset(); held.sendChatMessage.mockReset();
   publishDeploymentStop({ mode: null, served: false });
   navigate.mockReset();
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
 const STARTED = { run: { id: "run_2", threadId: "thread_2" } };
-const request = (messages: unknown[], checkpointId: string, asNode = "__start__") => ({ checkpointId, values: { messages }, asNode });
+const request = (messages: unknown[], checkpointId: string, asNode?: string) => ({ checkpointId, patch: { state: [{ channel: "messages", update: messages }] }, ...(asNode === undefined ? {} : { asNode }) });
 
 describe("Edit on an earlier message of a LangGraph chat", () => {
-  it("offers Edit on each person's message only when the entry view carries the state-edit flag", () => {
+  it("offers Edit on each person's message only when the entry goes on from an edit", () => {
     mount();
     expect(messages().map((item) => item.querySelector('[data-testid="chat-edit"]') !== null)).toEqual([true, false, true, false]);
     expect(edits().every((button) => button.textContent === "Edit" && !button.disabled && button.type === "button")).toBe(true);
   });
 
-  it("offers no Edit without the flag, with another value, or with only the replay flag the old gate read", () => {
-    held.entry = {};
+  it("offers it where the checkpoints only say where their messages end, as a run's own do, and writes the message at that point", async () => {
+    const saved = (id: string, count: number, newest: string, next: string[]) => {
+      const made = checkpoint(id, [], next) as { state: { bridge: object } };
+      return { ...made, state: { input: "hi", bridge: { ...made.state.bridge, messages: { count, newest } } } };
+    };
+    held.run = runView([saved("c0", 2, "m2", ["__start__"]), saved("c3", 3, "m3", ["agent"]), saved("c4", 4, "m4", [])]);
+    held.fork.mockResolvedValue(STARTED);
     mount();
-    expect(messages()).toHaveLength(4);
-    expect(edits()).toHaveLength(0);
-    held.entry = { [STATE_EDIT_FIELD]: "something-else" };
-    mount();
-    expect(edits()).toHaveLength(0);
-    held.entry = { bridgeCheckpointReplay: "idle-root-sdk-v1" };
-    mount();
-    expect(edits()).toHaveLength(0);
+    expect(messages().map((item) => item.querySelector('[data-testid="chat-edit"]') !== null)).toEqual([false, false, true, false]);
+    editSecondQuestion("and how are you?");
+    await flush();
+    expect(held.fork).toHaveBeenCalledWith("run_1", request([{ ...human2, content: "and how are you?" }], "c3"), { background: true });
+  });
+
+  it("offers no Edit where the bridge refuses one: a step after the message is a graph of its own, or it asked a question there", () => {
+    const saved = (id: string, count: number, newest: string, next: string[], more: object = {}) => {
+      const made = checkpoint(id, [], next) as { state: { bridge: object } };
+      return { ...made, state: { input: "hi", bridge: { ...made.state.bridge, messages: { count, newest, ...more } } } };
+    };
+    const waits = (pause: object | undefined) => ({ ...checkpoint("w", [], ["agent"]) as object, phase: "waiting", state: { input: "hi", bridge: { entryId: "graph", ...(pause === undefined ? {} : { pause }) } } });
+    const offered = (...checkpoints: unknown[]) => { held.run = runView(checkpoints); mount(); return edits().length; };
+    const point = saved("c3", 3, "m3", ["agent"]), rest = saved("c4", 4, "m4", []);
+    expect(offered(point, rest)).toBe(1);
+    expect(offered(saved("c3", 3, "m3", ["agent"], { edit: false }), rest)).toBe(0);
+    expect(offered(point, waits({ kind: "interrupt", interrupts: [] }), rest)).toBe(0);
+    expect(offered(point, waits(undefined), rest)).toBe(0);
+    // Answered since: the same point of LangGraph's stands in the run once more.
+    expect(offered(point, waits({ kind: "interrupt", interrupts: [] }), { ...point, id: "c3b" }, rest)).toBe(0);
+    expect(offered(saved("c2", 2, "m2", ["router"]), waits({ kind: "interrupt", interrupts: [] }), point, rest)).toBe(1);
+    // A pause at a breakpoint asked nothing: the edit goes on from there.
+    expect(offered(point, waits({ kind: "breakpoint", breakpoint: "before", node: "agent" }), rest)).toBe(1);
+    // A rerun from the same point works in all of them.
+    expect(host.querySelectorAll('[data-testid="chat-rerun"]')).toHaveLength(1);
+  });
+
+  it("offers no Edit where an edit would stand unanswered: no flag, one that is off, or only the flags of an edit without going on and of a replay", () => {
+    for (const entry of [{}, { bridgeStateEditContinue: false }, { bridgeStateEdit: "native-update-only-v1" }, { bridgeCheckpointReplay: "idle-root-sdk-v1" }]) {
+      held.entry = entry;
+      mount();
+      expect(messages()).toHaveLength(4);
+      expect(edits(), JSON.stringify(entry)).toHaveLength(0);
+    }
     expect(host.textContent).not.toContain("Edit");
   });
 
-  it("Send edited writes the thread state at the checkpoint where the message is last, keeping its id, then continues the new run and opens its chat", async () => {
-    held.updateThreadState.mockResolvedValue(STARTED);
-    held.continueRun.mockResolvedValue({});
+  it("a message written again is changed from the edited point, as the node that wrote it first: never from the words before the edit", async () => {
+    const before = checkpoint("c1", [human]) as { state: { bridge: object } };
+    held.run = runView([checkpoint("c0", [], ["__start__"]), { ...before, state: { ...before.state, bridge: { ...before.state.bridge, studioFork: "state-edit-continue" } } },
+      checkpoint("e1", [human]), checkpoint("e2", [human, ai], [])]);
+    held.fork.mockResolvedValue(STARTED);
+    mount();
+    act(() => { messages()[0]!.querySelector<HTMLButtonElement>('[data-testid="chat-edit"]')!.click(); });
+    type(host.querySelector<HTMLTextAreaElement>('[data-testid="chat-edit-text"]')!, "changed again");
+    act(() => { host.querySelector<HTMLButtonElement>('[data-testid="chat-edit-send"]')!.click(); });
+    await flush();
+    expect(held.fork).toHaveBeenCalledWith("run_1", request([{ ...human, content: "changed again" }], "e1"), { background: true });
+  });
+
+  it("Send edited writes the message again at the checkpoint where it is last, keeping its id, in one new run, and opens its chat", async () => {
+    held.fork.mockResolvedValue(STARTED);
     mount();
     editSecondQuestion("and how are you?");
     await flush();
-    expect(held.updateThreadState).toHaveBeenCalledTimes(1);
-    expect(held.updateThreadState).toHaveBeenCalledWith("thread_1", request([{ ...human2, content: "and how are you?" }], "c3", "router"));
-    expect(held.continueRun).toHaveBeenCalledWith("run_2", {}, { background: true });
-    expect(held.fork).not.toHaveBeenCalled();
+    expect(held.fork).toHaveBeenCalledTimes(1);
+    expect(held.fork).toHaveBeenCalledWith("run_1", request([{ ...human2, content: "and how are you?" }], "c3", "router"), { background: true });
     expect(navigate).toHaveBeenCalledWith({ kind: "thread", threadId: "thread_2", runId: "run_2", xray: 0, view: "transcript" });
   });
 
@@ -141,12 +180,11 @@ describe("Edit on an earlier message of a LangGraph chat", () => {
     // c3 is the checkpoint of superstep 2: router wrote it; gate finished earlier (it is still in completedNodeIds).
     held.run = runView([checkpoint("c1", [human], ["agent"], [], 0), checkpoint("c2", [human, ai], ["router"], ["gate"], 1), checkpoint("c3", [human, ai, human2], ["agent"], ["gate", "router"], 2),
       checkpoint("c4", [human, ai, human2, ai2], [], ["gate", "router", "agent"], 3)], [step("gate", 1), step("router", 2), step("agent", 3)]);
-    held.updateThreadState.mockResolvedValue(STARTED);
-    held.continueRun.mockResolvedValue({});
+    held.fork.mockResolvedValue(STARTED);
     mount();
     editSecondQuestion("changed");
     await flush();
-    expect(held.updateThreadState).toHaveBeenCalledWith("thread_1", request([{ ...human2, content: "changed" }], "c3", "router"));
+    expect(held.fork).toHaveBeenCalledWith("run_1", request([{ ...human2, content: "changed" }], "c3", "router"), { background: true });
   });
 
   it("two writers in that superstep offer no Edit, with the plain line", () => {
@@ -162,48 +200,45 @@ describe("Edit on an earlier message of a LangGraph chat", () => {
   it("two writers where only one wrote messages: that one is the writer", async () => {
     held.run = runView([checkpoint("c1", [human], ["agent"], [], 0), checkpoint("c2", [human, ai], ["a", "b"], ["a"], 1), checkpoint("c3", [human, ai, human2], ["agent"], ["a", "b"], 2)],
       [step("a", 2, { count: 1 }), step("b", 2, { messages: [human2] })]);
-    held.updateThreadState.mockResolvedValue(STARTED);
-    held.continueRun.mockResolvedValue({});
+    held.fork.mockResolvedValue(STARTED);
     mount();
     editSecondQuestion("changed");
     await flush();
-    expect(held.updateThreadState.mock.calls[0]![1]).toMatchObject({ asNode: "b", checkpointId: "c3" });
+    expect(held.fork.mock.calls[0]![1]).toMatchObject({ asNode: "b", checkpointId: "c3" });
   });
 
   it("a real bridge run (one superstep for every step) picks the writer from the parent's next", async () => {
     // The adapter keeps ONE superstep for the whole run, so every step and checkpoint shares it: the writer of c3 is what c2 scheduled.
     held.run = runView([checkpoint("c1", [human], ["agent"], [], 0), checkpoint("c2", [human, ai], ["router"], ["agent"], 0), checkpoint("c3", [human, ai, human2], ["agent"], ["agent", "router"], 0)],
       [step("agent", 0), step("router", 0), step("other", 0)]);
-    held.updateThreadState.mockResolvedValue(STARTED);
-    held.continueRun.mockResolvedValue({});
+    held.fork.mockResolvedValue(STARTED);
     mount();
     editSecondQuestion("changed");
     await flush();
-    expect(held.updateThreadState).toHaveBeenCalledWith("thread_1", request([{ ...human2, content: "changed" }], "c3", "router"));
+    expect(held.fork).toHaveBeenCalledWith("run_1", request([{ ...human2, content: "changed" }], "c3", "router"), { background: true });
   });
 
-  it("the input checkpoint uses __start__", async () => {
+  it("at a turn's input no node is named: the bridge refuses __start__, and LangGraph knows the input wrote it", async () => {
     held.run = runView([checkpoint("c1", [human], ["agent"], [], 0), checkpoint("c2", [human, ai], ["router"], ["agent"], 0), checkpoint("c3", [human, ai, human2], ["agent"], ["agent", "router"], 0)],
       [step("agent", 0), step("router", 0)]);
-    held.updateThreadState.mockResolvedValue(STARTED);
-    held.continueRun.mockResolvedValue({});
+    held.fork.mockResolvedValue(STARTED);
     mount();
     act(() => { messages()[0]!.querySelector<HTMLButtonElement>('[data-testid="chat-edit"]')!.click(); });
     type(host.querySelector<HTMLTextAreaElement>('[data-testid="chat-edit-text"]')!, "changed");
     act(() => { host.querySelector<HTMLButtonElement>('[data-testid="chat-edit-send"]')!.click(); });
     await flush();
-    expect(held.updateThreadState).toHaveBeenCalledWith("thread_1", request([{ ...human, content: "changed" }], "c1", "__start__"));
+    expect(held.fork).toHaveBeenCalledWith("run_1", request([{ ...human, content: "changed" }], "c1"), { background: true });
+    expect(held.fork.mock.calls[0]![1]).not.toHaveProperty("asNode");
   });
 
   it("two nodes in the parent's next with only one writing messages picks that one", async () => {
     held.run = runView([checkpoint("c1", [human], ["agent"], [], 0), checkpoint("c2", [human, ai], ["a", "b"], ["agent"], 0), checkpoint("c3", [human, ai, human2], ["agent"], ["a", "b"], 0)],
       [step("agent", 0), step("a", 0, { count: 1 }), step("b", 0, { messages: [human2] })]);
-    held.updateThreadState.mockResolvedValue(STARTED);
-    held.continueRun.mockResolvedValue({});
+    held.fork.mockResolvedValue(STARTED);
     mount();
     editSecondQuestion("changed");
     await flush();
-    expect(held.updateThreadState.mock.calls[0]![1]).toMatchObject({ asNode: "b", checkpointId: "c3" });
+    expect(held.fork.mock.calls[0]![1]).toMatchObject({ asNode: "b", checkpointId: "c3" });
   });
 
   it("a message without an id offers no Edit", () => {
@@ -214,6 +249,20 @@ describe("Edit on an earlier message of a LangGraph chat", () => {
     expect(host.querySelector('[data-testid="chat-edit-unknown"]')).toBeNull();
   });
 
+  it("has one of each action on a message, also after the chat went on to the run that the edit made", async () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mount();
+    const counts = () => messages().map((item) => [item.querySelectorAll('[data-testid="chat-rerun"]').length, item.querySelectorAll('[data-testid="chat-edit"]').length]);
+    expect(counts()).toEqual([[1, 1], [1, 0], [1, 1], [0, 0]]);
+    held.run = { ...runView([checkpoint("e1", [{ ...human, content: "hi again" }])]), id: "run_2", output: { messages: [{ ...human, content: "hi again" }, ai] } };
+    held.project = { runs: { run_2: { status: "succeeded", attempt: 1 } }, threads: { thread_1: { lastRunId: "run_2" } }, interrupts: {} } as unknown as StudioProjectState;
+    act(() => { root.render(<BridgeChatScreen entryId="graph" route={{ kind: "thread", threadId: "thread_1", runId: "run_2", xray: 0, view: "transcript" } as GraphRoute} navigate={navigate} theme="light" onThreadChange={() => undefined} />); });
+    await flush();
+    expect(counts()).toEqual([[1, 1], [0, 0]]);
+    expect(said.mock.calls.map((call) => String(call[0])).filter((line) => line.includes("same key"))).toEqual([]);
+    said.mockRestore();
+  });
+
   it("says what happens to the later messages when Edit opens", () => {
     mount();
     act(() => { messages()[2]!.querySelector<HTMLButtonElement>('[data-testid="chat-edit"]')!.click(); });
@@ -221,19 +270,18 @@ describe("Edit on an earlier message of a LangGraph chat", () => {
   });
 
   it("says the agent is busy for a 409 thread_busy", async () => {
-    held.updateThreadState.mockRejectedValue(new StudioClientError(409, "thread_busy", "Thread thread_1 has a run executing or waiting to start (run_9)"));
+    held.fork.mockRejectedValue(new StudioClientError(409, "thread_busy", "Thread thread_1 has a run executing or waiting to start (run_9)"));
     mount();
     editSecondQuestion("and how are you?");
     await flush();
     const alert = host.querySelector('[data-testid="chat-edit-refusal"]')!;
     expect(alert.getAttribute("role")).toBe("alert");
     expect(alert.textContent).toBe("The agent is busy; edit when it finishes.");
-    expect(held.continueRun).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
   });
 
   it("clears a stopped edit refusal when deployment resumes", async () => {
-    held.updateThreadState.mockRejectedValue(new StudioClientError(503, "deployment_stopped", "This deployment is stopped"));
+    held.fork.mockRejectedValue(new StudioClientError(503, "deployment_stopped", "This deployment is stopped"));
     publishDeploymentStop({ mode: "plain", served: true });
     mount();
     editSecondQuestion("and how are you?");
@@ -244,7 +292,7 @@ describe("Edit on an earlier message of a LangGraph chat", () => {
   });
 
   it("says that point is gone for a 422 checkpoint_not_found", async () => {
-    held.updateThreadState.mockRejectedValue(new StudioClientError(422, "checkpoint_not_found", "No mapped native root checkpoint exists on this thread"));
+    held.fork.mockRejectedValue(new StudioClientError(422, "checkpoint_not_found", "No mapped native root checkpoint exists on this thread"));
     mount();
     editSecondQuestion("and how are you?");
     await flush();
@@ -252,25 +300,15 @@ describe("Edit on an earlier message of a LangGraph chat", () => {
   });
 
   it("shows any other refusal in the server's words", async () => {
-    held.updateThreadState.mockRejectedValue(new StudioClientError(422, "invalid_request", "state update values must be an object of 1 to 100 keys"));
+    held.fork.mockRejectedValue(new StudioClientError(422, "invalid_request", "state update values must be an object of 1 to 100 keys"));
     mount();
     editSecondQuestion("and how are you?");
     await flush();
     expect(host.querySelector('[data-testid="chat-edit-refusal"]')!.textContent).toBe("state update values must be an object of 1 to 100 keys");
   });
 
-  it("still opens the new run when it was written but Continue was refused", async () => {
-    held.updateThreadState.mockResolvedValue(STARTED);
-    held.continueRun.mockRejectedValue(new StudioClientError(409, "thread_busy", "busy"));
-    mount();
-    editSecondQuestion("and how are you?");
-    await flush();
-    expect(navigate).toHaveBeenCalledWith({ kind: "thread", threadId: "thread_2", runId: "run_2", xray: 0, view: "transcript" });
-  });
-
   it("opens the new run under React StrictMode's double mount", async () => {
-    held.updateThreadState.mockResolvedValue(STARTED);
-    held.continueRun.mockResolvedValue({});
+    held.fork.mockResolvedValue(STARTED);
     const route = { kind: "thread", threadId: "thread_1", runId: "run_1", xray: 0, view: "transcript" } as GraphRoute;
     act(() => { root.render(<StrictMode><BridgeChatScreen entryId="graph" route={route} navigate={navigate} theme="light" onThreadChange={() => undefined} /></StrictMode>); });
     editSecondQuestion("and how are you?");
@@ -303,8 +341,7 @@ describe("Edit, more exactly", () => {
   });
   it("opens the new run when its own run shows the thread answering before the fork answers", async () => {
     let settle!: (value: unknown) => void;
-    held.updateThreadState.mockReturnValue(new Promise((resolve) => { settle = resolve; }));
-    held.continueRun.mockResolvedValue({});
+    held.fork.mockReturnValue(new Promise((resolve) => { settle = resolve; }));
     mount();
     editSecondQuestion("and how are you?");
     held.project = { runs: { run_1: { status: "succeeded", attempt: 1 }, run_2: { status: "running", attempt: 1 } }, threads: { thread_1: { lastRunId: "run_2" } },

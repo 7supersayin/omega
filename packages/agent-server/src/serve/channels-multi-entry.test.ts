@@ -6,6 +6,7 @@ import { maskKnownCredentialValues } from "@omega/core";
 import { StudioWorkerHost } from "@omega/studio";
 import { StudioClient } from "@omega/studio-protocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { STOPPED_LINE } from "../../fixtures/agent-step-record.js";
 import { startAgentServer, type AgentServerOptions } from "./agent-server.js";
 import { ChannelInbox } from "./mounts/channel-inbox.js";
 import * as slackChannels from "./mounts/channels-slack.js";
@@ -63,8 +64,26 @@ export const app = createOmega({ trace: new InMemoryTraceSink(), providers: [fun
 export const workflow = defineWorkflow({ id: "pair", name: "Pair", steps: [inputStep("input"), agentStep("pricing", member("pricing")), agentStep("legal", member("legal")), outputStep("final")],
   edges: ["pricing", "legal"].flatMap(id => [workflowEdge("input", id), workflowEdge(id, "final")]) });
 `;
+// An agent that repeats one call until it is stopped: as an agent entry, as the last of a team, and in a workflow with a sentence of its own.
+const CIRCLE = `import { agent, agentStep, createOmega, defineTeam, defineTool, defineWorkflow, InMemoryTraceSink, inputStep, outputStep, RuntimeContextManager } from "@omega/core";
+let calls = 0;
+const model = { id: "circle", supports: ["text"], async generate(request) {
+  const usage = { inputTokens: 1, outputTokens: 1 };
+  if (request.agent.id === "fine") return { content: "It is open.", usage };
+  return { content: "Let me look.", usage, toolCalls: [{ id: "call-" + ++calls, name: "look", arguments: {} }] };
+} };
+const look = defineTool({ name: "look", description: "Look.", inputSchema: { type: "object" }, async execute() { return "closed"; } });
+const member = (id, tools) => agent({ id, name: id, model: "circle", instructions: "Look.", memory: false, tools, sandbox: { mode: "none" } });
+const fine = member("fine", []);
+export const alone = member("looks", [look]);
+export const team = defineTeam({ name: "Door", agents: [fine, alone] });
+export const answered = defineTeam({ name: "Door", agents: [alone, fine] });
+export const sentence = defineWorkflow({ id: "door", name: "Door", steps: [inputStep("input"), agentStep("looks", alone), outputStep("final", { input: "Answer: {{nodes.looks.content}}" })] });
+export const app = createOmega({ providers: [model], tools: [look], agents: [fine, alone], trace: new InMemoryTraceSink(),
+  contextManager: new RuntimeContextManager({ thresholds: { stuckRepeatCount: 2, maxFreshStarts: 0 } }) });
+`;
 /** Both entries run the greeter workflow; with `other` that entry runs the given module instead. */
-async function fixture(other?: string) {
+async function fixture(other?: string, entry = { kind: "workflow", export: "workflow" }) {
   const scratch = fileURLToPath(new URL("../../.omega/", import.meta.url));
   await mkdir(scratch, { recursive: true });
   const dir = await mkdtemp(path.join(scratch, "channels-multi-"));
@@ -73,7 +92,7 @@ async function fixture(other?: string) {
   await copyFile(new URL("../../fixtures/serve-fixture/entries/greet.ts", import.meta.url), path.join(dir, "greet.ts"));
   if (other !== undefined) await writeFile(path.join(dir, "other.ts"), other);
   await writeFile(path.join(dir, "omega.studio.json"), JSON.stringify({ name: "channels-multi-fixture",
-    entries: entries.map(id => ({ id, kind: "workflow", module: id === "other" && other !== undefined ? "./other.ts" : "./greet.ts", export: "workflow" })) }));
+    entries: entries.map(id => id === "other" && other !== undefined ? { id, ...entry, module: "./other.ts" } : { id, kind: "workflow", module: "./greet.ts", export: "workflow" }) }));
   const token = secret(), storePath = path.join(dir, "studio.sqlite");
   const start = async (options: Partial<AgentServerOptions> = {}) => {
     const server = await startAgentServer({ projectPath: dir, token, port: 0, storePath, graceMs: 500, ...options });
@@ -268,6 +287,26 @@ describe("multi-entry deployment channels", () => {
     await server.drain();
     expect(remote.slackPosts.map(sent => sent.body.text)).toEqual(['{"answer":"Hello, Slack other"}']);
     expect(remote.teamsTexts).toEqual(['{"answer":"Hello, Teams other"}']);
+  });
+
+  it.each([
+    ["an agent entry", { kind: "agent", export: "alone" }, `Let me look.\n\n${STOPPED_LINE}`],
+    ["a team whose last agent", { kind: "team", export: "team" }, `Let me look.\n\n${STOPPED_LINE}`],
+    ["a workflow whose output holds the text of an agent that", { kind: "workflow", export: "sentence" }, `Answer: Let me look.\n\n${STOPPED_LINE}`],
+    ["a team whose first agent, not its last,", { kind: "team", export: "answered" }, "It is open."]
+  ])("%s was stopped says so on Slack, Teams and Gmail", async (_name, entry, text) => {
+    const c = credentials(), remote = providerTransport(c), f = await fixture(CIRCLE, entry);
+    const { server } = await f.start({ slack: c.slack, teams: c.teams, gmail: c.gmail, env: { ...process.env, ...c.env } });
+    const raw = JSON.stringify(slackEvent(c.slack[1]!)), key = c.env[c.slack[1]!.signingSecretRef.env]!;
+    expect((await fetch(`${server.url}/channels/slack/other`, { method: "POST", headers: signed(raw, key), body: raw })).status).toBe(200);
+    expect((await post(server.url, "teams", "other", teamsActivity(c.teams[1]!), teamsAuth(c.teams[1]!))).status).toBe(200);
+    for (const at of ["100", "101"]) expect((await post(server.url, "gmail", "other", gmailPush(c.gmail[1]!, at), gmailAuth(c.gmail[1]!))).status).toBeLessThan(300);
+    await vi.waitFor(() => { expect(remote.teamsReplies).toHaveLength(1); expect(remote.gmailReplies).toHaveLength(1); }, { timeout: 15_000 });
+    await server.drain();
+    expect(remote.slackPosts.map(sent => sent.body.text)).toEqual([text]);
+    expect(remote.teamsTexts).toEqual([text]);
+    const mail = Buffer.from(String((remote.gmailReplies[0]!.body as { raw: string }).raw), "base64url").toString("utf8");
+    expect(Buffer.from(mail.split("\r\n\r\n")[1]!, "base64").toString("utf8")).toBe(text);
   });
 
   it("agents that ran in parallel reply on Slack and Teams with both answers, not the joined records", async () => {

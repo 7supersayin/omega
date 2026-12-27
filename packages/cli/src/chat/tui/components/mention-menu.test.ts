@@ -66,6 +66,10 @@ describe("mentionEnterWaits", () => {
   it("waits when an arrow walked the list, unless the list is empty", () => {
     expect(mentionEnterWaits("@src/main.ts", ["@src/main.ts", "@src/main.tsx"], true)).toBe(true);
     expect(mentionEnterWaits("@bob", [], true)).toBe(false);
+    // A file that git leaves out is only offered, and nobody has moved to it.
+    const offered = Object.assign(["@vendor/MariaDBPlatform.php"], { offers: 0 });
+    expect(mentionEnterWaits("@maria", offered, false)).toBe(false);
+    expect(mentionEnterWaits("@maria", offered, true)).toBe(true);
   });
 });
 

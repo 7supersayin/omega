@@ -42,9 +42,9 @@ import {
   type ToolDefinition,
   type ToolExecutionContext,
 } from "@omega/core";
-import { EMPTY_SOCIETY_TREE, type SocietyEvent, type SocietyTree } from "../society/contract.js";
+import type { SocietyEvent, SocietyTree } from "../society/contract.js";
 import { isConversationalTurn } from "../society/engagement-gate.js";
-import { foldSocietyEvent } from "../society/fold-tree.js";
+import { createSocietyTreeFold } from "../society/fold-tree.js";
 import {
   createToolCapableSocietyMemberRunner,
   helpersOnlyRead,
@@ -173,7 +173,8 @@ export interface DelegateSocietyMemberBinding {
  */
 export interface ChatDelegateSocietyWiring {
   attachMemberBinding(binding: DelegateSocietyMemberBinding | (() => DelegateSocietyMemberBinding | undefined)): void;
-  attachSocietyTreeSink(sink: (tree: SocietyTree) => void): void;
+  /** `due`: whether the sink would look at a tree now. A tree of every helper is made only then, and for the end. */
+  attachSocietyTreeSink(sink: (tree: SocietyTree) => void, due?: () => boolean): void;
   /** Receives the society's canonical events as they happen (Society Watch's board). */
   attachSocietyStreamSink(sink: (event: SocietyTreeStreamEvent) => void): void;
   attachMemberToolResultSink(sink: (event: SocietyMemberToolEvent) => void): void;
@@ -197,6 +198,7 @@ export interface ChatDelegateSocietyWiring {
   hasMoneyLimit(): boolean;
   memberBinding(): DelegateSocietyMemberBinding | undefined;
   societyTreeSink(): ((tree: SocietyTree) => void) | undefined;
+  societyTreeDue(): (() => boolean) | undefined;
   societyStreamSink(): ((event: SocietyTreeStreamEvent) => void) | undefined;
   memberToolResultSink(): ((event: SocietyMemberToolEvent) => void) | undefined;
   teamWatchSink(): TeamWatch | undefined;
@@ -207,6 +209,7 @@ export interface ChatDelegateSocietyWiring {
 export function createDelegateSocietyWiring(): ChatDelegateSocietyWiring {
   let binding: DelegateSocietyMemberBinding | (() => DelegateSocietyMemberBinding | undefined) | undefined;
   let treeSink: ((tree: SocietyTree) => void) | undefined;
+  let treeDue: (() => boolean) | undefined;
   let streamSink: ((event: SocietyTreeStreamEvent) => void) | undefined;
   let toolResultSink: ((event: SocietyMemberToolEvent) => void) | undefined;
   let teamWatchSink: TeamWatch | undefined;
@@ -215,7 +218,7 @@ export function createDelegateSocietyWiring(): ChatDelegateSocietyWiring {
   let moneyLimit: (() => boolean) | undefined;
   return {
     attachMemberBinding(next) { binding = next; },
-    attachSocietyTreeSink(next) { treeSink = next; },
+    attachSocietyTreeSink(next, due) { treeSink = next; treeDue = due; },
     attachSocietyStreamSink(next) { streamSink = next; },
     attachMemberToolResultSink(next) { toolResultSink = next; },
     attachTeamWatchSink(next) { teamWatchSink = next; },
@@ -225,6 +228,7 @@ export function createDelegateSocietyWiring(): ChatDelegateSocietyWiring {
     hasMoneyLimit: () => moneyLimit?.() === true,
     memberBinding: () => (typeof binding === "function" ? binding() : binding),
     societyTreeSink: () => treeSink,
+    societyTreeDue: () => treeDue,
     societyStreamSink: () => streamSink,
     memberToolResultSink: () => toolResultSink,
     teamWatchSink: () => teamWatchSink,
@@ -261,8 +265,13 @@ function metaString(metadata: Record<string, JsonValue> | undefined, key: string
   return typeof value === "string" ? value : undefined;
 }
 
-function createSocietyEventBridge(rootTitle: string, sink: (tree: SocietyTree) => void): SocietyEventBridge {
-  let tree = EMPTY_SOCIETY_TREE;
+function createSocietyEventBridge(
+  rootTitle: string,
+  sink: (tree: SocietyTree) => void,
+  due: () => boolean = () => true,
+): SocietyEventBridge {
+  const fold = createSocietyTreeFold();
+  let over = false;
   let rootId: string | undefined;
   const seen = new Set<string>();
   // memberId:subtaskId → nodeId, so a member tool result (which carries no nodeId) lands on the row
@@ -270,8 +279,10 @@ function createSocietyEventBridge(rootTitle: string, sink: (tree: SocietyTree) =
   const nodeBySubtask = new Map<string, string>();
 
   const emit = (event: SocietyEvent): void => {
-    tree = foldSocietyEvent(tree, event);
-    sink(tree);
+    fold.apply(event);
+    over ||= event.kind === "final";
+    // A copy of all helpers for each step of each of them made a team of a thousand slower the longer it worked.
+    if (over || due()) sink(fold.snapshot());
   };
 
   const ensureNode = (nodeId: string, opts: { parentId?: string; title?: string; at?: number } = {}): void => {
@@ -439,7 +450,7 @@ export function createCooperativeDelegateSocietyTool(
       const rootTitle = typeof rawTask === "string" && rawTask.trim().length > 0
         ? rawTask.trim().slice(0, 80)
         : "delegated task";
-      const bridge = sink !== undefined ? createSocietyEventBridge(rootTitle, sink) : undefined;
+      const bridge = sink !== undefined ? createSocietyEventBridge(rootTitle, sink, wiring?.societyTreeDue()) : undefined;
       const streamSink = wiring?.societyStreamSink();
       const toolResultSink = wiring?.memberToolResultSink();
       const watch = wiring?.teamWatchSink();
@@ -461,6 +472,7 @@ export function createCooperativeDelegateSocietyTool(
       const termination = timeForParts(options.termination, Math.max(Math.ceil(parts / width), longestWait(input)));
       const helperLimitMs = termination?.perSubtaskMs, teamLimitMs = termination?.maxWallClockMs;
       const tellParts = partsTeller(watch, input); const teamOver = announceTeam(watch, { kind: "forming", at: Date.now(), talk: true, ...(helperLimitMs !== undefined ? { helperLimitMs } : {}), ...(teamLimitMs !== undefined ? { teamLimitMs } : {}) });
+      const starts = createTeamStarts();
       const binding = wiring?.memberBinding(); const level = delegationLevel.getStore() ?? 0;
       const helpers: CreateToolCapableSocietyMemberRunnerOptions | undefined = binding === undefined
         ? undefined
@@ -474,7 +486,7 @@ export function createCooperativeDelegateSocietyTool(
             ...(binding.toolCallBudget !== undefined
               ? { toolCallBudget: delegatedToolCallBudget(binding.toolCallBudget)! }
               : {}),
-            ...(watch !== undefined ? { watch } : {}),
+            ...(watch !== undefined ? { watch } : {}), onAsks: (part) => starts.ready(part),
             onToolResult: (event) => {
               bridge?.onMemberToolResult(event);
               toolResultSink?.(event);
@@ -505,8 +517,15 @@ export function createCooperativeDelegateSocietyTool(
           ? {
               beforeNode: laneHooks.beforeNode,
               afterNode: laneHooks.afterNode,
-              beforeMemberTask: laneHooks.beforeMemberTask,
-              afterMemberTask: laneHooks.afterMemberTask,
+              // Core waits here before a member begins and before its time is counted.
+              beforeMemberTask: async (task) => {
+                if (runner !== undefined) await starts.begin(task.subtaskId, turnSignal);
+                laneHooks.beforeMemberTask(task);
+              },
+              afterMemberTask: (task) => {
+                starts.ready(task.subtaskId);
+                laneHooks.afterMemberTask(task);
+              },
             }
           : {}),
       });
@@ -574,4 +593,5 @@ import { createSocietyRunLimiter } from "@omega/core";
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { withSocietyModelRetry } from "../society/society-model-retry.js";
 import { STARTS_AGENTS } from "./tool-surface.js";
+import { createTeamStarts } from "../society/team-starts.js";
 import { announceTeam, tellTasks, type TeamWatch } from "../society/member-watch.js";

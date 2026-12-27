@@ -400,7 +400,8 @@ The update-only resume envelope is
 `as_node` is optional, but Studio always supplies a mapped root `checkpoint_id`:
 without a selector, an update at a dynamic interrupt could instead be a native
 Command that runs nodes. Native validation/refusal precedes writes. Successful
-edits emit `checkpoint {checkpointId,next}` and `final {output}` (the edited
+edits emit `checkpoint {checkpointId,next}` (with `messages {count,newest}`, the number
+of messages in its state and the newest one's id, when it has any) and `final {output}` (the edited
 values), with no node/update frame. A committed edit can survive a missing frame
 or final persistence failure; Studio must reconcile native root history before
 an implicit edit and must never replay an interrupted state mutation as Continue.

@@ -155,12 +155,27 @@ interface Stats {
   unknownUsage: boolean;
 }
 
-/** The cost-relevant part of StudioRunTotals (packages/studio-protocol/src/run-totals.ts), or undefined when the answer is not one. */
-export function readTotals(answer: unknown, id: string): { usd: bigint | null; tokensIn: number; tokensOut: number; wallMs: number; incomplete: boolean; unpriced: Unpriced[]; unknownUsage: boolean } | undefined {
+interface ReadUsage { usd: bigint | null; tokensIn: number; tokensOut: number; incomplete: boolean; unpriced: Unpriced[]; unknownUsage: boolean }
+/**
+ * The cost-relevant part of StudioRunTotals (packages/studio-protocol/src/run-totals.ts), or undefined when the answer is not one. What the agents
+ * that the run asked used in runs of their own (`asked`) is counted with it: no other row of the list has it.
+ */
+export function readTotals(answer: unknown, id: string): ReadUsage & { wallMs: number } | undefined {
   if (!(boundedJson(answer) && object(answer) && field(answer, "runId") === id)) return undefined;
-  const tokens = field(answer, "tokens"), cost = field(answer, "cost"), usd = field(cost, "usd"), unpriced = field(cost, "unpriced"), wall = field(answer, "wallMs");
+  const wall = field(answer, "wallMs"), own = readUsage(answer), others = field(answer, "asked");
+  if (own === undefined || !finite(wall)) return undefined;
+  if (others === undefined) return { ...own, wallMs: wall };
+  const asked = readUsage(others);
+  return asked === undefined ? undefined : {
+    usd: own.usd === null ? asked.usd : own.usd + (asked.usd ?? 0n), tokensIn: own.tokensIn + asked.tokensIn, tokensOut: own.tokensOut + asked.tokensOut, wallMs: wall,
+    incomplete: own.incomplete || asked.incomplete, unpriced: addUnpriced([own.unpriced, asked.unpriced]),     // A cost that one of the two has is a lower bound, not an unknown one.
+    unknownUsage: (own.unknownUsage || asked.unknownUsage) && [own, asked].every((part) => part.unknownUsage || part.usd === null)
+  };
+}
+function readUsage(answer: unknown): ReadUsage | undefined {
+  const tokens = field(answer, "tokens"), cost = field(answer, "cost"), usd = field(cost, "usd"), unpriced = field(cost, "unpriced");
   const input = field(tokens, "input"), output = field(tokens, "output"), reasoning = field(tokens, "reasoning");
-  if (!(count(input) && count(output) && count(reasoning) && finite(wall) && (usd === null || finite(usd)) && Array.isArray(unpriced))) return undefined;
+  if (!(count(input) && count(output) && count(reasoning) && (usd === null || finite(usd)) && Array.isArray(unpriced))) return undefined;
   // Thinking tokens are generated and billed at the output rate, so they count as output here. `usd` covers the priced
   // calls only; any unpriced call (no price, or no token counts) makes the run's cost a lower bound. A run that made no
   // call has usd null and nothing unpriced: it cost nothing.
@@ -170,7 +185,7 @@ export function readTotals(answer: unknown, id: string): { usd: bigint | null; t
   // Missing counts change the display, but all calls can have a recorded cost, e.g. models with no provider bill.
   const fullyPriced = usd !== null && count(pricedCalls) && pricedCalls === modelCalls;
   return { usd: usd === null ? null : pico(usd), tokensIn: input, tokensOut: output + reasoning,
-    wallMs: wall, incomplete: unpriced.length > 0 || (unknownUsage && !fullyPriced), unpriced: unpricedOf(unpriced), unknownUsage };
+    incomplete: unpriced.length > 0 || (unknownUsage && !fullyPriced), unpriced: unpricedOf(unpriced), unknownUsage };
 }
 
 /** Nearest-rank percentile of an ascending list. */

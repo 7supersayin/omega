@@ -77,7 +77,7 @@ async function chat(folder?: string, session: readonly string[] = []) {
   };
   const remove = async () => {
     controller.dispatchSlash!("/delete confirm");
-    await until(() => expect(said.join("\n")).toContain("Deleted the stored transcript"));
+    await until(() => expect(said.join("\n")).toContain("This chat is deleted"));
     said.length = 0;
   };
   const leave = async () => {

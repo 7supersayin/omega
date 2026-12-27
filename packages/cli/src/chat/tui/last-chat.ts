@@ -1,6 +1,9 @@
 import { chatsLeftHere } from "../chat-before.js";
 import type { ChatSessionSummary } from "../session-controls.js";
+import { redactSensitiveText } from "../local-diagnostics.js";
 import { plainNameText } from "../terminal-text-sanitizer.js";
+import { withoutPrivateWords } from "./private-words.js";
+import { CHATS_AT_START, type ChatsInCard, sizeSaid, whenSaid } from "./last-chats-card.js";
 import { fit } from "./step-words.js";
 import { deriveTaskHeading, ownWordsOf, TASK_HEADING_MAX_CHARS } from "./terminal-title.js";
 
@@ -42,19 +45,58 @@ export function lastChatOf(
   return undefined;
 }
 
+/** The newest of them for the card of the first screen, and how many there are. */
+export function chatsForCard(
+  chats: readonly ChatSessionSummary[],
+  openNow: ReadonlySet<string>,
+  now: Date = new Date(),
+): ChatsInCard | undefined {
+  const left = chatsLeftHere(chats, openNow);
+  if (left.length === 0) return undefined;
+  return {
+    total: left.length,
+    chats: left.slice(0, CHATS_AT_START).map((chat) => ({
+      ...named(chat),
+      size: sizeSaid(chat),
+      when: whenSaid(chat.updatedAt ?? chat.createdAt, now),
+    })),
+  };
+}
+
 /** The chat that was just opened, when its last message was left in the middle. */
 export function leftInTheMiddle(chats: readonly ChatSessionSummary[], id: string): LastChat | undefined {
   const chat = chats.find((one) => one.id === id && one.wasCutOff === true);
   return chat === undefined ? undefined : named(chat);
 }
 
+/**
+ * The words of a message as somebody wrote them, with its question mark and its commas, when they fit and are the same words as in the
+ * title of the window. Else that title: it leaves out what is long, secret or private.
+ */
+function nameOf(message: string): string | undefined {
+  const heading = deriveTaskHeading(message);
+  const written = plainNameText(message)
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(/^(?:[-*•>]|#+) /u, "")
+    .replace(/(?<![.。])[.,;:]$/u, "");
+  const isWhole =
+    heading !== undefined &&
+    Array.from(written).length <= TASK_HEADING_MAX_CHARS &&
+    bare(written) === bare(heading) &&
+    withoutPrivateWords(written) === written &&
+    redactSensitiveText(written) === written;
+  return isWhole ? written : heading;
+}
+const bare = (text: string): string => text.replace(/[^\p{L}\p{M}\p{N}]/gu, "");
+
 function named(chat: ChatSessionSummary): LastChat {
   const given = plainNameText(chat.title ?? "").replace(/\s+/gu, " ").trim();
-  const last = deriveTaskHeading(chat.lastMessage ?? "");
+  const last = nameOf(chat.lastMessage ?? "");
   const wasCutOff = chat.wasCutOff === true;
   const isNamed = given !== "" && given !== "?" && !(wasCutOff && last !== undefined);
   const first = chat.firstMessage ?? "";
-  const name = isNamed ? fit(given, TASK_HEADING_MAX_CHARS) : (last ?? deriveTaskHeading(first) ?? plainNameText(ownWordsOf(first) ?? "").trim());
+  const name = isNamed ? fit(given, TASK_HEADING_MAX_CHARS) : (last ?? nameOf(first) ?? plainNameText(ownWordsOf(first) ?? "").trim());
   return { id: chat.id, name, wasCutOff };
 }
 

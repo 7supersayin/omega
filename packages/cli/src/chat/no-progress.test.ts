@@ -3,7 +3,6 @@ import {
   createNoProgressWatch,
   HELPER_STEPS_WITHOUT_NEWS,
   noProgressQuestion,
-  noProgressReceipt,
   noProgressStop,
   STEPS_WITHOUT_NEWS,
 } from "./no-progress.js";
@@ -46,7 +45,7 @@ describe("a run that goes round in a circle", () => {
     for (let step = 0; step < 34; step += 1) watch.record(...read("a"));
     expect(watch.stopped()).toBe(true);
     expect(watch.record(...read("something new"))).toBe(true);
-    expect(noProgressReceipt(watch.inARow())).toContain("The last 32 steps brought nothing new");
+    expect(watch.inARow()).toBe(32);
   });
 
   it("tells the model once to end with a last answer", () => {
@@ -253,7 +252,7 @@ describe("new steps that find nothing", () => {
     const { asked, stopped, watch } = asks(200, step);
     expect({ asked, stopped }).toEqual({ asked: [50], stopped: 66 });
     expect(watch.foundNothing()).toBe(true);
-    expect(noProgressReceipt(watch.inARow())).toContain("The last 66 steps brought nothing new");
+    expect(watch.inARow()).toBe(66);
   });
 
   it("lets a model go on that says what it looks for, and asks it more and more seldom", () => {

@@ -20,11 +20,13 @@ import { notedChatFolders, registerLiveSession } from "./live-sessions.js";
 import {
   flagThatHoldsBack,
   folderInWords,
+  foldersNotLookedInto,
   openChatInItsFolder,
   otherFolderArgs,
   otherFolderChats,
   shortFolderNames,
   stricterLevel,
+  whyNotFromHere,
 } from "./other-folder-chats.js";
 import {
   createForkedSession,
@@ -144,6 +146,39 @@ describe("the chats of other folders", () => {
     ]);
     // Looking writes, moves and makes nothing in them.
     expect([shop, blog, secret].map(everything)).toEqual(before);
+  });
+
+  it("names the folders with a no in which a chat was started, and looks into none of them", async () => {
+    const [secret, other, here] = [folder("work/secret"), folder("never-a-chat"), folder("new")];
+    const missing = () => foldersNotLookedInto({ workspaceRoot: here, env });
+    await save(secret, "what is this");
+    trust(other, "reduced");
+    started(here);
+    trust(here, "reduced");
+    expect(missing()).toBeUndefined();
+    started(secret);
+    expect(missing()).toBeUndefined(); // nobody answered for it: it stands in the list
+    trust(secret, "reduced");
+    const before = everything(secret);
+    expect(await listed(here)).toEqual([]);
+    expect(missing()).toBe(
+      "Not looked into: secret, because you have not trusted it. Start omega there to see its chats.",
+    );
+    expect(everything(secret)).toEqual(before);
+    for (const name of ["blog", "api"]) {
+      started(folder(name));
+      trust(folder(name), "reduced");
+      utimesSync(path.join(base, "home"), new Date(), new Date());
+    }
+    expect(missing()).toMatch(
+      /^Not looked into: \w+, \w+ and 1 more, because you have not trusted them\. Start omega there to see their chats\.$/u,
+    );
+    trust(secret, "trusted");
+    trust(folder("api"), "trusted");
+    expect(missing()).toContain("Not looked into: blog, because");
+    // One store for every folder: the list of this one has them all.
+    vi.stubEnv("OMEGA_CHAT_STATE_DIR", base);
+    expect(missing()).toBeUndefined();
   });
 
   it("passes over a folder that is gone, broken or empty, and a chat whose file is gone", async () => {
@@ -336,7 +371,16 @@ describe("opening a chat of another folder", () => {
     expect(await open({ id, folder: shop })).toBe(
       "That chat is open in another window. This chat stays open.",
     );
+    // The list knows it before anybody is asked, and for that chat only.
+    const why = (chat: string, ...launchArgs: readonly string[]) =>
+      whyNotFromHere({ chat: { id: chat, folder: shop }, launchArgs, io: {}, env });
+    expect(why(id)).toBe("That chat is open in another window. This chat stays open.");
+    expect(why("chat-of-another-name")).toBeUndefined();
+    expect(why("chat-of-another-name", "--max-budget-usd", "5")).toContain(
+      "This chat was started with --max-budget-usd, and that does not go along.",
+    );
     live.close();
+    expect(why(id)).toBeUndefined();
     trust(shop, "reduced");
     expect(await open({ id, folder: shop })).toBe(
       "~/shop cannot be opened any more. This chat stays open.",

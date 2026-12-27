@@ -3,7 +3,14 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { JsonValue, Message, ModelProvider, ModelRequest } from "@omega/core";
+import type {
+  AgentSpec,
+  InMemoryDurableRunStore,
+  JsonValue,
+  Message,
+  ModelProvider,
+  ModelRequest,
+} from "@omega/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { canStillRun, thisProcess } from "./lane-checkout-marks.js";
 import {
@@ -13,6 +20,9 @@ import {
   settle,
 } from "./lane-runtime-fixture.test-helper.js";
 import { registerLiveSession } from "./live-sessions.js";
+import { removeItsTasks } from "./deleted-saved-chat.js";
+import { resolveSessionRecord } from "./session-controls.js";
+import { ChatSessionStoreV2 } from "./session-store-v2.js";
 import { helpersForModel } from "./words-of-chats.js";
 
 const HISTORY: readonly Message[] = [
@@ -166,6 +176,49 @@ describe("a task whose window was killed", () => {
       rmSync(home, { recursive: true, force: true });
     }
   });
+});
+
+it("a finished task goes with its chat, and an open window that has it does not save it again", async () => {
+  const root = mkdtempSync(path.join(tmpdir(), "omega-task-of-deleted-"));
+  try {
+    const sessionStore = new ChatSessionStoreV2(path.join(root, "chat-sessions.json"), {
+      notify: () => undefined,
+    });
+    const agent = { id: "omega-chat", name: "Omega", instructions: "", tools: [] };
+    const spec = agent as unknown as AgentSpec;
+    const sessionRecord = await resolveSessionRecord(sessionStore, spec, "lane-session", "p");
+    const saved = async () => JSON.stringify(await sessionStore.get(sessionRecord.id));
+    const { runtime } = await createLaneFixture({
+      provider: new ScriptedProvider([reply("The quokka is well."), reply("All is well.")]),
+      history: HISTORY,
+      sessionStore: sessionStore as unknown as InMemoryDurableRunStore, // the runtime needs no more of it
+      sessionRecord,
+    });
+    const run = async (task: string): Promise<void> => {
+      await runtime.startBackgroundTaskFromTool({ agentId: "researcher", task });
+      await settle(runtime);
+    };
+    await run("look for the quokka");
+    expect(await saved()).toMatch(/look for the quokka[^]*The quokka is well/u);
+
+    const deletedAt = new Date().toISOString();
+    const went = await removeItsTasks(
+      new ChatSessionStoreV2(path.join(root, "chat-sessions.json"), { notify: () => undefined }),
+      (await sessionStore.get(sessionRecord.id))!,
+      "lane-session",
+      deletedAt,
+    );
+    expect(went).toMatchObject([{ id: "bg-1", task: "look for the quokka" }]);
+    expect(await saved()).not.toContain("quokka");
+    await run("look again"); // in the chat that goes on after its deletion
+    expect(await saved()).toContain("look again");
+    expect(await saved()).not.toContain("quokka");
+    expect(runtime.tasks.map(({ task }) => task)).toEqual(["look again"]);
+    await runtime.shutdown();
+    expect(await saved()).not.toContain("quokka");
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  }
 });
 
 describe("a deletion stops them", () => {

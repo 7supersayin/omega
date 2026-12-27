@@ -1,8 +1,11 @@
+import { findChatHardBudgetExceededError } from "../hard-budget.js";
 import { withoutSecretsOnCard, withoutShownSecrets, type PathsAre } from "../shown-secrets.js";
 import { credentialValueMustBeHidden, isCredentialKeyName } from "../credential-value.js";
-import { countAddedRedactionSpans, hasHiddenApprovalText, sanitizeExternalTerminalText, stringifyTerminalSafeJson } from "../terminal-text-sanitizer.js";
+import { hidesAPart } from "../card-part-hidden.js";
+import { countAddedRedactionSpans, hasHiddenApprovalText, sanitizeExternalTerminalText, partHiddenFirst, stringifyTerminalSafeJson, withPartHiddenNote } from "../terminal-text-sanitizer.js";
 import { currentHeldSecretValues, currentHeldStoreSecretValues } from "../../connect/known-secret-values.js";
 import { sanitizeApprovalText } from "../approval-visible-text.js";
+import { SHELL_TOOL } from "./red-green-shell.js";
 import type { TuiApprovalRequest, TuiEventHandlers, TuiMessage, TuiThinking, TuiTool } from "./types.js";
 
 /**
@@ -18,7 +21,8 @@ const TUI_ERROR_CAUSE_MAX_CHARS = 240;
  * apart: one redaction, one truncation rule, two sinks.
  */
 export function safeTuiErrorDetail(error: unknown, maxChars = TUI_ERROR_CAUSE_MAX_CHARS, paths: PathsAre = "shown"): string {
-  const raw = error instanceof Error
+  const atLimit = findChatHardBudgetExceededError(error); // its message is a sentence for the person
+  const raw = atLimit !== undefined ? atLimit.message : error instanceof Error
     ? `${error.name}: ${error.message.trim().length > 0 ? error.message : "no message"}`
     : `UnknownError: ${String(error)}`;
   return safeTuiDetailText(raw, maxChars, paths);
@@ -33,7 +37,14 @@ export function safeTuiErrorDetail(error: unknown, maxChars = TUI_ERROR_CAUSE_MA
  * {@link safeTuiErrorDetail} keeps its own contract unchanged: it labels a thrown value, always.
  */
 export function safeTuiDetailText(text: string, maxChars = TUI_ERROR_CAUSE_MAX_CHARS, paths: PathsAre = "shown"): string {
-  const detail = safeTuiTextDetailed(text, true, paths).text.replace(/\s+/g, " ").trim();
+  return inOneLine(safeTuiTextDetailed(text, true, paths).text, maxChars);
+}
+
+/** {@link safeTuiDetailText} for the command of a step. */
+export const safeTuiCommandLine = (command: string, maxChars: number): string => inOneLine(partHiddenFirst(safeTuiCommand(command)), maxChars);
+
+function inOneLine(text: string, maxChars: number): string {
+  const detail = text.replace(/\s+/g, " ").trim();
   if (detail.length === 0) return "no cause reported";
   if (detail.length <= maxChars) return detail;
   // The ellipsis counts against `maxChars` too — a caller sizing a box asked about the TOTAL that
@@ -265,6 +276,16 @@ export function safeTuiText(value: string): string {
   return safeTuiTextDetailed(value).text;
 }
 
+/**
+ * The command of a step as a person reads it: what stands behind a secret in quotes stays, as on the card that asks for it.
+ * Where more than a secret is hidden, a note at its end says so.
+ */
+export function safeTuiCommand(command: string): string {
+  const text = sanitizeExternalTerminalText(command);
+  const shown = maskHeldSecretValues(withoutShownSecrets(text, "shown", true), liveMaskedSecretValues());
+  return hidesAPart(text, shown) ? withPartHiddenNote(shown) : shown;
+}
+
 /** {@link safeTuiText} for what leaves this screen, for a log, a report or another computer: paths are masked as well. */
 export const safeReportText = (value: string): string => safeTuiTextDetailed(value, true, "masked").text;
 
@@ -273,10 +294,11 @@ function safeMessage(message: TuiMessage): TuiMessage {
 }
 
 function safeTool(tool: TuiTool): TuiTool {
+  const called = SHELL_TOOL.test(tool.name) ? safeTuiCommand : safeTuiText;
   return {
     ...tool,
-    ...(tool.detail !== undefined ? { detail: safeTuiText(tool.detail) } : {}),
-    ...(tool.whole !== undefined ? { whole: safeTuiText(tool.whole) } : {}),
+    ...(tool.detail !== undefined ? { detail: called(tool.detail) } : {}),
+    ...(tool.whole !== undefined ? { whole: called(tool.whole) } : {}),
     ...(tool.output !== undefined ? { output: safeTuiText(tool.output) } : {}),
     ...(tool.executionTarget !== undefined ? { executionTarget: safeTuiText(tool.executionTarget) } : {}),
     // `raw` is already sanitized at the preview seam and is valid JSON, where safeTuiText is idempotent.
@@ -310,12 +332,17 @@ function safeApproval(request: TuiApprovalRequest): TuiApprovalRequest {
     (executionTarget?.maskedSpans ?? 0) +
     (standing ?? []).reduce((sum, line) => sum + line.maskedSpans, 0);
   const totalMaskedSpans = Math.max(request.maskedSpanCount ?? 0, maskedSpans);
+  const hidesPart =
+    hidesAPart(sanitizeApprovalText(request.command), command.text) ||
+    (request.detail !== undefined && request.kind !== "file_edit" && hidesAPart(sanitizeApprovalText(request.detail), detail?.text ?? "")) ||
+    (request.origin !== undefined && hidesAPart(sanitizeApprovalText(request.origin), origin?.text ?? ""));
   return {
     ...request,
     ...(hasHiddenApprovalText([request.command, request.origin, request.executionTarget, request.risk, request.factor, request.detail, request.kind, request.takeover?.loginUrl])
       || hasHiddenApprovalText(request.takeover?.loginUrl, true)
       ? { hasHiddenControlCharacters: true } : {}),
     ...(totalMaskedSpans > 0 ? { maskedSpanCount: totalMaskedSpans } : {}),
+    ...(hidesPart ? { hidesPart: true } : {}),
     command: command.text,
     risk: risk.text,
     ...(origin !== undefined ? { origin: origin.text } : {}),
@@ -469,7 +496,7 @@ export function createStreamTerminalSanitizer(): StreamTerminalSanitizer {
       const cut = Math.min(escCut, secretCut);
       const ready = combined.slice(0, cut);
       pending = combined.slice(cut);
-      return ready.length > 0 ? afterPause.rest(safeTuiText(ready)) : "";
+      return ready.length > 0 ? afterPause.rest(safePiece(ready)) : "";
     },
     pause(): string {
       // An escape sequence that has not arrived whole keeps waiting too.
@@ -479,7 +506,7 @@ export function createStreamTerminalSanitizer(): StreamTerminalSanitizer {
       if (pending.length === 0) return "";
       const tail = pending;
       pending = "";
-      const rest = afterPause.rest(safeTuiText(tail));
+      const rest = afterPause.rest(safePiece(tail));
       afterPause.forget();
       return rest;
     },
@@ -698,3 +725,17 @@ function safeTeamWatch(event: TeamWatchEvent): TeamWatchEvent {
   return step.kind === "step" ? step : { ...step, output: teamText(step.output) };
 }
 import type { TeamWatchEvent } from "../../society/member-watch.js";
+
+/**
+ * {@link safeTuiText} for a piece of an answer that is still being written: its layout stays. A piece can be a whole row of JSON, such as
+ * `[1, 2]`. Written anew as a JSON document it would stand there over several rows and without its line break. Only a row in which
+ * that way hides something is still written anew: read as plain text it can hide less.
+ */
+function safePiece(piece: string): string {
+  if (!/^\s*[[{]/u.test(piece)) return safeTuiText(piece);
+  const asDocument = safeTuiTextDetailed(piece);
+  const asText = redactVisibleTextWithCount(sanitizeExternalTerminalText(piece));
+  if (asDocument.maskedSpans === 0) return asText.text;
+  const before = piece.length - piece.trimStart().length;
+  return piece.slice(0, before) + asDocument.text + piece.slice(piece.trimEnd().length);
+}

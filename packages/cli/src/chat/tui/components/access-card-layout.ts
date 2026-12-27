@@ -13,12 +13,16 @@ export interface AccessCardInput {
   readonly short: string;
   /** The marked one. */
   readonly at: number;
+  /** Empty when there is none. */
   readonly title: string;
   /** The keys, or what the card has to say. */
   readonly footer: string;
   /** The footer says something that must be seen. */
   readonly says: boolean;
-  readonly columns: number;
+  /** The cells that a row of the card has for words. */
+  readonly width: number;
+  /** What the card would like to have in empty rows and edges, the most first. It gives them away before any word. */
+  readonly air?: readonly number[];
   /** Rows of the window; undefined where nobody knows them. */
   readonly rows: number | undefined;
   /** What the person was typing has a row under the card. */
@@ -29,6 +33,8 @@ export interface AccessCardInput {
 export interface AccessCardPlan {
   /** Every choice stands whole. Else only the marked one does, and each other one is cut to one row. */
   readonly whole: boolean;
+  /** One of the {@link AccessCardInput.air}, or none. */
+  readonly air: number;
   readonly title: boolean;
   readonly footer: boolean;
   /** The choices that have a row, by their place in the list. */
@@ -46,17 +52,20 @@ export interface AccessCardPlan {
  * marked one always stands whole, because its end says who pays.
  */
 export function planAccessCard(input: AccessCardInput): AccessCardPlan {
-  const { texts, short, at, title, footer, says, columns, rows, draft } = input;
-  const width = Math.max(1, columns - 2);
+  const { texts, short, at, title, footer, says, width, air = [], rows, draft } = input;
   const height = (text: string): number => wrapApprovalPaint(text, width).length;
   const everything = texts.map((_, index) => index);
   const room =
     rows === undefined ? Number.POSITIVE_INFINITY : Math.max(1, rows - BELOW - (draft ? 1 : 0));
-  const needed = [title, ...texts, footer].reduce((sum, text) => sum + height(text), 0);
+  const needed = [...(title === "" ? [] : [title]), ...texts, footer].reduce(
+    (sum, text) => sum + height(text),
+    0,
+  );
   const long = texts[at] ?? "";
   if (needed <= room)
     return {
       whole: true,
+      air: air.find((empty) => needed + empty <= room) ?? 0,
       title: true,
       footer: true,
       shown: everything,
@@ -71,6 +80,7 @@ export function planAccessCard(input: AccessCardInput): AccessCardPlan {
   if (free < 0)
     return {
       whole: false,
+      air: 0,
       title: false,
       footer: room > 1,
       shown: [at],
@@ -85,6 +95,7 @@ export function planAccessCard(input: AccessCardInput): AccessCardPlan {
     const keys = !says && left > 0;
     return {
       whole: false,
+      air: 0,
       title: left - (keys ? 1 : 0) > 0,
       footer: says || keys,
       shown: everything,
@@ -99,6 +110,7 @@ export function planAccessCard(input: AccessCardInput): AccessCardPlan {
     .slice(0, Math.max(0, free - 1)); // one row counts the others
   return {
     whole: false,
+    air: 0,
     title: false,
     footer: says,
     shown: [...near, at].sort((left, right) => left - right),

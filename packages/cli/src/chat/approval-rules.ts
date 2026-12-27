@@ -200,9 +200,9 @@ export function loadApprovalRules(workspaceRoot: string, env: NodeJS.ProcessEnv 
   const file = approvalRulesPath(workspaceRoot);
   let raw: string;
   try {
-    raw = readFileSync(file, "utf8");
-  } catch {
-    return { rules: [], chainOk: true };
+    raw = readPlainFileSync(file).toString("utf8");
+  } catch (error) {
+    return { rules: [], chainOk: !(error instanceof PlainFileError) };
   }
   let parsed: unknown;
   try {
@@ -520,7 +520,7 @@ import { regExpTest } from "../own-fields.js";
 import { earlierReleaseEnd, unchangedSinceEarlierRelease } from "../first-start.js";
 import { gitMayTrack, linkedFile, type LinkHold } from "../project-data-gate.js";
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { replaceFileOnDiskSync } from "../replace-file.js";
+import { PlainFileError, readPlainFileSync } from "../plain-file.js"; import { replaceFileOnDiskSync } from "../replace-file.js";
 import { accessSync, constants } from "node:fs";
 import { withFileLock } from "./directory-trust-lock.js";
 import { printableLine } from "./terminal-text-sanitizer.js";

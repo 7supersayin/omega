@@ -61,15 +61,15 @@ describe("/diff in the chat", () => {
   it("opens a larger one over the chat; a question of Omega goes first, and one row stays", async () => {
     const { shown, frame, stdin, fire } = await chat(diffOf(80));
     expect(shown).toEqual([true]);
-    await vi.waitFor(() => expect(frame()).toMatch(/ 1 to \d+ of 81/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/ 1 to \d+ of 80/u));
     fire((h) => h.onApproval({ id: "a1", command: "npm test", risk: "medium" }));
     await vi.waitFor(() => expect(frame()).toContain("npm test"));
-    expect(frame()).not.toContain(" of 81");
+    expect(frame()).not.toContain(" of 80");
     fire((h) => h.onApprovalResolved?.("a1"));
-    await vi.waitFor(() => expect(frame()).toMatch(/ 1 to \d+ of 81/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/ 1 to \d+ of 80/u));
     stdin.write("\u001b");
-    await vi.waitFor(() => expect(frame()).not.toContain(" of 81"));
-    expect(frame()).toContain("1 file changed, +80 −0 · working tree");
+    await vi.waitFor(() => expect(frame()).not.toContain(" of 80"));
+    expect(frame()).toContain("1 file changed since the last commit, +80");
     expect(frame()).toContain("What should we do?");
   });
 });

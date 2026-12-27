@@ -15,7 +15,7 @@ import {
 } from "../chat-plan.js";
 import type { ChatPlan } from "../chat-plan.js";
 import type { ChatSlashCommand } from "../chat-slash-registry.js";
-import { adoptChatPlanFile, loadChatPlanFile, openChatPlanInEditor, saveChatPlanFile, type ChatPlanAdoptionResult, type ChatPlanEditorOutcome } from "./plan-file.js";
+import { adoptChatPlanFile, loadChatPlanFile, openChatPlanInEditor, saveChatPlanFile, type ChatPlanAdoptionResult, type ChatPlanEditorOutcome } from "./plan-file.js"; import type { ChatPlanUser } from "./plan-user.js";
 import type { ChatCommandIo } from "./types.js";
 import { contentToText, writeOut } from "./utils.js";
 import { withTurnOrigin } from "./transcript-turns.js";
@@ -42,6 +42,8 @@ export interface PlanSlashCommandInput {
   /** the live session id and the workspace; with both, every drafted plan is saved as a Markdown file (plan-file.ts). */
   readonly getSessionId?: () => string;
   readonly workspaceRoot?: string;
+  /** The chat's user, and where its chats are saved: the plan is that user's file. */
+  readonly planUser?: ChatPlanUser;
   /** The environment the editor command is read from (`$VISUAL`, `$EDITOR`). */
   readonly env?: NodeJS.ProcessEnv;
   /** `/plan edit` opens `$EDITOR` only at a terminal the editor can take over (line mode). */
@@ -107,7 +109,7 @@ export async function runPlanCommand(
   let planText: string;
   try {
     const planRun = await input.runModel(workflowAwarePlanPrompt(goal, workflow), input.getHistory());
-    planText = contentToText(planRun.content);
+    const circle = notFinished(planRun); if (circle !== undefined) throw new Error(`${circle} Nothing was run.`); planText = contentToText(planRun.content);
   } catch (error) {
     const detail = (error instanceof Error ? error.message : String(error)).slice(0, 160);
     writeOut(
@@ -136,7 +138,7 @@ export async function runPlanCommand(
   }
 
   const planFile = input.getSessionId !== undefined && input.workspaceRoot !== undefined
-    ? await saveChatPlanFile(plan, input.getSessionId(), input.workspaceRoot)
+    ? await saveChatPlanFile(plan, input.getSessionId(), input.workspaceRoot, input.planUser)
     : undefined;
   if (planFile !== undefined) await input.refreshPlanContext?.();
   if (planJson) {
@@ -179,7 +181,7 @@ async function executeReviewedPlan(
   workflow: ChatWorkflowCockpitSummary | undefined,
   options: { readonly retryStepIds?: readonly number[] } = {}
 ): Promise<void> {
-  const runPlanStep = async (step: ChatPlanStep): Promise<ChatPlanStepRun | ChatPlanStepRunOutput> => {
+  let stepStopped = false; const runPlanStep = async (step: ChatPlanStep): Promise<ChatPlanStepRun | ChatPlanStepRunOutput> => {
     const stepInput = [
       "Execute ONLY this step of the plan, then stop:",
       `Step ${step.id}: ${step.title}`,
@@ -189,14 +191,14 @@ async function executeReviewedPlan(
       "Do exactly this step and report what you did in one line. Do not start later steps."
     ].join("\n");
     const stepRun = await input.runModel(stepInput, input.getHistory());
-    const text = contentToText(stepRun.content).trim();
+    const text = answerOf(stepRun).trim(), circle = notFinished(stepRun), said = [circle, text.split("\n")[0]].filter((part, at, all) => part && all.indexOf(part) === at).join(" ").slice(0, circle === undefined ? 200 : 400);
     const history = input.getHistory();
     (input.appendHistory ?? ((...messages: Message[]) => history.push(...messages)))(
       withTurnOrigin({ role: "user", content: `[plan step ${step.id}] ${step.title}` }),
       { role: "assistant", content: text }
     );
     const toolResults: RunOutput["toolResults"] = Array.isArray(stepRun.toolResults) ? stepRun.toolResults : [];
-    // An operator denial of an action inside the step stops the plan, whatever else the turn did.
+    // An operator denial of an action inside the step stops the plan, whatever else the turn did. A tool may word its own error like a refusal, so in a turn that went round in a circle those words count only on a call that the approval gate rejected. The first ones are Omega's own.
     const toolDenied = toolResults.some((entry: unknown) => {
       if (entry === null || typeof entry !== "object") return false;
       const rec = entry as Record<string, unknown>;
@@ -206,11 +208,11 @@ async function executeReviewedPlan(
       const err = typeof rec["error"] === "string" ? rec["error"] : "";
       const content = typeof rec["content"] === "string" ? rec["content"] : "";
       const combined = `${err}\n${content}`;
-      return /\bDeclined:\s|operator chose deny|not confirmed|did not confirm/iu.test(combined);
+      return /operator chose deny/iu.test(combined) || ((circle === undefined || ownField(rec["content"] ?? {}, "approval") === "rejected") && /\bDeclined:\s|not confirmed|did not confirm/iu.test(combined));
     });
     if (toolDenied) {
-      return { status: "denied", detail: text.length > 0 ? text.split("\n")[0]!.slice(0, 200) : "denied by operator" };
-    }
+      return { status: "denied", detail: said || "denied by operator" };
+    } if (circle !== undefined) { stepStopped = true; return { status: "stopped", detail: said }; }
     return {
       detail: text.length > 0 ? text.split("\n")[0]!.slice(0, 200) : "(no reply)",
       toolCallsOk: toolResults.filter(planToolCallSucceeded).length,
@@ -229,7 +231,7 @@ async function executeReviewedPlan(
   };
   const execution = await executeChatPlan(plan, executorIo);
   if (input.getSessionId !== undefined && input.workspaceRoot !== undefined) {
-    await saveChatPlanFile({ ...plan, checkpoint: { aborted: execution.aborted, steps: execution.steps } }, input.getSessionId(), input.workspaceRoot);
+    await saveChatPlanFile({ ...plan, checkpoint: { aborted: execution.aborted, steps: execution.steps } }, input.getSessionId(), input.workspaceRoot, input.planUser);
   }
   await input.persistTranscript(input.getHistory());
   if (planJson) {
@@ -242,7 +244,7 @@ async function executeReviewedPlan(
       }
     })}\n`);
   } else {
-    writeOut(input.io, renderChatPlanReceipt(execution));
+    writeOut(input.io, renderChatPlanReceipt(execution)); if (stepStopped && input.getSessionId !== undefined && input.workspaceRoot !== undefined) writeOut(input.io, "  Next: /plan retry runs the stopped step again and goes on from there, /plan edit changes the plan first.\n");
     if (workflow !== undefined) {
       writeOut(input.io, planWorkflowLine(workflow));
     }
@@ -287,7 +289,7 @@ async function runSavedPlanCommand(
     const sourceSessionId = adoptSessionId?.trim() ?? "";
     const result = input.adoptPlan !== undefined
       ? await input.adoptPlan(sourceSessionId)
-      : await adoptChatPlanFile(sourceSessionId, sessionId, workspaceRoot);
+      : await adoptChatPlanFile(sourceSessionId, sessionId, workspaceRoot, input.planUser);
     if (result.ok) await input.refreshPlanContext?.();
     const human = result.ok
       ? `\n  Adopted the plan from session ${result.sourceSessionId}: ${result.file}\n`
@@ -302,7 +304,7 @@ async function runSavedPlanCommand(
   const report = (payload: Record<string, unknown>, human: string): void => {
     writeOut(input.io, planJson ? `${JSON.stringify({ planFile: { action: subcommand, ...payload } })}\n` : human);
   };
-  let loaded = loadChatPlanFile(sessionId, workspaceRoot);
+  let loaded = loadChatPlanFile(sessionId, workspaceRoot, input.planUser);
   if (!loaded.ok && loaded.missing) {
     report({ ok: false, file: loaded.file, reason: loaded.reason }, `\n  No saved plan: ${loaded.reason}.\n`);
     return;
@@ -320,7 +322,7 @@ async function runSavedPlanCommand(
       report({ ok: false, file: loaded.file, reason: opened.reason }, `\n  Could not open the plan in your editor: ${opened.reason}. The plan is unchanged: ${loaded.file}\n`);
       return;
     }
-    loaded = loadChatPlanFile(sessionId, workspaceRoot);
+    loaded = loadChatPlanFile(sessionId, workspaceRoot, input.planUser);
   }
   if (!loaded.ok) {
     report({ ok: false, file: loaded.file, reason: loaded.reason }, `\n  \u26a0 The plan file no longer reads as a plan (${loaded.reason}). Nothing was run. Fix it with /plan edit: ${loaded.file}\n`);
@@ -389,7 +391,7 @@ function formatPlanMissingArgumentError(line: string, parsed: ParsedPlanCommand)
   }
   return [
     "",
-    "  Command not run: /plan missing plan goal.",
+    "  Command not run: /plan needs a goal.",
     args.length > 0 ? `  Arguments: ${args}` : "  Arguments: none",
     `  Valid: ${valid.join(" | ")}`,
     `  Try: ${examples[0]}`,
@@ -436,3 +438,5 @@ function planToolCallSucceeded(result: RunOutput["toolResults"][number]): boolea
   if (Object.hasOwn(record, "exitCode") && typeof record["exitCode"] === "number" && record["exitCode"] !== 0) return false;
   return true;
 }
+import { answerOf, notFinished } from "./last-answer.js";
+import { ownField } from "../own-fields.js";

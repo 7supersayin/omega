@@ -99,7 +99,7 @@ lookup_order ok=false error=tool 'lookup_order' is not permitted for agent 'orde
 
 <details><summary>Source</summary>
 
-`packages/core/src/runtime.ts:7215-7224`.
+`packages/core/src/runtime.ts:7279-7288`.
 
 </details>
 
@@ -129,7 +129,7 @@ Example result and trace data. `data.name` is the registered tool name, not the 
 
 <details><summary>Source</summary>
 
-Transition fields: `packages/core/src/types.ts:2633-2638` and `packages/core/src/runtime.ts:4852-4862`. Direct result: `packages/core/src/tool-availability.ts:123-130`. Refusal traces: `packages/core/src/runtime.ts:7017-7033` and `packages/core/src/nested-tool-call.ts:182-193`.
+Transition fields: `packages/core/src/types.ts:2633-2638` and `packages/core/src/runtime.ts:4855-4865`. Direct result: `packages/core/src/tool-availability.ts:123-130`. Refusal traces: `packages/core/src/runtime.ts:7081-7097` and `packages/core/src/nested-tool-call.ts:184-195`.
 
 </details>
 
@@ -198,7 +198,7 @@ For outer ID `call_1`, a refused child's `data` can be `{"name":"notes_search","
 
 <details><summary>Source</summary>
 
-Child IDs and refusal trace: `packages/core/src/nested-tool-call.ts:169-193`.
+Child IDs and refusal trace: `packages/core/src/nested-tool-call.ts:171-195`.
 
 </details>
 
@@ -210,13 +210,13 @@ Launch `omega chat` in a terminal with full-screen mode enabled. In an affected 
 | --- | --- | --- |
 | `/mcp` and `/tools --mcp` | `MCP <name>: <state> — withheld tools: <names>. /mcp reconnect <name> retries the connection in full-screen chat.` Here `<state>` is `dead` or `restarting`. A startup bridge failure can instead show `unavailable` in `/mcp`. | For a user entry, [probe and reconnect](#probe-and-reconnect-an-mcp-server). For plugin or project entries, [check the configuration source](#mcp-probe-cannot-find-the-server). |
 | `/processes` | On a `dead` row, `breaker open — do not retry for <n>s` or `breaker cooldown elapsed — retry permitted`. | Cooldown expiry permits a retry; it does not reconnect the server. [Probe the server](#probe-and-reconnect-an-mcp-server) to find the connection problem before reconnecting. |
-| `/mcp reconnect <name>` | For an enabled user entry, the named retry clears that server's retry delay. On success look for `reconnected "<name>" → +<n> tools` (or `tool`), `ready` in `/processes` and the expected names in `/tools --mcp`. | If you see `MCP reconnect couldn't complete. Check the connection and configuration, then retry.` (with `/verbose` on it also shows its code, `TUI-MCP-006`) or `reconnect added no new tools`, [run the probe](#probe-and-reconnect-an-mcp-server). If the probe passes but a tool is missing, check [per-tool selection](../../chat/mcp-plugins-and-skills.md#keep-a-tool-out-of-the-session). |
+| `/mcp reconnect <name>` | For an enabled user entry, the named retry clears that server's retry delay. On success look for `reconnected "<name>" → +<n> tools` (or `tool`), `ready` in `/processes` and the expected names in `/tools --mcp`. | If it fails, chat names the server and the reason, such as `MCP "<name>" — command "<command>" not found on PATH`, with `[TUI-MCP-006]` at the end: do what the line says. If you see only `MCP reconnect couldn't complete. Check the connection and configuration, then retry.` (with `/verbose` on it also shows its code, `TUI-MCP-006`) or `reconnect added no new tools`, [run the probe](#probe-and-reconnect-an-mcp-server). If the probe passes but a tool is missing, check [per-tool selection](../../chat/mcp-plugins-and-skills.md#keep-a-tool-out-of-the-session). |
 
 A stale call refused for withdrawal displays `Tool <name>: tool withdrawn. Check /mcp or /tools before retrying.` Reconnect attempts to clear saved failure cautions only for the tools it reloads. The full-screen chat trace is in memory; the [line-mode export](#capture-withdrawal-events-in-line-mode) cannot capture this session's supervisor withdrawal.
 
 <details><summary>Source</summary>
 
-Outage row: `packages/cli/src/chat/status-formatters.ts:155-157`. Status list and tool card: `packages/cli/src/chat/process-registry.ts:220-238` and `packages/cli/src/chat/tui/tool-output-preview.ts:450-452`. Reconnect: `packages/cli/src/chat/tui/live-controller.ts:6299-6304`, `packages/cli/src/chat/tui/live-controller.ts:6312-6320`, `packages/cli/src/chat/tui/live-controller.ts:6336-6344`, and `packages/cli/src/chat/tui/error-safety.ts:77-80`. Trace sink: `packages/cli/src/chat/tui/live-controller.ts:5848`.
+Outage row: `packages/cli/src/chat/status-formatters.ts:155-157`. Status list and tool card: `packages/cli/src/chat/process-registry.ts:225-243` and `packages/cli/src/chat/tui/tool-output-preview.ts:450-452`. Reconnect: `packages/cli/src/chat/tui/live-controller.ts:6252-6257`, `packages/cli/src/chat/tui/live-controller.ts:6265-6273`, `packages/cli/src/chat/tui/live-controller.ts:6289-6297`, and `packages/cli/src/chat/tui/error-safety.ts:88-91`. Trace sink: `packages/cli/src/chat/tui/live-controller.ts:5800`.
 
 </details>
 
@@ -228,7 +228,7 @@ Time spent on MCP servers never causes `startup timed out after 30s` (`TUI-START
 
 <details><summary>Source</summary>
 
-The wait for servers: `packages/cli/src/chat/tui/live-controller.ts:1226`, `packages/cli/src/chat/tui/live-controller.ts:4906-4917`; the waiting line: `packages/cli/src/chat/tui/live-controller.ts:15204-15218`; the line naming them: `packages/cli/src/chat/mcp-bridge.ts:1174-1186`; the 30 seconds: `packages/cli/src/chat/mcp-bridge.ts:640`. The startup limit: `packages/cli/src/chat/tui/live-controller.ts:1224`, `packages/cli/src/chat/tui/live-controller.ts:1228-1239`, `packages/cli/src/chat/tui/live-controller.ts:4880-4897`. Returned messages: `packages/cli/src/chat/tui/App.tsx:2536`.
+The wait for servers: `packages/cli/src/chat/tui/live-controller.ts:939`, `packages/cli/src/chat/tui/live-controller.ts:4836-4847`; the waiting line: `packages/cli/src/chat/tui/live-controller.ts:15204-15218`; the line naming them: `packages/cli/src/chat/mcp-bridge.ts:1174-1186`; the 30 seconds: `packages/cli/src/chat/mcp-bridge.ts:640`. The startup limit: `packages/cli/src/chat/tui/live-controller.ts:937`, `packages/cli/src/chat/tui/live-controller.ts:941-952`, `packages/cli/src/chat/tui/live-controller.ts:4810-4827`. Returned messages: `packages/cli/src/chat/tui/App.tsx:2536`.
 
 </details>
 
@@ -238,7 +238,7 @@ For a user-configured server, `/mcp disable <name>` reports `✓ disabled "<name
 
 <details><summary>Source</summary>
 
-Disable and enable receipts: `packages/cli/src/chat/tui/mcp-toggle.ts:87-113`. Disabled-entry reconnect response: `packages/cli/src/chat/tui/live-controller.ts:6245-6252`. Live unload: `packages/cli/src/chat/tui/live-controller.ts:6593-6611`.
+Disable and enable receipts: `packages/cli/src/chat/tui/mcp-toggle.ts:87-113`. Disabled-entry reconnect response: `packages/cli/src/chat/tui/live-controller.ts:6198-6205`. Live unload: `packages/cli/src/chat/tui/live-controller.ts:6557-6575`.
 
 </details>
 
@@ -262,7 +262,7 @@ After a successful user-scope probe, [retry `/mcp reconnect <name>` in full-scre
 
 <details><summary>Source</summary>
 
-Probe status and exit: `packages/cli/src/mcp-command.ts:568-606`, `packages/cli/src/chat/mcp-probe.ts:203-208`, `packages/cli/src/chat/mcp-probe.ts:258-287`.
+Probe status and exit: `packages/cli/src/mcp-command.ts:568-606`, `packages/cli/src/chat/mcp-probe.ts:203-208`, `packages/cli/src/chat/mcp-probe.ts:260-289`.
 
 </details>
 
@@ -274,7 +274,7 @@ After a successful user-scope probe, exit and restart `omega chat --no-tui`. Che
 
 <details><summary>Source</summary>
 
-Line-mode guidance: `packages/cli/src/chat/capability-surface.ts:1159-1170`. Inventory statuses: `packages/cli/src/chat/status-formatters.ts:955-977`, `packages/cli/src/chat/mcp-bridge.ts:124-164`.
+Line-mode guidance: `packages/cli/src/chat/capability-surface.ts:1164-1175`. Inventory statuses: `packages/cli/src/chat/status-formatters.ts:955-977`, `packages/cli/src/chat/mcp-bridge.ts:124-164`.
 
 </details>
 
@@ -304,7 +304,7 @@ If the entry is not in the user list, check for a [project entry](#probe-a-proje
 
 <details><summary>Source</summary>
 
-Missing name response and reconnect scope: `packages/cli/src/mcp-command.ts:583-590`, `packages/cli/src/chat/tui/live-controller.ts:6229-6232`.
+Missing name response and reconnect scope: `packages/cli/src/mcp-command.ts:583-590`, `packages/cli/src/chat/tui/live-controller.ts:6182-6185`.
 
 </details>
 
@@ -314,7 +314,7 @@ From the project, run `omega mcp test <name> --scope project` only for an entry 
 
 <details><summary>Source</summary>
 
-Scoped probe: `packages/cli/src/mcp-command.ts:583-605`. Chat configuration: `packages/cli/src/chat/config.ts:1071-1089`.
+Scoped probe: `packages/cli/src/mcp-command.ts:583-605`. Chat configuration: `packages/cli/src/chat/config.ts:1072-1090`.
 
 </details>
 
@@ -324,7 +324,7 @@ Run `omega plugins list --json` and find the plugin ID in `plugins`; check its `
 
 <details><summary>Source</summary>
 
-Plugin `list` and `verify`: `packages/cli/src/plugin-command.ts:344-365`, `packages/cli/src/plugin-command.ts:966-971`. Startup skip line: `packages/cli/src/chat/plugin-mcp-servers.ts:264-266`.
+Plugin `list` and `verify`: `packages/cli/src/plugin-command.ts:344-365`, `packages/cli/src/plugin-command.ts:976-981`. Startup skip line: `packages/cli/src/chat/plugin-mcp-servers.ts:264-266`.
 
 </details>
 
@@ -390,7 +390,7 @@ export async function main(input = "Check order 42, then refund order A-1.") {
 
 <details><summary>Source</summary>
 
-A destructive tool with no `approval` policy needs approval (`packages/core/src/runtime.ts:11867-11871`); with no handler, the call is refused (`packages/core/src/runtime.ts:11081-11097`).
+A destructive tool with no `approval` policy needs approval (`packages/core/src/runtime.ts:11938-11942`); with no handler, the call is refused (`packages/core/src/runtime.ts:11152-11168`).
 
 </details>
 
@@ -519,7 +519,7 @@ MCP probe "notes" (user scope)
 
 <details><summary>Source</summary>
 
-`packages/cli/src/mcp-command.ts:37-41`, `packages/cli/src/mcp-command.ts:190-193`, `packages/cli/src/doctor/checks.ts:280-282`.
+`packages/cli/src/mcp-command.ts:37-41`, `packages/cli/src/mcp-command.ts:190-193`, `packages/cli/src/doctor/checks.ts:287-289`.
 
 </details>
 

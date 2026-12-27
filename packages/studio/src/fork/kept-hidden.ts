@@ -21,19 +21,42 @@ function shownAs(name: string, held: JsonValue, secrets: Secrets): JsonValue {
   return Object.values(redactStudioValue({ [name]: held }, secrets))[0]!;
 }
 
-/** `sent` for `name` with each part that `held` shows only hidden put back; throws where it is not clear which one a part stands for. */
+/**
+ * `sent` for `name` with each part that `held` shows only hidden put back; throws where it is not clear which one a part stands for. `whose` says
+ * whose part it is, for the words.
+ */
 export function withKeptHidden(
   name: string,
   sent: JsonValue,
   held: JsonValue | undefined,
   secrets: Secrets,
+  whose: (at: HiddenPath) => string = () => "",
 ): JsonValue {
   const { kept, lost } = hiddenParts(
     sent,
     held === undefined ? undefined : shownAs(name, held, secrets),
   );
-  if (lost.length > 0) throw refusedHidden(hiddenProblem(name, lost[0]!), [name, ...lost[0]!.at]);
+  if (lost.length > 0)
+    throw refusedHidden(whose(lost[0]!.at) + hiddenProblem(name, lost[0]!), [name, ...lost[0]!.at]);
   return kept.reduce<JsonValue>((value, { at, from }) => put(value, at, partAt(held!, from)), sent);
+}
+
+/**
+ * The entry of a list that `at` leads to in `held`, as a person knows it: `Entry "pay": `. Nothing where it has no name of its own. The name is
+ * read from what Studio shows: a hidden one that is cut here would be told, since the reply hides only whole values.
+ */
+export function entryWords(held: JsonValue, at: HiddenPath, secrets: Secrets): string {
+  const value = redactStudioValue(held, secrets);
+  const last = at.reduce<number>(
+    (found, _key, index) => (Array.isArray(partAt(value, at.slice(0, index))) ? index : found),
+    -1,
+  );
+  const entry = last < 0 ? undefined : partAt(value, at.slice(0, last + 1));
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return "";
+  const name = ["name", "id", "label", "title"]
+    .map((key) => ownPart(entry, key))
+    .find((part) => typeof part === "string" && part.trim() !== "" && !part.includes(HIDDEN));
+  return name === undefined ? "" : `Entry ${JSON.stringify((name as string).slice(0, 60))}: `;
 }
 
 /** The values of an edit, each as `withKeptHidden` has it beside what `held` has under its name. */
@@ -64,6 +87,17 @@ export function isKeptName(
   throw refusedHidden(hiddenProblem("values", { at: [name], why: "name" }), [name]);
 }
 
+/** What an update of `channel` is read beside: what a reducer adds, or the app's own takes, stood nowhere before. */
+export function channelBefore(
+  held: JsonObject,
+  channel: string,
+  reducer: unknown,
+): JsonValue | undefined {
+  return reducer === "last" || reducer === "merge" || reducer === "messages"
+    ? ownPart(held, channel)
+    : undefined;
+}
+
 const refusedHidden = (words: string, at: HiddenPath) =>
   new StudioProtocolError("invalid_request", words, 422, { field: ["values", ...at].join(".") });
 
@@ -71,7 +105,7 @@ const ownPart = (value: JsonObject | undefined, key: string): JsonValue | undefi
   value !== undefined && Object.hasOwn(value, key) ? value[key] : undefined;
 
 function partAt(value: JsonValue, at: HiddenPath): JsonValue {
-  return at.reduce<JsonValue>((part, key) => (part as JsonObject)[key]!, value);
+  return at.reduce<JsonValue>((part, key) => (part as JsonObject)?.[key]!, value);
 }
 
 function put(value: JsonValue, at: HiddenPath, part: JsonValue): JsonValue {

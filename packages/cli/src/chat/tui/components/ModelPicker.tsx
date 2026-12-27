@@ -1,12 +1,15 @@
 import { useMemo, useRef, useState } from "react";
-import { regExpTest } from "../../../own-fields.js";
+import type { ChatSpeed } from "../../model-effort-profile.js";
 import { listedAs } from "../../../connect/models-dev.js";
+import { modelSaid } from "../../model-name.js";
 import { needsPaidPlan } from "../../../connect/paid-plan-models.js";
-import { isCustomModelEntry, modelRowsForVendor, modelsForVendor, type ModelCatalogRow } from "../model-catalog.js";
-import { bestModel, canChat, compareAt, compareNewest, familyOf, newestFor, orderOverAccounts, type ModelOfAccount } from "../model-order.js";
+import { asksOwnServer } from "../../config.js";
+import { isCustomModelEntry, modelRowsForVendor, modelsForVendor, ratesForVendor, type ModelCatalogRow } from "../model-catalog.js";
+import { bestModel, canChat, compareAt, compareNewest, familyOf, isDatedTwin, isTwin, newestFor, orderOverAccounts, type ModelOfAccount } from "../model-order.js";
 import type { PickerKeyOutcome } from "../picker-input.js";
 import type { TuiModelOption, WithTheme } from "../types.js";
 import { modelPickerDetail } from "./model-picker-window.js";
+import { insideFrame } from "./ListFrame.js";
 import { PickList, searchRows, type PickRow } from "./PickList.js";
 
 interface PickerKey {
@@ -65,8 +68,8 @@ export interface ModelPickerProps extends WithTheme {
   readonly options: readonly TuiModelOption[];
   readonly terminalRows?: number | undefined;
   readonly columns?: number | undefined;
-  readonly currentVendor?: string;
-  readonly currentModel?: string;
+  readonly currentVendor?: string | undefined;
+  readonly currentModel?: string | undefined;
   /** Only the models of this account: the list that opens by itself after it was connected. */
   readonly account?: string | undefined;
   /** The models that the company named for the key of `account`, when it told them. */
@@ -84,11 +87,14 @@ export interface ModelPickerProps extends WithTheme {
   readonly onKeep?: (vendor: string, modelId: string) => void;
   readonly autoModel?: boolean;
   readonly onSelectAuto?: () => void;
+  /** The speed of now, a line of its own for every model; Enter on it switches and the list stays open. */
+  readonly speed?: ChatSpeed | undefined;
+  readonly onSpeed?: (fast: boolean) => void;
   /** The list stays open and says what came of it. */
   readonly onRefresh?: () => Promise<string>;
   readonly onLogin?: () => void;
   readonly onCancel?: () => void;
-  readonly env?: NodeJS.ProcessEnv;
+  readonly env?: NodeJS.ProcessEnv | undefined;
   /** What was typed when the list was left for a step that led back here, and who keeps it. */
   readonly typed?: string;
   readonly onTyped?: (text: string) => void;
@@ -114,13 +120,26 @@ function missingAt(option: TuiModelOption): string {
 
 const NONE_BEFORE: readonly string[] = [];
 
-/** `-2026-04-24` or `-20260424`: a release of a model that the list also has without the date. */
-const RELEASE_DATE = /-\d{4}-?\d{2}-?\d{2}$/u;
+/** `$5`, `$1.25`, `$0.075`. */
+const dollars = (usd: number): string => `$${Number.isInteger(usd) ? usd : usd.toFixed(3).replace(/0$/u, "")}`;
+
+/**
+ * What the models of an account cost, by name. Only where the person pays by the token at that company: a plan has no such price, and what a
+ * server of their own costs nobody here knows.
+ */
+function pricesOf(option: TuiModelOption, env: NodeJS.ProcessEnv): (model: string) => string | undefined {
+  if (option.authMode === "oauth" || option.credential === "local-cli" || option.via === "local" || asksOwnServer(option.vendor, env)) return () => undefined;
+  const rates = ratesForVendor(option.vendor);
+  return (model) => {
+    const rate = Object.hasOwn(rates, model) ? rates[model] : undefined;
+    return rate === undefined ? undefined : `${dollars(rate.inputPer1MUsd)} in, ${dollars(rate.outputPer1MUsd)} out`;
+  };
+}
 
 /** The rows of an account by what its key can use: `listed` decides, and what Omega knows of these models stands beside them. */
 function rowsOfKey(rows: readonly ModelCatalogRow[], listed: readonly string[]): readonly ModelCatalogRow[] {
   const isKnown = (id: string): boolean => rows.some((row) => listedAs(id, row.id));
-  const isOneOfTwo = (id: string): boolean => regExpTest(RELEASE_DATE, id) && listed.includes(id.replace(RELEASE_DATE, ""));
+  const isOneOfTwo = (id: string): boolean => isDatedTwin(id, (one) => listed.includes(one));
   return [
     ...rows.filter((row) => !isOneOfTwo(row.id)).map((row) => (row.custom || listed.some((id) => listedAs(id, row.id)) ? row : { ...row, unavailableReason: "not listed for this account" })),
     ...listed
@@ -133,8 +152,20 @@ type Entry = PickRow &
   (
     | { readonly does: "model"; readonly vendor: string; readonly model: string }
     | { readonly does: "company"; readonly vendor: string }
-    | { readonly does: "blocked" | "auto" | "refresh" | "login" }
+    /** `why`: the rule of the company, told whole when somebody presses Enter on the line. */
+    | { readonly does: "blocked"; readonly why: string; readonly model: string }
+    | { readonly does: "speed" | "auto" | "refresh" | "login" }
   );
+
+/** What the company calls the model of a line. */
+const idOf = (entry: Entry): string => (entry.does === "model" || entry.does === "blocked" ? entry.model : entry.words);
+
+/** Names for `ids`, as people say them. Two with the same name keep their ids. */
+export function namesOfModels(ids: readonly string[]): (id: string) => string {
+  const count = new Map<string, number>();
+  for (const id of new Set(ids)) count.set(modelSaid(id), (count.get(modelSaid(id)) ?? 0) + 1);
+  return (id) => (count.get(modelSaid(id)) === 1 ? modelSaid(id) : id);
+}
 
 /** A company that cannot be asked yet, with what it needs. */
 const companyRow = (option: TuiModelOption): Entry => ({
@@ -145,6 +176,106 @@ const companyRow = (option: TuiModelOption): Entry => ({
   does: "company",
   vendor: option.vendor,
 });
+
+/** What the lines of the list are made of. */
+type ListedModels = Pick<ModelPickerProps, "options" | "account" | "listed" | "used" | "refused" | "currentVendor" | "currentModel" | "env" | "openedItself">;
+type ModelEntry = Entry & { readonly works: boolean };
+
+function entriesOf({ options, account, listed, used = NONE_BEFORE, refused = NONE_BEFORE, currentVendor, currentModel, env, openedItself = false }: ListedModels) {
+  const accounts = options.filter(
+    (option) => isAccount(option) && (account === undefined || option.vendor === account),
+  );
+  const namesAccounts = account === undefined && accounts.length > 1;
+  const isCurrentVendorKnown = options.some((option) => option.vendor === currentVendor);
+  const isCurrent = (vendor: string, model: string): boolean =>
+    model === currentModel && (vendor === currentVendor || !isCurrentVendorKnown);
+  const rowsAt = (option: TuiModelOption): readonly ModelCatalogRow[] => {
+    const rows = modelRowsForVendor(option.vendor, option.defaultModel, undefined, undefined, option.authMode, env, true);
+    if (account === option.vendor && listed !== undefined) return rowsOfKey(rows, listed);
+    // The model in use stands in the list also when only the company's own list names it.
+    const misses = option.vendor === currentVendor && currentModel !== undefined && currentModel !== "" && !rows.some((row) => row.id === currentModel);
+    return misses ? [...rows, { id: currentModel, custom: false }] : rows;
+  };
+  const labelWidth = namesAccounts ? Math.max(0, ...accounts.map(({ label }) => label.length)) : 0;
+  let priced = false;
+  const all = accounts.flatMap((option) => {
+    const priceAt = pricesOf(option, env ?? process.env);
+    const rows = rowsAt(option);
+    const nameOf = namesOfModels(rows.map(({ id }) => id));
+    return rows
+      .filter((row) => !row.custom && !refused.includes(row.id) && (canChat(row.id) || isCurrent(option.vendor, row.id)))
+      .map((row): ModelEntry => {
+        const inUse = isCurrent(option.vendor, row.id);
+        const works = option.ended === undefined && row.managedPolicyReason === undefined && row.unavailableReason === undefined;
+        // What stops a model stands alone: a price before it would push it out of a narrow window.
+        const price = works ? priceAt(row.id) : undefined;
+        priced ||= price !== undefined;
+        const notes = [
+          ...(option.ended !== undefined ? [option.ended] : []),
+          ...modelRowNotes(row),
+          ...(needsPaidPlan(option.vendor, row.id) ? ["needs a paid plan"] : []),
+        ].join(" · ");
+        const whose = namesAccounts ? [price === undefined && notes === "" ? option.label : option.label.padEnd(labelWidth)] : [];
+        const more = [...whose, ...(notes === "" ? [] : [notes]), ...(price === undefined ? [] : [price])].join("  ");
+        return {
+          id: `${option.vendor}:${row.id}`,
+          words: nameOf(row.id),
+          ...(more === "" ? {} : { more }),
+          isNow: inUse && !openedItself,
+          warns: !works,
+          found: `${nameOf(row.id)} ${row.id} ${option.label} ${option.vendor}`,
+          works: works || inUse,
+          ...(row.managedPolicyReason === undefined
+            ? { does: "model" as const, vendor: option.vendor, model: row.id }
+            : { does: "blocked" as const, why: row.managedPolicyReason, model: row.id }),
+        };
+      });
+  });
+  const inUse = (entry: Entry): boolean => entry.does === "model" && isCurrent(entry.vendor, entry.model);
+  const isEnding = (entry: Entry): boolean => entry.more?.includes("deprecated") === true;
+  const asModel = (entry: Entry): ModelOfAccount => ({ vendor: entry.does === "model" ? entry.vendor : "", id: idOf(entry), isEnding: isEnding(entry) });
+  const overAll = orderOverAccounts(all.filter((entry) => entry.works).map(asModel), {
+    isInUse: ({ vendor, id }) => isCurrent(vendor, id),
+    used,
+    standards: new Map(accounts.map((option) => [option.vendor, option.defaultModel])),
+  });
+  const ofOne = compareAt(familyOf(accounts[0]?.defaultModel ?? ""));
+  const ids = new Set(all.map(idOf));
+  const isSecond = (entry: Entry): boolean => isTwin(idOf(entry), (id) => ids.has(id));
+  const order = (one: Entry, other: Entry): number =>
+    account === undefined
+      ? overAll(asModel(one), asModel(other))
+      : Number(inUse(other)) - Number(inUse(one)) || Number(isEnding(one)) - Number(isEnding(other)) || Number(isSecond(one)) - Number(isSecond(other)) || ofOne(idOf(one), idOf(other));
+  return {
+    accounts,
+    isCurrent,
+    working: [...all.filter((entry) => entry.works).sort(order), ...(account === undefined ? options.filter(({ waiting }) => waiting === true).map(companyRow) : [])],
+    notListed: all.filter((entry) => !entry.works).sort(order),
+    hasPrices: priced,
+  };
+}
+
+/** The line that the list begins on: the model in use, else the one that Omega takes by itself there. */
+function startOf({ accounts, isCurrent, working }: Pick<ReturnType<typeof entriesOf>, "accounts" | "isCurrent" | "working">, listed: readonly string[] | undefined): Entry | undefined {
+  // A model that its company ends soon is never the one to begin with. Who passes on the models of others lists all there are, not the ones
+  // of this key: there it stays the one that Omega takes by itself.
+  const standing = working.filter((entry) => entry.does === "model" && entry.more?.includes("deprecated") !== true).map(idOf);
+  const standard = accounts.length === 1 ? accounts[0]!.defaultModel : undefined;
+  const best =
+    (listed !== undefined && standard !== undefined && !standard.includes("/") ? newestFor(standing, standard) : undefined) ??
+    bestModel(standing.length > 0 ? standing : working.map(idOf), standard);
+  return (
+    working.find((entry) => entry.does === "model" && isCurrent(entry.vendor, entry.model)) ??
+    working.find((entry) => idOf(entry) === best)
+  );
+}
+
+/** The model that this list would have marked, and that can be used. A first start takes it without the list. */
+export function markedModelOf(from: ListedModels): string | undefined {
+  const entries = entriesOf(from);
+  const marked = startOf(entries, from.listed);
+  return marked?.does === "model" && marked.warns !== true ? marked.model : undefined;
+}
 
 /**
  * The list of models: every model that works now, over all accounts, by its name. The one in use stands first and is marked, then the
@@ -167,6 +298,8 @@ export function ModelPicker({
   onKeep,
   autoModel,
   onSelectAuto,
+  speed,
+  onSpeed,
   onRefresh,
   onLogin,
   onCancel,
@@ -176,67 +309,9 @@ export function ModelPicker({
 }: ModelPickerProps) {
   const [note, setNote] = useState<string | undefined>(undefined);
   const refreshing = useRef(false);
-  const accounts = options.filter(
-    (option) => isAccount(option) && (account === undefined || option.vendor === account),
-  );
-  const namesAccounts = account === undefined && accounts.length > 1;
-  const isCurrentVendorKnown = options.some((option) => option.vendor === currentVendor);
-  const isCurrent = (vendor: string, model: string): boolean =>
-    model === currentModel && (vendor === currentVendor || !isCurrentVendorKnown);
-
+  const from = { options, account, listed, used, refused, currentVendor, currentModel, env, openedItself };
   // The lists of some companies hold hundreds of models: they are read when the accounts change, not with every key.
-  const { working, notListed } = useMemo(() => {
-    const rowsAt = (option: TuiModelOption): readonly ModelCatalogRow[] => {
-      const rows = modelRowsForVendor(option.vendor, option.defaultModel, undefined, undefined, option.authMode, env, true);
-      if (account === option.vendor && listed !== undefined) return rowsOfKey(rows, listed);
-      // The model in use stands in the list also when only the company's own list names it.
-      const misses = option.vendor === currentVendor && currentModel !== undefined && currentModel !== "" && !rows.some((row) => row.id === currentModel);
-      return misses ? [...rows, { id: currentModel, custom: false }] : rows;
-    };
-    const all = accounts.flatMap((option) =>
-      rowsAt(option)
-        .filter((row) => !row.custom && !refused.includes(row.id) && (canChat(row.id) || isCurrent(option.vendor, row.id)))
-        .map((row): Entry & { readonly works: boolean } => {
-          const inUse = isCurrent(option.vendor, row.id);
-          const works = option.ended === undefined && row.managedPolicyReason === undefined && row.unavailableReason === undefined;
-          const more = [
-            ...(namesAccounts ? [option.label] : []),
-            ...(inUse && !openedItself ? ["in use"] : []),
-            ...(option.ended !== undefined ? [option.ended] : []),
-            ...modelRowNotes(row),
-            ...(needsPaidPlan(option.vendor, row.id) ? ["needs a paid plan"] : []),
-          ].join(" · ");
-          return {
-            id: `${option.vendor}:${row.id}`,
-            words: row.id,
-            ...(more === "" ? {} : { more }),
-            warns: !works,
-            found: `${row.id} ${option.label} ${option.vendor}`,
-            works: works || inUse,
-            ...(row.managedPolicyReason === undefined
-              ? { does: "model" as const, vendor: option.vendor, model: row.id }
-              : { does: "blocked" as const }),
-          };
-        }),
-    );
-    const inUse = (entry: Entry): boolean => entry.does === "model" && isCurrent(entry.vendor, entry.model);
-    const isEnding = (entry: Entry): boolean => entry.more?.includes("deprecated") === true;
-    const asModel = (entry: Entry): ModelOfAccount => ({ vendor: entry.does === "model" ? entry.vendor : "", id: entry.words, isEnding: isEnding(entry) });
-    const overAll = orderOverAccounts(all.filter((entry) => entry.works).map(asModel), {
-      isInUse: ({ vendor, id }) => isCurrent(vendor, id),
-      used,
-      standards: new Map(accounts.map((option) => [option.vendor, option.defaultModel])),
-    });
-    const ofOne = compareAt(familyOf(accounts[0]?.defaultModel ?? ""));
-    const order = (one: Entry, other: Entry): number =>
-      account === undefined
-        ? overAll(asModel(one), asModel(other))
-        : Number(inUse(other)) - Number(inUse(one)) || Number(isEnding(one)) - Number(isEnding(other)) || ofOne(one.words, other.words);
-    return {
-      working: [...all.filter((entry) => entry.works).sort(order), ...(account === undefined ? options.filter(({ waiting }) => waiting === true).map(companyRow) : [])],
-      notListed: all.filter((entry) => !entry.works).sort(order),
-    };
-  }, [options, account, listed, used, refused, currentVendor, currentModel, env]);
+  const { accounts, isCurrent, working, notListed, hasPrices } = useMemo(() => entriesOf(from), [options, account, listed, used, refused, currentVendor, currentModel, env, openedItself]);
 
   const others = options.filter((option) => !isAccount(option) && option.vendor !== "echo" && option.waiting !== true);
   /** By company; read once, with the first search. */
@@ -246,7 +321,7 @@ export function ModelPicker({
     // The models of companies that are not connected stand below, so each line says whose it is.
     const whose = accounts.length === 1 && account === undefined ? accounts[0]!.label : undefined;
     const found = (searchRows([...working, ...notListed], typed) as readonly Entry[]).map((entry) =>
-      whose === undefined ? entry : { ...entry, more: [whose, ...(entry.more === undefined ? [] : [entry.more])].join(" · ") },
+      whose === undefined ? entry : { ...entry, more: [whose, ...(entry.more === undefined ? [] : [entry.more])].join("  ") },
     );
     const name = typed.trim();
     /** A model that the account has and its list does not name can still be used. */
@@ -275,7 +350,7 @@ export function ModelPicker({
           .map(
             (model): Entry => ({
               id: `${option.vendor}:${model}`,
-              words: model,
+              words: modelSaid(model),
               more: `${option.label}, ${missingAt(option)}`,
               does: "model",
               vendor: option.vendor,
@@ -283,13 +358,13 @@ export function ModelPicker({
             }),
           ),
       )
-      .sort((one, other) => compareNewest(one.words, other.words));
+      .sort((one, other) => compareNewest(idOf(one), idOf(other)));
     const companies = searchRows(
       others.map(companyRow),
       typed,
     ) as readonly Entry[];
     const elsewhere = searchRows(
-      modelsOfOthers.current.map((entry) => ({ ...entry, found: entry.words })),
+      modelsOfOthers.current.map((entry) => ({ ...entry, found: `${entry.words} ${idOf(entry)}` })),
       typed,
     ) as readonly Entry[];
     return [...found, ...companies, ...elsewhere.slice(0, OTHER_MODELS_MAX), ...named];
@@ -312,6 +387,18 @@ export function ModelPicker({
           ...(onLogin !== undefined
             ? [{ id: "login", words: connectProviderRowLabel(options), does: "login" as const }]
             : []),
+          // The newest line stands below the ones that people know by heart, and Up from the first line does not end on it: it can cost money.
+          ...(speed !== undefined && onSpeed !== undefined && accounts.length > 0
+            ? [
+                {
+                  id: "speed",
+                  words: `Speed: ${speed.on ? "Fast" : "Standard"}`,
+                  more: speed.on ? "Enter changes to Standard" : `Enter changes to Fast: ${speed.short}`,
+                  isPassedByUp: true,
+                  does: "speed" as const,
+                },
+              ]
+            : []),
         ];
 
   const refresh = (): void => {
@@ -328,9 +415,17 @@ export function ModelPicker({
 
   const pick = (id: string, typed: string): PickerKeyOutcome => {
     const entry = [...lastRows, ...(typed === "" ? working : search(typed))].find((row) => row.id === id);
-    if (entry === undefined || entry.does === "blocked") return "drop";
+    if (entry === undefined) return "drop";
+    if (entry.does === "blocked") {
+      setNote(entry.why);
+      return "drop";
+    }
     if (entry.does === "refresh") {
       refresh();
+      return "drop";
+    }
+    if (entry.does === "speed") {
+      onSpeed?.(speed?.on !== true);
       return "drop";
     }
     if (entry.does === "auto") onSelectAuto?.();
@@ -344,26 +439,19 @@ export function ModelPicker({
     return "closed";
   };
 
-  // A model that its company ends soon is never the one to begin with. Who passes on the models of others lists all there are, not the ones
-  // of this key: there it stays the one that Omega takes by itself.
-  const standing = working.filter((entry) => entry.does === "model" && entry.more?.includes("deprecated") !== true).map((entry) => entry.words);
-  const standard = accounts.length === 1 ? accounts[0]!.defaultModel : undefined;
-  const best =
-    (listed !== undefined && standard !== undefined && !standard.includes("/") ? newestFor(standing, standard) : undefined) ??
-    bestModel(standing.length > 0 ? standing : working.map((entry) => entry.words), standard);
-  const startAt =
-    working.find((entry) => entry.does === "model" && isCurrent(entry.vendor, entry.model)) ??
-    working.find((entry) => entry.words === best);
+  /** The model server on this computer that the chat uses, while it does not run. */
+  const stopped = options.find((option) => option.vendor === currentVendor && option.via === "local" && !option.configured)?.label.replace(/ \(local\)$/u, "");
+  const startAt = startOf({ accounts, isCurrent, working }, listed);
   return (
     <PickList
       theme={theme}
-      title={account === undefined || accounts[0] === undefined ? "Choose a model" : refused[0] === undefined ? `${accounts[0].label} is connected. Choose a model:` : `${accounts[0].label} does not have ${refused[0]} for you. Choose another model:`}
-      note={note ?? (accounts.length === 0 ? "None is connected yet." : undefined)}
+      title="Choose a model"
+      note={note ?? (accounts.length > 0 ? noteOf(account !== undefined && refused[0] !== undefined && asksOwnServer(accounts[0]!.vendor, env ?? process.env) ? "Your model server" : accounts[0]!.label.replace(/ \(local\)$/u, ""), account === undefined ? undefined : refused[0], openedItself && account !== undefined, hasPrices, columns) : stopped === undefined ? "None is connected yet." : `${stopped} is not running. Start it, then press Enter to look again.`)}
       rows={working}
       lastRows={lastRows}
       search={search}
       nothingFound={accounts.length === 0 ? "" : "No model with this name."}
-      startAt={startAt?.id ?? "login"}
+      startAt={startAt?.id ?? (stopped !== undefined && onRefresh !== undefined ? "refresh" : "login")}
       terminalRows={terminalRows}
       columns={columns}
       openedItself={openedItself}
@@ -373,6 +461,25 @@ export function ModelPicker({
       onBack={() => onCancel?.()}
     />
   );
+}
+
+const PRICES = "Prices are for a million tokens, read (in) and written (out).";
+const PRICES_NARROW = "Prices per million tokens: read (in), written (out)";
+
+/** What stands under the title of a list of models, as much of it as fits into one row: the prices first. */
+export function notesThatFit(connected: string | undefined, hasPrices: boolean, columns: number | undefined): string | undefined {
+  const width = insideFrame(columns ?? 80);
+  const both = [...(connected === undefined ? [] : [connected]), ...(hasPrices ? [PRICES] : [])].join(" ");
+  if (both === "") return undefined;
+  if (both.length <= width || !hasPrices) return both;
+  const short = connected === undefined ? PRICES : `${connected} ${PRICES_NARROW}`;
+  return short.length <= width ? short : PRICES.length <= width ? PRICES : PRICES_NARROW;
+}
+
+/** What stands under the title: which model is refused there, or whose models these are, and what the prices are for. */
+function noteOf(name: string, refused: string | undefined, isNew: boolean, hasPrices: boolean, columns: number | undefined): string | undefined {
+  if (refused !== undefined) return `${name} does not have ${modelSaid(refused)} for you.`;
+  return notesThatFit(isNew ? `${name} is connected.` : undefined, hasPrices, columns);
 }
 
 /** The last line, which opens the ways to connect. */
@@ -390,7 +497,7 @@ export function modelRowNotes(row: {
   return [
     ...(row.isNew === true ? ["new"] : []),
     ...(row.isDeprecated === true ? ["deprecated"] : []),
-    ...(row.managedPolicyReason !== undefined ? [row.managedPolicyReason] : []),
+    ...(row.managedPolicyReason !== undefined ? ["not allowed by your company"] : []),
     ...(row.unavailableReason !== undefined ? [row.unavailableReason] : []),
   ];
 }

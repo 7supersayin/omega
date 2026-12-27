@@ -12,7 +12,7 @@
  * decoded summary text; its raw text is the stored text), not a user turn: in the resume repaint, in the
  * picker reload (`loadSessionTranscript`) and in the transcript pager built from it.
  */
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -242,6 +242,29 @@ describe("the TUI resume notice counts turns after /compact", () => {
     await seedSession(store, "s1102-long", false, 11);
     const { notice } = await resumeNotice(store, "s1102-long");
     // S5 brief: "/compact, its receipt line and the resume line count TURNS ... not messages, in human output".
-    expect(notice).toBe("Your chat is open again: 11 messages answered. The last 10 stand here; /history has all of them.");
+    expect(notice).toBe("Your chat is open again: 11 messages answered. The last 10 stand here. /history opens all of them to read.");
   }, 180_000);
 });
+
+// The app draws the rows of an opened chat in one go, with the steps between them. A row of another kind among them would draw
+// what stands before it a second time: every step stood twice in the list.
+it("hands over the rows of an opened chat in one piece, also when the person had stopped a command in it", async () => {
+  const outputs = path.join(root, "tool-output");
+  const store = Object.assign(new InMemoryDurableRunStore(), { toolOutputFolder: (id: string) => path.join(outputs, id) });
+  await seedSession(store, "chat-stopped", false, 3);
+  mkdirSync(path.join(outputs, "chat-stopped"), { recursive: true });
+  const stopped = { id: "2026-12-26T08:00:01.000Z job_1", command: "npm start", state: "stopped", line: "✓ stopped npm start", at: 2 };
+  writeFileSync(path.join(outputs, "chat-stopped", "beside.json"), JSON.stringify([stopped]));
+  const c = collector();
+  const controller = controllerFor(store, ["--session", "chat-stopped"]);
+  await controller.start(c.handlers);
+  await vi.waitFor(() => expect(c.messages.some((m) => m.text.startsWith("Your chat is open again"))).toBe(true), { timeout: 20_000 });
+  const reloaded = await controller.loadSessionTranscript!("chat-stopped");
+  controller.stop();
+  await controller.shutdown?.();
+  for (const rows of [c.messages, reloaded]) {
+    const isOfTheChat = rows.map(({ id }) => id.startsWith("resumed-"));
+    expect(rows.slice(isOfTheChat.indexOf(true), isOfTheChat.lastIndexOf(true) + 1).map(({ role, text }) => `${role}:${text.slice(0, 8)}`))
+      .toEqual(["user:q1", "assistant:answer 1", "user:q2", "assistant:answer 2", "user:q3", "assistant:answer 3"]);
+  }
+}, 120_000);

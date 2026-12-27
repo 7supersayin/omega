@@ -837,7 +837,7 @@ function usageFromMetadata(value: unknown): ModelUsage | undefined {
   if (reasoning !== undefined) usage.reasoningTokens = reasoning;
   if (total !== undefined) usage.totalTokens = total;
   if (cached !== undefined && Math.min(cached, input ?? 0) > 0) usage.cacheReadInputTokens = Math.min(cached, input ?? 0);
-  return Object.keys(usage).length > 0 ? usage : undefined;
+  return Object.keys(usage).length > 0 ? noteCappedCacheReport(usage, cached ?? 0) : undefined;
 }
 
 function numberField(value: unknown): number | undefined {
@@ -892,13 +892,13 @@ function geminiToolNameMaps(tools: readonly ModelToolSchema[] | undefined, provi
 }
 
 /**
- * The built-in catalog's limits for one model id, or `undefined` when the catalog does not know it.
+ * The built-in catalog's limits for one model id, else the ones that ship with Omega, or `undefined` when neither knows it.
  *
  * Reading the catalog rather than hardcoding a number here keeps ONE place that states what a route can
  * produce: the entry a human reviews and dates. An unknown model resolves to `undefined`, never to a guess.
  */
 function builtinLimitsForModel(model: string): ModelLimits | undefined {
-  return BUILTIN_MODELS.find((descriptor) => descriptor.id === model)?.limits;
+  return withShippedModelLimits(BUILTIN_MODELS.find((descriptor) => descriptor.id === model)?.limits, "vertex", model);
 }
 
 /** Gemini function names must match ^[a-zA-Z0-9_.-]{1,64}$ and start with a letter/underscore. */
@@ -1002,3 +1002,6 @@ import { refuseProviderFileReference } from "./provider-file-reference.js";
 import { guardVertexTokenSource, maskSentBearerTokens } from "./vertex-token-guard.js";
 import { maskKnownCredentialValues } from "./provider-secret-mask.js";
 import { hostRegion, vertexPath } from "./path-segment.js";
+import { noteCappedCacheReport } from "./spend-usage.js";
+// Imported last (imports are hoisted) so the lines above keep the numbers the docs cite.
+import { withShippedModelLimits } from "./model-registry/route-limits.js";

@@ -124,9 +124,11 @@ describe("a hook of the project that did not run", () => {
     );
   });
 
-  it("one that ran and ended with an error is not", async () => {
+  it("one that ran and ended with an error is said to have failed, not to have stayed out", async () => {
     await beforeStep({ PreToolUse: [{ command: [process.execPath, "-e", "process.exit(1)"] }] });
-    expect(said).toEqual([]);
+    expect(said).toEqual([
+      "A check of this project failed (PreToolUse, exit code 1). The chat went on without it.",
+    ]);
   });
 });
 

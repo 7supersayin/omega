@@ -128,7 +128,9 @@ describe("Studio /studio/v1 routes", () => {
       "controlSociety 200", "controlSocietyMember 200", "controlSociety 400", "controlSocietyMember 400",
       "addTeamMember 200", "addTeamMember 400", "addTeamMember 404", "addTeamMember 409",
       "putRunBreakpoints 422", "getThreadState 502", "getThreadHistory 502", "getChatSessionTranscript 200",
-      "seedThread 200", "seedThread 502", "copyThread 422"]);
+      "seedThread 200", "seedThread 502", "copyThread 422",
+      // This server runs its code in-process, so no restart waits for a run.
+      "letRunsFinish 200"]);
     expect(report.ok).toBe(true);
     const info = await (await fetch(`${server.url}/studio/v1/info`)).json();
     expect(info).toMatchObject({ project: { name: "routes-test", source: "manifest", entries: 4, loadErrors: 1, found: ["langgraph.json"] }, tracing: { futureAgi: "off" } });
@@ -220,6 +222,28 @@ describe("Studio /studio/v1 routes", () => {
     expect(events).toContain("id: 1");
     expect(events).not.toContain(SECRET);
     expect(await (await fetch(`${server.url}/studio/v1/runs/${encodeURIComponent(id)}`)).text()).not.toContain(SECRET);
+  });
+
+  it("keep manifest env values out of a title: a run's, which is cut to one line, and a conversation's, which is one", async () => {
+    const lines = ["-----made up----", "TWFkZVVwRm9yVGhpc1Rlc3Q", "-----end of it----"], value = `${lines.join("\n")}\n`;
+    const server = await start({ project: { ...project, secretValues: [value, SECRET] } });
+    const post = async (route: string, body: unknown) => await (await fetch(server.url + route, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
+    })).json() as { id: string; name: string; runRecord: { title: string } };
+    const pieces = [...lines, "manifest-secret"], flat = `My key is ${lines.join(" ")}`;
+    const thread = await post("/studio/v1/threads", { entryId: "echo", name: flat });
+    const cut = await post("/studio/v1/threads", { entryId: "echo", name: `${flat.slice(0, 40)}…` });
+    expect([thread.name, cut.name]).toEqual(["My key is [redacted]", "My key is [redacted]…"]);
+    const titles: string[] = [];
+    for (const text of [value, `My key is\n${value}`, `${value.trim()} is my key`, flat, `${"word ".repeat(21)}${SECRET}`]) {
+      const run = await post(`/studio/v1/threads/${thread.id}/runs`, { entry: "echo", input: { text } });
+      titles.push(run.runRecord.title);
+    }
+    expect(titles).toEqual(["[redacted]", "My key is", "[redacted] is my key", "My key is [redacted]", `${"word ".repeat(21)}[redacted]`]);
+    for (const route of ["runs", `threads/${thread.id}/runs`, "threads", `threads/${thread.id}`]) {
+      const text = await (await fetch(`${server.url}/studio/v1/${route}`)).text();
+      expect(pieces.filter((piece) => text.includes(piece)), route).toEqual([]);
+    }
   });
 
   it.each(["v7Q2m9Z", "false", '"'])("ROW28-S07 exact inline value %j is masked in real JSON and SSE without replacing JSON syntax", async (secret) => {

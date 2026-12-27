@@ -34,6 +34,8 @@ import {
   setAutoThemeBackground,
   readableOnThisTerminal as drawn,
 } from "./theme.js";
+import { surfacesOn } from "./readable-palette.js";
+import { USUAL_PAGE } from "./theme-tokens.js";
 
 /** A scriptable tty: replies with `reply` after each write of the OSC-11 query (sync by default). */
 function fakeIo(reply: string | undefined, options: { isTTY?: boolean; chunks?: readonly string[] } = {}) {
@@ -442,7 +444,7 @@ describe("ruling 272 — an explicitly chosen theme wins whether or not detectio
     ["a terminal that answers nothing", { TERM: "xterm-256color" }, 1],
     ["TERM=dumb, which is never asked", { TERM: "dumb" }, 0],
   ])("%s: nothing is registered, and a saved dark, light or forge theme is drawn in full, card fill included", async (_label, env, queries) => {
-    for (const [saved, palette, fill] of [["dark", defaultTuiTheme, "#171717"], ["color", defaultTuiTheme, "#171717"], ["light", lightTuiTheme, "#f7f7f7"],
+    for (const [saved, palette, fill] of [["dark", defaultTuiTheme, surfacesOn(USUAL_PAGE.dark, "dark").surface], ["color", defaultTuiTheme, surfacesOn(USUAL_PAGE.dark, "dark").surface], ["light", lightTuiTheme, surfacesOn(USUAL_PAGE.light, "light").surface],
       ["forge", forgeTuiTheme, "#1a1612"]] as const) { // forge: its dark version unless the background is known to be light
       const { resolved, writes } = await launchRegisters(env as NodeJS.ProcessEnv, saved, undefined);
       expect(writes.filter((w) => w.includes(OSC11_QUERY)), saved).toHaveLength(queries);

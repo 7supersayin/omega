@@ -20,14 +20,14 @@ function mount(controller: ChatTuiController, opts: { onboarding?: boolean; conf
   for (const dir of [workspaceRoot, omegaHome]) mkdirSync(dir);
   if (opts.config) writeFileSync(path.join(omegaHome, "config.json"), JSON.stringify({ terminalPreferences: opts.config }));
   if (opts.saved) writeFileSync(path.join(omegaHome, "tui-preferences.json"), JSON.stringify(opts.saved));
-  return render(<ChatApp controller={controller} initialStatus={STATUS} columns={150} onboarding={opts.onboarding ?? false}
+  return render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} onboarding={opts.onboarding ?? false}
     workspaceRoot={workspaceRoot} env={{ HOME: path.join(root, "home"), OMEGA_HOME: omegaHome, OMEGA_BRAIN_DIR: path.join(root, "brain") }}
     keymapStore={{ load: () => ({}), save: () => {} }} detectReusableLogins={() => ["codex"]} />);
 }
 async function slash(stdin: { write(s: string): void }, frame: () => string | undefined, line: string) {
   stdin.write(line); await vi.waitFor(() => expect(frame() ?? "").toContain(line));
   await tick(); await new Promise((r) => setTimeout(r, 80));
-  if (/(?:· esc(?: dismiss)?|Esc back)\s*$/mu.test(frame() ?? "")) stdin.write(String.fromCharCode(27));
+  if (/(?:· esc(?: dismiss)?|Esc back)[\s─…╯│]*$/mu.test(frame() ?? "")) stdin.write(String.fromCharCode(27));
   await vi.waitFor(() => expect(frame() ?? "").not.toMatch(/esc dismiss|Enter (?:chooses|sends)/iu));
   await new Promise((r) => setTimeout(r, COMPOSER_ALT_ENTER_MS + 20)); stdin.write("\r");
 }
@@ -39,13 +39,13 @@ const CONSOLE = "Anthropic Console";
 async function wizardMenu(stdin: { write(s: string): void }, frame: () => string | undefined) {
   await vi.waitFor(() => expect(frame() ?? "").toContain("step 1/6")); await tick(); stdin.write("\r");
   await vi.waitFor(() => expect(frame() ?? "").toContain("step 2/6")); await tick(); stdin.write("\r");
-  await vi.waitFor(() => expect(frame() ?? "").toContain("Paste an API key")); await tick();
+  await vi.waitFor(() => expect(frame() ?? "").toContain("more accounts, your own server")); await new Promise((r) => setTimeout(r, 60));
 }
-/** A way by its digit, or a plan by its name. */
+/** A way by its digit, or an account behind "Something else" by its name. */
 async function choose(stdin: { write(s: string): void }, frame: () => string | undefined, way: string) {
   if (/^\d$/u.test(way)) { stdin.write(way); return; }
-  stdin.write("1");
-  await vi.waitFor(() => expect(frame() ?? "").toContain("Which account do you have?")); await new Promise((r) => setTimeout(r, 60));
+  stdin.write("7");
+  await vi.waitFor(() => expect(frame() ?? "").toContain("Another service with its own address")); await new Promise((r) => setTimeout(r, 60));
   stdin.write(way);
   await vi.waitFor(() => expect(frame() ?? "").toContain(`❯ ${way}`)); stdin.write("\r");
 }
@@ -59,7 +59,7 @@ async function paste(stdin: { write(s: string): void }, frame: () => string | un
 }
 
 describe("TUI2 supported onboarding and reason paths", () => {
-  for (const choice of ["2", CONSOLE]) it(`demo onboarding refuses menu choice ${choice} before an action starts`, async () => {
+  for (const choice of ["4", CONSOLE]) it(`demo onboarding refuses menu choice ${choice} before an action starts`, async () => {
     const base = createDemoTuiController({ schedule: () => {} });
     const loginApiKey = vi.fn(base.loginApiKey!); const openAnthropicConsole = vi.fn(base.openAnthropicConsole!);
     const { stdin, lastFrame } = mount({ ...base, loginApiKey, openAnthropicConsole }, { onboarding: true });
@@ -68,7 +68,7 @@ describe("TUI2 supported onboarding and reason paths", () => {
     expect(lastFrame() ?? "").not.toMatch(/opening.*browser|Enter saves|looking for a saved login/);
     expect(loginApiKey).not.toHaveBeenCalled(); expect(openAnthropicConsole).not.toHaveBeenCalled();
   });
-  for (const choice of ["2", CONSOLE]) it(`successful key entry via choice ${choice} keeps a refused setup's reason`, async () => {
+  for (const choice of ["4", CONSOLE]) it(`successful key entry via choice ${choice} keeps a refused setup's reason`, async () => {
     let connected = (): void => {};
     const loginApiKey = vi.fn(async () => { connected(); return { ok: true, vendor: "anthropic" }; });
     const completeOnboarding = vi.fn(() => ({ ok: false as const, reason: "synthetic setup refusal after auth" }));
@@ -79,7 +79,7 @@ describe("TUI2 supported onboarding and reason paths", () => {
     };
     const { stdin, lastFrame } = mount(controller({ start, loginApiKey, completeOnboarding, openAnthropicConsole }), { onboarding: true });
     await wizardMenu(stdin, lastFrame); await choose(stdin, lastFrame, choice); await paste(stdin, lastFrame);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Anthropic is connected. Choose a model:")); await new Promise((r) => setTimeout(r, 900));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Anthropic is connected.")); await new Promise((r) => setTimeout(r, 900));
     stdin.write("\r");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("synthetic setup refusal after auth."));
     expect(lastFrame() ?? "").not.toMatch(/TUI-PROVIDER-002|setup complete/);
@@ -96,7 +96,7 @@ describe("TUI2 supported onboarding and reason paths", () => {
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("step 3/6")); await tick();
     expect(lastFrame() ?? "").not.toContain("(demo)"); // its models are not connected, so none is offered
     stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Paste an API key")); await tick(); stdin.write("2");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("more accounts, your own server")); await new Promise((r) => setTimeout(r, 60)); stdin.write("4");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("the demo signs nothing in"));
     expect(lastFrame() ?? "").not.toContain(FIELD_HINT);
     expect(completeOnboarding).not.toHaveBeenCalled();
@@ -106,19 +106,19 @@ describe("TUI2 supported onboarding and reason paths", () => {
     const reason = `provider refused\nAuthorization: Bearer ${fixture}\u001b[31m`;
     const { stdin, lastFrame } = mount(controller({ loginApiKey: async () => ({ ok: false, reason }) }));
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?")); await slash(stdin, lastFrame, "/login");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Connect a model")); await tick(); stdin.write("2"); await paste(stdin, lastFrame);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("more accounts, your own server")); await new Promise((r) => setTimeout(r, 60)); stdin.write("4"); await paste(stdin, lastFrame);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("provider refused"));
     expect(lastFrame() ?? "").not.toContain(fixture); expect(lastFrame() ?? "").not.toContain("\u001b[31m");
     expect((lastFrame() ?? "").replace(/\s+/gu, " ")).toContain("Pick another way to connect below");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Paste an API key"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("more accounts, your own server"));
   });
   for (const reason of [undefined, "", "   "]) it(`missing reason ${JSON.stringify(reason)} retains the recovery fallback`, async () => {
     const { stdin, lastFrame } = mount(controller({ loginApiKey: async () => ({ ok: false, ...(reason !== undefined ? { reason } : {}) }) }));
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?")); await slash(stdin, lastFrame, "/login");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Connect a model")); await tick(); stdin.write("2"); await paste(stdin, lastFrame);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("more accounts, your own server")); await new Promise((r) => setTimeout(r, 60)); stdin.write("4"); await paste(stdin, lastFrame);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Saving the key couldn't complete"));
     expect((lastFrame() ?? "").replace(/\s+/gu, " ")).toContain("Pick another way to connect below");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Paste an API key"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("more accounts, your own server"));
   });
 });
 
@@ -128,7 +128,7 @@ describe("TUI2 vim precedence and remote display settings", () => {
       const seen: TuiDisplayPreferences[] = [];
       const { lastFrame } = mount(controller({ syncDisplayPreferences(p) { seen.push(p); } }), { config });
       await vi.waitFor(() => expect(seen.at(-1)?.vim).toBe(expected));
-      expect((lastFrame() ?? "").includes("-- INSERT --")).toBe(expected);
+      expect((lastFrame() ?? "").includes("vim: writing")).toBe(expected);
     });
   }
   it("remote vim assignments change this composer but unrelated config reaches the server", async () => {
@@ -145,7 +145,7 @@ describe("TUI2 vim precedence and remote display settings", () => {
     const seen: TuiDisplayPreferences[] = [];
     const { stdin, lastFrame } = mount(controller({ syncDisplayPreferences(p) { seen.push(p); } }));
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?")); await slash(stdin, lastFrame, "/keymap default");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("vim mode is already off")); expect(seen.at(-1)?.vim).toBe(false);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Vim keys are already off")); expect(seen.at(-1)?.vim).toBe(false);
   });
 });
 

@@ -83,8 +83,12 @@ const KINDS: readonly Kind[] = [
         onClose={none}
       />
     ),
-    ask: async (view) => view.stdin.write("d"),
-    shows: "No, leave it as it is",
+    ask: async (view) => {
+      view.stdin.write("\r\x1b[B\r");
+      await vi.waitFor(() => expect(view.lastFrame()).toContain("❯ No, leave it as it is"));
+      view.stdin.write("\x1b[A");
+    },
+    shows: "❯ Delete it",
     key: "\r",
     says: ENTER_AGAIN,
   },

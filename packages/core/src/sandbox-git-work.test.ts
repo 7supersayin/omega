@@ -1255,6 +1255,12 @@ describe("what the person hears before a yes", () => {
     ["git fetch origin +main:other", `this can lose ${over}`],
     ["git commit --amend --no-edit", "this writes your last commit anew"],
     ["git branch -d other", "this deletes a branch whose commits another one has too"],
+    ["git branch -d -r origin/x", "this forgets what is known here of a branch of the other side"],
+    ["git branch -dr origin/x", "this forgets what is known here of a branch of the other side"],
+    [
+      "git branch --remotes --delete origin/x",
+      "this forgets what is known here of a branch of the other side",
+    ],
     ["git branch -m other third", "this gives a branch another name"],
     ["git branch -c other third", "this copies a branch"],
     ["git branch -u origin/main", "this changes which branch of the other side a branch follows"],

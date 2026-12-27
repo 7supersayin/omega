@@ -490,9 +490,9 @@ export async function setupCommand(args: readonly string[], io: AuthCommandIo): 
         await store.setCredential(credential);
       }
       // For a person at a terminal. A script gets the one request that checks the key, as before.
-      const newest = !interactive || io.prompt !== undefined ? undefined : await (await import("./chat/newest-model-of-key.js")).beginWithNewest({ vendor, key, env, fetch: io.fetch });
+      const newest = !interactive || io.prompt !== undefined || picked?.model !== undefined ? undefined : await (await import("./chat/newest-model-of-key.js")).beginWithNewest({ vendor, key, env, fetch: io.fetch });
       // It is remembered in place of Omega's default and not saved as a choice of the person, so that a later default can take its place.
-      const defaultModelToSave = newest === undefined ? userDefaultModelForSetup(vendor, env, "apiKey") : defaultModelForVendor(vendor, "apiKey");
+      const defaultModelToSave = picked?.model ?? (newest === undefined ? userDefaultModelForSetup(vendor, env, "apiKey") : defaultModelForVendor(vendor, "apiKey"));
       const defaultUpdated = defaultModelToSave !== undefined && persistDefaultUserChatBackend(chatConfigHome(store.dir, env), vendor, defaultModelToSave, { onlyIfUnset: !makeDefault });
       const refreshed = await store.load();
       const refreshedReady = await detectReadySetupBackends(refreshed, env, store.dir);

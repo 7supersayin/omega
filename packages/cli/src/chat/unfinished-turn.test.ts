@@ -39,7 +39,9 @@ it("writes what had run, a moment after the first of several calls, and what beg
   ]);
 });
 
-it("writes seldom where a write takes long, and not at all once the turn has ended", { timeout: 30_000 }, async () => {
+it("writes seldom where a write takes long, and not at all once the turn has ended", {
+  timeout: 30_000,
+}, async () => {
   const starts: number[] = [];
   const turn = createUnfinishedTurn(async () => {
     starts.push(Date.now());
@@ -58,7 +60,9 @@ it("writes seldom where a write takes long, and not at all once the turn has end
   expect(starts).toHaveLength(3);
 });
 
-it("writes the steps into their file while the whole chat rests after a long write", { timeout: 30_000 }, async () => {
+it("writes the steps into their file while the whole chat rests after a long write", {
+  timeout: 30_000,
+}, async () => {
   const home = mkdtempSync(path.join(tmpdir(), "omega-rest-"));
   const folder = path.join(home, "tool-output", "chat");
   try {
@@ -99,4 +103,25 @@ it("goes on after a write that failed", async () => {
   turn.note(work(2));
   await vi.advanceTimersByTimeAsync(500);
   expect(tries).toBe(2);
+});
+
+it("saves the question a moment after the first request, unless its steps or its answer were quicker", async () => {
+  const saved: string[] = [];
+  const turn = createUnfinishedTurn(async () => void saved.push("steps"));
+  const ask = (text: string): void => turn.asked(async () => void saved.push(text));
+  ask("one");
+  ask("the next request of the same turn");
+  expect(saved).toEqual([]);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(saved).toEqual(["one"]);
+  await turn.end();
+  ask("two");
+  await turn.end();
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(saved).toEqual(["one"]);
+  turn.note(work(1));
+  await vi.advanceTimersByTimeAsync(450);
+  ask("three");
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(saved).toEqual(["one", "steps"]);
 });

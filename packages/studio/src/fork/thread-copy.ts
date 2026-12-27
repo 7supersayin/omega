@@ -13,7 +13,7 @@ import { copiedStartMetadataJson } from "../content-lane/copy-provenance.js";
 import { toolReviewFormsForCopy } from "../content-lane/reviewer-notes.js";
 import { existsSync, rmSync } from "node:fs";
 import {
-  createId, type AgentWorkflowCheckpoint, type JsonObject, type JsonValue, type TraceEvent, type WorkflowRunCreate, type WorkflowRunRecord
+  createId, type AgentWorkflowCheckpoint, type AgentWorkflowRunInput, type JsonObject, type JsonValue, type TraceEvent, type WorkflowRunCreate, type WorkflowRunRecord
 } from "@omega/core";
 import {
   parseStudioThreadCopyRequest, publishedRequestMetadata, StudioProtocolError, studioThreadExecuting, type StudioRunLineage
@@ -36,6 +36,7 @@ import { isOmegaAgentWorkflow } from "../chat/omega-agent-admission.js";
 import { BRIDGE_ENTRY_KIND, BridgeThreadConflict, BridgeThreadStore, bridgeDataRoot, forgetBridgeThread, isBridgeWorkflow, threadFileOf, type BridgeThreadCopyApp, type BridgeThreadHistoryApp } from "@omega/studio-adapter-bridge";
 import { admitOnThread } from "../threads/thread-admission.js";
 import { stampedKeysOf, stampedMetadata, studioThreadStamp } from "../threads/thread-stamp.js";
+import { openRunInCopy } from "../receipts/run-caller.js";
 
 const CLAIM_KEY = "workflowRunClaim";
 
@@ -97,6 +98,17 @@ async function copyAdmittedThread(context: StudioRouteContext, request: ReturnTy
     throw new StudioProtocolError("thread_busy", `Thread ${original.id} has a run executing; wait for it or stop it before copying the thread`, 409,
       { threadId: original.id });
   }
+  // An open run goes on in the copy, so there it is the copier's. A bridge run has the user of the request that carries it on (receipts/auth-user.ts).
+  const inputs = new Map<string, AgentWorkflowRunInput>();
+  for (const { id, status } of bridge ? [] : runs) {
+    if (status !== "waiting" && status !== "paused" && status !== "interrupted") continue;
+    const stored = (await state.devStore.runStore.index.get(id) ?? await state.devStore.runs.get(id))?.input;
+    const input = stored === undefined ? undefined : await openRunInCopy(context, stored, original.id);
+    if (input !== undefined) inputs.set(id, input);
+  }
+  if (inputs.size > 0 && external && state.devStore.forkRecords!.copiesTakeInput !== true) {
+    throw new StudioProtocolError("forbidden", "This run store cannot copy a thread that has an open run for another person; finish or cancel the run first.", 403);
+  }
   let fork: ThreadFork | undefined;
   if (request.checkpointId !== undefined) {
     if (!bridge) throw new StudioProtocolError("checkpoint_not_forkable", "Only a bridge agent's thread can be copied at a checkpoint", 409, { threadId: original.id });
@@ -150,7 +162,8 @@ async function copyAdmittedThread(context: StudioRouteContext, request: ReturnTy
     for (const runId of runIds) {
       const record = await wholeRecord(state, runId);
       const forms = await toolReviewFormsForCopy(state, runId);
-      copiedRuns.push({ from: runId, to: ids.get(runId)!, ...(record === undefined ? {} : { core: copiedRecord(record, ids, fork) }),
+      copiedRuns.push({ from: runId, to: ids.get(runId)!, ...(record === undefined ? {} : { core: copiedRecord(record, ids, fork, inputs.get(runId)) }),
+        ...(inputs.has(runId) ? { input: inputs.get(runId)! } : {}),
         ...(forms.length === 0 ? {} : { toolReviewForms: forms }) });
       if (bridge) await state.calls.trace.copy(runId, ids.get(runId)!, (event) => renamed(event as unknown as JsonValue, ids) as unknown as TraceEvent);
     }
@@ -171,7 +184,7 @@ async function copyAdmittedThread(context: StudioRouteContext, request: ReturnTy
   const formsOf = new Map<string, readonly string[]>();
   for (const runId of runIds) {
     const record = await wholeRecord(state, runId);
-    if (record !== undefined) await state.devStore.runs.save(copiedRecord(record, ids, fork));
+    if (record !== undefined) await state.devStore.runs.save(copiedRecord(record, ids, fork, inputs.get(runId)));
     const forms = await toolReviewFormsForCopy(state, runId);
     if (forms.length > 0) formsOf.set(runId, forms);
     if (bridge) await state.calls.trace.copy(runId, ids.get(runId)!, (event) => renamed(event as unknown as JsonValue, ids) as unknown as TraceEvent);
@@ -183,7 +196,7 @@ async function copyAdmittedThread(context: StudioRouteContext, request: ReturnTy
       metadata: stampedMetadata(original.metadata, stamp, stampedKeysOf(original.metadata)), createdAt: at, updatedAt: at,
       model: original.model ?? null
     });
-    const indexed = new Set(runIds.filter((runId) => copyRun(db, runId, ids, fork, formsOf.get(runId))));
+    const indexed = new Set(runIds.filter((runId) => copyRun(db, runId, ids, fork, formsOf.get(runId), inputs.get(runId))));
     for (const runId of runIds) {
       const link = state.devStore.threads.linkOf(runId);
       state.devStore.threads.link({ runId: ids.get(runId)!, threadId, entryId: link?.entryId ?? original.entryId, createdAt: link?.createdAt ?? at });
@@ -288,7 +301,7 @@ function copiedLineage(runId: string, from: StudioRunLineage | undefined, ids: R
 
 // One run's rows under its new id, every original run or thread id inside them replaced, no claim and no owner. True when
 // the run has a Studio index row (and so a copy of it).
-function copyRun(db: SqliteConnection, runId: string, ids: ReadonlyMap<string, string>, fork?: ThreadFork, toolReviewForms?: readonly string[]): boolean {
+function copyRun(db: SqliteConnection, runId: string, ids: ReadonlyMap<string, string>, fork?: ThreadFork, toolReviewForms?: readonly string[], input?: AgentWorkflowRunInput): boolean {
   const id = ids.get(runId)!;
   const rewrite = (text: unknown) => JSON.stringify(renamed(JSON.parse(String(text)) as JsonValue, ids));
   // Both rows share this table: an existing projection column needs no destination migration.
@@ -313,7 +326,7 @@ function copyRun(db: SqliteConnection, runId: string, ids: ReadonlyMap<string, s
       started_at, updated_at, interrupted_at, last_checkpoint_id, core_claim_id, workflow_json, input_json, breakpoints_json, steps_json, checkpoints_json)
       SELECT ?, workflow_id, status, NULL, NULL, NULL, attempt, execution_id, trace_id, created_at, started_at, updated_at, interrupted_at,
       last_checkpoint_id, NULL, workflow_json, ?, breakpoints_json, ?, ? FROM studio_runs WHERE id = ?`)
-      .run(id, rewrite(row.input_json), rewrite(row.steps_json), checkpointsJson, runId)) === 1, (write) => write());
+      .run(id, rewrite(input === undefined ? row.input_json : JSON.stringify(input)), rewrite(row.steps_json), checkpointsJson, runId)) === 1, (write) => write());
     // A fork's last run that lost later checkpoints is a run paused at the chosen one: Continue resumes from it, never from a checkpoint
     // the forked thread does not hold.
     if (shortened && fork !== undefined) {
@@ -351,8 +364,8 @@ async function wholeRecord(state: StudioRouteContext["state"], runId: string): P
 }
 
 /** Core's record of a copied run: every original id renamed, without the claim a Continue may hold on the original. */
-function copiedRecord(record: WorkflowRunRecord, ids: ReadonlyMap<string, string>, fork?: ThreadFork): WorkflowRunCreate {
-  const renamedRecord = renamed(JSON.parse(JSON.stringify(record)) as JsonValue, ids) as unknown as WorkflowRunRecord;
+function copiedRecord(record: WorkflowRunRecord, ids: ReadonlyMap<string, string>, fork?: ThreadFork, input = record.input): WorkflowRunCreate {
+  const renamedRecord = renamed(JSON.parse(JSON.stringify({ ...record, input })) as JsonValue, ids) as unknown as WorkflowRunRecord;
   // A fork's last run ends at the chosen checkpoint (the run view reads its checkpoints from here).
   const at = fork?.headRunId === record.id ? record.run.checkpoints.findIndex((item) => item.id === fork.checkpointId) : -1;
   // When that drops later checkpoints the run is paused at the chosen one ("waiting" is core's status for a run that can be continued).

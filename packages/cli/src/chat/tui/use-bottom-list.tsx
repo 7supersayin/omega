@@ -5,10 +5,11 @@ import { cellWidth, headOf } from "../cell-width.js";
 import { fmtTokens, modelOnScreen } from "./components/StatusBar.js";
 import {
   BottomList,
-  OTHER_ROWS,
+  otherRows,
   useListPaste,
   type BottomChoice,
 } from "./components/BottomList.js";
+import { insideFrame } from "./components/ListFrame.js";
 import { changedFiles, diffRows, plainRows, type DiffRow } from "./diff-rows.js";
 import { contextOnScreen, levelNow, workWords, type RunningNow } from "./bottom-rows.js";
 import type { FileChoice, NoScreen } from "./open-file.js";
@@ -17,15 +18,14 @@ import type { TrayEntry, TrayState } from "./background-tray.js";
 import { openHelpers } from "./team-draw.js";
 import { wrapWords } from "./components/approval-card-text.js";
 import { count } from "./step-words.js";
-import type { TuiStatus, WithTheme } from "./types.js";
-import type { TeamBoardHandle } from "./use-team-board.js";
+import type { ChatTuiController, TuiAccessQuestion, TuiStatus, WithTheme } from "./types.js";
+import type { TeamBoardHandle } from "./use-team-board.js"; import { hasTextBehindIt, type LookedPage, LookPage, pageFor, useLookedPages } from "./look/look-page.js"; import type { RunTally } from "./run-status.js";
 import { subscribeMotion, type MotionLevel } from "./motion.js";
 
 type Page =
   /** `at`: the line that the person comes back to. */
   | { readonly kind: "all"; readonly at?: string }
   | { readonly kind: "work"; readonly id: string }
-  | { readonly kind: "helpers" }
   | { readonly kind: "files"; readonly list: FilesOfChat; readonly at?: string }
   /** `lines`: what Omega changed in it, put together when the page opens. */
   | {
@@ -36,6 +36,8 @@ type Page =
       /** The person came from the first list, and Esc leads back there. */
       readonly isFromFirst?: true;
     }
+  | LookedPage
+  | { readonly kind: "copy" }
   | { readonly kind: "context" }
   /** Words are looked for in the chat: components/FindBar.tsx stands in place of a list. */
   | { readonly kind: "find" };
@@ -43,6 +45,7 @@ type Page =
 export interface BottomListSeams extends WithTheme {
   readonly motion: MotionLevel;
   readonly status: TuiStatus;
+  readonly tally?: RunTally;
   readonly tray: TrayState;
   readonly running: RunningNow;
   readonly team: TeamBoardHandle;
@@ -51,21 +54,35 @@ export interface BottomListSeams extends WithTheme {
   readonly onText: (text: string) => void;
   readonly onPaste: (text: string) => void;
   readonly openSteps: () => void;
-  /** The board of the helpers. */
+  /** The reader of the whole chat, also of what was said before it was opened again. */
+  readonly openWholeChat: () => void;
+  /** The board of the helpers: what each one does, and the way to stop them, which asks first. */
   readonly openHelpers: () => void;
   /** What Omega may do: the levels, and what was allowed in this chat. */
   readonly openPermissions: () => void;
   /** The list of `/model`. */
   readonly openModels: () => void;
+  /** What helps while a sign-in waits in the browser (sign-in-wait-rows.ts). */
+  readonly signInWait?: readonly BottomChoice[] | undefined;
   /** The connected tool that wants the person to sign in again. */
   readonly signInAgain?: { readonly name: string; readonly run: () => void } | undefined;
   readonly stopWork: (process: string) => void;
+  /** The chat waits for a `!` line no longer, and it runs on. */
+  readonly letGoWork: (process: string) => void;
   readonly showWork: (process: string) => void;
-  /** Stops the message that is being answered, and its helpers with it. */
-  readonly stopMessage: () => void;
   readonly shorten: () => void;
-  /** The line that finds words, where the chat scrolls itself and the terminal cannot find anything in it. */
+  /** This chat cannot be saved now: where a copy of it can go. `file` is missing when only the person knows a place. */
+  readonly unsaved?: { readonly file?: string } | undefined;
+  readonly copyTo: (file: string) => void;
+  /** The person writes the place. */
+  readonly copyElsewhere: () => void;
+  /** The cost limit of the chat; undefined without one. Enter on its line asks for another limit. */
+  readonly money: ReturnType<NonNullable<ChatTuiController["money"]>>;
+  readonly ask: (question: TuiAccessQuestion) => void;
+  /** The line that finds words in the chat. */
   readonly findText: string | undefined;
+  /** Opens the search where it does not stand in place of the message box. */
+  readonly onFind?: (() => void) | undefined;
   /** The files that this chat names and that are there. They are looked up when the person asks. */
   readonly files: () => FilesOfChat;
   /** What can be done with one of them here; the first is marked. */
@@ -107,6 +124,13 @@ function inRows(text: string, width: number): readonly string[] {
   return rows;
 }
 
+/** What the `title` of the page leaves out of a command, such as the loop round it, or its end. */
+function wholeLine(line: string | undefined, title: string, width: number): readonly string[] {
+  if (line === undefined || title.startsWith(`${line} · `)) return [];
+  const rows = inRows(line, width);
+  return rows.length <= 4 ? rows : [...rows.slice(0, 3), `${headOf(rows[3]!, width - 1)}…`];
+}
+
 /** `src/cart.ts · changed, +12 −3`: a name that is too long gives way to what was done with the file. */
 function fileInWords({ name, word }: FileOfChat, cells: number): string {
   const end = word === undefined ? "" : ` · ${word}`;
@@ -131,15 +155,13 @@ function linesInRoom(
   return { rows: all.slice(0, Math.max(0, room)), isWhole: false };
 }
 
-/** The list that Down opens from the message: what runs, the steps, the files, the model, what Omega may do, and how much context is left. */
-
 /** One unit for all parts: beside `6.2k` a `378` reads like something else. How the whole divides is always an estimate. */
 const thousands = (tokens: number): string =>
   tokens >= 10_000 ? fmtTokens(tokens) : `${Math.max(0.1, tokens / 1_000).toFixed(1)}k`;
 
-/** The list that Down opens from the message: what runs, the steps, what Omega may do, and how much context is left. */
+/** The list that Down opens from the message: what runs, the steps, the files, the model, what Omega may do, and how much context is left. */
 export function useBottomList(): readonly [Page | undefined, (page: Page | undefined) => void] {
-  return useState<Page | undefined>(undefined);
+  return useLookedPages(useState<Page | undefined>(undefined));
 }
 
 export function BottomLists({
@@ -147,7 +169,7 @@ export function BottomLists({
   turnTo,
   ...seams
 }: BottomListSeams & { readonly page: Exclude<Page, { readonly kind: "find" }>; readonly turnTo: (page: Page | undefined) => void }) {
-  const { theme, status, tray, team, columns, rows } = seams;
+  const { theme, status, tray, team, columns, rows, money } = seams;
   const now = Date.now();
   const works = tray.entries.filter((entry) => entry.status === "running");
   // The row below goes on counting, so the list and the question about one of them do too.
@@ -164,7 +186,7 @@ export function BottomLists({
   // Between two helpers, and while it is put together, a team works too.
   const isTeam =
     helpers === 0 && boards.some((board) => board.over === undefined && openHelpers(board) === 0);
-  const they = isTeam ? "a team" : helpers === 1 ? "1 helper" : `${helpers} helpers`;
+  const they = isTeam ? "a team" : helpers === 1 ? "1 agent" : `${helpers} agents`;
   const close = (then?: () => void) => (): void => {
     turnTo(undefined);
     then?.();
@@ -193,7 +215,7 @@ export function BottomLists({
         key="work"
         {...common}
         title={workWords(work, now)}
-        {...(work.kind === "shell" && work.detail !== undefined ? { facts: [work.detail] } : {})}
+        {...(work.kind === "shell" ? { facts: [...wholeLine(work.line, workWords(work, now), insideFrame(columns)), ...(work.detail !== undefined ? [work.detail] : [])] } : {})}
         choices={[
           // What cannot be taken back is never marked at the start: Enter held a moment longer would do it.
           ...(work.kind === "task"
@@ -206,6 +228,15 @@ export function BottomLists({
               ]
             : []),
           { id: "back", text: "Let it run", onChoose: back(work.id) },
+          ...(work.holdsChat === true
+            ? [
+                {
+                  id: "let-go",
+                  text: "Go on talking while it runs",
+                  onChoose: close(() => seams.letGoWork(processOf(work))),
+                },
+              ]
+            : []),
           ...(work.kind === "task" || work.kind === "shell"
             ? [
                 {
@@ -217,35 +248,6 @@ export function BottomLists({
             : []),
         ]}
         onBack={back(work.id)}
-      />
-    );
-  if (page.kind === "helpers" && (helpers > 0 || isTeam))
-    return (
-      <BottomList
-        key="helpers"
-        {...common}
-        title={`${they} ${helpers > 1 ? "work" : "works"}`}
-        choices={[
-          {
-            id: "show",
-            text: helpers > 1 || isTeam ? "Show what each one does" : "Show what it does",
-            onChoose: close(seams.openHelpers),
-          },
-          {
-            id: "back",
-            text: helpers > 1 ? "Let them work" : "Let it work",
-            onChoose: back("helpers"),
-          },
-          {
-            id: "stop",
-            text:
-              helpers > 1
-                ? "Stop them, and the answer they work for"
-                : "Stop it, and the answer it works for",
-            onChoose: close(seams.stopMessage),
-          },
-        ]}
-        onBack={back("helpers")}
       />
     );
   if (page.kind === "files") {
@@ -265,9 +267,8 @@ export function BottomLists({
           files.length > 0
             ? files.map((file) => ({
                 id: file.path,
-                text: fileInWords(file, columns - 4),
-                onChoose: () =>
-                  turnTo({ kind: "file", file, list: page.list, lines: file.lines?.() }),
+                text: fileInWords(file, insideFrame(columns) - 2), // the mark
+                onChoose: () => turnTo(pageFor(file, page.list)),
               }))
             : [{ id: "back", text: "Back", onChoose: back("files") }]
         }
@@ -276,15 +277,18 @@ export function BottomLists({
       />
     );
   }
+  if (page.kind === "look") return <LookPage {...seams} page={page} turnTo={turnTo} />;
   if (page.kind === "file") {
     const { file, list, lines } = page;
     const facts = [
-      ...inRows(seams.noScreen?.pathOf(file.path) ?? file.path, Math.max(8, columns - 4)),
+      ...inRows(seams.noScreen?.pathOf(file.path) ?? file.path, insideFrame(columns)),
       ...(file.showsItself
         ? []
         : wrapWords(
-            "A file of this kind can run something, so Omega does not open it.",
-            columns - 4,
+            file.isToEdit === true
+              ? "Your computer could run a file of this kind, so Omega opens it only in an editor."
+              : "A file of this kind can run something, so Omega does not open it.",
+            insideFrame(columns),
           )),
       ...(isPage(file.path) &&
       file.showsItself &&
@@ -292,16 +296,16 @@ export function BottomLists({
       status.folderTrusted === false
         ? wrapWords(
             "You have not trusted this folder. A page can send out what stands in it.",
-            columns - 4,
+            insideFrame(columns),
           )
         : []),
       ...(file.isToLookAt === true && seams.noScreen !== undefined
-        ? wrapWords(seams.noScreen.why, columns - 4)
+        ? wrapWords(seams.noScreen.why, insideFrame(columns))
         : []),
       ...(file.lines !== undefined && lines === undefined
         ? ["The lines that Omega changed in it are not kept."]
         : []),
-      ...(lines?.why === undefined ? [] : wrapWords(lines.why, columns - 4)),
+      ...(lines?.why === undefined ? [] : wrapWords(lines.why, insideFrame(columns))),
     ];
     const does = seams.fileChoices(file).map(({ text, run, isFirst }) => ({
       id: text,
@@ -312,12 +316,12 @@ export function BottomLists({
     const { rows: shown, isWhole } =
       lines === undefined
         ? { rows: [], isWhole: true }
-        : linesInRoom(lines, columns - 4, rows - OTHER_ROWS - facts.length - does.length - 1);
+        : linesInRoom(lines, insideFrame(columns), rows - otherRows(rows) - facts.length - does.length - 1);
     return (
       <BottomList
         key={`file ${file.path}`}
         {...common}
-        title={fileInWords(file, columns - 4)}
+        title={fileInWords(file, insideFrame(columns))}
         facts={facts}
         lines={shown}
         choices={[
@@ -331,6 +335,7 @@ export function BottomLists({
                   onChoose: close(() => seams.showLines(file, lines, page)),
                 },
               ]),
+          ...(hasTextBehindIt(file) ? [{ id: "text", text: "Look at its text", onChoose: () => turnTo(pageFor(file, list, true)) }] : []),
           ...does.filter(({ isFirst }) => !isFirst),
         ]}
         onBack={() =>
@@ -340,6 +345,30 @@ export function BottomLists({
               : { kind: "files", list, at: file.path },
           )
         }
+      />
+    );
+  }
+  const { unsaved } = seams;
+  if (page.kind === "copy" && unsaved !== undefined) {
+    const { file } = unsaved;
+    return (
+      <BottomList
+        key="copy"
+        {...common}
+        title="Save a copy elsewhere"
+        facts={
+          file === undefined
+            ? wrapWords("Omega knows no place on another disk. Name a folder there.", insideFrame(columns))
+            : inRows(file, insideFrame(columns))
+        }
+        choices={[
+          ...(file === undefined
+            ? []
+            : [{ id: "there", text: "Save it there", onChoose: close(() => seams.copyTo(file)) }]),
+          { id: "name", text: "Name another place", onChoose: close(seams.copyElsewhere) },
+          { id: "back", text: "Go on without a copy", onChoose: close() },
+        ]}
+        onBack={back("copy")}
       />
     );
   }
@@ -393,6 +422,11 @@ export function BottomLists({
   const last = toOpen === undefined ? undefined : endOf(nameOnScreen(path.basename(toOpen.path)), 40);
   const { signInAgain } = seams;
   const choices: readonly BottomChoice[] = [
+    ...(seams.signInWait ?? []).map((row) => ({ ...row, onChoose: close(row.onChoose) })),
+    // The most urgent one: with the program the chat would be gone.
+    ...(unsaved === undefined
+      ? []
+      : [{ id: "copy", text: "Save a copy elsewhere", onChoose: () => turnTo({ kind: "copy" }) }]),
     ...(signInAgain === undefined
       ? []
       : [
@@ -408,7 +442,7 @@ export function BottomLists({
       onChoose: () => turnTo({ kind: "work", id: entry.id }),
     })),
     ...(helpers > 0 || isTeam
-      ? [{ id: "helpers", text: they, onChoose: () => turnTo({ kind: "helpers" }) }]
+      ? [{ id: "helpers", text: isTeam ? they : `${they}: see what ${helpers > 1 ? "each one does, or stop them" : "it does, or stop it"}`, onChoose: close(seams.openHelpers) }]
       : []),
     // What the last answer is about: one Enter opens it.
     ...(toOpen === undefined
@@ -424,6 +458,7 @@ export function BottomLists({
             },
           ]),
     { id: "steps", text: "All steps of this chat", onChoose: close(seams.openSteps) },
+    { id: "whole", text: "The whole chat, to read", onChoose: close(seams.openWholeChat) },
     {
       id: "files",
       text: "Files of this chat",
@@ -440,15 +475,26 @@ export function BottomLists({
       text: context?.words ?? "Context",
       onChoose: () => turnTo({ kind: "context" }),
     },
+    ...(money === undefined
+      ? []
+      : [{ id: "money", text: money.line, onChoose: close(() => seams.ask(money.question)) }]),
     ...(seams.findText !== undefined
-      ? [{ id: "find", text: seams.findText, onChoose: () => turnTo({ kind: "find" }) }]
+      ? [{ id: "find", text: seams.findText, onChoose: seams.onFind === undefined ? () => turnTo({ kind: "find" }) : close(seams.onFind) }]
       : []),
   ];
   return (
     <BottomList
       key="all"
       {...common}
-      title={works.length + helpers > 0 || isTeam ? "Running now" : "Nothing runs beside this chat"}
+      title={
+        seams.signInWait !== undefined
+          ? "The sign-in waits in your browser"
+          : works.length + helpers > 0 || isTeam
+            ? "Running now"
+            : status.busy
+              ? "Nothing else runs"
+              : "Nothing runs beside this chat"
+      }
       choices={choices}
       {...(page.kind === "all" && page.at !== undefined ? { startAt: page.at } : {})}
       onBack={close()}

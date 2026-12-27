@@ -304,7 +304,7 @@ describe("the notice of the next start", () => {
         env(),
       );
       const out = io();
-      maybeShowUpdateNotice(out.io, tmpdir(), env(), { interactive: true });
+      maybeShowUpdateNotice(out.io, tmpdir(), env(), { interactive: true, running: "0.9.0" });
       expect(out.text()).toEqual(said);
     }
   });

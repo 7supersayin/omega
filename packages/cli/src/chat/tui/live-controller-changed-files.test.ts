@@ -10,7 +10,7 @@ import { createLiveTuiController } from "./live-controller.js";
 import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "./types.js";
 
 /** Before each later message: what was done for the first one. */
-const READ_IT = `${DID_BEFORE}\n- file_read: ok\n\n`;
+const READ_IT = `${DID_BEFORE}\n- file_read "prices.txt": ok\n\n`;
 const SIDE_AGENTS = [
   "harness-skeptic",
   "omega-executed-spec-verifier",
@@ -154,8 +154,8 @@ describe("a message after a file that was read has changed", () => {
 
   it("still names it when the chat that read it is opened again", async () => {
     const steps = ["LOOK", "/new", "Hello", "SAVE", "/resume first", "And now?"];
-    expect((await lastRequest(steps)).asked).toMatch(
-      /^Changed since you read them in this chat: prices\.txt\. /u,
+    expect((await lastRequest(steps)).asked).toContain(
+      `${READ_IT}Changed since you read them in this chat: prices.txt. `,
     );
   }, 60_000);
 

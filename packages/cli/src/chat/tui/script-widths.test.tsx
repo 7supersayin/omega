@@ -27,6 +27,7 @@ import { ApprovalOverlay } from "./components/ApprovalOverlay.js";
 import { Markdown } from "./components/Markdown.js";
 import { composerVisualLines, displayWidth } from "./components/Composer.js";
 import { cells, fit, spread } from "./step-words.js";
+import { marginOf } from "./page.js";
 import { defaultTuiTheme } from "./theme.js";
 import { wrapPagerLines } from "./transcript-source.js";
 
@@ -235,6 +236,9 @@ describe("the measure", () => {
   });
 });
 
+/** A row of the card inside its frame. */
+const inside = (row: string): string => row.replace(/^ *│ ?/u, "").replace(/ *│ *$/u, "").trimEnd();
+
 const card = (detail: string, columns = 110) => (
   <ApprovalOverlay
     theme={defaultTuiTheme}
@@ -258,14 +262,15 @@ describe.each(Object.keys(TERMINALS))("on a terminal %s", (table) => {
     const places = new Set<string>();
     for (const line of LINES) {
       const { rows, terminal } = await screenOf([card(line)], 110, 40, table);
-      const place = (text: string): number => rows.findIndex((row) => row.trimEnd() === text);
-      const top = place("Omega wants to run write notes.txt");
+      const mark = marginOf(110) - 2;
+      const place = (text: string): number => rows.findIndex((row) => row.trimEnd().slice(mark) === text);
+      const top = place("  Omega wants to run write notes.txt");
       const [yes, no] = [place("  Yes"), place("❯ No")];
-      const bottom = place("Or write what it should do instead.");
+      const bottom = place("  Or write what it should do instead.");
       expect(top, rows.join("\n")).toBeGreaterThanOrEqual(0);
       expect([yes, no, bottom], rows.join("\n")).toEqual([no - 1, no, no + 2]);
       expect(no, rows.join("\n")).toBeGreaterThan(top);
-      expect(columnsOf(terminal, "❯"), rows.join("\n")).toEqual([[0]]);
+      expect(columnsOf(terminal, "❯"), rows.join("\n")).toEqual([[mark]]);
       expect(rows.join("").replace(/\s/gu, ""), rows.join("\n")).toContain(
         line.replaceAll(" ", ""),
       );
@@ -287,12 +292,12 @@ describe.each(Object.keys(TERMINALS).filter((table) => table !== UNKNOWN))(
         const buffer = terminal.buffer.active;
         const folded = rows.filter((_, y) => buffer.getLine(y)?.isWrapped === true);
         expect(folded, rows.join("\n")).toEqual([]); // the terminal folded no row
-        expect(columnsOf(terminal, "❯"), rows.join("\n")).toEqual([[0]]);
-        expect(rows.join("").replace(/\s/gu, ""), rows.join("\n")).toContain(
+        expect(columnsOf(terminal, "❯"), rows.join("\n")).toEqual([[marginOf(44) - 2]]);
+        expect(rows.map(inside).join("").replace(/\s/gu, ""), rows.join("\n")).toContain(
           line.replaceAll(" ", ""),
         );
         const at = (text: string): number => rows.findIndex((row) => row.startsWith(text));
-        heights.add(at("❯ No") - at("Omega wants"));
+        heights.add(at("❯ No") - at("◆ Omega wants"));
       }
       expect(heights.size).toBe(2); // some of them did wrap
     });
@@ -312,11 +317,11 @@ describe.each(Object.keys(TERMINALS).filter((table) => table !== UNKNOWN))(
 
     it("the lines of a table stand below each other", async () => {
       const text = [
-        "| भाषा | नाम | வேலை |",
-        "| --- | --- | ---: |",
-        "| हिन्दी | नमस्ते | தமிழ் |",
-        "| plain | words | here |",
-        "| স্ত্রী বাংলা | क्षि | കോ |",
+        "| भाषा | @नाम | @வேலை |",
+        "| --- | --- | --- |",
+        "| हिन्दी | @नमस्ते | @தமிழ் |",
+        "| plain | @words | @here |",
+        "| স্ত্রী বাংলা | @क्षि | @കോ |",
       ].join("\n");
       const { terminal } = await screenOf(
         [
@@ -328,7 +333,7 @@ describe.each(Object.keys(TERMINALS).filter((table) => table !== UNKNOWN))(
         30,
         table,
       );
-      const places = columnsOf(terminal, "│").map((row) => row.join(" "));
+      const places = columnsOf(terminal, "@").map((row) => row.join(" "));
       expect(places).toHaveLength(4);
       expect(new Set(places).size).toBe(1);
     });

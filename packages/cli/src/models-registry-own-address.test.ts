@@ -1,8 +1,17 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OMEGA_TOOL_CALL_ENV, type ProcessEntry } from "./chat/tool-call-ancestry.js";
+import { buildScrubbedHookEnv } from "./chat/lifecycle-hooks.js";
 import { runModelRegistryArgv } from "./chat/tui/model-registry-slash.js";
 import { resetModelRegistryCache } from "./connect/model-registry-overlay.js";
 import { providersRegistryCommand } from "./models-registry-command.js";
@@ -84,7 +93,7 @@ describe("the address of a saved key", () => {
     expect(code).not.toBe(0);
     const name = args[0] === "edit" || args.includes("--replace") ? "edit acme" : "add";
     expect(said.trimEnd()).toBe(
-      `Not saved: this command runs inside Omega, where a model can write it, and where a key of yours is sent is for you to set. In a terminal of your own, run: omega providers ${name} --openai-compatible ADDRESS (with the address you want in place of ADDRESS).`,
+      `Not saved: this command runs inside Omega, where a model can write it, and where a key of yours is sent is for you to set. In a terminal that Omega did not start, run: omega providers ${name} --openai-compatible ADDRESS (with the address you want in place of ADDRESS).`,
     );
     expect(file()).toBe(before);
     expect((await store.list()).accounts).toEqual(accounts);
@@ -103,7 +112,7 @@ describe("the address of a saved key", () => {
         await providersCommand(["remove", id], { ...below, env: { ...env, ...byModel } }),
       ).not.toBe(0);
       expect(said.join("").trimEnd()).toBe(
-        `Not removed: this command runs inside Omega, where a model can write it, and what you set up is for you to remove. In a terminal of your own, run: omega providers remove ${id}`,
+        `Not removed: this command runs inside Omega, where a model can write it, and what you set up is for you to remove. In a terminal that Omega did not start, run: omega providers remove ${id}`,
       );
     }
     expect([file(), (await store.list()).accounts]).toEqual([before, accounts]);
@@ -160,8 +169,35 @@ describe("the address of a saved key", () => {
 });
 
 it("the person's own hook sets it as before", async () => {
-  above.chain = [{ pid: 7, ppid: 1, command: "omega" }];
-  const hook = { OMEGA_HOOK_EVENT: "SessionStart" };
+  vi.stubEnv("HOME", root);
+  vi.stubEnv("USERPROFILE", root);
+  vi.stubEnv("OMEGA_HOME", undefined);
+  const start = (own: NodeJS.ProcessEnv) =>
+    buildScrubbedHookEnv({ HOME: root, ...own }, { event: "SessionStart", workspaceRoot: root });
+  mkdirSync(path.join(root, ".omega"));
+  expect(start({}).OMEGA_HOOK_WORD).toBeUndefined(); // nothing of Omega there yet
+  // Without a key no word holds, an empty one neither.
+  above.chain = [{ pid: process.pid, ppid: 1, command: "omega" }];
+  for (const word of ["", "undefined"]) {
+    const made = { OMEGA_HOOK_EVENT: "Stop", OMEGA_HOOK_WORD: word };
+    expect((await run(["edit", "acme", ...to(THEIRS)], made)).code).not.toBe(0);
+  }
+  const hook = start(env);
+  expect(statSync(path.join(root, "home", "hook.key")).mode & 0o077).toBe(
+    process.platform === "win32" ? 0o066 : 0,
+  );
+  // One word more for the home that the hook sees, when it is another one. Nothing else is needed: no folder was ever trusted here.
+  mkdirSync(path.join(root, ".omega", "live-sessions"));
+  expect(start(env).OMEGA_HOOK_WORD).toMatch(/^[0-9a-f]{64} [0-9a-f]{64}$/u);
+  expect(start({}).OMEGA_HOOK_WORD).toBe(start(env).OMEGA_HOOK_WORD?.split(" ")[1]);
+  vi.unstubAllEnvs();
+  above.chain = [{ pid: process.pid, ppid: 1, command: "omega" }];
+  const { OMEGA_HOOK_WORD, ...named } = hook;
+  expect(OMEGA_HOOK_WORD).toMatch(/^[0-9a-f]{64}$/u);
+  expect((await run(["edit", "acme", ...to(THEIRS)], named)).code).not.toBe(0);
+  above.chain = [{ pid: process.pid + 1, ppid: 1, command: "omega" }];
+  expect((await run(["edit", "acme", ...to(THEIRS)], hook)).code).not.toBe(0);
+  above.chain = [{ pid: process.pid, ppid: 1, command: "omega" }];
   expect((await run(["edit", "acme", ...to(THEIRS)], { ...hook, ...byModel })).code).not.toBe(0);
   expect((await run(["edit", "acme", ...to(THEIRS)], hook)).code).toBe(0);
   expect(file()).toContain(THEIRS);

@@ -262,7 +262,7 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
             },
           }
         : {}),
-      summary: result.text.slice(0, 500),
+      summary: cutBeforeKey(result.text, 500, ""),
       tree: {
         ...(result.tree.rootId !== undefined ? { rootId: result.tree.rootId } : {}),
         totalAgents: result.tree.totalAgents,
@@ -540,3 +540,6 @@ export interface CreateChatAutonomyToolsOptions {
 import { announceTeam, type TeamWatch } from "../society/member-watch.js";
 import { teamForming } from "../society/run-society.js";
 import { isWithoutWords, TREE_STAYS_THERE } from "./words-of-chats.js"; import type { TaskTreeStatusDispatchResolver } from "./task-tree-status/types.js"; import type { TaskTreeReceiptSelector } from "./task-tree-receipts/types.js";
+
+// Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
+import { cutBeforeKey } from "./shown-secrets.js";

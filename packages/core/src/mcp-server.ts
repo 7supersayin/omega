@@ -448,17 +448,17 @@ function approvalReason(tool: ToolDefinition, threshold: ToolRiskLevel, unannota
   const policy = annotationField(annotations, "approval"), mode = (): unknown => (policy == null ? undefined : policyField(policy, "mode")), reason = (): string | undefined => (policy == null ? undefined : policyField(policy, "reason"));
   if (mode() === "never") return undefined;
   if (mode() === "always") return reason() ?? "Tool policy requires approval for every call.";
-  const risky = annotationField(annotations, "risk") !== undefined && RISK_RANK[annotationField(annotations, "risk")!] >= RISK_RANK[threshold];
-  if (mode() === "on-risk" && risky) return reason() ?? `Tool risk is ${annotationField(annotations, "risk")}; approval threshold is ${threshold}.`;
+  const risky = reachesRisk(annotationField(annotations, "risk"), threshold);
+  if (mode() === "on-risk" && risky) return reason() ?? `Tool risk is ${annotationField(annotations, "risk")}; approval threshold is ${threshold}.${riskWordsNote(annotationField(annotations, "risk"), threshold)}`;
   if (!policy && (annotationField(annotations, "destructive") || risky)) {
     return annotationField(annotations, "destructive")
       ? "Tool is marked destructive and requires approval."
-      : `Tool risk is ${annotationField(annotations, "risk")}; approval threshold is ${threshold}.`;
+      : `Tool risk is ${annotationField(annotations, "risk")}; approval threshold is ${threshold}.${riskWordsNote(annotationField(annotations, "risk"), threshold)}`;
   }
   return undefined;
 }
 
-const RISK_RANK: Record<ToolRiskLevel, number> = { low: 0, medium: 1, high: 2, critical: 3 };
+import { reachesRisk, riskWordsNote } from "./tool-risk-level.js";
 
 function describeTool(tool: ToolDefinition): JsonObject {
   const annotations = handedOn(toolAnnotationsRead(tool)); // what the tool declares, never Object.prototype's (PPOLL-ANNOT)

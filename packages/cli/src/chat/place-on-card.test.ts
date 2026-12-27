@@ -154,3 +154,32 @@ describe.skipIf(process.platform === "win32")("text of a program", () => {
     );
   });
 });
+
+describe("a division in a program", () => {
+  const python = (text: string, behind = ""): string => `python3 - <<'PY'\n${text}\nPY\n${behind}`;
+
+  it.each([
+    python("print(7 / 10)"),
+    python("total = 7\nshare = total / 10\nprint(share)"),
+    "python3 -c 'print(7 / 10)'",
+    "node -e 'console.log(7 / 10)'",
+  ])("is no place: %j", (command) => {
+    expect(isTextOfProgram(command, "/")).toBe(true);
+  });
+
+  it.each([
+    "python3 -c 'print(7 / 10)'; ls /",
+    python("import os\nos.listdir('/')\nprint(7 / 10)"),
+    python("import os\nos.system('rm -rf / 2>/dev/null')"),
+    python("import os\nos.system('ls / 10')"),
+    "ruby -e 'puts `ls / `'",
+    "node -e \"require('fs').rmSync('/', { recursive: true })\"",
+    "node -e 'x = 7 / 10' && rm -rf /",
+    "rm -rf /",
+    "ls / 10",
+    "bash -c 'ls / 10'",
+    python("print(a / b)"),
+  ])("does not hide the top of the disk: %j", (command) => {
+    expect(isTextOfProgram(command, "/")).toBe(false);
+  });
+});

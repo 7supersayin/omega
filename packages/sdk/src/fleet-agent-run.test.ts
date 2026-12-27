@@ -271,9 +271,10 @@ describe("the wait for a run", () => {
       name: "FleetClientError",
       code: "timeout",
       status: null,
+      runId: RUN,
     });
     expect(error.message).toBe(
-      `Timed out waiting for run ${RUN} to settle (last status: active). The run goes on: read it with getRun("${RUN}"). Calling again starts the work a second time, unless both calls have the same idempotencyKey. Set timeoutMs to wait longer.`,
+      `Timed out waiting for run ${RUN} to settle (last status: active). The run goes on: wait for it with waitForRun("${RUN}"). Calling again starts the work a second time, unless both calls have the same idempotencyKey. Set timeoutMs to wait longer.`,
     );
     expect(slow.requests).toHaveLength(5);
     expect(slow.paths().filter((path) => path.startsWith("POST"))).toHaveLength(1);
@@ -291,12 +292,14 @@ describe("the wait for a run", () => {
         new FleetClient({ url: server.url, timeoutMs: 45_000 }).invoke("helper", "Say hello", {
           pollIntervalMs: 5,
         }),
+      () =>
+        new FleetClient({ url: server.url, timeoutMs: 45_000 }).waitForRun(RUN, "helper", {
+          pollIntervalMs: 5,
+        }),
     ];
     for (const call of calls) {
       const before = server.requests.length;
-      const error = await failure(call());
-      expect(error).toMatchObject({ code: "timeout" });
-      expect(error.message).toContain(`getRun("${RUN}")`);
+      expect(await failure(call())).toMatchObject({ code: "timeout", runId: RUN });
       expect(server.requests.length - before).toBeLessThan(6);
     }
   });
@@ -315,7 +318,7 @@ describe("the wait for a run", () => {
       new FleetClient({ url }).invoke("helper", "Say hello", { timeoutMs: 60, pollIntervalMs: 5 }),
     );
     expect(error).toMatchObject({ code: "timeout" });
-    expect(error.message).toContain(`read it with getRun(${JSON.stringify(id)}).`);
+    expect(error.message).toContain(`wait for it with waitForRun(${JSON.stringify(id)}).`);
   });
 
   it("says that the run may have been started when a start gets no answer", async () => {
@@ -365,10 +368,25 @@ describe("the wait for a run", () => {
       });
       const client = new FleetClient({ url: server.url, mode: "studio", timeoutMs: 1_000 });
       expect(await client.invoke("helper", "Say hello")).toMatchObject({ id: RUN, status });
+      expect(await client.waitForRun(RUN)).toMatchObject({ id: RUN, status });
     });
   }
 
-  it("ends at once when the caller aborts", async () => {
+  it("waitForRun takes the id of a run that was already started", async () => {
+    const server = await standIn({ statuses: ["active", "active", "done"], answers: ["Hello!"] });
+    const fleet = new FleetClient({ url: server.url });
+    expect(await fleet.waitForRun(RUN, undefined, { pollIntervalMs: 5 })).toMatchObject({
+      id: RUN,
+      status: "done",
+      output: "Hello!",
+    });
+    expect(server.paths()).toEqual(Array(3).fill(`GET /workspace/conversations/${RUN}`));
+    expect((await fleet.waitForRun(RUN, "helper")).status).toBe("done");
+    expect(server.paths().at(-1)).toBe(`GET /os/agents/helper/runs/${RUN}`);
+    await expect(fleet.waitForRun(" ")).rejects.toMatchObject({ code: "invalid_request" });
+  });
+
+  it("ends at once when the caller aborts, and names the run", async () => {
     const server = await standIn({ statuses: ["active"] });
     const caller = new AbortController();
     setTimeout(() => caller.abort(), 50);
@@ -379,7 +397,7 @@ describe("the wait for a run", () => {
         pollIntervalMs: 30_000,
       }),
     );
-    expect(error).toMatchObject({ code: "aborted" });
+    expect(error).toMatchObject({ code: "aborted", runId: RUN });
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(server.paths().filter((path) => !path.startsWith("GET"))).toEqual([
       "POST /os/agents/helper/runs",
@@ -447,8 +465,7 @@ describe("the wait for a run", () => {
         pollIntervalMs: 5,
       }),
     );
-    expect(error).toMatchObject({ code: "timeout" });
-    expect(error.message).toContain(`getRun("${RUN}")`);
+    expect(error).toMatchObject({ code: "timeout", runId: RUN });
     expect(server.requests).toHaveLength(3);
   });
 
@@ -461,9 +478,9 @@ describe("the wait for a run", () => {
         timeoutMs: 200,
       }),
     );
-    expect(late).toMatchObject({ code: "timeout", status: null });
+    expect(late).toMatchObject({ code: "timeout", status: null, runId: RUN });
     expect(late.message).toBe(
-      `Request to /studio/v1/runs timed out after 200ms. The run may still go on: read it with getRun("${RUN}"). Calling again starts the work a second time, unless both calls have the same idempotencyKey.`,
+      `Request to /studio/v1/runs timed out after 200ms. The run may still go on: wait for it with waitForRun("${RUN}"). Calling again starts the work a second time, unless both calls have the same idempotencyKey.`,
     );
     expect(slow.requests).toHaveLength(1);
 
@@ -472,8 +489,10 @@ describe("the wait for a run", () => {
       new FleetClient({ url: closed.url }).invoke("helper", "Say hello", { surface: "studio" }),
     );
     // It may start runs and not read them: the error tells how its own request ended.
-    expect(refused).toMatchObject({ code: "network_error", status: null });
-    expect(refused.message).toContain(`The run may still go on: read it with getRun("${RUN}").`);
+    expect(refused).toMatchObject({ code: "network_error", status: null, runId: RUN });
+    expect(refused.message).toContain(
+      `The run may still go on: wait for it with waitForRun("${RUN}").`,
+    );
   });
 
   it("gives a start that fails after Studio named its run as the error it was before", async () => {
@@ -485,7 +504,7 @@ describe("the wait for a run", () => {
       await failure(
         new FleetClient({ url: server.url }).invoke("helper", "Say hello", { surface: "studio" }),
       ),
-    ).toMatchObject({ ...error, status: 500, details: error });
+    ).toMatchObject({ ...error, status: 500, details: error, runId: RUN });
   });
 
   it("sends the headers of the call with every request it makes", async () => {
@@ -527,20 +546,86 @@ describe("the wait for a run", () => {
         { maxRetries: 0, pollIntervalMs: 5 },
       ),
     );
-    expect(error).toMatchObject({ status: 503 });
+    expect(error).toMatchObject({ status: 503, runId: RUN });
     expect(tries).toBe(1);
   });
 
-  it("sends the caller's idempotency key, and none of its own", async () => {
+  it("sends the caller's idempotency key, or a new one of its own with each start", async () => {
     const server = await standIn();
     const fleet = new FleetClient({ url: server.url });
     await fleet.invoke("helper", "Say hello", { idempotencyKey: "greeting-1", pollIntervalMs: 5 });
-    await fleet.invoke("helper", "Say hello", { pollIntervalMs: 5 });
-    expect(
-      server.requests
-        .filter((req) => req.method === "POST")
-        .map((req) => req.headers["idempotency-key"]),
-    ).toEqual(["greeting-1", undefined]);
+    for (let start = 0; start < 2; start += 1)
+      await fleet.invoke("helper", "Say hello", { pollIntervalMs: 5 });
+    const keys = server.requests
+      .filter((req) => req.method === "POST")
+      .map((req) => req.headers["idempotency-key"]);
+    expect(keys[0]).toBe("greeting-1");
+    expect(new Set(keys).size).toBe(3);
+    expect(keys[1]).toMatch(/^[0-9a-f-]{36}$/u);
+  });
+
+  for (const surface of ["studio", "workspace", "os"] as const) {
+    it(`asks again for a start whose answer got lost, with the same key, where the server keeps keys (${surface})`, async () => {
+      const keys: unknown[] = [];
+      const run = { id: RUN, status: "done", output: "Hello!" };
+      const server = http.createServer((req, res) => {
+        if (req.method === "POST") keys.push(req.headers["idempotency-key"]);
+        // The first answer never comes, the second one breaks off, the third one is whole.
+        if (req.method === "POST" && keys.length === 1) return void req.socket.destroy();
+        res.writeHead(200, { "content-type": "application/json", "content-length": 200 });
+        if (keys.length === 2) return void res.write('{"run":', () => req.socket.destroy());
+        res.end(JSON.stringify({ run }).padEnd(200));
+      });
+      servers.push(server);
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      const start = new FleetClient({ url }).invoke("helper", "Say hello", { surface });
+      if (surface === "os") {
+        expect(await failure(start)).toMatchObject({ code: "network_error" });
+        return void expect(keys).toHaveLength(1);
+      }
+      expect(await start).toMatchObject({ id: RUN, output: "Hello!" });
+      expect(keys).toHaveLength(3);
+      expect(new Set(keys).size).toBe(1);
+      expect(keys[0]).toBeTypeOf("string");
+    });
+  }
+
+  for (const idempotencyKey of [undefined, "mine"]) {
+    it(`is not started on another route when the answer got lost and then the route is gone (key: ${idempotencyKey ?? "its own"})`, async () => {
+      const posts: unknown[] = [];
+      const server = http.createServer((req, res) => {
+        posts.push(req.url);
+        // The agent routes are not on this server, and the workspace is gone after it started the work.
+        if (posts.length === 2) return void req.socket.destroy();
+        res.writeHead(404).end("{}");
+      });
+      servers.push(server);
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      const start = new FleetClient({ url }).invoke("helper", "Say hello", idempotencyKey === undefined ? {} : { idempotencyKey });
+      expect((await failure(start)).message).toContain("The run may have been started");
+      expect(posts).toEqual(["/os/agents/helper/runs", "/workspace/conversations", "/workspace/conversations"]);
+    });
+  }
+
+  it("does not ask again for a start whose time is up, and says what a gateway that gave up leaves open", async () => {
+    let posts = 0;
+    const server = http.createServer((req, res) => {
+      posts += 1;
+      if (req.url === "/studio/v1/runs") return;
+      res.writeHead(504).end();
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    for (const surface of ["studio", "workspace"] as const) {
+      const error = await failure(
+        new FleetClient({ url, timeoutMs: 200 }).invoke("helper", "Say hello", { surface }),
+      );
+      expect(error.message).toContain("The run may have been started: look with");
+    }
+    expect(posts).toBe(2);
   });
 });
 
@@ -769,7 +854,7 @@ describe("every word of the agent comes once", () => {
       });
       const options = each.resumed === true ? { runId: RUN, lastEventId: "1" } : {};
       const { events, error } = await follow(server.url, options);
-      if (each.error === true) expect(error).toMatchObject({ code: "server_error" });
+      if (each.error === true) expect(error).toMatchObject({ code: "server_error", runId: RUN });
       else {
         expect(error).toBeUndefined();
         expect(events.at(-1)).toMatchObject({ type: "status", status: "done" });
@@ -853,6 +938,7 @@ describe("the messages of a run that ended while its connection was lost", () =>
         expect(result.error).toMatchObject({
           name: "FleetClientError",
           code: then === 503 ? "server_error" : then === 403 ? "forbidden" : "network_error",
+          runId: RUN,
         });
         expect((result.error as Error).message).toMatch(
           /\. The run is over \(done\), but its last events could not be read, so part of its text may be missing: read it with getRun\("conv_1"\)\.$/u,
@@ -881,8 +967,7 @@ describe("the messages of a run that ended while its connection was lost", () =>
     });
     const { text: whole, error } = await follow(server.url);
     expect(whole).toBe("Perhaps ");
-    expect(error).toMatchObject({ code: "network_error" });
-    expect((error as Error).message).toContain(`getRun("${RUN}")`);
+    expect(error).toMatchObject({ code: "network_error", runId: RUN });
   });
 
   it("end in the server's error when a caller resumes and the events are refused from the start", async () => {
@@ -893,7 +978,7 @@ describe("the messages of a run that ended while its connection was lost", () =>
       const server = await standIn({ answers, events: [status] });
       const { events, error } = await follow(server.url, { runId: RUN, lastEventId: "4" });
       expect(events).toEqual([]);
-      expect(error).toMatchObject({ code, status });
+      expect(error).toMatchObject({ code, status, runId: RUN });
     }
   });
 
@@ -1281,25 +1366,26 @@ describe("a live connection that is lost", () => {
     });
     const { text: whole, error } = await follow(server.url, { reconnectDelayMs: 7 });
     for (const [, ms] of timer.mock.calls)
-      if (typeof ms === "number" && ms % 7 === 0 && ms <= 35 && ms > 0) waits.push(ms);
+      if (typeof ms === "number" && ms % 7 === 0 && ms <= 112 && ms > 0) waits.push(ms);
     expect(whole).toBe("Hel");
     expect(error).toMatchObject({
       name: "FleetClientError",
       code: "network_error",
       status: null,
+      runId: RUN,
     });
     expect((error as Error).message).toContain(
-      `. 5 new attempts brought nothing new. The run may still go on: read it with getRun("${RUN}"). Calling again starts the work a second time, unless both calls have the same idempotencyKey.`,
+      `. 5 new attempts brought nothing new. The run may still go on: wait for it with waitForRun("${RUN}"). Calling again starts the work a second time, unless both calls have the same idempotencyKey.`,
     );
     expect(server.paths().filter((path) => path.endsWith("/events"))).toHaveLength(6);
-    expect(waits).toEqual([7, 14, 21, 28, 35]);
+    expect(waits).toEqual([7, 14, 28, 56, 112]);
     expect(server.paths().filter((path) => path.startsWith("POST"))).toEqual([
       "POST /os/agents/helper/runs",
     ]);
     // A stream that only follows a run started nothing.
     const followed = await follow(server.url, { runId: RUN });
     expect((followed.error as Error).message).toMatch(
-      /The run may still go on: read it with getRun\("conv_1"\)\.$/u,
+      /The run may still go on: wait for it with waitForRun\("conv_1"\)\.$/u,
     );
   });
 

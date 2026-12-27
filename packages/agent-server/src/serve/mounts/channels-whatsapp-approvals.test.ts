@@ -1,3 +1,4 @@
+import { stoppedSteps, STOPPED_LINE } from "../../../fixtures/agent-step-record.js";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -215,6 +216,12 @@ describe("WhatsApp reply-button approvals", () => {
     expect(resolveAsk?.principal).toEqual({ kind: "channel", id: `channel:whatsapp:123456789:${SENDER}` });
     expect(f.texts()).toEqual(["Approved by 15550001111", "Approved reply"]);
     expect(f.runs).toHaveLength(1);
+  });
+
+  it("the reply after an approval says that the agent was stopped", async () => {
+    const f = await serve(); await f.text(); Object.assign(f.runs[0]!, { steps: stoppedSteps("Approved reply") });
+    await f.click(f.buttons()[0]!.reply.id);
+    expect(f.texts()).toEqual(["Approved by 15550001111", `Approved reply\n\n${STOPPED_LINE}`]);
   });
 
   it("reject resolves the approval as reject and answers Rejected.", async () => {

@@ -69,6 +69,8 @@ acb752b9  waiting_approval  demo-workflow  2m ago   0      unknown
 dcb15801  done              demo           2m ago   0      unknown
 ```
 
+The Runs page of the server's Studio shows the same runs. It filters them by status and project and, under `More filters`, by when they started, agent, model and feedback. The filters are part of the page's address, so a link opens the same list.
+
 `get` prints the run's full id, status, entry and `updated <time>` on one line, then, when the server answers `GET /studio/v1/runs/<runId>/totals`, a `totals:` line with tokens, cost and call counts, and an `answer:` line with the run's output:
 
 <!-- verified-by: packages/cli/src/runs-remote.test.ts -->
@@ -281,8 +283,8 @@ For a missing run, `join`, `stream`, `cancel` and `rerun` name the run (`No run 
 
 <details><summary>Source</summary>
 
-- `packages/cli/src/runs-remote.ts:566-877`: Connection order, the verbs `create`, `cancel`, `rerun`, `join` and `stream`, their messages and exit codes.
-- `packages/cli/src/runs-remote.ts:878-1043`: `list` and `get` lines, the 50-row cut and the error exit codes.
+- `packages/cli/src/runs-remote.ts:554-865`: Connection order, the verbs `create`, `cancel`, `rerun`, `join` and `stream`, their messages and exit codes.
+- `packages/cli/src/runs-remote.ts:866-1031`: `list` and `get` lines, the 50-row cut and the error exit codes.
 - `packages/cli/src/runs-watch.ts`: `watch` events, summary and `--fail-on`.
 - `packages/cli/src/runs-command.ts`: the local-store verbs.
 
@@ -408,6 +410,8 @@ omega runs cost [--since <30m|24h|7d|ISO>] [--until <duration|ISO>] [--by entry|
 
 A cost is exact to the picodollar and printed unrounded, such as `$0.00024`. A cell with unpriced calls names their count, each model and reason, and the route that sets a price: `n/a (2 unpriced calls: model-b, no-price; set one with PUT /studio/v1/prices/model-b)` when no call was priced, or `≥ $0.00024 (…)` when some were. A price applies only to calls recorded after it is set, so a model priced later reads `priced after these calls`.
 
+A run's tokens and cost include what the agents that it asked used in runs of their own.
+
 A stopped run whose totals cannot be read counts in `RUNS` as unreadable, as in `stats`: `TOTAL  1 (1 unreadable)`, with the cost `unknown`, or a lower bound (`≥`) when other runs in the group have a cost.
 
 Stderr names each such run. When the server refused the read, it gives the status, decision and reason: `1 run could not be read (HTTP 403, decision runs:read: "<reason>"): <runId>.` A run still in progress is named on its own line with the same refusal. After a `403`, a line says such runs need `runs:read` for this caller.
@@ -416,9 +420,9 @@ When the server refuses the totals of every run in the window with `403`, the re
 
 | Run | You see | If it fails | Source |
 | --- | --- | --- | --- |
-| `omega runs cost --since 1h` as a caller whose `runs:read` refuses every run | No table. After the refused runs, stderr ends with `This caller lacks runs:read, so none of the 2 runs in the window could be read.` and `Next: Allow runs:read for this caller in the project's auth policy, then run omega runs cost again.` Exit code 1 | Allow `runs:read` for this caller in the project's [auth policy](../../deploy/custom-auth.md), then run the command again | `packages/cli/src/runs-cost.ts:413-421` |
-| The same command with `--json` | The report with `"refused":2`, `"code":"RUNS_REPORT_UNREADABLE"`, `"cause"` and `"next"`, and the same stderr lines. Exit code 1 | Read `cause` and `next`, allow `runs:read` as above, then run the command again | `packages/cli/src/runs-cost.ts:529-530` |
-| `omega runs cost --since 1h` as a caller refused only some runs | The table, with `RUNS` as `2 (1 unreadable)`. `--json` has `"refused":1` and no `code`. Without `--budget` the exit code is 0. With `--budget`, an unreadable run leaves the spend unconfirmed, so the exit code is 1 | Allow `runs:read` for the runs stderr names, then run the command again | `packages/cli/src/runs-cost.ts:211` |
+| `omega runs cost --since 1h` as a caller whose `runs:read` refuses every run | No table. After the refused runs, stderr ends with `This caller lacks runs:read, so none of the 2 runs in the window could be read.` and `Next: Allow runs:read for this caller in the project's auth policy, then run omega runs cost again.` Exit code 1 | Allow `runs:read` for this caller in the project's [auth policy](../../deploy/custom-auth.md), then run the command again | `packages/cli/src/runs-cost.ts:428-436` |
+| The same command with `--json` | The report with `"refused":2`, `"code":"RUNS_REPORT_UNREADABLE"`, `"cause"` and `"next"`, and the same stderr lines. Exit code 1 | Read `cause` and `next`, allow `runs:read` as above, then run the command again | `packages/cli/src/runs-cost.ts:544-545` |
+| `omega runs cost --since 1h` as a caller refused only some runs | The table, with `RUNS` as `2 (1 unreadable)`. `--json` has `"refused":1` and no `code`. Without `--budget` the exit code is 0. With `--budget`, an unreadable run leaves the spend unconfirmed, so the exit code is 1 | Allow `runs:read` for the runs stderr names, then run the command again | `packages/cli/src/runs-cost.ts:226` |
 
 | Code | Meaning |
 | --- | --- |

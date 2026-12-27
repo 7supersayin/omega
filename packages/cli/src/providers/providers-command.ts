@@ -373,7 +373,7 @@ async function addAccount(input: {
       }
       raw = pastedApiKey(answer);
       const vendor = CONNECT_VENDORS.find((id) => id === provider.id);
-      const refusal = vendor !== undefined && endpointId === undefined ? incompleteApiKeyNotice(vendor, raw) ?? await apiKeyRefusalNotice(vendor, raw, { whileNew: { say: input.warn }, env: input.io.env ?? process.env, ...(input.io.fetch !== undefined ? { fetch: input.io.fetch } : {}) }) : undefined;
+      const refusal = vendor !== undefined && endpointId === undefined ? incompleteApiKeyNotice(vendor, raw) ?? await apiKeyRefusalNotice(vendor, raw, { whileNew: { say: input.warn }, env: input.io.env ?? process.env, ...(input.io.fetch !== undefined ? { fetch: input.io.fetch } : {}) }) : spaceInKeyReason(raw) && `${spaceInKeyReason(raw)} Nothing was saved.`;
       if (refusal !== undefined) {
         input.warn(refusal);
         return 1;
@@ -527,6 +527,8 @@ async function checkReplacementKey(
   if (checkUrl !== undefined && ownUrl !== undefined && hostOf(ownUrl) !== hostOf(checkUrl)) {
     return { status: "unsupported", reason: `the account uses ${hostOf(ownUrl) ?? "its own endpoint"}, not ${hostOf(checkUrl)}` };
   }
+  const refusal = companyKeyRefusal(input.io.env ?? process.env, vendor);
+  if (refusal !== undefined) return { status: "unsupported", reason: refusal };
   return await verifyVendorApiKey(vendor, key, {
     env: input.io.env ?? process.env,
     ...(input.io.fetch !== undefined ? { fetch: input.io.fetch } : {})
@@ -631,7 +633,7 @@ function capabilities(input: {
     input.warn(routing.message);
     return 1;
   }
-  const route = routing.route;
+  const route = { ...routing.route, limits: withShippedModelLimits(routing.route.limits, routing.route.ref.providerId, routing.route.ref.modelId) ?? {} };
   if (input.json) {
     input.write(
       JSON.stringify(
@@ -750,8 +752,7 @@ async function check(input: {
     return 1;
   }
   const checkedAt = typeof target.baseUrl === "string" ? target.baseUrl : undefined; // where the key goes
-  requirePermittedProvider(input.env, vendor, checkedAt);
-  const denied = modelRuleRefusal(input.env, route.modelId, vendor, undefined, checkedAt);
+  const denied = companyKeyRefusal(input.env, vendor, { address: checkedAt }) ?? modelRuleRefusal(input.env, route.modelId, vendor, undefined, checkedAt);
   if (denied !== undefined) throw new ModelPolicyRefusedError(denied);
   const key = await boundApiKeyForLiveCheck({ selection: { ref: withWholeModelId(parsed.ref, input.registry) }, ...(input.store !== undefined ? { store: input.store } : {}), registry: input.registry, env: input.env });
   if (key === undefined) {
@@ -781,7 +782,7 @@ import { withWholeModelId } from "./typed-model-id.js";
 import type { ProcessEntry } from "../chat/tool-call-ancestry.js";
 import { removalRefusal } from "../models-registry-command.js";
 import { customProvidersListJson, customProvidersListLines, isProvidersRegistryInvocation, providersRegistryCommand } from "../models-registry-command.js";
-import { goneProviderMessage, vendorOfModel } from "../gone-provider.js"; import { apiKeyRefusalNotice, incompleteApiKeyNotice } from "../chat/auth-actions.js"; import { pastedApiKey } from "../auth/pasted-api-key.js";
+import { goneProviderMessage, vendorOfModel } from "../gone-provider.js"; import { apiKeyRefusalNotice, incompleteApiKeyNotice } from "../chat/auth-actions.js"; import { pastedApiKey, spaceInKeyReason } from "../auth/pasted-api-key.js";
 
 /** `omega providers add --openai-compatible …`, `discover <id>` and `remove <custom id>`: the model registry overlay's providers. */
 async function customProviderCommand(args: readonly string[], io: ProvidersCommandIo): Promise<number | undefined> {
@@ -843,5 +844,7 @@ import { accountStore, defaultNotUsed, noteAccountHome, noteSavedProfileHome } f
 import { type KeysBefore, keysBeforeAccount, keysBeforeAdvice, keysBeforeText, neverUsed, signInNotUsedText } from "./keys-before-accounts.js";
 
 type KeysBeforeOf = (account: ProviderAccount) => Promise<KeysBefore>;
-import { ModelPolicyRefusedError, modelRuleRefusal, requirePermittedProvider } from "../model-policy.js";
+import { companyKeyRefusal, ModelPolicyRefusedError, modelRuleRefusal } from "../model-policy.js";
 import { wordToCopy } from "../copy-line.js";
+// Imported last (imports are hoisted) so the lines above keep the numbers the docs cite.
+import { withShippedModelLimits } from "@omega/core";

@@ -33,6 +33,7 @@ import { writePlainOut as writeOut } from "./utils.js";
 import { buildWorkflowCockpitSummary } from "./workflow-cockpit-summary.js";
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
 import { listChatTaskSources, type ChatTaskSource } from "./task-source.js";
+import type { CommandOfTasks } from "./tui/work-beside.js";
 
 const COMMAND_ERROR_PROTOCOL = "omega-chat-command-error/v0";
 
@@ -55,6 +56,8 @@ export interface BackgroundLaneSlashCommandsInput {
   readonly io: ChatCommandIo;
   readonly json: boolean;
   readonly getBackgroundTasks: () => readonly ChatBackgroundTask[];
+  /** Commands that run beside the chat, or ended there. */
+  readonly commandsBeside?: () => readonly CommandOfTasks[];
   readonly waitForRunningBackgroundTasks: (maxMs: number) => Promise<void>;
   /** What became of checkouts that earlier chats left behind (`ChatBackgroundRuntime.housekeepingNotes`). */
   readonly housekeepingNotes?: () => readonly string[];
@@ -130,7 +133,7 @@ export function createBackgroundLaneSlashCommands<Ctx extends BackgroundLaneSlas
     {
       name: "/tasks",
       aliases: ["/bashes"],
-      summary: "list background lanes and their latest results",
+      summary: "list what runs beside the chat, and background lanes with their latest results",
       acceptsArgs: true,
       source: "builtin",
       run: async (line) => {
@@ -150,6 +153,7 @@ export function createBackgroundLaneSlashCommands<Ctx extends BackgroundLaneSlas
         writeOut(
           input.io,
           formatBackgroundTasks(input.getBackgroundTasks(), parsed.json, {
+            ...(input.commandsBeside !== undefined ? { commands: input.commandsBeside() } : {}),
             ...(input.getLastWorkflowReceipt !== undefined
               ? { workflow: buildWorkflowCockpitSummary(input.getLastWorkflowReceipt()) }
               : {}),

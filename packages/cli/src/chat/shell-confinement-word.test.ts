@@ -135,19 +135,17 @@ describe("a word in OMEGA_SHELL_CONFINEMENT that names no mode", () => {
     expect(errors).toHaveLength(3);
     expect(chatSandboxPolicy(root).confineShell).toBe("required");
     const { err, out } = await lineChat(root);
-    for (const text of [err, (await screen(root)).join("\n")]) {
-      expect(text).toContain(
-        'sandbox.confineShell is set to "requried", which Omega does not know.',
-      );
-      expect(text).toContain(
-        'sandbox.network is set to "nnoe", which Omega does not know. Use full, allowlist or none. Until then it counts as none.',
-      );
-      expect(text).toContain('permissionProfiles.careful.sandboxNetwork is set to "true"');
-      expect(text).toContain(
-        "Until then it counts as none. Where this computer cannot hold to that, no command runs. Whoever manages this computer can correct it.",
-      );
-      expect(text).toContain("managed.json");
+    for (const text of [
+      'managed.json: sandbox.confineShell is "requried", which Omega does not know, so "required" counts, the strictest value.',
+      'managed.json: sandbox.network is "nnoe", which Omega does not know, so "none" counts, the strictest value.',
+      'managed.json: permissionProfiles.careful.sandboxNetwork is true, which Omega does not know, so "none" counts, the strictest value.',
+    ]) {
+      expect(err.split(text)).toHaveLength(2);
     }
+    expect(err).toContain("Where this computer cannot hold to that, no command runs.");
+    expect((await screen(root)).filter((text) => text.includes("company's rules"))).toEqual([
+      "Some of your company's rules are written wrong. Omega takes the strictest meaning or leaves them out. omega doctor names them.",
+    ]);
     expect(out).not.toContain("requried");
   });
 
@@ -167,11 +165,13 @@ describe("a word in OMEGA_SHELL_CONFINEMENT that names no mode", () => {
       ...hosts,
     });
     expect(settings.permissionProfiles?.empty).toMatchObject({ sandboxNetwork: "none" });
-    expect(errors).toEqual([
-      'sandbox.network is set to "allow-list", which Omega does not know. Use full, allowlist or none. Until then it counts as allowlist.',
-      'permissionProfiles.named.sandboxNetwork is set to "allow-list", which Omega does not know. Use full, allowlist or none. Until then it counts as allowlist.',
-      'permissionProfiles.empty.sandboxNetwork is set to "allow-list", which Omega does not know. Use full, allowlist or none. Until then it counts as none.',
-    ]);
+    const beside = (name: string): string =>
+      `${name} is "allow-list", which Omega does not know, so only the hosts of egressAllowlist are open.`;
+    expect(errors).toHaveLength(3);
+    expect(errors[0]).toContain(beside("sandbox.network"));
+    expect(errors[1]).toContain(beside("permissionProfiles.named.sandboxNetwork"));
+    expect(errors[2]).toContain('permissionProfiles.empty.sandboxNetwork is "allow-list"');
+    expect(errors[2]).toContain('so "none" counts, the strictest value.');
   });
 
   it("takes every word the managed settings knew before, and one that is not there stays open", () => {

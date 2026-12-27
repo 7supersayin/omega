@@ -109,6 +109,8 @@ Studio uses Node's built-in type stripping, not a project's `tsx` loader, even w
 
 `GET /studio/v1/info` reports the worker (`pid`, `generation`, `state`, `typescript`, `inspector`, `reload`, `problem`, `failure`; `null` in process). `GET /studio/v1/dev/stream` sends `studio.worker.reloading` (the changed files, runs in flight, the grace), `studio.worker.reloaded` (`files` or `crash`, every entry's fingerprint, the entries that changed), `studio.worker.exited` and `studio.worker.failed` (`failure` `load` or `crashes`, and the `problem`): recent ones are replayed after `Last-Event-ID`, then `studio.replayed`, then live ones.
 
+`POST /studio/v1/dev/reload/wait`: after a save, the runs that are going may finish before the new worker starts, however long they take, for this one restart. `studio.worker.reloading` is sent again, with `graceMs: null`. 409 when no run is about to be stopped. A run that is accepted while a saved change is not loaded yet is `queued` and starts on the new code.
+
 ## Drift
 
 A new run records the graph it started on (`src/drift/`): its entry's fingerprint and each top-level node's (the node with any child graph, and the carried agent or tool declaration it names), in the dev store beside the run (deleted with it). `GET /studio/v1/runs/:id/drift` compares that with what the entry declares now (a run without a record compares the graph stored with it): `graph` is `current` or `older` (or `unknown` when the entry is gone or did not load), with the changed, removed and added nodes (a node whose edges changed counts as changed) and the run bar's words, "Ran on an older graph · N nodes changed". Each checkpoint is `ok`, `warn` ("Code changed since this run · N nodes") or `blocked` when it relies on a node that no longer exists (completed, scheduled, next, or in its state): "Can't fork: node `fast` no longer exists".
@@ -409,7 +411,7 @@ Deterministic regressions cover metadata-only waits, canonical compatibility, cl
 
 `GET /studio/v1/changes/stream` tells a client every change to a run's status, a thread and what waits for a
 person, for every run of the project, whoever made it: this server's page, another tab, the API, a script, or
-another `omega dev` on the same store file. It sends the whole project once (`studio.snapshot`: each run's status
+another `omega dev` on the same store file, or another server on the same `--run-store-url`. It sends the whole project once (`studio.snapshot`: each run's status
 as `GET /runs/{runId}` reports it, with its attempt, last checkpoint and whether a tool call of it waits; every
 thread as `GET /threads` reports it; the pending interrupts as `GET /interrupts` lists them), then
 `studio.replayed`, then one `studio.changes` frame per change, each to be applied whole (`changes.ts` in the
@@ -417,7 +419,9 @@ protocol has the pure diff and apply). Frame ids are `<epoch>:<seq>`; a reconnec
 replay. The server notices a change at once when an attempt starts or ends in it or an interrupt changes, within
 100 ms from a signature of the store's light columns (any other writer, another process included), and marks a run
 whose owner process died interrupted within about a second (a check every second, then the next 100 ms look;
-`src/changes/`). It is an `api` route: the token, Host and
+`src/changes/`). With `--run-store-url` it keeps the project in memory instead: once a second it asks the database whether
+anything was written, then only for the rows written since its last look, and all pages of the server share that look.
+It is an `api` route: the token, Host and
 Origin checks apply as on every other stream. The Studio page reads every status it shows from this stream.
 
 ## Decisions, receipts and live breakpoints

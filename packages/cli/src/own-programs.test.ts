@@ -63,6 +63,7 @@ describe("how Omega starts programs", () => {
     expect(past).toEqual([
       "cli/src/compile-cache-folder.ts", // listens to the starts, starts none
       "cli/src/chat/orchestration-script-launcher-docker.ts", // the text of a check that runs in a container
+      "cli/src/chat/own-children.ts", // listens to the starts, starts none
       "core/src/sandbox-network-confinement.ts", // the text of a program that runs inside the sandbox of Linux
       "core/src/harness-os/model-planner/risk.ts", // a list of words
     ]);

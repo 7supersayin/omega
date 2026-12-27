@@ -344,7 +344,9 @@ const DOES: Readonly<Record<string, Does>> = {
     const lists = hasOne(given, "list", "contains", "no-contains", "merged", "no-merged");
     if (!changes) return plain.length === 0 || lists ? READS : { says: [] };
     const what = given.has("delete")
-      ? "deletes a branch whose commits another one has too"
+      ? given.has("remotes")
+        ? "forgets what is known here of a branch of the other side"
+        : "deletes a branch whose commits another one has too"
       : given.has("move")
         ? "gives a branch another name"
         : given.has("copy")

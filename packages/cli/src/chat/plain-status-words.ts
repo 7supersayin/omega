@@ -3,6 +3,7 @@
  * that nobody can act on is left out. A script (`--json`, `-p`, a pipe) and `/verbose` keep every row of cost-surface.ts and
  * status-formatters.ts, byte for byte.
  */
+import { wordToCopy } from "../copy-line.js";
 import { nameOnScreen } from "./terminal-text-sanitizer.js";
 import { contextLeft, contextShare } from "./context-left.js";
 import type { ChatCostSnapshot } from "./cost-surface.js";
@@ -20,6 +21,7 @@ import {
   type ChatSessionStatus,
 } from "./status-formatters.js";
 import type { TurnOutcomes } from "./turn-outcomes.js";
+import { withVoiceNote } from "./voice-words.js";
 
 const count = (value: number): string => value.toLocaleString("en-US");
 const some = (value: number, one: string, many = `${one}s`): string =>
@@ -34,6 +36,7 @@ interface Used {
   readonly priced: boolean;
   readonly unpricedTurns?: number;
   readonly unpricedReasons?: readonly string[];
+  readonly voiceNotCounted?: boolean;
 }
 
 /** `12,340 tokens in · 2,114 out · about $0.0139`, or why there is no price. */
@@ -44,7 +47,7 @@ function used(cost: Used): string {
   const reasons = (cost.unpricedReasons ?? []).join("; ");
   const without = cost.unpricedTurns ?? 0;
   const price = cost.priced
-    ? `${dollars(cost.usd)}${without > 0 ? `, and ${some(without, "message")} without a price` : ""}`
+    ? `${withVoiceNote(dollars(cost.usd), cost)}${without > 0 ? `, and ${some(without, "message")} without a price` : ""}`
     : reasons.length > 0
       ? reasons
       : "price unknown for this model";
@@ -161,6 +164,7 @@ export function contextForPerson(
 ): string {
   const { budget, pinnedContexts } = snapshot;
   const isUnknown = left === "";
+  const model = nameOnScreen(snapshot.model);
   const window = isUnknown ? undefined : snapshot.contextWindow?.tokens;
   const parts: readonly (readonly [string, number])[] = [
     ["this chat", budget.estimatedHistoryTokens],
@@ -170,7 +174,7 @@ export function contextForPerson(
   const largestFirst = [...parts].sort(([, one], [, other]) => other - one);
   const together = parts.reduce((sum, [, tokens]) => sum + tokens, 0);
   const room = isUnknown
-    ? "nothing says how much this model can read at once; omega models edit <id> --context 200k sets it"
+    ? `Nothing says how much ${model} can read at once. If you know it, this sets it:\n    omega models edit ${wordToCopy(model, "MODEL")} --context 200k`
     : (left ?? (window === undefined ? undefined : contextLeft(together, window)));
   const files = ownInstructionFiles(project);
   const summary = summaryOf(snapshot);
@@ -235,6 +239,8 @@ export interface StatusForPerson {
   /** How much context is left, in the words of the row at the bottom. */
   readonly context?: string | undefined;
   readonly backgroundTasks: number;
+  /** The model has effort levels. Absent: nobody asked, and the level is named. */
+  readonly hasEffort?: boolean;
 }
 
 /** At most ten rows: what a person asks for. `/verbose` and a script show all of it (`formatStatusSurface`). */
@@ -250,7 +256,7 @@ export function statusForPerson(status: ChatSessionStatus): string {
     operator.permissionMode !== "plan" &&
     sandbox.shell.writeConfinement !== "enforced";
   return block([
-    `model: ${model} from ${status.provider}, ${effectiveChatEffort(operator)} effort`,
+    `model: ${model} from ${status.provider}${forPerson?.hasEffort === false ? "" : `, ${effectiveChatEffort(operator)} effort`}`,
     `Omega ${LEVEL_NAMES[operator.permissionMode ?? "default"]} · /mode changes that`,
     ...(isUnconfined ? ["Commands can change files outside this folder."] : []),
     `folder: ${[

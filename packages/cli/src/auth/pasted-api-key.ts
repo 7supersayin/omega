@@ -29,9 +29,25 @@ export function incompleteApiKeyReason(vendor: ConnectVendor, key: string): stri
   if (/[^\x20-\x7e]|\*{3}|\.{3}/u.test(key)) {
     return "This is not the whole key: a part of it is hidden or not plain text. Copy it with the copy button on the page where the key was created; if that page shows it shortened, create a new key.";
   }
-  if (/\s/u.test(key)) return "There is a space inside this key. Copy the whole key again.";
-  return undefined;
+  return /\s/u.test(key) ? HAS_A_SPACE : undefined;
 }
+
+const HAS_A_SPACE = "A key has no spaces, and this has one. Paste only the key.";
+
+/**
+ * The same where it is not known yet whose key it is. A JSON text and a path of one, as Google Vertex AI has them, can hold spaces.
+ */
+export function spaceInKeyReason(key: string): string | undefined {
+  if (!/\s/u.test(key) || key.startsWith("{") || /\.json$/iu.test(key)) return undefined;
+  return HAS_A_SPACE;
+}
+
+/** A key that was copied over two lines, as one: a line break goes with the spaces that the page had around it. */
+export const inOneLine = (text: string): string =>
+  text
+    .split(/[\r\n]+/u)
+    .map((line) => line.trim())
+    .join("");
 
 /** How to paste into a hidden prompt here: Ctrl+V does nothing in an older Windows console and in most Linux terminals. */
 export function pasteHint(platform: NodeJS.Platform = process.platform): string {

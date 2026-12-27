@@ -3761,6 +3761,22 @@ export interface StudioAskedRun {
 }
 
 // @public
+export interface StudioAskedTotals {
+    // (undocumented)
+    readonly byModel: readonly StudioModelTotals[];
+    // (undocumented)
+    readonly cost: StudioCostTotals;
+    // (undocumented)
+    readonly modelCalls: number;
+    // (undocumented)
+    readonly runs: number;
+    // (undocumented)
+    readonly tokens: StudioTokenTotals;
+    // (undocumented)
+    readonly toolCalls: number;
+}
+
+// @public
 export interface StudioAskOutcome {
     // (undocumented)
     readonly agentId: string | null;
@@ -4033,6 +4049,7 @@ export function studioChangeSnapshot(state: StudioProjectState, epoch: string, s
 export interface StudioChatAgentMessage {
     // (undocumented)
     readonly error: string | null;
+    readonly noProgress?: string;
     readonly outputTruncation?: StudioChatOutputTruncation;
     readonly preset?: StudioRunPreset;
     // (undocumented)
@@ -4465,6 +4482,7 @@ export class StudioClient {
     info(): Promise<StudioInfo>;
     // (undocumented)
     join(runId: string): Promise<StudioRunView>;
+    letRunsFinish(): Promise<StudioReloadWaits>;
     listApprovals(filter?: StudioApprovalQuery): Promise<ApprovalList>;
     listLocalDeploymentEvents(name: string, query?: StudioLocalDeploymentEventQuery): Promise<StudioLocalDeploymentEventPage>;
     listLocalDeployments(query?: StudioLocalDeploymentListQuery): Promise<StudioLocalDeployment[]>;
@@ -7732,8 +7750,9 @@ export function studioProjectEnvNameProblem(name: string): string | undefined;
 // @public (undocumented)
 export interface StudioProjectManifest {
     readonly auth?: {
-        readonly path: string;
+        readonly path?: string;
         readonly storeScope?: "principal";
+        readonly actsForUsers?: false;
     };
     readonly bridge?: StudioManifestBridge;
     // (undocumented)
@@ -8164,6 +8183,12 @@ export function studioReferenceText(value: JsonValue): string;
 
 // @public
 export type StudioReloadMode = "restart" | "defer" | "off";
+
+// @public
+export interface StudioReloadWaits {
+    // (undocumented)
+    readonly runs: number;
+}
 
 // @public
 export interface StudioRerunRequest extends StudioRunPolicy {
@@ -8717,7 +8742,7 @@ export interface StudioRunMemoryQuery {
 }
 
 // @public
-export function studioRunModelGroups(totals: Pick<StudioRunTotals, "byModel"> | null): ReadonlyMap<string, readonly StudioModelTotals[]>;
+export function studioRunModelGroups(totals: Pick<StudioRunTotals, "byModel" | "asked"> | null): ReadonlyMap<string, readonly StudioModelTotals[]>;
 
 // @public
 export interface StudioRunNotice {
@@ -8921,7 +8946,7 @@ export function studioRunRecordStatus(status: StudioRunStatus, refused?: boolean
 // @public
 export type StudioRunRelation = "fork" | "replay" | "copy";
 
-// @public (undocumented)
+// @public
 export interface StudioRunRequest extends Omit<AgentWorkflowRunInput, "signal" | "input" | "orgId"> {
     readonly breakpoints?: StudioBreakpoints;
     // (undocumented)
@@ -9292,6 +9317,7 @@ export interface StudioRunSummary {
 export interface StudioRunTotals {
     // (undocumented)
     readonly agentMs: number;
+    readonly asked?: StudioAskedTotals;
     readonly byModel?: readonly StudioModelTotals[];
     // (undocumented)
     readonly cost: StudioCostTotals;
@@ -10514,6 +10540,7 @@ export interface StudioThreadQuery {
 // @public
 export interface StudioThreadRun {
     readonly bridgeCheckpointAt?: string;
+    readonly chat?: StudioChatPosition;
     // (undocumented)
     readonly id: string;
     readonly nativeInterrupt?: boolean;
@@ -10644,6 +10671,7 @@ export interface StudioThreadSubgraphState {
 export interface StudioThreadTotals {
     // (undocumented)
     readonly agentMs: number;
+    readonly asked?: StudioAskedTotals;
     // (undocumented)
     readonly cost: StudioCostTotals;
     // (undocumented)

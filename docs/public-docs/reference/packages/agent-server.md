@@ -5,18 +5,18 @@
 
 Production Omega agent server (omega serve) for a Studio project, and the project bundle, local Docker and control-plane deploy behind omega deploy.
 
-Publication receipt: `@future-agi/omega-agent-server@1.14.4` at `https://registry.npmjs.org/` (2026-12-27T04:39:06.686Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
+Publication receipt: `@future-agi/omega-agent-server@1.14.5` at `https://registry.npmjs.org/` (2026-12-27T05:50:53.160Z). Summaries are quoted from the source; a dash means the declaration has no doc comment yet.
 
 ```sh
 npm config set @future-agi:registry https://registry.npmjs.org/
-npm install @future-agi/omega-agent-server@1.14.4
+npm install @future-agi/omega-agent-server@1.14.5
 ```
 
 ## Entry points
 
 | Import path | Summary | Source | Built file | Values |
 | --- | --- | --- | --- | --- |
-| `@omega/agent-server` | packages/agent-server: the production `omega serve` (a Studio project behind a bearer token, health and graceful shutdown) and the pieces behind `omega deploy` (a deterministic project bundle, the local Docker deployer and the control-plane client with its wire contract). | `packages/agent-server/src/index.ts` | `packages/agent-server/dist/index.js` | 227 |
+| `@omega/agent-server` | packages/agent-server: the production `omega serve` (a Studio project behind a bearer token, health and graceful shutdown) and the pieces behind `omega deploy` (a deterministic project bundle, the local Docker deployer and the control-plane client with its wire contract). | `packages/agent-server/src/index.ts` | `packages/agent-server/dist/index.js` | 229 |
 | `@omega/agent-server/deploy-client` | A typed client for a control plane that speaks `omega-deploy/1`: one concern, the calls under {base}/workspace/deployments and what they answer. | `packages/agent-server/src/deploy/client.ts` | `packages/agent-server/dist/deploy/client.js` | 18 |
 | `@omega/agent-server/acp` | Omega Agent Client Protocol (ACP) Server — JSON-RPC 2.0 over stdio. | `packages/agent-server/src/acp-server.ts` | `packages/agent-server/dist/acp-server.js` | 13 |
 
@@ -159,6 +159,7 @@ npm install @future-agi/omega-agent-server@1.14.4
 | `isProcessControlName` | function | A process name (above), compared case-insensitively. | `packages/agent-server/src/deploy/environment-name.ts` |
 | `isServeTokenDigest` | function | — | `packages/agent-server/src/serve/token.ts` |
 | `isUncarriedSettingName` | function | A setting name (above) env-set settings are never carried as, compared case-insensitively. | `packages/agent-server/src/deploy/environment-name.ts` |
+| `leaveOutOfBundles` | function | Adds a credential that this run signs in with, by its parts, the secret one last. | `packages/agent-server/src/deploy/bundle-credentials.ts` |
 | `linkOmegaPackages` | function | Every @omega package in the staged store, linked at the top of node_modules when it is not already, and @omega/core linked under each published core name too, so a core-only project that imports one loads the runtime's own core. | `packages/agent-server/src/deploy/runtime-image.ts` |
 | `listDeploymentSizesWithFallback` | function | Read live deployment sizes from the control plane (`GET sizes?includeGpu=1`), falling back cleanly to the bundled catalog when offline or unavailable. | `packages/agent-server/src/deploy/client.ts` |
 | `localActorKnownName` | function | The plain-words name of an actor Omega itself records (this CLI, the deployment token, a signed-in user, the platform service, a dispatch credential, or a revision-control copy of one), or undefined for free text a stop request sent as its `by`. | `packages/agent-server/src/deploy/local-docker-events.ts` |
@@ -243,6 +244,7 @@ npm install @future-agi/omega-agent-server@1.14.4
 | `tokenFileOf` | function | — | `packages/agent-server/src/deploy/local-record.ts` |
 | `waitForHealth` | function | — | `packages/agent-server/src/deploy/health-wait.ts` |
 | `withBundleAllowedSecretFiles` | function | Runs `operation` with the given project-relative paths explicitly allowed past bundle content secret scanning. | `packages/agent-server/src/deploy/bundle-secret-files.ts` |
+| `withBundleCredentials` | function | Runs `operation` with these credentials left out of every project that it packs. | `packages/agent-server/src/deploy/bundle-credentials.ts` |
 | `withBundleSecretFiles` | function | Runs `operation` with the given credential files left out of every project check and bundle it performs. | `packages/agent-server/src/deploy/bundle-secret-files.ts` |
 | `withLocalRecordLocked` | function | One read of a deployment's record, taken under its lifecycle lock (withLocalLifecycle, as a deploy or an env change takes it), handed to `run`, which proves and answers from THAT read (refuseUnprovenLiveEnvChange and localDockerEnv with `record`). | `packages/agent-server/src/deploy/local-record.ts` |
 | `withReleaseBinding` | function | A revision entry naming the release command the record will hold once this entry is written (`command`; undefined for none) as its `releaseCommandSha256`, which withSecretsMac then binds. | `packages/agent-server/src/deploy/local-revision-mac.ts` |

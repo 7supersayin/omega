@@ -1,4 +1,4 @@
-import { rateAskedLine, rateConfinedLine, type LocalSandbox } from "@omega/core";
+import { classifyHardenedCommandRisk, classifyOmegaCommandRisk, rateAskedLine, rateConfinedLine, type LocalSandbox } from "@omega/core";
 
 /** The part of a sandbox confinement report this posture reads: chat's shell and its Linux mount namespace, when reported. */
 export interface ShellMountNamespaceReport {
@@ -6,6 +6,29 @@ export interface ShellMountNamespaceReport {
     readonly writeConfinement?: "enforced" | "unenforced";
     readonly mountNamespace?: { readonly enforced: boolean };
   };
+}
+
+/** The part of a sandbox's report that says what holds its commands. */
+export interface HeldShell {
+  readonly writeConfinement?: "enforced" | "unenforced";
+  readonly writableRoots: readonly string[];
+  readonly mountNamespace?: { readonly enforced: boolean };
+}
+
+/** The word with which core's own sandbox says only this part of its report. */
+const ONLY_WHAT_HOLDS = Symbol.for("omega.sandbox.only-what-holds");
+
+/**
+ * What holds the commands of this sandbox now, for a question before one of them. Core's own sandbox says it without looking up
+ * all the paths that its whole report lists: a command gets them looked up when it starts, and the person waits only once.
+ * Any other sandbox gives its whole report. Undefined without one; throws when it cannot be read.
+ */
+export function heldShell(sandbox: LocalSandbox): HeldShell | undefined {
+  const describe = (sandbox as { readonly describeConfinement?: unknown }).describeConfinement;
+  if (typeof describe !== "function") return undefined;
+  const { shell } = describe.call(sandbox, ONLY_WHAT_HOLDS) as { readonly shell?: HeldShell | null };
+  if (shell === undefined || shell === null) throw new TypeError("the report of this sandbox says nothing about its shell");
+  return shell;
 }
 
 /**
@@ -26,10 +49,9 @@ export function confinementReportUnconfined(report: ShellMountNamespaceReport): 
  * counts as unconfined (fail closed).
  */
 export function chatShellUnconfined(sandbox: LocalSandbox): boolean {
-  const describe = (sandbox as { describeConfinement?: unknown }).describeConfinement;
-  if (typeof describe !== "function") return false;
   try {
-    return confinementReportUnconfined(describe.call(sandbox) as ReturnType<LocalSandbox["describeConfinement"]>);
+    const shell = heldShell(sandbox);
+    return shell !== undefined && confinementReportUnconfined({ shell });
   } catch {
     return true;
   }
@@ -40,11 +62,9 @@ export function chatShellUnconfined(sandbox: LocalSandbox): boolean {
  * namespace is not missing. Windows never does. A sandbox without a report, or with one that cannot be read, does not say so.
  */
 export function chatShellConfined(sandbox: LocalSandbox): boolean {
-  const describe = (sandbox as { describeConfinement?: unknown }).describeConfinement;
-  if (typeof describe !== "function") return false;
   try {
-    const report = describe.call(sandbox) as ReturnType<LocalSandbox["describeConfinement"]>;
-    return report.shell.writeConfinement === "enforced" && !confinementReportUnconfined(report);
+    const shell = heldShell(sandbox);
+    return shell?.writeConfinement === "enforced" && !confinementReportUnconfined({ shell });
   } catch {
     return false;
   }
@@ -53,4 +73,25 @@ export function chatShellConfined(sandbox: LocalSandbox): boolean {
 /** Rates a command line a person can be asked about, for the place it runs in: a kernel sandbox when `isConfined`. */
 export function rateLineWhereItRuns<T>(isConfined: boolean, rate: () => T): T {
   return rateAskedLine(() => (isConfined ? rateConfinedLine(rate) : rate()));
+}
+
+/**
+ * Whether a line is asked about only because it makes a program start or load something it does not show: without that question each spelling of it is low, and `escalate`, the gate's safety net, finds nothing either.
+ */
+export function askedOnlyForStartedNames(lines: readonly (string | undefined)[], stdin: string | undefined, escalate: () => unknown): boolean {
+  return lines.every((command) => command === undefined
+    || (classifyOmegaCommandRisk(command).level === "low" && classifyHardenedCommandRisk({ command, ...(stdin !== undefined ? { stdin } : {}) }).level === "low"))
+    && escalate() === undefined;
+}
+
+/**
+ * `sandbox` for one decision: it describes its confinement once, for all who ask about it. On Linux each description looks for
+ * every host socket and every credential store, about 17 ms, and one command was judged by five of them. A command never
+ * runs under this description: its own places are looked up when it starts.
+ */
+export function describedOnce(sandbox: LocalSandbox): LocalSandbox {
+  if (typeof sandbox !== "object" || sandbox === null || typeof sandbox.describeConfinement !== "function") return sandbox;
+  let report: ReturnType<LocalSandbox["describeConfinement"]> | undefined;
+  const describeConfinement = (): ReturnType<LocalSandbox["describeConfinement"]> => (report ??= sandbox.describeConfinement());
+  return new Proxy(sandbox, { get: (target, name) => (name === "describeConfinement" ? describeConfinement : Reflect.get(target, name)) });
 }

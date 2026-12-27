@@ -3,14 +3,14 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "docs/public-docs/reference/cli/worker.md": {
-      "packages/cli/src/cli-main.ts:1586-1600": [{ "text": "", "sha": "20739745493e" }],
-      "packages/cli/src/cli-main.ts:6050-6058": [{ "text": ": undefined", "sha": "dd2e4f764aa0" }],
-      "packages/cli/src/cli-main.ts:6071-6099": [{ "text": "const response = await fetch(new URL(\"/health\", serverUrl), { signal: controller.signal });", "sha": "b4f3e53315b6" }],
-      "packages/cli/src/cli-main.ts:6098": [{ "text": "const runStorePath = valueAfter(args, \"--run-store\") ?? \".omega/runs.json\";", "sha": "ab08f83f7b4f" }],
-      "packages/cli/src/cli-main.ts:6156-6178": [{ "text": "const watch = hasFlag(args, \"--watch\");", "sha": "81a34d396907" }],
-      "packages/cli/src/cli-main.ts:6210-6216": [{ "text": "function workerIdleTimeout(args: string[], watch: boolean): { readonly ms: number; readonly explicit: boolean } {", "sha": "814b0857b844" }],
-      "packages/cli/src/cli-main.ts:8876-8950": [{ "text": ":`Result: ${verdict} (${input.result.passedCases}/${input.result.caseResults.length} cases, score ${input.result.score.toFixed(3)}${errored > 0 ? `; ${errored} errored` : \"\"})`,", "sha": "d3c3c30c5c28" }],
-      "packages/cli/src/cli-main.ts:9042-9052": [{ "text": "exit: {", "sha": "7da8c6648a22" }],
+      "packages/cli/src/cli-main.ts:1589-1603": [{ "text": "", "sha": "20739745493e" }],
+      "packages/cli/src/cli-main.ts:6053-6061": [{ "text": ": undefined", "sha": "dd2e4f764aa0" }],
+      "packages/cli/src/cli-main.ts:6074-6102": [{ "text": "const response = await fetch(new URL(\"/health\", serverUrl), { signal: controller.signal });", "sha": "b4f3e53315b6" }],
+      "packages/cli/src/cli-main.ts:6101": [{ "text": "const runStorePath = valueAfter(args, \"--run-store\") ?? \".omega/runs.json\";", "sha": "ab08f83f7b4f" }],
+      "packages/cli/src/cli-main.ts:6159-6181": [{ "text": "const watch = hasFlag(args, \"--watch\");", "sha": "81a34d396907" }],
+      "packages/cli/src/cli-main.ts:6213-6219": [{ "text": "function workerIdleTimeout(args: string[], watch: boolean): { readonly ms: number; readonly explicit: boolean } {", "sha": "814b0857b844" }],
+      "packages/cli/src/cli-main.ts:8879-8953": [{ "text": ":`Result: ${verdict} (${input.result.passedCases}/${input.result.caseResults.length} cases, score ${input.result.score.toFixed(3)}${errored > 0 ? `; ${errored} errored` : \"\"})`,", "sha": "d3c3c30c5c28" }],
+      "packages/cli/src/cli-main.ts:9045-9055": [{ "text": "exit: {", "sha": "7da8c6648a22" }],
       "packages/cli/src/worker-exit-code.ts:13-18": [{ "text": "/** Every drained run finished; nothing failed. */", "sha": "ae3f663e81fc" }],
       "packages/cli/src/worker-exit-code.ts:46-77": [{ "text": "export function workerExitVerdict(input: {", "sha": "5f2624c1975b" }],
       "packages/core/src/runs.ts:1230-1252": [{ "text": "return claimed;", "sha": "87b644a74cf2" }]

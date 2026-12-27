@@ -87,7 +87,7 @@ const STYLES = {
   ask: { display: "flex", flexDirection: "column", gap: 6, minWidth: 0 },
   task: { margin: 0, fontSize: 13, color: "var(--text-2)", overflowWrap: "anywhere", maxHeight: "6.5em", overflow: "auto" },
   starting: { display: "flex", flexDirection: "column", gap: 6, marginBottom: 12, minWidth: 0 },
-  startingRow: { display: "flex", flexDirection: "column", gap: 2, padding: "6px 8px", borderRadius: 6, minWidth: 0, outlineOffset: 1 },
+  startingRow: { display: "flex", flexDirection: "column", gap: 2, padding: "6px 8px", minWidth: 0, outlineOffset: 1 },
   startingWords: { fontSize: 13, fontWeight: 600 },
   startingTask: { fontSize: 13, color: "var(--text-2)", overflowWrap: "anywhere" }
 } as const;

@@ -14,7 +14,7 @@
  * snapshot merged with whatever the last async {@link loadModelsDevCatalog} refreshed into memory. So a
  * fresh install shows real lists immediately; a live refresh only widens/updates them.
  */
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ModelLimits } from "@omega/core";
 import type { ConnectVendor } from "./store.js";
@@ -247,7 +247,7 @@ function bundledAsCatalog(): Partial<Record<ConnectVendor, VendorCatalog>> {
 
 async function readDiskCache(cachePath: string): Promise<DiskCache | undefined> {
   try {
-    const parsed = JSON.parse(await readFile(cachePath, "utf8")) as Partial<DiskCache>;
+    const parsed = (await readModelsDevFile(cachePath)) as Partial<DiskCache>;
     if (typeof parsed.fetchedAt === "number" && parsed.api !== undefined && typeof parsed.api === "object") {
       return { fetchedAt: parsed.fetchedAt, api: parsed.api };
     }
@@ -488,4 +488,32 @@ export function isDeprecatedModel(vendor: string, modelId: string): boolean {
   if (!isConnectVendorKey(vendor)) return false;
   const list = refreshedCatalog[vendor]?.deprecated ?? MODELS_DEV_SNAPSHOT[vendor]?.deprecated ?? [];
   return list.includes(modelId);
+}
+
+/** After this time without a question the saved list leaves the memory. */
+const SAVED_LIST_HELD_MS = 10_000;
+let savedList: { readonly file: string; readonly version: string; readonly content: Promise<unknown> } | undefined;
+
+/**
+ * The saved list of models as JSON. It is about 7 MB, and one start of the chat asks for it in two places at nearly the same
+ * time (here and in providers/catalog-registry.ts). Reading it holds the event loop for about 50 ms, so both get what one
+ * reading brought. What it holds is only read, never changed. A file that was written since is read again. Fails as reading
+ * the file or its JSON does.
+ */
+export async function readModelsDevFile(file: string): Promise<unknown> {
+  const { mtimeMs, size, ino } = await stat(file);
+  const version = `${mtimeMs} ${size} ${ino}`;
+  if (savedList?.file === file && savedList.version === version) return await savedList.content;
+  const mine = { file, version, content: readFile(file, "utf8").then((text) => JSON.parse(text) as unknown) };
+  savedList = mine;
+  const forget = (): void => {
+    if (savedList === mine) savedList = undefined;
+  };
+  setTimeout(forget, SAVED_LIST_HELD_MS).unref();
+  try {
+    return await mine.content;
+  } catch (error) {
+    forget();
+    throw error;
+  }
 }

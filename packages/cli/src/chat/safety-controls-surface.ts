@@ -13,7 +13,7 @@ import {
   wayToSaveRules,
   type ApprovalRule
 } from "./approval-rules.js";
-import { keptFamily } from "./kept-families.js"; import { endInChat, nameOfRule, takeBackYes } from "./take-back-yes.js";
+import { keptFamily } from "./kept-families.js"; import { STILL_FULL_ACCESS, endInChat, nameOfRule, takeBackYes } from "./take-back-yes.js";
 import type { SessionToolApprovals } from "./session-tool-approvals.js";
 import {
   formatControlReceipt,
@@ -23,7 +23,7 @@ import {
 } from "./operator-state.js";
 import { checkManagedModePolicy, loadManagedSettings } from "./managed-settings.js";
 import { getTelemetryClient } from "../telemetry/index.js";
-import { listPermissionProfiles, resolvePermissionProfile } from "./permission-profiles.js";
+import { profileCheckTexts } from "./permission-profile-check.js"; import { printableLine } from "./terminal-text-sanitizer.js"; import { listPermissionProfiles, resolvePermissionProfile } from "./permission-profiles.js";
 import type { ChatCommandIo } from "./types.js";
 import { writeOut } from "./utils.js"; import { printableName } from "./directory-trust-preview.js";
 import {
@@ -39,6 +39,8 @@ export interface SafetyControlSlashCommandInput {
   readonly workspaceRoot: string;
   readonly state: ChatOperatorState;
   readonly getLastWorkflowReceipt?: () => ChatWorkflowTurnReceipt | undefined;
+  /** Somebody sits in front of the chat and types. */
+  readonly forPerson?: boolean;
   /**
    * Set when `state` is a copy, to see what a command would do (session-permissions.ts). Told when the
    * command only shows something, or refuses. Nothing is recorded outside the copy.
@@ -177,7 +179,7 @@ function runPermissionsRulesCommand(input: SafetyControlSlashCommandInput, line:
   if (snapshot.rules.length === 0) {
     const corruptNote = snapshot.chainOk ? "" : "  (the store file failed verification and was ignored)\n";
     const quarantineNote = quarantineWarnings.length > 0 ? `${quarantineWarnings.join("\n")}\n` : "";
-    writeOut(input.io, `\n  approval rules: ${askedAgain.length > 0 ? "none count now." : ofOtherFolder !== undefined ? `none saved for this folder · ${ofOtherFolder}; to save answers for this folder, ${wayToSaveRules(input.workspaceRoot)}.` : 'none saved — pick "always" on an approval to add one.'}\n${corruptNote}${askedAgainNote.map((text) => `${text}\n`).join("")}${quarantineNote}`);
+    writeOut(input.io, `\n  approval rules: ${askedAgain.length > 0 ? "none count now." : ofOtherFolder !== undefined ? `none saved for this folder · ${ofOtherFolder}; to save answers for this folder, ${wayToSaveRules(input.workspaceRoot)}.` : 'none saved. Nothing is allowed for later chats; /permissions shows what is allowed in this one.'}\n${corruptNote}${askedAgainNote.map((text) => `${text}\n`).join("")}${quarantineNote}`);
     return;
   }
   const chainMark = snapshot.chainOk ? "chain ✓" : "chain ✗";
@@ -371,14 +373,14 @@ function runApproveCommand(input: SafetyControlSlashCommandInput, line: string):
   }
 
   if (/^clear$/i.test(value)) {
-    const cleared = input.state.approvedCommandPrefixes.length + input.state.approvedToolCalls.allowed.length;
+    const cleared = input.state.approvedCommandPrefixes.length + input.state.approvedToolCalls.allowed.length, noes = input.state.approvedToolCalls.noes.length;
     input.state.approvedCommandPrefixes.length = 0; input.state.approvedToolCalls.clear(); const elsewhere = afterClearing(input.state.approvedToolCalls);
-    writeOut(input.io, formatSafetyControlReceipt("approve", {
+    writeOut(input.io, parsed.json ? formatSafetyControlReceipt("approve", {
       action: "clear",
       cleared,
       approvals: 0,
-      ...(parsed.json && saved() > 0 ? { savedForLaterChats: saved() } : {})
-    }, parsed.json, true, workflow) + (parsed.json ? "" : savedForLater(saved()) + (elsewhere === undefined ? "" : `  ${elsewhere}\n`)));
+      ...(saved() > 0 ? { savedForLaterChats: saved() } : {})
+    }, true, true, workflow) : `\n  ${clearedInWords(cleared, noes)}\n${input.state.permissionMode === "full-access" ? `  ${STILL_FULL_ACCESS}\n` : ""}${savedForLater(saved())}${elsewhere === undefined ? "" : `  ${elsewhere}\n`}`);
     return;
   }
 
@@ -408,13 +410,20 @@ function runApproveCommand(input: SafetyControlSlashCommandInput, line: string):
   const command = value;
   const risk = classifyApprovalPrefixRisk(command);
   pushUniqueBounded(input.state.approvedCommandPrefixes, command, 20);
-  writeOut(input.io, formatSafetyControlReceipt("approve", {
+  // A script can read this text: only somebody who types it gets the sentence.
+  writeOut(input.io, parsed.json || input.forPerson !== true ? formatSafetyControlReceipt("approve", {
     action: "add",
     command,
     risk,
     approvals: input.state.approvedCommandPrefixes.length + input.state.approvedToolCalls.allowed.length,
     approvedCommands: [...input.state.approvedCommandPrefixes, ...input.state.approvedToolCalls.commands]
-  }, parsed.json, true, workflow));
+  }, parsed.json, true, workflow) : `\n  Noted for this chat: commands that begin with "${printableName(command)}".\n  Omega still asks in a folder you do not trust, when a command runs in a shell, and before a delete or an install.\n  /approve clear ends it.\n`);
+}
+
+/** What `/approve clear` says. Saved answers and the level of the chat still hold, so it does not promise a question before everything. */
+function clearedInWords(yeses: number, noes: number): string {
+  if (yeses === 0) return noes === 0 ? "You had answered nothing for this whole chat, so nothing changed." : "What you had said no to in this chat is asked again.";
+  return `What you had allowed in this chat no longer counts. Omega asks again.${noes === 0 ? "" : " What you had said no to is asked again, too."}`;
 }
 
 /** What /approve list and clear say about the answers that do not end with this chat. */
@@ -443,14 +452,13 @@ function formatApprovalList(
   if (json) {
     return formatSafetyControlReceipt("approve", payload, true, false, undefined);
   }
-  const workflowLine = workflow !== undefined ? `  workflow: ${formatWorkflowCockpitSummary(workflow)}\n` : "";
-  const entries = [...prefixes.map((prefix) => `${prefix} (terminal_exec commands that begin with it)`), ...allowed.map(printableName)];
+  const entries = [...prefixes.map((prefix) => `commands that begin with ${prefix} (not in a shell, and not for a delete or an install)`), ...allowed.map(printableName)];
   const said = noes.length === 0 ? "" : `  you said no to: ${noes.map((label) => printableName(label)).join(", ")}\n`;
   const later = savedForLater(saved);
   if (entries.length === 0) {
-    return `\n  approve: no session command approvals.\n${later}${said}${workflowLine}`;
+    return `\n  You have allowed nothing in this chat.\n${later}${said}`;
   }
-  return `\n  approve: ${entries.length} session approval${entries.length === 1 ? "" : "s"}\n${workflowLine}${entries.map((entry) => `    - ${entry}`).join("\n")}\n  /approve clear ends them all\n${later}${said}`;
+  return `\n  You have allowed ${entries.length} thing${entries.length === 1 ? "" : "s"} in this chat:\n${entries.map((entry) => `    - ${entry}`).join("\n")}\n  /approve clear ends them all\n${later}${said}`;
 }
 
 function formatSafetyControlReceipt(
@@ -751,7 +759,7 @@ function runPermissionProfileCommand(input: SafetyControlSlashCommandInput, line
       lines.push(`  ${marker} ${profile.name} (${profile.source}, mode=${profile.mode})${lock}${desc}`);
     }
     lines.push("Use `/permission-profile use <name>` to switch or `/permission-profile show <name>` to inspect rules.");
-    writeOut(input.io, `${lines.join("\n")}\n`);
+    writeOut(input.io, `${lines.map(printableLine).join("\n")}\n`);
     return;
   }
 
@@ -789,7 +797,7 @@ function runPermissionProfileCommand(input: SafetyControlSlashCommandInput, line
       ...(p.tools?.ask?.length ? [`  toolAsk: ${p.tools?.ask.join(", ")}`] : []),
       ...(p.tools?.deny?.length ? [`  toolDeny: ${p.tools?.deny.join(", ")}`] : [])
     ];
-    writeOut(input.io, `${lines.join("\n")}\n`);
+    writeOut(input.io, `${lines.map(printableLine).join("\n")}\n`);
     return;
   }
 
@@ -803,7 +811,9 @@ function runPermissionProfileCommand(input: SafetyControlSlashCommandInput, line
     }));
     return;
   }
-  const resolved = resolvePermissionProfile(targetName, input.workspaceRoot, env);
+  const found = resolvePermissionProfile(targetName, input.workspaceRoot, env);
+  const check = profileCheckTexts(targetName, found, input.workspaceRoot, env);
+  const resolved = found.ok && check.refusal !== undefined ? { ok: false as const, reason: check.refusal } : found;
   if (!resolved.ok) {
     input.preview?.("refused");
     if (parsed.json) {
@@ -831,6 +841,8 @@ function runPermissionProfileCommand(input: SafetyControlSlashCommandInput, line
     })}\n`);
     return;
   }
-  writeOut(input.io, `Active permission profile set to "${resolved.profile.name}" (mode=${resolved.profile.mode}, source=${resolved.profile.source}).\n`);
+  writeOut(input.io, `Active permission profile set to "${resolved.profile.name}" (mode=${resolved.profile.mode}, source=${resolved.profile.source}).\n${check.note === undefined ? "" : `${check.note}\n`}`);
+  const further = input.preview === undefined ? rulesThatHoldFurther(resolved.profile, input.workspaceRoot, env) : undefined;
+  if (further !== undefined) writeOut(input.io, `${further}\n`);
 }
-import { levelIsOfProfile } from "./folder-level.js"; import { afterClearing } from "./session-tool-approvals.js";
+import { levelIsOfProfile } from "./folder-level.js"; import { afterClearing } from "./session-tool-approvals.js"; import { rulesThatHoldFurther } from "./profile-rules.js";

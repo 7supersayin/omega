@@ -23,7 +23,14 @@ import {
   fileComposerDraftStore,
   tuiComposerDraftFilePath,
 } from "./chat/tui/composer-draft-store.js";
+import {
+  forgetUnsentWords,
+  leaveUnsentWords,
+  unsentWordsFiles,
+  wordsAreIn,
+} from "./chat/tui/unsent-words.js";
 import { fileTuiInputHistoryStore } from "./chat/tui/input-history-store.js";
+import { withShortKeys } from "./chat/typed-keys.js";
 import { memoryCommand } from "./memory-command.js";
 
 const DOCS = "(docs: https://docs.futureagi.com/docs/omega/how-to/memory/erase-a-users-data)";
@@ -348,7 +355,7 @@ describe("the words of an erased chat that stay in local files", () => {
     // Only the chosen chat was erased: what the project remembers for all of them stays, and the line says so.
     expect([result.code, result.lines.at(-1)]).toEqual([
       0,
-      `not erased here: what the project remembers for all its chats, with the same words in its other chats (--workspace-id <project> without --sessions erases that too) ${DOCS}`,
+      `not erased here: what the project remembers for all its chats, with the same words in its other chats (--workspace-id <project> erases the whole project) ${DOCS}`,
     ]);
     expect(result.text).not.toContain("by hand");
     const { text } = await erase("--sessions", "s2", "--blocks", "--transcripts", "--json");
@@ -616,6 +623,20 @@ describe("the words of an erased chat that stay in local files", () => {
     expect(performance.now() - start).toBeLessThan(45_000); // about a second alone, more beside others; hours when each is compared with each
   }, 60_000);
 
+  it("finds a prompt whose key stands straight behind a word", async () => {
+    const key = ["sk", "proj", "aB3dEFgH7jK9sT4uVW2x".repeat(4)].join("-");
+    const prompt = `look at the shop${key} and count the blue cups in bay twelve`;
+    await chat([prompt], "--session", "s1");
+    rmSync(turns);
+    fileTuiInputHistoryStore(prompts).append(withShortKeys(prompt));
+    expect(readFileSync(prompts, "utf8")).toContain("look at the shopsk-••••");
+    const { text } = await erase(...PROJECT, "--json");
+    expect(JSON.parse(text)).toEqual(
+      expect.objectContaining({ promptsLeft: 1, promptsLeftIn: prompts }),
+    );
+    expect(text).not.toContain(key.slice(8, 40));
+  }, 60_000);
+
   it("does not take a line for a prompt of the chat because both have some secret in them", async () => {
     const key = (body: string): string => ["sk", "proj", body.repeat(12)].join("-");
     await chat(
@@ -694,6 +715,19 @@ describe("the words of an erased chat that stay in local files", () => {
     rmSync(turns);
     expect(JSON.parse((await erase(...PROJECT, "--json")).text)).toEqual(
       expect.objectContaining({ draftsLeftIn: [tuiComposerDraftFilePath("s2", process.env)] }),
+    );
+  }, 60_000);
+
+  it("names the file of what was typed in the folder before there was a chat", async () => {
+    await chat([TYPED], "--session", "s1");
+    rmSync(turns);
+    for (const folder of [shop, path.join(root, "bakery")]) {
+      wordsAreIn(() => ({ folder, texts: ["fix the login page"] }));
+      expect(leaveUnsentWords(process.env)).toContain("in the message box");
+    }
+    forgetUnsentWords();
+    expect(JSON.parse((await erase(...PROJECT, "--json")).text)).toEqual(
+      expect.objectContaining({ draftsLeftIn: unsentWordsFiles(shop, process.env) }),
     );
   }, 60_000);
 

@@ -81,6 +81,21 @@ describe("the line that says why a command failed", () => {
       "cat: gone.txt: No such file or directory",
     ],
     [
+      "make that has no such rule",
+      "make[1]: Entering directory '/srv/shop'\nmake[1]: *** No rule to make target 'release'.  Stop.\nmake: *** [Makefile:3: all] Error 2",
+      "make[1]: *** No rule to make target 'release'.  Stop.",
+    ],
+    [
+      "make that waits for the others",
+      "make: *** [Makefile:4: a] Error 1\nmake: *** Waiting for unfinished jobs....",
+      "make: *** [Makefile:4: a] Error 1",
+    ],
+    [
+      "curl",
+      "  % Total    % Received\ncurl: (6) Could not resolve host: shop.test",
+      "curl: (6) Could not resolve host: shop.test",
+    ],
+    [
       "a linter",
       "/srv/shop/a.js\n  3:1  error  'x' is never used  no-unused-vars\n\n✖ 1 problem (1 error, 0 warnings)",
       "3:1  error  'x' is never used  no-unused-vars",

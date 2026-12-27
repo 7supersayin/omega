@@ -52,6 +52,7 @@ async function lockers(me: Person, other: Person): Promise<{ mine: string; made:
 }
 const stored = async () => await new FileMemoryStore(file).list();
 
+/** Asks by words, which erases nothing, and then names by id what was shown with the code of the red locker. */
 async function forget(me: Person, query: string): Promise<Record<string, unknown>> {
   const tools = createChatMemoryTools({
     ...{ memory: withChatUserMemory(new FileMemoryStore(file), me), workspaceId: "shop" },
@@ -59,7 +60,13 @@ async function forget(me: Person, query: string): Promise<Record<string, unknown
     ...(me !== undefined ? { userId: me } : {}),
   });
   const tool = tools.find(({ name }) => name === "forget")!;
-  return (await tool.execute({ query } as never, {} as never)) as Record<string, unknown>;
+  const call = async (input: object) =>
+    (await tool.execute(input as never, {} as never)) as Record<string, unknown>;
+  const asked = await call({ query });
+  expect(asked).toMatchObject({ ok: false, forgotten: 0, reason: "which_memory" });
+  expect(JSON.stringify(asked)).not.toContain("9902");
+  const shown = asked["closest"] as { id: string; text: string }[];
+  return await call({ ids: shown.filter(({ text }) => text.includes("4417")).map(({ id }) => id) });
 }
 
 describe.each<[string, Person, Person]>([
@@ -104,7 +111,7 @@ describe.each<[string, Person, Person]>([
   });
 });
 
-it("takes a playbook that the search finds itself, together with its task, and reports no failure", async () => {
+it("takes a playbook that is named itself, together with its task, and reports no failure", async () => {
   const mine = await task(MINE, "dana");
   await saveProceduralPlaybook(
     new FileMemoryStore(file),

@@ -1469,6 +1469,27 @@ describe("context chat surface", () => {
     }
   });
 
+  it("shows the top level of a large workspace first on a terminal, and leaves a script's list as it was", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "omega-context-map-large-"));
+    try {
+      mkdirSync(path.join(root, "api-reports"));
+      for (let i = 0; i < 260; i += 1) writeFileSync(path.join(root, "api-reports", `report-${String(i).padStart(3, "0")}.md`), "x\n");
+      mkdirSync(path.join(root, "packages"));
+      writeFileSync(path.join(root, "packages", "index.md"), "x\n");
+      const shown = async (isTTY: boolean) => {
+        const chat = contextSurface(root);
+        Object.assign(chat.out.stdout, { isTTY });
+        await expect(chat.registry.dispatch("/map", chat.ctx)).resolves.toBe(true);
+        await flushWorkspaceInventories(chat.sandbox);
+        return chat.out.text().split("\n");
+      };
+      expect(await shown(true)).toContain("    packages");
+      expect(await shown(false)).not.toContain("    packages");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 20_000);
+
   it("threads latest workflow cockpit evidence through workspace map receipts", async () => {
     const root = mkdtempSync(path.join(tmpdir(), "omega-context-map-workflow-"));
     try {

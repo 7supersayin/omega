@@ -251,8 +251,8 @@ describe("the trust card of a folder whose path does not fit the window", () => 
       await keys.press(UP);
       await seen(window, /❯Yes/u);
       const screen = window.screen().join("\n");
-      expect(screen).toMatch(/❯ Yes *$/mu);
-      expect(screen).toMatch(/^ *Not now/mu);
+      expect(screen).toMatch(/❯ Yes *│?$/mu);
+      expect(screen).toMatch(/^[ │]*Not now/mu);
       if (rows > 17) expect(screen).toContain("Enter chooses · Esc back"); // below that the words about what a yes allows come first
       expect(drawn()).toEqual(expected);
       expect(screen.includes("Window too small")).toBe(expected.length < 2);
@@ -466,7 +466,7 @@ describe("the trust card in a window of nine to twelve rows", () => {
     "at %sx%s the title, the folder's name, the risk and both choices are on the screen",
     async (columns, rows) => {
       const { window, keys } = await openCard(columns, rows, ["plain"]);
-      for (const choice of [/❯ Not now/u, /❯ Yes *$/mu]) {
+      for (const choice of [/❯ Not now/u, /❯ Yes *│?$/mu]) {
         await vi.waitFor(() => expect(window.screen().join("\n")).toMatch(choice), { timeout: 8_000 });
         const screen = window.screen().join("\n");
         expect(screen).toContain("Do you trust the folder");
@@ -489,7 +489,7 @@ describe("the trust card in a window of nine to twelve rows", () => {
     expect(screen).toContain("Do you trust the folder");
     expect(packed(window.screen())).toMatch(/\/plain/u);
     expect(screen).toMatch(/^ *Yes *$/mu);
-    expect(screen).toMatch(/^ *Not now/mu); // Enter sends the words, so no answer is marked
+    expect(screen).toMatch(/^[ │]*Not now/mu); // Enter sends the words, so no answer is marked
   }, 20_000);
 
   it("the card says when the answer counts for this chat only, in a row of its own or in the answers", async () => {
@@ -609,7 +609,7 @@ describe("trust needs the title, the folder's name, the risk and the choice on t
     await promptTakesEnter();
     window.resize(40, 8, true); // the folder is drawn in other rows, so the wait starts again
     await keys.press("\r");
-    await seen(window, /tooearly:pressitagain/u);
+    await seen(window, /Waitamoment/u);
     expect(window.written()).not.toMatch(ANSWERED);
   }, 20_000);
 
@@ -619,7 +619,7 @@ describe("trust needs the title, the folder's name, the risk and the choice on t
     await seen(window, /❯Yes/u);
     window.resize(40, 6, true);
     await pause(700);
-    await seen(window, /❯Notnow.*Windowtoosmalltotrust/u);
+    await seen(window, /❯Notnow.*(?:Windowtoosmalltotrust|Toosmall:enlargeit)/u);
     await keys.press("\r");
     await vi.waitFor(() => expect(window.written()).toMatch(ANSWERED), { timeout: 8_000 });
     expect(ANSWERED.exec(window.written())?.[1]).toBe("Nottrustedinthischat");

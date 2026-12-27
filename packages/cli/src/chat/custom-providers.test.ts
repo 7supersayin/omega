@@ -299,6 +299,54 @@ describe("resolveCustomProviderBackend", () => {
     expect(await run("mixtral-8x7b")).not.toContain("skip_thought_signature_validator"); // other endpoints: byte-identical
   });
 
+  it("shows a model that sees pictures those of a tool, also on a connection of one's own", async () => {
+    const bodies: { messages: { role: string; content: unknown }[] }[] = [];
+    const fetch = (async (_url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body ?? "{}")) as (typeof bodies)[number]);
+      return Response.json({
+        id: "c", model: "m", choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+      });
+    }) as unknown as typeof globalThis.fetch;
+    const resolve = async (model: string, more: NodeJS.ProcessEnv = {}) => {
+      const resolved = await resolveCustomProviderBackend({
+        vendor: "local-llama",
+        model,
+        env: { LOCAL_LLAMA_KEY: "sk-local", ...more } as NodeJS.ProcessEnv,
+        read: () => JSON.stringify({ providers: [{ ...valid, models: ["claude-sonnet-5-6", "mixtral-8x7b"] }] }),
+        fetch,
+      });
+      if (!resolved.ok) throw new Error(resolved.reason);
+      return resolved.provider;
+    };
+    const claude = await resolve("claude-sonnet-5-6");
+    expect(claude.supports).toContain("image");
+    expect(claude.toolResultMedia).toEqual(["image"]);
+    await claude.generate({
+      agent: { ...agent, model: "claude-sonnet-5-6" },
+      messages: [
+        { role: "user", content: "try the page" },
+        { role: "assistant", content: "", toolCalls: [{ id: "t1", name: "try_page", arguments: {} }] },
+        {
+          role: "tool",
+          toolCallId: "t1",
+          name: "try_page",
+          content: [
+            { type: "text", text: "ready" },
+            { type: "image", data: "AA==", mimeType: "image/jpeg" },
+          ],
+        },
+      ],
+      tools: [],
+      modalities: ["text"],
+    });
+    expect(bodies[0]!.messages.map(({ role }) => role).slice(-2)).toEqual(["tool", "user"]);
+    expect(JSON.stringify(bodies[0]!.messages.at(-1)!.content)).toContain("data:image/jpeg;base64,AA==");
+    // Of this name nobody knows it, and who wants none gets none.
+    expect((await resolve("mixtral-8x7b")).toolResultMedia).toBeUndefined();
+    const off = await resolve("claude-sonnet-5-6", { OMEGA_TOOL_RESULT_IMAGES: "off" });
+    expect(off.toolResultMedia).toBeUndefined();
+  });
+
   it("an anthropic-kind provider keeps named tool choice only on Anthropic's own API", async () => {
     const bodies: Record<string, unknown>[] = [];
     const fetch = (async (_url: string, init?: RequestInit) => {

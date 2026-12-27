@@ -330,7 +330,7 @@ export async function runSocietyTask(task: AgentTaskInput, options: RunSocietyTa
   const output = workDirectory !== undefined ? withSettledLine(result?.finalAnswer ?? mergedArtifact, report, settled) : mergedArtifact;
   // Stopped at the team's spend budget or call limit (core's terminatedBy is the admission's reason), or a call refused at
   // either during the run: budget_exhausted, never completed, with the work done kept in the output and the rows.
-  const stoppedError = block?.stoppedError(result?.terminatedBy);
+  const stoppedError = block?.stoppedError(result?.terminatedBy), failureLimit = block?.stoppedLimit(result?.terminatedBy);
   const conflictError = report !== undefined && !settledButForTaskCheck(teamCheck, result) ? openConflictError(report, options.taskFolderMadeByRun === true) : undefined, notDone = workDirectory !== undefined && task.signal?.aborted !== true ? notDoneError(result) : undefined, checkError = teamCheckError(teamCheck, result);
   const memberExecutionCompositionAttestations = memberResults.flatMap((member) =>
     member.executionCompositionAttestation === undefined ? [] : [member.executionCompositionAttestation]
@@ -359,7 +359,7 @@ export async function runSocietyTask(task: AgentTaskInput, options: RunSocietyTa
     status: abortReason !== undefined ? "canceled" : stoppedError !== undefined ? "budget_exhausted"
       : (workDirectory !== undefined ? result?.status === "completed" || completedButForSubstitution(result) : mergedArtifact.length > 0 && result?.completionCheck?.passed !== false) ? "completed" : task.signal?.aborted === true ? "canceled" : "failed",
     output: conflictError === undefined || abortReason !== undefined || stoppedError !== undefined ? output : output.length > 0 ? `${output}\n\n${conflictError}` : conflictError,
-    ...(abortReason !== undefined ? { error: `society aborted: ${abortReason}` } : stoppedError !== undefined ? { error: stoppedError } : conflictError !== undefined ? { error: withCheckError(conflictError, checkError) } : notDone !== undefined ? { error: withCheckError(notDone, checkError) } : checkError !== undefined ? { error: capitalized(checkError), failureCode: TASK_CHECK_FAILED_CODE } : {}),
+    ...(abortReason !== undefined ? { error: `society aborted: ${abortReason}` } : stoppedError !== undefined ? { error: stoppedError, ...(failureLimit !== undefined ? { failureLimit } : {}) } : conflictError !== undefined ? { error: withCheckError(conflictError, checkError) } : notDone !== undefined ? { error: withCheckError(notDone, checkError) } : checkError !== undefined ? { error: capitalized(checkError), failureCode: TASK_CHECK_FAILED_CODE } : {}),
     turns: memberResults.reduce((s, r) => s + r.turns, 0),
     toolCalls: memberResults.reduce((s, r) => s + r.toolCalls, 0),
     toolsUsed: [...new Set(memberResults.flatMap((r) => r.toolsUsed))],
@@ -670,12 +670,21 @@ function teamWorkBlock(ledger: OmegaSpendBudgetLedger | undefined, callLimit: { 
     if (by !== undefined) stop = { reason: reasonOf(by), by };
     return stop?.reason;
   };
+  const stoppedBy = (terminatedBy: string | undefined): "calls" | "tokens" | "usd" | undefined =>
+    stop !== undefined && terminatedBy === stop.reason ? stop.by : callLimit?.refused?.() === true ? "calls" : refused;
   return {
     check,
+    /** The limit that {@link stoppedError} is about. */
+    stoppedLimit: (terminatedBy: string | undefined): OmegaRunFailureLimit | undefined => {
+      const by = stoppedBy(terminatedBy);
+      if (by === undefined) return undefined;
+      return by === "calls" ? { dimension: "model_calls", limit: callLimit!.limit }
+        : { dimension: by, limit: by === "tokens" ? policy!.maxRunTokens! : policy!.maxRunUsd! };
+    },
     dispose: (): void => unsubscribe?.(),
     /** The run's error, in one sentence, when core stopped it with this admission's reason or a limit refused a call during it; else undefined. */
     stoppedError: (terminatedBy: string | undefined): string | undefined => {
-      const by = stop !== undefined && terminatedBy === stop.reason ? stop.by : callLimit?.refused?.() === true ? "calls" : refused;
+      const by = stoppedBy(terminatedBy);
       if (by === undefined) return undefined;
       const spent = ledger?.snapshot(), reason = reasonOf(by);
       if (by === "calls") return `society stopped at its model-call limit: ${callLimit!.calls()} of ${callLimit!.limit} calls made (${reason})`;
@@ -1326,3 +1335,4 @@ function societyMaxSubtaskRuns(config: SocietyConfig): number {
   }
   return value;
 }
+import type { OmegaRunFailureLimit } from "@omega/core"; // last, so the lines above keep their numbers

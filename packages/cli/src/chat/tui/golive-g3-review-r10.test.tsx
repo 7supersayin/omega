@@ -71,7 +71,7 @@ describe("G3 r10 authoritative composer lifetime", () => {
     burst(ui.stdin, command); ui.stdin.write("\r"); await pause();
     expect(f.stop).toHaveBeenCalled(); expect(f.submit).not.toHaveBeenCalled();
     expect(saved(home)).toContain(KEPT); expect(saved(home)).toContain("retained payload 19");
-    expect(saved(home)).not.toContain("[pasted 20 lines");
+    expect(saved(home)).not.toContain("[20 pasted lines");
   });
 
   it("G3-SAFETY-01: keyboard exit from a busy slash draft preserves both parts and collapsed payloads", async () => {
@@ -103,12 +103,12 @@ describe("G3 r10 authoritative composer lifetime", () => {
     burst(ui.stdin, "/paste"); ui.stdin.write("\r"); await pause();
     const prompt = messageBoxText(ui.lastFrame() ?? "");
     expect(readClipboard).toHaveBeenCalledOnce(); expect(f.submit).not.toHaveBeenCalled();
-    expect(prompt).toContain(KEPT); expect(prompt).toContain("pasted 20 lines");
-    expect(prompt).toContain(kind === "image" ? "g3-fixture-image.png" : kind === "collapsed" ? "pasted 22 lines" : "fresh clipboard text");
+    expect(prompt).toContain(KEPT); expect(prompt).toContain("20 pasted lines");
+    expect(prompt).toContain(kind === "image" ? "g3-fixture-image.png" : kind === "collapsed" ? "22 pasted lines" : "fresh clipboard text");
     ui.stdin.write("\x03"); await pause();
     expect(saved(home)).toContain("retained payload 19");
     expect(saved(home)).toContain(kind === "image" ? "g3-fixture-image.png" : kind === "collapsed" ? "clipboard payload 21" : "fresh clipboard text");
-    expect(saved(home)).not.toContain("[pasted 20 lines"); expect(saved(home)).not.toContain("[pasted 22 lines");
+    expect(saved(home)).not.toContain("[20 pasted lines"); expect(saved(home)).not.toContain("[22 pasted lines");
   });
 });
 

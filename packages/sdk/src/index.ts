@@ -380,6 +380,7 @@ export type {
   FleetRunMessage,
   FleetRun,
   FleetInvokeOptions,
+  FleetWaitOptions,
   FleetStreamOptions,
   FleetStreamEvent,
   FleetStream,

@@ -77,6 +77,6 @@ describe("a rejected key reads at one size", () => {
   it("the key-problem look sets its own text size, so the sign-in card and the popover's switch form say it alike", () => {
     const blocks = rules(css("./reconnect.css"), /^\s*\.key-problem\s*$/);
     expect(blocks).toHaveLength(1);
-    expect(blocks[0]).toMatch(/font-size:\s*14px/);
+    expect(blocks[0]).toMatch(/font-size:\s*15px/);
   });
 });

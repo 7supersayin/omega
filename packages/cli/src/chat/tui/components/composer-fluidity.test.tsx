@@ -76,7 +76,7 @@ function Harness(props: HarnessProps) {
   );
 }
 
-/** The composer's draft line(s), without the mark and the caret. */
+/** The composer's draft line(s), without the caret. */
 function draft(frame: string | undefined): string {
   const text = messageBoxText(frame ?? "");
   return text === "type here" ? "" : text;
@@ -90,7 +90,7 @@ describe("F2 — Esc on a menu opened by a lone trigger takes the trigger back",
       <Harness commandEntries={CATALOG} onSubmit={(v) => submitted.push(v)} onEscapeConsumed={consumed} />
     );
     stdin.write("/");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ model"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ /model"));
     stdin.write(ESC);
     await vi.waitFor(() => expect(draft(lastFrame())).toBe(""));
     expect(consumed).toHaveBeenCalledTimes(1);
@@ -101,13 +101,18 @@ describe("F2 — Esc on a menu opened by a lone trigger takes the trigger back",
     await vi.waitFor(() => expect(submitted).toEqual(["fix the bug"]));
   });
 
-  it("Esc on a menu for a typed command closes the menu and KEEPS the text", async () => {
+  it("Esc on a menu for the beginning of a name takes it back, so the next command is not typed behind it", async () => {
     const { stdin, lastFrame } = render(<Harness commandEntries={CATALOG} />);
     stdin.write("/mo");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Choose which AI model"));
     stdin.write(ESC);
     await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("Choose which AI model"));
-    expect(draft(lastFrame())).toBe("/mo");
+    expect(draft(lastFrame())).toBe("");
+    stdin.write("/model");
+    await vi.waitFor(() => expect(draft(lastFrame())).toBe("/model"));
+    stdin.write(ESC); // a whole name stays: only its list closes
+    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("Choose which AI model"));
+    expect(draft(lastFrame())).toBe("/model");
   });
 
   it("`@` then Esc removes the lone `@` (and only it)", async () => {
@@ -181,14 +186,11 @@ describe("argument picker — Enter runs what was typed; only a CHOSEN value is 
     await vi.waitFor(() => expect(submitted).toEqual(["/effort"]));
   });
 
-  it("`/eff` Enter Enter completes then runs `/effort` — never a setting nobody chose", async () => {
+  it("`/eff` Enter runs `/effort`, which opens its list — never a setting nobody chose", async () => {
     const submitted: string[] = [];
     const { stdin, lastFrame } = render(<Harness commandEntries={CATALOG} onSubmit={(v) => submitted.push(v)} />);
     stdin.write("/eff");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Reasoning effort"));
-    stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("xhigh"));
-    expect(submitted).toEqual([]);
     stdin.write("\r");
     await vi.waitFor(() => expect(submitted).toEqual(["/effort"]));
   });
@@ -353,7 +355,7 @@ describe("newline keys", () => {
     stdin.write("d");
     await vi.waitFor(() => expect(draft(lastFrame())).toBe("abc\nd"));
     expect(submitted).toEqual([]);
-    expect(lastFrame() ?? "").toContain("-- INSERT --");
+    expect(lastFrame() ?? "").toContain("vim: writing");
   });
 });
 
@@ -418,7 +420,7 @@ describe("F2 — a `/word prose` line App gave back offers ⏎ send-as-message",
         onSubmit={(v, options) => calls.push({ v, ...(options !== undefined ? { options } : {}) })}
       />
     );
-    expect(lastFrame() ?? "").toContain("/fix is not a command · ⏎ send this as a message");
+    expect(lastFrame() ?? "").toContain("/fix is not a command · Enter sends it as a message");
     stdin.write("\r");
     await vi.waitFor(() => expect(calls).toEqual([{ v: "/fix the bug", options: { asMessage: true } }]));
   });

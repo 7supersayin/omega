@@ -1,7 +1,7 @@
 import { LIES_OUTSIDE, ONE_FOLDER_ONLY } from "./own-folder-refusal.js";
 import { regExpExec, regExpTest } from "../own-fields.js";
 import { readPlainCommandLine } from "./plain-command-line.js";
-import { printableLine } from "./terminal-text-sanitizer.js";
+import { printableLine } from "./terminal-text-sanitizer.js"; import { isKeptByCompany } from "./managed-settings.js";
 
 /**
  * What the model reads about a call that a rule of Omega keeps from running: the real reason, and what the person can do.
@@ -34,6 +34,24 @@ export function refusalWords(refusal: string, unchanged = refusal, line = ""): R
   return known === undefined
     ? { reasonForModel: unchanged }
     : said([`Not run: ${known[0]} ${NOT_ASKED}`, known[1]]);
+}
+
+/**
+ * For a command that goes through a folder with a place in it that a rule closes. Omega's own search does the same without that place; it is the same
+ * only for a line that is a search and nothing else.
+ */
+export function goesThroughClosed(
+  { place, search }: { readonly place: string; readonly search?: "alone" | "with more" | undefined },
+  whose: "company" | "profile",
+): RefusalWords {
+  const closes =
+    whose === "company"
+      ? "your company's settings close it"
+      : "the person's own permission profile closes it";
+  return said([
+    `Not run: this goes through ${named(place)}, too, and ${closes} to Omega. ${search !== undefined ? "Omega's own search leaves it out and finds the rest: use grep or file_search for this." : "A narrower command, one that does not reach it, runs."} ${NOT_ASKED}`,
+    search === "alone" ? "the same" : "another way",
+  ]);
 }
 
 function said([reasonForModel, way]: Said): RefusalWords {
@@ -167,6 +185,15 @@ const LEAVE_IT =
 
 /** A protected name of the project. Other protected paths hold a person's keys and sign-ins: their text stays as it is. */
 function protectedPath(refusal: string): Said | undefined {
+  const [, closed] =
+    regExpExec(
+      /^Sandbox anti-leak policy forbids (?:command referencing|\w+ of) protected path: ([^\n]+?)(?: \(a name inside [^)]*\))?(?:\. [^\n]+)?$/u,
+      refusal,
+    ) ?? [];
+  if (closed !== undefined && isKeptByCompany(closed))
+    return [
+      `this names ${closed}, and your company's settings close it to Omega. Do not look for another way to what is in it. Say so.`,
+    ];
   const match = regExpExec(
     /^Sandbox anti-leak policy forbids (?:command referencing|\w+ of) protected path: (\.env|secrets|(?:[^\n]*[\\/])?\.git)( \(a name inside a longer word of the command looks like this protected path\))?(?:\. (It may be read and not changed: [^\n]+))?$/u,
     refusal,

@@ -7,6 +7,7 @@
 import path from "node:path";
 import { guardShellCommand } from "@omega/core";
 import { regExpExec, regExpReplace, regExpTest } from "../own-fields.js";
+import { slashIsOnlyASign } from "./slash-as-sign.js";
 
 /** What only a shell reads: a variable, `~+`, braces, a pattern, an escape, another folder on the way, or folders for programs. */
 const SHELL_READS = /[$~{*?[\\]|\b(?:cd|pushd)\b|\bPATH\+?=/;
@@ -106,7 +107,9 @@ export async function placesTheShellMakes(line: LineOfAShell): Promise<ReadonlyS
   // On two disks these are all made-up names, so no real place is taken for one of them.
   for (const piece of pieces) written.add(sameName(path.resolve(piece)));
   const isSlashASign =
-    regExpTest(SLASH_AS_SIGN, text) || line.words.some((word) => regExpTest(SLASH_OPTION, word));
+    regExpTest(SLASH_AS_SIGN, text) ||
+    line.words.some((word) => regExpTest(SLASH_OPTION, word)) ||
+    slashIsOnlyASign(text);
   if (isSlashASign) written.add(sameName(path.resolve(cwd, "/")));
   const add = (place: string): void => {
     const first = regExpReplace(place, NEXT_PLACE, "");

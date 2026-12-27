@@ -178,6 +178,6 @@ it("says so in the question and in the sentence", async () => {
   const failed = new Error("Model provider a-model failed: 503 Service Unavailable");
   const name = ownServerName("openrouter", provider, env);
   expect(noAnswerFrom(failed, "openrouter", name)?.sentence).toBe(
-    "OpenRouter does not answer (HTTP 503).",
+    "OpenRouter has trouble right now (error 503).",
   );
 });

@@ -40,13 +40,28 @@ export function noAnswerFrom(
   name: string | undefined,
 ): EndedAccess | undefined {
   const text = error instanceof Error ? error.message : String(error);
-  if (!isVendorBrownout(error) && !isNetworkError(text)) return undefined;
-  const status = /\bfailed: ([45]\d\d)\b/u.exec(text)?.[1];
-  const what = status === "429" ? "takes no more requests right now" : "does not answer";
-  return {
+  const who = name === undefined ? makerName(vendor) : `Your server ${name}`;
+  const says = (what: string): EndedAccess => ({
     vendor,
     why: "no answer",
-    sentence: `${name === undefined ? makerName(vendor) : `Your server ${name}`} ${what}${status === undefined ? "" : ` (HTTP ${status})`}.`,
+    sentence: `${who} ${what}.`,
     short: `${name ?? makerName(vendor)} ${what}`,
-  };
+  });
+  // What core says of an answer with status 200 that is none (model-stream-integrity.ts).
+  if (text.includes("sent a web page instead of an answer"))
+    return {
+      vendor,
+      why: "no answer",
+      sentence: `A web page answered in the place of ${name === undefined ? makerName(vendor) : `your server ${name}`}. Often that is the sign-in page of a WiFi or a company: open any web page in your browser to see it.`,
+      short: "a web page answered",
+    };
+  if (text.includes("sent an answer with nothing in it")) return says("sent an empty answer");
+  if (text.includes("model provider's answer is not valid JSON"))
+    return says("sent an answer that Omega cannot read");
+  if (!isVendorBrownout(error) && !isNetworkError(text)) return undefined;
+  const status = /\bfailed: ([45]\d\d)\b/u.exec(text)?.[1];
+  // A 503 alone says only that it does not work: at Ollama, that the model has stopped.
+  if (/^(?:429|529)$/u.test(status ?? "") || /\boverloaded\b|rate.?limit|too many requests/iu.test(text))
+    return says("has too many requests right now");
+  return status === undefined ? says("does not answer") : says(`has trouble right now (error ${status})`);
 }

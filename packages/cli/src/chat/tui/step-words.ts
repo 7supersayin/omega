@@ -5,8 +5,15 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import { cellWidth, headOf } from "../cell-width.js";
-import { sanitizeExternalTerminalText } from "../terminal-text-sanitizer.js";
-import { type DiffFileSummary, summarizeDiff } from "./markdown-format.js"; import { plainLine, reasonIn } from "./failure-reason.js";
+import { partHiddenFirst, sanitizeExternalTerminalText } from "../terminal-text-sanitizer.js";
+import {
+  commandWithCode,
+  type EndOfLine,
+  endOfLine,
+  type Said,
+} from "../../exit-code-of-line.js";
+import { reasonLine, saidBy } from "../command-said.js";
+import { type DiffFileSummary, summarizeDiff } from "./markdown-format.js"; import { lastReasonIn, plainLine, reasonIn } from "./failure-reason.js";
 import {
   isOwnTool,
   screenCause,
@@ -18,7 +25,7 @@ import {
 import { isFileWriterTool } from "./tool-diff-evidence.js";
 import { readToolOutputFile } from "./tool-output-artifacts.js";
 import { outsideFolderSentence } from "../own-folder-refusal.js";
-import { deriveTuiToolState } from "./tool-result-status.js";
+import { deriveTuiToolState, exitCodeOnCard } from "./tool-result-status.js";
 import { isToolCutOffCard, wayOutOnCard, whyToolDidNotRun } from "./turn-error-copy.js";
 import { filesTouchedInDiffs } from "./turn-summary.js";
 import type { TuiTool } from "./types.js";
@@ -35,8 +42,11 @@ export type StepKind =
   | "copy"
   | "answer"
   | "use";
-/** `notRun`: a rule or the person said no. `cut`: it was running when the work was stopped. */
-export type StepState = "running" | "ok" | "failed" | "notRun" | "cut";
+/**
+ * `notRun`: a rule or the person said no. `cut`: it was running when the work was stopped. `unclear`: a command whose exit code can
+ * say that something failed, or only that a search in it found nothing.
+ */
+export type StepState = "running" | "ok" | "failed" | "unclear" | "notRun" | "cut";
 
 export const STEP_WORDS: Readonly<
   Record<StepKind, { readonly now: string; readonly past: string }>
@@ -119,6 +129,17 @@ export function isWebSearch(about: string): boolean {
 export const NEXT_STEP = "the next step";
 
 export const A_COMMAND = "a command";
+/** What a step does with a command that runs beside the chat. The words are true alone too, behind "Not run: ". */
+export const OUTPUT_OF_A_COMMAND = "the output of a command";
+export const END_OF_A_COMMAND = "stopping a command";
+/** The word and the name for such a step, in every row that has both; undefined for all other steps. */
+export function besideWords(
+  about: string,
+  isNow: boolean,
+): readonly [word: string, name: string] | undefined {
+  if (about === OUTPUT_OF_A_COMMAND) return [isNow ? "looking at" : "looked at", about];
+  return about === END_OF_A_COMMAND ? [isNow ? "stopping" : "stopped", A_COMMAND] : undefined;
+}
 
 /** What the model writes when it writes a call: `index.html`, `a command`. */
 export function writtenCall(name: string, file: string | undefined): string {
@@ -155,8 +176,13 @@ export function stepAbout(tool: Pick<TuiTool, "name" | "detail" | "whole" | "raw
     tool.whole === undefined || /^\w+=/u.test(tool.whole) ? detail : oneLine(tool.whole);
   const file = pathInReceipt(tool.raw) ?? (called || "a file");
   switch (kind) {
-    case "run":
-      return oneLine(tool.whole ?? wholeCommand(tool.raw) ?? detail) || "a command";
+    case "run": {
+      // A receipt masks a command as a text and not as a command: the short form of the call says more.
+      const receipt = wholeCommand(tool.raw);
+      const isMasked = receipt !== undefined && /\[redacted/iu.test(receipt) && detail !== "";
+      const command = tool.whole ?? (isMasked ? detail : receipt) ?? detail;
+      return partHiddenFirst(oneLine(command)) || "a command";
+    }
     case "read":
     case "change":
       return file;
@@ -184,11 +210,17 @@ export function stepAbout(tool: Pick<TuiTool, "name" | "detail" | "whole" | "raw
     case "answer":
       return FROM_THE_MODEL;
     default:
-      return [runsAgents(name) ? "Run helpers" : screenToolName(name), detail]
+      if (name === "shell_output") return OUTPUT_OF_A_COMMAND;
+      if (name === "shell_kill") return END_OF_A_COMMAND;
+      return [runsAgents(name) ? "Run agents" : screenToolName(name), detail]
         .filter((part) => part !== "")
         .join(" · ");
   }
 }
+
+/** The whole command line of a shell call, as far as its card has it. */
+export const commandLine = (tool: Pick<TuiTool, "detail" | "whole" | "raw">): string =>
+  tool.whole ?? wholeCommand(tool.raw) ?? tool.detail ?? "";
 
 /** The whole command line of a shell call from its result, when nobody saw it begin: the detail is cut after 60 characters. */
 export function wholeCommand(receipt: string | undefined): string | undefined {
@@ -381,7 +413,12 @@ export function stepEnd(tool: TuiTool, readOutput: (file: string) => string | un
   const notRun = whyToolDidNotRun(output);
   if (notRun !== undefined) {
     const why = outsideFolderSentence(output);
-    return { state: "notRun", result: notRun, ...none, tail: why === undefined ? wayOutOnCard(output) : [why] };
+    return {
+      state: "notRun",
+      result: notRun,
+      ...none,
+      tail: why === undefined ? wayOutOnCard(output) : [why],
+    };
   }
   if (isToolCutOffCard(output)) return { state: "cut", result: "", ...none };
   if (kind !== "run") {
@@ -392,17 +429,103 @@ export function stepEnd(tool: TuiTool, readOutput: (file: string) => string | un
     );
     return { state: "failed", result: cause, tail: cause === "" ? [] : [cause], files };
   }
+  if (foundNothing(tool)) return { state: "ok", result: "nothing found", lines: 0, ...none };
+  const answered = answeredWith(tool, readOutput);
+  if (answered !== undefined) return { ...answered, ...none };
   if (isBareExit(tool)) return { state: "failed", result: "without output", lines: 0, ...none };
   const ended = endedEarly(tool.summary ?? "");
   if (tool.facts !== undefined) {
-    const { lines, end: tail, why } = tool.facts;
+    const { lines, end: tail } = tool.facts;
+    const isLast = commandWithCode(commandLine(tool), exitCodeOnCard(tool) ?? 1) !== undefined;
+    const why = (isLast ? tool.facts.lastWhy : undefined) ?? tool.facts.why;
     const result = ended ?? oneLine(why ?? tail.at(-1) ?? "without output");
     return { state: "failed", result, lines, tail, files };
   }
   const whole = savedWhole(tool, readOutput) ?? output;
-  const { lines: tail, why } = failureLines(screenFailure(whole));
+  const said = screenFailure(whole);
+  // The commands in front of the one that failed can have said something wrong as well.
+  const isLast = commandWithCode(commandLine(tool), exitCodeOnCard(tool) ?? 1) !== undefined;
+  const { lines: tail, why } = failureLines(said, isLast ? lastReasonIn(said) : reasonIn(said));
   const result = ended ?? oneLine(why ?? tail.at(-1) ?? "without output");
   return { state: "failed", result, lines: countLines(whole), tail, files };
+}
+
+type CommandCard = Pick<
+  TuiTool,
+  | "name"
+  | "state"
+  | "detail"
+  | "whole"
+  | "raw"
+  | "output"
+  | "summary"
+  | "outputPath"
+  | "printed"
+  | "facts"
+>;
+
+/** What a card knows of the output of its command. */
+function saidOnCard(
+  tool: CommandCard,
+  readOutput: (file: string) => string | undefined,
+): { readonly said: Said; readonly lines: number } {
+  if (isBareExit(tool)) return { said: { printed: "", blames: false }, lines: 0 };
+  const saved = tool.outputPath === undefined ? undefined : readOutput(tool.outputPath);
+  const whole = tool.printed ?? saved ?? plainOutput(tool.output ?? "");
+  const isWhole = !whole.endsWith("\n…(truncated)");
+  const printed = isWhole && (tool.outputPath === undefined || saved !== undefined) ? whole : undefined;
+  const { facts } = tool;
+  if (facts !== undefined) {
+    const { errors, why, lines } = facts;
+    return { said: { printed, errors, blames: why !== undefined && !errors }, lines };
+  }
+  const lines = countLines(whole);
+  const { stdout, stderr } = streamsIn(tool.raw);
+  if (stdout === undefined || stderr === undefined)
+    return { said: { printed, blames: reasonLine(whole) !== undefined }, lines };
+  return { said: { ...saidBy(stdout, stderr), printed }, lines };
+}
+
+function streamsIn(receipt: string | undefined): {
+  readonly stdout?: string;
+  readonly stderr?: string;
+} {
+  try {
+    const { stdout, stderr } = JSON.parse(receipt ?? "") as Readonly<Record<string, unknown>>;
+    return typeof stdout === "string" && typeof stderr === "string" ? { stdout, stderr } : {};
+  } catch {
+    return {}; // cut in the middle, or no receipt
+  }
+}
+
+/** How a command ended that did not end with 0: a `grep` that found nothing has not failed. */
+function endOnCard(
+  tool: CommandCard,
+  readOutput: (file: string) => string | undefined,
+): { readonly code: number; readonly end: EndOfLine; readonly lines: number } | undefined {
+  const code = exitCodeOnCard(tool);
+  if (code === undefined) return undefined;
+  const { said, lines } = saidOnCard(tool, readOutput);
+  return { code, end: endOfLine(commandLine(tool), code, said), lines };
+}
+
+/** The mark of a card: a command whose exit code is only an answer has not failed. */
+export function cardState(tool: CommandCard): TuiTool["state"] | "unclear" {
+  if (tool.state !== "failed") return tool.state;
+  const end = endOnCard(tool, () => undefined)?.end;
+  return end === undefined || end === "failed" ? "failed" : end === "unclear" ? "unclear" : "ok";
+}
+
+/** The end of a command whose exit code is not 0 and says no failure for sure. */
+function answeredWith(
+  tool: TuiTool,
+  readOutput: (file: string) => string | undefined,
+): Pick<StepEnd, "state" | "result" | "lines"> | undefined {
+  const how = endOnCard(tool, readOutput);
+  if (how === undefined || how.end === "failed") return undefined;
+  const { code, end, lines } = how;
+  if (end === "unclear") return { state: "unclear", result: `ended with exit code ${code}`, lines };
+  return { state: "ok", result: lines > 0 || end === "is not so" ? "" : end, lines };
 }
 
 /** `File Move couldn't complete. The place is taken`: the row says already which step it is and that it failed. */
@@ -441,8 +564,18 @@ function endedEarly(summary: string): string | undefined {
     : "it was ended from outside";
 }
 
+/** `grep` and its kin end with 1 when no line holds the words. That is an answer, no failure. */
+function foundNothing(tool: TuiTool): boolean {
+  const command = tool.whole ?? wholeCommand(tool.raw) ?? tool.detail ?? "";
+  return (
+    isBareExit(tool) &&
+    tool.summary?.trim() === "exit 1" &&
+    /^\s*(?:git\s+grep|[efz]?grep|rg|ag|ack)\s[^;&|<>\n]*$/u.test(command)
+  );
+}
+
 /** A command without output: its card then holds only the summary, "exit 3". */
-function isBareExit(tool: TuiTool): boolean {
+function isBareExit(tool: Pick<TuiTool, "output" | "summary">): boolean {
   const output = tool.output?.trim() ?? "";
   return output === "" || (output === tool.summary?.trim() && /^exit \d+$/u.test(output));
 }
@@ -454,7 +587,7 @@ export function countLines(text: string): number {
 
 /** How many lines a command printed, and how many of them are kept. */
 export function linesOf(text: string): { readonly all: number; readonly kept: number } {
-  const body = text.replace(/\n+$/u, "");
+  const body = text.replace(/(?<!\n)\n+$/u, "");
   if (body === "") return { all: 0, kept: 0 };
   let kept = body.split("\n").length;
   let all = kept;
@@ -533,6 +666,15 @@ export function plural(n: number, one: string, many = `${one}s`): string {
   return `${count(n)} ${n === 1 ? one : many}`;
 }
 
+/** `+3 −1`; of a file that only grew or only shrank the other number says nothing. */
+export function countsInWords(added: number, removed: number): string {
+  const parts = [
+    ...(added > 0 || removed === 0 ? [`+${count(added)}`] : []),
+    ...(removed > 0 ? [`−${count(removed)}`] : []),
+  ];
+  return parts.join(" ");
+}
+
 /** `changed 3 files`, `deleted 2`: the word "files" stands once. The other way round it is `3 files changed`, `2 deleted`. */
 export function fileCounts(
   parts: readonly (readonly [word: string, files: string])[],
@@ -578,6 +720,10 @@ export function fit(text: string, width: number): string {
   if (cellWidth(text) <= width) return text;
   const room = width - cellWidth("…");
   return room < 0 ? ".".repeat(width) : `${headOf(text, room).trimEnd()}…`;
+}
+
+export function capital(text: string): string {
+  return `${text.slice(0, 1).toUpperCase()}${text.slice(1)}`;
 }
 
 export function cells(text: string): number {

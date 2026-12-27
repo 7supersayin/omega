@@ -50,8 +50,9 @@
  * tested without Ink; {@link installTerminalInputGuard} is the thin emitter hook.
  */
 
+import { type ChatForWheel, WheelByKeys } from "./wheel-by-keys.js";
 import { FIRST_REPEAT_MS, isEnterRun, pressedKey } from "./held-key.js";
-import { COMPOSER_ALT_ENTER_MS, createPasteHold, createTerminalReplyFilter, type GivenPaste, type PasteHold, type TerminalReplyFilter } from "./terminal-input.js";
+import { COMPOSER_ALT_ENTER_MS, createPasteHold, createTerminalReplyFilter, type GivenPaste, type PasteHold, type TerminalReplyFilter, withoutAnswers } from "./terminal-input.js";
 
 const ESC = "\u001b";
 
@@ -60,6 +61,8 @@ const PASTE_START_EVENT = `${ESC}[200~`;
 /** How such a mark begins. Alone in a read it is Alt+[, or the terminal has cut the mark there. */
 const MARK_BEGUN = `${ESC}[`;
 const PASTE_END_EVENT = `${ESC}[201~`;
+/** Esc alone, as a terminal sends it, also in the kitty keyboard report (a press or a repeat). */
+const LONE_ESC = /^\u001b(?:\[27(?:;1(?::[12])?)?u)?$/u;
 
 /**
  * A handler of its own that has seen a start marker and no end takes the paste for over after this. The
@@ -302,6 +305,10 @@ export interface TerminalInputGuardOptions {
   readonly onCopy?: () => boolean;
   /** Any key that is neither the mouse nor part of a paste. */
   readonly onKey?: () => void;
+  /** Offered every Esc first; returning true consumes it: it ended the voice that reads a reply, and one press ends one thing. */
+  readonly onEsc?: () => boolean;
+  /** Offered Shift+Up and Shift+Down, wherever the keys go just then; returning true consumes it: the chat went to a message of the person. */
+  readonly onOwnMessage?: (direction: "up" | "down") => boolean;
   /** Ctrl+F and what is typed behind it (find-door.ts): a key or a pasted text that is taken there reaches no handler. */
   readonly find?: Pick<FindDoor, "isHere" | "takes">;
   /** Injectable clock; defaults to `Date.now`, read at each event (so a mocked clock is honoured). */
@@ -339,6 +346,7 @@ export function createTerminalInputGuard(options: TerminalInputGuardOptions): Te
   let win32Seen = false;
   /** The last event was {@link MARK_BEGUN}, and it was given on as the key. */
   let isMarkBegun = false;
+  let escTakenAt: number | undefined;
 
   return {
     paste,
@@ -433,12 +441,24 @@ export function createTerminalInputGuard(options: TerminalInputGuardOptions): Te
         return undefined;
       }
       options.onKey?.();
+      const own = SHIFT_ARROW.exec(normalized)?.[1];
+      if (own !== undefined && options.onOwnMessage?.(own === "A" ? "up" : "down") === true) return undefined;
       if (options.find?.takes(normalized, false) === true) return undefined;
       // Rule 6 (see splitCoalescedEscape below): ESC + a key that is no live Alt chord is Esc, then the key.
       const coalesced = splitCoalescedEscape(normalized);
       if (coalesced !== undefined && options.metaChordIsLive?.(coalesced) === false) {
-        return { kind: "split-escape", char: coalesced };
+        return options.onEsc?.() === true ? coalesced : { kind: "split-escape", char: coalesced };
       }
+      // A key that is held down goes on with what its press did.
+      const isHeldOn = escTakenAt !== undefined && normalized.endsWith(":2u");
+      if (LONE_ESC.test(normalized) && (isHeldOn || options.onEsc?.() === true)) {
+        escTakenAt = at;
+        return undefined;
+      }
+      // An Enter right behind such an Esc is Alt+Enter in two reads: a new line, never a message that goes out.
+      const isAltEnter = normalized === "\r" && escTakenAt !== undefined && at - escTakenAt < COMPOSER_ALT_ENTER_MS;
+      escTakenAt = undefined;
+      if (isAltEnter) return `${ESC}\r`;
       return metaPunctuationAsKitty(normalized) ?? normalized;
     },
     disarm() {
@@ -468,6 +488,8 @@ export function installTerminalInputGuard(
   onListenerError: (error: unknown) => void,
   onEnterDropped?: () => void,
   onSlowPaste?: (isSlow: boolean) => void,
+  chatForWheel?: ChatForWheel,
+  onHanded?: () => void,
 ): () => void {
   const originalEmit = emitter.emit;
   let held: { readonly timer: ReturnType<typeof setTimeout>; readonly queue: string[] } | undefined;
@@ -481,6 +503,7 @@ export function installTerminalInputGuard(
         onListenerError(error);
       }
     }
+    onHanded?.();
     return listeners.length > 0;
   };
   const seen = (event: string): void => keyRuns(emitter as unknown as Parameters<typeof keyRuns>[0]).see(event);
@@ -521,9 +544,11 @@ export function installTerminalInputGuard(
     };
     waiting = one;
   };
-  const deliver = (read: string): boolean => {
+  const deliver = (read: string, isKey = false): boolean => {
     let sent = false;
-    for (const key of guard.separate(read)) sent = deliverKey(key) || sent;
+    // What the terminal answers is no key; in a paste nothing is one.
+    for (const part of isKey || guard.paste.isOpen() ? [read] : withoutAnswers(read, (key) => void deliver(key, true)))
+      for (const key of guard.separate(part)) sent = deliverKey(key) || sent;
     return sent;
   };
   /** Another key came: the one that waits does not wait any longer. */
@@ -646,6 +671,7 @@ export function installTerminalInputGuard(
       }
     }
   };
+  const wheel = chatForWheel === undefined ? undefined : new WheelByKeys(chatForWheel, (key) => void deliver(key));
   const guardedEmit = function (this: GuardableEmitter, event: string | symbol, ...args: unknown[]): boolean {
     if (event !== "input") {
       return originalEmit.call(this, event, ...args);
@@ -659,11 +685,12 @@ export function installTerminalInputGuard(
       hold(undefined, [raw]);
       return true;
     }
-    return deliver(raw);
+    return (!guard.paste.isOpen() && wheel?.takes(raw) === true) || deliver(raw);
   };
   emitter.emit = guardedEmit;
   watchPaste(); // one that began on the screen before
   return () => {
+    wheel?.forget();
     clearTimeout(pasteTimer);
     clearTimeout(slowTimer);
     pasteTimer = slowTimer = undefined;
@@ -691,6 +718,8 @@ const MODIFY_OTHER_KEYS_EVENT = /^\u001b\[27;(\d+);(\d+)~$/;
 const KITTY_KEYPAD_EVENT = /^\u001b\[(\d+)(?:;(\d*)((?::\d+)?)(?:;[\d:]*)?)?u$/;
 /** The number pad in a terminal's application mode: `ESC O` and one letter. */
 const APPLICATION_KEYPAD_EVENT = /^\u001bO([j-yMX])$/;
+/** Shift+Up and Shift+Down, also while they are held down. */
+const SHIFT_ARROW = /^\u001b\[1;2(?::[12])?([AB])$/;
 /** The terminal says that its window got or lost the focus. An earlier program may have left this report switched on. */
 const FOCUS_REPORT = /^\u001b\[[IO]$/;
 

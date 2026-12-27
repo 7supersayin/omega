@@ -194,6 +194,9 @@ describe("parsers", () => {
         "Insufficient Future AGI Gateway credits (balance: $0.0000, required: $0.0100).\nTop up: …\n[TUI-CREDITS-402]",
       ),
     ).toContain("Insufficient Future AGI Gateway credits");
+    expect(
+      turnFailureReason("Not finished: the last steps brought nothing new, so Omega stopped.\n[TUI-TURN-001]"),
+    ).toBe("the last steps brought nothing new, so Omega stopped");
     // A tool failure is not a turn failure.
     expect(turnFailureReason("✗ shell failed [TUI-TOOL-001]")).toBeUndefined();
     expect(turnFailureReason("[TUI-TURN-001]")).toBe("the turn could not finish");
@@ -374,8 +377,14 @@ describe("describeLiveActivity", () => {
     };
     expect(describeLiveActivity(input({ statusNotice, now: T0 + 1_000 }))).toMatchObject({
       phase: "thinking",
-      summary: statusNotice.text,
+      summary: "this machine may go to sleep",
     });
+    // Whole at 80 columns, with the way out beside it.
+    expect(
+      fitLiveActivity(describeLiveActivity(input({ statusNotice, now: T0 + 1_000 })), 80)
+        .map((segment) => segment.text)
+        .join(""),
+    ).toMatch(/^thinking · this machine may go to sleep .*esc to interrupt$/u);
     expect(
       describeLiveActivity(input({ statusNotice, now: T0 + 9_000, lastDataAt: T0 + 8_500 }))
         .summary,
@@ -603,5 +612,72 @@ describe("formatTurnSettle", () => {
     ]) {
       expect(text).not.toMatch(/working|thinking/i);
     }
+  });
+});
+
+describe("the first word of an answer is late", () => {
+  const at = 1_000_000;
+  const line = (seconds: number, more: Partial<Parameters<typeof describeLiveActivity>[0]>) =>
+    describeLiveActivity({
+      now: at + seconds * 1_000,
+      busySince: at,
+      lastDataAt: at,
+      statusLabel: "thinking",
+      labelSince: at,
+      tools: [],
+      answerStreaming: false,
+      outputChars: 0,
+      ...more,
+    });
+  const silent = { text: "OpenAI has not answered yet", since: at, kind: "silent" } as const;
+  const server = { text: "starting the MCP server github", since: at, kind: "own" } as const;
+
+  it("after five seconds it says who has not answered, and later that nothing comes and what helps", () => {
+    expect(line(4, { answerWait: silent })).toMatchObject({ phase: "thinking", tone: "working" });
+    const said = line(5, { answerWait: silent });
+    expect(said).toMatchObject({ phase: silent.text, tone: "working", answerWait: silent });
+    expect(said.notice).toBeUndefined();
+    expect(line(18, { answerWait: silent })).toMatchObject({ phase: silent.text, notice: "no data for 18s" });
+    expect(line(45, { answerWait: silent })).toMatchObject({ phase: silent.text, tone: "stalled" });
+  });
+
+  it("a request counts from when it went out, Omega's own work from the message on", () => {
+    const sent = { ...silent, since: at + 6_000 };
+    expect(line(9, { answerWait: sent }).phase).toBe("thinking");
+    expect(line(11, { answerWait: sent }).phase).toBe(silent.text);
+    expect(line(6, { answerWait: { ...server, since: at + 5_500 } }).phase).toBe(server.text);
+  });
+
+  it("Omega's own work and a request that is held are no stall, and the start says what takes so long", () => {
+    for (const answerWait of [server, { ...silent, kind: "held" } as const]) {
+      const said = line(60, { answerWait });
+      expect(said).toMatchObject({ phase: answerWait.text, tone: "quiet" });
+      expect(said.notice).toBeUndefined();
+    }
+    expect(line(6, { answerWait: server, statusLabel: "starting" }).phase).toBe(server.text);
+    expect(line(6, { answerWait: silent, statusLabel: "running /plan" }).phase).toBe("running /plan");
+  });
+
+  it("a service that cannot be reached is named at once", () => {
+    const failed = { ...silent, text: "OpenAI cannot be reached, trying again", kind: "failed" } as const;
+    for (const statusLabel of ["thinking", "\u21bb reconnecting 1/4 \u2014 network error, waiting 1.2s"])
+      expect(line(1, { answerWait: failed, statusLabel })).toMatchObject({
+        phase: failed.text,
+        tone: "retry",
+        answerWait: failed,
+      });
+  });
+
+  it("a pass that has a name keeps it in the line, and the rows above the box still say who is silent", () => {
+    const said = line(9, { answerWait: silent, statusLabel: "verifying answer grounding" });
+    expect(said).toMatchObject({ phase: "verifying answer grounding", answerWait: silent });
+  });
+
+  it("a running step, a second try and a server that loads the model come first", () => {
+    const tools = [{ id: "t", name: "shell", state: "running", detail: "npm test" }] as const;
+    expect(line(9, { answerWait: silent, tools }).phase).toBe("running tests");
+    expect(line(9, { answerWait: silent, waitingFor: "the server is loading the model" }).answerWait).toBeUndefined();
+    const again = line(9, { answerWait: silent, statusLabel: "\u21bb retrying 1/2 \u2014 rate limited, waiting 12s" });
+    expect(again.phase).toMatch(/^retrying/u);
   });
 });

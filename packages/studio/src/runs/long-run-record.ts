@@ -1,6 +1,7 @@
-// Core's record of a very long run: one concern. A record holds a run's checkpoints and its events, and each checkpointed
-// event holds its checkpoint once more, so past LONG_RECORD_MIN it can no longer be saved (SQLite's is one JavaScript string,
-// about 512 Mi characters at most; Postgres takes 255 MiB in one JSON value), and every list of runs would read it whole.
+// Core's record of a large run: one concern. A record holds a run's checkpoints and its events, and each checkpointed event
+// holds its checkpoint once more, and each checkpoint every step so far: a run whose one tool gave back 5 MB had a record of
+// 150 MB. It takes long to write and to read whole, and a very long run's could not be saved at all (SQLite's is one JavaScript
+// string, about 512 Mi characters at most; Postgres takes 255 MiB in one JSON value).
 // Such a record names what Studio stores beside it instead of holding it again:
 // - an event keeps the id of its checkpoint; the run's event log, which streams replay, has every event whole;
 // - a run that ended keeps its first and its newest checkpoint, the form its index row has (runs/checkpoint-rows.ts), and a
@@ -8,8 +9,8 @@
 
 import type { AgentWorkflowCheckpoint, JsonObject, WorkflowRunCreate } from "@omega/core";
 
-/** The JSON (in UTF-16 units) of events and checkpoints from which a record is a long run's: 192 Mi. */
-export const LONG_RECORD_MIN = 192 * 1024 * 1024;
+/** The JSON (in UTF-16 units) of events and checkpoints from which a record is a large run's: 32 Mi. A smaller one stays whole. */
+export const LONG_RECORD_MIN = 32 * 1024 * 1024;
 
 /** The lists of checkpoints the run index holds, every one, as the writer of the record said. */
 const stored = new WeakSet<readonly AgentWorkflowCheckpoint[]>();

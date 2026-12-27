@@ -60,6 +60,8 @@ async function step(
         // Whoever answers for the chat, or for good, gets no more than the card offers.
         for (const scope of ["session", "always"] as const)
           if (card.grants?.includes(scope) === true) void card.onApprovalScope?.(scope);
+        // What that covers on a site stands in page-yes.test.ts.
+        answers.endCalls("the browser");
         return true;
       },
       ...io,
@@ -139,11 +141,8 @@ describe("the card names the page", () => {
     ["browser_press_key", { key: "Enter" }],
     ["browser_select", { selector: "#plan", value: "pro" }],
     ["browser_fill_form", { fields: [{ label: "Name", value: "Anna" }] }],
-  ])("%s: a yes is for this one step, on every page", async (tool, args) => {
-    for (const url of [
-      pathToFileURL(write("js/quiz.html", QUIZ)).href,
-      "https://shop.example/cart",
-    ]) {
+  ])("%s: a yes is for this one step, on a page that is a file", async (tool, args) => {
+    for (const url of [pathToFileURL(write("js/quiz.html", QUIZ)).href]) {
       cards.length = 0;
       open(url);
       expect(await step(tool, args)).toBe(true);
@@ -221,7 +220,8 @@ describe("the card names the page", () => {
     await step("browser_click", { text: "Pay" }, [], line("o"));
     expect(text).toMatch(/\| page {3}: “Your.* cart”, https:\/\/shop\.example\/cart\?…\n/u);
     expect(text).not.toContain("\u001b[2J");
-    expect(text).toContain("Choice: [o] once / [d] deny (default: deny) >");
+    expect(text).toContain("Choice: [o] once / [s] session / [d] deny (default: deny) >");
+    expect(text).toContain("| session: yes, and don't ask again for clicks, keys and texts on shop.example until");
     // The address that it goes to stands in the call itself.
     text = "";
     await step("browser_open", { url: "https://other.example/" }, [], line("o"));

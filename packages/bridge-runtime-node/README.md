@@ -6,7 +6,7 @@ This private package hosts trusted adapters and explicit Node callables behind `
 
 Run `node packages/bridge-runtime-node/src/runtime.mjs` from the admitted project directory, using the runtime's absolute path when it is installed elsewhere. The parent supplies `OMEGA_BRIDGE_PROTOCOL=omega-bridge/1`, `OMEGA_BRIDGE_PORT`, `OMEGA_BRIDGE_TOKEN` and `OMEGA_BRIDGE_DATA`. The server listens only on loopback. Every route requires the bearer token.
 
-An optional `module-file:export` argument selects an explicit callable, such as `agent.mjs:agent`. It receives the complete run request and returns a JSON value or a promise of one. A returned object containing `kind` is ordinary output, not an adapter event. Without a target, the runtime discovers native objects through its installed adapters.
+An optional `module-file:export` argument selects an explicit callable, such as `agent.mjs:agent`. It receives the complete run request and returns a JSON value or a promise of one. A returned object containing `kind` is ordinary output, not an adapter event. Without a target, the runtime discovers native objects through its installed adapters. A list in the project's `package.json`, `omega.agents`, takes the place of the search: each row names a `framework` (an `ADAPTER_ID`), a `module` and an `export`, and only these modules are run.
 
 Discovery selects static imports and export-from declarations, not dynamic imports or CommonJS `require`. Explicit CommonJS callables remain supported. Source selection uses Node's parser without evaluating modules; candidate source files are limited to one MiB. TypeScript must use syntax supported by Node's native type stripping; JSX/TSX and syntax requiring transformation are outside this runtime.
 

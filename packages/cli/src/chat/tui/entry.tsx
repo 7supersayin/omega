@@ -1,4 +1,4 @@
-import { createTuiExitText } from "./exit-epilogue.js"; import { terminalGuard } from "./terminal-guard.js"; import { messageBoxAtBottom } from "./message-box.js";
+import { createTuiExitText } from "./exit-epilogue.js"; import { knowKeys, leaveUnsentWords, wordsBelongTo } from "./unsent-words.js"; import { inputTurn } from "./load-app.js"; import { asItIsKept } from "./kept-words.js"; import { terminalGuard } from "./terminal-guard.js"; import { messageBoxAtBottom } from "./message-box.js"; import { sessionLineOnExit } from "../session-saves.js"; import { currentLiveChatSessionRef } from "../session-switch.js";
 import { startNews } from "./start-news.js";
 import { writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
@@ -15,17 +15,13 @@ import {
   TUI_TERMINAL_BENCH_RUNTIME_LIMITS_WITNESS_ENV,
   type LiveControllerLifecycleEvent,
 } from "./live-controller.js";
-import {
-  createManagedTuiController,
-  createManagedTuiUnavailableController,
-  type ManagedTuiClient
-} from "./managed-controller.js";
+import type { ManagedTuiClient } from "./managed-controller.js";
 import {
   MANAGED_TUI_AUTH_CONFIGURATION_REQUIRED_MESSAGE,
   readManagedTuiBearer
 } from "./managed-admission.js";
 import { createDemoTuiController, DEMO_STATUS_LABEL } from "./mock-controller.js";
-import { createWorkspaceTuiController, resolveWorkspaceTuiControllerSelection } from "./workspace-controller.js";
+import { attachesToWorkspaceServer } from "../workspace-launch-flags.js"; // the controller for one is loaded only then
 import { currentGitBranchAsync } from "../git-branch.js";
 import { loadChatConfig, augmentArgsWithConfig } from "../config.js";
 import { withConfiguredChatStateDirectory } from "../state-directory.js";
@@ -36,21 +32,21 @@ import {
   directoryTrustAllowsRelaxations,
   resolveGitRootAsync,
 } from "../directory-trust.js";
-import { applyDirectoryTrustArgv, trustCeremonyNeededAfterArgv } from "../directory-trust-argv.js"; import { chatBegins } from "../far-start.js";
+import { applyDirectoryTrustArgv, trustCeremonyNeededAfterArgv } from "../directory-trust-argv.js"; import { chatBegins } from "../far-start.js"; import { staysUnasked } from "../left-open-folder.js";
 import { ciEnvironment } from "../directory-trust-line-card.js";
 import { requestIdeBridgeApproval } from "../../ide-command.js";
 import { vendorForBackend } from "../../connect/backend.js";
-import { fileTuiPreferencesStore, tuiPreferencesFilePath } from "./preferences.js";
+import { fileTuiPreferencesStore, tuiPreferencesFilePath } from "./preferences.js"; import { keptLevelAtOnce } from "../kept-level.js"; import { hasManagedSettingsPresent } from "./fast-boot-start.js";
 import { chatLaunchWorkspaceRoot } from "../workspace-root.js";
 import {
   backgroundFromEnvOverride, nodeTerminalBackgroundIo,
   persistTerminalBackgroundProfile,
-  queryTerminalBackground, registeredTerminalBackground, resolveTerminalBackground, shouldQueryTerminalBackground,
+  backgroundWithoutAsking, queryTerminalBackground, registeredTerminalBackground, resolveTerminalBackground, shouldQueryTerminalBackground,
   terminalProfileKey,
 } from "./terminal-background.js";
-import { DEFAULT_TUI_THEME_NAME, resolveTuiTheme, setAutoThemeBackground, setTuiColourDepth } from "./theme.js"; import { answerFor, drawnColourDepth } from "./drawn-colour-depth.js";
+import { DEFAULT_TUI_THEME_NAME, goByGroundOf, resolveTuiTheme, setAutoThemeBackground, setTuiColourDepth, terminalHasSaid, withGround } from "./theme.js"; import { drawnColourDepth } from "./drawn-colour-depth.js";
 import { configureInstalledThemes } from "./themes.js";
-import { consumeKeyboardEnhanceRestore, KEYBOARD_ENHANCE_DISABLE } from "./terminal-input.js";
+import { consumeKeyboardEnhanceRestore, KEYBOARD_ENHANCE_DISABLE, writeBehindQueue } from "./terminal-input.js";
 import { loadTuiLaunchPrerequisites } from "./startup-prerequisites.js";
 import type { ChatCommandIo, ChatConfirmRequest } from "../types.js";
 import type { ChatTuiController, TuiStatus } from "./types.js";
@@ -299,11 +295,15 @@ interface TuiLifecycleOutput {
  * userspace, which is exactly right here: the queued frame belongs to a UI that is going away, and
  * the terminal has to come back either way. Falls back to the stream when there is no descriptor to
  * write to, which is the case for the fake outputs in tests.
+ *
+ * Only while a part of a frame is still on its way it goes behind that: in the middle of it, it would cut a colour, and the rest of it
+ * stood as letters in the shell. When the process ends before that, it is written directly, as said above.
  */
 function writeTerminalRestore(output: TuiLifecycleOutput, sequence: string): void {
   const fd = output.fd;
   if (typeof fd === "number") {
     try {
+      if (writeBehindQueue(output, sequence, () => { try { writeSync(fd, sequence); } catch { /* it is gone */ } })) return;
       writeSync(fd, sequence);
       return;
     } catch { /* EIO/EBADF: the terminal is already gone, and the stream will not do better */ }
@@ -384,7 +384,7 @@ export interface TuiLifecycleCleanupOptions {
   readonly input: TuiLifecycleInput;
   readonly alternateScreen: boolean;
   /** Stop Ink while it still owns the alternate screen, before restoring the shell. */
-  readonly freezeRenderer?: () => void;
+  readonly freezeRenderer?: (isCrash: boolean) => void;
   /** Print terminal-owned output after restoration, never through a live Ink renderer. */
   readonly afterRestore?: () => void;
   /** Also disable mouse reporting and bracketed paste ({@link TUI_INPUT_MODES_RESTORE}); set on a real TTY. */
@@ -396,6 +396,8 @@ export interface TuiLifecycleCleanupOptions {
   readonly shutdownTimeoutMs?: number | (() => number | undefined); /** Called at the end of that wait. */ readonly beforeTerminate?: () => void;
   /** The last thing before the process ends, after the bounded shutdown. */
   readonly beforeExit?: () => void;
+  /** Before a signal ends the chat: what was typed while the program was busy is read, so that it can be kept. */
+  readonly readsFirst?: () => Promise<void>;
 }
 
 export interface TuiLifecycleCleanup {
@@ -433,12 +435,12 @@ export function installTuiLifecycleCleanup(options: TuiLifecycleCleanupOptions):
     }
     return shutdownPromise;
   };
-  const cleanup = (): void => {
+  const cleanup = (isCrash = false): void => {
     if (cleaned) return;
     cleaned = true;
     // The final Ink flush must also use blocking output, while the alternate screen is still owned.
     try { setTuiStdoutBlocking(options.output); } catch { /* not a TTY, or already detached */ }
-    try { options.freezeRenderer?.(); } catch { /* restoration must survive a renderer failure */ }
+    try { options.freezeRenderer?.(isCrash); } catch { /* restoration must survive a renderer failure */ }
     // Restore the terminal before synchronous controller teardown. A worktree removal can involve
     // git filesystem work; a signal must never leave the operator in raw/alternate-screen mode.
     try { options.input.setRawMode?.(false); } catch { /* stdin may already be detached */ }
@@ -448,7 +450,7 @@ export function installTuiLifecycleCleanup(options: TuiLifecycleCleanupOptions):
     // queued, and the `process.exit` at the end of `terminate` throws the queue away. That is how a
     // SIGTERM/SIGHUP could leave the terminal in the alternate screen: the sequence was written and
     // silently discarded. Blocking again makes this write land before anything can exit.
-    const restore = `${options.restoreInputModes === true && options.alternateScreen ? "\x1b[?1002l" : ""}${options.restoreInputModes === true ? ((options.restoreKeyboardEnhance?.() ?? true) ? TUI_INPUT_MODES_RESTORE : "\x1b[?1006l\x1b[?1000l\x1b[?2004l") : ""}${options.alternateScreen ? "\x1b[H\x1b[J\x1b[?1049l" : ""}`;
+    const restore = `${options.restoreInputModes === true && options.alternateScreen ? "\x1b[?1002l" : ""}${options.restoreInputModes === true ? ((options.restoreKeyboardEnhance?.() ?? true) ? TUI_INPUT_MODES_RESTORE : "\x1b[?1006l\x1b[?1000l\x1b[?2004l") : ""}${options.alternateScreen ? `\x1b[H\x1b[J${leaveScreen()}` : ""}`;
     if (restore.length > 0) {
       writeTerminalRestore(options.output, restore);
     }
@@ -460,7 +462,7 @@ export function installTuiLifecycleCleanup(options: TuiLifecycleCleanupOptions):
   const beforeExit = (): void => {
     try { options.beforeExit?.(); } catch { /* the process ends either way */ }
   };
-  const onProcessExit = (): void => { cleanup(); beforeExit(); };
+  const onProcessExit = (): void => { cleanup(!terminating); beforeExit(); };
   const dispose = (): void => {
     for (const [signal, listener] of Object.entries(listeners) as Array<[TuiTerminationSignal, () => void]>) {
       processRef.removeListener(signal, listener);
@@ -476,7 +478,7 @@ export function installTuiLifecycleCleanup(options: TuiLifecycleCleanupOptions):
     void awaitBounded(shutdown(), timeoutMs).then(() => {
       dispose(); try { options.beforeTerminate?.(); } catch { /* the process ends all the same */ }
       beforeExit();
-      (options.terminate ?? ((exitCode: number) => process.exit(exitCode === 0 ? relaunchChatAfterTuiExit() ?? exitCode : exitCode)))(code); // /cd restarts the chat in its new folder
+      (options.terminate ?? endTuiProcess)(code); // /cd restarts the chat in its new folder
     });
   };
   /**
@@ -486,7 +488,9 @@ export function installTuiLifecycleCleanup(options: TuiLifecycleCleanupOptions):
   const staying = (signal: TuiTerminationSignal, code: number): (() => void) => {
     const listener = (): void => {
       processRef.once(signal, listener);
-      terminate(code);
+      const end = (): void => terminate(code);
+      if (options.readsFirst === undefined) end();
+      else void options.readsFirst().then(end, end);
     };
     return listener;
   };
@@ -587,6 +591,8 @@ export interface PrepareChatTuiHooks {
   readonly leftAltScreen?: () => boolean;
   readonly existingUnmount?: () => void;
   readonly skipOsc11Probe?: boolean;
+  /** What was typed at a start that does not come through chat-command.ts. The commands that go on with the chat repeat it. */
+  readonly typedArgs?: readonly string[];
 }
 
 export interface TuiGitContext {
@@ -622,8 +628,8 @@ export async function prepareChatTuiLaunch(
   io: ChatCommandIo = {},
   hooks?: PrepareChatTuiHooks,
 ): Promise<PreparedChatTuiLaunch> {
-  makeRoomForExitListeners(); keepProgramWarnings(true); // here too: a plain start does not come through chat-command.ts
-  chatBegins(io.env); // A floating promise that rejects after its caller moved on must not take the session down with
+  knowKeys(asItIsKept); const whose = parseChatUserId(args); wordsBelongTo(whose.ok ? whose.userId : undefined); makeRoomForExitListeners(); keepProgramWarnings(true); // here too: a plain start does not come through chat-command.ts
+  if (hooks?.typedArgs !== undefined) rememberLaunch(hooks.typedArgs, io.env ?? process.env); chatBegins(io.env); // A floating promise that rejects after its caller moved on must not take the session down with
   // Node's default crash dump — log the legible redacted line and keep running (audit finding).
   const disposeRejectionHandler = installTuiUnhandledRejectionHandler();
   // Honor `--workspace` from the CLI args, matching line-mode startup (startup-runtime.ts). Without this the
@@ -644,11 +650,12 @@ export async function prepareChatTuiLaunch(
   const config = demo ? undefined : loadChatConfig(workspaceRoot, io.env);
   if (config !== undefined) io = withConfiguredChatStateDirectory(io, workspaceRoot, config.stateDir);
   const cfgArgs = config !== undefined ? [...augmentArgsWithConfig(startedWithArgs(argsWithNamedProvider(args, config.backend, io.env !== undefined ? { env: io.env } : {})), config)] : [...args]; const payerLine = config !== undefined ? savedSignInLine(args, config.backend, { env: io.env ?? process.env }) : undefined;
-  const remoteWorkspace = demo ? undefined : resolveWorkspaceTuiControllerSelection(args, io.env ?? process.env, io.fetch);
+  const ofWorkspace = demo || !attachesToWorkspaceServer(args, io.env ?? process.env) ? undefined : await import("./workspace-controller.js"); const remoteWorkspace = ofWorkspace?.resolveWorkspaceTuiControllerSelection(args, io.env ?? process.env, io.fetch);
   let model = remoteWorkspace !== undefined ? "workspace" : valueAfter(cfgArgs, "--model") ?? "echo";
   let backend = remoteWorkspace !== undefined ? "workspace" : valueAfter(cfgArgs, "--backend");
   const managedEnv = io.env ?? process.env;
   const managedDaemonConfigured = !demo && remoteWorkspace === undefined && hasManagedTuiDaemonConfiguration(args, managedEnv);
+  const ofDaemon = managedDaemonConfigured ? await import("./managed-controller.js") : undefined;
   const managedConfig = demo || remoteWorkspace !== undefined ? undefined : resolveManagedTuiDaemon(args, managedEnv);
   const managedBearer = managedConfig === undefined ? undefined : readManagedTuiBearer(managedEnv);
   const { managedClient, connectConfig: savedVendors } = await loadTuiLaunchPrerequisites(
@@ -742,11 +749,14 @@ export async function prepareChatTuiLaunch(
   // The launch card asks a person at a terminal only. With no terminal on stdin or stdout (a forced `--tui`), or in a CI
   // run, nobody answers: no card is mounted, and the directory stays undecided, which is reduced.
   const trustCardAnswerable = process.stdin.isTTY === true && process.stdout.isTTY === true && !ciEnvironment(trustEnv);
-  const trustCeremony = !demo && remoteWorkspace === undefined && trustCardAnswerable && trustCeremonyNeededAfterArgv(trustArgv, { workspaceRoot, env: trustEnv })
+  const trustCeremony = !demo && remoteWorkspace === undefined && trustCardAnswerable && trustCeremonyNeededAfterArgv(trustArgv, { workspaceRoot, env: trustEnv }) && !(await staysUnasked({ workspaceRoot, env: trustEnv }))
     ? buildTrustCeremony({ workspaceRoot, ...(trustGitRoot !== undefined ? { gitRoot: trustGitRoot } : {}) })
     : undefined;
 
   const branch = gitContext.branch;
+  // The level of the last chat stands there from the first picture on; the controller says it for good.
+  const levelAtOnce = demo || remoteWorkspace !== undefined || managedDaemonConfigured || !trustCardAnswerable ? undefined
+    : keptLevelAtOnce({ workspaceRoot, env: trustEnv }, { args, inSettings: config?.permissionMode, hasCompanyRules: hasManagedSettingsPresent(trustEnv) });
   const initialStatus: TuiStatus = {
     model: managedDaemonConfigured ? "managed" : model,
     workspacePath: path.resolve(workspaceRoot),
@@ -767,7 +777,8 @@ export async function prepareChatTuiLaunch(
     // status frame (W1-01), so the "N background" chip tracks real lanes from the first turn on.
     bgTasks: 0,
     busy: false,
-    statusLabel: demo ? DEMO_STATUS_LABEL : "ready"
+    statusLabel: demo ? DEMO_STATUS_LABEL : "ready",
+    ...(levelAtOnce === undefined ? {} : { mode: levelAtOnce })
   };
   const lifecycleObservers = [
     createTerminalBenchReleaseLifecycleObserver(trustEnv),
@@ -787,22 +798,22 @@ export async function prepareChatTuiLaunch(
 
   const controller: ChatTuiController = demo
     ? createDemoTuiController()
-    : remoteWorkspace !== undefined
-      ? createWorkspaceTuiController(remoteWorkspace.options)
-    : managedDaemonConfigured
+    : ofWorkspace !== undefined && remoteWorkspace !== undefined
+      ? ofWorkspace.createWorkspaceTuiController(remoteWorkspace.options)
+    : ofDaemon !== undefined
       ? managedConfig !== undefined && managedClient !== undefined
-        ? createManagedTuiController({
+        ? ofDaemon.createManagedTuiController({
             client: managedClient,
             workspaceRoot: path.resolve(workspaceRoot),
             baseUrl: managedConfig.baseUrl
           })
-        : createManagedTuiUnavailableController(
+        : ofDaemon.createManagedTuiUnavailableController(
             MANAGED_TUI_AUTH_CONFIGURATION_REQUIRED_MESSAGE
           )
     : createLiveTuiController({
         io: controllerIo,
         args: cfgArgs, typedArgs: args, labelsDemo: true, showsUnsavedSignIn: true, ...(storedChoice !== undefined ? { storedChoice } : {}), ...(payerLine !== undefined ? { payerLine } : {}), ...(bringOver !== undefined ? { bringOver } : {}), ...(config !== undefined ? { leftProvider: savedProviderLeft(args, config.backend) } : {}),
-        workspaceRoot: path.resolve(workspaceRoot),
+        workspaceRoot: path.resolve(workspaceRoot), keepsLevel: trustCardAnswerable,
         ...(lifecycleObservers.length > 0
           ? { onLifecycleEvent: (event: LiveControllerLifecycleEvent) => {
               for (const observer of lifecycleObservers) observer(event);
@@ -819,6 +830,7 @@ export async function prepareChatTuiLaunch(
   // background: `auto` opens on the neutral palette, and an explicitly chosen (saved) theme is drawn
   // in full, fill included. Demo stays offline+instant.
   inkCountsWideSigns();
+  let savedThemeName: string | undefined;
   if (!demo) {
     const env = io.env ?? process.env;
     const isTTY = process.stdin.isTTY === true && process.stdout.isTTY === true;
@@ -835,14 +847,23 @@ export async function prepareChatTuiLaunch(
     // For the widths alone, when nobody asks for the background.
     if (asksWidths && (!wantsOsc11 || backgroundFromEnvOverride(env) !== undefined)) await queryTerminalBackground(askingWidthsToo(ownIo, true));
     // fast-boot.tsx asked already and waits for nothing: its answer when it is there, and nobody asks twice.
-    const answer = hooks?.skipOsc11Probe ? answerFor(preferences.theme) : undefined;
+    const answer = hooks?.skipOsc11Probe ? askedBackground()?.answer() : undefined;
     const resolved = answer !== undefined ? { ...answer, source: "osc11" as const } : await resolveTerminalBackground({
       env,
       ...(preferences.backgrounds !== undefined ? { profiles: preferences.backgrounds } : {}),
       ...(wantsOsc11 ? { io: asksWidths ? askingWidthsToo(ownIo) : ownIo } : {}),
     });
-    setAutoThemeBackground(registeredTerminalBackground(resolved), resolved.colour, resolved.source === "profile");
-    if (resolved.source === "osc11" && answer === undefined) { // an ordinary start writes nothing
+    const measured = resolved.colour === undefined || resolved.luma === undefined ? undefined : { background: resolved.background, colour: resolved.colour, luma: resolved.luma };
+    const offered = answer !== undefined ? (askedBackground()?.takesGround() === true ? answer.colour : undefined) : wantsOsc11 && resolved.source === "osc11" && measured !== undefined ? await groundOffered(ownIo, measured) : undefined;
+    savedThemeName = preferences.theme;
+    if (resolved.source === "osc11") setAutoThemeBackground(backgroundWithoutAsking(env, preferences.backgrounds), undefined, backgroundWithoutAsking(env, undefined) === undefined);
+    else setAutoThemeBackground(registeredTerminalBackground(resolved), resolved.colour, resolved.source === "profile");
+    setTuiColourDepth(drawnColourDepth());
+    if (resolved.source === "osc11" && measured !== undefined) terminalHasSaid(measured, offered !== undefined);
+    groundIsOffered(offered);
+    goByGroundOf(savedThemeName ?? DEFAULT_TUI_THEME_NAME);
+    lookIsOn(savedThemeName ?? DEFAULT_TUI_THEME_NAME);
+    if (resolved.source === "osc11" && answer === undefined && offered !== undefined) { // an ordinary start writes nothing
       // Only a REAL measurement is worth caching. Fail-soft: a failed save costs the next launch's
       // instant seed, never this session.
       persistTerminalBackgroundProfile(preferencesStore, terminalProfileKey(env), resolved.background);
@@ -852,16 +873,19 @@ export async function prepareChatTuiLaunch(
   // background registered above; the App seeds it as the fallback palette.
   setTuiColourDepth(drawnColourDepth()); const launchTheme = resolveTuiTheme(DEFAULT_TUI_THEME_NAME);
 
-  // R3 — full-screen app mode (opt-in `--fullscreen`): take over the terminal via the alternate-screen buffer so the
+  // R3 — full-screen app mode (message-box.ts): take over the terminal via the alternate-screen buffer so the
   // chat is a contained, immersive app (restored cleanly on exit). The App renders a fixed-height layout (header /
-  // bounded transcript / pinned composer + status). Default stays the proven native-scrollback surface.
+  // bounded transcript / pinned composer + status).
   // The first screen has decided already when it runs; it and this one must open the same way.
   const fullscreen = hooks?.alreadyInAltScreen ?? messageBoxAtBottom(args, demo ? undefined : fileTuiPreferencesStore(tuiPreferencesFilePath(io.env ?? process.env), io.env ?? process.env).load(), process.stdout, io.env ?? process.env);
   const plain = args.includes("--plain");
   const out = process.stdout;
   const altScreen = fullscreen && out.isTTY === true;
   forgetChatScreen();
-  if (altScreen && !hooks?.alreadyInAltScreen) { out.write("\x1b[?1049h\x1b[H"); } // enter alt-screen + cursor home
+  if (altScreen && !hooks?.alreadyInAltScreen) { // enter alt-screen, with the ground of the look, + cursor home
+    wearGround(withGround(launchTheme, savedThemeName ?? DEFAULT_TUI_THEME_NAME, true).ground);
+    out.write(`${enterScreen()}\x1b[H`);
+  }
   setTuiStdoutNonBlocking(out);
   // The window/tab title: "omega · <task>" instead of "node" (terminal-title.ts). Off without a terminal, in CI, on
   // TERM=dumb and with OMEGA_NO_TERMINAL_TITLE set, and then notifications write no title either.
@@ -870,19 +894,27 @@ export async function prepareChatTuiLaunch(
     : undefined;
   if (terminalTitle !== undefined) attachTerminalTitle(controller, terminalTitle);
   else silenceTerminalTitle();
+  if (altScreen) saysWhatCameBefore(controller);
+  else nothingIsKept();
   const originalStop = controller.stop.bind(controller);
   let unmountRenderer: (() => void) | undefined = hooks?.existingUnmount;
-  const exitText = createTuiExitText(controller, (text) => { out.write(text); });
+  const exitText = createTuiExitText(controller, (text) => { out.write(text); }, (save) => sessionLineOnExit(currentLiveChatSessionRef(), save === "saved", (ownSession) => anotherChatNotice(workspaceRoot, { env: io.env ?? process.env, ownSession }) !== undefined));
+  let notSent = "";
   const lifecycle = installTuiLifecycleCleanup({
     controller: { stop: originalStop, ...(controller.shutdown !== undefined ? { shutdown: controller.shutdown.bind(controller) } : {}) }, shutdownTimeoutMs: () => controller.exitLimitMs?.(), beforeTerminate: () => controller.nameLanesLeft?.(),
-    freezeRenderer: () => {
+    freezeRenderer: (isCrash) => {
       try {
+        notSent = leaveUnsentWords(managedEnv, { isCrash }); // before the terminal is touched: it can be gone
         exitText.read();
         unmountRenderer?.();
       } finally { terminalTitle?.close((sequence) => writeTerminalRestore(out, sequence)); } // every exit path (/exit, Ctrl-C, a signal, a crash) gets the terminal's own title back, even when the renderer throws
     },
-    afterRestore: exitText.print,
+    afterRestore: () => {
+      if (notSent !== "") out.write(notSent);
+      exitText.print();
+    },
     beforeExit: exitText.flush,
+    readsFirst: () => inputTurn().then(inputTurn),
     output: out,
     input: process.stdin,
     get alternateScreen() { return viewHasOwnScreen() || ((chatHasOwnScreen() ?? altScreen) && hooks?.leftAltScreen?.() !== true); },
@@ -924,11 +956,11 @@ export async function prepareChatTuiLaunch(
       onboarding, fromTerminal: true, ...(runsOnNoProvider ? { modelListEnv: withoutProviderKeys(managedEnv) } : {}),
       // First run with nothing to talk to: the login menu opens by itself once trust is answered.
       ...(shouldAutoOpenLoginMenu({ onboarding, args }) ? { autoOpenLoginMenu: true } : {}),
-      ...(trustCeremony !== undefined ? { trustCeremony } : {}), ...(io.firstMessage !== undefined ? { initialSubmits: [{ text: io.firstMessage }] } : {}), ...(io.chatList === true ? { opensChatList: true } : {}),
+      ...(trustCeremony !== undefined ? { trustCeremony } : {}), ...(io.firstMessage !== undefined ? { initialSubmits: [{ text: io.firstMessage }] } : {}), ...(io.draft !== undefined ? { initialDraft: io.draft } : {}), ...(io.chatList === true ? { opensChatList: true } : {}),
       workspaceRoot: path.resolve(workspaceRoot),
       speechArgs: cfgArgs,
       ...(io.fetch !== undefined ? { speechFetch: io.fetch } : {}),
-      ...(fullscreen ? { fullscreen: true } : {}),
+      ...(fullscreen ? { fullscreen: true, ...(args.includes("--fullscreen") ? { fullscreenByFlag: true } : {}) } : {}),
       ...(plain ? { plain: true } : {}),
       ...(io.env !== undefined ? { env: io.env } : {}), ...launchMotionProps(io.env ?? process.env, process.stdout.isTTY === true),
       onRenderCrash: exitOnCrash,
@@ -981,18 +1013,24 @@ export async function runChatTui(args: readonly string[], io: ChatCommandIo = {}
 // (appended so no line above moves): the live session view and the `/cd` relaunch.
 import { anotherChatNotice, liveSessionMessagingEnabled, registerLiveSession } from "../live-sessions.js";
 import { createOperatorChannel, operatorSocketPath, type OperatorChannel } from "./operator-channel.js";
-import { runChatRelaunchSync, takeChatRelaunch } from "../chat-relaunch.js";
+import { chatRelaunchUnderWay, runChatRelaunch, takeChatRelaunch } from "../chat-relaunch.js"; import { rememberLaunch } from "../go-on-command.js";
 import { commandOwnsProcess } from "../../bin-process.js";
 
 /** The live entry of this full-screen chat, closed before a `/cd` relaunch so the old folder's row is gone first. */
 let tuiLiveSession: ReturnType<typeof registerLiveSession> | undefined;
 
 /** After a clean exit that `/cd` asked for, run the chat again in its new folder (only when this process owns the terminal). */
-function relaunchChatAfterTuiExit(): number | undefined {
+function relaunchChatAfterTuiExit(): Promise<number> | undefined {
   const request = takeChatRelaunch();
-  if (request === undefined || !commandOwnsProcess()) return undefined;
+  if (request === undefined || !commandOwnsProcess()) return chatRelaunchUnderWay();
   tuiLiveSession?.close();
-  return runChatRelaunchSync(request);
+  return runChatRelaunch(request);
+}
+
+function endTuiProcess(code: number): void {
+  const nextChat = code === 0 ? relaunchChatAfterTuiExit() : undefined;
+  if (nextChat === undefined) process.exit(code);
+  else void nextChat.then((exitCode) => process.exit(exitCode));
 }
 
 /**
@@ -1083,6 +1121,23 @@ export function trackTuiLiveSession(controller: ChatTuiController, workspaceRoot
   });
 }
 
+/** The second screen covers what the start has written (before-chat.ts): the chat says it, below a conversation that is opened again. */
+function saysWhatCameBefore(controller: ChatTuiController): void {
+  if (typeof controller.start !== "function") return;
+  const start = controller.start.bind(controller);
+  controller.start = (handlers) => {
+    const started = start(handlers);
+    let line = 0;
+    const say = (): void =>
+      chatTells((text) => {
+        const words = sanitizeExternalTerminalText(redactSensitiveText(text.replace(/^omega chat: /u, "")));
+        handlers.onMessage({ id: `before-chat-${(line += 1)}`, role: "system", text: words });
+      });
+    void Promise.resolve(started).then(say, say);
+    return started;
+  };
+}
+
 /** `OMEGA_REDUCED_MOTION=1` or a non-TTY stdout starts the session still (see `launchMotionOverride`). */
 function launchMotionProps(env: NodeJS.ProcessEnv, stdoutIsTTY: boolean): { readonly motionOverride?: MotionLevel } {
   const motionOverride = launchMotionOverride(env, stdoutIsTTY);
@@ -1118,5 +1173,9 @@ import { startModel } from "../start-default-model.js";
 import { startedWithArgs } from "../kept-backend.js"; import { argsWithNamedProvider, savedProviderLeft, savedSignInLine } from "../line-model-target.js";
 import { chatHasOwnScreen, forgetChatScreen, viewHasOwnScreen } from "./use-own-screen.js";
 import { firstScreen } from "../first-screen.js";
-import { nameOnScreen } from "../terminal-text-sanitizer.js";
+import { chatTells, nothingIsKept } from "../before-chat.js";
+import { redactSensitiveText } from "../local-diagnostics.js";
+import { nameOnScreen, sanitizeExternalTerminalText } from "../terminal-text-sanitizer.js";
 import { unlistedProvider } from "../../connect/model-registry-providers.js";
+import { askedBackground, groundOffered } from "./background-question.js"; import { parseChatUserId } from "../chat-user-id.js";
+import { enterScreen, groundIsOffered, leaveScreen, lookIsOn, wearGround } from "./own-ground.js";

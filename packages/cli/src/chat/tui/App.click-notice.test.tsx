@@ -6,9 +6,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ChatApp } from "./App.js";
 import { lookForFilesIn } from "./answer-files.js";
 import { createMockTuiController } from "./mock-controller.js";
+import { renderTuiHelp } from "./slash.js";
 import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "./types.js";
 
-/** How a click opens a file stands under the first answer that names one, once and never again. */
+/** How a click opens a file stands in /help, and never under an answer. */
 vi.mock("../reusable-login.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../reusable-login.js")>()),
   detectReusableLogins: () => [],
@@ -39,7 +40,7 @@ afterEach(() => {
   if (shop !== undefined) rmSync(shop, { recursive: true, force: true });
 });
 
-it.skipIf(process.platform === "win32")("says it once, also in the next chat", async () => {
+it.skipIf(process.platform === "win32")("says it in /help, and not under an answer that names a file", async () => {
   shop = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-click-")));
   writeFileSync(path.join(shop, "report.csv"), "name,price\n");
   const env = { HOME: shop, OMEGA_HOME: path.join(shop, ".omega"), TERM_PROGRAM: "iTerm.app" };
@@ -70,14 +71,24 @@ it.skipIf(process.platform === "win32")("says it once, also in the next chat", a
       await new Promise((resolve) => setTimeout(resolve, 60));
       return view.lastFrame() ?? "";
     };
-    return { answer, close: () => view.unmount() };
+    const help = async (): Promise<string> => {
+      for (const key of ["/help", "\r"]) {
+        view.stdin.write(key);
+        await new Promise((resolve) => setTimeout(resolve, 120));
+      }
+      await vi.waitFor(() => expect(view.lastFrame()).toContain("These are shortcuts."));
+      return view.lastFrame() ?? "";
+    };
+    return { answer, help, close: () => view.unmount() };
   };
   const first = await openChat();
   expect(await first.answer("Two is the answer.")).not.toMatch(SAID);
   expect(await first.answer("Missing is none.csv.")).not.toMatch(SAID);
-  expect((await first.answer("Written: report.csv")).match(SAID)).toHaveLength(1);
-  expect((await first.answer("Again it is report.csv")).match(SAID)).toHaveLength(1);
+  expect(await first.answer("Written: report.csv")).not.toMatch(SAID);
+  const said = await first.help();
+  expect(said).toMatch(SAID);
+  expect(said).toContain("/editor opens scripts in your editor, too.");
   first.close();
-  const next = await openChat();
-  expect(await next.answer("Written: report.csv")).not.toMatch(SAID);
+  expect(renderTuiHelp([], env).match(SAID)).toHaveLength(1);
+  expect(renderTuiHelp([], { TERM: "dumb" })).not.toMatch(/click opens/u);
 });

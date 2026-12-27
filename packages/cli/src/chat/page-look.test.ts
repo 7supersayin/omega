@@ -231,15 +231,31 @@ describe.skipIf(!opensPages)("looking at a page", { timeout: 90_000 }, () => {
   });
   const look = async (files: Record<string, string>, atMostMs?: number) => {
     put(files);
-    const { page, opened, why, judged, ...found } = await lookAtPage(
+    const { page, opened, why, judged, words, ...found } = await lookAtPage(
       folder,
       "index.html",
       atMostMs === undefined ? {} : { atMostMs },
     );
     expect({ page, opened, why }).toEqual({ page: "index.html", opened: true, why: undefined });
+    expect(words).toBeTypeOf("string");
     expect(judged).toBe(!found.seen.some((seen) => /so it did not see the page/u.test(seen)));
     return found;
   };
+
+  it("reads what stands on it, and where its links for mail and phone lead", async () => {
+    put({
+      "index.html": `<!doctype html><h1>Sonnenklang</h1><p>79100 Freiburg</p><p hidden>not to be seen</p>
+        <a href="mailto:ann@shop.test?subject=Hello">Write to us</a> <a href="TEL:+49761123456">Call</a>`,
+    });
+    const { words } = await lookAtPage(folder, "index.html");
+    expect(words?.split("\n").filter(Boolean)).toEqual([
+      "Sonnenklang",
+      "79100 Freiburg",
+      "Write to us Call",
+      "ann@shop.test",
+      "+49761123456",
+    ]);
+  });
 
   it("finds nothing wrong with a game whose figure walks while cars drive by themselves", async () => {
     expect(await look({ "index.html": game(WALKS) })).toEqual({

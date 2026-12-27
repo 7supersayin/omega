@@ -1,3 +1,4 @@
+import { notThePerson } from "../chat/who-speaks-in-lines.js";
 import type {
   AgentSpec,
   RuntimeToolCallBudget,
@@ -167,7 +168,7 @@ export function createChatCommandMemberToolBridge(): ChatCommandMemberToolBridge
         const shown = toolResultForStdout(input.io, result, input.json);
         if (!input.json) {
           input.activity.stop();
-          writeOut(input.io, renderToolResultCard(shown, { verbose: input.verboseTools, person: speaksToPerson(input.io, input.verboseTools) }));
+          writeOut(input.io, notThePerson(input.io, renderToolResultCard(shown, { verbose: input.verboseTools, person: speaksToPerson(input.io, input.verboseTools) })));
           input.activity.set({
             phase: "composing",
             detail: event.subtask,
@@ -183,7 +184,7 @@ export function createChatCommandMemberToolBridge(): ChatCommandMemberToolBridge
         const shown = toolResultForStdout(input.io, result, input.json);
         if (!input.json) {
           input.activity.stop();
-          writeOut(input.io, renderToolResultCard(shown, { verbose: input.verboseTools, person: speaksToPerson(input.io, input.verboseTools) }));
+          writeOut(input.io, notThePerson(input.io, renderToolResultCard(shown, { verbose: input.verboseTools, person: speaksToPerson(input.io, input.verboseTools) })));
           input.activity.set({
             phase: "composing",
             detail: event.objective,

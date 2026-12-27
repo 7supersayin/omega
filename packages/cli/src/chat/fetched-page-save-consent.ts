@@ -1,3 +1,4 @@
+import { namesPath } from "./tool-rule-commands.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { lstatSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -39,10 +40,10 @@ export function mayKeepFetchedPage(input: {
   // The gate works in the default mode, or else in plan mode, where the admin settings do not allow the chosen one.
   const mode = allows(input.mode) ? input.mode : allows("default") ? "default" : "plan";
   if (mode === "plan" || (mode !== "full-access" && !input.personIsThere)) return false;
-  return [managed.settings.tools, input.profile?.tools].every((policy) => {
-    const { decision } = evaluateManagedToolPolicy(policy, "file_write", input.path);
-    return decision !== "ask" && decision !== "deny";
-  });
+  const { decision } = evaluateManagedToolPolicy(managed.settings.tools, "file_write", input.path);
+  return (
+    decision !== "ask" && decision !== "deny" && !namesPath(input.profile, "file_write", input.path, input.personIsThere)
+  );
 }
 
 /** The folder of the agent whose web tool runs now. */

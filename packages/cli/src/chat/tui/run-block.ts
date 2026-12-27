@@ -1,20 +1,28 @@
 /**
- * The words of the rows above the input while Omega works: what it is doing, what it has reached, and what runs now.
- * Everything stands at the left, one thing after the other; nothing here is a word of the person or the code of a command.
+ * The rows above the input while Omega works. From the top: its name, the part of its plan, the older steps in one row, the newest ones
+ * with what it said before them, the command that runs as a card, one empty row, then the live row and below it one row that is always
+ * kept free, for the newest thought or for what the person can do.
  *
- *   ● Fixing the sign-in check · 24m 05s · Esc stops
- *     · Found the cause: the session cookie was set twice
- *     ✓ Changed login.ts and session.ts
- *     › Running npm test · 12s
- *       src/login.test.ts: 12 tests passed
+ *     Omega
+ *     6 earlier steps: read checkout.js and mail.js, searched, changed 2 files
+ *     The mail goes out after the answer now. I check it.
+ *     Ran      npm test                14 tests pass, 3rd try      5s
+ *
+ *     Running  npx playwright test     26 of 60 tests  ━━━━───    12s
+ *              ✓ pays with a card
+ *
+ *   ◆ Running npx playwright test · 1m 34s · Esc stops
+ *
+ *
+ * Every {@link BlockRow} is one row of the window. While a run goes on they never get fewer: what a card leaves stays empty until new
+ * rows fill it, so the message box does not move.
  */
+import type { Word, Wording } from "./components/surface/Words.js";
 import { commandWords } from "./command-words.js";
-import { actionWords, capital, doingWords, reachedRows, sortSentences } from "./run-reached.js";
 import {
   LONG_TEXTS_IN_A_RUN,
   elapsed,
   isLongText,
-  isPast,
   rowWidth,
   wholeMinutes,
   type DoneStep,
@@ -22,14 +30,18 @@ import {
   type Run,
   type RunState,
   type RunningStep,
-  type Sentence,
   type TeamInRun,
   type WrittenCall,
 } from "./run-state.js";
 import { freeSearchWaitsSince, WHY_SEARCH_WAITS } from "../free-search-notice.js";
-import { withoutMark } from "./page.js"; import { quoted } from "../plain-tool-card.js"; import { commandAtStart, whyFailed } from "./run-tested.js";
+import { isLowWindow, pageColumns, withoutMark } from "./page.js";
+import { memberRoom } from "./team-draw.js";
+import { quoted } from "../plain-tool-card.js";
+import { listOf, nameNow, noteThought, triesBefore, tryWords, type Done } from "./run-reached.js";
+import { commandAtStart, whyFailed } from "./run-tested.js";
 import { stepName, stepPhrase } from "./step-names.js";
 import {
+  capital,
   cells,
   count,
   fit,
@@ -41,40 +53,89 @@ import {
   NEXT_STEP,
   plural,
   runsAgents,
-  stepTime,
+  shortNames,
 } from "./step-words.js";
 
-/** One of the running rows. `text` is fitted to the window. */
+/** A step in the columns of the look. */
+export interface StepCells {
+  readonly kind: string;
+  readonly thing: Wording;
+  readonly result?: Wording;
+  readonly time?: string;
+  /** How much of it is done, from 0 to 1, when the command says so itself. */
+  readonly share?: number;
+}
+
+/** What a row is drawn as. `room` is an empty row of the page, `air` one of a card. The live row has none. */
+export type RowLook =
+  | "name"
+  | "plan"
+  | "earlier"
+  | "said"
+  | "step"
+  | "team"
+  | "now"
+  | "failed"
+  | "output"
+  | "air"
+  | "room"
+  | "below"
+  | "hint";
+
+/** One of the running rows. `text` says all of it in one line, fitted to the window. */
 export interface BlockRow {
+  /** The live row: what happens now. */
   readonly first: boolean;
-  /** `●` what it is doing, `✓` `✗` what was reached, `›` what runs now; nothing in front of a word to the person. */
-  readonly mark: "●" | "✓" | "✗" | "·" | "›" | "";
+  /** `●` what happens now, `✗` what failed right before a question. */
+  readonly mark: "●" | "✗" | "";
   readonly text: string;
+  readonly look?: RowLook;
+  readonly step?: StepCells;
+  /** `text` with its colours. */
+  readonly words?: Wording;
   /** Omega needs the person, or it seems to be stuck. */
   readonly warn: boolean;
   /** It says how many helpers are at work. */
   readonly team?: boolean;
-  /** What a command printed: weaker than Omega's own words. */
+  /** What a command printed. */
   readonly quoted?: true;
+  /** It stands on the surface of the card, with the rows next to it that do too. */
+  readonly onCard?: true;
+  /** The last part of `text`: how long it takes, and the key that stops it. */
+  readonly end?: string;
+  /** Nothing is at work: no sign stands in front. */
+  readonly rests?: true;
 }
 
-/** What it is doing stays this long, what runs now this long. */
-const SENTENCE_MS = 5_000;
-const SECOND_ROW_MS = 1_000;
+/** What happens now stays this long at least, so that it can be read. */
+const LIVE_MS = 1_000;
+/** A command that runs this long is opened as a card; one that is over before is only a row, and nothing makes room for it. */
+export const CARD_AFTER_MS = 1_000;
+/** A step that runs this long takes the live row at once. */
+const STEP_COUNTS_MS = 300;
+/** A command of the person, or the start: no row for what is over at once. */
+export const SIDE_AFTER_MS = 400;
 /** The first searches of a row are answered within this time: then nothing has to be explained. */
 const SEARCH_WAITS_MS = 3_000;
-/** What the agent said is preferred to its thoughts for this long. */
-const FRESH_MS = 30_000;
+/** The newest thought stays this long, and one that took this long leaves a row. */
+const THOUGHT_MS = 4_000;
+const LONG_THOUGHT_MS = 5_000;
+/** A command that prints nothing for this long says so. */
+const SILENT_COMMAND_MS = 20_000;
 const CHECKING = "Checking the answer";
 /** A command that failed this often without a success in between. */
 const STUCK_AFTER = 3;
-/** What was reached takes so many rows. */
-const REACHED_ROWS = 2;
-/** A row is read at a glance, also in a window of 240 columns. */
-const MOST_CELLS = 100;
-/** With less room than this for what it is doing, the way to stop it stands in the second row. */
-const LEAST_WORDS = 24;
+/** With less room than this for what happens now, the time goes. */
+const LEAST_WORDS = 20;
 const STOPS = " · Esc stops";
+/** From this height on one row below the live row is kept free, and from this one the steps stand above it. */
+const BELOW_FROM_ROWS = 18;
+const STEPS_FROM_ROWS = 16;
+/** From this height on empty rows stand between what was said and the steps before it. */
+const TALL_ROWS = 40;
+const WIDE_COLUMNS = 100;
+/** Several commands at once: so many are named. */
+const NAMED_COMMANDS = 5;
 
 export interface RunBlock {
   readonly rows: () => readonly BlockRow[];
@@ -82,133 +143,349 @@ export interface RunBlock {
   readonly showsText: () => boolean;
   /** New work: nothing of the old rows is held on to. */
   readonly forget: () => void;
-  /** The text that was being written was taken back: its beginning may not stay in the first row. */
-  readonly takenBack: () => void;
+  /** A step or a text begins: a long thought before it becomes a row. */
+  readonly thoughtEnds: () => void;
 }
 
 export function createRunBlock(
   s: RunState,
   now: () => number,
   model: () => ModelActivity | undefined,
+  modelName: () => string | undefined = () => undefined,
 ): RunBlock {
-  /** The newest short line of its thoughts. */
-  let thought: Sentence | undefined;
-  let headline:
+  let live:
     | {
-        readonly text: string;
+        readonly key: string;
         readonly shownAt: number;
-        /** The beginning of a text that was still being written. */
-        readonly live?: true;
+        /** The step that it names. */
+        readonly seq?: number | undefined;
+        readonly draw: () => string;
       }
     | undefined;
-  /** When the model last did something that has a word of its own: "Thinking" is counted from there. */
-  let otherwiseAt = 0;
-  let secondRow:
-    | { readonly key: string; readonly shownAt: number; readonly draw: () => string }
-    | undefined;
+  /** What it thinks: since when, until when it was seen, and the sentence that is shown. */
+  let thought: { readonly since: number; seenAt: number; text: string; shownAt: number } | undefined;
+  /** The most rows that the steps of this run took so far. */
+  let tallest = 0;
 
-  const width = (): number => Math.min(rowWidth(s.window), MOST_CELLS + 2) - 2;
-  const isSmall = (): boolean => s.window.columns < 60 || s.window.rows < 16;
+  /** Sentences are not as wide as the page. */
+  const width = (): number => pageColumns(rowWidth(s.window));
+  const windowColumns = (): number => s.window.wide ?? s.window.columns + 8;
+  const hasSteps = (): boolean => s.window.rows >= STEPS_FROM_ROWS;
+  const hasRowBelow = (): boolean => s.window.rows >= BELOW_FROM_ROWS;
+  const isTall = (): boolean => s.window.rows >= TALL_ROWS;
   const stops = (): string => (s.window.escIsTaken === true ? "" : STOPS);
   const time = (ms: number): string =>
     !s.window.calm ? longTime(ms) : ms < 60_000 ? "less than a minute" : wholeMinutes(ms);
-  /** ` · 12s`; nothing when the rows change only every ten seconds. */
-  const since = (at: number): string =>
-    s.window.calm && now() - at < 60_000 ? "" : ` · ${time(now() - at)}`;
+  /** ` · 12s`; nothing in the first second, and nothing when the rows change only every ten seconds. */
+  const since = (at: number): string => spentWords(now() - at);
+  const spentWords = (ms: number): string =>
+    ms < (s.window.calm ? 60_000 : 1_000) ? "" : ` · ${time(ms)}`;
 
+  const isTight = (spent: string, stop: string): boolean =>
+    width() - cells(spent + stop) < LEAST_WORDS && stop !== "";
   /** `end` stays, the words in front of it give way. */
-  const row = (mark: BlockRow["mark"], text: string, end = "", warn = false): BlockRow => {
-    const room = width() - (mark === "●" || mark === "" ? 0 : 2);
+  const liveRow = (text: string, spent = "", stop = "", warn = false): BlockRow => {
+    const end = `${isTight(spent, stop) ? "" : spent}${stop}`;
     return {
-      first: mark === "●",
-      mark,
-      text: withoutStop(fitSentences(text, Math.max(8, room - cells(end))), end) + end,
+      first: true,
+      mark: "●",
+      text: withoutStop(fitSentences(text, Math.max(8, width() - cells(end))), end) + end,
       warn,
+      ...(end === "" ? {} : { end }),
     };
   };
-  const wordsRow = (forms: readonly string[]): BlockRow =>
-    row("", forms.find((form) => cells(form) <= width()) ?? forms.at(-1)!);
+  const plain = (look: RowLook, text: string, more: Partial<BlockRow> = {}): BlockRow => ({
+    first: false,
+    mark: "",
+    text: fitSentences(text, width()),
+    warn: false,
+    look,
+    ...more,
+  });
+  const ROOM = plain("room", "");
+  const AIR = plain("air", "");
+  const oneOf = (forms: readonly string[]): string =>
+    forms.find((form) => cells(form) <= width()) ?? forms.at(-1)!;
 
   const rows = (): readonly BlockRow[] => {
     const { run } = s;
     if (s.approvals.size > 0) return waitingRows();
+    if (run === undefined && !s.busy && s.changedLast === true && s.window.down?.changes === true)
+      return [plain("hint", oneOf(["Down: see the changed lines, take them back", "Down: see the changes"]))];
     if (run === undefined || (s.side !== undefined && s.busy)) {
       if (!s.busy || (s.answered && s.side === undefined)) return [];
-      return [row("●", sideWords(), since(s.side?.since ?? s.quietSince) + stops())];
+      const at = s.side?.since ?? s.quietSince;
+      return s.side !== undefined && now() - at < SIDE_AFTER_MS
+        ? []
+        : [liveRow(sideWords(), since(at), stops())];
     }
-    const spent = ` · ${time(elapsed(run, now()))}`;
-    if (run.phase === "paused") return restRows(run, pausedWords(run), spent, PAUSED_NEXT);
-    if (run.phase === "stopped") {
-      const words = `Stopped by you${run.answerUnchecked ? ", the answer is not checked" : ""}`;
-      return restRows(run, words, spent, STOPPED_NEXT);
-    }
+    const spent = spentWords(elapsed(run, now()));
+    // Nothing runs that the live row could still name.
+    if (run.phase !== "working") live = undefined;
+    if (run.phase === "paused" || run.phase === "stopped") return restRows(run);
     if (run.phase === "stopping") {
       const last = [...s.running.values()].find((step) => !step.own);
       const waits = last === undefined ? "" : `, waiting for ${nameOf(last)} to end`;
-      return [row("●", `Stopping${waits}`, spent)];
+      const stopping: BlockRow = { ...liveRow(`Stopping${waits}`, spent), rests: true };
+      return withSteps(run, [stopping, ...(hasRowBelow() ? [plain("below", "")] : [])]);
     }
-    // Before the first step one row says all of it.
-    if (run.steps === 0 && s.facts.team === undefined && run.said === undefined) {
-      const call = callBeingWritten();
-      const words =
-        call === undefined || silentFor() !== undefined
-          ? (modelWords(run) ?? "Thinking")
-          : callWords(call, spent + stops()).slice(0, -(spent + stops()).length);
-      return [row("●", words, spent + stops())];
-    }
+    noteThinking();
     const { asksFirst, asked } = s.facts.team ?? {};
-    const below = workRow(run);
-    // The question of the first Esc stands whole: behind it is what the keys do.
-    if (asked !== undefined) return [row("●", asked(width()), "", true), ...doneRows(run), below];
-    const printed = printedRow();
-    const need = needWords(run);
-    const words = need ?? headWords(run);
     const stop = asksFirst === true && stops() !== "" ? " · Esc asks, then stops" : stops();
-    if (width() - cells(spent + stop) >= LEAST_WORDS)
-      return [
-        row("●", words, spent + stop, need !== undefined),
-        ...doneRows(run, REACHED_ROWS - printed.length),
-        below,
-        ...printed,
-      ];
-    // The way to stop it matters more there than how long the step runs.
-    const withStop = [
-      below.text,
-      below.text.replace(/ · [\d dhms]+$/u, ""),
-      below.text.replace(/, [\d,]+ characters?\b.*$/su, ""),
-    ]
-      .map((text) => text + stop)
-      .find((text) => cells(text) <= width() - 2);
-    return [
-      row("●", words, spent, need !== undefined),
-      withStop === undefined ? below : { ...below, text: withStop },
-      ...printed,
-    ];
+    const words = liveWords(run, (isTight(spent, stop) ? "" : spent) + stop);
+    const need = asked?.(width()) ?? needWords(run);
+    if (!hasRowBelow()) {
+      // The question of the first Esc stands whole: behind it is what the keys do.
+      const first = asked !== undefined ? liveRow(need!, "", "", true) : liveRow(need ?? words, spent, stop, need !== undefined);
+      return withSteps(run, [first]);
+    }
+    return withSteps(run, [
+      // It speaks of the team, so nothing else on the screen has to (App.tsx, TeamChatLine).
+      { ...liveRow(words, spent, stop), ...(agentsWork() ? { team: true } : {}) },
+      plain("below", need ?? belowWords(run), { warn: need !== undefined }),
+    ]);
   };
 
-  const doneRows = (run: Run, most = REACHED_ROWS): readonly BlockRow[] =>
-    isSmall()
-      ? []
-      : reachedRows(
-          run,
-          s.facts.plan?.finished ?? [],
-          // Its helpers are done, and the last row says what Omega does itself.
-          agentsWork() ? undefined : s.facts.team?.ended,
-          most,
-          width() - 2,
-        ).map(({ mark, text }) => row(mark, text));
+  // ── what was done ───────────────────────────────────────────────────────────────────────────────────────────────────
+  /** Rows for the steps and the card together. */
+  const mostRows = (): number => {
+    const { rows: high } = s.window;
+    if (high >= TALL_ROWS) return Math.min(20, Math.floor(high * 0.35));
+    return high >= 30 ? 10 : high >= 24 ? 8 : high >= STEPS_FROM_ROWS ? 6 : 0;
+  };
 
-  /**
-   * The newest line of the command that the row above names. It stands from its first line to its end, in the place of a row
-   * that says what was reached, so that the rows do not jump. A low window has no room for it, and one that is read aloud
-   * would never be quiet.
-   */
-  const printedRow = (): readonly BlockRow[] => {
-    const live = [...s.running.values()].find((step) => !step.own);
-    if (live?.printed === undefined || isSmall() || s.window.calm) return [];
-    if (secondRow?.key.startsWith(`now ${live.row.seq} `) !== true) return [];
-    const text = `  ${fit(withoutMark(live.printed).trim(), width() - 2)}`;
-    return [{ first: false, mark: "", text, warn: false, quoted: true }];
+  /** The steps, one empty row, the rows below them. When the answer is being written it begins in the place of the steps. */
+  const withSteps = (run: Run, below: readonly BlockRow[]): readonly BlockRow[] => {
+    if (!hasSteps() || (s.written.chars > 0 && showsText())) {
+      tallest = 0;
+      return below;
+    }
+    const steps = stepRows(run, mostRows());
+    return steps.length === 0 ? below : [...steps, ROOM, ...below];
+  };
+
+  const stepRows = (run: Run, most: number, isCalm = false): readonly BlockRow[] => {
+    const card = isCalm ? NO_CARD : cardNow(run);
+    const team = teamRows();
+    const written = writtenNow();
+    const planned = planRows();
+    let done: readonly BlockRow[] = [];
+    let high = 0;
+    for (;;) {
+      done = doneRows(run, shownNow(run, card), written);
+      const isEmpty = planned.length + done.length + team.length + card.rows.length === 0;
+      const name = s.window.beginsOmega === true && !isEmpty ? 1 : 0;
+      const between = card.rows.length > 0 && name + planned.length + done.length + team.length > 0 ? 1 : 0;
+      high = name + planned.length + done.length + team.length + between + card.reserved;
+      const oldest = run.done[0];
+      // What has no room any more goes into the one row of the older steps, for good.
+      if (high <= most || oldest === undefined || isHeld(oldest) || oldest === card.of) break;
+      run.earlier.add(oldest);
+      run.done = run.done.slice(1);
+    }
+    const above = [...planned, ...done, ...team];
+    const isNamed = s.window.beginsOmega === true && above.length + card.rows.length > 0;
+    if (isNamed) above.unshift(plain("name", "Omega"));
+    const all = [...above, ...(card.rows.length > 0 && above.length > 0 ? [ROOM] : []), ...card.rows];
+    if (all.length === 0 && tallest === 0) return [];
+    const shown = all.slice(0, Math.max(most, 1));
+    if (isCalm) return shown;
+    tallest = Math.min(most, Math.max(tallest, high));
+    return [...shown, ...Array.from({ length: Math.max(0, tallest - shown.length) }, () => ROOM)];
+  };
+
+  /** The live row still names it: a step stands in one place only. */
+  const isHeld = (done: Done): boolean => live?.seq !== undefined && done.seq >= live.seq;
+  const shownNow = (run: Run, card: Card): readonly Done[] =>
+    run.done.filter((done) => done !== card.of && !isHeld(done));
+
+  const doneRows = (run: Run, done: readonly Done[], written: string): readonly BlockRow[] => {
+    const out: BlockRow[] = [];
+    if (run.earlier.steps > 0) {
+      const words = run.earlier.words(width());
+      out.push(plain("earlier", textOf(words), { words }));
+    }
+    for (let at = 0; at < done.length; at += 1) {
+      const step = done[at]!;
+      if (step.kind === "said") {
+        if (isTall() && out.length > 0) out.push(ROOM);
+        out.push(plain("said", step.name));
+        continue;
+      }
+      // Files that were read one after the other are one row.
+      let last = at;
+      while (step.kind === "read" && step.state === "ok" && done[last + 1]?.kind === "read" && done[last + 1]!.state === "ok") last += 1;
+      out.push(stepRow(done.slice(at, last + 1)));
+      at = last;
+    }
+    if (written !== "") {
+      if (isTall() && out.length > 0) out.push(ROOM);
+      out.push(plain("said", written));
+    }
+    return out;
+  };
+
+  /** The room for the name of a step: in a wide window its column, else what the result leaves. */
+  const nameRoom = (result: readonly Word[]): number =>
+    windowColumns() >= WIDE_COLUMNS ? 34 : Math.max(10, width() - 12 - cells(textOf(result)));
+
+  const stepRow = (steps: readonly Done[]): BlockRow => {
+    const last = steps.at(-1)!;
+    const lines = steps.reduce<number | undefined>((sum, step) => (sum === undefined || step.lines === undefined ? undefined : sum + step.lines), 0);
+    const result: readonly Word[] = steps.length === 1 ? last.result : lines === undefined ? [] : [{ text: plural(lines, "line") }];
+    const names = [...new Set(steps.map(({ name }) => name))];
+    const room = nameRoom(result);
+    const ms = steps.reduce((sum, step) => sum + (step.ms ?? 0), 0);
+    return stepAs("step", {
+      kind: last.word,
+      thing: last.isFile ? fileWords(names, room) : last.name,
+      ...(result.length === 0 ? {} : { result }),
+      ...(ms >= 1_000 && !s.window.calm ? { time: longTime(ms) } : {}),
+    });
+  };
+  const stepAs = (look: RowLook, step: StepCells): BlockRow => ({
+    first: false,
+    mark: "",
+    text: fit([`${step.kind} ${textOf(step.thing)}`, textOf(step.result ?? ""), step.time ?? ""].filter((part) => part !== "").join(" · "), width()),
+    warn: false,
+    look,
+    step,
+  });
+
+  /** `Part 2 of 5: the checkout`, only when Omega has a list of its own. */
+  const planRows = (): readonly BlockRow[] => {
+    const { plan } = s.facts;
+    if (plan === undefined || plan.total < 2) return [];
+    const part = `Part ${count(Math.min(plan.total, plan.done + 1))} of ${count(plan.total)}`;
+    const words: readonly Word[] =
+      plan.done >= plan.total
+        ? [{ text: `All ${count(plan.total)} parts done`, bold: true }]
+        : [{ text: part, bold: true }, ...(plan.now === undefined ? [] : [{ text: `: ${fit(oneLine(plan.now), width() - cells(part) - 2)}` }])];
+    return [plain("plan", textOf(words), { words }), ...(isTall() ? [ROOM] : [])];
+  };
+
+  /** The helpers work, or the call that waits for them runs. */
+  const agentsWork = (): boolean =>
+    s.facts.team !== undefined &&
+    (s.facts.team.atWork ||
+      [...s.running.values()].some((step) => step.own || runsAgents(step.row.tool ?? "")));
+  /** The team, however large it is, in the words of its board: one row, also when its work is done. */
+  const teamRows = (): readonly BlockRow[] => {
+    const { team } = s.facts;
+    if (team === undefined) return [];
+    // The table in the chat has a row for each of them: here stands only what none of those rows can say.
+    if (hasTable()) {
+      const trouble = hasRowBelow() ? undefined : teamTrouble();
+      return trouble === undefined ? [] : [plain("team", trouble)];
+    }
+    if (agentsWork()) return [teamRow(team)];
+    if (team.ended === undefined) return [];
+    const isGood = !/failed|stopped|not begun/u.test(team.ended);
+    return [stepAs("step", { kind: isGood ? "Team" : "Failed", thing: team.ended })];
+  };
+  /** Where that table stands the live row is about all of them. */
+  const hasTable = (): boolean =>
+    s.facts.team?.headline !== undefined && !s.window.calm && memberRoom({ columns: windowColumns(), rows: s.window.rows }) > 0;
+  /** Requests that wait, or a model that is silent: it stands below the live row, so that nothing above it moves. */
+  const teamTrouble = (): string | undefined => {
+    const trouble = agentsWork() && hasTable() ? s.facts.team?.trouble?.() : undefined;
+    return trouble === undefined ? undefined : capital(trouble);
+  };
+  const teamHeadline = (): string | undefined =>
+    agentsWork() && hasTable() ? s.facts.team?.headline?.() : undefined;
+  const teamRow = (team: TeamInRun): BlockRow => {
+    const door = team.needYou > 0 ? "" : ` · ${s.window.key ? "Ctrl+O" : "/team"} shows more`;
+    const room = width() - "Agent: ".length;
+    const [name, said] = team.words(room);
+    const words: readonly Word[] = [
+      { text: capital(name), tone: "omega" },
+      { text: `: ${said}` },
+      ...(door !== "" && cells(said) + cells(door) <= room ? [{ text: door, tone: "muted" as const }] : []),
+    ];
+    return plain("team", textOf(words), { words, team: true });
+  };
+
+  // ── the command that runs, or the one that failed right now ─────────────────────────────────────────────────────────
+  interface Card {
+    readonly rows: readonly BlockRow[];
+    /** The rows that it takes once it has printed something: they are kept from its first picture on. */
+    readonly reserved: number;
+    readonly of?: Done;
+  }
+  const NO_CARD: Card = { rows: [], reserved: 0 };
+  const cardOf = (head: BlockRow, body: readonly BlockRow[], of?: Done): Card => {
+    const lines = s.window.rows < 24 ? 2 : 3;
+    const air = isLowWindow(s.window.rows) ? [] : [AIR];
+    return {
+      rows: [...air, head, ...body, ...air].map((row) => ({ ...row, onCard: true as const })),
+      reserved: 1 + 2 * air.length + Math.max(lines, body.length),
+      ...(of === undefined ? {} : { of }),
+    };
+  };
+  const printedRows = (lines: readonly string[]): readonly BlockRow[] =>
+    lines
+      .slice(s.window.rows < 24 ? -2 : -3)
+      .map((line) => plain("output", withoutMark(line).trimEnd(), { quoted: true }));
+
+  const cardNow = (run: Run): Card => {
+    // Read aloud it would never be quiet.
+    if (s.window.calm) return NO_CARD;
+    const running = [...s.running.values()].filter((step) => !step.own && step.kind === "run" && now() - step.row.at >= CARD_AFTER_MS);
+    const [one] = running;
+    if (one === undefined) return failedCard(run);
+    if (running.length === 1) {
+      const { amount } = one;
+      return cardOf(
+        stepAs("now", {
+          kind: "Running",
+          thing: nameNow(one),
+          result: runningResult(run, one),
+          ...timeOf(one),
+          ...(amount === undefined ? {} : { share: amount.done / amount.of }),
+        }),
+        printedRows(one.printed ?? []),
+      );
+    }
+    const rest = running.length - NAMED_COMMANDS;
+    return cardOf(stepAs("now", { kind: "Running", thing: plural(running.length, "command"), ...timeOf(one) }), [
+      ...running.slice(0, NAMED_COMMANDS).map((step) =>
+        stepAs("step", { kind: "Running", thing: nameNow(step), result: runningResult(run, step), ...timeOf(step) }),
+      ),
+      ...(rest > 0 ? [plain("output", `and ${count(rest)} more`)] : []),
+    ]);
+  };
+  const timeOf = (step: RunningStep): { readonly time?: string } => {
+    const ms = now() - step.row.at;
+    return ms < 1_000 ? {} : { time: longTime(ms) };
+  };
+  /** `26 of 60 tests` in the command's own numbers, else which try it is, or that it is quiet. */
+  const runningResult = (run: Run, step: RunningStep): Wording => {
+    const { amount } = step;
+    if (amount !== undefined)
+      return [{ text: count(amount.done), tone: "bright", bold: true }, ` of ${count(amount.of)}${amount.what === "" ? "" : ` ${amount.what}`}`];
+    const quietMs = now() - (step.printedAt ?? step.row.at);
+    if (quietMs >= SILENT_COMMAND_MS) return `no output for ${longTime(quietMs)}`;
+    const before = triesBefore(run, step.first.call);
+    return before === 0 ? "" : tryWords(before + 1, before + 1);
+  };
+  /** The newest step failed and nothing runs yet: it stays open with what it says itself. */
+  const failedCard = (run: Run): Card => {
+    const last = run.done.at(-1);
+    if (last?.state !== "failed" || last.tail.length === 0 || isHeld(last) || [...s.running.values()].some((step) => !step.own))
+      return NO_CARD;
+    const why = last.why ?? "";
+    // What a line below says is not said twice.
+    const isBelow = last.tail.some((line) => oneLine(line).includes(why.replace(/…$/u, "")));
+    return cardOf(
+      stepAs("failed", {
+        kind: "Failed",
+        thing: last.name,
+        result: [isBelow ? "" : why, last.tries < 2 ? "" : `${last.tries} tries`].filter((part) => part !== "").join(", "),
+        ...((last.ms ?? 0) >= 1_000 ? { time: longTime(last.ms!) } : {}),
+      }),
+      printedRows(last.tail),
+      last,
+    );
   };
 
   /** The card with the question stands below. In a low window it needs the row itself, and says itself that it waits. */
@@ -220,30 +497,39 @@ export function createRunBlock(
       agents === 0
         ? "Waiting for your answer"
         : agents === 1
-          ? `${s.facts.team?.asker ?? "1 helper"} waits for your answer`
-          : `${plural(agents, "helper")} wait for your answer`;
+          ? `${s.facts.team?.asker ?? "1 agent"} waits for your answer`
+          : `${plural(agents, "agent")} wait for your answer`;
     const others = agents > 0 && s.facts.team?.othersWork !== false ? ", the others go on" : "";
-    const failed = agents === 0 && !isSmall() ? failedJustNow(s.run, width() - 2) : undefined;
+    const failed = agents === 0 ? failedJustNow(s.run, width()) : undefined;
+    const steps = isTall() && s.run !== undefined ? stepRows(s.run, Math.min(8, s.window.rows - 36), true) : [];
     return [
-      row("●", who + others, since(Math.min(...all.map((question) => question.at))), true),
-      ...(failed === undefined ? [] : [row("✗", failed)]),
+      ...(steps.length === 0 ? [] : [...steps, ROOM]),
+      { ...liveRow(who + others, since(Math.min(...all.map((question) => question.at))), "", true), rests: true },
+      ...(failed === undefined ? [] : [plain("below", failed, { mark: "✗" })]),
     ];
   };
-  /** At rest: what it said last when the chat does not show it, what was cut off, and how it goes on. */
-  const restRows = (
-    run: Run,
-    words: string,
-    spent: string,
-    next: readonly string[],
-  ): readonly BlockRow[] => {
+
+  /** At rest: that it was stopped, what was cut off, what stays, and how it goes on. */
+  const restRows = (run: Run): readonly BlockRow[] => {
+    const isStop = run.phase === "stopped";
+    const after = ` after ${time(elapsed(run, now()))}`;
+    const words = isStop ? `Stopped by you${after}${run.answerUnchecked ? ", the answer is not checked" : ""}` : pausedWords(run);
+    const goesOn = s.window.down?.goOn === true;
+    const first: BlockRow = { ...liveRow(words), rests: true };
+    const next = plain("hint", oneOf(isStop ? (goesOn ? STOPPED_DOWN : STOPPED_NEXT) : goesOn ? PAUSED_DOWN : PAUSED_NEXT));
+    const more = isStop ? leftWords(run, width()) : [];
     const said = plainSentences(run.unprinted?.slice(0, 2_000) ?? "");
-    const first = row("●", words, spent);
-    if (isSmall()) return [first, wordsRow(next)];
+    if (!hasSteps()) return [first, next];
+    // What it said last is in the chat only when something else is written: until then it stands here.
+    const isSaid = said !== "" && !run.done.some(({ kind, name }) => kind === "said" && name === said);
+    const steps = stepRows(run, mostRows(), true);
     return [
+      ...steps,
+      ...(steps.length === 0 ? [] : [ROOM]),
+      ...(isSaid ? [plain("said", said)] : []),
       first,
-      ...(said === "" ? [] : [row("›", said)]),
-      ...(run.cut === undefined ? [] : [row("›", cutWords(run.cut, width() - 2))]),
-      wordsRow(next),
+      ...more.map((line) => plain("below", line)),
+      next,
     ];
   };
 
@@ -263,15 +549,30 @@ export function createRunBlock(
     const { money, team } = s.facts;
     if ((team?.needYou ?? 0) > 0) {
       const many = team!.needYou;
-      return `${plural(many, "helper")} ${many === 1 ? "needs" : "need"} you`;
+      return `${plural(many, "agent")} ${many === 1 ? "needs" : "need"} you`;
     }
     const last = run.lastWork;
     const times = last?.end.state === "failed" ? timesInARow(run, last) : 0;
     if (last !== undefined && times >= STUCK_AFTER)
-      return `It may be stuck, ${nameOf(last)} failed ${count(times)} times in a row. Write what it should do instead`;
+      return `It may be stuck: ${nameOf(last)} failed ${count(times)} times in a row. Write what it should do instead`;
     if (money !== undefined && money.spent >= money.limit * 0.9)
       return `${dollars(money.spent)} of ${dollars(money.limit)} used, it stops at ${dollars(money.limit)}`;
     return run.accountExtra;
+  };
+
+  /** The row below the live one: why nothing comes and what helps, else the newest sentence of its thoughts. */
+  const belowWords = (run: Run): string => {
+    const trouble = teamTrouble();
+    if (trouble !== undefined) return trouble;
+    const silent = silentFor();
+    if (silent !== undefined && run.phase === "working") {
+      const isFirst = s.written.chars === 0 && thought === undefined;
+      if (s.window.down?.askAgain === true)
+        return oneOf(["Nothing has come back yet. Down: ask again, or take another model", "Nothing yet. Down: ask again, or another model"]);
+      const what = isFirst ? "Nothing has come back yet" : `Nothing has come for ${silent}`;
+      return oneOf([`${what}. Esc stops, then Up and Enter ask again`, `${what}. Esc stops`]);
+    }
+    return s.running.size === 0 && s.written.chars === 0 && s.call === undefined && model()?.thinks === true ? (thought?.text ?? "") : "";
   };
 
   /**
@@ -284,131 +585,70 @@ export function createRunBlock(
     if (isChecked() && s.written.chars > 0) return true;
     return isLongText(s.written.chars, s.written.lines) && s.run.longTexts < LONG_TEXTS_IN_A_RUN;
   };
+  /** A short text between two steps stands where it will stay, sentence by sentence. */
+  const writtenNow = (): string =>
+    s.written.chars === 0 || showsText() ? "" : wholeSentences(plainSentences(s.written.head));
 
-  /** What it is doing, in its own newest words. They stay for five seconds at least. */
-  const headWords = (run: Run): string => {
-    // A text that stands on the screen above these rows is not said here a second time.
-    const isAbove = showsText();
-    if (isAbove && headline?.live === true) headline = undefined;
-    const live = isAbove ? "" : doingIn(wholeSentences(plainSentences(s.written.head)));
-    thought = thoughtOfNow(run) ?? thought;
-    const { said } = run;
-    const fresh = said !== undefined && now() - said.at < FRESH_MS;
-    const { plan } = s.facts;
-    // The engine keeps sentences about unchecked work to itself, so in a long run the thoughts are often the newest words.
-    const known = fresh || (said?.at ?? 0) >= (thought?.at ?? 0) ? said : thought;
-    const own =
-      known === undefined || isPast(run, known, now()) || testedSince(run, known)
-        ? ""
-        : doingIn(known.text);
-    const newest =
-      plan?.now !== undefined
-        ? { text: capital(oneLine(plan.now)) }
-        : live !== ""
-          ? { text: live, live: true as const }
-          : {
-              text:
-                own === ""
-                  ? actionWords(
-                      run,
-                      [...s.running.values()].filter((step) => !step.own),
-                    )
-                  : own,
-            };
-    const grows = headline !== undefined && newest.text.startsWith(headline.text);
-    if (headline === undefined || grows || now() - headline.shownAt >= SENTENCE_MS)
-      headline = { ...newest, shownAt: headline !== undefined && grows ? headline.shownAt : now() };
-    return headline.text;
-  };
-  /** Another step ended after the sentence, and then the tests ran: it checks by now what it was at. */
-  const testedSince = (run: Run, sentence: Sentence): boolean =>
-    run.testsAtStep > sentence.steps + 1 ||
-    ([...s.running.values()].some(({ command }) => command?.tests === true) &&
-      run.steps - s.running.size > sentence.steps);
-  const thoughtOfNow = (run: Run): Sentence | undefined => {
+  // ── what happens now ────────────────────────────────────────────────────────────────────────────────────────────────
+  const noteThinking = (): void => {
     const activity = model();
-    const text = activity?.tone === "working" ? oneLine(activity.summary ?? "") : "";
-    return text === "" ? undefined : { text, at: now(), steps: run.steps };
+    if (activity?.thinks !== true) return;
+    const text = oneLine(activity.summary ?? "");
+    thought ??= { since: now(), seenAt: now(), text, shownAt: now() };
+    thought.seenAt = now();
+    if (text !== "" && text !== thought.text && (thought.text === "" || text.startsWith(thought.text) || now() - thought.shownAt >= THOUGHT_MS)) {
+      thought.text = text;
+      thought.shownAt = now();
+    }
   };
-
-  /** The helpers work, or the call that waits for them runs: the second row is theirs. After that Omega works alone. */
-  const agentsWork = (): boolean =>
-    s.facts.team !== undefined &&
-    (s.facts.team.atWork ||
-      [...s.running.values()].some((step) => step.own || runsAgents(step.row.tool ?? "")));
-  /** The team, however large it is, in the words of its board: one row. */
-  const teamRow = (team: TeamInRun): BlockRow => {
-    const [name, words] = team.words(width() - 2 - "Helper: ".length);
-    return { ...row("›", `${capital(name)}: ${words}`), team: true };
+  const thoughtEnds = (): void => {
+    if (thought !== undefined && s.run !== undefined && thought.text !== "" && now() - thought.since >= LONG_THOUGHT_MS)
+      noteThought(s.run, thought.text, now() - thought.since, 0);
+    thought = undefined;
   };
 
   /** The call that is written, once that takes longer than a moment. */
   const callBeingWritten = (): WrittenCall | undefined =>
-    s.call !== undefined && s.call.what !== NEXT_STEP && now() - s.call.since >= SECOND_ROW_MS
+    s.call !== undefined && s.call.what !== NEXT_STEP && now() - s.call.since >= LIVE_MS
       ? s.call
       : undefined;
   /** `Writing index.html, 12,000 characters`: a long path gives way, the number does not. A command is short. */
   const callWords = ({ what, chars }: WrittenCall, end: string): string => {
     const much = chars === 0 || what === A_COMMAND ? "" : `, ${plural(chars, "character")}`;
-    const room = width() - 2 - cells(`Writing ${much}${end}`);
-    return `Writing ${fit(what, Math.max(4, room))}${much}${end}`;
+    const room = width() - cells(`Writing ${much}${end}`);
+    return `Writing ${fit(what, Math.max(4, room))}${much}`;
   };
 
   /** Why a free web search waits for its turn, when nothing but searches runs. */
-  const searchWaitWords = (running: readonly RunningStep[]): string | undefined => {
+  const searchWaitWords = (running: readonly RunningStep[], end: string): string | undefined => {
     const from = freeSearchWaitsSince();
     if (from === undefined || now() - from < SEARCH_WAITS_MS) return undefined;
     if (running.some((step) => step.row.tool !== "web_search")) return undefined;
-    const end = since(from);
-    const room = width() - 2 - cells(end);
-    const words = WHY_SEARCH_WAITS.find((form) => cells(form) <= room);
-    return (words ?? WHY_SEARCH_WAITS.at(-1)!) + end;
+    const room = width() - cells(end);
+    return WHY_SEARCH_WAITS.find((form) => cells(form) <= room) ?? WHY_SEARCH_WAITS.at(-1)!;
   };
 
-  /** What runs now; for a team what its board says of it. A quick step stays for a second. */
-  const workRow = (run: Run): BlockRow => {
-    if (s.facts.team !== undefined && agentsWork()) return teamRow(s.facts.team);
+  /** What happens now, in the words of the step that runs. A step takes the place of a wait at once; a wait lets it stand for a second. */
+  const liveWords = (run: Run, end: string): string => {
     const running = [...s.running.values()].filter((step) => !step.own);
+    const [step] = running;
     const call = callBeingWritten();
-    const [live] = running;
     const next =
-      live !== undefined
-        ? {
-            key: `now ${live.row.seq} ${running.length}`,
-            draw: () =>
-              searchWaitWords(running) ?? runningWords(running, width() - 12) + since(live.row.at),
-          }
-        : call !== undefined
+      s.facts.team !== undefined && agentsWork()
+        ? { key: "team", draw: () => teamHeadline() ?? "Working with agents" }
+        : step !== undefined
           ? {
-              key: `call ${call.id}`,
-              draw: () => {
-                const silent = silentFor();
-                const end =
-                  silent === undefined
-                    ? since(call.since)
-                    : ` · no word from the model for ${silent}`;
-                return callWords(call, end);
-              },
+              key: `now ${step.row.seq}`,
+              seq: step.row.seq,
+              draw: () => searchWaitWords(running, end) ?? runningWords(running, width() - cells(end)),
             }
-          : {
-              key: "thinking",
-              draw: () => {
-                const words = modelWords(run);
-                if (words !== undefined) otherwiseAt = now();
-                if (words === CHECKING && isChecked())
-                  return CHECKING + since(s.written.checkedSince ?? now());
-                return (
-                  words ?? `Thinking${since(Math.max(s.quietSince, run.startedAt, otherwiseAt))}`
-                );
-              },
-            };
-    if (
-      secondRow === undefined ||
-      secondRow.key === next.key ||
-      now() - secondRow.shownAt >= SECOND_ROW_MS
-    )
-      secondRow = { ...next, shownAt: secondRow?.key === next.key ? secondRow.shownAt : now() };
-    return row("›", secondRow.draw());
+          : call !== undefined
+            ? { key: `call ${call.id}`, draw: () => callWords(call, end) }
+            : { key: "model", draw: () => modelWords(run) };
+    const isShort = step === undefined || now() - step.row.at < STEP_COUNTS_MS;
+    const holds = live?.seq !== undefined && live.key !== next.key && isShort && next.key !== "team" && now() - live.shownAt < LIVE_MS;
+    if (!holds) live = { ...next, shownAt: live?.key === next.key ? live.shownAt : now() };
+    return live!.draw();
   };
   /** Behind an answer of the person the old notice stands for a moment: that was no silence of the model. */
   const silentFor = (): string | undefined =>
@@ -417,38 +657,78 @@ export function createRunBlock(
       : /^no data for (.+)$/u.exec(model()?.notice ?? "")?.[1];
   /** The answer is finished, and a second look judges it. */
   const isChecked = (): boolean => s.written.checkedSince !== undefined;
-  /** What the model does while no step runs; undefined when it only thinks. */
-  const modelWords = (run: Run): string | undefined => {
+  /** What the model does while no step runs. "Thinking" is said only when thoughts come: else nobody has answered yet, and who that is. */
+  const modelWords = (run: Run): string => {
     const activity = model();
     if (activity?.waitingFor !== undefined && activity.phase === activity.waitingFor)
       return capital(activity.waitingFor);
-    const again = /^(?:retrying|reconnecting) (?:in (\d+s)|now)/u.exec(activity?.phase ?? "");
-    if (again !== null)
-      return again[1] === undefined ? "Trying again now" : `Trying again in ${again[1]}`;
-    if (activity?.tone === "retry") return "Trying again";
+    // A service that cannot be reached is named, with when the next try goes out.
+    if (activity?.answerWait?.kind === "failed") return capital(activity.answerWait.text);
+    // Once the answer comes again it is being written: a line that dropped is over.
+    if (!(activity?.summary === "the line dropped" && s.written.chars > 0)) {
+      const again = /^(?:retrying|reconnecting|trying again) (?:in (\d+) ?s|now)/u.exec(activity?.phase ?? "");
+      if (again !== null)
+        return capital(`${whyAgain(activity?.summary ?? "")}trying again ${again[1] === undefined ? "now" : `in ${again[1]}s`}`);
+      if (activity?.tone === "retry" && silentFor() === undefined && s.written.chars === 0 && !/^(?:thinking|writing)$/u.test(activity.phase))
+        return capital(`${whyAgain(activity.summary ?? "")}trying again`);
+    }
     if (isChecked()) return CHECKING;
-    const silent = silentFor();
-    if (silent !== undefined) return `No word from the model for ${silent}`;
-    if (s.written.chars === 0) return undefined;
-    const closed =
-      isLongText(s.written.chars, s.written.lines) && run.longTexts >= LONG_TEXTS_IN_A_RUN;
-    return closed ? `Writing, ${count(s.written.chars)} characters` : "Writing";
+    if (s.written.chars > 0) {
+      const closed =
+        isLongText(s.written.chars, s.written.lines) && run.longTexts >= LONG_TEXTS_IN_A_RUN;
+      return closed ? `Writing, ${count(s.written.chars)} characters` : "Writing";
+    }
+    // It writes the next call: something has come.
+    if (activity?.thinks === true || s.call !== undefined) return "Thinking";
+    // What Omega does itself before it asks, or that the model has begun to think and sends nothing more. That nobody has answered yet says the row below.
+    if (activity?.answerWait !== undefined && !activity.answerWait.text.endsWith(NOT_ANSWERED)) return capital(activity.answerWait.text);
+    // What the person allowed is about to begin.
+    if (s.repliedAt > 0 && now() - s.repliedAt < GOES_ON_MS) return "Going on";
+    return `Waiting for ${modelName() ?? "the model"}`;
   };
 
   return {
     rows,
     showsText,
+    thoughtEnds,
     forget: () => {
-      otherwiseAt = 0;
-      headline = undefined;
+      live = undefined;
       thought = undefined;
-      secondRow = undefined;
-    },
-    takenBack: () => {
-      if (headline?.live === true) headline = undefined;
+      tallest = 0;
     },
   };
 }
+
+const textOf = (words: Wording): string =>
+  typeof words === "string" ? words : words.map((word) => (typeof word === "string" ? word : word.text)).join("");
+
+/** `src/cart.js, src/tax.js`, by their own names when that is too long, and `cart.js and 9 more` when it still is. */
+function fileWords(files: readonly string[], room: number): Wording {
+  const inBlue = (names: readonly string[]): readonly Word[] =>
+    names.flatMap((text, index) => [...(index === 0 ? [] : [{ text: ", " }]), { text, tone: "omega" as const }]);
+  const fits = (words: readonly Word[]): boolean => cells(textOf(words)) <= room;
+  const short = shortNames(files);
+  for (const names of [files, short]) if (names.length <= 3 && fits(inBlue(names))) return inBlue(names);
+  const more = files.length < 2 ? "" : ` and ${count(files.length - 1)} more`;
+  return [{ text: fit(short[0]!, Math.max(6, room - cells(more))), tone: "omega" }, ...(more === "" ? [] : [{ text: more }])];
+}
+
+/** How held-request.ts says it of a request that waits for its first word. */
+const NOT_ANSWERED = " has not answered yet";
+
+/** Why a request is sent again, in front of "trying again" (the reasons are those of turn-retry-reason.ts). Nothing where nobody knows it. */
+const whyAgain = (reason: string): string =>
+  /line dropped/iu.test(reason)
+    ? "The line dropped, "
+    : /rate limit|overload|pause/iu.test(reason)
+      ? "Too many requests at the service, "
+      : /server error/iu.test(reason)
+        ? "The service has trouble, "
+        : /network/iu.test(reason)
+          ? "No connection to the service, "
+          : /timed out|went quiet|not answer/iu.test(reason)
+            ? "The service does not answer, "
+            : "";
 
 /** What Omega says itself of a command that did not end by itself (step-words.ts). */
 const OWN_REASON = /^it (?:took too long and was ended|was ended from outside|crashed)$/u;
@@ -475,40 +755,57 @@ function timesInARow(run: Run, done: DoneStep): number {
 }
 
 export function pausedWords(run: Run): string {
-  if (run.stepsWithoutNews !== undefined)
-    return `Paused: the last ${plural(run.stepsWithoutNews, "step")} brought nothing new`;
   return `Paused after ${plural(run.stepLimit ?? run.steps, "step")}, the limit for one go`;
 }
 
-/** `Cut off: npm run migrate, after 9s. It may have done a part of its work.` */
-function cutWords(cut: { readonly about: string; readonly afterMs: number }, room: number): string {
-  const after = `, after ${stepTime(cut.afterMs)}`;
-  const whole = `${after}. It may have done a part of its work.`;
-  const left = room - cells("Cut off: ");
-  const end = left >= cells(whole) + 16 ? whole : after;
-  return `Cut off: ${fit(cut.about, left - cells(end))}${end}`;
+/** `npm run migrate was cut off after 9s, it may have done a part of its work.` and `The 2 changed files stay.`, in as few rows as fit. */
+function leftWords(run: Run, room: number): readonly string[] {
+  const { cut, files } = run;
+  const after = cut === undefined ? "" : ` was cut off after ${longTime(cut.afterMs)}`;
+  const whole = `${after}, it may have done a part of its work.`;
+  const end = room >= cells(whole) + 16 ? whole : after;
+  const lost = cut === undefined ? "" : `${commandAtStart(fit(cut.about, room - cells(end)))}${end}`;
+  const names = files.names();
+  const stays =
+    files.size === 0
+      ? ""
+      : files.size === 1 && names.length === 1
+        ? "The changed file stays."
+        : `The ${count(files.size)} changed files stay.`;
+  const both = [lost, stays].filter((part) => part !== "");
+  return cells(both.join(" ")) <= room ? both.slice(0, 1).map(() => both.join(" ")) : both;
 }
 
 const AFTER_A_REPLY_MS = 5_000;
+const GOES_ON_MS = 1_500;
 
 const PAUSED_NEXT = [
   "/continue goes on where it was, or write something else",
   "/continue goes on, or write something else",
   "/continue goes on",
 ];
+const PAUSED_DOWN = ["Down: go on where it was · or write something else", "Down: go on"];
 const STOPPED_NEXT = ["/continue goes on, or write what it should do instead", "/continue goes on"];
+const STOPPED_DOWN = [
+  "Down: go on where it was · or write what it should do instead",
+  "Down: go on · or write what to do instead",
+  "Down: go on",
+];
 
-/** What runs now: `Running npm test`, `Reading 3 files`, `Running a Python script`. */
+/** What runs now: `Running npm test`, `Reading cart.js and tax.js`, `Running a Python script`. */
 function runningWords(running: readonly RunningStep[], room: number): string {
   const first = running[0]!;
   const same = running.every(({ kind }) => kind === first.kind);
   if (running.length > 1 && same) {
-    if (first.kind === "read") return `Reading ${plural(running.length, "file")}`;
+    if (first.kind === "read") {
+      const names = `Reading ${listOf(shortNames(running.map(({ row }) => row.what)))}`;
+      return running.length <= 3 && cells(names) <= room ? names : `Reading ${plural(running.length, "file")}`;
+    }
     if (first.kind === "run") return `Running ${plural(running.length, "command")}`;
   }
   const more = running.length > 1 ? ` and ${count(running.length - 1)} more` : "";
   const words = runsAgents(first.row.tool ?? "")
-    ? "Getting the helpers ready"
+    ? "Getting the agents ready"
     : capital(
         stepPhrase(
           { kind: first.kind, about: first.row.what, command: first.command },
@@ -530,12 +827,6 @@ function wholeSentences(text: string): string {
 /** `The loader reads three files · 7s`: no full stop in front of what follows. */
 function withoutStop(text: string, end: string): string {
   return end === "" ? text : text.replace(/[.:\u3002]+$/u, "");
-}
-
-/** Of a remark the sentence that says what it is at; empty when it only says what is done. */
-function doingIn(text: string): string {
-  const { doing } = sortSentences(text);
-  return doing === undefined ? "" : doingWords(doing);
 }
 
 function dollars(amount: number): string {

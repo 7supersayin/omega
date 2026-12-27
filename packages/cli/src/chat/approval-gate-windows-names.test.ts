@@ -46,6 +46,7 @@ async function decide(command: string, script = false, tools?: ManagedToolPolicy
   const [program, ...args] = command.split(" ");
   const sandbox = new LocalSandbox(chatSandboxPolicy(root));
   Object.defineProperty(sandbox, "describeConfinement", {
+    configurable: true,
     value: () => ({ shell: { writeConfinement: "unenforced" } }),
   });
   let asked = 0;

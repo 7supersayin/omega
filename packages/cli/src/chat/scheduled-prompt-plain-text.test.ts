@@ -41,7 +41,7 @@ describe("a scheduled slash line is not run as a command (line-mode chat)", () =
     if (trust === "trusted") recordDirectoryTrustDecision({ workspaceRoot: root.project, decision: "trusted", sessionId: "omega-sched-slash", env: { ...process.env, ...root.env } });
     const run = await runChatSession({ root, model, args: [], input: ["hello", "/approve list"] });
     expect({
-      approvals: /approve: no session command approvals/.test(run.text),
+      approvals: /You have allowed nothing in this chat\./.test(run.text),
       slashArgsSeen: run.text.includes("bg-1") || run.text.includes("echo marker-5d1e"),
       firingBanner: run.text.includes("scheduled task firing: /"),
       promptsToModel: model.log.map((entry) => entry.request.lastUser).filter((text) => text.startsWith("/"))
@@ -95,7 +95,7 @@ describe("a prompt the operator scheduled with /schedule is plain text when it f
     expect(text).toMatch(/scheduled sch_\S+\s+\[pending\]/);
     expect({
       refusals: text.split("Scheduled task skipped: a scheduled task runs prompt text only, so its slash command (").length - 1,
-      approvals: /approve: no session command approvals/.test(text),
+      approvals: /You have allowed nothing in this chat\./.test(text),
       firingBanner: text.includes("scheduled task firing: /"),
       promptsToModel: model.log.map((entry) => entry.request.lastUser).filter((line) => line.startsWith("/"))
     }).toEqual({ refusals: 2, approvals: true, firingBanner: false, promptsToModel: [] });
@@ -116,7 +116,7 @@ describe("control: line-mode chat does not evaluate monitors (line-mode chat)", 
     }])}\n`);
     if (trust === "trusted") recordDirectoryTrustDecision({ workspaceRoot: root.project, decision: "trusted", sessionId: "omega-line-monitor", env: { ...process.env, ...root.env } });
     const run = await runChatSession({ root, model, args: [], input: ["hello", "/approve list"] });
-    expect(run.text).toMatch(/approve: no session command approvals/);
+    expect(run.text).toMatch(/You have allowed nothing in this chat\./);
     expect(run.text).not.toContain("echo marker-5d1e");
   }, 90_000);
 });

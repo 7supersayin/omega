@@ -23,10 +23,13 @@ import {
   runPackageManagerUpdate,
   waitForOthers,
 } from "./package-manager-update.js";
+import { startVersionOf } from "./ready-copy.js";
 import {
+  installKeyOf,
   persistUpdateCheckState,
   readUpdateCheckState,
   START_LOOK_MS,
+  stateFor,
   type UpdateCheckState,
 } from "./start-notice.js";
 import {
@@ -37,6 +40,8 @@ import {
 } from "./update-command.js";
 
 const HOUR = 60 * 60 * 1000;
+/** The package folder belongs to another account: the update waits for the last window and takes npm's place. */
+const NOT_BESIDE: PackageManagerSeams = { writable: (dir) => path.basename(dir) !== "omega" };
 const roots: string[] = [];
 const children: ChildProcess[] = [];
 afterEach(() => {
@@ -46,7 +51,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function install(newest = "1.4.0") {
+function install(newest = "1.4.0", account?: NodeJS.ProcessEnv) {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-look-")));
   roots.push(root);
   const prefix = path.join(root, "prefix");
@@ -57,7 +62,10 @@ function install(newest = "1.4.0") {
     version: "1.0.1",
     prefix,
   } as const satisfies PackageManagerInstall;
-  const env: NodeJS.ProcessEnv = { OMEGA_HOME: path.join(root, "home"), PATH: process.env["PATH"] };
+  const env: NodeJS.ProcessEnv = account ?? {
+    OMEGA_HOME: path.join(root, "home"),
+    PATH: process.env["PATH"],
+  };
   const npm = {
     newest: newest as string | undefined,
     served: true as boolean | "ask it",
@@ -76,7 +84,7 @@ function install(newest = "1.4.0") {
       method,
       seams: {
         fetchLatestVersion: async () => npm.newest,
-        ...(npm.served === "ask it" ? {} : { isServed: async () => npm.served === true }),
+        ...(npm.served === "ask it" ? {} : { isServed: async () => npm.served === true, isTakenBack: async () => false }),
         publishedSize: async () => undefined,
         waitForLauncherExit: async () => true,
         waitForOthers: async () => undefined,
@@ -163,9 +171,60 @@ it("installs nothing when usage data was turned off while the update waited", as
     writeFileSync(path.join(env["OMEGA_HOME"]!, "config.json"), '{"telemetry":false}');
     return true;
   };
-  await look({ waitForLauncherExit: turnOff });
+  await look({ ...NOT_BESIDE, waitForLauncherExit: turnOff });
   expect(npm.runs).toBe(0);
 });
+
+it("two installs of one account, as nvm makes them, each look for themselves", async () => {
+  const { env, method, npm, look } = install();
+  const other = { ...method, prefix: "/opt/node-24" };
+  const spawned = vi.fn(() => ({ unref: () => undefined }));
+  const open = (one: InstallMethod): number => {
+    startUpdateCheck(tmpdir(), env, {
+      spawn: spawned,
+      interactive: true,
+      detectMethod: () => one,
+    });
+    return spawned.mock.calls.length;
+  };
+  expect([open(method), open(method), open(other), open(other)]).toEqual([1, 1, 2, 2]);
+  // This one cannot install the version. That does not hold the other one back.
+  npm.status = 1;
+  await look();
+  const known = readUpdateCheckState(env);
+  expect(known?.failedAt).toBeGreaterThan(0);
+  expect(known?.lookedFor).toBe(installKeyOf(method));
+  expect(stateFor(known, installKeyOf(method))).toEqual(known);
+  const seen = stateFor(known, installKeyOf(other));
+  expect(seen).toMatchObject({ latestVersion: "1.4.0" });
+  expect([seen?.failedAt, seen?.lastCheck, seen?.updateAvailable]).toEqual([
+    undefined,
+    undefined,
+    undefined,
+  ]);
+  expect(open(other)).toBe(3);
+  expect(readUpdateCheckState(env)?.failedAt).toBeUndefined();
+  // The line about an update is said by the install that has it.
+  npm.status = 0;
+  await look();
+  const starts = (one: InstallMethod): string => {
+    let text = "";
+    const io = { env, stdout: { write: (value: string) => ((text += value), true) } };
+    maybeShowUpdateNotice(io, tmpdir(), env, { detectMethod: () => one, laterMs: 9 * HOUR });
+    return text;
+  };
+  expect(starts(other)).toBe("");
+  expect(starts(method)).toContain("omega updated itself 1.0.1 → 1.4.0");
+});
+
+it("two installs of one account that look in the same second both get the version", async () => {
+  const first = install();
+  const second = install("1.4.0", first.env);
+  await Promise.all([first.look(), second.look()]);
+  const versions = [first, second].map(({ prefix }) => startVersionOf(prefix, "@future-agi/omega"));
+  expect(versions).toEqual(["1.4.0", "1.4.0"]);
+  expect([first.npm.runs, second.npm.runs]).toEqual([1, 1]);
+}, 20_000);
 
 it("windows that open together ask npm once", () => {
   const { env } = install();
@@ -227,9 +286,10 @@ it("one background process waits for an install, however many windows started on
   const { npm, look } = install();
   let close = (): void => undefined;
   const closed = new Promise<boolean>((resolve) => (close = () => resolve(true)));
-  const first = look({ waitForLauncherExit: () => closed });
-  await vi.waitFor(async () => expect((await look())?.updateAvailable).toBe(true));
-  await look();
+  const wait = { ...NOT_BESIDE, waitForLauncherExit: () => closed };
+  const first = look(wait);
+  await vi.waitFor(async () => expect((await look(NOT_BESIDE))?.updateAvailable).toBe(true));
+  await look(NOT_BESIDE);
   expect(npm.runs).toBe(0); // the later ones have ended, and have not installed under the open window
   close();
   expect(await first).toMatchObject({ autoUpdatedFrom: "1.0.1", autoUpdatedTo: "1.4.0" });
@@ -292,7 +352,7 @@ it("does not fetch the installed version again at every start when npm's own reg
 
 it("a window that opened while npm ran is no failure: the next look tries again", async () => {
   const { npm, look } = install();
-  await look({ otherInstallProcesses: () => (npm.runs === 0 ? [] : [4242]) });
+  await look({ ...NOT_BESIDE, otherInstallProcesses: () => (npm.runs === 0 ? [] : [4242]) });
   expect(npm.runs).toBe(1);
   expect(await look()).toMatchObject({ autoUpdatedTo: "1.4.0" });
 });
@@ -348,7 +408,7 @@ it.each<[string, (now: ReturnType<typeof install>) => void, string]>([
 ])("installs nothing when the wait is over and %s", async (_why, change, why) => {
   const made = install();
   const { npm, look, log } = made;
-  await look({ waitForLauncherExit: async () => (change(made), true) });
+  await look({ ...NOT_BESIDE, waitForLauncherExit: async () => (change(made), true) });
   expect(npm.runs).toBe(0);
   expect(log()).toContain(why);
   expect(readUpdateCheckState(made.env)?.failedAt).toBeUndefined();

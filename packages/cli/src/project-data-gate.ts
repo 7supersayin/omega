@@ -519,10 +519,17 @@ export function dreamScheduleNotice(
   const file = path.resolve(filePath);
   return `[omega] The dream schedule ${shownPath(`${file}.dream-schedule.json`)} came with this project. No memory dreaming runs in the background until you trust the folder with ${trustCommandFor(file, env)} and start the server again.`;
 }
+/** Whether git tracks the key of the memory at `file`: then it did come with the project. */
+function gitHasItsKey(file: string, env: NodeJS.ProcessEnv): boolean {
+  const key = memoryKeyFile(file);
+  return key !== undefined && trackedByGit([key], env) === "tracked-by-git";
+}
 /** Why such a memory is not simply the person's own. */
 function whereFrom(file: string, env: NodeJS.ProcessEnv): string {
   if (omegaLinkCameWithProject(file, env) || !omegaLinkHoldsMemory(file, env))
-    return "came with this project or from another computer";
+    return gitHasItsKey(file, env)
+      ? "came with this project or from another computer"
+      : "is not known to be yours: it came with this project or from another computer, or an Omega older than 1.10 that you still use started it";
   const { root, place } = omegaLinkBeforeTrust(file, env) ?? {};
   if (root === undefined || place === undefined) return "is behind a link that leads nowhere";
   const at = path.join(

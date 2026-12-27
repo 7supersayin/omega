@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { modelSaid } from "../../model-name.js";
 import { resetProviderListedModels, setProviderListedModels } from "../../../connect/models-dev.js";
 import { VENDOR_PROFILES } from "../../../connect/vendor-metadata.js";
 import { setManagedSettingsSystemPathForTests } from "../../managed-settings.js";
@@ -9,7 +10,8 @@ import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
 import { modelsForVendor } from "../model-catalog.js";
 import { defaultTuiTheme } from "../theme.js";
 import type { TuiModelOption } from "../types.js";
-import { connectProviderRowLabel, ModelPicker, modelPickerAction, modelRowNotes, type ModelPickerProps } from "./ModelPicker.js";
+import { connectProviderRowLabel, markedModelOf, ModelPicker, modelPickerAction, modelRowNotes, type ModelPickerProps } from "./ModelPicker.js";
+import { rowsInFrame } from "./list-frame.test-helper.js";
 
 const { render, cleanup } = createTrackedInkRenderer();
 afterEach(() => {
@@ -36,7 +38,7 @@ function picker(props: Partial<ModelPickerProps> = {}) {
   const frame = () => view.lastFrame() ?? "";
   return { ...view, ...calls, frame, again: (more: Partial<ModelPickerProps>) => view.rerender(element(more)), sees: (text: string) => vi.waitFor(() => expect(frame()).toContain(text)) };
 }
-const lines = (frame: string): readonly string[] => frame.split("\n").map((line) => line.trim()).filter(Boolean);
+const lines = (frame: string): readonly string[] => rowsInFrame(frame).map((line) => line.trim()).filter(Boolean);
 const marked = (frame: string): string => lines(frame).find((line) => line.startsWith("❯"))?.replace("❯ ", "") ?? "";
 const at = (frame: string, text: string): number => lines(frame).findIndex((line) => line.includes(text));
 
@@ -56,17 +58,17 @@ describe("the list of models", () => {
   it("has the models that work now, by name, and no company that is not connected", () => {
     const { frame } = picker();
     expect(frame()).toContain("Choose a model");
-    expect(marked(frame())).toBe(openai.defaultModel);
+    expect(marked(frame())).toMatch(new RegExp(`^${modelSaid(openai.defaultModel)} `, "u"));
     expect(frame()).not.toContain("Anthropic");
     expect(frame()).not.toContain("Groq");
     expect(frame()).not.toContain("echo");
     expect(lines(frame()).at(-2)).toBe("Connect another account or service");
-    expect(frame()).not.toMatch(/[│╭╰●○]/u);
+    expect(frame()).not.toMatch(/[●○]/u);
   });
 
   it("the one in use stands first, marked and named; Enter on it changes nothing", async () => {
     const { frame, stdin, onKeep, onSelectModel } = picker({ currentVendor: "openai", currentModel: "gpt-4o" });
-    expect(marked(frame())).toMatch(/^gpt-4o +in use/u);
+    expect(marked(frame())).toMatch(/^gpt-4o .* now$/u);
     stdin.write("\r");
     await vi.waitFor(() => expect(onKeep).toHaveBeenCalledWith("openai", "gpt-4o"));
     expect(onSelectModel).not.toHaveBeenCalled();
@@ -74,15 +76,15 @@ describe("the list of models", () => {
 
   it("offers only models that can chat", () => {
     const { frame } = picker({ options: [own("shop", "gpt-image-2.5"), own("mall", "gpt-6.3-astra")], terminalRows: 60 });
-    expect(frame()).toContain("gpt-6.3-astra");
+    expect(frame()).toContain("GPT 6.3 Astra");
     expect(frame()).not.toContain("gpt-image-2.5");
   });
 
   it("Down and Enter take another model of the same account", async () => {
     const { stdin, frame, onSelectModel } = picker({ options: [own("one", "gpt-6.3"), own("two", "gpt-5.5")] });
-    expect(marked(frame())).toMatch(/^gpt-6\.3 +one/u); // two accounts, so each line names its own
+    expect(marked(frame())).toMatch(/^GPT 6\.3 +one/u); // two accounts, so each line names its own
     stdin.write(DOWN);
-    await vi.waitFor(() => expect(marked(frame())).toMatch(/^gpt-5\.5 +two/u));
+    await vi.waitFor(() => expect(marked(frame())).toMatch(/^GPT 5\.5 +two/u));
     stdin.write("\r");
     await vi.waitFor(() => expect(onSelectModel).toHaveBeenCalledWith("two", "gpt-5.5"));
   });
@@ -91,7 +93,7 @@ describe("the list of models", () => {
     const { stdin, frame, sees, onSelectModel } = picker({ options: [groq, anthropic, own("local-18317", anthropic.defaultModel)] });
     stdin.write(anthropic.defaultModel);
     await sees("needs a key");
-    expect(marked(frame())).toMatch(new RegExp(`^${anthropic.defaultModel} +local-18317$`, "u"));
+    expect(marked(frame())).toMatch(new RegExp(`^${modelSaid(anthropic.defaultModel)} +local-18317$`, "u"));
     expect(at(frame(), "❯")).toBeLessThan(at(frame(), "needs a key"));
     stdin.write("\r");
     await vi.waitFor(() => expect(onSelectModel).toHaveBeenCalledWith("local-18317", anthropic.defaultModel));
@@ -159,10 +161,45 @@ describe("the list of models", () => {
     await vi.waitFor(() => expect(onSelectAuto).toHaveBeenCalledOnce());
   });
 
+  it("the speed stands below the lines of before, and every one of these is where it was: from above with Down, from below with Up", async () => {
+    const calls = { onSelectAuto: vi.fn(), onSpeed: vi.fn(), onRefresh: vi.fn(async () => "") };
+    const speed = { on: false, says: "", short: "faster, at 2x the price" };
+    const { stdin, frame } = picker({ options: [own("one", "gpt-6.3")], speed, ...calls });
+    const before = ["GPT 6.3", "Let Omega choose the model each time", "Look for new models", "Connect another account or service"];
+    const isMarked = (text: string) => vi.waitFor(() => expect(marked(frame())).toContain(text));
+    for (const line of before) {
+      await isMarked(line);
+      stdin.write(DOWN);
+    }
+    await isMarked("Speed: Standard  Enter changes to Fast: faster, at 2x the price");
+    expect(calls.onSpeed).not.toHaveBeenCalled();
+    stdin.write("\r");
+    await vi.waitFor(() => expect(calls.onSpeed).toHaveBeenCalledWith(true));
+    stdin.write(DOWN);
+    await isMarked("GPT 6.3");
+    for (const line of [...before].reverse()) {
+      stdin.write(UP);
+      await isMarked(line);
+    }
+    expect(calls.onSelectAuto).not.toHaveBeenCalled();
+  });
+
+  it("the marked model of an account, for a first start without the list: the newest its key can use, and none where nothing can be marked", () => {
+    const shop = { options: [openai, own("anthropic", "claude-opus-5-6")], env: { HOME: "/nowhere" } };
+    expect(markedModelOf({ ...shop, account: "anthropic" })).toBe("claude-opus-5-6");
+    expect(markedModelOf({ ...shop, account: "openai", listed: ["gpt-4o", "gpt-6.3-astra", "whisper-1"] })).toBe("gpt-6.3-astra");
+    expect(markedModelOf({ ...shop, account: "openai", listed: ["whisper-1"] })).toBeUndefined();
+    expect(markedModelOf({ ...shop, account: "groq" })).toBeUndefined();
+    // The model that was asked for at the start is taken where the account has it, and is no reason to take another where it does not.
+    const wished = { ...shop, account: "openai", currentVendor: "openai", currentModel: "gpt-4o" };
+    expect(markedModelOf({ ...wished, listed: ["gpt-4o", "gpt-6.3-astra"] })).toBe("gpt-4o");
+    expect(markedModelOf({ ...wished, listed: ["gpt-6.3-astra"] })).toBeUndefined();
+  });
+
   it("after an account was connected: only its models, and no other line", () => {
     const { frame } = picker({ options: [openai, own("shop", "gpt-6.3")], account: "shop" });
-    expect(frame()).toContain("shop is connected. Choose a model:");
-    expect(marked(frame())).toBe("gpt-6.3");
+    expect(frame()).toContain("Choose a model");
+    expect(marked(frame())).toBe("GPT 6.3");
     expect(frame()).not.toContain("Connect another account or service");
     expect(frame()).not.toContain(openai.defaultModel);
   });
@@ -178,9 +215,9 @@ describe("the list of models", () => {
       expect(marked(frame())).toMatch(/^gpt-4o/u);
       expect(frame()).not.toContain(openai.defaultModel);
       stdin.write(openai.defaultModel);
-      await sees("managed policy");
+      await sees("not allowed by your company");
       stdin.write("\r");
-      await new Promise((done) => setTimeout(done, 60));
+      await sees(`Model "${openai.defaultModel}" is not permitted by managed policy`); // the whole rule, on Enter
       expect(onSelectModel).not.toHaveBeenCalled();
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -193,7 +230,7 @@ describe("the list of models", () => {
     expect(all).toBeGreaterThan(20);
     expect(frame().split("\n").length).toBeLessThanOrEqual(terminalRows - 6);
     for (let i = 0; i < 25; i += 1) stdin.write(DOWN);
-    await vi.waitFor(() => expect(marked(frame())).not.toBe(openai.defaultModel));
+    await vi.waitFor(() => expect(marked(frame())).not.toMatch(new RegExp(`^${modelSaid(openai.defaultModel)} `, "u")));
     expect(frame().split("\n").length).toBeLessThanOrEqual(terminalRows - 6);
     expect(frame()).toContain("Enter chooses · Esc back");
   });
@@ -204,9 +241,19 @@ describe("words of the list", () => {
     expect(connectProviderRowLabel([openai])).toBe("Connect another account or service");
     expect(connectProviderRowLabel([anthropic, echo])).toBe("Connect a model");
   });
+  it("says what a model costs where the person pays by the token, and nowhere else", async () => {
+    const key = picker({ columns: 120 });
+    expect(key.frame()).toMatch(/Prices are for a million tokens/u);
+    expect(marked(key.frame())).toMatch(/ \$[\d.]+ in, \$[\d.]+ out$/u);
+    const signedIn = picker({ options: [{ ...openai, authMode: "oauth", defaultModel: "gpt-6-sol" }] });
+    expect(signedIn.frame()).not.toContain("$");
+    const ownServer = picker({ env: { HOME: "/nowhere", OPENAI_BASE_URL: "http://127.0.0.1:9/v1" } });
+    expect(ownServer.frame()).not.toContain("$");
+  });
+
   it("says what a person should know about a model", () => {
     expect(modelRowNotes({ isNew: true, isDeprecated: true })).toEqual(["new", "deprecated"]);
-    expect(modelRowNotes({ managedPolicyReason: "ask your admin" })).toEqual(["ask your admin"]);
+    expect(modelRowNotes({ managedPolicyReason: "ask your admin" })).toEqual(["not allowed by your company"]);
     expect(modelRowNotes({})).toEqual([]);
   });
 });
@@ -219,16 +266,16 @@ describe("what a person sees in the whole list", () => {
       currentModel: openai.defaultModel,
       used: [`openai:${openai.defaultModel}`, "shop:kimi-k3"],
     });
-    const rows = lines(frame()).filter((line) => /in use|kimi-k3/u.test(line));
-    expect(rows[0]).toContain("in use");
-    expect(at(frame(), "kimi-k3")).toBe(at(frame(), "in use") + 1);
+    const rows = lines(frame()).filter((line) => / now *$|kimi-k3/u.test(line));
+    expect(rows[0]).toMatch(/ now *$/u);
+    expect(at(frame(), "kimi-k3")).toBe(lines(frame()).findIndex((line) => / now$/u.test(line)) + 1);
   });
 
   it("says which model its service does not have, and offers another one", () => {
     const { frame } = picker({ options: [own("shop", "gpt-9")], account: "shop", openedItself: true, currentVendor: "shop", currentModel: "gpt-9", listed: ["gpt-9", "gpt-5.5", "gpt-4o"], refused: ["gpt-9"] });
-    expect(frame()).toContain("shop does not have gpt-9 for you. Choose another model:");
-    expect(marked(frame())).toMatch(/^gpt-5\.5/u);
-    expect(lines(frame()).filter((line) => line.includes("gpt-9"))).toHaveLength(1);
+    expect(frame()).toContain("shop does not have GPT 9 for you.");
+    expect(marked(frame())).toMatch(/^GPT 5\.5/u);
+    expect(lines(frame()).filter((line) => line.includes("GPT 9"))).toHaveLength(1);
   });
 
   it("says whose a found model is when other companies have it too", async () => {
@@ -236,6 +283,6 @@ describe("what a person sees in the whole list", () => {
     expect(marked(view.frame())).not.toContain("OpenAI");
     view.stdin.write("gpt-6");
     await view.sees("Search: gpt-6");
-    expect(marked(view.frame())).toMatch(/OpenAI$/u);
+    expect(marked(view.frame())).toMatch(/ OpenAI {2}\$/u);
   });
 });

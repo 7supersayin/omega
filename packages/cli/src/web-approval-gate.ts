@@ -40,7 +40,7 @@
  */
 import { builtInToolCallName, classifyHardenedCommandRisk, classifyOmegaCommandRisk, terminalExecArgumentsNeedShell, type OmegaCommandRiskLevel, type SandboxCommandInspection, type ToolApprovalDecision, type ToolApprovalRequest } from "@omega/core";
 import { SHELL_LIKE_TOOL_NAMES, SHELL_LINE_ESCALATIONS, extractShellPathCandidates, notOmegasCommandRefusal, outsideAsTheShellReads, outsideWorkspacePathForWorkspace, refuseWithoutShell, terminalCommandEscalation } from "./chat/approval-gate.js";
-import { hasHiddenApprovalText } from "./chat/terminal-text-sanitizer.js"; import { refuseTooManyWords } from "./chat/too-many-words.js";
+import { askedFirstRefusal } from "./chat/asked-first.js"; import { hasHiddenApprovalText } from "./chat/terminal-text-sanitizer.js"; import { refuseTooManyWords } from "./chat/too-many-words.js";
 import { assessWebFetchEgress, webFetchEgressApprovalRequirement } from "./chat/web-fetch-egress-gate.js";
 import { REDUCED_TRUST_WAY_OUT, reducedNetworkApprovalRequirement, reducedTrustSessionNotice, unattendedReducedTrustDecision, unattendedReducedTrustRefusal } from "./chat/unattended-trust-gate.js";
 import { commandLineFromArgs } from "./chat/utils.js"; import { quotedCommandLineFromArgs } from "./chat/quoted-command-line.js"; import { approvalToolSource, approvalToolSourceLabel, vouchedReadOnly } from "./chat/approval-tool-source.js";
@@ -101,7 +101,7 @@ export function createWebApprovalHandler(
       hint: REDUCED_TRUST_WAY_OUT
     });
     if (withheld !== undefined) {
-      return withheld;
+      const reason = withheld.approved ? undefined : askedFirstRefusal(String(request.toolName), { workspaceRoot: options.workspaceRoot ?? process.cwd(), env: options.env ?? process.env }); return reason === undefined ? withheld : { approved: false, reason };
     }
     const command = commandLineFromArgs(request.arguments), notOmegas = builtIn === ""; // a tool that is not Omega's own: never more permissive
     if (!SHELL_LIKE_TOOL_NAMES.has(builtIn) && (!notOmegas || command.length === 0)) {

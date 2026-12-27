@@ -9,7 +9,7 @@ import { runBodyFits } from "../../channels/media-run-body.js";
 import { INBOUND_FILE_REFUSAL, inboundRunInput, readInboundFiles, resolveInboundFileLimits, type InboundFileLimits } from "../../channels/inbound-files.js";
 import type { ServeUpstream } from "../proxy.js";
 import type { ServeMount } from "./types.js";
-import { channelRunEnding, channelRunFailure, channelRunText, deliverIncomplete, dropReplyPreview, FINAL_EDIT_MAX_WAIT_MS, incompleteLine, readReplyPreview, recordReplyPreview, replyChunks, sendFinalOverPreview, sendReplyChunks, type IncompleteReason, type RecordedPreview } from "./channel-send.js";
+import { channelRunEnding, channelRunFailure, channelRunText, deliverIncomplete, dropReplyPreview, FINAL_EDIT_MAX_WAIT_MS, incompleteLine, readReplyPreview, recordReplyPreview, replyChunks, sendFinalOverPreview, sendReplyChunks, type IncompleteReason, type RecordedPreview, runReply } from "./channel-send.js";
 import { openReplyPreview, type ReplyPreview, type ReplyPreviewResult } from "./channel-stream.js";
 import { ChannelInbox, replyProgressKey, type ChannelInboxItem } from "./channel-inbox.js";
 import { bucketFor, startCue, type CueTicker, type TokenBucketSpec } from "./channel-cue.js";
@@ -453,7 +453,7 @@ function teamsMount(config: TeamsChannelConfig, password: string, held: Set<stri
     if (joined.status === "waiting" || joined.status === "interrupted") throw fault();
     // A cancelled run whose view names who stopped it says so; without that it keeps the standard cancelled reply.
     if (joined.status !== "succeeded") { await endIncomplete(event, item, "failed", preview.shown(), teamsCancelledText(joined) ?? channelRunText(joined.status, joined.output, channelRunFailure(joined))); return false; }
-    await deliver(event, key, joined.output, false, preview.shown());
+    await deliver(event, key, runReply(joined), false, preview.shown());
     return false;
   };
   const schedule = (item: ChannelInboxItem<Payload>) => {

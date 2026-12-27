@@ -3,6 +3,7 @@
  * failures each get one plain line of "what happened" plus the ONE fix action. Raw provider
  * details are withheld except for a short, redacted reason on entitlement failures.
  */
+import { stoppedAnswerLine } from "../connect/local-answer-end.js";
 import { managedRefusalAdvice } from "./managed-settings.js";
 import { isModelUnavailableError } from "./model-unavailable-error.js";
 import { saysKeyRefused } from "./key-refused-words.js";
@@ -719,7 +720,7 @@ function withDetails(lines: readonly string[], message?: string, status?: Provid
 export function decorateTurnError(message: string, metadata?: ProviderUsageStatus, reply: string = message): string {
   const status = mergeProviderUsage(metadata, providerUsageStatusFromError(message));
   const cut = repliesCutCause(message); if (cut !== undefined) return withDetails([`Message failed: ${cut}.`, `Fix: ${REPLIES_CUT_IN_CHAT}`], undefined, status);
-  if (isContextWindowFullError(message)) return withDetails([CLASSIFIED_TURN_FAILURE_HEADLINES.window, `Fix: ${CONTEXT_WINDOW_FULL_FIX}`], undefined, status);
+  if (isContextWindowFullError(message)) return withDetails([CLASSIFIED_TURN_FAILURE_HEADLINES.window, `Fix: ${windowFullFix(message)}`], undefined, status);
   const managedAdvice = managedRefusalAdvice(message);
   if (managedAdvice !== undefined) {
     return withDetails([
@@ -794,6 +795,8 @@ export function decorateTurnError(message: string, metadata?: ProviderUsageStatu
       "Fix: wait a minute, then /retry, or switch models with /model."
     ], reply, status);
   }
+  const stoppedAnswer = stoppedAnswerLine(message);
+  if (stoppedAnswer !== undefined) return withDetails([stoppedAnswer], reply, status);
   if (isReasoningRepetitionError(message)) {
     return withDetails([
       CLASSIFIED_TURN_FAILURE_HEADLINES.reasoningRepetition,
@@ -859,7 +862,7 @@ import { ownField, regExpReplace, regExpTest } from "../own-fields.js";
 import { isUsageLimitError } from "./usage-limit-error.js";
 import { maskEchoedValue } from "../environment-variable-name.js";
 import { MODEL_REQUEST_REFUSAL_FIX, modelRequestRefusal } from "./model-request-refusal.js";
-import { CONTEXT_WINDOW_FULL_FIX, isContextWindowFullError } from "./context-window-full.js";
+import { isContextWindowFullError, windowFullFix } from "./context-window-full.js";
 
 /**
  * A failed reply without what it only quotes: Groq returns the model's attempt in `failed_generation`, and a validation

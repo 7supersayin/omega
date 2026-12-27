@@ -1,6 +1,6 @@
 import {
   redactSecretsInText, registerTraceEventDetailConsumer, screenToolResultSecrets,
-  traceEventDetail, type JsonObject, type JsonValue, type ModelStreamEvent, type ModelUsage, type TraceEvent
+  traceEventDetail, type JsonObject, type JsonValue, type ModelStreamEvent, type ModelUsage, type RunNoProgress, type TraceEvent
 } from "@omega/core";
 import { maskKnownSecretValuesInJson, printedErrorSecrets } from "./environment-variable-name.js";
 import { OutputMaskStream } from "./output-mask-stream.js";
@@ -103,7 +103,7 @@ const maxPending = 64 * 1024;
 export function createEventStream(write: (line: string) => void, options: { approvals?: boolean; recordArguments?: boolean; refusalReason?: RefusalReason } = {}) {
   let root: string | undefined, traceId: string | undefined, sessionId: string | undefined, started = false, finished = false;
   let canBindRoot = true, completedBeforeTrace = false, respondedAt: string | undefined;
-  let outputTruncation: JsonObject | undefined;
+  let noProgress: JsonObject | undefined; let outputTruncation: JsonObject | undefined;
   let unregister: (() => void) | undefined;
   const starts = new Map<string, number>();
   const callPermissions = new Map<string, { readonly requestId?: string; readonly grantId?: string }>();
@@ -113,6 +113,8 @@ export function createEventStream(write: (line: string) => void, options: { appr
   let frames = new PrivateFrameScreen(), rejectedAnswer: string | undefined, heldBack = "", heldBackCut = false;
   // The reply before was cut at the output limit: what is held back begins in the middle of a word, and is not printed.
   let heldAfterCut = false, heldText = false;
+  // The text of the current reply, for an answer that was cut and is written again from its start: then only this reply counts.
+  let reply: string[] = [];
 
   function emit(type: string, fields: JsonObject = {}, at = new Date().toISOString(), writer = write) {
     if (!finished) writer(JSON.stringify({ protocol: "omega-events/v1", type, at, ...maskKnownSecretValuesInJson(fields, "mask") }) + "\n");
@@ -185,7 +187,7 @@ export function createEventStream(write: (line: string) => void, options: { appr
     /** The answer was rejected and a second one is asked for in a new run: the lines that follow replace `first`. */
     askedAgain(first: string): void {
       if (finished) return;
-      close(); canBindRoot = true; rejectedAnswer = first; emit("model.retracted");
+      close(); canBindRoot = true; outputTruncation = undefined; rejectedAnswer = first; emit("model.retracted");
     },
     /** A request sent again inside the run that is going on: the same record as a new attempt, without a new run. */
     retried(attempt: number): void { if (!finished) { ensureStarted(); emit("run.retry", { attempt }); } },
@@ -203,7 +205,7 @@ export function createEventStream(write: (line: string) => void, options: { appr
       const field = (key: string) => Object.hasOwn(data, key) ? data[key] : undefined;
       const label = (key: string) => { const v = field(key); return typeof v === "string" ? screen(v) : undefined; };
       switch (kind) {
-        case "model.requested": flushResponse(); heldBack = ""; heldText = false; break;
+        case "model.requested": flushResponse(); heldBack = ""; heldText = false; reply = []; break;
         case "model.responded": heldBack = "";
           // A reply without text leaves a cut answer open.
           heldAfterCut = field("hasToolCalls") !== true && (field("outputTruncated") === true || (heldAfterCut && !heldText));
@@ -285,14 +287,18 @@ export function createEventStream(write: (line: string) => void, options: { appr
     model(event: ModelStreamEvent): void {
       if (finished || root === undefined) return;
       if (event.kind === "model.stream.delta") {
-        if (typeof event.content === "string") pushText(event.content);
-        else if (Array.isArray(event.content)) for (const part of event.content) if (part.type === "text") pushText(part.text);
+        const text = contentToText(event.content);
+        reply.push(text); pushText(text);
       } else if (event.kind === "model.stream.completed") {
         flushText(); emit("model.completed");
         completedBeforeTrace = respondedAt === undefined;
         respondedAt = undefined;
       } else if (event.kind === "model.stream.retracted") {
+        const again = event.metadata?.reason === "output_truncation" && event.metadata.verdict === "replaced";
+        if (again && reply.length === 0) return; // one row for all the cut replies
         resetText(); respondedAt = undefined; emit("model.retracted");
+        if (again) { pushText(reply.join("")); flushText(); emit("model.completed"); }
+        reply = [];
       }
     },
     turn(usage?: ModelUsage, costUsd?: number): void {
@@ -312,10 +318,12 @@ export function createEventStream(write: (line: string) => void, options: { appr
       ensureStarted(); close();
       // No second answer took its place: the first one is the text of this run again.
       if (status !== "completed" && rejectedAnswer !== undefined) { emit("model.retracted"); pushText(rejectedAnswer); flushText(); emit("model.completed"); } else if (status === "failed" && heldBack !== "" && !heldAfterCut) { pushText(heldBack); flushText(); } // broke off: no model.completed
-      emit("run.finished", { status, ...(status === "completed" && outputTruncation !== undefined ? { outputTruncation } : {}), ...(output !== undefined ? { output: screen(output) } : {}), ...(error !== undefined ? { error: screen(error) } : {}), ...(structuredOutput !== undefined ? { structured_output: screen(structuredOutput) } : {}) }, undefined, writeFinal);
+      emit("run.finished", { status, ...(status === "completed" && outputTruncation !== undefined ? { outputTruncation } : {}), ...(output !== undefined ? { output: screen(output) } : {}), ...(error !== undefined ? { error: screen(error) } : {}), ...(noProgress !== undefined ? { noProgress: screen(noProgress) } : {}), ...(structuredOutput !== undefined ? { structured_output: screen(structuredOutput) } : {}) }, undefined, writeFinal);
       finished = true;
     },
     close,
+    /** Why the turn was stopped before it finished, for `run.finished`: the same field as in the `--json` record. */
+    notFinished({ message, repeatedCall }: RunNoProgress): void { noProgress = { message, ...(repeatedCall !== undefined ? { repeatedCall: { ...repeatedCall } } : {}) }; },
     /**
      * An answer the runtime may still send back: not printed. When the run fails while it comes, `finish` prints the
      * last part that came. A whole draft is dropped here, because a check may have refused it.

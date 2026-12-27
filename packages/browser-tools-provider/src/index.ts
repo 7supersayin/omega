@@ -6090,7 +6090,7 @@ export class OmegaPlaywrightBrowserToolsProvider {
       this.launchedBrowser = this.browser;
     } catch (error) {
       await this.closeOriginPolicyProxy();
-      throw error;
+      throw withoutLaunchLog(error, this.engine);
     }
     this.connectedOverCdp = false;
     const browser = this.browser;
@@ -6397,7 +6397,7 @@ export class OmegaPlaywrightBrowserToolsProvider {
       if (fieldState === "action") throw new Error(OMEGA_BROWSER_SECRET_FIELD_ACTION_ERROR);
       if (fieldState !== "ok") throw new Error(OMEGA_BROWSER_SECRET_FIELD_KIND_ERROR);
       // A page the content screen holds (on this page or in any of its frames) is asked about before the value is resolved.
-      const findingOf = async (): Promise<Finding | undefined> => consequentialFinding(await consequentialFactsOf(bound), "form-field");
+      const findingOf = async (): Promise<Finding | undefined> => consequentialFinding(this, await consequentialFactsOf(bound), "form-field");
       const reasonOf = async (): Promise<string | undefined> => (await findingOf())?.reason;
       const approvedFinding = await findingOf();
       const approvedReason = approvedFinding?.reason;
@@ -10091,7 +10091,7 @@ import {
 } from "./consequential-action.js";
 export { BROWSER_CONSEQUENTIAL_WORDS, consequentialReason, type BrowserConsequentialKind, type BrowserConsequentialMode, type BrowserConsequentialRequest, type BrowserTargetFacts, type OmegaBrowserConsequentialOptions } from "./consequential-action.js";
 
-const consequentialSettings = new WeakMap<object, { readonly confirm: ((request: BrowserConsequentialRequest) => boolean | Promise<boolean>) | undefined; readonly on: boolean }>();
+const consequentialSettings = new WeakMap<object, { readonly confirm: ((request: BrowserConsequentialRequest) => boolean | Promise<boolean>) | undefined; readonly on: boolean }>(); const stepRules = new WeakMap<object, () => StepRule | undefined>();
 
 /**
  * Reads the options once, at construction, from the options object itself (an inherited property is not an
@@ -10113,11 +10113,11 @@ type Finding = { readonly reason: string; readonly kinds: readonly BrowserConseq
 /** The mode may depend on the facts (what a key activates); `undefined` means the call is not consequential. */
 type ConsequentialModeOf = BrowserConsequentialMode | ((facts: BrowserTargetFacts) => BrowserConsequentialMode | undefined);
 
-function consequentialFinding(read: ConsequentialRead, mode: ConsequentialModeOf): Finding | undefined {
+function consequentialFinding(provider: object, read: ConsequentialRead, mode: ConsequentialModeOf): Finding | undefined {
   if (read === undefined) return undefined;
   if (read === "unchecked") return { reason: BROWSER_TARGET_UNCHECKED_REASON, kinds: ["unchecked"] };
   const resolved = typeof mode === "function" ? mode(read) : mode;
-  return resolved === undefined ? undefined : consequentialReason(read, resolved);
+  return resolved === undefined ? undefined : consequentialReason(read, resolved) ?? foundByRule(provider, read, resolved);
 }
 
 /** Puts one question to the host's approver; refuses when there is no approver or it does not answer `true`. */
@@ -10150,10 +10150,10 @@ async function requireConsequentialApproval(
 ): Promise<void> {
   const settings = consequentialSettings.get(provider);
   if (settings === undefined || !settings.on) return;
-  const found = consequentialFinding(await read(), mode);
+  const found = consequentialFinding(provider, await read(), mode);
   if (found === undefined) return;
   await askConsequential(provider, page, tool, found);
-  const again = consequentialFinding(await read(), mode);
+  const again = consequentialFinding(provider, await read(), mode);
   if (again?.reason !== found.reason) throw new Error(`${tool} was not done: the target changed while it was being approved; nothing was done.`);
 }
 
@@ -10202,7 +10202,7 @@ async function consequentialKey(provider: object, page: Page, key: string): Prom
     if (keyChordMovesFocus(key)) await requireConsequentialQuestion(provider, page, "browser_press_key");
     else await requireConsequentialApproval(provider, page, "browser_press_key", () => consequentialFactsOfFocus(page), (facts) => modeOfKeys(facts, enter, space));
   }
-  return key;
+  if (!enter && !space && stepRules.get(provider)?.() !== undefined) await requireConsequentialApproval(provider, page, "browser_press_key", async () => ((await consequentialFactsOfFocus(page)) === "unchecked" ? "unchecked" : undefined)); return key;
 }
 
 /** Asks the host about a call whose Enter or Space would follow a key that moves focus: every time, with the one fixed reason. */
@@ -10250,11 +10250,11 @@ async function consequentialTypeOn(provider: object, page: Page, target: Locator
     gate.approved.add(BROWSER_FOCUS_MOVES_REASON);
     return gate;
   }
-  const found = consequentialFinding(await consequentialFocusedTarget(target, timeout), (facts) => modeOfKeys(facts, sends.enter, sends.space));
+  const found = consequentialFinding(provider, await consequentialFocusedTarget(target, timeout), (facts) => modeOfKeys(facts, sends.enter, sends.space));
   if (found === undefined) return gate;
   await askConsequential(provider, page, "browser_type", found);
   gate.approved.add(found.reason);
-  const again = consequentialFinding(await consequentialFocusedTarget(target, timeout), (facts) => modeOfKeys(facts, sends.enter, sends.space));
+  const again = consequentialFinding(provider, await consequentialFocusedTarget(target, timeout), (facts) => modeOfKeys(facts, sends.enter, sends.space));
   if (again?.reason !== found.reason) throw new Error("browser_type was not done: the target changed while it was being approved; nothing was done.");
   return gate;
 }
@@ -10278,13 +10278,13 @@ async function consequentialTypeAgain(gate: TypeGate, keys: { readonly enter: bo
     if (seen !== "unchecked" && seen.kind !== "facts") throw moved();
     return seen === "unchecked" ? "unchecked" : seen.facts;
   };
-  const found = consequentialFinding(await readFocus(), (facts) => modeOfKeys(facts, keys.enter, keys.space));
+  const found = consequentialFinding(gate.provider, await readFocus(), (facts) => modeOfKeys(facts, keys.enter, keys.space));
   if (found === undefined || gate.approved.has(found.reason)) return;
   await askConsequential(gate.provider, gate.page, "browser_type", found);
   gate.approved.add(found.reason);
   // The host's decision can take seconds: read focus again after it, so a page that moved focus while the
   // person was deciding does not get the key.
-  const again = consequentialFinding(await readFocus(), (facts) => modeOfKeys(facts, keys.enter, keys.space));
+  const again = consequentialFinding(gate.provider, await readFocus(), (facts) => modeOfKeys(facts, keys.enter, keys.space));
   if (again?.reason !== found.reason) throw moved();
 }
 
@@ -10349,14 +10349,14 @@ async function requireConsequentialFill(
       continue;
     }
     judged.add(index);
-    add(consequentialFinding(await consequentialFactsOf(target), "form-field"));
+    add(consequentialFinding(provider, await consequentialFactsOf(target), "form-field"));
   }
   if (input.submit !== undefined) {
     try {
       const resolved = (resolve as (target: unknown, label: string) => never)(input.submit, "browser_fill_form submit");
       const { locator: submit, description } = locatorFromClickInput(page, resolved);
       await assertClickTargetMatches(submit, description, (resolved as { ref?: string }).ref, "browser_fill_form submit");
-      add(consequentialFinding(await consequentialFactsOf(submit), "control"));
+      add(consequentialFinding(provider, await consequentialFactsOf(submit), "control"));
     } catch {
       // Not there now: checked right before its click.
     }
@@ -10378,20 +10378,20 @@ async function requireConsequentialFill(
 async function requireConsequentialLateField(provider: object, page: Page, field: Locator, approved: ApprovedFill): Promise<void> {
   const settings = consequentialSettings.get(provider);
   if (settings === undefined || !settings.on) return;
-  const found = consequentialFinding(await consequentialFactsOf(field), "form-field");
+  const found = consequentialFinding(provider, await consequentialFactsOf(field), "form-field");
   if (found === undefined || found.reason.split("; ").every((part) => approved.parts.has(part))) return;
   await askConsequential(provider, page, "browser_fill_form", found);
-  const again = consequentialFinding(await consequentialFactsOf(field), "form-field");
+  const again = consequentialFinding(provider, await consequentialFactsOf(field), "form-field");
   if (again?.reason !== found.reason) throw new Error("the target changed while it was being approved");
   for (const part of found.reason.split("; ")) approved.parts.add(part);
 }
 async function requireConsequentialSubmit(provider: object, page: Page, submit: Locator, approved: ApprovedFill): Promise<void> {
   const settings = consequentialSettings.get(provider);
   if (settings === undefined || !settings.on) return;
-  const found = consequentialFinding(await consequentialFactsOf(submit), "control");
+  const found = consequentialFinding(provider, await consequentialFactsOf(submit), "control");
   if (found === undefined || found.reason.split("; ").every((part) => approved.parts.has(part))) return;
   await askConsequential(provider, page, "browser_fill_form", found);
-  const again = consequentialFinding(await consequentialFactsOf(submit), "control");
+  const again = consequentialFinding(provider, await consequentialFactsOf(submit), "control");
   if (again?.reason !== found.reason) throw new Error("browser_fill_form was not done: the target changed while it was being approved; nothing was done.");
 }
 
@@ -11079,6 +11079,7 @@ export function browserToolsReadiness(options: BrowserToolsReadinessOptions = {}
 }
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
+import { withoutLaunchLog } from "./browser-launch-failure.js";
 import { playwrightAsPublished } from "./playwright-as-published.js";
 import { playwrightChromiumInstalled, playwrightChromiumProgram } from "./playwright-chromium-installed.js";
 
@@ -11089,4 +11090,23 @@ Object.defineProperty(OmegaPlaywrightBrowserToolsProvider.prototype, Symbol.for(
     if (this["allowedOrigins"] === undefined) throw new Error("The page is handed out only with allowedOrigins.");
     return await this["getPage"]();
   }
+});
+
+/**
+ * A rule of the chat's own for the step that runs now, beside the built-in one: why this target is asked about too, or
+ * `undefined`. `mode` is what the step does with it. There is none while a person was asked about the step itself. With a
+ * rule a key whose focus cannot be read, such as one in a frame, is asked about whatever key it is.
+ */
+type StepRule = (facts: BrowserTargetFacts, mode: BrowserConsequentialMode) => string | undefined;
+
+function foundByRule(provider: object, facts: BrowserTargetFacts, mode: BrowserConsequentialMode): Finding | undefined {
+  const reason = mode === "form-field" ? undefined : stepRules.get(provider)?.()?.(facts, mode);
+  return reason === undefined ? undefined : { reason, kinds: ["name"] };
+}
+
+// The chat hands its rule in here: no name of the public API.
+Object.defineProperty(OmegaPlaywrightBrowserToolsProvider.prototype, Symbol.for("omega.browser-tools.step-rule"), {
+  value(this: object, rule: () => StepRule | undefined): void {
+    stepRules.set(this, rule);
+  },
 });

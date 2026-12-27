@@ -458,7 +458,7 @@ export function vendorEnvApiKey(
 
 /** Normalize an Anthropic base URL so `AnthropicMessagesProvider` appends `/v1/messages` without double `/v1`. */
 export function normalizeAnthropicBaseUrl(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/u, "");
+  const trimmed = withoutTrailingSlashes(raw.trim());
   return trimmed.replace(/\/v1(?:\/messages)?$/iu, "");
 }
 
@@ -506,3 +506,7 @@ export function vendorAtAddress(address: string | undefined): ConnectVendor | "g
   const host = new URL(url).hostname.toLowerCase().replace(/\.+$/u, "");
   return VENDOR_HOSTS.find(([own]) => host === own || host.endsWith(`.${own}`))?.[1];
 }
+
+// Imported last (hoisted) so the lines above keep their numbers (docs cite them). edge-runs.ts imports nothing, so the
+// startup paths that reach this file (chat/help-text.ts, chat/tui/fast-boot.tsx) still load no @omega/core.
+import { withoutTrailingSlashes } from "../edge-runs.js";

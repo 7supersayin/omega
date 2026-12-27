@@ -231,6 +231,30 @@ describe("live controller — edit approval card (F4)", () => {
     expect(seen.some((content) => content.includes("write a test first"))).toBe(cause === "words");
   }, 30_000);
 
+  it("a page that the person declined says its whole address with its end", async () => {
+    ws = await mkdtemp(path.join(tmpdir(), "omega-approval-card-"));
+    execFileSync("git", ["-C", ws, "init", "--quiet"], { stdio: "ignore" });
+    const url = `https://shop.example/${"part/".repeat(12)}one`;
+    const approvals: TuiApprovalRequest[] = [];
+    const status: Partial<TuiStatus>[] = [];
+    const tools: TuiTool[] = [];
+    const live = createLiveTuiController({
+      io: { provider: new EditOnceProvider({ name: "web_fetch", arguments: { url } }), memory: new InMemoryMemoryStore(), workspace: ws },
+      args: ["--model", "fixture", "--max-retries", "0", "--no-society-auto"],
+      workspaceRoot: ws
+    });
+    controller = live;
+    await live.start(handlers(approvals, status, (request) => live.resolveApproval(request.id, "deny"), tools));
+    live.setWorkflowMode?.("direct");
+    live.submit("read the page about the parts");
+    await vi.waitFor(() => expect(status.some((frame) => frame.busy === false && frame.settledTurn === true)).toBe(true), { timeout: 20_000 });
+    expect(approvals).toHaveLength(1);
+    const pages = tools.filter(({ name }) => name === "web_fetch");
+    expect(pages.map(({ state }) => state)).not.toContain("running");
+    expect(pages.at(-1)).toMatchObject({ state: "failed", whole: url });
+    expect(pages.at(-1)?.detail).not.toBe(url);
+  }, 30_000);
+
   // Review finding — a file_write card looked like the edit card (same kind, same diff) but offered
   // session and always on the label `write <path>`; "always" saved a durable rule for that text, which
   // can only ever match a terminal_exec command line. Both edit-style cards offer the same three answers:

@@ -6,13 +6,15 @@ import { asksOwnServer } from "./config.js";
 import { rememberInsteadOfDefault } from "./default-model-notice.js";
 import { type AccessChoice, accountName, makerName } from "./ended-access.js";
 import {
+  costBeside,
   isPriceUnknown,
   otherModels,
   type UnnamedDefault,
   unnamedDefaultOf,
 } from "./other-models.js";
-import { type AskedModel, refusedModelAdvice } from "./refused-model-advice.js";
+import { allowedDefault, type AskedModel, refusedModelAdvice } from "./refused-model-advice.js";
 import { rulesRefusedErrorIn } from "./rules-in-use.js";
+import { safeTuiDetailText } from "./tui/error-safety.js";
 import { signedOutErrorIn } from "./tui/signed-out.js";
 
 /** A provider refused its default model, which nobody named: what a person is told, and the models they can go on with. */
@@ -22,6 +24,8 @@ export interface RefusedDefault {
   /** The same in a few words, for the status line. */
   readonly short: string;
   readonly choices: readonly AccessChoice[];
+  /** The question above the choices; empty when `sentence`, which stands right above them, says enough. */
+  readonly title?: string;
 }
 
 /** The way on for one chat after its default model was refused. */
@@ -104,6 +108,45 @@ export function createDefaultModelWayOut(): DefaultModelWayOut {
       rememberInsteadOfDefault(vendor, standard, asked.model, asked.env);
       return `New chats with ${makerName(vendor)} start on ${asked.model} from now on. To choose another: /model`;
     },
+  };
+}
+
+/**
+ * The question after the provider has ended the model of the chat: Omega's default there, or the list of models. Undefined
+ * for every other failure, and where there is no default to name. `isAccount`: signed in with an account, which has a default
+ * of its own. It is told the same about the price as a key: some of them bill by use, and a dearer model uses up a plan sooner.
+ */
+export function endedModelQuestion(
+  error: unknown,
+  asked: AskedModel,
+  isAccount: boolean,
+): RefusedDefault | undefined {
+  if (signedOutErrorIn(error) !== undefined || rulesRefusedErrorIn(error) !== undefined)
+    return undefined;
+  const reply = error instanceof Error ? error.message : String(error);
+  const advice = refusedModelAdvice(reply, asked);
+  const vendor = advice?.ended;
+  if (vendor === undefined) return undefined;
+  const ended = asked.model.trim();
+  const model = isAccount ? allowedDefault(vendor, "oauth", asked.env) : advice?.next?.model;
+  if (model === undefined || model === ended) return undefined;
+  const cost = costBeside(vendor, model, ended);
+  const maker = makerName(vendor);
+  return {
+    vendor,
+    sentence: `${maker} has ended ${safeTuiDetailText(ended, 120)}.`,
+    short: `${maker} ended the model`,
+    title: "",
+    choices: [
+      {
+        kind: "go-on",
+        label: `Go on with ${model}${cost}`,
+        vendor,
+        model,
+        insteadOfEnded: cost === "" ? "no dearer" : "may be dearer",
+      },
+      { kind: "choose-model", label: "Choose another model" },
+    ],
   };
 }
 

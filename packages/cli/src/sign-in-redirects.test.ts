@@ -116,7 +116,7 @@ const REQUESTS: readonly (readonly [string, (origin: string) => Promise<unknown>
     (url) => pollGatewayDeviceAuth({ gatewayUrl: url, deviceCode: SECRET }),
   ],
   ["the gateway's key", (url) => fetchGatewayWhoami({ gatewayUrl: url, accessToken: SECRET })],
-  ["the gateway's credits", (url) => fetchGatewayCredits({ gatewayUrl: url, accessToken: SECRET })],
+  ["the gateway's credits", (url) => fetchGatewayCredits({ gatewayUrl: url, accessToken: SECRET, env: {} })],
   [
     "the exchange of a GitHub token for Copilot",
     (url) =>

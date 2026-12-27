@@ -314,7 +314,7 @@ export class StudioConnection {
     let gone: StudioClient | undefined;
     const client = () => this.changes !== people ? gone ??= this.nobodysClient() : this.personsClient ?? this.client;
     const own: Readonly<Record<string, unknown>> = {
-      call: <T,>(request: (api: StudioClient) => Promise<T>) => this.callFor(people, client, request),
+      call: <T,>(request: (api: StudioClient) => Promise<T>, signal?: AbortSignal) => this.callFor(people, client, request, signal),
       fetchText: (path: string, signal?: AbortSignal) => this.fetchText(path, signal, (request) => this.callFor(people, client, request)),
       requestJson: async (path: string, init?: RequestInit) => {
         if (this.asking !== undefined) await this.answered();
@@ -351,10 +351,13 @@ export class StudioConnection {
   }
 
   /** `call` for one person's views: what they asked before somebody else signed in is answered to nobody. */
-  private async callFor<T>(people: number, client: () => StudioClient, request: (api: StudioClient) => Promise<T>): Promise<T> {
+  private async callFor<T>(people: number, client: () => StudioClient, request: (api: StudioClient) => Promise<T>, signal?: AbortSignal): Promise<T> {
     if (this.asking !== undefined) await this.answered();
     try {
-      const answer = await this.call((current) => { const own = client(); return request(own === this.client ? current : own); });
+      const answer = await this.call((current) => {
+        const own = client();
+        return request(own === this.client ? current : signal === undefined ? own : this.makeClient(own, signal));
+      }, signal);
       if (this.changes !== people) throw new NotSentError(SOMEBODY_ELSE_SINCE, true);
       return answer;
     } catch (error) {
@@ -398,11 +401,14 @@ export class StudioConnection {
     asking?.end();
   }
 
-  /** Runs a request; when it fails in a way that concerns the connection, the gate is checked again. */
-  async call<T>(request: (client: StudioClient) => Promise<T>): Promise<T> {
-    try { return await request(this.client); }
+  /**
+   * Runs a request; when it fails in a way that concerns the connection, the gate is checked again. A read can be broken off
+   * with `signal`: its connection is free then, and that says nothing about the server.
+   */
+  async call<T>(request: (client: StudioClient) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    try { return await request(signal === undefined ? this.client : this.makeClient(this.client, signal)); }
     catch (error) {
-      this.report(error);
+      if (signal?.aborted !== true) this.report(error);
       throw error;
     }
   }
@@ -515,9 +521,13 @@ export class StudioConnection {
 
   private keyOf(client: StudioClient): string | undefined { return client === this.client ? this.key : this.acceptedFor.get(client)?.key; }
 
-  private makeClient(): StudioClient {
+  /** A client with the page's key. With `of` it is that client for one read, which `signal` breaks off: it sends as `of` does, for the same person. */
+  private makeClient(of?: StudioClient, signal?: AbortSignal): StudioClient {
     // The page's own client: the runs it starts are stamped as a person's Studio start, not an API client's (startedBy).
-    const client: StudioClient = new StudioClient({ baseUrl: this.baseUrl, token: this.key ?? "", fetch: (input, init) => this.sendAs(client, input, init), startedIn: "graph" });
+    const client: StudioClient = new StudioClient({
+      baseUrl: this.baseUrl, token: (of === undefined ? this.key : this.keyOf(of)) ?? "", startedIn: "graph",
+      fetch: (input, init) => this.sendAs(of ?? client, input, signal === undefined ? init : { ...init, signal })
+    });
     return client;
   }
 }

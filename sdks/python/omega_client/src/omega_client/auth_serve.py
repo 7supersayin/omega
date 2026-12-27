@@ -16,7 +16,7 @@ from .auth import Auth
 
 PROTOCOL = "omega-auth/1"
 DENIED = {"allow": False, "status": 403, "reason": "Access denied"}
-DECISION_KEYS = {"allow", "status", "reason", "metadata", "filter"}
+DECISION_KEYS = {"allow", "status", "reason", "metadata", "filter", "actsForUsers"}
 
 
 def _encode(message):
@@ -49,7 +49,9 @@ def _decision(value):
     if value["allow"]:
         if not all(_strings(value[key]) for key in ("metadata", "filter") if key in value):
             raise ValueError("metadata and filter must map str to str")
-        return {key: value[key] for key in ("allow", "metadata", "filter") if key in value}
+        if type(value.get("actsForUsers", True)) is not bool:
+            raise ValueError("actsForUsers must be a bool")
+        return {key: value[key] for key in ("allow", "metadata", "filter", "actsForUsers") if key in value}
     if not (type(value.get("status")) is int and value["status"] in (403, 404) and isinstance(value.get("reason"), str)):
         raise ValueError("a refusal needs status 403 or 404 and a str reason")
     return {"allow": False, "status": value["status"], "reason": value["reason"]}

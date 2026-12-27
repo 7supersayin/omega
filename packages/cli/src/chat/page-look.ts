@@ -13,6 +13,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { ownField } from "../own-fields.js";
+import { isOnAnotherComputer } from "./outside-folder-refusal.js";
 import { chatForbiddenPaths } from "./sandbox-policy.js";
 import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
 
@@ -28,6 +29,8 @@ export interface PageLook {
   readonly faults: readonly string[];
   /** What else was seen, and what this look cannot tell. */
   readonly seen: readonly string[];
+  /** What a reader sees on it, and where its links for mail and phone lead. */
+  readonly words?: string;
 }
 
 export interface PageLookOptions {
@@ -43,6 +46,8 @@ export const NO_BROWSER =
   "there is no browser on this computer that Omega can use. An installed Google Chrome, Chromium or Edge is enough";
 export const NO_SANDBOX =
   "the browser's own sandbox does not start here, and without it Omega does not open a page";
+/** Parts of the system that the browser needs are missing, as on a small Linux. What is missing stands behind it. */
+export const NOT_STARTED = "the browser that Omega uses here does not start";
 const CHROME_HELPS = "An installed Google Chrome usually helps, Omega uses it then";
 export const AS_ROOT =
   "Omega runs as root here, where a browser has no sandbox of its own, and without it Omega does not open a page. Started by an ordinary user it does";
@@ -164,13 +169,17 @@ export async function lookAtPage(
   options: PageLookOptions = {},
 ): Promise<PageLook> {
   const look = await lookWith(undefined, root, page, options);
-  if (look.why !== NO_SANDBOX) return look;
-  // Ubuntu lets the Chrome of its maker start its sandbox, and not the Chromium that Playwright brings.
+  const hasNotStarted = look.why?.startsWith(NOT_STARTED) === true;
+  if (look.why !== NO_SANDBOX && !hasNotStarted) return look;
+  // Ubuntu lets the Chrome of its maker start its sandbox, and not the Chromium that Playwright brings. It also brings what it needs.
   const { resolveChromiumExecutablePath } = await import("@omega/browser-tools-provider");
   const installed = resolveChromiumExecutablePath({ bundledPath: "" });
   return installed === undefined
-    ? { ...look, why: `${NO_SANDBOX}. ${CHROME_HELPS}` }
-    : await lookWith(installed, root, page, options);
+    ? { ...look, why: hasNotStarted ? look.why! : `${NO_SANDBOX}. ${CHROME_HELPS}` }
+    : await lookWith(installed, root, page, options).then((second) =>
+        // When neither starts, the first says what is missing.
+        hasNotStarted && second.why?.startsWith(NOT_STARTED) === true ? look : second,
+      );
 }
 
 async function lookWith(
@@ -239,6 +248,8 @@ async function lookWith(
     if (error instanceof DoesNotAnswer) found.doesNotAnswer();
     else if (/sandboxing failed|no usable sandbox/iu.test(String(error)) && !found.wasSeen)
       return notOpened(NO_SANDBOX);
+    else if (/\bbrowserType\.launch\b/u.test(String(error)) && !found.wasSeen)
+      return notOpened(`${NOT_STARTED}: ${missingPart(error)}`);
     else if (found.wasSeen) found.notFinished();
     else return notOpened(`it could not be opened here: ${short(error, 160)}`);
   } finally {
@@ -255,8 +266,17 @@ async function lookWith(
     judged: found.hasAll(),
     faults: found.faults(),
     seen: found.seen(),
+    words: String(found.words).slice(0, WORDS_AT_MOST),
   };
 }
+
+const WORDS_AT_MOST = 100_000;
+/** The words of the page, and the addresses behind its links for mail and phone. */
+const WORDS = `(() => {
+  const links = [...document.querySelectorAll('a[href^="mailto:" i], a[href^="tel:" i]')].slice(0, 100);
+  const behind = links.map((link) => link.getAttribute("href").replace(/^[a-z]+:|[?].*$/giu, ""));
+  return [(document.body?.innerText ?? "").slice(0, ${WORDS_AT_MOST}), ...behind].join("\\n");
+})()`;
 
 async function look(
   tab: Tab,
@@ -277,6 +297,7 @@ async function look(
     if (!found.isEmpty) break;
   }
   found.wasSeen = true;
+  found.words = await answers(tab.evaluate<string>(WORDS));
   if (!found.isWhole() || !takesMoves(served.texts())) return;
   const changes = async (one: Played, other: Played): Promise<Difference[]> => [
     await difference(judge, one.halfway, other.halfway),
@@ -437,6 +458,7 @@ class Findings {
   isEmpty = false;
   noKeyMoves = false;
   pressed = "";
+  words = "";
   /** Each error, and whether it is a script that the browser could not read at all. */
   private readonly errors = new Map<string, boolean>();
   private readonly code = new Set<string>();
@@ -722,6 +744,15 @@ function nameAsked(url: string): string | undefined {
   }
 }
 
+/** Whether `file` lies on another computer than `root`, also by a link. Asked before each look at a name from a call or the project. */
+export function isAway(root: string, file: string): boolean {
+  try {
+    return isOnAnotherComputer(file, [root]);
+  } catch {
+    return true; // a folder on the way that this person may not read
+  }
+}
+
 /**
  * A file below `root` that a browser shows, with its real path; none that the chat's own tools may not read. A link counts as
  * the file it leads to.
@@ -731,7 +762,7 @@ export function fileOf(root: string, name: string): string | undefined {
     below !== "" &&
     !path.isAbsolute(below) &&
     !below.split(/[\\/]/u).some((part) => part.startsWith("."));
-  if (!isOpen(name)) return undefined;
+  if (!isOpen(name) || isAway(root, path.join(root, name))) return undefined;
   try {
     const real = realpathSync(root);
     const file = realpathSync(path.join(root, name));
@@ -774,6 +805,12 @@ function errorOf(thrown: Thrown): string {
 /** Words of the page itself. A model must not take them for Omega's, so no quotation mark in them ends the quote. */
 const quoted = (value: unknown, most: number): string =>
   `“${short(value, most).replaceAll(/[“”]/gu, '"')}”`;
+
+/** The library that a browser did not find, or the first line of what it said. */
+function missingPart(error: unknown): string {
+  const library = /error while loading shared libraries: ([\w.+-]{1,80})/u.exec(String(error))?.[1];
+  return library === undefined ? short(error, 160) : `${library} is missing`;
+}
 
 function short(value: unknown, most: number): string {
   const text = String(value instanceof Error ? value.message.split("\n")[0] : value);

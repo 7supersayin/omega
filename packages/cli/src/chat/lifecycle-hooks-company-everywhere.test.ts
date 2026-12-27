@@ -297,7 +297,9 @@ describe("what Omega does not know of the company's hooks", () => {
   it("one that ends with an error of its own has looked at the step", async () => {
     company({ hooks: { PreToolUse: [js("process.exit(1)")] } });
     await beforeStep();
-    expect(said).toEqual([]);
+    expect(said).toEqual([
+      "A check that your company set failed (PreToolUse, exit code 1). The chat went on without it.",
+    ]);
   });
 });
 

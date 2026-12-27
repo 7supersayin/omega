@@ -171,7 +171,7 @@ it.each([
   [
     "git stash && git switch other",
     "one at a time",
-    /^Omega did not run it: git stash runs only .+ Omega can run its commands one after the other\.$/u,
+    /^Omega did not run it: git stash has to run by itself here, and this line does more\. Omega can run its commands one after the other\.$/u,
   ],
   [
     "env git clean -fd",
@@ -284,4 +284,17 @@ it("leaves a refusal alone that the person cannot get round, and says for that o
   expect(card).toMatch(/^Tool shell was blocked by the sandbox/u);
   expect(card).not.toContain("connection");
   expect(whyToolDidNotRun(card)).toBe("not allowed here");
+});
+
+it("says for a command of the administrator that it can be typed, and where", () => {
+  const card = formatTuiToolNotRun("shell", "Sandbox command is denied by policy: sudo")!;
+  expect(whyToolDidNotRun(card)).toBe("type it yourself");
+  expect(outsideFolderSentence(card)).toBe(
+    "Omega did not run it: it never runs a command as administrator. You can type it in a terminal of your own.",
+  );
+  // A program with such a name, or one that an organisation forbids, is not that.
+  for (const other of ["sudoku", "curl"])
+    expect(
+      whyToolDidNotRun(formatTuiToolNotRun("shell", `Sandbox command is denied by policy: ${other}`)!),
+    ).toBe("not allowed here");
 });

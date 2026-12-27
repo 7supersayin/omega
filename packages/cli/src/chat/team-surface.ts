@@ -273,15 +273,16 @@ async function runDelegateCommand(input: TeamSlashCommandInput, line: string): P
     writeOut(input.io, `\n  \u2192 delegating to ${descriptor.name}; carrying ${carried.length} turn(s) of context\u2026\n`);
   }
   const delegated = await input.runSubAgent(sub.spec, parsed.task, carried);
-  const resultText = contentToText(delegated.content);
+  const resultText = answerOf(delegated);
   const history = input.getHistory();
   (input.appendHistory ?? ((...messages: Message[]) => history.push(...messages)))(
     withChatTurnAuthor({ role: "user", content: `[delegated to ${descriptor.id}] ${parsed.task}` }, input.userId),
     { role: "assistant", content: resultText }
   );
   await input.persistTranscript(history);
+  const success = delegateSuccessReceipt(descriptor, parsed.task, carried.length, input.getModel(), resultText);
   writeOut(input.io, parsed.json
-    ? formatDelegateReceipt(delegateSuccessReceipt(descriptor, parsed.task, carried.length, input.getModel(), resultText))
+    ? formatDelegateReceipt(delegated.noProgress === undefined ? success : { ...success, ok: false, status: "stopped", result: contentToText(delegated.content), reason: delegated.noProgress.message })
     : formatDelegationCard(descriptor, parsed.task, carried.length, input.getModel(), resultText));
 }
 
@@ -1641,4 +1642,5 @@ function formatDelegateMissingArgumentError(
 }
 
 // ---- (creation-time turn author): appended so no line above moves ----
+import { answerOf } from "./last-answer.js";
 import { withChatTurnAuthor } from "./session-controls.js";

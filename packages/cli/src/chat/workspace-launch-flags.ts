@@ -72,6 +72,25 @@ export function workspaceLaunchTransport(args: readonly string[]): WorkspaceTran
   return undefined;
 }
 
+/**
+ * Whether this launch attaches to a workspace server. Only then is the controller for one loaded, so an ordinary chat starts
+ * without it. Throws as {@link workspaceLaunchTransport} does.
+ */
+export function attachesToWorkspaceServer(
+  args: readonly string[],
+  env: Readonly<Record<string, string | undefined>>
+): boolean {
+  const transport = workspaceLaunchTransport(args);
+  if (transport === "local") return false;
+  return (
+    transport !== undefined ||
+    ["--workspace-server", "--workspace-server-url"].some((flag) => launchFlagValue(args, flag).value !== undefined) ||
+    ["--workspace-remote", "--managed-agent-tui"].some((flag) => args.includes(flag)) ||
+    (env.OMEGA_WORKSPACE_TUI_SERVER_URL ?? "").trim() !== "" ||
+    env.OMEGA_WORKSPACE_TUI === "1"
+  );
+}
+
 /** The mode the launch names, or `undefined` when it names none. Throws on any other value. */
 export function workspaceLaunchMode(args: readonly string[]): WorkspaceMode | undefined {
   const problems = workspaceLaunchFlagProblems(args);

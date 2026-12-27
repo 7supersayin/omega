@@ -6,6 +6,7 @@ import {
   verifiablyDeleteMemories,
   verifiablyDeleteMemory,
 } from "@omega/core";
+import { isDreamSummary, summariesFirst } from "../dream-summaries.js";
 import { playbooksFirst, playbooksMadeOf } from "../playbooks-of-users.js";
 import type { SocietyBrain } from "../society/brain.js";
 import { hasRecalledBlock, ownWords } from "./recalled-facts.js";
@@ -16,7 +17,7 @@ export interface NotErased {
 }
 
 export interface ErasedRecords {
-  /** What is gone, each playbook before the task it was made of. */
+  /** What is gone, each playbook before the task it was made of, and each summary of a dream before its memories. */
   readonly gone: readonly {
     readonly record: MemoryRecord;
     readonly proofSha256: string;
@@ -54,7 +55,7 @@ export async function eraseRecords(
     { id }: MemoryRecord,
   ): boolean => done.some(({ record }) => record.id === id);
   const isDone = (record: MemoryRecord): boolean => isIn(gone, record) || isIn(failed, record);
-  const list = playbooksFirst(records);
+  const list = summariesFirst(playbooksFirst(records));
   for (const first of list) {
     if (isDone(first)) continue;
     if (Date.now() >= until) break;
@@ -111,6 +112,15 @@ export async function eraseRecords(
     }
   }
   return { gone, failed, notYet: list.filter((record) => !isDone(record)) };
+}
+
+/** How many summaries that dreams had made are gone: those among the records, and those that went with one without being named. */
+export function summariesGone(gone: ErasedRecords["gone"]): number {
+  return gone.reduce(
+    (sum, { record, receipt }) =>
+      sum + (isDreamSummary(record) ? 1 : 0) + (receipt?.summariesErased ?? 0),
+    0,
+  );
 }
 
 /**

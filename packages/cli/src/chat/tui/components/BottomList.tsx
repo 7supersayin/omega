@@ -1,11 +1,13 @@
-import { Box, Text, useInput } from "ink";
+import { Text, useInput } from "ink";
 import { useEffect, useRef, useState } from "react";
 import type { DiffRow } from "../diff-rows.js";
+import { rolesOf } from "../theme.js";
 import type { WithTheme } from "../types.js";
 import { cutToCells } from "../../cell-width.js";
 import { createPasteDecoder, PASTE_FLUSH_MS, type TerminalInputEvent } from "../terminal-input.js";
-import { CHOICE_HINT, ChoiceHint, markOf } from "./choice-hint.js";
+import { ChoiceHint } from "./choice-hint.js";
 import { DiffLines } from "./DiffView.js";
+import { airRows, insideFrame, ListFrame, ListRow } from "./ListFrame.js";
 import { usePaintAtOnce } from "./use-shown-ms.js";
 
 export interface BottomChoice {
@@ -32,11 +34,14 @@ export interface BottomListProps extends WithTheme {
 
 /** Rows of a list that the rest of the screen leaves it at least. */
 const LEAST_ROWS = 3;
-/** The title, the empty row, the hint, the two rows at the bottom, and one row of the chat. */
-export const OTHER_ROWS = 8;
+/** The empty row above, the head, the hint, the frame or the edges, the rows at the bottom, one row of the chat, and the empty rows inside. */
+export const otherRows = (rows: number): number => {
+  const air = airRows(rows);
+  return air === 0 ? 7 : 9 + air;
+};
 
 /** How long a paste may pause before what is there goes to the message: as long as the box waits for the rest of one (ms). */
-export const PASTE_PAUSE_MS = PASTE_FLUSH_MS + 1_000;
+const PASTE_PAUSE_MS = PASTE_FLUSH_MS + 1_000;
 
 export interface ListPaste {
   readonly isOpen: () => boolean;
@@ -123,32 +128,41 @@ export function BottomList({
       paste.push(input);
   });
   usePaintAtOnce(`${title}\n${at}\n${choices.map(({ text }) => text).join("\n")}`);
-  const room = Math.max(LEAST_ROWS, rows - OTHER_ROWS - facts.length - lines.length);
+  const room = Math.max(LEAST_ROWS, rows - otherRows(rows) - facts.length - lines.length);
   const from = Math.min(Math.max(0, at - room + 1), Math.max(0, choices.length - room));
-  const width = Math.max(8, columns - 4);
+  // Beside running work the window can have fewer rows than lines: then the head says that there are more.
+  const note = choices.length > room ? `${from + 1} to ${from + room} of ${choices.length}` : undefined;
+  const width = insideFrame(columns);
   const fit = (text: string): string => cutToCells(text, width);
   return (
-    <Box flexDirection="column" paddingLeft={2} marginTop={1}>
-      <Text bold>{fit(title)}</Text>
-      {facts.map((fact) => (
-        <Text key={fact} color={theme.muted}>
-          {fit(fact)}
-        </Text>
+    <ListFrame
+      theme={theme}
+      title={fit(title)}
+      note={note}
+      columns={columns}
+      rows={rows}
+      head={
+        facts.length + lines.length === 0 ? null : (
+          <>
+            {facts.map((fact) => (
+              <Text key={fact} color={rolesOf(theme).muted}>
+                {fit(fact)}
+              </Text>
+            ))}
+            <DiffLines theme={theme} rows={lines} width={width} indent={0} />
+          </>
+        )
+      }
+      foot={<ChoiceHint theme={theme} />}
+    >
+      {choices.slice(from, from + room).map(({ id, text }, index) => (
+        <ListRow
+          key={id}
+          theme={theme}
+          isMarked={from + index === at}
+          words={cutToCells(text, width)}
+        />
       ))}
-      <DiffLines theme={theme} rows={lines} indent={0} />
-      {choices.slice(from, from + room).map(({ id, text }, index) => {
-        const isMarked = from + index === at;
-        return (
-          <Text
-            key={id}
-            {...(isMarked ? { color: theme.accent, bold: true } : { color: theme.text })}
-          >
-            {`${markOf(isMarked)}${fit(text)}`}
-          </Text>
-        );
-      })}
-      <Text> </Text>
-      <ChoiceHint theme={theme} text={CHOICE_HINT} />
-    </Box>
+    </ListFrame>
   );
 }

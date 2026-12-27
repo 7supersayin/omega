@@ -3,6 +3,7 @@ import { ownField } from "../own-fields.js";
 import type { AllowedFamily } from "./yes-kinds.js";
 import { placeIn } from "./looking-commands.js";
 import { CardFacts } from "./card-facts.js";
+import type { CardSources } from "./own-tool-cards.js";
 import { OutsideFiles } from "./outside-files.js";
 
 /**
@@ -66,6 +67,18 @@ export function commandAnswerKey(
     .join(" ");
 }
 
+/** After so many pages of one message the person has another look. */
+const MADE_UP_FOR_ONE_MESSAGE = 20;
+/** And after so many of one site: what Omega cannot see in an address goes in many small parts, or not at all. */
+const MADE_UP_OF_ONE_SITE = 3;
+
+/** An answer for one call of several on a card. */
+interface AnswerOfFile {
+  /** What the call was then, and what held. */
+  readonly key: string;
+  readonly isYes: boolean;
+}
+
 /** A no of the person: how often it was given, and at which of their messages the last time. */
 interface SaidNo {
   readonly label: string;
@@ -86,11 +99,15 @@ export class SessionToolApprovals {
   #edits = new Map<string, Standing>();
   /** Searches and pages: for the whole chat, or until the message after the one with this number. */
   #pages: { readonly standing: Standing; readonly message?: number }[] = [];
+  /** Pages that Omega makes up after it has read something of the person's: for the message with this number, and so many of them. */
+  #madeUp: { readonly standing: Standing; readonly message: number; readonly sites: string[] } | undefined;
   /** What the person said no to. It is not asked again before their next message, and after a second no not in this chat. */
   #noes = new Map<string, SaidNo>();
   #message = 0;
   /** Calls that stood on the card of another call of the same reply, with what they were then. One yes, one run. */
   #together = new Map<string, string>();
+  /** The same for new files (several-new-files.ts), where a no counts for all of them too. */
+  #files = new Map<string, AnswerOfFile>();
   #facts = new CardFacts();
   #outside = new OutsideFiles();
   /** Other computers, by name: files there that a message names are read without a further question. */
@@ -105,14 +122,16 @@ export class SessionToolApprovals {
   #notKept = new Set<string>();
   /** Whether helpers may begin without a question. What they want to change or run is not part of it. */
   #helpers = { approved: false };
+  /** What the tools of this chat tell their cards. It has no answers, so it stays when they are taken back. */
+  sources: CardSources = {};
 
   /**
    * For the card of this call: the function its "session" answer runs. The answer is for what was true when the card
    * was made, and one that comes after `clear()` is not kept. `key` names the tool and its arguments.
    */
-  onCard(key: string, request: ToolApprovalRequest, trustedFolder: boolean, covers?: string): () => void {
+  onCard(key: string, request: ToolApprovalRequest, trustedFolder: boolean, covers?: string, tool?: string): () => void {
     const calls = this.#calls;
-    const call = { ...allowedCall(request, trustedFolder), ...(covers === undefined ? {} : { covers }) };
+    const call = { ...allowedCall(request, trustedFolder), ...(covers === undefined ? {} : { covers }), ...(tool === undefined ? {} : { tool }) };
     return () => void calls.set(key, call);
   }
 
@@ -197,7 +216,8 @@ export class SessionToolApprovals {
 
   /** The person chose no on a card. `keys` say what it was, `label` names it in a sentence. */
   noteNo(keys: readonly string[], label: string): void {
-    for (const key of keys) this.#noes.set(key, { label, times: (this.#noes.get(key)?.times ?? 0) + 1, message: this.#message });
+    // A line of git commands is its own kind, so the same key comes twice: that is one no.
+    for (const key of new Set(keys)) this.#noes.set(key, { label, times: (this.#noes.get(key)?.times ?? 0) + 1, message: this.#message });
     for (const { answer } of this.#families) if (label.includes(answer.name)) this.#notKept.add(answer.name);
     this.#changed();
   }
@@ -218,6 +238,7 @@ export class SessionToolApprovals {
   nextMessage(text: string): void {
     this.#message += 1;
     this.#together.clear();
+    this.#files.clear();
     this.#outside.nextMessage();
     this.#facts.noteTurn();
     this.#facts.noteTyped(text);
@@ -249,6 +270,32 @@ export class SessionToolApprovals {
     return !this.#facts.hasRead && this.#pages.some(({ standing, message }) => message === undefined && stillStands(standing, now));
   }
 
+  /** For the card of such a page: the answer holds until the person's next message, and never longer. */
+  madeUpOnCard(standing: Standing, sites: readonly string[]): () => void {
+    const message = this.#message;
+    return () => void (this.#madeUp = { standing, message, sites: [...sites] });
+  }
+
+  /** Whether pages of these sites are allowed now. */
+  allowsMadeUpForMessage(now: Standing, sites: readonly string[]): boolean {
+    const given = this.#madeUp;
+    return (
+      given !== undefined &&
+      given.message === this.#message &&
+      given.sites.length + sites.length <= MADE_UP_FOR_ONE_MESSAGE &&
+      sites.every(
+        (site) =>
+          [...given.sites, ...sites].filter((one) => one === site).length <= MADE_UP_OF_ONE_SITE,
+      ) &&
+      stillStands(given.standing, now)
+    );
+  }
+
+  /** Pages of these sites were opened on that answer. */
+  madeUpOpened(sites: readonly string[]): void {
+    this.#madeUp?.sites.push(...sites);
+  }
+
   /** Searches and pages are allowed for the whole chat. */
   get pagesForChat(): boolean {
     return this.#pages.some(({ message }) => message === undefined);
@@ -269,6 +316,18 @@ export class SessionToolApprovals {
     const given = this.#together.get(callId);
     this.#together.delete(callId);
     return given === key;
+  }
+
+  /** The person answered the card of several new files, on which the call `callId` stood. */
+  answerFile(callId: string, answer: AnswerOfFile): void {
+    this.#files.set(callId, answer);
+  }
+
+  /** What was said there about this call; it is used up here. */
+  takeAnswerOfFile(callId: string): AnswerOfFile | undefined {
+    const given = this.#files.get(callId);
+    this.#files.delete(callId);
+    return given;
   }
 
   /** Notes that the person allowed this line once; true when it was noted before. */
@@ -308,6 +367,7 @@ export class SessionToolApprovals {
   /** Searches and pages ask again. */
   endPages(): void {
     this.#pages.length = 0;
+    this.#madeUp = undefined;
   }
 
   /** Helpers ask again. In place: a card that is open now keeps its answer here. */
@@ -324,7 +384,7 @@ export class SessionToolApprovals {
       ...this.#outside.files.map((file) => `changes to the one file ${file}`),
       ...this.computers.map((name) => `reading files on ${name} that you name`),
       ...(this.pagesForChat ? ["searches and public pages"] : []),
-      ...(this.#helpers.approved ? ["helpers that work on a task"] : []),
+      ...(this.#helpers.approved ? ["agents that work on a message"] : []),
       ...new Set([...this.#calls.values()].map(({ tool, covers }) => `${tool} (${covers ?? "this exact tool call"})`)),
     ];
   }
@@ -360,7 +420,9 @@ export class SessionToolApprovals {
     this.#edits = new Map();
     this.#noes = new Map();
     this.#together = new Map();
+    this.#files = new Map();
     this.#pages = [];
+    this.#madeUp = undefined;
     this.#facts = new CardFacts();
     this.#outside = new OutsideFiles();
     this.#computers = new Set();
@@ -409,6 +471,7 @@ export class SessionToolApprovals {
 
   copy(): SessionToolApprovals {
     const copy = new SessionToolApprovals();
+    copy.sources = this.sources;
     copy.#calls = new Map(this.#calls);
     copy.#helpers = { ...this.#helpers };
     copy.#commands = new Map(this.#commands);

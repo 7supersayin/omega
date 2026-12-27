@@ -38,18 +38,18 @@ function status(overrides: Partial<TuiStatus> = {}): TuiStatus {
 }
 
 describe("StatusBar effort and fast tags", () => {
-  it("at 80 columns: model · effort · » fast on the second row", () => {
+  it("at 80 columns: model · effort · fast on the second row", () => {
     const frame = plain(
       render(<StatusBar theme={defaultTuiTheme} status={status()} columns={80} details />).lastFrame() ??
         "",
     );
     expect(frame.split("\n")).toHaveLength(2);
-    expect(frame).toContain("Opus 5.5 · max effort · » fast");
-    expect(frame).toContain("99% context left");
+    expect(frame).toContain("Opus 5.5 · effort max · fast");
+    expect(frame).toContain("99% of context left");
     for (const row of frame.split("\n")) expect(row.length).toBeLessThanOrEqual(80);
   });
 
-  it("stays quiet at the ordinary effort and with the fast tier off", () => {
+  it("names the ordinary effort too, and not that the fast tier is off", () => {
     const frame = plain(
       render(
         <StatusBar
@@ -64,7 +64,7 @@ describe("StatusBar effort and fast tags", () => {
       ).lastFrame() ?? "",
     );
     expect(frame).toContain("Opus 5.5");
-    expect(frame).not.toContain("medium");
+    expect(frame).toContain("Opus 5.5 · effort medium");
     expect(frame).not.toContain("fast");
   });
 
@@ -80,7 +80,7 @@ describe("StatusBar effort and fast tags", () => {
         ).lastFrame() ?? "",
       );
       const [first, second] = frame.split("\n");
-      expect(first).toMatch(/^ {2}rarely asks · 99% (?:context )?left$/u);
+      expect(first).toMatch(/^ *rarely asks(?: +| · )99% (?:of context )?left(?: +[━·]{8,20})?$/u);
       expect(second).toContain("Opus 5.5");
       expect(second!.length).toBeLessThanOrEqual(columns);
     }
@@ -96,7 +96,7 @@ describe("StatusBar effort and fast tags", () => {
         />,
       ).lastFrame() ?? "",
     );
-    expect(frame).not.toContain("» fast");
+    expect(frame).not.toContain("fast");
     expect(frame).not.toContain("max");
   });
 });

@@ -14,6 +14,22 @@ export interface DrawnText {
   readonly x: number;
   readonly text: string;
   readonly goesOn: boolean;
+  /** So far is the rest of a line set in: the blanks before it are no text. */
+  readonly setIn?: number;
+}
+
+/** What the layout says about one row of a line that Omega itself has broken (components/surface/AnswerParts.tsx). */
+export interface LineRow {
+  readonly setIn?: number;
+  /** The line goes on in the next row; these blanks stood between the two. */
+  readonly goesOnWith?: string;
+}
+
+/** An address in one row of a message, with the first and the last cell of the words that open it. */
+export interface DrawnLink {
+  readonly address: string;
+  readonly from: number;
+  readonly to: number;
 }
 
 /** The pieces of every row, from left to right. */
@@ -35,7 +51,7 @@ interface Cell {
 }
 
 /** The characters of a text with the cell each one begins at, as Ink places them. */
-function cellsOf(text: string): readonly Cell[] {
+export function cellsOf(text: string): readonly Cell[] {
   let at = 0;
   return Array.from(graphemes.segment(text), ({ segment }) => {
     const cell = { value: segment, at, width: Math.max(1, cellsAtMost(segment)) };
@@ -44,8 +60,39 @@ function cellsOf(text: string): readonly Cell[] {
   });
 }
 
+const PLAIN = /^[ -~]*$/u;
+
+/** The same rows for a line of plain letters, each of them one cell wide: to measure thousands of pasted lines takes seconds. */
+export function rowsOfPlainLine(line: string, width: number): readonly string[] {
+  if (line.length <= width) return [line];
+  const rows = [""];
+  const add = (text: string): void => void (rows[rows.length - 1] += text);
+  const room = (): number => width - rows.at(-1)!.length;
+  for (const [index, word] of line.split(" ").entries()) {
+    if (index > 0) {
+      if (room() <= 0) rows.push("");
+      add(" ");
+    }
+    if (word.length <= width) {
+      if (word.length > room() && room() < width) rows.push("");
+      add(word);
+      continue;
+    }
+    // A word that is longer than a row begins in this one, unless it then needs a row more.
+    if (Math.floor((word.length - 1) / width) < 1 + Math.floor((word.length - room() - 1) / width)) rows.push("");
+    for (let rest = word; rest !== ""; ) {
+      if (room() === 0) rows.push("");
+      const here = room();
+      add(rest.slice(0, here));
+      rest = rest.slice(here);
+    }
+  }
+  return rows;
+}
+
 /** The rows Ink makes of one line (its wrap-text.js): in fewer cells when a terminal may draw it wider. */
 function rowsOfLine(line: string, width: number, cells = width): readonly string[] {
+  if (cells === width && PLAIN.test(line)) return rowsOfPlainLine(line, width);
   if (cellsAtMost(line) <= width) return [line];
   const wrapped = laidOut(line, (text) => wrapAnsi(text, cells, { trim: false, hard: true }));
   const rows = wrapped.split("\n");
@@ -61,8 +108,26 @@ function textOf(node: InkNode): string {
   return node.nodeName === "#text" ? node.nodeValue : node.childNodes.map(textOf).join("");
 }
 
-/** The text of `box` and everything in it. Rows and columns count from the box's own corner. */
-export function drawnRows(box: DOMElement): DrawnRows {
+/**
+ * A row that says who speaks, and the edges of a surface or a frame round the words (components/surface): the chat's own, no text of anybody.
+ * Such a row is never broken by the window, and the words of a message always may be; so a message that says just "You" is still a text.
+ */
+const WHO_SPEAKS = /^\s*(?:◆ .*|Omega|You(?: {2}\S.*)?|[▄▀]+|[┌└+][─-].*|┌ You .*)$/u;
+
+/** Painted rows for the shell: without the margin of the page and the name that hangs in it. `cells`: before the words. */
+export function withoutMargin(painted: string, cells: number): string {
+  if (cells <= 0) return painted;
+  return painted
+    .split("\n")
+    .map((row) => styledCharsToString(styledCharsFromTokens(tokenize(row)).slice(cells)))
+    .join("\n");
+}
+
+/** The text of `box` and everything in it, or of what stands `within` these rows. Rows and columns count from the box's own corner. */
+export function drawnRows(
+  box: DOMElement,
+  within?: { readonly from: number; readonly to: number },
+): DrawnRows {
   const height = box.yogaNode?.getComputedHeight() ?? 0;
   const rows: DrawnText[][] = Array.from({ length: height }, () => []);
   const read = (node: InkNode, x: number, y: number): void => {
@@ -70,17 +135,21 @@ export function drawnRows(box: DOMElement): DrawnRows {
     if (node.nodeName === "#text" || layout === undefined || node.style.display === "none") return;
     if (node.nodeName !== "ink-text") {
       for (const child of node.childNodes) {
-        read(
-          child,
-          x + (child.yogaNode?.getComputedLeft() ?? 0),
-          y + (child.yogaNode?.getComputedTop() ?? 0),
-        );
+        const top = y + (child.yogaNode?.getComputedTop() ?? 0);
+        const height = child.yogaNode?.getComputedHeight() ?? 0;
+        if (within !== undefined && (top > within.to || top + height <= within.from)) continue;
+        read(child, x + (child.yogaNode?.getComputedLeft() ?? 0), top);
       }
+      const { setIn, goesOnWith } = node.style as LineRow;
+      const last = rows[y]?.at(-1);
+      if (setIn !== undefined && last !== undefined)
+        rows[y]![rows[y]!.length - 1] = { ...last, setIn, ...(goesOnWith === undefined ? {} : { text: last.text + goesOnWith, goesOn: true }) };
       return;
     }
     const width = Math.max(1, layout.getComputedWidth());
     const wraps = (node.style.textWrap ?? "wrap") === "wrap";
     let row = y;
+    if (!wraps && WHO_SPEAKS.test(stripVTControlCharacters(textOf(node)).trimEnd())) return;
     for (const line of textOf(node).split("\n")) {
       const parts = wraps ? rowsOfLine(line, width) : [line];
       let before: { text: string } | undefined;
@@ -103,31 +172,116 @@ export function drawnRows(box: DOMElement): DrawnRows {
   return rows;
 }
 
+/** How a link begins and ends in a text, and the signs for colours between. */
+const LINK_OR_SIGN = /\u001B\]8;;([^\u0007\u001B]*)\u0007|\u001B\[[0-9;:]*[A-Za-z]/gu;
+
+/** The links of one drawn row, in cells. */
+export function linksIn(row: string): readonly DrawnLink[] {
+  const links: { address: string; from: number; to: number }[] = [];
+  let address = "";
+  let at = 0;
+  let read = 0;
+  const words = (text: string): void => {
+    const cells = cellsOf(stripVTControlCharacters(text)).reduce((sum, { width }) => sum + width, 0);
+    const last = links.at(-1);
+    if (address !== "" && cells > 0) {
+      if (last?.address === address && last.to === at - 1) last.to += cells;
+      else links.push({ address, from: at, to: at + cells - 1 });
+    }
+    at += cells;
+  };
+  for (const sign of row.matchAll(LINK_OR_SIGN)) {
+    words(row.slice(read, sign.index));
+    read = sign.index + sign[0].length;
+    if (sign[1] !== undefined) address = sign[1];
+  }
+  words(row.slice(read));
+  return links;
+}
+
+/** Every text in `box` that stands in row `row`, with its place, counted from the box's own corner. */
+function eachTextIn(
+  box: DOMElement,
+  row: number,
+  visit: (node: DOMElement, x: number, y: number, width: number) => void,
+): void {
+  const read = (node: InkNode, x: number, y: number): void => {
+    const layout = node.yogaNode;
+    if (node.nodeName === "#text" || layout === undefined || node.style.display === "none") return;
+    if (node.nodeName === "ink-text") {
+      if (row >= y && row < y + layout.getComputedHeight())
+        visit(node, x, y, Math.max(1, layout.getComputedWidth()));
+      return;
+    }
+    for (const child of node.childNodes) {
+      const { yogaNode } = child;
+      read(child, x + (yogaNode?.getComputedLeft() ?? 0), y + (yogaNode?.getComputedTop() ?? 0));
+    }
+  };
+  read(box, 0, 0);
+}
+
+/**
+ * The link in one cell of a message, as it is drawn there now: its address and the cells of it in that row. Only the text that stands in this
+ * row is laid out, and only when it holds a link at all: a click into a long pasted text costs nothing.
+ */
+export function linkAt(box: DOMElement, row: number, col: number): DrawnLink | undefined {
+  let found: DrawnLink | undefined;
+  eachTextIn(box, row, (node, x, y, width) => {
+    if (col < x || col >= x + width) return;
+    const text = textOf(node);
+    if (!text.includes("\u001B]8;;")) return;
+    const wraps = (node.style.textWrap ?? "wrap") === "wrap";
+    let at = y;
+    for (const line of text.split("\n")) {
+      const parts = wraps ? rowsOfLine(line, width) : [line];
+      if (row < at + parts.length) {
+        const part = parts[row - at]!;
+        const links = linksIn(node.internal_transform?.(part, row - y) ?? part);
+        const link = links.find(({ from, to }) => col >= x + from && col <= x + to);
+        // What is cut off at the edge of the window is not there.
+        if (link !== undefined)
+          found = { ...link, from: x + link.from, to: x + Math.min(link.to, width - 1) };
+        return;
+      }
+      at += parts.length;
+    }
+  });
+  return found;
+}
+
 /** Who speaks, and the mark of the person's words: signs of the chat, no text of anybody. */
 const SIGN = /^(?:\u258C .*|\u276F\s*)$/u;
 
 /** A row without the chat's own signs. */
-const wordsIn = (row: readonly DrawnText[] | undefined): readonly DrawnText[] =>
+export const wordsIn = (row: readonly DrawnText[] | undefined): readonly DrawnText[] =>
   (row ?? []).filter((piece) => piece.x > 0 || !SIGN.test(piece.text));
 
-/** Where the block around a row begins, a paragraph, a list or a piece of code: its indent is the layout's. */
+/**
+ * Where the block around a row begins, a paragraph, a list or a piece of code: its indent is the layout's. A row that begins with blanks says
+ * it only where all of them do: the name of the language at the right end of a code's first row is one text with the blanks before it.
+ */
 function marginOf(rows: DrawnRows, row: number): number {
   let margin = Infinity;
+  let blank = Infinity;
   const look = (at: number): boolean => {
     const first = wordsIn(rows[at]).find((piece) => piece.text.trim().length > 0);
-    if (first !== undefined) margin = Math.min(margin, first.x);
+    if (first?.text.startsWith(" ") === true) blank = Math.min(blank, first.x);
+    else if (first !== undefined) margin = Math.min(margin, first.x);
     return first !== undefined;
   };
   for (let at = row; look(at); at -= 1);
   for (let at = row + 1; look(at); at += 1);
-  return margin === Infinity ? 0 : margin;
+  const from = margin === Infinity ? blank : margin;
+  return from === Infinity ? 0 : from;
 }
 
 /** The line that goes on from `row` to the next one, or undefined where a line really ends. */
 function goesOnAt(rows: DrawnRows, row: number): boolean {
   const last = rows[row]?.at(-1);
   const next = rows[row + 1];
-  return last?.goesOn === true && next?.length === 1 && next[0]!.x === last.x;
+  const edge = (piece: DrawnText): number => piece.x - (piece.setIn ?? 0);
+  return last?.goesOn === true && next?.length === 1 && edge(next[0]!) === edge(last);
 }
 
 /** The text between two cells of one message, both included. Without an end: to the end of the message. */
@@ -166,7 +320,8 @@ export function textBetween(
     const goesOn = goesOnAt(rows, row) && (to === undefined || row < to.row);
     text += goesOn ? line : `${line.trimEnd()}\n`;
   }
-  return text.endsWith("\n") ? text.slice(0, -1) : text;
+  // The empty row that ends the person's block is no part of what they said.
+  return to === undefined ? text.replace(/\n+$/u, "") : text.endsWith("\n") ? text.slice(0, -1) : text;
 }
 
 const WORD = /[\p{L}\p{N}\p{M}_\-./\\~+@]/u;
@@ -217,6 +372,10 @@ export function lineAt(
 
 const asSaid = (text: string): string => text.normalize("NFC").toLowerCase();
 
+/** The letters of a line alone. The last sigma of a word looks different in small letters, and only in a whole word. */
+const lettersIn = (text: string): string =>
+  asSaid(text).replace(/\s+/gu, "").replaceAll("\u03C2", "\u03C3");
+
 /**
  * Every place where the words stand, from the first cell to the last one, also across the rows of a line that the window has
  * broken. Capitals and small letters are the same.
@@ -230,8 +389,15 @@ export function placesOf(
 }[] {
   const wanted = asSaid(words);
   if (wanted === "") return [];
+  const letters = lettersIn(words);
   const places = [];
   for (let row = 0; row < rows.length; row += 1) {
+    // To count the cells of every letter takes long, and a pasted text has thousands of lines: only where the words can stand.
+    const first = row;
+    while (goesOnAt(rows, row)) row += 1;
+    const texts = rows.slice(first, row + 1).flatMap(wordsIn);
+    if (!texts.map(({ text }) => lettersIn(text)).join("").includes(letters)) continue;
+    row = first;
     /** The line with, for each of its letters, the cell that it stands in. */
     let line = "";
     const cells: { readonly row: number; readonly from: number; readonly to: number }[] = [];
@@ -315,11 +481,18 @@ export function markCells(painted: string, from: number, to: number): string {
 export function withWord(painted: string, words: readonly string[], columns: number, isOnlyRow = false): string {
   const plain = stripVTControlCharacters(painted).trimEnd();
   if (plain === "") return `  ${words.find((word) => cellsAtMost(word) + 2 <= columns) ?? ""}`;
-  const parts = plain.split(" \u00B7 ");
+  // The free room between the two ends of the row holds the word, and nothing gives way.
+  const free = / {4,}(?=\S)/u.exec(plain.replace(/^ +/u, (indent) => "\u00A0".repeat(indent.length)));
+  if (free !== null) {
+    const start = cellsAtMost(plain.slice(0, free.index)), room = free[0].length - 3;
+    const word = words.find((one) => cellsAtMost(` \u00B7 ${one}`) <= room);
+    if (word !== undefined) return `${painted}\u001B[${start + 1}G\u001B[0m \u00B7 ${word}`;
+  }
+  const ends = [...plain.matchAll(/ \u00B7 |(?<=\S) {4,}/gu)].map(({ index }) => index).concat(plain.length);
   // The words of the context are always the same ones (bottom-rows.ts).
-  const stay = isOnlyRow ? parts.map((part) => part.includes("context")).lastIndexOf(true) + 1 || parts.length : 1;
-  for (let kept = parts.length; kept >= stay; kept -= 1) {
-    const start = cellsAtMost(parts.slice(0, kept).join(" \u00B7 "));
+  const stay = isOnlyRow ? ends.findIndex((end) => plain.slice(0, end).includes("context")) + 1 || ends.length : 1;
+  for (let kept = ends.length; kept >= stay; kept -= 1) {
+    const start = cellsAtMost(plain.slice(0, ends[kept - 1]));
     for (const word of words) {
       const after = ` \u00B7 ${word}`;
       if (start + cellsAtMost(after) <= columns) return `${painted}\u001B[${start + 1}G\u001B[0m\u001B[K${after}`;

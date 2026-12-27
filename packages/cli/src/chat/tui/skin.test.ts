@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { resolveSkin, applySkin, TUI_SKINS, SKIN_NAMES, DEFAULT_SKIN_NAME, DEFAULT_SKIN_MARK, DEFAULT_SKIN_WORDMARK } from "./skin.js";
 import { defaultTuiTheme, lightTuiTheme, plainTuiTheme, readableOnThisTerminal, TERMINAL_DEFAULT_FOREGROUND } from "./theme.js";
+import { contrastRatio } from "./readable-palette.js";
 
 describe("resolveSkin", () => {
   it("resolves each shipped skin (case-insensitive)", () => {
@@ -40,12 +41,13 @@ describe("applySkin", () => {
     // overridden branding accents come from the skin
     expect(out.brand).toBe(neon.overrides.brand);
     expect(neon.overrides.highlight).toBe("#ff2fb9");
-    expect(out.highlight).toBe("#ff41bf"); // the skin's pink, light enough for a #282c34 window
+    expect(out.highlight).toMatch(/^#ff[3-6][0-9a-f][b-d][0-9a-f]$/u); // the skin's pink, light enough for the surface
+    expect(contrastRatio(out.highlight, out.panel!)).toBeGreaterThanOrEqual(4.5);
     expect(out.userPrefix).toBe(neon.overrides.userPrefix);
     // untouched tokens stay from the base theme
     expect(out.text).toBe(defaultTuiTheme.text);
     expect(out.danger).toBe(readableOnThisTerminal(defaultTuiTheme).danger);
-    expect(out.panel).toBe(defaultTuiTheme.panel);
+    expect(out.panel).toBe(readableOnThisTerminal(defaultTuiTheme).panel);
   });
   it("composes on top of ANY base theme (skin restyles accents, theme sets the rest)", () => {
     const mono = resolveSkin("mono")!;

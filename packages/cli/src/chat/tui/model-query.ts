@@ -3,7 +3,7 @@ import { vendorForBackend } from "../../connect/vendor-metadata.js";
 import { isConnectVendor } from "../../connect/store.js";
 import { nameableModelsForVendor } from "./model-catalog.js";
 import type { TuiModelOption } from "./types.js";
-import { modelIdTypedForBackend, wholeModelId } from "../../providers/typed-model-id.js";
+import { modelIdAfterProvider } from "../../providers/typed-model-id.js";
 
 /**
  * What a TYPED `/model <query>` means.
@@ -131,8 +131,8 @@ export function resolveTypedModelTarget(
         if (before !== undefined) return { kind: "switch", vendor: before.vendor, modelId: head };
         if (slashVendor !== undefined) {
           // `openrouter/free` is an id of its own: the vendor's name in front of it is part of the model.
-          const whole = head[sepIndex] === "/" ? wholeModelId(slashVendor.vendor, modelId) : modelIdTypedForBackend(slashVendor.vendor, modelId);
-          slashMatch = { kind: "switch", vendor: slashVendor.vendor, modelId: whole ?? modelId };
+          const ids = vendorModels === defaultVendorModels ? wholeList(slashVendor) : vendorModels(slashVendor);
+          slashMatch = { kind: "switch", vendor: slashVendor.vendor, modelId: typedModelAt(slashVendor, head, ids) };
           if (slashVendor.configured) {
             return slashMatch;
           }
@@ -206,3 +206,21 @@ function activeVendorShorthand(
   return { kind: "switch", vendor, modelId: canonicalizeModelAlias(aliasVendor, name) };
 }
 import { isBedrockModelId } from "../bedrock-backend.js"; // appended so no line above moves
+import { customProviderModels } from "../custom-providers/options.js";
+
+/** A provider the person added: its ids stand in a file of theirs. */
+const isAdded = (option: TuiModelOption): boolean => vendorForBackend(option.vendor) === undefined;
+
+/** The ids of `option`, with the whole list of a provider the person added: a chat's list knows only its default model. */
+export const wholeList = (option: TuiModelOption, env: NodeJS.ProcessEnv = process.env): readonly string[] =>
+  isAdded(option) ? [...defaultVendorModels(option), ...customProviderModels(option.vendor, env)] : defaultVendorModels(option);
+
+/**
+ * The id that the typed `name`, `<provider>/<model>` or `<provider>:<model>`, asks `option` for, in both chats: see
+ * {@link modelIdAfterProvider}. A name that a provider the person added lists as it is stays whole.
+ */
+export function typedModelAt(option: TuiModelOption, name: string, listed: readonly string[]): string {
+  const ids = [option.defaultModel, ...listed];
+  const whole = isAdded(option) ? ids.find((id) => id.toLowerCase() === name.toLowerCase()) : undefined;
+  return whole ?? modelIdAfterProvider(option.vendor, name.slice(name.search(/[/:]/u) + 1), { listModelIds: () => ids });
+}

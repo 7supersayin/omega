@@ -1,3 +1,4 @@
+import { messageBoxAt } from "./message-box.test-helper.js";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,6 +28,8 @@ import { TRUSTED_FROM_NOW_ON } from "../trust-answer-kept.js";
 import { ChatApp } from "./App.js";
 import { forgetStar } from "./components/StartStar.js";
 import { createMockTuiController } from "./mock-controller.js";
+import { starEdge } from "./components/Branding.js";
+import { hasStartPage, rowsAboveStart } from "./start-picture.js";
 import { createStar, STAR_CELLS, STAR_RESTS_AT, type StarSize } from "./start-star.js";
 import { setTuiColourDepth, tuiColourDepth } from "./theme.js";
 import type { TuiEventHandlers, TuiMessage } from "./types.js";
@@ -115,11 +118,13 @@ const inItsPlace = (rows: readonly string[], size: StarSize): readonly string[] 
   rows
     .slice(0, STAR_CELLS[size].rows)
     .map((row) => [...row].slice(0, STAR_CELLS[size].columns).join("").trimEnd());
-const starRows = (rows: readonly string[]): number => rows.filter((row) => STAR.test(row)).length;
+/** Not the half rows above and below a surface. */
+const starRows = (rows: readonly string[]): number =>
+  rows.filter((row) => STAR.test(row) && !/^ *(?:▄+|▀+) *$/u.test(row)).length;
 /** The place of the last one of which this is true. */
 const lastAt = (all: readonly string[], is: (one: string) => boolean): number =>
   all.map(is).lastIndexOf(true);
-const boxAt = (rows: readonly string[]): number => lastAt(rows, (row) => row.startsWith("❯"));
+const boxAt = (rows: readonly string[]): number => messageBoxAt(rows);
 
 const cleanups: (() => void)[] = [];
 const depth = tuiColourDepth();
@@ -143,7 +148,14 @@ async function start(
   {
     more = {},
     hasStar = true,
-  }: { readonly more?: Readonly<Record<string, string>>; readonly hasStar?: boolean } = {},
+    atBottom = false,
+    status = {},
+  }: {
+    readonly more?: Readonly<Record<string, string>>;
+    readonly hasStar?: boolean;
+    readonly atBottom?: boolean;
+    readonly status?: object;
+  } = {},
 ) {
   const home = mkdtempSync(path.join(tmpdir(), "omega-star-"));
   writeFileSync(
@@ -164,11 +176,12 @@ async function start(
   const app = render(
     <ChatApp
       controller={controller}
-      initialStatus={STATUS}
+      initialStatus={{ ...STATUS, ...status }}
       workspaceRoot={home}
       version="1.14.2"
       news={NEWS}
       show="arrives"
+      fullscreen={atBottom}
       env={{
         OMEGA_HOME: home,
         HOME: home,
@@ -206,9 +219,23 @@ async function start(
   };
 }
 
+describe("the row with the model beside the star", () => {
+  it.each([
+    ["none yet", "while no account is connected", { model: "echo", keylessFallback: true }],
+    ["Opus 5.6", "once a model answers", { model: "claude-opus-5-6" }],
+    ["", "before it is known", { model: "echo" }],
+  ])("says '%s' %s", async (says, _when, status) => {
+    const { window } = await start(120, 34, { atBottom: true, status });
+    const row = () => window.all().find((line) => / Model(?: |$)/u.test(line));
+    await vi.waitFor(() => expect(row()).toBeDefined(), { timeout: 5_000 });
+    expect(row()!.replace(/^.* Model */u, "").trim()).toBe(says);
+  }, 30_000);
+});
+
 describe("the star that moves above the message box", () => {
   it.each([
-    [100, 30, "large"],
+    [100, 32, "large"],
+    [100, 30, "small"],
     [100, 29, "small"],
     [80, 21, "small"],
     [60, 21, "small"],
@@ -222,14 +249,23 @@ describe("the star that moves above the message box", () => {
       expect(lastAt(moving, (row) => row !== "") + 1).toBeLessThan(rows);
       expect(moving.filter((row) => row.includes("Omega 1.14.2"))).toHaveLength(1);
       keys.press("h");
-      await vi.waitFor(() => expect(window.all().some((row) => row.startsWith("❯ h"))).toBe(true), {
+      await vi.waitFor(() => expect(window.all().some((row) => /^[ │]*(?:You +)?h/u.test(row))).toBe(true), {
         timeout: 8_000,
       });
       expect(above()).toBe(0);
       expect(window.all().filter((row) => row.includes("Omega 1.14.2"))).toHaveLength(1);
-      await vi.waitFor(() => expect(inItsPlace(window.all(), size)).toEqual(atRest(size)), {
-        timeout: 8_000,
-      });
+      await vi.waitFor(
+        () =>
+          expect(
+            inItsPlace(
+              window.all().map((row) => row.slice(starEdge(columns))),
+              size,
+            ),
+          ).toEqual(atRest(size)),
+        {
+          timeout: 8_000,
+        },
+      );
     },
     30_000,
   );
@@ -242,7 +278,7 @@ describe("the star that moves above the message box", () => {
     });
     const box = boxAt(window.all());
     keys.press("h");
-    await vi.waitFor(() => expect(window.all().some((row) => row.startsWith("❯ h"))).toBe(true), {
+    await vi.waitFor(() => expect(window.all().some((row) => /^[ │]*(?:You +)?h/u.test(row))).toBe(true), {
       timeout: 8_000,
     });
     await pause(300);
@@ -260,6 +296,106 @@ describe("the star that moves above the message box", () => {
     expect(rows.filter((row) => row.includes("Omega 1.14.2"))).toHaveLength(1);
     expect(inItsPlace(rows, "small")).toEqual(atRest("small"));
   }, 30_000);
+});
+
+describe("the start with the message box at the bottom", () => {
+  /** What stands in the place of the star. */
+  const placeOfStar = (all: readonly string[], columns: number, rows: number, size: StarSize) => {
+    const top = rowsAboveStart(size, columns, rows),
+      left = starEdge(columns, hasStartPage(columns, rows));
+    return all.slice(top, top + STAR_CELLS[size].rows).map((row) =>
+      [...row]
+        .slice(left, left + STAR_CELLS[size].columns)
+        .join("")
+        .trimEnd(),
+    );
+  };
+  const cellOf = (all: readonly string[], words: string): readonly [number, number] => {
+    const row = all.findIndex((one) => one.includes(words));
+    return [row, row < 0 ? -1 : [...all[row]!.slice(0, all[row]!.indexOf(words))].length];
+  };
+
+  it.each([
+    [200, 50, "large"],
+    [150, 40, "large"],
+    [120, 34, "large"],
+    [80, 24, "small"],
+  ] as const)(
+    "stands in its rows of a window of %i by %i until somebody speaks, and leaves with the first words",
+    async (columns, rows, size) => {
+      const { window, keys, say, above } = await start(columns, rows, { atBottom: true });
+      keys.press("h");
+      await vi.waitFor(
+        () => expect(placeOfStar(window.all(), columns, rows, size)).toEqual(atRest(size)),
+        {
+          timeout: 8_000,
+        },
+      );
+      const before = window.all();
+      expect(above()).toBe(0);
+      expect(before).toHaveLength(rows);
+      expect(before.filter((row) => row.includes("Omega 1.14.2"))).toHaveLength(1);
+      expect(cellOf(before, "Omega 1.14.2")[0]).toBe(rowsAboveStart(size, columns, rows));
+      expect(boxAt(before)).toBeGreaterThan(rows - 6);
+
+      say({ id: "u1", role: "user", text: "hello" });
+      await vi.waitFor(() => expect(window.all().join("\n")).toMatch(/You {2}.*hello/u), {
+        timeout: 8_000,
+      });
+      const after = window.all();
+      expect(boxAt(after)).toBe(boxAt(before));
+      expect(starRows(after.slice(0, boxAt(after) - 2))).toBeLessThanOrEqual(2); // the edges of what was said
+      // The chat begins at the top of the window, below its first line.
+      expect(cellOf(after, "Omega 1.14.2")[0]).toBeLessThanOrEqual(1);
+      expect(cellOf(after, "hello")[0]).toBeLessThan(7);
+      expect(after.join("\n")).not.toContain("You always see what runs"); // what is new belongs to the start
+    },
+    30_000,
+  );
+
+  it("gives its place to a list that needs its rows, and no word beside it moves", async () => {
+    const { window, keys } = await start(80, 24, { atBottom: true });
+    const before = window.all();
+    expect(starRows(before)).toBeGreaterThan(8);
+    keys.press("\u001b[B");
+    await vi.waitFor(() => expect(window.all().join("\n")).toContain("All steps of this chat"), {
+      timeout: 8_000,
+    });
+    const meanwhile = window.all();
+    expect(placeOfStar(meanwhile, 80, 24, "small").slice(0, 4).join("").trim()).toBe("");
+    for (const words of ["Omega 1.14.2", "in omega-star-"])
+      expect(cellOf(meanwhile, words)).toEqual(cellOf(before, words));
+    keys.press("\u001b");
+    await vi.waitFor(() => expect(starRows(window.all())).toBeGreaterThan(8), { timeout: 8_000 });
+    expect(cellOf(window.all(), "Omega 1.14.2")).toEqual(cellOf(before, "Omega 1.14.2"));
+  }, 30_000);
+
+  it.each([
+    [200, 50, "large"],
+    [150, 40, "large"],
+    [80, 24, "small"],
+  ] as const)(
+    "is never cut by the list of commands: whole or not there, in a window of %i by %i",
+    async (columns, rows, size) => {
+      const { window, keys } = await start(columns, rows, { atBottom: true });
+      keys.press("/");
+      await vi.waitFor(() => expect(window.all().join("\n")).toContain("Choose the AI model"), {
+        timeout: 8_000,
+      });
+      await pause(400);
+      const seen = placeOfStar(window.all(), columns, rows, size);
+      if (size === "large") expect(seen.slice(0, 19)).toEqual(atRest(size).slice(0, 19));
+      else expect(seen.slice(0, 3).join("").trim()).toBe("");
+      keys.press("\u007f");
+      await vi.waitFor(
+        () => expect(placeOfStar(window.all(), columns, rows, size)).toEqual(atRest(size)),
+        {
+          timeout: 8_000,
+        },
+      );
+    },
+    30_000,
+  );
 });
 
 describe("the first screen of a home that has not been told about usage data", () => {

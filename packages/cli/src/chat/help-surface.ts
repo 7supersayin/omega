@@ -78,6 +78,8 @@ const RELEASE_V1_ORGAN_COMMANDS = [
 export interface ChatHelpSlashCommandInput {
   readonly io: ChatCommandIo;
   readonly json: boolean;
+  /** Whether a person reads the answer; a script and `/verbose` get every row. */
+  readonly person?: () => boolean;
   readonly getPalette: () => readonly ChatSlashPaletteEntry[];
   /**
    * The commands the calling surface runs itself (the full-screen TUI's own commands). `/help all` lists
@@ -264,6 +266,7 @@ export function createHelpSlashCommand<Ctx>(
       const palette = renderPalette(input.getPalette(), {
         json: helpJson,
         color: resolveChatColor(input.io),
+        ...(input.person?.() === true ? { person: true } : {}),
         ...(surfaceCommands !== undefined && surfaceCommands.length > 0 ? { surfaceCommands } : {}),
         ...(all || queryAsAll ? { showAll: true } : {}),
         ...(category !== undefined ? { category } : {}),

@@ -59,9 +59,9 @@ async function chat() {
   await vi.waitFor(() => expect(frame()).toContain("What should we do?"));
   // The names of the commands come a moment later.
   stdin.write("/");
-  await vi.waitFor(() => expect(frame()).toMatch(/Enter chooses · Esc back/u), { timeout: 10_000 });
+  await vi.waitFor(() => expect(frame()).toMatch(/Enter chooses · .*Esc back/u), { timeout: 10_000 });
   stdin.write("\u007f");
-  await vi.waitFor(() => expect(frame()).not.toMatch(/Enter chooses · Esc back/u));
+  await vi.waitFor(() => expect(frame()).not.toMatch(/Enter chooses · .*Esc back/u));
   return { stdin, frame, sent, commands };
 }
 

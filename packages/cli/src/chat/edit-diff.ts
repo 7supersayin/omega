@@ -55,9 +55,13 @@ export function renderEditDiffCard(
   /** What the person has to know about the place of the file. */
   notes: readonly string[] = [],
   /** The answer for the rest of the chat, or why there is none. */
-  yes?: CardYes
+  yes?: CardYes,
+  /** One of several new files with one question: which one of how many, and the lines of all of them. The question stands under the last. */
+  of?: { readonly at: number; readonly count: number; readonly lines: number }
 ): string {
   const again = yes?.again !== undefined && yes.brief !== undefined;
+  const isAsked = of === undefined || of.at === of.count;
+  const act = of === undefined ? "apply this edit?" : `write these ${of.count} files?`;
   return renderDiffCard({
     pathArg,
     diff,
@@ -67,10 +71,10 @@ export function renderEditDiffCard(
     ...(origin === undefined ? {} : { origin }),
     notes,
     whole,
-    aboveQuestion: yes?.always !== undefined ? [approvalAlwaysLine(yes)] : again && whole ? [`session: ${approvalSessionLine(yes)}`] : [],
-    footer: whole
-      ? `apply this edit? [y]es \u00b7 [N]o${again ? ` \u00b7 [s] yes, and ${printableName(yes.brief)} in this chat` : ""}`
-      : `apply this edit? It has ${diff.removed.length + diff.added.length} changed lines: [v] shows all of them and asks again \u00b7 [N]o`
+    aboveQuestion: !isAsked ? [] : yes?.always !== undefined ? [approvalAlwaysLine(yes)] : again && whole ? [`session: ${approvalSessionLine(yes)}`] : [],
+    footer: !isAsked ? `file ${of.at} of ${of.count}` : whole
+      ? `${act} [y]es \u00b7 [N]o${again ? ` \u00b7 [s] yes, and ${printableName(yes.brief)} in this chat` : ""}`
+      : `${act} ${of === undefined ? `It has ${diff.removed.length + diff.added.length} changed lines` : `They have ${of.lines} lines`}: [v] shows all of them and asks again \u00b7 [N]o`
   });
 }
 

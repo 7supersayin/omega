@@ -12,6 +12,7 @@ import {
   listProjectMemoryRecords,
   type MemoryProjectScope,
 } from "./memory-operator.js";
+import { isLeftOut } from "./omega-dir.js";
 import { whyNotSaved } from "./remember-said.js";
 import { type ChatRules, ruleProject, rulesFolder, saveRule } from "./rules.js";
 import type { SortSaid } from "./sort-said.js";
@@ -39,7 +40,7 @@ export async function findOldRules(
   sort: SortSaid,
 ): Promise<readonly OldRule[] | undefined> {
   const looked = lookedFile(rules);
-  if (existsSync(looked)) return [];
+  if (isLeftOut(rulesFolder(rules.place.env)) || existsSync(looked)) return [];
   const facts = (await listProjectMemoryRecords(memory, scope))
     .filter(isUserFactRecord)
     .slice(0, MOST_FACTS);

@@ -22,19 +22,18 @@ import {
   chatProviderBackendId,
   chatProviderCatalogEntryForBackend,
 } from "./chat/provider-catalog-data.js";
-import { isFutureAgiAddress, vendorBillsRequests } from "./connect/own-address.js";
+import { vendorBillsRequests } from "./connect/own-address.js";
 import { providerCredential } from "./connect/provider-credential.js";
 import type { ConnectVendor } from "./connect/store.js";
 import { VENDOR_PROFILES, vendorAtAddress, vendorEnvApiKey } from "./connect/vendor-metadata.js";
 import { resolveVertexServiceAccount } from "./connect/vertex-service-account.js";
 import { loadGatewayAuth } from "./gateway-auth-store.js";
+import { GATEWAY_NAMES, isFutureAgiGateway } from "./gateway-rules.js";
 
 type Methods = readonly (ManagedLoginMethod | undefined)[];
 type SignInEnv = Readonly<Record<string, string | undefined>>;
 
 const CLAUDE_CODE = "claude-code";
-/** What a rule may call the Future AGI gateway, beside `gateway`. The managed settings page uses the first. */
-const GATEWAY_NAMES = ["future-agi", "futureagi"];
 const CLAUDE_CODE_SIGN_IN: Methods = ["oauth-browser"];
 /** An endpoint the person gave by address, with or without a key. */
 const ENDPOINT: Methods = ["gateway", "custom", "api-key"];
@@ -46,24 +45,6 @@ const vendorOf = (name: string | undefined): ConnectVendor | undefined =>
 const backendOf = (name: string | undefined): string | undefined =>
   name === undefined ? undefined : chatProviderBackendId(name);
 const isSet = (env: SignInEnv, name: string): boolean => Boolean(env[name]?.trim());
-
-/**
- * Whether the backend `gateway` is the Future AGI gateway (its own address, or the one of the login or of the one key), and
- * not another server the person gave by address.
- */
-function isFutureAgiGateway(env: SignInEnv, given: string | undefined): boolean {
-  const address = given?.trim() || env["OMEGA_MODEL_BASE_URL"]?.trim();
-  if (!address || isFutureAgiAddress(address)) return true;
-  const host = (url: string | undefined): string | undefined =>
-    url !== undefined && URL.canParse(url) ? new URL(url).host : undefined;
-  const login = loadGatewayAuth(env as NodeJS.ProcessEnv)?.gatewayUrl;
-  return (
-    host(address) !== undefined &&
-    [env["AGENTCC_BASE_URL"], env["OMEGA_GATEWAY_URL"], login].some(
-      (known) => host(known) === host(address),
-    )
-  );
-}
 
 /**
  * Every name a rule may give a provider: its vendor, its backend and the short name it was asked by. `address` is where a
@@ -375,6 +356,19 @@ export function signInRuleRefusal(
   return worded(checkSignIn(settings, env, { provider: resolved.provider, asked, named }));
 }
 
+/** {@link signInRuleRefusal} for a provider the person added, by its id: for a command that asks its server for no model. */
+export function addedProviderSignInRefusal(
+  env: SignInEnv,
+  id: string,
+  address?: string,
+): string | undefined {
+  const { settings } = loadManagedSettings(env as NodeJS.ProcessEnv);
+  if (settings.auth === undefined) return undefined;
+  const names = signInNames(env, id, address === undefined ? {} : { address });
+  const result = checkSignInOf(settings, env, names, ["api-key", "custom"]);
+  return worded(permittingFutureAgi(result, env, id, address));
+}
+
 function worded(result: ManagedCheckResult): string | undefined {
   return result.allowed ? undefined : `Blocked by managed settings: ${result.reason}`;
 }
@@ -558,4 +552,13 @@ export function keyInsteadOfSignInLine(
   const label = VENDOR_PROFILES[vendor].label.replace(/ \(.*\)$/u, "");
   const bills = vendorBillsRequests(vendor, env as NodeJS.ProcessEnv);
   return `The managed settings do not allow the saved ${label} sign-in, so Omega uses the key in ${envVar}${bills ? `, and ${label} bills each request` : ""}.`;
+}
+
+/** What an administrator changes in `file` when a rule on how one signs in refuses a key for a server given by its address; undefined for another rule. */
+export function keyMethodWayOut(refused: string, file: string): string | undefined {
+  if (refused.includes("requires login method"))
+    return `an administrator takes auth.forceLoginMethod out of ${file}`;
+  return /\blogin method\b/iu.test(refused)
+    ? `an administrator adds "gateway" to auth.allowedLoginMethods in ${file}`
+    : undefined;
 }

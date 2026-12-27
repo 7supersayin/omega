@@ -19,6 +19,7 @@ export * from "./models-dev-protocol.js";
 export * from "./models-dev-providers.js";
 export * from "./models-dev-routes.js";
 export * from "./registry-vendor-routes.js";
+export { withShippedModelLimits } from "./route-limits.js";
 export * from "./registry.js";
 export * from "./transport-flags.js";
 export * from "./plan-execution.js";

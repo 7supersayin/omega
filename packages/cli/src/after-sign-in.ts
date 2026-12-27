@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { ciEnvironment } from "./cli-headless-exit.js";
 import { loadChatConfig } from "./chat/config.js";
 import { chatRelaunchArgv } from "./chat/chat-relaunch.js";
+import { onlyStartsOmega } from "./chat/tool-call-ancestry.js";
 import { vendorForBackend } from "./connect/vendor-metadata.js";
 import { isLocalServerVendor } from "./connect/local-server-probe.js";
 import { regExpTest } from "./own-fields.js";
@@ -23,8 +24,12 @@ const NOBODY_ANSWERS = ["--yes", "--accept-subscription-terms", "--json"];
  */
 const AT_A_PROMPT =
   /^-?(?:\S*\/)?(?:(?:ba|z|da|a|k|mk|c|tc|fi)?sh|nu)(?: (?:--(?:init-file|rcfile|init-command) \S.*?(?= -|$)|[-+]\S+))*$/u;
-/** What leads the group in place of Omega and starts nothing else: `npx @future-agi/omega`, and Omega itself behind a proxy (bin/launcher-proxy.mjs). */
-const STARTS_ONLY_OMEGA = /^(?:omega-launcher$|npm exec (?:\S*\/)?omega(?:@\S*)?(?: |$))/u;
+/**
+ * What leads the group in place of Omega and starts nothing else: `npx @future-agi/omega` and what does the same elsewhere (Volta's own
+ * `npx` keeps that name), Omega itself behind a proxy (bin/launcher-proxy.mjs), and a script of a company whose file is named `omega`.
+ */
+const STARTS_ONLY_OMEGA =
+  /^(?:omega-launcher$|(?:npm exec|(?:\S*\/)?(?:npx|bunx|bun x|volta run)|(?:(?:\S*\/)?node )?(?:\S*\/)?pnpm\S* dlx)(?: -\S+)* (?:\S*\/)?omega(?:@\S*)?(?: |$)|(?:\S*\/)?(?:(?:ba|z|da|k)?sh|python[\d.]*) \S*\/omega(?: |$))/u;
 
 /** Called with what a person can chat with now, when this very command asked for it. */
 export type OnConnected = (backend: string | undefined) => void;
@@ -65,12 +70,15 @@ function processRow(pid: number): ProcessRow {
 export function isTypedCommand(
   pid: number,
   read: (pid: number) => ProcessRow = processRow,
+  readFile?: (pid: number) => string | undefined,
 ): boolean {
   try {
     const { group, front } = read(pid);
     if (group !== front) return false;
     const leader = read(group);
-    if (group !== pid && !regExpTest(STARTS_ONLY_OMEGA, leader.command)) return false;
+    const { command } = leader;
+    const isOmegas = regExpTest(STARTS_ONLY_OMEGA, command) || onlyStartsOmega({ pid: group, command }, readFile);
+    if (group !== pid && !isOmegas) return false;
     return regExpTest(AT_A_PROMPT, read(leader.parent).command);
   } catch {
     return false;

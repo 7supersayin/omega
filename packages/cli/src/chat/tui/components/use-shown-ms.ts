@@ -52,6 +52,8 @@ export interface PromptClock {
   wroteOn(): void;
   /** Reading time since the same key was pressed before, with no other key in between. */
   sinceSameKey(): number | undefined;
+  /** Reading time since Enter was pressed, as {@link sinceSameKey} will count it at the next one. Undefined when another key came last, or none. */
+  sinceEnter(): number | undefined;
   /** The key being handled was for this question. */
   tookKey(): void;
   /** That key answered it: its repeats are not text for what comes after. */
@@ -135,6 +137,7 @@ export function usePromptClock(
       at.wrote.restart();
     },
     sinceSameKey: () => at.runs?.sinceSame,
+    sinceEnter: () => (at.runs?.lastKey === "enter" ? at.runs.sincePressed("enter") : undefined),
     tookKey: () => {
       paintPending(true); // what it decides on is on the terminal, also right after a resize
       questionTookKey();

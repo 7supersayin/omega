@@ -1,4 +1,4 @@
-import { EMPTY_WHILE_IT_WORKS, messageBoxText } from "./message-box.test-helper.js";
+import { messageBoxRow, EMPTY_WHILE_IT_WORKS, messageBoxText } from "./message-box.test-helper.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatApp, deferControllerSubmitUntilInkFlush } from "./App.js";
 import { createTrackedInkRenderer } from "./ink-test-renderer.test-helper.js";
@@ -132,11 +132,11 @@ async function goBusy(stdin: { write: (data: string) => void }, lastFrame: () =>
 describe("F2 — the measured sweep case, end to end", () => {
   it("`/`, Esc, then `fix the bug` reaches the model as a message (it used to die as `Unknown command /fix`)", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write("/");
     // The real catalog loads asynchronously; wait until the bare-"/" menu is actually on screen.
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Enter chooses · Esc back/), { timeout: 10_000 });
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Enter chooses · (?:Type to search · )?Esc back/), { timeout: 10_000 });
     await settle(100);
     stdin.write(ESC);
     await settle(200);
@@ -167,10 +167,10 @@ it("schedules controller submit after Ink's pending ESC flush", async () => {
 describe("busy Esc — the Composer's Esc never also stops the turn", () => {
   it("closing a `/` menu while a turn runs leaves the turn running", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await goBusy(stdin, lastFrame);
     stdin.write("/");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Enter chooses · Esc back/), { timeout: 10_000 });
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Enter chooses · (?:Type to search · )?Esc back/), { timeout: 10_000 });
     await settle(100);
     stdin.write(ESC);
     await escWindow();
@@ -185,7 +185,7 @@ describe("busy Esc — the Composer's Esc never also stops the turn", () => {
 
   it("the ESC half of a split ⌥⏎ does not stop the turn — the line breaks instead", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await goBusy(stdin, lastFrame);
     burst(stdin, "alpha");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("alpha"));
@@ -203,7 +203,7 @@ describe("busy Esc — the Composer's Esc never also stops the turn", () => {
     try {
       const turnQueue = createTuiTurnQueue();
       const controller = createController(turnQueue);
-      const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+      const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
       await goBusy(stdin, lastFrame);
 
       vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
@@ -233,10 +233,10 @@ describe("busy Esc — the Composer's Esc never also stops the turn", () => {
 
   it("an Esc the Composer used does not arm the double-tap guard for the next idle Esc", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await goBusy(stdin, lastFrame);
     stdin.write("/");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Enter chooses · Esc back/), { timeout: 10_000 });
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Enter chooses · (?:Type to search · )?Esc back/), { timeout: 10_000 });
     stdin.write(ESC); // closes the menu; the turn keeps running
     await escWindow();
     controller.settle();
@@ -250,7 +250,7 @@ describe("busy Esc — the Composer's Esc never also stops the turn", () => {
 
   it("a turn that settles inside the ⌥⏎ window is not also 'interrupted'", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await goBusy(stdin, lastFrame);
     stdin.write(ESC);
     controller.settle(); // the turn finishes on its own before the deferred stop fires
@@ -262,7 +262,7 @@ describe("busy Esc — the Composer's Esc never also stops the turn", () => {
 
   it("a lone Esc on a running turn still stops it (parity with ⌃C)", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await goBusy(stdin, lastFrame);
     stdin.write(ESC);
     await vi.waitFor(() => expect(controller.interrupts()).toBe(1));
@@ -276,7 +276,7 @@ describe("busy Esc — the Composer's Esc never also stops the turn", () => {
       // trailing ESC, so Ink parses the first `f` as Alt+f and drops it.
       onSubmit: () => injectFollowUp?.()
     });
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     injectFollowUp = () => stdin.write("follow-up after Esc");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
 
@@ -291,12 +291,7 @@ describe("busy Esc — the Composer's Esc never also stops the turn", () => {
 
 /** The composer's first row: its draft or its placeholder. */
 function composerFirstRow(frame: string): string {
-  const lines = frame.split("\n");
-  let start = -1;
-  for (let i = 0; i < lines.length; i += 1) {
-    if (/^─{8,}/u.test(lines[i] ?? "")) { start = i; }
-  }
-  return start < 0 ? "" : lines[start + 1] ?? "";
+  return messageBoxRow(frame);
 }
 
 /** A controller whose submit is answered with only a message: no turn starts and no status arrives. */
@@ -320,7 +315,7 @@ function createNoTurnController(): ChatTuiController & { readonly submitted: str
 describe("submit-pending paint — Enter to the controller's answer", () => {
   it("never paints the idle prompt between Enter and the turn's busy status", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin, frames } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin, frames } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     burst(stdin, "first job");
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("first job"));
@@ -328,7 +323,7 @@ describe("submit-pending paint — Enter to the controller's answer", () => {
     const fromEnter = frames.length;
     stdin.write("\r");
     await vi.waitFor(() => expect(controller.submitted).toEqual(["first job"]));
-    await vi.waitFor(() => expect(composerFirstRow(lastFrame() ?? "")).toMatch(EMPTY_WHILE_IT_WORKS));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(EMPTY_WHILE_IT_WORKS));
     await settle(60);
     const idleAfterEnter = frames.slice(fromEnter).filter((frame) => composerFirstRow(frame).includes("What should we do?"));
     expect(idleAfterEnter).toEqual([]);
@@ -336,7 +331,7 @@ describe("submit-pending paint — Enter to the controller's answer", () => {
 
   it("a submit answered with only a message returns the composer to idle, and the next message is sent", async () => {
     const controller = createNoTurnController();
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     burst(stdin, "first job");
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("first job"));
@@ -357,7 +352,7 @@ describe("submit-pending paint — Enter to the controller's answer", () => {
   it("the managed-daemon-unavailable controller's submit does not leave the composer working", async () => {
     const controller = createManagedTuiUnavailableController("managed daemon is down for this test");
     const submit = vi.spyOn(controller, "submit");
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     burst(stdin, "first job");
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("first job"));
@@ -381,11 +376,13 @@ async function vimOn(stdin: { write: (data: string) => void }, lastFrame: () => 
   await vi.waitFor(() => expect(lastFrame() ?? "").toContain("/vim on"));
   await settle(60);
   stdin.write(ESC);
-  await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(/run command/i));
+  // The Enter waits until the Esc is taken: right behind it, on a busy machine, the two are Alt+Enter, a new line.
+  await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(/(?:· esc(?: dismiss)?|Esc back)[\s─…╯│]*$/mu));
   await escWindow();
   stdin.write("\r");
-  await vi.waitFor(() => expect(lastFrame() ?? "").toContain("vim mode ON"));
-  await vi.waitFor(() => expect(lastFrame() ?? "").toContain("-- INSERT --"));
+  await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Vim keys are on"));
+  await vi.waitFor(() => expect(lastFrame() ?? "").toContain("vim: writing"));
+  expect(lastFrame() ?? "").toContain("h j k l w b e 0 $ gg G"); // the answer names every key
   await settle(60);
 }
 
@@ -400,12 +397,12 @@ async function vimOn(stdin: { write: (data: string) => void }, lastFrame: () => 
 describe("vim mode — busy Esc", () => {
   it("with an EMPTY composer, the first Esc only leaves INSERT (the turn keeps running); the second Esc stops it", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vimOn(stdin, lastFrame);
     await goBusy(stdin, lastFrame);
     expect(messageBoxText(lastFrame() ?? "")).toBe("");
     stdin.write(ESC);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("-- NORMAL --"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("vim: commands"));
     await escWindow();
     await settle(100);
     expect(controller.interrupts()).toBe(0);
@@ -416,23 +413,23 @@ describe("vim mode — busy Esc", () => {
 
   it("Ctrl-C in INSERT stops the turn on the first press", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vimOn(stdin, lastFrame);
     await goBusy(stdin, lastFrame);
-    expect(lastFrame() ?? "").toContain("-- INSERT --");
+    expect(lastFrame() ?? "").toContain("vim: writing");
     stdin.write("\u0003");
     await vi.waitFor(() => expect(controller.interrupts()).toBe(1));
   });
 
   it("with a draft, the first Esc only leaves INSERT (the turn keeps running); the second Esc stops it", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vimOn(stdin, lastFrame);
     await goBusy(stdin, lastFrame);
     burst(stdin, "half typed");
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("half typed"));
     stdin.write(ESC);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("-- NORMAL --"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("vim: commands"));
     await escWindow();
     await settle(100);
     expect(controller.interrupts()).toBe(0);
@@ -456,7 +453,7 @@ describe("Esc, then Enter, on a stalled screen", () => {
 
   async function open(text: string, options: { readonly busy?: boolean; readonly queue?: TuiTurnQueue } = {}) {
     const controller = createController(options.queue ?? createTuiTurnQueue(), { unknownSlash: true });
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     if (options.busy === true) {
       await goBusy(stdin, lastFrame);
     } else {
@@ -521,9 +518,9 @@ describe("Esc, then Enter, on a stalled screen", () => {
     });
 
     it(`${name}: a slash menu it closed keeps its text, and Enter runs that text`, async () => {
-      const { controller, lastFrame, stdin } = await open("/he");
+      const { controller, lastFrame, stdin } = await open("/cost");
       await press(stdin, gap, esc, "\r");
-      expect(controller.dispatched).toEqual(["/he"]);
+      expect(controller.dispatched).toEqual(["/cost"]);
       expect(messageBoxText(lastFrame() ?? "")).not.toContain("\n");
     });
 
@@ -564,7 +561,7 @@ describe("double-tap Esc stop keeps the flushed follow-ups", () => {
   it("the second tap, landing after the turn settled, does not wipe what the first tap restored", async () => {
     const turnQueue = createTuiTurnQueue();
     const controller = createController(turnQueue);
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await goBusy(stdin, lastFrame);
     burst(stdin, "queued follow-up");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("queued follow-up"));
@@ -581,7 +578,7 @@ describe("double-tap Esc stop keeps the flushed follow-ups", () => {
 
   it("an idle Esc clear is undoable with ⌃⇧Z", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     burst(stdin, "a long draft I did not mean to lose");
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("a long draft I did not mean to lose"));
@@ -593,28 +590,28 @@ describe("double-tap Esc stop keeps the flushed follow-ups", () => {
 });
 
 describe("idle Esc on a `/` draft (flow-slash-discovery, f0012.2)", () => {
-  it("the first Esc closes the slash menu and keeps `/he`; two more clear it (⌃⇧Z brings it back)", async () => {
+  it("the first Esc closes the slash menu and keeps `/help`; two more clear it (⌃⇧Z brings it back)", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
-    burst(stdin, "/he");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Enter chooses · Esc back/), { timeout: 10_000 });
+    burst(stdin, "/help");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Enter chooses · (?:Type to search · )?Esc back/), { timeout: 10_000 });
     await settle(100);
-    stdin.write(ESC); // the menu's Esc: it closes, the typed text stays
+    stdin.write(ESC); // the menu's Esc: it closes, the typed name stays
     await settle(300);
-    expect(messageBoxText(lastFrame() ?? "")).toBe("/he");
-    expect(lastFrame() ?? "").not.toMatch(/Enter chooses · Esc back/);
+    expect(messageBoxText(lastFrame() ?? "")).toBe("/help");
+    expect(lastFrame() ?? "").not.toMatch(/Enter chooses · (?:Type to search · )?Esc back/);
     // Measured on the sweep build: every slash draft counted as "menu likely open", so this Esc did
     // nothing and only ⌃U or Backspace could clear the line (a plain draft clears on the second Esc).
     await escTwice(stdin, lastFrame);
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe(""));
     stdin.write("\u001b[122;6u"); // ⌃⇧Z (kitty CSI-u)
-    await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("/he"));
+    await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("/help"));
   });
 
   it("a `/command args` draft can be cleared with Esc once no panel owns the key", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     burst(stdin, "/history parser zzz-no-such-value");
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("/history parser zzz-no-such-value"));
@@ -634,14 +631,14 @@ describe("idle Esc on a `/` draft (flow-slash-discovery, f0012.2)", () => {
 describe("F2 — a sentence that began with `/` is given back, with ⏎ send-as-message", () => {
   it("`/fix the bug` comes back to the composer after the Unknown-command card; Enter sends it as a message", async () => {
     const controller = createController(createTuiTurnQueue(), { unknownSlash: true });
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     burst(stdin, "/fix the bug");
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("/fix the bug"));
     await settle(COMPOSER_ALT_ENTER_MS + 20);
     stdin.write("\r");
     await vi.waitFor(() => expect(controller.dispatched).toEqual(["/fix the bug"]));
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("/fix is not a command · ⏎ send this as a message"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("/fix is not a command · Enter sends it as a message"));
     expect(messageBoxText(lastFrame() ?? "")).toBe("/fix the bug");
     await settle(COMPOSER_ALT_ENTER_MS + 20);
     stdin.write("\r");
@@ -651,7 +648,7 @@ describe("F2 — a sentence that began with `/` is given back, with ⏎ send-as-
 
   it("the restored line is not stuck: Esc clears it (no menu owns that Esc) and ⌃⇧Z brings it back", async () => {
     const controller = createController(createTuiTurnQueue(), { unknownSlash: true });
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     burst(stdin, "/fix the bug");
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("/fix the bug"));
@@ -667,7 +664,7 @@ describe("F2 — a sentence that began with `/` is given back, with ⏎ send-as-
 
   it("a lone unknown `/token` stays a typo: the card answers it and the composer stays empty", async () => {
     const controller = createController(createTuiTurnQueue(), { unknownSlash: true });
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     burst(stdin, "/zzqx");
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("/zzqx"));
@@ -689,7 +686,7 @@ describe("F2 — a sentence that began with `/` is given back, with ⏎ send-as-
 describe("Esc merged with the next key in one read", () => {
   it("Return, Esc and the follow-up in ONE read: the new turn is stopped and the follow-up keeps its first letter", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     burst(stdin, "first job");
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("first job"));
@@ -704,7 +701,7 @@ describe("Esc merged with the next key in one read", () => {
 
   it("busy: ESC + `f` in one read stops the turn AND types `f`", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await goBusy(stdin, lastFrame);
     stdin.write(`${ESC}f`);
     await vi.waitFor(() => expect(controller.interrupts()).toBe(1));
@@ -713,7 +710,7 @@ describe("Esc merged with the next key in one read", () => {
 
   it("idle on an empty composer: ESC + `f` in one read types `f`", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write(`${ESC}f`);
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("f"));
@@ -722,7 +719,7 @@ describe("Esc merged with the next key in one read", () => {
 
   it("idle with a draft: ESC + an unbound key keeps the draft and types the key", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     burst(stdin, "abc");
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("abc"));
@@ -733,7 +730,7 @@ describe("Esc merged with the next key in one read", () => {
 
   it("a bound chord is unchanged: ⌥b on a draft is still word-left, with no Esc effect", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     burst(stdin, "hello world");
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("hello world"));
@@ -746,7 +743,7 @@ describe("Esc merged with the next key in one read", () => {
 
   it("a bound chord is unchanged: ⌥. is the effort key, never Esc or a typed `.`", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     burst(stdin, "keep me");
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("keep me"));
@@ -758,7 +755,7 @@ describe("Esc merged with the next key in one read", () => {
 
   it("a bracketed paste is unchanged and never stops a running turn", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await goBusy(stdin, lastFrame);
     stdin.write(`${ESC}[200~one two${ESC}[201~`);
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("one two"));
@@ -768,12 +765,12 @@ describe("Esc merged with the next key in one read", () => {
 
   it("vim INSERT: ESC + `j` in one read is Esc (to NORMAL), then `j`, never typed text", async () => {
     const controller = createController(createTuiTurnQueue());
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vimOn(stdin, lastFrame);
     burst(stdin, "abc");
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("abc"));
     stdin.write(`${ESC}j`);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("-- NORMAL --"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("vim: commands"));
     await settle(COMPOSER_ALT_ENTER_MS + 60);
     expect(messageBoxText(lastFrame() ?? "")).toBe("abc");
   });

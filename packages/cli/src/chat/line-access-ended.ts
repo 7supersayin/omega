@@ -49,7 +49,9 @@ export const lineAccessChoices = (
   sent: ProviderCredential,
   env: NodeJS.ProcessEnv,
 ): readonly AccessChoice[] =>
-  accessChoices(ended, sent, withEndedAccess(detectAllProviderOptions(env), keyHomes(env)), env);
+  accessChoices(ended, sent, withEndedAccess(detectAllProviderOptions(env), keyHomes(env)), env).filter(
+    ({ kind }) => kind !== "open" && kind !== "connect", // the address stands in the sentence, and only the full screen has the list of ways to connect
+  );
 
 /** `typed` takes the lines that wait and reads the one that is begun, at the moment the question is shown. */
 export async function lineAccessQuestion(
@@ -100,6 +102,18 @@ export function typedAfterQuestion(
   return begun === "" || !line.startsWith(begun);
 }
 
+/** What the plain chat says to a key that answers no line of the question. It is no message, so it goes nowhere. */
+export const KEY_NOT_SENT = "  That looks like a key, so it was not sent. Type the number of a line first.\n\n";
+
+/** The key in `line`, when somebody pasted one at the question; `fits`: it is one of the company that is asked about, and a line takes one. */
+export function keyAtQuestion(question: LineAccessQuestion | undefined, line: string): { readonly key: string; readonly fits: boolean } | undefined {
+  const key = pastedApiKey(line); // also out of `export OPENAI_API_KEY=...`
+  if (question === undefined || key === "" || /\s/u.test(key)) return undefined;
+  const maker = vendorOfKey(key);
+  if (maker === undefined && !looksLikeTypedKey(line)) return undefined;
+  return { key, fits: maker === question.vendor && question.choices.some((choice) => choice.kind === "sign-in" && !choice.account) };
+}
+
 /** What is sent when the chat has another connection than the one that refused `refused`. */
 export function sentAfterQuestion({ goesOn, refused, waiting }: LineAccessQuestion): {
   readonly lines: readonly string[];
@@ -143,10 +157,12 @@ export interface SignInAgain {
   readonly account: boolean;
   readonly sessionId: string;
   readonly kept: KeptMessages;
+  /** The key, when it was pasted at the question itself or stood in a message: then nobody is asked for it. */
+  readonly key?: string;
 }
 
-/** The messages of a {@link LineAccessQuestion}, for the chat that goes on after the sign-in. */
-export type KeptMessages = Pick<LineAccessQuestion, "refused" | "waiting">;
+/** The messages of a {@link LineAccessQuestion}, for the chat that goes on after the sign-in. `back`: it stands on the input line then. */
+export type KeptMessages = Pick<LineAccessQuestion, "refused" | "waiting"> & { readonly back?: string };
 
 /** What is saved after a sign-in, and how to go on when Omega ends before the chat stands again. */
 export function savedAfterSignIn(
@@ -174,6 +190,16 @@ function sayOnInterrupt(text: string | undefined): () => void {
   return () => process.off("SIGINT", say);
 }
 
+/** The pasted key answers one question. When it is refused too, nothing more is answered, and the question of the chat comes back. */
+const onlyOnce = (key: string): (() => Promise<string>) => {
+  let left = key;
+  return async () => {
+    const now = left;
+    left = "";
+    return now;
+  };
+};
+
 /** Runs the sign-in, and returns how the chat goes on after it. `stands` is called as soon as it does. */
 export async function signInAgain(
   signIn: SignInAgain,
@@ -185,19 +211,27 @@ export async function signInAgain(
   readonly kept: KeptMessages;
   readonly stands: () => void;
 }> {
-  const { vendor, account, sessionId, kept } = signIn;
+  const { vendor, account, sessionId, kept, key } = signIn;
   const { loginCommand } = await import("../auth-command.js");
+  const env = io.env ?? process.env, known = vendorForBackend(vendor);
+  /** The variable that was read before a saved key, so its key was the refused one. */
+  const refusedKey = account || known === undefined ? undefined : vendorEnvApiKey(known, env);
   // Ctrl+C while the browser is open ends the sign-in, not the chat: the question comes back. A second one ends Omega.
   const stopped = new AbortController();
   const stop = (): void => stopped.abort();
   process.once("SIGINT", stop);
-  const exitCode = await loginCommand([vendor, account ? "--oauth" : "--api-key"], {
+  const how = account ? "--oauth" : key === undefined ? "--api-key" : "--key-stdin";
+  const exitCode = await loginCommand([vendor, how], {
+    ...(key === undefined ? {} : { readStdin: async () => key }),
     stdout: process.stdout,
     stderr: process.stderr,
     isTty: true,
     signal: stopped.signal,
+    ...(key !== undefined ? { prompt: onlyOnce(key) } : {}),
     ...(io.env !== undefined ? { env: io.env } : {}),
   }).finally(() => process.off("SIGINT", stop));
+  if (exitCode === 0 && refusedKey !== undefined && refusedKey.shared !== true)
+    giveUpEnvKey(env, refusedKey.envVar, refusedKey.value);
   const stands = sayOnInterrupt(savedAfterSignIn(signIn, exitCode === 0));
   const { firstMessage: _, ...rest } = io;
   const isSentNow = exitCode === 0 && kept.refused !== undefined;
@@ -222,3 +256,8 @@ function withoutSession(args: readonly string[]): readonly string[] {
       !/^--(?:session|resume)$/u.test(args[index - 1] ?? ""),
   );
 }
+import { vendorEnvApiKey, vendorForBackend } from "../connect/vendor-metadata.js";
+import { giveUpEnvKey } from "./unnamed-model.js";
+import { pastedApiKey } from "../auth/pasted-api-key.js";
+import { vendorOfKey } from "../secret-key-starts.js";
+import { looksLikeTypedKey } from "./credential-value.js";

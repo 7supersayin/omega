@@ -1,5 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { type AskedModel, askedModel, refusedModelAdvice } from "./refused-model-advice.js";
+import { defaultModelForVendor } from "../connect/backend.js";
+import { chatProviderCatalogEntryForBackend } from "./provider-catalog.js";
+import {
+  type AskedModel,
+  askedModel,
+  refusedModelAdvice,
+  reopenedOnNext,
+} from "./refused-model-advice.js";
 import { formatTuiTurnFailure } from "./tui/turn-failure-disposition.js";
 import { renderFailedTurnOutput } from "./turn-output.js";
 
@@ -146,21 +153,134 @@ describe("a provider that refuses the model", () => {
     "%s: names the model, %s and the way out (%i)",
     (provider, label, status, body) => {
       const advice = refusedModelAdvice(failed(status, body), asked(provider));
-      expect(advice?.what).toBe(`${label} has no model "nope-1", or this account may not use it.`);
-      expect(advice?.inChat).toBe(
-        "Choose another with /model. `omega models` lists the ones Omega knows.",
+      expect(advice?.what).toBe(
+        provider === "groq"
+          ? 'Groq has ended the model "nope-1".'
+          : `${label} has no model "nope-1", or this account may not use it.`,
       );
-      expect(advice?.again).toContain("--model");
+      const known = chatProviderCatalogEntryForBackend(provider);
+      if (known === undefined || provider === "lmstudio") {
+        expect(advice?.inChat).toBe(
+          "Choose another with /model. `omega models` lists the ones Omega knows.",
+        );
+        expect(advice?.again).toContain("--model");
+        return;
+      }
+      const model = defaultModelForVendor(known.vendor!);
+      expect(advice?.inChat).toContain(
+        `Omega's default there is ${model}: type \`/model ${model}\`.`,
+      );
+      expect(advice?.inScreen).toContain(
+        `Omega's default there is ${model}: type \`/model ${known.backend}/${model}\`.`,
+      );
+      expect(advice?.again).toContain(
+        `run this command again with \`--backend ${known.backend} --model ${model}\`.`,
+      );
     },
   );
+
+  it.each([
+    [
+      "openai",
+      "gpt-4.1",
+      404,
+      "The model `gpt-4.1` has been deprecated, learn more here: https://platform.openai.com/docs/deprecations",
+      { type: "invalid_request_error", param: null, code: "model_not_found" },
+    ],
+    [
+      "google",
+      "gemini-1.5-pro",
+      404,
+      "This model models/gemini-1.5-pro is no longer available. Please update your code to use a newer model.",
+      { code: 404, status: "NOT_FOUND" },
+    ],
+  ] as const)(
+    "%s: says that %s has ended when the provider does",
+    (provider, model, status, message, rest) => {
+      const body = { error: { message, ...rest } };
+      const advice = refusedModelAdvice(
+        failed(status, provider === "google" ? [body] : body),
+        asked(provider, model),
+      );
+      expect(advice?.what).toMatch(new RegExp(`has ended the model "${model}"\\.$`, "u"));
+    },
+  );
+
+  it.each(["groq", "baseten", "poe"] as const)(
+    "%s: names the provider before the model in the full screen, and the model alone in line mode",
+    (provider) => {
+      const message = failed(404, {
+        error: { message: "The model does not exist", code: "model_not_found" },
+      });
+      const model = defaultModelForVendor(provider);
+      const advice = refusedModelAdvice(message, asked(provider, "nope-1"));
+      expect(advice?.inChat).toContain(`type \`/model ${model}\`.`);
+      expect(advice?.inScreen).toContain(`type \`/model ${provider}/${model}\`.`);
+      const card = formatTuiTurnFailure(
+        new Error(message),
+        undefined,
+        false,
+        asked(provider, "nope-1"),
+      );
+      expect(card).toContain(`type \`/model ${provider}/${model}\`.`);
+    },
+  );
+
+  it("does not read the name of the model as a word of the provider", () => {
+    const message = failed(404, {
+      error: { message: "The model `retired-model-x` does not exist", code: "model_not_found" },
+    });
+    expect(refusedModelAdvice(message, asked("openai", "retired-model-x"))?.what).toBe(
+      'OpenAI has no model "retired-model-x", or this account may not use it.',
+    );
+  });
+
+  it("does not say that Google has ended a model that only new accounts do not get", () => {
+    const words =
+      "This model models/gemini-2.5-flash-lite is no longer available to new users. Please update your code to use a newer model for the latest features and improvements.";
+    const body = [{ error: { code: 404, message: words, status: "NOT_FOUND" } }];
+    expect(
+      refusedModelAdvice(failed(404, body), asked("google", "gemini-2.5-flash-lite"))?.what,
+    ).toBe('Google (Gemini) has no model "gemini-2.5-flash-lite", or this account may not use it.');
+  });
+
+  it("names no model at Azure and GitLab, where the default only stands for one, and says when the one it names costs more", () => {
+    const message = failed(404, {
+      error: { message: "The model does not exist", code: "model_not_found" },
+    });
+    for (const provider of ["azure", "gitlab"]) {
+      const advice = refusedModelAdvice(message, asked(provider, "my-deployment"));
+      expect(advice?.inChat).toContain("Choose another with /model.");
+      expect(advice?.next).toBeUndefined();
+    }
+    const small = refusedModelAdvice(message, asked("openai", "gpt-4o-mini"));
+    const model = defaultModelForVendor("openai");
+    expect(small?.inChat).toContain(`is ${model}, which costs more: type`);
+    expect(small?.again).toContain(`is ${model}, which costs more: run`);
+  });
+
+  it("names the model that works in the command that reopens the session", () => {
+    const ended = failed(404, {
+      error: { message: "The model `gpt-4.1` has been deprecated", code: "model_not_found" },
+    });
+    const reopened = () =>
+      reopenedOnNext("s1", refusedModelAdvice(ended, asked("openai", "gpt-4.1")));
+    const model = defaultModelForVendor("openai");
+    expect(reopened().resume).toBe(`omega chat --session s1 --backend openai --model ${model}`);
+    managed.allowlist = ["gpt-4.1"]; // nothing else to name: the command stays as it was
+    expect(reopened()).toEqual({});
+  });
 
   it("names Omega's default when the model was the default before it", () => {
     const message = failed(404, {
       error: { message: "Not found the model", type: "resource_not_found_error" },
     });
     const advice = refusedModelAdvice(message, asked("moonshot", "kimi-k2-0711-preview"));
-    expect(advice?.inChat).toContain("is now kimi-k3.1-pro: type /model kimi-k3.1-pro.");
-    expect(advice?.again).toContain("with --model kimi-k3.1-pro.");
+    expect(advice?.inChat).toMatch(
+      /is now kimi-k3\.1-pro(?:, which costs more)?: type `\/model kimi-k3\.1-pro`\./u,
+    );
+    expect(advice?.what).toBe('Moonshot (Kimi) has ended the model "kimi-k2-0711-preview".');
+    expect(advice?.again).toContain("with `--backend moonshot --model kimi-k3.1-pro`.");
     managed.allowlist = ["kimi-k2-0711-preview"]; // the company does not allow the present default
     expect(
       refusedModelAdvice(message, asked("moonshot", "kimi-k2-0711-preview"))?.inChat,
@@ -275,6 +395,7 @@ describe("the same facts in line mode, one message and the full screen", () => {
     error: { message: PROVIDER_WORDS, type: "resource_not_found_error" },
   });
   const WHAT = 'Moonshot (Kimi) has no model "nope-1", or this account may not use it.';
+  const DEFAULT = defaultModelForVendor("moonshot");
 
   function render(options: { isTty: boolean; oneShot?: boolean; json?: boolean; known?: boolean }) {
     const out: string[] = [];
@@ -298,14 +419,16 @@ describe("the same facts in line mode, one message and the full screen", () => {
 
   it("at a terminal", () => {
     const line = render({ isTty: true });
-    expect(line.out).toContain(`Turn failed. ${WHAT} Choose another with /model.`);
+    expect(line.out).toContain(`Turn failed. ${WHAT} Omega's default there is ${DEFAULT}:`);
     expect(line.out).not.toContain("Details withheld");
     const once = render({ isTty: true, oneShot: true });
     expect(once.out).toContain(
-      `The message failed: ${WHAT} Fix: Run this command again with another --model.`,
+      `The message failed: ${WHAT} Fix: Omega's default there is ${DEFAULT}: run this command again with`,
     );
     const card = formatTuiTurnFailure(new Error(message), undefined, false, asked("moonshot"));
-    expect(card).toContain(`${WHAT}\nFix: Choose another with /model.`);
+    expect(card).toContain(
+      `${WHAT}\nFix: Omega's default there is ${DEFAULT}: type \`/model moonshot/`,
+    );
     for (const text of [line.out, once.out, card]) expect(text).not.toContain(PROVIDER_WORDS);
   });
 

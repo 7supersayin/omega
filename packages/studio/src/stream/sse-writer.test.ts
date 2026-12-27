@@ -31,6 +31,41 @@ function frame(id: string, nodeId: string): { id: string; kind: string; data: { 
   return { id, kind: "workflow.step.started", data: { kind: "workflow.step.started", nodeId, pad: "x".repeat(300) } };
 }
 
+describe("StudioSseWriter: what may wait for a slow reader", () => {
+  const MB = 1_000_000;
+  /** A writer on a response whose reader takes nothing until `read`. */
+  function waiting() {
+    const { res, writes, ended } = fakeResponse();
+    const at = res as unknown as { writableLength: number };
+    const writer = new StudioSseWriter(res, 0, new StudioOpenStreams());
+    writer.start();
+    const send = (bytes: number) => { const before = writes.length; writer.event("1", "workflow.step.finished", { kind: "workflow.step.finished", pad: "x".repeat(bytes) }); if (writes.length > before) at.writableLength += bytes; return !ended(); };
+    return { send, ended, read: () => { at.writableLength = 0; }, comment: () => { writer.comment("hb"); return !ended(); } };
+  }
+
+  it("a single frame larger than the bound goes to a reader that keeps up, and so do the ones that follow at once", () => {
+    const run = waiting();
+    // One tool gave back 5 MB: its step's end, the checkpoint after it, the next step's end.
+    expect([run.send(5 * MB), run.send(10 * MB), run.send(200), run.comment(), run.send(15 * MB)]).toEqual([true, true, true, true, true]);
+    run.read();
+    expect(run.send(25 * MB)).toBe(true);
+  });
+
+  it("a reader that takes none of them is dropped once 64 MB of them wait", () => {
+    const run = waiting();
+    expect([run.send(25 * MB), run.send(25 * MB), run.send(25 * MB)]).toEqual([true, true, false]);
+  });
+
+  it("small frames that a reader leaves waiting keep the bound of 1 MB", () => {
+    const late = waiting();
+    expect([late.send(0.9 * MB), late.send(0.05 * MB), late.send(0.2 * MB)]).toEqual([true, true, false]);
+    // After large frames too, once those are read.
+    const run = waiting();
+    run.send(5 * MB); run.read();
+    expect([run.send(0.8 * MB), run.send(0.8 * MB)]).toEqual([true, false]);
+  });
+});
+
 describe("StudioSseWriter: one blank line after the last frame", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });

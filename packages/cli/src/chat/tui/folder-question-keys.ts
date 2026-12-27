@@ -1,5 +1,7 @@
 import { saysNo, saysStop } from "../answer-words.js";
 import { printableRun, type ConsentKey, type KeyPart, type KeyParts } from "./consent-gesture.js";
+import { NO_KEY_YET } from "./folder-question-start.js";
+import { isComposerNewlineSequence } from "./terminal-input.js";
 import { KEY_ALONE_MS, msSince } from "./typing-pause.js";
 
 /**
@@ -11,8 +13,9 @@ import { KEY_ALONE_MS, msSince } from "./typing-pause.js";
  *     marked when no key came at all.
  *  3. What leads away from a yes counts at once.
  *  4. What leads to a yes waits until the question could be read.
- *  5. An Enter takes nothing back. One that is held down never answers; one that came too early does not hold back the next press. Behind
- *     a "yes" in words the next Enter answers after a second, so that pressing twice gives no yes.
+ *  5. An Enter takes nothing back. One that is held down never answers; one that came too early does not hold back the next press. A "yes"
+ *     that was typed letter by letter when a yes counts is answered by the Enter behind it, as a number is. Behind any other one the next
+ *     Enter answers after a second, so that pressing twice gives no yes.
  *
  * No clock and no screen here: the state, a key and what is true now give the next state and what is to be done.
  */
@@ -30,6 +33,8 @@ export interface FolderKeys {
    * other key between makes them a message, and what was pasted or begun before is one too.
    */
   readonly typed: string;
+  /** Every letter of `typed` was a key of its own, pressed when a yes counts. Then the Enter right behind a "yes" answers, as behind a number. */
+  readonly isByHand: boolean;
   /** A digit or a "p" on the empty line, which can be the beginning of a sentence. */
   readonly begun: string;
   readonly begunAt: number;
@@ -37,15 +42,7 @@ export interface FolderKeys {
   readonly enterAt: number;
 }
 
-export const NO_KEY_YET: FolderKeys = {
-  isNamed: false,
-  isOwnGone: false,
-  last: "words",
-  typed: "",
-  begun: "",
-  begunAt: Number.NEGATIVE_INFINITY,
-  enterAt: Number.NEGATIVE_INFINITY,
-};
+export { NO_KEY_YET };
 
 /** What is true when the key comes. */
 export interface FolderNow {
@@ -66,6 +63,8 @@ export interface FolderNow {
   readonly isWaiting: boolean;
   /** The question has stood for long enough to be read. */
   readonly hasStood: boolean;
+  /** For so long that a word typed now is meant for it ({@link WORDS_AFTER_MS}). */
+  readonly hasStoodForWords: boolean;
   /** That, and what the folder brings stands on it. */
   readonly isReadable: boolean;
   /** Its rows have not changed for a moment. */
@@ -79,7 +78,9 @@ export interface FolderNow {
 }
 
 /** `other`: something came in that is no key here. `isEnd`: the end mark of a paste, and what was said about its text stays. */
-export type FolderKey = KeyPart | { readonly kind: "other"; readonly isEnd?: boolean };
+export type FolderKey =
+  /** `isOfMany`: it came in one read with others, as from a paste that the terminal does not mark. */
+  (KeyPart & { readonly isOfMany?: true }) | { readonly kind: "other"; readonly isEnd?: boolean };
 
 /** `alone`: nothing followed a "p". `stopped`: `key` was typed at the shell after all, and before it the state was `before`. */
 export type FolderPart =
@@ -111,8 +112,13 @@ export interface FolderStep {
   readonly acts: readonly FolderAct[];
 }
 
+/**
+ * A "yes" in words answers only when its first letter came this long (ms) after the question. People type `y` right before Omega starts,
+ * where npx asks whether it may, and type it once more when a slow start shows nothing.
+ */
+export const WORDS_AFTER_MS = 1_200;
 /** Behind the Enter of a "yes" in words, the next one answers only after this long (ms). */
-const ENTER_AGAIN_MS = 1_000;
+export const ENTER_AGAIN_MS = 1_000;
 const DIGIT = /^\d$/u;
 /** Only these two: "ok" and its like are words that people send. */
 const isYesInWords = (text: string): boolean => /^y(?:es)?$/iu.test(text);
@@ -123,6 +129,8 @@ const isP = (text: string): boolean => text === "p" || text === "P";
 /** Whether what comes now can belong to the sign before it. */
 const goesOn = ({ begun, begunAt }: FolderKeys, { now }: FolderNow): boolean =>
   begun !== "" && msSince(begunAt, now) < KEY_ALONE_MS;
+
+export { ALONE_MS, enterBehind, type EnterRun } from "./held-key.js";
 
 /** What is marked, and what Enter chooses when it is for the question. Undefined: nothing. */
 export function markedIn(
@@ -139,15 +147,16 @@ export const hasWordsEnter = (
   { words, isWaiting }: Pick<FolderNow, "words" | "isWaiting">,
 ): boolean => words.trim() !== "" || (isWaiting && last === "words");
 
-/** What the words say as an answer, when they were typed at the question. */
+/** What the words say as an answer, when they were typed at the question. `mark`: a yes that was typed too early, or in one piece. */
 export function saidWith(
-  { typed }: FolderKeys,
+  { typed, isByHand }: FolderKeys,
   { words, canLeave }: Pick<FolderNow, "words" | "canLeave">,
-): "leave" | "later" | "no" | "yes" | undefined {
+): "leave" | "later" | "no" | "yes" | "mark" | undefined {
   if (words.trim() === "" || typed !== words) return undefined;
   if (canLeave && wantsToLeave(words)) return "leave";
   if (saysStop(words)) return "later";
-  return saysNo(words) ? "no" : isYesInWords(words) ? "yes" : undefined;
+  if (saysNo(words)) return "no";
+  return !isYesInWords(words) ? undefined : isByHand ? "yes" : "mark";
 }
 
 export function pressed(keys: FolderKeys, part: FolderPart, at: FolderNow): FolderStep {
@@ -191,11 +200,11 @@ function unmarked(
             acts: [SILENT, { do: "wait" }],
           };
       }
-      return write(keys, part.text, at);
+      return write(keys, part, at);
     case "text":
-      return write(keys, part.text, at);
+      return write(keys, part, at);
     case "paste":
-      return write(keys, part.text, at, true);
+      return write(keys, part, at, true);
     case "pasted-end": // it belongs to a paste and is no sign for the line, and a hand that pressed Enter hears of it
       return {
         keys: inWords,
@@ -270,13 +279,24 @@ function space(keys: FolderKeys, at: FolderNow): FolderStep {
   return { keys: { ...begun, last: "question" }, acts: [{ do: "space" }, SILENT] };
 }
 
-function write(keys: FolderKeys, text: string, at: FolderNow, isPasted = false): FolderStep {
+function write(
+  keys: FolderKeys,
+  { text, isOfMany }: { readonly text: string; readonly isOfMany?: true },
+  at: FolderNow,
+  isPasted = false,
+): FolderStep {
   const { begun, typed } = keys;
   const isBegun = goesOn(keys, at) || begun.endsWith(" ") || /^[\p{P}\p{S}\s]/u.test(text);
   const signs = isBegun && at.words.trim() === "" ? begun + text : text;
   const isTyped = !isPasted && (at.words === "" || typed === at.words);
+  const isByHand =
+    isTyped &&
+    isOfMany !== true &&
+    at.isReadable &&
+    signsOf(signs).length === 1 &&
+    (at.words === "" ? at.hasStoodForWords : keys.isByHand);
   return {
-    keys: { ...keys, begun: "", last: "words", typed: isTyped ? at.words + signs : "" },
+    keys: { ...keys, begun: "", last: "words", typed: isTyped ? at.words + signs : "", isByHand },
     acts: [{ do: "write", text: signs }, SILENT],
   };
 }
@@ -301,12 +321,15 @@ function enter(keys: FolderKeys, at: FolderNow): FolderStep {
 function enterOfWords(keys: FolderKeys, at: FolderNow): FolderStep {
   const said = saidWith(keys, at);
   if (said === undefined) return { keys, acts: [{ do: "send" }] };
-  if (said === "yes" && !at.isReadable) return dropped(keys, says("early"));
+  const isYes = said === "yes" || said === "mark";
+  if (isYes && !at.isReadable) return dropped(keys, says("early"));
   // An answer is no message, so it does not stay in the line.
   const taken: FolderAct = { do: "erase", signs: signsOf(at.words).length };
   const empty = { ...keys, typed: "" };
-  if (said === "yes") {
+  if (isYes) {
     const { keys: marked, acts } = choose(empty, at.yes, at, true);
+    if (said === "yes" && at.isSettled && !at.isSecondPress)
+      return { keys: marked, acts: [taken, SILENT, { do: "answer", at: at.yes, isNamed: true }] };
     return { keys: { ...marked, enterAt: at.now }, acts: [taken, ...acts] };
   }
   return {
@@ -337,7 +360,7 @@ function enterOfQuestion(keys: FolderKeys, at: FolderNow): FolderStep {
 function typedAtTheShell(keys: FolderKeys, part: FolderPart, at: FolderNow): FolderStep {
   if (part.kind === "enter") return { keys, acts: [says("stop")] };
   const isSentence = (part.kind === "text" || part.kind === "paste") && !isAnswer(part.text);
-  return isSentence ? write(keys, part.text, at, true) : dropped(keys, says("stop"));
+  return isSentence ? write(keys, part, at, true) : dropped(keys, says("stop"));
 }
 
 const noOf = ({ answers }: FolderNow): number => Math.max(0, answers.indexOf(false));
@@ -355,7 +378,9 @@ export function readOf(
   // A key that is held down over a slow line comes in one piece.
   if (/^[\u0008\u007f]+$/u.test(input)) return Array.from(input, () => ({ kind: "erase" }));
   const isPlain = key.shift !== true && key.ctrl !== true && key.meta !== true;
-  if (key.return === true && !isPlain) return [{ kind: "cursor" }]; // Ctrl+Enter and its like are no Enter
+  if (key.return === true && !isPlain)
+    return [hasWords && key.shift === true ? NEW_LINE : { kind: "cursor" }]; // Ctrl+Enter and its like are no Enter
+  if (hasWords && !parts.isPasting() && beginsLine(input, key)) return [NEW_LINE];
   const isArrow = isPlain && (key.upArrow === true || key.downArrow === true);
   const found = [...parts.of(input, key, hasWords)].map(
     (part): FolderKey => (part.kind === "move" && !isArrow ? { kind: "cursor" } : part),
@@ -369,10 +394,18 @@ export function readOf(
       ? found.map((part) => (part.kind === "text" ? { ...part, kind: "paste" } : part))
       : [{ kind: "other" }];
   }
+  if (found.length > 1) return found.map((part) => ({ ...part, isOfMany: true }));
   if (found.length > 0) return found;
   if (!/\[20[01]~/u.test(input)) return [{ kind: "cursor" }];
   return [{ kind: "other", isEnd: /^\u001b?\[201~$/u.test(input) }];
 }
+
+const NEW_LINE: FolderKey = { kind: "text", text: "\n" };
+/** Ctrl+J and Shift+Enter, as the message box knows them: behind words they begin a new line. On an empty line a line feed is an Enter. */
+const beginsLine = (input: string, key: ConsentKey): boolean =>
+  input === "\n" ||
+  (key.ctrl === true && key.meta !== true && input.toLowerCase() === "j") ||
+  isComposerNewlineSequence(input);
 
 /** What a person sees as single signs. */
 export const signsOf = (text: string): readonly string[] =>

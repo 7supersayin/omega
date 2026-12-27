@@ -11,6 +11,7 @@ import {
   endedAccess,
   endedBefore,
   newerAccessText,
+  refusedAtAddress,
   renewalUnanswered,
   withEndedAccess,
 } from "./ended-access.js";
@@ -203,15 +204,43 @@ describe("the ways on", () => {
     ]);
   });
 
-  it("offer no other key while one in the environment goes first", () => {
+  it("offer another key first, also in the place of one in the environment", () => {
     const refused = said(401, { error: { message: "invalid x-api-key" } });
     const first = (vendor: string, source: "env" | "store") => {
       const sent = { vendor, source, authMode: "apiKey" } as const;
       return accessChoices(endedAccess(refused, sent, asked())!, sent, [], env)[0]?.label;
     };
     expect(first("anthropic", "store")).toBe("Enter another Anthropic key");
-    expect(first("anthropic", "env")).toBe("Sign in to Claude");
-    expect(first("mistral", "env")).toBe("Not now");
+    expect(first("anthropic", "env")).toBe("Enter another key here");
+    expect(first("mistral", "env")).toBe("Enter another key here");
+    expect(first("gateway", "env")).toBe("Connect another account or service"); // its key can only be changed where it lies
+  });
+
+  it("begin with a field for another key where the chat then uses the typed one, else with the ways to connect", () => {
+    const refused = said(401, { error: { message: "invalid x-api-key" } });
+    const ways = (vendor: string, source: "env" | "store" | "key-file") => {
+      const sent = { vendor, source, authMode: "apiKey" } as const;
+      return accessChoices(endedAccess(refused, sent, asked())!, sent, [], env).map(({ label }) => label);
+    };
+    env.MISTRAL_API_KEY = "fixture-key";
+    env.ANTHROPIC_API_KEY = "fixture-key";
+    expect(ways("mistral", "env")).toEqual(["Enter another key here", "Not now"]);
+    expect(ways("anthropic", "env")).toEqual(["Enter another key here", "Sign in to Claude", "Not now"]);
+    expect(ways("mistral", "key-file")).toEqual(["Connect another account or service", "Not now"]); // the file goes before a typed one
+  });
+
+  it("are the ways to connect when an address of the shell refuses its key", () => {
+    const refused = said(401, { error: { message: "invalid x-api-key" } });
+    env.OMEGA_MODEL_API_KEY = "fixture-key";
+    const sent = { vendor: "gateway", source: "env" } as const, ended = endedAccess(refused, sent, asked())!;
+    expect(ended.sentence).toBe("Omega Gateway does not accept the key in OMEGA_MODEL_API_KEY.");
+    expect(accessChoices(ended, sent, [], env).map(({ kind }) => kind)).toEqual(["connect", "not-now"]);
+    expect(refusedAtAddress(refused, "groq")).toMatchObject({
+      vendor: "groq",
+      sentence: "The service does not accept your key.",
+      choices: [{ kind: "connect" }, { kind: "not-now" }],
+    });
+    expect(refusedAtAddress(said(503, "busy"), "gateway")).toBeUndefined();
   });
 
   it("leave out one that ended too, and a key the person said no to", () => {

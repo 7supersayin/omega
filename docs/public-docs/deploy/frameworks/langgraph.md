@@ -621,7 +621,7 @@ How Studio checks answers on the other paths: [Answer an interrupt](../connect-f
 
 <details><summary>Source</summary>
 
-`sdks/python/omega_bridge/adapters/langgraph.py:173`, `sdks/python/omega_bridge/adapters/langgraph.py:2675-2687`.
+`sdks/python/omega_bridge/adapters/langgraph.py:173`, `sdks/python/omega_bridge/adapters/langgraph.py:2691-2703`.
 
 </details>
 
@@ -1066,7 +1066,8 @@ and the optional `as_node`, `checkpoint_id` and `checkpoint_ns` selectors.
 
 The response is a `final` with the edited state, without running nodes. With
 `checkpointIdentity: true`, a persisted `checkpoint` event containing
-`checkpointId` and `next` precedes that final. This option requires a non-null
+`checkpointId` and `next`, and `messages` with the number of messages in its
+state and the newest one's ID, precedes that final. This option requires a non-null
 thread ID and an entry that advertises `stateEdit: "native-update-only-v1"`.
 
 The next plain run with an empty input (`resume: null`, `input: {}`) continues the
@@ -1162,7 +1163,7 @@ This corrects the [1.0.0 notes](../../releases/1.0.0.md#corrections-to-100-notes
 
 <details><summary>Source</summary>
 
-`packages/studio/src/fork/routes.ts:192`; unknown and out-of-scope threads: `packages/studio/src/fork/thread-state-read.ts:23-26`, `packages/studio/src/fork/thread-state.ts:40-46`, `packages/studio/src/threads/run-start.ts:69-73`, `packages/studio/src/threads/thread-stamp.ts:19-27`; busy, unconfirmed cleanup and success: `packages/studio/src/fork/thread-state.ts:91-98`, `packages/studio/src/fork/bridge-thread-state.ts:334-337`, `packages/studio/src/fork/bridge-thread-state.ts:379`; body check: `packages/studio-protocol/src/fork.ts:351-364`; non-bridge and other bridge threads: `packages/studio/src/fork/thread-state.ts:56-58`, `packages/studio/src/fork/thread-state.ts:84-86`, `packages/studio/src/fork/thread-state.ts:92`; `values`: `packages/studio/src/fork/thread-state.ts:50-52`; state-editable bridge threads: `packages/studio/src/fork/bridge-thread-state.ts:330-333`, `packages/studio/src/fork/bridge-thread-state.ts:341-343`; lookup: `packages/studio/src/fork/thread-state.ts:132`, `packages/studio/src/fork/thread-state.ts:258-262`, `packages/studio/src/fork/thread-state.ts:292-295`.
+`packages/studio/src/fork/routes.ts:197`; unknown and out-of-scope threads: `packages/studio/src/fork/thread-state-read.ts:23-26`, `packages/studio/src/fork/thread-state.ts:41-47`, `packages/studio/src/threads/run-start.ts:71-75`, `packages/studio/src/threads/thread-stamp.ts:19-27`; busy, unconfirmed cleanup and success: `packages/studio/src/fork/thread-state.ts:95-102`, `packages/studio/src/fork/bridge-thread-state.ts:332-335`, `packages/studio/src/fork/bridge-thread-state.ts:377`; body check: `packages/studio-protocol/src/fork.ts:351-364`; non-bridge and other bridge threads: `packages/studio/src/fork/thread-state.ts:57-59`, `packages/studio/src/fork/thread-state.ts:88-90`, `packages/studio/src/fork/thread-state.ts:96`; `values`: `packages/studio/src/fork/thread-state.ts:51-53`; state-editable bridge threads: `packages/studio/src/fork/bridge-thread-state.ts:328-331`, `packages/studio/src/fork/bridge-thread-state.ts:339-341`; lookup: `packages/studio/src/fork/thread-state.ts:136`, `packages/studio/src/fork/thread-state.ts:260-264`, `packages/studio/src/fork/thread-state.ts:294-297`.
 
 </details>
 
@@ -2492,7 +2493,7 @@ in the `POST /studio/v1/threads/count` body as `{"values": {...}}`, and give the
 
 <details><summary>Source</summary>
 
-Metadata containment: `packages/studio/src/threads/thread-views.ts:88-89`. LangGraph routes: `packages/agent-server/src/serve/mounts/langgraph/translate.ts:196-204`, `packages/agent-server/src/serve/mounts/langgraph/translate.ts:590`, `packages/agent-server/src/serve/mounts/langgraph/translate.ts:617`; status and `detail`: `packages/agent-server/src/serve/mounts/langgraph/translate.ts:15`, `packages/agent-server/src/serve/mounts/langgraph/translate.ts:54`.
+Metadata containment: `packages/studio/src/threads/thread-views.ts:90-91`. LangGraph routes: `packages/agent-server/src/serve/mounts/langgraph/translate.ts:196-204`, `packages/agent-server/src/serve/mounts/langgraph/translate.ts:590`, `packages/agent-server/src/serve/mounts/langgraph/translate.ts:617`; status and `detail`: `packages/agent-server/src/serve/mounts/langgraph/translate.ts:15`, `packages/agent-server/src/serve/mounts/langgraph/translate.ts:54`.
 
 </details>
 
@@ -2699,7 +2700,7 @@ The Python `RemoteGraph` and the JavaScript `remoteGraph` accept the constructor
 
 <details><summary>Source</summary>
 
-Routes: `packages/agent-server/src/serve/mounts/langgraph/translate.ts:148-149`. Commands: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:49-98`, `packages/agent-server/src/serve/mounts/langgraph/mount.ts:937-953`. Event stream request and resume cursor: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:110-132`. Events, `seq` and `event_id`: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:200-353`. Lifecycle status: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:169-174`. Current-run replay: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:398-441`. Stream piping: `packages/agent-server/src/serve/mounts/langgraph/mount.ts:406-448`. The 405 for any other GET: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:22-25`. WebSocket upgrade: `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:42-49`, `packages/agent-server/src/serve/front-server.ts:1584-1622`. WebSocket handshake, refusal and limits: `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:23-40`, `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:199-283`. Subscriptions and commands on the socket: `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:391-512`. Slow readers: `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:64-108`. Frames: `packages/agent-server/src/serve/mounts/langgraph/websocket.ts:39-145`. Contract tests with the official clients: `packages/agent-server/src/serve/langgraph-sdk-v3/README.md`.
+Routes: `packages/agent-server/src/serve/mounts/langgraph/translate.ts:148-149`. Commands: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:49-98`, `packages/agent-server/src/serve/mounts/langgraph/mount.ts:937-953`. Event stream request and resume cursor: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:110-132`. Events, `seq` and `event_id`: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:200-353`. Lifecycle status: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:169-174`. Current-run replay: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:398-441`. Stream piping: `packages/agent-server/src/serve/mounts/langgraph/mount.ts:406-448`. The 405 for any other GET: `packages/agent-server/src/serve/mounts/langgraph/thread-stream.ts:22-25`. WebSocket upgrade: `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:42-49`, `packages/agent-server/src/serve/front-server.ts:1588-1626`. WebSocket handshake, refusal and limits: `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:23-40`, `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:199-283`. Subscriptions and commands on the socket: `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:391-512`. Slow readers: `packages/agent-server/src/serve/mounts/langgraph/thread-stream-ws.ts:64-108`. Frames: `packages/agent-server/src/serve/mounts/langgraph/websocket.ts:39-145`. Contract tests with the official clients: `packages/agent-server/src/serve/langgraph-sdk-v3/README.md`.
 
 </details>
 

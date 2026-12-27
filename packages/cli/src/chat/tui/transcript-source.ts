@@ -5,7 +5,7 @@
  * this module computes:
  *
  *  - `buildTranscriptEntries` — merge: the durable record's user/assistant turns are the exact
- *    RAW SOURCE (a collapsed `[pasted N lines…]` echo overlays to its full persisted payload);
+ *    RAW SOURCE (a collapsed `[N pasted lines]` echo overlays to its full persisted payload);
  *    live-only cards (tool output, system lines, slash echoes) weave in where they appear; saved
  *    turns no longer on screen (cleared/older) are prepended — the record outlives the screen.
  *  - `pagerLines` — flatten entries into display lines; tool cards keep their FULL output here
@@ -33,6 +33,8 @@ import { summarizeToolProgressGroup } from "./tool-progress.js";
 import { formatToolOutput } from "./tool-card-body.js";
 import { readToolOutputFile, toolOutputBytes } from "./tool-output-artifacts.js";
 import { drawsNothing } from "./plain-screen.js";
+import { plural } from "./step-words.js";
+import { partHiddenFirst } from "../terminal-text-sanitizer.js";
 import { wrapWords } from "./components/approval-card-text.js";
 
 // ---------------------------------------------------------------------------
@@ -116,10 +118,9 @@ function toolTitle(message: TuiMessage): string {
     return "tool";
   }
   const glyph = tool.state === "ok" ? "✓" : tool.state === "failed" ? "✗" : "…";
+  const about = partHiddenFirst(tool.detail ?? "");
   const detail =
-    tool.detail !== undefined && tool.detail.length > 0
-      ? ` — ${tool.detail.length > 40 ? `${tool.detail.slice(0, 39)}…` : tool.detail}`
-      : "";
+    about.length > 0 ? ` — ${about.length > 40 ? `${about.slice(0, 39)}…` : about}` : "";
   const elapsed = tool.elapsedMs !== undefined ? ` ${(tool.elapsedMs / 1000).toFixed(1)}s` : "";
   return `tool ${glyph} ${tool.name}${detail}${elapsed}`;
 }
@@ -860,14 +861,7 @@ export function codeBlockReceiptLine(
   total: number,
   delivery: CopyDelivery,
 ): string {
-  const what = codeBlockLabel(block, total);
-  if (delivery === "clipboard") {
-    return `\u2713 copied ${what} to the clipboard`;
-  }
-  if (delivery === "osc52") {
-    return `\u2197 sent ${what} via the terminal's OSC-52 escape \u2014 no local clipboard bridge found; terminals that support OSC-52 place it on your clipboard`;
-  }
-  return `\u2717 couldn't copy ${what} \u2014 no clipboard bridge (pbcopy/xclip/\u2026) and it exceeds the OSC-52 escape cap (${OSC52_MAX_TEXT_BYTES} bytes); /export reply.md writes this chat to a file, with all of it`;
+  return copiedInWords(codeBlockLabel(block, total), delivery);
 }
 
 /** `/copy code [n] --json` — the `omega-chat-copy/v0` receipt with target `code_block`. */
@@ -995,17 +989,19 @@ export function clipboardWriteCommands(
 export type CopyDelivery = "clipboard" | "osc52" | "none";
 
 export function copyReceiptLine(entry: TranscriptEntry, delivery: CopyDelivery): string {
-  const what = `entry ${entry.n} (${entry.title} · ${entry.rawText.length} chars${
-    entry.source === "record" ? " · exact saved source" : ""
-  })`;
-  if (delivery === "clipboard") {
-    return `✓ copied ${what} to the clipboard`;
-  }
-  if (delivery === "osc52") {
-    return `↗ sent ${what} via the terminal's OSC-52 escape — no local clipboard bridge found; terminals that support OSC-52 place it on your clipboard`;
-  }
-  return `✗ couldn't copy ${what} — no clipboard bridge (pbcopy/xclip/…) and it exceeds the OSC-52 escape cap (${OSC52_MAX_TEXT_BYTES} bytes); /export reply.md writes this chat to a file, with all of it`;
+  const name = entry.role === "assistant" ? "the answer" : entry.title;
+  const what = `${name} (entry ${entry.n}, ${plural(entry.rawText.length, "character")})`;
+  const hasCode = entry.role === "assistant" && selectCodeBlock(entry.rawText, undefined).kind !== "none";
+  return copiedInWords(what, delivery) + (hasCode && delivery !== "none" ? " /copy code copies only its code." : "");
 }
+
+/** Of the terminal's own clipboard nobody hears whether it took the text. */
+const copiedInWords = (what: string, delivery: CopyDelivery): string =>
+  delivery === "clipboard"
+    ? `✓ Copied ${what} to the clipboard.`
+    : delivery === "osc52"
+      ? `↗ Sent ${what} to your terminal's clipboard. If it is not there, this terminal does not allow it; /export writes the chat to a file.`
+      : `✗ Could not copy ${what}: there is no clipboard here, and it is too long for the one of the terminal. /export reply.md writes this chat to a file, with all of it.`;
 
 /** `/raw` receipt — scoped to the surface it really changes (the Ctrl-T pager). */
 export function rawModeReceipt(on: boolean): string {
@@ -1080,14 +1076,16 @@ export function copyReceiptJson(
 // Pager chrome copy (pure so the header/footer claims stay testable + true).
 // ---------------------------------------------------------------------------
 
-export function pagerHeaderLine(source: TranscriptSource, raw: boolean): string {
+/** In a room of `room` cells: where the whole sentence about the saved record does not fit, a shorter one stands there, uncut. */
+export function pagerHeaderLine(source: TranscriptSource, raw: boolean, room = Infinity): string {
   const asides = raw ? 0 : source.entries.filter((entry) => entry.isAside === true).length;
   const shown = source.entries.length - asides;
   const count = `${shown} ${shown === 1 ? "entry" : "entries"}${asides > 0 ? `, ${asides} more with r` : ""}`;
-  const provenance = source.durableBacked
-    ? "from the saved session record"
-    : "live view — nothing in the saved record yet";
-  return `transcript · ${count} · ${provenance}${raw ? " · RAW" : ""}`;
+  const [whole, short] = source.durableBacked
+    ? ["from the saved session record", "from the saved record"]
+    : ["live view — nothing in the saved record yet", "nothing in the saved record yet"];
+  const line = (provenance: string): string => `transcript · ${count} · ${provenance}${raw ? " · RAW" : ""}`;
+  return cellWidth(line(whole)) <= room ? line(whole) : line(short);
 }
 
 export function pagerPositionLine(top: number, viewport: number, totalLines: number): string {
@@ -1107,10 +1105,11 @@ export function pagerFooterHint(
   const diff =
     diffView === undefined ? "" : `s ${diffView === "split" ? "inline" : "split"} [/] hunk · `;
   const forms = [
-    `j/k g/G · / search n/N · e edit · r raw · ${wrap}${diff}/copy <n> · q close`,
-    `j/k g/G · / search n/N · r raw · ${diff}/copy <n> · q close`,
-    `j/k g/G · / search n/N · r raw · q close`,
-    "j/k g/G · / search · q close",
+    `↑↓ · / search n/N · e edit · r raw · ${wrap}${diff}/copy <n> · Esc closes`,
+    `↑↓ · / search n/N · r raw · ${diff}/copy <n> · Esc closes`,
+    ...(diff === "" ? [] : [`↑↓ · / search n/N · r raw · ${diff}Esc closes`]),
+    `↑↓ · / search n/N · r raw · Esc closes`,
+    "↑↓ · / search · Esc closes",
   ];
-  return forms.find((form) => cellWidth(form) <= room) ?? "q close";
+  return forms.find((form) => cellWidth(form) <= room) ?? "Esc closes";
 }

@@ -38,6 +38,8 @@ export interface ConfiguratorProps extends WithTheme {
   readonly onCommit: (name: string) => void;
   /** Fired on Esc: restore the value active at open (the App re-applies the snapshotted `currentName`). */
   readonly onCancel: () => void;
+  /** Text is the begin of a message and goes there; the caller closes the page. */
+  readonly onText?: ((text: string, isPaste: boolean) => void) | undefined;
   /** Optional visible row cap so tall option lists scroll cleanly on compact (e.g. 80x24) terminals. */
   readonly maxRows?: number;
   readonly columns?: number;
@@ -52,7 +54,7 @@ export function configuratorInitialIndex(
   return i >= 0 ? i : 0;
 }
 
-export function Configurator({ theme, title, options, currentName, onPreview, onCommit, onCancel, maxRows, columns }: ConfiguratorProps) {
+export function Configurator({ theme, title, options, currentName, onPreview, onCommit, onCancel, onText, maxRows, columns }: ConfiguratorProps) {
   const [sel, setSel, liveSel] = useLiveState(configuratorInitialIndex(options, currentName));
 
   usePickerInput((ch, key, pasted) => {
@@ -82,7 +84,7 @@ export function Configurator({ theme, title, options, currentName, onPreview, on
     } else if (!isListKey(ch)) {
       return "drop"; // typed text is not for this list, and neither is the Enter that ends it
     }
-  });
+  }, { onText });
 
   return (
     <ChoiceView
@@ -91,6 +93,7 @@ export function Configurator({ theme, title, options, currentName, onPreview, on
       notes={["The screen shows each one while you look. Esc brings the old one back."]}
       lines={options.map((opt) => ({
         words: opt.label,
+        isNow: opt.name === currentName,
         more: (
           <>
             {(opt.swatches ?? []).map((hex, at) => (
@@ -98,7 +101,7 @@ export function Configurator({ theme, title, options, currentName, onPreview, on
                 ██
               </Text>
             ))}
-            {[opt.sample, opt.detail, opt.name === currentName ? "· now" : undefined].filter((part) => part !== undefined).map((part, at) => (at === 0 && (opt.swatches ?? []).length === 0 ? part : `  ${part}`)).join("")}
+            {[opt.sample, opt.detail].filter((part) => part !== undefined).map((part, at) => (at === 0 && (opt.swatches ?? []).length === 0 ? part : `  ${part}`)).join("")}
           </>
         ),
       }))}

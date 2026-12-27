@@ -88,7 +88,7 @@ describe.skipIf(process.platform === "win32")("PD", () => {
   let env: NodeJS.ProcessEnv;
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(tmpdir(), "omega-private-directory-"));
-    home = path.join(root, "home");
+    home = path.join(root, ".omega");
     fs.mkdirSync(home, { mode: 0o700 });
     env = { OMEGA_HOME: home };
     const file = mcpTokenStorePath(env);

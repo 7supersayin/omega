@@ -3,7 +3,7 @@ import { textTooLongToShow } from "../approval-edit-preview.js";
 import { DecisionProjectionError } from "../decision-surface-projection.js";
 import { describe, expect, it } from "vitest";
 import { ModelRequestTooLargeError } from "@omega/core";
-import { formatTuiRenderCrash, formatTuiStartupException, formatTuiToolNotRun, formatTuiTurnError, whyToolDidNotRun } from "./turn-error-copy.js";
+import { formatTuiRenderCrash, formatTuiStartupException, formatTuiToolNotRun, formatTuiTurnError, wayOutOnCard, whyToolDidNotRun } from "./turn-error-copy.js";
 
 const SECRET = "sk-ant-turn-copy-secret-424242";
 
@@ -276,7 +276,8 @@ describe("formatTuiStartupException", () => {
 describe("formatTuiRenderCrash", () => {
   it("says what happened and what to do, with the stable code", () => {
     const text = formatTuiRenderCrash(new Error("Cannot read properties of undefined (reading 'map')"));
-    expect(text).toContain("internal error");
+    expect(text).toContain("The chat had to close. This was a fault in Omega, not something you did.");
+    expect(text).toContain("omega -c goes on with this chat");
     expect(text).toContain("/bug");
     expect(text).toContain("Cannot read properties of undefined");
     expect(text).toContain("[TUI-CRASH-001]");
@@ -376,8 +377,13 @@ describe("a call the person had said no to before", () => {
       "Declined: the person said no to npm test before, so it was not asked again and did not run. Do not try it again; say in one sentence what is missing and offer another way.",
     )!;
     expect(card).toMatch(/^Not run: you said no to npm test\./u);
-    expect(card).toContain("name npm test");
+    expect(card).toContain("If you want it after all, write it in your next message: npm test");
+    expect(whyToolDidNotRun(card)).toBe("you said no before");
+    expect(wayOutOnCard(card)).toEqual([expect.stringContaining("write it in your next message: npm test")]);
     expect(card).not.toMatch(/confirmation|Do not try|once or session|Ask again/u);
+    // The row that closes the answer names the command itself, and the code stays on the card.
+    expect(whyToolDidNotRun(card)).toBe("you said no before");
+    expect(card).toContain("[TUI-TOOL-");
   });
 
   it("names the choice the card has now", () => {
@@ -437,5 +443,23 @@ describe("a fault of Omega itself", () => {
     expect(formatTuiTurnError(refused)).not.toContain("Omega itself");
     expect(formatTuiTurnError(new TypeError("fetch failed"))).not.toContain("Omega itself");
     expect(formatTuiTurnError(new Error("model returned an empty response"))).toContain("Use /model to choose another model.");
+  });
+});
+
+describe("a page that an answer for the whole message left out", () => {
+  it.each([
+    ["Omega did not run it: you said no to a page for this message.", "you said no"],
+    ["Omega did not run it: you said no to the web for this message.", "you said no"],
+    ["Omega did not run it: you did not allow this page for this message.", "you did not allow it"],
+    ["Omega did not run it: a helper made up this address, and it holds something that looks like a key or a password.", "not allowed here"],
+  ])("%s", (reason, why) => {
+    const card = formatTuiToolNotRun("web_fetch", reason)!;
+    expect(whyToolDidNotRun(card)).toBe(why);
+    expect(card).toContain(reason.replace("Omega did not run it: ", ""));
+  });
+
+  it("a command that Omega did not run speaks of no page", () => {
+    const card = formatTuiToolNotRun("shell", "Omega did not run it: this git command needs a program of your own.");
+    expect(card ?? "").not.toContain("Nothing was opened");
   });
 });

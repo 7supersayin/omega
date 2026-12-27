@@ -12,7 +12,7 @@
  * controller translates at the seam (see the integration hook in the slice report).
  */
 
-import { ownField } from "../own-fields.js";
+import { ownField, regExpTest } from "../own-fields.js";
 import type { LaneAttention } from "./lane-attention.js";
 
 /** The kinds of work surfaced in the process panel. */
@@ -44,6 +44,8 @@ export interface RunningProcess {
   readonly output?: string;
   /** ISO timestamp the work started, when the source knows it. */
   readonly startedAt?: string;
+  /** And when it ended. */
+  readonly endedAt?: string;
   /** A short one-line detail (e.g. the agent target, the command, the server transport). */
   readonly detail?: string;
   /** Shared operator-attention state for a background lane, when the seam has it. */
@@ -51,7 +53,7 @@ export interface RunningProcess {
   /** A `!` line that ended without a result, and how ("refused", "declined"). */
   readonly noResult?: string;
   /** A command beside the chat that somebody stopped: it did not fail. */
-  readonly stopped?: true;
+  readonly stopped?: true; /** A `!` line that the chat waits for: the person can let it run and go on talking. */ readonly holdsChat?: true;
 }
 
 /** A background task as it appears in a snapshot (decoupled from the runtime's `ChatBackgroundTask`). */
@@ -77,12 +79,13 @@ export interface SnapshotShellJob {
   /** Exit status for an exited job; zero is a successful completion. */
   readonly exitCode?: number;
   readonly startedAt?: string;
+  readonly endedAt?: string;
   /** Seam-supplied origin (e.g. "! shell", "shell tool · this turn"); shown as the row's detail. */
   readonly detail?: string;
   /** Redacted cumulative output; the aggregator keeps only its latest non-empty line for display. */
   readonly output?: string;
   /** A `!` line that ended without a result, and how; its `state` is then "failed". */
-  readonly noResult?: string;
+  readonly noResult?: string; /** A `!` line that the chat waits for. */ readonly holdsChat?: true;
 }
 
 /** A scheduled / recurring job in a snapshot. */
@@ -206,9 +209,11 @@ export function processStatusGlyph(status: ProcessStatus): string {
  * is a failure; starting/ready/restarting/degraded are all live processes (still up or being brought
  * back), so they render running — the DETAIL line, not the glyph, carries the degraded/restarting truth.
  */
+/** What Omega itself writes behind the output of a command is for the model: which protected files changed meanwhile. */
+const SAID_BY_OMEGA = /^(?:omega: .{1,400} changed while this command ran, |Omega: this command or another program changed |Omega may miss changes that commands make )/u;
 /** Keep the newest useful shell output visible even when the source retains a cumulative buffer. */
 export function latestProcessOutput(output: string): string {
-  const latest = [...output.split(/\r?\n/u)].reverse().find((line) => line.trim().length > 0)?.trim() ?? "";
+  const latest = [...output.split(/\r?\n/u)].reverse().find((line) => line.trim().length > 0 && !regExpTest(SAID_BY_OMEGA, line))?.trim() ?? "";
   const maxChars = 240;
   return latest.length > maxChars ? `…${latest.slice(-(maxChars - 1))}` : latest;
 }
@@ -278,10 +283,11 @@ export function aggregateProcesses(snapshot: ProcessSnapshot): RunningProcess[] 
       label: job.commandLine ?? job.command,
       status: normalizeStatus(state),
       ...(job.startedAt !== undefined ? { startedAt: job.startedAt } : {}),
+      ...(job.endedAt !== undefined ? { endedAt: job.endedAt } : {}),
       ...(job.detail !== undefined ? { detail: job.detail } : {}),
       ...(output.length > 0 ? { output } : {}),
       ...(job.noResult !== undefined ? { noResult: job.noResult } : {}),
-      ...(state === "killed" ? { stopped: true as const } : {})
+      ...(state === "killed" ? { stopped: true as const } : {}), ...(job.holdsChat === true ? { holdsChat: true as const } : {})
     });
   }
 

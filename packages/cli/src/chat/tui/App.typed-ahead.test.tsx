@@ -33,7 +33,7 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function chat() {
   const controller = createScriptedController({});
   const { lastFrame, stdin } = render(
-    <ChatApp controller={controller} initialStatus={STATUS} columns={110} rows={40} />,
+    <ChatApp controller={controller} initialStatus={STATUS} columns={100} rows={40} />,
   );
   const frame = () => lastFrame() ?? "";
   const shows = (text: string) => vi.waitFor(() => expect(frame()).toContain(text));
@@ -47,7 +47,7 @@ it("says it again when the first screen has said it, also while the person types
     <ChatApp
       controller={controller}
       initialStatus={STATUS}
-      columns={110}
+      columns={100}
       rows={40}
       initialDraft={"say hello\nand then"}
       linesKept

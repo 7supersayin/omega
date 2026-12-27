@@ -14,7 +14,7 @@
 import { isEnvironmentVariableName } from "../../environment-variable-name.js";
 import { looksLikeSecretValue, looksLikeTypedKey } from "../credential-value.js";
 import { baseUrlCharacterProblem, baseUrlProblem } from "../../connect/model-registry-overlay.js";
-import { providerIdFromBaseUrl } from "../../models-registry-command.js";
+import { providerIdFromBaseUrl } from "../../connect/provider-id-of-address.js";
 import { ownField } from "../../own-fields.js";
 
 export interface ModelRegistrySlashHost {
@@ -95,8 +95,13 @@ function prices(answer: string): [string, string] | undefined {
   return [parts[0]!, parts[1]!];
 }
 
-/** A provider in the project's file can name a variable only, and the key itself is never typed where it is shown. */
-function customCredentialQuestions(isForProject: boolean): readonly Question[] {
+/**
+ * A provider in the project's file can name a variable only, and the key itself is never typed where it is shown. `given`: the
+ * credential flag typed with the command, which answers the question, unless the key itself is still to come.
+ */
+function customCredentialQuestions(isForProject: boolean, given?: "key-stdin" | "other"): readonly Question[] {
+  if (given === "other") return [];
+  if (given === "key-stdin") return [{ key: "apiKey", ask: "Its key. It does not appear in the chat.", secret: true }];
   if (!isForProject) {
     return [
       { key: "apiKey", ask: "Its key. Press Enter if it needs none.", secret: true, optional: "" },
@@ -137,7 +142,7 @@ export function wizardFor(argv: readonly string[]): Wizard | undefined {
   ) {
     const givenId = firstPositional(argv, 2);
     return {
-      title: "Add a model to ~/.omega/models.json (cancel to stop)",
+      title: "Add a model (cancel to stop)",
       questions: [
         ...(givenId === undefined
           ? [
@@ -223,11 +228,13 @@ export function wizardFor(argv: readonly string[]): Wizard | undefined {
   }
   const givenProvider = firstPositional(argv, 2);
   const credentialFlags = ["--key-stdin", "--keyless", "--key", "--auth-env"];
+  const hasFlag = (flag: string): boolean => rest.some((arg) => arg === flag || arg.startsWith(`${flag}=`));
+  const givenCredential = hasFlag("--key-stdin") ? "key-stdin" : credentialFlags.some(hasFlag) ? "other" : undefined;
   if (
     family === "providers" &&
     sub === "add" &&
     givenProvider !== undefined &&
-    !rest.some((arg) => credentialFlags.includes(arg) || credentialFlags.some((flag) => arg.startsWith(`${flag}=`))) &&
+    givenCredential === undefined &&
     !rest.some((arg) => arg === "--openai-compatible" || arg.startsWith("--openai-compatible="))
   ) {
     return {
@@ -253,7 +260,7 @@ export function wizardFor(argv: readonly string[]): Wizard | undefined {
           check: (answer) => baseUrlCharacterProblem(answer) ?? baseUrlProblem(answer),
         },
         { key: "id", ask: "A short name for it? Enter takes one from the address.", box: "a short name, or Enter", optional: "" },
-        ...customCredentialQuestions(rest.includes("--project")),
+        ...customCredentialQuestions(rest.includes("--project"), givenCredential),
         {
           key: "discover",
           box: "Enter lists its models, n leaves it",
@@ -273,11 +280,13 @@ export function wizardFor(argv: readonly string[]): Wizard | undefined {
         ...rest,
         "--id",
         answers.id ? answers.id.toLowerCase() : providerIdFromBaseUrl(answers.baseUrl!),
-        ...(ownField(answers, "apiKey")
-          ? ["--key-stdin"]
-          : answers.authEnv
-            ? ["--auth-env", answers.authEnv]
-            : ["--keyless"]),
+        ...(givenCredential !== undefined
+          ? []
+          : ownField(answers, "apiKey")
+            ? ["--key-stdin"]
+            : answers.authEnv
+              ? ["--auth-env", answers.authEnv]
+              : ["--keyless"]),
         ...(["", "y", "yes"].includes((answers.discover ?? "y").toLowerCase())
           ? ["--discover"]
           : []),

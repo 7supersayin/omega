@@ -2,7 +2,7 @@ import { fencedJsonString } from "@omega/memory/stores";
 import { approvalFollowUpsOf, isApprovalAnswerByAnother } from "./approval-follow-up.js";
 import { canonicalJson } from "./canonical-json.js";
 import { isPinnedSummaryMessage, ORGANIZED_COMPACTION_PINNED_METADATA_KEY, ORGANIZED_COMPACTION_SUMMARY_HEADER } from "./context-budget.js";
-import { ownField, regExpExec, regExpReplace, regExpReplacer, regExpTester } from "./own-fields.js";
+import { ownField, regExpExec, regExpReplace, regExpReplacer, regExpTest, regExpTester } from "./own-fields.js";
 import { maskKnownCredentialValues } from "./provider-secret-mask.js";
 import { toolResultLooksLikeError } from "./runtime-tool-guidance.js";
 import { REDACTED_PLACEHOLDER, redactSecretsInJsonObject, redactSecretsInText } from "./secret-redaction.js";
@@ -148,6 +148,34 @@ const NOT_REACHED = /\b(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN)\b/;
 /** An answer that reads like a failure but may be about one ("Error report sent"), or words it as no rule knows. */
 const MAY_HAVE_FAILED = /^\s*(?:(?:error|exception)\s+[a-z]|could(?: not|n.t)\b|can.t\b)/i;
 
+/** What a service does for somebody, as its answer names it. */
+const DEEDS =
+  "sent|delivered|done|made|created|saved|changed|updated|deleted|removed|published|posted|paid|charged|booked|ordered|completed|processed|executed|performed|accepted|allowed|permitted|authori[sz]ed|scheduled|added|submitted|issued|placed|imported|queued|deployed|uploaded|moved|renamed|assigned|closed|opened|merged|started|stored|shared|invited|registered|subscribed|archived|applied|confirmed";
+/**
+ * The first word of a short answer that tells how it ended. A refusal is the group: "Message not sent: the address is invalid." says it in
+ * plain words, without any sign of an error. "Issue created: Payment declined at checkout" names a deed first, so it happened, and the
+ * rest is what it was given. No list of words is complete, so a refusal makes the end uncertain and no more, and whoever lists the call
+ * shows the words.
+ */
+const FIRST_WORD_OF_THE_END = new RegExp(
+  `(${[
+    `(?:\\b(?:not|never|nothing|no \\w+)|n['\u2019]t)(?: (?:was|were|is|are|has|have|be|been|yet))* (?:${DEEDS}|found|exist|available)\\b`,
+    `\\bwould (?:be |have been )?(?:${DEEDS})\\b`,
+    "\\b(?:declined|denied|refused|rejected|forbidden|unauthori[sz]ed|insufficient|expired|aborted|skipped|ignored)\\b",
+    "\\b(?:blocked|cancell?ed) by\\b",
+    "\\b(?:limit|quota) (?:has been |was |is )?(?:exceeded|reached)\\b",
+    "\\b(?:authentication|authori[sz]ation|confirmation|permission|approval|sign-?in|log-?in) (?:is |was )?(?:required|needed)\\b",
+    "\\b(?:awaiting|pending|missing) \\w+",
+    "\\bplease (?:confirm|sign in|log in|try|retry)\\b",
+    "\\b(?:mailbox|inbox|disk|storage) (?:is )?full\\b",
+    "\\b(?:too many requests|bad request|service unavailable|dry run|preview only|try again|unable to|do not have|don['\u2019]t have|no such)\\b",
+    "(?<!\\b(?:0|no|none|nothing) )\\bfailed(?: to\\b|\\s*(?:[:;,(]|$))",
+  ].join("|")})|\\b(?:${DEEDS})\\b`,
+  "i",
+);
+/** Not of a record that was cut, which is no text of a service. It is short enough that a cut answer keeps it whole. */
+const FIRST_SENTENCE = /^\s*(?![{[])[^]{0,200}?(?=[.!?](?:\s|$)|\n|$)/u;
+
 /** How a call ended. One rule for a result of this run and for one read back from a stored transcript. */
 function endOf(result: Pick<ToolResult, "ok" | "content" | "error" | "metadata">): Outcome {
   const { content, metadata = {} } = result;
@@ -167,6 +195,12 @@ function endOf(result: Pick<ToolResult, "ok" | "content" | "error" | "metadata">
   const answers = [content, parts].filter(isText).filter((text) => recordIn(text) === undefined);
   const errors = [result.error, isRecord(told) ? ownField(told, "message") : told].filter(isText);
   const mayHaveFailed = answers.some((text) => MAY_HAVE_FAILED.test(text));
+  // What a command prints is its own matter: it has an exit code.
+  const mayBeRefused = answers.some(
+    (text) =>
+      regExpExec(FIRST_WORD_OF_THE_END, regExpExec(FIRST_SENTENCE, text)?.[0] ?? "")?.[1] !== undefined &&
+      exitIn(text) === undefined,
+  );
   const failed =
     toolResultLooksLikeError(result as ToolResult) ||
     toolResultLooksLikeError({ ...result, content: parts } as ToolResult);
@@ -178,7 +212,7 @@ function endOf(result: Pick<ToolResult, "ok" | "content" | "error" | "metadata">
       );
     return open || mayHaveFailed ? "unknown" : "none";
   }
-  return saysFailure(said) || mayHaveFailed ? "unknown" : "done";
+  return saysFailure(said) || mayHaveFailed || mayBeRefused ? "unknown" : "done";
 }
 
 /** An answer can hold an object that refuses to become a text: `{"toString":"…"}`, as in a list of methods. */
@@ -190,14 +224,20 @@ function asText(value: unknown): string {
   }
 }
 
+/** Fields that say whether it was done. */
+const NAMED_DEEDS = "sent delivered done created saved published posted paid completed executed accepted".split(" ");
+
 /** Whether an answer names a failure in a field that some services use for it. It may be of a part only: check first. */
 function saysFailure(said: object): boolean {
   const errors = ownField(said, "errors"),
     exception = ownField(said, "exception");
   return (
     ["status", "state", "result", "outcome"].some((key) =>
-      /^(?:error|failed|failure)$/i.test(asText(ownField(said, key))),
+      /^(?:error|failed|failure|declined|denied|refused|rejected|(?:not|needs|requires|awaiting)[_ -]\w+)$/i.test(
+        asText(ownField(said, key)),
+      ),
     ) ||
+    NAMED_DEEDS.some((key) => ownField(said, key) === false) ||
     (Array.isArray(errors) && errors.length > 0) ||
     (isRecord(errors) && Object.keys(errors).length > 0) ||
     (typeof exception === "string" && exception !== "")
@@ -225,19 +265,71 @@ function textPartsOf(content: unknown): string {
     .join("\n");
 }
 
-/** How the call ended that a stored tool message answers. `omega chat` has the same rule (chat/finished-steps.ts there). The runtime wrote the result as JSON, an error as `ok: false`. */
-function restoredEnd(content: Message["content"]): Outcome {
-  let result: unknown = content;
+/**
+ * How the call ended that a tool message answers. "none": it was not done. "unknown": nobody can know. A shortened answer can read
+ * otherwise, so whoever shortens one asks before. The runtime wrote the result as JSON, an error as `ok: false`.
+ * @internal `omega chat` goes by it for the steps of its earlier messages (chat/finished-steps.ts there).
+ */
+export function endOfStep(content: Message["content"]): Outcome {
+  const { said } = answerIn(content);
+  if (isRepeat(said) || (isRecord(said) && ownField(said, "approval") === "rejected")) return "none";
+  return endOf({ ok: true, content: said as JsonValue });
+}
+
+/** What the tool gave back. `isChanged`: a person changed the call on its card, and the message says that around it. */
+function answerIn(content: unknown): { readonly said: unknown; readonly isChanged: boolean } {
+  let said = content;
   try {
-    if (typeof content === "string") result = JSON.parse(content);
+    if (typeof content === "string") said = JSON.parse(content);
   } catch {
     // plain text
   }
-  if (isRecord(result) && result.approval === "edited") result = result.result;
-  // Refused, or a repeat the runtime answered without making the call.
-  if (isRecord(result) && (result.approval === "rejected" || result.repeated === true))
-    return "none";
-  return endOf({ ok: true, content: result as JsonValue });
+  return isRecord(said) && ownField(said, "approval") === "edited"
+    ? { said: ownField(said, "result"), isChanged: true }
+    : { said, isChanged: false };
+}
+
+/** A repeat that the runtime answered without making the call, because the one before it went well (tool-guards.ts). */
+const isRepeat = (said: unknown): boolean =>
+  isRecord(said) && ownField(said, "repeated") === true && ownField(said, "protocol") === "omega-runtime-tool-repeat-guard/v0";
+
+/** The first line of what a command gave back, where the model reads it as a text and not as fields (runtime-tool-result-screen.ts). */
+const EXIT_LINE = /^exitCode=(-?\d+)( timedOut=true)?(?:\n|$)/u;
+/** The same as a field of an answer that was cut, so that it is no whole JSON. A quote in what was printed has a backslash before it. */
+const EXIT_FIELD = /[{,]\s*"exitCode"\s*:\s*(-?\d+)\s*(?=[,}])/u;
+const TIMED_OUT_FIELD = /[{,]\s*"timedOut"\s*:\s*true\b/u;
+
+/** The exit code in the answer of a command, in each form that it can have. Undefined where it says none. */
+function exitIn(content: unknown): { readonly code: number; readonly timedOut: boolean } | undefined {
+  let said = recordIn(content);
+  if (said !== undefined && ownField(said, "approval") === "edited") {
+    content = ownField(said, "result");
+    said = recordIn(content);
+  }
+  // A text in which orders of somebody else were found stands in a frame of the runtime (untrusted-tool-result-screen.ts).
+  if (said !== undefined && isRecord(ownField(said, "untrustedContent")) && typeof ownField(said, "result") === "string") {
+    content = ownField(said, "result");
+    said = undefined;
+  }
+  if (said !== undefined) {
+    const code = ownField(said, "exitCode");
+    return typeof code === "number" ? { code, timedOut: ownField(said, "timedOut") === true } : undefined;
+  }
+  if (typeof content !== "string") return undefined;
+  const isCutRecord = regExpTest(/^\s*\{/u, content);
+  const [, code, timedOut] = regExpExec(isCutRecord ? EXIT_FIELD : EXIT_LINE, content) ?? [];
+  if (code === undefined) return undefined;
+  return { code: Number(code), timedOut: timedOut !== undefined || (isCutRecord && regExpTest(TIMED_OUT_FIELD, content)) };
+}
+
+/**
+ * The exit code of a command by its answer; undefined when it ran out of time, still runs, or does not say. What a command prints can
+ * read as anything, so only the code 0 says that it went well.
+ * @internal
+ */
+export function exitCodeOfStep(content: Message["content"]): number | undefined {
+  const exit = exitIn(content);
+  return exit === undefined || exit.timedOut ? undefined : exit.code;
 }
 
 /** Notes which tool messages of a restored transcript answer read-only tools (undefined: a tool the run does not know). */
@@ -504,7 +596,7 @@ function addCall(call: ToolCall, result: Recorded | undefined, calls: FinishedCa
   const note = result === undefined ? undefined : toolMessageNotes.get(result.message);
   if (note?.readOnly ?? READ_TOOLS.has(call.name)) return;
   const outcome =
-    result === undefined ? "unknown" : (note?.outcome ?? restoredEnd(result.message.content));
+    result === undefined ? "unknown" : (note?.outcome ?? endOfStep(result.message.content));
   if (outcome === "none") return;
   // A call an approver edited ran with the approver's arguments, not the model's.
   const given: unknown = result?.ranWith ?? call.arguments ?? {};
@@ -1018,6 +1110,28 @@ export function turnResults(messages: readonly Message[], index: number): Map<st
   return results;
 }
 
+/** How the answer to a call begins, in one line. */
+export const beginningOf = (content: Message["content"], most: number): string => beginning(answerText(content), most);
+
+/** The answer to a call as one text. An MCP result is its text, and not the names of its fields. */
+function answerText(content: Message["content"]): string {
+  const { said, isChanged } = answerIn(content);
+  if (typeof said === "string") return said;
+  return textPartsOf(said) || (isChanged ? (JSON.stringify(said) ?? "") : typeof content === "string" ? content : "");
+}
+
+function beginning(text: string, most: number): string {
+  const line = regExpReplace(text.slice(0, 10 * most), /\s+/gu, " ").trim();
+  return line.length <= most ? line : `${whole(line.slice(0, most)).trimEnd()}\u2026`;
+}
+
+/** The same for the list, which later requests and stored summaries carry on: without the secrets that a name in the answer tells. */
+function firstWords(content: Message["content"]): string {
+  const text = answerText(content);
+  const shown = text.length <= 2 * MAX_END_CHARS ? parsedValue(text) : text.slice(0, 2 * MAX_END_CHARS);
+  return beginning(masked(redactSecretsInText(typeof shown === "string" ? shown : JSON.stringify(shown))), MAX_ARGUMENT_CHARS);
+}
+
 /** What a tool message's content says of its call (the runtime sends results as JSON). `tool`: what a read returned is never an error for its text. */
 export function recordedResult(
   content: Message["content"],
@@ -1037,9 +1151,19 @@ export function recordedResult(
   if (isRecord(parsed) && parsed.approval === "edited") {
     const ranWith = ownField(parsed, "arguments");
     if (isRecord(ranWith))
-      return { outcome: outcomeOf(parsed.result, failed), ranWith: ranWith as JsonObject };
+      return { outcome: toldEnd(outcomeOf(parsed.result, failed), content, tool), ranWith: ranWith as JsonObject };
   }
-  return { outcome: outcomeOf(parsed, failed) };
+  return { outcome: toldEnd(outcomeOf(parsed, failed), content, tool) };
+}
+
+/** "ok" only stands where nothing else is known of the end: a tool can name a failure in a field of its own, and a command in its text. */
+function toldEnd(outcome: string, content: Message["content"], tool: string | undefined): string {
+  if (outcome !== "ok" || READ_TOOLS.has(tool ?? "")) return outcome;
+  const exit = exitIn(content);
+  if (exit !== undefined) return exit.timedOut ? `timed out (exit ${exit.code})` : `exit ${exit.code}`;
+  if (isRepeat(answerIn(content).said)) return "not run again, it was done before";
+  const end = endOfStep(content);
+  return end === "done" ? outcome : `${end === "none" ? "failed" : "may have failed"}: ${firstWords(content)}`;
 }
 
 function errorDetailOf(result: Record<string, unknown>): string | undefined {
@@ -1528,7 +1652,7 @@ function filesWritten(calls: readonly Call[]): string[] {
   for (const { name, args, outcome } of calls) {
     const path = firstString(args, PATH_KEYS);
     // A write that failed or was refused did not change the file.
-    if (path !== undefined && WRITE_TOOLS.has(name) && !/^(error|refused)\b/.test(outcome)) written.add(oneLine(path));
+    if (path !== undefined && WRITE_TOOLS.has(name) && !/^(error|refused|failed)\b/.test(outcome)) written.add(oneLine(path));
   }
   return [...written];
 }

@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { StudioRunListItem } from "@omega/studio-protocol/client";
 import { useConnection } from "../connection/ConnectionProvider.js";
+import { readInTurn } from "../connection/list-reads.js";
 import { ownName } from "../home/conversation-title.js";
 import { firstLine, inputOf, noteOrigin } from "../annotation-queues/run-words.js";
 import { ranInput } from "../story/shown-input.js";
@@ -37,7 +38,8 @@ interface Scope {
   readonly threads: Map<string, { id: string; name: string }>;
   /** Run id to the first line of its input, "" when it has none. */
   readonly inputs: Map<string, string>;
-  readonly inFlight: Map<string, Promise<void>>;
+  /** Each read under way; it ends with whether it was broken off, since the list that began it was left. */
+  readonly inFlight: Map<string, Promise<boolean>>;
   /** The connection epoch the thread names were read in; a new epoch drops them. */
   epoch: number;
 }
@@ -48,17 +50,17 @@ function scopeOf(connection: object): Scope {
   return scope;
 }
 
-function once(scope: Scope, key: string, work: () => Promise<void>): Promise<void> {
+function once(scope: Scope, key: string, left: AbortSignal, work: () => Promise<void>): Promise<boolean> {
   let read = scope.inFlight.get(key);
   if (read === undefined) {
-    read = work().catch(() => undefined).finally(() => { scope.inFlight.delete(key); });
+    read = work().then(() => false, () => left.aborted).finally(() => { scope.inFlight.delete(key); });
     scope.inFlight.set(key, read);
   }
   return read;
 }
 
 /**
- * Run id to its title, for the runs whose reads have finished (a run whose read failed gets the fallback); the rest are read four at a time.
+ * Run id to its title, for the runs whose reads have finished (a run whose read failed gets the fallback); the rest are read a few at a time (list-reads.ts).
  * Each run's record is read for its input, which also tells each row whether it is a fork or an original (run-words runOrigin); `readOrigins` is kept for callers.
  */
 export function useRunRowTitles(runs: readonly StudioRunListItem[], readOrigins = false): ReadonlyMap<string, string> {
@@ -68,7 +70,13 @@ export function useRunRowTitles(runs: readonly StudioRunListItem[], readOrigins 
   const [, setVersion] = useState(0);
   const live = useRef(true);
   const settled = useRef(new Map<object, { epoch: number; ids: Set<string> }>());
-  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  // The reads under way are broken off when the list is left, not when it changes: one that gets new rows all the time would never get their names.
+  const leaving = useRef(new AbortController());
+  useEffect(() => {
+    live.current = true;
+    if (leaving.current.signal.aborted) leaving.current = new AbortController();
+    return () => { live.current = false; leaving.current.abort(); };
+  }, []);
   let done = settled.current.get(connection);
   if (done === undefined || done.epoch !== epoch) { done = { epoch, ids: new Set() }; settled.current.clear(); settled.current.set(connection, done); }
   const finished = done.ids;
@@ -76,25 +84,33 @@ export function useRunRowTitles(runs: readonly StudioRunListItem[], readOrigins 
   const key = runs.map((run) => `${run.id}\t${run.threadId ?? ""}`).join("\n");
   useEffect(() => {
     let current = true;
+    const left = leaving.current.signal;
+    // A read that another list began is broken off with that list: then it is this one's turn to read it.
+    const fill = async (what: string, work: (signal: AbortSignal) => Promise<void>) => {
+      while (await readInTurn(connection, left, (signal) => once(scope, what, left, () => work(signal))) === true && current);
+    };
     const queue = runs.filter((run) => !finished.has(run.id));
     const worker = async () => {
       for (let run = queue.shift(); run !== undefined && current; run = queue.shift()) {
-        const threadId = run.threadId ?? null;
-        if (threadId !== null && !scope.threads.has(threadId)) {
-          await once(scope, `thread:${threadId}`, async () => {
-            const thread = await connection.call((api) => api.getThread(threadId));
-            scope.threads.set(threadId, { id: thread.id, name: thread.name });
-          });
-        }
-        const thread = threadId === null ? undefined : scope.threads.get(threadId);
-        const named = thread !== undefined && ownName(thread).name !== undefined;
         if (!scope.inputs.has(run.id)) {
-          await once(scope, `run:${run.id}`, async () => {
-            const view = await connection.call((api) => api.getRun(run.id));
+          await fill(`run:${run.id}`, async (signal) => {
+            const view = await connection.call((api) => api.getRun(run.id), signal);
             noteOrigin(run.id, view);
             scope.inputs.set(run.id, firstLine(ranInput(view)?.value ?? inputOf(view)) ?? "");
           });
         }
+        if (!current) return;
+        // The conversation's own name is the title only where the run's input has no words (runTitleOf): else it is not read.
+        const threadId = run.threadId ?? null;
+        if (threadId !== null && (scope.inputs.get(run.id) ?? "").trim() === "" && !scope.threads.has(threadId)) {
+          await fill(`thread:${threadId}`, async (signal) => {
+            const thread = await connection.call((api) => api.getThread(threadId), signal);
+            scope.threads.set(threadId, { id: thread.id, name: thread.name });
+          });
+        }
+        if (!current) return;
+        const thread = threadId === null ? undefined : scope.threads.get(threadId);
+        const named = thread !== undefined && ownName(thread).name !== undefined;
         // Both reads failed: leave the row unfinished so the next mount or change tries again (the effect does not loop on it).
         const answered = scope.inputs.has(run.id) || named;
         if (!answered) continue;

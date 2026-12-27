@@ -28,9 +28,22 @@ import { ownField, regExpReplace } from "../own-fields.js";
 import { launchRequestsFullAccess, type ChatPermissionMode } from "./operator-state.js";
 import { chatProviderBackendId, chatProviderCatalogEntryForBackend } from "./provider-catalog.js";
 import { requestedChatBackend } from "./requested-backend.js";
+import {
+  hasProfileOnceTrusted,
+  profileCheckTexts,
+  type ProfileCheckTexts,
+  type SetElsewhere,
+} from "./permission-profile-check.js";
+import { managedSettingsFindings } from "./managed-settings-check.js";
 import { resolvePermissionProfile, type PermissionProfile } from "./permission-profiles.js";
 import { profileHome } from "./profiles.js";
-import { CHAT_SANDBOX_EGRESS_ALLOWLIST_ENV_VAR, resolveChatSandboxEgressAllowlist, type ChatSandboxPolicyOptions } from "./sandbox-policy.js";
+import {
+  CHAT_SANDBOX_EGRESS_ALLOWLIST_ENV_VAR,
+  CHAT_SANDBOX_NETWORK_ENV_VAR,
+  resolveChatSandboxEgressAllowlist,
+  resolveChatShellConfinement,
+  type ChatSandboxPolicyOptions,
+} from "./sandbox-policy.js";
 import { agreedEnvKey, storedChatVendors } from "./unnamed-model.js";
 import { readProviderKeyFile } from "../connect/key-file.js";
 import { VENDOR_PROFILES, anthropicBaseUrlFromEnv, vendorEnvApiKey } from "../connect/vendor-metadata.js";
@@ -127,6 +140,10 @@ export type ManagedLaunchEvaluationResult =
       /** One line where the options and the network rule of a managed or project profile disagree: which one is used, and whose it is. */
       readonly sandboxNetworkNotice?: string;
       readonly requestedMode?: ChatPermissionMode;
+      /** What the start asked for that has no effect, one sentence each; the chat runs. */
+      readonly notes: readonly string[];
+      /** The same for the screen of a chat, in its words. */
+      readonly screenNotes: readonly string[];
     }
   | {
       readonly ok: false;
@@ -185,7 +202,7 @@ function hostEntryAdmits(entry: string, host: string): boolean {
 }
 
 /** Whose rule a profile's is: undefined for the person's own, a user or built-in profile that this command line names. */
-function profileRuleOwner(profile: PermissionProfile, typedProfile: boolean): string | undefined {
+function profileRuleOwner(profile: Pick<PermissionProfile, "source">, typedProfile: boolean): string | undefined {
   if (!typedProfile) return "managed settings, which choose it";
   if (profile.source === "user" || profile.source === "builtin") return undefined;
   if (profile.source === "project") return "this project (.omega/permission-profiles.json)";
@@ -364,6 +381,11 @@ function checkArguments(
   };
 }
 
+/** Said at the start of a chat; `omega doctor` names each place in the file. */
+export const COMPANY_RULES_DO_NOT_HOLD =
+  "Some of your company's rules are written wrong. Omega takes the strictest meaning or leaves them out. omega doctor names them.";
+const OWN_RULES_DO_NOT_HOLD = "Some of your own rules are written wrong and do not hold.";
+
 /** Why the rules, as they are now, refuse the model and the sign-in of a started session, or undefined when they allow it. */
 export function launchModelRefusal(input: ManagedLaunchEvaluationInput): string | undefined {
   const result = evaluateChatManagedLaunchPolicy({ ...input, modelOnly: true });
@@ -494,21 +516,75 @@ export function evaluateChatManagedLaunchPolicy(
     }
   }
 
-  if (input.modelOnly === true) return { ok: true, managed, sandboxPolicyOptions: {} };
+  if (input.modelOnly === true) return { ok: true, managed, sandboxPolicyOptions: {}, notes: [], screenNotes: [] };
 
   const requestedProfileName =
     launchArgValue(input.args, "--permission-profile") ??
     managed.settings.defaultPermissionProfile ??
     managed.settings.modes?.defaultProfile;
+  // The project's profile takes the place of another one when the folder is trusted in this start. The check after that decides.
+  const isDecidedLater =
+    input.preflightOnly === true &&
+    requestedProfileName !== undefined &&
+    hasProfileOnceTrusted(requestedProfileName, input.workspaceRoot, input.env);
   let profile: PermissionProfile | undefined;
+  // A mistake that stops nothing: the rest of the file applies, and this part does not.
+  const notes: string[] = managedSettingsFindings(managed).map(
+    ({ file, text }) => `managed settings in ${file}: ${text}`,
+  );
+  const screenNotes: string[] = notes.length > 0 ? [COMPANY_RULES_DO_NOT_HOLD] : [];
   if (requestedProfileName !== undefined && requestedProfileName.length > 0) {
     const resolvedProfile = resolvePermissionProfile(
       requestedProfileName,
       input.workspaceRoot,
       input.env,
     );
+    const asked = launchArgValue(input.args, "--permission-profile") !== undefined;
+    const managedNetwork = ownField(managed.settings.sandbox ?? {}, "network");
+    /** What the start sets besides the profile. `isWithFlag`: whether the network flags count as well. */
+    const setElsewhere = (isWithFlag: boolean): SetElsewhere => ({
+      network:
+        managedNetwork ??
+        (isWithFlag || parsedSandboxNetwork === "none" ? parsedSandboxNetwork : undefined),
+      networkOtherwise:
+        (isWithFlag ? undefined : parsedSandboxNetwork) ??
+        normalizeSandboxNetworkPolicy(input.env[CHAT_SANDBOX_NETWORK_ENV_VAR]),
+      hostsLimit: !isWithFlag && parsedSandboxNetwork !== undefined,
+      hosts:
+        managed.settings.sandbox?.egressAllowlist !== undefined ||
+        (isWithFlag && (parsedEgressAllowlist?.length ?? 0) > 0),
+      confinement:
+        managed.settings.sandbox?.confineShell !== undefined ||
+        resolveChatShellConfinement(input.env) === "required",
+      mode:
+        launchRequestsFullAccess(input.args) ||
+        parseExplicitMode(launchArgValue(input.args, "--mode")) !== undefined,
+    });
+    const check: ProfileCheckTexts = isDecidedLater
+      ? {}
+      : profileCheckTexts(
+          requestedProfileName,
+          resolvedProfile,
+          input.workspaceRoot,
+          input.env,
+          // Until 1.9 a flag always came before the profile, and what it limited then still starts.
+          setElsewhere(true),
+          (source) => setElsewhere(profileRuleOwner({ source }, asked) === undefined),
+        );
+    if (check.refusal !== undefined) {
+      return {
+        ok: false,
+        blockedByManagedSettings: false,
+        reason: `${check.refusal}${asked ? " To start without it, leave --permission-profile out." : " To start without it, name another one with --permission-profile."}`,
+      };
+    }
+    if (check.note !== undefined) {
+      notes.push(check.note);
+      screenNotes.push(`${OWN_RULES_DO_NOT_HOLD}\n${check.note}`);
+    }
     if (!resolvedProfile.ok) {
-      return { ok: false, blockedByManagedSettings: true, reason: resolvedProfile.reason };
+      const typo = asked && resolvedProfile.unknown === true;
+      return { ok: false, blockedByManagedSettings: !typo, reason: resolvedProfile.reason };
     }
     profile = resolvedProfile.profile;
   }
@@ -547,5 +623,7 @@ export function evaluateChatManagedLaunchPolicy(
     // The name and the hosts of a profile come from a file of the project: no control character of theirs reaches the terminal.
     ...(launchNetwork.notice !== undefined ? { sandboxNetworkNotice: regExpReplace(launchNetwork.notice, /[\p{C}\p{Zl}\p{Zp}]/gu, "?") } : {}),
     ...(requestedMode !== undefined ? { requestedMode } : {}),
+    notes,
+    screenNotes,
   };
 }

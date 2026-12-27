@@ -461,14 +461,14 @@ const UNITS: readonly ClaimsUnit[] = [
   "unit": "chat-claims-043",
   "file": "tui/components/OnboardingWizard.tsx",
   "denied": "\"your terminal agent — it plans, runs tools, and learns over time.\"",
-  "replacement": "\"your terminal agent — work on tasks, run tools, and inspect project memory.\"",
+  "replacement": "\"Your terminal agent. Work on tasks, run tools, and inspect project memory.\"",
   "anchored": false
  },
  {
   "unit": "chat-claims-044",
   "file": "tui/components/OnboardingWizard.tsx",
   "denied": "\"this setup signs you in, picks a model, connects tools, and learns your project — about a minute.\"",
-  "replacement": "\"this setup signs you in, picks a model, connects tools, and offers a project scan — about a minute.\"",
+  "replacement": "\"This setup signs you in, picks a model, connects tools, and offers a project scan. It takes about a minute.\"",
   "anchored": false
  },
  {

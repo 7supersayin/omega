@@ -3,6 +3,7 @@ import { render } from "ink-testing-library";
 import { describe, expect, it, vi } from "vitest";
 import { writeApprovalPreview } from "./approval-edit-preview.js";
 import { ApprovalOverlay } from "./tui/components/ApprovalOverlay.js";
+import { withoutFrame } from "./tui/components/card-frame.test-helper.js";
 import { keyAlone, ownPromptTime } from "./tui/prompt-ready.test-helper.js";
 import { defaultTuiTheme } from "./tui/theme.js";
 import type { TuiApprovalRequest } from "./tui/types.js";
@@ -14,29 +15,43 @@ const NOT_YET = "Nothing has run yet";
 /** A yes as a line of its own, marked or not. */
 const A_YES = /^ *(?:❯ )?Yes\b/mu;
 type View = ReturnType<typeof render>;
+/** What stands on the card, inside its frame. */
+const screen = (view: View): string => withoutFrame(view.lastFrame() ?? "");
 
 const shows = (view: View, text: string): Promise<void> =>
-  vi.waitFor(() => expect(view.lastFrame()).toContain(text), WAIT);
+  vi.waitFor(() => expect(screen(view)).toContain(text), WAIT);
 /** Which line of the change stands first in the opened text, or 0 while the card is shown. The text begins below the question and an empty row. */
 const firstLine = (view: View, card: TuiApprovalRequest): number => {
   const frame = view.lastFrame() ?? "";
-  const top = frame.split("\n")[2] ?? "";
-  const lines = card.detail!.replace(/^@@ new file · (.*) @@$/mu, "New file, $1").split("\n");
+  // The lines stand there with their numbers, and above them the name of the file. The question is one row.
+  const rows = frame.split("\n");
+  const below = rows.slice(rows.findIndex((row) => row.includes("Omega wants to ")) + 1);
+  const top = (below.find((row) => row.trim() !== "") ?? "").replace(/^\s*\d+ ([+ -]) {2}/u, "$1");
+  const file = card.command.replace(/^(?:edit|write) /u, "");
+  const lines = card.detail!.replace(/^@@ new file · (.*) @@$/mu, "New file, $1").replace(/^@@ -\d.*$/mu, file).split("\n");
   return frame.includes(NOT_YET) ? lines.findIndex((line) => line !== "" && top.includes(line)) + 1 : 0;
 };
 
+/** The last line of a new file on the closed card: the opened text goes on there. Any other change begins at the top. */
+const lastOnCard = (view: View, card: TuiApprovalRequest): number => {
+  const shown = [...screen(view).matchAll(/^ *(\d+) \+ {2}VALUE_/gmu)].at(-1)?.[1];
+  return card.detail!.startsWith("@@ new file ") && shown !== undefined ? Number(shown) + 1 : 1;
+};
+
 /** In the whole change that the first key opened: pages with Space until the last line is on screen, and goes back to the choice. */
-async function pageToEnd(view: View, card: TuiApprovalRequest, lastMarker: string): Promise<void> {
-  expect(firstLine(view, card)).toBe(1);
-  for (let step = 0; step < 40 && !(view.lastFrame() ?? "").includes(lastMarker); step += 1) {
-    expect(view.lastFrame()).toMatch(/Show the next (?:\d+ lines|line), \d+ (?:is|are) left/u);
-    expect(view.lastFrame()).not.toMatch(A_YES);
+async function pageToEnd(view: View, card: TuiApprovalRequest, lastMarker: string, begin = 1): Promise<void> {
+  // Where all of the rest has room, the window is filled up from above.
+  if (screen(view).includes(lastMarker)) expect(firstLine(view, card)).toBeLessThanOrEqual(begin);
+  else expect(firstLine(view, card)).toBe(begin);
+  for (let step = 0; step < 40 && !(screen(view)).includes(lastMarker); step += 1) {
+    expect(screen(view)).toMatch(/Show the next (?:\d+ lines|line), \d+ (?:is|are) left/u);
+    expect(screen(view)).not.toMatch(A_YES);
     const from = firstLine(view, card);
     view.stdin.write(" ");
     await vi.waitFor(() => expect(firstLine(view, card)).toBeGreaterThan(from), WAIT);
   }
-  expect(view.lastFrame()).toContain(lastMarker);
-  expect(view.lastFrame()).toMatch(A_YES);
+  expect(screen(view)).toContain(lastMarker);
+  expect(screen(view)).toMatch(A_YES);
   view.stdin.write("q");
   await vi.waitFor(() => expect(firstLine(view, card)).toBe(0), WAIT);
   vi.advanceTimersByTime(2_000);
@@ -49,7 +64,8 @@ async function answerWith(view: View, key: "1" | "2", onDecide: () => void): Pro
   view.stdin.write(key);
   if (key === "1") return;
   await shows(view, `Enter: y${FOR_THE_CHAT}`);
-  expect((view.lastFrame() ?? "").split("\n").map((line) => line.trim())).toContain(`❯ Y${FOR_THE_CHAT}`);
+  // Beside the marked answer "You" stands in the margin.
+  expect((screen(view)).split("\n").map((line) => line.trim().replace(/^You +(?=❯)/u, ""))).toContain(`❯ Y${FOR_THE_CHAT}`);
   // The mark stands there since the key was pressed, and the key waited 0.7 s to be alone.
   vi.advanceTimersByTime(100);
   view.stdin.write("\r");
@@ -131,15 +147,16 @@ describe("Large file write/edit approval (>80 diff lines)", () => {
           await keyAlone(); // the card counts its time from the frame on the screen
           vi.advanceTimersByTime(2_000);
           const lastMarker = `VALUE_${String(lines).padStart(3, "0")}`;
-          const initiallyVisible = (view.lastFrame() ?? "").includes(lastMarker);
+          const initiallyVisible = (screen(view)).includes(lastMarker);
           if (!initiallyVisible) {
             // Early approval must allow nothing while hidden lines remain: no yes stands there, and its key shows the change.
-            expect(view.lastFrame()).toMatch(/Show the rest first, \d+ more lines/u);
-            expect(view.lastFrame()).not.toMatch(A_YES);
+            expect(screen(view)).toMatch(/Show the rest first, \d+ more lines/u);
+            expect(screen(view)).not.toMatch(A_YES);
+            const begin = lastOnCard(view, card);
             view.stdin.write(key);
             await shows(view, NOT_YET);
             expect(onDecide).not.toHaveBeenCalled();
-            await pageToEnd(view, card, lastMarker);
+            await pageToEnd(view, card, lastMarker, begin);
           }
           await answerWith(view, key, onDecide);
           await vi.waitFor(() => expect(onDecide).toHaveBeenCalled(), WAIT);
@@ -199,7 +216,7 @@ describe("Large file write/edit approval (>80 diff lines)", () => {
     /** Every line of the change that was on screen. */
     const seen = new Set<string>();
     const look = () => {
-      for (const [line] of (view.lastFrame() ?? "").matchAll(/VALUE_\d{3}/gu)) seen.add(line);
+      for (const [line] of (screen(view)).matchAll(/VALUE_\d{3}/gu)) seen.add(line);
     };
     try {
       await keyAlone(); // the card counts its time from the frame on the screen
@@ -217,11 +234,11 @@ describe("Large file write/edit approval (>80 diff lines)", () => {
       }
       expect(seen.size).toBe(200);
       // Three arrow keys in one go move the mark from "No" to the first choice, and not the page. They answer nothing.
-      expect(view.lastFrame()).toContain("❯ No");
+      expect(screen(view)).toContain("❯ No");
       view.stdin.write("\u001b[A");
       view.stdin.write("\u001b[A");
       view.stdin.write("\u001b[A");
-      await vi.waitFor(() => expect(view.lastFrame()).toContain("❯ Yes"), WAIT);
+      await vi.waitFor(() => expect(screen(view)).toContain("❯ Yes"), WAIT);
       expect(firstLine(view, card)).toBe(pages.at(-1));
       // Three times k in one go still moves three lines.
       view.stdin.write("k");

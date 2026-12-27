@@ -303,7 +303,7 @@ The last column says whether `@omega/core` has a `vendor:` prefix under the same
 
 <details><summary>Source</summary>
 
-`BUILTIN_PROVIDERS` and `BUILTIN_ENDPOINTS`: `packages/core/src/model-registry/builtin-providers.ts:36-572`. The Azure and Snowflake addresses: `packages/cli/src/connect/configured-endpoint.ts:59-110`. A `--model` route is sent to the configured address or refused: `packages/cli/src/providers/resolve-selection.ts:686-694`. The Azure sign-in and Vertex AI refusals: `packages/cli/src/providers/resolve-selection.ts:355-370`. The `azure:` prefix: `packages/core/src/azure-openai-provider.ts:205-230`.
+`BUILTIN_PROVIDERS` and `BUILTIN_ENDPOINTS`: `packages/core/src/model-registry/builtin-providers.ts:36-572`. The Azure and Snowflake addresses: `packages/cli/src/connect/configured-endpoint.ts:59-110`. A `--model` route is sent to the configured address or refused: `packages/cli/src/providers/resolve-selection.ts:691-699`. The Azure sign-in and Vertex AI refusals: `packages/cli/src/providers/resolve-selection.ts:355-370`. The `azure:` prefix: `packages/core/src/azure-openai-provider.ts:205-230`.
 
 </details>
 
@@ -468,7 +468,7 @@ In its default `block` mode, a spend budget refuses a call to a paid model that 
 
 <details><summary>Source</summary>
 
-`OMEGA_KNOWN_MODEL_PRICES` and `knownModelPrice`: `packages/core/src/spend-budget.ts:110-139`. In `block` mode, every paid call is priced before it is sent, whatever the budget caps: `packages/core/src/spend-budget.ts:823-828`, `packages/core/src/spend-budget.ts:1057-1059`.
+`OMEGA_KNOWN_MODEL_PRICES` and `knownModelPrice`: `packages/core/src/spend-budget.ts:110-139`. In `block` mode, every paid call is priced before it is sent, whatever the budget caps: `packages/core/src/spend-budget.ts:823-828`, `packages/core/src/spend-budget.ts:1058-1060`.
 
 </details>
 
@@ -581,7 +581,7 @@ The list leaves out some models whose price changes with the prompt's length (Ge
 
 <details><summary>Source</summary>
 
-`OMEGA_MODEL_LIST_PRICES`, with each row's page and date, and `modelListPrice`: `packages/core/src/model-list-prices.ts:112-291`, `packages/core/src/model-list-prices.ts:295-314`. The derived `openrouter:anthropic/` write rate: `packages/core/src/model-list-prices.ts:326-329`. The built-in prices derived from it: `packages/core/src/spend-budget.ts:108-128`. The saved copy of the pages and the test: `packages/core/src/model-list-prices.fixture.ts:1-21`, `packages/core/src/model-list-prices.test.ts:52-210`. How the chat prices a turn by its route's billing, and looks a provider up: `packages/cli/src/chat/turn-cost.ts:253-318`, `packages/cli/src/chat/turn-cost.ts:154-241`. The models.dev rates of the picker and of `omega os serve`: `packages/cli/src/chat/tui/model-catalog.ts:124-140`, `packages/cli/src/os-serve-provider.ts:196-209`.
+`OMEGA_MODEL_LIST_PRICES`, with each row's page and date, and `modelListPrice`: `packages/core/src/model-list-prices.ts:112-291`, `packages/core/src/model-list-prices.ts:295-314`. The derived `openrouter:anthropic/` write rate: `packages/core/src/model-list-prices.ts:326-329`. The built-in prices derived from it: `packages/core/src/spend-budget.ts:108-128`. The saved copy of the pages and the test: `packages/core/src/model-list-prices.fixture.ts:1-21`, `packages/core/src/model-list-prices.test.ts:52-210`. How the chat prices a turn by its route's billing, and looks a provider up: `packages/cli/src/chat/turn-cost.ts:310-381`, `packages/cli/src/chat/turn-cost.ts:154-298`. The models.dev rates of the picker and of `omega os serve`: `packages/cli/src/chat/tui/model-catalog.ts:124-140`, `packages/cli/src/os-serve-provider.ts:196-209`.
 
 </details>
 
@@ -596,7 +596,7 @@ OpenAI charges by the call's service tier and prompt length, so the chat prices 
 
 <details><summary>Source</summary>
 
-The rate of one OpenAI call, by its tier and prompt length: `packages/core/src/model-list-prices.ts:344-419`. The chat applies it to each call of a turn: `packages/cli/src/chat/turn-cost.ts:253-318`.
+The rate of one OpenAI call, by its tier and prompt length: `packages/core/src/model-list-prices.ts:344-419`. The chat applies it to each call of a turn: `packages/cli/src/chat/turn-cost.ts:310-381`.
 
 </details>
 

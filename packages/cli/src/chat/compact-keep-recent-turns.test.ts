@@ -103,7 +103,7 @@ describe("/compact --keep-recent <n> keeps the last n turns", () => {
     const provider = new TurnsProvider();
     const out = await run(provider, [...TURNS, "/compact --keep-recent 2", "garnet after"]);
     expect(provider.summaryRequests.length, out).toBe(1);
-    expect(out).toContain("/compact: folded 3 earlier turns into a summary; the last 2 turns stay as written.");
+    expect(out).toContain("The first 3 messages of this chat are summed up now, the last 2 stay as they are.");
     // The folded transcript holds turns one to three, and the next turn sees the summary row and turns four and five whole.
     const folded = provider.summaryRequests[0]!.messages.map(text).find((t) => t.startsWith(HEADER)) ?? "";
     expect(folded).toContain("Turns folded: 3");
@@ -130,7 +130,7 @@ describe("/compact --keep-recent <n> keeps the last n turns", () => {
 
   it("--dry-run reports the split the fold makes", async () => {
     const out = await run(new TurnsProvider(), [...TURNS, "/compact --dry-run --keep-recent 2", "/compact --dry-run --keep-recent 2 --json", "/compact --keep-recent 2 --json"]);
-    expect(out).toContain("/compact preview: would fold 3 earlier turns into a summary and keep the last 2 turns as written.");
+    expect(out).toContain("/compact would sum up the first 3 messages of this chat and leave the last 2 as they are.");
     const [planned, landed] = compactJsonLines(out).map(compactJson);
     expect(planned!.status).toBe("planned");
     expect(landed!.status).toBe("compacted");
@@ -149,7 +149,7 @@ describe("/compact --keep-recent <n> keeps the last n turns", () => {
     const provider = new TurnsProvider();
     const out = await run(provider, [...TURNS, "/compact --keep-recent 5", "/compact --dry-run --keep-recent 6 --json"]);
     expect(provider.summaryRequests.length, out).toBe(0);
-    expect(out).toMatch(/Nothing to compact \w+ - 10 message\(s\)/);
+    expect(out).toContain("Nothing to sum up yet, the chat is still short.");
     const receipt = compactJson(compactJsonLines(out)[0]!);
     expect(receipt.status).toBe("noop");
     expect(receipt.plan).toEqual(expect.objectContaining({ summarizeMessages: 0, keepMessages: 10, keepTurns: 5 }));
@@ -167,7 +167,7 @@ describe("/compact --keep-recent <n> keeps the last n turns", () => {
   it("bare /compact keeps the split and the receipt bytes it had at BASE (the last 4 messages)", async () => {
     const provider = new TurnsProvider();
     const out = await run(provider, [...TURNS, "/compact --dry-run", "/compact --dry-run --json", "/compact --json"]);
-    expect(out).toContain("/compact preview: would fold 3 earlier turns into a summary and keep the last 2 turns as written.");
+    expect(out).toContain("/compact would sum up the first 3 messages of this chat and leave the last 2 as they are.");
     const lines = compactJsonLines(out).map((line) => line.split(workspace).join("<ws>").replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "<time>"));
     expect(lines.length, out).toBe(2);
     const sha = (value: string): string => createHash("sha256").update(value).digest("hex");

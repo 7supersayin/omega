@@ -68,7 +68,7 @@ function visibility(frame: string, marks: readonly string[], rows: number) {
   const viewport = lines.slice(0, Math.max(0, rows - 2)).join("\n");
   return { allChangedVisible: marks.every((mark) => viewport.includes(mark)), shown: marks.filter((mark) => viewport.includes(mark)).length,
     fits: lines.length <= rows - 2, disclosure: /Show the rest first, \d+ more lines?|\+\d+ lines?, v shows/u.test(viewport),
-    offersYes: /^ *(?:❯ )?Yes/mu.test(viewport) };
+    offersYes: /^ *│? *(?:❯ )?Yes/mu.test(viewport) };
 }
 
 // Exhaustive bounded sweep 120x8..40 for BOTH reviewer scenarios. All transitions are measured,

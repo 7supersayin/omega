@@ -1,9 +1,8 @@
-import { Box, Text, useInput, useStdout } from "ink";
+import { Box, useInput, useStdout } from "ink";
 import { useRef, useState } from "react";
 import { useShownAt } from "../use-shown-at.js";
 import { regExpTest } from "../../../own-fields.js";
 import type { TuiModelOption, WithTheme } from "../types.js";
-import { markOf } from "./choice-hint.js";
 import { modelPickerDetail } from "./model-picker-window.js";
 import { connectProviderRowLabel } from "./ModelPicker.js";
 import { gettingStartedChecklist } from "../../getting-started-checklist.js";
@@ -12,6 +11,7 @@ import { carriesPasteMarker, sanitizeStrayPromptText } from "../terminal-input.j
 import { splitPickerChunk } from "../picker-input.js";
 import { mayStillBeHeld, terminalQuietBefore, wasPressedAgain } from "../terminal-input-guard.js";
 import { TYPING_PAUSE_MS } from "../typing-pause.js";
+import { KeyCard, MarkedRow, Said, wordsWidth } from "./surface/index.js";
 
 /** The guided-path onboarding steps, in order. */
 export const WIZARD_STEPS = ["welcome", "login", "model", "connectors", "index", "ready"] as const;
@@ -31,12 +31,12 @@ export interface WizardConnectorOption {
 export type WizardPending = "login" | "skip" | "init";
 
 const STEP_TITLES: Record<WizardStep, string> = {
-  welcome: "welcome",
+  welcome: "Welcome",
   login: "Omega needs a model to answer",
   model: "Choose a model",
-  connectors: "connect your tools",
-  index: "index this project",
-  ready: "you're set"
+  connectors: "Connect your tools",
+  index: "Index this project",
+  ready: "You're set"
 };
 
 interface WizardKey {
@@ -286,22 +286,6 @@ export function wizardBarrierLine(state: WizardState): string | undefined {
   return undefined;
 }
 
-/** A row of step dots with a `step n/N` label. */
-function StepIndicator({ theme, step }: WithTheme & { readonly step: number }) {
-  return (
-    <Box>
-      {/* S28: the step PROGRESS uses bar segments `▰/▱`, distinct from the `●/○` that elsewhere means STATUS
-          (model ready / connector connected) — so the same glyph doesn't carry three meanings in one wizard. */}
-      {WIZARD_STEPS.map((name, i) => (
-        <Text key={name} color={i === step ? theme.accentBright : i < step ? theme.accent : theme.dim}>
-          {i <= step ? "▰ " : "▱ "}
-        </Text>
-      ))}
-      <Text color={theme.muted}>{`  step ${step + 1}/${WIZARD_STEP_COUNT}`}</Text>
-    </Box>
-  );
-}
-
 export interface OnboardingWizardProps extends WithTheme {
   readonly options: readonly TuiModelOption[];
   readonly connectors?: readonly WizardConnectorOption[];
@@ -484,79 +468,51 @@ export function OnboardingWizard({ theme, options, connectors = [], remoteOrigin
   });
 
   if (remoteOrigin !== undefined) {
-    return <RemoteManagedOnboardingNotice theme={theme} origin={remoteOrigin} />;
+    return <RemoteManagedOnboardingNotice theme={theme} origin={remoteOrigin} columns={columns} rows={rows} />;
   }
 
   const barrier = tooEarly ?? wizardBarrierLine(state);
   const stepName = WIZARD_STEPS[state.step] ?? "welcome";
   const anyConfigured = options.some((o) => o.configured && o.vendor !== "echo");
   // Honest wrap-up title: "you're set" only when a model is actually connected.
-  const stepTitle = stepName === "ready" && !anyConfigured ? "almost there" : STEP_TITLES[stepName];
+  const stepTitle = stepName === "ready" && !anyConfigured ? "Almost there" : STEP_TITLES[stepName];
 
+  const isLast = state.step >= WIZARD_STEP_COUNT - 1;
+  const isRefused = state.refusedEnter === true || tooEarly !== undefined;
   return (
-    <Box flexDirection="column">
-      {notice !== undefined && notice.length > 0 ? (
-        <Box marginBottom={1}>
-          <Text color={theme.muted}>{notice}</Text>
-        </Box>
-      ) : null}
-      <Box marginBottom={1}>
-        <StepIndicator theme={theme} step={state.step} />
-      </Box>
-
-      <Box borderStyle="round" borderColor={theme.glow} backgroundColor={theme.panel} flexDirection="column" paddingX={2} paddingY={1}>
-        <Text bold color={theme.accent}>{stepTitle}</Text>
-        <Box marginTop={1} flexDirection="column">
-          {stepName === "welcome" ? <WelcomeStep theme={theme} /> : null}
-          {stepName === "login" ? <LoginStep theme={theme} options={options} sel={state.loginSel ?? 0} /> : null}
-          {stepName === "model" ? <ModelStep theme={theme} accounts={accounts} sel={state.modelSel} rows={effectiveRows} /> : null}
-          {stepName === "connectors" ? <ConnectorsStep theme={theme} connectors={connectors} sel={state.connectorSel ?? 0} rows={effectiveRows} /> : null}
-          {stepName === "index" ? <IndexStep theme={theme} /> : null}
-          {stepName === "ready" ? <ReadyStep theme={theme} options={options} /> : null}
-        </Box>
-      </Box>
-
-      {barrier !== undefined ? (
-        <Box marginTop={1}>
-          <Text color={state.refusedEnter === true ? theme.warn : theme.muted}>{barrier}</Text>
-        </Box>
-      ) : null}
-      <Box marginTop={1}>
-        <Text color={theme.dim}>
-          {/* W1-11 — closing persists the decline, so setup does not open by itself again. */}
-          {`Enter ${state.step >= WIZARD_STEP_COUNT - 1 ? "ends setup" : "goes on"} · Esc closes setup`}
-        </Text>
-      </Box>
+    <Box flexDirection="column" marginTop={1}>
+      <KeyCard
+        theme={theme}
+        columns={columns}
+        rows={rows}
+        title={stepTitle}
+        note={`step ${state.step + 1}/${WIZARD_STEP_COUNT}`}
+        // W1-11 — closing persists the decline, so setup does not open by itself again.
+        hints={[...(stepName === "login" || stepName === "model" || stepName === "connectors" ? ["Up and Down choose"] : []), isLast ? "Enter ends setup" : "Enter goes on", "Esc closes setup"]}
+        short={[isLast ? "Enter ends setup" : "Enter goes on", "Esc closes setup"]}
+      >
+        {notice !== undefined && notice.length > 0 ? <Said theme={theme} words={notice} tone="waits" /> : null}
+        {stepName === "welcome" ? <WelcomeStep theme={theme} /> : null}
+        {stepName === "login" ? <LoginStep theme={theme} options={options} sel={state.loginSel ?? 0} /> : null}
+        {stepName === "model" ? <ModelStep theme={theme} accounts={accounts} sel={state.modelSel} rows={effectiveRows} /> : null}
+        {stepName === "connectors" ? <ConnectorsStep theme={theme} connectors={connectors} sel={state.connectorSel ?? 0} rows={effectiveRows} /> : null}
+        {stepName === "index" ? <IndexStep theme={theme} /> : null}
+        {stepName === "ready" ? <ReadyStep theme={theme} options={options} /> : null}
+        {barrier !== undefined ? <Said theme={theme} words={barrier} tone={isRefused ? "waits" : "muted"} /> : null}
+      </KeyCard>
     </Box>
   );
 }
 
-function RemoteManagedOnboardingNotice({ theme, origin }: WithTheme & { readonly origin: string }) {
+function RemoteManagedOnboardingNotice({ theme, origin, columns, rows }: WithTheme & { readonly origin: string; readonly columns: number | undefined; readonly rows: number | undefined }) {
   return (
-    <Box flexDirection="column">
-      <Text bold color={theme.brand}>{"remote workspace"}</Text>
-      <Box marginTop={1} borderStyle="round" borderColor={theme.glow} backgroundColor={theme.panel} flexDirection="column" paddingX={2} paddingY={1}>
-        <Text color={theme.text}>{`origin: ${origin}`}</Text>
-        <Box marginTop={1} flexDirection="column">
-          <Text color={theme.muted}>{"Provider, model, connector, and MCP setup are managed by this remote. Local setup is disabled."}</Text>
-          <Text color={theme.muted}>{"Read-only inventory: /connectors | /connectors show <id> | /connectors tools <id> | /webhooks"}</Text>
-        </Box>
-      </Box>
-      <Box marginTop={1}>
-        <Text color={theme.dim}>{"enter or esc close"}</Text>
-      </Box>
+    <Box marginTop={1}>
+      <KeyCard theme={theme} columns={columns} rows={rows} title="Remote workspace" hints={["Enter or Esc closes"]}>
+        <Said theme={theme} words={`origin: ${origin}`} />
+        <Said theme={theme} words="Provider, model, connector, and MCP setup are managed by this remote. Local setup is disabled." tone="muted" />
+        <Said theme={theme} words="Read-only inventory: /connectors | /connectors show <id> | /connectors tools <id> | /webhooks" tone="muted" />
+      </KeyCard>
     </Box>
-  );
-}
-
-/** One line of a step that can be chosen. */
-function StepLine({ theme, isMarked, words, more }: WithTheme & { readonly isMarked: boolean; readonly words: string; readonly more?: string }) {
-  return (
-    <Text wrap="truncate-end">
-      <Text color={theme.accentBright}>{markOf(isMarked)}</Text>
-      <Text color={theme.text} bold={isMarked}>{words}</Text>
-      {more !== undefined ? <Text color={theme.muted}>{`  ${more}`}</Text> : null}
-    </Text>
   );
 }
 
@@ -565,65 +521,44 @@ const SKIP = "Skip this step";
 function LoginStep({ theme, options, sel }: WithTheme & { readonly options: readonly TuiModelOption[]; readonly sel: number }) {
   const configured = options.find((o) => o.configured && o.vendor !== "echo");
   return configured !== undefined ? (
-    <Text color={theme.text}>{`✓ ${configured.label} is connected.`}</Text>
+    <Said theme={theme} words={[{ text: "✓ ", tone: "good" }, `${configured.label} is connected.`]} />
   ) : (
-    <Box flexDirection="column">
-      <StepLine theme={theme} isMarked={sel === 0} words="Connect a model" />
-      <StepLine theme={theme} isMarked={sel === 1} words={SKIP} />
-    </Box>
+    <>
+      <MarkedRow theme={theme} isMarked={sel === 0} words="Connect a model" />
+      <MarkedRow theme={theme} isMarked={sel === 1} words={SKIP} />
+    </>
   );
 }
 
 function WelcomeStep({ theme }: WithTheme) {
   return (
-    <Box flexDirection="column">
-      <Box>
-        <Text bold color={theme.brand}>{"▌ omega"}</Text>
-      </Box>
-      <Box marginTop={1}>
-        <Text color={theme.text}>{"your terminal agent — work on tasks, run tools, and inspect project memory."}</Text>
-      </Box>
-      <Box marginTop={1} flexDirection="column">
-        <Text color={theme.muted}>{"this setup signs you in, picks a model, connects tools, and offers a project scan — about a minute."}</Text>
-        <Text color={theme.muted}>{"you can change anything later — nothing is locked in."}</Text>
-      </Box>
-    </Box>
+    <>
+      <Said theme={theme} words="Your terminal agent. Work on tasks, run tools, and inspect project memory." />
+      <Said theme={theme} words="This setup signs you in, picks a model, connects tools, and offers a project scan. It takes about a minute." tone="muted" />
+      <Said theme={theme} words="You can change anything later." tone="muted" />
+    </>
   );
 }
-
-/**
- * The "what Omega can do" step — PLAIN-LANGUAGE benefits, not command jargon (O5). A non-technical user
- * shouldn't need to know `/forge` etc. to feel the value; capability/command discovery happens later, after
- * the first success. Benefit-framed, second person.
- */
 
 function ModelStep({ theme, accounts, sel, rows }: WithTheme & { readonly accounts: readonly TuiModelOption[]; readonly sel: number; readonly rows?: number }) {
   const win = onboardingModelStepWindow(accounts.length, Math.min(sel, Math.max(0, accounts.length - 1)), rows);
   const below = accounts.length - win.start - win.count;
+  const shown = accounts.slice(win.start, win.start + win.count);
+  const moreAt = Math.max(0, ...shown.map(({ label }) => wordsWidth(label))) + 3;
   return (
-    <Box flexDirection="column">
-      {accounts.slice(win.start, win.start + win.count).map((option, offset) => (
-        <StepLine key={option.vendor} theme={theme} isMarked={sel === win.start + offset} words={option.label} more={modelPickerDetail(option)} />
+    <>
+      {shown.map((option, offset) => (
+        <MarkedRow key={option.vendor} theme={theme} isMarked={sel === win.start + offset} words={option.label} more={modelPickerDetail(option)} moreAt={moreAt} />
       ))}
-      {below > 0 ? <Text color={theme.dim}>{`  ${below} more below`}</Text> : null}
-      <StepLine theme={theme} isMarked={sel === accounts.length} words={connectProviderRowLabel(accounts)} />
-      <StepLine theme={theme} isMarked={sel === accounts.length + 1} words={SKIP} />
-    </Box>
+      {below > 0 ? <Said theme={theme} words={`${below} more below`} tone="dim" /> : null}
+      <MarkedRow theme={theme} isMarked={sel === accounts.length} words={connectProviderRowLabel(accounts)} />
+      <MarkedRow theme={theme} isMarked={sel === accounts.length + 1} words={SKIP} />
+    </>
   );
 }
 
-/** Widest connector name the column reserves. `Browser (Playwright)` is 20 and must fit whole. */
-const CONNECTOR_NAME_WIDTH = 20;
-
-/**
- * Fit a connector name to its column: clamp when too long, pad when too short, and ALWAYS leave a
- * trailing space so the summary beside it can never touch the name.
- */
-function fitConnectorName(label: string): string {
-  return label.length > CONNECTOR_NAME_WIDTH
-    ? `${label.slice(0, CONNECTOR_NAME_WIDTH - 1)}…`
-    : label;
-}
+/** The column behind the names. `Browser (Playwright)` is 20 and must fit whole; a longer one is cut there. */
+const CONNECTOR_NAME_ENDS = 22;
 
 /** Connect tools (MCP servers): the connector catalog's recipes (`listConnectors`), during onboarding. */
 function ConnectorsStep({ theme, connectors, sel, rows }: WithTheme & { readonly connectors: readonly WizardConnectorOption[]; readonly sel: number; readonly rows?: number }) {
@@ -633,60 +568,40 @@ function ConnectorsStep({ theme, connectors, sel, rows }: WithTheme & { readonly
   const shown = connectors.slice(win.start, win.start + win.count);
   const below = connectors.length - win.start - shown.length;
   return (
-    <Box flexDirection="column">
-      <Text color={theme.muted}>{"connect your tools — they become agent capabilities via MCP."}</Text>
-      <Box marginTop={1} flexDirection="column">
-        {connectors.length === 0 ? (
-          <Text color={theme.muted}>{"No connectors yet — you can add app integrations later with /mcp. Press Enter to continue."}</Text>
-        ) : (
-          <>
-            {win.start > 0 ? <Text color={theme.dim}>{`  ↑ ${win.start} more`}</Text> : null}
-            {shown.map((c, offset) => {
-              const i = win.start + offset;
-              return (
-                <Box key={c.id}>
-                  <Box flexShrink={0}>
-                    <Text color={i === sel ? theme.accentBright : theme.dim}>{i === sel ? "▸ " : "  "}</Text>
-                    <Text color={c.connected ? theme.success : theme.dim}>{c.connected ? "● " : "○ "}</Text>
-                  </Box>
-                  <Box width={CONNECTOR_NAME_WIDTH + 2} flexShrink={0}>
-                    <Text bold color={i === sel ? theme.accent : theme.text}>{fitConnectorName(c.label)}</Text>
-                  </Box>
-                  <Box flexGrow={1} flexShrink={1}>
-                    <Text color={theme.muted} wrap="truncate-end">{c.summary}</Text>
-                  </Box>
-                  <Box flexShrink={0}>
-                    <Text color={theme.dim}>{c.connected ? "  · connected" : `  · ${authHint(c.auth)}`}</Text>
-                  </Box>
-                </Box>
-              );
-            })}
-            {below > 0 ? <Text color={theme.dim}>{`  ↓ ${below} more`}</Text> : null}
-            {win.windowed ? <Text color={theme.dim}>{`${win.start + 1}-${win.start + shown.length} of ${connectors.length}`}</Text> : null}
-          </>
-        )}
-      </Box>
-      <Box marginTop={1}>
-        <Text color={theme.dim}>{"↑/↓ select · space connect · enter continue · ● connected ○ available"}</Text>
-      </Box>
-    </Box>
+    <>
+      <Said theme={theme} words="Omega can use what you connect here." />
+      {connectors.length === 0 ? (
+        <Said theme={theme} words="No connectors yet. You can add app integrations later with /mcp. Press Enter to continue." tone="muted" />
+      ) : (
+        <>
+          {win.start > 0 ? <Said theme={theme} words={`↑ ${win.start} more`} tone="dim" /> : null}
+          {shown.map((c, offset) => (
+            <MarkedRow
+              key={c.id}
+              theme={theme}
+              isMarked={win.start + offset === sel}
+              words={c.label}
+              more={c.summary}
+              moreAt={CONNECTOR_NAME_ENDS}
+              right={c.connected ? [{ text: "connected", tone: "good" }] : authHint(c.auth)}
+            />
+          ))}
+          {below > 0 ? <Said theme={theme} words={`↓ ${below} more`} tone="dim" /> : null}
+          {win.windowed ? <Said theme={theme} words={`${win.start + 1}-${win.start + shown.length} of ${connectors.length}`} tone="dim" /> : null}
+        </>
+      )}
+      <Said theme={theme} words="Space connects the marked one." tone="dim" />
+    </>
   );
 }
 
 function IndexStep({ theme }: WithTheme) {
   return (
-    <Box flexDirection="column">
-      <Text color={theme.text}>{"index this project so the agent can reason over your code."}</Text>
-      <Box marginTop={1} flexDirection="column">
-        <Text color={theme.muted}>{"press "}
-          <Text color={theme.accentBright} bold>{"i"}</Text>
-          <Text color={theme.muted}>{" then enter to run "}</Text>
-          <Text color={theme.accent}>{"/init"}</Text>
-          <Text color={theme.muted}>{" now (scans files, builds a map),"}</Text>
-        </Text>
-        <Text color={theme.muted}>{"or press enter to skip and index later."}</Text>
-      </Box>
-    </Box>
+    <>
+      <Said theme={theme} words="Omega looks through the files once, and finds its way in your code faster then." />
+      <Said theme={theme} words={["Press ", { text: "i", tone: "ice", bold: true }, ", then Enter, to run ", { text: "/init", tone: "omega" }, " now,"]} tone="muted" />
+      <Said theme={theme} words="or press Enter to skip it. /init does it later too." tone="muted" />
+    </>
   );
 }
 
@@ -694,38 +609,26 @@ function ReadyStep({ theme, options }: WithTheme & { readonly options: readonly 
   // S14: the step TITLE already carries the state — don't repeat it in the body. Lead with the action.
   const configured = options.some((o) => o.configured && o.vendor !== "echo");
   return (
-    <Box flexDirection="column">
-      {configured ? (
-        <Box flexDirection="column">
-          <Text color={theme.text}>{"ask for anything — a fix, a feature, an investigation."}</Text>
-          <Text color={theme.muted}>{"type "}
-            <Text color={theme.accent}>{"/help"}</Text>
-            <Text color={theme.muted}>{" anytime to see commands."}</Text>
-          </Text>
-        </Box>
-      ) : (
-        <Box flexDirection="column">
-          <Text color={theme.text}>{"one thing left: no AI model is connected yet."}</Text>
-          <Text color={theme.muted}>{"press "}
-            <Text color={theme.accentBright} bold>{"L"}</Text>
-            <Text color={theme.muted}>{" to log in now — or finish and type "}</Text>
-            <Text color={theme.accent}>{"/login"}</Text>
-            <Text color={theme.muted}>{" later."}</Text>
-          </Text>
-        </Box>
-      )}
-      <Box marginTop={1} flexDirection="column">
-        <Text color={theme.text}>{"getting started"}</Text>
-        {gettingStartedChecklist(configured).map((item) => (
-          <Text key={item.label} color={theme.muted}>
-            <Text color={item.complete ? theme.success : theme.dim}>{item.complete ? "✓" : "○"}</Text>
-            {` ${item.label} — `}
-            <Text color={theme.accent}>{item.command}</Text>
-          </Text>
-        ))}
-        <Text color={theme.dim}>{"Esc closes this checklist · /tour walks through it again."}</Text>
-      </Box>
-    </Box>
+    <>
+      <Said theme={theme} words={configured ? "Ask for anything: a fix, a feature, an investigation." : "One thing is left: no AI model is connected yet."} />
+      <Said
+        theme={theme}
+        words={configured
+          ? ["Type ", { text: "/help", tone: "omega" }, " anytime to see commands."]
+          : ["Press ", { text: "L", tone: "ice", bold: true }, " to sign in now, or finish and type ", { text: "/login", tone: "omega" }, " later."]}
+        tone="muted"
+      />
+      <Said theme={theme} words="Getting started" />
+      {gettingStartedChecklist(configured).map((item) => (
+        <Said
+          key={item.label}
+          theme={theme}
+          words={[{ text: item.complete ? "✓" : "○", tone: item.complete ? "good" : "dim" }, ` ${item.label}  `, { text: item.command, tone: "omega" }]}
+          tone="muted"
+        />
+      ))}
+      <Said theme={theme} words="Esc closes this checklist · /tour walks through it again." tone="dim" />
+    </>
   );
 }
 

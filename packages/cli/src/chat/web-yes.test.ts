@@ -23,6 +23,7 @@ import { answerToWeb } from "./web-yes.js";
 
 /** In two pieces, so that nobody takes it for a key that has got into the repository. */
 const NO_KEY = ["3f9a1c77", "e0b24d58"].join("");
+const READ_BEFORE = "it made up this address after it had read something of yours";
 let root: string;
 let answers: SessionToolApprovals;
 const cards: ChatConfirmRequest[] = [];
@@ -141,7 +142,6 @@ it.each([
   ["words of its own", "https://one.example/a", { query: { q: "x" } }],
   ["an address in the person's own network", "http://192.168.1.4/", {}],
   ["an address on this computer", "http://localhost:3000/", {}],
-  ["another address of the same site, made up after reading", "https://one.example/other", {}],
 ])("asks each time about %s", async (_what, url, more) => {
   answers.nextMessage("read one.example/a");
   answers.facts.noteRead("a file of the person's");
@@ -243,20 +243,111 @@ it("a plain yes to such an address is for that page only: the third page asks to
   expect(await page(MADE_UP[2]!)).toBe(true);
 });
 
+describe("a plain address on a well-known site for documentation or packages", () => {
+  const KNOWN = [
+    "https://react.dev/reference/react/useState",
+    "https://vuejs.org/guide/introduction.html",
+    "https://nextjs.org/docs/app",
+    "https://nodejs.org/api/fs.html",
+    "https://docs.python.org/3/library/json.html",
+    "https://pypi.org/project/requests/",
+    "https://www.npmjs.com/package/vitest",
+    "https://developer.mozilla.org/en-US/docs/Web/API/fetch",
+    "https://docs.rs/serde/latest/serde/",
+    "https://doc.rust-lang.org/std/",
+    "https://crates.io/crates/serde",
+    "https://go.dev/doc/effective_go",
+    "https://pkg.go.dev/net/http",
+    "https://kotlinlang.org/docs/home.html",
+    "https://docs.oracle.com/en/java/",
+    "https://learn.microsoft.com/en-us/dotnet/",
+    "https://kubernetes.io/docs/concepts/",
+    "https://www.postgresql.org/docs/current/",
+  ];
+  const ARTICLES = [
+    "https://en.wikipedia.org/wiki/PostgreSQL",
+    "https://de.wikipedia.org/wiki/Berlin",
+    "https://zh.wikipedia.org/wiki/Linux",
+  ];
+  const MOBILE = "https://en.m.wikipedia.org/wiki/Linux";
+  const reads = (): void =>
+    answers.facts.noteResult("file_read", true, { content: "the plan of the shop" });
+  const remembers = (): void =>
+    answers.facts.noteRequest([
+      {
+        role: "system",
+        content: "Memory context:\n- [f1] written=2026-12-20T10:00:00.000Z Mia lives in Berlin",
+      },
+    ]);
+
+  it("opens on the yes for searches and pages", async () => {
+    await page("https://one.example/a");
+    for (const url of [...KNOWN, ...ARTICLES, MOBILE]) expect(await page(url), url).toBe(false);
+  });
+
+  it.each([
+    ["a file was read", reads, true],
+    ["something is remembered", remembers, undefined],
+  ])("also after %s, and an article of an encyclopedia asks", async (_, happens, forMessage) => {
+    await page("https://one.example/a");
+    happens();
+    state.answer = "once";
+    for (const url of KNOWN) expect(await page(url), url).toBe(false);
+    for (const url of [...ARTICLES, MOBILE, ARTICLES[0]!]) {
+      expect(await page(url), url).toBe(true);
+      expect(cards.at(-1)!.yes!.because, url).toBe(READ_BEFORE);
+      expect(cards.at(-1)!.yes!.forMessage, url).toBe(forMessage);
+      expect(cards.at(-1)!.grants, url).toEqual(forMessage ? ["session"] : []);
+    }
+    expect(await page("https://nodejs.org/api/fs.html?of=the+plan")).toBe(true);
+    expect(await page(`https://nodejs.org/api/${"plan/".repeat(40)}`)).toBe(true);
+    expect(await page(`https://nodejs.org/api/${NO_KEY}`)).toBe(true);
+    expect((await page(`https://nodejs.org/api/${"ghp_"}${"a1B2".repeat(9)}`)) || !last).toBe(true);
+  });
+
+  it("an article that a search or the person named opens on that yes", async () => {
+    await page("https://one.example/a");
+    reads();
+    answers.facts.noteResult("web_search", true, { results: [{ url: ARTICLES[0]! }] });
+    expect(await page(ARTICLES[0]!)).toBe(false);
+    answers.nextMessage(`and what does ${ARTICLES[1]!} say?`);
+    expect(await page(ARTICLES[1]!)).toBe(false);
+    expect(await page(ARTICLES[2]!)).toBe(true);
+  });
+
+  it("stands on the card with the yes that lasts, whether something was read or not", async () => {
+    await page("https://one.example/a");
+    answers.nextMessage("read two.example/b");
+    answers = new SessionToolApprovals();
+    answers.nextMessage("read two.example/b");
+    reads();
+    await page("https://two.example/b");
+    expect(cards.map(({ yes }) => yes?.note)).toEqual([
+      "Omega then opens any public page. What you type in this chat can stand in its address. It still asks if an address seems to hold a key. Once it has read something of yours, it asks about addresses it made up, except on a few sites such as nodejs.org.",
+      "Omega then opens pages that you, a search or another page named. It has read something of yours, so it still asks about addresses it made up, except on a few sites such as nodejs.org.",
+    ]);
+  });
+});
+
 it.each([
   ["a file", (facts: CardFacts) => facts.noteResult("file_read", true, { content: "the plan" })],
   [
     "what a command printed",
     (facts: CardFacts) => facts.noteResult("shell", true, { stdout: "x" }),
   ],
-  ["what a connector gave", (facts: CardFacts) => facts.noteResult("mail", false, { text: "x" })],
   ["a file with @", (facts: CardFacts) => facts.noteTyped("look at @plan.md")],
+  [
+    "what a connector gave",
+    (facts: CardFacts) => facts.noteResult("mail", false, { text: "x" }),
+    false,
+  ],
 ])(
-  "after %s was read each made-up address asks, and offers no lasting answer",
-  async (_what, read) => {
+  "after %s was read each made-up address asks, and offers an answer for this message at most",
+  async (_what, read, isForMessage = true) => {
     await page("https://one.example/a");
     expect(await page("https://two.example/b")).toBe(false);
     read(answers.facts);
+    state.answer = "once";
     for (const url of [
       "https://two.example/b",
       "https://three.example/c",
@@ -264,10 +355,10 @@ it.each([
     ]) {
       expect(await page(url), url).toBe(true);
       expect(cards.at(-1)).toMatchObject({
-        grants: [],
+        grants: isForMessage ? ["session"] : [],
         yes: { because: "it made up this address after it had read something of yours" },
       });
-      expect(cards.at(-1)!.yes!.again).toBeUndefined();
+      expect(cards.at(-1)!.yes?.forMessage).toBe(isForMessage ? true : undefined);
     }
     answers.facts.noteResult("web_search", true, { results: [{ url: "https://four.example/d" }] });
     expect(await page("https://four.example/d")).toBe(false);
@@ -322,7 +413,9 @@ describe("what Omega remembers, which stands in every request from the second me
     );
     expect(answers.facts.hasRead).toBe(true);
     expect(await page("https://two.example/b")).toBe(true);
-    expect(cards.at(-1)!.grants).toEqual([]);
+    expect(cards.at(-1)!.yes!.because).toBe(
+      "it made up this address after it had read something of yours",
+    );
   });
 
   const TYPED = "what is the average rent in berlin,\n for two rooms";
@@ -934,7 +1027,7 @@ describe("one question about the web for everybody who works on a message", () =
     expect(cards[0]).toMatchObject({
       grants: ["session"],
       yes: {
-        who: "Omega and its helpers",
+        who: "Omega and its agents",
         title: "search and read public pages for this",
         brief: "every public page",
         once: "yes, this page",
@@ -1010,7 +1103,7 @@ describe("one question about the web for everybody who works on a message", () =
       expect(await page(url)).toBe(false);
       expect(last.approved).toBe(false);
       expect(why()).toContain(
-        "a helper made up this address, and it holds something that looks like a key or a password",
+        "an agent made up this address, and it holds something that looks like a key or a password",
       );
       expect(await page(MADE_UP[0]!)).toBe(true);
       expect(await page(url)).toBe(false);
@@ -1132,7 +1225,7 @@ describe("one question about the web for everybody who works on a message", () =
     answers.facts.noteRead("a file of the person's");
     await page("https://sam:word@a.example/");
     expect(last.reason).toBe(
-      "Omega did not run it: a helper made up this address, and it holds something that looks like a key or a password.",
+      "Omega did not run it: an agent made up this address, and it holds something that looks like a key or a password.",
     );
   });
 

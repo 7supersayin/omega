@@ -1,6 +1,6 @@
 /**
  * What the card about a step in Omega's browser says of the page there: which one it is, by its title and its address.
- * Each step is another act, so its card offers no more than this one time.
+ * What a yes for more than this one step covers stands in page-yes.ts.
  */
 import { realpathSync } from "node:fs";
 import path from "node:path";
@@ -99,7 +99,10 @@ const FOUND: readonly (readonly [found: RegExp, words: string])[] = [
   [/^submit control$/u, "it sends a form"],
   [/^form with a password field$/u, "the form has a password in it"],
   [/^form with a card field.*$/u, "the form has fields for a payment card"],
-  [/^name matches "(\w+)"$/u, "its name says “$1”"],
+  [/^name matches "(.+)"$/u, "its name says “$1”"],
+  [/^no name$/u, "it has no name that says what it does"],
+  [/^name in an unknown language$/u, "Omega cannot read its name"],
+  [/^enter can send$/u, "Enter there can send what stands in the field"],
   [/^target could not be checked$/u, "Omega could not check what it does"],
 ];
 

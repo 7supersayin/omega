@@ -1,12 +1,11 @@
-import { createHash } from "node:crypto";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { chmod, lstat, mkdir, rename, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import path from "node:path";
 import { ensurePrivateOmegaDir } from "../omega-dir.js";
 import type { ComposerDraft } from "./composer-draft.js";
 import type { CollapsedPaste } from "./paste-collapse.js";
 import { draftHoldsKey } from "../typed-keys.js";
+import { draftFilePath } from "./draft-files.js";
 
 /** Keep a crash-safe, bounded copy of the line the operator has not submitted yet. */
 export const COMPOSER_DRAFT_MAX_BYTES = 1_048_576;
@@ -27,26 +26,8 @@ function isEmpty(draft: ComposerDraft): boolean {
   return draft.text === "" && !draft.held && draft.boundary === undefined && draft.pastes.length === 0;
 }
 
-/** Drafts are keyed by a digest so a session id can never become a path component. */
-function omegaHome(env: NodeJS.ProcessEnv): string {
-  const override = env.OMEGA_HOME?.trim();
-  const base =
-    override === undefined || override.length === 0
-      ? path.join(env.HOME?.trim() || homedir(), ".omega")
-      : path.resolve(override);
-  const profile = env.OMEGA_PROFILE?.trim().toLowerCase();
-  return profile !== undefined && /^(?!default$)[a-z0-9][a-z0-9_-]{0,63}$/.test(profile)
-    ? path.join(base, "profiles", profile)
-    : base;
-}
-
-export function tuiComposerDraftFilePath(
-  sessionId: string,
-  env: NodeJS.ProcessEnv = process.env,
-): string {
-  const key = createHash("sha256").update(sessionId).digest("hex");
-  return path.join(omegaHome(env), "composer-drafts", `${key}.json`);
-}
+/** The file of the message that was typed in a session and not sent. */
+export const tuiComposerDraftFilePath = draftFilePath;
 
 function stringOrUndefined(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;

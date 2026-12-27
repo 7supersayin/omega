@@ -27,7 +27,7 @@ const STATUS: TuiStatus = {
   statusLabel: "ready",
 };
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-const flat = (frame: string | undefined): string => (frame ?? "").replace(/\s+/gu, " ").trim();
+const flat = (frame: string | undefined): string => (frame ?? "").replace(/[│╭╮╰╯─]/gu, " ").replace(/\s+/gu, " ").trim();
 const DOWN = "\u001b[B";
 
 const GERMAN: Rule = { id: "1", name: "aaaaaa", words: "always answer me in German" };
@@ -109,7 +109,7 @@ describe("/memory", () => {
     const { lastFrame, seen, press, type } = open();
     await type("/memory");
     await seen("What Omega remembers");
-    const rows = (lastFrame() ?? "").split("\n").map((row) => row.trim());
+    const rows = (lastFrame() ?? "").split("\n").map((row) => row.replace(/[│╭╮╰╯─]/gu, "").trim());
     const at = (words: string): number => rows.findIndex((row) => row.includes(words));
     expect(rows[at("always answer me in German")]).toMatch(
       /^❯ always answer me in German +rule for every chat$/u,
@@ -218,7 +218,7 @@ describe("/memory", () => {
     await seen("What Omega remembers");
     for (const letter of "Now write 3 flyers") stdin.write(letter);
     stdin.write("\r"); // in the same moment: it is no answer
-    await seen("❯ Now write 3 flyers");
+    await seen("Now write 3 flyers");
     expect(flat(lastFrame())).not.toContain("What Omega remembers");
     expect(flat(lastFrame())).not.toContain("THE WHOLE TABLE");
     await press("\r");
@@ -229,7 +229,7 @@ describe("/memory", () => {
     await press("\r");
     await seen("Take this rule away?");
     await press("yes");
-    await seen("❯ yes");
+    await seen("yes");
     expect(flat(lastFrame())).not.toContain("Take this rule away?");
     expect(remove).not.toHaveBeenCalled();
   });
@@ -245,7 +245,7 @@ describe("/memory", () => {
     await press("half a sentence");
     answer([]);
     await seen("THE WHOLE TABLE");
-    await seen("❯ half a sentence");
+    await seen("half a sentence");
     expect(flat(lastFrame())).not.toContain("What Omega remembers");
     await press("\u0015");
     await type("/memory");
@@ -398,7 +398,7 @@ describe("what was pasted into a message", () => {
     const long = Array.from({ length: 30 }, (_, nth) => `line ${nth}`).join("\n");
     await press("look: ");
     await press(paste(long));
-    await seen("pasted 30 lines");
+    await seen("30 pasted lines");
     await press("\r");
     await vi.waitFor(() => expect(holdsPasted).toHaveBeenCalledTimes(1));
     const [message, pasted] = holdsPasted.mock.calls[0] as [string, readonly string[]];

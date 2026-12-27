@@ -1,5 +1,4 @@
 import type { MemoryRecord, MemoryStore } from "@omega/core";
-import { slashToken, type ChatSlashCommand } from "../chat-slash-registry.js";
 import {
   CHAT_SETUP_ANSWER_FILE_DRY_RUN_COMMAND,
   CHAT_SETUP_APPLY_COMMAND,
@@ -151,30 +150,21 @@ export interface ChatProjectInitReceipt {
   };
 }
 
-export function createProjectInitSlashCommand<Ctx>(
-  input: ProjectInitSlashCommandInput
-): ChatSlashCommand<Ctx> {
-  return {
-    name: "/init",
-    summary: "scan the project, seed project memory, and offer a reviewed AGENTS.md",
-    acceptsArgs: true,
-    source: "builtin",
-    match: (line) => slashToken(line) === "/init",
-    run: async (line) => {
-      const parsed = parseProjectInitArgs(line, input.json);
-      if (!parsed.ok) {
-        writeOut(input.io, formatProjectInitArgumentError(line, parsed.args, parsed.json, projectInitWorkflowCockpit(input)));
-        return;
-      }
-      await handleProjectInitCommand({
-        ...input,
-        json: parsed.json,
-        ...(parsed.writeAgents ? { writeAgents: true } : {}),
-        ...(parsed.yes ? { yes: true } : {}),
-        ...(parsed.overwrite ? { overwrite: true } : {}),
-      });
-    }
-  };
+export { createProjectInitSlashCommand } from "./project-init-command.js";
+
+export async function runProjectInitCommand(input: ProjectInitSlashCommandInput, line: string): Promise<void> {
+  const parsed = parseProjectInitArgs(line, input.json);
+  if (!parsed.ok) {
+    writeOut(input.io, formatProjectInitArgumentError(line, parsed.args, parsed.json, projectInitWorkflowCockpit(input)));
+    return;
+  }
+  await handleProjectInitCommand({
+    ...input,
+    json: parsed.json,
+    ...(parsed.writeAgents ? { writeAgents: true } : {}),
+    ...(parsed.yes ? { yes: true } : {}),
+    ...(parsed.overwrite ? { overwrite: true } : {}),
+  });
 }
 
 export function generateAgentsMdFromScan(input: {
@@ -286,7 +276,7 @@ export async function handleProjectInitCommand(input: ProjectInitSlashCommandInp
       }
       const head = raw.split("\n").slice(0, take).join(" ").replace(/\s+/g, " ").trim();
       if (head.length > 0) {
-        signals.push(`${name}: ${head.slice(0, 300)}`);
+        signals.push(`${name}: ${cutBeforeKey(head, 300, "")}`);
       }
     } catch {
       // Absent or unreadable; skip.
@@ -304,9 +294,9 @@ export async function handleProjectInitCommand(input: ProjectInitSlashCommandInp
       instructionFiles.push({
         path: name,
         chars: raw.length,
-        preview: normalized.slice(0, 180)
+        preview: cutBeforeKey(normalized, 180, "")
       });
-      signals.push(`${name}: ${normalized.slice(0, 300)}`);
+      signals.push(`${name}: ${cutBeforeKey(normalized, 300, "")}`);
     } catch {
       // Optional instruction file; skip.
     }
@@ -837,3 +827,6 @@ function projectInitWorkflowCockpit(input: ProjectInitSlashCommandInput): ChatWo
   const receipt = input.getLastWorkflowReceipt?.();
   return receipt !== undefined ? buildWorkflowCockpitSummary(receipt) : undefined;
 }
+
+// Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
+import { cutBeforeKey } from "./shown-secrets.js";

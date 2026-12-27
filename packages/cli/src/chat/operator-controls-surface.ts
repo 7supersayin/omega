@@ -26,7 +26,7 @@ import {
   formatChatFastSelection
 } from "./operator-effort-selection.js";
 import type { ChatCommandIo } from "./types.js";
-import { truncateText, writeOut } from "./utils.js";
+import { cutBeforeKey } from "./shown-secrets.js"; import { writeOut } from "./utils.js";
 import {
   buildWorkflowCockpitSummary,
   formatWorkflowCockpitSummary,
@@ -85,7 +85,7 @@ export function createOperatorControlSlashCommands<Ctx>(
     },
     {
       name: "/fast",
-      summary: "toggle the model's fast tier where it has one (else low-effort steering) - /fast [on|off|status]",
+      summary: "standard or fast answers, for every model - /fast [on|off|status]",
       acceptsArgs: true,
       source: "builtin",
       run: (line) => runFastCommand(input, line)
@@ -227,9 +227,7 @@ function toggleFast(input: OperatorControlSlashCommandInput, route: ChatEffortRo
     return;
   }
   if (!json) {
-    const follow = selection.kind === "tier"
-      ? `/fast ${selection.on ? "off" : "on"} turns it ${selection.on ? "off" : "on"} · /effort shows this model's levels`
-      : selection.on && selection.takesEffort ? "/effort shows the levels this model takes" : undefined;
+    const follow = selection.on ? "/fast off goes back to Standard." : undefined;
     writeOut(input.io, formatModelAwareReceipt(input, [formatChatFastSelection(selection), ...(follow !== undefined ? [follow] : [])]));
     return;
   }
@@ -301,7 +299,7 @@ function runEffortCommand(input: OperatorControlSlashCommandInput, line: string)
     }, parsedArgs.json));
     return;
   }
-  // The `/effort` menu's `fast` row: on a route with a fast tier it is the fast toggle. Elsewhere `fast` keeps
+  // `/effort fast`, a row of the menu before speed had its own card: on a route with a fast tier it is the fast toggle. Elsewhere `fast` keeps
   // its older meaning, an alias of `low`.
   if (/^fast$/i.test(parsedArgs.value) && route !== undefined && profile?.fast !== undefined) {
     toggleFast(input, route, undefined, parsedArgs.json);
@@ -352,7 +350,7 @@ function runResponseStyleCommand(
   // used to share `state.personality`, so a style silently replaced the personality.
   const field = command === "output-style" ? "outputStyle" : "personality";
   if (parsed.value.length > 0) {
-    input.state[field] = /^(default|reset|clear)$/i.test(parsed.value) ? "default" : truncateText(parsed.value, 120);
+    input.state[field] = /^(default|reset|clear)$/i.test(parsed.value) ? "default" : cutBeforeKey(parsed.value, 120);
   }
   writeOut(input.io, formatOperatorControlReceipt(input, command, { [field]: input.state[field] }, parsed.json));
 }
@@ -365,7 +363,7 @@ function runGoalCommand(input: OperatorControlSlashCommandInput, line: string): 
     writeOut(input.io, formatOperatorControlReceipt(input, "goal", { goal: input.state.goal ?? "none" }, parsed.json));
     return;
   }
-  input.state.goal = /^(clear|reset|none)$/i.test(parsed.value) ? undefined : truncateText(parsed.value, 240);
+  input.state.goal = /^(clear|reset|none)$/i.test(parsed.value) ? undefined : cutBeforeKey(parsed.value, 240);
   writeOut(input.io, formatOperatorControlReceipt(input, "goal", { goal: input.state.goal ?? "none" }, parsed.json));
 }
 
@@ -413,7 +411,7 @@ function formatSideNoteCommand(
       ? `${JSON.stringify({ side: { protocol: OPERATOR_CONTROL_PROTOCOL, cleared, workflow } })}\n`
       : `\n  cleared ${cleared} side note(s).\n  workflow: ${formatWorkflowCockpitSummary(workflow)}\n`;
   }
-  pushUniqueBounded(input.state.sideNotes, truncateText(note, 240), 12);
+  pushUniqueBounded(input.state.sideNotes, cutBeforeKey(note, 240), 12);
   return json
     ? `${JSON.stringify({ side: { protocol: OPERATOR_CONTROL_PROTOCOL, ok: true, notes: input.state.sideNotes, workflow } })}\n`
     : `\n  side note added (${input.state.sideNotes.length} active).\n  workflow: ${formatWorkflowCockpitSummary(workflow)}\n`;
@@ -439,7 +437,7 @@ function formatSideNoteCommandWithoutWorkflow(
     state.sideNotes.length = 0;
     return `${JSON.stringify({ side: { protocol: OPERATOR_CONTROL_PROTOCOL, cleared } })}\n`;
   }
-  pushUniqueBounded(state.sideNotes, truncateText(note, 240), 12);
+  pushUniqueBounded(state.sideNotes, cutBeforeKey(note, 240), 12);
   return `${JSON.stringify({ side: { protocol: OPERATOR_CONTROL_PROTOCOL, ok: true, notes: state.sideNotes } })}\n`;
 }
 

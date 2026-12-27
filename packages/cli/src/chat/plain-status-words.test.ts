@@ -164,19 +164,19 @@ describe("/context for a person", () => {
   it("says what is left and what fills it, the largest first", () => {
     const text = contextForPerson(context());
     expect(rows(text)).toEqual([
-      "94% context left",
+      "94% of context left",
       "counted roughly: this chat 3% · what Omega can use 2% · instructions 1%",
       "/compact shortens the chat: a summary takes the place of older messages.",
     ]);
     expect(text).not.toMatch(INNER);
-    expect(rows(contextForPerson(context(), undefined, undefined, "~97% context left"))[0]).toBe(
-      "~97% context left",
+    expect(rows(contextForPerson(context(), undefined, undefined, "~97% of context left"))[0]).toBe(
+      "~97% of context left",
     );
     const small = context({ budget: { estimatedHistoryTokens: 40 } } as never);
     expect(rows(contextForPerson(small))[1]).toContain("this chat under 1%");
     const nobodyKnows = contextForPerson(context(), undefined, undefined, "");
     expect(nobodyKnows).toContain(
-      "nothing says how much this model can read at once; omega models edit <id> --context 200k sets it",
+      `Nothing says how much ${context().model} can read at once. If you know it, this sets it:\n    omega models edit ${context().model} --context 200k`,
     );
     expect(nobodyKnows).not.toContain("%");
     const unknown = { ...context(), contextWindow: undefined } as unknown as ChatContextSnapshot;
@@ -233,7 +233,7 @@ describe("/status for a person", () => {
     version: "1.14.2",
     branch: "main",
     isTrusted: true,
-    context: "62% context left",
+    context: "62% of context left",
     backgroundTasks: 1,
   };
 
@@ -262,7 +262,7 @@ describe("/status for a person", () => {
       "Omega asks first · /mode changes that",
       "Commands can change files outside this folder.",
       "folder: /work/shop, branch main",
-      "62% context left",
+      "62% of context left",
       "money: about $0.0139 · 48,210 tokens in, 1,920 out · $4.00 of $20.00 left this month",
       "runs now: 1 background task · /tasks shows them",
       "Omega 1.14.2",

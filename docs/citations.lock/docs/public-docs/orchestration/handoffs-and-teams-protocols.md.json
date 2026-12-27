@@ -21,7 +21,7 @@
       "packages/core/src/swarm-session.ts:86-92": [{ "text": "const key = activeAgentKey(sessionId, scopes);", "sha": "d7402a20489a" }],
       "packages/core/src/swarm-session.ts:93-128": [{ "text": "const agentId = stored != null && registered.has(stored) ? stored : defaultAgent;", "sha": "b9a27cef066b" }],
       "packages/core/src/swarm.ts:104-127": [{ "text": "app,", "sha": "dbe551b5fd5f" }],
-      "packages/core/src/swarm.ts:130-245": [{ "text": "/**", "sha": "9a1864479f23" }],
+      "packages/core/src/swarm.ts:130-245": [{ "text": "/**", "sha": "07df26d53bcc" }],
       "packages/core/src/swarm.ts:19-58": [{ "text": "/** Persists the last successful agent; get/set receive an opaque, tenant-scoped session key. */", "sha": "911eabf324a7" }],
       "packages/core/src/swarm.ts:60-65": [{ "text": "function activeAgentKey(input: RunInput, sessionId: string): string {", "sha": "29a9f6caf53c" }],
       "packages/core/src/swarm.ts:73-86": [{ "text": "export function createSwarm(options: OmegaSwarmOptions): OmegaSwarm {", "sha": "247bc716450b" }],
@@ -29,8 +29,8 @@
       "packages/core/src/swarm.ts:97-128": [{ "text": "const app = createOmega({ ...options.app, agents, defaultAgent });", "sha": "d113c4902f2d" }],
       "packages/core/src/verified-handoff.ts:136-221": [{ "text": "export interface MakeVerifiedHandoffInput {", "sha": "897c04e14c5d" }],
       "packages/core/src/workflow-optimization.ts:952-1233": [{ "text": "export function workflowCommunicationOptimizationJudges(", "sha": "6c052a216d66" }],
-      "packages/core/src/workflow.ts:2850-2883": [{ "text": "throw maskedWorkflowToolRejection(error, thrown.error!);", "sha": "44e153ccb98f" }],
-      "packages/core/src/workflow.ts:3115": [{ "text": "// A \"stateless\" child's checkpoints are not persisted: nothing of it is kept.", "sha": "d86c472a6d3d" }]
+      "packages/core/src/workflow.ts:2852-2885": [{ "text": "throw maskedWorkflowToolRejection(error, thrown.error!);", "sha": "44e153ccb98f" }],
+      "packages/core/src/workflow.ts:3117": [{ "text": "// A \"stateless\" child's checkpoints are not persisted: nothing of it is kept.", "sha": "d86c472a6d3d" }]
     }
   }
 }

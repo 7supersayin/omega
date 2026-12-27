@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatApp } from "./App.js";
-import { readTuiExitEpilogue, waitingInputNotSent } from "./exit-epilogue.js";
+import { asksToLeave, readTuiExitEpilogue, waitingInputNotSent } from "./exit-epilogue.js";
+import { resolveTuiSlash, TUI_NATIVE_COMMANDS } from "./slash.js";
 import { createTrackedInkRenderer } from "./ink-test-renderer.test-helper.js";
 import { createTuiTurnQueue, type TuiTurnQueue } from "./turn-queue.js";
 import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "./types.js";
@@ -86,5 +87,21 @@ describe("commands that still wait when the chat ends", () => {
     expect(line("one", "!deploy --token value-in-shell")).toBe(
       "2 waiting messages and commands were not sent. Send them again if you still want them.\n",
     );
+  });
+});
+
+describe("what asks to leave", () => {
+  it("is each name of /exit, and the two words alone", () => {
+    const { name, aliases = [] } = TUI_NATIVE_COMMANDS.find((command) => command.name === "/exit")!;
+    for (const line of [name, ...aliases, "/EXIT", "/exit now"]) {
+      expect(resolveTuiSlash(line).kind, line).toBe("exit");
+      expect(asksToLeave(line), line).toBe(true);
+    }
+    for (const line of ["exit", "Quit"]) expect(asksToLeave(line), line).toBe(true);
+  });
+
+  it("is no other line", () => {
+    for (const line of ["/exit-notes", "/quota", ":Q", "exit the loop", "how do I quit?", ""])
+      expect(asksToLeave(line), line).toBe(false);
   });
 });

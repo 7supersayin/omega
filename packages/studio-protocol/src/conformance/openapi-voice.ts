@@ -75,7 +75,7 @@ export const STUDIO_SERVE_OPERATOR_ONLY_SENTENCE = "Under omega serve only the d
  */
 const SERVE_OPERATOR_ONLY_OPERATIONS: ReadonlySet<string> = new Set([
   "getNodeSource", "saveNodeSource", "undoNodeSource", "addTeamMember", "setModelKey", "forgetModelKey", "tryRunCall", "getRunCallTry",
-  "getDeploy", "startDeploy", "getDeployToken", "getSamples", "createSample", "stopDeployment", "resumeDeployment", "eraseDeploymentData",
+  "getDeploy", "startDeploy", "getDeployToken", "letRunsFinish", "getSamples", "createSample", "stopDeployment", "resumeDeployment", "eraseDeploymentData",
   "listProjectMemoryRecords", "listProjectMemoryBlocks", "eraseProjectMemory", "getChatSessionTranscript"
 ]);
 

@@ -54,14 +54,14 @@ async function firstScreen(on: NodeJS.Platform) {
   return renderToTest(seen.screen as ReactElement);
 }
 
-it("says with the first picture that Windows checks the new files, and counts the seconds", async () => {
+it("says after three seconds that Windows checks the new files, and counts on", async () => {
   const ui = await firstScreen("win32");
-  expect(ui.frames[0]).toContain("First start: Windows checks the new files, up to 30 s");
-  await vi.waitFor(() => expect(ui.lastFrame()).toMatch(/new files, [12] s of up to 30/u), {
-    timeout: 5_000,
+  expect(ui.frames[0]).toContain("reading your settings");
+  await vi.waitFor(() => expect(ui.lastFrame()).toMatch(/new files, [345] s of up to 30/u), {
+    timeout: 8_000,
   });
   ui.unmount();
-});
+}, 15_000);
 
 it("says it at the first start of a version only, and nowhere else but on Windows", async () => {
   const elsewhere = await firstScreen("linux");

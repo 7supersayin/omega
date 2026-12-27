@@ -10,7 +10,7 @@ In `omega.studio.json`, `threads: { ttlMinutes: 60, sweepMinutes: 5 }` enables i
 <details><summary>Source</summary>
 
 - `packages/agent-server/src/serve/thread-ttl.ts:82-140`: Cleanup scheduling, operator requests, retries and shutdown.
-- `packages/studio/src/routes/threads.ts:268-287`, `packages/studio/src/routes/threads.ts:346-348`, `packages/studio/src/routes/threads.ts:370-371`: Terminal-run checks and atomic effective-activity revalidation.
+- `packages/studio/src/routes/threads.ts:270-289`, `packages/studio/src/routes/threads.ts:348-350`, `packages/studio/src/routes/threads.ts:372-373`: Terminal-run checks and atomic effective-activity revalidation.
 
 </details>
 
@@ -70,18 +70,26 @@ if (process.argv[1] === import.meta.filename) await main();
 Provider APIs commonly share one generated-token cap between thought and answer. More headroom
 reduces starvation; it cannot guarantee a complete answer, especially near the run's hard ceiling.
 For separate thinking-budget controls supported by a provider, see
-[model parameters](../how-to/models/set-model-parameters.md). No automatic continuation is purchased
-when a nonempty text answer is cut short.
+[model parameters](../how-to/models/set-model-parameters.md).
+
+When a run offers tools and a text answer is cut short, the model is asked to go on exactly where it
+stopped, at most twice per run and only while the turns, model calls and spend budget leave room.
+The answer is all parts joined in order: `RunOutput.content`, the streamed deltas and the transcript
+hold it once. If a part repeats the end of the one before by 40 characters or more, exactly, the
+repeat is left out. If a JSON answer was cut and the model writes the whole value again, that value is
+the answer. If the model calls a tool instead, the first part stays as text before that step. If a
+reply that should go on is empty, the model gets one final call, without tools, to go on; when that
+one is empty too, the text so far is the answer and is marked as cut.
 
 An output-limit stop (`length`, `MAX_TOKENS`, `max_tokens`, `max_output_tokens`) is explicit:
 
 - `RunOutput.outputTruncation` is `{ reason: "output_limit", providerStopReason: <verbatim stop> }`;
-  `content` is still the exact partial answer. The TypeScript SDK returns the same field.
+  `content` is still the partial answer, all of its parts joined. The TypeScript SDK returns the same field.
 - Runtime and durable `run.finished` receipts carry `outputTruncated: true` and `outputTruncation`;
   the durable run's stored `output` retains it. `succeeded` means execution returned normally, **not**
   that the answer is complete. Runtime result metadata also carries the flag for existing consumers.
 - Stream JSON summaries, turn records, and workflow turn receipts retain the structured outcome.
-  Plain CLI, line chat and TUI show **truncated: output limit**, including after streamed text.
+  Plain CLI, line chat and TUI show **truncated: output limit** and a line that says how to get the rest, including after streamed text.
 - The detector follows single and nested core `modelRouter` envelopes. Tools from a capped turn
   remain not-run even if their arguments parse successfully. A recovered later answer is not marked
   truncated merely because an earlier tool turn was cut.
@@ -185,7 +193,7 @@ omega models compaction --auto-compact 85 --strategy keep-recent --keep-recent 6
 omega models validate
 ```
 
-In the chat, `/config` shows the active model's context window and where it came from, its compaction settings and the registry files. The row under the input always says how much of that window is left, `62% context left`, and with `/verbose` the figures behind it, `(124k of 200k)`. See [Models and providers](../components/models-and-providers.md#edit-the-model-and-provider-list) for every command and [Compaction](../chat/compaction.md) for what the strategies do.
+In the chat, `/config` shows the active model's context window and where it came from, its compaction settings and the registry files. The row under the input always says how much of that window is left, `62% of context left`, and with `/verbose` the figures behind it, `(124k of 200k)`. See [Models and providers](../components/models-and-providers.md#edit-the-model-and-provider-list) for every command and [Compaction](../chat/compaction.md) for what the strategies do.
 
 <details><summary>Source</summary>
 

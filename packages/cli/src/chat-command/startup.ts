@@ -3,10 +3,6 @@ import {
   type ChatActivityIndicator,
 } from "../chat/activity-indicator.js";
 import { resolveStartOfChat } from "../chat/reopened-session-route.js";
-import {
-  CHAT_STARTUP_RETRY_EXIT_CODE,
-  runChatStartupRemediationShell,
-} from "../chat/startup-remediation-shell.js";
 import { chatProviderCatalogEntryForBackend } from "../chat/provider-catalog.js";
 import {
   GATEWAY_ENDPOINT_FIX, chatBackendNameForCard, chatStartupFailureExitCode, resolveChatStartupRuntime,
@@ -156,6 +152,7 @@ export async function resolveChatCommandStartup(
     }
     const shellIo = continuation === undefined ? io : { ...io, stdin: continuation };
     continuation = undefined; // While the remediation shell runs, it owns the input iterator.
+    const { CHAT_STARTUP_RETRY_EXIT_CODE, runChatStartupRemediationShell } = await import("../chat/startup-remediation-shell.js");
     const remediationCode = await runChatStartupRemediationShell({
       args,
       io: shellIo,

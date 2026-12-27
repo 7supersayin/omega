@@ -18,6 +18,7 @@ import { InMemoryMemoryStore, type ModelProvider, type ModelRequest, type ModelS
 import { createLiveTuiController } from "./live-controller.js";
 import type { ChatTuiController, TuiEventHandlers, TuiMessage, TuiStatus } from "./types.js";
 import { holdDirectoryTrustForSession, recordDirectoryTrustDecision } from "../directory-trust.js";
+import { trustChangedOutside } from "../trust-from-outside.js";
 
 const MARKER = "PINEAPPLE-RULE";
 
@@ -142,6 +143,45 @@ describe("live controller — directory trust applies to the running session (TU
     expect(await nextRequest(controller, provider, "hello")).toContain(MARKER);
     recordDirectoryTrustDecision({ workspaceRoot, decision: "reduced", sessionId: "second-chat", env });
     expect(await nextRequest(controller, provider, "again")).not.toContain(MARKER);
+  }, 60_000);
+
+  it("an answer changed in another window shows here within seconds, without a message, and is said once", async () => {
+    const { controller, messages, statuses, provider, workspaceRoot, env } = await startController((root, decideEnv) => {
+      recordDirectoryTrustDecision({ workspaceRoot: root, decision: "trusted", sessionId: "first-chat", env: decideEnv });
+    });
+    const shown = () => statuses.filter((status) => status.folderTrusted !== undefined).at(-1)?.folderTrusted;
+    const said = (isTrusted: boolean) => systemLines(messages).filter((line) => line === trustChangedOutside(isTrusted)).length;
+    recordDirectoryTrustDecision({ workspaceRoot, decision: "reduced", sessionId: "second-chat", env });
+    await vi.waitFor(() => expect(said(false)).toBe(1), { timeout: 15_000 });
+    expect(shown()).toBe(false);
+    expect(await nextRequest(controller, provider, "hello")).not.toContain(MARKER);
+    expect(said(false)).toBe(1);
+
+    recordDirectoryTrustDecision({ workspaceRoot, decision: "trusted", sessionId: "second-chat", env });
+    await vi.waitFor(() => expect(said(true)).toBe(1), { timeout: 15_000 });
+    expect(shown()).toBe(true);
+    expect(await nextRequest(controller, provider, "again")).toContain(MARKER);
+    expect([said(false), said(true)]).toEqual([1, 1]);
+  }, 90_000);
+
+  it("a message that is quicker than the look at the saved answers says it too, once", async () => {
+    const { controller, messages, provider, workspaceRoot, env } = await startController((root, decideEnv) => {
+      recordDirectoryTrustDecision({ workspaceRoot: root, decision: "trusted", sessionId: "first-chat", env: decideEnv });
+    });
+    recordDirectoryTrustDecision({ workspaceRoot, decision: "reduced", sessionId: "second-chat", env });
+    expect(await nextRequest(controller, provider, "hello")).not.toContain(MARKER);
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    expect(systemLines(messages).filter((line) => line === trustChangedOutside(false))).toHaveLength(1);
+  }, 60_000);
+
+  it("the answer given in this window says nothing of another one", async () => {
+    const { controller, messages, workspaceRoot, env } = await startController((root, decideEnv) => {
+      recordDirectoryTrustDecision({ workspaceRoot: root, decision: "trusted", sessionId: "first-chat", env: decideEnv });
+    });
+    recordDirectoryTrustDecision({ workspaceRoot, decision: "reduced", sessionId: "this-chat", env });
+    controller.applyDirectoryTrust?.();
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    expect(systemLines(messages)).not.toContain(trustChangedOutside(false));
   }, 60_000);
 });
 

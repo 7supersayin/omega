@@ -2,7 +2,9 @@
 // interrupt-ids.test.mjs): each id is the row id of GET /studio/v1/interrupts, so interrupts.resolve(id) answers it (200) and
 // command.resume keyed by it resumes the run. Four kinds of pause:
 //   - a bridged LangGraph graph with one interrupt() (row key langgraph:id:<id>) and with a pair of parallel interrupt()s;
-//   - a native approval pair (rows run:approval:<approvalId>);
+//   - native approvals (rows approval:v1:<hash>): when one is decided, the others get new ids, and the id each had before still answers it
+//     while it is the same open question. An id is refused (409) once its question was answered, refused or asked again with other input,
+//     and on another run;
 //   - a native wait that waits again in a loop (rows run:wait:again#pass1, #pass2, ...).
 // The bridged graphs run in a REAL Python LangGraph child: OMEGA_LANGGRAPH_VENV names a venv holding langgraph, langgraph-checkpoint-sqlite and aiosqlite (both are in that lock; a venv built by hand with only langgraph fails the bridge cases) (made by
 // scripts/python-fixtures/setup-venvs.sh <dir> langgraph-python); without it those two cases are NOT_RUN, not a pass. The native
@@ -31,6 +33,17 @@ const HAVE_VENV = VENV !== undefined && existsSync(join(VENV, "bin/python"));
 if (!HAVE_VENV) console.info("NOT_RUN: the bridged interrupt cases need OMEGA_LANGGRAPH_VENV (a venv with langgraph, from setup-venvs.sh langgraph-python)");
 const PYTHON_CLIENT = join(REPO, "sdks/python/omega_client/src");
 
+// The discount shows what came of the refund: once the run went on past the refund, it is asked again with other input.
+const CHANGES = `
+import { approvalStep, createOmega, defineWorkflow, InMemoryTraceSink, inputStep, outputStep, workflowEdge } from "@omega/core";
+export const workflow = defineWorkflow({
+  id: "approval-changes", name: "Approval changes",
+  steps: [inputStep("input"), approvalStep("refund", { approvalId: "refund" }), approvalStep("gift", { approvalId: "gift" }),
+    approvalStep("discount", { approvalId: "discount", inputFrom: "nodes.refund" }), outputStep("final")],
+  edges: ["refund", "gift", "discount"].flatMap((id) => [workflowEdge("input", id), workflowEdge(id, "final")])
+});
+export const app = createOmega({ trace: new InMemoryTraceSink() });
+`;
 // A tool that reports the loop's stop condition as unmet, so the wait comes back until the pass limit.
 const LOOP_WAIT = `
 import { createOmega, defineWorkflow, InMemoryTraceSink, inputStep, outputStep, tool, toolStep, waitStep, workflowEdge } from "@omega/core";
@@ -116,8 +129,10 @@ before(async () => {
   mkdirSync(join(nativeProject, "entries"));
   cpSync(join(FIXTURES, "approval-pair.ts"), join(nativeProject, "entries/approval-pair.ts"));
   writeFileSync(join(nativeProject, "entries/loop-wait.ts"), LOOP_WAIT);
+  writeFileSync(join(nativeProject, "entries/approval-changes.ts"), CHANGES);
   writeFileSync(join(nativeProject, "omega.studio.json"), JSON.stringify({ name: "interrupt-ids-py-native", entries: [
     { id: "approval-pair", kind: "workflow", module: "./entries/approval-pair.ts", export: "workflow", label: "Approval pair" },
+    { id: "approval-changes", kind: "workflow", module: "./entries/approval-changes.ts", export: "workflow", label: "Approval changes" },
     { id: "loop-wait", kind: "workflow", module: "./entries/loop-wait.ts", export: "workflow", label: "Loop wait" }
   ] }, null, 2));
   native = await startServe(nativeProject, "native");
@@ -228,12 +243,8 @@ first_entry, second_entry = state["interrupts"]
 decided_first = client.interrupts.resolve(first_entry["id"], {"decision": "approve"})["interrupt"]["status"]
 mid_state = client.threads.get_state(thread["id"])
 mid_rows = pending(thread)
-try:
-    client.interrupts.resolve(second_entry["id"], {"decision": "approve"})
-    stale_status = None
-except RemoteAgentError as error:
-    stale_status = error.status
-decided_second = client.interrupts.resolve(mid_state["interrupts"][0]["id"], {"decision": "approve"})["interrupt"]["status"]
+# The second approval has a new id now; the id it had before names the same open question, so it still answers it.
+decided_second = client.interrupts.resolve(second_entry["id"], {"decision": "approve"})["interrupt"]
 finished = client.runs.get(run["id"])
 left = pending(thread)
 thread2, run2, state2, rows2 = waiting("approval-pair", {"input": {"order": 2}})
@@ -246,7 +257,7 @@ try:
 except RemoteAgentError as error:
     refused = [error.code, error.status]
 print(json.dumps({"run": run["id"], "interrupts": state["interrupts"], "rows": rows, "mid": mid_state["interrupts"], "midRows": mid_rows,
-                  "staleStatus": stale_status, "decided": [decided_first, decided_second], "finished": finished["status"], "left": left,
+                  "decided": [decided_first, decided_second["status"]], "decidedId": decided_second["id"], "finished": finished["status"], "left": left,
                   "again": state2["interrupts"], "againRows": rows2, "resumed": resumed["status"], "refused": refused, "kept": len(pending(thread3))}))
 `);
   assert.equal(out.rows.length, 2);
@@ -258,14 +269,86 @@ print(json.dumps({"run": run["id"], "interrupts": state["interrupts"], "rows": r
   assertRowIds(out.mid, out.midRows);
   assert.notEqual(out.mid[0].id, out.interrupts[1].id);
   assert.equal(out.mid[0].value.approvalId, out.interrupts[1].value.approvalId);
-  assert.equal(out.staleStatus, 409);
   assert.deepEqual(out.decided, ["resolved", "resolved"]);
+  assert.equal(out.decidedId, out.mid[0].id, "the decision is kept under the id the approval has now");
   assert.equal(out.finished, "succeeded", native.log);
   assert.deepEqual(out.left, []);
   assertRowIds(out.again, out.againRows);
   assert.equal(out.resumed, "succeeded", native.log);
   assert.deepEqual(out.refused, ["invalid_request", null]);
   assert.equal(out.kept, 2, "a refused resume answers nothing");
+});
+
+const APPROVALS = `
+def entry(state, name):
+    return next(one for one in state["interrupts"] if one["value"]["approvalId"] == name)
+
+def decide_now(thread, name, decision):
+    return client.interrupts.resolve(entry(client.threads.get_state(thread["id"]), name)["id"], decision)
+
+def status(run):
+    return client.runs.get(run["id"])["status"]
+
+def refusal(answer):
+    try:
+        answer()
+        return None
+    except RemoteAgentError as error:
+        return [error.status, error.code]
+`;
+
+test("native approvals: an earlier id does not answer a question that was answered, or refused", { timeout: 180_000 }, () => {
+  const out = python(native, `${APPROVALS}
+ends = []
+for name, decision in (("answered", {"decision": "approve"}), ("refused", {"decision": "reject", "reason": "Too much"})):
+    thread, run, state, rows = waiting("approval-pair", {"input": {"order": name}})
+    earlier = entry(state, "discount")["id"]
+    decide_now(thread, "refund", {"decision": "approve"})
+    decide_now(thread, "discount", decision)
+    before = status(run)
+    ends.append([name, before, refusal(lambda: client.interrupts.resolve(earlier, {"decision": "approve"})), status(run)])
+print(json.dumps(ends))
+`);
+  assert.deepEqual(out, [
+    ["answered", "succeeded", [409, "invalid_run"], "succeeded"],
+    ["refused", "failed", [409, "invalid_run"], "failed"]
+  ], native.log);
+});
+
+test("native approvals: an earlier id does not answer a question that is asked again with other input", { timeout: 180_000 }, () => {
+  const out = python(native, `${APPROVALS}
+thread, run, state, rows = waiting("approval-changes", {"input": {"order": 5}})
+shown = entry(state, "discount")
+decide_now(thread, "refund", {"decision": "approve"})
+decide_now(thread, "gift", {"decision": "approve"})
+open_now = client.threads.get_state(thread["id"])["interrupts"]
+refused = refusal(lambda: client.interrupts.resolve(shown["id"], {"decision": "approve"}))
+between = status(run)
+client.interrupts.resolve(open_now[0]["id"], {"decision": "approve"})
+print(json.dumps({"shown": shown, "open": open_now, "refused": refused, "between": between, "end": status(run)}))
+`);
+  assert.deepEqual(out.open.map((entry) => entry.value.approvalId), ["discount"]);
+  assert.notDeepEqual(out.open[0].value.input, out.shown.value.input, "the person who saw the first question did not see this one");
+  assert.deepEqual(out.refused, [409, "invalid_run"]);
+  assert.equal(out.between, "waiting", "the refused answer changes nothing");
+  assert.equal(out.end, "succeeded", native.log);
+});
+
+test("native approvals: an earlier id does not answer the same question of another run", { timeout: 180_000 }, () => {
+  const out = python(native, `${APPROVALS}
+thread, run, state, rows = waiting("approval-pair", {"input": {"order": 6}})
+thread2, run2, state2, rows2 = waiting("approval-pair", {"input": {"order": 6}})
+earlier = entry(state, "discount")["id"]
+decide_now(thread, "refund", {"decision": "approve"})
+decide_now(thread2, "refund", {"decision": "approve"})
+# interrupts.resolve(id) finds the run by the id, so the other run is named here.
+checkpoint = client.runs.get(run2["id"])["lastCheckpointId"]
+refused = refusal(lambda: client.runs.resume(run2["id"], {"checkpointId": checkpoint, "metadata": {"workflowApprovals": {earlier: True}}}))
+between = [status(run), status(run2)]
+decided = client.interrupts.resolve(earlier, {"decision": "approve"})["run"]["id"]
+print(json.dumps({"refused": refused, "between": between, "own": decided == run["id"], "end": [status(run), status(run2)]}))
+`);
+  assert.deepEqual(out, { refused: [409, "invalid_run"], between: ["waiting", "waiting"], own: true, end: ["succeeded", "waiting"] }, native.log);
 });
 
 test("a native wait that waits again (loop passes): each pass's id is its row id; resolve by id, then command.resume by id", { timeout: 180_000 }, () => {

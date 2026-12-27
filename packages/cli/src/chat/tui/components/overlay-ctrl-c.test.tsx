@@ -82,7 +82,7 @@ describe("Ctrl-C closes every overlay", () => {
         onClose={onClose} onToggleRaw={vi.fn()} />
     );
     stdin.write("/");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("esc cancels"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Type what you look for · Esc back"));
     await settle();
     stdin.write(CTRL_C);
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
@@ -96,7 +96,7 @@ describe("Ctrl-C closes every overlay", () => {
     });
     event(0, "candidate-0-coder");
     event(1, "candidate-1-checker");
-    for (const [keys, shown] of [["", "0 of 2 done"], ["/", "Find:"], ["\r", "Write to it"], ["x", "Stop Coder?"]] as const) {
+    for (const [keys, shown] of [["", "2 working"], ["/", "Find:"], ["\r", "Write to it"], ["x", "Stop Coder?"]] as const) {
       const effects: string[] = [];
       const { stdin, lastFrame } = render(
         <TeamBoard theme={defaultTuiTheme} board={board} view={{ current: openedView(FIRST_VIEW, { board }) }} columns={100} rows={24}

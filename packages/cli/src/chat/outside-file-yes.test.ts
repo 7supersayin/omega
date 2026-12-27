@@ -39,6 +39,7 @@ import {
 } from "./edit-history-recorder.js";
 import { describeEditStep, stepEditHistory } from "./edit-history-step.js";
 import { askingAsLane } from "./lane-approval-origin.js";
+import { setManagedSettingsSystemPathForTests } from "./managed-settings.js";
 import type { ChatPermissionMode } from "./operator-state.js";
 import { outsideFileMiddleware } from "./outside-file-write.js";
 import { isChangedByHand, mayBeAskedAbout } from "./outside-folder-refusal.js";
@@ -343,6 +344,19 @@ describe("a yes to one file outside", () => {
     ]);
     expect(textOf(real)).toBe("eggs\n");
   });
+
+  it.each(["file_write:*/notes/*", "Edit(~/notes/**)", "Edit(notes/**)"])(
+    "a company's rule for that place holds: %s",
+    async (rule) => {
+      symlinkSync(path.dirname(notes), path.join(shop, "my-notes"));
+      setManagedSettingsSystemPathForTests(
+        put(path.join(base, "company.json"), JSON.stringify({ tools: { deny: [rule] } })),
+      );
+      const { decision } = await call("file_write", { path: "my-notes/new.txt", content: "x\n" });
+      setManagedSettingsSystemPathForTests(undefined);
+      expect([decision.approved, asked]).toEqual([false, []]);
+    },
+  );
 });
 
 it("a link from outside into the open folder is no file outside", async () => {

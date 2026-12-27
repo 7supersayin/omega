@@ -65,18 +65,20 @@ function screen() {
   };
 }
 
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 describe("another service with its own address", () => {
   it("never shows a key that is pasted behind an address that stands there already; the address stays", async () => {
     const { stdin, lastFrame, frames } = screen();
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Its address"));
     stdin.write(place);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`❯ ${place}`));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`${place}▏`));
     await new Promise((done) => setTimeout(done, 1_100));
     stdin.write(`\u001b[200~${KEY}\u001b[201~`);
     await vi.waitFor(() =>
       expect(lastFrame() ?? "").toContain("That is no part of the address, so it is not shown."),
     );
-    expect(lastFrame() ?? "").toContain(`❯ ${place}`);
+    expect(lastFrame() ?? "").toContain(`${place}▏`);
     expect(frames.join("")).not.toContain("made-up");
   });
 
@@ -84,7 +86,7 @@ describe("another service with its own address", () => {
     const { stdin, frames, onConnected, saved, sees } = screen();
     await sees("Its address, for example");
     stdin.write(place);
-    await sees(`❯ ${place}`);
+    await sees(`${place}▏`);
     stdin.write("\r");
     await sees(`The key for ${place}`);
     stdin.write(`\u001b[200~${KEY}\u001b[201~`);
@@ -132,7 +134,7 @@ describe("another service with its own address", () => {
     stdin.write("\r");
     await sees("does not say which models it has");
     stdin.write("my-model");
-    await sees("❯ my-model");
+    await sees("my-model▏");
     stdin.write("\r");
     await vi.waitFor(() =>
       expect(onConnected).toHaveBeenCalledWith(expect.any(String), "my-model"),
@@ -153,7 +155,7 @@ describe("another service with its own address", () => {
     stdin.write("\r");
     await sees("The key for");
     stdin.write(ESC);
-    await sees(`❯ ${place}`);
+    await sees(`${place}▏`);
     expect(onBack).not.toHaveBeenCalled();
     stdin.write(ESC);
     await vi.waitFor(() => expect(onBack).toHaveBeenCalledOnce());
@@ -196,7 +198,7 @@ describe("a saved service that has no model yet", () => {
     await sees("Which model does this server have?");
     await sees("does not say which models it has. Type the name of one:");
     stdin.write("stub-large");
-    await sees("❯ stub-large");
+    await sees("stub-large▏");
     stdin.write("\r");
     await vi.waitFor(() => expect(onConnected).toHaveBeenCalledWith(id, "stub-large"));
   });
@@ -231,7 +233,7 @@ describe("a saved service that has no model yet", () => {
     status = 404;
     const words = saved("no-list");
     words.stdin.write("hello");
-    await words.sees("❯ hello");
+    await words.sees("hello▏");
     words.stdin.write(" ");
     await vi.waitFor(() => expect(words.onMessage).toHaveBeenCalledWith("hello "));
     const command = saved("no-list");
@@ -249,4 +251,38 @@ describe("a saved service that has no model yet", () => {
     await sees("That looks like a key, so it is not shown.");
     expect(lastFrame()).not.toContain("sk-proj-");
   });
+});
+
+it("words where the key of a service is asked for are neither sent nor saved, and never shown", async () => {
+  const { stdin, frames, sees, onConnected, saved } = screen();
+  stdin.write(place);
+  await sees(place);
+  stdin.write("\r");
+  await sees("It stays hidden".toLowerCase());
+  for (const sign of "q1 hello there") stdin.write(sign);
+  await sees("•");
+  stdin.write("\r");
+  await sees("A key has no spaces, so this was not saved.");
+  expect(saved()).toEqual([]);
+  expect(frames.join("\n")).not.toMatch(/hello|q1/u);
+  for (const piece of [KEY.slice(0, 7), "\n   ", KEY.slice(7)]) stdin.write(piece); // copied over two lines
+  await pause(50);
+  stdin.write("\r");
+  await vi.waitFor(() => expect(onConnected).toHaveBeenCalled());
+});
+
+it("the right key goes in after a wrong one that had a space behind it", async () => {
+  const { stdin, sees, onConnected } = screen();
+  stdin.write(place);
+  await sees(place);
+  stdin.write("\r");
+  await sees("tays hidden");
+  stdin.write("made-up-wrong ");
+  await sees("•");
+  stdin.write("\r");
+  await sees("did not accept this key");
+  stdin.write(KEY);
+  await sees("•");
+  stdin.write("\r");
+  await vi.waitFor(() => expect(onConnected).toHaveBeenCalled());
 });

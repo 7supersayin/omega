@@ -63,7 +63,7 @@ export interface ModelRetryOption {
  */
 export function modelRetryOption(maxRetries: number | undefined, env: NodeJS.ProcessEnv, waits: Pick<ModelRetryOptions, "onRetry" | "onRetryResume"> = {}): ModelRetryOption {
   if (maxRetries === 0 || !modelRetryEnabled(env.OMEGA_MODEL_RETRY, true)) return maxRetries === undefined ? {} : { retry: false };
-  return { retry: exceptUsedUpPlan({ ...waits, ...(maxRetries === undefined ? rateLimitBackoff(RATE_LIMIT_BACKOFF) : namedModelRetries(maxRetries)) }) };
+  return { retry: exceptUsedUpPlan({ ...waits, ...(maxRetries === undefined ? { rateLimitBackoff: RATE_LIMIT_BACKOFF } : namedModelRetries(maxRetries)) }) };
 }
 
 export function retryDelayMs(attempt: number): number {
@@ -203,22 +203,6 @@ export const RATE_LIMIT_BACKOFF = {
     BESIDE_THE_WORK.has(request.agent.id) || isPlanUsedUp(error) || lacksModelInPlan(error) || errorCauseChain(error).some(isSpentAccount) ? 0 : RATE_LIMIT_WAIT_MS
 };
 
-/** How long a call waits for a rate limit in all, or how long for this refusal. */
-export interface RateLimitBackoff {
-  readonly totalMs: number | ((refusal: { readonly error: unknown; readonly request: ModelRequest }) => number);
-  readonly random?: () => number;
-}
-
-/** The retry options that let a call wait as `backoff` says. The key is core's (model-retry.ts), which has no public option for it. */
-export function rateLimitBackoff(backoff: RateLimitBackoff): object {
-  return { [Symbol.for("omega.model-retry.rate-limit-backoff")]: backoff };
-}
-
 /** Whether the plan of the key does not have the model that was asked ({@link isNotInPlan}). */
 export const lacksModelInPlan = (error: unknown): boolean =>
   errorCauseChain(error).some((entry) => entry instanceof Error && isNotInPlan(entry.message));
-
-/** Whether `onRetry` was called before such a wait, which is none of the tries that are counted. */
-export function isRateLimitPause(info: object): boolean {
-  return (info as Record<symbol, unknown>)[Symbol.for("omega.model-retry.rate-limit-pause")] === true;
-}

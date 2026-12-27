@@ -55,6 +55,13 @@ describe("mcpServerAuthState", () => {
     expect(r.state).toBe("needs-key");
   });
 
+  it("a key whose value stands in the server's own settings is there", () => {
+    const hint = { auth: "api_key", requiresEnv: ["NOTION_TOKEN"] } as const;
+    const r = mcpServerAuthState({ name: "notion", envKeys: ["NOTION_TOKEN"], ownEnvKeys: ["NOTION_TOKEN"] }, {}, hint);
+    expect(r).toMatchObject({ state: "ready", requiresEnv: ["NOTION_TOKEN"], missingEnv: [] });
+    expect(mcpServerAuthState({ name: "shop", envKeys: ["SHOP_PIN", "SHOP_KEY"], ownEnvKeys: ["SHOP_PIN"] }, {}).missingEnv).toEqual(["SHOP_KEY"]);
+  });
+
   it("3b: a secret stored in-chat satisfies the requirement → ready (not needs-key)", () => {
     const r = mcpServerAuthState({ name: "gh", envKeys: ["GITHUB_TOKEN"] }, {}, undefined, new Set(["GITHUB_TOKEN"]));
     expect(r.state).toBe("ready");

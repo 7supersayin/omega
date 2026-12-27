@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { withoutFrame } from "./tui/components/card-frame.test-helper.js";
 import { keyAlone } from "./tui/prompt-ready.test-helper.js";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -96,11 +97,14 @@ describe("approval diff viewer (>80 lines) and long-command unlock", () => {
     await new Promise((r) => setTimeout(r, 600));
     // Early approval must allow nothing: no yes stands there, and its key opens the whole change
     expect(lastFrame() ?? "").toMatch(/Show the rest first, \d+ more lines/u);
-    expect(lastFrame() ?? "").not.toMatch(/^ *(?:❯ )?Yes\b/mu);
+    expect(withoutFrame(lastFrame() ?? "")).not.toMatch(/^ *(?:❯ )?Yes\b/mu);
+    expect(lastFrame() ?? "").toMatch(/\+ {2}VALUE_001 = 1/u);
+    const lastOnCard = [...(lastFrame() ?? "").matchAll(/VALUE_\d+ = \d+/gu)].at(-1)![0];
     stdin.write("1"); await keyAlone();
     await new Promise((r) => setTimeout(r, 40));
     expect(decisions).toEqual([]);
-    expect(lastFrame() ?? "").toContain("+VALUE_001 = 1");
+    // The text goes on with the last line of the card.
+    expect(/VALUE_\d+ = \d+/u.exec(lastFrame() ?? "")?.[0]).toBe(lastOnCard);
     expect(lastFrame() ?? "").toMatch(/Show the next (?:\d+ lines|line), \d+ (?:is|are) left/u);
     expect(lastFrame() ?? "").toContain("Nothing has run yet");
 
@@ -234,7 +238,7 @@ describe("approval diff viewer (>80 lines) and long-command unlock", () => {
       })
     );
     await new Promise((r) => setTimeout(r, 1_200));
-    const lines = (lastFrame() ?? "").split("\n").map((line) => line.trim());
+    const lines = withoutFrame(lastFrame() ?? "").split("\n").map((line) => line.replace(/^ *You +/u, "").trim());
     expect(lines.filter((line) => /^(?:❯ )?(?:Yes|No|Show)\b/u.test(line))).toEqual(choices);
     // The key only moves the mark, to a choice that stands there, however often it comes.
     for (let press = 0; press < 2; press += 1) {
@@ -242,7 +246,7 @@ describe("approval diff viewer (>80 lines) and long-command unlock", () => {
       await new Promise((r) => setTimeout(r, 700));
     }
     expect(decisions).toEqual([]);
-    expect(lastFrame() ?? "").toMatch(/^ *❯ No *$/mu);
+    expect(withoutFrame(lastFrame() ?? "").replace(/^ *You +(?=❯)/gmu, "")).toMatch(/^ *❯ No *$/mu);
     unmount();
   }, 20_000);
 
@@ -266,7 +270,7 @@ describe("approval diff viewer (>80 lines) and long-command unlock", () => {
     expect(lastFrame() ?? "").not.toContain("Show the whole text");
     for (let downs = 0; downs < 5; downs += 1) stdin.write("\u001b[B");
     await new Promise((r) => setTimeout(r, 200));
-    expect(lastFrame() ?? "").toMatch(/^ *❯ Yes, always for npm install in this chat *$/mu);
+    expect(withoutFrame(lastFrame() ?? "").replace(/^ *You +(?=❯)/gmu, "")).toMatch(/^ *❯ Yes, always for npm install in this chat *$/mu);
     stdin.write("\r");
     await new Promise((r) => setTimeout(r, 400));
     expect(decisions).toEqual(["session"]);

@@ -7,13 +7,15 @@
 .runs-sheet .preset-sheet-head > div { min-width: 0; }
 .runs-content { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
 .runs-page .runs-content { overflow: visible; margin-top: 16px; }
+.runs-page .runs-content > :not(.runs-list) { margin-left: 24px; margin-right: 24px; }
+.runs-page .runs-select { padding-left: 24px; }
 .runs-about { color: var(--text-2); }
 
 .runs-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .runs-filter { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
 .runs-filter-control {
   height: 32px; max-width: 280px; padding: 0 32px 0 10px; border: 1px solid var(--border-strong); border-radius: var(--radius);
-  background-color: var(--surface); color: var(--text); font-size: 13px; cursor: pointer;
+  background-color: var(--surface-2); color: var(--text); font-size: 13px; cursor: pointer;
   appearance: none; -webkit-appearance: none;
   background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%), linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
   background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat;
@@ -22,7 +24,7 @@
 .runs-filter-control:hover { border-color: var(--text-2); }
 .runs-filter-control:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 
-.runs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.runs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 /* A row: its checkbox, the run (title over one wrapping line of details), and its ⋯ at the end, all on one line. */
 .runs-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 4px; align-items: center; }
 .runs-item:has(.runs-select) { grid-template-columns: auto minmax(0, 1fr) auto; }
@@ -30,50 +32,53 @@
 .runs-item > .runs-row { grid-row: 1; }
 .runs-item > .runs-actions { grid-row: 1; grid-column: -2; }
 .runs-item > .runs-confirm { grid-column: 1 / -1; }
-.runs-row { border-color: var(--border); background: var(--surface); }
+.runs-row { border-color: var(--border); background: none; position: relative; padding: 6px 24px; }
+.runs-row:hover { background: var(--surface); }
 .runs-row .preset-row-name { overflow-wrap: anywhere; }
 .runs-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
-.runs-row-meta .preset-row-detail[data-status] { display: inline-flex; align-items: center; gap: 6px; }
-.runs-row-meta .preset-row-detail[data-status]::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 9999px;
-  flex-shrink: 0;
-  background: var(--ds-status-neutral-fg);
-}
-.runs-row-meta .preset-row-detail[data-status="succeeded"]::before,
-.runs-row-meta .preset-row-detail[data-status="success"]::before { background: var(--ds-status-success-fg); }
-.runs-row-meta .preset-row-detail[data-status="interrupted"]::before,
-.runs-row-meta .preset-row-detail[data-status="waiting"]::before { background: var(--ds-status-warning-fg); }
-.runs-row-meta .preset-row-detail[data-status="error"]::before,
-.runs-row-meta .preset-row-detail[data-status="failed"]::before,
-.runs-row-meta .preset-row-detail[data-status="timeout"]::before { background: var(--ds-status-danger-fg); }
-.runs-row-meta .preset-row-detail[data-status="running"]::before,
-.runs-row-meta .preset-row-detail[data-status="pending"]::before { background: var(--ds-status-info-fg); }
+/* How it stands is a word in its colour. */
+.runs-state { font-weight: 500; }
+[data-status="succeeded"] > .runs-state { color: var(--success); }
+:is([data-status="waiting"], [data-status="interrupted"]) > .runs-state { color: var(--warning); }
+[data-status="failed"] > .runs-state { color: var(--error); }
+:is([data-status="running"], [data-status="pending"]) > .runs-state { color: var(--text); }
 .runs-row-open { align-self: flex-end; margin-top: 4px; font-size: 13px; font-weight: 600; }
 .runs-sheet .preset-row { overflow-wrap: anywhere; }
 .runs-confirm { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; }
 .runs-content > [data-testid="runs-more"] { align-self: flex-start; }
 
-.runs-chip { display: inline-flex; align-items: center; gap: 4px; margin: 0; padding: 0 4px 0 10px; min-height: 28px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface-2); font-size: 13px; }
-.runs-chip-clear { min-width: 24px; min-height: 24px; border: 0; border-radius: 12px; background: none; color: var(--text-2); font-size: 16px; line-height: 1; cursor: pointer; }
-.runs-chip-clear:hover, .runs-chip-clear:focus-visible { background: var(--border); color: var(--text); }
+.runs-chip { display: inline-flex; align-items: center; gap: 4px; margin: 0; padding: 0 4px 0 10px; min-height: 28px; border: 1px solid var(--border-strong); border-radius: 0; background: var(--surface-2); font-size: 13px; }
+.runs-chip-clear { min-width: 24px; min-height: 24px; border: 0; border-radius: 0; background: none; color: var(--text-2); font-size: 15px; line-height: 1; cursor: pointer; }
+.runs-chip-clear:hover, .runs-chip-clear:focus-visible { background: var(--surface-3); color: var(--text); }
+.runs-chips { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; min-width: 0; }
+.runs-chip-words { min-width: 0; overflow-wrap: anywhere; }
+
+/* The fields behind More filters, on the page's own ground under the row; one line of notes across them. */
+.runs-more-toggle, .runs-filters > [data-testid="runs-filters-clear"] { min-height: 32px; }
+.runs-more-fields { padding: 4px 0 12px; }
+.runs-filter-text { width: 180px; height: 32px; box-sizing: border-box; font-size: 13px; }
+.runs-filter-text[type="datetime-local"] { width: 200px; }
+.runs-filter-note { flex: 1 0 100%; margin: 0; font-size: 13px; }
 
 .runs-actions { position: relative; }
-.runs-actions-button { min-width: 32px; min-height: 32px; border: 0; border-radius: 16px; background: none; color: var(--text-2); font-size: 18px; line-height: 1; cursor: pointer; }
-.runs-actions-button:hover, .runs-actions-button:focus-visible, .runs-actions-button[aria-expanded="true"] { background: var(--border); color: var(--text); }
+.runs-actions-button { min-width: 32px; min-height: 32px; border: 0; border-radius: 0; background: none; color: var(--text-2); font-size: 18px; line-height: 1; cursor: pointer; }
+.runs-actions-button:hover, .runs-actions-button:focus-visible, .runs-actions-button[aria-expanded="true"] { background: var(--surface-3); color: var(--text); }
 /* The menu opens beside its own ⋯, level with the top of its row, so it reads as that run's and never sits over the row below
    as if it were the next run's. */
-.runs-actions-menu { position: absolute; z-index: 2; top: 0; right: calc(100% + 4px); display: flex; flex-direction: column; min-width: 180px; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--ds-bg-overlay); box-shadow: var(--ds-shadow-overlay); }
+.runs-actions-menu { position: absolute; z-index: 2; top: 0; right: calc(100% + 4px); display: flex; flex-direction: column; min-width: 180px; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-2); box-shadow: var(--ds-shadow-overlay); }
 .runs-actions-item { min-height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius); background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; white-space: nowrap; cursor: pointer; }
-.runs-actions-item:hover, .runs-actions-item:focus-visible { background: var(--ds-bg-hover); }
+.runs-actions-item:hover, .runs-actions-item:focus-visible { background: var(--surface-3); }
 .runs-actions-item.menu-refused { padding-block: 4px; }
 
 @media (max-width: 599px) {
-  .runs-filters { flex-direction: column; align-items: stretch; }
-  .runs-filter { justify-content: space-between; }
-  .runs-filter-control { flex: 1 1 auto; max-width: none; height: 44px; }
+  .runs-more-toggle, .runs-count > .link-button, .runs-filters > [data-testid="runs-filters-clear"] { min-height: 44px; }
+  /* One column that never wraps: one that may is as wide as its longest name, and runs past the edge of the screen. */
+  .runs-filters { flex-flow: column nowrap; align-items: stretch; }
+  .runs-filters > .link-button { align-self: flex-start; }
+  /* The fields stand under each other, whatever the words before them. */
+  .runs-filter { display: grid; grid-template-columns: 72px minmax(0, 1fr); }
+  .runs-filter > * { grid-column: 2; }
+  .runs-filter > :is(.runs-filter-control, .runs-filter-text) { width: auto; min-width: 0; max-width: none; height: 44px; font-size: 16px; }
   .runs-actions-button, .runs-chip-clear { min-width: 44px; min-height: 44px; }
   .runs-actions-item { min-height: 44px; }
   /* A row's menu stays inside the window, its words wrapping; its shadow sets it apart from the rows under it. Beside its ⋯ it
@@ -87,6 +92,10 @@
 .runs-toolbar-title:focus-visible, .runs-notice:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* Why the checkboxes are off, said once above the list (RunsSheet): a line of its own, the one refused-note look. */
 .runs-select-refused { margin: 0; }
+/* How many runs are shown, and the way to pick all of them. */
+.runs-count { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
+.runs-count > .link-button { min-height: 32px; }
+.runs-stop { margin: 0; }
 /* Compare for two picked runs, a line of its own above the review-queue toolbar. */
 .runs-compare-picked { margin: 0 0 8px; }
 

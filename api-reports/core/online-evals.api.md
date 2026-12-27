@@ -644,6 +644,7 @@ interface EvalCaseResult {
     readonly runId: string;
     readonly samples?: readonly EvalCaseResult[];
     readonly score: number;
+    readonly stopped?: string;
     readonly tags?: string[];
     readonly traceEvents: TraceEvent[];
     readonly traceId: string;
@@ -1049,6 +1050,16 @@ interface RunInput {
     readonly recallText?: string;
 }
 
+// @public
+interface RunNoProgress {
+    readonly message: string;
+    readonly repeatedCall?: {
+        readonly toolName: string;
+        readonly times: number;
+        readonly answersChanged?: true;
+    };
+}
+
 // @public (undocumented)
 interface RunOutput {
     readonly actionFollowThrough?: {
@@ -1082,6 +1093,7 @@ interface RunOutput {
         readonly effective: string;
         readonly source: "run" | "agent" | "subagent";
     };
+    readonly noProgress?: RunNoProgress;
     readonly outputTruncation?: OutputTruncation;
     readonly reasoning?: readonly ModelReasoningBlock[];
     readonly reliabilitySignals?: OmegaReliabilitySignal[];

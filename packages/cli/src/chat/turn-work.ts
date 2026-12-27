@@ -16,7 +16,7 @@ import {
 import { heldSecretValuesNow, stringifyRedacted } from "../connect/known-secret-values.js";
 import { cutForDisplay } from "../display-cut.js";
 import { ownField, regExpTest } from "../own-fields.js";
-import { isOpenElsewhere } from "./live-sessions.js";
+import { chatAtWorkElsewhere, isOpenElsewhere } from "./live-sessions.js";
 import {
   endOfStep,
   finishedStepsIn,
@@ -25,6 +25,7 @@ import {
   onlyCounted,
   ROOM_OF_FINISHED_STEPS,
   withFinishedSteps,
+  withoutNamesOfSteps,
   withWhatItDid,
 } from "./finished-steps.js";
 import { isQuestionOnlyUserInput } from "./question-only.js";
@@ -65,7 +66,7 @@ export const STEPS_FILE_NAME = /^steps-\d{1,16}-[0-9a-f]{8}\.jsonl$/u;
 const MOST_STEPS = 10_000;
 
 /** Stands for the result of a call that the end of the turn cut off. */
-const CUT_OFF =
+export const CUT_OFF =
   "The turn ended while this ran, so nobody knows how far it came: it may have done its work, or a part of it. Look first at what it did, and only then run it again if that is needed.";
 
 /**
@@ -211,7 +212,7 @@ const IS_GIVEN_A_PATH = new Set([
  */
 export function dropTurnWork(history: Message[]): void {
   history.forEach((row, index) => {
-    const plain = onlyCounted(withoutTurnWork(row));
+    const plain = withoutNamesOfSteps(onlyCounted(withoutTurnWork(row)));
     const text = plain.role === "assistant" ? String(plain.content) : "";
     history[index] = saysTurnEnded(text)
       ? { ...plain, content: onlyNamesAndEnds(text, (tool) => IS_GIVEN_A_PATH.has(tool)) }
@@ -238,9 +239,12 @@ export function doneRow(row: Message, onlyReads: (tool: string) => boolean): Mes
   const work = turnWorkOf(row);
   return work === undefined
     ? row
-    : withFinishedSteps(
-        withoutTurnWork(row),
-        finishedStepsOf(work.rows, onlyReads, ownField(work, "ranAt")),
+    : withWhatItDid(
+        withFinishedSteps(
+          withoutTurnWork(row),
+          finishedStepsOf(work.rows, onlyReads, ownField(work, "ranAt")),
+        ),
+        work.rows,
       );
 }
 
@@ -248,6 +252,12 @@ export function doneRow(row: Message, onlyReads: (tool: string) => boolean): Mes
 export const isLeftThere = (row: Message): boolean => {
   const work = turnWorkOf(row);
   return work !== undefined && ownField(work, "leftThere") !== undefined;
+};
+
+/** Whether its steps were read from the files of a turn that this window did not run. */
+export const isFromFiles = (row: Message): boolean => {
+  const work = turnWorkOf(row);
+  return work !== undefined && ownField(work, "fromFiles") !== undefined;
 };
 
 /** The row of an answer, with what its turn did. */
@@ -279,16 +289,22 @@ function withoutAnswered(row: Message, onlyReads: (tool: string) => boolean): Me
 /** The same for a saved chat in which an older version went on: it had the answer, and left the steps in the file. */
 export function withoutAnsweredTurnWork(messages: readonly Message[]): Message[] {
   let asked = "";
+  let isDone = false;
+  /** A second window saved the row that it had read while the first one worked, and the answer came in front of it. Such a row names the files. */
+  const behindAnswer = new Set<Message>();
   const answered = messages.map((row) => {
-    if (row.role === "user") asked = String(row.content);
+    if (row.role === "user") [asked, isDone] = [String(row.content), false];
+    const work = turnWorkOf(row);
+    if (isDone && work !== undefined && hasFiles(work)) behindAnswer.add(row);
     const isAnswer =
       row.role === "assistant" &&
       turnWorkOf(row) === undefined &&
       !saysTurnEnded(String(row.content));
+    isDone ||= isAnswer;
     return isAnswer && !isQuestionOnlyUserInput(asked);
   });
   return messages.map((row, index) =>
-    index < answered.lastIndexOf(true) ? withoutTurnWork(row) : row,
+    index < answered.lastIndexOf(true) || behindAnswer.has(row) ? withoutTurnWork(row) : row,
   );
 }
 
@@ -414,6 +430,7 @@ export function historyWithTurnWork(
       const isWhole = left === 0 && fitted.shortened === 0;
       const text = [
         work.text,
+        ...(placeAtWork(work) === undefined ? [] : [STILL_AT_WORK]),
         ...(left > 0
           ? [`(${left} older step${left === 1 ? " is" : "s are"} not shown here.)`]
           : []),
@@ -451,7 +468,7 @@ const saysGoOn = (message: string): boolean =>
     message
       .trim()
       .toLowerCase()
-      .replace(/[\s.!?,…]+$/u, "")
+      .replace(/(?<![\s.!?,…])[\s.!?,…]+$/u, "")
       .replace(/,/gu, ""),
   );
 
@@ -500,6 +517,26 @@ export const GOES_ON: Message = {
     "The work on the user's next message was stopped before it was finished, and the user now sends it again to go on with it. What was done stands above, step by step, with what each step gave back. " +
     "Take it up where it ends: do not read again what you have read, and do nothing a second time that changed something.",
 };
+
+const LEFT_TO_THE_OTHER_WINDOW =
+  "Do none of its steps, neither what is left nor again what was done, also when you are asked to go on. Say that it is at work in the other window, and answer what else is asked.";
+/** What a second window tells the model of a turn that runs on in the first one. */
+export const STILL_AT_WORK = `This work has not ended: another window of this chat is at it right now. ${LEFT_TO_THE_OTHER_WINDOW}`;
+/** Stands before the next message of the window that stopped the work itself, while another one goes on with it. */
+export const GOES_ON_ELSEWHERE: Message = {
+  role: "developer",
+  content: `The work above was stopped in this window, and has not ended: another window of this chat is at it right now. ${LEFT_TO_THE_OTHER_WINDOW}`,
+};
+function placeAtWork(work: TurnWork): ReturnType<typeof chatAtWorkElsewhere> {
+  const from = ownField(work, "fromFiles");
+  const sessionId = from === undefined ? undefined : ownField(from, "sessionId");
+  return sessionId === undefined ? undefined : chatAtWorkElsewhere(sessionId);
+}
+/** Whether the last turn of this conversation runs on in another window, and for how long. */
+export function turnAtWorkElsewhere(history: readonly Message[]): ReturnType<typeof chatAtWorkElsewhere> {
+  const work = history.length === 0 ? undefined : turnWorkOf(history.at(-1)!);
+  return work === undefined ? undefined : placeAtWork(work);
+}
 
 /** A process that is gone saved its turn from time to time, not after each step. */
 export const LAST_STEPS_CAN_BE_MISSING =

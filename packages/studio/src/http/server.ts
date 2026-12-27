@@ -66,6 +66,8 @@ import type { StudioSharedMasks } from "../runs/postgres-secret-masks.js";
 import { createStudioReply } from "./reply.js";
 import { captureHostLaunchEnvironment } from "../boundary/host-launch-environment.js";
 import { studioThreadCommandRuns } from "../runs/run-command.js";
+import { projectMemoryNames } from "../names/memory-names.js";
+import { openStudioNames } from "../names/names.js";
 
 const DEFAULT_MAX_BODY_BYTES = STUDIO_DEFAULT_MAX_BODY_BYTES;
 const CLOSE_TIMEOUT_MS = 2_000;
@@ -129,6 +131,11 @@ export interface StudioServerOptions {
   readonly serverVersion?: string;
   /** This start's token (default: a new 256-bit one). It is kept in memory and never written anywhere. */
   readonly token?: string;
+  /**
+   * omega serve with a sign-in only: which names a signed-in caller may give its runs is checked (names/names.ts). `actsForUsers`
+   * is the project's own word on it; `onNotice` is told, at start, what its owner should know.
+   */
+  readonly signIn?: { readonly actsForUsers?: false; readonly onNotice?: (line: string) => void };
   /** Accept ask handle principals exclusively from the authenticated serve front on this private listener. */
   readonly privateAskPrincipal?: boolean;
   /** Browser origins besides this server's own that may call it (`--allow-origin`). */
@@ -338,6 +345,16 @@ export async function startStudioServer(options: StudioServerOptions): Promise<S
   const reconstruct = () => options.runtime === undefined || options.revisionDigest === undefined || !revisionOverlapEnabled() ? Promise.resolve([])
     : reconstructRevisionQueue(state, startStudioExecution, options.runtime, options.revisionDigest, serverId, (runId) => contextForRun(state, runId));
   configureStudioScheduler(registry, options.maxConcurrentRuns, options.revisionDigest);
+  // Before anything old is deleted: what the stored runs prove about names is written down once.
+  const signIn = Object.hasOwn(options, "signIn") ? options.signIn : undefined;
+  if (signIn !== undefined) {
+    try {
+      await openStudioNames({
+        devStore, actsForUsers: signIn.actsForUsers, notice: signIn.onNotice, starts: async () => controls.receipts.starts(),
+        memory: (before) => projectMemoryNames(project.entries, before)
+      });
+    } catch (error) { await replica?.release(); unregister(); controls.close(); ownedStore?.close(); throw error; }
+  }
   // On a run store URL retention deletes aged runs in Postgres (a managed owner's pass is its revision gate); a pass that cannot run is reported, never fatal.
   let retention: { readonly first: StudioRetentionReport; stop(): void | Promise<void> };
   if (devStore.runStoreExternal) {

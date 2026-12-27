@@ -90,7 +90,7 @@ Closing a stream leaves the run going. See also the [raw HTTP stream](../how-to/
 
 <details><summary>Source</summary>
 
-The stream and its `run`: `packages/sdk/src/remote/client.ts:1400-1404`; `lastEventId()` and `close()`: `packages/sdk/src/remote/types.ts:2310-2315`; the run stream route: `packages/studio/src/stream/run-stream.ts:28-61`.
+The stream and its `run`: `packages/sdk/src/remote/client.ts:1400-1404`; `lastEventId()` and `close()`: `packages/sdk/src/remote/types.ts:2313-2318`; the run stream route: `packages/studio/src/stream/run-stream.ts:28-61`.
 
 </details>
 
@@ -197,7 +197,7 @@ On protected Studio routes, default bearer authentication returns 401 `invalid_t
 
 <details><summary>Source</summary>
 
-The SDK refusal: `packages/sdk/src/remote/client.ts:2141-2145`. The server's check hashes the presented bearer value: `packages/agent-server/src/serve/revision-control.ts:9-16`, `packages/studio-protocol/src/auth.ts:49-54`; the 401 and its challenge: `packages/agent-server/src/serve/front-server.ts:519-524`, `packages/agent-server/src/serve/auth/credential-refusal.ts:18-43`.
+The SDK refusal: `packages/sdk/src/remote/client.ts:2141-2145`. The server's check hashes the presented bearer value: `packages/agent-server/src/serve/revision-control.ts:9-16`, `packages/studio-protocol/src/auth.ts:49-54`; the 401 and its challenge: `packages/agent-server/src/serve/front-server.ts:520-525`, `packages/agent-server/src/serve/auth/credential-refusal.ts:18-43`.
 
 </details>
 
@@ -214,3 +214,4 @@ The SDK refusal: `packages/sdk/src/remote/client.ts:2141-2145`. The server's che
 - [SDK and core exports](../reference/sdk-api.md).
 - [Record feedback on a run from code](../how-to/deploy/record-run-feedback.md).
 - [Answer an approval over HTTP](answer-an-approval.md).
+- [Fleet client reference](fleet-client.md): run an agent of a Console or Workspace.

@@ -233,9 +233,17 @@ class SecretText(unittest.TestCase):
         self.assertLess(time.perf_counter() - began, 10)
         self.assertNotRegex(text, "word|number|desk")
 
+    def test_a_key_straight_behind_a_word_is_hidden_and_the_word_stays(self):
+        for start, length in (("sk-" + "ant-api03-", 95), ("sk-" + "proj-", 120), ("ghp" + "_", 36), ("glpat" + "-", 20), ("sk-" + "or-v1-", 0)):
+            for word in ("look at the shop", "the key is", "page 2"):
+                key = start + (made(length) if length else "0a1b2c3d" * 8)
+                self.assertEqual(hide_secrets(f"{word}{key} please"), f"{word}{MARK} please")
+        for text in ("task-" + "0a1b2c3d" * 4, "disk-proj-Farm-2024-Q3-Review-Of-The-API-v2-And-Its-Results-In-H1", "configd_" + made(44)):
+            self.assertEqual(hide_secrets(text), text)
+
     def test_a_long_text_is_read_in_a_moment(self):
         for piece in ("password=", "password: a1b2c3 ", "--password ", "--a-", "authorization: ", "curl -u a:b1 ", "curl -u ", "mysql ", "://a:b@", "a_token.",
-                      "password=${", "token=`,;", "token=a_", "eyJ", "sk-", "a://", "-----BEGIN PRIVATE KEY-----"):
+                      "password=${", "token=`,;", "token=a_", "eyJ", "sk-", "ask-", "aghp_aA0AA1a ", "aAQ.", "a://", "-----BEGIN PRIVATE KEY-----"):
             text = (piece * 4000)[:16_000]
             started = time.perf_counter()
             hide_secrets(text)

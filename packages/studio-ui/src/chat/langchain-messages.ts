@@ -64,6 +64,11 @@ function messageOf(value: unknown): { readonly role: Role; readonly fields: Fiel
   return role === undefined ? undefined : { role, fields: value };
 }
 
+/** Whether the message is a person's. */
+export function userMessage(value: unknown): boolean {
+  return messageOf(value)?.role === "user";
+}
+
 /** Whether the message is a person's whose content is plain text (one an edit can send again without losing a block). */
 export function plainUserMessage(value: unknown): boolean {
   const message = messageOf(value);

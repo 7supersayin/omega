@@ -8,7 +8,7 @@ import type { StudioRunView } from "@omega/studio-protocol";
 import { decideServeRequest, serveActionOf, serveThreadScopeOf, serveThreadStampOf, type ServeAuthHandlers } from "../auth/actions.js";
 import type { ServeUpstream } from "../proxy.js";
 import type { ServeMount } from "./types.js";
-import { channelRunFailure, channelRunText, deliverIncomplete, dropReplyPreview, finishOwedPreviewDelete, markedIncomplete, readReplyPreview, recordReplyPreview, replyChunks, sendFinalOverPreview, sendReplyChunks, type IncompleteReason } from "./channel-send.js";
+import { channelRunFailure, channelRunText, deliverIncomplete, dropReplyPreview, finishOwedPreviewDelete, markedIncomplete, readReplyPreview, recordReplyPreview, replyChunks, sendFinalOverPreview, sendReplyChunks, type IncompleteReason, runReply } from "./channel-send.js";
 import { bucketFor, startCue, type CueTicker, type TokenBucketSpec } from "./channel-cue.js";
 import { openReplyPreview, type ReplyPreview } from "./channel-stream.js";
 import { ChannelInbox, replyProgressKey, type ChannelInboxItem } from "./channel-inbox.js";
@@ -527,7 +527,7 @@ function telegramMount(config: TelegramChannelConfig, botId: string, botToken: s
     if (joined.status === "waiting" || joined.status === "interrupted") throw fault();
     // A cancelled run whose view names who stopped it says so; without that it keeps the standard cancelled reply.
     if (joined.status !== "succeeded") { await endIncomplete(item, "failed", preview.shown(), channelCancelledText(joined.status, channelRunControl(joined)) ?? channelRunText(joined.status, ownField(joined, "output"), channelRunFailure(joined))); return false; }
-    await deliver(item, ownField(joined, "output"), false, preview.shown());
+    await deliver(item, runReply(joined), false, preview.shown());
     return false;
   };
   const enqueue = (key: string, task: () => Promise<void>) => {

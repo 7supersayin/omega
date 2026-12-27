@@ -276,10 +276,12 @@ export async function startStudioDev(args: StudioDevArgs, options: StudioDevStar
   });
   // Studio's own files may sit inside the project (--store and its audit trail beside it, --token-file): writing
   // them never reloads.
+  const reloadFor = withoutReloadLoops(watched, (files) => worker.reload(files), (line) => options.print?.(line), worker);
   const watcher: StudioProjectWatcher | undefined = args.reload === "off" ? undefined : watchStudioProject({
     root: watched, since: loadedSince, ignoredFiles: [args.storePath, studioAuditLocation(args.storePath), args.legacyStorePath, args.tokenFile],
     ignore: insideStoreSidecars(watched, args.storePath), // The store's sidecars (traces, datasets, experiments), written beside it.
-    onChange: withoutReloadLoops(watched, (files) => worker.reload(files), (line) => options.print?.(line))
+    // Told at once, also while an earlier save waits: the host folds it into the reload that is on its way.
+    onChange: (files) => { void reloadFor(files).catch(() => undefined); }
   });
   let resolveWait!: () => void;
   let rejectWait!: (error: unknown) => void;
@@ -459,7 +461,8 @@ async function startObservedStudioDev(args: StudioDevArgs, _options: StudioDevSt
 /** What omega dev prints when its worker reloads, exits, cannot load the project or keeps exiting. */
 export function devEventLine(event: StudioDevEvent, reload: StudioReloadMode = "restart"): string | undefined {
   switch (event.kind) {
-    case "studio.worker.reloading": return `Reloading: ${event.files.slice(0, 3).join(", ")}${event.files.length > 3 ? ", …" : ""} changed`;
+    case "studio.worker.reloading": if (event.graceMs === null && event.inFlight > 0) return `Reloading once ${event.inFlight === 1 ? "1 run has" : `${event.inFlight} runs have`} ended: ${event.files.slice(0, 3).join(", ")}${event.files.length > 3 ? ", …" : ""} changed`;
+      return `Reloading: ${event.files.slice(0, 3).join(", ")}${event.files.length > 3 ? ", …" : ""} changed`;
     case "studio.worker.reloaded": return event.reason === "crash"
       ? `Studio started a new worker (pid ${event.pid}); interrupted runs can be continued`
       : `Reloaded (worker pid ${event.pid})${event.changedEntries.length === 0 ? "" : `; changed: ${event.changedEntries.join(", ")}`}`;
