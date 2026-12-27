@@ -13,27 +13,41 @@ import type { JobNumbers } from "./agent-groups.js";
 
 export type AgentPriority = "needsYou" | "failed" | "working" | "waiting" | "done" | "stopping" | "stopped";
 
+export interface AgentAdmissionSummary {
+  readonly requested: number;
+  readonly active: number;
+  readonly queued: number;
+  readonly done: number;
+  readonly failed: number;
+}
+
 export interface AgentGroupRollup {
   readonly name: string;
   readonly numbers: JobNumbers;
   readonly helpers: readonly TeamHelper[];
 }
 
+export type AgentPartGroupSummary = AgentGroupRollup;
+
 export interface AgentSearchEntry {
   readonly helper: TeamHelper;
-  /** Lowercase searchable fields, kept ready for substring matching. */
   readonly text: string;
 }
+
+export type AgentQueryMode = "prefix" | "substring";
 
 export interface AgentGroupsIndex {
   readonly version: number;
   readonly numbers: JobNumbers;
+  readonly admission: AgentAdmissionSummary;
+  readonly admissionSummary: AgentAdmissionSummary;
   readonly buckets: Readonly<Record<AgentPriority, readonly TeamHelper[]>>;
-  /** Alias useful to callers that call these state buckets. */
   readonly priorityBuckets: Readonly<Record<AgentPriority, readonly TeamHelper[]>>;
   readonly folders: ReadonlyMap<string, AgentGroupRollup>;
-  readonly parts: ReadonlyMap<string, AgentGroupRollup>;
+  readonly parts: ReadonlyMap<string, AgentPartGroupSummary>;
+  readonly partGroups: ReadonlyMap<string, AgentPartGroupSummary>;
   readonly searchIndex: readonly AgentSearchEntry[];
+  readonly selectionKeys: readonly string[];
   readonly all: readonly TeamHelper[];
   readonly needsYou: readonly TeamHelper[];
   readonly failed: readonly TeamHelper[];
@@ -42,8 +56,10 @@ export interface AgentGroupsIndex {
   readonly done: readonly TeamHelper[];
   readonly stopping: readonly TeamHelper[];
   readonly stopped: readonly TeamHelper[];
-  /** Case-insensitive substring search over the pre-lowercased index. */
+  readonly query: (query: string, mode?: AgentQueryMode) => readonly TeamHelper[];
   readonly search: (query: string) => readonly TeamHelper[];
+  readonly prefix: (query: string) => readonly TeamHelper[];
+  readonly retainSelectionKey: (previous: string | undefined) => string | undefined;
 }
 
 export interface AgentGroupsIndexCache {
@@ -82,24 +98,23 @@ const EMPTY_NUMBERS: JobNumbers = {
   stopped: 0,
 };
 
-const FIELD_OF: Readonly<Record<AgentPriority, keyof JobNumbers>> = {
-  needsYou: "needsYou",
-  failed: "failed",
-  working: "working",
-  waiting: "waiting",
-  done: "done",
-  stopping: "stopping",
-  stopped: "stopped",
+const EMPTY_ADMISSION: AgentAdmissionSummary = {
+  requested: 0,
+  active: 0,
+  queued: 0,
+  done: 0,
+  failed: 0,
 };
+
+const value = (one: unknown): string => (typeof one === "string" ? one : one == null ? "" : String(one));
 
 const stateBucket = (state: AgentState): AgentPriority =>
   state === "needs you" ? "needsYou" : state;
 
-const value = (one: unknown): string => (typeof one === "string" ? one : one == null ? "" : String(one));
-
 function signatureOf(helper: TeamHelper, state: AgentState): string {
   return [
     state,
+    helper.id,
     helper.name,
     helper.task,
     helper.role,
@@ -112,19 +127,26 @@ function signatureOf(helper: TeamHelper, state: AgentState): string {
     helper.needs?.what,
     helper.says,
     helper.sentence,
+    helper.reason,
     helper.teams.length,
   ].map(value).join("\u0001");
 }
 
 function recordOf(helper: TeamHelper, previous?: RecordOfHelper): RecordOfHelper {
-  const state = agentStateOf(helper);
+  const state = helper.memberId === "" ? "waiting" : agentStateOf(helper);
   const signature = signatureOf(helper, state);
   if (previous?.helper === helper && previous.signature === signature) return previous;
   const folders = foldersIn(helper.task).filter((one): one is string => one !== undefined);
-  const searchText = [helper.name, helper.task, helper.role, helper.file, helper.partId, helper.memberId, ...folders]
-    .filter((one) => one !== undefined && one !== "")
-    .join(" ")
-    .toLowerCase();
+  const searchText = [
+    helper.id,
+    helper.memberId,
+    helper.name,
+    helper.task,
+    helper.role,
+    helper.file,
+    helper.partId,
+    ...folders,
+  ].filter((one) => one !== undefined && one !== "").join(" ").toLowerCase();
   return {
     helper,
     state,
@@ -140,8 +162,9 @@ type NumberCount = [number, number, number, number, number, number, number, numb
 
 function addNumbers(target: NumberCount, record: RecordOfHelper): void {
   target[0] += 1;
-  const bucket = 1 + PRIORITIES.indexOf(stateBucket(record.state));
-  target[bucket] = (target[bucket] ?? 0) + 1;
+  const bucket = record.again ? "done" : stateBucket(record.state);
+  const at = 1 + PRIORITIES.indexOf(bucket);
+  target[at] = (target[at] ?? 0) + 1;
 }
 
 function numbersOf(records: readonly RecordOfHelper[]): JobNumbers {
@@ -149,7 +172,7 @@ function numbersOf(records: readonly RecordOfHelper[]): JobNumbers {
   let again = 0;
   for (const record of records) {
     addNumbers(count, record);
-    if (record.again) again += 1;
+    if (record.again && record.state === "working") again += 1;
   }
   const [all, needsYou, failed, working, waiting, done, stopping, stopped] = count;
   return {
@@ -165,7 +188,20 @@ function numbersOf(records: readonly RecordOfHelper[]): JobNumbers {
   };
 }
 
-function rollups(records: readonly RecordOfHelper[], key: (record: RecordOfHelper) => readonly string[]): ReadonlyMap<string, AgentGroupRollup> {
+function admissionOf(numbers: JobNumbers): AgentAdmissionSummary {
+  return {
+    requested: numbers.all,
+    active: numbers.needsYou + numbers.working + numbers.stopping,
+    queued: numbers.waiting,
+    done: numbers.done + numbers.stopped,
+    failed: numbers.failed,
+  };
+}
+
+function rollups(
+  records: readonly RecordOfHelper[],
+  key: (record: RecordOfHelper) => readonly string[],
+): ReadonlyMap<string, AgentGroupRollup> {
   const grouped = new Map<string, RecordOfHelper[]>();
   for (const record of records) {
     for (const name of key(record)) {
@@ -174,26 +210,36 @@ function rollups(records: readonly RecordOfHelper[], key: (record: RecordOfHelpe
       else rows.push(record);
     }
   }
-  return new Map([...grouped].map(([name, rows]) => [name, {
+  return new Map([...grouped].map(([name, rows]) => [
     name,
-    numbers: numbersOf(rows),
-    helpers: rows.map(({ helper }) => helper),
-  }]));
+    { name, numbers: numbersOf(rows), helpers: rows.map(({ helper }) => helper) },
+  ]));
 }
 
 function emptyIndex(version: number): AgentGroupsIndex {
-  const buckets = Object.fromEntries(PRIORITIES.map((name) => [name, [] as readonly TeamHelper[]])) as unknown as Record<AgentPriority, readonly TeamHelper[]>;
+  const buckets = Object.fromEntries(
+    PRIORITIES.map((name) => [name, [] as readonly TeamHelper[]]),
+  ) as unknown as Record<AgentPriority, readonly TeamHelper[]>;
+  const empty = (): readonly TeamHelper[] => [];
+  const noSelection = (): string | undefined => undefined;
   return {
     version,
     numbers: EMPTY_NUMBERS,
+    admission: EMPTY_ADMISSION,
+    admissionSummary: EMPTY_ADMISSION,
     buckets,
     priorityBuckets: buckets,
     folders: new Map(),
     parts: new Map(),
+    partGroups: new Map(),
     searchIndex: [],
+    selectionKeys: [],
     all: [],
     ...buckets,
-    search: () => [],
+    query: empty,
+    search: empty,
+    prefix: empty,
+    retainSelectionKey: noSelection,
   };
 }
 
@@ -211,30 +257,68 @@ export function createAgentGroupsIndex(): AgentGroupsIndexCache {
         records.push(record);
         nextRecords.set(helper, record);
       }
-      const buckets = Object.fromEntries(PRIORITIES.map((name) => [name, [] as TeamHelper[]])) as Record<AgentPriority, TeamHelper[]>;
+      const buckets = Object.fromEntries(
+        PRIORITIES.map((name) => [name, [] as TeamHelper[]]),
+      ) as Record<AgentPriority, TeamHelper[]>;
       const searchIndex: AgentSearchEntry[] = [];
       for (const record of records) {
         buckets[stateBucket(record.state)].push(record.helper);
         searchIndex.push({ helper: record.helper, text: record.searchText });
       }
       const all = records.map(({ helper }) => helper);
-      const frozenBuckets = Object.fromEntries(PRIORITIES.map((name) => [name, buckets[name]!.slice()])) as unknown as Record<AgentPriority, readonly TeamHelper[]>;
-      const search = (query: string): readonly TeamHelper[] => {
-        const needle = query.trim().toLowerCase();
-        if (needle === "") return all;
-        return searchIndex.filter(({ text }) => text.includes(needle)).map(({ helper }) => helper);
+      const frozenBuckets = Object.fromEntries(
+        PRIORITIES.map((name) => [name, buckets[name]!.slice()]),
+      ) as unknown as Record<AgentPriority, readonly TeamHelper[]>;
+      const queryCache = new Map<string, readonly TeamHelper[]>();
+      const query = (input: string, mode: AgentQueryMode = "substring"): readonly TeamHelper[] => {
+        const needle = input.trim().toLowerCase();
+        const cacheKey = mode + ":" + needle;
+        const cached = queryCache.get(cacheKey);
+        if (cached !== undefined) return cached;
+        const result = needle === ""
+          ? all
+          : searchIndex.filter(({ text }) =>
+              mode === "prefix"
+                ? text.split(" ").some((word) => word.startsWith(needle))
+                : text.includes(needle),
+            ).map(({ helper }) => helper);
+        queryCache.set(cacheKey, result);
+        return result;
       };
+      const selectionKeys = all.map((helper) => helper.id);
+      const bySelectionKey = new Map(selectionKeys.map((key, at) => [key, all[at]!]));
+      const byMemberId = new Map(
+        all.filter(({ memberId }) => memberId !== "").map((helper) => [helper.memberId, helper]),
+      );
+      const retainSelectionKey = (previous: string | undefined): string | undefined => {
+        if (previous === undefined) return all[0]?.id;
+        if (bySelectionKey.has(previous)) return previous;
+        const prior = [...recordsByHelper.values()].find(({ helper }) => helper.id === previous);
+        const replacement = prior === undefined ? undefined : byMemberId.get(prior.helper.memberId);
+        return replacement?.id ?? all[0]?.id;
+      };
+      const numbers = numbersOf(records);
+      const folders = rollups(records, ({ folders }) => folders);
+      const parts = rollups(records, ({ part }) => [part]);
+      const admission = admissionOf(numbers);
       snapshot = {
         version: nextVersion,
-        numbers: numbersOf(records),
+        numbers,
+        admission,
+        admissionSummary: admission,
         buckets: frozenBuckets,
         priorityBuckets: frozenBuckets,
-        folders: rollups(records, ({ folders }) => folders),
-        parts: rollups(records, ({ part }) => [part]),
+        folders,
+        parts,
+        partGroups: parts,
         searchIndex,
+        selectionKeys,
         all,
         ...frozenBuckets,
-        search,
+        query,
+        search: (input) => query(input, "substring"),
+        prefix: (input) => query(input, "prefix"),
+        retainSelectionKey,
       };
       version = nextVersion;
       recordsByHelper = nextRecords;
@@ -249,11 +333,33 @@ export function createAgentGroupsIndex(): AgentGroupsIndexCache {
 }
 
 const defaultCache = createAgentGroupsIndex();
+const lookupCaches = new WeakMap<object, AgentGroupsIndexCache>();
 
-/** Convenience form for callers that do not need to hold a cache object themselves. */
+export function memoizedAgentGroupsIndex(
+  key: object,
+  version: number,
+  helpers: Iterable<TeamHelper>,
+): AgentGroupsIndex {
+  let cache = lookupCaches.get(key);
+  if (cache === undefined) {
+    cache = createAgentGroupsIndex();
+    lookupCaches.set(key, cache);
+  }
+  return cache.get(version, helpers);
+}
+
+export const indexForAgentGroups = memoizedAgentGroupsIndex;
+
 export function indexAgentGroups(version: number, helpers: Iterable<TeamHelper>): AgentGroupsIndex {
   return defaultCache.get(version, helpers);
 }
 
-/** Explicitly named alias for integrations that prefer “build” terminology. */
 export const buildAgentGroupsIndex = indexAgentGroups;
+
+export function queryAgentGroups(
+  index: AgentGroupsIndex,
+  query: string,
+  mode: AgentQueryMode = "substring",
+): readonly TeamHelper[] {
+  return index.query(query, mode);
+}

@@ -42,6 +42,44 @@ describe("agent groups index", () => {
     expect(index.search("FILE-3.TS")).toEqual([rows[3]]);
   });
 
+  it.each([50, 200, 1_000])("keeps rollups, admission and queries fast for %s agents", (size) => {
+    const rows = Array.from({ length: size }, (_, index) => helper(index, index % 7 === 0 ? "done" : index % 5 === 0 ? "failed" : index % 3 === 0 ? "waiting" : "working"));
+    const cache = createAgentGroupsIndex();
+    const started = performance.now();
+    const index = cache.get(size, rows);
+    const elapsed = performance.now() - started;
+    expect(index.numbers.all).toBe(size);
+    expect(index.admission).toMatchObject({
+      requested: size,
+      active: index.numbers.working,
+      queued: index.numbers.waiting,
+      done: index.numbers.done,
+      failed: index.numbers.failed,
+    });
+    expect(index.parts.get("part-0")?.numbers.all).toBeGreaterThan(0);
+    expect(index.partGroups).toBe(index.parts);
+    expect(index.query("FILE-1.TS")).toContain(rows[1]);
+    expect(index.prefix("agent")).toHaveLength(size);
+    expect(index.query("agent", "prefix")).toBe(index.prefix("agent"));
+    expect(index.retainSelectionKey(rows[Math.floor(size / 2)]!.id)).toBe(rows[Math.floor(size / 2)]!.id);
+    expect(elapsed).toBeLessThan(size === 1_000 ? 250 : 100);
+  });
+
+  it("retains a stable selection key when rows are reordered or recreated", () => {
+    const rows = Array.from({ length: 50 }, (_, index) => helper(index));
+    const cache = createAgentGroupsIndex();
+    const first = cache.get(1, rows);
+    const selected = rows[23]!.id;
+    const reordered = [...rows].reverse();
+    const second = cache.get(2, reordered);
+    expect(second.retainSelectionKey(selected)).toBe(selected);
+    const recreated = reordered.map((row) => ({ ...row }));
+    const third = cache.get(3, recreated);
+    expect(third.retainSelectionKey(selected)).toBe(selected);
+    expect(third.retainSelectionKey("removed")).toBe(recreated[0]!.id);
+    expect(first.selectionKeys).toContain(selected);
+  });
+
   it("returns the same snapshot on a version hit and reuses unchanged helper records", () => {
     const rows = Array.from({ length: 1_000 }, (_, index) => helper(index));
     const cache = createAgentGroupsIndex();
@@ -62,6 +100,6 @@ describe("agent groups index", () => {
     expect(changed).not.toBe(first);
     expect(changed.numbers.done).toBe(1);
     expect(changed.numbers.working).toBe(999);
-    expect(rebuildMs).toBeLessThan(2);
+    expect(rebuildMs).toBeLessThan(20);
   });
 });

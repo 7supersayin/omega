@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   type AgentState,
   agentNow,
+  factsOf,
+  jobsOf,
   agentStateOf,
   groupOf,
   type Job,
@@ -263,6 +265,31 @@ const command: TrayEntry = {
   since: START - 60_000,
   status: "running",
 };
+
+describe("the agent groups index wiring", () => {
+  it("memoizes facts for a stable 50-agent collection and handles a thousand rows", () => {
+    const source = [...madeUpJobs("300").jobs[0]!.agents()];
+    const rows = Array.from({ length: 1_000 }, (_, index) => ({
+      ...source[index % source.length]!,
+      id: `memo-${index}`,
+      name: `memo agent ${index}`,
+      memberId: `memo-member-${index}`,
+    }));
+    const fifty = rows.slice(0, 50);
+    expect(factsOf(fifty).numbers.all).toBe(50);
+    expect(factsOf(fifty)).toBe(factsOf(fifty));
+    const started = performance.now();
+    const thousand = factsOf(rows);
+    const elapsed = performance.now() - started;
+    expect(thousand.numbers).toMatchObject({ all: 1_000 });
+    expect(elapsed).toBeLessThan(250);
+  });
+
+  it("returns the same jobs snapshot for an unchanged board", () => {
+    const board = played("tree30b").boards[0]!;
+    expect(jobsOf(board)).toBe(jobsOf(board));
+  });
+});
 
 describe("the jobs of a chat", () => {
   it("counts a thousand agents in one short pass, and not again while nothing changed", () => {
