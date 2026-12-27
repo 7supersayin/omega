@@ -73,11 +73,13 @@ export async function runLineModeTrustCard(input: LineModeTrustCardInput): Promi
   const { why } = startAnswerIsKept(input.workspaceRoot, input.env, input.gitRoot);
   const forGood = yesForGood(input.workspaceRoot, input.env, "[d]");
   const next = nextStartHere(input.workspaceRoot, input.env);
+  const memory = memoryAfterYes(input.workspaceRoot, input.env ?? process.env);
   const card = (): void => input.write(wrapOutside([
     `Trust this folder? ${printableName(ceremony.directory)}`,
     `  ${printableName(ceremony.escalation.scopeNote)}`,
     ...(ceremony.escalation.escalated && ceremony.escalation.reason !== undefined ? [`  ${printableName(ceremony.escalation.reason)}`] : []),
     "  Chat uses this folder's instruction files, agents, skills, project settings and saved approvals only if you trust it.",
+    ...(memory === undefined ? [] : [`  ${memory}`]),
     ...ceremony.threatModel.map((line) => `  - ${line}`),
     ...(providers.length > 0 ? ["  Its .omega/models.json connects to:", ...providers.map((entry) => `    ${printableName(projectProviderLine(entry))}`)] : []),
     ...(review.things.length > 0 ? ["  It starts by itself:", ...review.things.map((thing) => `    ${folderThingInWords(thing)}`)] : []),
@@ -169,7 +171,7 @@ export async function runLineModeNewThingsCard(input: LineModeTrustCardInput): P
 }
 
 import { terminalColumns, wrapOutside } from "../consent-text.js";
-import { ciEnvironment } from "../cli-headless-exit.js";
+import { ciEnvironment } from "../cli-headless-exit.js"; import { memoryAfterYes } from "./memory-after-yes.js";
 import { ownLevelStays } from "./folder-level.js";
 import type { ChatPermissionMode } from "./operator-state.js";
 import { allowFolder, folderThingInWords, leftOutInWords, refuseFolder, reviewFolder } from "./folder-review.js";
