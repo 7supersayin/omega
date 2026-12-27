@@ -58,6 +58,7 @@ export function cleanRecalledEpisodeText(text: string): string {
   const headMatch = /^Task \[([^|\]]+)(?:\|verify:([^\]]+))?\]:\s*(.*)$/u.exec(segments[0] ?? "");
   if (headMatch === null) return text;
 
+  const status = sanitizeRecallText(headMatch[1]!).toLowerCase();
   const goal = headMatch[3]!.trim();
   let files: string | undefined;
   const keptLessons: string[] = [];
@@ -77,7 +78,8 @@ export function cleanRecalledEpisodeText(text: string): string {
     // Omit internal `tools=...` lists and status/verify tags from recalled prose summaries.
   }
 
-  const parts = [`Past work: ${goal}`];
+  const statusTag = status !== "" && status !== "completed" ? ` (${status})` : "";
+  const parts = [`Past work${statusTag}: ${goal}`];
   if (files !== undefined) parts.push(`files: ${files.split(",").join(", ")}`);
   if (keptLessons.length > 0) parts.push(`note: ${keptLessons.join("; ")}`);
   return parts.join(" — ");
@@ -85,11 +87,12 @@ export function cleanRecalledEpisodeText(text: string): string {
 
 /**
  * True ONLY when the user asks a bare memory overview question ("what do you remember",
- * "what do you know about me", "what have we worked on?") with no specific topic/file words that
- * should instead run through BM25 search.
+ * "tell me what you remember", "list what you remember", "what do you know about me",
+ * "what have we worked on?") with no specific topic/file words that should instead run
+ * through BM25 search.
  */
 const MEMORY_OVERVIEW_RE =
-  /^(?:(?:hey|hi|hello|omega)[,\s]+)*(?:so[,\s]+)?(?:(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:tell\s+me\s+|list\s+)?)?(?:what\s+(?:do\s+you\s+remember|can\s+you\s+remember|do\s+you\s+know\s+about\s+me|have\s+we\s+(?:worked\s+on|done|built)(?:\s+(?:so\s+far|together|here|recently))?|did\s+we\s+(?:work\s+on|do|build)(?:\s+(?:so\s+far|together|here|recently))?))(?:\s+(?:about\s+me|from\s+(?:before|earlier)|so\s+far|here))?[\s?!.]*$/iu;
+  /^(?:(?:hey|hi|hello|omega)[,\s]+)*(?:so[,\s]+)?(?:(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:tell\s+me\s+|list\s+|show\s+me\s+)?)?(?:what\s+(?:(?:do\s+you|can\s+you|you)\s+remember|(?:do\s+you|you)\s+know\s+about\s+me|(?:have\s+we|we\s+have|we've)\s+(?:worked\s+on|done|built)(?:\s+(?:so\s+far|together|here|recently))?|(?:did\s+we\s+(?:work\s+on|do|build)|we\s+(?:worked\s+on|did|built))(?:\s+(?:so\s+far|together|here|recently))?))(?:\s+(?:about\s+me|from\s+(?:before|earlier)|so\s+far|here))?[\s?!.]*$/iu;
 
 export function isMemoryOverviewQuestion(prompt: string): boolean {
   const trimmed = prompt.trim();

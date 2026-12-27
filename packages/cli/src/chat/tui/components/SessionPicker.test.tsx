@@ -238,7 +238,7 @@ describe("SessionPicker mouse (W4-03 / C1 clicked row)", () => {
     await vi.waitFor(() => expect(onResume).toHaveBeenCalledWith("0c52aa3315"));
   });
 
-  it("ignores clicks in the left or right margins at 221 columns and opens only clicks inside the card (Opus #4)", async () => {
+  it("ignores clicks in the left or right margins at 221 columns and opens only clicks inside the card", async () => {
     const onResume = vi.fn();
     const { stdin, lastFrame } = render(
       <SessionPicker theme={defaultTuiTheme} sessions={sessions} now={NOW} columns={221} onResume={onResume} onCancel={() => {}} />

@@ -56,6 +56,8 @@ export interface LeftFiles {
   readonly gone: boolean;
   /** They lie outside the open folder. */
   readonly outside: boolean;
+  /** Files whose rollback failed after a mid-batch write/delete error (disk may be partially changed). */
+  readonly rollbackFailed?: readonly string[];
 }
 
 export interface EditStep {
@@ -677,7 +679,11 @@ function applyPlansAtomically(
 ): { readonly left: LeftFiles } | { readonly outcomes: readonly AppliedGroup[] } {
   const allPaths = [...new Set(plans.flatMap((plan) => plan.paths))];
   const allOutside = plans.every((plan) => plan.edits.every((edit) => edit.outside === true));
-  const leaveAll = (at: string, why: string): { readonly left: LeftFiles } => ({
+  const leaveAll = (
+    at: string,
+    why: string,
+    rollbackFailed?: readonly string[],
+  ): { readonly left: LeftFiles } => ({
     left: {
       paths: allPaths,
       why: allPaths.length === 1 ? why : `${at}: ${why}`,
@@ -686,6 +692,7 @@ function applyPlansAtomically(
       at,
       gone: false,
       outside: allOutside,
+      ...(rollbackFailed !== undefined && rollbackFailed.length > 0 ? { rollbackFailed } : {}),
     },
   });
 
@@ -755,11 +762,11 @@ function applyPlansAtomically(
         rollbackFailed.push(one.path);
       }
     }
-    const rollbackNote =
-      rollbackFailed.length > 0 ? `; could not roll back: ${named(rollbackFailed)}` : "";
+    const failedRollback = [...new Set(rollbackFailed)];
     return leaveAll(
       activePath,
-      `it could not be read or written: ${(error as Error).message}${rollbackNote}`,
+      `it could not be read or written: ${(error as Error).message}`,
+      failedRollback,
     );
   }
 
@@ -1001,6 +1008,9 @@ export function describeEditStep(command: "undo" | "redo", step: EditStep, asked
   const reasons = new Map<string, string[]>();
   for (const { paths, why } of step.left) reasons.set(why, [...(reasons.get(why) ?? []), ...paths]);
   const left = [...reasons].map(([why, paths]) => `${named(paths)}: ${why}`).join("; ");
+  const rollbackFailed = [...new Set(step.left.flatMap((one) => one.rollbackFailed ?? []))];
+  const rollbackNote =
+    rollbackFailed.length > 0 ? `could not roll back: ${rollbackFailed.join(", ")}` : undefined;
   const canForce = step.left.filter((one) => one.force);
   const hint =
     canForce.length > 0
@@ -1031,6 +1041,7 @@ export function describeEditStep(command: "undo" | "redo", step: EditStep, asked
               ? `left as it is: ${named(step.left.flatMap(({ paths }) => paths))}`
               : `left alone: ${left}`,
           ]),
+      ...(rollbackNote === undefined ? [] : [rollbackNote]),
       ...(already.length === 0 ? [] : [`already so: ${named(already)}`]),
       ...(command === "undo" ? ["/redo to reapply"] : []),
       ...(copies.length === 0 ? [] : [keptCopyNote(copies)]),
@@ -1040,5 +1051,8 @@ export function describeEditStep(command: "undo" | "redo", step: EditStep, asked
   if (left === "")
     return `nothing to ${command} in the last message: ${named(already)} ${already.length === 1 ? "is" : "are"} already as ${command === "undo" ? "before" : "after"} it. Nothing was changed. ${again}`;
   const next = hint ?? (step.left.some((one) => one.retry) ? undefined : again);
+  if (rollbackNote !== undefined) {
+    return `couldn't ${command} ${left}; ${rollbackNote}${next === undefined ? "" : `. ${next}`}`;
+  }
   return `couldn't ${command} ${left}. Nothing was changed${next === undefined ? "" : `. ${next}`}`;
 }

@@ -1,23 +1,38 @@
 /** End-to-end proof that /undo cleanly and atomically restores every modified file and removes every newly created file written by a 12-agent writing team in ~/neon-district. */
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { JsonObject } from "@omega/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const fsHook = vi.hoisted(() => ({
+  onRename: undefined as ((oldPath: string, newPath: string) => void) | undefined,
+}));
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  const renameSync: typeof actual.renameSync = (oldPath, newPath) => {
+    fsHook.onRename?.(String(oldPath), String(newPath));
+    return actual.renameSync(oldPath, newPath);
+  };
+  return { ...actual, default: { ...actual, renameSync }, renameSync };
+});
 import { ChatSlashRegistry } from "../chat-slash-registry.js";
 import { beginReply, editBatchOf, forgetOldContent, noteFilesThatCome } from "./edit-history-recorder.js";
 import { createEditHistorySlashCommands } from "./edit-history-surface.js";
 import { TeamPlaces } from "./team-folder.js";
 import type { ChatEditDelta } from "./types.js";
-import { putWorkspaceSafe, stepEditHistory } from "./edit-history-step.js";
+import { describeEditStep, putWorkspaceSafe, stepEditHistory } from "./edit-history-step.js";
 import { rewindFiles } from "./rewind-list.js";
 import { planUndo } from "./undo-plan.js";
 import {
@@ -477,7 +492,7 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
     }
   });
 
-  it("rejects symlink target and symlink parent swaps without writing outside workspace (Codex #1 TOCTOU)", async () => {
+  it("rejects symlink target and symlink parent swaps without writing outside workspace", async () => {
     const { symlinkSync } = await import("node:fs");
     const neon = path.join(home, "neon-district");
     mkdirSync(path.join(neon, "sub"), { recursive: true });
@@ -501,8 +516,7 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
     }
   });
 
-  it("preserves exact file permissions on rollback and reports any rollback failure honestly (Codex #2 / Opus #3)", async () => {
-    const { chmodSync, statSync } = await import("node:fs");
+  it("preserves exact file permissions on rollback when a later batch file cannot be written", async () => {
     const neon = path.join(home, "neon-district");
     mkdirSync(path.join(neon, "src/locked"), { recursive: true });
     writeFileSync(path.join(neon, "run.sh"), "#!/bin/sh\necho v1\n");
@@ -535,7 +549,89 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
     }
   });
 
-  it("keeps batch links across forgetOldContent, /rewind --files, overlapping teams, and un-undoable siblings (Opus #2 / #7)", () => {
+  it("lists every file that failed rollback without truncation and omits Nothing was changed", async () => {
+    const neon = path.join(home, "neon-district");
+    mkdirSync(neon, { recursive: true });
+    const names = ["a.js", "b.js", "c.js", "d.js", "e.js"];
+    for (const name of names) writeFileSync(path.join(neon, name), `${name}:v0\n`);
+
+    const reply = beginReply(9, "Rollback failure reporting test");
+    const undoStack: ChatEditDelta[] = [];
+    const redoStack: ChatEditDelta[] = [];
+    const relPaths = names.map((name) => `neon-district/${name}`);
+    const finish = noteFilesThatCome({ undoStack, redoStack, reply: () => reply }, home, relPaths);
+    for (const name of names) writeFileSync(path.join(neon, name), `${name}:v1\n`);
+    finish();
+
+    let triggered = false;
+    fsHook.onRename = (_oldPath, newPath) => {
+      if (!triggered && newPath.endsWith("/a.js")) {
+        triggered = true;
+        throw new Error("EIO: disk write failed");
+      }
+      if (triggered) {
+        throw new Error("EIO: rollback write failed");
+      }
+    };
+    try {
+      const step = stepEditHistory(
+        "undo",
+        { undoStack, redoStack },
+        { workspaceRoot: home, wholeReply: true, force: false },
+      );
+      expect(step).toBeDefined();
+      expect(step!.written).toEqual([]);
+      expect(step!.removed).toEqual([]);
+      expect(step!.left).toHaveLength(1);
+      expect(step!.left[0]!.rollbackFailed).toEqual([
+        "neon-district/b.js",
+        "neon-district/c.js",
+        "neon-district/d.js",
+        "neon-district/e.js",
+      ]);
+
+      const message = describeEditStep("undo", step!);
+      for (const failed of ["neon-district/b.js", "neon-district/c.js", "neon-district/d.js", "neon-district/e.js"]) {
+        expect(message).toContain(failed);
+      }
+      expect(message).toContain(
+        "could not roll back: neon-district/b.js, neon-district/c.js, neon-district/d.js, neon-district/e.js",
+      );
+      expect(message.toLowerCase()).not.toContain("nothing was changed");
+    } finally {
+      fsHook.onRename = undefined;
+    }
+
+    // Also verify /undo --json receipt does not claim "nothing was changed" on rollback failure
+    for (const name of names) writeFileSync(path.join(neon, name), `${name}:v1\n`);
+    const uStep: ChatEditDelta[] = [];
+    const rStep: ChatEditDelta[] = [];
+    const finishStep = noteFilesThatCome({ undoStack: uStep, redoStack: rStep, reply: () => reply }, home, relPaths);
+    for (const name of names) writeFileSync(path.join(neon, name), `${name}:v2\n`);
+    finishStep();
+
+    let stepTriggered = false;
+    fsHook.onRename = (_oldPath, newPath) => {
+      if (!stepTriggered && newPath.endsWith("/a.js")) {
+        stepTriggered = true;
+        throw new Error("EIO: disk write failed");
+      }
+      if (stepTriggered) {
+        throw new Error("EIO: rollback write failed");
+      }
+    };
+    try {
+      const { out } = await runSlash(home, uStep, rStep, reply, "/undo --json");
+      for (const failed of ["neon-district/b.js", "neon-district/c.js", "neon-district/d.js", "neon-district/e.js"]) {
+        expect(out).toContain(failed);
+      }
+      expect(out.toLowerCase()).not.toContain("nothing was changed");
+    } finally {
+      fsHook.onRename = undefined;
+    }
+  });
+
+  it("keeps batch links across forgetOldContent, /rewind --files, overlapping teams, and un-undoable siblings", () => {
     const neon = path.join(home, "neon-district");
     mkdirSync(neon, { recursive: true });
     writeFileSync(path.join(neon, "shared.js"), "v0\n");

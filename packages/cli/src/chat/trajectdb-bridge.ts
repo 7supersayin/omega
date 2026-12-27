@@ -506,7 +506,8 @@ export function formatPriorTrajectoriesHint(
       ? ` — note: "${cleanLessons[0]!.slice(0, 180)}"`
       : "";
     const scopePrefix = hit.sameWorkspace ? "" : "(other project) ";
-    const line = `- ${scopePrefix}${goalPreview}${filesPart}${lessonPart}`;
+    const statusPrefix = r.status === "completed" ? "" : `(${sanitizeRecallText(r.status)}) `;
+    const line = `- ${scopePrefix}${statusPrefix}${goalPreview}${filesPart}${lessonPart}`;
     const sepLen = lines.length > 0 ? 1 : 0;
     if (used + sepLen + line.length > budget) {
       const remaining = budget - used - sepLen;

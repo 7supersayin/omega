@@ -172,7 +172,11 @@ function stepReceipt(
   input.onStep?.(command, step);
   const left = step.left[0];
   if (left !== undefined) {
-    const why = `${left.why}, so nothing was changed${left.force ? `. ${forceHint(command, !left.gone)}` : ""}`;
+    const rollback = left.rollbackFailed;
+    const why =
+      rollback !== undefined && rollback.length > 0
+        ? `${left.why}; could not roll back: ${rollback.join(", ")}${left.force ? `. ${forceHint(command, !left.gone)}` : ""}`
+        : `${left.why}, so nothing was changed${left.force ? `. ${forceHint(command, !left.gone)}` : ""}`;
     return formatEditHistoryFailedReceipt(command, left.paths.join(", "), why, parsed.json, workflow);
   }
   const files = sidesOf(edit).map((side) => ({
