@@ -226,7 +226,7 @@ describe("the chat with closed steps", () => {
     await step(shell("npm run lint"));
     await pause(500);
     expect(frame()).toMatch(/ Omega +Ran +npm run lint +200 lines/u);
-    expect(frame()).toMatch(/◆ +Waiting for stub-model(?: · \d+s)? · Esc stops/u);
+    expect(frame()).toMatch(/◆ +Asking stub-model(?: what comes next)?(?: · \d+s)? · Esc stops/u);
     expect(frame()).not.toMatch(/▌ Working|so far|Nothing needs you/u);
     expect(messageBoxRow(frame())).toMatch(/^▍? ?Write here, it goes out after this$/u);
     expect(frame()).not.toMatch(/esc to interrupt|agent working|tip ·/iu);

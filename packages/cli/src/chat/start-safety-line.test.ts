@@ -49,11 +49,11 @@ describe("the one safety line of a start", () => {
 
   it("says where the person is when nobody was asked about the folder, and only then", () => {
     const home = "You are in your home folder: Omega asks before it does more than read.";
-    expect(line({ trusted: false, place: "home" })).toBe(home);
-    expect(line({ trusted: false, place: "other" })).toBe("This is no project folder: Omega asks before it does more than read.");
+    expect(line({ trusted: false, place: "home" })).toBe(`${home} /trust changes that.`);
+    expect(line({ trusted: false, place: "other" })).toBe("This is no project folder: Omega asks before it does more than read. /trust changes that.");
     // The header of the full screen names the folder in the row above.
     for (const place of ["home", "other"] as const)
-      expect(startSafetyLine({ mode: "default", trusted: false, trustFix: "/trust", place }, "It")).toBe("It asks before it does more than read here.");
+      expect(startSafetyLine({ mode: "default", trusted: false, trustFix: "/trust", place }, "It")).toBe("It asks before it does more than read here. /trust changes that.");
     expect(line({ trusted: false, place: "home", withheldFiles: ["AGENTS.md"] })).toBe(
       `${home} AGENTS.md is not used until you trust this folder: /trust`,
     );
@@ -88,7 +88,11 @@ describe("the one safety line of a start", () => {
     expect(line({ mode: "auto-edit" })).toBe(
       "Omega edits files without asking, and asks before most commands that change or send something.",
     );
-    expect(line({ mode: "auto-edit", trusted: false })).toContain("asks before every command that does more than read.");
+    expect(line({ mode: "auto-edit", trusted: false })).toBe(
+      "Omega edits files without asking, and asks before every command that does more than read. /trust changes that.",
+    );
+    // Where every command asks whatever the folder is, trust would not change it.
+    expect(line({ mode: "auto-edit", trusted: false, sandboxLine: EVERY_COMMAND_ASKS })).not.toContain("/trust");
     expect(line({ mode: "plan", sandboxLine: NO_LANDLOCK })).toBe(
       "Omega only reads and plans.",
     );

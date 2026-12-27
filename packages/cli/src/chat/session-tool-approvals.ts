@@ -164,8 +164,12 @@ export class SessionToolApprovals {
     return () => {
       for (const family of families) {
         const before = all.findIndex(({ answer }) => answer.name === family.name && answer.place === family.place && answer.ranIn === family.ranIn);
+        const older = all[before];
+        // The files of other projects that an answer before this one was given for, where that one would count now.
+        const known = older !== undefined && older.answer.print === family.print && stillStands(older.standing, standing) ? older.answer.also : undefined;
+        const also = [...new Set([...(known ?? []), ...(family.also ?? [])])];
         if (before >= 0) all.splice(before, 1);
-        all.push({ answer: family, standing });
+        all.push({ answer: also.length === 0 ? family : { ...family, also }, standing });
         this.#notKept.delete(family.name);
       }
       if (all === this.#families) this.#changed();
@@ -451,7 +455,9 @@ export class SessionToolApprovals {
     return {
       families: this.#families.flatMap(({ answer, standing }) => {
         const project = this.#notKept.has(answer.name) ? undefined : keptFor(answer, standing);
-        return project === undefined ? [] : [{ answer, standing, project }];
+        // Only this project is compared then: for a file of another one below it the question comes again.
+        const { also: _also, ...own } = answer;
+        return project === undefined ? [] : [{ answer: own, standing, project }];
       }),
       edits: [...this.#edits].map(([answer, standing]) => ({ answer, standing })),
     };

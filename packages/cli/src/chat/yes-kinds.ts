@@ -780,7 +780,17 @@ export interface AllowedFamily {
   readonly print: string;
   /** What it ran then, for the card after a change. */
   readonly runs?: string;
+  /** Files it was given for that lie in another project below `place`: it covers these and no others there. */
+  readonly also?: readonly string[];
 }
+
+/** What a line with `family` names that a yes for its folder does not reach by itself. A package that somebody else wrote is never among it. */
+export const filesBeyond = ({ place, yesFor, names }: CommandFamily): readonly string[] =>
+  [place, ...names].filter(
+    (one) =>
+      objectionToPlace(yesFor, one) !== undefined &&
+      !regExpTest(NOT_THE_PROJECTS, placeIn(yesFor, one) ?? ".."),
+  );
 
 export type FamilyMatch =
   { readonly covered: true } | { readonly covered: false; readonly changedFrom?: string };
@@ -791,7 +801,11 @@ export function matchFamily(given: readonly AllowedFamily[], family: CommandFami
   for (const yes of given) {
     if (yes.name !== family.name) continue;
     if (
-      [family.place, ...family.names].some((one) => objectionToPlace(yes.place, one) !== undefined)
+      [family.place, ...family.names].some(
+        (one) =>
+          !(yes.ranIn === family.place && yes.also?.includes(one) === true) &&
+          objectionToPlace(yes.place, one) !== undefined,
+      )
     )
       continue;
     if (yes.print === family.print) return { covered: true };

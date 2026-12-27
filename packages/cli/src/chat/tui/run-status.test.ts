@@ -352,14 +352,14 @@ describe("the running rows", () => {
   it("one row before the first step, then the steps above it, whatever their number", () => {
     const tally = chat();
     start(tally);
-    expect(screen(tally)).toEqual(["● Waiting for the model · Esc stops"]);
+    expect(screen(tally)).toEqual(["● Asking the model · Esc stops"]);
     const said = "The test only fails when the clock is behind. I look at how the age is counted.";
     tally.message(says("a-seg-1", `${said}\n`));
     run(tally, shell("npm test -- login", "12 passed"), 6_000);
     expect(screen(tally)).toEqual([
       `  ${said}`,
       "  Ran npm test -- login · 12 tests pass · 6s",
-      "● Waiting for the model · 6s · Esc stops",
+      "● Asking the model what comes next · 6s · Esc stops",
     ]);
     for (let i = 0; i < 4_999; i += 1) run(tally, read(`src/mod${i % 300}.ts`), 1);
     expect(high(tally)).toBeLessThanOrEqual(17);
@@ -410,7 +410,7 @@ describe("the running rows", () => {
       expect(screen(tally)).toContain("  Running a Python script · 4s");
       tally.step({ id: "p", name: "shell", detail: script.slice(0, 60), ...end });
       vi.advanceTimersByTime(2_000);
-      expect(doing(tally)).toMatch(/^● Waiting for the model · \ds · Esc stops$/u);
+      expect(doing(tally)).toMatch(/^● Asking the model what comes next(?: · \ds)? · Esc stops$/u);
       seen.push(...screen(tally), texts(tally.message(says("a-final-1", "Done."))));
       expect(seen.join("\n")).toMatch(/\ba python script\b/iu);
       expect(seen.join("\n")).not.toMatch(/PY|pathlib|import|re\.sub/u);
@@ -424,7 +424,7 @@ describe("the running rows", () => {
     const step = { id: "t", name: "shell", detail: "npm test" };
     tally.step({ ...step, state: "running" });
     vi.advanceTimersByTime(2_000);
-    expect(screen(tally)).toEqual(["  Running npm test · 2s", "● Running npm test · 2s · Esc stops"]);
+    expect(screen(tally)).toEqual(["  Running npm test · 2s", "● Running npm test · Esc stops"]);
     const before = high(tally);
     tally.printing("t", ["one", "two", "three", "  \u2713 src/login.test.ts (12 tests)"]);
     vi.advanceTimersByTime(1_000);
@@ -602,9 +602,9 @@ describe("the running rows", () => {
   it("does not say that Esc stops the work while something else has Esc", () => {
     const tally = chat();
     start(tally);
-    expect(screen(tally)).toEqual(["● Waiting for the model · Esc stops"]);
+    expect(screen(tally)).toEqual(["● Asking the model · Esc stops"]);
     tally.fitTo({ columns: 100, rows: 40, calm: false, key: true, escIsTaken: true });
-    expect(screen(tally)).toEqual(["● Waiting for the model"]);
+    expect(screen(tally)).toEqual(["● Asking the model"]);
     tally.step({ id: "t", name: "shell", state: "running", detail: "npm test" });
     vi.advanceTimersByTime(12_000);
     expect(screen(tally).join("\n")).toContain("Running npm test");
@@ -639,7 +639,7 @@ describe("the running rows", () => {
     ] as const) {
       tally.step({ id: name + detail, name, state: "running", detail });
       vi.advanceTimersByTime(1_500);
-      expect(doing(tally)).toMatch(new RegExp(`^● ${words} · \\d+s · Esc stops$`, "iu"));
+      expect(doing(tally)).toMatch(new RegExp(`^● ${words}(?: · \\d+s)? · Esc stops$`, "iu"));
       tally.step({ id: name + detail, name, state: "ok", detail });
       vi.advanceTimersByTime(1_500);
     }
@@ -660,10 +660,10 @@ describe("the running rows", () => {
       modelName: () => "Opus 5.6",
     });
     start(tally);
-    expect(doing(tally)).toBe("● Waiting for Opus 5.6 · Esc stops");
+    expect(doing(tally)).toBe("● Asking Opus 5.6 · Esc stops");
     model = { ...model, thinks: true };
     vi.advanceTimersByTime(2_000);
-    expect(doing(tally)).toBe("● Thinking · 2s · Esc stops");
+    expect(doing(tally)).toBe("● Thinking · Esc stops");
     model = { tone: "working", phase: "checking the answer", elapsed: "1s", hint: "", waitingFor: "checking the answer" };
     vi.advanceTimersByTime(4_000);
     expect(doing(tally)).toMatch(/^● Checking the answer · \ds · Esc stops$/u);
@@ -679,7 +679,7 @@ describe("the running rows", () => {
     // The step stands in one place only: it comes into the list when the live row lets it go.
     expect(screen(tally)).toEqual([expect.stringContaining("Reading a.ts")]);
     vi.advanceTimersByTime(1_000);
-    expect(screen(tally)).toEqual(["  Read a.ts · 1 line", expect.stringContaining("Waiting for the model")]);
+    expect(screen(tally)).toEqual(["  Read a.ts · 1 line", expect.stringContaining("Asking the model what comes next")]);
   });
 
   it("everything stands at the left, also in a very wide window", () => {
@@ -693,7 +693,7 @@ describe("the running rows", () => {
       expect(it).not.toMatch(/ {3}/u);
       expect(stringWidth(it)).toBeLessThanOrEqual(122);
     }
-    expect(doing(tally)).toMatch(/ · 2s · Esc stops$/u);
+    expect(doing(tally)).toMatch(/ · Esc stops$/u);
   });
 
   it("says how to stop it also where the time has no room", () => {
@@ -892,7 +892,7 @@ describe("the running rows", () => {
       hint: "",
     };
     vi.advanceTimersByTime(1_000);
-    expect(doing(tally)).toMatch(/^● Waiting for the model · \ds · Esc stops$/u);
+    expect(doing(tally)).toMatch(/^● Asking the model what comes next(?: · \ds)? · Esc stops$/u);
     expect(below(tally)).toBe("Nothing has come back yet. Esc stops, then Up and Enter ask again");
     // Down is named only where its first rows really do that.
     const window = { columns: 100, rows: 40, calm: false, key: true };
@@ -909,7 +909,7 @@ describe("the running rows", () => {
     vi.advanceTimersByTime(1_000);
     expect(doing(tally)).toMatch(/^● Too many requests at the service, trying again in 4s · /u);
     for (const [phase, summary, said] of [
-      ["trying again in 20 s", "the provider is overloaded", "Too many requests at the service, trying again in 20s"],
+      ["trying again in 20 s", "the provider is overloaded", "The service is overloaded, trying again in 20s"],
       ["reconnecting now", "server error · attempt 2 of 3", "The service has trouble, trying again now"],
       ["reconnecting in 2s", "network error", "No connection to the service, trying again in 2s"],
       ["reconnecting now", "the line dropped", "The line dropped, trying again now"],
@@ -933,7 +933,7 @@ describe("the running rows", () => {
     const tally = chat({ model: () => model });
     start(tally);
     vi.advanceTimersByTime(18_000);
-    expect(doing(tally)).toBe("● Waiting for the model · 18s · Esc stops");
+    expect(doing(tally)).toBe("● Asking the model · 18s · Esc stops");
     tally.step({ id: "quiet", name: "shell", state: "running", detail: "npm run lint" });
     vi.advanceTimersByTime(7_000);
     expect(screen(tally).join("\n")).toMatch(/Running npm run lint/u);
@@ -955,7 +955,7 @@ describe("the running rows", () => {
     expect(doing(tally)).toMatch(/^● Starting the MCP server github · 6s · Esc stops$/u);
     // Who has not answered yet is the model that the row names from the first second on.
     late("OpenAI has not answered yet", began + 6_000, "silent");
-    expect(doing(tally)).toMatch(/^● Waiting for the model · 7s · Esc stops$/u);
+    expect(doing(tally)).toMatch(/^● Asking the model · 7s · Esc stops$/u);
     late("OpenAI cannot be reached, trying again in 12s", began + 6_000, "failed");
     expect(doing(tally)).toMatch(/^● OpenAI cannot be reached, trying again in 12s · 9s · Esc stops$/u);
   });
@@ -1349,7 +1349,7 @@ describe("a reply that is taken back", () => {
         expect(rows.join("\n")).not.toMatch(/The note says|writing/iu);
         vi.advanceTimersByTime(400);
       }
-      expect(doing(tally)).toMatch(/^● Waiting for the model · /u);
+      expect(doing(tally)).toMatch(/^● Asking the model(?: what comes next)?(?: · |$)/u);
       tally.delta("It is empty.");
       tally.message(says("a-final-1", "It is empty."));
       expect(tally.getSnapshot().rows).toEqual([]);
@@ -1414,11 +1414,11 @@ describe("a long call while the model writes it", () => {
   it("before the first step it is the one row that is there", () => {
     const { tally, writes } = watched(80);
     writes("file_write", "index.html", 100);
-    expect(screen(tally)).toEqual(["● Thinking · Esc stops"]);
+    expect(screen(tally)).toEqual(["● Preparing the next step · Esc stops"]);
     vi.advanceTimersByTime(2_000);
     writes("file_write", "index.html", 12_000);
     expect(screen(tally)).toEqual([
-      expect.stringMatching(/^● Writing index\.html, 12,000 characters · 2s · Esc stops$/u),
+      expect.stringMatching(/^● Writing index\.html, 12,000 characters · Esc stops$/u),
     ]);
     vi.advanceTimersByTime(40_000);
     expect(screen(tally)).toEqual([
@@ -1435,7 +1435,7 @@ describe("a long call while the model writes it", () => {
         /^● Writing src\/.*…, 1,200 characters · \d+s · Esc stops$/u,
       ],
       ["shell", undefined, /^● Writing a command · \d+s · Esc stops$/u],
-      ["delegate_to_society", undefined, /^● Thinking · \d+s · Esc stops$/u],
+      ["delegate_to_society", undefined, /^● Preparing the next step · \d+s · Esc stops$/u],
     ] as const) {
       const { tally, writes } = watched(60);
       run(tally, shell("ls"));
@@ -1474,13 +1474,13 @@ describe("a long call while the model writes it", () => {
     const { tally, writes } = watched();
     run(tally, shell("npm test"));
     writes("shell", undefined, 40);
-    expect(doing(tally)).toMatch(/^● Running npm test|^● Thinking/u);
+    expect(doing(tally)).toMatch(/^● Running npm test|^● Preparing the next step/u);
     vi.advanceTimersByTime(5_000);
     writes("shell", undefined, 900);
     expect(doing(tally)).toContain("Writing a command · 5s");
     tally.writing(undefined);
     vi.advanceTimersByTime(1_000);
-    expect(doing(tally)).toMatch(/^● Waiting for the model · /u);
+    expect(doing(tally)).toMatch(/^● Asking the model(?: what comes next)? · /u);
   });
 
   it("the list of steps calls them helpers, as the rows do", () => {
@@ -1518,7 +1518,7 @@ describe("a long call while the model writes it", () => {
     expect(screen(tally)[0]).toBe("  Failed 3 agents done, 1 failed");
     run(tally, shell("npm test"));
     vi.advanceTimersByTime(1_000);
-    expect(doing(tally)).toMatch(/^● Waiting for the model · /u);
+    expect(doing(tally)).toMatch(/^● Asking the model(?: what comes next)? · /u);
   });
 });
 
@@ -2271,6 +2271,26 @@ describe("what stays", () => {
           ran("npm test -- login", "      Tests  3 passed (3)"),
         ],
         "✓ Changed login.ts in 20s · 3 tests pass, not all ran again",
+      ],
+      [
+        "of those that failed nobody knows whether they ran again: other tests, and more of them",
+        [
+          change,
+          failed("npm test", bad),
+          change,
+          ran("npx vitest run src/other.test.ts", "      Tests  20 passed (20)"),
+        ],
+        "✓ Changed login.ts in 20s · 20 tests pass, an earlier run failed",
+      ],
+      [
+        "of those that failed nobody knows whether they ran again: as many, by another name",
+        [
+          change,
+          failed("npm test", bad),
+          change,
+          ran("npm test -- cart", "      Tests  14 passed (14)"),
+        ],
+        "✓ Changed login.ts in 20s · 14 tests pass, an earlier run failed",
       ],
       [
         "in another folder",
@@ -3421,7 +3441,7 @@ describe("texts of the agent", () => {
     tally.delta("Now I ");
     expect(tally.showsText()).toBe(false);
     vi.advanceTimersByTime(1_000);
-    expect(doing(tally)).toMatch(/^● Writing · /u);
+    expect(doing(tally)).toMatch(/^● Writing(?:, [\d,]+ words)? · /u);
     tally.delta("write a long answer. ".repeat(12));
     expect(tally.showsText()).toBe(true);
   });
@@ -3460,7 +3480,7 @@ describe("texts of the agent", () => {
     expect(tally.showsText()).toBe(true);
     for (let time = 0; time < 20; time += 1) {
       // The answer begins in the place of the steps: only the live row is left below it.
-      expect(screen(tally)).toEqual([expect.stringMatching(/^● Writing · \d+s · Esc stops$/u)]);
+      expect(screen(tally)).toEqual([expect.stringMatching(/^● Writing(?:, [\d,]+ words)?(?: · \d+s)? · Esc stops$/u)]);
       vi.advanceTimersByTime(1_000);
     }
     // A short answer is seen from the moment on in which it is checked.

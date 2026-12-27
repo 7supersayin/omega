@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { createHmac, createSecretKey, randomBytes, type KeyObject } from "node:crypto";
 import { execFile, execFileSync } from "../own-programs.js";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -187,7 +187,7 @@ function loadOrCreateTrustKey(env: NodeJS.ProcessEnv): Buffer {
   return key;
 }
 
-function entryHash(key: Buffer, entry: Omit<DirectoryTrustEntry, "hash">): string {
+function entryHash(key: Buffer | KeyObject, entry: Omit<DirectoryTrustEntry, "hash">): string {
   return createHmac("sha256", key)
     .update([
       DIRECTORY_TRUST_PROTOCOL,
@@ -209,16 +209,18 @@ export function verifyDirectoryTrustChain(
   entries: readonly DirectoryTrustEntry[],
   env: NodeJS.ProcessEnv = process.env
 ): boolean {
-  if (entries.length === 0) {
-    return true;
-  }
-  const key = readTrustKey(env);
+  return entries.length === 0 || chainVerifiesUnder(readTrustKey(env), entries);
+}
+
+function chainVerifiesUnder(key: Buffer | undefined, entries: readonly DirectoryTrustEntry[]): boolean {
   if (key === undefined) {
-    return false;
+    return entries.length === 0;
   }
+  // Made once for the whole chain: from plain bytes some versions of Node need eight times as long for each hash.
+  const secret = createSecretKey(key);
   let prev = GENESIS_HASH;
   for (const entry of entries) {
-    if (entry.prevHash !== prev || entryHash(key, entry) !== entry.hash) {
+    if (entry.prevHash !== prev || entryHash(secret, entry) !== entry.hash) {
       return false;
     }
     prev = entry.hash;
@@ -278,20 +280,32 @@ function readQuarantineNotices(value: unknown, env: NodeJS.ProcessEnv): Director
     .filter((notice) => existsSync(path.join(home, notice.file)));
 }
 
+/**
+ * The log that verified last, word for word, and the key it verified under. The gate is asked again and again while a chat is drawn, and
+ * most of the answer was the same chain of hashes. Both files are still read each time: another byte in either means a new check, and a log
+ * that did not verify is never remembered.
+ */
+let verifiedLog: { readonly raw: Buffer; readonly key: Buffer; readonly entries: readonly DirectoryTrustEntry[]; readonly quarantined: unknown } | undefined;
+
 /** Load + verify the log. Missing file ⇒ empty, and trustworthy ONLY on a machine that has never
  *  recorded a decision (see `emptyStoreIsFreshInstall`). Unparseable JSON / invalid entries ⇒
  *  whatever survives parsing is returned for LISTING with `chainOk: false` (fail-closed). */
 export function loadDirectoryTrustLog(env: NodeJS.ProcessEnv = process.env): DirectoryTrustLog {
   const file = directoryTrustStorePath(env);
-  let raw: string;
+  let raw: Buffer;
   try {
-    raw = readFileSync(file, "utf8");
+    raw = readFileSync(file);
   } catch {
     return { entries: [], chainOk: emptyStoreIsFreshInstall(env) };
   }
+  const key = readTrustKey(env);
+  if (verifiedLog !== undefined && key !== undefined && verifiedLog.key.equals(key) && verifiedLog.raw.equals(raw)) {
+    const quarantined = readQuarantineNotices(verifiedLog.quarantined, env);
+    return { entries: verifiedLog.entries, chainOk: true, ...(quarantined.length > 0 ? { quarantined } : {}) };
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = JSON.parse(raw.toString("utf8"));
   } catch {
     return { entries: [], chainOk: false };
   }
@@ -303,13 +317,19 @@ export function loadDirectoryTrustLog(env: NodeJS.ProcessEnv = process.env): Dir
   }
   const entries = list.filter(isTrustEntryShape);
   const allValid = entries.length === list.length;
+  // A chain without entries verifies trivially, so the empty case is decided separately:
+  // zero entries only verify on a machine that never recorded one.
+  const chainOk = allValid
+    && chainVerifiesUnder(key, entries)
+    && (entries.length > 0 || emptyStoreIsFreshInstall(env));
+  if (chainOk && key !== undefined) {
+    // The same entries answer every later question, so nobody who gets them can change one.
+    for (const entry of entries) Object.freeze(entry);
+    verifiedLog = { raw, key, entries: Object.freeze(entries), quarantined: container.quarantined };
+  }
   return {
     entries,
-    // `verifyDirectoryTrustChain([])` is trivially true, so the empty case is decided separately:
-    // zero entries only verify on a machine that never recorded one.
-    chainOk: allValid
-      && verifyDirectoryTrustChain(entries, env)
-      && (entries.length > 0 || emptyStoreIsFreshInstall(env)),
+    chainOk,
     ...(quarantined.length > 0 ? { quarantined } : {})
   };
 }

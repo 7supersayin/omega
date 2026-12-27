@@ -70,6 +70,7 @@ import {
 import { isFileWriterTool } from "./tool-diff-evidence.js";
 import { opensNoTurn } from "../begins-with-file.js";
 import type { TuiMessage, TuiTool, TuiToolWriting } from "./types.js";
+import type { ModelSigns } from "../held-request.js";
 
 export interface RunView {
   readonly rows: readonly BlockRow[];
@@ -82,6 +83,8 @@ export interface RunTallyOptions {
   readonly model?: () => ModelActivity | undefined;
   /** The model by the name that the screen has for it: "Waiting for Opus 5.6". */
   readonly modelName?: () => string | undefined;
+  /** What has come of the request to the model that runs now (held-request.ts). */
+  readonly signs?: () => ModelSigns | undefined;
   /** Rows that come with the time, not with an event. */
   readonly print?: (rows: readonly TuiMessage[]) => void;
   /** A line to say once, above the first closing row. */
@@ -101,6 +104,8 @@ export interface RunTally {
   /** The same object until something on the screen changes. */
   readonly getSnapshot: () => RunView;
   readonly showsText: () => boolean;
+  /** What the model does now, for the line that `/verbose` has in place of the running rows. */
+  readonly aboutModel: (room?: number) => string | undefined;
   /** That text is finished: a second look judges it, and nothing is added to it. */
   readonly isWhole: () => boolean;
   /** So far this text is the refused answer that stands right above it. */
@@ -212,12 +217,13 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     written: NOTHING_WRITTEN,
     call: undefined,
     quietSince: 0,
+    heardAt: 0,
     repliedAt: 0,
     facts: {},
     window: { columns: 80, rows: 24, calm: false, key: true },
     open: false,
   };
-  const block = createRunBlock(s, now, () => options.model?.(), () => options.modelName?.());
+  const block = createRunBlock(s, now, () => options.model?.(), () => options.modelName?.(), () => options.signs?.());
 
   let runs = 0;
   let printedRows = 0;
@@ -313,7 +319,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     newWork = false;
     s.answered = false;
     s.side = undefined;
-    s.quietSince = now();
+    s.quietSince = s.heardAt = now();
     s.changedLast = false;
     ownStopSaid = false;
     block.forget();
@@ -1010,6 +1016,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     },
     getSnapshot: () => view,
     showsText: block.showsText,
+    aboutModel: block.aboutModel,
     isWhole: () => s.written.checkedSince !== undefined,
     isRepeat: (text) =>
       text.trim() !== "" && refusedOnScreen?.trim().startsWith(text.trim()) === true,
@@ -1076,7 +1083,12 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
         head: head.length < 600 ? (head + text).slice(0, 600) : head,
         chars: chars + text.length,
         lines: lines + text.split("\n").length - 1,
+        // A word ends with the space behind it, whatever pieces it came in.
+        words:
+          (s.written.words ?? 0) + (`${s.written.last ?? ""}${text}`.match(/\S\s/gu)?.length ?? 0),
+        last: text.slice(-1),
       };
+      s.heardAt = now();
       // The text itself is drawn at once, so the row below it may not lag behind.
       if (block.showsText() !== before || chars === 0) redraw();
       else changed();
@@ -1090,6 +1102,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
         const { id, chars } = writing;
         const since = s.call?.id === id ? s.call.since : now();
         s.call = { id, chars, since, what: writtenCall(writing.name, writing.file) };
+        s.heardAt = now();
       }
       changed();
     },

@@ -101,6 +101,47 @@ export function parseMouseEvent(seq: string | undefined): MouseEvent | undefined
  */
 export const WHEEL_LINE_STEP = 3;
 
+/** The begin of a report whose end is still to come. */
+const BEGUN_REPORT = /^\x1b\[(?:<[\d;]{0,14})?$/;
+/** So much is also a key somebody pressed (Alt+[): it waits only where the mouse has just reported. */
+const BEGINS_ANYTHING = "\x1b[";
+const MOUSE_IS_AT_WORK_MS = 5_000;
+/** A whole one, also where its first signs went ahead alone. Nobody types that in one read. */
+const WHOLE_REPORT = /^(?:\x1b\[|\[)?(<\d{1,3};\d{1,5};\d{1,5}[Mm])/;
+/** The end of a report comes right behind its begin (ms). */
+const REPORT_IS_LOST_MS = 1_000;
+
+/** Puts a report together that came in two reads: a wheel turned fast fills a read to its end. No piece of it is text for anybody. */
+export class ReportPieces {
+  /** What waits, read by read, so that it can be given on as it came. */
+  private begun: { readonly reads: readonly string[]; readonly at: number } | undefined;
+  private lastReportAt = Number.NEGATIVE_INFINITY;
+
+  constructor(private readonly now: () => number = () => performance.now()) {}
+
+  /** What was really sent: the read itself, a report and what came behind it, or nothing yet. */
+  take(read: string): readonly string[] {
+    const at = this.now();
+    const waiting = this.begun?.reads ?? [];
+    const isInTime = this.begun !== undefined && at - this.begun.at < REPORT_IS_LOST_MS;
+    this.begun = undefined;
+    const reads = isInTime ? [...waiting, read] : [read];
+    const text = reads.join("");
+    // Waiting reads that turn out to be no report: typed ones go on, the torso of a report does not.
+    const typed = waiting[0] === BEGINS_ANYTHING ? waiting : [];
+    const isMouseAtWork = at - this.lastReportAt < MOUSE_IS_AT_WORK_MS;
+    if (BEGUN_REPORT.test(text) && (text !== BEGINS_ANYTHING || isMouseAtWork)) {
+      this.begun = { reads, at };
+      return isInTime ? [] : typed;
+    }
+    const whole = WHOLE_REPORT.exec(text);
+    if (whole === null) return [...typed, read];
+    this.lastReportAt = at;
+    const behind = text.slice(whole[0].length);
+    return [...(isInTime ? [] : typed), `\x1b[${whole[1]!}`, ...(behind === "" ? [] : [behind])];
+  }
+}
+
 /** A button that goes down, moves while held, or comes up. */
 export interface MouseButtonEvent {
   readonly kind: "press" | "drag" | "release";

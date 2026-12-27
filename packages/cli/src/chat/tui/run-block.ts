@@ -39,7 +39,9 @@ import { memberRoom } from "./team-draw.js";
 import { quoted } from "../plain-tool-card.js";
 import { listOf, nameNow, noteThought, triesBefore, tryWords, type Done } from "./run-reached.js";
 import { commandAtStart, whyFailed } from "./run-tested.js";
+import type { ModelSigns } from "../held-request.js";
 import { stepName, stepPhrase } from "./step-names.js";
+import { hasOwnTime } from "./elapsed-words.js";
 import {
   capital,
   cells,
@@ -105,6 +107,8 @@ export interface BlockRow {
   readonly end?: string;
   /** Nothing is at work: no sign stands in front. */
   readonly rests?: true;
+  /** Nothing has come for a while: the light on the words stands still. */
+  readonly isQuiet?: true;
 }
 
 /** What happens now stays this long at least, so that it can be read. */
@@ -122,6 +126,8 @@ const THOUGHT_MS = 4_000;
 const LONG_THOUGHT_MS = 5_000;
 /** A command that prints nothing for this long says so. */
 const SILENT_COMMAND_MS = 20_000;
+/** The columns of `  12m 05s` in the line of `/verbose`. */
+const TIME_BESIDE = 9;
 const CHECKING = "Checking the answer";
 /** A command that failed this often without a success in between. */
 const STUCK_AFTER = 3;
@@ -139,6 +145,8 @@ const NAMED_COMMANDS = 5;
 
 export interface RunBlock {
   readonly rows: () => readonly BlockRow[];
+  /** What the model does, for a line that has a time of its own; undefined while a step runs or nobody knows what came of the request. */
+  readonly aboutModel: (room?: number) => string | undefined;
   /** The answer that is being written is drawn above the rows. */
   readonly showsText: () => boolean;
   /** New work: nothing of the old rows is held on to. */
@@ -152,6 +160,7 @@ export function createRunBlock(
   now: () => number,
   model: () => ModelActivity | undefined,
   modelName: () => string | undefined = () => undefined,
+  signs: () => ModelSigns | undefined = () => undefined,
 ): RunBlock {
   let live:
     | {
@@ -176,10 +185,10 @@ export function createRunBlock(
   const stops = (): string => (s.window.escIsTaken === true ? "" : STOPS);
   const time = (ms: number): string =>
     !s.window.calm ? longTime(ms) : ms < 60_000 ? "less than a minute" : wholeMinutes(ms);
-  /** ` · 12s`; nothing in the first second, and nothing when the rows change only every ten seconds. */
+  /** ` · 12s`; nothing in the first seconds, and nothing when the rows change only every ten seconds. */
   const since = (at: number): string => spentWords(now() - at);
   const spentWords = (ms: number): string =>
-    ms < (s.window.calm ? 60_000 : 1_000) ? "" : ` · ${time(ms)}`;
+    ms < (s.window.calm ? 60_000 : LIVE_FROM_MS) ? "" : ` · ${time(ms)}`;
 
   const isTight = (spent: string, stop: string): boolean =>
     width() - cells(spent + stop) < LEAST_WORDS && stop !== "";
@@ -204,8 +213,8 @@ export function createRunBlock(
   });
   const ROOM = plain("room", "");
   const AIR = plain("air", "");
-  const oneOf = (forms: readonly string[]): string =>
-    forms.find((form) => cells(form) <= width()) ?? forms.at(-1)!;
+  const oneOf = (forms: readonly string[], room = width()): string =>
+    forms.find((form) => cells(form) <= room) ?? forms.at(-1)!;
 
   const rows = (): readonly BlockRow[] => {
     const { run } = s;
@@ -232,16 +241,19 @@ export function createRunBlock(
     noteThinking();
     const { asksFirst, asked } = s.facts.team ?? {};
     const stop = asksFirst === true && stops() !== "" ? " · Esc asks, then stops" : stops();
-    const words = liveWords(run, (isTight(spent, stop) ? "" : spent) + stop);
+    const words = liveWords(run, (isTight(spent, stop) ? "" : spent) + stop, stop);
+    // Words with a time of their own need no second one.
+    const total = hasOwnTime(words) ? "" : spent;
+    const quiet = isQuiet() ? { isQuiet: true as const } : {};
     const need = asked?.(width()) ?? needWords(run);
     if (!hasRowBelow()) {
       // The question of the first Esc stands whole: behind it is what the keys do.
-      const first = asked !== undefined ? liveRow(need!, "", "", true) : liveRow(need ?? words, spent, stop, need !== undefined);
-      return withSteps(run, [first]);
+      const first = asked !== undefined ? liveRow(need!, "", "", true) : liveRow(need ?? words, need === undefined ? total : spent, stop, need !== undefined);
+      return withSteps(run, [{ ...first, ...quiet }]);
     }
     return withSteps(run, [
       // It speaks of the team, so nothing else on the screen has to (App.tsx, TeamChatLine).
-      { ...liveRow(words, spent, stop), ...(agentsWork() ? { team: true } : {}) },
+      { ...liveRow(words, total, stop), ...quiet, ...(agentsWork() ? { team: true } : {}) },
       plain("below", need ?? belowWords(run), { warn: need !== undefined }),
     ]);
   };
@@ -572,7 +584,15 @@ export function createRunBlock(
       const what = isFirst ? "Nothing has come back yet" : `Nothing has come for ${silent}`;
       return oneOf([`${what}. Esc stops, then Up and Enter ask again`, `${what}. Esc stops`]);
     }
-    return s.running.size === 0 && s.written.chars === 0 && s.call === undefined && model()?.thinks === true ? (thought?.text ?? "") : "";
+    if (s.running.size > 0 || s.written.chars > 0 || s.call !== undefined) return "";
+    if (model()?.thinks === true && (thought?.text ?? "") !== "") return thought!.text;
+    // Slow and dead must not look the same: this one is there.
+    const sign = signs();
+    if (sign?.lastAt === undefined || s.window.calm || now() - sign.askedAt < SIGNS_AFTER_MS) return "";
+    const ago = now() - sign.lastAt;
+    // Then the row itself says that nothing comes.
+    if (ago >= QUIET_MS) return "";
+    return ago < 1_500 ? "The service is there: it sends signs of life" : `The service is there: last sign of life ${longTime(ago)} ago`;
   };
 
   /**
@@ -629,7 +649,7 @@ export function createRunBlock(
   };
 
   /** What happens now, in the words of the step that runs. A step takes the place of a wait at once; a wait lets it stand for a second. */
-  const liveWords = (run: Run, end: string): string => {
+  const liveWords = (run: Run, end: string, stop: string): string => {
     const running = [...s.running.values()].filter((step) => !step.own);
     const [step] = running;
     const call = callBeingWritten();
@@ -644,7 +664,7 @@ export function createRunBlock(
             }
           : call !== undefined
             ? { key: `call ${call.id}`, draw: () => callWords(call, end) }
-            : { key: "model", draw: () => modelWords(run) };
+            : { key: "model", draw: () => modelWords(run, width() - cells(end), width() - cells(stop)) };
     const isShort = step === undefined || now() - step.row.at < STEP_COUNTS_MS;
     const holds = live?.seq !== undefined && live.key !== next.key && isShort && next.key !== "team" && now() - live.shownAt < LIVE_MS;
     if (!holds) live = { ...next, shownAt: live?.key === next.key ? live.shownAt : now() };
@@ -657,38 +677,89 @@ export function createRunBlock(
       : /^no data for (.+)$/u.exec(model()?.notice ?? "")?.[1];
   /** The answer is finished, and a second look judges it. */
   const isChecked = (): boolean => s.written.checkedSince !== undefined;
-  /** What the model does while no step runs. "Thinking" is said only when thoughts come: else nobody has answered yet, and who that is. */
-  const modelWords = (run: Run): string => {
+  const named = (): string => modelName() ?? "the model";
+  /** How long nothing at all has come from the service, not even a sign of life. */
+  const quietMs = (): number => {
+    const sign = signs();
+    return now() - Math.max(s.heardAt, s.quietSince, s.repliedAt, sign?.askedAt ?? 0, sign?.lastAt ?? 0);
+  };
+  /** Only the model is awaited, and nothing comes. A command may be quiet. */
+  const isQuiet = (): boolean =>
+    s.running.size === 0 && !isChecked() && !agentsWork() && signs() !== undefined && quietMs() >= QUIET_MS;
+  /** What the model does while no step runs. "Thinking" is said only when thoughts come: else nobody has answered yet, and who that is. A short form takes the place of words that would be cut; words with a time of their own have `whole`, for the other time goes. */
+  const modelWords = (run: Run, room: number, whole: number): string => {
     const activity = model();
+    const sign = signs();
+    // The next try is under way: how that one goes says more than how the last one ended.
+    const asksAgain = sign?.tries !== undefined && now() - sign.askedAt >= LIVE_FROM_MS;
+    const tryingAgain = (reason: string, when: string): string =>
+      oneOf([`${whyAgain(reason)}trying again${when}`, `Trying again${when}`].map(capital), room);
     if (activity?.waitingFor !== undefined && activity.phase === activity.waitingFor)
       return capital(activity.waitingFor);
     // A service that cannot be reached is named, with when the next try goes out.
-    if (activity?.answerWait?.kind === "failed") return capital(activity.answerWait.text);
+    if (activity?.answerWait?.kind === "failed" && !(asksAgain && quietMs() >= QUIET_MS)) {
+      const { text } = activity.answerWait;
+      return oneOf([text, text.replace(/^.*, (?=trying again)/u, "")].map(capital), room);
+    }
     // Once the answer comes again it is being written: a line that dropped is over.
     if (!(activity?.summary === "the line dropped" && s.written.chars > 0)) {
       const again = /^(?:retrying|reconnecting|trying again) (?:in (\d+) ?s|now)/u.exec(activity?.phase ?? "");
-      if (again !== null)
-        return capital(`${whyAgain(activity?.summary ?? "")}trying again ${again[1] === undefined ? "now" : `in ${again[1]}s`}`);
-      if (activity?.tone === "retry" && silentFor() === undefined && s.written.chars === 0 && !/^(?:thinking|writing)$/u.test(activity.phase))
-        return capital(`${whyAgain(activity.summary ?? "")}trying again`);
+      if (again !== null && !(asksAgain && again[1] === undefined))
+        return tryingAgain(activity?.summary ?? "", again[1] === undefined ? " now" : ` in ${again[1]}s`);
+      if (again === null && !asksAgain && activity?.tone === "retry" && silentFor() === undefined && s.written.chars === 0 && !/^(?:thinking|writing)$/u.test(activity.phase))
+        return tryingAgain(activity.summary ?? "", "");
     }
     if (isChecked()) return CHECKING;
     if (s.written.chars > 0) {
+      // "Writing" is true only while words come.
+      const pause = now() - Math.max(s.heardAt, s.quietSince);
+      if (pause >= PAUSE_MS && sign !== undefined && !s.window.calm)
+        return oneOf([", still waiting for the rest", ", still waiting", ""].map((more) => `No new words for ${longTime(pause)}${more}`), whole);
       const closed =
         isLongText(s.written.chars, s.written.lines) && run.longTexts >= LONG_TEXTS_IN_A_RUN;
-      return closed ? `Writing, ${count(s.written.chars)} characters` : "Writing";
+      if (closed) return `Writing, ${count(s.written.chars)} characters`;
+      const words = s.written.words ?? 0;
+      return words < WORDS_FROM ? "Writing" : `Writing, ${count(words - (words % 10))} words`;
     }
     // It writes the next call: something has come.
-    if (activity?.thinks === true || s.call !== undefined) return "Thinking";
+    if (s.call !== undefined) return "Preparing the next step";
+    const quiet = quietMs();
+    // Omega has asked again by itself: a time that begins anew must have a reason.
+    const again = sign?.tries === undefined ? "" : `, try ${sign.tries}`;
+    if (sign !== undefined && quiet >= QUIET_MS && !s.window.calm) {
+      const no = `No ${run.steps === 0 && sign.lastAt === undefined ? "answer" : "sign"}`;
+      const long = `for ${longTime(quiet)}${again}`;
+      return oneOf([`${no} from ${named()} ${long}, still waiting`, `${no} ${long}, still waiting`, `${no} ${long}`], whole);
+    }
+    if (activity?.thinks === true || sign?.thinks === true) return "Thinking";
     // What Omega does itself before it asks, or that the model has begun to think and sends nothing more. That nobody has answered yet says the row below.
     if (activity?.answerWait !== undefined && !activity.answerWait.text.endsWith(NOT_ANSWERED)) return capital(activity.answerWait.text);
     // What the person allowed is about to begin.
     if (s.repliedAt > 0 && now() - s.repliedAt < GOES_ON_MS) return "Going on";
-    return `Waiting for ${modelName() ?? "the model"}`;
+    // The service has begun to answer, and the first word has not come.
+    if (sign?.lastAt !== undefined)
+      return oneOf([capital(named()), "The model"].map((who) => `${who} works on ${run.steps === 0 ? "your message" : "the next step"}`), room);
+    if (again !== "") return oneOf([`Asking ${named()} again${again}`, `Asking again${again}`], room);
+    return oneOf([...(run.steps === 0 ? [] : [`Asking ${named()} what comes next`]), `Asking ${named()}`, "Asking the model"], room);
+  };
+
+  let hadSigns = false;
+  const aboutModel = (room = Number.POSITIVE_INFINITY): string | undefined => {
+    const { run } = s;
+    const isAsked = signs() !== undefined;
+    hadSigns ||= isAsked;
+    if (run?.phase !== "working" || !hadSigns) return undefined;
+    if (s.approvals.size > 0 || s.running.size > 0 || agentsWork()) return undefined;
+    // Right before the request goes out, and right after the last word: the words stay the same.
+    if (!isAsked && s.written.chars === 0 && !(run.steps === 0 && now() - run.startedAt < LIVE_FROM_MS)) return undefined;
+    noteThinking();
+    const call = callBeingWritten();
+    return call === undefined ? modelWords(run, room - TIME_BESIDE, room) : callWords(call, "");
   };
 
   return {
     rows,
+    aboutModel,
     showsText,
     thoughtEnds,
     forget: () => {
@@ -720,7 +791,9 @@ const NOT_ANSWERED = " has not answered yet";
 const whyAgain = (reason: string): string =>
   /line dropped/iu.test(reason)
     ? "The line dropped, "
-    : /rate limit|overload|pause/iu.test(reason)
+    : /overload/iu.test(reason)
+      ? "The service is overloaded, "
+      : /rate limit|pause/iu.test(reason)
       ? "Too many requests at the service, "
       : /server error/iu.test(reason)
         ? "The service has trouble, "
@@ -776,6 +849,15 @@ function leftWords(run: Run, room: number): readonly string[] {
   return cells(both.join(" ")) <= room ? both.slice(0, 1).map(() => both.join(" ")) : both;
 }
 
+/** A time that is already over at once is no news. */
+const LIVE_FROM_MS = 3_000;
+/** So long without any sign of the service the row says so. */
+const QUIET_MS = 10_000;
+/** Between two words of an answer that is long. */
+const PAUSE_MS = 4_000;
+/** From then on it helps to know that the service is there. */
+const SIGNS_AFTER_MS = 8_000;
+const WORDS_FROM = 10;
 const AFTER_A_REPLY_MS = 5_000;
 const GOES_ON_MS = 1_500;
 

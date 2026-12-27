@@ -19367,6 +19367,12 @@
       "tag": "v1.11.0",
       "gitHead": "21f7815a1414168fe77d935780737f54be817ce9",
       "reason": "Recorded in release/version-policy.json and tagged on GitHub, but never published to registry.npmjs.org."
+    },
+    {
+      "version": "1.15.1",
+      "tag": "v1.15.1",
+      "gitHead": "389e6a11b200f151364ce8e110cfa6f5ae8b67ea",
+      "reason": "Recorded in release/version-policy.json and tagged on GitHub; npm does not show all of its 32 packages yet."
     }
   ],
   "unpublishedPackages": []

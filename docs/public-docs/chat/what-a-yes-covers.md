@@ -70,7 +70,7 @@ A company rule, plan mode, hidden characters and input for the command come befo
 | What you do | What it ends |
 | --- | --- |
 | `/approve clear` | Every `2` |
-| Close Omega, `/new`, `/clear context`, `/resume` or `/cd` | Every `2`; those for scripts, tools and edits hold again in the same chat (below) |
+| Close Omega, `/new`, `/clear context`, `/resume` or `/cd` | Every `2`; those for scripts, tools and edits hold again in the same chat (below), but not one for a file in another project below the folder |
 | `/approve revoke <command>`, or a row of `/approve list` in its place | Every yes that covers it, the one kept with `3` too |
 | `/mode default` | The yes for edits, also for a file outside the folder |
 | `/clear` in the full-screen interface, `/model`, `/trust` | Nothing |

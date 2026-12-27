@@ -5533,11 +5533,11 @@
         "@omega/cli"
       ],
       "reads": [
-        "packages/cli/src/chat/locale.ts:574"
+        "packages/cli/src/chat/locale.ts:575"
       ],
       "named": [],
       "literals": [
-        "packages/cli/src/chat/locale.ts:546"
+        "packages/cli/src/chat/locale.ts:547"
       ]
     },
     "OMEGA_LOCAL_DEPLOY_KEY": {

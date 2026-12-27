@@ -704,6 +704,7 @@ const speakers: States = (theme, columns, rows) => {
     isAbout: false,
     messages: 0,
     isWriting: false,
+    hasCome: false,
     ways: waysDown,
     columns,
     theme,

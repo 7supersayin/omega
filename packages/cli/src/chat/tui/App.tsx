@@ -1,4 +1,4 @@
-import { useComposerDraft, type ComposerDraft } from "./composer-draft.js"; import { MessageLine, hasNoRow } from "./components/MessageLine.js"; import { omegaBegins, omegaIsNext } from "./who-speaks.js";
+import { useComposerDraft, type ComposerDraft } from "./composer-draft.js"; import { MessageLine, hasNoRow } from "./components/MessageLine.js"; import { omegaBegins, omegaIsNext } from "./who-speaks.js"; import { usePlace } from "./components/surface/place.js";
 import { backgroundComposerDraftStore, memoryComposerDraftStore, type ComposerDraftStore } from "./composer-draft-store.js";
 import { getProviderCredential } from "../../auth/keyring.js";
 import { resolveVendorArgument, unknownVendorMessage, withVendorIds } from "../../connect/vendor-argument.js";
@@ -14,7 +14,7 @@ import { TuiCrashBoundary } from "./components/TuiCrashBoundary.js";
 import { Transcript } from "./components/Transcript.js";
 import { FindBar } from "./components/FindBar.js";
 import { FullscreenTranscript } from "./components/FullscreenTranscript.js";
-import { FULLSCREEN_WHEEL_ROWS, useFullscreenTranscript } from "./use-fullscreen-transcript.js"; import type { WaysDown } from "./scroll-rows.js";
+import { useFullscreenTranscript } from "./use-fullscreen-transcript.js"; import type { WaysDown } from "./scroll-rows.js"; import { rowsOfReport } from "./wheel-step.js";
 import { StreamingAssistant } from "./components/StreamingAssistant.js";
 import { createLiveStreamStore, type LiveStreamSnapshot, type LiveStreamStore } from "./live-stream-store.js";
 import { TipsBar } from "./components/TipsBar.js";
@@ -649,6 +649,8 @@ function copiedWord(delivery: CopyDelivery): readonly string[] {
 /** How long the text of a finished answer waits for its message. An answer that was taken back has none. */
 const FINISHED_ANSWER_WAIT_MS = 100;
 
+/** The turning sign, one free column, and ` · esc to interrupt`. */
+const BESIDE_THE_WORDS = 22;
 const LiveWorkingIndicator = memo(function LiveWorkingIndicator({
   liveStreamStore,
   activityLineShown,
@@ -668,22 +670,27 @@ const LiveWorkingIndicator = memo(function LiveWorkingIndicator({
   readonly frames: readonly string[];
   readonly motion: MotionLevel;
   readonly columns: number;
-  readonly buildActivity: (input: { readonly statusLabel: string; readonly tools: readonly import("./types.js").TuiTool[]; readonly streaming: string; readonly thinking: import("./types.js").TuiThinking | undefined }) => ReturnType<ReturnType<typeof useLiveActivity>["handle"]["source"]>;
+  readonly buildActivity: (input: { readonly statusLabel: string; readonly tools: readonly import("./types.js").TuiTool[]; readonly streaming: string; readonly thinking: import("./types.js").TuiThinking | undefined; readonly room: number }) => ReturnType<ReturnType<typeof useLiveActivity>["handle"]["source"]>;
 }) {
   const live = useSyncExternalStore(liveStreamStore.subscribe, liveStreamStore.getSnapshot);
   const label = live.statusLabel ?? fallbackLabel;
+  const { left, pad } = usePlace(columns);
   if (!activityLineShown || label === "finalizing") {
     return null;
   }
+  // Its words begin where those of the answer do; the sign stands before them.
+  const before = Math.max(0, left + pad - 2);
   return (
-    <WorkingIndicator
-      theme={theme}
-      label={label}
-      frames={frames}
-      motion={motion}
-      columns={columns}
-      activity={() => buildActivity({ statusLabel: label, tools, streaming: live.streaming, thinking: live.thinking })}
-    />
+    <Box marginLeft={before}>
+      <WorkingIndicator
+        theme={theme}
+        label={label}
+        frames={frames}
+        motion={motion}
+        columns={columns - before}
+        activity={() => buildActivity({ statusLabel: label, tools, streaming: live.streaming, thinking: live.thinking, room: columns - before - BESIDE_THE_WORDS })}
+      />
+    </Box>
   );
 });
 
@@ -878,7 +885,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     tallyRef.current = createRunTally({
       remote: remoteIdentity !== undefined,
       model: () => modelActivityRef.current(),
-      modelName: () => modelNameRef.current(),
+      modelName: () => modelNameRef.current(), signs: modelSigns,
       print: (rows) => { if (!verboseRef.current) printRows(rows); },
       firstClosing: () => stepsClosedNotice(preferencesRef.current ?? {}, persistPreference),
       // A chat that could not be saved, and one that is not bound yet, keeps no steps either.
@@ -3319,7 +3326,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     chatForWheel: {
       // At a question too: a wheel that moved its mark from No to Yes would be half an answer.
       isHere: () => fullscreen && wheelMayBeKeys.current && (approvalShown ? !pagerOpen : !overlayActive) && slashQuestion === undefined && !searchActiveRef.current,
-      scroll: (moved) => { fsTranscript.selection.wheel(); fsTranscript.scrollBy(moved); },
+      scroll: (moved) => { fsTranscript.selection.wheel(); fsTranscript.wheelBy(moved); },
     },
     onOwnMessage: (direction) => {
       if (!fullscreen || (approvalShown ? pagerOpen : overlayActive && !findIsOpen) || searchActiveRef.current) return false;
@@ -3332,9 +3339,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       const mouse = parseMouseEvent(event);
       if (mouse?.kind === "wheel-up" || mouse?.kind === "wheel-down") fsTranscript.selection.wheel();
       if (mouse?.kind === "wheel-up") {
-        fsTranscript.scrollBy(FULLSCREEN_WHEEL_ROWS);
+        fsTranscript.wheelBy(rowsOfReport(env ?? process.env, process.platform, preferencesRef.current?.scrollSpeed));
       } else if (mouse?.kind === "wheel-down") {
-        fsTranscript.scrollBy(-FULLSCREEN_WHEEL_ROWS);
+        fsTranscript.wheelBy(-rowsOfReport(env ?? process.env, process.platform, preferencesRef.current?.scrollSpeed));
       }
       const button = parseMouseButton(event);
       if (button !== undefined && fsTranscript.clicked(button)) return true;
@@ -7457,7 +7464,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         frames={spinnerFrames}
         motion={motionLevel}
         columns={cols}
-        buildActivity={(input) => liveActivity.handle.source({ ...input, verbose, waitingFor: localModelWait(state.status.model) ?? answerCheckWait(), answerWait: ownWait() ?? unansweredRequest(), toolWait: oldestToolWait() })}
+        buildActivity={(input) => liveActivity.handle.source({ ...input, verbose, aboutModel: tally.aboutModel(input.room), waitingFor: localModelWait(state.status.model) ?? answerCheckWait(), answerWait: ownWait() ?? unansweredRequest(), toolWait: oldestToolWait() })}
       />
       </Box>
 
@@ -8862,7 +8869,7 @@ function chatSecretReceipt(name: string, shell: "given" | "waiting" | "refused")
 }
 import { useRefusedMessage, type HeldLine } from "./refused-message.js";
 import { localModelWait } from "../../connect/local-model-wait.js"; import { oldestToolWait } from "../tool-wait.js";
-import { answerCheckWait, followAnswerChecks } from "../answer-check-wait.js"; import { unansweredRequest } from "../held-request.js"; import { ownWait } from "../own-wait.js";
+import { answerCheckWait, followAnswerChecks } from "../answer-check-wait.js"; import { modelSigns, unansweredRequest } from "../held-request.js"; import { ownWait } from "../own-wait.js";
 import { AccessEndedCard } from "./components/AccessEndedCard.js";
 import { UndoQuestion } from "./components/UndoQuestion.js";
 import { UNDO_LEFT, UNDO_LEFT_FOR_MESSAGE, type UndoPlan } from "../undo-plan.js";

@@ -1386,7 +1386,7 @@ const CLAUDE_CODE_COMMAND_PARITY_ROWS: readonly ExternalPlatformParityRowSpec[] 
   { externalCommand: "/sandbox", omegaCommand: "/sandbox --json", coverage: "native", note: "sandbox status is native and does not weaken policy" },
   { externalCommand: "/sandbox-add-read-dir", omegaCommand: "/sandbox-add-read-dir <path>", coverage: "native", note: "explicit read-root additions are native safety controls" },
   { externalCommand: "/schedule", omegaCommand: "/schedule in 5m <prompt> | every 1h <prompt> | at <iso> <prompt> | list | cancel <id>", coverage: "native", note: "the local scheduler: writes the task to the project's .omega/scheduled-tasks.json; hosted routines (/routines) are not available in this release" },
-  { externalCommand: "/scroll-speed", omegaCommand: "/scroll-speed", coverage: "posture", note: "fullscreen scroll tuning stays in the host terminal" },
+  { externalCommand: "/scroll-speed", omegaCommand: "/scroll-speed", coverage: "posture", note: "rows for a step of the wheel are scrollSpeed in tui-preferences.json; without the full screen the host terminal decides" },
   { externalCommand: "/security-review", omegaCommand: "/security-review [scope]", coverage: "native", note: "security review prompt workflow is native and governed" },
   { externalCommand: "/setup-bedrock", omegaCommand: "/setup-bedrock", coverage: "posture", note: "chat routes Bedrock through --backend bedrock --model <id> and the SDK; the receipt names supported static AWS auth without reading cloud credentials" },
   { externalCommand: "/setup-vertex", omegaCommand: "/setup-vertex", coverage: "posture", note: "Vertex setup maps to provider/config verification without reading cloud credentials" },

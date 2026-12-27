@@ -4,7 +4,7 @@
  * what comes of an answer (model-answer-line.ts) in every line that is open around the call; this one is read for the screen.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { ModelProvider, ModelRequest, ModelStreamEvent } from "@omega/core";
+import { modelStreamStallStatusOf, type ModelProvider, type ModelRequest, type ModelStreamEvent } from "@omega/core";
 import { readWithin } from "./model-call-account.js";
 import type { AnswerWait } from "./own-wait.js";
 import { chatProviderCatalogEntryForBackend } from "./provider-catalog.js";
@@ -24,8 +24,10 @@ interface Asked {
   readonly from: string;
   /** The service has said that the model thinks, and not what. */
   thinks?: boolean;
-  /** The last try that failed, how it is told, and until when a long pause goes. */
-  failed?: { readonly at: number; readonly how: string | undefined; readonly pauseEnds: number };
+  /** Tries that failed. */
+  failures?: number;
+  /** The last try that failed, how it is told, until when a long pause goes, and when the next try goes out. */
+  failed?: { readonly at: number; readonly how: string | undefined; readonly pauseEnds: number; readonly nextAt: number };
 }
 /** The requests that a person waits for, when each began, and whose they are. */
 const asked = new Map<AnswerLine, Asked>();
@@ -57,6 +59,8 @@ export function noteHeldRequests<T extends ModelProvider>(
       );
       for await (const event of events) {
         mine.thinks = thinksAfter(event, mine.thinks === true);
+        // Nothing came for a minute, and the request goes out once more.
+        if (modelStreamStallStatusOf(event) !== undefined) noteFailure(mine, undefined, 0);
         yield event;
       }
     } finally {
@@ -64,6 +68,34 @@ export function noteHeldRequests<T extends ModelProvider>(
     }
   };
   return provider;
+}
+
+/** What has come of a request so far, as `Date.now()` counts. */
+export interface ModelSigns {
+  readonly askedAt: number;
+  /** The last byte that came: a word, or only a sign of life. */
+  readonly lastAt?: number;
+  /** The service has said that the model thinks. */
+  readonly thinks: boolean;
+  /** Omega has sent the request so often; undefined for the first time. */
+  readonly tries?: number;
+}
+
+/** The signs of the newest request that a person waits for, until its answer is over. */
+export function modelSigns(now = performance.now()): ModelSigns | undefined {
+  const newest = [...asked].at(-1);
+  if (newest === undefined) return undefined;
+  const [line, { since, thinks, failed, failures = 0 }] = newest;
+  // In a pause between two tries nobody is asked.
+  const from = failed === undefined ? since : Math.min(now, failed.nextAt);
+  const last = Math.max(line.aliveAt ?? 0, line.wordAt ?? 0);
+  const wall = (at: number): number => Date.now() - (now - at);
+  return {
+    askedAt: wall(from),
+    ...(last > from ? { lastAt: wall(last) } : {}),
+    thinks: thinks === true,
+    ...(failures > 0 ? { tries: failures + 1 } : {}),
+  };
 }
 
 /**
@@ -109,12 +141,14 @@ const LONG_PAUSE_MS = 10_000;
 
 /** A try of the request that a person waits for has failed for this reason (retry-reason.ts); after `pauseMs` it is sent again. */
 export function noteFailedTry(reason: string, pauseMs: number): void {
-  const at = performance.now();
   const how = Object.hasOwn(HOW_IT_FAILED, reason) ? HOW_IT_FAILED[reason] : undefined;
-  for (const one of asked.values()) {
-    one.failed = { at, how, pauseEnds: pauseMs >= LONG_PAUSE_MS ? at + pauseMs : at };
-    one.thinks = false;
-  }
+  for (const one of asked.values()) noteFailure(one, how, pauseMs);
+}
+function noteFailure(one: Asked, how: string | undefined, pauseMs: number): void {
+  const at = performance.now();
+  one.failed = { at, how, pauseEnds: pauseMs >= LONG_PAUSE_MS ? at + pauseMs : at, nextAt: at + pauseMs };
+  one.thinks = false;
+  one.failures = (one.failures ?? 0) + 1;
 }
 
 /** Whether the model thinks after this event: a service that keeps the thoughts to itself still says that one begins. */

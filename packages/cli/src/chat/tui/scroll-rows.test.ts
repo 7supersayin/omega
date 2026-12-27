@@ -3,11 +3,14 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { cellWidth } from "../cell-width.js";
 import {
   drawNewer,
+  hasBarColumn,
   drawOmegasName,
   drawOwnMessage,
   isNamed,
   lighter,
   rowsLeftOut,
+  thumbOf,
+  withBar,
   withOmegasName,
   type NewerRow,
   type OwnMessageRow,
@@ -55,6 +58,7 @@ const newer = (columns: number, more: Partial<NewerRow> = {}): string =>
     isAbout: false,
     messages: 0,
     isWriting: false,
+    hasCome: false,
     ways,
     columns,
     theme,
@@ -215,45 +219,64 @@ describe("the row about newer text", () => {
 
   it("says how much there is and how to get there; the words at its ends give way", () => {
     expect(plain(newer(100))).toMatch(
-      /^ {13}33 newer lines below {2,}click or Esc: go to the newest line {4}$/u,
+      /^ {13}Scrolled up · 33 lines below {2,}click or Esc: go to the newest line {4}$/u,
     );
-    expect(plain(newer(100, { rows: 1 }))).toContain("1 newer line below ");
+    expect(plain(newer(100, { rows: 1 }))).toContain(" · 1 line below ");
     expect(plain(newer(120, { messages: 2, ways: { ...ways, findKey: "Ctrl+F" } }))).toMatch(
-      /33 newer lines below · 2 new messages {2,}Ctrl\+F: find words · click or Esc: go to/u,
+      /33 lines below · 2 new messages {2,}Ctrl\+F: find words · click or Esc: go to/u,
+    );
+    expect(plain(newer(120, { ways: { ...ways, findKey: "Ctrl+F" } }))).toMatch(
+      /33 lines below {2,}Ctrl\+F: find words · click or Esc: go to/u,
     );
     expect(plain(newer(100, { messages: 1, ways: { ...ways, findKey: "Ctrl+F" } }))).toMatch(
-      /33 newer lines below · 1 new message {2,}click or Esc: go to the newest line {4}$/u,
+      /Scrolled up · 33 lines below · 1 new message {2,}click or Esc: go to the newest line {4}$/u,
     );
     expect(plain(newer(60))).toMatch(
-      /^ {3}33 newer lines below {2,}click or Esc: newest line {3}$/u,
+      /^ {3}Scrolled up · 33 lines below {2,}Esc: newest line {3}$/u,
     );
-    expect(plain(newer(40))).toMatch(/^ {2}33 newer lines below +$/u);
+    expect(plain(newer(80, { messages: 1 }))).toMatch(
+      /^ {4}Scrolled up · 33 lines below · 1 new message {2,}click or Esc: newest line {4}$/u,
+    );
+    expect(plain(newer(60, { messages: 1 }))).toMatch(
+      /^ {3}33 lines below · 1 new message {2,}Esc: newest line {3}$/u,
+    );
+    expect(plain(newer(50))).toMatch(
+      /^ {2}Scrolled up · 33 lines below {2,}Esc: newest line {2}$/u,
+    );
+    expect(plain(newer(40))).toMatch(/^ {2}33 lines below {2,}Esc: newest line {2}$/u);
   });
 
   it("a guess is not said to the row", () => {
     const said = (rows: number): string =>
       plain(newer(100, { rows, isAbout: true }))
-        .trim()
+        .split(" · ")[1]!
         .split("  ")[0]!;
     expect([4, 37, 123, 2_345, 61_234].map(said)).toEqual([
-      "about 10 newer lines below",
-      "about 40 newer lines below",
-      "about 120 newer lines below",
-      "about 2,300 newer lines below",
-      "about 61,000 newer lines below",
+      "about 10 lines below",
+      "about 40 lines below",
+      "about 120 lines below",
+      "about 2,300 lines below",
+      "about 61,000 lines below",
     ]);
   });
 
   it("while Omega writes there is no number, and the row says what the next Esc does", () => {
-    const working = { isWriting: true, messages: 2, ways: { ...ways, escStops: true } };
+    const working = {
+      isWriting: true,
+      hasCome: true,
+      messages: 2,
+      ways: { ...ways, escStops: true },
+    };
     expect(plain(newer(100, working))).toMatch(
-      /^ {13}newer text below {2,}click or Esc: go to the newest line · Esc again: stop {4}$/u,
+      /^ {13}Scrolled up · new text below {2,}click or Esc: go to the newest line · Esc again: stop {4}$/u,
     );
     expect(plain(newer(60, working))).toMatch(
-      /^ {3}newer text below {2,}Esc: newest line · Esc again: stop {3}$/u,
+      /^ {3}new text below {2,}Esc: newest line · Esc again: stop {3}$/u,
     );
+    // Nothing came since the end was left: then nothing is called new.
+    expect(plain(newer(100, { ...working, hasCome: false }))).toContain(" · newer text below ");
     // Something runs, but nothing is written: the number stands still.
-    expect(plain(newer(100, { ways: { ...ways, escStops: true } }))).toContain("33 newer lines");
+    expect(plain(newer(100, { ways: { ...ways, escStops: true } }))).toContain("33 lines");
   });
 
   it("names no key while a question has them, and none that does something else", () => {
@@ -261,7 +284,7 @@ describe("the row about newer text", () => {
       /below {2,}click: go to the newest line {4}$/u,
     );
     expect(plain(newer(100, { ways: { ...ways, hasKeys: false, hasMouse: false } })).trim()).toBe(
-      "33 newer lines below",
+      "Scrolled up · 33 lines below",
     );
     // The message box has the Esc key in its vim mode.
     expect(plain(newer(100, { ways: { ...ways, escGoesDown: false, escStops: true } }))).toMatch(
@@ -295,5 +318,43 @@ describe("the row about newer text", () => {
     );
     expect(new Set(rows).size).toBe(1);
     expect(rows[0]).toBe("             Newer text below · click or Esc: go to the newest line");
+  });
+});
+
+describe("the scroll bar", () => {
+  it("shows the share that is seen and where it is, touches the upper end only at the start and the lower one never", () => {
+    const seen = 20;
+    const all = 400;
+    let before = 0;
+    for (let above = 0; above < all - seen; above += 1) {
+      const { from, to } = thumbOf({ above, seen, all }, 20)!;
+      expect(to - from).toBe(2);
+      expect(from - before, `at ${above}`).toBeGreaterThanOrEqual(0);
+      expect(from - before, `at ${above}`).toBeLessThanOrEqual(1);
+      expect(from === 0).toBe(above === 0);
+      expect(to).toBeLessThan(20);
+      before = from;
+    }
+    expect(before, "just above the end it is just above the end").toBe(17);
+    expect(thumbOf({ above: 5, seen: 20, all: 40 }, 20)).toEqual({ from: 3, to: 13 });
+    // Hardly more than the window, a chat of 60,000 rows, and a window of few rows.
+    expect(thumbOf({ above: 1, seen: 20, all: 21 }, 20)).toEqual({ from: 1, to: 19 });
+    expect(thumbOf({ above: 59_970, seen: 20, all: 60_000 }, 20)).toEqual({ from: 17, to: 19 });
+    expect(thumbOf({ above: 9, seen: 5, all: 60 }, 5)).toEqual({ from: 1, to: 3 });
+    expect(thumbOf({ above: 9, seen: 4, all: 60 }, 4)).toBeUndefined();
+  });
+
+  it("stands in the last column whatever the row holds, and takes no colour where there is none", () => {
+    const bar = "\u001b[80G";
+    for (const row of ["", "words", paint("#123456", "x".repeat(80))]) {
+      expect(withBar(row, 80, theme, true).startsWith(`${row}\u001b[0m${bar}`)).toBe(true);
+      expect(withBar(row, 80, theme, true)).not.toBe(withBar(row, 80, theme, false));
+      // Without colour only the thumb is there: two bars of one look would say nothing.
+      expect(withBar(row, 80, plainTuiTheme, false)).toBe(row);
+      expect(withBar(row, 80, plainTuiTheme, true)).toBe(
+        `${row}\u001b[0m${bar}\u001b[2m▐\u001b[0m`,
+      );
+    }
+    expect([30, 39, 40, 80, 200].map(hasBarColumn)).toEqual([false, false, true, true, true]);
   });
 });

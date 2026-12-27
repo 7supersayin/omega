@@ -6,3 +6,7 @@ export function formatActivityElapsed(ms: number): string {
   if (total < 3600) return `${Math.floor(total / 60)}m ${String(total % 60).padStart(2, "0")}s`;
   return `${Math.floor(total / 3600)}h ${String(Math.floor((total % 3600) / 60)).padStart(2, "0")}m`;
 }
+
+const OWN_TIME = /^No (?:answer|sign|new words)\b.* for (?:\d+[hms] ?)+(?:,|$)/u;
+/** Whether these words say how long nothing has come: then no other time stands beside them. */
+export const hasOwnTime = (words: string): boolean => OWN_TIME.test(words);

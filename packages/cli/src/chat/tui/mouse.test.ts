@@ -7,6 +7,7 @@ import {
   WHEEL_LINE_STEP,
   parseMouseEvent,
   type MouseEvent,
+  ReportPieces,
 } from "./mouse.js";
 
 /** Build a raw SGR mouse report (`ESC [ < btn ; col ; row M|m`). */
@@ -83,7 +84,12 @@ describe("parseMouseEvent — clicks", () => {
 describe("parseMouseEvent — tolerance + rejection", () => {
   it("accepts the sequence with the leading ESC already stripped (how Ink delivers it)", () => {
     expect(parseMouseEvent("[<64;10;5M")).toEqual({ kind: "wheel-up" });
-    expect(parseMouseEvent("[<0;3;9M")).toMatchObject({ kind: "click", button: "left", col: 3, row: 9 });
+    expect(parseMouseEvent("[<0;3;9M")).toMatchObject({
+      kind: "click",
+      button: "left",
+      col: 3,
+      row: 9,
+    });
   });
 
   it("returns undefined for ordinary keystrokes and near-misses", () => {
@@ -101,5 +107,45 @@ describe("WHEEL_LINE_STEP", () => {
   it("is a small positive step (a few lines, not a page)", () => {
     expect(WHEEL_LINE_STEP).toBeGreaterThan(0);
     expect(WHEEL_LINE_STEP).toBeLessThan(10);
+  });
+});
+
+describe("a report of the mouse that came in several reads", () => {
+  const report = "\u001b[<64;60;20M";
+  const reader = () => {
+    let now = 0;
+    const pieces = new ReportPieces(() => now);
+    return {
+      read: (text: string, after = 60) => {
+        now += after;
+        return pieces.take(text);
+      },
+    };
+  };
+
+  it("is put together wherever it was cut, sign by sign too", () => {
+    for (let cut = 2; cut < report.length; cut += 1) {
+      const { read } = reader();
+      expect(read(report)).toEqual([report]);
+      expect([...read(report.slice(0, cut)), ...read(report.slice(cut))], `cut at ${cut}`).toEqual([
+        report,
+      ]);
+    }
+    const { read } = reader();
+    read(report);
+    expect(["\u001b[", ...report.slice(2)].flatMap((sign) => read(sign))).toEqual([report]);
+  });
+
+  it("swallows nothing that somebody types", () => {
+    const { read } = reader();
+    // No mouse at work: Alt+[ is a key and does not wait.
+    expect(read("\u001b[")).toEqual(["\u001b["]);
+    expect(read("<")).toEqual(["<"]);
+    read(report);
+    expect(["\u001b[", "<", "3", " eggs"].flatMap((typed) => read(typed)).join("")).toBe(
+      "\u001b[<3 eggs",
+    );
+    // Also when the next key comes much later.
+    expect([...read("\u001b["), ...read("<"), ...read("x", 3_000)].join("")).toBe("\u001b[<x");
   });
 });

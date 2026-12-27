@@ -26,6 +26,7 @@ import { ChatApp } from "./App.js";
 import { surfaceEdge } from "./page.js";
 import { defaultTuiTheme, rolesOf } from "./theme.js";
 import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "./types.js";
+import { rowsOfReport } from "./wheel-step.js";
 
 afterAll(() => {
   for (const [key, value] of Object.entries(savedCiEnv)) {
@@ -93,7 +94,8 @@ const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
  */
 function screen(terminal: Terminal): string[] {
   const buffer = terminal.buffer.active;
-  return Array.from({ length: terminal.rows }, (_, i) => buffer.getLine(buffer.baseY + i)?.translateToString(true).trimEnd() ?? "");
+  // The scroll bar in the last column is no part of the words.
+  return Array.from({ length: terminal.rows }, (_, i) => buffer.getLine(buffer.baseY + i)?.translateToString(true).replace(/\u2590$/u, "").trimEnd() ?? "");
 }
 
 interface Harness {
@@ -402,7 +404,7 @@ describe("--fullscreen settled transcript (F35)", () => {
       harness.handlers().onStreamDelta(`paragraph ${i} of the answer\n\n`);
       await pause(10);
     }
-    await vi.waitFor(() => expect(screen(harness.terminal).join("\n")).toMatch(/newer text below .*Esc: go to the newest line · Esc again: stop/u));
+    await vi.waitFor(() => expect(screen(harness.terminal).join("\n")).toMatch(/new text below .*Esc: newest line · Esc again: stop/u));
     harness.handlers().onStreamEnd();
     harness.handlers().onStatus({ busy: false, statusLabel: "ready", settledTurn: true });
     await pause(300);
@@ -411,14 +413,14 @@ describe("--fullscreen settled transcript (F35)", () => {
     expect(shownParagraphs(harness).slice(0, read.length), "the row about the running work went, so there can be more below").toEqual(read);
 
     // Finished, it stands still, so its rows are counted; and nothing runs that Esc would stop.
-    await vi.waitFor(() => expect(screen(harness.terminal).join("\n")).toMatch(/\d+ newer lines below · 1 new message .*Esc: go to the newest line$/mu));
+    await vi.waitFor(() => expect(screen(harness.terminal).join("\n")).toMatch(/\d+ lines below · 1 new message .*Esc: newest line$/mu));
     expect(shownParagraphs(harness).slice(0, read.length)).toEqual(read);
     // While Ctrl+R searches the old messages, Enter takes the one that was found.
     harness.stdin.type(String.fromCharCode(18));
-    await vi.waitFor(() => expect(screen(harness.terminal).join("\n")).not.toContain("go to the newest line"));
-    expect(screen(harness.terminal).join("\n")).toMatch(/\d+ newer lines below/u);
+    await vi.waitFor(() => expect(screen(harness.terminal).join("\n")).not.toContain("newest line"));
+    expect(screen(harness.terminal).join("\n")).toMatch(/\d+ lines below/u);
     harness.stdin.type(ESC);
-    await vi.waitFor(() => expect(screen(harness.terminal).join("\n")).toContain("Esc: go to the newest line"));
+    await vi.waitFor(() => expect(screen(harness.terminal).join("\n")).toContain("Esc: newest line"));
     harness.stdin.type("\r");
     await vi.waitFor(() => expect(shownParagraphs(harness)).toContain(89));
     expect(screen(harness.terminal).join("\n")).not.toContain("newest line");
@@ -674,10 +676,11 @@ describe("--fullscreen settled transcript (F35)", () => {
       harness.handlers().onStreamDelta(`${points("three")}\n`);
       await vi.waitFor(() => expect(text(harness)).toContain("three 39"));
       harness.stdin.type(PAGE_UP);
-      await vi.waitFor(() => expect(text(harness)).toMatch(/newer text below .*click or Esc: go to the newest line · Esc again: stop/u));
+      // Nothing came since the end was left, so nothing is called new.
+      await vi.waitFor(() => expect(text(harness)).toMatch(/newer text below .*Esc: newest line · Esc again: stop/u));
       harness.handlers().onStreamEnd();
       harness.handlers().onStatus({ busy: false, statusLabel: "ready", settledTurn: true });
-      await vi.waitFor(() => expect(text(harness)).toMatch(/\d+ newer lines below · 1 new message .*click or Esc: go to the newest line$/mu));
+      await vi.waitFor(() => expect(text(harness)).toMatch(/\d+ lines below · 1 new message .*click or Esc: go to the newest line$/mu));
       const row = screen(harness.terminal).findIndex((line) => line.includes("1 new message")) + 1;
       harness.stdin.type(mouse(0, 5, row));
       await pause(10);
@@ -845,7 +848,7 @@ describe("--fullscreen settled transcript (F35)", () => {
       expect([...shown].filter((words) => words !== "domain")).toEqual([]);
       // Nothing comes over the text while the button is held, neither from above nor from below.
       expect(screen(harness.terminal).slice(0, 8)).toEqual(before.slice(0, 8));
-      expect(screen(harness.terminal).join("\n")).not.toContain("newer");
+      expect(screen(harness.terminal).join("\n")).not.toMatch(/(?:lines|text) below/u);
       await letGo();
       expect(copied).toEqual(["domain"]);
       await vi.waitFor(() => expect(shownParagraphs(harness)).toContain(19)); // it follows again
@@ -923,10 +926,10 @@ describe("--fullscreen settled transcript (F35)", () => {
       const { row, col } = find(harness, word);
       const before = screen(harness.terminal).slice(0, row);
       for (let i = 0; i < 12; i += 1) { harness.handlers().onStreamDelta(`more ${i}\n\n`); await pause(20); }
-      await vi.waitFor(() => expect(text()).toContain("newer"), { timeout: 10_000 });
+      await vi.waitFor(() => expect(text()).toMatch(/(?:lines|text) below/u), { timeout: 10_000 });
       expect(screen(harness.terminal).slice(0, row - 1), "nothing has moved").toEqual(before.slice(0, row - 1));
       harness.stdin.type(mouse(32, col + word.length - 2, row));
-      await vi.waitFor(() => expect(text()).not.toContain("newer"));
+      await vi.waitFor(() => expect(text()).not.toMatch(/(?:lines|text) below/u));
       expect(screen(harness.terminal).slice(0, row)).toEqual(before);
       harness.stdin.type(mouse(32, col + word.length - 1, row));
       await vi.waitFor(() => expect(reversed(harness)).toBe(word));
@@ -948,14 +951,14 @@ describe("--fullscreen settled transcript (F35)", () => {
       const { letGo } = await hold(harness, "target");
       await letGo();
       expect(copied).toEqual(["target"]);
-      for (let i = 0; i < 30 && !screen(harness.terminal).slice(3, 8).join("\n").includes("paragraph 8 "); i += 1) await send(harness, mouse(64, 5, 5));
+      for (let i = 0; i < 100 && !screen(harness.terminal).slice(3, 8).join("\n").includes("paragraph 8 "); i += 1) await send(harness, mouse(64, 5, 5));
       const before = screen(harness.terminal).slice(1, 9);
       expect(before.join("\n")).toContain("paragraph 8 ");
       harness.handlers().onStreamDelta("const more = 2;\n```\n\nThat was it.\n\n");
       await pause(250);
       expect(screen(harness.terminal).slice(1, 9)).toEqual(before);
       // The mark is still on its words further down.
-      for (let i = 0; i < 40 && !screen(harness.terminal).join("\n").includes("target"); i += 1) await send(harness, mouse(65, 5, 5));
+      for (let i = 0; i < 120 && !screen(harness.terminal).join("\n").includes("target"); i += 1) await send(harness, mouse(65, 5, 5));
       await vi.waitFor(() => expect(reversed(harness)).toBe("target"));
     }, 30_000);
 
@@ -1040,6 +1043,43 @@ describe("--fullscreen settled transcript (F35)", () => {
       expect(decided).toEqual([]);
     });
 
+    it("no piece of a wheel report that was cut between two reads stands in the message box, and the report still counts", async () => {
+      const lines = Array.from({ length: 200 }, (_, i) => `- point ${i}`).join("\n");
+      const harness = await answered([], lines, 30, "point 199");
+      const report = mouse(64, 60, 20);
+      const box = (): string => screen(harness.terminal).slice(-6).join("\n");
+      const before = box();
+      for (const wait of [1, 15, 60]) for (let cut = 1; cut < report.length; cut += 1) {
+        for (const piece of [report.slice(0, cut), report.slice(cut)]) { harness.stdin.type(piece); await pause(wait); }
+        await pause(20);
+        expect(box().replace(/ · Down: more/u, ""), `cut behind ${JSON.stringify(report.slice(0, cut))}, ${wait} ms`).toBe(before.replace(/ · Down: more/u, ""));
+      }
+      expect(screen(harness.terminal).join("\n")).not.toContain("point 199");
+      expect(harness.submitted).toEqual([]);
+      harness.stdin.type("x");
+      await vi.waitFor(() => expect(box()).toMatch(/❯ x|│ {2}x|\bx\b/u));
+    }, 30_000);
+
+    it("one report moves what the terminal calls one, many at once their sum, and End goes to the newest line whatever the wheel still had", async () => {
+      const lines = Array.from({ length: 200 }, (_, i) => `- point ${i}`).join("\n");
+      const harness = await answered([], lines, 30, "point 199");
+      const one = rowsOfReport(process.env, process.platform);
+      await send(harness, mouse(64, 10, 5));
+      const first = (): number => Number(/point (\d+)/u.exec(screen(harness.terminal).slice(4).join("\n"))![1]);
+      for (const count of [1, 1, 3]) {
+        await pause(300);
+        const at = first();
+        harness.stdin.type(mouse(64, 10, 5).repeat(count));
+        await pause(200);
+        expect(at - first(), `${count} together`).toBe(count * one);
+      }
+      harness.stdin.type(mouse(64, 10, 5).repeat(12));
+      harness.stdin.type(`${ESC}[F`);
+      await vi.waitFor(() => expect(screen(harness.terminal).join("\n")).toContain("point 199"));
+      await pause(100);
+      expect(screen(harness.terminal).join("\n")).toContain("point 199");
+    });
+
     it("while Omega asks, the wheel moves the chat, marking works there, and nothing of it answers the card", async () => {
       const copied: string[] = [];
       const decided: string[] = [];
@@ -1059,7 +1099,7 @@ describe("--fullscreen settled transcript (F35)", () => {
       expect(screen(harness.terminal).join("\n")).not.toContain("point 59");
       expect(card(), "the wheel moved something in the card").toBe(before);
       // The keys answer the card, so the row names none of them.
-      expect(screen(harness.terminal).join("\n")).toMatch(/newer lines below .* click: go to the newest line/u);
+      expect(screen(harness.terminal).join("\n")).toMatch(/lines below .* click: go to the newest line/u);
       const point = /point \d+/u.exec(screen(harness.terminal).join("\n"))![0];
       const from = find(harness, point);
       await send(harness, mouse(0, from.col, from.row), mouse(32, from.col + point.length - 1, from.row), mouse(0, from.col + point.length - 1, from.row, true));
@@ -1160,7 +1200,7 @@ describe("--fullscreen settled transcript (F35)", () => {
       harness.stdin.type(CTRL_F);
       await vi.waitFor(() => expect(text(harness)).toContain("Find in this chat:"));
       // What Omega does stays on the screen; Esc closes the search there and stops nothing.
-      await vi.waitFor(() => expect(text(harness)).toMatch(/^ *◆ Waiting for \S+(?: · \d+s)?$/mu));
+      await vi.waitFor(() => expect(text(harness)).toMatch(/^ *◆ Asking \S+(?: · \d+s)?$/mu));
       expect(text(harness)).not.toContain("Esc stops");
       harness.stdin.type("pears");
       await vi.waitFor(() => expect(inverse(harness)).toBe("pears"));

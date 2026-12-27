@@ -16,6 +16,10 @@ What changed in Omega, newest first. Releases from `v1.0.0` onward are grouped b
 
 ## Highlights
 
+### v1.15.1 (2026-12-27)
+
+- **Omega 1.15.1.** 7 changes, with no breaking changes to stable exports. See the [Omega 1.15.1 release notes](docs/public-docs/releases/1.15.1.md).
+
 ### v1.15.0 (2026-12-27)
 
 - **Omega 1.15.0.** 475 changes, with no breaking changes to stable exports. See the [Omega 1.15.0 release notes](docs/public-docs/releases/1.15.0.md).
@@ -208,6 +212,23 @@ omega provider catalog --json
 ### Docs
 
 - Future AGI tracing sends no prompts, answers or tool input and output unless `OMEGA_FI_CAPTURE_CONTENT=true`. Up to `v1.0.1` content was sent by default; the default is off from `v1.1.0` (`1.2.0` was the first npm release with it off). Upgrade: set `OMEGA_FI_CAPTURE_CONTENT=true` to keep sending content to Future AGI Observe. [Upgrading](docs/public-docs/help/upgrading.md#future-agi-traces-carry-no-content-unless-you-turn-it-on)
+
+## v1.15.1 (2026-12-27)
+
+A patch release on the `1.x` line with no breaking changes to stable exports. See the [Omega 1.15.1 release notes](docs/public-docs/releases/1.15.1.md).
+
+### Changed
+
+- on Windows, after a restart of the computer, the first answer comes sooner in a folder that Omega already knows, when your key is saved in Omega; the first picture can come a little later. (@future-agi/omega)
+
+### Fixed
+
+- in the full-screen chat `/effort` alone, without a model, says "First connect a model" and opens the card for it, as `/model` does. It printed words of the program before. (@future-agi/omega)
+- in a light terminal with true colours the first row of an answer that begins further up could stay blank. (@future-agi/omega)
+- on a Mac an update by Omega could remove an older copy that an open window still used, when that window could leave no marker beside it. The fix works from the first update that this version makes. (@future-agi/omega)
+- small corrections in how the chat shows and keeps the line that connects a server. (@future-agi/omega)
+- in a chat with rules for tools, a command with a here-document whose end word has a hyphen no longer ends the message with an error. Omega does not run that one command, says so in a sentence, and goes on. (@future-agi/omega)
+- in a small window the question about a web page could take one empty row too many. (@future-agi/omega)
 
 ## v1.15.0 (2026-12-27)
 

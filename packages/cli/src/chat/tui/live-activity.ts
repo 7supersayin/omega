@@ -59,6 +59,8 @@ export interface ActivityTool {
 
 /** Everything {@link describeLiveActivity} needs; times are epoch milliseconds. */
 export interface LiveActivityInput {
+  /** What the model does, in the words of the running rows (run-block.ts): they stand in place of the phase and of "no data for". */
+  readonly aboutModel?: string;
   readonly now: number;
   /** When this busy period started. */
   readonly busySince: number;
@@ -112,6 +114,8 @@ export interface LiveActivityView {
   readonly notice?: string;
   /** Elapsed time of the busy period: "12s", "1m 04s". */
   readonly elapsed: string;
+  /** {@link phase} says a time of its own: no second one stands beside it. */
+  readonly hasOwnTime?: true;
   /** Streamed output so far: "~1.2k tokens". */
   readonly counter?: string;
   /** The action available now. */
@@ -120,7 +124,7 @@ export interface LiveActivityView {
   readonly answerWait?: AnswerWait;
 }
 
-import { formatActivityElapsed } from "./elapsed-words.js";
+import { formatActivityElapsed, hasOwnTime } from "./elapsed-words.js";
 export { formatActivityElapsed };
 
 /** Streamed characters as a token estimate (chars / 4): `~840 tokens` · `~1.2k tokens` · `~12k tokens`. */
@@ -433,6 +437,10 @@ export function describeLiveActivity(input: LiveActivityInput): LiveActivityView
         ? SLEEP_NOTICE
         : undefined;
 
+  // The next try is under way: how that one goes says more than how the last one ended.
+  if (input.aboutModel !== undefined && input.waitingFor === undefined && /, try \d+\b/u.test(input.aboutModel))
+    return { ...base, tone: "quiet", phase: input.aboutModel, ...ownTime(input.aboutModel), hint: INTERRUPT_HINT };
+
   // 1. A service that cannot be reached is named, while the next try is waited for and while it runs.
   if (input.answerWait?.kind === "failed" && input.waitingFor === undefined)
     return { ...base, answerWait: input.answerWait, tone: "retry", phase: input.answerWait.text, hint: "esc to cancel" };
@@ -554,6 +562,17 @@ export function describeLiveActivity(input: LiveActivityInput): LiveActivityView
   // Omega's own work and a provider that shows it is there are something to wait for, not a stall.
   const isSilent = input.waitingFor === undefined && (late === undefined || late.kind === "silent");
   const wait = late !== undefined ? { answerWait: late } : {};
+  if (input.aboutModel !== undefined && input.waitingFor === undefined && (generic || labelIsReasoning) && late?.kind !== "own")
+    return {
+      ...base,
+      ...wait,
+      tone: quiet >= quietAfter && isSilent ? "quiet" : failoverSummary !== undefined ? "retry" : "working",
+      phase: input.aboutModel,
+      ...ownTime(input.aboutModel),
+      ...(thinks ? { thinks } : {}),
+      ...(summary !== undefined ? { summary } : {}),
+      hint: quiet >= stallAfter && isSilent ? STALLED_HINT : INTERRUPT_HINT,
+    };
   if (quiet >= stallAfter && isSilent) {
     return {
       ...base,
@@ -577,6 +596,8 @@ export function describeLiveActivity(input: LiveActivityInput): LiveActivityView
     hint: INTERRUPT_HINT,
   };
 }
+
+const ownTime = (words: string): Pick<LiveActivityView, "hasOwnTime"> => (hasOwnTime(words) ? { hasOwnTime: true } : {});
 
 /** What the first word waits for, once that is long. Omega's own work counts from the message on, a request from when it went out. */
 function lateAnswer(input: LiveActivityInput, after: number): AnswerWait | undefined {
@@ -609,7 +630,7 @@ export function fitLiveActivity(
   let phase = plainLine(view.phase);
   let summary = view.summary !== undefined ? plainLine(view.summary) : undefined;
   let notice = view.notice !== undefined ? plainLine(view.notice) : undefined;
-  let elapsed: string | undefined = view.elapsed;
+  let elapsed: string | undefined = view.hasOwnTime === true ? undefined : view.elapsed;
   let counter = view.counter;
   let hint: string | undefined = view.hint;
   const build = (): ActivitySegment[] => {
@@ -627,7 +648,7 @@ export function fitLiveActivity(
     const keep = cells(summary) - over();
     summary = keep >= 12 ? clip(summary, keep) : undefined;
   }
-  if (over() > 0 && hint !== undefined) hint = urgent ? "esc to stop" : undefined;
+  if (over() > 0 && hint !== undefined) hint = urgent || view.hasOwnTime === true ? "esc to stop" : undefined;
   if (over() > 0 && urgent) elapsed = undefined;
   if (over() > 0) phase = clip(phase, Math.max(4, cells(phase) - over()));
   if (over() > 0 && notice !== undefined)

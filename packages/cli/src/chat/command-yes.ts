@@ -30,6 +30,7 @@ import {
   folderOfEdits,
   isForOnce,
   kindsOfLine,
+  filesBeyond,
   matchFamily,
   nameOfFolder,
   objectionToPlace,
@@ -305,14 +306,25 @@ function judge(
         isGit && leaves === "" ? known.map((yes) => ({ ...yes, print: family.print })) : known;
       const match = matchFamily(given, family);
       if (match.covered) continue;
-      if (open.some(({ name, ranIn }) => name === family.name && ranIn === family.place)) continue;
-      open.push({
+      const same = open.findIndex(
+        ({ name, ranIn }) => name === family.name && ranIn === family.place,
+      );
+      const also = [...new Set([...(open[same]?.also ?? []), ...filesBeyond(family)])];
+      const yes: AllowedFamily = {
         name: family.name,
         place: family.yesFor,
         ranIn: family.place,
         print: family.print,
         ...(family.runs === undefined ? {} : { runs: family.runs.text }),
-      });
+        ...(also.length === 0 ? {} : { also }),
+      };
+      // No card offers an answer that would not count for its own line.
+      if (!matchFamily([yes], family).covered) other = true;
+      if (same >= 0) {
+        open[same] = yes;
+        continue;
+      }
+      open.push(yes);
       texts.push({
         name: family.name,
         ...(family.runs === undefined

@@ -20,7 +20,7 @@ import sys
 import _pg_reads as P
 
 SELECTION_SHA256 = "0664f471cb7c3dd71c3c188614efb0e22ab212d2f80fcd90d0b4337b22ac7282"
-IDENTITY_TRANSPORT_SHA256 = "2ba0552923ae501e25b7ba781c87739dc60b6e81725c7cc9d46035ba05c5291a"
+IDENTITY_TRANSPORT_SHA256 = "0ba9d48791df95df9c11cdd43a4d3c549585386df5ab3dd824eb504f00528850"
 S = IDENTITY_TRANSPORT = None
 GRAPHS = {"chosen": "./selected.py:agent"}
 HEAD = '''from typing import Annotated, TypedDict

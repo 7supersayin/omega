@@ -132,3 +132,8 @@ export function withoutScriptDeniedNextStep(reason: string): string {
 
 /** On the card of a tool call that a trusted folder could remember: why it offers only "once", and the way to more. */
 export const ASKED_FOR_LACK_OF_TRUST = "this folder is not trusted, so Omega asks each time; /trust changes that";
+/** On the card of a command that would run without a question in a trusted folder. */
+export const ASKED_ONLY_FOR_LACK_OF_TRUST = "Omega asks only because this folder is not trusted. Type /trust afterwards to be asked less.";
+/** The gate gives a command this factor when nothing but the missing trust makes it ask. */
+export const whyWithoutTrust = (factor: string | undefined): string =>
+  factor === "reduced_directory" ? ASKED_ONLY_FOR_LACK_OF_TRUST : ASKED_FOR_LACK_OF_TRUST;

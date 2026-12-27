@@ -50,7 +50,7 @@
  * tested without Ink; {@link installTerminalInputGuard} is the thin emitter hook.
  */
 
-import { type ChatForWheel, WheelByKeys } from "./wheel-by-keys.js";
+import { type ChatForWheel, WheelByKeys } from "./wheel-by-keys.js"; import { ReportPieces } from "./mouse.js";
 import { FIRST_REPEAT_MS, isEnterRun, pressedKey } from "./held-key.js";
 import { COMPOSER_ALT_ENTER_MS, createPasteHold, createTerminalReplyFilter, type GivenPaste, type PasteHold, type TerminalReplyFilter, withoutAnswers } from "./terminal-input.js";
 
@@ -659,10 +659,11 @@ export function installTerminalInputGuard(
   const release = (char: string | undefined, queue: string[]): void => {
     held = undefined;
     if (char !== undefined) asHeldSplitKey(() => broadcast(char)); // a consent surface reads it as the Alt+key it arrived as
-    // A mark of a paste that was cut behind `ESC [`.
+    // A report of the mouse that was cut there, or a mark of a paste.
+    if (char === undefined && queue[0] === CUT_MARK && /^<\d/u.test(queue[1] ?? "")) queue.splice(0, 2, `${CUT_MARK}${queue[1]!}`);
     if (char === undefined && queue[0] === CUT_MARK && /^20[01]~/u.test(queue[1] ?? "")) queue.splice(0, 2, `${CUT_MARK}${queue[1]!}`);
     while (queue.length > 0) {
-      deliver(queue.shift()!);
+      deliverWhole(queue.shift()!);
       const next = currentHold();
       if (next !== undefined) {
         // A queued event split again: what is left waits behind ITS character, still in order.
@@ -672,6 +673,14 @@ export function installTerminalInputGuard(
     }
   };
   const wheel = chatForWheel === undefined ? undefined : new WheelByKeys(chatForWheel, (key) => void deliver(key));
+  const pieces = new ReportPieces();
+  /** As {@link deliver}, with the reports of the mouse in one piece. */
+  const deliverWhole = (read: string): boolean => {
+    if (guard.paste.isOpen()) return deliver(read);
+    let sent = true;
+    for (const one of pieces.take(read)) sent = wheel?.takes(one) === true || deliver(one);
+    return sent;
+  };
   const guardedEmit = function (this: GuardableEmitter, event: string | symbol, ...args: unknown[]): boolean {
     if (event !== "input") {
       return originalEmit.call(this, event, ...args);
@@ -685,7 +694,7 @@ export function installTerminalInputGuard(
       hold(undefined, [raw]);
       return true;
     }
-    return (!guard.paste.isOpen() && wheel?.takes(raw) === true) || deliver(raw);
+    return deliverWhole(raw);
   };
   emitter.emit = guardedEmit;
   watchPaste(); // one that began on the screen before

@@ -18,10 +18,10 @@ const saved = vi.hoisted(() => {
 
 import { Terminal } from "@xterm/headless";
 import { Box, render, Text, type DOMElement } from "ink";
-import { useRef } from "react";
+import { cloneElement, useRef } from "react";
 import { FullscreenTranscript } from "./components/FullscreenTranscript.js";
 import type { WaysDown } from "./scroll-rows.js";
-import { defaultTuiTheme } from "./theme.js";
+import { defaultTuiTheme, rolesOf } from "./theme.js";
 import type { TuiMessage } from "./types.js";
 import {
   useFullscreenTranscript,
@@ -77,8 +77,9 @@ function Chat({
   readonly card: number;
   readonly busy: boolean;
   readonly isLow: boolean;
-  readonly api: { now?: Transcript };
+  readonly api: { now?: Transcript; drawn?: number };
 }) {
+  api.drawn = (api.drawn ?? 0) + 1;
   const regionRef = useRef<DOMElement | null>(null);
   const liveRef = useRef<DOMElement | null>(null);
   const waysDown = useRef<WaysDown>({
@@ -145,8 +146,8 @@ async function open(
 ) {
   const terminal = new Terminal({ cols: columns, rows, allowProposedApi: true, convertEol: true });
   const stdout = new Screen(columns, rows, terminal) as unknown as NodeJS.WriteStream;
-  const api: { now?: Transcript } = {};
-  const instance = render(
+  const api: { now?: Transcript; drawn?: number } = {};
+  const chat = (
     <Chat
       messages={messages}
       columns={columns}
@@ -155,9 +156,10 @@ async function open(
       busy={busy}
       isLow={isLow}
       api={api}
-    />,
-    { stdout, stderr: stdout, exitOnCtrlC: false, patchConsole: false },
+    />
   );
+  const options = { stdout, stderr: stdout, exitOnCtrlC: false, patchConsole: false };
+  const instance = render(chat, options);
   cleanups.push(() => {
     instance.unmount();
     instance.cleanup();
@@ -170,6 +172,7 @@ async function open(
         terminal.buffer.active
           .getLine(terminal.buffer.active.baseY + at)
           ?.translateToString(true)
+          .replace(/\u2590$/u, "")
           .trimEnd() ?? "",
     );
     return all.slice(
@@ -179,7 +182,15 @@ async function open(
   };
   await vi.waitFor(() => expect(seen().join("")).not.toBe(""));
   await new Promise((resolve) => setTimeout(resolve, 60));
-  return { seen, api };
+  /** The last column of these rows: the scroll bar, and its colour. */
+  const bar = (): readonly string[] =>
+    Array.from({ length: seen().length }, (_, at) => {
+      const cell = terminal.buffer.active
+        .getLine(terminal.buffer.active.baseY + at)
+        ?.getCell(columns - 1);
+      return cell?.getChars() === "\u2590" ? `#${cell.getFgColor().toString(16)}` : "";
+    });
+  return { seen, bar, api, again: () => instance.rerender(cloneElement(chat)) };
 }
 
 describe("the upper edge of the chat", () => {
@@ -355,6 +366,45 @@ describe("the upper edge of the chat", () => {
   }, 30_000);
 });
 
+describe("the scroll bar at the right edge", () => {
+  it.each([
+    [80, 24],
+    [120, 40],
+    [200, 50],
+  ])(
+    "is there while one reads further up in %i by %i, takes no word away, and is gone at the end",
+    async (columns, rows) => {
+      const messages = Array.from({ length: 12 }, (_, at) => [
+        said(`u${at}`, "user", `question ${at}`),
+        said(`a${at}`, "assistant", PARAGRAPHS(at === 5 ? 30 : 4, `part ${at} paragraph`)),
+      ]).flat();
+      const { seen, bar, api } = await open(messages, columns, rows);
+      const rest = async (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 60));
+      expect(bar().filter((cell) => cell !== "")).toEqual([]);
+      const { dim, raised } = rolesOf(defaultTuiTheme);
+      const thumb = (): number => bar().indexOf(dim);
+      const places: number[] = [];
+      for (let page = 0; page < 60 && places.at(-1) !== 0; page += 1) {
+        api.now!.page("up");
+        await rest();
+        places.push(thumb());
+        expect(new Set(bar().slice(0, -1)), `page ${page}`).toEqual(new Set([dim, raised]));
+        expect(bar().at(-1), "beside the line below the chat there is no bar").toBe("");
+      }
+      expect(places.at(-1)).toBe(0);
+      expect(
+        places.every((at, i) => i === 0 || at <= places[i - 1]!),
+        places.join(" "),
+      ).toBe(true);
+      expect(seen().at(-1)).toMatch(/lines below/u);
+      api.now!.toLatest();
+      await rest();
+      expect(bar().filter((cell) => cell !== "")).toEqual([]);
+    },
+    30_000,
+  );
+});
+
 describe("a place that was found", () => {
   it("stands on the screen, never behind the own message or the name above the text", async () => {
     const points = Array.from({ length: 80 }, (_, at) => `- point ${at + 1}: this is one row`).join(
@@ -384,5 +434,48 @@ describe("a place that was found", () => {
       expect(api.now!.find.snapshot().result).toBe("none");
       api.now!.find.close();
     }
+  }, 30_000);
+});
+
+describe("a turn of the wheel", () => {
+  const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 60));
+  const long = Array.from({ length: 12 }, (_, at) => [
+    said(`u${at}`, "user", `question ${at}`),
+    said(`a${at}`, "assistant", PARAGRAPHS(6, `part of answer ${at}`)),
+  ]).flat();
+
+  it("puts what is drawn already to another row, and does not draw the App for that", async () => {
+    const { seen, api } = await open(long, 100, 40);
+    api.now!.scrollBy(3); // the end is left: the line about newer text comes, and the App has to know
+    await settled();
+    const before = seen();
+    const drawn = api.drawn!;
+    for (let step = 0; step < 4; step += 1) {
+      api.now!.scrollBy(1);
+      await settled();
+    }
+    expect(api.drawn).toBe(drawn);
+    expect(seen().slice(8, 30)).toEqual(before.slice(4, 26));
+  });
+
+  it("shows the same as a drawing of the whole App, wherever it stands, and ends at the newest line", async () => {
+    const { seen, api, again } = await open(long, 100, 40);
+    const end = seen();
+    let without = 0;
+    for (const step of [3, 3, 7, 2, 31, 40, 5, -4, -9, 60, 1, -30, -44, 12]) {
+      const drawn = api.drawn!;
+      api.now!.scrollBy(step);
+      await settled();
+      if (api.drawn === drawn) without += 1;
+      const wheel = seen();
+      again();
+      await settled();
+      expect(seen(), String(step)).toEqual(wheel);
+    }
+    expect(without).toBeGreaterThan(3);
+    for (let step = 0; step < 60; step += 1) api.now!.scrollBy(-3);
+    await settled();
+    expect(api.now!.atEnd()).toBe(true);
+    expect(seen()).toEqual(end);
   }, 30_000);
 });
