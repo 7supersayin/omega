@@ -5,7 +5,7 @@
  */
 import { agentStateOf, jobKindWords, shortName, stepNow } from "./agent-groups.js";
 import type { AgentState, Job, JobNumbers, JobPart } from "./agent-groups.js";
-import { cells, fit, type Piece, type Row, type Tone } from "./team-cells.js";
+import { cells, fit, type Row, type Tone } from "./team-cells.js";
 import { frameSigns } from "../cell-width.js";
 import { modelSaid } from "../model-name.js";
 import { othersIn, workParts } from "./team-list.js";
@@ -61,15 +61,20 @@ export interface Around {
   readonly board?: TeamBoardModel | undefined;
   readonly now: number;
   readonly model?: string | undefined;
+  /** The states of the agents when their job was counted: a row never says another one than the numbers above it and below the message box. */
+  readonly states?: ReadonlyMap<TeamHelper, AgentState> | undefined;
 }
+export const stateIn = (agent: TeamHelper, { states }: Pick<Around, "states">): AgentState =>
+  states?.get(agent) ?? agentStateOf(agent);
 
 /** After so long without a word from the model, or between two steps, the page says so. */
 const SILENT_AFTER_MS = 20_000;
 const BETWEEN_STEPS_MS = 30_000;
 
 /** What an agent that does no step at this moment waits for, once that takes long; undefined while there is nothing to say. */
-export function silenceOf(agent: TeamHelper, { now, model }: Around): string | undefined {
-  if (agent.end !== undefined || agentStateOf(agent) !== "working") return undefined;
+export function silenceOf(agent: TeamHelper, around: Around): string | undefined {
+  const { now, model } = around;
+  if (agent.end !== undefined || stateIn(agent, around) !== "working") return undefined;
   if (agent.steps.some(({ endedAt }) => endedAt === undefined)) return undefined;
   const { asks, whole } = agent;
   if (asks !== undefined) {
@@ -160,7 +165,7 @@ export function whatForms(agent: TeamHelper, around: Around): readonly string[] 
     again === "" || agent.end !== undefined
       ? forms
       : [`${forms[0] === "" ? capital(again) : `${forms[0]}, ${again}`}`, ...forms];
-  switch (agentStateOf(agent)) {
+  switch (stateIn(agent, around)) {
     case "needs you": {
       const what = agent.needs?.what ?? "";
       const page = /^https?:\/\/(\S+)$/u.exec(what)?.[1];
@@ -190,7 +195,7 @@ export function agentTime(agent: TeamHelper, now: number): string {
 // ---- Counting
 
 type Counts = {
-  -readonly [Key in keyof Omit<JobNumbers, "asked" | "atOnce" | "whyFewer">]: number;
+  -readonly [Key in keyof Omit<JobNumbers, "asked" | "atOnce" | "whyFewer" | "again">]: number;
 };
 const FIELDS = {
   "needs you": "needsYou",
@@ -202,7 +207,10 @@ const FIELDS = {
   stopped: "stopped",
 } as const satisfies Record<AgentState, keyof Counts>;
 
-export function numbersFor(agents: Iterable<TeamHelper>): JobNumbers {
+export function numbersFor(
+  agents: Iterable<TeamHelper>,
+  around: Pick<Around, "states"> = {},
+): JobNumbers {
   const count: Counts = {
     all: 0,
     needsYou: 0,
@@ -215,14 +223,16 @@ export function numbersFor(agents: Iterable<TeamHelper>): JobNumbers {
   };
   for (const agent of agents) {
     count.all += 1;
-    count[FIELDS[agentStateOf(agent)]] += 1;
+    count[FIELDS[stateIn(agent, around)]] += 1;
   }
   return count;
 }
 
 /** `1 needs you · 3 failed · 31 working · 78 waiting · 187 of 300 done`: only what there is, whoever needs you first. */
 export function countPieces(numbers: JobNumbers): Row {
-  const { all, needsYou, failed, working, stopping, waiting, done, stopped } = numbers;
+  const { all, needsYou, failed, stopping, waiting, done, stopped, again = 0 } = numbers;
+  // Whoever does a finished part once more is at work, and the part stays done.
+  const working = numbers.working + again;
   const say = (count: number, words: string, tone: Tone, bold = false): Row =>
     count === 0
       ? []
@@ -348,7 +358,8 @@ export function partLine({ all, done }: JobNumbers, largest: number, room: numbe
 export function partNow(
   numbers: JobNumbers,
 ): { readonly text: string; readonly tone: Tone } | undefined {
-  const { needsYou, working, waiting, failed, stopped } = numbers;
+  const { needsYou, waiting, failed, stopped, again = 0 } = numbers;
+  const working = numbers.working + again;
   const say = (count: number, words: string, tone: Tone) => ({
     text: `${plainNumber(count)} ${words}`,
     tone,
@@ -358,61 +369,6 @@ export function partNow(
   if (waiting > 0) return say(waiting, "waiting", "soft");
   if (failed > 0) return say(failed, "failed", "bad");
   return stopped > 0 ? say(stopped, "stopped", "soft") : undefined;
-}
-
-// ---- The way at the top of a page
-
-/** The names from the chat to this page as one row, and on which columns each of them stands: a click on one leads there. */
-export interface Way {
-  readonly row: Row;
-  readonly spans: readonly (readonly [from: number, to: number] | undefined)[];
-}
-
-const LEADS_TO = " › ";
-/** `Chat › checkout › tax`, and at the right edge `right`. Where that has no room the names in the middle go first, never the last one. */
-export function wayRow(names: readonly string[], right: string, room: number): Way {
-  const last = names.length - 1;
-  const wide = (hidden: number): number =>
-    names.reduce(
-      (sum, name, index) =>
-        index > 0 && index <= hidden && index < last
-          ? sum
-          : sum + cells(name) + (index === 0 ? 0 : cells(LEADS_TO)),
-      hidden > 0 && last > 1 ? cells(LEADS_TO) + 1 : 0,
-    );
-  const said = [right, right.split(" · ")[0]!, ""].find(
-    (text) => cells(names[last]!) + (text === "" ? 0 : cells(text) + 2) <= room,
-  );
-  const end = said ?? "";
-  const space = room - (end === "" ? 0 : cells(end) + 2);
-  let hidden = 0;
-  while (hidden < last - 1 && wide(hidden) > space) hidden += 1;
-  const row: Piece[] = [];
-  const spans: (readonly [number, number] | undefined)[] = [];
-  let at = 0;
-  const add = (piece: Piece): void => {
-    row.push(piece);
-    at += cells(piece.text);
-  };
-  const isAlone = wide(hidden) > space;
-  names.forEach((name, index) => {
-    const isLast = index === last;
-    if (!isLast && (isAlone || (index > 0 && index <= hidden))) {
-      spans.push(undefined);
-      if (!isAlone && index === 1) add({ text: `${LEADS_TO}…`, tone: "soft" });
-      return;
-    }
-    if (at > 0) add({ text: LEADS_TO, tone: "soft" });
-    const text = isLast ? fit(name, space - at) : name;
-    spans.push([at, at + cells(text)]);
-    add(isLast ? { text, bold: true } : { text, tone: "soft" });
-  });
-  if (end !== "")
-    row.push(
-      { text: " ".repeat(Math.max(1, room - at - cells(end))) },
-      { text: end, tone: "soft" },
-    );
-  return { row, spans };
 }
 
 // ---- What they said

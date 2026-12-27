@@ -9,14 +9,8 @@ import {
   type JobsNow,
   type MadeUpScene,
 } from "./agent-groups.js";
-import {
-  drawJobPage,
-  pageFor,
-  type JobView,
-  type PageAt,
-  type PageJobs,
-  type PageScreen,
-} from "./job-page.js";
+import { drawJobPage, type PageJobs, type PageScreen } from "./job-page.js";
+import { pageFor, type JobView, type PageAt } from "./job-view.js";
 import { TeamBoards } from "./team-boards.js";
 import type { Row } from "./team-cells.js";
 import { FIRST_VIEW } from "./team-draw.js";

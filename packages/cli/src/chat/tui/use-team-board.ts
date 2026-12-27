@@ -9,7 +9,9 @@ import type { TeamWatchEvent } from "../../society/member-watch.js";
 import { ownField } from "../../own-fields.js";
 import { jobAt, jobsNow, jobsOf, type Job, type JobPage, type JobsNow } from "./agent-groups.js";
 import type { TrayEntry } from "./background-tray.js";
-import { pageAt, pageFor, type PageAt, type PageJobs } from "./job-page.js";
+import type { PageJobs } from "./job-page.js";
+import { pageAt, pageFor, type PageAt } from "./job-view.js";
+import { loadTeamPages } from "./components/TeamBoard.js";
 import type { TuiSocietyControl } from "./society-control.js";
 import { SOCIETY_TREE_THROTTLE_MS } from "./society-tree-throttle.js";
 import { TeamBoards } from "./team-boards.js";
@@ -28,7 +30,6 @@ import type { TeamInRun } from "./run-state.js";
 import { openedView, type TeamEffect } from "./team-keys.js";
 import type { TeamBoardModel, TeamCard, TeamHelper } from "./team-rows.js";
 import type { TuiApprovalRequest, TuiMessage, TuiStatus } from "./types.js";
-
 
 /** What `/team` says before a team exists. */
 export const NO_TEAM_YET = [
@@ -91,7 +92,15 @@ export interface TeamBoardSeams {
   /** Stops one background task. */
   readonly stopLane: (id: string) => void;
   /** What runs in the chat, where somebody counts it already; else it is counted here, without the commands. */
-  readonly jobs?: (() => JobsNow) | undefined;
+  readonly jobs?:
+    | {
+        readonly current: () => JobsNow;
+        /** Tells when it changes. */
+        readonly subscribe: (changed: () => void) => () => void;
+        /** Counts anew now: for a page that is just opened. */
+        readonly tick: () => void;
+      }
+    | undefined;
   /** Shows what a command has printed. */
   readonly openTask?: ((id: string) => void) | undefined;
 }
@@ -201,6 +210,13 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
         bump();
       }, at - now);
     };
+    /** The pages are not a part of the start of the chat: they are there before somebody can open one. */
+    let isLoaded = false;
+    const loadPages = (): void => {
+      if (isLoaded) return;
+      isLoaded = true;
+      loadTeamPages();
+    };
     let isOpen = false;
     /** The board that was opened while its file was still read. */
     let halfRead: TeamBoardModel | undefined;
@@ -219,7 +235,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
     const boardAt = (page: JobPage): TeamBoardModel | undefined =>
       "task" in page ? undefined : boards.boards.find(({ startedAt }) => startedAt === page.board);
     const jobs: PageJobs = {
-      now: () => latest.current.jobs?.() ?? jobsNow(boards, NO_COMMANDS, Date.now()),
+      now: () => latest.current.jobs?.current() ?? jobsNow(boards, NO_COMMANDS, Date.now()),
       earlier: () => {
         const shown = new Set(
           jobs.now().jobs.map(({ open }) => ("task" in open ? undefined : open.board)),
@@ -235,10 +251,21 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
         return board === undefined ? found : jobAt({ jobs: jobsOn(board) }, page);
       },
       board: boardAt,
-      lane: (page) =>
-        "task" in page || page.group === undefined || !boards.hasTask(page.group)
-          ? undefined
-          : page.group,
+      lane: (page) => {
+        if ("task" in page || page.group === undefined) return undefined;
+        const { group } = page;
+        const job = [...(boardAt(page)?.jobs.all() ?? [])].find(({ id }) => id === group);
+        // A saved workflow is a background task itself, also while none of its agents works; a script belongs to the message.
+        const isTask =
+          boards.hasTask(group) ||
+          (job !== undefined &&
+            (group.startsWith("bg-") || [...job.helpers].some(({ lane }) => lane === group)));
+        return isTask && job?.end === undefined ? group : undefined;
+      },
+      get watch() {
+        return latest.current.jobs?.subscribe;
+      },
+      renew: () => latest.current.jobs?.tick(),
       omegaAsks: () => boards.boards.some(({ omegaAsks }) => omegaAsks !== undefined),
     };
     view.jobs = jobs;
@@ -251,8 +278,13 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
     };
     /** What opens when nobody has said which job is meant: the only one there is, else all of them. */
     const pageOf = (board: TeamBoardModel): PageAt | undefined => {
-      const now = jobs.now().jobs.filter(({ kind }) => kind !== "command");
-      const own = now.length > 0 ? now : jobsOn(board);
+      // Counted now: what stands on the screen may be a second old.
+      const shown = new Set([board]);
+      for (const { open } of jobs.now().jobs) {
+        const one = boardAt(open);
+        if (one !== undefined) shown.add(one);
+      }
+      const own = [...shown].flatMap(jobsOn);
       return own.length > 1
         ? { is: "everything" }
         : own[0] === undefined
@@ -293,6 +325,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
     const hide = (): void => {
       const board = shown.current;
       isOpen = false;
+      halfRead = undefined;
       if (board !== undefined && board.endedAt === undefined) worked.add(board);
       if (board !== undefined) {
         // Opened again by the person it follows the newest message; after a question it stands exactly as before.
@@ -317,6 +350,9 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
     };
     let busy = false;
     let answer: string | undefined;
+    /** That a message is answered and that it stands in the chat are told apart, and either can be first. */
+    let isBegunUnseen = false;
+    let isSeenAhead = false;
     let stopped = false;
     let cards = "";
     let quietUntil = 0;
@@ -354,9 +390,9 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
           latest.current.stopLane(job.id);
         }
     };
-    const readOn = (): void => {
+    /** The team that was opened while its file was read is whole now: its page takes the place of what said so. */
+    const wholeNow = (): void => {
       const board = halfRead;
-      redraw();
       if (!isOpen || board === undefined || boards.reading?.board === board) return;
       if (boards.boards.includes(board)) {
         show(board, pageOf(board));
@@ -366,7 +402,12 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
       hide();
       openBoard();
     };
+    const readOn = (): void => {
+      redraw();
+      wholeNow();
+    };
     const openBoard = (at?: JobPage | "everything"): void => {
+      loadPages();
       if (at !== undefined && at !== "everything" && "task" in at) {
         latest.current.openTask?.(at.task);
         return;
@@ -375,6 +416,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
       const own = at === undefined || at === "everything" ? undefined : boardAt(at);
       const board = own ?? boards.toOpen;
       if (board !== undefined) {
+        jobs.renew?.();
         // While its file is read nothing is known of it yet.
         const isRead = boards.reading?.board !== board;
         show(
@@ -459,6 +501,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
         quietUntil = Date.now() + ESC_QUIET_MS;
       },
       openBoard,
+      wholeNow,
       openPage: (): JobPage | "everything" | undefined => {
         const at = isOpen ? view.current.page?.at : undefined;
         return at === undefined ? undefined : at.is === "everything" ? "everything" : at.of;
@@ -494,7 +537,11 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
             for (const helper of effect.agents)
               if (helper.end === undefined)
                 boards.boards.find((board) => board.helper(helper.id) === helper)?.stopping(helper);
-            for (const lane of effect.lanes) latest.current.stopLane(lane);
+            for (const lane of effect.lanes) {
+              for (const board of boards.boards)
+                if ([...board.jobs.all()].some(({ id }) => id === lane)) board.stoppingJob(lane);
+              latest.current.stopLane(lane);
+            }
             redraw();
             return;
           }
@@ -556,6 +603,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
         }
       },
       onEvent: (event: SocietyBoardEvent): void => {
+        loadPages();
         boards.event(event);
         const isEnd = event.kind === "agent.task.completed";
         const isLoud =
@@ -563,6 +611,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
         redraw(!isLoud);
       },
       onWatch: (event: TeamWatchEvent): void => {
+        loadPages();
         boards.watch(event);
         redraw(event.kind !== "lane-end");
       },
@@ -578,9 +627,17 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
         }
         if (message.id.startsWith("interrupt-")) stopped = true;
       },
+      /** A new message of the person stands in the chat. */
+      sent: (): void => {
+        boards.sent(isBegunUnseen);
+        isSeenAhead = !busy;
+        isBegunUnseen = false;
+      },
       onStatus: (status: Partial<TuiStatus>): void => {
         if (typeof status.busy !== "boolean" || status.busy === busy) return;
         busy = status.busy;
+        isBegunUnseen = busy && !isSeenAhead;
+        isSeenAhead = false;
         stopAsked = undefined;
         if (busy) {
           answer = undefined;
@@ -625,8 +682,11 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
   const lastSent = useRef(wish);
   if (lastSent.current !== wish) {
     lastSent.current = wish;
-    if (wish === undefined || !FROM_BEFORE.test(wish)) handle.boards.sent();
+    // The messages of a chat that is opened again were not sent now: its last team stands until one is.
+    if (wish === undefined || !FROM_BEFORE.test(wish)) handle.sent();
   }
+  // A team can be read whole on the way of somebody else, too.
+  useEffect(() => handle.wholeNow());
   const { boards } = handle;
   const board = boards.ofNewest?.exists === true ? boards.ofNewest : undefined;
   const { version } = board ?? {};

@@ -395,16 +395,17 @@ export class TeamBoards {
       if (board.answered(id, words, at)) this.log(board, { k: "answer", at, id, words });
   }
 
-  /** A new message is sent: the row about the last team goes. */
-  sent(): void {
+  /** A new message is sent: the row about the last team goes. `isAnswered`: it is the one that is being answered already. */
+  sent(isAnswered = false): void {
     // One that is written while another is answered waits its turn: until then the row and the key stay with the team at work.
-    this.oneWaits = this.answering;
-    if (this.answering) return;
+    this.oneWaits = this.answering && !isAnswered;
+    if (this.oneWaits) return;
     this.changes += 1;
     delete this.fromBefore;
     this.mayStand = false;
     delete this.ended;
-    delete this.ofNewest;
+    // The team of the message itself can be there before the message stands in the chat.
+    if (this.ofNewest !== this.message) delete this.ofNewest;
   }
 
   messageEnded(how: TeamEndHow, answer: string | undefined): void {

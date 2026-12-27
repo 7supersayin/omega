@@ -10,13 +10,12 @@ import {
   clickJobPage,
   drawJobPage,
   isPageOnTop,
-  pageAt,
-  pageFor,
   pageName,
   pressJobPage,
   wayBeyond,
   type PageScreen,
 } from "./job-page.js";
+import { pageAt, pageFor } from "./job-view.js";
 import { agentsBelow, partLine, partsOf } from "./job-page-parts.js";
 import {
   linesOf,
@@ -163,6 +162,22 @@ describe("what stands on a page", () => {
     const page = screenOf({ ...jobs, job: () => all }, pageFor(pageAt(job!.open)), "small");
     expect(text(page)).toMatch(/\n40 agents +waiting +Begin when it is their turn/u);
     expect(markedLine(page)).toMatch(/^(?:Tax|Mail) +working/u);
+  });
+
+  it("the rows say no other states than the numbers above them, also when somebody ends before the next count", () => {
+    const boards = teamOf(
+      ["tax", "mail", "tests"].map((name) => ({ name, task: `Look at ${name}` })),
+    );
+    const pages = pagesOnBoards(boards);
+    const now = pages.now();
+    const jobs = { ...pages, now: () => now, job: () => now.jobs[0] };
+    const screen = screenOf(jobs, pageFor(pageAt(now.jobs[0]!.open)));
+    expect(text(screen)).toContain("3 working · 0 of 3 done");
+    const [one] = [...boards.boards[0]!.current()];
+    Object.assign(one!, { end: "done", endedAt: Date.now(), sentence: "It is fine." });
+    const shown = text(after(screen, DOWN));
+    expect(shown).toContain("3 working · 0 of 3 done");
+    expect(shown.match(/ working {2,}/gu)).toHaveLength(3);
   });
 
   it("a line is as long as its part is large, never empty with something done and never full before the end", () => {

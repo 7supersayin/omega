@@ -10,6 +10,7 @@ import {
   jobKindWords,
   jobStateWords,
   shortName,
+  type AgentState,
   type Job,
   type JobPage,
   type JobsNow,
@@ -33,12 +34,12 @@ import {
   reasonForms,
   reasonOf,
   silenceOf,
+  stateIn,
   STATE_TONES,
-  wayRow,
   whatForms,
   type Around,
-  type Way,
 } from "./job-page-parts.js";
+import { pageFor, wayRow, type JobView, type PageAt, type Way } from "./job-view.js";
 import { insideMargins, isLowWindow, marginOf } from "./page.js";
 import { cells, fit, fitRow, wrap, type Row, type Tone } from "./team-cells.js";
 import {
@@ -71,23 +72,6 @@ import {
   withoutSigns,
 } from "./team-words.js";
 
-/** Which page it is. `some`: those of a job that belong together, like one part of a large swarm or all that failed for one reason. */
-export type PageAt =
-  | { readonly is: "everything" }
-  | { readonly is: "job"; readonly of: JobPage }
-  | { readonly is: "some"; readonly of: JobPage; readonly which: string }
-  | { readonly is: "agent"; readonly of: JobPage; readonly id: TeamParty }
-  | { readonly is: "step"; readonly of: JobPage; readonly id: string };
-
-/** Where the person is, and behind it the way back: each page keeps the row that was marked on it. */
-export interface JobView {
-  readonly at: PageAt;
-  /** The key of the marked row; without it the one that matters most is marked. */
-  readonly marked?: string;
-  readonly search: string;
-  readonly back?: JobView;
-}
-
 /** Where the pages find what they show. */
 export interface PageJobs {
   readonly now: () => JobsNow;
@@ -97,6 +81,9 @@ export interface PageJobs {
   readonly board: (page: JobPage) => TeamBoardModel | undefined;
   /** The background task that a job is as a whole, like a saved workflow: it goes on between two of its agents. */
   readonly lane: (page: JobPage) => string | undefined;
+  /** Tells when `now` has another picture, and makes a new one at once: where the rows below the message box keep it. */
+  readonly watch?: ((changed: () => void) => () => void) | undefined;
+  readonly renew?: (() => void) | undefined;
   /** Omega itself has a question to you. Its card waits until the page is closed, so every page says so. */
   readonly omegaAsks: () => boolean;
 }
@@ -138,15 +125,6 @@ export function isPageOnTop(view: TeamView): boolean {
     !view.keysShown
   );
 }
-
-export const pageFor = (at: PageAt): JobView => ({ at, search: "" });
-/** The page that belongs to a row or a click: of a job, or of one of its agents. */
-export const pageAt = (page: JobPage | "everything"): PageAt =>
-  page === "everything"
-    ? { is: "everything" }
-    : "agent" in page && page.agent !== undefined
-      ? { is: "agent", of: page, id: page.agent }
-      : { is: "job", of: page };
 
 // ---- What a page is made of
 
@@ -312,12 +290,12 @@ const usdOf = ({ tokens }: TeamHelper): number | undefined =>
 function whatCell(agent: TeamHelper, around: Around, room: number): string {
   const forms = whatForms(agent, around);
   // An address or a command keeps its beginning; the question itself shows all of it.
-  return agentStateOf(agent) === "needs you" ? fit(forms[0] ?? "", room) : fitted(forms, room);
+  return stateIn(agent, around) === "needs you" ? fit(forms[0] ?? "", room) : fitted(forms, room);
 }
 
 function agentRow(agent: TeamHelper, around: Around, columns: Columns, inset = 0): Row {
   const { room, state, what, timeEnds, costEnds } = columns;
-  const is = agentStateOf(agent);
+  const is = stateIn(agent, around);
   const time = agentTime(agent, around.now);
   const usd = around.board?.planPays === true ? undefined : usdOf(agent);
   const end = timeEnds - Math.max(cells(time), TIME_CELLS) - 1;
@@ -343,7 +321,7 @@ function agentChoice(
   columns: Columns,
   inset = 0,
 ): Choice {
-  const asks = agentStateOf(agent) === "needs you";
+  const asks = stateIn(agent, around) === "needs you";
   return {
     key: agent.id,
     agent,
@@ -421,6 +399,17 @@ function bossOf({ team }: TeamHelper): TeamHelper | undefined {
 }
 
 const orders = new WeakMap<Job, readonly Placed[]>();
+const counted = new WeakMap<Job, ReadonlyMap<TeamHelper, AgentState>>();
+/** The states of all agents of `job` at the moment in which it was counted. */
+function statesOf(job: Job | undefined): ReadonlyMap<TeamHelper, AgentState> | undefined {
+  if (job === undefined) return undefined;
+  let states = counted.get(job);
+  if (states === undefined) {
+    states = new Map([...job.agents()].map((agent) => [agent, agentStateOf(agent)]));
+    counted.set(job, states);
+  }
+  return states;
+}
 /** Put in order once for each count of the job. */
 function placedOf(job: Job): readonly Placed[] {
   let placed = orders.get(job);
@@ -446,7 +435,7 @@ function agentItems(
   const is =
     (state: string) =>
     ({ agent }: Placed) =>
-      agentStateOf(agent) === state;
+      stateIn(agent, around) === state;
   const choice = ({ agent, inset }: Placed): Choice =>
     agentChoice(at, agent, around, columns, inset);
   const asking = placed
@@ -749,7 +738,12 @@ function swarmPage(paper: Paper, about: About & { readonly job: Job }): Content 
   const { screen, room, isAiry } = paper;
   const { job, board } = about;
   const { search } = screen.view.page;
-  const around: Around = { board, now: screen.now, model: screen.model };
+  const around: Around = {
+    board,
+    now: screen.now,
+    model: screen.model,
+    states: statesOf(job),
+  };
   const placed = placedOf(job);
   const acts = jobActs(paper, about);
   const width = widthSentence(job);
@@ -820,11 +814,16 @@ function largePage(
   rest: Pick<Content, "right" | "head" | "acts">,
 ): Content {
   const { screen, room, isAiry } = paper;
-  const around: Around = { board, now: screen.now, model: screen.model };
+  const around: Around = {
+    board,
+    now: screen.now,
+    model: screen.model,
+    states: statesOf(job),
+  };
   const page = job.open;
   const agents = placed.map(({ agent }) => agent);
   const inState = (state: string): TeamHelper[] =>
-    agents.filter((agent) => agentStateOf(agent) === state);
+    agents.filter((agent) => stateIn(agent, around) === state);
   const far = (part: (typeof parts)[number]): string => `of ${plainNumber(part.numbers.all)} done`;
   const doneCells = Math.max(...parts.map(({ numbers }) => cells(plainNumber(numbers.done))));
   const farCells = Math.max(...parts.map((part) => cells(far(part)))) + doneCells + 1;
@@ -924,7 +923,12 @@ function somePage(
 ): Content {
   const { screen, room, isAiry } = paper;
   const { search } = screen.view.page;
-  const around: Around = { board, now: screen.now, model: screen.model };
+  const around: Around = {
+    board,
+    now: screen.now,
+    model: screen.model,
+    states: statesOf(job),
+  };
   const [kind = "", ...more] = at.which.split(":");
   const name = more.join(":");
   let of: Iterable<TeamHelper> = [];
@@ -939,14 +943,20 @@ function somePage(
       of = boss === undefined ? [] : [...agentsBelow(boss)].reverse();
     } else
       of = [...job.agents()].filter(
-        (agent) => agentStateOf(agent) === kind && (name === "" || reasonOf(agent) === name),
+        (agent) => stateIn(agent, around) === kind && (name === "" || reasonOf(agent) === name),
       );
   }
   const placed = inOrder(of);
-  const numbers =
-    (kind === "part" && job !== undefined
-      ? partsOf(job)?.find((part) => part.name === name)?.numbers
-      : undefined) ?? numbersFor(placed.map(({ agent }) => agent));
+  const own = numbersFor(
+    placed.map(({ agent }) => agent),
+    around,
+  );
+  const whole =
+    kind === "part" && job !== undefined
+      ? (partsOf(job)?.find((part) => part.name === name)?.numbers.all ?? own.all)
+      : own.all;
+  const unnamed = Math.max(0, whole - own.all);
+  const numbers = { ...own, all: whole, waiting: own.waiting + unnamed };
   const head: readonly Laid[] =
     kind === "part" || kind === "below"
       ? [{ row: countPieces(numbers) }]
@@ -978,7 +988,7 @@ function somePage(
     columns: heads(columns),
     items:
       search === "" && (kind === "part" || kind === "below")
-        ? agentItems(page, list, Math.max(0, numbers.all - placed.length), space, around, columns)
+        ? agentItems(page, list, unnamed, space, around, columns)
         : list.length === 0 && search === ""
           ? [heading("Nobody is left here.")]
           : list.map(single),
@@ -995,6 +1005,7 @@ function stepCounts(job: Job): Row {
   const say = (many: number, text: string, tone: Tone, bold = false): Row =>
     many === 0 ? [] : [{ text, tone, ...(bold ? { bold: true } : {}) }];
   const asks = Math.max(numbers.needsYou, count("needs you"));
+  const working = numbers.working + (numbers.again ?? 0);
   const order = kind === "plan" ? /^\p{L}+ steps(,.*)$/u.exec(about)?.[1] : undefined;
   return joined([
     ...(order === undefined
@@ -1002,7 +1013,7 @@ function stepCounts(job: Job): Row {
       : [[{ text: `${countOf(steps.length, "step")}${order}`, tone: "soft" as const }]]),
     say(asks, `${plainNumber(asks)} ${asks === 1 ? "needs" : "need"} you`, "need", true),
     say(count("failed"), `${plainNumber(count("failed"))} failed`, "bad"),
-    say(numbers.working, `${countOf(numbers.working, AGENT)} working`, "text"),
+    say(working, `${countOf(working, AGENT)} working`, "text"),
     say(count("stopped"), `${plainNumber(count("stopped"))} stopped`, "soft"),
     [
       {
@@ -1278,8 +1289,8 @@ function agentPage(
 ): Content {
   const { screen, room, isAiry } = paper;
   const { now } = screen;
-  const around: Around = { board, now, model: screen.model };
-  const state = agentStateOf(agent);
+  const around: Around = { board, now, model: screen.model, states: statesOf(job) };
+  const state = stateIn(agent, around);
   const time = agentTime(agent, now);
   const usd = board?.planPays === true ? undefined : usdOf(agent);
   const below = [...agentsBelow(agent)];
@@ -1291,6 +1302,10 @@ function agentPage(
       for (const other of board.writers.get(file) ?? [])
         if (other !== agent) writers.add(`${other.name} changes ${file} too`);
   const facts: readonly Item[] = [
+    // Beside the chat it is called by its task: what kind of agent it is stands only here.
+    ...(agent.role === undefined || !isBackgroundTask(agent)
+      ? []
+      : [heading(`Kind of agent: ${agent.role}`)]),
     ...(agent.may === undefined || !isAiry ? [] : [heading(`It may ${agent.may}`)]),
     ...[...writers].slice(0, 2).map((text) => words([{ text }])),
     ...(board?.treeOnly === true

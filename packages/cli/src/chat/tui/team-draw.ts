@@ -3,8 +3,7 @@
  * of rows is that of the window less one, however many helpers and messages there are, and no row is wider than the window.
  */
 import { numbersOf, paceWords, whyFewer, wishWords } from "../swarm-numbers.js";
-import type { JobView } from "./job-page.js";
-import { wayRow, type Way } from "./job-page-parts.js";
+import { wayRow, type JobView, type Way } from "./job-view.js";
 import { insideMargins, isLowWindow, pageColumns } from "./page.js";
 import { plainOutput } from "./step-words.js";
 import {

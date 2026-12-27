@@ -1759,7 +1759,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // The team of a message: who works for whom, what each one does and what they say (/team, use-team-board.ts).
   const teamMessagesRef = useRef(state.messages);
   teamMessagesRef.current = state.messages;
-  const rowsNow = useRef<(() => JobsNow) | undefined>(undefined);
+  const rowsNow = useRef<TeamBoardSeams["jobs"]>(undefined);
   const team = useTeamBoard({
     get jobs() { return rowsNow.current; }, openTask: (id) => { openJob({ task: id }); },
     chat: () => draftSessionId,
@@ -3422,7 +3422,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     boards: team.boards, heard: team.heard, gone: team.gone, tray: liveActivity.tray, chat: draftSessionId, messages: state.messages, draft: composerDraft, columns: cols, rows, isOwnScreen: fullscreen, motion: motionLevel,
     isCovered: approvalShown || slashQuestion !== undefined || (overlayActive && !pageInPlace), board: pageInPlace ? team.board : undefined, isRead: accessProfileIsOn({ motion: motionLevel, theme: themeName, skin: skinName }),
   });
-  rowsNow.current = agentRows.below.current;
+  rowsNow.current = agentRows.below;
   /** The question of Omega is drawn, where the message box was. */
   const cardIsDrawn = approvalShown && activeApproval !== undefined && keyQuestion.question === undefined;
   /** The messages that wait keep one row then, below it. */
@@ -9014,7 +9014,7 @@ import { useCommandsLook } from "./places-look.js";
 import { savedChatLine } from "../chat-to-copy.js";
 // The team board, last for the same reason.
 import { TeamBoard, TeamChatLine } from "./components/TeamBoard.js";
-import { teamLogPlaceOf, teamRequest, useCardAfterBoard, useQuietEsc, useTeamBoard, useTeamCards, whoAsks } from "./use-team-board.js";
+import { teamLogPlaceOf, teamRequest, useCardAfterBoard, useQuietEsc, useTeamBoard, useTeamCards, whoAsks, type TeamBoardSeams } from "./use-team-board.js";
 import { useChatScreen, useOwnScreen } from "./use-own-screen.js";
 // The question before a key in a message is sent, last for the same reason.
 import { isAskedAbout } from "../key-question.js";
@@ -9032,4 +9032,3 @@ import { wayWithoutKey } from "../ways-without-key.js";
 import { enterScreen, groundBackAfterCrash, leaveScreen } from "./own-ground.js";
 import { useOwnGround } from "./use-own-ground.js";
 import { GO_ON } from "../trouble.js";
-import type { JobsNow } from "./agent-groups.js";

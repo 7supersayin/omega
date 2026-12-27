@@ -1,0 +1,86 @@
+/**
+ * Where a person is on the pages of the jobs, and the way that stands at the top of each. Small and apart from the pages themselves
+ * (`job-page.ts`), which are loaded when the first agent begins: the chat begins without them.
+ */
+import type { JobPage } from "./agent-groups.js";
+import { cells, fit, type Piece, type Row } from "./team-cells.js";
+import type { TeamParty } from "./team-feed.js";
+
+/** Which page it is. `some`: those of a job that belong together, like one part of a large swarm or all that failed for one reason. */
+export type PageAt =
+  | { readonly is: "everything" }
+  | { readonly is: "job"; readonly of: JobPage }
+  | { readonly is: "some"; readonly of: JobPage; readonly which: string }
+  | { readonly is: "agent"; readonly of: JobPage; readonly id: TeamParty }
+  | { readonly is: "step"; readonly of: JobPage; readonly id: string };
+
+/** Where the person is, and behind it the way back: each page keeps the row that was marked on it. */
+export interface JobView {
+  readonly at: PageAt;
+  /** The key of the marked row; without it the one that matters most is marked. */
+  readonly marked?: string;
+  readonly search: string;
+  readonly back?: JobView;
+}
+
+export const pageFor = (at: PageAt): JobView => ({ at, search: "" });
+/** The page that belongs to a row or a click: of a job, or of one of its agents. */
+export const pageAt = (page: JobPage | "everything"): PageAt =>
+  page === "everything"
+    ? { is: "everything" }
+    : "agent" in page && page.agent !== undefined
+      ? { is: "agent", of: page, id: page.agent }
+      : { is: "job", of: page };
+
+/** The names from the chat to this page as one row, and on which columns each of them stands: a click on one leads there. */
+export interface Way {
+  readonly row: Row;
+  readonly spans: readonly (readonly [from: number, to: number] | undefined)[];
+}
+
+const LEADS_TO = " › ";
+/** `Chat › checkout › tax`, and at the right edge `right`. Where that has no room the names in the middle go first, never the last one. */
+export function wayRow(names: readonly string[], right: string, room: number): Way {
+  const last = names.length - 1;
+  const wide = (hidden: number): number =>
+    names.reduce(
+      (sum, name, index) =>
+        index > 0 && index <= hidden && index < last
+          ? sum
+          : sum + cells(name) + (index === 0 ? 0 : cells(LEADS_TO)),
+      hidden > 0 && last > 1 ? cells(LEADS_TO) + 1 : 0,
+    );
+  const said = [right, right.split(" · ")[0]!, ""].find(
+    (text) => cells(names[last]!) + (text === "" ? 0 : cells(text) + 2) <= room,
+  );
+  const end = said ?? "";
+  const space = room - (end === "" ? 0 : cells(end) + 2);
+  let hidden = 0;
+  while (hidden < last - 1 && wide(hidden) > space) hidden += 1;
+  const row: Piece[] = [];
+  const spans: (readonly [number, number] | undefined)[] = [];
+  let at = 0;
+  const add = (piece: Piece): void => {
+    row.push(piece);
+    at += cells(piece.text);
+  };
+  const isAlone = wide(hidden) > space;
+  names.forEach((name, index) => {
+    const isLast = index === last;
+    if (!isLast && (isAlone || (index > 0 && index <= hidden))) {
+      spans.push(undefined);
+      if (!isAlone && index === 1) add({ text: `${LEADS_TO}…`, tone: "soft" });
+      return;
+    }
+    if (at > 0) add({ text: LEADS_TO, tone: "soft" });
+    const text = isLast ? fit(name, space - at) : name;
+    spans.push([at, at + cells(text)]);
+    add(isLast ? { text, bold: true } : { text, tone: "soft" });
+  });
+  if (end !== "")
+    row.push(
+      { text: " ".repeat(Math.max(1, room - at - cells(end))) },
+      { text: end, tone: "soft" },
+    );
+  return { row, spans };
+}
