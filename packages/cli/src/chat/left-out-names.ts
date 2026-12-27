@@ -14,8 +14,8 @@ import {
 /** So many names of a folder are looked at, and so many files are named. */
 const MOST_NAMES = 5_000;
 const MOST_NAMED = 3;
-/** Folders in which nobody looks for a file of their own. `.git` and `.omega` are left out of every search. */
-const NOT_NAMED = /^(?:\.git|\.omega|node_modules)$/u;
+/** Folders in which nobody looks for a file of their own. `.git` and what Omega writes are left out of every search. */
+const NOT_NAMED = /^(?:\.git|\.omega|\.tool-output|node_modules)$/u;
 
 export class LeftOutNames {
   private readonly found = new Set<string>();

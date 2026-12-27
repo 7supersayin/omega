@@ -136,6 +136,8 @@ const SECRET_FOLDERS = [
   ".docker",
   ".config",
   ".terraform.d",
+  // Long outputs that Omega stored: a search that reads them finds every search before it.
+  ".tool-output",
 ];
 /** `.env.example` and its like are written to be read: everybody commits them. */
 const TEMPLATES = ["example", "sample", "template", "dist"];
@@ -860,14 +862,17 @@ function lookOfSearch(
   if (!hasPattern && !listsFiles) return not(`${name} has nothing to search for`);
   if (files === 0 && !afterPipe && !wholeFolders) return not(`${name} would wait for input`);
   if (wholeFolders) {
+    // `--exclude-dir` also passes over a folder that the line names, and Omega names this one when it says where a long output stands.
+    const isMeant = rest.some(({ text }) => regExpTest(/(?:^|\/)\.tool-output(?:\/|$)/u, text));
+    const folders = SECRET_FOLDERS.filter((one) => one !== ".tool-output" || !isMeant);
     const leftOut =
       name === "rg"
-        ? [...SECRET_FILES, ...SECRET_FOLDERS].map((one) => `-g '!${asPattern(one)}'`)
+        ? [...SECRET_FILES, ...folders].map((one) => `-g '!${asPattern(one)}'`)
         : [
             ...[...ENV_FILES, ...SECRET_FILES.filter((one) => one !== ".env*")].map(
               (one) => `'--exclude=${asPattern(one)}'`,
             ),
-            ...SECRET_FOLDERS.map((one) => `'--exclude-dir=${asPattern(one)}'`),
+            ...folders.map((one) => `'--exclude-dir=${asPattern(one)}'`),
           ];
     changes.push({ start: optionsEnd, end: optionsEnd, text: ` ${leftOut.join(" ")}` });
     if (exists(path.join(folder.root, "secrets")))
