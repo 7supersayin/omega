@@ -5,7 +5,7 @@
  * line can be allowed for the chat. Every question here has to be worth it: only a name that begins with the word counts, and
  * what stands behind a program of the person's own (`node cli.js release`) never does.
  */
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { commandsWrittenIn } from "@omega/core";
 import { regExpExec, regExpReplace, regExpTest } from "../own-fields.js";
@@ -230,31 +230,47 @@ const KNOWS: readonly (readonly [option: RegExp, text: RegExp])[] = [
 ];
 const LARGEST_READ = 200_000;
 
+/** `npm run deploy -- --dry-run`, `yarn deploy --dry-run`: the script of this folder gets what stands behind its name. */
+const HANDS_ON =
+  /^\s*(?:npm\s+run(?:-script)?\s+(\S+)\s+--|(?:pnpm|yarn|bun)\s+(?:run\s+)?(\S+))\s/u;
+
+/** Whether the text of a file is seen to say it. A pipe or a device says that it is empty, and never ends. */
+function speaksOf(file: string, said: RegExp): boolean {
+  try {
+    const state = statSync(file);
+    return (
+      state.isFile() && state.size <= LARGEST_READ && regExpTest(said, readFileSync(file, "utf8"))
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * `./deploy.sh --dry-run` puts nothing out when the script knows that option, and that is only so where its text is seen to say
- * it: every other script would run for real. `npm run deploy -- --dry-run` hands it to the last command of the script.
+ * it: every other script would run for real. It has to be sure which file gets the option: a script of package.json is one
+ * command, nothing names another folder, and each file that can be meant says it.
  */
-function onlyLooks({ names, words }: Started, line: string, cwd: string): boolean {
+function onlyLooks({ names, words }: Started, command: string, line: string, cwd: string): boolean {
   const option = words.find((word) => regExpTest(LOOKS, word));
   const said = KNOWS.find(([one]) => option !== undefined && regExpTest(one, option))?.[1];
-  if (said === undefined) return false;
-  const last =
-    names[0]?.isFile === true
-      ? names[0]
-      : startedBy(commandsOfScripts(line, cwd).at(-1) ?? "")?.names[0];
-  if (last?.isFile !== true || regExpTest(/^[\\/]{2}/u, last.word)) return false;
-  return [cwd, ...foldersOfLine(line, cwd)].some((folder) => {
-    const file = path.resolve(folder, last.word);
-    try {
-      const state = statSync(file);
-      // A pipe or a device says that it is empty, and never ends.
-      return (
-        state.isFile() && state.size <= LARGEST_READ && regExpTest(said, readFileSync(file, "utf8"))
-      );
-    } catch {
-      return false; // it does not lie there
-    }
-  });
+  const [name] = names;
+  if (said === undefined || name === undefined) return false;
+  if (command.split(/\s+/u).some((word) => regExpTest(TAKES_NEXT, word.split("=")[0] ?? "")))
+    return false;
+  let file: Name | undefined = name;
+  if (!name.isFile) {
+    const handed = regExpExec(HANDS_ON, command);
+    const started = commandsOfScripts(line, cwd);
+    if ((handed?.[1] ?? handed?.[2]) !== name.word || started.length !== 1) return false;
+    file = startedBy(started[0] ?? "")?.names[0];
+  }
+  if (file?.isFile !== true || regExpTest(/^[\\/]{2}/u, file.word)) return false;
+  const { word } = file;
+  const meant = [cwd, ...foldersOfLine(line, cwd)]
+    .map((folder) => path.resolve(folder, word))
+    .filter((one) => existsSync(one));
+  return meant.length > 0 && meant.every((one) => speaksOf(one, said));
 }
 
 /** The word that the name of a script in this line begins with, when that says that it puts something out. */
@@ -263,7 +279,7 @@ export function wordThatGoesOut(line: string, cwd: string): string | undefined {
     const started = startedBy(command);
     if (started === undefined) continue;
     const found = started.names.map(saidByName).find((word) => word !== undefined);
-    if (found !== undefined && !onlyLooks(started, line, cwd)) return found;
+    if (found !== undefined && !onlyLooks(started, command, line, cwd)) return found;
   }
   return undefined;
 }

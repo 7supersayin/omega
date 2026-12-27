@@ -292,6 +292,23 @@ describe("in a trusted folder, where commands are held", () => {
       expect(wordThatGoesOut(line, root), line).toBeUndefined();
   });
 
+  it("a dry run counts only where it is sure which file gets the option", () => {
+    writeFileSync(path.join(root, "release-all.sh"), "[ $1 = --dry-run ] && exit\n");
+    writeFileSync(path.join(root, "shop/release-all.sh"), "echo work\n");
+    expect(wordThatGoesOut("./release-all.sh --dry-run", root)).toBeUndefined();
+    expect(wordThatGoesOut("yarn publish:careful --dry-run", root)).toBeUndefined();
+    for (const line of [
+      "cd shop && ./release-all.sh --dry-run",
+      "npm run deploy -- --dry-run && npm run publish:careful",
+      "npm run publish:careful --dry-run",
+      "npm --prefix shop run publish:careful -- --dry-run",
+      "npm run publish:careful --prefix=shop -- --dry-run",
+      "yarn workspace web publish:careful --dry-run",
+      "pnpm -r run publish:careful --dry-run",
+    ])
+      expect(wordThatGoesOut(line, root), line).toBeDefined();
+  });
+
   it.skipIf(process.platform === "win32")(
     "what is no plain file is not read for its options",
     () => {
