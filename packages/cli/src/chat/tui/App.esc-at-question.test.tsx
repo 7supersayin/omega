@@ -77,6 +77,8 @@ const COURSES = {
   "End, Enter": [`${ESC}${ESC}[F\r`],
   "PageDown, Enter": [`${ESC}${ESC}[6~\r`],
   "1, Enter": [`${ESC}1\r`],
+  "a turn of the wheel": [`${ESC}${ESC}[<64;5;7M`],
+  "a turn of the wheel, cut": [`${ESC}${ESC}[<64;5`, ";7M"],
   y: [`${ESC}y`],
   "Down, Enter, in three reads": [ESC, DOWN, "\r"],
   "Down, Enter, cut in the arrow": [`${ESC}${ESC}[`, "B\r"],

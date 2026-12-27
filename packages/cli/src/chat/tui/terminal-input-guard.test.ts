@@ -187,6 +187,21 @@ describe("createTerminalInputGuard", () => {
     expect(onArmed).toHaveBeenCalledTimes(2);
   });
 
+  it("an Esc that was read together with a turn of the wheel is one Esc, and the wheel turns once", () => {
+    const report = `${ESC}[<64;5;7M`;
+    for (const reads of [[`${ESC}${report}`], [report, `${ESC}${report.slice(0, 6)}`, report.slice(6)], [report, `${ESC}${ESC}[`, report.slice(2)]]) {
+      const emitter = new EventEmitter();
+      const keys: string[] = [];
+      const turns: string[] = [];
+      emitter.on("input", (value: string) => { keys.push(value); });
+      const guard = createTerminalInputGuard({ exitWindowMs: 1_500, onExit: vi.fn(), onMouse: (event) => { turns.push(event); return true; } });
+      installTerminalInputGuard(emitter, guard, () => {});
+      for (const read of reads) emitter.emit("input", read);
+      expect(keys).toEqual([ESC]);
+      expect(turns).toEqual(reads.length === 1 ? [report] : [report, report]);
+    }
+  });
+
   it("offers mouse reports to onMouse; a consumed report reaches no handler, an unclaimed one passes", () => {
     const seen: string[] = [];
     let claim = true;
