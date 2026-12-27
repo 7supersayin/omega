@@ -32,6 +32,8 @@ export interface ChatActivityIndicatorInput {
   readonly now?: () => number;
   /** Read at each paint: a label to show in place of `label` while it answers one. */
   readonly labelNow?: () => string | undefined;
+  /** Platform override for terminal-reflow detection (defaults to `process.platform`). */
+  readonly platform?: NodeJS.Platform;
 }
 
 export interface ChatActivityIndicator {
@@ -113,6 +115,7 @@ export function terminalWrapsOnNarrow(
   platform: NodeJS.Platform = process.platform,
 ): boolean {
   if (platform === "win32") return false;
+  if (env.STY && !env.TMUX) return false;
   return (
     env.TMUX !== undefined ||
     env.VTE_VERSION !== undefined ||
@@ -159,7 +162,7 @@ export function createChatActivityIndicator(input: ChatActivityIndicatorInput): 
       columns === undefined ||
       columns <= 0 ||
       renderedCells <= columns ||
-      !terminalWrapsOnNarrow(input.io.env)
+      !terminalWrapsOnNarrow(input.io.env, input.platform)
     ) {
       return "";
     }

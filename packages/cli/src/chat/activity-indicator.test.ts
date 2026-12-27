@@ -296,6 +296,7 @@ describe("chat activity indicator", () => {
     };
     const indicator = createChatActivityIndicator({
       io: { stdout, env: { TERM_PROGRAM: "iTerm.app" } },
+      platform: "darwin",
       enabled: true,
       label: "Opus 5.6 is thinking · last sign 10s ago",
       hint: "Ctrl-C stops · waiting for first token",
@@ -331,6 +332,7 @@ describe("chat activity indicator", () => {
     };
     const plain = createChatActivityIndicator({
       io: { stdout: plainOut, env: { TERM: "xterm" } },
+      platform: "linux",
       enabled: true,
       label: "Opus 5.6 is thinking · last sign 10s ago",
       hint: "Ctrl-C stops",
@@ -342,9 +344,34 @@ describe("chat activity indicator", () => {
     plain.stop();
     expect(plainChunks.join("")).not.toContain("\u001b[1A");
 
+    const winChunks: string[] = [];
+    const winOut = {
+      columns: 100,
+      rows: 24,
+      write(value: string): boolean {
+        winChunks.push(value);
+        return true;
+      },
+    };
+    const winInd = createChatActivityIndicator({
+      io: { stdout: winOut, env: { TERM_PROGRAM: "iTerm.app" } },
+      platform: "win32",
+      enabled: true,
+      label: "Opus 5.6 is thinking · last sign 10s ago",
+      hint: "Ctrl-C stops",
+      intervalMs: 60_000,
+      now: () => 0,
+    });
+    winInd.start();
+    winOut.columns = 40;
+    winInd.stop();
+    expect(winChunks.join("")).not.toContain("\u001b[1A");
+
     expect(terminalWrapsOnNarrow({ TERM_PROGRAM: "Ghostty" }, "darwin")).toBe(true);
     expect(terminalWrapsOnNarrow({ TERM: "xterm-kitty" }, "linux")).toBe(true);
     expect(terminalWrapsOnNarrow({ TERM_PROGRAM: "iTerm.app" }, "win32")).toBe(false);
     expect(terminalWrapsOnNarrow({ TERM: "xterm" }, "linux")).toBe(false);
+    expect(terminalWrapsOnNarrow({ STY: "1234.pts-0.host", TERM_PROGRAM: "iTerm.app" }, "darwin")).toBe(false);
+    expect(terminalWrapsOnNarrow({ STY: "1234.pts-0.host", TMUX: "/tmp/t,1,0" }, "linux")).toBe(true);
   });
 });

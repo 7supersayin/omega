@@ -426,6 +426,8 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
   // In another width the same rows hold other words.
   const markedLayout = useRef(`${columns}:${layoutKey}`);
   if (markedLayout.current !== `${columns}:${layoutKey}`) { markedLayout.current = `${columns}:${layoutKey}`; selection.clear(); wasLaidOutAnew.current = true; }
+  const barLayout = useRef(`${columns}:${windowHeight}:${layoutKey}`);
+  if (barLayout.current !== `${columns}:${windowHeight}:${layoutKey}`) { barLayout.current = `${columns}:${windowHeight}:${layoutKey}`; rows.clear(); }
 
   // At the end of the chat a place that was found is held there again: what is written now would push it out.
   const findPlaced = (): void => {

@@ -67,16 +67,6 @@ export class ChatRows {
       return go !== undefined;
     }
     if (this.held !== undefined) {
-      const current = this.rows.bar?.();
-      if (
-        current !== undefined &&
-        (current.column !== this.held.bar.column ||
-          current.top !== this.held.bar.top ||
-          current.rows !== this.held.bar.rows)
-      ) {
-        this.held = undefined;
-        return true;
-      }
       if (kind === "drag") this.carry(row);
       else this.held = undefined;
       return true;
