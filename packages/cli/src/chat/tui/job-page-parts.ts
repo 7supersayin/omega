@@ -7,6 +7,7 @@ import { agentStateOf, jobKindWords, shortName, stepNow } from "./agent-groups.j
 import type { AgentState, Job, JobNumbers, JobPart } from "./agent-groups.js";
 import { cells, fit, type Piece, type Row, type Tone } from "./team-cells.js";
 import { frameSigns } from "../cell-width.js";
+import { modelSaid } from "../model-name.js";
 import { othersIn, workParts } from "./team-list.js";
 import {
   endsIn,
@@ -74,7 +75,8 @@ export function silenceOf(agent: TeamHelper, { now, model }: Around): string | u
   if (asks !== undefined) {
     const ms = now - asks.at;
     if (ms < SILENT_AFTER_MS) return undefined;
-    const who = agent.model ?? model ?? "the model";
+    const name = agent.model ?? model;
+    const who = name === undefined ? "the model" : modelSaid(name);
     return `${asks.is === "sent" ? "No answer from" : "No further word from"} ${who} for ${teamClock(ms)}`;
   }
   if (whole !== undefined) return "Omega checks its result";

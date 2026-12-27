@@ -586,6 +586,8 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
     const dumpedWireEnvelope = isOmegaWireEnvelope(rawOutput);
     const body = asDiff || statusBoard.length > 0
       ? { text: verboseCard ? rawReceipt : rawOutput, condensed: false }
+      // What Omega's own tools are for is written for the model.
+      : message.tool.name === "tool_search" && !failed ? { text: message.tool.summary ?? "", condensed: false }
       : dumpedWireEnvelope
         ? toolCardBody(rawOutput, message.tool.summary)
         : controllerPresented

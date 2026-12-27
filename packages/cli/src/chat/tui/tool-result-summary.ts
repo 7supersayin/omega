@@ -199,7 +199,8 @@ export function summarizeToolResult(name: string, content: unknown, ok = true): 
     // An object with no obvious count: prefer a short human field over JSON.
     // What came of agents is said in the same numbers everywhere.
     const told = (content.agents as { readonly tellThePerson?: unknown } | null | undefined)?.tellThePerson;
-    const msg = typeof told === "string" ? told : typeof content.message === "string" ? content.message : typeof content.summary === "string" ? content.summary : typeof content.status === "string" ? content.status : undefined;
+    const begun = content.started === true && typeof content.agents === "number" ? `${count(content.agents, "agent")} ${content.agents === 1 ? "has" : "have"} begun` : undefined;
+    const msg = begun !== undefined ? begun : typeof told === "string" ? told : typeof content.message === "string" ? content.message : typeof content.summary === "string" ? content.summary : typeof content.status === "string" ? content.status : undefined;
     if (msg !== undefined) return firstLine(msg, 60);
     return content.ok === false ? "failed" : "done"; // never the raw object
   }
