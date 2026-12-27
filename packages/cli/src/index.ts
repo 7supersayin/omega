@@ -21,7 +21,7 @@ import "./programs-from-path.js"; import "./quiet-sqlite-warning.js";
 import "./startup-progress.js";
 import { installBrokenPipeHandlers, isReaderGone } from "./broken-pipe.js";
 import { paintStartupProgress, shouldShowStartupProgress, stopStartupProgress } from "./startup-progress.js"; import { asChat } from "./typed-command.js"; import { markSession } from "./session-marker.js";
-import { readFileSync, realpathSync } from "node:fs"; import { isBuiltin } from "node:module";
+import { readFileSync, realpathSync } from "node:fs"; import { formatNodeTooOldError } from "./index-node-floor.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 const IS_MAIN = isMainModule(); /* asked once: each answer looks at every folder above twice */ if (IS_MAIN) markSession(realpathSync(process.argv[1]!)); /* before the title hides the path */ if (IS_MAIN) process.argv.splice(2, process.argv.length, ...(asChat(process.argv.slice(2)) ?? process.argv.slice(2))); if (IS_MAIN && !process.title.startsWith("omega /")) process.title = "omega"; // ps and terminal tabs read omega, not node (a host importing this keeps its name; so does a launcher that named its folder); from here on `omega` alone at a terminal is `omega chat`, and the flags of the chat need no `chat`
@@ -267,10 +267,7 @@ declare const __OMEGA_NODE_TOO_OLD__: string | undefined;
  * the version first. Nothing is refused before: help, `doctor` and other commands that need no store work on such a Node, too.
  */
 function nodeTooOld(error: unknown): string | undefined {
-  if (typeof __OMEGA_NODE_TOO_OLD__ !== "string" || isBuiltin("node:sqlite")) return undefined;
-  // Older ones lack more, and a module that asks for it does not load. A file of the person with broken JSON is a SyntaxError, too.
-  const isItsFault = error instanceof Error && /node:sqlite|does not provide an export named|Invalid flags supplied to RegExp/u.test(error.message);
-  return isItsFault ? __OMEGA_NODE_TOO_OLD__.replace("{version}", process.version) : undefined;
+  return formatNodeTooOldError(error, typeof __OMEGA_NODE_TOO_OLD__ === "string" ? { template: __OMEGA_NODE_TOO_OLD__ } : undefined);
 }
 
 function endWithoutLoading(error: unknown): never {
