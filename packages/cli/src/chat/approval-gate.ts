@@ -54,7 +54,7 @@ import { ORCHESTRATION_RUN_NOT_FOUND, ORCHESTRATION_RUN_NOT_FOUND_NEXT_STEP, orc
 import { CHAT_SUBAGENTS, type ChatSubAgentDescriptor } from "./subagents.js";
 import { DELETE_CAN_BE_UNDONE, DELETE_IS_FINAL, describeApprovalFactor } from "./approval-risk-gloss.js"; import { deleteOfFolder, isFolder } from "./folder-to-delete.js";
 import { writeTargetInsideWorkspace } from "./approval-write-scope.js"; import { placeElsewhere, programElsewhere } from "./other-computer.js"; import { approvalToolSource, approvalToolSourceLabel, toolHintsCount, vouchedReadOnly } from "./approval-tool-source.js"; import { ownField, regExpExec, regExpTest } from "../own-fields.js";
-import { approvalDeclineMetadata, approvalDeclineReason, ORCHESTRATION_SCRIPT_DENIED_NEXT_STEP, sandboxPolicyRefusalReason, SCRIPT_STARTED_NAME } from "./approval-decline-copy.js"; import { goesThroughClosed, refusalWords } from "./refusal-words.js"; import { commandsAreApart, endingOthersRefusal, filesToOpen, outsideWriteRefusal, protectedFileRefusal, placesNotRead, temporaryFilesRefusal, wordsForStartOutside } from "./refused-anyway.js"; import { errorOfTheCall } from "./call-error.js";
+import { approvalDeclineMetadata, approvalDeclineReason, ORCHESTRATION_SCRIPT_DENIED_NEXT_STEP, sandboxPolicyRefusalReason, SCRIPT_STARTED_NAME } from "./approval-decline-copy.js"; import { goesOnFrom } from "./goes-on.js"; import { goesThroughClosed, refusalWords } from "./refusal-words.js"; import { commandsAreApart, endingOthersRefusal, filesToOpen, outsideWriteRefusal, protectedFileRefusal, placesNotRead, temporaryFilesRefusal, wordsForStartOutside } from "./refused-anyway.js"; import { errorOfTheCall } from "./call-error.js";
 import { declineElicitation, cancelElicitation, type ElicitationRequest, type ElicitationResult } from "./elicitation.js";
 import { browserAutonomyAutoApproveReason } from "./browser-approval-posture.js";
 import { askedOnlyForStartedNames, chatShellConfined, chatShellUnconfined, describedOnce, rateLineWhereItRuns } from "./shell-confinement-posture.js";
@@ -909,7 +909,7 @@ function makeChatApproveToolBase(
     // not borrow the diff card (whose preview would misdescribe it) or the `/mode auto-edit` skip (it writes
     // outside Omega's sandbox). Built-in edit tools carry Omega's built-in identity; anything else falls through
     // to the generic tool gate, which rates a *_write / edit_* name destructive and always asks.
-    const ownFileTool = builtIn === "file_write" || builtIn === "edit_file";
+    const ownFileTool = builtIn === "file_write" || builtIn === "edit_file"; /** A file that starts something later is asked about at every level but full access. */ const startsLater = ownFileTool && mode === "auto-edit" && personAnswers(io, isTty) && goesOnFrom(sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), stringField(request.arguments, "path")) !== undefined;
     // "2" on an earlier card of an edit, a new file or a rename: it covers this one in the folders that card named.
     const editOffer = HELD.edits && !forcedAskByPolicy && (ownFileTool || isOwnFileMove(request)) && lane === undefined && personAnswers(io, isTty) && trustAllowsAutoApprovals?.refused?.() !== true
       ? answerToEditRequest(request, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), chatToolApprovals, trustAllowsAutoApprovals?.() === true, ((held) => !chatShellConfined(held) && !chatShellUnconfined(held))(describedOnce(sandbox)), undoKeeps) : undefined;
@@ -918,7 +918,7 @@ function makeChatApproveToolBase(
     if (ownFileTool && builtIn === "file_write") {
       // auto-edit mode auto-approves the write (the sandbox anti-leak still governs WHERE it can write).
       // Otherwise the normal diff-review/confirm path runs.
-      return mode === "auto-edit" && !forcedAskByPolicy
+      return mode === "auto-edit" && !forcedAskByPolicy && !startsLater
         ? { approved: true, reason: "auto-edit mode: in-workspace file edit auto-approved.", reviewerId: CHAT_CONFIRM_REVIEWER }
         : editCovered ? editApproved : askAboutNewFiles(request, !HELD.newFiles || editOffer === undefined || forcedAskByPolicy || isUnderRule() ? undefined : {
           ...editsWhere(sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io) ?? "", chatToolApprovals, trustAllowsAutoApprovals?.() === true, !chatShellConfined(sandbox) && !chatShellUnconfined(sandbox), undoKeeps), level: mode,
@@ -931,7 +931,7 @@ function makeChatApproveToolBase(
     // F4 — `edit_file` is a file edit like `file_write`: auto-edit mode runs it (the posture promises
     // "file edits auto-approved; delete & shell still ask"), otherwise the card shows the diff.
     if (ownFileTool && builtIn === "edit_file") {
-      return mode === "auto-edit" && !forcedAskByPolicy
+      return mode === "auto-edit" && !forcedAskByPolicy && !startsLater
         ? { approved: true, reason: "auto-edit mode: in-workspace file edit auto-approved.", reviewerId: CHAT_CONFIRM_REVIEWER }
         : editCovered ? editApproved : askAboutTheFileAsItIs(fileQuestion(builtIn), editOffer, (offer) => askedByRule(ruleSays, () => approveFileEdit(request, io, isTty, sandbox, offer)));
     }

@@ -46,6 +46,7 @@ import {
   type PlainWord,
 } from "./plain-command-line.js";
 import { farAct } from "./far-acts.js";
+import { goesOnFile } from "./goes-on.js";
 import { curlHere, isYesToThisComputer } from "./curl-here.js";
 import { readGit } from "./git-reads.js";
 import { whatWordsSend } from "./script-text.js";
@@ -547,6 +548,7 @@ export function objectionToEdit(folder: OpenFolder, target: string): string | un
   const place = placeIn(folder.root, target);
   if (place === undefined) return `this is outside ${nameOfFolder(folder, folder.root)}`;
   return (
+    goesOnFile(target) ??
     objectionToName(folder, place) ??
     (isStartedFrom(folder, target) ? "programs are started from this folder" : undefined)
   );

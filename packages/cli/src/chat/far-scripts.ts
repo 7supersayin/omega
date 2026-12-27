@@ -10,6 +10,7 @@ import { commandsWrittenIn, lookupSpelling, namesShare } from "@omega/core";
 import { foldersOfLine, placeElsewhere, programElsewhere } from "./other-computer.js";
 import { regExpExec, regExpReplace, regExpTest } from "../own-fields.js";
 import { farActOfScript, programOf, UNREAD, withoutQuotes } from "./far-acts.js";
+import { goesOnInText } from "./goes-on.js";
 
 interface Script {
   readonly text: string;
@@ -78,7 +79,8 @@ function farActIn(line: string, cwd: string): string | undefined {
   const scripts: Script[] = [{ text: line, dir: cwd }];
   const seen = new Set<string>();
   const brought = regExpTest(STARTS_PACKAGE, line) ? packageElsewhere(scripts[0]!) : undefined;
-  if (brought !== undefined) return brought;
+  const written = brought ?? goesOnInText(line, cwd);
+  if (written !== undefined) return written;
   for (const script of scripts) {
     for (const next of startedBy(script)) {
       const key = `${next.dir}\0${next.text}`;
@@ -87,7 +89,9 @@ function farActIn(line: string, cwd: string): string | undefined {
       if (scripts.length > MOST_SCRIPTS || size > LARGEST_IN_ALL) return UNREAD;
       seen.add(key);
       const found =
-        next.unread === true ? UNREAD : (farActOfScript(next.text) ?? elsewhereIn(next));
+        next.unread === true
+          ? UNREAD
+          : (farActOfScript(next.text) ?? goesOnInText(next.text, next.dir) ?? elsewhereIn(next));
       if (found !== undefined) return found;
       scripts.push(next);
     }

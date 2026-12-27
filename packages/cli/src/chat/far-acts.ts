@@ -1,15 +1,16 @@
 /**
- * A closed list of commands that publish something, change another computer or delete data outside the project, where nothing
- * here can take it back. A chat asks a person before each of them, every time, also where a fence holds commands: a fence
+ * A closed list of commands that publish something, change another computer, delete data outside the project or start something that
+ * goes on after Omega is closed, where nothing here can take it back. A chat asks a person before each of them, every time, also where a fence holds commands: a fence
  * keeps the files of this computer, not what is sent. The scripts that a line starts are read in far-scripts.ts.
  */
 import { commandsWrittenIn, type CommandsForRules } from "@omega/core";
 import { ownField, regExpExec, regExpReplace, regExpTest } from "../own-fields.js";
+import { GOES_ON, goesOnInText, namesGoesOnFile } from "./goes-on.js";
 
 /** The factor of a card that is there because of this list alone. */
 export const FAR_ACT_FACTOR = "far_act";
 
-type Act = "publishes" | "deletes" | "changes" | "wipes" | "ends" | "sends" | "data";
+type Act = "publishes" | "deletes" | "changes" | "wipes" | "ends" | "sends" | "data" | "stays";
 
 interface FarCommand {
   readonly program: string;
@@ -233,6 +234,46 @@ const LIST: readonly FarCommand[] = [
   },
   { program: "dropdb|dropuser", words: "", act: "wipes" },
   { program: "crontab", words: "", needs: /(?:^| )-r(?: |$)/u, act: "wipes" },
+  // They start something later or at each login, by the computer and not by the chat. A look at the list is none of it.
+  {
+    program: "crontab|fcrontab",
+    words: "",
+    needs: /^(?!(?:.* )?(?:-l|-V|-h|--version|--help)(?: |$))/u,
+    act: "stays",
+  },
+  {
+    program: "at|batch",
+    common: true,
+    words: "",
+    needs: /^(?!(?:.* )?-[a-zA-Z]*[lrdcV](?: |$))/u,
+    act: "stays",
+  },
+  {
+    program: "systemd-run",
+    words: "",
+    needs:
+      /^(?:(?=.*(?:^| )--(?:on-|timer-property))|(?!(?:.* )?(?:--scope|--wait|--pty|--pipe|-[a-zA-Z]*[tP]|--version|--help)(?: |$)))/u,
+    act: "stays",
+  },
+  { program: "systemctl", words: "enable|reenable|link|preset|add-wants", act: "stays" },
+  { program: "loginctl", words: "enable-linger", act: "stays" },
+  { program: "launchctl", words: "load|bootstrap|submit|enable", act: "stays" },
+  { program: "brew", words: "services start", act: "stays" },
+  { program: "pm2", words: "startup", act: "stays" },
+  {
+    program: "update-rc.d|chkconfig|rc-update",
+    words: "",
+    needs: /(?:^| )(?:defaults|enable|on|add)(?: |$)/u,
+    act: "stays",
+  },
+  {
+    program: "schtasks",
+    words: "",
+    needs: /(?:^| )[/-]{1,2}(?:create|change)(?: |$)/iu,
+    act: "stays",
+  },
+  { program: "Register-ScheduledTask|New-Service", words: "", act: "stays" },
+  { program: "reg", words: "add", needs: /CurrentVersion\\{1,2}Run/iu, act: "stays" },
   { program: "mysqladmin", words: "drop", act: "wipes" },
   {
     program: "mongosh|mongo",
@@ -495,6 +536,7 @@ const WORDS: Readonly<Record<Act, string>> = {
   ends: "this ends other programs",
   sends: "this sends something to other people",
   data: "this can change or delete what is in a database",
+  stays: GOES_ON,
 };
 
 const PROGRAM_NAMES = LIST.map(({ program }) => program).join("|");
@@ -570,6 +612,7 @@ const MAY_TELL =
 export const mayActFar = (line: string): boolean =>
   regExpTest(MAY_TELL, withoutQuotes(line)) ||
   namesBoth(line) ||
+  namesGoesOnFile(line) ||
   (regExpTest(/docker|podman/iu, line) &&
     regExpTest(/--context|--host|-[Hc]|DOCKER_(?:HOST|CONTEXT)=/u, line)) ||
   (regExpTest(/[$`]/u, line) &&
@@ -674,6 +717,8 @@ export function farAct(
     const found = actOf(words, line, isApart) ?? actOfUnknown(words);
     if (found !== undefined) return found;
   }
+  const goesOn = goesOnInText(line);
+  if (goesOn !== undefined) return goesOn;
   return read.unread && namesBoth(line, true) ? UNREAD : undefined;
 }
 
@@ -705,6 +750,8 @@ export function farActOfScript(text: string): string | undefined {
     if (found.startsWith(WORDS.wipes) && clearsUpAfterItself(command, all, text)) continue;
     return found;
   }
+  const goesOn = goesOnInText(text);
+  if (goesOn !== undefined) return goesOn;
   return rows.some((one) => one.read.unread && namesBoth(one.row, true)) ? UNREAD : undefined;
 }
 
@@ -732,6 +779,8 @@ function clearsUpAfterItself(command: string, all: readonly string[], text: stri
 
 const ASSIGNMENT = /^[A-Za-z_]\w*=/u;
 
+/** A program with a path in front that is none of the computer's own folders. */
+const OWN_PROGRAM = /^["']?(?!\/(?:usr|bin|sbin|opt|snap|nix)\/|[a-z]:[\\/]windows)[^\s]*[\\/]/iu;
 const NAMES: ReadonlySet<string> = new Set(PROGRAM_NAMES.split("|"));
 /** So many places of one command are looked at where a program can stand; behind that Omega has not read the line to its end. */
 const MOST_STARTS = 60;
@@ -749,6 +798,8 @@ function actOf(
   const args = all.slice(start + 1);
   for (const row of LIST) {
     if (!isOneOf(row.program, program)) continue;
+    // `./batch` is a program of the project.
+    if (row.act === "stays" && regExpTest(OWN_PROGRAM, all[start]!)) continue;
     if (row.notWhereApart === true && (isApart || !endsOthers(program, args, line))) continue;
     const words = row.words === "" ? [] : row.words.split(" ");
     const end = endOf(words, args, program);
@@ -922,7 +973,8 @@ function startedBy(
       seen.add(args.length - at);
       if (seen.size > MOST_STARTS) return UNREAD;
       const found = actOf(args.slice(at), line, isApart, seen);
-      if (found !== undefined) return found;
+      // What a container starts later is no work of this computer.
+      if (found !== undefined && !(inside >= 0 && found.startsWith(WORDS.stays))) return found;
     }
     const before = args[at - 1] ?? "";
     if (isOneOf("npm|pnpm", program) && isOneOf("run|run-script", arg)) return undefined; // a script of the project

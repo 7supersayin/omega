@@ -129,7 +129,7 @@ A git command that changes the repository of the open folder asks first, and wor
 
 ## Commands that ask each time
 
-In every directory, each command of this list asks: it publishes something, deploys or deletes on another computer, sends a message, or deletes data outside the project.
+In every directory, each command of this list asks: it publishes something, deploys or deletes on another computer, sends a message, deletes data outside the project, or starts something that goes on after Omega is closed.
 
 | Program | Asks each time |
 | --- | --- |
@@ -145,6 +145,8 @@ In every directory, each command of this list asks: it publishes something, depl
 | `terraform`, `tofu`, `kubectl`, `helm`, `pulumi` | `apply`, `destroy`, `import`, `delete`, `install`, `upgrade`, `uninstall`, `up` |
 | `ansible-playbook`, `ansible` | every run but `--check`, `--syntax-check`, `--list-hosts` and `-m ping` |
 | `vercel`, `netlify`, `fly`, `heroku`, `railway`, `wrangler`, `firebase`, `supabase` | a deploy to production, `destroy`, `db push` |
+| `crontab`, `at`, `systemctl`, `systemd-run`, `launchctl`, `schtasks`, `brew services`, `pm2` | what starts something later or at each login: a new crontab, `enable`, `load`, `bootstrap`, `/create`, `start`, `startup`; not a look at the list, such as `crontab -l` |
+| A line or a script that writes `~/.zshrc`, `~/.bashrc`, `~/.profile`, `~/.config/autostart`, `~/Library/LaunchAgents` or a file of the same kind | every time, where Omega can read it |
 
 The card offers this one time only, and `/approve` does not cover it. An "always" that you saved earlier for exactly this line still counts; `/permissions` shows it and takes it back. Dry runs and commands that only read, such as `terraform plan`, do not ask. On macOS and Windows `kill`, `pkill` and `killall` ask as well, unless the line started that process itself. A program that Omega does not know asks when one of its first words says that it can act elsewhere, such as `acme deploy` or `acme users delete 5`.
 
