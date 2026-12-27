@@ -312,6 +312,10 @@ describe("git in a folder below the open one", () => {
       "cd code/shop && GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=Bob git commit -am x",
     ])
       expect((await said(line)).says, line).not.toBe("runs");
+    expect(await said("find code/shop -execdir sh -c 'git config user.name Bob' \\;")).toEqual({
+      says: "asks",
+      why: expect.stringContaining("changes the settings of git"),
+    });
   });
   it("has nothing to say where the place is known and nothing is there", () => {
     const top = 'cd code/shop/src && cd "$(git rev-parse --show-toplevel)" && git add -A';

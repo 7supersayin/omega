@@ -275,13 +275,13 @@ function readCommand(
   }
   if (regExpTest(ONLY_SPEAKS, words[0]?.text ?? "")) return;
   const effectivePlaces = placesAfterEnv(words, raws, places, line);
+  if (readFindExec(words, raws, line, top, effectivePlaces, found, depth)) return;
   const nested = words.findIndex((word) => regExpTest(/^-[a-z]*c$/, word?.text ?? ""));
   if (nested > 0 && words.slice(0, nested).some((word) => isShell(word))) {
     const inside = words[nested + 1]?.text;
     if (inside !== undefined) readLine(inside, top, effectivePlaces, found, depth + 1);
     return;
   }
-  if (readFindExec(words, raws, line, top, effectivePlaces, found, depth)) return;
   // Behind `env`, `timeout 5`, `then` or `xargs` it is git all the same.
   const from = words.findIndex((word) => word !== undefined && regExpTest(GIT, word.text));
   if (from < 0) return;
