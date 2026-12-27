@@ -396,16 +396,16 @@ function declinedAllowChoice(toolName: string): string {
  *
  * Returns undefined for a real failure, which keeps that path byte-identical.
  */
-export function formatTuiToolNotRun(toolName: string, error: string, content?: unknown, runtimeToolDenied = false): string | undefined {
+export function formatTuiToolNotRun(toolName: string, error: string, content?: unknown, runtimeToolDenied = false, nos?: NosOfPerson): string | undefined {
   const detail = safeTuiDetailText(withoutScriptDeniedNextStep(withoutWordsForTheModel(error)));
-  // GATE-CT-018 — a no to a change of a file, given EARLIER IN THIS TURN, enforced now against another
-  // call (declined-write-ledger.ts). The person was not asked about THIS call, so no word may say that
-  // they said no to it. It binds the rest of the turn; their next message lifts it.
+  // GATE-CT-018 — a change of a file that did not happen EARLIER IN THIS TURN holds back another call now
+  // (declined-write-ledger.ts). The person was not asked about THIS call, and it may have been a rule and no
+  // person that refused the change (no-of-person.ts). It binds the rest of the turn; their next message lifts it.
   if (error.startsWith(DECLINED_WRITE_REFUSAL_PREFIX)) {
-    const file = refusedChange(error);
+    const { why, what, it } = refusedChange(error, nos);
     return [
-      `Not run: because of your no to ${file.short}. [${TUI_TOOL_DECLINED_WRITE_CODE}]`,
-      `You said no to a change of ${file.whole}. Omega could not rule out that this step makes that change too, so it did not run it and did not ask you.`,
+      `Not run: ${why}. [${TUI_TOOL_DECLINED_WRITE_CODE}]`,
+      `${what}\nThis step could change ${it} too, so Omega left it out without asking.`,
       "If you want it after all, say so in your next message."
     ].join("\n");
   }
@@ -467,6 +467,8 @@ export function formatTuiToolNotRun(toolName: string, error: string, content?: u
   if (isFileTool ? outsideFolderSentence(error) !== undefined || isTooLongToShow(error) : error === TOO_MANY_WORDS || wordsOfNotRead(error) !== undefined || error === CANNOT_END_OTHERS || regExpTest(COMMAND_KEPT_INSIDE, error))
     return [`Tool ${toolName} was not run. [${TUI_TOOL_SANDBOX_CODE}]`, safeTuiDetailText(error, Number.POSITIVE_INFINITY)].join("\n");
   if (DECLINED_RE.test(error)) {
+    if (toolName !== ORCHESTRATION_OUTCOME_TOOL_NAME && error.includes(APPROVAL_CHOSE_DENY_MARK)) return ownNoCard(error);
+    const byRule = refusedByRule(error); if (byRule !== undefined) return byRule;
     const headline = error.includes(APPROVAL_CHOSE_DENY_MARK)
       ? `Tool ${toolName} was declined — you chose deny on its approval card. [${TUI_TOOL_DECLINED_CODE}]`
       : `Tool ${toolName} was declined — it asked for your confirmation and did not get it. [${TUI_TOOL_DECLINED_CODE}]`;
@@ -593,24 +595,76 @@ function spendLimitCopy(error: unknown): string | undefined {
 import { LIMIT_NOT_HELD, limitNotHeld, wayOutOfLimit } from "../sandbox-policy.js";
 import { ALREADY_UNDONE } from "../undo-once.js"; import { changedSinceRead } from "../look-again-words.js";
 
-/** The file whose change the person refused, as declined-write-ledger.ts names it: its name for a row, and its path for the card. */
-function refusedChange(error: string): { readonly short: string; readonly whole: string } {
+/** The change behind a call that was left out, as declined-write-ledger.ts names it: why in a row, and what happened and to what on the card. */
+function refusedChange(error: string, nos?: NosOfPerson): { readonly why: string; readonly what: string; readonly it: string } {
   const named = /^.*? declined a write to (.+?)(?:, so this |$)/su.exec(error)?.[1];
+  const said = named === undefined ? [] : (nos?.behind(named) ?? []);
+  const files = said.filter(({ isCommand }) => !isCommand).map((no) => safeTuiDetailText(no.files));
+  if (files.length > 0)
+    return { why: `${YOUR_NO}${shortList(files)}`, what: `You said no to ${files.length === 1 ? "a change" : "changes"} of ${inWords(files)}.`, it: files.length === 1 ? "it" : "them" };
   const whole = named === undefined ? "a file" : safeTuiDetailText(named);
   // Several files, or a patch that nobody read: the card has the rest.
-  const isOne = named !== undefined && !/, | and \d+ more$|^files of this folder$/u.test(whole);
-  return { short: isOne ? shortened(path.basename(whole) || whole) : "another change", whole };
+  const isOne = !/, | and \d+ more$|^files of this folder$|^a file$/u.test(whole), it = isOne || named === undefined ? "it" : "them";
+  if (said.length > 0) return { why: `${YOUR_NO}an earlier command`, what: `You said no to a command that could change ${whole}.`, it };
+  return { why: `because ${isOne ? `changing ${nameInRow(whole)}` : "an earlier change"}${NOT_ALLOWED}`, what: `A change of ${whole} was not allowed.`, it };
+}
+
+const YOUR_NO = "because of your no to ";
+const NOT_ALLOWED = " was not allowed";
+/** The same reason where a row has no room for the name of the file. */
+export function shorterReason(why: string): string | undefined {
+  if (why.startsWith(YOUR_NO)) return YOUR_NO.slice(0, -" to ".length);
+  return why.startsWith("because ") && why.endsWith(NOT_ALLOWED) ? "not allowed" : undefined;
+}
+
+const nameInRow = (file: string): string => shortened(path.basename(file) || file);
+
+/** `cart.js`, `cart.js and tax.js`, `cart.js and 3 more`. */
+function shortList(files: readonly string[]): string {
+  const names = files.map(nameInRow);
+  const [first = "", second] = names;
+  if (second === undefined) return first;
+  return names.length === 2 && first !== second && first.length + second.length <= 32 ? `${first} and ${second}` : `${first} and ${names.length - 1} more`;
+}
+
+const inWords = (all: readonly string[], names = all.length > 4 ? [...all.slice(0, 3), `${all.length - 3} more`] : all): string => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)!}`);
+
+/** The person's own no. What they wrote on the card in place of a yes stands there as they wrote it. */
+function ownNoCard(error: string): string {
+  const words = / In place of a yes they wrote: ("(?:[^"\\]|\\.)*")/su.exec(error)?.[1];
+  return [
+    `Not run: you said no. [${TUI_TOOL_DECLINED_CODE}]`,
+    ...(words === undefined ? [] : [`You wrote: ${safeTuiDetailText(words)}`]),
+    "Nothing was changed.",
+    "If you want it after all, say so in your next message."
+  ].join("\n");
+}
+
+/** A rule refused the change, so nobody was asked, and to ask again would bring no question either. */
+function refusedByRule(error: string): string | undefined {
+  const rule = /^Declined: (Blocked by (?:permission profile|managed settings)\b.*)$/su.exec(withoutWordsForTheModel(error))?.[1];
+  return rule === undefined ? undefined : [`Not run: not allowed here. [${TUI_TOOL_DECLINED_CODE}]`, safeTuiDetailText(rule), "Nothing was changed, and you were not asked."].join("\n");
+}
+
+/**
+ * Whether Omega itself held a step back, for the reason {@link whyToolDidNotRun} gives: `for now` when it does it again on the new text of the
+ * file, `for good` when nothing is missing without it. Nobody said no to it, and no rule did.
+ */
+export function heldBackByOmega(why: string): "for now" | "for good" | undefined {
+  if (why.endsWith(" has changed since Omega read it")) return "for now";
+  return /^(?:already undone|the model did not answer|the connection dropped before the reply finished|the reply did not match the required format)$/u.test(why) ? "for good" : undefined;
 }
 
 const shortened = (name: string): string => (name.length > 40 ? `${name.slice(0, 39)}…` : name);
 
 /** Behind the reason of a no stands what the model may not try in its place (declined-write-ledger.ts): that is not for the person. */
 function withoutWordsForTheModel(error: string): string {
-  const at = DECLINED_RE.test(error) ? error.lastIndexOf(" The write to ") : -1;
-  return at > 0 && /did not happen(?: and must not be attempted|, and no shell line may) /u.test(error.slice(at)) ? error.slice(0, at) : error;
+  const change = changeThatDidNotHappen(error);
+  return change === undefined ? error : error.slice(0, change.at);
 }
 
 import path from "node:path";
+import { changeThatDidNotHappen, type NosOfPerson } from "./no-of-person.js";
 
 /** What to do about a command that this computer refuses, or that the person said no to before, as its card says it; empty for any other card. */
 export function wayOutOnCard(card: string): readonly string[] {

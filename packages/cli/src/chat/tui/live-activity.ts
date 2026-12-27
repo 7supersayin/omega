@@ -690,6 +690,8 @@ export interface TurnSettle {
   readonly elapsedMs: number;
   readonly tools: number;
   readonly outputChars: number;
+  /** `3 not run, 1 failed`. */
+  readonly leftOpen?: string;
   readonly reason?: string;
   /** The period was one `!` line that did not run, and how it ended. */
   readonly noResult?: QuickShellNoResult;
@@ -709,6 +711,7 @@ export function formatTurnSettle(settle: TurnSettle, counts = true): string {
     return `✗ failed after ${took}${settle.reason !== undefined ? ` — ${settle.reason}` : ""}`;
   const parts = [`✓ done in ${took}`];
   if (settle.tools > 0) parts.push(plural(settle.tools, "tool"));
+  if (settle.leftOpen !== undefined) parts.push(settle.leftOpen);
   const tokens = counts ? formatTokenEstimate(settle.outputChars) : undefined;
   if (tokens !== undefined) parts.push(tokens);
   return parts.join(" · ");

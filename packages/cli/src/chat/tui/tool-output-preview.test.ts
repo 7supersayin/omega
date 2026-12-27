@@ -541,11 +541,11 @@ describe("a tool that did not run", () => {
   // Honest decline copy — three causes, three cards. Release persona sim: an edit card that the user
   // meant to approve read "did not get it", and a sandbox refusal was reported as the approval gate.
   describe("says WHY it did not run (approval-decline-copy.ts)", () => {
-    it("the operator chose deny → 'you chose deny', re-askable", () => {
+    it("the person said no → 'you said no', re-askable", () => {
       const text = output("edit_file", approvalDeclineReason("the edit to dedupe.js", "denied", "legacy"));
-      expect(text).toContain("was declined — you chose deny on its approval card");
+      expect(text).toContain("Not run: you said no.");
       expect(text).toContain("[TUI-TOOL-002]");
-      expect(text).toContain("choose yes");
+      expect(text).toContain("say so in your next message");
       expect(text).not.toContain("[TUI-TOOL-006]");
       expect(text).not.toContain("did not get it");
     });
@@ -556,7 +556,7 @@ describe("a tool that did not run", () => {
       expect(text).toContain("[TUI-TOOL-006]");
       expect(text).toContain("Nobody declined it");
       expect(text).not.toContain("[TUI-TOOL-002]");
-      expect(text).not.toContain("you chose deny");
+      expect(text).not.toContain("you said no");
       expect(text).not.toContain("TUI-TOOL-001");
     });
 
@@ -644,8 +644,8 @@ describe("a tool that did not run", () => {
       "Declined earlier in this turn: the operator declined a write to hello.txt, so this command will not write it either."
     );
 
-    expect(text).toContain("because of your no to hello.txt");
-    expect(text).toContain("did not run it and did not ask you");
+    expect(text).toContain("because changing hello.txt was not allowed");
+    expect(text).toContain("Omega left it out without asking");
     expect(text).toContain("[TUI-TOOL-005]");
     expect(text).toContain("hello.txt");
     // Neither the fresh-decline card nor "closed for the conversation": both would be false here.

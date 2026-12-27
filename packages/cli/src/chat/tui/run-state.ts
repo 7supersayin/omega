@@ -363,7 +363,9 @@ export interface Run {
   replacedSaid: number;
   /** Rows that stand below the answer. */
   readonly after: TuiMessage[];
-  /** What did not run or failed and was not done right later. */
+  /** Why steps did not run, each reason once; two are enough to know that they differ. */
+  readonly whyNotRunAll: Set<string>;
+  /** What did not run or failed and was not done later. */
   readonly leftOpen: LeftOpen;
   /** The first steps by name; from the fourth on they are only counted. */
   readonly named: DoneStep[];
@@ -436,6 +438,7 @@ export function newRun(id: number, text: string, startedAt: number): Run {
       use: 0,
     },
     notRun: 0,
+    whyNotRunAll: new Set(),
     leftOpen: new LeftOpen(),
     notOpenedCalls: 0,
     notOpened: new Names(),

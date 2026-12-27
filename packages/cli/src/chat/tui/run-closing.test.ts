@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { declineReasonForModel, declinedWriteRefusalReason } from "@omega/core";
 import { approvalDeclineReason } from "../approval-decline-copy.js";
+import { callWord } from "./call-word.js";
+import { ALREADY_UNDONE } from "../undo-once.js";
+import { lookAgainFirst } from "../look-again-words.js";
+import { NosOfPerson } from "./no-of-person.js";
 import { createRunTally, type RunTally } from "./run-status.js";
 import { previewToolResult } from "./tool-output-preview.js";
 import type { TuiTool } from "./types.js";
@@ -9,7 +13,7 @@ import type { TuiTool } from "./types.js";
  * The row that stays below an answer, after a no. A person said no to one change, and Omega then held back other steps by
  * itself: the row has to say how many did not run and how many failed, and never that the person said no to all of them.
  */
-type Step = Partial<TuiTool> & { readonly name: string };
+type Step = Partial<TuiTool> & { readonly name: string; readonly error?: string };
 
 const open: RunTally[] = [];
 beforeEach(() => void vi.useFakeTimers());
@@ -18,12 +22,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** It never began: its card comes from what core says, in the order of the chat. */
 const refused = (name: string, detail: string, error: string): Step => ({
   name,
   detail,
+  error,
   state: "failed",
   raw: "",
-  ...previewToolResult({ id: "1", name, ok: false, content: null, error }),
 });
 const FILE = "/shop/src/cart.js";
 /** The person looked at the card and said no. */
@@ -40,6 +45,20 @@ const saidNo = (file = "src/cart.js"): Step =>
 /** Nobody was asked about this command. */
 const heldBack = (command: string): Step =>
   refused("shell", command, declinedWriteRefusalReason([FILE], "/shop"));
+/** A rule refuses the change, and nobody is asked. */
+const byRule = (file = "src/cart.js"): Step =>
+  refused(
+    "edit_file",
+    file,
+    declineReasonForModel(
+      "Blocked by permission profile mine: a rule of it denies edit_file.",
+      [`/shop/${file}`],
+      "/shop",
+    ),
+  );
+const written = (file: string): Step => ({ ...changed(file), name: "file_write" });
+/** The file changed outside of Omega meanwhile, so its change waits. */
+const heldForNow = (file: string): Step => refused("file_write", file, lookAgainFirst(file));
 const ran = (command: string, output = "ok"): Step => ({
   name: "shell",
   detail: command,
@@ -78,17 +97,28 @@ let ids = 0;
 function after(
   steps: readonly Step[],
   { columns = 120, key = true } = {},
-): { readonly row: string; readonly list: readonly (readonly [string, string])[] } {
+): {
+  readonly row: string;
+  readonly list: readonly (readonly [string, string])[];
+  readonly notRun: number;
+} {
   const tally = createRunTally({});
   open.push(tally);
   tally.fitTo({ columns, rows: 40, calm: false, key });
   tally.asked("make it faster");
   tally.status({ busy: true, statusLabel: "thinking" });
-  for (const step of steps) {
+  const nos = new NosOfPerson();
+  for (const { error, ...step } of steps) {
     const id = `call-${(ids += 1)}`;
     const { name, detail = "" } = step;
     tally.step({ id, name, detail, state: "queued" });
-    tally.step({ id, name, detail, state: "running" });
+    if (error !== undefined) {
+      const result = { id, name, ok: false, content: null, error };
+      const card = previewToolResult(result, undefined, nos.after(result));
+      tally.step({ ...step, id, state: "failed", whole: detail, output: card.output, ...step });
+      continue;
+    }
+    tally.step({ id, name, detail, state: "running", call: callWord(name, { detail }) });
     vi.advanceTimersByTime(600);
     tally.step({ elapsedMs: 600, state: "ok", ...step, id });
   }
@@ -96,12 +126,13 @@ function after(
     .page(0, 99, false)
     .filter(({ tool }) => tool !== undefined)
     .map(({ what, right }) => [what, right[0] ?? ""] as const);
+  const notRun = tally.steps.page(0, 99, false).filter(({ state }) => state === "notRun").length;
   const row = tally
     .message({ id: "a-final-1", role: "assistant", text: "All is done." })
     .filter(({ id }) => id.startsWith("run-closed-"))
     .map(({ text }) => text)
     .join("\n");
-  return { row, list };
+  return { row, list, notRun };
 }
 
 /** The five steps of the play: a change, a command, the tests, a file that is not there, and a command more. */
@@ -116,7 +147,7 @@ const FIVE = [
 describe("the row below the answer after a no", () => {
   it("says how many steps did not run and how many failed", () => {
     expect(after(FIVE).row).toBe(
-      "✓ Took 3s · tests pass · 3 steps not run, 1 failed · Ctrl+O shows them",
+      "✓ Took 1s · tests pass · 3 steps not run, 1 failed · Ctrl+O shows them",
     );
   });
 
@@ -138,8 +169,98 @@ describe("the row below the answer after a no", () => {
     );
     expect(after([saidNo()]).row).toBe("– Not changed: src/cart.js (you said no)");
     expect(after([heldBack("exit 3")]).row).toBe(
-      "– Not run: exit 3 (because of your no to cart.js)",
+      "– Not run: exit 3 (because changing cart.js was not allowed)",
     );
+  });
+
+  it("nobody is told that they said no when a rule refused the change", () => {
+    const { list, row } = after([byRule(), heldBack("exit 3"), heldBack("sh build.sh")]);
+    expect(list).toEqual([
+      ["src/cart.js", "not allowed here"],
+      ["exit 3", "because changing cart.js was not allowed"],
+      ["sh build.sh", "because changing cart.js was not allowed"],
+    ]);
+    expect(row).toBe(
+      "– Not changed: src/cart.js (not allowed here) · 2 other steps not run · Ctrl+O shows them",
+    );
+    expect(`${row}${JSON.stringify(list)}`).not.toMatch(/your no|you said/u);
+    // The control: the same steps after a no of the person.
+    expect(JSON.stringify(after([saidNo(), heldBack("exit 3")]).list)).toContain(
+      "because of your no to cart.js",
+    );
+  });
+
+  it("the no to the fourth change does not stand for the command behind it", () => {
+    const files = ["src/cart.js", "src/prices.js", "src/tax.js", "docs/notes.md"];
+    const { row } = after([...files.map((file) => saidNo(file)), heldBack("exit 3")]);
+    expect(row).toBe(
+      "– Not changed: src/cart.js (you said no) · 4 other steps not run · Ctrl+O shows them",
+    );
+    // The control: five nos, and each of them was one.
+    expect(after([...files, "a.js"].map((file) => saidNo(file))).row).toBe(
+      "– Not run: src/cart.js and 4 more (you said no)",
+    );
+  });
+
+  it.each([
+    [
+      "the same command again",
+      [
+        saidNo(),
+        heldBack("exit 3"),
+        heldBack("sh a.sh"),
+        heldBack("exit 3"),
+        heldBack("exit 3"),
+        ran("ls"),
+      ],
+    ],
+    [
+      "the same change and the same command again",
+      [saidNo(), heldBack("exit 3"), saidNo(), heldBack("exit 3"), heldBack("exit 3")],
+    ],
+    [
+      "the same command with one reason",
+      [heldBack("exit 3"), heldBack("sh a.sh"), heldBack("exit 3")],
+    ],
+    ["five steps", FIVE],
+  ])("the row counts as many as the list shows: %s", (_name, steps) => {
+    const { row, notRun } = after(steps);
+    const other = /^– /u.test(row) ? 1 : 0;
+    expect(Number(/(\d+) (?:other )?(?:steps? not run|more)/u.exec(row)![1]) + other).toBe(notRun);
+  });
+
+  it("a change that Omega held back for a moment and then made is not missing", () => {
+    expect(after([heldForNow("cart.js"), read("cart.js"), written("cart.js"), ran("ls")]).row).toBe(
+      "✓ Changed cart.js in 1s · not tested",
+    );
+    // Another tool of files did it.
+    expect(after([heldForNow("cart.js"), changed("cart.js")]).row).not.toContain("not run");
+    // The controls: it was never made, or only another file was changed.
+    for (const steps of [
+      [heldForNow("cart.js"), ran("ls")],
+      [heldForNow("cart.js"), changed("b.js")],
+    ])
+      expect(after(steps).row).toMatch(/ · 1 step not run · Ctrl\+O shows it$/u);
+  });
+
+  it("nothing is missing after a dropped connection, or when Omega had undone it already", () => {
+    const dropped: Step = {
+      name: "shell",
+      detail: "npm tes",
+      state: "failed",
+      output:
+        "Not run: the connection dropped before the reply finished, so the reply was sent again.",
+    };
+    expect(after([dropped, ran("npm run lint")]).row).not.toContain("not run");
+    expect(
+      after([changed("a.js"), refused("edit_file", "a.js", ALREADY_UNDONE)]).row,
+    ).not.toContain("not run");
+  });
+
+  it("the same step that was done later is not missing, whatever the call was", () => {
+    expect(
+      after([saidNo(), heldBack("exit 3"), changed("src/cart.js"), ran("exit 3")]).row,
+    ).toMatch(/ · 1 step not run · Ctrl\+O shows it$/u);
   });
 
   it("counts what was left open and nothing that was done right later", () => {
@@ -185,24 +306,41 @@ describe("the row below the answer after a no", () => {
     };
     const alone = after([ran("npm install"), push]).row.split("\n");
     expect(alone.slice(0, 2)).toEqual([
-      "✓ Ran 1 command in 1s",
+      "✓ Ran 1 command",
       expect.stringContaining("Not run: git push ("),
     ]);
     const more = after([ran("npm install"), saidNo(), notRead("b.js"), push]).row.split("\n");
     expect(more.slice(0, 2)).toEqual([
-      "✓ Ran 1 command in 2s · 1 other step not run, 1 failed · Ctrl+O shows them",
+      "✓ Ran 1 command in 1s · 1 other step not run, 1 failed · Ctrl+O shows them",
       expect.stringContaining("Not run: git push ("),
     ]);
   });
 
   it("a row of its own when the first one is full, and the counts are never cut", () => {
     const { row } = after(FIVE, { columns: 60 });
-    expect(row).toBe("✓ Took 3s · tests pass · 3 steps not run, 1 failed");
+    expect(row).toBe("✓ Took 1s · tests pass · 3 steps not run, 1 failed");
     for (const columns of [30, 40, 50]) {
       const lines = after(FIVE, { columns }).row.split("\n");
       expect(lines.at(-1)!.trim(), String(columns)).toMatch(/^3 steps not run, 1 failed/u);
       for (const line of lines) expect(line.length).toBeLessThanOrEqual(columns);
     }
+  });
+
+  it("has the reason in every width, in two rows where one is too short", () => {
+    const steps = [saidNo(), heldBack("exit 3"), heldBack("sh docs/x.sh")];
+    expect(after(steps, { columns: 60 }).row.split("\n")).toEqual([
+      "– Not changed: src/cart.js (you said no)",
+      "  2 other steps not run · Ctrl+O shows them",
+    ]);
+    for (const name of ["src/cart.js", `src/${"a-long-name-".repeat(6)}.js`])
+      for (const columns of [30, 40, 60, 80, 120])
+        for (const held of [steps.slice(1), steps, [byRule(name), heldBack("exit 3")]]) {
+          const lines = after(held, { columns }).row.split("\n");
+          expect(lines.join(" ").replace(/\s+/gu, " "), `${name} ${columns}`).toMatch(
+            /\((?:you said no|not allowed here|because changing cart\.js was not allowed)\)/u,
+          );
+          for (const line of lines) expect(line.length).toBeLessThanOrEqual(columns);
+        }
   });
 
   it("names the command when another action sits on the key", () => {

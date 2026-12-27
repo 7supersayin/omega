@@ -11,7 +11,9 @@
  *
  * Mutable by design and React-free: the App keeps one instance in a ref.
  */
-import type { TuiToolState } from "./types.js";
+import type { TuiTool } from "./types.js";
+import { LeftOpen, leftOpenInShort } from "./run-left-open.js";
+import { isOwnStep, isTeamStep, runsAgents, stepAbout, stepEnd, stepKind } from "./step-words.js";
 import { reasoningStatusPhrase } from "./reasoning-status.js";
 import {
   appendedChars,
@@ -23,6 +25,7 @@ import {
   type FailoverNotice,
   type TurnSettle,
 } from "./live-activity.js";
+import type { DoneStep } from "./run-state.js";
 import { QUICK_SHELL_NOT_RUN, type QuickShellNoResult } from "./quick-shell-cancel.js";
 
 /** A period shorter than this with no tool and no output settles silently (a quick `/status`). */
@@ -59,7 +62,7 @@ export interface LiveActivityTracker {
   /** The reasoning text so far (the controller re-sends the whole window each time). */
   thinking(text: string, now: number): void;
   /** A tool row changed state. */
-  tool(tool: { readonly id: string; readonly state: TuiToolState }, now: number): void;
+  tool(tool: Partial<TuiTool> & Pick<TuiTool, "id" | "state">, now: number): void;
   /** A transcript message: a failure or a failover the controller announced. `failed`: what failed, when the text has no code for it. */
   message(role: string, text: string, now: number, failed?: string): void;
   /** Anything else that proves the turn is alive (an approval answered). */
@@ -68,6 +71,14 @@ export interface LiveActivityTracker {
   oldestToolSince(runningIds: Iterable<string>): number | undefined;
   snapshot(): LiveActivitySnapshot;
 }
+
+type OpenCall = Pick<DoneStep, "kind" | "about" | "call" | "end">;
+const openCall = (tool: TuiTool): OpenCall => ({
+  kind: stepKind(tool),
+  about: stepAbout(tool),
+  call: tool.call,
+  end: stepEnd(tool, () => undefined),
+});
 
 export function createLiveActivityTracker(now: number = Date.now()): LiveActivityTracker {
   let busy = false;
@@ -87,6 +98,10 @@ export function createLiveActivityTracker(now: number = Date.now()): LiveActivit
   let statusNotice: { text: string; at: number } | undefined;
   const toolStarts = new Map<string, number>();
   const toolIds = new Set<string>();
+  /** What a call said of itself when it began, until it ends. */
+  const begun = new Map<string, Partial<TuiTool>>();
+  const ended = new Set<string>();
+  let leftOpen = new LeftOpen<OpenCall>();
 
   const begin = (at: number, startLabel: string): void => {
     busy = true;
@@ -101,6 +116,9 @@ export function createLiveActivityTracker(now: number = Date.now()): LiveActivit
     statusNotice = undefined;
     toolStarts.clear();
     toolIds.clear();
+    begun.clear();
+    ended.clear();
+    leftOpen = new LeftOpen();
   };
 
   const end = (at: number, closingLabel: string): TurnSettle | undefined => {
@@ -129,7 +147,8 @@ export function createLiveActivityTracker(now: number = Date.now()): LiveActivit
     // A quick command after a failed one is reported, or the failure on screen would look like its own.
     if (tools === 0 && outputChars === 0 && elapsedMs < SETTLE_REPORT_MIN_MS && !commandFailed)
       return undefined;
-    return { outcome: "done", elapsedMs, tools, outputChars };
+    const open = leftOpenInShort(leftOpen.counts());
+    return { outcome: "done", elapsedMs, tools, outputChars, ...(open === undefined ? {} : { leftOpen: open }) };
   };
 
   /**
@@ -188,8 +207,14 @@ export function createLiveActivityTracker(now: number = Date.now()): LiveActivit
       toolIds.add(tool.id);
       if (tool.state === "running" || tool.state === "queued") {
         if (!toolStarts.has(tool.id) && tool.state === "running") toolStarts.set(tool.id, at);
+        if (tool.state === "running") begun.set(tool.id, { ...(tool.whole === undefined ? {} : { whole: tool.whole }), ...(tool.call === undefined ? {} : { call: tool.call }) });
       } else {
         toolStarts.delete(tool.id);
+        const { name } = tool;
+        if (name !== undefined && !ended.has(tool.id) && !isOwnStep(name) && !isTeamStep(name) && !runsAgents(name))
+          leftOpen.note(openCall({ ...tool, name, ...begun.get(tool.id) }));
+        ended.add(tool.id);
+        begun.delete(tool.id);
       }
     },
     message(role, text, at, failed) {

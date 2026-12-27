@@ -174,7 +174,7 @@
       "packages/cli/src/chat/tui/tool-result-summary.ts:95-99": [{ "text": "if (ok === false) {", "sha": "cdd24d01a076" }],
       "packages/cli/src/chat/tui/turn-error-copy.ts:359-374": [{ "text": "* the policy families rather than this module's broad {@link isSandboxError}: that predicate also", "sha": "3d622694d615" }],
       "packages/cli/src/chat/tui/turn-error-copy.ts:364": [{ "text": "*/", "sha": "ed9623369ff0" }],
-      "packages/cli/src/chat/tui/turn-error-copy.ts:407-431": [{ "text": "`Not run: because of your no to ${file.short}. [${TUI_TOOL_DECLINED_WRITE_CODE}]`,", "sha": "2b9e777b0624" }],
+      "packages/cli/src/chat/tui/turn-error-copy.ts:407-431": [{ "text": "`Not run: ${why}. [${TUI_TOOL_DECLINED_WRITE_CODE}]`,", "sha": "c7a107538339" }],
       "packages/cli/src/chat/tui/turn-error-copy.ts:417-421": [{ "text": "`Tool ${toolName} did not run — its approval card got no answer (the turn was stopped, or the card timed out). [${TUI_TOOL_NO_ANSWER_CODE}]`,", "sha": "6c94fc139223" }],
       "packages/cli/src/chat/tui/turn-failure-disposition.ts:110-123": [{ "text": "* compact transcript learns the reason. `partKept` is true when part of the answer stays on screen and in the history.", "sha": "2d787891de65" }],
       "packages/cli/src/chat/tui/turn-failure-disposition.ts:56-71": [{ "text": "}", "sha": "eef657035cd4" }],

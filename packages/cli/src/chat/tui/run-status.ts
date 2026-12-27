@@ -906,6 +906,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     if (!isTeamStep(name) && !runsAgents(name)) run.leftOpen.note(done);
     if (end.state === "notRun") {
       run.notRun += 1;
+      if (run.whyNotRunAll.size < 2) run.whyNotRunAll.add(end.result);
       if (end.tail[0] !== undefined) {
         run.whyNotRun = end.tail[0];
         run.lastRefused = done;

@@ -744,7 +744,7 @@ import type {
 } from "./types.js";
 import { safeTuiError, safeTuiErrorDetail, safeTuiHandlers, safeTuiText } from "./error-safety.js";
 import { applyTuiDisplayPreferences } from "./display-preferences.js";
-import { previewToolResult, replacedChangeNotice } from "./tool-output-preview.js"; import { wroteOver } from "../files-seen.js";
+import { previewToolResult, replacedChangeNotice } from "./tool-output-preview.js"; import { NosOfPerson } from "./no-of-person.js"; import { wroteOver } from "../files-seen.js";
 import {
   persistToolOutputArtifact, saveWaitingToolOutputs,
   cardsOfRunningTurn, outputsNotListed, outputsWithoutCard, restoredToolOutputMessages, toolOutputSessionDirectory as outputsOf,
@@ -2555,7 +2555,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   let applyOperatorFrameFn: (input: string) => string = (input) => input;
   // GATE-CT-018 · ask again — hoisted accessor: `submit` lifts the previous turns' write declines, but
   // the session's `operatorState` lives in startup's scope, so startup binds this; a no-op until bound.
-  let liftDeclinedWritesFn: (message: string) => void = () => {};
+  let liftDeclinedWritesFn: (message: string) => void = () => {}; const nosOfPerson = new NosOfPerson();
   // D1 — hoisted accessor: runTurn can't see the session-scoped `refreshSessionCost` const directly, so
   // startup binds this to it; a no-op until bound (the same pattern as modeFn/effortFn).
   let refreshSessionCostFn: (usage?: TurnUsageTokens, cost?: ModelCallsCost) => void = () => {};
@@ -3875,7 +3875,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       ...(event.result.error !== undefined ? { error: event.result.error } : {}),
       via: `team: ${event.unitId}`,
     });
-    const preview = previewToolResult(event.result, summary);
+    const preview = previewToolResult(event.result, summary, nosOfPerson.after(event.result));
     const { fullOutput: complete, ...previewCard } = preview;
     h.onTool(saveLongToolOutput({
       id: result.id,
@@ -3899,7 +3899,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       ...(event.result.error !== undefined ? { error: event.result.error } : {}),
       via: `team: ${event.memberId}`,
     });
-    const preview = previewToolResult(event.result, summary);
+    const preview = previewToolResult(event.result, summary, nosOfPerson.after(event.result));
     const { fullOutput: complete, ...previewCard } = preview;
     h.onTool(saveLongToolOutput({
       id: result.id,
@@ -5302,7 +5302,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         ) {
           societyAutoMode = rt.config.societyAuto;
         }
-        liftDeclinedWritesFn = (message) => { liftDeclinedWritesForNewUserTurn(operatorState.declinedWritePaths); refusedTeamChanges.lift(); operatorState.approvedToolCalls.nextMessage(message); }; endYesesFn = () => operatorState.approvedToolCalls.ownTurn();
+        liftDeclinedWritesFn = (message) => { liftDeclinedWritesForNewUserTurn(operatorState.declinedWritePaths); nosOfPerson.forget(); refusedTeamChanges.lift(); operatorState.approvedToolCalls.nextMessage(message); }; endYesesFn = () => operatorState.approvedToolCalls.ownTurn();
         // HUD mode tag (Phase Y) = the named permission posture. Source of truth is operatorState.permissionMode
         // (set by /mode + Shift+Tab); NO longer derived from approvedCommandPrefixes (which misleadingly flipped to
         // "auto-edit" the moment any shell command was session-approved).
@@ -8164,7 +8164,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
               const detail = browserToolResultDetail(result.name, toolArgs.get(id), result.content);
               const presentationState = deriveToolResultState(result);
               const summary = summarizeToolResult(result.name, result.content, result.ok !== false);
-              const preview = previewToolResult(result, summary);
+              const preview = previewToolResult(result, summary, nosOfPerson.after(result));
               runActivityLedger.recordToolResult({
                 id,
                 name: result.name,
@@ -8274,7 +8274,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
               const detail = browserToolResultDetail(result.name, toolArgs.get(id), result.content);
               const presentationState = deriveToolResultState(result);
               const summary = summarizeToolResult(result.name, result.content, result.ok !== false);
-              const preview = previewToolResult(result, summary);
+              const preview = previewToolResult(result, summary, nosOfPerson.after(result));
               if (result.name === "forget" && result.ok !== false) dropTurnWork(history);
               turnToolTraceResults.push(result);
               turnToolTraceMessages.push({

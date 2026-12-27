@@ -270,6 +270,15 @@ function notRunWords(step: DoneStep, room: number): string {
   return `${lead}${fit(about, room - cells(lead) - cells(step.end.result) - 3)} (${step.end.result})`;
 }
 
+/** The same in as many rows as it needs: the reason is never cut. */
+function notRunRows(step: DoneStep, room: number): readonly string[] {
+  const row = `– ${notRunWords(step, room - 2)}`;
+  // A name that is cut to nothing says less than one more row.
+  const least = Math.min(LEAST_OF_A_NAME, cells(nameAsTyped(step)));
+  if (cells(row) <= room && room - cells(`– Not deleted:  (${step.end.result})`) >= least) return [row];
+  return wrapWords(notRunWords(step, 2 * room), room - 2).map((line, at) => `${at === 0 ? "–" : " "} ${line}`);
+}
+
 /** `– Not run: rm -rf build (you said no)`, `– Not opened: 2 pages (you said no)`, when nothing else happened. The same command asked for again is one. */
 function notRunRow(state: RunState, run: Run, room: number): readonly string[] | undefined {
   const { named } = run;
@@ -278,7 +287,7 @@ function notRunRow(state: RunState, run: Run, room: number): readonly string[] |
   if (!named.every(({ end }) => end.state === "notRun")) return undefined;
   // One address is one page, whatever tried it, also where the row has no room for all of it.
   const arePages = run.notOpenedCalls === run.notRun;
-  if (arePages && run.notOpened.size === 1) return [`– ${notRunWords(named[0]!, room - 2)}`];
+  if (arePages && run.notOpened.size === 1) return notRunRows(named[0]!, room);
   // The sentence below the row names a file whose path is hidden here.
   const names = new Set(
     named.map((step) =>
@@ -288,18 +297,22 @@ function notRunRow(state: RunState, run: Run, room: number): readonly string[] |
   // Of more than are kept by name, only their number is known.
   const hasOthers = run.notRun > named.length;
   if (!arePages && !hasOthers && names.size === 1 && named.every(({ end, kind }) => end.result === named[0]!.end.result && kind === named[0]!.kind))
-    return [`– ${notRunWords(named[0]!, room - 2)}`];
-  const reasons = new Set(named.map(({ end }) => end.result));
+    return notRunRows(named[0]!, room);
+  const reasons = run.whyNotRunAll;
   const why = reasons.size === 1 ? ` (${[...reasons][0]!})` : "";
   if (arePages) return [`– Not opened: ${run.notOpened.words("page")}${why}`];
-  const others = hasOthers ? run.notRun - 1 : names.size - 1;
+  // As many as the list has rows for.
+  const others = run.notRun - 1;
   const more = others < 1 ? "" : ` and ${count(others)} more`;
   const [name = ""] = names;
-  // The no belongs to the first one only, and the others did not run because of it or for reasons of their own.
-  if (reasons.size > 1 && others > 0) {
-    const row = `– ${notRunWords(named[0]!, room - 2)} · ${plural(others, "other step")} not run`;
-    const form = [`${row}${seeSteps(state, run, others)}`, row].find((text) => cells(text) <= room);
-    if (form !== undefined) return [form];
+  // The reason belongs to the first one only, and the others did not run because of it or for reasons of their own.
+  if (reasons.size > 1) {
+    const first = notRunRows(named[0]!, room);
+    const rest = `${plural(others, "other step")} not run`;
+    const see = seeSteps(state, run, others);
+    const row = `${first.join("")} · ${rest}`;
+    const form = first.length > 1 ? undefined : [`${row}${see}`, row].find((text) => cells(text) <= room);
+    return form !== undefined ? [form] : [...first, `  ${rest}${cells(rest + see) <= room - 2 ? see : ""}`];
   }
   const left = room - cells(why + more) - cells("– Not run: ");
   if (left < Math.min(LEAST_OF_A_NAME, cells(name)))
@@ -400,7 +413,7 @@ function withLeftOpen(
   leftAs?: (files: readonly string[]) => string | undefined,
 ): string {
   // Where every step ran, a look that found nothing or a command that another one replaced is no matter for the row.
-  if (run.leftOpen.counts(() => false).notRun === 0) return row;
+  if (run.leftOpen.counts().notRun === 0) return row;
   const tested = testedWords(run);
   const named = openFailure(run, tested, asBefore(run, leftAs)?.paths)?.step;
   const arePagesSaid = / pages? not opened\b/u.test(row);

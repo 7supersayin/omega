@@ -48,6 +48,7 @@ export interface LiveActivitySettle {
   readonly text: string;
   /** The same with the number of tokens, for `/verbose`. */
   readonly details: string;
+  readonly short?: string;
   readonly outcome: TurnSettle["outcome"];
 }
 
@@ -217,6 +218,7 @@ export function useLiveActivity(input: {
           setSettle({
             text: formatTurnSettle(ended, false),
             details: formatTurnSettle(ended),
+            ...(ended.leftOpen === undefined ? {} : { short: ended.leftOpen }),
             outcome: ended.outcome,
           });
       },

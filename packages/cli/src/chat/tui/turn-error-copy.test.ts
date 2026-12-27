@@ -3,7 +3,9 @@ import { textTooLongToShow } from "../approval-edit-preview.js";
 import { DecisionProjectionError } from "../decision-surface-projection.js";
 import { describe, expect, it } from "vitest";
 import { ModelRequestTooLargeError } from "@omega/core";
-import { formatTuiRenderCrash, formatTuiStartupException, formatTuiToolNotRun, formatTuiTurnError, wayOutOnCard, whyToolDidNotRun } from "./turn-error-copy.js";
+import { formatTuiRenderCrash, formatTuiStartupException, formatTuiToolNotRun, formatTuiTurnError, shorterReason, wayOutOnCard, whyToolDidNotRun } from "./turn-error-copy.js";
+import { NosOfPerson } from "./no-of-person.js";
+import path from "node:path";
 
 const SECRET = "sk-ant-turn-copy-secret-424242";
 
@@ -395,45 +397,116 @@ describe("a call the person had said no to before", () => {
   });
 });
 
-describe("a step that was held back after a no to a change", () => {
-  const SAID_NO = "Declined earlier in this turn: the operator declined a write to";
+describe("a step that was left out after a change that did not happen", () => {
   const REST = "so this call will not write it either. Do not try another way in this turn — no redirect, tee, cp/mv, sed -i or heredoc reaches a path the operator has closed. Say what you would have written. If the operator asks for it again in a new message, try again then — it goes back through the normal approval gate.";
-  const card = (files: string): string => formatTuiToolNotRun("shell", `${SAID_NO} ${files}, ${REST}`)!;
+  const leftOut = (files: string, nos?: NosOfPerson): string => formatTuiToolNotRun("shell", `Declined earlier in this turn: the operator declined a write to ${files}, ${REST}`, undefined, false, nos)!;
+  const NOT_HAPPENED = "did not happen and must not be attempted by any other means in this turn — no shell redirect, tee, cp/mv, sed -i or heredoc. Report what you would have written. It goes back through the normal approval gate.";
+  const ASKED = "Declined: the operator chose deny on the approval prompt for";
+  const result = (name: string, error: string, metadata?: object) => ({ id: "1", name, ok: false, content: null, error, ...metadata }) as Parameters<NosOfPerson["after"]>[0];
+  const no = (file: string, name = "edit_file") => result(name, `${ASKED} the edit to ${file}. The write to ${file} ${NOT_HAPPENED}`);
+  const nosTo = (...files: string[]): NosOfPerson => files.reduce((nos, file) => nos.after(no(file)), new NosOfPerson());
 
-  it("says whose no it was, and that nobody was asked about this one", () => {
-    expect(card("src/cart.js").split("\n")).toEqual([
+  it("says which no of the person it was, and that nobody was asked about this one", () => {
+    const card = leftOut("src/cart.js", nosTo("src/cart.js"));
+    expect(card.split("\n")).toEqual([
       "Not run: because of your no to cart.js. [TUI-TOOL-005]",
-      "You said no to a change of src/cart.js. Omega could not rule out that this step makes that change too, so it did not run it and did not ask you.",
+      "You said no to a change of src/cart.js.",
+      "This step could change it too, so Omega left it out without asking.",
       "If you want it after all, say so in your next message.",
     ]);
-    expect(whyToolDidNotRun(card("src/cart.js"))).toBe("because of your no to cart.js");
-    expect(wayOutOnCard(card("src/cart.js"))).toEqual([]);
+    expect(whyToolDidNotRun(card)).toBe("because of your no to cart.js");
+    expect(wayOutOnCard(card)).toEqual([]);
+  });
+
+  it("says nothing of a no when the person gave none", () => {
+    const byRule = result("edit_file", `Declined: Blocked by permission profile mine: a rule of it denies edit_file. The write to src/cart.js ${NOT_HAPPENED}`);
+    const noAnswer = result("edit_file", "Declined: no answer — the approval prompt for the edit to src/cart.js timed out with nobody answering.", { metadata: { approval: { metadata: { declineCause: "timed_out" } } } });
+    for (const nos of [undefined, new NosOfPerson(), new NosOfPerson().after(byRule).after(noAnswer), nosTo("src/tax.js", "src/cart.jsx", "cart.js")]) {
+      const card = leftOut("src/cart.js", nos);
+      expect(card.split("\n").slice(0, 2)).toEqual([
+        "Not run: because changing cart.js was not allowed. [TUI-TOOL-005]",
+        "A change of src/cart.js was not allowed.",
+      ]);
+      expect(card).not.toMatch(/your no|you said/iu);
+    }
+  });
+
+  it("a change that a rule refused does not say that it asked", () => {
+    for (const by of ['Blocked by permission profile "mine".', "Blocked by managed settings: a rule for edit_file."]) {
+      const card = formatTuiToolNotRun("edit_file", `Declined: ${by} The write to src/cart.js ${NOT_HAPPENED}`)!;
+      expect(card.split("\n")).toEqual(["Not run: not allowed here. [TUI-TOOL-002]", by, "Nothing was changed, and you were not asked."]);
+      expect(whyToolDidNotRun(card)).toBe("not allowed here");
+    }
+  });
+
+  it("a no to the question of a rule is a no of the person too", () => {
+    const answered = result("edit_file", `Declined: Declined policy confirmation (a rule asks). The write to src/cart.js ${NOT_HAPPENED}`, { metadata: { approval: { metadata: { declineCause: "denied" } } } });
+    expect(whyToolDidNotRun(leftOut("src/cart.js", new NosOfPerson().after(answered)))).toBe("because of your no to cart.js");
+  });
+
+  it("the no of an earlier message is over", () => {
+    const nos = nosTo("src/cart.js");
+    nos.forget();
+    expect(leftOut("src/cart.js", nos)).not.toMatch(/your no|you said/iu);
+  });
+
+  it("names several files, and only those the person refused", () => {
+    const why = (files: string, nos: NosOfPerson) => whyToolDidNotRun(leftOut(files, nos));
+    expect(why("src/cart.js, src/tax.js", nosTo("src/cart.js", "src/tax.js"))).toBe("because of your no to cart.js and tax.js");
+    expect(leftOut("src/cart.js, src/tax.js", nosTo("src/cart.js", "src/tax.js"))).toContain("You said no to changes of src/cart.js and src/tax.js.\nThis step could change them too,");
+    expect(why("a/x.js, b/x.js", nosTo("a/x.js", "b/x.js"))).toBe("because of your no to x.js and 1 more");
+    // The sentence names three, and the gate says all of them beside it.
+    const five = ["a.js", "b.js", "c.js", "d.js", "e.js"];
+    for (const [many, more, told] of [[4, 3, "a.js, b.js, c.js and d.js."], [5, 4, "a.js, b.js, c.js and 2 more."]] as const) {
+      const files = five.slice(0, many), named = `a.js, b.js, c.js and ${many - 3} more`;
+      const held = result("shell", "Declined earlier in this turn: x", { metadata: { approval: { metadata: { declinedWritePaths: files.map((file) => path.join(path.sep, "shop", file)) } } } });
+      const card = leftOut(named, nosTo(...files).after(held));
+      expect(whyToolDidNotRun(card)).toBe(`because of your no to a.js and ${more} more`);
+      expect(card).toContain(`You said no to changes of ${told}`);
+      // A rule refused the last one.
+      expect(whyToolDidNotRun(leftOut(named, nosTo(...files.slice(0, 3)).after(held)))).toBe("because of your no to a.js and 2 more");
+    }
+    expect(why("src/cart.js, src/tax.js", nosTo("src/tax.js"))).toBe("because of your no to tax.js");
+    // A name with a comma in it is one file.
+    expect(why("src/a, b.js", nosTo("src/a, b.js"))).toBe("because of your no to a, b.js");
+  });
+
+  it("a no to a command is not called a no to a file that the person never saw", () => {
+    const nos = new NosOfPerson().after(result("shell", `${ASKED} this high-risk command (writes_workspace_file). The write to build.log ${NOT_HAPPENED}`));
+    expect(leftOut("build.log", nos).split("\n").slice(0, 2)).toEqual([
+      "Not run: because of your no to an earlier command. [TUI-TOOL-005]",
+      "You said no to a command that could change build.log.",
+    ]);
   });
 
   it.each(["src/cart.js", "a.js, b.js", "a.js, b.js, c.js and 4 more", "files of this folder", `src/${"long".repeat(30)}.js`])(
     "has no word of the program or for the model in it: %s",
     (files) => {
-      const why = whyToolDidNotRun(card(files))!;
-      expect(why).toMatch(/^because of your no to /u);
-      expect(why.length).toBeLessThanOrEqual(65);
-      expect(card(files)).not.toMatch(/\bgates?\b|\/mode|operator|declined|refused|redirect|heredoc/u);
+      for (const nos of [undefined, nosTo(files)]) {
+        const card = leftOut(files, nos), why = whyToolDidNotRun(card)!;
+        expect(why).toMatch(nos === undefined ? /^because (?:changing .+|an earlier change) was not allowed$/u : /^because of your no to /u);
+        expect(why.length).toBeLessThanOrEqual(75);
+        expect(shorterReason(why)).toBe(nos === undefined ? "not allowed" : "because of your no");
+        expect(card).not.toMatch(/\bgates?\b|\/mode|operator|declined|refused|redirect|heredoc/u);
+        for (const line of files.length > 60 ? [] : card.split("\n")) expect(line.length).toBeLessThanOrEqual(76);
+      }
     },
   );
 
-  it("several files are one word in the row and stand on the card", () => {
-    expect(whyToolDidNotRun(card("a.js, b.js"))).toBe("because of your no to another change");
-    expect(card("a.js, b.js")).toContain("You said no to a change of a.js, b.js.");
-  });
-
-  it("the refused change itself keeps its words, without those for the model", () => {
-    const asked = "Declined: the operator chose deny on the approval prompt for the edit to src/cart.js.";
-    const refused = formatTuiToolNotRun("edit_file", `${asked} The write to src/cart.js did not happen and must not be attempted by any other means in this turn — no shell redirect, tee, cp/mv, sed -i or heredoc. Report what you would have written. It goes back through the normal approval gate.`)!;
+  it("the refused change itself says so in plain words, with what the person wrote and nothing for the model", () => {
+    const own = (error: string, name = "edit_file") => formatTuiToolNotRun(name, error)!;
+    const refused = own(`${ASKED} the edit to src/cart.js. The write to src/cart.js ${NOT_HAPPENED}`);
+    expect(refused.split("\n")).toEqual([
+      "Not run: you said no. [TUI-TOOL-002]",
+      "Nothing was changed.",
+      "If you want it after all, say so in your next message.",
+    ]);
     expect(whyToolDidNotRun(refused)).toBe("you said no");
-    expect(refused).toContain(asked);
-    expect(refused).not.toMatch(/gate|attempted|heredoc/u);
-    const words = `${asked} In place of a yes they wrote: "The write to b.js is fine"`;
-    const answered = formatTuiToolNotRun("edit_file", `${words} The write to src/cart.js did not happen, and no shell line may make it in this turn. Where their words ask for another change of that file, make it with file_write or edit_file: they are asked again.`)!;
-    expect(answered.split("\n")[1]).toBe(words);
+    const answered = own(`${ASKED} the edit to src/cart.js. In place of a yes they wrote: "The write to b.js is \\"fine\\"" The write to src/cart.js did not happen, and no shell line may make it in this turn. Where their words ask for another change of that file, make it with file_write or edit_file: they are asked again.`);
+    expect(answered.split("\n")[1]).toBe('You wrote: "The write to b.js is \\"fine\\""');
+    expect(answered).not.toMatch(/shell line|file_write/u);
+    // Cards of an older version, in a chat that is opened again.
+    expect(whyToolDidNotRun("Tool edit_file was declined — you chose deny on its approval card. [TUI-TOOL-002]\nx")).toBe("you said no");
   });
 
   it("a script that a rule stopped is no answer of the person", () => {

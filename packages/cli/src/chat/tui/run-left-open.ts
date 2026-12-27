@@ -1,48 +1,61 @@
-/** What a run leaves open: steps that did not run, and steps that failed and were not done right later. The row that stays counts them. */
+/** What a run leaves open: steps that did not run, and steps that failed. What was done later is not open any more. The row that stays counts them. */
 import type { DoneStep, Run } from "./run-state.js";
 import { checksIn } from "./run-tested.js";
 import { count, plural } from "./step-words.js";
+import { heldBackByOmega } from "./turn-error-copy.js";
 
 /** So many are told apart; of more only the number is known. */
 const STEPS_KEPT = 2_000;
 
-interface OpenStep {
-  readonly step: DoneStep;
+type Counted = Pick<DoneStep, "kind" | "about" | "call" | "end">;
+interface OpenStep<Step> {
+  readonly step: Step;
   readonly state: "notRun" | "failed";
 }
 
-/** The same call that works later closes what it had left open. */
-export class LeftOpen {
-  private readonly steps = new Map<string, OpenStep>();
+export interface OpenCounts {
+  readonly notRun: number;
+  readonly failed: number;
+}
+
+/** Each step that did not run counts, also when it is the same one again: the list has a row for each. The same command that fails again is one. */
+export class LeftOpen<Step extends Counted = DoneStep> {
+  private readonly steps = new Map<string, readonly OpenStep<Step>[]>();
+  private kept = 0;
   /** Those that had no room any more. */
   private readonly more = { notRun: 0, failed: 0 };
-  private changes = 0;
 
-  note(step: DoneStep): void {
-    const { state } = step.end;
+  note(step: Step): void {
+    const { state, result } = step.end;
     if (state === "cut") return;
-    const key = `${step.kind} ${step.call ?? step.about}`;
-    if (state === "ok" || state === "unclear") {
-      this.steps.delete(key);
-      return;
+    // Nothing is missing: Omega had done it already, or the reply came once more with its steps.
+    if (state === "notRun" && heldBackByOmega(result) === "for good") return;
+    const key = `${step.kind} ${step.about}`;
+    const before = this.steps.get(key) ?? [];
+    const after = state === "notRun" ? [...before] : before.filter((one) => !isDoneBy(one, step));
+    if (state === "notRun" || state === "failed") {
+      if (this.kept - before.length + after.length < STEPS_KEPT) after.push({ step, state });
+      else this.more[state] += 1;
     }
-    // Another change of the same file is not the one that was refused.
-    const isRefusedChange =
-      state === "notRun" && step.kind === "change" && step.end.result === "you said no";
-    if (isRefusedChange) this.changes += 1;
-    const own = isRefusedChange ? `${key} (${this.changes})` : key;
-    if (this.steps.size < STEPS_KEPT || this.steps.has(own)) this.steps.set(own, { step, state });
-    else this.more[state] += 1;
+    this.kept += after.length - before.length;
+    if (after.length === 0) this.steps.delete(key);
+    else this.steps.set(key, after);
   }
 
-  counts(isTold: (open: OpenStep) => boolean): {
-    readonly notRun: number;
-    readonly failed: number;
-  } {
+  counts(isTold: (open: OpenStep<Step>) => boolean = () => false): OpenCounts {
     const counts = { ...this.more };
-    for (const open of this.steps.values()) if (!isTold(open)) counts[open.state] += 1;
+    for (const same of this.steps.values())
+      for (const open of same) if (!isTold(open)) counts[open.state] += 1;
     return counts;
   }
+}
+
+/** Whether a later step with the same words did what this one had left open. */
+function isDoneBy({ step, state }: OpenStep<Counted>, later: Counted): boolean {
+  if (state === "failed") return callOf(step) === callOf(later);
+  // A step that never ran has no word for its very call. A change has only the name of its file, and another change of it is not the refused one.
+  if (heldBackByOmega(step.end.result) === "for now") return later.end.state !== "failed";
+  return step.kind !== "change" && !step.about.endsWith("…");
 }
 
 /** What the rows beside the counts say already. */
@@ -61,7 +74,7 @@ export function leftOpenWords(
 ): { readonly words: string; readonly many: number } {
   const { notRun, failed } = run.leftOpen.counts(({ step, state }) => {
     if (state === "notRun")
-      return isSameCall(step, told.notRun) || (told.arePagesSaid && step.kind === "open");
+      return step === told.notRun || (told.arePagesSaid && step.kind === "open");
     // What the row says of the tests and the builds comes from the steps after them too.
     return (
       isSameCall(step, told.failed) || step.command?.testsToo === true || isCheckDone(run, step)
@@ -81,10 +94,16 @@ export function leftOpenWords(
   return { words: parts.join(", "), many: notRun + failed };
 }
 
+/** `3 not run, 1 failed`, behind a number of steps. Like the row in the chat it says nothing while every step ran. */
+export const leftOpenInShort = ({ notRun, failed }: OpenCounts): string | undefined =>
+  notRun === 0
+    ? undefined
+    : `${count(notRun)} not run${failed === 0 ? "" : `, ${count(failed)} failed`}`;
+
+const callOf = ({ call, about }: Counted): string => call ?? about;
+
 const isSameCall = (step: DoneStep, other: DoneStep | undefined): boolean =>
-  other !== undefined &&
-  step.kind === other.kind &&
-  (step.call ?? step.about) === (other.call ?? other.about);
+  other !== undefined && step.kind === other.kind && callOf(step) === callOf(other);
 
 /** A build or a check that failed and worked later, whatever stood beside it in its line. */
 const isCheckDone = (run: Run, step: DoneStep): boolean => {

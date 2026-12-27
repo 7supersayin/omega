@@ -121,7 +121,7 @@ const CAUSES: readonly (readonly [string, string])[] = [
   ["Invalid input for ", "did not run, Omega filled in the request wrongly"],
   ["Declined: the operator chose deny", "you declined it, so it did not run"],
   ["Declined: no answer —", "its question got no answer, so it did not run"],
-  ["Declined earlier in this turn:", "it could make a change you said no to, so it did not run"],
+  ["Declined earlier in this turn:", "it could make a change that was not allowed, so it did not run"],
 ];
 
 /** Why a call failed, for the person. */

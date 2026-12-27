@@ -14,7 +14,7 @@
  * STRUCTURED VALUE here, before any cap, so a cap can never break a parser again.
  */
 
-import { formatTuiToolNotRun } from "./turn-error-copy.js";
+import { formatTuiToolNotRun } from "./turn-error-copy.js"; import type { NosOfPerson } from "./no-of-person.js";
 import type { JsonObject, ToolResult } from "@omega/core";
 import { ownField } from "../../own-fields.js";
 import { NO_INTERACTIVE_CHANNEL_REFUSAL } from "../approval-decline-copy.js"; import { toolAllowlistRefusal } from "../tool-allowlist-refusal.js";
@@ -446,7 +446,7 @@ function isJsonObject(value: unknown): value is JsonObject {
  * An edit tool's unified diff (evidence.diff) is preferred and passed through VERBATIM so the card
  * renders a clean diff (UI-G5/ST12) and `filesTouchedInDiffs` can still read `tool.output` as a diff.
  */
-export function previewToolResult(result: ToolResult, summary?: string): ToolOutputPreview {
+export function previewToolResult(result: ToolResult, summary?: string, nos?: NosOfPerson): ToolOutputPreview {
   if (result.ok === false && result.metadata?.toolWithdrawn === true && result.error === "tool withdrawn") {
     return { output: `Tool ${safeTuiText(result.name)}: tool withdrawn. Check /mcp or /tools before retrying.` };
   }
@@ -469,7 +469,7 @@ export function previewToolResult(result: ToolResult, summary?: string): ToolOut
     // same redaction + one-line cap to the cause that this module applies to all other external text.
     // GATE-CT-009 — a decline and a skip are not failures; they get their own card and their own
     // next step. Everything else keeps the failure card byte-identical.
-    const notRun = formatTuiToolNotRun(result.name, result.error, result.content);
+    const notRun = formatTuiToolNotRun(result.name, result.error, result.content, false, nos);
     if (notRun !== undefined) {
       return { output: notRun };
     }

@@ -346,7 +346,7 @@ describe("the default view holds no words for the model, the planner or support"
         .replace(/[│╭╮╰╯─\s]+/gu, " ")
         .trim(),
     ).toMatch(
-      /^✗ Edit \(1\.5s\) Edit was declined — you chose deny on its approval card\. It did not run and nothing was changed\. Ask again to bring the prompt back, then .+ to allow it\.$/u,
+      /^✗ Edit \(1\.5s\) Not run: you said no\. Nothing was changed\. If you want it after all, say so in your next message\.$/u,
     );
   });
 
@@ -363,7 +363,7 @@ describe("the default view holds no words for the model, the planner or support"
       "its question got no answer, so it did not run",
       "Declined: high-risk command not confirmed.",
       "you declined it, so it did not run",
-      "it could make a change you said no to, so it did not run",
+      "it could make a change that was not allowed, so it did not run",
       "Protected path: .git",
     ]);
   });

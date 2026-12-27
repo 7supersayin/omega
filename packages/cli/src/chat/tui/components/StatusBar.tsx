@@ -264,7 +264,7 @@ function secondBottomRow({ status, details, columns, settle, cacheWarning, runni
       add("cache", "quiet", [[`cache ${fmtTokens(status.cacheReadInputTokens ?? 0)}r/${fmtTokens(status.cacheWriteInputTokens ?? 0)}w${status.cacheHitRate === undefined ? "" : ` · ${Math.round(status.cacheHitRate * 100)}% hit`}${status.cacheMissNotice === undefined ? "" : " · ⚠ drop"}`, 28]]);
   }
   if (showSettle)
-    add("settle", settle!.outcome === "failed" ? "danger" : "quiet", [...(settle!.details === undefined ? [] : [[settle!.details, 14] as const]), [settle!.text, 15]]);
+    add("settle", settle!.outcome === "failed" ? "danger" : "quiet", [...(settle!.details === undefined ? [] : [[settle!.details, 14] as const]), [settle!.text, 15], ...(settle!.short === undefined ? [] : [[settle!.short, 38] as const])]);
   return parts.map((part) => (AT_THE_LEFT.has(part.id) ? part : { ...part, right: true }));
 }
 
@@ -397,6 +397,8 @@ export interface StatusBarSettle {
   readonly text: string;
   /** The same with the number of tokens, where there is room. */
   readonly details?: string;
+  /** What did not run and what failed: this stays where there is no room for the rest. */
+  readonly short?: string;
   readonly outcome: "done" | "failed" | "interrupted";
 }
 
