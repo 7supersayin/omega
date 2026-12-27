@@ -1259,6 +1259,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // admitted exactly when /verbose is on at that moment; settled <Static> rows never re-render.
   const verboseRef = useRef(verbose);
   verboseRef.current = verbose;
+  const fullscreenRef = useRef(false);
+  fullscreenRef.current = fullscreen;
   useEffect(() => tally.setOpen(verbose), [tally, verbose]);
   /** Steps that the chat began to draw while /verbose was on: they are finished there too. */
   const drawnStepsRef = useRef(new Set<string>());
@@ -2642,7 +2644,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       onTool: (tool) => {
         liveActivity.handle.tool(tool);
         const drawn = drawnStepsRef.current;
-        const isRow = tally.step(tool) || verboseRef.current || drawn.has(tool.id);
+        // The steps of an agent stand on its page: of sixteen agents they would push the chat away in seconds.
+        const isOnItsPage = fullscreenRef.current && /^(?:society|elastic):/u.test(tool.name);
+        const isRow = tally.step(tool) || (verboseRef.current && !isOnItsPage) || drawn.has(tool.id);
         if (tool.state !== "queued" && tool.state !== "running") drawn.delete(tool.id);
         else if (isRow) drawn.add(tool.id);
         if (!isRow) return;
