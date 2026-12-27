@@ -28796,6 +28796,7 @@ export interface DelegateSocietyOptions {
 export interface DelegateSocietyOptions {
     readonly admissionMaxChildren?: number;
     readonly admissionMaxDepth?: number;
+    readonly control?: RunSocietyTreeOptions["control"];
     readonly maxAgents?: number;
     readonly maxDepth?: number;
     readonly maxRoles?: number;

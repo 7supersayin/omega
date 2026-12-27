@@ -709,7 +709,8 @@ function safeTeamHandlers(handlers: TuiEventHandlers): Pick<TuiEventHandlers, "o
 function safeTeamWatch(event: TeamWatchEvent): TeamWatchEvent {
   if (event.kind === "first-only") return event;
   if (event.kind === "job") return safeJob(event);
-  if (event.kind === "forming" || event.kind === "forming-over" || event.kind === "tasks" || event.kind === "lane-turn") return event;
+  if (event.kind === "forming" || event.kind === "forming-over" || event.kind === "tasks" || event.kind === "lane-turn" || event.kind === "in-line-over") return event;
+  if (event.kind === "in-line") return { ...event, about: teamText(event.about), ...(event.name === undefined ? {} : { name: teamRow(teamText(event.name), TREE_ROW_CHARS) }) };
   if (event.kind === "lane") return { ...event, role: teamRow(teamText(event.role), TREE_ROW_CHARS), task: teamText(event.task) };
   if (event.kind === "lane-end") return { ...event, text: teamText(event.text) };
   if (event.kind === "usage") return { ...event, model: teamRow(teamText(event.model), TREE_ROW_CHARS), ...(event.of !== undefined ? { of: { ...event.of, task: teamText(event.of.task) } } : {}) };

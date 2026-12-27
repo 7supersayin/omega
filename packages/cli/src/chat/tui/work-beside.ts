@@ -2,6 +2,7 @@
  * What runs beside the chat, from one source: the row at the bottom and the list behind it take it from the tray, and `/tasks`,
  * the line about an end and the goodbye take it from here, by the same rules and the same names.
  */
+import { SWARM_TASK } from "../swarm-results.js";
 import type { ProcessStatus, RunningProcess } from "../process-registry.js";
 import { type TrayEntry, trayEntriesFromProcesses } from "./background-tray.js";
 import { formatActivityElapsed } from "./live-activity.js";
@@ -112,13 +113,22 @@ export function stoppedWithChat(
   const commands = commandsOf(processes, now)
     .filter(({ status }) => status === "running")
     .map(nameOf);
-  const tasks = trayEntriesFromProcesses(processes, now)
-    .filter(({ kind, status }) => kind === "task" && status === "running")
+  const running = trayEntriesFromProcesses(processes, now).filter(
+    ({ kind, status }) => kind === "task" && status === "running",
+  );
+  const isSwarm = ({ detail }: TrayEntry): boolean => detail === SWARM_TASK;
+  const swarms = running.filter(isSwarm).map((entry) => `the swarm “${nameOf(entry)}”`);
+  const tasks = running
+    .filter((entry) => !isSwarm(entry))
     .map((entry) => `the task “${nameOf(entry)}”`);
-  if (commands.length + tasks.length === 0) return "";
+  if (commands.length + tasks.length + swarms.length === 0) return "";
+  const found =
+    swarms.length === 0
+      ? ""
+      : ` What ${swarms.length === 1 ? "its" : "their"} agents found is kept: open the chat again, and /team shows it.`;
   const kept =
     tasks.length === 0
       ? ""
       : ` What ${tasks.length === 1 ? "the task" : "the tasks"} did so far is kept: open the chat again, and /tasks shows how to go on with it.`;
-  return `Stopped with this chat: ${listed([...commands, ...tasks])}.${kept}\n`;
+  return `Stopped with this chat: ${listed([...commands, ...swarms, ...tasks])}.${found}${kept}\n`;
 }

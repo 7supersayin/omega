@@ -2440,6 +2440,7 @@ export function lanes(result: DelegationResult): string[] {
 | `admissionMaxDepth` | `number` | No | `1` | How many levels an admitted fan-out's children may nest below the caller: any whole number of at least 1 (default `DELEGATE_SOCIETY_ADMISSION_MAX_DEPTH`, 1). |
 | `admissionMaxChildren` | `number` | No | `DELEGATE_SOCIETY_ADMISSION_MAX_CHILDREN` | The most children one admitted fan-out accepts: any whole number of at least 2 (default `DELEGATE_SOCIETY_ADMISSION_MAX_CHILDREN`, 8). |
 | `maxAgents` | `number` | No | `12` | The largest `maxAgents` a call may ask for: any whole number of at least 2, or Infinity (default `DELEGATE_SOCIETY_MAX_AGENTS`, 12). Set, it is also how many members a team may seat and how many child teams it may run (never fewer than 5), so a call's `maxAgents` seats that many members, with no limit for Infinity; how many work at once and the run's budgets bound it. Unset, a team seats at most 5 members (or as many as it has roles) and runs at most 5 child teams, as before. |
+| `control` | `RunSocietyTreeOptions["control"]` | No | — | The host's controls of each delegated run, as `RunSocietyTreeOptions.control`: pause, resume, stop or write to one member, hold the run, stop all of it. A handle controls one run at a time; member events then carry the `taskId` that its verbs take. The model cannot reach it. |
 | `maxRoles` | `number` | No | `8` | The most roles a society may be given, through `defaultRoles` or a call's `roles`: any whole number of at least 1, or Infinity (default `DELEGATE_SOCIETY_MAX_ROLES`, 8). |
 
 <!-- /fields -->
@@ -3007,6 +3008,7 @@ The gate and the one-delegation rule (`packages/core/src/delegate-society-tool.t
 - `mesh` turns on the tree's mesh bus, and the result then carries its `mesh` stats.
 - `runId` and `idGen` fix the run's identity. Without either, the identity is derived from the tool call's id when the call has one, and is random otherwise. `clock` is the tree's clock.
 - `signal` cancels the delegation: the tool returns `ok: false` with the error in `message`.
+- `control`, from `createSocietyTreeControl()`, lets the host stop, pause, resume or write to one member, and hold or stop the whole delegation, while it runs. Its member verbs take the `taskId` that member events then carry. The model that made the call cannot reach it.
 
 <!-- include: examples/docs/orchestration/society/options/DelegateSocietyOptions/live.ts#L4-L66 -->
 ```ts

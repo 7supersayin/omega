@@ -164,7 +164,7 @@ export function chatTools(
     createWatchedWideResearchTool(orchestrationProvider, options.delegateSociety),
     createCooperativeDelegateSocietyTool({
       provider: orchestrationProvider,
-      ...(options.delegateSociety !== undefined ? { wiring: options.delegateSociety } : {}),
+      ...(options.delegateSociety !== undefined ? { wiring: options.delegateSociety, goesBeside: true } : {}),
       termination: {
         // Work, not waiting: what ends a helper that goes round in a circle is its watch (`no-progress.ts`), long before this.
         maxWallClockMs: 60 * 60_000,

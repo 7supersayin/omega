@@ -64,6 +64,8 @@ export class TeamBoards {
   private readonly runs = new Map<string, TeamBoardModel>();
   /** The board of each background task. */
   private readonly lanes = new Map<string, TeamBoardModel>();
+  /** The board of each swarm that goes on beside the chat, by its background task. */
+  private readonly besides = new Map<string, TeamBoardModel>();
   private readonly early: TeamWatchEvent[] = [];
   private quoted?: {
     readonly board: TeamBoardModel;
@@ -94,7 +96,7 @@ export class TeamBoards {
   hasTask(id: string): boolean {
     const board = this.lanes.get(id);
     // Between two steps of a workflow, and while it waits for you, no agent speaks of it.
-    return board !== undefined && !board.jobs.isAlone(id);
+    return board !== undefined && !board.jobs.isAlone(id) || this.besides.has(id);
   }
 
   /** The person leaves the chat: whoever still works ends now, not at the last report of it. */
@@ -235,6 +237,7 @@ export class TeamBoards {
     this.early.length = 0;
     this.runs.clear();
     this.lanes.clear();
+    this.besides.clear();
     this.logs.clear();
     delete this.message;
     delete this.ended;
@@ -252,7 +255,9 @@ export class TeamBoards {
     let board = this.runs.get(event.runId);
     if (board === undefined) {
       const lane: unknown = event.metadata && ownField(event.metadata, "lane");
-      if (typeof lane === "string") board = this.lanes.get(lane);
+      const beside: unknown = event.metadata && ownField(event.metadata, "beside");
+      if (typeof beside === "string") board = this.besides.get(beside);
+      else if (typeof lane === "string") board = this.lanes.get(lane);
       else {
         // The first tree came before the first event: this chat is sent events after all.
         if (this.message?.treeOnly === true) this.drop(this.message);
@@ -286,20 +291,30 @@ export class TeamBoards {
       if (event.group?.kind === "workflow") this.lanes.set(event.group.id, board);
     }
     if (event.kind === "job" && event.id !== PLAN_JOB) this.lanes.set(event.id, board);
+    if (event.kind === "forming" && event.beside !== undefined)
+      this.besides.set(event.beside, board);
     board.watch(event);
-    if (event.kind !== "asks") this.log(board, { k: "watch", w: keptOf(event) });
+    if (event.kind !== "asks" && event.kind !== "in-line" && event.kind !== "in-line-over")
+      this.log(board, { k: "watch", w: keptOf(event) });
     this.settled(board);
   }
 
   private boardOf(event: TeamWatchEvent): TeamBoardModel | undefined {
     switch (event.kind) {
       case "forming":
+        // A team inside a swarm that goes on is put together after its message is over.
+        if (event.beside !== undefined) return this.besides.get(event.beside) ?? this.begun();
         return event.lane === undefined ? this.begun() : this.lanes.get(event.lane);
+      case "in-line":
+        return this.begun();
       case "forming-over":
+        return this.boards.find((board) => board.isMade(event.way)) ?? this.message;
+      case "in-line-over":
         return this.message;
       case "first-only":
         return this.begun();
       case "tasks":
+        if (event.beside !== undefined) return this.besides.get(event.beside);
         return event.lane === undefined
           ? (this.runs.get(event.runId) ?? this.begun())
           : this.lanes.get(event.lane);
@@ -354,7 +369,7 @@ export class TeamBoards {
       const log = this.logs.get(board);
       if (log === undefined || board.endedAt !== undefined) continue;
       const own = clean.filter(({ by }) =>
-        by?.lane === undefined ? board === this.message : this.lanes.get(by.lane) === board,
+        by === undefined ? board === this.message : this.ownerOf(by) === board,
       );
       const open = own.map((card) => card.id).join("\n");
       if (open === log.cards) continue;
@@ -402,7 +417,7 @@ export class TeamBoards {
     const clean = answer === undefined ? undefined : teamText(answer);
     board.end(at, how, clean);
     // A team that never came to be leaves no board.
-    if (board.helpers.size + board.jobs.size === 0) {
+    if (board.helpers.size + board.jobs.size === 0 && !board.goesOnBeside) {
       this.drop(board);
       return;
     }
@@ -493,7 +508,7 @@ export class TeamBoards {
   }
 
   private leaveOut(gone: (board: TeamBoardModel) => boolean): void {
-    for (const owners of [this.runs, this.lanes])
+    for (const owners of [this.runs, this.lanes, this.besides])
       for (const [id, owner] of owners) if (gone(owner)) owners.delete(id);
     for (const board of this.logs.keys()) if (gone(board)) this.logs.delete(board);
   }

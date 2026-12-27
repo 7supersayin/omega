@@ -203,10 +203,13 @@ export interface ChatDelegateSocietyWiring {
   memberToolResultSink(): ((event: SocietyMemberToolEvent) => void) | undefined;
   teamWatchSink(): TeamWatch | undefined;
   signal(): AbortSignal | undefined;
-  taskTreeHooks(): SocietyLaneTreeHooks | undefined;
+  taskTreeHooks(): SocietyLaneTreeHooks | undefined; readonly controls: SwarmControls;
+  /** Lets a swarm go on beside the chat; unset, every swarm holds the answer. */
+  attachBeside(beside: BesideTheChat): void;
+  beside(): BesideTheChat | undefined;
 }
 
-export function createDelegateSocietyWiring(): ChatDelegateSocietyWiring {
+export function createDelegateSocietyWiring(controls = new SwarmControls()): ChatDelegateSocietyWiring {
   let binding: DelegateSocietyMemberBinding | (() => DelegateSocietyMemberBinding | undefined) | undefined;
   let treeSink: ((tree: SocietyTree) => void) | undefined;
   let treeDue: (() => boolean) | undefined;
@@ -215,7 +218,7 @@ export function createDelegateSocietyWiring(): ChatDelegateSocietyWiring {
   let teamWatchSink: TeamWatch | undefined;
   let signal: (() => AbortSignal | undefined) | undefined;
   let taskTreeHooks: (() => SocietyLaneTreeHooks | undefined) | undefined;
-  let moneyLimit: (() => boolean) | undefined, modelPlace: (() => boolean) | undefined;
+  let moneyLimit: (() => boolean) | undefined, modelPlace: (() => boolean) | undefined; let beside: BesideTheChat | undefined;
   return {
     attachMemberBinding(next) { binding = next; },
     attachSocietyTreeSink(next, due) { treeSink = next; treeDue = due; },
@@ -233,7 +236,7 @@ export function createDelegateSocietyWiring(): ChatDelegateSocietyWiring {
     memberToolResultSink: () => toolResultSink,
     teamWatchSink: () => teamWatchSink,
     signal: () => signal?.(),
-    taskTreeHooks: () => taskTreeHooks?.(),
+    taskTreeHooks: () => taskTreeHooks?.(), controls, attachBeside(next) { beside = next; }, beside: () => beside,
   };
 }
 
@@ -434,7 +437,7 @@ export function createCooperativeDelegateSocietyTool(
           error: "delegate_to_society is refused inside a background lane: it uses foreground chat bindings.",
         };
       }
-      const wiring = options.wiring;
+      const wiring = wiringBeside(options.wiring);
       const sink = wiring?.societyTreeSink();
       const rawTask = (input as Record<string, JsonValue> | null | undefined)?.["task"];
       // DEFECT A, model-invoked leak. The tool stays MOUNTED (every surface-parity/composition
@@ -472,7 +475,7 @@ export function createCooperativeDelegateSocietyTool(
       const writing = await startWritingTeam(input, (delegationLevel.getStore() ?? 0) > 0 ? undefined : wiring?.memberBinding()?.writing); if (writing !== undefined && "refused" in writing) return writing.refused; if (writing !== undefined) input = writing.input; const termination = timeForParts(options.termination, Math.max(Math.ceil(parts / width), longestWait(input)));
       const helperLimitMs = termination?.perSubtaskMs, teamLimitMs = termination?.maxWallClockMs;
       const tellParts = partsTeller(watch, input); const teamOver = announceTeam(watch, { kind: "forming", at: Date.now(), talk: true, atOnce: width, ...(helperLimitMs !== undefined ? { helperLimitMs } : {}), ...(teamLimitMs !== undefined ? { teamLimitMs } : {}) });
-      const starts = createTeamStarts();
+      const starts = createTeamStarts(); const hands = wiring?.controls.begin();
       const binding = wiring?.memberBinding(); const level = delegationLevel.getStore() ?? 0;
       const helpers: CreateToolCapableSocietyMemberRunnerOptions | undefined = binding === undefined
         ? undefined
@@ -504,7 +507,7 @@ export function createCooperativeDelegateSocietyTool(
       // cannot change whether a delegation succeeds — only whether the TUI can describe its lanes.
       const laneHooks = wiring?.taskTreeHooks();
       const engineTool = buildEngineTool(options, {
-        maxConcurrentSubtasks: width, ...(parts > MOST_WHO_ASK_EACH_OTHER ? { askMember: false } : {}), ...(termination !== undefined ? { termination } : {}),
+        maxConcurrentSubtasks: width, ...(parts > MOST_WHO_ASK_EACH_OTHER ? { askMember: false } : {}), ...(hands !== undefined ? { control: hands.control } : {}), ...(termination !== undefined ? { termination } : {}),
         // Parts take turns where one helper could be in the way of another. Nobody is while every helper only reads, or writes nothing but its own files.
         ...(helpers === undefined || writing !== undefined || helpersOnlyRead(helpers) ? { [MEMBERS_ONLY_READ]: true } : {}), ...(writing !== undefined ? { askMember: false } : {}),
         ...(runner !== undefined ? { workerExecutor: runner } : {}),
@@ -530,12 +533,12 @@ export function createCooperativeDelegateSocietyTool(
           : {}),
       });
       // A member of this society that may nest (the binding's `nestingDepth`) starts its own delegation one level down.
-      const ran = await delegationLevel.run(level + 1, async () => nestedDelegationRun(binding, level, width, () => withSocietyModelRetry(() => (parts > MOST_WHO_ASK_EACH_OTHER ? firstCallGoesAhead(() => engineTool.execute(input, context)) : engineTool.execute(input, context))))).finally(teamOver);
+      const ran = await delegationLevel.run(level + 1, async () => nestedDelegationRun(binding, level, width, () => withSocietyModelRetry(() => (parts > MOST_WHO_ASK_EACH_OTHER ? firstCallGoesAhead(() => engineTool.execute(input, context)) : engineTool.execute(input, context))))).finally(() => { hands?.over(); teamOver(); });
       const answer = named(ran, input, answers); bridge?.finish(answer); const result = writing === undefined ? withoutFiles(input, answer) : await writing.settle(answer, turnSignal?.aborted === true || context.signal?.aborted === true, toolResultSink);
       return fitTeamResult(result, roomForTeamAnswer(options.provider), async (whole) => savedAnswer(context, whole));
     },
   };
-  return tool;
+  return options.goesBeside === true ? new SwarmsBeside().around(tool, options.wiring) : tool;
 }
 
 /** `requireChainReason`, merged into the `CooperativeDelegateSocietyToolOptions` declared above (declared here so the cited lines keep their numbers). */
@@ -546,6 +549,8 @@ export interface CooperativeDelegateSocietyToolOptions {
    * `chain-without-reason` diagnostic. `false` runs such a chain as planned.
    */
   readonly requireChainReason?: DelegateSocietyOptions["requireChainReason"];
+  /** The tool that the chat's own model calls: where the chat allows it, a swarm that only reads does not hold the answer. */
+  readonly goesBeside?: true;
 }
 
 /** Nesting, merged into the `DelegateSocietyMemberBinding` declared above (declared here so the cited lines keep their numbers). */
@@ -620,3 +625,5 @@ export interface DelegateSocietyMemberBinding {
   readonly writing?: TeamWriting;
 }
 import { partsTold } from "./parts-told.js";
+import { SwarmControls } from "./swarm-controls.js";
+import { type BesideTheChat, SwarmsBeside, wiringBeside } from "./swarm-beside.js";

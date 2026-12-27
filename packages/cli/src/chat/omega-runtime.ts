@@ -1498,7 +1498,7 @@ export function createChatOmegaRuntime(options: ChatOmegaRuntimeOptions): ChatOm
   if (rewindCheckpoints !== undefined) {
     bindRewindCheckpointStoreToApp(app, rewindCheckpoints);
   }
-  bindChatToolSurfaceToRegistry(app.runtime.providers, toolSurface); if (untrustedTurnRead !== undefined) bindOutsideTextToApp(app, untrustedTurnRead);
+  bindChatToolSurfaceToRegistry(app.runtime.providers, toolSurface); if (untrustedTurnRead !== undefined) { bindOutsideTextToApp(app, untrustedTurnRead); bindReadsToApp(app, untrustedTurnRead); }
   if (forgeWiring !== undefined) forgeWiring.forge.nameRegistry = app.runtime.tools; forgeWiring?.attachToolSearch(options.forgeHost?.toolSearch);
   const capabilityManifest = createRuntimeCapabilityManifest(app, options.tools, flagshipOrgans);
   for (const tool of [...options.tools, ...app.runtime.tools.list()]) {
@@ -1648,6 +1648,6 @@ function chatApprovalOptions(options: ChatOmegaRuntimeOptions): Pick<OmegaRuntim
 }
 
 // Imported last so the lines above keep their numbers.
-import { webIsOverRequirement } from "./web-yes.js"; import { keepWhatIsTold } from "./kept-files.js"; import { endWithAnAnswer } from "./last-answer.js"; import { remembersCalls } from "./forget-calls.js"; import { bindOutsideTextToApp } from "./outside-text-of-chat.js"; import { isOfTheFolder } from "./own-text.js"; import { holdToolCallsToRules } from "./tool-rules-in-force.js";
+import { webIsOverRequirement } from "./web-yes.js"; import { keepWhatIsTold } from "./kept-files.js"; import { endWithAnAnswer } from "./last-answer.js"; import { remembersCalls } from "./forget-calls.js"; import { bindOutsideTextToApp, bindReadsToApp } from "./outside-text-of-chat.js"; import { isOfTheFolder } from "./own-text.js"; import { holdToolCallsToRules } from "./tool-rules-in-force.js";
 import type { ToolCall } from "@omega/core"; import { loadChatConfig } from "./config.js"; import { readsFetchedPage } from "./fetched-page-read.js";
 import { rulesHere, rulesSection } from "./rules.js"; import { resolveChatUserId } from "./agent-runtime.js";

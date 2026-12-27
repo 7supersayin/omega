@@ -185,8 +185,8 @@ export function createRefusedTeamChanges(personAnswers = true, inFolder: (mode: 
       },
     }),
     refused: () => refused,
-    permissionMode: (mode) => inFolder(!refused || mode === "plan" ? mode : editsAllowed ? "auto-edit" : "default"),
-    trust: (allowed) => Object.assign(() => !refused && allowed(), { heldBack: () => refused && allowed(), refused: () => refused }),
+    permissionMode: (mode) => levelBeside(inFolder(!refused || mode === "plan" ? mode : editsAllowed ? "auto-edit" : "default")),
+    trust: (allowed) => Object.assign(() => trustedBeside(!refused && allowed()), { heldBack: () => refused && allowed(), refused: () => refused }),
     allowEdits: () => { editsAllowed = refused; },
     lift: () => { refused = false; editsAllowed = false; },
   };
@@ -195,3 +195,4 @@ export function createRefusedTeamChanges(personAnswers = true, inFolder: (mode: 
 // Imported at the end so the lines above keep their numbers.
 import type { SocietyChatTurnInput } from "../society/society-turn.js";
 import type { ChatConfirmDeclineCause, ChatConfirmRequest } from "./types.js";
+import { levelBeside, trustedBeside } from "./beside-scope.js";

@@ -108,6 +108,8 @@ export type TeamWatchEvent =
       readonly node?: string;
       /** How many of them may work at the same time. */
       readonly atOnce?: number;
+      /** It goes on beside the chat when its message is over: the id of the background task that holds it. */
+      readonly beside?: string;
     }
   /** The person let only the first agents of a team start, of `asked` in all (chat/swarm-question.ts). */
   | { readonly kind: "first-only"; readonly at: number; readonly asked: number }
@@ -120,6 +122,8 @@ export type TeamWatchEvent =
       readonly runId: string;
       readonly tasks: number;
       readonly lane?: string;
+      /** As in `forming`. */
+      readonly beside?: string;
     } & ToldRun)
   /** A background task begins, or begins again. It goes on when the message that started it has ended. */
   | {
@@ -205,6 +209,28 @@ export type TeamWatchEvent =
       readonly stage?: string;
       readonly steps: readonly ToldStep[];
       readonly end?: { readonly how: "done" | "failed" | "stopped"; readonly text: string };
+    }
+  /**
+   * The same answer asked for more than one swarm, and this one waits for the one before it: nothing of it was sent. Never
+   * kept: when the chat is opened again there is nothing of it to show.
+   */
+  | {
+      readonly kind: "in-line";
+      readonly at: number;
+      /** The call that asks for it. */
+      readonly id: string;
+      /** Two or three words for the whole, when the model gave them. */
+      readonly name?: string;
+      readonly about: string;
+      /** How many parts it names; 0 when Omega still has to cut the job up. */
+      readonly tasks: number;
+    }
+  /** It does not wait any more: its turn has come, or it will never begin. */
+  | {
+      readonly kind: "in-line-over";
+      readonly at: number;
+      readonly id: string;
+      readonly begins: boolean;
     };
 
 /** How a step of a workflow or a plan stands. */

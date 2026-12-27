@@ -1,0 +1,215 @@
+/**
+ * Swarms that go on beside the full-screen chat. The model is a script, and its agents wait at gates, so a test sees who works
+ * at the same time. What such a swarm may do is in `swarms-beside-rights.test.ts`.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { openSwarmChat, type SwarmChat, swarmCall, textOf } from "./swarm-chat.test-helper.js";
+
+const CHECKOUT = swarmCall("call-1", "make the checkout fast", ["read cart.js", "read tax.js"]);
+const LANGUAGES = swarmCall("call-2", "find missing texts", ["look at german", "look at french"]);
+const FIRST = ["read cart.js", "read tax.js"] as const;
+const SECOND = ["look at german", "look at french"] as const;
+const ASK = "use a swarm for the checkout and another one for the languages";
+
+describe("swarms beside the chat", () => {
+  let chat: SwarmChat | undefined;
+  afterEach(async () => {
+    await chat?.close();
+    chat = undefined;
+  });
+  const work = (goals: readonly string[]): boolean => goals.every((goal) => chat!.atWork(goal));
+  const both = async (more: Parameters<typeof openSwarmChat>[0]["replies"] = []) => {
+    chat = await openSwarmChat({
+      replies: [{ calls: [CHECKOUT, LANGUAGES] }, { text: "Two swarms look at it." }, ...more],
+    });
+    chat.send(ASK);
+    await chat.until(() => work([...FIRST, ...SECOND]));
+    return chat;
+  };
+  /** The requests of the chat that carry what a swarm has found. */
+  const withResults = () =>
+    chat!.model.chat.filter((one) => textOf(one).includes("End of what the swarms reported"));
+
+  it("two swarms of one answer work at the same time, and the answer ends without them", async () => {
+    const { until, answers, jobs, status } = await both();
+    await until(() => answers().includes("Two swarms look at it.") && status.busy === false);
+    expect(work([...FIRST, ...SECOND])).toBe(true);
+    expect(
+      jobs().map(({ kind, numbers, endedAt, waitsFor }) => [
+        kind,
+        numbers.working,
+        endedAt,
+        waitsFor,
+      ]),
+    ).toEqual([
+      ["swarm", 2, undefined, undefined],
+      ["swarm", 2, undefined, undefined],
+    ]);
+  }, 60_000);
+
+  it("answers a message that the person sends meanwhile, and the swarms go on", async () => {
+    const { until, answers, status, send, jobs } = await both([{ text: "It is 14 degrees." }]);
+    await until(() => status.busy === false);
+    send("what is the weather?");
+    await until(() => answers().includes("It is 14 degrees.") && status.busy === false);
+    expect(work([...FIRST, ...SECOND])).toBe(true);
+    expect(withResults()).toHaveLength(0);
+    expect(jobs().map(({ numbers }) => numbers.working)).toEqual([2, 2]);
+  }, 60_000);
+
+  it("Esc stops the answer and not the swarms", async () => {
+    chat = await openSwarmChat({
+      replies: [{ calls: [CHECKOUT, LANGUAGES] }, { text: "never said", gate: "the answer" }],
+    });
+    chat.send(ASK);
+    await chat.until(() => work([...FIRST, ...SECOND]) && chat!.atWork("the answer"));
+    chat.controller.interrupt();
+    await chat.until(() => chat!.status.busy === false);
+    expect(work([...FIRST, ...SECOND])).toBe(true);
+    expect(chat.jobs().map(({ numbers }) => numbers.working)).toEqual([2, 2]);
+    // They end as they would have: their results come.
+    chat.release(...FIRST, ...SECOND);
+    await chat.until(() => withResults().length === 1);
+  }, 60_000);
+
+  it("Omega takes one turn of its own with the results of both, and no message of the person is in it", async () => {
+    const { until, answers, status, release, messages, model } = await both([
+      { text: "The checkout reads each price alone." },
+      { text: "never asked for" },
+    ]);
+    await until(() => status.busy === false);
+    release(...FIRST, ...SECOND);
+    await until(
+      () => answers().includes("The checkout reads each price alone.") && status.busy === false,
+    );
+    expect(withResults()).toHaveLength(1);
+    const sent = textOf(withResults()[0]!);
+    for (const goal of [...FIRST, ...SECOND]) expect(sent).toContain(`${goal}: read src/a.js`);
+    expect(messages.filter(({ role }) => role === "user")).toEqual([]);
+    expect(messages.map(({ text }) => text)).toContain(
+      "2 swarms have ended: make the checkout fast · find missing texts",
+    );
+    // It happens once.
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    expect(model.chat).toHaveLength(3);
+    expect(messages.map(({ text }) => text).join("\n")).not.toMatch(/bg-|lane|background/iu);
+  }, 60_000);
+
+  it("gives the results to a message of the person that comes first", async () => {
+    const { until, answers, status, release, send, model } = await both([
+      { text: "Hello.", gate: "the greeting" },
+      { text: "Here is what they found." },
+    ]);
+    await until(() => status.busy === false);
+    send("hello");
+    await until(() => chat!.atWork("the greeting"));
+    release(...FIRST);
+    await until(() => !work(FIRST));
+    // An answer is written: nothing of the swarm comes into it.
+    await new Promise((resolve) => setTimeout(resolve, 2_600));
+    expect(withResults()).toHaveLength(0);
+    release("the greeting");
+    await until(() => answers().includes("Here is what they found.") && status.busy === false);
+    expect(withResults()).toHaveLength(1);
+    expect(model.chat).toHaveLength(4);
+  }, 60_000);
+
+  it("a swarm of Omega's own turn holds the answer: nothing goes on by itself for ever", async () => {
+    const { until, status, release, answers } = await both([
+      { calls: [swarmCall("call-3", "look once more", ["once more a", "once more b"])] },
+      { text: "All is known now." },
+    ]);
+    await until(() => status.busy === false);
+    release(...FIRST, ...SECOND);
+    await until(() => work(["once more a", "once more b"]));
+    // While it works the turn is still open.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(status.busy).toBe(true);
+    release("once more a", "once more b");
+    await until(() => answers().includes("All is known now.") && status.busy === false);
+  }, 60_000);
+
+  it("works one after the other under a limit of money, and says so", async () => {
+    chat = await openSwarmChat({
+      replies: [{ calls: [CHECKOUT, LANGUAGES] }, { text: "Both are under way." }],
+      hasMoneyLimit: true,
+    });
+    chat.send(ASK);
+    await chat.until(() => work(FIRST));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(work(SECOND)).toBe(false);
+    expect(chat.jobs()[1]).toMatchObject({ numbers: { waiting: 2 } });
+    chat.release(...FIRST);
+    await chat.until(() => work(SECOND));
+  }, 60_000);
+
+  it("gives a refused call back at once, so the model can name other parts", async () => {
+    const unclear = swarmCall("call-1", "make it fast", ["read a", "read b"]);
+    const children = (unclear.arguments["children"] as { successCriterion: string }[]).map(
+      (part) => ({ ...part, successCriterion: "it is good" }),
+    );
+    chat = await openSwarmChat({
+      replies: [
+        { calls: [{ ...unclear, arguments: { ...unclear.arguments, children } }] },
+        { text: "I name them again." },
+      ],
+    });
+    chat.send(ASK);
+    await chat.until(
+      () => chat!.answers().includes("I name them again.") && chat!.status.busy === false,
+    );
+    expect(textOf(chat.model.chat[1]!)).toContain("uncheckable-criterion");
+    await new Promise((resolve) => setTimeout(resolve, 2_600));
+    expect(chat.model.chat).toHaveLength(2);
+  }, 60_000);
+
+  it("tells the model of a swarm that Omega closed, once, with the next message of the chat that is opened again", async () => {
+    const { until, status } = await both();
+    await until(() => status.busy === false);
+    const { workspace } = chat!;
+    await chat!.close({ keep: true });
+    chat = await openSwarmChat({
+      replies: [{ text: "Hello." }, { text: "Again." }],
+      reopen: workspace,
+    });
+    chat.send("hello");
+    await chat.until(() => chat!.answers().includes("Hello.") && chat!.status.busy === false);
+    const sent = textOf(chat.model.chat[0]!);
+    expect(sent).toContain("make the checkout fast");
+    expect(sent).toContain("Omega was closed before this swarm was done");
+    chat.send("and now?");
+    await chat.until(() => chat!.answers().includes("Again."));
+    expect(textOf(chat.model.chat[1]!)).not.toContain(
+      "Omega was closed before this swarm was done",
+    );
+  }, 60_000);
+
+  it("one that the person stops starts no turn, and Omega hears of it with the next message", async () => {
+    const { until, status, controller, send, answers, model } = await both([{ text: "Hello." }]);
+    await until(() => status.busy === false);
+    const task = [...chat!.boards.newest!.current()].find(({ task }) => task === FIRST[0])!.beside!;
+    controller.cancelBackgroundTask?.(task, true);
+    await until(() => !work([FIRST[0]]) && !work([FIRST[1]]));
+    expect(work(SECOND)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 2_600));
+    expect(model.chat).toHaveLength(2);
+    expect(chat!.jobs().map(({ numbers }) => [numbers.stopped, numbers.working])).toEqual([
+      [2, 0],
+      [0, 2],
+    ]);
+    send("hello");
+    await until(() => answers().includes("Hello."));
+    expect(textOf(withResults()[0]!)).toContain(
+      "The person stopped this swarm before it was done.",
+    );
+  }, 60_000);
+
+  it("stops with Omega, and the rows say so when the chat is opened again", async () => {
+    const { until, status, boards, controller } = await both();
+    await until(() => status.busy === false);
+    boards.leaving();
+    await controller.shutdown?.();
+    expect(work([...FIRST, ...SECOND])).toBe(false);
+    expect(boards.boards[0]!.counts()).toMatchObject({ stopped: 4, working: 0 });
+  }, 60_000);
+});

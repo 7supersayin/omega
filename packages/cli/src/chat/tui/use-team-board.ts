@@ -337,11 +337,15 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
       ].filter((board) => openHelpers(board) > 0);
     /** Stops background tasks: all of a team, or one. */
     const stopLanes = (board: TeamBoardModel, only?: TeamHelper): void => {
+      // The agents of a swarm beside the chat end with the one task that holds them.
+      const tasks = new Set<string>();
       for (const helper of only === undefined ? [...board.current()] : [only]) {
-        if (!isBackgroundTask(helper) || helper.end !== undefined) continue;
+        const task = isBackgroundTask(helper) ? helper.memberId : helper.beside;
+        if (task === undefined || helper.end !== undefined) continue;
         board.stopping(helper);
-        latest.current.stopLane(helper.memberId);
+        tasks.add(task);
       }
+      for (const task of tasks) latest.current.stopLane(task);
       // The agents of a saved workflow are no tasks of their own: they end with it.
       if (only !== undefined) return;
       for (const job of board.jobs.all())
