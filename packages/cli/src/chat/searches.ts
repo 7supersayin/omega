@@ -25,7 +25,45 @@ export interface Search {
   readonly places: readonly string[] | undefined;
   /** It looks only at the files that the shell finds for a pattern such as `*`, not into folders. */
   readonly isShallow: boolean;
+  /** The operand places as written (quotes removed), including globs or variable references. */
+  readonly rawPlaces: readonly string[];
+  /** Values passed to file or glob filter options (`--include`, `--exclude`, `-g`, `--glob`, `--iglob`). */
+  readonly optionValues: readonly string[];
   readonly command: PlainCommand;
+}
+
+/** Remove shell quotes and backslash escapes from a raw word slice without losing `$VAR` names. */
+function unquoteWord(raw: string): string {
+  let out = "";
+  let quote = "";
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]!;
+    if (quote === "") {
+      if (ch === "'" || ch === '"') {
+        quote = ch;
+        continue;
+      }
+      if (ch === "\\" && i + 1 < raw.length) {
+        i += 1;
+        out += raw[i]!;
+        continue;
+      }
+    } else if (ch === quote) {
+      quote = "";
+      continue;
+    } else if (
+      quote === '"' &&
+      ch === "\\" &&
+      i + 1 < raw.length &&
+      regExpTest(/["\\$`]/u, raw[i + 1]!)
+    ) {
+      i += 1;
+      out += raw[i]!;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
 }
 
 /** Options that take the next word when no value stands with them. */
@@ -174,10 +212,14 @@ function searchOf(command: PlainCommand, masked: string, line: string): Search |
   let unrestricted = 0;
   const links: { start: number; end: number; text: string }[] = [];
   const endings: string[] = [];
+  const optionValues: string[] = [];
   const operands: PlainWord[] = [];
+  const FILTER_OPTIONS = new Set(["include", "exclude", "exclude-dir", "g", "glob", "iglob"]);
   /** What an option means here; false for one that this reader does not know. */
-  const note = (option: string, value: string | undefined): void => {
+  const note = (option: string, value: string | undefined, rawValue?: string): void => {
     if (["e", "regexp", "f", "file"].includes(option)) hasPattern = true;
+    if (FILTER_OPTIONS.has(option) && (rawValue ?? value) !== undefined)
+      optionValues.push(rawValue ?? value!);
     if (name === "grep") {
       if (["r", "R", "recursive", "dereference-recursive"].includes(option)) recurses = true;
       if ((option === "d" || option === "directories") && value === "recurse") recurses = true;
@@ -207,16 +249,23 @@ function searchOf(command: PlainCommand, masked: string, line: string): Search |
     const isOpen = masked.slice(word.start, word.end) !== line.slice(word.start, word.end);
     if (isOpen && !regExpTest(/^--[a-z-]+=/u, text)) return undefined;
     end = word.end;
-    const takeNext = (): string | undefined => {
+    const takeNext = (): { readonly text: string; readonly raw: string } | undefined => {
       at += 1;
-      if (rest[at] !== undefined) end = rest[at]!.end;
-      return rest[at]?.text;
+      const nextWord = rest[at];
+      if (nextWord === undefined) return undefined;
+      end = nextWord.end;
+      return { text: nextWord.text, raw: unquoteWord(line.slice(nextWord.start, nextWord.end)) };
     };
     if (text.startsWith("--")) {
       const [, option, , value] = regExpExec(/^--([a-z0-9-]+)(=(.*))?$/su, text) ?? [];
       if (option === undefined) return undefined;
-      if (LONG[name].takes.has(option)) note(option, value ?? takeNext());
-      else if (LONG[name].alone.has(option)) note(option, value);
+      const rawOption = unquoteWord(line.slice(word.start, word.end));
+      const eqAt = rawOption.indexOf("=");
+      const rawInline = eqAt >= 0 ? rawOption.slice(eqAt + 1) : undefined;
+      if (LONG[name].takes.has(option)) {
+        const taken = value === undefined ? takeNext() : undefined;
+        note(option, value ?? taken?.text, rawInline ?? taken?.raw);
+      } else if (LONG[name].alone.has(option)) note(option, value, rawInline);
       else return undefined;
       if (option === "dereference-recursive")
         links.push({ start: word.start, end: word.end, text: "--recursive" });
@@ -229,7 +278,17 @@ function searchOf(command: PlainCommand, masked: string, line: string): Search |
       const letter = text[i]!;
       if (TAKES[name].letters.includes(letter)) {
         const joined = text.slice(i + 1);
-        note(letter, joined === "" ? takeNext() : regExpReplace(joined, /^=/u, ""));
+        if (joined === "") {
+          const taken = takeNext();
+          note(letter, taken?.text, taken?.raw);
+        } else {
+          const rawWord = unquoteWord(line.slice(word.start, word.end));
+          note(
+            letter,
+            regExpReplace(joined, /^=/u, ""),
+            regExpReplace(rawWord.slice(i + 1), /^=/u, ""),
+          );
+        }
         break;
       }
       if (!ALONE[name].letters.includes(letter)) return undefined;
@@ -278,6 +337,8 @@ function searchOf(command: PlainCommand, masked: string, line: string): Search |
         : plain.flatMap(({ ending }) => ending ?? []),
       isShallow: true,
       places: plain.map(({ folder }) => folder),
+      rawPlaces: places.map((one) => unquoteWord(line.slice(one.start, one.end))),
+      optionValues,
       command,
     };
   }
@@ -291,6 +352,8 @@ function searchOf(command: PlainCommand, masked: string, line: string): Search |
     endings: endings.includes("") ? [] : endings,
     isShallow: false,
     places: isKnown ? places.map(({ text }) => text) : undefined,
+    rawPlaces: places.map((one) => unquoteWord(line.slice(one.start, one.end))),
+    optionValues,
     command,
   };
 }

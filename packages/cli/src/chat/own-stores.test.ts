@@ -47,12 +47,17 @@ const THEIRS = [
   "src/chat-sessions.json.ts",
   "src/chat-sessions.jsonl",
   "src/fixtures/chat-memory.json",
+  "lib/chat-memory.json5",
+  "src/society-copies/x.txt",
+  "src/background-recovery/y.txt",
 ];
 /** `grep` looks at the last name only, and a project can have a file of these names: so it reads them in `.omega` too. */
 const NOT_BY_GREP = [
   ".omega/chat-sessions.json",
   ".omega/chat-memory.json",
   ".omega/chat-memory.json.tombstones.json",
+  ".omega/society-copies/r1/root/src/a.ts",
+  ".omega/background-recovery/one.patch",
 ];
 let root: string;
 beforeAll(() => {
@@ -81,7 +86,7 @@ const play = (line: string) => {
 const regExpGrep = /^(?!git)(?!find).*grep -\S*r/u;
 const hasRg = spawnSync("rg", ["--version"]).status === 0;
 
-const GREP = `'--exclude-dir=.tool-output' '--exclude-dir=chat-sessions.v2' '--exclude-dir=society-copies' '--exclude-dir=background-recovery' '--exclude=run-${"[0-9]".repeat(15)}-*.jsonl*'`;
+const GREP = `'--exclude-dir=.tool-output' '--exclude-dir=chat-sessions.v2' '--exclude=run-${"[0-9]".repeat(15)}-*.jsonl*'`;
 
 describe("lines that pass over the stores", () => {
   it.each([
@@ -149,11 +154,20 @@ describe("lines that pass over the stores", () => {
   });
 });
 
-it("names a rarer folder to grep only where the project has it", () => {
-  const line = "grep -rnI x .";
-  const other = withReplacedParts(line, withoutOwnStores(line, path.join(root, "src")));
-  expect(other).toContain("chat-sessions.v2");
-  expect(other).not.toMatch(/society-copies|background-recovery/u);
+it("never excludes ordinary project folders like society-copies or background-recovery by basename in grep", () => {
+  const line = "grep -rnI MARK .";
+  const out = changed(line);
+  expect(out).toContain("chat-sessions.v2");
+  expect(out).not.toMatch(/society-copies|background-recovery/u);
+  expect(play(out).names).toEqual(
+    expect.arrayContaining([
+      "src/chat-sessions.json",
+      "src/fixtures/chat-memory.json",
+      "lib/chat-memory.json5",
+      "src/society-copies/x.txt",
+      "src/background-recovery/y.txt",
+    ]),
+  );
 });
 
 it.each([
@@ -191,19 +205,109 @@ it.each([
 
 it.each([
   ["grep -rnI MARK .tool-output", STORED[0]],
+  ["grep -rnI --regexp=MARK .tool-output", STORED[0]],
+  ["grep -rnIeMARK .tool-output", STORED[0]],
+  ["D=.tool-output; grep -rnI MARK $D", STORED[0]],
+  ["grep -rnI MARK .tool*", STORED[0]],
+  ["grep -rnI MARK .omega/chat*", STORED[1]],
+  ["grep -rnI MARK .omega/societies/crew", STORED[6]],
+  ["cd .tool-output && find $PWD -type f | xargs grep MARK", STORED[0]],
+  ["cd .omega/chat-sessions.v2 && grep -rnI MARK .", STORED[1]],
+  ["grep -rnI --include='chat-*' MARK .", STORED[4]],
+  ["find -name 'chat-*' -type f | xargs grep MARK", STORED[4]],
+  ["find . -name 'chat-*' -type f -exec grep MARK {} +", STORED[3]],
   ["grep -rnI MARK .omega/chat-sessions.v2/records", STORED[1]],
   ["grep -rnI MARK .omega/chat-sessions.v2", STORED[2]],
   ["grep -rnI MARK .omega/chat-memory.json", STORED[4]],
   ["find .tool-output -type f | xargs grep MARK", STORED[0]],
   ["find .omega/chat-sessions.v2 -type f -exec grep MARK {} +", STORED[1]],
-  ["git grep --no-index MARK -- .tool-output", STORED[0]],
+  ["git grep --no-index MARK .tool-output", STORED[0]],
   ["grep -rnI MARK --include='chat-memory.json' .", STORED[4]],
   ["grep -rnI MARK $PWD/.tool-output", STORED[0]],
   ["find . -path './.omega/chat-sessions.v2/*' -type f | xargs grep MARK", STORED[1]],
-  ...(hasRg ? [["rg -uu MARK .omega/chat-sessions.v2/records", STORED[1]]] : []),
+  ...(hasRg
+    ? [
+        ["rg -uu MARK .omega/chat-sessions.v2/records", STORED[1]],
+        ["rg -uu MARK .omega/societies/crew", STORED[6]],
+        ["rg -uu MARK .omega/chat*", STORED[1]],
+      ]
+    : []),
 ] as [string, string][])("%s reads the place it names", (line, name) =>
   expect(play(changed(line)).names).toContain(name),
 );
+
+describe("Mac and Linux find options stay valid", () => {
+  it("keeps Mac `find . -depth 1 ...` intact by inserting after the depth number", () => {
+    const line = "find . -depth 1 -type f | xargs grep MARK";
+    const out = changed(line);
+    expect(out).toMatch(/^find \. -depth 1 ! -path /u);
+    expect(out).not.toContain("-depth ! -path");
+  });
+
+  it("keeps GNU `find . -depth -type f ...` intact without swallowing -type", () => {
+    const line = "find . -depth -type f -print0 | xargs -0 grep MARK";
+    const out = changed(line);
+    expect(out).toMatch(/^find \. -depth ! -path /u);
+    const played = play(out);
+    expect(played.status).toBe(0);
+    expect(played.names).toContain("src/a.ts");
+    expect(played.names).not.toContain(STORED[0]);
+  });
+
+  it("keeps Linux `find -D rates . ...` intact and runs cleanly", () => {
+    const line = "find -D rates . -type f -print0 | xargs -0 grep MARK";
+    const out = changed(line);
+    expect(out).toMatch(/^find -D rates \. ! -path /u);
+    const played = play(out);
+    expect(played.status).toBe(0);
+    expect(played.names).toContain("src/a.ts");
+    expect(played.names).toContain("src/society-copies/x.txt");
+    expect(played.names).not.toContain(STORED[0]);
+    expect(played.names).not.toContain(STORED[1]);
+  });
+});
+
+describe("ordinary project files with store-like names are not hidden", () => {
+  it("grep finds src/society-copies and src/background-recovery when searching src or when .omega lacks them", () => {
+    expect(play(changed("grep -rnI MARK src")).names).toEqual(
+      expect.arrayContaining([
+        "src/society-copies/x.txt",
+        "src/background-recovery/y.txt",
+        "src/chat-sessions.json",
+        "src/fixtures/chat-memory.json",
+      ]),
+    );
+    const plain = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-plain-proj-")));
+    try {
+      for (const name of [
+        "src/chat-sessions.json",
+        "fixtures/chat-memory.json",
+        "lib/chat-memory.json5",
+        "src/society-copies/x.txt",
+        "src/background-recovery/y.txt",
+      ]) {
+        mkdirSync(path.dirname(path.join(plain, name)), { recursive: true });
+        writeFileSync(path.join(plain, name), `MARK <${name}>\n`);
+      }
+      const line = withReplacedParts(
+        "grep -rnI MARK .",
+        withoutOwnStores("grep -rnI MARK .", plain),
+      );
+      const { stdout, status } = spawnSync("bash", ["-c", line], { cwd: plain, encoding: "utf8" });
+      expect(status).toBe(0);
+      for (const name of [
+        "src/chat-sessions.json",
+        "fixtures/chat-memory.json",
+        "lib/chat-memory.json5",
+        "src/society-copies/x.txt",
+        "src/background-recovery/y.txt",
+      ])
+        expect(stdout).toContain(`<${name}>`);
+    } finally {
+      rmSync(plain, { recursive: true, force: true });
+    }
+  });
+});
 
 it("keeps a copy of a team's member searchable, which lies in a store itself", () => {
   const copy = path.join(root, ".omega/society-copies/r1/root");
