@@ -12,6 +12,10 @@ import { createPromptWorkflowSlashCommands } from "./prompt-workflow-surface.js"
 import { createTourSlashCommands } from "./tour-surface.js";
 import { createWorkflowModeSlashCommands } from "./workflow-mode-surface.js";
 import { createWorkflowRouteSlashCommand } from "./workflow-route-surface.js";
+import { createBackgroundLaneSlashCommands } from "./background-lane-surface.js";
+import { createFeedbackSlashCommand } from "./feedback-surface.js";
+import { createOperatorControlSlashCommands } from "./operator-controls-surface.js";
+import { createPrivacySlashCommand } from "./privacy-surface.js";
 import {
   capabilityCommandsLater,
   configSafetyCommandsLater,
@@ -25,6 +29,10 @@ import {
   teamCommandsLater,
   tourCommandsLater,
   workflowModeCommandsLater,
+  backgroundLaneCommandsLater,
+  feedbackCommandLater,
+  operatorControlCommandsLater,
+  privacyCommandLater,
   workflowRouteCommandLater,
   externalPlatformCommandsLater,
   readinessCommandsLater,
@@ -104,6 +112,14 @@ it("lists each command as its module does", () => {
   expect(shown(workflowRouteCommandLater(input))).toEqual(
     shown(createWorkflowRouteSlashCommand(input)),
   );
+  expect(shown(backgroundLaneCommandsLater(input))).toEqual(
+    shown(createBackgroundLaneSlashCommands(input)),
+  );
+  expect(shown(operatorControlCommandsLater(input))).toEqual(
+    shown(createOperatorControlSlashCommands(input)),
+  );
+  expect(shown(feedbackCommandLater(input))).toEqual(shown(createFeedbackSlashCommand(input)));
+  expect(shown(privacyCommandLater(input))).toEqual(shown(createPrivacySlashCommand(input)));
 });
 
 it("runs the command of the module", async () => {

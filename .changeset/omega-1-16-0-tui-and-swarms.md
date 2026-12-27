@@ -9,7 +9,7 @@ Added: in the full-screen chat a team that writes files no longer holds up the c
 
 Changed: the board of agents (`/team`) and the page of each agent show more at a glance: what each one does now, what it has found, how long it has worked and what still needs you. In a window of 200 columns or more, the panel at the right names up to 24 agents of a team one by one where there is room, and sums up those of a larger team that wait or are done. A bar shows how far a team is. The pages of a team of 1,000 agents stay quick to move through.
 
-Changed: the time limit of an agent counts its work. It stands still while the agent waits for you or for its model; after two hours, not counting the time it waited for you, the agent ends in any case. An agent that a passing error ends gets one automatic second try and goes on from what it had. In your own code, `withModelFallbacks` now goes on to the next model also when a model has twice sent nothing in time.
+Changed: the time limit of an agent counts its work. It stands still while the agent waits for you or for its model; after two hours, not counting the time it waited for you, the agent ends in any case. An agent that a recoverable error ends gets one automatic second try and goes on from what it had. In your own code, `withModelFallbacks` now goes on to the next model also when a model has twice sent nothing in time.
 
 Changed: the Future AGI theme has calmer, neutral surfaces with one accent colour. Code, changes and tables in answers are easier to read, also in a narrow window, and the full-screen chat has less that moves without a reason.
 

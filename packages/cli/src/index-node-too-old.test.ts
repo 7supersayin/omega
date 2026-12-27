@@ -8,7 +8,7 @@ import { formatNodeTooOldError } from "./index-node-floor.js";
 
 const distEntry = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 
-describe("OME-5357 direct omega.mjs / dist/index.js old-Node error handling", () => {
+describe("direct omega.mjs / dist/index.js old-Node error handling", () => {
   it("reports a clear Node >= 22.18 upgrade message for Node 22.8 and 22.14 errors even when node:sqlite is a builtin", () => {
     const sqliteErr = Object.assign(new Error("No such built-in module: node:sqlite"), {
       code: "ERR_UNKNOWN_BUILTIN_MODULE",

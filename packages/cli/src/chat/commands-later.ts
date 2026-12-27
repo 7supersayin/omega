@@ -24,6 +24,10 @@ import type { PromptWorkflowSlashCommandInput, PromptWorkflowSlashContext } from
 import type { TourSlashCommandInput } from "./tour-surface.js";
 import type { WorkflowModeSlashCommandInput, WorkflowModeSlashContext } from "./workflow-mode-surface.js";
 import type { WorkflowRouteSlashCommandInput } from "./workflow-route-surface.js";
+import type { BackgroundLaneSlashCommandsInput, BackgroundLaneSlashContext } from "./background-lane-surface.js";
+import type { FeedbackSlashCommandInput } from "./feedback-surface.js";
+import type { OperatorControlSlashCommandInput } from "./operator-controls-surface.js";
+import type { PrivacySlashCommandInput } from "./privacy-surface.js";
 
 type Listed = Omit<ChatSlashCommand<never>, "run">;
 
@@ -950,6 +954,157 @@ const WORKFLOW_ROUTE: Listed = {
   name: "/route",
   aliases: ["/routing", "/workflow-mode", "/society-mode"],
   summary: "inspect/override chat route - elastic|auto|direct|organism|society|last (also /society-mode)",
+  acceptsArgs: true,
+  source: "builtin",
+};
+
+
+export function backgroundLaneCommandsLater<Ctx extends BackgroundLaneSlashContext>(
+  input: BackgroundLaneSlashCommandsInput,
+): readonly ChatSlashCommand<Ctx>[] {
+  const load = async (): Promise<readonly ChatSlashCommand<Ctx>[]> =>
+    (await import("./background-lane-surface.js")).createBackgroundLaneSlashCommands<Ctx>(input);
+  return BACKGROUND_LANE.map((listed) => later<Ctx>(listed, load));
+}
+
+export function operatorControlCommandsLater<Ctx>(
+  input: OperatorControlSlashCommandInput,
+): readonly ChatSlashCommand<Ctx>[] {
+  const load = async (): Promise<readonly ChatSlashCommand<Ctx>[]> =>
+    (await import("./operator-controls-surface.js")).createOperatorControlSlashCommands<Ctx>(input);
+  return OPERATOR_CONTROLS.map((listed) => later<Ctx>(listed, load));
+}
+
+export const feedbackCommandLater = <Ctx>(
+  input: FeedbackSlashCommandInput,
+): ChatSlashCommand<Ctx> =>
+  later<Ctx>(FEEDBACK_CMD, async () => [
+    (await import("./feedback-surface.js")).createFeedbackSlashCommand<Ctx>(input),
+  ]);
+
+export const privacyCommandLater = <Ctx>(
+  input: PrivacySlashCommandInput,
+): ChatSlashCommand<Ctx> =>
+  later<Ctx>(PRIVACY_CMD, async () => [
+    (await import("./privacy-surface.js")).createPrivacySlashCommand<Ctx>(input),
+  ]);
+
+const BACKGROUND_LANE: readonly Listed[] = [
+  {
+    name: "/background",
+    aliases: ["/bg"],
+    summary:
+      "start a background subagent lane \u2014 /background [researcher|coder] [--from <ref>] [--tries 1..3] <task>",
+    acceptsArgs: true,
+    source: "builtin",
+    resultChannel: { surface: "the background task list", inspect: "/tasks" },
+  },
+  {
+    name: "/tasks",
+    aliases: ["/bashes"],
+    summary: "list what runs beside the chat, and background lanes with their latest results",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/resume-task",
+    summary: "resume a stale/failed background lane \u2014 /resume-task <id>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/cancel-task",
+    aliases: ["/stop-task"],
+    summary: "cancel a running or stale background lane \u2014 /cancel-task <id>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/task",
+    summary:
+      "show or follow one background lane, or open its worktree — /task <id> [--follow|shell|open]",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/merge-task",
+    summary: "route a background artifact through the main governed turn \u2014 /merge-task <id>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/continue-task",
+    summary: "send a follow-up to a background lane \u2014 /continue-task <id> <message>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+];
+
+const OPERATOR_CONTROLS: readonly Listed[] = [
+  {
+    name: "/raw",
+    summary: "toggle raw token output \u2014 /raw [on|off]",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/verbose",
+    aliases: ["/details"],
+    summary: "toggle expanded tool/detail rendering \u2014 /verbose [on|off]",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/fast",
+    summary: "standard or fast answers, for every model - /fast [on|off|status]",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/effort",
+    summary: "show or set reasoning effort for this model - /effort [low|medium|high|xhigh|max]",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/personality",
+    summary: "set response personality \u2014 /personality <style|default>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/output-style",
+    aliases: ["/style"],
+    summary: "set response output style \u2014 /output-style <style|default>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/goal",
+    summary: "set or show active session goal \u2014 /goal <goal|clear>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+  {
+    name: "/side",
+    summary: "add side-channel instruction carried into future turns \u2014 /side <note>",
+    acceptsArgs: true,
+    source: "builtin",
+  },
+];
+
+const FEEDBACK_CMD: Listed = {
+  name: "/feedback",
+  summary:
+    "record operator feedback \u2014 /feedback <note>; /feedback export bundles a redacted local pack",
+  acceptsArgs: true,
+  source: "builtin",
+};
+
+const PRIVACY_CMD: Listed = {
+  name: "/privacy",
+  summary:
+    "local-first posture — what is stored, where; toggle opt-in diagnostics (/privacy diagnostics on)",
   acceptsArgs: true,
   source: "builtin",
 };

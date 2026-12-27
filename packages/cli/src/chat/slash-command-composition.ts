@@ -63,13 +63,10 @@ import {
 } from "./onboarding-wizard.js";
 import type { ChatBrowserOriginPolicy } from "./browser-origin-policy.js";
 import { createBrowserSlashCommands, type ChatBrowserProfileControl, type ChatBrowserTakeover } from "./browser-surface.js";
-import { createOperatorControlSlashCommands } from "./operator-controls-surface.js";
 import { createSideQuestionSlashCommand, runSideQuestionTurn } from "./side-question-surface.js";
 import { createTerminalPreferenceSlashCommands } from "./terminal-preferences-surface.js";
 import { createSafetyControlSlashCommands } from "./safety-controls-surface.js";
-import { createFeedbackSlashCommand } from "./feedback-surface.js";
-import { createPrivacySlashCommand } from "./privacy-surface.js";
-import { capabilityCommandsLater, configSafetyCommandsLater, contextCommandsLater, dreamCommandLater, evalCommandsLater, evolveCommandLater, externalPlatformCommandsLater, localWorkflowCommandsLater, promptWorkflowCommandsLater, realtimeCommandLater, sessionLifecycleCommandsLater, teamCommandsLater, tourCommandsLater, workflowModeCommandsLater, workflowRouteCommandLater } from "./commands-later.js";
+import { backgroundLaneCommandsLater, capabilityCommandsLater, configSafetyCommandsLater, contextCommandsLater, dreamCommandLater, evalCommandsLater, evolveCommandLater, externalPlatformCommandsLater, feedbackCommandLater, localWorkflowCommandsLater, operatorControlCommandsLater, privacyCommandLater, promptWorkflowCommandsLater, realtimeCommandLater, sessionLifecycleCommandsLater, teamCommandsLater, tourCommandsLater, workflowModeCommandsLater, workflowRouteCommandLater } from "./commands-later.js";
 import { createAgentControlSlashCommand } from "./agent-control-surface.js";
 import { createProcessSlashCommand } from "./process-surface.js";
 import { createNewChatSlashCommand } from "./new-chat-surface.js";
@@ -93,7 +90,7 @@ import {
 } from "./trajectdb-bridge.js";
 import type { VerifyTreeController } from "./verify-tree.js";
 import { liftDeclinedWritesForNewUserTurn } from "./declined-write-gate.js";
-import { createBackgroundLaneSlashCommands } from "./background-lane-surface.js"; import type { CommandOfTasks } from "./tui/work-beside.js";
+ import type { CommandOfTasks } from "./tui/work-beside.js";
 import type { OrchestrationRunRegistry } from "./orchestration-script-registry.js";
 import { createOrchestrationScriptSlashCommands } from "./orchestration-script-slash.js";
 import { createTaskTreeSlashCommand } from "./task-tree-surface.js";
@@ -959,7 +956,7 @@ export function createChatSlashComposition(
     getLatestAssistantMessage: input.getLastAssistantMessage,
     getLastWorkflowReceipt: input.getLastWorkflowReceipt, listMemoryBlocks: chatScopeMemoryBlockReader(input.memory, () => ({ projectId: input.projectId, agentId: input.getAgent().spec.id })), ...(input.getMemoryBlockSend !== undefined ? { getMemoryBlockSend: input.getMemoryBlockSend } : {})
   });
-  const operatorControlSlashCommands = createOperatorControlSlashCommands<ChatSlashContext>({
+  const operatorControlSlashCommands = operatorControlCommandsLater<ChatSlashContext>({
     io: io,
     json: input.json,
     rich: input.rich,
@@ -1005,7 +1002,7 @@ export function createChatSlashComposition(
     state: input.operatorState,
     getLastWorkflowReceipt: input.getLastWorkflowReceipt
   });
-  const feedbackSlashCommand = createFeedbackSlashCommand<ChatSlashContext>({
+  const feedbackSlashCommand = feedbackCommandLater<ChatSlashContext>({
     io: io,
     json: input.json,
     state: input.operatorState,
@@ -1016,7 +1013,7 @@ export function createChatSlashComposition(
     getProviderId: input.getActiveProviderId,
     get forPerson() { return readsPlainly(input); }
   });
-  const privacySlashCommand = createPrivacySlashCommand<ChatSlashContext>({
+  const privacySlashCommand = privacyCommandLater<ChatSlashContext>({
     io: io,
     json: input.json,
     workspaceRoot: input.workspaceRoot
@@ -1464,7 +1461,7 @@ export function createChatSlashComposition(
     },
     getLastWorkflowReceipt: input.getLastWorkflowReceipt
   });
-  const backgroundLaneSlashCommands = createBackgroundLaneSlashCommands<ChatSlashContext>({
+  const backgroundLaneSlashCommands = backgroundLaneCommandsLater<ChatSlashContext>({
     io: io, workspaceRoot: input.workspaceRoot,
     json: input.json, subagents: chatSubagents,
     getBackgroundTasks: () => input.backgroundTasks,
