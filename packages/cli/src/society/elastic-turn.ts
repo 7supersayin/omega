@@ -804,6 +804,12 @@ function elasticConcernStop(bound: ElasticExecutionBound, concerns: { readonly u
     bound.stop("provider_refusal", why);
     return why;
   }
+  const stalled = failures.length > 0 && failures.every(isModelStreamStalledMessage) ? failures[0] : undefined;
+  if (stalled !== undefined) {
+    const why = `the model stalled without answering: ${cutForDisplay(stalled.replace(/\s+/gu, " ").trim(), 200)}`;
+    bound.stop("provider_refusal", why);
+    return why;
+  }
   if (failures.length > 0 || completed.length === 0 || !completed.every((id) => concerns.unable.has(id))) return undefined;
   const unable = elasticUnableStop(concerns.unable);
   bound.stop("members_unable", unable);
@@ -869,3 +875,7 @@ function tellTasks({ onTasks }: ElasticChatTurnInput, tasks: number): void {
 import { withSocietyModelRetry } from "./society-model-retry.js"; import { modelRetryEnabled } from "@omega/core";
 import { societyUnfinishedNote, type SocietyUnfinishedPart } from "./unfinished-parts.js";
 import { atOnceSet } from "./how-many-at-once.js";
+
+function isModelStreamStalledMessage(message: string): boolean {
+  return message.includes("Model stream stalled") || message.includes("MODEL_STREAM_STALLED");
+}

@@ -179,6 +179,13 @@ export type TeamWatchEvent =
       readonly of: WatchedHelper;
       readonly is: "in line" | "sent" | "answers" | "over";
     }
+  /** The helper failed on a recoverable error and automatically starts another try with what it already found. */
+  | {
+      readonly kind: "retry";
+      readonly at: number;
+      readonly of: WatchedHelper;
+      readonly attempt: number;
+    }
   /** What the provider reported for one request; without `of` it was one of Omega itself. */
   | {
       readonly kind: "usage";
@@ -417,6 +424,11 @@ export function tellResult(watch: TeamWatch | undefined, of: WatchedHelper, text
   } catch {
     /* the result itself is not touched */
   }
+}
+
+/** Tells the screen that a helper is starting an automatic retry attempt (e.g. try 2). */
+export function tellRetry(watch: TeamWatch | undefined, of: WatchedHelper, attempt: number): void {
+  tell(watch, { kind: "retry", at: Date.now(), of, attempt });
 }
 
 /** Tells the screen something; the work goes on when it cannot hear. */

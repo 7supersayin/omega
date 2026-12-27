@@ -715,7 +715,7 @@ function safeTeamWatch(event: TeamWatchEvent): TeamWatchEvent {
   if (event.kind === "lane-end") return { ...event, text: teamText(event.text) };
   if (event.kind === "usage") return { ...event, model: teamRow(teamText(event.model), TREE_ROW_CHARS), ...(event.of !== undefined ? { of: { ...event.of, task: teamText(event.of.task) } } : {}) };
   const of = { ...event.of, task: teamText(event.of.task) };
-  if (event.kind === "asks") return { ...event, of };
+  if (event.kind === "asks" || event.kind === "retry") return { ...event, of };
   if (event.kind === "result") return { ...event, of, text: teamText(event.text) };
   if (event.kind === "ask" || event.kind === "ask-end") {
     const asked = { ...event, of, question: teamText(event.question), context: teamText(event.context) };

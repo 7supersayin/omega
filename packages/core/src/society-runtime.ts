@@ -1081,11 +1081,12 @@ function classifyArtifact(artifact: string): ArtifactOutcome {
     };
   }
   if (artifact.startsWith("executor-error:")) {
+    const message = artifact.split(":").slice(3).join(":").trim();
     return {
       kind: "executor_error",
       ok: false,
       state: "failed",
-      reason: "worker executor failed before producing a usable artifact",
+      reason: message.length > 0 ? `worker executor failed: ${message}` : "worker executor failed before producing a usable artifact",
     };
   }
   if (artifact.startsWith("worker-error:")) {
@@ -6761,7 +6762,7 @@ export async function runSociety(
           // Worker did not process (simulated crash) — re-delegate to another member
           const originalAssignee = prog.assignee;
           const altMember = society.members.find((m) => m.endpoint.id !== originalAssignee);
-          if (altMember !== undefined && prog.attempts < 2 && !stoppedParts.has(subtaskId)) {
+          if (altMember !== undefined && prog.attempts < 2 && !stoppedParts.has(subtaskId) && !isStalledSubtaskReason(prog.failReason)) {
             const newAssignee = altMember.endpoint.id;
             ownerMap.set(subtaskId, newAssignee);
             prog.assignee = newAssignee;
@@ -8840,3 +8841,7 @@ import { memberForPart } from "./society-tree-stopped-parts.js";
 import { memberSteerText, SaidToMember } from "./society-member-steers.js";
 import { currentWorkClock, MAX_AGENT_WALL_CLOCK_MS, onWorkClock, pauseWorkClockForModel, settlesInTime, WorkClock } from "./work-clock.js";
 import { asTurn, insideTurn } from "./shell-background-jobs.js";
+
+function isStalledSubtaskReason(reason: string | undefined): boolean {
+  return reason !== undefined && (reason.includes("Model stream stalled") || reason.includes("MODEL_STREAM_STALLED"));
+}

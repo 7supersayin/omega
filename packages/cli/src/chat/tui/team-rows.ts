@@ -763,6 +763,15 @@ export class TeamBoardModel {
     }
     row.heardAt = Math.max(row.heardAt, event.at);
     if (event.kind === "asks") return;
+    if (event.kind === "retry") {
+      row.tries = Math.max(row.tries ?? 1, event.attempt);
+      row.triedAt = event.at;
+      row.waitedBefore = row.waitedMs;
+      row.modelWaitedBefore = row.modelWaitedMs;
+      delete row.asks;
+      delete row.askedSince;
+      return;
+    }
     if (event.kind === "result") {
       row.whole = event.text;
       return;

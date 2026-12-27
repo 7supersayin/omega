@@ -37,6 +37,7 @@ export interface ToolCapableMemberRuntime {
         context: MemberToolPlanContext,
       ) => Promise<void> | void;
       readonly onToolResult?: (result: ToolResult, context?: MemberToolResultContext) => Promise<RuntimeToolResultHandlerOutput> | RuntimeToolResultHandlerOutput;
+      readonly onTurnCommitted?: (turn: { readonly index: number; readonly messages: readonly Message[] }) => Promise<void> | void;
       readonly toolCallBudget?: RuntimeToolCallBudget;
       readonly strictToolAllowlist?: boolean;
       readonly suppressEmbodimentEpisodeWrites?: boolean;
@@ -428,42 +429,55 @@ export function createToolCapableElasticMemberRunner(
       ...(input.signal !== undefined ? { signal: input.signal } : {}),
     };
     const watched = { ...(options.runId !== undefined ? { runId: options.runId } : {}), memberId: input.memberId ?? input.unit.id, task: input.unit.subtask };
-    const run = await asHelper(watched, () => options.runtime.run(memberAgent, runInput, {
-      ...(input.signal !== undefined ? { signal: input.signal } : {}),
-      ...(laneToolCallBudget !== undefined ? { toolCallBudget: laneToolCallBudget } : {}),
-      // A nested member may execute only the read-only schemas explicitly mounted on its agent.
-      strictToolAllowlist: true,
-      // Member drafts are provisional orchestration state. They may recall established lessons,
-      // but only the owning root turn may promote an accepted presentation into episode memory.
-      suppressEmbodimentEpisodeWrites: true,
-      // Raw member arguments are subtask-local orchestration data, not reusable global recipes.
-      suppressAdaptiveToolObservations: true,
-      onModelResponse: (response, context) => input.onUsage?.(response.usage, {
-        providerId: context.providerId,
-        model: context.model,
-        ...(context.route !== undefined ? { route: context.route } : {})
-      }),
-      ...memberStepHooks(options.watch, watched),
-      onToolPlan: async (calls, context) => {
-        identities.plan(calls, context);
-        for (const call of calls) {
-          const identity = identities.call(call);
-          await options.onToolCall?.({
-            unitId: input.unit.id,
-            subtask: input.unit.subtask,
-            call,
-            ...(identity !== undefined ? { identity } : {}),
-          });
-        }
-      },
-      onToolResult: async (result, context) => {
-        toolResults.push(result);
-        const identity = identities.result(result, context);
-        await options.onToolResult?.({ unitId: input.unit.id, subtask: input.unit.subtask, result, ...(identity !== undefined ? { identity } : {}) });
-        // Scripts have no budget here: their helpers run as before.
-        const stop = laneToolCallBudget === undefined ? undefined : noProgressStop(noProgress, context?.call, result, undefined, context?.runId); return stop ?? noProgressQuestion(noProgress);
-      },
-    }), input.signal);
+    let committedHistory: Message[] | undefined;
+    const run = await runMemberWithSecondTry({
+      initialInput: runInput,
+      committedHistory: () => committedHistory,
+      signal: input.signal,
+      noProgressStopped: () => noProgress.stopped(),
+      budget: laneToolCallBudget,
+      onRetry: () => tellRetry(options.watch, watched, 2),
+      runOnce: (attemptInput) => asHelper(watched, () => options.runtime.run(memberAgent, attemptInput, {
+        ...(input.signal !== undefined ? { signal: input.signal } : {}),
+        ...(laneToolCallBudget !== undefined ? { toolCallBudget: laneToolCallBudget } : {}),
+        // A nested member may execute only the read-only schemas explicitly mounted on its agent.
+        strictToolAllowlist: true,
+        // Member drafts are provisional orchestration state. They may recall established lessons,
+        // but only the owning root turn may promote an accepted presentation into episode memory.
+        suppressEmbodimentEpisodeWrites: true,
+        // Raw member arguments are subtask-local orchestration data, not reusable global recipes.
+        suppressAdaptiveToolObservations: true,
+        onTurnCommitted: (turn) => {
+          const kept = stripSystemMessages(turn.messages);
+          if (kept.length > 0) committedHistory = kept;
+        },
+        onModelResponse: (response, context) => input.onUsage?.(response.usage, {
+          providerId: context.providerId,
+          model: context.model,
+          ...(context.route !== undefined ? { route: context.route } : {})
+        }),
+        ...memberStepHooks(options.watch, watched),
+        onToolPlan: async (calls, context) => {
+          identities.plan(calls, context);
+          for (const call of calls) {
+            const identity = identities.call(call);
+            await options.onToolCall?.({
+              unitId: input.unit.id,
+              subtask: input.unit.subtask,
+              call,
+              ...(identity !== undefined ? { identity } : {}),
+            });
+          }
+        },
+        onToolResult: async (result, context) => {
+          toolResults.push(result);
+          const identity = identities.result(result, context);
+          await options.onToolResult?.({ unitId: input.unit.id, subtask: input.unit.subtask, result, ...(identity !== undefined ? { identity } : {}) });
+          // Scripts have no budget here: their helpers run as before.
+          const stop = laneToolCallBudget === undefined ? undefined : noProgressStop(noProgress, context?.call, result, undefined, context?.runId); return stop ?? noProgressQuestion(noProgress);
+        },
+      }), input.signal),
+    });
     tellResult(options.watch, watched, contentToText(run.content));
     return {
       text: contentToText(run.content),
@@ -511,60 +525,73 @@ export function createToolCapableSocietyMemberRunner(
       ...(input.signal !== undefined ? { signal: input.signal } : {}),
     };
     const watched = { teamId: input.societyId, memberId: input.assignee, partId: input.subtaskId, task: input.objective };
-    const run = await asHelper(watched, () => runWithScopedTools(registry ?? {}, copy !== undefined ? [...askTools, ...copy.tools] : askTools, () => options.runtime.run(agent, runInput, {
-      ...(input.signal !== undefined ? { signal: input.signal } : {}),
-      ...(options.toolCallBudget !== undefined ? { toolCallBudget: options.toolCallBudget } : {}),
-      // A nested member may execute only the read-only schemas explicitly mounted on its agent.
-      strictToolAllowlist: true,
-      // Preserve embodiment recall/progress while preventing this provisional member artifact from
-      // becoming a durable conversation episode before root synthesis accepts it.
-      suppressEmbodimentEpisodeWrites: true,
-      // Preserve existing adaptive recall without teaching global organs provisional member args.
-      suppressAdaptiveToolObservations: true,
-      onModelResponse: (response, context) => input.onUsage?.(response.usage, {
-        providerId: context.providerId,
-        model: context.model,
-        ...(context.route !== undefined ? { route: context.route } : {})
-      }),
-      ...memberStepHooks(options.watch, watched),
-      onToolPlan: async (calls, context) => {
-        identities.plan(calls, context);
-        const plannedAtMs = Date.now();
-        for (const call of calls) plannedAt.set(call, plannedAtMs);
-        for (const call of calls) {
-          const identity = identities.call(call);
-          await options.onToolCall?.({
+    let committedHistory: Message[] | undefined;
+    const run = await runMemberWithSecondTry({
+      initialInput: runInput,
+      committedHistory: () => committedHistory,
+      signal: input.signal,
+      noProgressStopped: () => noProgress.stopped(),
+      budget: options.toolCallBudget,
+      onRetry: () => tellRetry(options.watch, watched, 2),
+      runOnce: (attemptInput) => asHelper(watched, () => runWithScopedTools(registry ?? {}, copy !== undefined ? [...askTools, ...copy.tools] : askTools, () => options.runtime.run(agent, attemptInput, {
+        ...(input.signal !== undefined ? { signal: input.signal } : {}),
+        ...(options.toolCallBudget !== undefined ? { toolCallBudget: options.toolCallBudget } : {}),
+        // A nested member may execute only the read-only schemas explicitly mounted on its agent.
+        strictToolAllowlist: true,
+        // Preserve embodiment recall/progress while preventing this provisional member artifact from
+        // becoming a durable conversation episode before root synthesis accepts it.
+        suppressEmbodimentEpisodeWrites: true,
+        // Preserve existing adaptive recall without teaching global organs provisional member args.
+        suppressAdaptiveToolObservations: true,
+        onTurnCommitted: (turn) => {
+          const kept = stripSystemMessages(turn.messages);
+          if (kept.length > 0) committedHistory = kept;
+        },
+        onModelResponse: (response, context) => input.onUsage?.(response.usage, {
+          providerId: context.providerId,
+          model: context.model,
+          ...(context.route !== undefined ? { route: context.route } : {})
+        }),
+        ...memberStepHooks(options.watch, watched),
+        onToolPlan: async (calls, context) => {
+          identities.plan(calls, context);
+          const plannedAtMs = Date.now();
+          for (const call of calls) plannedAt.set(call, plannedAtMs);
+          for (const call of calls) {
+            const identity = identities.call(call);
+            await options.onToolCall?.({
+              memberId: input.assignee,
+              subtaskId: input.subtaskId,
+              objective: input.objective,
+              call,
+              ...(identity !== undefined ? { identity } : {}),
+            });
+          }
+        },
+        onToolResult: async (result, context) => {
+          const plannedAtMs = context?.call !== undefined ? plannedAt.get(context.call) : undefined;
+          const observedResult: ToolResult = { ...result, metadata: { ...result.metadata,
+            societyMemberObservation: {
+              ...(plannedAtMs !== undefined ? { plannedAtMs } : {}),
+              settledAtMs: Date.now(),
+            },
+          } };
+          // Tree observation is not an execution or receipt-persistence boundary.
+          try { await input.onToolResult?.(observedResult); } catch { /* keep the host receipt and member result */ }
+          const identity = identities.result(result, context);
+          await options.onToolResult?.({
             memberId: input.assignee,
             subtaskId: input.subtaskId,
             objective: input.objective,
-            call,
+            result: observedResult,
             ...(identity !== undefined ? { identity } : {}),
           });
-        }
-      },
-      onToolResult: async (result, context) => {
-        const plannedAtMs = context?.call !== undefined ? plannedAt.get(context.call) : undefined;
-        const observedResult: ToolResult = { ...result, metadata: { ...result.metadata,
-          societyMemberObservation: {
-            ...(plannedAtMs !== undefined ? { plannedAtMs } : {}),
-            settledAtMs: Date.now(),
-          },
-        } };
-        // Tree observation is not an execution or receipt-persistence boundary.
-        try { await input.onToolResult?.(observedResult); } catch { /* keep the host receipt and member result */ }
-        const identity = identities.result(result, context);
-        await options.onToolResult?.({
-          memberId: input.assignee,
-          subtaskId: input.subtaskId,
-          objective: input.objective,
-          result: observedResult,
-          ...(identity !== undefined ? { identity } : {}),
-        });
-        // A steer queued for this member reaches its next model call, after this turn's tool results.
-        const steers = input.context.takeSteers?.((context?.turn ?? 0) + 2).map(saidToMember), stop = options.toolCallBudget === undefined ? undefined : noProgressStop(noProgress, context?.call, result, undefined, context?.runId), question = noProgressQuestion(noProgress);
-        return stop === undefined ? (question.length === 0 ? steers : [...(steers ?? []), ...question]) : { ...stop, messages: [...(steers ?? []), ...stop.messages] };
-      },
-    })), input.signal, () => options.onAsks?.(input.subtaskId));
+          // A steer queued for this member reaches its next model call, after this turn's tool results.
+          const steers = input.context.takeSteers?.((context?.turn ?? 0) + 2).map(saidToMember), stop = options.toolCallBudget === undefined ? undefined : noProgressStop(noProgress, context?.call, result, undefined, context?.runId), question = noProgressQuestion(noProgress);
+          return stop === undefined ? (question.length === 0 ? steers : [...(steers ?? []), ...question]) : { ...stop, messages: [...(steers ?? []), ...stop.messages] };
+        },
+      })), input.signal, () => options.onAsks?.(input.subtaskId)),
+    });
     tellResult(options.watch, watched, contentToText(run.content)); options.onAnswer?.(input.subtaskId, contentToText(run.content));
     return contentToText(run.content);
   };
@@ -731,4 +758,108 @@ import { asHelper, memberStepHooks, tellResult, type MemberStepHooks, type TeamW
 export interface SocietyMemberCopyTools {
   /** Where the parts of a team differ: the part's tools, and in place of the usual words what its member is and how it works. */
   readonly forPart?: (part: { readonly id: string }) => { readonly tools: readonly ToolDefinition[]; readonly role: string; readonly note: string } | undefined;
+}
+
+// Automatic second try for a failed agent (with committed history preserved, counting into the same budget).
+import {
+  DeniedToolUnavailableError,
+  isModelStreamStalledError,
+  isModelTransportFinal,
+  isModelTransportRetriesExhausted,
+  isOneKeyFailoverForbidden,
+  isProviderMaskRefusal,
+  modelErrorHttpStatus,
+  modelRequestDispatchState,
+} from "@omega/core";
+import { elasticToolCallAllowanceAvailable } from "./elastic-execution-bound.js";
+import { tellRetry } from "./member-watch.js";
+import { societyProviderRefusal } from "./member-output-check.js";
+import { SocietySpendBudgetError } from "./society-usage-ledger.js";
+
+const NON_RECOVERABLE_MEMBER_ERROR =
+  /\b(429|too many requests|rate[- ]?limit|plan limit|usage limit|quota|insufficient_quota|billing|payment required|unauthorized|forbidden|invalid[_ ]api[_ ]key|authentication|budget exhausted|spend budget|tool call budget|aborted|cancelled|canceled|no progress)\b/iu;
+
+const DOUBLE_STALL_MESSAGE = /model stream stalled.*(?:2 attempts|attempts,.*stalled)/iu;
+
+function stripSystemMessages(messages: readonly Message[]): Message[] {
+  return messages.filter((message) => message.role !== "system");
+}
+
+function secondTryRunInput(base: RunInput, committed: readonly Message[] | undefined): RunInput {
+  if (committed === undefined || committed.length === 0) return base;
+  return {
+    ...base,
+    history: [...committed],
+    input:
+      "Your previous attempt was interrupted by a temporary error. The conversation above contains what you already found and produced. Continue from there without repeating finished work, and finish your assigned task.",
+  };
+}
+
+function isRecoverableMemberFailure(
+  error: unknown,
+  state: {
+    readonly signal?: AbortSignal | undefined;
+    readonly noProgressStopped: boolean;
+    readonly budget?: RuntimeToolCallBudget | undefined;
+  },
+): boolean {
+  if (state.signal?.aborted === true || state.noProgressStopped) return false;
+  if (state.budget !== undefined && !elasticToolCallAllowanceAvailable(state.budget)) return false;
+  if (error instanceof SocietySpendBudgetError) return false;
+  if (error instanceof DeniedToolUnavailableError || isProviderMaskRefusal(error) || isOneKeyFailoverForbidden(error)) {
+    return false;
+  }
+  if (error instanceof Error) {
+    if (
+      error.name === "AbortError" ||
+      error.name === "OneKeyGatewayOutcomeUnknownError" ||
+      error.name === "OneKeyGatewayRefusalError"
+    ) {
+      return false;
+    }
+  }
+  if (typeof error === "object" && error !== null && ownField(error as Record<string, unknown>, "replaySafe") === false) {
+    return false;
+  }
+  const dispatch = modelRequestDispatchState(error);
+  if (dispatch === true || dispatch === "unknown") return false;
+  if (isModelStreamStalledError(error)) {
+    if (error.attempts >= 2 || isModelTransportFinal(error)) return false;
+  } else if (isModelTransportFinal(error) && !isModelTransportRetriesExhausted(error)) {
+    return false;
+  }
+  const status = modelErrorHttpStatus(error);
+  if (status === 429 || (status !== undefined && status >= 400 && status < 500 && status !== 408)) {
+    return false;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  if (societyProviderRefusal(message) !== undefined) return false;
+  if (NON_RECOVERABLE_MEMBER_ERROR.test(message) || DOUBLE_STALL_MESSAGE.test(message)) return false;
+  return true;
+}
+
+async function runMemberWithSecondTry<T>(params: {
+  readonly initialInput: RunInput;
+  readonly committedHistory: () => readonly Message[] | undefined;
+  readonly signal?: AbortSignal | undefined;
+  readonly noProgressStopped: () => boolean;
+  readonly budget?: RuntimeToolCallBudget | undefined;
+  readonly onRetry: () => void;
+  readonly runOnce: (input: RunInput) => Promise<T>;
+}): Promise<T> {
+  try {
+    return await params.runOnce(params.initialInput);
+  } catch (error) {
+    if (
+      !isRecoverableMemberFailure(error, {
+        signal: params.signal,
+        noProgressStopped: params.noProgressStopped(),
+        budget: params.budget,
+      })
+    ) {
+      throw error;
+    }
+    params.onRetry();
+    return await params.runOnce(secondTryRunInput(params.initialInput, params.committedHistory()));
+  }
 }
