@@ -443,7 +443,7 @@ export function describeLiveActivity(input: LiveActivityInput): LiveActivityView
 
   // The next try is under way: how that one goes says more than how the last one ended.
   if (input.aboutModel !== undefined && input.waitingFor === undefined && /, try \d+\b/u.test(input.aboutModel) && !GENERIC_BUSY_LABELS.has(label.toLowerCase()) && isAboutTries(label)) {
-    const isDead = hasOwnTime(input.aboutModel) && now - input.lastDataAt >= stallAfter;
+    const isDead = input.awaitsFirstWord !== true && hasOwnTime(input.aboutModel) && now - input.lastDataAt >= stallAfter;
     return {
       ...base,
       tone: isDead ? "stalled" : "quiet",
