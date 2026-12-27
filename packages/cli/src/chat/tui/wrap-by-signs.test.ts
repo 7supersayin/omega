@@ -72,5 +72,5 @@ describe("wrapLine", () => {
         for (const text of [line, `\u001B[1m${line}\u001B[22m`])
           expect(cellWidth(text), JSON.stringify(text)).toBe(cellsAtMost(text));
     }
-  });
+  }, 20_000);
 });

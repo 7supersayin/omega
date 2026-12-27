@@ -441,12 +441,19 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     layout();
     const viewport = viewportRef.current?.yogaNode;
     const column = contentRef.current;
-    if (viewport === undefined || column?.yogaNode === undefined) return;
-    const free = viewport.getComputedHeight();
     const found = stepsIn(liveRef.current);
+    const resetSteps = (): void => {
+      if (found !== undefined && stepsPlace.put(found.box, 0)) layout();
+    };
+    if (viewport === undefined || column?.yogaNode === undefined) {
+      // A page takes the place of the chat while the live block stays: put the steps back so they do not stand over it.
+      resetSteps();
+      return;
+    }
+    const free = viewport.getComputedHeight();
     if (free < 1) {
       // A card takes the whole window: the steps stand where they are laid out, or they would stand over it.
-      if (found !== undefined && stepsPlace.put(found.box, 0)) layout();
+      resetSteps();
       return;
     }
     const boxes = column.childNodes.filter((node) => node.nodeName === "ink-box");
@@ -457,7 +464,10 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
       return { id, top: node.yogaNode.getComputedTop(), rows: node.yogaNode.getComputedHeight(), above: first?.yogaNode?.getComputedTop(), hasEdge: first !== undefined && beginsWithEdge(first) };
     };
     const drawn = [...ids.map((id, at) => item(id, boxes[at])), item(RUNNING_ANSWER, boxes.at(-1))].filter((one) => one !== undefined);
-    if (drawn.length !== ids.length + 1) return;
+    if (drawn.length !== ids.length + 1) {
+      resetSteps();
+      return;
+    }
     const columnRows = column.yogaNode.getComputedHeight();
     // Read aloud the place says nothing, and every row that moves is said again.
     const steps = outside.current.isRead ? undefined : found;
