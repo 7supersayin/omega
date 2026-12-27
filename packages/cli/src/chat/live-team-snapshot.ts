@@ -95,8 +95,8 @@ function stripAbsolutePaths(value: string): string {
 }
 
 function cleanText(raw: string, maxChars: number): string {
-  const safe = stripAbsolutePaths(
-    redactSecretValuesInText(redactSensitiveText(sanitizeExternalTerminalText(raw))),
+  const safe = redactSecretValuesInText(
+    redactSensitiveText(stripAbsolutePaths(sanitizeExternalTerminalText(raw))),
   )
     .replace(/\s+/gu, " ")
     .trim();
