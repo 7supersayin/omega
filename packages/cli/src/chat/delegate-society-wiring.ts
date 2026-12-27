@@ -430,7 +430,7 @@ export function createCooperativeDelegateSocietyTool(
   const tool: ToolDefinition = {
     ...identity,
     async execute(given, context) {
-      const nobody = whyNobodyStarts(given); if (nobody !== undefined) return { ok: false, error: nobody }; let input = withWholeParts(withTask(withNamedFiles(given))); const isFor = whatItIsFor(given), answers = new Map<string, string>();
+      const kept = await bringKeptFilesIn(given, insideBackgroundLane() ? undefined : options.wiring?.memberBinding()?.writing); if (kept !== undefined) return kept; const nobody = whyNobodyStarts(given); if (nobody !== undefined) return { ok: false, error: nobody }; let input = withWholeParts(withTask(withNamedFiles(given))); const isFor = whatItIsFor(given), answers = new Map<string, string>();
       if (insideBackgroundLane()) {
         return {
           ok: false,
@@ -618,7 +618,7 @@ import { withSocietyModelRetry } from "../society/society-model-retry.js";
 import { STARTS_AGENTS } from "./tool-surface.js";
 import { createTeamStarts } from "../society/team-starts.js";
 import { announceTeam, tellTasks, type TeamWatch } from "../society/member-watch.js";
-import { PARTS_THAT_WRITE, startWritingTeam, type TeamWriting, withNamedFiles, withoutFiles } from "./writing-team.js";
+import { bringKeptFilesIn, PARTS_THAT_WRITE, startWritingTeam, type TeamWriting, withNamedFiles, withoutFiles } from "./writing-team.js";
 
 /** Agents that write, merged into the `DelegateSocietyMemberBinding` declared above (declared here so the cited lines keep their numbers). */
 export interface DelegateSocietyMemberBinding {

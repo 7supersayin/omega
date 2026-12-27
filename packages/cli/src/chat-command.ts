@@ -254,7 +254,7 @@ import {
   makeChatApproveTool, withOrchestrationScriptGateRecording,
   quickShellEscalation,
   requestChatConfirmation
-} from "./chat/approval-gate.js"; import { chatSocietyMemberCopyTools, resolveSocietyMemberCopiesFromArgs, teamWriting } from "./chat/society-member-copies.js"; import { levelInTheCopy } from "./chat/writing-team.js";
+} from "./chat/approval-gate.js"; import { chatSocietyMemberCopyTools, resolveSocietyMemberCopiesFromArgs, teamWriting } from "./chat/society-member-copies.js"; import { levelInTheCopy } from "./chat/in-the-copy.js"; import { keptForModel, keptForPerson } from "./chat/files-for-later.js";
 import { createRefusedTeamChanges, enforceDeclinedWrites, liftDeclinedWritesForNewUserTurn } from "./chat/declined-write-gate.js";
 import { earlierRulesNotCounted, loadApprovalRules } from "./chat/approval-rules.js";
 import { ensureWorkspaceOmegaDirGitignore } from "./chat/omega-dir-gitignore.js";
@@ -1137,7 +1137,7 @@ async function runChatCommand(
   const plainStart = !json && speaksToPerson(io, operatorState.verboseMode); // a person gets one safety line below (startSafetyLine)
   if (!plainStart) process.stderr.write(chatReducedTrustNotice({ workspaceRoot, env: io.env ?? process.env, fullAccess: operatorState.permissionMode === "full-access", nobodyCanAnswer: chatNobodyCanAnswer(io, isTty), answerOnly: io.answerOnly === true })); // ruling 92: one line, in a reduced directory
   const furtherRules = chatNobodyCanAnswer(io, isTty) === undefined && !json ? rulesThatHoldFurther(promptIo.getPermissionProfile?.(), workspaceRoot, io.env ?? process.env) : undefined; if (furtherRules !== undefined) process.stderr.write(`omega chat: ${furtherRules}\n`); // once after the update
-  process.stderr.write(leftOutNotice({ workspaceRoot, env: io.env ?? process.env })); startupActivity.setLabel("loading chat tools", "MCP, browser, and local tool inventory");
+  process.stderr.write(leftOutNotice({ workspaceRoot, env: io.env ?? process.env })); const keptFiles = keptForPerson(workspaceRoot); if (keptFiles !== undefined) process.stderr.write(`omega chat: ${keptFiles}\n`); startupActivity.setLabel("loading chat tools", "MCP, browser, and local tool inventory");
   startupActivity.start();
   // X9/X20: built-in tools + society delegation + MCP/platform tools, wrapped with `tool_search`, plus the governed sandbox handles.
   recordEarlierMcpServersAtStart(io.env ?? process.env);
@@ -3077,7 +3077,7 @@ async function runChatCommand(
     const turnParts = [...launchAttachmentResult.parts, ...files.parts], asWritten = `${operatorModelInput}${files.forModel}`;
     const filesOfChat = filesRead.messageBegins(history.length === 0);
     // Behind the message where the vendor caches, in front of it everywhere else; the instructions stay as they are.
-    const keepsPrompt = !oneShot && io.oneShot !== true && toolSurface.mode !== "lean" && keepsOneSystemPrompt(lineInnerProvider, io.env ?? process.env), changedFiles = `${didBefore(history)}${filesOfChat.changedRow(workspaceRoot)}`;
+    const keepsPrompt = !oneShot && io.oneShot !== true && toolSurface.mode !== "lean" && keepsOneSystemPrompt(lineInnerProvider, io.env ?? process.env), changedFiles = `${didBefore(history)}${keptForModel(workspaceRoot)}${filesOfChat.changedRow(workspaceRoot)}`;
     const front = keepsPrompt ? "" : changedFiles, askedText = `${front}${asWritten}`;
     const turnInput: RunInput["input"] = turnParts.length > 0 ? [{ type: "text", text: askedText }, ...turnParts] : askedText;
     const endedWork = operatorInput ? settledLanes?.forModel(liveSessionId, wordsOfChats.admitsHelper) : undefined; const workflowRun = buildChatWorkflowRunInput({

@@ -170,7 +170,7 @@ import {
   toolRepetitionGuardResponse,
   toolRepetitionVisibleReceipt,
 } from "./tool-repetition-guard.js";
-import { createDelegateSocietyWiring } from "../delegate-society-wiring.js"; import { teamWriting } from "../society-member-copies.js"; import { levelInTheCopy } from "../writing-team.js";
+import { createDelegateSocietyWiring } from "../delegate-society-wiring.js"; import { teamWriting } from "../society-member-copies.js"; import { levelInTheCopy } from "../in-the-copy.js"; import { keptForModel, keptForPerson } from "../files-for-later.js";
 import { elasticStreamEvents } from "../../society/elastic-stream-events.js";
 import { delegatedToolCallBudget } from "../delegated-tool-call-budget.js"; import { createNoProgressWatch, noProgressQuestion, noProgressStop } from "../no-progress.js";
 import { createSocietyLaneTree, createSocietyLaneTreeHooks } from "../society-lane-tree.js";
@@ -5117,7 +5117,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         let runtimeFlagshipOrgans = false;
         let runtimeForgeEnabled = false;
         let runtimePreactionDeny = false;
-        const reducedNotice = chatReducedTrustNotice({ workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env, fullAccess: launchRequestsFullAccess(options.args) }); if (reducedNotice.length > 0) h.onMessage({ id: `reduced-trust-${createIdentifierSuffix()}`, role: "system", text: reducedNotice.trimEnd() }); /* ruling 92 */ const leftOut = leftOutInChat({ workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env }); if (leftOut !== undefined) h.onMessage({ id: `left-out-${createIdentifierSuffix()}`, role: "system", text: leftOut }); const furtherRules = rulesThatHoldFurther(activeTuiProfileCache, options.workspaceRoot, options.io.env ?? process.env); if (furtherRules !== undefined) h.onMessage({ id: `profile-rules-${createIdentifierSuffix()}`, role: "system", text: furtherRules });
+        const reducedNotice = chatReducedTrustNotice({ workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env, fullAccess: launchRequestsFullAccess(options.args) }); if (reducedNotice.length > 0) h.onMessage({ id: `reduced-trust-${createIdentifierSuffix()}`, role: "system", text: reducedNotice.trimEnd() }); /* ruling 92 */ const leftOut = leftOutInChat({ workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env }); const forLater = keptForPerson(options.workspaceRoot); if (forLater !== undefined) h.onMessage({ id: `team-files-${createIdentifierSuffix()}`, role: "system", text: forLater }); if (leftOut !== undefined) h.onMessage({ id: `left-out-${createIdentifierSuffix()}`, role: "system", text: leftOut }); const furtherRules = rulesThatHoldFurther(activeTuiProfileCache, options.workspaceRoot, options.io.env ?? process.env); if (furtherRules !== undefined) h.onMessage({ id: `profile-rules-${createIdentifierSuffix()}`, role: "system", text: furtherRules });
         // Deterministic fixture tools are opt-in (simulator harness only); kept in the normal tool runtime, they get the same approval and registration.
         const tuiSimFixture = loadTuiSimFixtureTools({
           args: options.args,
@@ -9401,7 +9401,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           if (modelInput === asWritten && (wishes !== "" || fewSaved.length > 0)) { liveTurnFront = `${wishes}${fewSaved.length === 0 ? "" : recalledFactsBlock(fewSaved)}`; modelInput = `${liveTurnFront}${asWritten}`; } // "Thanks!" is not searched for, and a search can fail
           const filesOfChat = filesRead.messageBegins(history.every((message) => message === turnRow));
           const changedFiles = isOwn ? filesOfChat.changedRow(options.workspaceRoot) : ""; // the last of these rows, right before the message
-          const whatWasDone = didBefore(history); // first of these rows
+          const whatWasDone = didBefore(history) + keptForModel(options.workspaceRoot); // first of these rows
           if (changedFiles !== "" || whatWasDone !== "") { liveTurnFront = `${whatWasDone}${modelInput.slice(0, modelInput.length - asWritten.length)}${changedFiles}`; modelInput = `${liveTurnFront}${asWritten}`; }
           liveChatBefore = strictTaskToolCap ? undefined : await chatBefore.lineFor(currentSessionId(), history.every((message) => message === turnRow), wordsOfChats, options.io.env ?? process.env, listSessionsFn);
           // Closed-loop pre-turn trajectory recall (TrajectDB / local JSONL store, bounded <= 1,500 chars).

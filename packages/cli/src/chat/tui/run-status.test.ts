@@ -3642,7 +3642,7 @@ describe("which rows reach the chat", () => {
     ),
   ];
   const expected: Record<Exclude<RowPlace, "other">, readonly string[]> = {
-    always: ["a-final-", "sys-chat-saves-"],
+    always: ["a-final-", "sys-chat-saves-", "team-files-"],
     between: ["a-seg-"],
     account: [
       "access-ended-",

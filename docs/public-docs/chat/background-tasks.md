@@ -447,7 +447,12 @@ Teams recall prior verified solutions and save newly verified ones. Runnable cod
 
 ### Agents that write files
 
-In `delegate_to_society`, a part that names `files` writes them, in a copy of the folder. No file belongs to two parts. Where edits ask, one question names every file before your folder changes; tool rules apply to each. These agents run no commands: the chat runs the tests. `/undo` takes all files back.
+In `delegate_to_society`, a part that names `files` writes them, in a copy of the folder. No file belongs to two parts. Where edits ask when the agents are done, one question names every file before your folder changes. In plan mode nothing comes in.
+
+- Tool rules apply to each file as it is read or written, by the name it has in your folder.
+- `PreToolUse` hooks run before each write, when the file is not in your folder yet. `PostToolUse` and `FileChanged` hooks run once for each file, when it has arrived.
+- These agents run no commands: the chat runs the tests. `/undo` takes all files back.
+- Files that you do not take are kept in `.omega/society-copies`, also after Esc or a crash. Write "bring them in" to see them again: no agent starts. Delete the folder of a run when you no longer want its files.
 
 ### See who does what: `/team`
 

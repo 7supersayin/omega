@@ -186,7 +186,7 @@ export function teamEndOf(
   if (STALLED.test(summary)) return { kind: "failed", reason: "no answer from the model" };
   if (WRONG_KEY.test(summary))
     return { kind: "failed", reason: "the provider did not accept the key" };
-  const fault = FAULT_WORDS.find(([said]) => said.test(summary))?.[1];
+  const fault = notWritten(summary) ?? FAULT_WORDS.find(([said]) => said.test(summary))?.[1];
   // Work that was cut off did not fail.
   return fault === undefined && /abort|cancel/iu.test(summary)
     ? { kind: "stopped", reason: IT_WAS_STOPPED }
@@ -307,4 +307,17 @@ export function withoutSigns(text: string): string {
 
 export function lineCount(text: string): number {
   return text === "" ? 0 : text.split("\n").filter((line) => line.trim() !== "").length;
+}
+
+/** How the error of an agent begins that ended without its file (writing-team.ts): its own words say more than any of the list. */
+export const NOT_WRITTEN = "Not written: ";
+function notWritten(summary: string): string | undefined {
+  const at = summary.indexOf(NOT_WRITTEN);
+  return at < 0 ? undefined : `not written: ${summary.slice(at + NOT_WRITTEN.length).split("\n", 1)[0]!}`;
+}
+
+/** What a second try of the same work cannot heal: the sign-in, an empty account, a request that the provider does not take. */
+export function isInVain(error: string): boolean {
+  const [signIn, tooMany, usedUp, , refused] = FAULT_WORDS;
+  return !tooMany![0].test(error) && [signIn!, usedUp!, refused!].some(([said]) => said.test(error));
 }

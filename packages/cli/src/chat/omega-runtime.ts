@@ -80,7 +80,7 @@ import { bindChatForgeReceipts } from "./chat-forge-receipts.js";
 import { createOrchestrationRefusalStopMiddleware } from "./orchestration-script-refusal-stop.js";
 import { ORCHESTRATION_SCRIPT_TOOL_NAME } from "./orchestration-script-tool.js";
 import { builtInToolIdentity, SOCIETY_ASK_MEMBER_TOOL, SOCIETY_DELEGATE_TO_MEMBER_TOOL } from "@omega/core";
-import { cardFactsMiddleware, type CardFacts } from "./card-facts.js"; import { CHAT_AGENT_ID } from "./agent-runtime.js"; import { omegaWrote } from "./request-lines.js"; import { createMadePages, type OnPageLook, withPagesSeen } from "./made-pages.js"; import { homePathMiddleware } from "./home-path.js"; import { outsideFileMiddleware } from "./outside-file-write.js"; import type { OutsideFiles } from "./outside-files.js";
+import { cardFactsMiddleware, type CardFacts } from "./card-facts.js"; import { CHAT_AGENT_ID } from "./agent-runtime.js"; import { omegaWrote } from "./request-lines.js"; import { createMadePages, type OnPageLook, withPagesSeen } from "./made-pages.js"; import { homePathMiddleware } from "./home-path.js"; import { copyPathMiddleware } from "./in-the-copy.js"; import { outsideFileMiddleware } from "./outside-file-write.js"; import type { OutsideFiles } from "./outside-files.js";
 export interface ChatOmegaRuntimeOptions extends ChatForgeHostOptions {
   readonly args: readonly string[];
   readonly cfgArgs: readonly string[];
@@ -1403,7 +1403,7 @@ export function createChatOmegaRuntime(options: ChatOmegaRuntimeOptions): ChatOm
   const runtimeMiddleware: RuntimeMiddleware[] = [
     ...(editHistory !== undefined ? [editHistory.first, filesSeen!.first] : []), // stays the first: see createEditHistoryMiddleware
     // Before everything that reads the arguments of a call.
-    ...(forgeWorkspace !== undefined ? [homePathMiddleware(options.tools, forgeWorkspace)] : []), ...(editHistory === undefined ? [] : [insertAsEditMiddleware({ tools: options.tools, workspaceRoot: forgeWorkspace!, undoStack: options.editHistory!.undoStack })]),
+    ...(forgeWorkspace !== undefined ? [homePathMiddleware(options.tools, forgeWorkspace), copyPathMiddleware(options.tools)] : []), ...(editHistory === undefined ? [] : [insertAsEditMiddleware({ tools: options.tools, workspaceRoot: forgeWorkspace!, undoStack: options.editHistory!.undoStack })]),
     ...(untrustedTurnRead !== undefined ? [untrustedTurnRead.middleware] : []),
     ...(options.tools.some((tool) => tool.name === ORCHESTRATION_SCRIPT_TOOL_NAME) ? [createOrchestrationRefusalStopMiddleware()] : []), // a script refused for a reason a retry cannot change ends the repair loop
     ...(forgeWorkspace !== undefined && benchmarkAssembly === undefined

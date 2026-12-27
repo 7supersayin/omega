@@ -178,7 +178,7 @@ export function holdToolCallsToRules(
       ranWithoutAnswer(rule, toolName, "this command cannot ask about it");
     return undefined;
   };
-  host.keepsFrom = (root) => {
+  host.keepsFrom = (at) => alsoOfTheFolder(at, (root) => {
     const company = filesKeptBy(companySettings(env).settings.tools?.deny, root);
     const own = filesKeptBy(chatNow?.profile()?.tools?.deny, root);
     if (own === undefined) return company;
@@ -196,7 +196,7 @@ export function holdToolCallsToRules(
             ? "profile"
             : undefined,
     };
-  };
+  });
   host.refusesSearch = (toolName, input, root) => {
     const rule = refusedSearch(companyToolRules(env)?.deny, {
       toolName,
@@ -515,3 +515,41 @@ function orRefused<Said>(says: () => Said): Said | string {
   }
 }
 import { whyNotRead } from "./tool-rule-commands.js"; // last, so the lines above keep their numbers
+
+/** A copy of the open folder that agents work in: `<folder>/.omega/society-copies/<run>/root`. */
+const COPY = /^(.+?)[\\/]\.omega[\\/]society-copies[\\/][^\\/]+[\\/]root(?=[\\/]|$)/u;
+
+/**
+ * In a copy of the folder a rule closes the same files as in the folder itself. One that names a place from the top of the disk
+ * says the folder's name, and a search in the copy would read the file there.
+ */
+function alsoOfTheFolder(
+  root: string,
+  closedAt: (root: string) => KeptFiles | undefined,
+): KeptFiles | undefined {
+  const own = closedAt(root);
+  const found = COPY.exec(root);
+  if (found === null) return own;
+  const [copy, folder] = [found[0]!, found[1]!];
+  const there = closedAt(folder);
+  if (there === undefined) return own;
+  const move = (place: string, from: string, to: string): string => {
+    const inside = path.relative(from, place);
+    return inside === ".." || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)
+      ? place
+      : path.join(to, inside);
+  };
+  const isOf = (kept: KeptFiles | undefined, file: string): "company" | "profile" | undefined =>
+    kept?.closedTo === undefined
+      ? kept?.keeps(file) === true
+        ? "company"
+        : undefined
+      : kept.closedTo(file);
+  const inFolder = (file: string): string => move(path.resolve(root, file), copy, folder);
+  return {
+    paths: [...new Set([...(own?.paths ?? []), ...there.paths.map((one) => (path.isAbsolute(one) ? move(one, folder, copy) : one))])],
+    names: [...new Set([...(own?.names ?? []), ...there.names])],
+    keeps: (file) => own?.keeps(file) === true || there.keeps(inFolder(file)),
+    closedTo: (file) => isOf(own, file) ?? isOf(there, inFolder(file)),
+  };
+}

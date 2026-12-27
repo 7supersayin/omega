@@ -915,8 +915,8 @@ function makeChatApproveToolBase(
       return decision;
     }
     // A yes does not make a call work that names a missing file or a text that is not there: the model gets the tool's own error.
-    const cannotWork = await errorOfTheCall(request, builtIn, sandbox);
-    if (cannotWork !== undefined) return { approved: false, reason: cannotWork.error, reviewerId: CHAT_CONFIRM_REVIEWER, metadata: { posture: "call-error", ...(cannotWork.returned !== undefined ? { returned: cannotWork.returned } : {}) } };
+    const cannotWork = await errorOfTheCall(request, builtIn, sandboxOfTheCall(sandbox));
+    if (cannotWork !== undefined) return { approved: false, reason: cannotWork.error, reviewerId: CHAT_CONFIRM_REVIEWER, metadata: { posture: "call-error", ...(cannotWork.returned !== undefined ? { returned: cannotWork.returned } : {}) } }; if (!forcedAskByPolicy && !isUnderRule() && isAboutOwnFiles(builtIn, request.arguments)) return { approved: true, reason: "The agents made this file themselves, in their copy.", reviewerId: CHAT_CONFIRM_REVIEWER };
     // file_delete can lose a file for good: ALWAYS confirm before deleting, and FAIL CLOSED when there is no
     // way to ask (non-interactive, no confirm handler) — unlike a write, a silent delete is unsafe.
     if (builtIn === "file_delete") {
@@ -993,7 +993,7 @@ function makeChatApproveToolBase(
     if (isOrchestrationScriptRequest(request)) {
       return approveOrchestrationScript(request, io, isTty, sandbox, getOrchestrationRoster, context);
     }
-    if (isTaskTreeOrchestrationRequest(request)) {
+    if (isTaskTreeOrchestrationRequest(request)) { if (!forcedAskByPolicy && keptRunIn(request.arguments) !== undefined) return { approved: true, reason: "No agent starts: the person sees kept files again.", reviewerId: CHAT_CONFIRM_REVIEWER };
       if (!forcedAskByPolicy && builtInToolCallName(request) === "run_task_tree" && willBeHandedBack(request.callId, request.arguments)) return { approved: true, reason: "Nothing starts: a plan cannot give that many agents.", reviewerId: CHAT_CONFIRM_REVIEWER }; /* handed back by the tool: nobody has to decide */ return approveTaskTreeOrchestration(request, io, isTty, sandbox, {
         requested: !forcedAskByPolicy && lane === undefined && (orchestrationRequested?.(request) === true || foregroundIo.swarm?.saidYes === true),
         trusted: !forcedAskByPolicy && trustAllowsAutoApprovals?.() === true, // under a rule it asks each time, so its card offers no more
@@ -4478,3 +4478,5 @@ async function keepSearchesFromSecrets(sandbox: LocalSandbox, root: string | und
 import { grepLeavesOut } from "./grep-leaves-out.js";
 import { willBeHandedBack } from "./many-agents-wish.js";
 import { heldFor, type KeepsForMessage } from "./beside-scope.js"; import { secretsReadIn } from "./settled-lane-results.js";
+import { isAboutOwnFiles, sandboxOfTheCall } from "./in-the-copy.js";
+import { keptRunIn } from "./files-for-later.js";

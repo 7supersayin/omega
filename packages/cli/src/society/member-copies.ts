@@ -318,7 +318,7 @@ function mergedCopiesOf(merges: readonly SocietyWorkDirectoryMerge[]): number {
  * @throws Error - When the workspace cannot be snapshotted (over core's copy limits, for example) or the copy cannot
  * be made; the run's folder is removed first.
  */
-export async function startSocietyMemberCopies(input: { readonly workspaceRoot: string; readonly runId?: string; readonly copiesDirectory?: string; readonly limits?: SocietyMemberCopiesLimits; /** Folders that the staging copy links instead of holding them, by name, besides `node_modules`; for a run whose members get no copies of their own. */ readonly linkedNames?: readonly string[] }): Promise<SocietyMemberCopiesRun> {
+export async function startSocietyMemberCopies(input: { readonly workspaceRoot: string; readonly runId?: string; readonly copiesDirectory?: string; readonly limits?: SocietyMemberCopiesLimits; /** Folders that the staging copy links instead of holding them, by name, besides `node_modules`; for a run whose members get no copies of their own. */ readonly linkedNames?: readonly string[]; /** Goes on with a run whose folder is still there. */ readonly start?: SocietyMemberCopiesStart }): Promise<SocietyMemberCopiesRun> {
   const workspaceRoot = path.resolve(input.workspaceRoot);
   const runId = input.runId ?? newRunId();
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(runId)) throw new TypeError(`a society run id is letters, digits, ".", "_" and "-", not ${JSON.stringify(runId)}`);
@@ -328,7 +328,7 @@ export async function startSocietyMemberCopies(input: { readonly workspaceRoot: 
   const options = copyOptions(runDirectory, input.limits, input.linkedNames);
   let startSnapshot: SocietyWorkDirectorySnapshot;
   let staging: SocietyWorkDirectoryCopy;
-  await mkdir(membersDirectory, { recursive: true });
+  if (input.start !== undefined) ({ snapshot: startSnapshot, staging } = input.start); else { await mkdir(membersDirectory, { recursive: true });
   try {
     await writeFile(path.join(runDirectory, ".git"), NO_REPOSITORY_GITFILE, { flag: "wx" });
     await mkdir(teamsDirectory, { recursive: true });
@@ -337,7 +337,7 @@ export async function startSocietyMemberCopies(input: { readonly workspaceRoot: 
   } catch (error) {
     await removeRunDirectory(runDirectory);
     throw error;
-  }
+  } }
   const stagingRoot = staging.path;
 
   interface Folder { readonly path: string; readonly members: string; readonly copy?: SocietyWorkDirectoryCopy }
@@ -404,7 +404,7 @@ export async function startSocietyMemberCopies(input: { readonly workspaceRoot: 
   const run: SocietyMemberCopiesRun = {
     runId,
     workspaceRoot,
-    runDirectory,
+    runDirectory, start: { snapshot: startSnapshot, staging },
     stagingRoot,
     membersDirectory,
     teamsDirectory,
@@ -630,4 +630,16 @@ export interface SocietyMemberCopiesCardFacts {
   readonly blocked: readonly SocietyWorkDirectoryMergeFailure[];
   /** Members' changes that are not in the staged copy, with why. */
   readonly leftOut: readonly SocietyWorkDirectoryMergeFailure[];
+}
+
+/** What a run began from: with it the files of a run that is over can still be brought in. */
+export interface SocietyMemberCopiesStart {
+  /** The user's tree as it was. */
+  readonly snapshot: SocietyWorkDirectorySnapshot;
+  /** The staging copy. */
+  readonly staging: SocietyWorkDirectoryCopy;
+}
+/** Merged into the interface declared above, so that the cited lines keep their numbers. */
+export interface SocietyMemberCopiesRun {
+  readonly start: SocietyMemberCopiesStart;
 }

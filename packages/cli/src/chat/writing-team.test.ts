@@ -15,35 +15,11 @@ import {
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import {
-  type AgentSpec,
-  type JsonObject,
-  LocalSandbox,
-  type ModelRequest,
-  OmegaRuntime,
-  ProviderRegistry,
-  type ToolExecutionContext,
-  ToolRegistry,
-} from "@omega/core";
 import { functionModel } from "@omega/core/testing";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { chatTools } from "./agent-runtime.js";
-import { makeChatApproveTool } from "./approval-gate.js";
-import {
-  createCooperativeDelegateSocietyTool,
-  createDelegateSocietyWiring,
-} from "./delegate-society-wiring.js";
-import type { ChatPermissionMode } from "./operator-state.js";
-import { chatSandboxPolicy } from "./sandbox-policy.js";
-import { teamWriting } from "./society-member-copies.js";
-import type { ChatConfirmRequest, ChatEditDelta } from "./types.js";
-import {
-  asksForWriters,
-  fileOfScope,
-  foldersGitIgnores,
-  levelInTheCopy,
-  whyPartsCollide,
-} from "./writing-team.js";
+import { asksForWriters, fileOfScope, foldersGitIgnores, whyPartsCollide } from "./writing-team.js";
+import { type Chat, chatIn, write, writer } from "./writing-team.test-helper.js";
 
 let folder = "";
 beforeEach(() => {
@@ -55,144 +31,9 @@ afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
 const names = (count: number): string[] =>
   Array.from({ length: count }, (_, index) => `part${index + 1}`);
-const writer = (name: string, more: object = {}) => ({
-  id: name,
-  goal: `Write src/${name}.js`,
-  role: "implement",
-  independent: true,
-  scope: [`src/${name}.js`],
-  successCriterion: `exactly "something the model thought of"`,
-  ...more,
-});
-type Step = { readonly name: string; readonly arguments: JsonObject };
-const write = (file: string, content = `// ${file}\n`): Step => ({
-  name: "file_write",
-  arguments: { path: file, content },
-});
 const files = (): string[] => readdirSync(path.join(folder, "src")).sort();
 
-interface Chat {
-  /** What the agent of a part does: one step for each request, then it says that it is done. */
-  readonly steps?: (part: string, request: ModelRequest) => readonly Step[];
-  readonly answers?: (request: ChatConfirmRequest) => boolean;
-  readonly level?: ChatPermissionMode;
-  readonly canWrite?: boolean;
-}
-
-/** One call of the tool as the chat makes it. */
-function chat({
-  steps = (part) => [write(`src/${part}.js`)],
-  answers = () => true,
-  level = "default",
-  canWrite = true,
-}: Chat = {}) {
-  const cards: ChatConfirmRequest[] = [],
-    said: string[] = [],
-    told: string[] = [],
-    offered = new Set<string>(),
-    refusals: string[] = [];
-  const undoStack: ChatEditDelta[] = [],
-    history = { undoStack, redoStack: [], reply: () => ({ turn: 1 }) };
-  let working = 0,
-    most = 0,
-    before: string[] = [];
-  const model = functionModel({
-    id: "writers",
-    async respond(request) {
-      working += 1;
-      most = Math.max(most, working);
-      await new Promise((done) => setTimeout(done, 20));
-      working -= 1;
-      for (const tool of request.tools) offered.add(tool.name);
-      const text = JSON.stringify(request.messages),
-        part = /Subtask contract:\\nid: ([\w-]+)/u.exec(text)?.[1] ?? "";
-      const results = request.messages.filter(({ role }) => role === "tool");
-      for (const result of results)
-        if (JSON.stringify(result).includes("belongs to another"))
-          refusals.push(JSON.stringify(result));
-      const step = steps(part, request)[results.length];
-      return step === undefined
-        ? "It is written."
-        : {
-            content: "",
-            toolCalls: [{ id: `${part}-${results.length}-${request.messages.length}`, ...step }],
-          };
-    },
-  });
-  const sandbox = new LocalSandbox(chatSandboxPolicy(folder));
-  const levelNow = (): ChatPermissionMode => levelInTheCopy(level);
-  const confirm = async (request: ChatConfirmRequest): Promise<boolean> => {
-    cards.push(request);
-    before = files();
-    return answers(request);
-  };
-  const tools = chatTools(model);
-  const registry = new ToolRegistry();
-  for (const tool of tools) registry.register(tool);
-  const runtime = new OmegaRuntime({
-    providers: new ProviderRegistry().register(model),
-    tools: registry,
-    sandboxFactory: () => new LocalSandbox(chatSandboxPolicy(folder)),
-    approveTool: makeChatApproveTool(
-      { confirm },
-      true,
-      sandbox,
-      false,
-      () => [],
-      undefined,
-      undefined,
-      levelNow,
-      () => [],
-      () => true,
-    ),
-  });
-  const baseAgent: AgentSpec = {
-    id: "omega-chat",
-    name: "Omega",
-    instructions: "base",
-    model: "writers",
-    tools: [],
-  };
-  const wiring = createDelegateSocietyWiring();
-  wiring.attachMemberToolResultSink(({ result }) => told.push(result.name));
-  wiring.attachMemberBinding({
-    runtime,
-    baseAgent,
-    tools,
-    sessionId: "s",
-    workspaceId: "w",
-    ...(canWrite
-      ? {
-          writing: teamWriting({
-            workspaceRoot: folder,
-            tools,
-            level: levelNow,
-            history,
-            confirm,
-            say: (line) => said.push(line),
-          }),
-        }
-      : {}),
-  });
-  const tool = createCooperativeDelegateSocietyTool({ provider: model, wiring });
-  const call = async (children: readonly object[], signal?: AbortSignal): Promise<JsonObject> =>
-    (await tool.execute(
-      { task: "Build the game", children } as unknown as JsonObject,
-      (signal === undefined ? {} : { signal }) as ToolExecutionContext,
-    )) as JsonObject;
-  return {
-    call,
-    tool,
-    cards,
-    said,
-    told,
-    offered,
-    refusals,
-    undoStack,
-    most: () => most,
-    before: () => before,
-  };
-}
+const chat = (options?: Chat) => chatIn(folder, options);
 
 it("lets twelve agents write at the same time, asks once, and has every file in the folder", async () => {
   const { call, cards, before, most, offered, told, undoStack } = chat();
@@ -229,14 +70,15 @@ it("changes nothing after a no, and says where the files are", async () => {
   const { call, said, told, undoStack } = chat({ answers: () => false });
   const answer = await call(names(2).map((name) => writer(name)));
   expect(files()).toEqual(["main.js"]);
+  // The agents have done their work: it is only not taken yet, and no failure.
   expect(answer).toMatchObject({
-    ok: false,
+    ok: true,
     files: { madeByAgents: 2, inTheFolder: 0 },
-    next: expect.stringContaining("said no"),
+    next: expect.stringContaining("has not taken the files"),
   });
   expect(said).toEqual([
     expect.stringMatching(
-      /^Your folder is as it was\. .* kept in \.omega\/society-copies\/.*\/root\.$/u,
+      /^Your folder is as it was\. .* kept in \.omega\/society-copies\/.*\/root\. Write "bring them in" to see them again\.$/u,
     ),
   ]);
   expect(told).not.toContain("file_write");
@@ -345,9 +187,7 @@ it("sends an agent that only says it has written once more, and names its part w
       asked: 3,
       done: 2,
       neededASecondTry: ["late", "never"],
-      notDone: [
-        { part: "never", why: expect.stringContaining("did not write src/never.js, in two tries") },
-      ],
+      notDone: [{ part: "never", why: "Not written: src/never.js, tried twice" }],
     },
   });
 });
@@ -488,8 +328,8 @@ it("knows a path from a word", () => {
   ])
     expect(fileOfScope(entry, folder), entry).toBeUndefined();
   expect(asksForWriters({ children: [writer("a", { role: "review" })] }, folder)).toBe(false);
-  expect(whyPartsCollide([{ id: "a", goal: "", role: "implement", files: [] }])).toContain(
-    "names none of their `files`: a",
+  expect(whyPartsCollide([{ id: "a", goal: "", role: "implement", files: [] }], folder)).toContain(
+    "names no file in the open folder in `files`: a",
   );
 });
 

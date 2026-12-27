@@ -58,6 +58,7 @@ const PLACES: readonly (readonly [string, RowPlace])[] = [
   ["sys-access-", "account"],
   ["unsaved-sign-in-", "account"],
   ["omega-withheld-", "account"],
+  ["team-files-", "always"],
 
   ["soc-plan-", "note"],
   ["soc-start-", "note"],
