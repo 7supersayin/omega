@@ -308,10 +308,13 @@ what the model received on the second process's first request:
   system prompt, recalled memory: - [mem:<id>] [workspace] recorded-at=<time> Releases ship on Fridays after the smoke test.
   user: Releases ship on Fridays after the smoke test. Remember that.
   assistant: Noted: releases ship on Fridays.
-  user: When do we ship?
+  user: What you did for the earlier messages of this chat (Omega's record; the calls themselves are not shown above):
+- remember: ok
+
+When do we ship?
 ```
 
-The second process's first request carried four things: the project's `AGENTS.md` in the system prompt, the remembered fact recalled from project memory with its scope and time, the restored turns from the first process, and the new question. The scripted model is test code, not a product feature: `examples/docs/chat/ch1/scripted-model.ts` starts an OpenAI-compatible endpoint on `127.0.0.1` that answers `Remember that` with a `remember` tool call and `When do we ship` with the sentence above. To run the whole example yourself, from the repository root, with no key and no network beyond loopback:
+The second process's first request carried five things: the project's `AGENTS.md` in the system prompt, the remembered fact recalled from project memory with its scope and time, the restored turns from the first process, a short record of which tools ran for them and how each ended, and the new question. The scripted model is test code, not a product feature: `examples/docs/chat/ch1/scripted-model.ts` starts an OpenAI-compatible endpoint on `127.0.0.1` that answers `Remember that` with a `remember` tool call and `When do we ship` with the sentence above. To run the whole example yourself, from the repository root, with no key and no network beyond loopback:
 
 <!-- verified-by: examples/docs/chat/ch1/context-across-sessions.test.ts -->
 ```bash
