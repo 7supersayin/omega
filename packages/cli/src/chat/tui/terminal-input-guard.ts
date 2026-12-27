@@ -77,6 +77,10 @@ const LATE_MS = 5;
 const MOST_WAITS = 20;
 /** And no longer than this (ms) for the next piece: a key that is held down would never end. */
 const LONGEST_ROW_MS = 700;
+/** The chat takes the place of the first screen right behind it. After this long (ms) it is another start, and nothing goes on. */
+const SCREEN_CHANGE_MS = 1_000;
+/** What still waited behind an Esc when a screen went away, for each terminal: the next screen waits on with it. */
+const rows = new WeakMap<object, { readonly reads: string[]; readonly isOpen: boolean; readonly isFromList: boolean; readonly at: number }>();
 
 /** A paste that is on its way for longer than this (ms) is one the person waits for. */
 const SLOW_PASTE_MS = 700;
@@ -701,7 +705,7 @@ export function installTerminalInputGuard(
    * What came behind an Esc at a question (behind-esc.ts), until all that was typed by then has been read: a timer that comes in time says
    * so. `isOpen`: `ESC [` or its like, of which nobody knows yet whether the Esc was a key.
    */
-  let behindEsc: { readonly timer: ReturnType<typeof setTimeout>; readonly reads: string[]; readonly isOpen: boolean; readonly wait: () => void } | undefined;
+  let behindEsc: { readonly timer: ReturnType<typeof setTimeout>; readonly reads: string[]; readonly isOpen: boolean; readonly isFromList: boolean; readonly wait: () => void } | undefined;
   /** An answer of the terminal is on its way, and its end `ESC \\` is no Esc. */
   let isAnswerOpen = false;
   const rowBehindEsc = (): typeof behindEsc => behindEsc; // read after a call that may have begun a new one
@@ -717,7 +721,7 @@ export function installTerminalInputGuard(
       clearTimeout(timer);
       waitBehindEsc(reads, isOpen, isFromList, again, since);
     };
-    behindEsc = { timer, reads, isOpen, wait };
+    behindEsc = { timer, reads, isOpen, isFromList, wait };
   };
   const endBehindEsc = (reads: readonly string[], isOpen: boolean, isFromList: boolean): void => {
     behindEsc = undefined;
@@ -807,6 +811,9 @@ export function installTerminalInputGuard(
     return takeIn(raw);
   };
   emitter.emit = guardedEmit;
+  const before = rows.get(emitter);
+  rows.delete(emitter);
+  if (before !== undefined && performance.now() - before.at < SCREEN_CHANGE_MS) waitBehindEsc(before.reads, before.isOpen, before.isFromList);
   watchPaste(); // one that began on the screen before
   return () => {
     wheel?.forget();
@@ -817,8 +824,12 @@ export function installTerminalInputGuard(
     clearTimeout(waiting?.timer);
     waiting = undefined;
     if (dropWaiting === dropWaitingKey) dropWaiting = undefined;
-    clearTimeout(behindEsc?.timer);
-    behindEsc = undefined;
+    if (behindEsc !== undefined) {
+      const { timer, reads, isOpen, isFromList } = behindEsc;
+      clearTimeout(timer);
+      behindEsc = undefined;
+      rows.set(emitter, { reads, isOpen, isFromList, at: performance.now() });
+    }
     if (held !== undefined) {
       clearTimeout(held.timer);
       held = undefined;

@@ -384,6 +384,34 @@ describe("behind an Esc that closes a list", () => {
   });
 });
 
+it("the next screen waits on with what stood behind an Esc, and a question on it gets nothing", async () => {
+  for (const isAsked of [false, true]) {
+    const emitter = new EventEmitter();
+    const [first, next]: string[][] = [[], []];
+    const guard = (isOpen: boolean) =>
+      createTerminalInputGuard({
+        exitWindowMs: 1_500,
+        onExit: () => {},
+        takesText: () => true,
+        isAsked: () => isOpen,
+      });
+    const onFirst = (event: string): void => void first!.push(event);
+    emitter.on("input", onFirst);
+    const leave = installTerminalInputGuard(emitter, guard(true), () => {});
+    for (const event of [ESC, "3", BEHIND.Down, "\r"]) emitter.emit("input", event);
+    leave();
+    emitter.off("input", onFirst);
+    emitter.on("input", (event: string) => void next!.push(event));
+    const close = isAsked ? questionOnScreen() : () => {};
+    const end = installTerminalInputGuard(emitter, guard(false), () => {});
+    ends.push(() => (end(), close()));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(first).toEqual([ESC]);
+    expect(next).toEqual(isAsked ? [] : ["3", BEHIND.Down, "\r"]);
+    for (const done of ends.splice(0)) done();
+  }
+});
+
 it("letting the Esc go is no Esc, and does not end the wait behind it", async () => {
   for (const locks of ["1", "129", "65"]) {
     const { emitter, heard, end } = questions(2);
