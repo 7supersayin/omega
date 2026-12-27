@@ -4,8 +4,6 @@
  */
 import {
   agentNow,
-  agentStateOf,
-  type AgentState,
   factsOf,
   type Job,
   type JobNumbers,
