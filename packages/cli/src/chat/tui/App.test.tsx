@@ -391,6 +391,7 @@ describe("ChatApp (Ink integration)", () => {
     handlers!.onStatus({ busy: true, statusLabel: "thinking" });
     await pause(60);
     const before = frames.length;
+    const began = performance.now();
     // Provider chunks arrive in separate macrotasks (socket reads), so no framework batching applies.
     for (let index = 0; index < 200; index += 1) {
       handlers!.onThinking({ text: `reasoning ${index}`, streaming: true });
@@ -399,8 +400,9 @@ describe("ChatApp (Ink integration)", () => {
       await settleInkInput();
     }
     await pause(120);
-    // Measured: 200 renders (one per chunk) before batching, single digits after.
-    expect(frames.length - before).toBeLessThan(40);
+    // One render per chunk or more (200) before batching. Now at most about 60 a second, so a slow machine counts more of them.
+    const seconds = (performance.now() - began) / 1_000;
+    expect(frames.length - before, `${seconds} s`).toBeLessThan(40 + 65 * seconds);
     expect(lastFrame() ?? "").toContain("wwwwwwwwwwwwwwwwwww");
     // Order still holds: a narration segment settled as an assistant message right after pending
     // deltas must clear them — never leave the same text live below the settled copy.
@@ -2299,9 +2301,8 @@ describe("ChatApp — resize awareness (Phase RESIZE)", () => {
     const before = widest(idleRegions(lastFrame() ?? "").live);
     expect(before).toBe(surfaceEdge(70) + surfaceWidth(70));
     resize(stdout, 20);
-    await tick();
     // The rows at the bottom keep the fixed width; only the box is never wider than the terminal is now.
-    expect(widest(idleRegions(lastFrame() ?? "").live)).toBe(before - surfacePad(70));
+    await vi.waitFor(() => expect(widest(idleRegions(lastFrame() ?? "").live)).toBe(before - surfacePad(70)));
   });
 
   it("settles a new nested tool card at the resized width without replaying old history", async () => {

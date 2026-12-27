@@ -27,6 +27,14 @@ describe("the rows of a painted picture", () => {
     // A word in a colour, or on nothing but its own colour, is no surface.
     expect(seenRow("\u001b[1m\u001b[38;2;1;2;3mYou\u001b[0m").isFilled).toBe(false);
   });
+
+  it("take no ink for a ground, whatever numbers it has", () => {
+    // The dark inks of a light terminal have numbers from 40 to 48.
+    for (const ink of ["38;2;44;48;56", "38;2;40;44;47", "38;5;44", "38:2::44:48:56", "38:2:44:48:56", "38:5;1", "1;38;2;44;48;56", "38;2;1;2;44;3", "58;2;44;45;46", "58;5;47", "4:3;58:5:45", "49", "39;49"])
+      expect(seenRow(`\u001b[${ink}mwords\u001b[0m`), ink).toEqual({ hasWords: true, isFilled: false, edge: undefined });
+    for (const ground of ["48;2;1;2;3", "48;5;7", "48:2::1:2:3", "44", "107", "1;44", "38;2;44;48;56;48;2;1;2;3", "38;5;44;47", "38:2::44:48:56;48:5:7", "0;38;2;4;5;6;104"])
+      expect(seenRow(`\u001b[${ground}mwords\u001b[0m`).isFilled, ground).toBe(true);
+  });
 });
 
 describe("the first row that is shown", () => {

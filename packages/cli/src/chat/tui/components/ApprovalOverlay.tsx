@@ -1353,6 +1353,8 @@ export function ApprovalOverlay({
     const noteNow = viewTop !== undefined ? undefined : noteFirst;
     const withNote = noteNow === undefined ? asIs : saying(selected === "session" ? noteNow : asIs.foot ?? " ", asIs, footRows(noteNow));
     const noted = withNote.hiddenRows === asIs.hiddenRows ? withNote : asIs;
+    // The rows of that sentence count too: the empty row above the card is there only where they leave it.
+    isAlone.current &&= standsApart(noted, budget - (hasSurfaces ? 1 : 2));
     const alone = notice === undefined || viewTop !== undefined ? noted : saying(notice, noted);
     // What the card says to a key stands above that sentence, where both have room.
     const plan = alone === noted || noteNow === undefined || selected !== "session" || submitting || typed.line.trim() !== "" ? alone : saying(`${notice}\n${noteNow}`, alone);

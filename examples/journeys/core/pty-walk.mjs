@@ -28,7 +28,7 @@ const steps = [
   ["wait", "Do you trust the folder", 60], ["quiet", 1, 5], ["sleep", 1.5],
   ...answerCard,
   // The one line about safety; which one depends on the answer and on whether this computer can hold a command in the folder.
-  ["wait", "Omega asks before it", 20],
+  ["wait", "and before most", 20],
   ["quiet", 1, 5],
   ["send", "what is in notes.txt?"], ["sleep", 0.5], ["send", "\r"],
   ["wait", "notes.txt says: hello", 60], ["quiet", 1.5, 10],

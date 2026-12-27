@@ -141,7 +141,8 @@ function world(version = "1.0.1", launcher = LAUNCHER) {
     USERPROFILE: home,
     OMEGA_HOME: path.join(home, "omega home"),
     NODE_OPTIONS: asWindows,
-    CI: "",
+    // Every name by which Omega knows a build server: there it does not update itself.
+    CI: "", GITHUB_ACTIONS: "", BUILDKITE: "", GITLAB_CI: "", CIRCLECI: "", JENKINS_URL: "", TF_BUILD: "",
     OMEGA_PLAIN_START: "",
     OMEGA_AUTO_UPDATE: "1",
   };

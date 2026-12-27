@@ -665,7 +665,10 @@ describe("live TUI controller — background shutdown lifecycle", () => {
           // The panel observes the live group before it exits: remembered ownership must not
           // keep the command's full process-table baseline alive once that group is gone.
           const own = detached ? `pid-${pid}` : "qs-"; // the `!` line has a row of its own while it runs
-          expect(controller.listProcesses?.().some((row) => row.id.startsWith(own))).toBe(true);
+          await vi.waitFor(
+            () => expect(controller.listProcesses?.().some((row) => row.id.startsWith(own))).toBe(true),
+            { timeout: 4_000 },
+          );
           if (detached) {
             const leaderPid = trackGroup(Number(await readFile(leaderPidFile, "utf8")))!;
             await vi.waitFor(() => expect(() => process.kill(leaderPid, 0)).toThrow(), {
@@ -904,7 +907,10 @@ describe("live TUI controller — background shutdown lifecycle", () => {
             childPidFile,
           ],
         );
-        expect(controller.listProcesses?.().some((row) => row.id === `pid-${relayPid}`)).toBe(true);
+        await vi.waitFor(
+          () => expect(controller.listProcesses?.().some((row) => row.id === `pid-${relayPid}`)).toBe(true),
+          { timeout: 4_000 },
+        );
         await new Promise((resolve) => setTimeout(resolve, 750));
         // Accelerate ONLY the shared observation cadence, not snapshots, process lifetimes,
         // child readiness or shutdown. Eight real failed ps calls must complete before the fork.

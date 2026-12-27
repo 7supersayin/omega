@@ -5568,7 +5568,11 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         const saveOk = persistPreference({ focus: next, ...(next && preferencesStoreRef.current?.load().messageBox === undefined ? { messageBox: "bottom" as const } : {}) });
         dispatch({ type: "system", text: `${next ? "focus view ON" : "focus view off"} — latest answer, failures, and edited files stay visible${savedSuffix(saveOk)}` });
       },
-      sessions: () => openSessionPicker(), permissions: controller.cyclePermissionMode === undefined ? undefined : openPermissions, speed: controller.dispatchSlash === undefined || state.status.speed === undefined ? undefined : () => setSpeedOpen(true), effort: controller.dispatchSlash === undefined || (state.status.effortLevels ?? []).length === 0 ? undefined : () => setEffortOpen(true),
+      sessions: () => openSessionPicker(), permissions: controller.cyclePermissionMode === undefined ? undefined : openPermissions, speed: controller.dispatchSlash === undefined || state.status.speed === undefined ? undefined : () => setSpeedOpen(true), effort: controller.dispatchSlash === undefined ? undefined : (state.status.effortLevels ?? []).length > 0 ? () => setEffortOpen(true) : state.status.keylessFallback !== true ? undefined : () => {
+        dispatch({ type: "localEcho", text: line });
+        dispatch({ type: "system", text: unlistedNow === undefined ? "First connect a model." : "First choose a model." });
+        submit("/model");
+      },
       manage: () => {
         dispatch({ type: "localEcho", text: line });
         openResourceManager();

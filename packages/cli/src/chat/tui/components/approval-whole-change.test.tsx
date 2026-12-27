@@ -6,7 +6,7 @@
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
-import { noAnswerBefore, ownPromptTime } from "../prompt-ready.test-helper.js";
+import { noAnswerBefore, ownPromptTime, promptCounts } from "../prompt-ready.test-helper.js";
 import { defaultTuiTheme } from "../theme.js";
 import type { TuiApprovalDecision, TuiApprovalRequest } from "../types.js";
 import { ApprovalOverlay } from "./ApprovalOverlay.js";
@@ -95,6 +95,7 @@ async function show(request: TuiApprovalRequest, columns = 80, rows = 24) {
     />
   );
   const view = render(element(columns, rows));
+  await promptCounts();
   await pause(20);
   vi.advanceTimersByTime(4_000);
   let shownIn = columns;

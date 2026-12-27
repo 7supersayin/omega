@@ -35,7 +35,7 @@ const STATUS: TuiStatus = {
 };
 const [ENTER, ESC] = ["\r", "\u001b"];
 
-/** The command that opens the page, and words that only this page has. */
+/** The command that opens the page, and words that only this page has. Not /auth: its list has a search, which takes the words. */
 const PAGES = [
   ["/help", "Just type what you want."],
   ["/theme", "Colours"],
@@ -44,7 +44,6 @@ const PAGES = [
   ["/manage", "What do you want to look at?"],
   ["/migrate", "to take over"],
   ["/subscribe", "Future AGI plans"],
-  ["/auth", "of 7 connected"],
   ["/rewind", "Go back to before which message?"],
   ["/ps", "Running work"],
 ] as const;

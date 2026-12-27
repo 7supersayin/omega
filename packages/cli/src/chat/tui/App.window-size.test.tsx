@@ -264,8 +264,8 @@ const CARDS: Readonly<Record<string, Card>> = {
     },
   },
   "the question of /logout": {
-    head: "Delete groq",
-    end: "Esc back",
+    head: "Remove the key?",
+    end: "Esc: no",
     open: async () => {
       const root = folder();
       const secret = new RedactedSecret("placeholder-value");

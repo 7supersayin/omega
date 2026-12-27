@@ -253,7 +253,7 @@ describe("a line with samples of colours beside its words", () => {
       </ListFrame>,
     );
     const rows = (lastFrame() ?? "").split("\n").filter((row) => /ice|no colours|words only/u.test(row));
-    expect(rows.map((row) => row.trimStart()[0])).toEqual(["│", "❯", "│"]);
+    expect(rows.map((row) => /^│❯?/u.exec(row.trimStart())?.[0])).toEqual(["│", "│❯", "│"]);
     expect(rows.map((row) => row.trimEnd().at(-1))).toEqual(["│", "│", "│"]);
     expect(new Set([rows[0]!.indexOf("ice"), rows[1]!.indexOf("plain"), rows[2]!.indexOf("words only")]).size).toBe(1);
   });

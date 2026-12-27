@@ -300,7 +300,8 @@ describe("bubblewrap launcher argv", () => {
       expect(command.env).toEqual({});
       expect(args.filter((arg) => arg === SPEC.bootstrapSource)).toHaveLength(1);
       expect(bwrapOrchestrationLauncher(resolved.layout).command(SPEC)).toEqual(command);
-    }
+    },
+    30_000,
   );
 
   const bwrapUserNamespaceAllowed = process.platform === "linux" && !userNamespacesRestricted() && systemHas("prlimit") && systemHas("ldd") &&

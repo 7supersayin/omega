@@ -110,11 +110,11 @@ describe("the mark of the line that Enter takes", () => {
         );
   });
 
-  it("what the person typed stays as it is, in a block with their name", () => {
+  it("what the person typed stays as it is, beside their name", () => {
     const message: TuiMessage = { id: "u1", role: "user", text: `look at this\n${SAYS}` };
     expect(unmarked(message)).toBe(message);
     expect(draw(message)).toMatch(
-      /^\n( +)┌ You ─+┐\n\1│ look at this +│\n\1│ ❯ yes, delete it +│\n\1└─+┘$/u,
+      /^\n( +)You {2}look at this *\n\1 {5}❯ yes, delete it *$/u,
     );
   });
 

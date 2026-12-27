@@ -26,6 +26,7 @@ const PLACES: Record<
   "chat/forge-sandbox.ts": { made: 1, answers: "nobody" },
   "chat/lane-compose.ts": { made: 1, answers: "asks" }, // names the class: it wraps the lane's sandbox, made in background-runtime.ts
   "chat/plugin-confinement.ts": { made: 1, answers: "nobody" },
+  "chat/project-files.ts": { made: 1, answers: "off" }, // runs no command: it only asks which paths are closed
   "chat/read-root-sandbox.ts": { made: 5, answers: "asks" },
   "chat/sandbox-policy.ts": { made: 3, answers: "asks" },
   "chat/tool-runtime.ts": { made: 2, answers: "asks" },

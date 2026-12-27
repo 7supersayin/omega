@@ -37,6 +37,10 @@ export function HardwareCursor({ anchor, column, row = 0, shownRef }: HardwareCu
       shownRef.current = false;
     };
   });
+  // An element that comes with this one, and stands behind it, is there only now. Nothing else may be drawn before the next key.
+  useEffect(() => {
+    if (!isLaidOut && anchor.current !== null) setIsLaidOut(true);
+  });
   useEffect(() => {
     if (stdout?.isTTY !== true) return undefined;
     const asBar = (): void => void stdout.write(CURSOR_AS_BAR);

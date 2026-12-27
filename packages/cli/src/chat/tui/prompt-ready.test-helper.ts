@@ -22,6 +22,21 @@ export function ownPromptTime(): void {
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
 }
 
+/**
+ * After `ownPromptTime`: waits until the prompt on the screen counts its time, which it begins a few turns of the event loop after it was
+ * drawn. Time that is moved on before that is lost, and with it the next key, because the prompt still finds it too early. It waits by
+ * turns: on a busy machine a pause of some milliseconds can be over before the prompt had its turn.
+ */
+export async function promptCounts(): Promise<void> {
+  for (let turn = 0, same = 0, before = -1; same < 5 && turn < 1_000; turn += 1) {
+    await pause(5);
+    const timers = vi.getTimerCount();
+    same = timers > 0 && timers === before ? same + 1 : 0;
+    before = timers;
+  }
+  expect(vi.getTimerCount(), "the prompt counts its time").toBeGreaterThan(0);
+}
+
 /** The next question is not the next one of a row: every key counts as soon as it can be read. */
 export function noAnswerBefore(): void {
   answeredWithKey("\u001b");

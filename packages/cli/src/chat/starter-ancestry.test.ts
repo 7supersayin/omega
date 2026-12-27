@@ -134,9 +134,10 @@ describe.skipIf(onWindows)("with real processes", () => {
   /** The same as a script's text, and that script at a terminal of its own, as somebody types it. */
   const line = (words: readonly string[]) =>
     words.map((word) => `'${word.replaceAll("'", "'\\''")}'`).join(" ");
+  // Node's pipe to a child is a socket, which the script of macOS refuses as its input; `cat` gives it a real pipe.
   const atTerminal = (words: readonly string[]) =>
     process.platform === "darwin"
-      ? ["script", "-q", "/dev/null", ...words]
+      ? ["sh", "-c", 'cat /dev/null | script -q /dev/null "$@"', "sh", ...words]
       : ["script", "-q", "-e", "-c", line(words), "/dev/null"];
   const node = `'${process.execPath}'`;
 

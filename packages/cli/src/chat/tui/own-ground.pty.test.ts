@@ -85,7 +85,7 @@ describe.skipIf(process.platform === "win32")(
       };
       await until(() => written.includes(PROMPT), "the prompt");
       shell.stdin.write(`/bin/sh '${starter}'\r`);
-      await until(() => written.includes("What should we do"), "the first picture");
+      await until(() => written.includes("Enter chooses"), "the first picture");
       await wait(30);
       expect(background).toBe(TOKENS.page.dark);
       const from = written.length;

@@ -8,7 +8,7 @@ import { directoryTrustAutoApprovalGate } from "./directory-trust.js";
 import { asBuiltInCall } from "./built-in-request.test-helper.js";
 import { cp, fixtureSandbox, producerInput, warnsOfHidden, WARNING } from "./approval-sanitize-test-support.js";
 import { ApprovalOverlay } from "./tui/components/ApprovalOverlay.js";
-import { keyAlone, ownPromptTime } from "./tui/prompt-ready.test-helper.js";
+import { keyAlone, noAnswerBefore, ownPromptTime, promptCounts } from "./tui/prompt-ready.test-helper.js";
 import { defaultTuiTheme } from "./tui/theme.js";
 import type { ChatCommandIo, ChatConfirmRequest } from "./types.js";
 import type { TuiApprovalDecision, TuiApprovalRequest } from "./tui/types.js";
@@ -53,6 +53,7 @@ async function produced(id: string, count: number, hidden: boolean): Promise<{ r
 function mount(request: TuiApprovalRequest, rows: number) {
   const decisions: TuiApprovalDecision[] = [];
   ownPromptTime();
+  noAnswerBefore();
   const view = render(<ApprovalOverlay theme={defaultTuiTheme} request={request} columns={120} rows={rows}
     onDecide={(decision) => { decisions.push(decision); }} />);
   return { ...view, decisions };
@@ -83,6 +84,7 @@ for (const count of [6, 7]) for (let rows = 8; rows <= 40; rows += 1) {
       let seen: ReturnType<typeof visibility>;
       let once: boolean;
       try {
+        await promptCounts();
         await pause();
         const frame = view.lastFrame() ?? "";
         seen = visibility(frame, input.marks, rows);
@@ -95,6 +97,8 @@ for (const count of [6, 7]) for (let rows = 8; rows <= 40; rows += 1) {
         vi.advanceTimersByTime(2_000);
         view.stdin.write(cp(13));
         await pause();
+        // From here on the answer is due; a busy machine may need longer for it.
+        for (let wait = 0; rows >= 30 && wait < 50 && view.decisions.length === 0; wait += 1) await pause();
         once = view.decisions.includes("once");
         expect.soft(seen.allChangedVisible || !once, `${id}: unseen changed rows cannot receive armed Enter approval`).toBe(true);
         if (rows === count + 4 && hidden) {
@@ -107,6 +111,7 @@ for (const count of [6, 7]) for (let rows = 8; rows <= 40; rows += 1) {
       if (rows >= 30 && hidden) {
         const again = mount(input.request, rows);
         try {
+          await promptCounts();
           await pause();
           await press(again, "1");
           expect(again.decisions, `${id}: hidden characters always take a second key`).toEqual([]);
@@ -131,6 +136,7 @@ for (const [count, rows] of [[6, 10], [7, 11], [14, 18]] as const) {
     const input = await produced(id, count, true);
     const view = mount(input.request, rows);
     try {
+      await promptCounts();
       await pause();
       expect(!visibility(view.lastFrame() ?? "", input.marks, rows).allChangedVisible,
         `${id}: changed rows start outside the viewport`).toBe(true);
@@ -147,6 +153,7 @@ it("AS2-L-SCROLLED", async () => {
   const input = await produced("AS2-L-SCROLLED", 14, true);
   const view = mount(input.request, 18);
   try {
+    await promptCounts();
     await pause();
     await press(view, "v");
     const seen = new Set<string>();
@@ -176,6 +183,7 @@ it("AS2-L-PARTIAL", async () => {
   const input = await produced("AS2-L-PARTIAL", 14, true);
   const view = mount(input.request, 18);
   try {
+    await promptCounts();
     await pause();
     await press(view, "v");
     const opened = view.lastFrame() ?? "";

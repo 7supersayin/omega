@@ -222,6 +222,25 @@ describe("whatever writes after the last frame", () => {
       await isInInput();
     }
   });
+
+  it("has it in a box that comes whole, when nothing is drawn after that", async () => {
+    function WholeBox(): ReactElement {
+      const words = useRef<DOMElement>(null);
+      return (
+        <Box paddingLeft={3}>
+          <HardwareCursor anchor={words} column={2} />
+          <Box ref={words}><Text>draft</Text></Box>
+        </Box>
+      );
+    }
+    const stdout = new MaskedStdout();
+    const instance = inkRender(<Text>a question</Text>, onto(stdout));
+    cleanups.push(() => { instance.unmount(); instance.cleanup(); });
+    await vi.waitFor(async () => expect((await stdout.text()).at(-1)).toBe("a question"));
+    instance.rerender(<WholeBox />);
+    await vi.waitFor(async () => expect((await stdout.text()).at(-1)).toBe("   draft"));
+    await vi.waitFor(() => expect(stdout.terminal.buffer.active.cursorX).toBe(5));
+  });
 });
 
 /** A TTY-shaped stdin the test types into: Ink pulls each chunk with `read()` after a `readable` event. */

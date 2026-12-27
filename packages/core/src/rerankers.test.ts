@@ -7,7 +7,7 @@ let rerankers: typeof import("./rerankers.js");
 beforeEach(async () => {
   rerankers = await import("./rerankers.js");
   vi.stubGlobal("fetch", () => { throw new Error("Unexpected global fetch"); });
-});
+}, 60_000); // the first of them loads the module
 afterEach(() => { vi.unstubAllGlobals(); });
 
 const query = "find the migration guide";
