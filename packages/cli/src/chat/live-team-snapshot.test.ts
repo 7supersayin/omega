@@ -107,6 +107,9 @@ describe("LiveTeamSnapshot — universal path redaction & non-injectable telemet
     expect(stripAbsolutePaths("/usr/local/share/app/weather.js")).toBe("weather.js");
     expect(stripAbsolutePaths("/custom/workspace/src/hud.ts")).toBe("hud.ts");
     expect(stripAbsolutePaths("C:\\Users\\bob\\secret\\audio.js")).toBe("audio.js");
+    expect(stripAbsolutePaths("reading /tmp and /secret now")).toBe("reading [path] and [path] now");
+    expect(stripAbsolutePaths("/tmp")).toBe("[path]");
+    expect(stripAbsolutePaths("/secret")).toBe("[path]");
     expect(stripAbsolutePaths("10/12 done on src/physics.js")).toBe("10/12 done on src/physics.js");
   });
 
@@ -200,9 +203,10 @@ describe("LiveTeamSnapshot — universal path redaction & non-injectable telemet
 
     const boards = seedBoard(4, [0]);
     const snap = buildLiveTeamSnapshot(boards, { now: 10_000 });
-    // Unrelated prompts during read-only swarms do NOT inject telemetry (avoids polluting unrelated turns).
-    expect(shouldInjectLiveTeamContext(snap, "write a haiku about clouds")).toBe(false);
-    expect(shouldInjectLiveTeamContext(snap, "why did few failed?")).toBe(true);
+    // Whenever any team is actively running, ALWAYS inject telemetry so natural questions like "is it done yet?" get live data.
+    expect(shouldInjectLiveTeamContext(snap, "is it done yet?")).toBe(true);
+    expect(shouldInjectLiveTeamContext(snap, "how is it going?")).toBe(true);
+    expect(shouldInjectLiveTeamContext(snap, "write a haiku about clouds")).toBe(true);
     expect(shouldInjectLiveTeamContext(undefined, "status?")).toBe(false);
   });
 
@@ -327,9 +331,20 @@ describe("ActiveWritingClaims — shell collision guard, symlink canonicalizatio
     expect(isStrictlyReadOnlyShellCommand("git status")).toBe(true);
     expect(isStrictlyReadOnlyShellCommand("cat src/physics.js | head -n 20")).toBe(true);
     expect(isStrictlyReadOnlyShellCommand("rg collision src")).toBe(true);
+    expect(isStrictlyReadOnlyShellCommand("ls src 2>/dev/null")).toBe(true);
+    expect(isStrictlyReadOnlyShellCommand("git status 2>&1")).toBe(true);
+    expect(isStrictlyReadOnlyShellCommand("node -v")).toBe(true);
+    expect(isStrictlyReadOnlyShellCommand("cd src && ls")).toBe(true);
+    expect(isStrictlyReadOnlyShellCommand("uniq src/physics.js")).toBe(true);
     expect(isStrictlyReadOnlyShellCommand("echo hack > src/physics.js")).toBe(false);
     expect(isStrictlyReadOnlyShellCommand("rm -f src/physics.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("env rm src/physics.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("env")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("uniq src/a.js src/physics.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("tree -o src/physics.js")).toBe(false);
     expect(isStrictlyReadOnlyShellCommand("sed -i 's/a/b/' src/physics.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("sed '1w src/physics.js' src/a.js")).toBe(false);
+    expect(isStrictlyReadOnlyShellCommand("sed 's/a/b/w src/physics.js' src/a.js")).toBe(false);
     expect(isStrictlyReadOnlyShellCommand("node -e 'fs.writeFileSync(\"src/physics.js\", \"x\")'")).toBe(false);
 
     const claims = new ActiveWritingClaims();
@@ -348,6 +363,13 @@ describe("ActiveWritingClaims — shell collision guard, symlink canonicalizatio
       {} as never,
     );
     expect(redir && "result" in redir && redir.result?.ok).toBe(false);
+
+    // `env rm ...` command launcher touching claimed file -> REFUSED!
+    const envExec = await mw.beforeTool!(
+      { id: "s1b", name: "shell", arguments: { command: "env rm src/physics.js" } },
+      {} as never,
+    );
+    expect(envExec && "result" in envExec && envExec.result?.ok).toBe(false);
     expect(String(redir && "result" in redir ? redir.result?.error : "")).toContain("mutating shell command");
 
     // Mutating terminal_exec inside claimed folder -> REFUSED!
@@ -661,33 +683,50 @@ describe("ActiveWritingClaims — shell collision guard, symlink canonicalizatio
     expect(withBeside?.totals.besideRunningTeams).toBe(1);
   });
 
-  it("tightens isTeamStatusQuestion and shouldInjectLiveTeamContext against normal feature requests", () => {
+  it("tightens isTeamStatusQuestion, always injects while teams run, and preserves [id] + Unicode filenames", () => {
     expect(isTeamStatusQuestion("add a status bar")).toBe(false);
     expect(isTeamStatusQuestion("build a progress bar component")).toBe(false);
     expect(isTeamStatusQuestion("fix HTTP status code 404")).toBe(false);
+    expect(isTeamStatusQuestion("check status codes in api.ts")).toBe(false);
+    expect(isTeamStatusQuestion("what is this function doing")).toBe(false);
     expect(isTeamStatusQuestion("what is the weather?")).toBe(false);
 
     expect(isTeamStatusQuestion("status?")).toBe(true);
     expect(isTeamStatusQuestion("progress")).toBe(true);
+    expect(isTeamStatusQuestion("is it done yet?")).toBe(true);
+    expect(isTeamStatusQuestion("how is it going?")).toBe(true);
     expect(isTeamStatusQuestion("why did few failed?")).toBe(true);
     expect(isTeamStatusQuestion("agent status")).toBe(true);
     expect(isTeamStatusQuestion("tell me the status")).toBe(true);
     expect(isTeamStatusQuestion("what is physics.js doing?")).toBe(true);
 
+    // Running teams ALWAYS inject telemetry (including natural questions like "is it done yet?").
     const boards = seedBoard(4, [1]);
     const readOnlySnap = buildLiveTeamSnapshot(boards, { now: 10_000 });
-    expect(shouldInjectLiveTeamContext(readOnlySnap, "what is the weather?")).toBe(false);
-    expect(shouldInjectLiveTeamContext(readOnlySnap, "add a status bar")).toBe(false);
-    expect(shouldInjectLiveTeamContext(readOnlySnap, "why did few failed?")).toBe(true);
-    expect(shouldInjectLiveTeamContext(readOnlySnap, "how is agent-2.js?")).toBe(true);
+    expect(shouldInjectLiveTeamContext(readOnlySnap, "is it done yet?")).toBe(true);
+    expect(shouldInjectLiveTeamContext(readOnlySnap, "how is it going?")).toBe(true);
+    expect(shouldInjectLiveTeamContext(readOnlySnap, "what is the weather?")).toBe(true);
 
-    // Active writing claims ALWAYS inject so the main chat never misses the do-not-edit warning.
-    const writingSnap = buildLiveTeamSnapshot(boards, {
+    // Recently ended teams inject ONLY on genuine status/failure questions.
+    const endedSnap = {
+      ...readOnlySnap!,
+      totals: { ...readOnlySnap!.totals, runningTeams: 0, besideRunningTeams: 0, recentTeams: 1 },
+      activeWritingFiles: [],
+    };
+    expect(shouldInjectLiveTeamContext(endedSnap, "check status codes in api.ts")).toBe(false);
+    expect(shouldInjectLiveTeamContext(endedSnap, "what is this function doing")).toBe(false);
+    expect(shouldInjectLiveTeamContext(endedSnap, "why did few failed?")).toBe(true);
+
+    // Next.js `[id]` and Unicode (`café.ts`) filenames stay intact in the do-not-edit notice.
+    const specialSnap = buildLiveTeamSnapshot(boards, {
       now: 10_000,
       activeWritingClaims: [
-        { id: "bg-1", chatId: "chat-a", folder: "ws", files: ["src/agent-1.js"], job: "Build" },
+        { id: "bg-1", chatId: "chat-a", folder: "ws", files: ["app/[id]/page.tsx", "src/café.ts"], job: "Build" },
       ],
     });
-    expect(shouldInjectLiveTeamContext(writingSnap, "what is the weather?")).toBe(true);
+    expect(specialSnap?.activeWritingFiles).toEqual(["app/[id]/page.tsx", "src/café.ts"]);
+    const ctx = formatLiveTeamContext(specialSnap!);
+    expect(ctx).toContain("app/[id]/page.tsx");
+    expect(ctx).toContain("src/café.ts");
   });
 });

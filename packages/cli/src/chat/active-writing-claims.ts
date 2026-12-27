@@ -52,7 +52,6 @@ const READ_ONLY_SIMPLE_BINARIES: ReadonlySet<string> = new Set([
   "echo",
   "printf",
   "ps",
-  "env",
   "date",
   "uname",
   "basename",
@@ -251,26 +250,78 @@ function isReadOnlyCommandSegment(tokens: readonly string[]): boolean {
     const mutatingFindFlags = new Set(["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"]);
     return !args.some((arg) => mutatingFindFlags.has(arg));
   }
+  if (bin === "cd") {
+    // `cd <dir>` changes working directory only (never mutates files).
+    return args.length <= 2;
+  }
+  if (bin === "node") {
+    return args.length === 1 && (args[0] === "-v" || args[0] === "--version");
+  }
   if (bin === "sed") {
-    // Reject in-place `-i` or write commands `w` in sed.
-    return !args.some((arg) => /^-[^-]*i/u.test(arg) || arg === "--in-place" || arg.startsWith("--in-place=") || /\bw\s+\S/u.test(arg));
+    // Reject in-place `-i`, script files `-f`, GNU `e` command execution, or any sed `w`/`W` write command
+    // (including addressed forms like `1w file`, `$w file`, `1,5w file`, `/pat/w file`, or `s/.../.../w file`).
+    return !args.some(
+      (arg) =>
+        /^-[^-]*[if]/u.test(arg) ||
+        arg === "--in-place" ||
+        arg.startsWith("--in-place=") ||
+        arg === "--file" ||
+        arg.startsWith("--file=") ||
+        /(?:^|[;\s/$0-9,}])[wWeE](?:\s+\S|$)/u.test(arg) ||
+        /\/[gip0-9]*[wWeE](?:\s+\S|$)/u.test(arg),
+    );
   }
   if (!READ_ONLY_SIMPLE_BINARIES.has(bin)) return false;
-  // `sort -o` writes files.
-  if (bin === "sort" && args.some((arg) => arg === "-o" || arg.startsWith("-o") || arg.startsWith("--output"))) {
+  // `sort -o` and `tree -o` write files.
+  if (
+    (bin === "sort" || bin === "tree") &&
+    args.some((arg) => arg === "-o" || arg.startsWith("-o") || arg === "--output" || arg.startsWith("--output="))
+  ) {
     return false;
+  }
+  // `uniq [opts] [input [output]]`: a 2nd positional argument writes to `output`.
+  if (bin === "uniq") {
+    const positionals: string[] = [];
+    let endOfFlags = false;
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i]!;
+      if (!endOfFlags && arg === "--") {
+        endOfFlags = true;
+        continue;
+      }
+      if (!endOfFlags && arg.startsWith("-") && arg !== "-") {
+        // Options taking a value argument (`-f`, `-s`, `-w`, `--skip-fields`, `--skip-chars`, `--check-chars`).
+        if (arg === "-f" || arg === "-s" || arg === "-w" || arg === "--skip-fields" || arg === "--skip-chars" || arg === "--check-chars") {
+          i += 1;
+        }
+        continue;
+      }
+      positionals.push(arg);
+    }
+    if (positionals.length > 1) return false;
   }
   return true;
 }
 
 /**
+ * Strip strictly harmless fd-duplication and `/dev/null` stderr/stdout redirections
+ * (`2>/dev/null`, `2>&1`, `1>&2`, `>&2`, `>/dev/null`) outside quotes before checking for real file writes.
+ */
+function stripHarmlessRedirections(command: string): string {
+  return command.replace(
+    /(?:^|(?<=\s))(?:(?:[12]?>>?)\s*\/dev\/null|[12]?>&[12])(?=$|[\s|;&])/gu,
+    " ",
+  );
+}
+
+/**
  * Fail-closed check: returns true ONLY when a shell command is provably read-only
- * (no output redirections, no subshells/command substitution, and every pipeline segment is an allowlisted read-only command).
+ * (no file output redirections, no subshells/command substitution, and every pipeline segment is an allowlisted read-only command).
  */
 export function isStrictlyReadOnlyShellCommand(command: string): boolean {
-  const trimmed = command.trim();
+  const trimmed = stripHarmlessRedirections(command).trim();
   if (trimmed === "") return true;
-  // Reject any shell redirection, command substitution, process substitution, or newline-chained script.
+  // Reject any remaining shell redirection, command substitution, process substitution, or newline-chained script.
   if (/[>`\n\r]/u.test(trimmed) || /\$\(|<\(|;\s*$/u.test(trimmed)) return false;
   // Split on simple unquoted control operators `|`, `&&`, `||`, `;`.
   const segments: string[] = [];

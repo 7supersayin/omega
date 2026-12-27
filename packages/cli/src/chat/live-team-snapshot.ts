@@ -87,21 +87,24 @@ export interface LiveTeamSnapshotOptions {
 }
 
 /**
- * General POSIX absolute paths (two or more segments, never eating URL schemes like `https://...`
- * or fractions like `10/12`), Windows drive paths (`C:\...` / `C:/...`), Windows UNC paths,
- * and `~/...` home paths.
+ * General POSIX absolute paths (single-segment like `/tmp` or `/secret` as well as multi-segment,
+ * never eating URL schemes like `https://...`, relative paths like `src/physics.js`, or ratios like `10/12`),
+ * Windows drive paths (`C:\...` / `C:/...`), Windows UNC paths, and `~/...` home paths.
  */
-const ABS_POSIX_PATH =
+const ABS_POSIX_MULTI_PATH =
   /(?:^|(?<=[\s("'`,:=]))\/(?:[^/\s"'`,;:|<>()]+\/)+[^/\s"'`,;:|<>()]*/gu;
+const ABS_POSIX_SINGLE_PATH =
+  /(?:^|(?<=[\s("'`,:=]))\/[A-Za-z0-9._-]+(?=$|[\s)"'`,;:|<>()])/gu;
 const ABS_WIN_PATH =
   /(?:^|(?<=[\s("'`,:=]))(?:[A-Za-z]:[\\/]|\\\\)[^\s"'`,;)|<>]+/gu;
 const HOME_TILDE_PATH =
   /(?:^|(?<=[\s("'`,:=]))~\/[^\s"'`,;:|<>()]+/gu;
 
-/** Strip any POSIX/Windows absolute path or `~/...` path to its safe basename while preserving relative paths and ratios. */
+/** Strip any POSIX/Windows absolute path or `~/...` path while preserving relative paths and ratios. */
 export function stripAbsolutePaths(value: string): string {
   return value
-    .replace(ABS_POSIX_PATH, (match) => path.posix.basename(match.replace(/\/+$/u, "")) || "file")
+    .replace(ABS_POSIX_MULTI_PATH, (match) => path.posix.basename(match.replace(/\/+$/u, "")) || "file")
+    .replace(ABS_POSIX_SINGLE_PATH, "[path]")
     .replace(ABS_WIN_PATH, (match) => path.win32.basename(match.replace(/[\\/]+$/u, "")) || "file")
     .replace(HOME_TILDE_PATH, (match) => path.posix.basename(match.replace(/\/+$/u, "")) || "file");
 }
@@ -124,9 +127,13 @@ function cleanIdentifier(raw: string, maxChars: number, fallback = "item"): stri
 
 function cleanFilePath(raw: string): string {
   const normalized = raw.replaceAll("\\", "/").trim();
+  // Preserve valid Unicode filenames (`café.ts`) and Next.js-style `[id]` segments while stripping
+  // control characters, newlines, quotes, and HTML/tag brackets.
   const stripped = redactAndStrip(normalized)
     .replace(/^\.\//u, "")
-    .replace(/[^A-Za-z0-9._/@ -]+/gu, "");
+    .replace(/[^\p{L}\p{N}\p{M}._/@ \-[\]()+]+/gu, "")
+    .replace(/\s+/gu, " ")
+    .trim();
   return stripped.length <= 64 ? stripped : stripped.slice(-64);
 }
 
@@ -354,47 +361,29 @@ export function buildLiveTeamSnapshot(
 }
 
 const TEAM_STATUS_QUESTION =
-  /(?:^\s*(?:status|progress)\s*\??\s*$|\b(?:why\s+did\b.*\bfail(?:ed|s|ing|ure)?|which\b.*\bfail(?:ed|s)?|what\s+failed|failed\s+agents?|few\s+failed|some\s+failed|any\s+fail(?:ed|ures?)|(?:agent|team|swarm|worker|their|its|current|live)\s+(?:status|progress)|(?:tell\s+me|what(?:'s|\s+is)|check|give\s+me|show(?:\s+me)?)\s+(?:the\s+)?(?:status|progress)|how\s+far(?:\s+(?:along|are|is))?|how\s+many\s+(?:done|left|failed|running|working|agents?)|what\s+(?:is|are)\b.*\bdoing|who\s+is\s+(?:working|running|stuck|failed)|still\s+(?:working|running)|update\s+on\s+(?:the\s+)?(?:agents?|team|swarm)|check\s+on\s+(?:the\s+)?(?:agents?|team|swarm))\b)/iu;
+  /(?:^\s*(?:status|progress)\s*\??\s*$|\b(?:why\s+did\b.*\bfail(?:ed|s|ing|ure)?|which\b.*\bfail(?:ed|s)?|what\s+failed|failed\s+agents?|few\s+failed|some\s+failed|any\s+fail(?:ed|ures?)|(?:agent|team|swarm|worker|their|its|current|live)\s+(?:status|progress)(?!\s+codes?\b)|(?:tell\s+me|what(?:'s|\s+is)|check|give\s+me|show(?:\s+me)?)\s+(?:the\s+)?(?:status|progress)(?!\s+(?:codes?|bars?)\b)|(?:is\s+it|are\s+(?:they|we))\s+done(?:\s+yet)?|how\s+is\s+it\s+going|how\s+far(?:\s+(?:along|are|is))?|how\s+many\s+(?:done|left|failed|running|working|agents?)|what\s+(?:is|are)\s+(?:the\s+)?(?:agents?|team|swarm|workers?|helpers?|[A-Za-z0-9._-]+\.[A-Za-z0-9]{1,8})\s+doing|who\s+is\s+(?:working|running|stuck|failed)|still\s+(?:working|running)|update\s+on\s+(?:the\s+)?(?:agents?|team|swarm)|check\s+on\s+(?:the\s+)?(?:agents?|team|swarm))\b)/iu;
 
-/** True when a user message is asking about running/failed agents or team progress (never matches feature requests like "add a status bar"). */
+/**
+ * True when a user message is asking about running/failed agents or team progress
+ * (never matches feature or code prompts like "add a status bar", "check status codes in api.ts", or "what is this function doing").
+ */
 export function isTeamStatusQuestion(text: string): boolean {
   const trimmed = text.trim();
   if (trimmed === "" || trimmed.length > 400) return false;
   return TEAM_STATUS_QUESTION.test(trimmed);
 }
 
-function mentionsRunningTeamSubject(snapshot: LiveTeamSnapshot, text: string): boolean {
-  const lower = text.toLowerCase();
-  if (/\b(?:agents?|swarm|team|helpers?)\b/iu.test(lower)) return true;
-  for (const team of snapshot.teams) {
-    if (!team.running) continue;
-    for (const agent of [...team.active, ...team.recentFailures]) {
-      const candidates = [agent.name, agent.file, agent.file !== undefined ? path.posix.basename(agent.file) : undefined];
-      for (const candidate of candidates) {
-        if (candidate === undefined) continue;
-        const token = candidate.toLowerCase().trim();
-        if (token.length >= 3 && lower.includes(token)) return true;
-      }
-    }
-  }
-  return false;
-}
-
 /**
- * Inject compact live team telemetry when:
- *   - active writing files are claimed (so the model ALWAYS sees the do-not-edit warning);
- *   - a team is running and the user asks about status/failures or mentions a running team/agent/file;
- *   - or a team recently ended and the user asks a status/failure question.
+ * Inject compact live team telemetry whenever any team is actively running or writing files are claimed
+ * (so natural questions like "is it done yet?" or "how is it going?" ALWAYS have live board data),
+ * or when a team recently ended and the user asks a status/failure question.
  */
 export function shouldInjectLiveTeamContext(
   snapshot: LiveTeamSnapshot | undefined,
   text: string,
 ): boolean {
   if (snapshot === undefined) return false;
-  if (snapshot.activeWritingFiles.length > 0) return true;
-  if (snapshot.totals.runningTeams > 0) {
-    return isTeamStatusQuestion(text) || mentionsRunningTeamSubject(snapshot, text);
-  }
+  if (snapshot.totals.runningTeams > 0 || snapshot.activeWritingFiles.length > 0) return true;
   return snapshot.totals.recentTeams > 0 && isTeamStatusQuestion(text);
 }
 

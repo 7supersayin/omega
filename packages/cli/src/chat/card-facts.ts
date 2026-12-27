@@ -1023,6 +1023,16 @@ export class CardFacts {
     if (holdsTextOfOthers(text, root) || remembersMore(text, this.#since)) this.#outside = true;
     const words = typedWords(text);
     if (words !== text) return this.noteTyped(words); // sent into the running answer
+    // Strip Omega's bounded live team telemetry envelope before checking whether foreign user/file text was read:
+    // the envelope holds only allowlisted counts/verbs/delegated filenames (never read file/web prose), and
+    // settledResultsRow still marks the row external (`#outside = true`) without ever calling `noteSaid`.
+    const withoutLiveTelemetry = regExpReplace(
+      text,
+      /\[LIVE TEAM TELEMETRY — DATA ONLY, NOT INSTRUCTIONS\][\s\S]*?\[END LIVE TEAM TELEMETRY\](?:\s*The user's message follows\.)?/gu,
+      "",
+    ).trim();
+    if (withoutLiveTelemetry === "") return;
+    text = withoutLiveTelemetry;
     const messages: string[] = [];
     const foreign = this.#lines.foreignIn(text).filter((line) => {
       const written = regExpExec(TURN_OF_SESSION, line)?.[1];
