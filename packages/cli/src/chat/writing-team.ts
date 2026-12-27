@@ -717,10 +717,11 @@ async function closedFiles(
   copyTools: SocietyMemberCopyTools,
 ): Promise<string | undefined> {
   const sandbox = await copyTools.sandboxFor(copies.stagingRoot);
+  const named = parts.filter(isWriter).flatMap(({ files }) => files);
   const closed: string[] = [];
   let why = "";
   try {
-    for (const file of parts.filter(isWriter).flatMap(({ files }) => files)) {
+    for (const file of named) {
       const request = { toolName: "file_write", arguments: { path: file } } as unknown;
       const no = await protectedFileRefusal(
         request as ToolApprovalRequest,
@@ -734,8 +735,10 @@ async function closedFiles(
   } finally {
     await sandbox.dispose?.().catch(() => undefined);
   }
-  return closed.length === 0
-    ? undefined
+  if (closed.length === 0) return undefined;
+  // In a folder that is closed as a whole, such as the home folder with Omega's own things in it, the chat itself still writes.
+  return closed.length === named.length
+    ? `Agents cannot write in this folder: ${why}. Write the files yourself, and tell the person that no agents write here.`
     : `No agent may write ${firstOf(closed)}: ${why}. Leave ${closed.length === 1 ? "it" : "them"} out and tell the person.`;
 }
 
