@@ -228,13 +228,24 @@ interface ToolWords {
   readonly summary?: string | undefined;
 }
 
-const unmarkedTool = <Tool extends ToolWords>(tool: Tool): Tool => ({
+const cleanTool = <Tool extends ToolWords>(tool: Tool): Tool => ({
   ...tool,
   ...(tool.detail === undefined ? {} : { detail: withoutMark(tool.detail) }),
   ...(tool.output === undefined ? {} : { output: linesWithoutMark(tool.output) }),
   ...(tool.raw === undefined ? {} : { raw: linesWithoutMark(tool.raw) }),
   ...(tool.summary === undefined ? {} : { summary: withoutMark(tool.summary) }),
 });
+
+/** Each step is cleaned once: it never changes, a step that went on is another one. The same step gives the same answer, so its row is not drawn anew. */
+const cleaned = new WeakMap<ToolWords, ToolWords>();
+const unmarkedTool = <Tool extends ToolWords>(tool: Tool): Tool => {
+  const before = cleaned.get(tool) as Tool | undefined;
+  if (before !== undefined) return before;
+  const clean = cleanTool(tool);
+  cleaned.set(tool, clean);
+  cleaned.set(clean, clean);
+  return clean;
+};
 
 /** {@link withoutMark} for the steps of a run. */
 export const unmarkedTools = <Tool extends ToolWords>(tools: readonly Tool[]): readonly Tool[] =>
