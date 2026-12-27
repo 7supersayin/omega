@@ -2467,7 +2467,7 @@ const restoreTranscriptRow = (row: JsonValue): Message | undefined =>
 export function adoptSavedTranscript(store: DurableRunStore, record: DurableRunRecord, messages: readonly Message[] = restoreTranscript(record)): void {
   const places = savedRows(record).flatMap((row, index) => (restoreTranscriptRow(row) === undefined ? [] : [index]));
   const own = messages.flatMap((message, index) => ownRows([message], record.id).map((row) => ({ row, at: places[index] })));
-  const saves = transcriptSaves(store, record.id);
+  const saves = transcriptSaves(store, record.id); didTheSame(saves.messages ?? [], messages);
   remember(saves, record, own.map(({ row }) => row), own.map(({ at }) => at));
   saves.isEmptied = false; // what was just read is no late answer
   routeWasRead(store, record);
@@ -2714,7 +2714,7 @@ export function noteEmptiedHere(store: DurableRunStore, recordId: string, emptie
   remember(saves, emptied, [], []);
   saves.isEmptied = true;
 }
-import { canReadModifyWrite, routeWasRead, savedSessionRoute, type SavedSessionRoute } from "./session-route.js"; import { isLeftThere, readSteps, restoredTurnWork, savedTurnWork, withoutAnsweredTurnWork, withTurnWork } from "./turn-work.js"; import { restoredFinishedSteps, savedFinishedSteps, withFinishedSteps } from "./finished-steps.js"; import { lastStepAt, withStepsFromFiles } from "./running-steps.js"; import { sessionOutputsBeside } from "./session-store-v2.js";
+import { canReadModifyWrite, routeWasRead, savedSessionRoute, type SavedSessionRoute } from "./session-route.js"; import { isLeftThere, readSteps, restoredTurnWork, savedTurnWork, withoutAnsweredTurnWork, withTurnWork } from "./turn-work.js"; import { didTheSame, restoredFinishedSteps, savedFinishedSteps, withFinishedSteps } from "./finished-steps.js"; import { lastStepAt, withStepsFromFiles } from "./running-steps.js"; import { sessionOutputsBeside } from "./session-store-v2.js";
 
 /** A chat in which a message ran last was written last when its newest step was, not when the whole chat was. */
 function withLastStep<Row extends { readonly updatedAt: string }>(row: Row, directory: string | undefined): Row {

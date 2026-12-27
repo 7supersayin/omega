@@ -541,6 +541,24 @@ export function didInTheirPlace(row: Message, rows: readonly Message[]): Message
   return row;
 }
 
+/**
+ * A chat that this window left and opens again (`/resume`) has its rows from the file, which says nothing of what was done. `before` are
+ * the rows it had when it was saved last: what they did goes on to the same ones in `now`.
+ */
+export function didTheSame(before: readonly Message[], now: readonly Message[]): void {
+  const wordsOf = ({ role, content }: Message): string => JSON.stringify([role, content]);
+  const known = new Map<string, (readonly string[])[]>();
+  for (const row of before) {
+    const lines = didBy.get(row);
+    if (lines !== undefined) known.set(wordsOf(row), [...(known.get(wordsOf(row)) ?? []), lines]);
+  }
+  if (known.size === 0) return;
+  for (const row of now) {
+    const lines = known.get(wordsOf(row))?.shift();
+    if (lines !== undefined) didBy.set(row, lines);
+  }
+}
+
 /** What a request says of the earlier messages of its chat, with an empty line behind it; "" when nothing was done for them. */
 export function didBefore(history: readonly Message[]): string {
   const lines = history.flatMap((row) => didBy.get(row) ?? []);

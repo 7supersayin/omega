@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 import { LIVING_BRIEF_MARKER } from "../living-memory-hook.js";
 import { declareRouteBilling } from "../providers/resolve-selection.js";
 import { chatAgent, type ChatOperatingEnvironment } from "./agent-runtime.js";
+import { CardFacts } from "./card-facts.js";
+import { heldBackLine } from "./chat-before.js";
+import { ON_THIS_COMPUTER } from "./places-of-words.js";
+import { ChatLines } from "./request-lines.js";
 import {
   CHANGED_LINES_HEADING,
   type ChatTurnPrompt,
@@ -121,6 +125,75 @@ describe("the system prompt of a chat", () => {
     const later = turn(prompts, at(4, 9));
     expect(later.spec.instructions).toBe(first.spec.instructions);
     expect(noteOf(later)).toBe("");
+  });
+
+  it.each([
+    ["the full screen", "tui", true],
+    ["the line chat", "cli", true],
+    ["one message on the command line", "cli", false],
+  ] as const)("holds nothing of the person's in a new chat: %s", (_, surface, keep) => {
+    const tuiSelfAwareness = {
+      ...awareness,
+      surface,
+      registeredSlashCommands: [...awareness.registeredSlashCommands, "/trajectdb", "/dream"],
+      memory: { enabled: true, learningEnabled: true },
+      livingMemory: { enabled: true, recallCount: 0, episodesCaptured: 3, dreamCount: 0 },
+      trajectDb: { connected: false, totalTrajectories: 7, recallEnabled: true },
+    } as unknown as NonNullable<ChatOperatingEnvironment["tuiSelfAwareness"]>;
+    const spec = composed({ tuiSelfAwareness }, "");
+    expect(spec.instructions).toContain("ep=3/dr=0(/dream)), trajectdb=local[7;recall=on]");
+    const sent = turn(new ChatTurnPrompts(), spec, { historyLength: 0, keep }).spec.instructions;
+    expect(sent.includes("trajectdb=local[recall=on]")).toBe(keep);
+    const hasRead = (more = ""): boolean => {
+      const facts = new CardFacts();
+      facts.noteRequest([{ role: "system", content: `${sent}${more}` }]);
+      return facts.hasRead;
+    };
+    expect(hasRead()).toBe(false);
+    expect(hasRead("\n\nKnown facts about the user:\n- Our release day is Thursday.")).toBe(true);
+    // Such a line in a project's own instructions is the project's, with and without its counts.
+    const other = composed({}, "").instructions.replace(
+      /^- Memory: .*$/mu,
+      "- Memory: mem=on(learn=on), trajectdb=mine[5;recall=on], ours",
+    );
+    const theirs = turn(
+      new ChatTurnPrompts(),
+      { ...spec, instructions: other },
+      { historyLength: 0 },
+    );
+    expect(new ChatLines().foreignIn(theirs.spec.instructions)).toEqual([
+      "- Memory: mem=on(learn=on), trajectdb=mine[recall=on], ours",
+    ]);
+  });
+
+  it("holds nothing of the person's in all that Omega adds during a chat, and nobody else's line counts as Omega's", () => {
+    const prompts = new ChatTurnPrompts();
+    const chatBefore = heldBackLine({ createdAt: "2026-12-24T18:02:00.000Z" }, ON_THIS_COMPUTER);
+    const next = (spec: AgentSpec, more: { detailed?: AgentSpec; historyLength?: number } = {}) =>
+      prompts.next({ spec, keep: true, historyLength: 2, chatBefore, ...more });
+    const facts = new CardFacts();
+    const say = (content: string): void => facts.noteRequest([{ role: "system", content }]);
+    const first = next(composed({}, ""), { historyLength: 0 }).spec.instructions;
+    expect(first).toContain(chatBefore);
+    say(first);
+    const changed = noteOf(next(composed({ permissionMode: "auto", date: "2026-01-16" }, "")));
+    expect(changed.split("\n")).toHaveLength(3);
+    say(changed);
+    const detailed = composed({ tuiSelfAwarenessDetail: "detailed" }, "");
+    const asked = noteOf(next(composed({}, ""), { detailed }));
+    expect(asked).toContain(DETAILED_SECTION_HEADING);
+    say(asked);
+    expect(facts.hasRead).toBe(false);
+    for (const line of [
+      "- Approval posture: ask Mia first",
+      "Last chat in this folder: it ran on 2026-12-24 at 18:02 with Mia.",
+      "- Slash Commands: /mia",
+    ]) {
+      expect(new ChatLines().foreignIn(`${CHANGED_LINES_HEADING}\n${line}`)).toEqual([line]);
+      expect(new ChatLines().foreignIn(`${first}\n\n${line}`)).toEqual([line]);
+    }
+    say(`${CHANGED_LINES_HEADING}\n- Our release day is Thursday.`);
+    expect(facts.hasRead).toBe(true);
   });
 
   it("sends the wake-up brief behind the message", () => {

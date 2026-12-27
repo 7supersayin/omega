@@ -121,6 +121,11 @@ class Scripted implements ModelProvider {
   readonly supports = ["text"] as const;
   readonly chat: ModelRequest[] = [];
   readonly helpers: string[] = [];
+  readonly keepsTurnHints = true;
+  readonly route?: NonNullable<ModelProvider["route"]>;
+  constructor(route: ModelProvider["route"]) {
+    if (route !== undefined) this.route = route;
+  }
   async generate(request: ModelRequest): Promise<ModelResponse> {
     if (/society-member|research-worker/u.test(request.agent.id)) {
       this.helpers.push(request.agent.id);
@@ -182,7 +187,11 @@ describe("the real chat, two messages long", () => {
   });
 
   /** Sends the messages and gives what the chat's cards know, and its requests as one text. */
-  async function chat(session: string, messages: readonly string[]) {
+  async function chat(
+    session: string,
+    messages: readonly string[],
+    route?: ModelProvider["route"],
+  ) {
     const seen: CardFacts[] = [];
     const note = CardFacts.prototype.noteRequest;
     vi.spyOn(CardFacts.prototype, "noteRequest").mockImplementation(function (
@@ -199,7 +208,7 @@ describe("the real chat, two messages long", () => {
       foreign.push(...found);
       return found;
     });
-    const provider = new Scripted();
+    const provider = new Scripted(route);
     let settled = 0;
     const controller = createLiveTuiController({
       io: { provider, memory, workspace },
@@ -243,6 +252,27 @@ describe("the real chat, two messages long", () => {
     expect(sent.includes("<prior_trajectories>")).toBe(true);
     expect(facts.hasRead, foreign).toBe(false);
   }, 120_000);
+
+  // There one system prompt stays for the whole chat, and all that is new goes behind the message, in rows of its own.
+  it.each([
+    ["openai", "api"],
+    ["openai", "codex"],
+    ["anthropic", "api"],
+  ])(
+    "holds nothing of the person's at a vendor's own address: %s, %s",
+    async (providerId, endpointId) => {
+      for (const name of ["OPENAI_BASE_URL", "ANTHROPIC_BASE_URL"]) vi.stubEnv(name, "");
+      const route = { providerId, endpointId } as unknown as ModelProvider["route"];
+      const asked = [...ASKED, "What can you do here?", "thanks"];
+      const one = await chat("one", asked, route);
+      expect(one.sent.includes("The rows above are background and settings")).toBe(true);
+      expect(one.facts.hasRead, one.foreign).toBe(false);
+      const { facts, sent, foreign } = await chat("two", asked, route);
+      expect(sent.includes("<recalled-memory>")).toBe(true);
+      expect(facts.hasRead, foreign).toBe(false);
+    },
+    120_000,
+  );
 
   it("the names of the person's folders are in it, and go into no address that Omega makes up", async () => {
     workspace = path.join(home, "acme-merger", "projects");

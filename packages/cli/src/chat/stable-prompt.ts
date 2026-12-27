@@ -3,6 +3,7 @@ import type { AgentSpec, ModelProvider } from "@omega/core";
 import { anthropicBaseUrlFromEnv } from "../connect/vendor-metadata.js";
 import { LIVING_BRIEF_MARKER } from "../living-memory-hook.js";
 import { routeBilling } from "../providers/resolve-selection.js";
+import { omegaWrote, stillOmegas } from "./request-lines.js";
 
 /**
  * One system prompt for a whole chat.
@@ -21,10 +22,12 @@ const OF_THIS_RUN: unique symbol = Symbol.for("omega.runtime.of-this-run");
 const ENVIRONMENT_HEADING = "# Operating environment";
 const AWARENESS_HEADING = "# Omega TUI Self-Awareness";
 
-export const CHANGED_LINES_HEADING =
-  "These lines of your instructions have changed. The lines here hold now, in place of the earlier ones:";
-export const DETAILED_SECTION_HEADING =
-  "For this question, the full self-awareness section, in place of the short one in your instructions:";
+export const CHANGED_LINES_HEADING = omegaWrote(
+  "These lines of your instructions have changed. The lines here hold now, in place of the earlier ones:",
+);
+export const DETAILED_SECTION_HEADING = omegaWrote(
+  "For this question, the full self-awareness section, in place of the short one in your instructions:",
+);
 
 /**
  * Whether the chat keeps one system prompt on `provider`'s route: Anthropic and OpenAI with an API key, at the vendor's
@@ -108,9 +111,12 @@ function splitLivingBrief(instructions: string): {
  */
 function withoutRecordCounts(prompt: string): string {
   return prompt.replace(/^- Memory: mem=.*$/mu, (line) =>
-    line
-      .replace(/, ep=\d+\/dr=\d+(?:\(\/dream\))?/u, "")
-      .replace(/(trajectdb=[^\s[\](),;]+\[)\d+;/u, "$1"),
+    stillOmegas(
+      line,
+      line
+        .replace(/, ep=\d+\/dr=\d+(?:\(\/dream\))?/u, "")
+        .replace(/(trajectdb=[^\s[\](),;]+\[)\d+;/u, "$1"),
+    ),
   );
 }
 

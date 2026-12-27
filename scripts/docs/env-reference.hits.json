@@ -9833,7 +9833,7 @@
         "packages/cli/src/chat/config.ts:1887",
         "packages/cli/src/chat/model-effort-profile.ts:67",
         "packages/cli/src/chat/saved-payer.ts:37",
-        "packages/cli/src/chat/stable-prompt.ts:43",
+        "packages/cli/src/chat/stable-prompt.ts:46",
         "packages/cli/src/chat/unnamed-model.ts:281",
         "packages/cli/src/cli-model-providers.ts:136",
         "packages/cli/src/cli-model-providers.ts:146",

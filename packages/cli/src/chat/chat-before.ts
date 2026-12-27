@@ -1,6 +1,7 @@
 import { isLoopbackHost } from "../connect/model-registry-overlay.js";
 import { listLiveSessions } from "./live-sessions.js";
 import { ON_THIS_COMPUTER } from "./places-of-words.js";
+import { omegaWrote } from "./request-lines.js";
 import type { ChatSessionSummary } from "./session-controls.js";
 import { orderResumableSessions } from "./session-switch.js";
 import type { WordsOfChats } from "./words-of-chats.js";
@@ -54,9 +55,9 @@ export function heldBackLine(
   const when = Number.isNaN(at.getTime())
     ? ""
     : `on ${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} at ${two(at.getHours())}:${two(at.getMinutes())} `;
-  return (
+  return omegaWrote(
     `Last chat in this folder: it ran ${when}with ${modelAt(place)}. What is said there is not passed on to you, so you do not know what was said or done in it, and the files here do not tell you. ` +
-    "Asked about it, say that, and that `/resume` opens it. Never make up what it was about."
+      "Asked about it, say that, and that `/resume` opens it. Never make up what it was about.",
   );
 }
 

@@ -45,6 +45,12 @@ export function omegaWrote(text: string): string {
   return text;
 }
 
+/** A line that Omega wrote stays its own when a part of it is left out. Of any other line nothing is noted. */
+export function stillOmegas(line: string, shorter: string): string {
+  if (OMEGAS.has(line.trim())) OMEGAS.add(shorter);
+  return shorter;
+}
+
 /**
  * Above the names of the tools that ran for the earlier messages (finished-steps.ts). Core knows the row by these words
  * (turn-recall-query.ts): its own notes on earlier steps say the same once more.
@@ -90,9 +96,9 @@ omegaWrote(`Prior completed subtask artifacts:
 PRIOR SUBTASK HANDOFF:
 Read-only lane: do not invoke mutating tools or change workspace state.
 ---`);
-/** Lines that @omega/core and @omega/memory write, with a number, a name or a time in them. */
+/** Lines that @omega/core and @omega/memory write, some with a number, a name or a time in them, and the frame of the memory behind a message. */
 const WITH_A_NUMBER =
-  /^(?:Memory context \(ctxv_[\w-]+, estimated \d+ tokens\):|Relevant memory: facts you already know about this user and their organization, each tagged with its source record\..*|(?:Society|Member) id: [\w.:-]+|executor-error:[\w.-]+:[\w.-]+:.*|Dependency [\w.:-]+ (?:artifact:|state=[\w-]+; (?:no artifact was produced\.|recoverable [\w-]+ handoff:)))$/u;
+  /^(?:<\/?recalled-memory>|Memory context(?: \(ctxv_[\w-]+, estimated \d+ tokens\))?:|Relevant memory: facts you already know about this user and their organization, each tagged with its source record\..*|(?:Society|Member) id: [\w.:-]+|executor-error:[\w.-]+:[\w.-]+:.*|Dependency [\w.:-]+ (?:artifact:|state=[\w-]+; (?:no artifact was produced\.|recoverable [\w-]+ handoff:)))$/u;
 /** What went wrong with a search, a page or a team: no words of anybody are in it (operational-lesson-recall.ts). */
 const CAUTION =
   /^- AVOID: (?:command|tool) `(?:web_\w+|tool_search|wide_research|delegate_to_society)` FAILED with error `(?:web_\w+ failed|Invalid input for [\w-]+): (?:(?!:\/\/)[^`])*` — try an alternative\.$/u;
