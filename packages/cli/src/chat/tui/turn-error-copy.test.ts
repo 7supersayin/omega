@@ -395,6 +395,54 @@ describe("a call the person had said no to before", () => {
   });
 });
 
+describe("a step that was held back after a no to a change", () => {
+  const SAID_NO = "Declined earlier in this turn: the operator declined a write to";
+  const REST = "so this call will not write it either. Do not try another way in this turn — no redirect, tee, cp/mv, sed -i or heredoc reaches a path the operator has closed. Say what you would have written. If the operator asks for it again in a new message, try again then — it goes back through the normal approval gate.";
+  const card = (files: string): string => formatTuiToolNotRun("shell", `${SAID_NO} ${files}, ${REST}`)!;
+
+  it("says whose no it was, and that nobody was asked about this one", () => {
+    expect(card("src/cart.js").split("\n")).toEqual([
+      "Not run: because of your no to cart.js. [TUI-TOOL-005]",
+      "You said no to a change of src/cart.js. Omega could not rule out that this step makes that change too, so it did not run it and did not ask you.",
+      "If you want it after all, say so in your next message.",
+    ]);
+    expect(whyToolDidNotRun(card("src/cart.js"))).toBe("because of your no to cart.js");
+    expect(wayOutOnCard(card("src/cart.js"))).toEqual([]);
+  });
+
+  it.each(["src/cart.js", "a.js, b.js", "a.js, b.js, c.js and 4 more", "files of this folder", `src/${"long".repeat(30)}.js`])(
+    "has no word of the program or for the model in it: %s",
+    (files) => {
+      const why = whyToolDidNotRun(card(files))!;
+      expect(why).toMatch(/^because of your no to /u);
+      expect(why.length).toBeLessThanOrEqual(65);
+      expect(card(files)).not.toMatch(/\bgates?\b|\/mode|operator|declined|refused|redirect|heredoc/u);
+    },
+  );
+
+  it("several files are one word in the row and stand on the card", () => {
+    expect(whyToolDidNotRun(card("a.js, b.js"))).toBe("because of your no to another change");
+    expect(card("a.js, b.js")).toContain("You said no to a change of a.js, b.js.");
+  });
+
+  it("the refused change itself keeps its words, without those for the model", () => {
+    const asked = "Declined: the operator chose deny on the approval prompt for the edit to src/cart.js.";
+    const refused = formatTuiToolNotRun("edit_file", `${asked} The write to src/cart.js did not happen and must not be attempted by any other means in this turn — no shell redirect, tee, cp/mv, sed -i or heredoc. Report what you would have written. It goes back through the normal approval gate.`)!;
+    expect(whyToolDidNotRun(refused)).toBe("you said no");
+    expect(refused).toContain(asked);
+    expect(refused).not.toMatch(/gate|attempted|heredoc/u);
+    const words = `${asked} In place of a yes they wrote: "The write to b.js is fine"`;
+    const answered = formatTuiToolNotRun("edit_file", `${words} The write to src/cart.js did not happen, and no shell line may make it in this turn. Where their words ask for another change of that file, make it with file_write or edit_file: they are asked again.`)!;
+    expect(answered.split("\n")[1]).toBe(words);
+  });
+
+  it("a script that a rule stopped is no answer of the person", () => {
+    const stopped = formatTuiToolNotRun("run_orchestration_script", "too long", { status: "refused", reason: "script_too_large", message: "Text with the words you chose deny in it." });
+    for (const words of [stopped, "Tool run_orchestration_script was refused and did not run. [script_too_large]\nyou chose deny"])
+      if (words !== undefined) expect(whyToolDidNotRun(words)).toBe("not allowed here");
+  });
+});
+
 describe("a fault of Omega itself", () => {
   it.each([
     ["RangeError", new RangeError("Maximum call stack size exceeded")],

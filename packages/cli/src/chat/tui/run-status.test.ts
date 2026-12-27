@@ -2494,9 +2494,9 @@ describe("what stays", () => {
     const moves = [..."abcde"].map((name) => move(`src/${name}.ts`, `old/${name}.ts`));
     expect(moved(...moves)).toBe("✓ Moved 5 files");
     const no = { state: "failed", output: "Tool shell was declined — you chose deny." } as const;
-    // What the person said no to stands in the chat, where the question was.
-    expect(moved(remove("src/b.ts"), move("c.ts", "d.ts"), { ...shell("ls"), ...no })).toBe(
-      "✓ Deleted b.ts and moved c.ts to d.ts",
+    // What the person said no to stands in the chat, where the question was, and is counted here.
+    expect(after(remove("src/b.ts"), move("c.ts", "d.ts"), { ...shell("ls"), ...no })).toBe(
+      "✓ Deleted b.ts and moved c.ts to d.ts · not tested · 1 step not run · Ctrl+O shows it",
     );
     expect(
       moved(
@@ -3133,7 +3133,7 @@ describe("what stays", () => {
       output: "Tool shell was declined — you chose deny on its approval card.",
       summary: "failed",
     });
-    expect(close(many)).toBe("✓ Ran 5 commands");
+    expect(close(many)).toBe("✓ Ran 5 commands · 1 step not run · Ctrl+O shows it");
   });
 
   it("what helps after a refusal stays whole, also when Omega then stops by itself", () => {

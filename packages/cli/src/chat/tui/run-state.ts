@@ -1,4 +1,5 @@
 /** What is known about the work of the moment: the numbers behind the running rows and the closing rows. */
+import { LeftOpen } from "./run-left-open.js";
 import type { Amount } from "./command-amount.js";
 import { Earlier, type Done } from "./run-reached.js";
 import { noProof, type Proof } from "./run-tested.js";
@@ -362,6 +363,8 @@ export interface Run {
   replacedSaid: number;
   /** Rows that stand below the answer. */
   readonly after: TuiMessage[];
+  /** What did not run or failed and was not done right later. */
+  readonly leftOpen: LeftOpen;
   /** The first steps by name; from the fourth on they are only counted. */
   readonly named: DoneStep[];
   lastCommand: DoneStep | undefined;
@@ -433,6 +436,7 @@ export function newRun(id: number, text: string, startedAt: number): Run {
       use: 0,
     },
     notRun: 0,
+    leftOpen: new LeftOpen(),
     notOpenedCalls: 0,
     notOpened: new Names(),
     failed: 0,

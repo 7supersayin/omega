@@ -644,8 +644,8 @@ describe("a tool that did not run", () => {
       "Declined earlier in this turn: the operator declined a write to hello.txt, so this command will not write it either."
     );
 
-    expect(text).toContain("was refused");
-    expect(text).toContain("you declined a write to this path earlier in this turn");
+    expect(text).toContain("because of your no to hello.txt");
+    expect(text).toContain("did not run it and did not ask you");
     expect(text).toContain("[TUI-TOOL-005]");
     expect(text).toContain("hello.txt");
     // Neither the fresh-decline card nor "closed for the conversation": both would be false here.
@@ -654,8 +654,8 @@ describe("a tool that did not run", () => {
     expect(text).not.toContain("in this conversation");
     expect(text).not.toContain("Check the connection and configuration");
     // What IS true.
-    expect(text).toContain("Send a new message asking for it and the write goes back through the approval gate");
-    expect(text).toContain("/mode full-access");
+    expect(text).toContain("If you want it after all, say so in your next message.");
+    expect(text).not.toMatch(/approval gate|full-access|every gate/u);
   });
 
   it("still renders a FRESH decline as a re-askable decline (GATE-CT-009 unchanged)", () => {

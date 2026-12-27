@@ -27,6 +27,7 @@ import {
   plural,
   shortNames,
 } from "./step-words.js";
+import { leftOpenWords } from "./run-left-open.js";
 import { listOf } from "./run-reached.js";
 import { onlyStopped } from "./run-beside.js";
 import {
@@ -99,8 +100,8 @@ export function closingRows(
       .join("\n");
   if (run.ownStop !== undefined)
     return [fitted(ownStopRows(run, run.ownStop, room, now)), ...gone, ...why].join("\n");
-  const lines = notRunRow(run, room) ?? [
-    doneRow(run, now, room, leftAs, changes),
+  const lines = notRunRow(state, run, room) ?? [
+    withLeftOpen(state, run, doneRow(run, now, room, leftAs, changes), room, leftAs),
     // Beside other work the sentence below would not say what it is about.
     ...(run.lastRefused === undefined ? [] : [`  ${notRunWords(run.lastRefused, room - 2)}`]),
   ];
@@ -270,7 +271,7 @@ function notRunWords(step: DoneStep, room: number): string {
 }
 
 /** `– Not run: rm -rf build (you said no)`, `– Not opened: 2 pages (you said no)`, when nothing else happened. The same command asked for again is one. */
-function notRunRow(run: Run, room: number): readonly string[] | undefined {
+function notRunRow(state: RunState, run: Run, room: number): readonly string[] | undefined {
   const { named } = run;
   // `named` holds the first ones, and all of them ended in the same way when the number says so.
   if (named.length === 0 || run.notRun < run.steps - run.ownSteps) return undefined;
@@ -294,6 +295,12 @@ function notRunRow(run: Run, room: number): readonly string[] | undefined {
   const others = hasOthers ? run.notRun - 1 : names.size - 1;
   const more = others < 1 ? "" : ` and ${count(others)} more`;
   const [name = ""] = names;
+  // The no belongs to the first one only, and the others did not run because of it or for reasons of their own.
+  if (reasons.size > 1 && others > 0) {
+    const row = `– ${notRunWords(named[0]!, room - 2)} · ${plural(others, "other step")} not run`;
+    const form = [`${row}${seeSteps(state, run, others)}`, row].find((text) => cells(text) <= room);
+    if (form !== undefined) return [form];
+  }
   const left = room - cells(why + more) - cells("– Not run: ");
   if (left < Math.min(LEAST_OF_A_NAME, cells(name)))
     return wrapWords(`Not run: ${fit(name, room - 11)}${more}${why}`, room - 2).map((line, at) => `${at === 0 ? "–" : " "} ${line}`);
@@ -382,6 +389,41 @@ function doneRow(
 }
 
 /**
+ * When a step did not run: `✓ Took 3s · tests pass · 3 steps not run, 1 failed · Ctrl+O shows them`. The counts stand below the row where it has no room
+ * for them, and the way to the list goes first.
+ */
+function withLeftOpen(
+  state: RunState,
+  run: Run,
+  row: string,
+  room: number,
+  leftAs?: (files: readonly string[]) => string | undefined,
+): string {
+  // Where every step ran, a look that found nothing or a command that another one replaced is no matter for the row.
+  if (run.leftOpen.counts(() => false).notRun === 0) return row;
+  const tested = testedWords(run);
+  const named = openFailure(run, tested, asBefore(run, leftAs)?.paths)?.step;
+  const arePagesSaid = / pages? not opened\b/u.test(row);
+  const { words, many } = leftOpenWords(run, {
+    failed: named,
+    isFailureSaid: named !== undefined || tested?.failed === true,
+    notRun: run.lastRefused,
+    arePagesSaid,
+  });
+  if (many === 0) return row;
+  const see = seeSteps(state, run, many);
+  if (row === "") return `– ${words}${cells(words + see) <= room - 2 ? see : ""}`;
+  const beside = [`${row} · ${words}${see}`, `${row} · ${words}`].find(
+    (text) => !row.includes("\n") && cells(text) <= room,
+  );
+  return beside ?? `${row}\n  ${words}${cells(words + see) <= room - 2 ? see : ""}`;
+}
+
+/** The way to the list of the steps. Beside helpers the key opens the board of the team. */
+const seeSteps = (state: RunState, run: Run, many: number): string =>
+  ` · ${state.window.key && !run.agentsAtWork ? "Ctrl+O" : "/steps"} shows ${many === 1 ? "it" : "them"}`;
+
+/**
  * `cart.js is as before "add tax to the total"`, `4 files are as before this message`; `cart.js is as before` when there is less room.
  * A file that is gone keeps "deleted".
  */
@@ -434,7 +476,12 @@ function openFailure(
   tested: Tested | undefined,
   asBefore: readonly string[] = [],
 ):
-  | { readonly text: string; readonly why?: string | undefined; readonly isUnclear?: true }
+  | {
+      readonly step: DoneStep;
+      readonly text: string;
+      readonly why?: string | undefined;
+      readonly isUnclear?: true;
+    }
   | undefined {
   const last = failedLast(run, asBefore);
   // A look that found nothing is no failure of the work.
@@ -454,11 +501,12 @@ function openFailure(
   // Which command of the line has the code is not known, so none is named that may have done its work.
   if (step.end.state === "unclear")
     return {
+      step,
       text: `${step === run.lastCommand && !isPassed ? "the last command" : what} ${step.end.result}${isPassed ? " before the last change" : ""}`,
       isUnclear: true,
     };
-  if (isPassed) return { text: `${what} failed before the last change` };
-  return { text: `${what} failed`, why: whyFailed(step) };
+  if (isPassed) return { step, text: `${what} failed before the last change` };
+  return { step, text: `${what} failed`, why: whyFailed(step) };
 }
 
 /** `npm run migrate was cut off and did not run again`: nobody knows how much of its work it has done. */

@@ -42,6 +42,8 @@ Of a question, a letter, a picture or a web page it says nothing about tests. Om
 
 A step that failed and was done right later is not in the row. What still fails at the end is named, with `✗` in front: `✗ npm test failed · 2 of 14 tests`, or `✗ 40s · changed login.ts · npm run build failed: Cannot find module './cart'`, with the reason when the output names one and there is room for it; so is a command that was cut off and did not run again. A look that finds nothing, such as a search without a hit, is no failure, and neither is what Omega tried by itself, such as opening a new page where there is no browser. The output and every other step stand in the list of steps.
 
+When a step did not run, the row says how many did not, and how many failed: `✓ Took 3s · tests pass · 3 steps not run, 1 failed · Ctrl+O shows them`. `you said no` stands only at a step that Omega asked you about. After your no to a change of a file, Omega can leave out other commands too, until your next message and without a question, when it cannot be sure that they leave the file alone; [for some it asks you](what-a-yes-covers.md). A step that it left out says `because of your no to cart.js`. If you want it after all, say so in your next message.
+
 Work that you stopped, or that a failure ended, says when it stopped and what was done until then, in a second row when one is too short: `■ Stopped at 14:19 after 21m 05s · 148 steps, ran 40 commands`, and below it `changed package.json, deleted old.ts`. In a narrow window the names of files become numbers, and the time goes. Up to three long texts between the steps stay in the chat; the list has every text.
 
 Three things stand in the chat by themselves:

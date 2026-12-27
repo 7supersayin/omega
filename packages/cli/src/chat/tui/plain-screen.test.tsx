@@ -363,7 +363,7 @@ describe("the default view holds no words for the model, the planner or support"
       "its question got no answer, so it did not run",
       "Declined: high-risk command not confirmed.",
       "you declined it, so it did not run",
-      "you declined this change earlier, so it did not run",
+      "it could make a change you said no to, so it did not run",
       "Protected path: .git",
     ]);
   });

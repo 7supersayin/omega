@@ -902,6 +902,8 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     if (!onlyLooks(name) && (end.state === "notRun" || (isFileWork(kind) && end.state !== "cut")))
       run.unseen -= 1;
     if (isOwnStep(name)) return;
+    // How a team ended stands in its own row.
+    if (!isTeamStep(name) && !runsAgents(name)) run.leftOpen.note(done);
     if (end.state === "notRun") {
       run.notRun += 1;
       if (end.tail[0] !== undefined) {

@@ -397,16 +397,16 @@ function declinedAllowChoice(toolName: string): string {
  * Returns undefined for a real failure, which keeps that path byte-identical.
  */
 export function formatTuiToolNotRun(toolName: string, error: string, content?: unknown, runtimeToolDenied = false): string | undefined {
-  const detail = safeTuiDetailText(withoutScriptDeniedNextStep(error));
-  // GATE-CT-018 — a decline the operator gave EARLIER IN THIS TURN, enforced now against a different
-  // tool. It binds the rest of the turn only: the operator's next message lifts it, and the next
-  // attempt goes back through the approval gate (declined-write-ledger.ts) — a prompt, unless the
-  // chosen /mode auto-approves that kind of action. So the card says exactly that, and says how.
+  const detail = safeTuiDetailText(withoutScriptDeniedNextStep(withoutWordsForTheModel(error)));
+  // GATE-CT-018 — a no to a change of a file, given EARLIER IN THIS TURN, enforced now against another
+  // call (declined-write-ledger.ts). The person was not asked about THIS call, so no word may say that
+  // they said no to it. It binds the rest of the turn; their next message lifts it.
   if (error.startsWith(DECLINED_WRITE_REFUSAL_PREFIX)) {
+    const file = refusedChange(error);
     return [
-      `Tool ${toolName} was refused — you declined a write to this path earlier in this turn. [${TUI_TOOL_DECLINED_WRITE_CODE}]`,
-      detail,
-      "Nothing was written. Send a new message asking for it and the write goes back through the approval gate (it asks you, unless your /mode auto-approves it); /mode full-access lifts every gate."
+      `Not run: because of your no to ${file.short}. [${TUI_TOOL_DECLINED_WRITE_CODE}]`,
+      `You said no to a change of ${file.whole}. Omega could not rule out that this step makes that change too, so it did not run it and did not ask you.`,
+      "If you want it after all, say so in your next message."
     ].join("\n");
   }
   // Honest decline copy — the gate now says WHY a card came back "no" (approval-decline-copy.ts), and
@@ -565,7 +565,7 @@ export function whyToolDidNotRun(card: string): string | undefined {
   if (note !== undefined) return note.startsWith("you said no to ") ? "you said no before" : note;
   if (card.startsWith("Tool was not executed because the provider failed")) return "the model did not answer";
   if (!/^Tool \S+ (?:was declined|was refused|was not run|was blocked|did not run|did not load)\b/u.test(card)) return undefined;
-  if (/you chose deny|you declined/u.test(card)) return "you said no";
+  if (first.includes("you chose deny")) return "you said no";
   for (const words of Object.values(LIMIT_NOT_HELD)) if (card.includes(words)) return words;
   return card.includes("got no answer") ? "nobody answered" : outsideFolderWords(card) ?? (isTooLongToShow(card) ? "too long to show for a yes" : "not allowed here");
 }
@@ -592,6 +592,25 @@ function spendLimitCopy(error: unknown): string | undefined {
 
 import { LIMIT_NOT_HELD, limitNotHeld, wayOutOfLimit } from "../sandbox-policy.js";
 import { ALREADY_UNDONE } from "../undo-once.js"; import { changedSinceRead } from "../look-again-words.js";
+
+/** The file whose change the person refused, as declined-write-ledger.ts names it: its name for a row, and its path for the card. */
+function refusedChange(error: string): { readonly short: string; readonly whole: string } {
+  const named = /^.*? declined a write to (.+?)(?:, so this |$)/su.exec(error)?.[1];
+  const whole = named === undefined ? "a file" : safeTuiDetailText(named);
+  // Several files, or a patch that nobody read: the card has the rest.
+  const isOne = named !== undefined && !/, | and \d+ more$|^files of this folder$/u.test(whole);
+  return { short: isOne ? shortened(path.basename(whole) || whole) : "another change", whole };
+}
+
+const shortened = (name: string): string => (name.length > 40 ? `${name.slice(0, 39)}…` : name);
+
+/** Behind the reason of a no stands what the model may not try in its place (declined-write-ledger.ts): that is not for the person. */
+function withoutWordsForTheModel(error: string): string {
+  const at = DECLINED_RE.test(error) ? error.lastIndexOf(" The write to ") : -1;
+  return at > 0 && /did not happen(?: and must not be attempted|, and no shell line may) /u.test(error.slice(at)) ? error.slice(0, at) : error;
+}
+
+import path from "node:path";
 
 /** What to do about a command that this computer refuses, or that the person said no to before, as its card says it; empty for any other card. */
 export function wayOutOnCard(card: string): readonly string[] {
