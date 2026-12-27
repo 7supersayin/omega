@@ -205,6 +205,25 @@ describe("layTable: a table of an answer", () => {
     expect(flat.some((line) => line.startsWith("Change") && line.includes("batch requests"))).toBe(true);
     expect(flat.some((line) => line.startsWith("Impact") && line.includes("8x faster"))).toBe(true);
   });
+
+  it("splits <br> and <br/> tags into stacked sub-lines inside table cells without touching inline code", () => {
+    const withBr = parseTableAt([
+      "| Source | Detail |",
+      "|---|---|",
+      "| msg-broker.log:12096<br>05:40:33 | **first<br/>second** and `<br>` |",
+    ], 0)!;
+    expect(tableColumnWidths(withBr)).toEqual([20, 15]);
+    const laid = layTable(withBr, 80);
+    const flat = laid.rows.map((r) => r.pieces.map((p) => visibleInlineText(p.text)).join("").trimEnd());
+    expect(flat).toEqual([
+      "Source                 Detail",
+      "msg-broker.log:12096   first",
+      "05:40:33               second and <br>",
+    ]);
+    // Bold closes and re-opens cleanly across the break
+    expect(laid.rows[1]!.pieces[2]!.text.trim()).toBe("**first**");
+    expect(laid.rows[2]!.pieces[2]!.text.trim()).toBe("**second** and `<br>`");
+  });
 });
 
 describe("withEvenGaps", () => {

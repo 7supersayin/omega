@@ -407,6 +407,23 @@ describe("Markdown: a block of code", () => {
     diff.unmount();
   });
 
+  it("renders <br> inside markdown table cells as stacked lines rather than raw HTML tags", () => {
+    const table = [
+      "| Log | Event |",
+      "|---|---|",
+      "| msg-broker.log:12096<br>05:40:33 | **start<br/>done** |",
+    ].join("\n");
+    const { lastFrame, unmount } = render(<Markdown theme={plainTuiTheme} text={table} columns={80} />);
+    const plain = cells(lastFrame() ?? "");
+    expect(plain).not.toContain("<br");
+    expect(plain.split("\n").map((r) => r.trimEnd())).toEqual([
+      "Log                    Event",
+      "msg-broker.log:12096   start",
+      "05:40:33               done",
+    ]);
+    unmount();
+  });
+
   it("never breaks between two brackets, and breaks behind a comma", () => {
     const { lastFrame, unmount } = render(<Markdown theme={plainTuiTheme} text={"```js\nconst prices = await getPrices(items.map((item) => item.id));\ncall(first,second,third,fourth,fifth,sixth)\n```"} columns={36} />);
     expect(cells(lastFrame() ?? "").split("\n").map((row) => row.trimEnd())).toEqual([

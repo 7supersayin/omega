@@ -66,6 +66,7 @@ const CORPUS: readonly string[] = [
   "```diff\n@@ -1 +1 @@\n-" + "old ".repeat(70) + "\n+" + "新しい ".repeat(50) + "\n```",
   "```\n┌" + "─".repeat(230) + "┐\n" + "a line of the diagram with 全角 text ".repeat(8) + "\n```",
   "```ts src/a.ts\nconst a = 1;\n```\n\n## A table on its heading\n\n| a | b |\n|---|---|\n| 1 | 2 |",
+  "| Log | Event |\n|---|---|\n| msg-broker.log:12096<br>05:40:33 | **start<br/>done** |",
   // Only a line of the opening mark, as long and with nothing after it, closes a block.
   "````md\n```js\nconst inner = 1;\n```\n````\nafter\n\n~~~\n```\n~~~\nend",
   "```a``` is code in a sentence\n\nnext"
