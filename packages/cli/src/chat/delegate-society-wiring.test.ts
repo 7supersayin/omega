@@ -187,7 +187,14 @@ describe("cooperative delegate_to_society wiring", () => {
     }));
     const events = await told({ task: COMPOSITE_TASK, children });
     expect(events).toEqual([
-      { kind: "tasks", at: expect.any(Number), runId: expect.any(String), tasks: 3 },
+      {
+        kind: "tasks",
+        at: expect.any(Number),
+        runId: expect.any(String),
+        tasks: 3,
+        about: COMPOSITE_TASK,
+        names: children.map(({ id, goal }) => ({ id, name: goal })),
+      },
     ]);
     // Without parts of the model's own the number is not known before.
     expect(await told({ task: COMPOSITE_TASK })).toEqual([]);

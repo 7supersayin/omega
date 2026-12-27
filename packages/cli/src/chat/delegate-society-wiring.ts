@@ -583,7 +583,7 @@ function partsTeller(watch: TeamWatch | undefined, input: unknown): (runId: stri
   let tasks = Array.isArray(parts) ? parts.length : 0;
   return (runId) => {
     if (tasks < 2) return;
-    tellTasks(watch, runId, tasks);
+    tellTasks(watch, runId, tasks, partsTold(input));
     tasks = 0;
   };
 }
@@ -595,3 +595,4 @@ import { withSocietyModelRetry } from "../society/society-model-retry.js";
 import { STARTS_AGENTS } from "./tool-surface.js";
 import { createTeamStarts } from "../society/team-starts.js";
 import { announceTeam, tellTasks, type TeamWatch } from "../society/member-watch.js";
+import { partsTold } from "./parts-told.js";

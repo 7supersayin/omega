@@ -700,7 +700,7 @@ function safeTeamHandlers(handlers: TuiEventHandlers): Pick<TuiEventHandlers, "o
   });
   return {
     ...(handlers.onSocietyBoardEvent !== undefined ? { onSocietyBoardEvent: (event) => handlers.onSocietyBoardEvent?.(safeTeamEvent(event)) } : {}),
-    ...(handlers.onTeamWatch !== undefined ? { onTeamWatch: (event) => handlers.onTeamWatch?.(safeTeamWatch(event)) } : {}),
+    ...(handlers.onTeamWatch !== undefined ? { onTeamWatch: (event) => handlers.onTeamWatch?.(safeTeamWatch(withCleanNames(event))) } : {}),
     ...(handlers.onSocietyTree !== undefined ? { onSocietyTree: (tree) => handlers.onSocietyTree?.(tree === undefined ? undefined : safeTree(tree)) } : {}),
   };
 }
@@ -723,6 +723,22 @@ function safeTeamWatch(event: TeamWatchEvent): TeamWatchEvent {
   const { doing, did, subject } = event.words;
   const step = { ...event, of, words: { doing: row(doing), did: row(did), subject: row(subject) }, ...(event.file !== undefined ? { file: row(event.file) } : {}) };
   return step.kind === "step" ? step : { ...step, output: teamText(step.output) };
+}
+/** The names a run and its parts are told with come from a model or a person, like every other text of it. They are cut after the cleaning. */
+function withCleanNames(event: TeamWatchEvent): TeamWatchEvent {
+  const row = (text: string): string => teamRow(teamText(text), TREE_ROW_CHARS);
+  if (event.kind === "lane") {
+    const { group, name } = event;
+    return { ...event, ...(group?.name !== undefined ? { group: { ...group, name: row(group.name) } } : {}), ...(name !== undefined ? { name: row(name) } : {}) };
+  }
+  if (event.kind !== "tasks") return event;
+  const { names, job, about } = event;
+  return {
+    ...event,
+    ...(names !== undefined ? { names: names.map(({ id, name, file }) => ({ id, name: row(name), ...(file !== undefined ? { file: row(file) } : {}) })) } : {}),
+    ...(job !== undefined ? { job: row(job) } : {}),
+    ...(about !== undefined ? { about: row(about) } : {}),
+  };
 }
 import type { TeamWatchEvent } from "../../society/member-watch.js";
 

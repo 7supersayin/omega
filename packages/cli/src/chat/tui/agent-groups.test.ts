@@ -309,7 +309,8 @@ describe("the jobs of a chat", () => {
         }
         // A swarm of nobody is none: before the first agent of a second try those of the first stand there.
         for (const { numbers } of jobs) expect(numbers.all).toBeGreaterThan(0);
-        if (board.counts().all === 0) continue;
+        // The board counts its newest try only (agent-groups-live.test.ts has what a second one does).
+        if (board.counts().all === 0 || board.roots.some(({ attempt }) => attempt > 1)) continue;
         const counts = board.counts();
         expect(jobs.every(({ numbers }) => addsUp(numbers))).toBe(true);
         // Tasks that are told before the first agent came have no job yet.

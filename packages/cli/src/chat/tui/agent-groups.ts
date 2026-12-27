@@ -4,10 +4,11 @@
  * file and draws nothing. The rows below the message box, the right side, the pages and the bottom row all take their
  * numbers and their words for a state from here, so that no two places can say two numbers.
  */
-import { PLAN_RUN, type StepWords } from "../../society/member-watch.js";
+import { PLAN_JOB, PLAN_RUN, type StepWords } from "../../society/member-watch.js";
 import type { TrayEntry } from "./background-tray.js";
 import type { TeamBoards } from "./team-boards.js";
 import type { TeamParty } from "./team-feed.js";
+import { foldersIn, isReservedName, roleName, shortName } from "./team-names.js";
 import {
   type HelperState,
   lastOf,
@@ -111,6 +112,8 @@ export interface JobsSum {
   readonly commands: number;
   /** All agents of all jobs, also of those that have ended. */
   readonly numbers: JobNumbers;
+  /** How many jobs with agents go on; one does also while Omega puts together what its agents have found. */
+  readonly goOn?: number;
 }
 
 export interface JobsNow {
@@ -122,8 +125,8 @@ export interface JobsNow {
 }
 
 /**
- * `board` is `startedAt` of its board. `group` is the first try of a team, so the page stays open when a second one begins:
- * {@link groupOf} gives the try that is under way. `agent` is `TeamHelper.id`, `task` the id of a row of the tray.
+ * `board` is `startedAt` of its board. `group` is the first try of a team, or the script or the plan, so the page stays open
+ * when a second try begins: {@link groupOf} gives the one that is under way. `agent` is `TeamHelper.id`, `task` the id of a row of the tray.
  */
 export type JobPage =
   | { readonly board: number; readonly group?: string; readonly agent?: TeamParty }
@@ -272,9 +275,11 @@ export function sumWords({
   agents,
   commands,
   numbers,
+  goOn = 0,
 }: JobsSum): SumWords {
-  const { all, needsYou, working, stopping, waiting, failed, stopped } = numbers;
-  const isOver = needsYou + working + stopping + waiting === 0;
+  const { all, needsYou, working, stopping, waiting, done, failed, stopped } = numbers;
+  const nobodyWorks = needsYou + working + stopping + waiting === 0;
+  const isOver = nobodyWorks && goOn === 0;
   const named = [
     ...(swarms > 0 ? [countOf(swarms, "swarm")] : []),
     ...(workflows > 0 ? [countOf(workflows, "workflow")] : []),
@@ -297,8 +302,11 @@ export function sumWords({
       ...(stopped > 0 ? { stopped: `${plainNumber(stopped)} stopped` } : {}),
       ...beside,
     };
-  const [count, state] =
-    working > 0 || (stopping === 0 && waiting === 0)
+  const [count, state] = nobodyWorks
+    ? done > 0
+      ? [done, "done"]
+      : [failed, "failed"]
+    : working > 0 || (stopping === 0 && waiting === 0)
       ? [working, "working"]
       : stopping > 0
         ? [stopping, "stopping"]
@@ -337,25 +345,7 @@ function runningStep({ steps }: TeamHelper): TeamHelper["steps"][number] | undef
   return lastOf(steps, ({ endedAt }) => endedAt === undefined);
 }
 
-/** The longest name of a job where the window has 100 columns, and below that. */
-export const NAME_ROOM = 19;
-export const NAME_ROOM_NARROW = 15;
-const JOINING = /(?:\s(?:a|an|and|as|at|by|for|from|in|into|of|on|or|that|the|to|with))+$/iu;
-
-/** The first words of `text` that have room, whole. Only a word that has no room by itself is cut. */
-export function shortName(text: string, room = NAME_ROOM): string {
-  const words = text.trim().replace(/\s+/gu, " ");
-  if (words.length <= room) return words;
-  const cut = words.slice(0, room + 1).lastIndexOf(" ");
-  if (cut <= 0)
-    return `${Array.from(words)
-      .slice(0, room - 1)
-      .join("")}…`;
-  return words
-    .slice(0, cut)
-    .replace(JOINING, "")
-    .replace(/[.,:;]$/u, "");
-}
+export { NAME_ROOM, NAME_ROOM_NARROW, shortName } from "./team-names.js";
 
 // ---- Counting
 
@@ -367,11 +357,24 @@ interface Facts {
   readonly usd?: number;
 }
 
-/** All that is said about the agents of one job, in one pass. `toBegin`: tasks that nobody has yet. */
-function factsOf(agents: Iterable<TeamHelper>, toBegin = 0, isOver = false): Facts {
+interface Counted {
+  /** Tasks that nobody has yet, beside those that `agents` knows. */
+  readonly toBegin?: number;
+  /** Nobody will begin what has not begun. */
+  readonly isLeft?: boolean;
+  /** Nothing more comes, also when all of its agents have ended. */
+  readonly isOver?: boolean;
+}
+
+/** All that is said about the agents of one job, in one pass. */
+function factsOf(
+  agents: Iterable<TeamHelper>,
+  { toBegin = 0, isLeft = false, isOver = true }: Counted = {},
+): Facts {
   const count: { -readonly [Key in keyof typeof NONE]: number } = { ...NONE };
+  const later = isLeft ? "stopped" : "waiting";
   count.all = toBegin;
-  count[isOver ? "stopped" : "waiting"] = toBegin;
+  count[later] = toBegin;
   let endedAt = 0;
   let newest: { readonly helper: TeamHelper; readonly at: number } | undefined;
   let last: TeamHelper | undefined;
@@ -379,6 +382,12 @@ function factsOf(agents: Iterable<TeamHelper>, toBegin = 0, isOver = false): Fac
   let usd: number | undefined;
   let hasPrice = true;
   for (const helper of agents) {
+    // Nobody has it yet, so nothing else is known of it.
+    if (helper.memberId === "") {
+      count.all += 1;
+      count[later] += 1;
+      continue;
+    }
     const state = agentStateOf(helper);
     count.all += 1;
     count[FIELDS[state]] += 1;
@@ -397,7 +406,9 @@ function factsOf(agents: Iterable<TeamHelper>, toBegin = 0, isOver = false): Fac
     if (last === undefined || at >= (last.endedAt ?? last.heardAt)) last = helper;
   }
   const isEnded =
-    count.all > 0 && count.needsYou + count.working + count.stopping + count.waiting === 0;
+    isOver &&
+    count.all > 0 &&
+    count.needsYou + count.working + count.stopping + count.waiting === 0;
   const does = newest === undefined ? undefined : agentNow(newest.helper);
   const told = lost ?? last;
   const says =
@@ -436,6 +447,7 @@ export function sumOf(jobs: readonly Job[]): JobsSum {
     commands: jobs.filter(({ kind, endedAt }) => kind === "command" && endedAt === undefined)
       .length,
     numbers,
+    goOn: goOn.length,
   };
 }
 
@@ -444,15 +456,61 @@ export function sumOf(jobs: readonly Job[]): JobsSum {
 /** Newest handed first, without a copy: who leads a team stands before the team. */
 function* newestFirst(groups: readonly TeamGroup[]): Generator<TeamHelper> {
   for (let at = groups.length - 1; at >= 0; at -= 1) {
-    const { helpers, teams } = groups[at]!;
-    if (teams.length > 0) yield* newestFirst(teams);
-    for (let index = helpers.length - 1; index >= 0; index -= 1) yield* withTeams(helpers[index]!);
+    const group = groups[at]!;
+    if (group.before === undefined) yield* ofOneTry(group);
+    else yield* ofAllTries(group);
   }
+}
+
+function* ofOneTry({ helpers, teams }: TeamGroup): Generator<TeamHelper> {
+  if (teams.length > 0) yield* newestFirst(teams);
+  for (let index = helpers.length - 1; index >= 0; index -= 1) yield* withTeams(helpers[index]!);
 }
 
 function* withTeams(helper: TeamHelper): Generator<TeamHelper> {
   yield helper;
   if (helper.teams.length > 0) yield* newestFirst(helper.teams);
+}
+
+const hasResult = ({ end }: TeamHelper): boolean => end === "done" || end === "unconfirmed";
+
+/**
+ * One agent for each part, whichever try it is of. A part that has a result counts as done although a later try does it once
+ * more, and one that only an earlier try had is not forgotten: so neither the whole nor what is done ever becomes less.
+ */
+function ofAllTries(newest: TeamGroup): readonly TeamHelper[] {
+  const shown = [...ofOneTry(newest)];
+  for (let earlier = newest.before; earlier !== undefined; earlier = earlier.before) {
+    const free = new Map<string, number[]>();
+    const keysOf = ({ partId, memberId, task }: TeamHelper): readonly string[] => [
+      `${partId ?? memberId}\n${task}`,
+      partId ?? memberId,
+    ];
+    // From the end on, so that `pop` gives the first one.
+    for (let at = shown.length - 1; at >= 0; at -= 1)
+      for (const key of keysOf(shown[at]!)) {
+        const places = free.get(key);
+        if (places === undefined) free.set(key, [at]);
+        else places.push(at);
+      }
+    const taken = new Set<number>();
+    const place = (key: string): number | undefined => {
+      const places = free.get(key) ?? [];
+      for (let at = places.pop(); at !== undefined; at = places.pop())
+        if (!taken.has(at)) return at;
+      return undefined;
+    };
+    for (const helper of [...ofOneTry(earlier)]) {
+      const [same, samePart] = keysOf(helper);
+      const at = place(same!) ?? place(samePart!);
+      if (at === undefined) shown.push(helper);
+      else {
+        taken.add(at);
+        if (hasResult(helper) && !hasResult(shown[at]!)) shown[at] = helper;
+      }
+    }
+  }
+  return shown;
 }
 
 /** The first try of a team: its id is the id of the job, whatever try is under way. */
@@ -462,71 +520,200 @@ function firstTry(group: TeamGroup): TeamGroup {
   return first;
 }
 
-/**
- * Jobs that a run of agents makes. FIRST FORM: a team that a message began is a swarm, a task in the background is an agent.
- * Workflows, plans, parts, what the person asked for and names from the model come with the events that tell them.
- */
+/** What the teams right below Omega have in common that are one job. */
+const keyOf = (group: TeamGroup): string => group.job?.id ?? firstTry(group).id;
+
+/** A job of its own is each background task that belongs to no script and no plan. */
+const isSingles = ({ runId, job }: TeamGroup): boolean => runId === PLAN_RUN && job === undefined;
+
+/** Jobs that a run of agents makes. */
 function jobsOf(board: TeamBoardModel): Job[] {
   const jobs: Job[] = [];
-  const taken = new Map<string, number>();
-  const named = (text: string): string => {
-    const name = shortName(text);
-    const before = taken.get(name) ?? 0;
-    taken.set(name, before + 1);
-    return before === 0 ? name : `${name} ${before + 1}`;
-  };
-  let { toBegin } = board;
-  const isOver = board.endedAt !== undefined;
+  const isLeft = board.endedAt !== undefined;
+  const planLeft = board.toBeginOf(PLAN_RUN);
+  const together = new Map<string, TeamGroup[]>();
   for (const group of board.roots) {
-    const first = firstTry(group);
-    const page = { board: board.startedAt, group: first.id };
-    const id = `${board.startedAt}/${first.id}`;
-    if (group.runId === PLAN_RUN) {
-      for (const helper of group.helpers) {
-        const agents = (): Iterable<TeamHelper> => withTeams(helper);
-        const { numbers, ...facts } = factsOf(agents());
-        jobs.push({
-          id: `${id}/${helper.id}`,
-          kind: numbers.all > 1 ? "swarm" : "agent",
-          name: named(helper.name),
-          about: helper.task,
-          startedAt: helper.handedAt,
-          numbers,
-          ...facts,
-          tryNumber: helper.tries ?? 1,
-          ...((helper.tries ?? 1) > 1 ? { isSecondTry: true as const } : {}),
-          agents,
-          open: { ...page, agent: helper.id },
-        });
-      }
+    if (isSingles(group)) {
+      for (const helper of group.helpers) jobs.push(singleJob(board, group, helper));
       continue;
     }
-    // A second try whose agents have not come yet shows those of the first: a swarm of nobody is none.
-    let shown = group;
-    while (shown.helpers.length + shown.teams.length === 0 && shown.before !== undefined)
-      shown = shown.before;
-    const agents = (): Iterable<TeamHelper> => newestFirst([shown]);
-    // How many tasks nobody has yet is known for the whole board only.
-    const { numbers, ...facts } = factsOf(agents(), toBegin, isOver);
+    const key = keyOf(group);
+    const known = together.get(key);
+    if (known === undefined) together.set(key, [group]);
+    else known.push(group);
+  }
+  // A plan is there as soon as its tasks are known and somebody is about to begin one.
+  if (planLeft > 0 && !together.has(PLAN_JOB)) together.set(PLAN_JOB, []);
+  for (const [key, groups] of together) {
+    const [root] = groups;
+    const first = root === undefined ? undefined : firstTry(root);
+    const isPlan = key === PLAN_JOB;
+    const isRun = !isPlan && root !== undefined && root.job === undefined;
+    const runs = groups.filter(({ runId }) => runId !== PLAN_RUN);
+    const waiting = isRun ? [...board.waitingIn(root)] : [];
+    const toBegin = isPlan ? planLeft : isRun ? board.toBeginOf(root.runId) - waiting.length : 0;
+    const agents = function* (): Generator<TeamHelper> {
+      yield* newestFirst(groups);
+      yield* waiting;
+    };
+    const { numbers, ...facts } = factsOf(agents(), {
+      toBegin: Math.max(0, toBegin),
+      isLeft,
+      isOver: root === undefined ? isLeft : groups.every((group) => board.isOver(group)),
+    });
     if (numbers.all === 0) continue;
-    toBegin = 0;
-    const about = first.about === "" ? board.job : first.about;
-    const only = numbers.all === 1 ? shown.helpers[0] : undefined;
+    const tryNumber = Math.max(1, ...runs.map(({ attempt }) => attempt));
+    const about = first === undefined ? "" : first.about || board.aboutOf(first);
+    const parts = numbers.all >= PARTS_FROM ? partsOf(board, key, agents, isLeft) : undefined;
     jobs.push({
-      id,
-      kind: only === undefined ? "swarm" : "agent",
-      name: named(only?.name ?? about),
-      about: only?.task ?? about,
-      startedAt: first.at,
+      id: `${board.startedAt}/${key}`,
+      kind: isPlan ? "plan" : (root?.job?.kind ?? (numbers.all === 1 ? "agent" : "swarm")),
+      name: isPlan ? board.planName : root!.name,
+      about: about || (board.byHand ? "" : board.job),
+      startedAt: (isPlan ? board.formingAt : first?.at) ?? board.startedAt,
       numbers,
       ...facts,
-      tryNumber: group.attempt,
-      ...(group.attempt > 1 ? { isSecondTry: true as const } : {}),
+      ...(parts === undefined ? {} : { parts }),
+      // STEPS of a workflow and a plan come here (piece 2), by `key`.
+      tryNumber,
+      ...(tryNumber > 1 ? { isSecondTry: true as const } : {}),
       agents,
-      open: page,
+      open: { board: board.startedAt, group: key },
     });
   }
   return jobs;
+}
+
+function singleJob(board: TeamBoardModel, group: TeamGroup, helper: TeamHelper): Job {
+  const agents = (): Iterable<TeamHelper> => withTeams(helper);
+  const { numbers, ...facts } = factsOf(agents());
+  const tryNumber = helper.tries ?? 1;
+  return {
+    id: `${board.startedAt}/${group.id}/${helper.id}`,
+    kind: numbers.all > 1 ? "swarm" : "agent",
+    name: helper.name,
+    about: helper.task,
+    startedAt: helper.handedAt,
+    numbers,
+    ...facts,
+    tryNumber,
+    ...(tryNumber > 1 ? { isSecondTry: true as const } : {}),
+    agents,
+    open: { board: board.startedAt, group: group.id, agent: helper.id },
+  };
+}
+
+// ---- The parts of a large swarm
+
+/** From so many agents on a job says how far each of its parts is. */
+const PARTS_FROM = 25;
+/** With more parts than this they are no overview, and in the middle each has at least so many agents. */
+const MOST_PARTS = 24;
+const PART_AT_LEAST = 3;
+/** At most this share of the agents belongs to none of them. */
+const OTHERS_AT_MOST = 0.2;
+const DEPTHS = [4, 3, 2, 1] as const;
+const OTHERS = "others";
+const NUMERIC = { numeric: true } as const;
+
+const folders = new WeakMap<TeamHelper, readonly (string | undefined)[]>();
+/** The folder it works in, at most `depth` deep: of the file its part names, else of the first one in its task. */
+function folderOf(helper: TeamHelper, depth: number): string | undefined {
+  let found = folders.get(helper);
+  if (found === undefined)
+    folders.set(helper, (found = foldersIn(helper.file === undefined ? helper.task : helper.file)));
+  return found[Math.min(depth, found.length) - 1];
+}
+
+/** The team inside the job, right below its first one. */
+function teamOf({ team }: TeamHelper): string | undefined {
+  let group: TeamGroup = team;
+  for (;;) {
+    const above: TeamGroup | undefined = group.of?.team ?? group.parent;
+    if (above === undefined) return undefined;
+    if ((above.of?.team ?? above.parent) === undefined) return group.about || group.name;
+    group = above;
+  }
+}
+
+const PART_KINDS: readonly ((helper: TeamHelper) => string | undefined)[] = [
+  teamOf,
+  ({ role }) => roleName(role),
+  ...DEPTHS.map((depth) => (helper: TeamHelper) => folderOf(helper, depth)),
+];
+
+/** `src/mail` and `src/tax` are `mail` and `tax`. */
+function withoutSameFolders(names: readonly string[]): ReadonlyMap<string, string> {
+  const paths = names.map((name) => name.split("/"));
+  const shortest = Math.min(...paths.map(({ length }) => length));
+  let same = 0;
+  while (same < shortest - 1 && paths.every((path) => path[same] === paths[0]![same])) same += 1;
+  return new Map(names.map((name, at) => [name, paths[at]!.slice(same).join("/")]));
+}
+
+interface Parted {
+  readonly count: number;
+  /** The part of each agent, by its id; undefined when nothing tells them apart. */
+  readonly names: ReadonlyMap<TeamParty, string> | undefined;
+}
+const parted = new WeakMap<TeamBoardModel, Map<string, Parted>>();
+
+/** By what the agents are told apart: looked for again only when others have come. */
+function partNames(all: readonly TeamHelper[]): Parted["names"] {
+  for (const kindOf of PART_KINDS) {
+    const sizes = new Map<string, number>();
+    let others = 0;
+    for (const helper of all) {
+      const name = kindOf(helper);
+      if (name === undefined) others += 1;
+      else sizes.set(name, (sizes.get(name) ?? 0) + 1);
+    }
+    const many = sizes.size;
+    if (many < 2 || many > MOST_PARTS || others > all.length * OTHERS_AT_MOST) continue;
+    if (all.length < many * PART_AT_LEAST) continue;
+    const short = withoutSameFolders([...sizes.keys()]);
+    return new Map(all.map((helper) => [helper.id, short.get(kindOf(helper) ?? "") ?? OTHERS]));
+  }
+  return undefined;
+}
+
+/** The largest first, and always in the same order. */
+function partsOf(
+  board: TeamBoardModel,
+  key: string,
+  agents: () => Iterable<TeamHelper>,
+  isLeft: boolean,
+): readonly JobPart[] | undefined {
+  const all = [...agents()];
+  const known = parted.get(board) ?? new Map<string, Parted>();
+  parted.set(board, known);
+  let { count, names } = known.get(key) ?? { count: 0, names: undefined };
+  // Who begins a part that was told has the id that stood there while it waited.
+  if (count !== all.length || (names !== undefined && all.some(({ id }) => !names!.has(id)))) {
+    names = partNames(all);
+    known.set(key, { count: all.length, names });
+  }
+  if (names === undefined) return undefined;
+  const of = new Map<string, TeamHelper[]>();
+  for (const helper of all) {
+    const name = names.get(helper.id)!;
+    const part = of.get(name);
+    if (part === undefined) of.set(name, [helper]);
+    else part.push(helper);
+  }
+  const last = ([name]: readonly [string, unknown]): number => Number(name === OTHERS);
+  return [...of]
+    .sort(
+      (a, b) =>
+        last(a) - last(b) || b[1].length - a[1].length || a[0].localeCompare(b[0], "en", NUMERIC),
+    )
+    .map(
+      ([name, some]): JobPart => ({
+        name,
+        numbers: factsOf(some, { isLeft }).numbers,
+        agents: () => some,
+      }),
+    );
 }
 
 const COMMAND_STATES: Readonly<Record<TrayEntry["status"], AgentState>> = {
@@ -536,6 +723,12 @@ const COMMAND_STATES: Readonly<Record<TrayEntry["status"], AgentState>> = {
   stale: "stopped",
 };
 
+/** A command that is called like Omega, like you or like a state stands there as what it is: `$ done`. */
+function commandName(label: string): string {
+  const name = shortName(label);
+  return isReservedName(name) ? `$ ${name}` : name;
+}
+
 function commandJob({ id, label, line, detail, since, status, endedAt, reason }: TrayEntry): Job {
   const printed = detail?.trimEnd().split("\n").at(-1)?.trim() ?? "";
   const isOver = status !== "running";
@@ -543,7 +736,7 @@ function commandJob({ id, label, line, detail, since, status, endedAt, reason }:
   return {
     id,
     kind: "command",
-    name: shortName(label),
+    name: commandName(label),
     about: line ?? label,
     startedAt: since,
     ...(isOver ? { endedAt: endedAt ?? since } : {}),
@@ -566,7 +759,10 @@ export function jobsNow(boards: TeamBoards, tray: readonly TrayEntry[], _now: nu
   const shown = boards.boards.filter(
     (board) =>
       board.exists &&
-      (board.endedAt === undefined || board === boards.ended || board === boards.ofNewest),
+      (board.endedAt === undefined ||
+        board === boards.ended ||
+        board === boards.ofNewest ||
+        board === boards.fromBefore),
   );
   const commands = tray.filter(({ kind }) => kind === "shell");
   const stamp = JSON.stringify([
@@ -602,7 +798,7 @@ export function groupOf(boards: TeamBoards, page: JobPage): TeamGroup | undefine
   const search = (groups: readonly TeamGroup[]): TeamGroup | undefined => {
     for (const group of groups) {
       const found =
-        firstTry(group).id === page.group
+        keyOf(group) === page.group
           ? group
           : (search(group.teams) ?? search(group.helpers.flatMap(({ teams }) => teams)));
       if (found !== undefined) return found;

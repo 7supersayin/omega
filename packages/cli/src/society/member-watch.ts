@@ -55,6 +55,36 @@ interface Ask {
 /** The "run" of a plan: its tasks are background tasks and teams. */
 export const PLAN_RUN = "background";
 
+/** One part of a run, told before anybody has begun it. */
+export interface NamedPart {
+  /** The id of the part: by it the agent that gets it is known. */
+  readonly id: string;
+  /** The first line of what it asks for, whole: the screen makes a name of it once the text was cleaned. */
+  readonly name: string;
+  /** The file it is about, where the part names one. */
+  readonly file?: string;
+}
+
+/** What a run says of itself when it tells its tasks. */
+export interface ToldRun {
+  readonly names?: readonly NamedPart[];
+  /** Two or three words for the whole, chosen by the model. */
+  readonly job?: string;
+  /** What the whole is for. */
+  readonly about?: string;
+}
+
+/** The background tasks that belong together: those of one script, of one plan, or of a swarm beside the chat. */
+export interface LaneGroup {
+  /** `osr-...` for a script, {@link PLAN_JOB} for a plan. */
+  readonly id: string;
+  readonly kind: "workflow" | "plan" | "swarm";
+  readonly name?: string;
+}
+
+/** A message has one plan at the most: its background tasks and its teams belong to it. */
+export const PLAN_JOB = "plan";
+
 export type TeamWatchEvent =
   /** A team is being put together: which way, and the limits that way sets, so the screen never has to know one by itself. */
   | {
@@ -78,13 +108,13 @@ export type TeamWatchEvent =
   /** The work announced as `way` is over: a team that has not begun by now never will, and its limits are nobody's. */
   | { readonly kind: "forming-over"; readonly at: number; readonly way: string }
   /** A run has cut its job into this many tasks; a new cut takes the place of the one before. {@link PLAN_RUN} for a plan. */
-  | {
+  | ({
       readonly kind: "tasks";
       readonly at: number;
       readonly runId: string;
       readonly tasks: number;
       readonly lane?: string;
-    }
+    } & ToldRun)
   /** A background task begins, or begins again. It goes on when the message that started it has ended. */
   | {
       readonly kind: "lane";
@@ -94,6 +124,10 @@ export type TeamWatchEvent =
       readonly task: string;
       /** Who started it: `you` with a command, or Omega for your message. */
       readonly by: "you" | "omega";
+      /** Without it the task stands for itself. */
+      readonly group?: LaneGroup;
+      /** What its agent is called; without it by its task. */
+      readonly name?: string;
     }
   /** The background tasks of a chat make their first request one after the other: now it is the turn of this one. */
   | { readonly kind: "lane-turn"; readonly at: number; readonly id: string }
@@ -330,8 +364,13 @@ export function announceTeam(
 }
 
 /** How many parts the task of a run was cut into, where that is known before all of them have begun. */
-export function tellTasks(watch: TeamWatch | undefined, runId: string, tasks: number): void {
-  tell(watch, { kind: "tasks", at: Date.now(), runId, tasks });
+export function tellTasks(
+  watch: TeamWatch | undefined,
+  runId: string,
+  tasks: number,
+  told: ToldRun = {},
+): void {
+  tell(watch, { kind: "tasks", at: Date.now(), runId, tasks, ...told });
 }
 
 /** The hooks a helper's run is given so that a watcher hears of its steps. */

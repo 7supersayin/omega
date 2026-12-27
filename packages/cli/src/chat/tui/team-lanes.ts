@@ -3,6 +3,8 @@
  * and tokens come from their own runs (`society/member-watch.ts`). Watching only: nothing here starts or stops a task.
  */
 import {
+  type LaneGroup,
+  PLAN_JOB,
   PLAN_RUN,
   type TeamWatch,
   type TeamWatchEvent,
@@ -13,8 +15,20 @@ import type { ChatTaskPlan } from "../task-tree-tool.js";
 
 type Lane = Pick<
   ChatBackgroundTask,
-  "id" | "target" | "task" | "status" | "startedAt" | "result" | "error" | "origin"
+  "id" | "target" | "task" | "status" | "startedAt" | "result" | "error" | "origin" | "scriptLane"
 >;
+
+/** The script or the plan that has started a task; a task that stands for itself has none. */
+function groupOf({
+  origin,
+  scriptLane,
+}: Pick<Lane, "origin" | "scriptLane">): LaneGroup | undefined {
+  // Which script it is, its tasks do not know: only that they are of one.
+  if (scriptLane !== undefined) return { id: scriptLane.runId, kind: "workflow" };
+  if (origin === undefined) return undefined;
+  const { rootTask } = origin;
+  return { id: PLAN_JOB, kind: "plan", ...(rootTask !== undefined ? { name: rootTask } : {}) };
+}
 
 /** Omega's own words around the job of a planned task (`Root task: ... Node look-1: ... Success criteria: ...`) are left out. */
 function jobOf({ task, origin }: Pick<Lane, "task" | "origin">): string {
@@ -49,6 +63,7 @@ export class LaneReports {
   began(task: Lane, by: "you" | "omega"): void {
     this.open.add(task.id);
     const at = Date.parse(task.startedAt);
+    const group = groupOf(task);
     this.say({
       kind: "lane",
       at: Number.isFinite(at) ? at : Date.now(),
@@ -56,6 +71,7 @@ export class LaneReports {
       role: task.target,
       task: jobOf(task),
       by,
+      ...(group !== undefined ? { group } : {}),
     });
   }
 

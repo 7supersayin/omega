@@ -294,7 +294,7 @@ describe("finding the team", () => {
     await vi.waitFor(() => expect(frame()).toMatch(/ · 1 working · (?:2 running|a task of no board)/u), {
       timeout: 5_000,
     });
-    expect(frame()).toMatch(/Researcher +waiting +Begins when it is its turn/u);
+    expect(frame()).toMatch(/Dell XPS +waiting +Begins when it is its turn/u);
     expect(frame()).not.toMatch(/Look at the Dell XPS \d+s/u);
   }, 15_000);
 
@@ -663,7 +663,7 @@ describe("finding the team", () => {
     await vi.waitFor(() => expect(frame()).toContain("Esc back"));
     // One more helper came: the first Esc leads from its page to the list of both.
     stdin.write("\u001b");
-    await vi.waitFor(() => expect(frame()).toMatch(/Helper 2 +working +Check it/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/Agent 2 +working +Check it/u));
     expect(frame()).not.toContain("Read what they");
   });
 });

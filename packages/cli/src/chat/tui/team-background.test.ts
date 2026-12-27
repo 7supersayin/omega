@@ -216,7 +216,7 @@ describe("background tasks on the team board", () => {
     expect(openHelpers(board)).toBe(3);
     expect(rowOf(board)).toMatch(/0 of 6 done, 3 work, 3 to come in the background/u);
     expect(drawn(board)).not.toMatch(/Ended|stopped|no end|not begun/u);
-    expect(drawn(board)).toMatch(/└ Researcher +● working[^\n]*\n[^\n]*waits for its 2 agents/u);
+    expect(drawn(board)).toMatch(/└ five laptops +● working[^\n]*\n[^\n]*waits for its 2 agents/u);
     expect(drawn(board)).toMatch(/├ laptop-1 +● working/u);
     // Another message in between has nothing to do with them.
     says("what is two and two");
@@ -297,12 +297,12 @@ describe("background tasks on the team board", () => {
     const board = boards.running!;
     boards.asking([{ id: "c1", what: "https://example.com/prices", by: laneHelper(one) }]);
     expect(board.omegaAsks).toBeUndefined();
-    expect(rowOf(board)).toMatch(/Agent +Researcher needs you/u);
+    expect(rowOf(board)).toMatch(/Agent +laptops needs you/u);
     expect(rowOf(board)).not.toContain("/team");
     boards.answered("c1", "yes, once");
     boards.asking([]);
-    expect(rowOf(board)).toMatch(/Researcher works in the background .*\/team opens it/u);
-    expect(rowOf(board, 60)).toMatch(/Agent +Researcher works · \d+s +\/team opens it$/u);
+    expect(rowOf(board)).toMatch(/laptops works in the background .*\/team opens it/u);
+    expect(rowOf(board, 56)).toMatch(/Agent +laptops works · \d+s +\/team opens it$/u);
     expect(board.feed.kept.map(({ kind }) => kind)).toEqual([
       "wish",
       "tasks",
@@ -321,7 +321,7 @@ describe("background tasks on the team board", () => {
     boards.asking([{ id: "c1", what: "https://example.com/prices", by: laneHelper(one) }]);
     boards.answered("c1", "yes, once");
     const feed = drawTeam(screenOf(board, { ...BOTH, chosen: "omega" })).rows.map(text);
-    expect(feed.join("\n")).toMatch(/you → Researcher · yes, once/u);
+    expect(feed.join("\n")).toMatch(/you → laptops · yes, once/u);
     for (const [sequence, subtaskId] of ["a", "b"].entries())
       to.onSocietyBoardEvent({
         protocol: "omega-society-tree-event/v0",
