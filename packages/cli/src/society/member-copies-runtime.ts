@@ -28,6 +28,7 @@ import { makeChatApproveTool, requestChatConfirmation } from "../chat/approval-g
 import { enforceDeclinedWrites } from "../chat/declined-write-gate.js";
 import { directoryTrustAutoApprovalGate } from "../chat/directory-trust.js";
 import { askingAsLane } from "../chat/lane-approval-origin.js";
+import { leavingSecretsOut } from "../chat/helper-searches.js";
 import { chatSandboxPolicy } from "../chat/sandbox-policy.js";
 import { createControlPromptSerializer, createWithControlPrompt, withConfirmSignal } from "../chat/terminal-io.js";
 import { createLaneEnvironment } from "../chat/lane-environment.js";
@@ -150,7 +151,7 @@ interface SocietyRunToolRuntimeInput {
 
 /** A sandbox rooted at `root` with the chat's policy and the lane environment that folder has in the run `sessionId`; build tools share the caches of `project`. */
 export function laneSandbox(sessionId: string, root: string, project: string): LocalSandbox {
-  return new LocalSandbox(chatSandboxPolicy(root, { cachesOf: project, laneEnvironment: createLaneEnvironment({ laneId: `${sessionId}/${root}` }).variables }));
+  return leavingSecretsOut(new LocalSandbox(chatSandboxPolicy(root, { cachesOf: project, laneEnvironment: createLaneEnvironment({ laneId: `${sessionId}/${root}` }).variables })), root);
 }
 
 /** The chat's approval gate as line-mode chat has it: it inspects a command in a session sandbox rooted at `root`. */

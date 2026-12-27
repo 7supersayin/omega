@@ -94,7 +94,7 @@ import {
   type TaskTreeNodeArtifactInput,
   type TaskTreeNodeArtifactResult
 } from "./task-tree-node-artifacts.js";
-import { chatSandboxPolicy } from "./sandbox-policy.js"; import { guardCompileCacheFrom } from "./compile-cache-guard.js";
+import { chatSandboxPolicy } from "./sandbox-policy.js"; import { leavingSecretsOut } from "./helper-searches.js"; import { guardCompileCacheFrom } from "./compile-cache-guard.js";
 import { createLaneEnvironment } from "./lane-environment.js"; import { createLaneContainers, QUIT_DOCKER_MS, SWEEP_DOCKER_MS, tellingCommands } from "./lane-compose.js";
 import {
   CHAT_SESSION_METADATA_KEY, persistBackgroundArtifacts,
@@ -2756,7 +2756,7 @@ function createBackgroundApp(input: CreateBackgroundAppInput): CreatedBackground
   const trifectaEgress = trifectaEgressGate(permissionMode ?? (() => "default"), untrustedTurnRead, laneNobodyCanAnswer === undefined ? undefined : input.io);
   const backgroundApp = createOmega({
     providers: [input.provider],
-    sandboxFactory: () => guardCompileCacheFrom(tellingCommands(new LocalSandbox(chatSandboxPolicy(input.sandboxRoot, { laneEnvironment: input.laneEnvironment })), input.onCommand)),
+    sandboxFactory: () => guardCompileCacheFrom(tellingCommands(leavingSecretsOut(new LocalSandbox(chatSandboxPolicy(input.sandboxRoot, { laneEnvironment: input.laneEnvironment })), input.sandboxRoot, () => input.permissionMode?.() === "full-access"), input.onCommand)),
     // A sandbox per run (each retry is a run), disposed when the run ends, so its private temp directory goes when the task settles.
     disposeSandboxAfterRun: true,
     middleware: [homePathMiddleware(input.sub.tools, input.sandboxRoot), untrustedTurnRead.middleware],

@@ -4087,7 +4087,7 @@ function personAnswers(io: ChatCommandIo, isTty: boolean): boolean {
 }
 
 /** The process of a covered command with Omega's changes in it. */
-function changedSpawn(spawn: SandboxRunCommand, line: string, changes: readonly LineChange[], evaluatedByShell: boolean): { readonly command: string; readonly args: readonly string[] } {
+export function changedSpawn(spawn: SandboxRunCommand, line: string, changes: readonly LineChange[], evaluatedByShell: boolean): { readonly command: string; readonly args: readonly string[] } {
   const changed = withReplacedParts(line, changes);
   if (evaluatedByShell) return { command: spawn.command, args: (spawn.args ?? []).map((arg) => (arg === line ? changed : arg)) };
   const plan = planTerminalExecCommand(changed, [], "linux");

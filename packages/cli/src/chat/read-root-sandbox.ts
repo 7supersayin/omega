@@ -396,7 +396,7 @@ export class ReadRootSandbox extends LocalSandbox {
 }
 
 /** The line that `command` runs: what a shell gets, or a program with its words as the gate writes them. */
-function lineOf({ command, args = [] }: Pick<SandboxRunCommand, "command" | "args">): string {
+export function lineOf({ command, args = [] }: Pick<SandboxRunCommand, "command" | "args">): string {
   const isShell = /(?:^|[\\/])(?:ba|z|da|k)?sh(?:\.exe)?$/iu.test(command) && /^-\w*c$/u.test(args.at(-2) ?? "");
   return isShell ? args.at(-1)! : commandApprovalPrefix([command, ...args]);
 }

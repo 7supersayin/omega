@@ -109,7 +109,7 @@ While you are at the chat, a line that only shows something needs no card in any
 
 In a directory that runs reduced, Omega changes two things when it runs them. Git starts none of the project's hooks, file monitor or pager, stays out of repositories inside the project, and leaves files with secrets out of the changes it shows (`git diff`, `git show`, `git log -p`). A search through whole folders leaves them out too and does not follow links.
 
-In the chat and its background commands, a search through folders with `grep` or `rg` can leave them out in a trusted directory too; its result then says so, with the first names and how many more there are. A search that you said yes to on a card, and every search at the level `full-access`, runs as it was written. Omega's own search tools, which need no card, leave the same files out and say so in the same words, unless the search names the file or the folder it lies in. Templates such as `.env.example` and `.env.local.example` are searched.
+In the chat, in its background commands and for its helpers, a search through folders with `grep` or `rg` can leave them out in a trusted directory too; its result then says so, with the first names and how many more there are. A search that you said yes to on a card, and every search at the level `full-access`, runs as it was written. Omega's own search tools, which need no card, leave the same files out and say so in the same words, unless the search names the file or the folder it lies in. Templates such as `.env.example` and `.env.local.example` are searched.
 
 ## Git commands
 
