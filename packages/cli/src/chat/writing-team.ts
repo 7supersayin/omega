@@ -31,6 +31,7 @@ import {
 } from "../society/member-copies.js";
 import type {
   FixedSocietyMemberRunner,
+  FixedSocietyMemberRunnerInput,
   SocietyMemberCopyTools,
   SocietyMemberToolEvent,
 } from "../society/tool-member-runner.js";
@@ -149,10 +150,10 @@ const CHANGES: ReadonlySet<string> = new Set([
 const FOLDER_LIMITS = { maxFiles: 100_000, maxBytes: 1024 ** 3 } as const;
 /** As many paths stand in the answer to the model, and on the card. */
 const PATHS_SHOWN = 400;
-/** Up to so many files stand on the card with their text, and up to so many are one Enter (as in several-new-files.ts). */
+const STOPPED = "it was not begun, or was stopped";
+/** Up to so many new files stand on the card with their text (as in several-new-files.ts). */
 const FILES_WITH_TEXT = 12;
 const LINES_WITH_TEXT = 300;
-const FILES_FOR_AN_ENTER = 6;
 
 interface Part {
   readonly id: string;
@@ -384,6 +385,8 @@ export async function startWritingTeam(
   const byId = new Map(parts.map((part) => [part.id, part]));
   const owners = new Owners(parts.filter(isWriter));
   const again = new Set<string>();
+  /** The parts that are over: why one failed, or undefined when it is done. */
+  const ended = new Map<string, string | undefined>();
   const wish = text(ownField(given, "task"));
   /** What all of them have to know stands once in the call, and each agent reads it. */
   const workOf = (part: Part): string =>
@@ -403,6 +406,42 @@ export async function startWritingTeam(
         }),
       );
 
+  const doItsPart = async (
+    part: Part,
+    runner: FixedSocietyMemberRunner,
+    input: FixedSocietyMemberRunnerInput,
+  ): Promise<string> => {
+    const context = { ...input.context, workDirectory: copies.stagingRoot };
+    const run = (objective: string): Promise<string> => {
+      const work = (): Promise<string> => runner({ ...input, objective, context });
+      return edits === "asked" ? askedAtTheEnd.run(true, work) : work();
+    };
+    if (!isWriter(part)) return run(workOf(part));
+    const files = async (): Promise<readonly string[]> => missingIn(copies.stagingRoot, part.files);
+    const notThereBefore = new Set(await files());
+    const missing = async (): Promise<readonly string[]> =>
+      (await files()).filter((file) => notThereBefore.has(file));
+    let why: string;
+    try {
+      const answer = await run(workOf(part));
+      const lacking = await missing();
+      if (lacking.length === 0) return answer;
+      why = `You ended without writing ${firstOf(lacking)}.`;
+    } catch (error) {
+      if (input.signal?.aborted === true) throw error;
+      why = "Your first try ended with an error.";
+    }
+    again.add(part.id);
+    const answer = await run(
+      `${workOf(part)}\n\n${why} This is the second and last try: write your files now, with your file tools.`,
+    );
+    const lacking = await missing();
+    if (lacking.length > 0) {
+      throw new Error(`the agent did not write ${firstOf(lacking)}, in two tries`);
+    }
+    return answer;
+  };
+
   return {
     input: {
       ...given,
@@ -421,36 +460,19 @@ export async function startWritingTeam(
     inTheCopy: (runner) => async (input) => {
       const part = byId.get(input.subtaskId);
       if (part === undefined) return runner(input);
-      const context = { ...input.context, workDirectory: copies.stagingRoot };
-      const run = (objective: string): Promise<string> => {
-        const work = (): Promise<string> => runner({ ...input, objective, context });
-        return edits === "asked" ? askedAtTheEnd.run(true, work) : work();
-      };
-      if (!isWriter(part)) return run(workOf(part));
-      const files = async (): Promise<readonly string[]> =>
-        missingIn(copies.stagingRoot, part.files);
-      const notThereBefore = new Set(await files());
-      const missing = async (): Promise<readonly string[]> =>
-        (await files()).filter((file) => notThereBefore.has(file));
-      let why: string;
       try {
-        const answer = await run(workOf(part));
-        const lacking = await missing();
-        if (lacking.length === 0) return answer;
-        why = `You ended without writing ${firstOf(lacking)}.`;
+        const answer = await doItsPart(part, runner, input);
+        ended.set(part.id, undefined);
+        return answer;
       } catch (error) {
-        if (input.signal?.aborted === true) throw error;
-        why = "Your first try ended with an error.";
+        ended.set(
+          part.id,
+          input.signal?.aborted === true
+            ? STOPPED
+            : (error instanceof Error ? error.message : String(error)).slice(0, 300),
+        );
+        throw error;
       }
-      again.add(part.id);
-      const answer = await run(
-        `${workOf(part)}\n\n${why} This is the second and last try: write your files now, with your file tools.`,
-      );
-      const lacking = await missing();
-      if (lacking.length > 0) {
-        throw new Error(`the agent did not write ${firstOf(lacking)}, in two tries`);
-      }
-      return answer;
     },
     tells: ({ result, ...event }) => {
       if (result.ok !== true || !CHANGES.has(result.name)) return true;
@@ -490,7 +512,10 @@ export async function startWritingTeam(
         writing.say?.(`Your folder is as it was. The files of the agents are kept in ${place}.`);
       }
       const notIn = societyMemberCopiesNotApplied(outcome);
-      const undone = partsNotDone(parts, answer);
+      const undone = parts.flatMap(({ id }) => {
+        const why = ended.has(id) ? ended.get(id) : STOPPED;
+        return why === undefined ? [] : [{ part: id, why }];
+      });
       const undoneIds = new Set(undone.map(({ part }) => part));
       const madeFiles = new Owners([
         { id: "", goal: "", role: "", files: [...added, ...changed, ...removed].map(bareName) },
@@ -562,30 +587,6 @@ function whatNext(at: {
     ...(at.undone > 0 ? ["Do the parts in `notDone` yourself, or name them to the person."] : []),
     "Say numbers only as they stand here.",
   ].join(" ");
-}
-
-/** The parts that failed, and those that never ran. */
-function partsNotDone(
-  parts: readonly Part[],
-  answer: JsonValue,
-): { readonly part: string; readonly why: string }[] {
-  const said =
-    answer !== null && typeof answer === "object"
-      ? ownField(answer, "completedMemberResults")
-      : undefined;
-  const members = new Map(
-    list(said).flatMap((member): [string, object][] =>
-      member !== null && typeof member === "object"
-        ? [[text(ownField(member, "subtaskId")), member]]
-        : [],
-    ),
-  );
-  return parts.flatMap(({ id }) => {
-    const member = members.get(id);
-    if (member === undefined) return [{ part: id, why: "it was not begun, or was stopped" }];
-    if (ownField(member, "status") !== "failed") return [];
-    return [{ part: id, why: text(ownField(member, "error")).slice(0, 300) }];
-  });
 }
 
 /**
@@ -736,41 +737,39 @@ function cardForAllFiles(
     files.every(({ is }) => is !== undefined) &&
     files.reduce((sum, { is }) => sum + countLines(is ?? ""), 0) <= LINES_WITH_TEXT &&
     textTooLongToShow("", undefined, files.map(({ is }) => is).join("\n")) === undefined;
+  /** A file that was there before, and one that programs or Omega load by themselves, stands on the card with its text, however many there are. */
+  const isShownWhole = ({ name, was, is }: (typeof files)[number]): boolean =>
+    is !== undefined &&
+    textTooLongToShow("", undefined, is) === undefined &&
+    (isShort ||
+      was !== undefined ||
+      bareName(name) !== name ||
+      isReadBeforeYes(path.join(copies.stagingRoot, name)));
+  const whole = files.filter(isShownWhole);
   const names = [
-    ...files.map(
-      ({ name, was, is }) =>
-        `+${name} (${was === undefined ? "new" : "changed"}${is === undefined ? "" : `, ${count(countLines(is), "line")}`})`,
-    ),
+    ...files
+      .filter((file) => !whole.includes(file))
+      .map(
+        ({ name, is }) =>
+          `+${name} (${added.includes(name) ? "new" : "changed"}${is === undefined ? "" : `, ${count(countLines(is), "line")}`})`,
+      ),
     ...removed.map((name) => `-${name} (deleted)`),
   ];
   const lacking = [...blocked, ...leftOut].map((one) => safeName(one.path));
   const detail = [
-    ...(isShort
-      ? [
-          ...files.map(
-            ({ name, was, is }) =>
-              `@@ ${name} · ${was === undefined ? "new" : "changed"} @@\n${withoutHead(writeApprovalPreviewWithCount(name, was, is ?? "", Number.POSITIVE_INFINITY).text)}`,
-          ),
-          ...removed.map((name) => `@@ ${name} · deleted @@`),
-        ]
-      : [
-          ...names.slice(0, PATHS_SHOWN),
-          ...(names.length > PATHS_SHOWN ? [` and ${names.length - PATHS_SHOWN} more`] : []),
-          ` To read them first: ${path.relative(copies.workspaceRoot, copies.stagingRoot)}`,
-        ]),
+    ...whole.map(
+      ({ name, was, is }) =>
+        `@@ ${name} · ${added.includes(name) ? "new" : "changed"} @@\n${withoutHead(writeApprovalPreviewWithCount(name, was, is ?? "", Number.POSITIVE_INFINITY).text)}`,
+    ),
+    ...names.slice(0, PATHS_SHOWN),
+    ...(names.length > PATHS_SHOWN ? [` and ${names.length - PATHS_SHOWN} more`] : []),
+    ...(names.length > removed.length
+      ? [` To read them first: ${path.relative(copies.workspaceRoot, copies.stagingRoot)}`]
+      : []),
     ...(lacking.length > 0
       ? [` Not among them, because they cannot be brought in: ${firstOf(lacking)}`]
       : []),
   ].join("\n");
-  // The mark stands on the yes for a few plain files. A long list, a deletion, and a file that programs or Omega load by themselves is looked at first.
-  const marksYes =
-    isShort &&
-    total <= FILES_FOR_AN_ENTER &&
-    removed.length === 0 &&
-    files.every(
-      ({ name }) =>
-        bareName(name) === name && !isReadBeforeYes(path.join(copies.stagingRoot, name)),
-    );
   return {
     command: title,
     risk: "high",
@@ -779,13 +778,13 @@ function cardForAllFiles(
     tool: "the files of the agents",
     detail,
     grants: [],
-    workspaceContained: marksYes,
+    // The mark never stands on the yes: other agents wrote these files, and may have read the web for them.
+    workspaceContained: false,
     yes: {
       title,
       about: "files",
       once: total === 1 ? "yes" : `yes, all ${total.toLocaleString("en-US")}`,
       files: isShort ? files.map(({ name, is }) => ({ name, lines: countLines(is ?? "") })) : [],
-      ...(marksYes ? { marksYes: true as const } : {}),
     },
   };
 }

@@ -388,12 +388,12 @@ it("does not overwrite what the person changes while the agents work", async () 
   });
 });
 
-it("shows a few files with their text and marks the yes, and lists many", async () => {
+it("shows a few files with their text, lists many, and shows what matters whole in any list", async () => {
   const few = chat();
   await few.call(names(2).map((name) => writer(name)));
   expect(few.cards[0]).toMatchObject({
+    workspaceContained: false,
     yes: {
-      marksYes: true,
       files: [
         { name: "src/part1.js", lines: 1 },
         { name: "src/part2.js", lines: 1 },
@@ -401,16 +401,53 @@ it("shows a few files with their text and marks the yes, and lists many", async 
     },
   });
   expect(few.cards[0]!.detail).toContain("@@ src/part1.js · new @@\n+// src/part1.js");
-  const many = chat();
-  await many.call(names(14).map((name) => writer(`x${name}`)));
-  expect(many.cards[0]!.detail!.split("\n")).toHaveLength(15);
-  expect(many.cards[0]!.yes?.marksYes).toBeUndefined();
-  // Programs start this one by themselves: it is looked at first.
-  const alone = chat({
-    steps: (part) => [write(part === "a" ? "package.json" : "src/b.js", "{}\n")],
+  // Programs start package.json by themselves, and main.js was there before.
+  const many = chat({
+    steps: (part) => [
+      write(
+        part === "x1" ? "package.json" : part === "x2" ? "src/main.js" : `src/${part}.js`,
+        `// of ${part}\n`,
+      ),
+    ],
   });
-  await alone.call([writer("a", { scope: ["package.json"] }), writer("b")]);
-  expect(alone.cards[0]!.yes?.marksYes).toBeUndefined();
+  await many.call([
+    writer("x1", { scope: ["package.json"] }),
+    writer("x2", { scope: ["src/main.js"], role: "fix" }),
+    ...names(14).map((name) => writer(`x${name}`)),
+  ]);
+  const card = many.cards[0]!;
+  expect(card.detail).toContain("@@ package.json · new @@\n+// of x1");
+  expect(card.detail).toMatch(
+    /@@ src\/main\.js · changed @@\n[\s\S]*-export const start = 1;[\s\S]*\+\/\/ of x2/u,
+  );
+  expect(
+    card.detail!.split("\n").filter((line) => /^\+src\/xpart\d+\.js \(new, 1 line\)$/u.test(line)),
+  ).toHaveLength(14);
+  // No Enter alone says yes to files that other agents wrote.
+  for (const { yes } of [few.cards[0]!, card]) expect(yes?.marksYes).toBeUndefined();
+});
+
+it("counts every part of a large team as done", async () => {
+  const { call } = chat({ level: "full-access" });
+  const answer = await call(names(60).map((name) => writer(name)));
+  expect(answer).toMatchObject({
+    ok: true,
+    files: { inTheFolder: 60 },
+    parts: { asked: 60, done: 60 },
+  });
+}, 60_000);
+
+it("looks at every path that a changing tool of the chat takes", () => {
+  const model = functionModel({ id: "none", respond: () => "" });
+  for (const tool of chatTools(model).filter(({ name }) =>
+    /^(?:file_write|edit_file|file_delete|file_move)$/u.test(name),
+  )) {
+    const fields = Object.keys((tool.inputSchema["properties"] ?? {}) as object);
+    expect(
+      fields.filter((name) => /path|file|from|to$|dest|target/iu.test(name)).sort(),
+      tool.name,
+    ).toEqual(tool.name === "file_move" ? ["from", "to"] : ["path"]);
+  }
 });
 
 it("lets parts that name no path read as before, and says that no file came of them", async () => {
