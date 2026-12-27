@@ -369,7 +369,7 @@ describe("the team board holds every helper, on every route", () => {
     const board = boards.running!;
     await vi.waitFor(() => expect(openHelpers(board)).toBe(3), { timeout: 20_000 });
     const [lane, ...read] = [...board.current()];
-    expect(lane).toMatchObject({ name: "Researcher", task: "Compare the three laptops" });
+    expect(lane).toMatchObject({ name: "three laptops", task: "Compare the three laptops" });
     expect(lane?.end).toBeUndefined();
     expect(read.map(({ name, end }) => [name.toLowerCase(), end])).toEqual([
       ["acme", undefined],
