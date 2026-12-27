@@ -106,6 +106,8 @@ export function TeamBoardScreen({
 
   // The rows below the message box and the page change in the same picture.
   useEffect(() => view.jobs?.watch?.(draw), [view.jobs]);
+  // Local board updates (quiet agent ticks, write acks) redraw this screen without re-rendering ChatApp.
+  useEffect(() => view.subscribe?.(draw), [view]);
 
   /** The page as it was drawn last, and what it was drawn from. */
   const last = useRef<{
@@ -201,13 +203,20 @@ export function TeamBoardScreen({
     (ch, key, pasted) => {
       const mouse = parseMouseEvent(ch);
       if (mouse !== undefined) {
-        take(
-          mouse.kind === "click"
-            ? mouse.button === "left"
-              ? click({ row: mouse.row - top, col: mouse.col })
-              : { view: view.current }
-            : wheel(mouse.kind === "wheel-up" ? -1 : 1),
-        );
+        if (mouse.kind === "click") {
+          const row = mouse.row - top;
+          if (
+            mouse.button !== "left" ||
+            row < 1 ||
+            row > high ||
+            mouse.col < 1 ||
+            mouse.col > columns
+          )
+            return undefined;
+          take(click({ row, col: mouse.col }));
+        } else {
+          take(wheel(mouse.kind === "wheel-up" ? -1 : 1));
+        }
         return undefined;
       }
       if (readSpent.current && !key.escape) return "drop";

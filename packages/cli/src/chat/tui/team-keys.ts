@@ -143,8 +143,8 @@ function back(screen: TeamScreen, close: boolean): TeamPress {
       const { message: _message, top: _top, ...list } = rest;
       return { view: toHalf(list, "team") };
     }
-    if (view.search !== "" || view.filter !== undefined)
-      return { view: { ...rest, search: "", filter: undefined } };
+    if (view.search !== "" || view.filter !== undefined || view.sort !== TEAM_SORTS[0])
+      return { view: { ...rest, search: "", filter: undefined, sort: TEAM_SORTS[0] } };
   }
   return {
     view: { ...rest, ...(reader !== undefined ? { reader } : {}), ...closedView(view) },

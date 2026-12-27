@@ -219,6 +219,39 @@ describe("a page in the place of the chat", () => {
     expect(frame()).toMatch(/You +look at q and x too/u);
   });
 
+  it("restores unsent words into the input box when `Write to it` does not reach the agent", async () => {
+    const steer = vi.fn(async () => ({ status: "failed" }));
+    const none = () => true;
+    const control = { pause: none, resume: none, stop: none, hold: none, release: none, steer };
+    const { team, swarm, frame, stdin, reach } = chat({ control });
+    reach(true);
+    swarm("one", ["tax", "mail"]);
+    team().openBoard();
+    await opened(frame);
+    stdin.write("\r");
+    await vi.waitFor(() => expect(frame()).toContain("❯ Write to it"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(frame()).toMatch(/To (?:Tax|Mail): /u));
+    for (const letter of "keep my draft") stdin.write(letter);
+    await vi.waitFor(() => expect(frame()).toContain("keep my draft"));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(frame()).toContain("Your words did not reach"));
+    // Unsent words are restored into the agent's write prompt instead of being lost.
+    expect(frame()).toMatch(/To (?:Tax|Mail): keep my draft/u);
+  });
+
+  it("ignores out-of-bounds mouse clicks cleanly without crashing or changing page", async () => {
+    const { team, swarm, frame, stdin } = chat();
+    swarm("one", ["tax", "mail"]);
+    team().openBoard();
+    await opened(frame);
+    const before = frame();
+    // SGR mouse press far beyond 100x32 viewport (e.g. stale coords after resize).
+    stdin.write("\x1b[<0;250;90M");
+    await rest(40);
+    expect(frame()).toBe(before);
+  });
+
   it("everything that runs stands on one page, and a stop beside the chat ends only its own tasks", async () => {
     const { team, frame, stdin, calls } = chat();
     for (const [id, task] of [

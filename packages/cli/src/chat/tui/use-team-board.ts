@@ -110,6 +110,8 @@ const NO_COMMANDS: readonly TrayEntry[] = [];
 export interface TeamPlace {
   current: TeamView;
   readonly jobs: PageJobs;
+  /** Local redraw subscription for TeamBoardScreen so quiet 1 Hz updates need not re-render ChatApp. */
+  subscribe?: (draw: () => void) => () => void;
 }
 
 /** Steps, words and numbers that are no news change together, this far apart. */
@@ -172,7 +174,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
   const [open, setOpen] = useState(false);
   const shown = useRef<TeamBoardModel | undefined>(undefined);
   const views = useRef(new WeakMap<TeamBoardModel, TeamView>());
-  const [view] = useState(() => ({ current: FIRST_VIEW }) as { current: TeamView; jobs: PageJobs });
+  const [view] = useState(() => ({ current: FIRST_VIEW }) as TeamPlace & { jobs: PageJobs });
   /** The board went away for a question in the chat and comes back after it. */
   const comesBack = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -189,14 +191,23 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
       }),
       latest.current.place,
     );
+    const boardListeners = new Set<() => void>();
+    view.subscribe = (listener: () => void): (() => void) => {
+      boardListeners.add(listener);
+      return () => {
+        boardListeners.delete(listener);
+      };
+    };
     let drawnAt = 0;
     let dueAt = 0;
+    let pendingNeedsChat = false;
     /**
      * Many events come at once. Who needs you, a failure and the end of a team are drawn within an eighth of a second, all other steps and
-     * numbers together once a second: the whole chat is drawn with them.
+     * numbers together once a second. While the board is open, quiet updates redraw TeamBoardScreen locally without re-rendering ChatApp.
      */
     const redraw = (isQuiet = false): void => {
       heard.current();
+      if (!isOpen || !isQuiet || boardListeners.size === 0) pendingNeedsChat = true;
       const now = Date.now();
       const at = Math.max(now + SOCIETY_TREE_THROTTLE_MS, isQuiet ? drawnAt + QUIET_DRAW_MS : 0);
       if (timer.current !== undefined) {
@@ -207,7 +218,10 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
       timer.current = setTimeout(() => {
         timer.current = undefined;
         drawnAt = Date.now();
-        bump();
+        const shouldBumpChat = pendingNeedsChat;
+        pendingNeedsChat = false;
+        for (const listener of boardListeners) listener();
+        if (shouldBumpChat) bump();
       }, at - now);
     };
     /** The pages are not a part of the start of the chat: they are there before somebody can open one. */
@@ -574,6 +588,10 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
             const { taskId } = effect.helper;
             if (control === undefined || taskId === undefined) return;
             if (effect.kind === "write") {
+              const restoreOnMiss = (): Partial<TeamView> =>
+                effect.helper.end === undefined && view.current.input === undefined
+                  ? { input: { mode: "write", text: effect.text, to: effect.helper.id } }
+                  : {};
               void Promise.resolve(control.steer(taskId, effect.text)).then(
                 (outcome) => {
                   const delivered =
@@ -583,6 +601,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
                   if (delivered) boards.said(effect.helper, effect.text);
                   view.current = {
                     ...view.current,
+                    ...(delivered ? {} : restoreOnMiss()),
                     notice: delivered
                       ? `${effect.helper.name} has read this`
                       : `Your words did not reach ${effect.helper.name}.`,
@@ -592,6 +611,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
                 () => {
                   view.current = {
                     ...view.current,
+                    ...restoreOnMiss(),
                     notice: `Your words did not reach ${effect.helper.name}.`,
                   };
                   redraw();
