@@ -39,9 +39,9 @@ import {
   type ToolDefinition,
   type ToolExecutionContext,
 } from "@omega/core";
-import { isPatientLocalProvider } from "../connect/local-server-patience.js";
+import { MANY_AGENTS_IN_WORDS, MOST_WHO_ASK_EACH_OTHER } from "./named-parts.js";
 import { atOnceSetOrFew, howManyAtOnce } from "../society/how-many-at-once.js";
-import { answersByPart, askedAtOnce, cannotWriteYet, MANY_AGENTS_IN_WORDS, MOST_WHO_ASK_EACH_OTHER, schemaOfParts, whatItIsFor, withoutGoodLists, withWholeParts } from "./named-parts.js";
+import { answersByPart, askedAtOnce, cannotWriteYet, schemaOfParts, whatItIsFor, withoutGoodLists, withWholeParts } from "./named-parts.js";
 import type { SocietyEvent, SocietyTree } from "../society/contract.js";
 import { isConversationalTurn } from "../society/engagement-gate.js";
 import { createSocietyTreeFold } from "../society/fold-tree.js";
@@ -215,7 +215,7 @@ export function createDelegateSocietyWiring(): ChatDelegateSocietyWiring {
   let teamWatchSink: TeamWatch | undefined;
   let signal: (() => AbortSignal | undefined) | undefined;
   let taskTreeHooks: (() => SocietyLaneTreeHooks | undefined) | undefined;
-  let moneyLimit: (() => boolean) | undefined;
+  let moneyLimit: (() => boolean) | undefined, modelPlace: (() => boolean) | undefined;
   return {
     attachMemberBinding(next) { binding = next; },
     attachSocietyTreeSink(next, due) { treeSink = next; treeDue = due; },
@@ -225,7 +225,7 @@ export function createDelegateSocietyWiring(): ChatDelegateSocietyWiring {
     attachSignal(next) { signal = next; },
     attachTaskTreeHooks(next) { taskTreeHooks = next; },
     attachMoneyLimit(next) { moneyLimit = next; },
-    hasMoneyLimit: () => moneyLimit?.() === true,
+    hasMoneyLimit: () => moneyLimit?.() === true, attachModelPlace(next) { modelPlace = next; }, isOnThisComputer: () => modelPlace?.() === true,
     memberBinding: () => (typeof binding === "function" ? binding() : binding),
     societyTreeSink: () => treeSink,
     societyTreeDue: () => treeDue,
@@ -467,7 +467,7 @@ export function createCooperativeDelegateSocietyTool(
       }
       const width = widthForParts(
         parts,
-        wiring?.hasMoneyLimit() === true || spendBudgetLedgerForProvider(options.provider) !== undefined, process.env, askedAtOnce(given), isPatientLocalProvider(options.provider),
+        wiring?.hasMoneyLimit() === true || spendBudgetLedgerForProvider(options.provider) !== undefined, process.env, askedAtOnce(given), wiring?.isOnThisComputer?.() === true,
       );
       const termination = timeForParts(options.termination, Math.max(Math.ceil(parts / width), longestWait(input)));
       const helperLimitMs = termination?.perSubtaskMs, teamLimitMs = termination?.maxWallClockMs;
@@ -530,7 +530,7 @@ export function createCooperativeDelegateSocietyTool(
           : {}),
       });
       // A member of this society that may nest (the binding's `nestingDepth`) starts its own delegation one level down.
-      const ran = await delegationLevel.run(level + 1, async () => nestedDelegationRun(binding, level, width, () => withSocietyModelRetry(() => firstCallGoesAhead(() => engineTool.execute(input, context))))).finally(teamOver);
+      const ran = await delegationLevel.run(level + 1, async () => nestedDelegationRun(binding, level, width, () => withSocietyModelRetry(() => (parts > MOST_WHO_ASK_EACH_OTHER ? firstCallGoesAhead(() => engineTool.execute(input, context)) : engineTool.execute(input, context))))).finally(teamOver);
       const result = named(ran, input, answers); bridge?.finish(result);
       return fitTeamResult(result, roomForTeamAnswer(options.provider), async (whole) => savedAnswer(context, whole));
     },
@@ -586,6 +586,13 @@ function partsTeller(watch: TeamWatch | undefined, input: unknown): (runId: stri
     tellTasks(watch, runId, tasks);
     tasks = 0;
   };
+}
+
+/** Where the model runs, merged into the `ChatDelegateSocietyWiring` declared above (declared here so the cited lines keep their numbers). */
+export interface ChatDelegateSocietyWiring {
+  /** Whether the model of this chat runs on this computer, read for each call: `/model` changes it. */
+  attachModelPlace(isOnThisComputer: () => boolean): void;
+  isOnThisComputer(): boolean;
 }
 
 /** The result with every answer under the name of its part, when each answer is the one of a part named in the call. */

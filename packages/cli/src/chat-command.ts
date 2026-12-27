@@ -1094,7 +1094,7 @@ async function runChatCommand(
   let sharedSocietyBrain: SocietyBrain | undefined;
   let activeElasticSessionId: string | undefined;
   let elasticVerifyNode: ReturnType<typeof createExecutionVerifier> | undefined;
-  const memberToolBridge = createChatCommandMemberToolBridge(); memberToolBridge.delegateSociety.attachMoneyLimit(() => hardBudget.budgetUsd !== undefined);
+  const memberToolBridge = createChatCommandMemberToolBridge(); memberToolBridge.delegateSociety.attachMoneyLimit(() => hardBudget.budgetUsd !== undefined); memberToolBridge.delegateSociety.attachModelPlace(() => isPatientLocalProvider(lineInnerProvider));
   const getSubagents = () => chatSubagentsFor(workspaceRoot, { env: io.env ?? process.env });
   const autonomyTools = createChatAutonomyTools({
     provider: reasoningProvider, workspaceRoot, hasMoneyLimit: memberToolBridge.delegateSociety.hasMoneyLimit,
@@ -4410,7 +4410,7 @@ function withEarlierAttemptUsage(output: RunOutput, earlier: readonly RunOutput[
 }
 import { GO_ON, notFinished } from "./chat/last-answer.js"; import { HostRejectedAnswerError } from "./chat/tui/turn-failure-disposition.js";
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { isInsideSociety, societyCallProvider } from "./society/society-model-retry.js"; import { withProviderPace } from "./society/provider-pace.js";
+import { isInsideSociety, societyCallProvider } from "./society/society-model-retry.js"; import { withProviderPace } from "./society/provider-pace.js"; import { isPatientLocalProvider } from "./connect/local-server-patience.js";
 import { createTurnResends, sendOnceAfterText, withLineModelRetry, withResendLimit } from "./chat/chat-model-retry.js";
 import { isAnswerCutError } from "./chat/cut-answer.js";
 

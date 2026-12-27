@@ -8,6 +8,7 @@ import {
 import {
   answersByPart,
   askedAtOnce,
+  atOnceOfCall,
   whatItIsFor,
   withoutGoodLists,
   withWholeParts,
@@ -53,6 +54,21 @@ it("fills in what a short part leaves out, and leaves a whole part as it is", ()
   expect(askedAtOnce({ atOnce: 200 })).toBe(200);
   for (const no of [undefined, 0, "200", Number.NaN])
     expect(askedAtOnce({ atOnce: no })).toBeUndefined();
+});
+
+it("says of a call how many of its agents will work at the same time", () => {
+  const children = Array.from({ length: 200 }, (_, i) => ({ goal: `Look at ${i}` }));
+  expect(atOnceOfCall({ children })).toEqual({ atOnce: 32, why: "usual" });
+  expect(atOnceOfCall({ children, atOnce: 200 })).toEqual({ atOnce: 200, why: "all" });
+  expect(atOnceOfCall({ children, atOnce: 200 }, { hasMoneyLimit: true })).toEqual({
+    atOnce: 4,
+    why: "money",
+  });
+  expect(atOnceOfCall({ children }, { isOnThisComputer: true })).toEqual({
+    atOnce: 4,
+    why: "computer",
+  });
+  expect(atOnceOfCall({ roles: ["a", "b"] })).toEqual({ atOnce: 2, why: "all" });
 });
 
 it("takes a goal in words into the part instead of sending the whole plan back", () => {

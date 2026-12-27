@@ -2,7 +2,8 @@
  * The helpers of a team are told the same for more than ten thousand words: what Omega is, and what each tool does. A
  * provider keeps that for the next request, at a tenth of the price or less, but only once the first answer has begun. Two
  * hundred requests in the same second all pay for it in full, and some providers take double for keeping it. So the first
- * request of a team goes ahead, and the others follow when its answer begins. They get ready meanwhile.
+ * request of a team goes ahead, and the others follow when its answer begins. They get ready meanwhile. Not in a small team
+ * whose helpers can ask each other: each of them is told other names, so nothing is the same.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 

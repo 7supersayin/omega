@@ -10,7 +10,12 @@ import {
   type ToolDefinition,
 } from "@omega/core";
 import { ownField } from "../own-fields.js";
-import { USUAL_AT_ONCE } from "../society/how-many-at-once.js";
+import {
+  howManyAtOnce,
+  USUAL_AT_ONCE,
+  type AtOnce,
+  type TeamToSeat,
+} from "../society/how-many-at-once.js";
 import { omegaWrote } from "./request-lines.js";
 
 /**
@@ -97,6 +102,16 @@ export function schemaOfParts(
 export function askedAtOnce(input: unknown): number | undefined {
   const asked = isObject(input) ? ownField(input, "atOnce") : undefined;
   return typeof asked === "number" && Number.isFinite(asked) && asked >= 1 ? asked : undefined;
+}
+
+/** How many agents of this call will work at the same time, and why that many: for a question before they start. */
+export function atOnceOfCall(
+  call: unknown,
+  chat: Pick<TeamToSeat, "hasMoneyLimit" | "isOnThisComputer"> = {},
+): AtOnce {
+  const lists = ["children", "roles"].map((name) => (isObject(call) ? ownField(call, name) : []));
+  const parts = Math.max(...lists.map((list) => (Array.isArray(list) ? list.length : 0)));
+  return howManyAtOnce({ ...chat, parts, asked: askedAtOnce(call) });
 }
 
 /** A word that asks for no check: there is nothing to look for in the answer. */

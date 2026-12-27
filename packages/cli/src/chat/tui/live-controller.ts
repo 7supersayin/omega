@@ -5046,7 +5046,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           h.onSocietyBoardEvent?.(event as unknown as SocietyBoardEvent); // also after Esc and after the message: the board knows whose it is
         };
         delegateSocietyWiring.attachSocietyStreamSink(emitToolSocietyStreamEvent);
-        delegateSocietyWiring.attachMemberToolResultSink((event) => emitSocietyMemberToolResult(h, event)); delegateSocietyWiring.attachMoneyLimit(() => tuiHardBudget?.budgetUsd !== undefined);
+        delegateSocietyWiring.attachMemberToolResultSink((event) => emitSocietyMemberToolResult(h, event)); delegateSocietyWiring.attachMoneyLimit(() => tuiHardBudget?.budgetUsd !== undefined); delegateSocietyWiring.attachModelPlace(() => isPatientLocalProvider(liveInnerProvider));
         const watchTeam: TeamWatch = (event) => h.onTeamWatch?.(event);
         delegateSocietyWiring.attachTeamWatchSink(watchTeam);
         // Esc/Ctrl-C on the foreground turn must abort a delegated society run too (all member lanes),

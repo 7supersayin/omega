@@ -17,6 +17,7 @@ import {
 } from "@omega/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { chatCommand } from "../../chat-command.js";
+import { withLocalServerPatience } from "../../connect/local-server-patience.js";
 import { recordDirectoryTrustDecision } from "../directory-trust.js";
 import { createLiveTuiController } from "./live-controller.js";
 import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "./types.js";
@@ -129,7 +130,11 @@ const folder = (): string => {
 };
 
 /** A full-screen chat; `say` sends a message and waits until its answer is there. */
-async function screen(provider: ModelProvider, args: readonly string[] = []) {
+async function screen(
+  provider: ModelProvider,
+  args: readonly string[] = [],
+  answer: "once" | "deny" = "once",
+) {
   const [workspace, home] = [folder(), folder()];
   vi.stubEnv("OMEGA_HOME", home);
   vi.stubEnv("OMEGA_BRAIN_DIR", path.join(home, "brain"));
@@ -159,7 +164,7 @@ async function screen(provider: ModelProvider, args: readonly string[] = []) {
     },
     onApproval: (request) => {
       asked.push(request.command);
-      void controller.resolveApproval(request.id, "once");
+      void controller.resolveApproval(request.id, answer);
     },
     onModelOptions: () => {},
     onSocietyTree: () => {},
@@ -195,6 +200,77 @@ describe("helpers at the same time in the full-screen chat", () => {
     await chat.say(`${ASK}. use 200 agents`);
     expect(provider.helpers).toBe(12);
     expect(chat.asked.filter((question) => /plan|task tree/iu.test(question))).toEqual([]);
+  }, 120_000);
+
+  it("asks a model on this computer for four answers at a time", async () => {
+    const provider = new Counting(() => files(12));
+    const local = withLocalServerPatience(provider, { baseUrl: "http://127.0.0.1:11434/v1" });
+    await (await screen(local)).say(ASK);
+    expect([provider.helpers, provider.most]).toEqual([12, 4]);
+  }, 120_000);
+
+  it("starts no plan that nobody said yes to, however often the model asks for one", async () => {
+    const wish = `${ASK}. use 200 agents`;
+    const calls: JsonObject[] = [
+      { task: "Look at the files", route: "elastic", maxMembers: 200 },
+      // Not the words of the person, and no number: only their message says that many are wanted.
+      { task: "Inspect the sources" },
+      { task: "Look at the files", route: "elastic", maxMembers: 300 },
+    ];
+    const run = async (from: number) => {
+      const results: string[] = [];
+      const others: string[] = [];
+      const provider: ModelProvider = {
+        id: MODEL,
+        supports: ["text"],
+        async generate(request: ModelRequest): Promise<ModelResponse> {
+          const usage = { inputTokens: 100, outputTokens: 10, totalTokens: 110 };
+          if (request.agent.id !== "omega-chat") {
+            others.push(String(request.agent.id));
+            return { content: "VERDICT: CORRECT", usage };
+          }
+          const begin = request.messages
+            .map((one) => JSON.stringify(one.content).includes(ASK))
+            .lastIndexOf(true);
+          const heard = request.messages.slice(begin).filter((one) => one.role === "tool");
+          results.splice(0, results.length, ...heard.map((one) => JSON.stringify(one.content)));
+          const call = begin < 0 ? undefined : calls.slice(from)[heard.length];
+          return call === undefined
+            ? { content: "I stop here.", usage }
+            : {
+                content: "",
+                toolCalls: [{ id: `plan-${heard.length}`, name: "run_task_tree", arguments: call }],
+                usage,
+              };
+        },
+        async *stream(request): AsyncIterable<ModelStreamEvent> {
+          const response = await this.generate(request);
+          for (const toolCall of response.toolCalls ?? [])
+            yield { kind: "model.stream.tool_call", toolCall };
+          if (response.content !== "")
+            yield { kind: "model.stream.delta", content: String(response.content) };
+          yield { kind: "model.stream.completed", response };
+        },
+      };
+      const chat = await screen(provider, [], "deny");
+      await chat.say(wish);
+      return {
+        results,
+        asked: chat.asked,
+        planned: others.filter((id) =>
+          /plan|elastic|society|background|researcher|coder/u.test(id),
+        ),
+      };
+    };
+    const all = await run(0);
+    // The first is handed back unasked. Whatever is not handed back is asked about, and here the answer is no.
+    expect(all.results[0]).toContain("Nothing was started");
+    expect(all.planned).toEqual([]);
+    expect(all.asked.length).toBe(
+      all.results.filter((one) => !one.includes("Nothing was started")).length,
+    );
+    const plain = await run(1);
+    expect(plain.planned).toEqual([]);
   }, 120_000);
 
   it("goes on more slowly when the provider refuses, and every part is done", async () => {
