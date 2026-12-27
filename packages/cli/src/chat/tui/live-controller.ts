@@ -5048,7 +5048,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         delegateSocietyWiring.attachSocietyStreamSink(emitToolSocietyStreamEvent);
         delegateSocietyWiring.attachMemberToolResultSink((event) => emitSocietyMemberToolResult(h, event)); delegateSocietyWiring.attachMoneyLimit(() => tuiHardBudget !== undefined);
         const watchTeam: TeamWatch = (event) => h.onTeamWatch?.(event);
-        delegateSocietyWiring.attachTeamWatchSink(watchTeam);
+        delegateSocietyWiring.attachTeamWatchSink(watchTeam); const swarmsInLine = new SwarmsInLine(watchTeam);
         // Esc/Ctrl-C on the foreground turn must abort a delegated society run too (all member lanes),
         // not just detach the UI. Gated on modelTurnActive: `abort` outlives its turn, so an idle or
         // background-lane delegate call must never inherit a stale (possibly already-aborted) signal.
@@ -7960,7 +7960,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
               }
             },
             onToolPlan: (calls: readonly ToolCall[], context: { readonly turn: number }) => {
-              if (!signal.aborted && ownerId === turnEpoch) {
+              if (!signal.aborted && ownerId === turnEpoch) { swarmsInLine.planned(calls);
                 if (activeCandidateResolutionSubmissionObservation !== undefined) {
                   // The terminal pass has a one-tool allowlist. Count every attempted call so an
                   // unknown/denied call followed by a valid submission cannot regain authority.
@@ -8108,7 +8108,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             },
             onToolExecutionStarted: async (call) => {
               const left = stopsOver((one) => one.signal?.aborted === true); if (left !== undefined) await left; /* a stopped command cannot put an old file back over new work */ if (signal.aborted) return;
-              const id = call.id ?? call.name;
+              const id = call.id ?? call.name; swarmsInLine.over(id, true);
               const preview = previewToolArgs(call.name, call.arguments);
               registerOutstandingForegroundToolCall(call, id, preview);
               const outstanding = outstandingForegroundToolCalls.get(id);
@@ -8192,7 +8192,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
               if (runtimeRunIndex !== undefined) {
                 releaseRuntimeObservation!.recordCompletedTool(runtimeRunIndex, result);
               }
-              if (signal.aborted) { return; }
+              if (signal.aborted) { return; } swarmsInLine.over(result.id, false);
               if (result.name === LOAD_SKILL_TOOL_NAME) {
                 turnLoadedSkillChars += typeof result.content === "string" ? result.content.length : JSON.stringify(result.content).length;
                 // The next model call will carry this tool result, so capture it before that call
@@ -15441,3 +15441,4 @@ import { gitCheckIgnoredPaths, launchOrgArgValue, managedCredentialRebindRefusal
 export { gitCheckIgnoredPaths } from "./controller-parts.js";
 import { appendTaskTreeReceiptsByResultIdentity, type TuiProviderOperationDeadlinePolicy, resolveTuiProviderOperationDeadlinePolicy, type DefaultSocietyRouting, OMEGA_BENCH_SOCIETY_ENV, resolveDefaultSocietyRouting, shouldUseTuiRetryWindow, redactedOAuthAccountBinding, resolveBoundOpenAiAuthRoute, formatStartupFailureCard, formatTuiStartupTimeout, type StartupFailureCard, TUI_MCP_WAIT_NOTICE_AFTER_MS, sayWhenMcpWaitIsLong, modelUnavailable, argsAsked, withAsked, startAsked } from "./controller-parts-start.js";
 export { appendTaskTreeReceiptsByResultIdentity, type TuiProviderOperationDeadlinePolicy, resolveTuiProviderOperationDeadlinePolicy, OMEGA_BENCH_SOCIETY_ENV, shouldUseTuiRetryWindow } from "./controller-parts-start.js";
+import { SwarmsInLine } from "../swarms-in-line.js";

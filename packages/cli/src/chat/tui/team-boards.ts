@@ -235,7 +235,8 @@ export class TeamBoards {
     }
     if (event.kind === "lane") this.lanes.set(event.id, board);
     board.watch(event);
-    if (event.kind !== "asks") this.log(board, { k: "watch", w: keptOf(event) });
+    if (event.kind !== "asks" && event.kind !== "in-line" && event.kind !== "in-line-over")
+      this.log(board, { k: "watch", w: keptOf(event) });
     this.settled(board);
   }
 
@@ -243,7 +244,10 @@ export class TeamBoards {
     switch (event.kind) {
       case "forming":
         return event.lane === undefined ? this.begun() : this.lanes.get(event.lane);
+      case "in-line":
+        return this.begun();
       case "forming-over":
+      case "in-line-over":
         return this.message;
       case "tasks":
         return event.lane === undefined

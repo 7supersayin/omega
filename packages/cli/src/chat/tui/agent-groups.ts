@@ -8,6 +8,7 @@ import { PLAN_RUN, type StepWords } from "../../society/member-watch.js";
 import type { TrayEntry } from "./background-tray.js";
 import type { TeamBoards } from "./team-boards.js";
 import type { TeamParty } from "./team-feed.js";
+import { helperName, nameKey } from "./team-names.js";
 import {
   type HelperState,
   lastOf,
@@ -98,6 +99,8 @@ export interface Job {
   readonly agents: () => Iterable<TeamHelper>;
   /** What Enter opens. */
   readonly open: JobPage;
+  /** It has not begun and waits for the job of this name; `now` says so in words. */
+  readonly waitsFor?: string;
 }
 
 export interface JobsSum {
@@ -215,6 +218,8 @@ export function jobStateWords(job: Job, needsYouBelow = false): StateWords {
 
 /** `swarm of 50`, `workflow`, `plan`, `agent`, `command`. */
 export function jobKindWords({ kind, numbers }: Job): string {
+  // How many it will have is not known before Omega has cut the job up.
+  if (kind === "swarm" && numbers.all === 0) return kind;
   return kind === "swarm" ? `swarm of ${plainNumber(numbers.all)}` : kind;
 }
 
@@ -230,6 +235,7 @@ export interface JobFar {
 
 export function jobFar(job: Job, now: number): JobFar {
   const { kind, steps, numbers, startedAt, endedAt } = job;
+  if (kind === "swarm" && numbers.all === 0) return { rest: "" };
   if (kind === "command") return { rest: teamClock((endedAt ?? now) - startedAt) };
   if (kind === "agent") {
     const [only] = job.agents();
@@ -526,7 +532,40 @@ function jobsOf(board: TeamBoardModel): Job[] {
       open: page,
     });
   }
-  return jobs;
+  return [...jobs, ...jobsInLine(board, jobs)];
+}
+
+/** The swarms of the same answer whose turn has not come. None is there before the first of them has agents. */
+function jobsInLine(board: TeamBoardModel, before: readonly Job[]): Job[] {
+  const isOver = board.over !== undefined;
+  const names = new Set(before.map(({ name }) => nameKey(name)));
+  const first = lastOf(before, ({ open }) => !("task" in open) && open.agent === undefined);
+  if (first === undefined && !isOver) return [];
+  let last = first?.name;
+  const shown = isOver ? board.inLine.filter(({ tasks }) => tasks > 0) : board.inLine;
+  return shown.map(({ id, at, name, about, tasks, begins }) => {
+    // A name from the model goes the same way as that of an agent: none can pass for Omega, for you or for a state.
+    const own = shortName(helperName({ task: name ?? about, taken: names }, false));
+    names.add(nameKey(own));
+    const waitsFor = isOver || begins === true ? undefined : last;
+    last = own;
+    return {
+      id: `${board.startedAt}/${id}`,
+      kind: "swarm",
+      name: own,
+      about,
+      // It is told before the first one begins, and stands behind it.
+      startedAt: Math.max(at, first?.startedAt ?? 0),
+      ...(isOver ? { endedAt: board.over!.at } : {}),
+      numbers: { ...NONE, all: tasks, [isOver ? "stopped" : "waiting"]: tasks },
+      tryNumber: 1,
+      agents: () => [],
+      open: { board: board.startedAt, group: id },
+      ...(waitsFor === undefined
+        ? {}
+        : { waitsFor, now: { who: "", does: `starts when ${waitsFor} is done` } }),
+    };
+  });
 }
 
 const COMMAND_STATES: Readonly<Record<TrayEntry["status"], AgentState>> = {

@@ -143,6 +143,28 @@ export type TeamWatchEvent =
       readonly usd?: number;
       /** A sign-in pays for it. */
       readonly planPays?: true;
+    }
+  /**
+   * The same answer asked for more than one swarm, and this one waits for the one before it: nothing of it was sent. Never
+   * kept: when the chat is opened again there is nothing of it to show.
+   */
+  | {
+      readonly kind: "in-line";
+      readonly at: number;
+      /** The call that asks for it. */
+      readonly id: string;
+      /** Two or three words for the whole, when the model gave them. */
+      readonly name?: string;
+      readonly about: string;
+      /** How many parts it names; 0 when Omega still has to cut the job up. */
+      readonly tasks: number;
+    }
+  /** It does not wait any more: its turn has come, or it will never begin. */
+  | {
+      readonly kind: "in-line-over";
+      readonly at: number;
+      readonly id: string;
+      readonly begins: boolean;
     };
 
 export type TeamWatch = (event: TeamWatchEvent) => void;

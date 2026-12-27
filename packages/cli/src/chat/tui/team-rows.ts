@@ -220,6 +220,17 @@ export interface TeamCounts {
 }
 
 /** `closed`: Omega was closed, or killed, while the team worked. */
+/** A swarm of the same answer that waits for the one before it. */
+export interface SwarmInLine {
+  readonly id: string;
+  readonly at: number;
+  readonly name: string | undefined;
+  readonly about: string;
+  readonly tasks: number;
+  /** Its turn has come, and its first agent is not there yet. */
+  begins?: true;
+}
+
 export type TeamEndHow = "ended" | "stopped by you" | "failed" | "closed";
 
 /** The run and the group in which background tasks stand. */
@@ -251,6 +262,8 @@ export class TeamBoardModel {
   readonly helpers = new Map<TeamParty, TeamHelper>();
   /** Who has changed a file, or does so now, by its path. */
   readonly writers = new Map<string, Set<TeamHelper>>();
+  /** Swarms that wait for their turn, in the order they get it. */
+  readonly inLine: SwarmInLine[] = [];
   /** Set once Omega began to put a team together. */
   formingAt?: number;
   /** When the model last answered anybody of this message, or was first asked. */
@@ -464,6 +477,24 @@ export class TeamBoardModel {
       plan?.begun.add(`${A_TEAM}${plan.begun.size}`);
       return;
     }
+    if (event.kind === "in-line") {
+      this.inLine.push({
+        id: event.id,
+        at: event.at,
+        name: event.name === undefined ? undefined : teamRow(event.name, LINE_CHARS),
+        about: teamRow(purposeOf(event.about), LINE_CHARS),
+        tasks: event.tasks,
+      });
+      return;
+    }
+    if (event.kind === "in-line-over") {
+      const at = this.inLine.findIndex(({ id }) => id === event.id);
+      if (at === -1) return;
+      // Its row stays until its first agent takes the place.
+      if (event.begins) this.inLine[at]!.begins = true;
+      else this.inLine.splice(at, 1);
+      return;
+    }
     if (event.kind === "forming-over") {
       const at = this.ways.findIndex((one) => one.way === event.way);
       if (at === -1) {
@@ -476,6 +507,7 @@ export class TeamBoardModel {
       }
       // It never came to be, and nobody is put together now unless another one was announced.
       this.ways.splice(at, 1);
+      this.nextIsHere();
       if (this.helpers.size === 0 && this.ways.length === 0) delete this.formingAt;
       return;
     }
@@ -649,6 +681,8 @@ export class TeamBoardModel {
     this.version += 1;
     this.over = { at, how };
     delete this.omegaAsks;
+    // Omega has answered without it. After a stop or a failure it stays: the person asked for it and it never began.
+    if (how === "ended") this.inLine.length = 0;
     // Omega began no background task of its plan and has answered: it laid the plan aside, and nothing of it is left over.
     // Nor is it when all helpers were done before the answer: the rest was in its own hands, and no helper is missing.
     const plan = this.plans.get(PLAN_RUN);
@@ -912,9 +946,16 @@ export class TeamBoardModel {
     this.groups.set(key, group);
     this.groupById.set(group.id, group);
     const place = before === undefined ? -1 : siblings.indexOf(before);
+    if (!inBackground && siblings === this.roots && before === undefined) this.nextIsHere();
     if (place === -1) siblings.push(group);
     else siblings[place] = group;
     return group;
+  }
+
+  /** The swarm whose turn has come has agents of its own now, or none will come: nobody stands twice. */
+  private nextIsHere(): void {
+    const at = this.inLine.findIndex(({ begins }) => begins === true);
+    if (at !== -1) this.inLine.splice(at, 1);
   }
 
   private expand(
