@@ -108,6 +108,8 @@ export interface TeamBoardHandle {
   readonly ownsKey: boolean;
   /** Called for each event of an agent, before anything is drawn for it. */
   readonly heard: { current: () => void };
+  /** Called when the chat was deleted, and its teams with it. */
+  readonly gone: { current: () => void };
   /** What the rows above the input say of that team while Omega works. */
   readonly inRun: TeamInRun | undefined;
   /** `at`: the team or the agent of a row below the message box; without it the newest team. */
@@ -151,6 +153,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
   const comesBack = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const heard = useRef<() => void>(() => undefined);
+  const gone = useRef<() => void>(() => undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
 
   const handle = useMemo(() => {
@@ -302,6 +305,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
       );
     };
     latest.current.place?.onDeleted?.(() => {
+      gone.current();
       shown.current = halfRead = undefined;
       comesBack.current = false;
       isOpen = false;
@@ -522,6 +526,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
   return {
     ...handle,
     heard,
+    gone,
     open,
     board: open ? shown.current : boards.inRow,
     ownsKey: board !== undefined,

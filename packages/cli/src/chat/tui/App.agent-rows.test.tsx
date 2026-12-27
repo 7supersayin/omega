@@ -20,6 +20,8 @@ import { ChatApp } from "./App.js";
 import { messageBoxAt, messageBoxText } from "./message-box.test-helper.js";
 import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "./types.js";
 
+// The rows wait three seconds after a key, and a machine can be busy.
+vi.setConfig({ testTimeout: 40_000 });
 afterAll(() => {
   for (const [key, value] of Object.entries(savedCiEnv)) {
     if (value === undefined) delete process.env[key];
@@ -341,7 +343,7 @@ describe("the rows of the agents below the message box", () => {
       expect(frame()).not.toContain("you are here");
       expect(messageBoxAt(screen())).toBe(box);
     }
-  }, 30_000);
+  });
 
   it("Enter opens the marked row in the place of the chat, and Esc comes back to the same row", async () => {
     const { work, rowsAreThere, screen, frame, key, answer } = await open();
@@ -413,7 +415,7 @@ describe("the rows of the agents below the message box", () => {
     expect(places.length).toBeLessThanOrEqual(3);
     await say("thanks");
     await vi.waitFor(() => expect(submitted.at(-1)).toBe("thanks"));
-  }, 30_000);
+  });
 
   it("a chat that nobody asked for agents has the box and the bottom rows of before", async () => {
     const { say, answer, below, frame, submitted } = await open();

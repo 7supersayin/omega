@@ -1,7 +1,7 @@
 /**
  * When the rows below the message box come, change and go (pure, with a clock from outside). There is one picture of all jobs, and the rows,
  * the bottom row and the live row all read it, so no two of them can say two numbers. It is renewed once a second, and at once when somebody
- * needs you, one fails, or a job begins or ends.
+ * needs you, one fails, the first one begins to work, or a job begins or ends.
  *
  * The box moves up once, when the first job has lived a second, and never while words stand in it or right after a key. The rows go in the
  * picture in which a message goes out that was begun after everything had ended.
@@ -39,6 +39,8 @@ export interface RowsSource {
   readonly clock?: () => number;
 }
 
+const NO_ROWS: readonly AgentRow[] = [];
+const NOBODY: HeldRows = new Map();
 const NOTHING: JobsNow = { version: 0, jobs: [], sum: sumOf([]) };
 
 export class RowsBelow {
@@ -46,10 +48,11 @@ export class RowsBelow {
   #listeners = new Set<() => void>();
   #picture = NOTHING;
   #at = 0;
-  #rows: readonly AgentRow[] = [];
-  #held: HeldRows = new Map();
+  #rows: readonly AgentRow[] = NO_ROWS;
+  #held: HeldRows = NOBODY;
   #window: RowsWindow = { most: 0, hasRightSide: false, opened: undefined };
   #isThere = false;
+  #cards = 0;
   /** What `jobs` gave last, and the jobs that ended and are not in it any more. */
   #from: JobsNow | undefined;
   #ended = new Map<string, Job>();
@@ -85,6 +88,8 @@ export class RowsBelow {
   readonly onTop = (): readonly string[] => this.#onTop;
   /** The page that stands in the place of the chat. */
   readonly opened = (): RowsWindow["opened"] => this.#window.opened;
+  /** Every question that waits, the one on the screen too: counted in the same moment as who works. */
+  readonly cards = (): number => this.#cards;
   /** Something was heard from somebody in the last seconds. */
   readonly isAlive = (within: number): boolean =>
     this.#at - this.#changedAt < within && this.#picture.sum.numbers.working > 0;
@@ -96,6 +101,13 @@ export class RowsBelow {
 
   #now(): number {
     return (this.#source.clock ?? Date.now)();
+  }
+
+  /** So many questions wait now. The agents that asked them are looked at in the same picture. */
+  cardsAre(many: number): void {
+    if (many === this.#cards) return;
+    this.#cards = many;
+    this.tick();
   }
 
   /** A key was pressed or the mouse moved. */
@@ -145,9 +157,10 @@ export class RowsBelow {
   /** Another chat has other jobs. */
   forget(): void {
     this.#from = undefined;
+    this.#picture = NOTHING;
     this.#ended.clear();
     this.#cleared.clear();
-    this.#held = new Map();
+    this.#held = NOBODY;
     this.#onTop = [];
     this.#renew(this.#now());
   }
@@ -187,9 +200,9 @@ export class RowsBelow {
   /** Changes that do not wait for the next second. */
   #urgentNow(now: number): string {
     const { jobs, sum } = this.#source.jobs(now);
-    const { needsYou, failed } = sum.numbers;
+    const { needsYou, failed, working } = sum.numbers;
     const ended = jobs.filter(({ endedAt }) => endedAt !== undefined).length;
-    return [needsYou, failed, ended, ...jobs.map(({ id }) => id)].join();
+    return [needsYou, failed, ended, working > 0, ...jobs.map(({ id }) => id)].join();
   }
 
   #renew(now: number): void {
@@ -231,7 +244,8 @@ export class RowsBelow {
 
   #choose(): void {
     if (!this.#isThere) {
-      [this.#rows, this.#held] = [[], new Map()];
+      if (this.#rows.length > 0) this.#rows = NO_ROWS;
+      this.#held = NOBODY;
       return;
     }
     const { rows, held } = chooseRows({

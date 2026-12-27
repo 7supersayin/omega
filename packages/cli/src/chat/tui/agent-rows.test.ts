@@ -118,6 +118,7 @@ describe("the words of the rows", () => {
     expect(inRoom(["Reading src/text/de.json", "Reading de.json"], 16)).toBe("Reading de.json");
     expect(inRoom(["look at every part of the shop"], 26)).toBe("look at every part");
     expect(inRoom(["Reading"], 4)).toBe("");
+    expect(inRoom(["Searching for *.test.js"], 12)).toBe("");
   });
 
   it("draws nothing that a name could say to the terminal, and no mark of the person", () => {
@@ -223,6 +224,20 @@ describe("an agent keeps its row", () => {
   });
 });
 
+describe("one that failed", () => {
+  it("has its row for a second, also when the next one fails meanwhile", () => {
+    const { parts: _parts, ...job } = scene("300").jobs[0]!;
+    const failed = [...job.agents()].filter((one) => agentStateOf(one) === "failed");
+    const only = (agents: readonly TeamHelper[]): Job => ({ ...job, agents: () => agents, numbers: { ...job.numbers, needsYou: 0, failed: agents.length } });
+    const [a, b] = [failed[0]!, failed[1]!];
+    const first = chooseRows(asked([only([a])], 6));
+    const name = (rows: readonly AgentRow[]): string | undefined => rows.find(({ state }) => state?.is === "failed")?.name;
+    const second = chooseRows(asked([only([b, a])], 6, { now: MADE_UP_AT + 400, before: first.held }));
+    expect(name(second.rows)).toBe(a.name);
+    expect(name(chooseRows(asked([only([b, a])], 6, { now: MADE_UP_AT + 1000, before: second.held })).rows)).toBe(b.name);
+  });
+});
+
 describe("the words beside the rows", () => {
   const { jobs } = scene("two swarms");
   it("in the box: what Down does, who needs you, what Enter does", () => {
@@ -240,6 +255,8 @@ describe("the words beside the rows", () => {
     expect(liveWords(jobs.slice(0, 2), MADE_UP_AT)).toBe("2 swarms are working");
     expect(liveWords(jobs.slice(0, 3), MADE_UP_AT)).toBe("3 jobs are working");
     expect(liveWords(scene("all done").jobs, MADE_UP_AT)).toBeUndefined();
+    const { working, ...rest } = jobs[0]!.numbers;
+    expect(liveWords([{ ...jobs[0]!, numbers: { ...rest, working: 0, waiting: working } }], MADE_UP_AT)).toBe("4 agents wait for their turn");
   });
 });
 

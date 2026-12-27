@@ -195,7 +195,7 @@ describe("workflow receipt HUD chip", () => {
       label: "needs action · /merge-task bg-implement",
       tone: "warn",
     });
-    expect(workflowReceiptSettledLine(pending)?.label).toBe("background changes are ready · /merge-task bg-implement brings them in · /verbose for the full report");
+    expect(workflowReceiptSettledLine(pending)?.label).toBe("background changes are ready · /merge-task bg-implement brings them in");
   });
 
   it("keeps plain done labels for completed plans with archived next actions", () => {
@@ -482,12 +482,12 @@ describe("workflow receipt settled line (the one optional line under a reply)", 
       execution: { modelTurn: true, taskTree: { expected: true, toolCalled: true, ok: false } },
     }));
     expect(line).toEqual({
-      label: "the agents did not finish their own plan · /verbose for the full report",
+      label: "the agents did not finish their own plan",
       tone: "warn",
     });
   });
 
-  it("keeps warn states visible with a pointer to the full report", () => {
+  it("keeps warn states visible", () => {
     const line = workflowReceiptSettledLine(receipt({
       routeMode: "organism",
       source: "classifier",
@@ -499,7 +499,6 @@ describe("workflow receipt settled line (the one optional line under a reply)", 
     }));
     expect(line?.tone).toBe("warn");
     expect(line?.label).toContain("plan not run yet");
-    expect(line?.label).toContain("/verbose");
   });
 
   it("never leaks internal vocabulary into chip or settled-line labels", () => {

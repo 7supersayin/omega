@@ -9,7 +9,7 @@
 import type { DOMElement } from "ink";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { type AgentRow, boxSays, boxSaysOfMarked, liveWords, RIGHT_SIDE, rowsKept, whoNeedsYou } from "./agent-rows.js";
-import { type JobPage, jobsNow } from "./agent-groups.js";
+import { type Job, type JobPage, jobsNow } from "./agent-groups.js";
 import type { TrayState } from "./background-tray.js";
 import { useLiveState } from "./live-state.js";
 import { type MotionLevel, subscribeMotion } from "./motion.js";
@@ -34,8 +34,9 @@ export interface RowKey {
 
 export interface AgentRowsSeams {
   readonly boards: TeamBoards;
-  /** Called for each event of an agent (use-team-board.ts). */
+  /** Called for each event of an agent, and when the teams of the chat were deleted (use-team-board.ts). */
   readonly heard: { current: () => void };
+  readonly gone: { current: () => void };
   readonly tray: TrayState;
   /** The chat that is open now: another one has other jobs. */
   readonly chat: string | undefined;
@@ -161,17 +162,28 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
   // What is urgent does not wait for the clock, and the App is not drawn for it.
   const later = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [lookSoon] = useState(() => (): void => {
-    if (later.current !== undefined) return;
-    later.current = setTimeout(() => {
-      later.current = undefined;
+    // A timer can come a moment too early: then it waits for the rest.
+    const look = (): void => {
       const wait = store.look();
-      if (wait > 0) later.current = setTimeout(() => { later.current = undefined; store.look(); }, wait);
-    }, 0);
+      later.current = wait > 0 ? setTimeout(look, wait) : undefined;
+    };
+    later.current ??= setTimeout(look, 0);
   });
-  useEffect(() => {
-    seams.heard.current = lookSoon;
+  useLayoutEffect(() => {
+    let wasMessage = boards.message !== undefined;
+    seams.heard.current = () => {
+      const isMessage = boards.message !== undefined;
+      // How its teams ended is kept from here on: the next message can come before anything is drawn.
+      if (wasMessage && !isMessage) store.tick();
+      else lookSoon();
+      wasMessage = isMessage;
+    };
+    seams.gone.current = () => {
+      store.forget();
+      store.tell();
+    };
     return () => clearTimeout(later.current);
-  }, [seams.heard, lookSoon]);
+  }, [seams.heard, seams.gone, boards, store, lookSoon]);
   // What came out of the last team of a chat that was opened again.
   useEffect(() => { if (boards.message === undefined) boards.openedAgain(lookSoon); }, [boards, chat, lookSoon]);
   // A command that began or ended, another window.
@@ -292,11 +304,12 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
       liveWords: (): string | undefined => {
         const { message } = latest.current.boards;
         if (message === undefined) return undefined;
-        const { jobs } = store.current();
-        return liveWords(
-          jobs.filter(({ open }) => !("task" in open) && open.board === message.startedAt),
-          store.at(),
-        );
+        const ofMessage = (jobs: readonly Job[]): readonly Job[] =>
+          jobs.filter(({ open }) => !("task" in open) && open.board === message.startedAt);
+        const shown = ofMessage(store.current().jobs);
+        // A team that has just begun is not in the picture yet: these words come before the rows, and must not change with them.
+        const jobs = shown.length > 0 ? shown : ofMessage(jobsNow(latest.current.boards, latest.current.tray.entries, Date.now()).jobs);
+        return liveWords(jobs, store.at());
       },
     };
     // Everything in it is read through what stays the same object.

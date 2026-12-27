@@ -99,6 +99,8 @@ export interface RowsChosen {
 // ---- Which rows
 
 const NOBODY: HeldRows = new Map();
+/** The one that failed and has a row, among the places of {@link HeldRows}. */
+const LOST = "failed";
 const goesOn = ({ endedAt }: Job): boolean => endedAt === undefined;
 /** A job of which nobody else has to be named: its own row says all. */
 const isAlone = ({ kind }: Job): boolean => kind === "agent" || kind === "command";
@@ -140,8 +142,13 @@ export function chooseRows(asked: RowsAsked): RowsChosen {
   // Then one that failed: the others stand on the page of the job. Where the parts have the rows its own row says how many.
   const lost = free <= 0 ? undefined : working.find((job) => job.steps === undefined && job.parts === undefined && job.numbers.failed > 0);
   if (lost !== undefined) {
-    const last = firstIs(lost, "failed");
-    if (last !== undefined) add(lost, agentRow(lost, last, now));
+    const place = before.get(LOST)?.[0];
+    const isFresh = place !== undefined && now - place.since < ROW_STAYS_MS;
+    const last = (isFresh ? firstIs(lost, "failed", place.id) : undefined) ?? firstIs(lost, "failed");
+    if (last !== undefined) {
+      held.set(LOST, [last.id === place?.id ? place : { id: last.id, since: now }]);
+      add(lost, agentRow(lost, last, now));
+    }
   }
   // Then who works, job by job.
   for (const job of working) {
@@ -171,9 +178,10 @@ function isOpen(job: Job, page: JobPage | undefined): boolean {
 const stepsIn = ({ steps = [] }: Job, state: AgentState): readonly JobStep[] =>
   steps.filter((step) => step.state === state);
 
-/** The first of the agents in this state; the list of all is not copied for it. */
-function firstIs(job: Job, state: AgentState): TeamHelper | undefined {
-  for (const helper of job.agents()) if (agentStateOf(helper) === state) return helper;
+/** The first of the agents in this state, or the one with this id; the list of all is not copied for it. */
+function firstIs(job: Job, state: AgentState, id?: string): TeamHelper | undefined {
+  for (const helper of job.agents())
+    if ((id === undefined || helper.id === id) && agentStateOf(helper) === state) return helper;
   return undefined;
 }
 
@@ -322,8 +330,8 @@ function doesOf(job: Job, now: number, hasBelow: boolean, isHere: boolean): Pick
   const step = hasBelow || isHere || job.now === undefined ? undefined : whoDoes(safe(job.now.who), safe(job.now.does));
   if (again !== "") return { does: [...(step ?? [safe(about)]).map((words) => `${again}, ${words}`), again] };
   if (step !== undefined) return { does: step };
-  // A name that was made of the first words of the job already says them.
-  const isSaid = safe(about).toLowerCase().startsWith(safe(job.name).toLowerCase());
+  // A job in few words is its own name.
+  const isSaid = safe(about).toLowerCase() === safe(job.name).toLowerCase();
   return isSoft(about === "" || isSaid ? [] : [safe(about)]);
 }
 
@@ -334,9 +342,11 @@ function needsWords(who: string, what: string): readonly string[] {
   return [`${who}: ${what}`, ...(page ? [`${who} wants to open a page`] : []), who];
 }
 
-function endedAs({ numbers, outcome }: Job): readonly string[] {
+function endedAs({ kind, numbers, outcome }: Job): readonly string[] {
   if (outcome === undefined) return [];
   const [who, says] = [safe(outcome.who), safe(outcome.says)];
+  // Its name stands in front already, and that it failed beside it.
+  if (kind === "agent") return forms(says);
   if (numbers.failed > 0) return [`${who} failed: ${says}`, `${who} failed: ${lower(says)}`, `${who} failed`];
   // One reason for all of them, so nobody has to be named.
   if (numbers.stopped > 0) return forms(says);
@@ -346,7 +356,7 @@ function endedAs({ numbers, outcome }: Job): readonly string[] {
 /** What an agent does, for whom it waits, what it found or why it failed. */
 function agentDoes(helper: TeamHelper, now: number): readonly string[] {
   const state = agentStateOf(helper);
-  if (state === "failed" || state === "stopped") return forms(safe(helper.reason ?? helper.sentence ?? ""));
+  if (state === "failed" || state === "stopped") return forms(capital(safe(helper.reason ?? helper.sentence ?? "")));
   if (state === "done") return forms(safe(helper.sentence ?? ""));
   const wait = longWaitOf(helper, now);
   if (wait !== undefined) return [capital(waitWords(wait))];
@@ -460,6 +470,8 @@ export function inRoom(texts: readonly string[], room: number): string {
   if (whole !== undefined) return whole;
   const words = (texts.at(-1) ?? "").split(" ");
   while (words.length > 0 && cells(words.join(" ")) > room) words.pop();
+  // "Searching" alone says nothing.
+  if (words.length < 2) return "";
   const kept = words.join(" ");
   // A sentence ends better at its comma than in the middle of what follows it.
   const comma = kept.search(/[,;.](?=\s[^,;.]*$)/u);
@@ -546,11 +558,14 @@ export function boxSaysOfMarked(row: AgentRow): string {
   return `${does} · Esc: back to writing`;
 }
 
-/** The live row while agents of the message work: `The swarm checkout is working · 1 of 5 done`. Undefined when none does. */
+/** The live row while agents of the message work: `The swarm checkout is working · 1 of 5 done`. Undefined once all have ended. */
 export function liveWords(jobs: readonly Job[], now: number): string | undefined {
-  const isAtWork = ({ numbers }: Job): boolean => numbers.needsYou + numbers.working + numbers.stopping + numbers.waiting > 0;
+  const isAtWork = ({ numbers }: Job): boolean => numbers.needsYou + numbers.working + numbers.stopping > 0;
   const [only, ...others] = jobs.filter((job) => goesOn(job) && isAtWork(job));
-  if (only === undefined) return undefined;
+  if (only === undefined) {
+    const waiting = jobs.reduce((sum, { numbers }) => sum + numbers.waiting, 0);
+    return waiting === 0 ? undefined : `${countOf(waiting, "agent")} ${waiting === 1 ? "waits for its" : "wait for their"} turn`;
+  }
   if (others.length > 0) {
     const all = [only, ...others];
     const kinds = new Set(all.map(({ kind }) => kind));

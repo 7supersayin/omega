@@ -359,7 +359,8 @@ export const StatusBar = memo(function StatusBar({
   const low = rows !== undefined && rows < TWO_ROWS_FROM;
   const first = firstBottomRow({
     ...status,
-    running,
+    // In one row the question above says itself that it waits, and the model needs the room.
+    running: low ? { ...running, isAsked: false } : running,
     context: context === undefined ? undefined : contextPart(context, details),
     signIn: signIn?.(now),
     goesOnAt,

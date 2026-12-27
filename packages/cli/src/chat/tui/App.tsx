@@ -86,7 +86,7 @@ import { PermissionPicker } from "./components/PermissionPicker.js"; import { Sp
 import { tuiSocietyControlOf } from "./society-control.js";
 
 import { ProcessPanel, type ProcessPanelKeyAction } from "./components/ProcessPanel.js";
-import { workflowReceiptSettledLine, workflowReceiptIsNotable } from "./workflow-receipt-chip.js";
+import { workflowReceiptSettledLine } from "./workflow-receipt-chip.js";
 import { TodoPanel } from "./components/TodoPanel.js";
 import { annotateTodoChanges, formatTodoArchiveLine, loadResumedTodoModel, readLiveTaskTreeTodo, retireLiveTaskTreeTodo, todoModelFromSocietyTree, type TodoModel } from "./todo-feed.js";
 import { AUTH_MENU_REUSABLE_LOGINS, AuthOverlay, SubscriptionTermsCard, authMenuOffers, oauthMethodToVendor, reuseMethodToVendor, type AuthMethod } from "./components/AuthOverlay.js";
@@ -524,13 +524,13 @@ const BottomRows = memo(function BottomRows({
   draftStore,
   offersList,
   opens,
-  tray, scheduled, broken, boards, below, cards, cardShown,
+  tray, scheduled, broken, boards, below, cardShown,
   ...rest
 }: StatusBarProps & BottomSources & {
   readonly draftStore: { readonly subscribe: (listener: () => void) => () => void; readonly hasNonWhitespace: () => boolean };
   readonly offersList: boolean;
 }) {
-  const hasDraft = useSyncExternalStore(draftStore.subscribe, draftStore.hasNonWhitespace), running = useBottomRunning({ tray, scheduled, broken, boards, below, cards, cardShown });
+  const hasDraft = useSyncExternalStore(draftStore.subscribe, draftStore.hasNonWhitespace), running = useBottomRunning({ tray, scheduled, broken, boards, below, cardShown });
   return <StatusBar {...rest} running={running} more={offersList && !hasDraft} opens={hasDraft ? undefined : opens} />;
 });
 
@@ -3379,13 +3379,13 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // the waiting approval as a banner above them instead (see {@link ApprovalWaitingBanner}).
   const approvalHeldBehind = activeApproval !== undefined
     && (apiKeyOverlayOpen || ownService !== undefined || providerKeyPrompt !== undefined || mcpSecretEnvVar !== undefined || team.open || findIsOpen || (guideShown && !authOverlayOpen));
-  useTeamCards(team, state.approvals, approvalTimeoutMs !== undefined);
+  useTeamCards(team, state.approvals, approvalTimeoutMs !== undefined); useEffect(() => { agentRows.below.cardsAre(state.approvals.length); }, [state.approvals]);
   useQuietEsc(team, overlayActive);
   const approvalShown = activeApproval !== undefined && !approvalHeldBehind;
   /** The team board stands in the place of the chat, and the message box, the rows of the agents and the bottom rows stay where they are. */
   const pageInPlace = fullscreen && team.open && team.board !== undefined && rows >= FROM_ROWS.twoRows;
   const agentRows = useAgentRows({
-    boards: team.boards, heard: team.heard, tray: liveActivity.tray, chat: draftSessionId, messages: state.messages, draft: composerDraft, columns: cols, rows, isOwnScreen: fullscreen, motion: motionLevel,
+    boards: team.boards, heard: team.heard, gone: team.gone, tray: liveActivity.tray, chat: draftSessionId, messages: state.messages, draft: composerDraft, columns: cols, rows, isOwnScreen: fullscreen, motion: motionLevel,
     isCovered: approvalShown || slashQuestion !== undefined || (overlayActive && !pageInPlace), board: pageInPlace ? team.board : undefined, isRead: accessProfileIsOn({ motion: motionLevel, theme: themeName, skin: skinName }),
   });
   /** The question of Omega is drawn, where the message box was. */
@@ -6869,13 +6869,13 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       used: { tokens: state.status.usedTokens ?? 0, dollars: state.status.usedUsdIsPart === true ? undefined : state.status.usedUsd },
     });
   }, [tally, plan, teamOfRunNow, state.status.bgTasks, state.status.usedTokens, state.status.usedUsd, state.status.costUsd, state.status.costPriced, sessionCostBudgetUsd]);
-  const bottom = { tray: liveActivity.tray, scheduled: liveActivity.scheduled, broken: liveActivity.broken, boards: team.boards, below: agentRows.below, cards: state.approvals.length, cardShown: approvalShown, onTick: liveActivity.handle.tick };
+  const bottom = { tray: liveActivity.tray, scheduled: liveActivity.scheduled, broken: liveActivity.broken, boards: team.boards, below: agentRows.below, cardShown: approvalShown, onTick: liveActivity.handle.tick };
   // Beside a list there is room for them in a higher window. A question of Omega has the rows for itself; the bottom row goes on counting.
   const rowsBesideList = (listLeavesRoom || findIsOpen) && !isLowWindow(rows), rowsStand = agentRows.height > 0 && !approvalShown && (!overlayActive || pageInPlace || rowsBesideList);
   /** The rows of the agents, and from 30 rows on an empty one below them. */
   const rowsBelowBox = rowsStand ? agentRows.height + (isLowWindow(rows) ? 0 : 1) : 0;
   /** With the first Esc: whether all agents of the message stop. Where the running rows do not say it, the box does. */
-  const asksToStop = team.stopAsked(), stopWords = asksToStop && !runRowsSayIt && team.boards.message !== undefined ? stopRow(team.boards.message, insideMargins(cols)).map(({ text }) => text).join("") : undefined;
+  const asksToStop = team.stopAsked(), stopWords = asksToStop && !runRowsSayIt && team.boards.message !== undefined ? stopRow(team.boards.message, insideMargins(cols) - 1).map(({ text }) => text).join("") : undefined;
   useInput((_, key) => { if (!key.escape) team.dropStop(); }, { isActive: asksToStop });
   const activityLineShown = state.status.busy && !overlayActive && state.societyTree?.rootId === undefined && state.status.statusLabel !== "finalizing";
   const workflowReceipt = state.status.workflowReceipt;
@@ -8688,7 +8688,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           onChange={stableComposerChange}
           onSubmit={slashQuestion === undefined ? stableComposerSubmit : stableQuestionSubmit} holdsEnter={holdsEnter}
           onHistorySearchActive={stableHistorySearchActive}
-          onEscapeConsumed={stableEscapeConsumed} {...(remoteIdentity === undefined ? { onBelow: accessQuestion?.inBox !== undefined && !accessTried ? () => setWaysShown(true) : openBelowBox } : {})} {...(lastChats.marked === undefined && agentRows.marked === undefined ? {} : { isAside: true })} isForRows={agentRows.ownsKey}
+          onEscapeConsumed={stableEscapeConsumed} {...(remoteIdentity === undefined ? { onBelow: accessQuestion?.inBox !== undefined && !accessTried ? () => setWaysShown(true) : openBelowBox } : {})} {...(lastChats.marked === undefined && agentRows.marked === undefined ? {} : { isAside: true })} isForRows={agentRows.ownsKey} {...(stopWords === undefined ? {} : { isAsked: true })}
           onSuspend={suspendToShell}
           settleDueEscape={stableSettleDueEscape} sendWaitingEnter={sendWaitingEnterRef} {...(slashQuestion === undefined ? { takeWaiting } : {})}
           {...(slashQuestion === undefined ? {
@@ -8723,8 +8723,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           busy={composerBusy}
           columns={cols} rows={rows}
           kept={keptMessages(waitingLines, rows)}
-          note={slashQuestion === undefined ? noteWithRows({ says: agentRows.says, saysOfMarked: agentRows.saysOfMarked }, boxNote({ waiting: waitingLines, rows, isBusy: composerBusy, waitsForCommand: liveActivity.tray.entries.some((entry) => entry.holdsChat === true), takesWordsNow: steerController !== undefined && (steerController.canSteerNow?.() ?? true) })) : undefined}
-          said={ctrlCExitHint ? "Ctrl+C again leaves" : stopWords ?? escAgain.said ?? changeLast.said ?? (pasteIsSlow ? "Your paste is still coming in · Esc takes what is there" : enterAgain.said === undefined ? undefined : NOT_SENT[enterAgain.said]) ?? boxSaying.said}
+          note={slashQuestion === undefined ? noteWithRows({ says: stopWords === undefined ? agentRows.says : undefined, saysOfMarked: agentRows.saysOfMarked }, boxNote({ waiting: waitingLines, rows, isBusy: composerBusy, waitsForCommand: liveActivity.tray.entries.some((entry) => entry.holdsChat === true), takesWordsNow: steerController !== undefined && (steerController.canSteerNow?.() ?? true) })) : undefined}
+          said={ctrlCExitHint ? "Ctrl+C again leaves" : (composerDraft.hasNonWhitespace() ? stopWords : undefined) ?? escAgain.said ?? changeLast.said ?? (pasteIsSlow ? "Your paste is still coming in · Esc takes what is there" : enterAgain.said === undefined ? undefined : NOT_SENT[enterAgain.said]) ?? boxSaying.said}
           isSaidStrongly={ctrlCExitHint || stopWords !== undefined || (escAgain.said === undefined && enterAgain.said !== undefined)}
           placeholder={
             // OMEGA-QA-011 — an open question owns the composer. Saying "working… Esc to interrupt"
@@ -8732,6 +8732,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
             slashQuestion !== undefined
               ? "Your answer"
               : agentRows.saysOfMarked !== undefined ? agentRows.saysOfMarked
+              : stopWords !== undefined ? stopWords /* here, so that the box stays as high as it is */
               : registryAsks !== undefined ? registryAsks
               : composerBusy
               ? verbose ? `working…${queuedCount > 0 ? ` (${queuedCount} queued)` : ""} Esc or Ctrl-C to interrupt` : nobodySpoke && state.status.statusLabel === "starting" ? emptyBox /* as on the first screen */ : WRITE_WHILE_IT_WORKS

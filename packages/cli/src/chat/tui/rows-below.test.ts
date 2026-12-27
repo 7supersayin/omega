@@ -127,11 +127,15 @@ describe("when the rows go", () => {
     expect(below.isThere()).toBe(true);
   });
 
-  it("at once in another chat", () => {
-    const { below, set } = over();
+  it("at once in another chat, also when everything had ended", () => {
+    const { below, set, wait, now } = over();
+    set([ended(begunAt(CHECKOUT, START), now())]);
+    wait(1500);
     set([]);
     below.forget();
     expect(below.isThere()).toBe(false);
+    wait(3000);
+    expect(below.current().jobs).toEqual([]);
   });
 });
 

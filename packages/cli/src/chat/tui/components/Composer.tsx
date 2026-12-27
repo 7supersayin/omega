@@ -593,6 +593,8 @@ export interface ComposerProps extends WithTheme {
   readonly onBelow?: () => void;
   /** Up, Down, Enter and Esc belong to rows above or below the box for now: it shows no cursor. Every letter comes here and gives them back. */
   readonly isAside?: boolean;
+  /** What stands in the empty box waits for a key of the person now: it is said as a question, not as a quiet hint. */
+  readonly isAsked?: boolean;
   /** Asked before each key, for several of them can come before the box is drawn again: this one is for the rows below the box (use-agent-rows.ts). */
   readonly isForRows?: (key: Key) => boolean;
   /** Return true when plain Ctrl-Z suspended the terminal; otherwise it undoes, as Ctrl-Shift-Z always does. */
@@ -1240,6 +1242,7 @@ export const Composer = memo(function Composer({
   onBelow,
   isAside = false,
   isForRows,
+  isAsked = false,
   onSuspend,
   sendWaitingEnter,
   settleDueEscape, takeWaiting,
@@ -2719,7 +2722,7 @@ export const Composer = memo(function Composer({
               <Box key={index}>
                 <Text wrap="truncate-end">
                   {drawsCursor && !isAside ? <ComposerCaret color={blockColor} blinking={blinking} lastEditAtRef={lastEditAtRef} wakeRef={wakeCaretRef} /> : " "}
-                  <Text color={inBox("dim")}>{page === undefined ? placeholder : placeholderIn(placeholder, textWidth)}</Text>
+                  <Text color={inBox(isAsked ? "waits" : "dim")} bold={isAsked}>{page === undefined ? placeholder : placeholderIn(placeholder, textWidth)}</Text>
                 </Text>
               </Box>
             );

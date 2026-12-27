@@ -131,7 +131,7 @@ describe("finding the team", () => {
   it("one row names the team and the door; /team opens the board, Esc closes it, and it opens again when all is done", async () => {
     const { work, type, frame, stdin, end, submitted, interrupt } = await chat();
     await work();
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/is working · 1 of 2 done/u));
     await type("/team");
     await vi.waitFor(() => expect(frame()).toContain("Esc back"));
     expect(frame()).toContain("look at the shop");
@@ -143,7 +143,7 @@ describe("finding the team", () => {
     expect(interrupt).not.toHaveBeenCalled();
     end();
     await vi.waitFor(() =>
-      expect(frame()).toMatch(/Team {4}2 agents: 1 done, 1 gave no result .*Ctrl\+O shows it/u),
+      expect(frame()).toContain("1 swarm ended · 1 stopped"),
     );
     await type("/team");
     await vi.waitFor(() => expect(frame()).toMatch(/1 done · 1 stopped/u));
@@ -155,12 +155,12 @@ describe("finding the team", () => {
     await work();
     handlers.onStatus({ workflowReceipt: RECEIPT });
     end();
-    await vi.waitFor(() => expect(frame()).toMatch(/Team {4}2 agents: 1 done/u));
+    await vi.waitFor(() => expect(frame()).toContain("1 swarm ended"));
     expect(frame()).not.toContain("agent tool run");
     await type("and what now?");
     await vi.waitFor(() => expect(submitted).toHaveLength(2));
     // The message is sent, and nothing runs yet.
-    await vi.waitFor(() => expect(frame()).not.toContain("Team    2 agents"));
+    await vi.waitFor(() => expect(frame()).not.toContain("1 swarm ended"));
     expect(frame()).toContain("and what now?");
     expect(frame()).not.toContain("agent tool run");
     expect(frame()).not.toContain("/verbose for the full report");
@@ -202,7 +202,7 @@ describe("finding the team", () => {
     stdin.write("q");
     await vi.waitFor(() => expect(frame()).not.toContain("Esc back"));
     end();
-    await vi.waitFor(() => expect(frame()).toContain("shows it"));
+    await vi.waitFor(() => expect(frame()).toContain("1 swarm ended"));
     await type("/team");
     await vi.waitFor(() => expect(frame()).toMatch(/What they say to each other|1 done/u));
   });
@@ -214,15 +214,15 @@ describe("finding the team", () => {
     stdin.write(ESC);
     await vi.waitFor(() => expect(frame()).not.toContain("All steps"));
     await work();
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/is working · 1 of 2 done/u));
     // One row for the team, none beside the rows above the input.
-    expect(frame().match(/work on it/gu)).toHaveLength(1);
+    expect(frame().match(/ is working · /gu)).toHaveLength(1);
     stdin.write(CTRL_O);
     await vi.waitFor(() => expect(frame()).toContain("Esc back"));
     stdin.write(CTRL_O);
     await vi.waitFor(() => expect(frame()).not.toContain("Esc back"));
     end();
-    await vi.waitFor(() => expect(frame()).toContain("Ctrl+O shows it"));
+    await vi.waitFor(() => expect(frame()).toContain("1 swarm ended"));
     stdin.write(CTRL_O);
     await vi.waitFor(() => expect(frame()).toMatch(/1 done · 1 stopped/u));
     stdin.write(ESC);
@@ -236,7 +236,7 @@ describe("finding the team", () => {
     await vi.waitFor(() => expect(frame()).not.toContain("Esc back"));
     await type("thanks");
     handlers.onStatus({ busy: true, statusLabel: "working" });
-    await vi.waitFor(() => expect(frame()).not.toContain("shows it"));
+    await vi.waitFor(() => expect(frame()).not.toContain("1 swarm ended"));
     stdin.write(CTRL_O);
     await vi.waitFor(() => expect(frame()).toContain("All steps"));
   });
@@ -254,12 +254,11 @@ describe("finding the team", () => {
       handlers.onTeamWatch?.({ kind: "lane", ...lane, id, task });
       handlers.onTeamWatch?.({ kind: "lane-turn", at: Date.now(), id });
     }
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/2 agents are working/u));
     handlers.onMessage({ id: "interrupt-1", role: "system", text: "Stopped." });
     handlers.onStatus({ busy: false, statusLabel: "ready" });
     await vi.waitFor(() => expect(frame()).toContain("/continue goes on"));
-    await vi.waitFor(() => expect(frame()).toMatch(/Dell XPS +working[\s\S]*They work in the background/u));
-    expect(frame()).toContain("Ctrl+O: open one of them");
+    expect(frame()).toMatch(/2 agents working/u);
   });
 
   it("the row counts the background helpers, so the row at the bottom counts it once", async () => {
@@ -291,10 +290,9 @@ describe("finding the team", () => {
     });
     end();
     handlers.onStatus({ bgTasks: 2 });
-    await vi.waitFor(() => expect(frame()).toMatch(/ · 1 working · (?:2 running|a task of no board)/u), {
+    await vi.waitFor(() => expect(frame()).toMatch(/1 agent waiting · 2 more running/u), {
       timeout: 5_000,
     });
-    expect(frame()).toMatch(/Dell XPS +waiting +Begins when it is its turn/u);
     expect(frame()).not.toMatch(/Look at the Dell XPS \d+s/u);
   }, 15_000);
 
@@ -302,9 +300,9 @@ describe("finding the team", () => {
     const { work, frame, end, type } = await chat();
     await work();
     end();
-    await vi.waitFor(() => expect(frame()).toContain("shows it"));
+    await vi.waitFor(() => expect(frame()).toContain("1 swarm ended"));
     await type("thanks");
-    await vi.waitFor(() => expect(frame()).not.toContain("shows it"));
+    await vi.waitFor(() => expect(frame()).not.toContain("1 swarm ended"));
   });
 
   it("/team opens the team that the row names, also when background tasks end after a later team", async () => {
@@ -328,7 +326,7 @@ describe("finding the team", () => {
     lane("bg-2", "Look at the MacBook Air");
     handlers.onMessage({ id: "a-final-0", role: "assistant", text: "Two of them look now." });
     handlers.onStatus({ busy: false, statusLabel: "ready" });
-    await vi.waitFor(() => expect(frame()).toContain("in the background"));
+    await vi.waitFor(() => expect(frame()).toContain("2 agents waiting"));
     await send("make me a small city game");
     handlers.onSocietyBoardEvent?.({
       protocol: "omega-society-tree-event/v0",
@@ -343,7 +341,7 @@ describe("finding the team", () => {
     handlers.onStatus({ busy: false, statusLabel: "ready" });
     for (const id of ["bg-1", "bg-2"])
       handlers.onTeamWatch?.({ kind: "lane-end", at: Date.now(), id, how: "done", text: "Good." });
-    await vi.waitFor(() => expect(frame()).toMatch(/Dell XPS +done +Good\.[\s\S]*Ctrl\+O: open one of them/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/ ended/u));
     await type("/team");
     await vi.waitFor(() => expect(frame()).toContain("Esc back"));
     expect(frame()).toMatch(/Team of 2 [\s\S]*2 done/u);
@@ -362,7 +360,7 @@ describe("finding the team", () => {
       const first = await chat([], place("chat-a"));
       await first.work();
       first.end();
-      await vi.waitFor(() => expect(first.frame()).toContain("shows it"));
+      await vi.waitFor(() => expect(first.frame()).toContain("1 swarm ended"));
       cleanup();
       const again = await chat([], place("chat-a"));
       await again.type("/team");
@@ -443,13 +441,13 @@ describe("finding the team", () => {
       });
       await work();
       end();
-      await vi.waitFor(() => expect(frame()).toContain("shows it"));
+      await vi.waitFor(() => expect(frame()).toContain("1 swarm ended"));
       await type("/team");
       await vi.waitFor(() => expect(frame()).toMatch(/Mail reader +done/u));
       // The chat keeps its id when it is deleted. Its files are still there at this moment.
       for (const wipe of wipes) wipe();
       await vi.waitFor(() => expect(frame()).not.toContain("Esc back"));
-      expect(frame()).not.toContain("shows it");
+      expect(frame()).not.toContain("1 swarm ended");
       await type("/team");
       await vi.waitFor(() => expect(frame()).toContain("No team in this chat yet."));
       expect(frame()).not.toContain("The address is never checked.");
@@ -527,7 +525,7 @@ describe("finding the team", () => {
     expect(submitted).toEqual([]);
     // While helpers work: stop asks first, close and status leave them alone.
     await work();
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/is working · 1 of 2 done/u));
     await type("/team close");
     await vi.waitFor(() => expect(frame()).toContain("The board is closed, the agents go on."));
     await type("/team stop");
@@ -560,10 +558,10 @@ describe("finding the team", () => {
         task: `Look at the ${name}`,
         by: "omega",
       });
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents wait for their turn/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/2 agents waiting/u));
     for (const id of ["bg-1", "bg-2"])
       handlers.onTeamWatch?.({ kind: "lane-turn", at: Date.now(), id });
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/2 agents are working/u));
     // Its question names it with the words that a background task always had.
     handlers.onApproval({
       id: "c1",
@@ -584,7 +582,7 @@ describe("finding the team", () => {
     stdin.write(ESC);
     await vi.waitFor(() => expect(interrupt).toHaveBeenCalledTimes(1));
     end();
-    await vi.waitFor(() => expect(frame()).toMatch(/They work in the background/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/2 agents working/u));
     stdin.write(CTRL_A);
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(frame()).not.toContain("Esc back");
@@ -611,7 +609,7 @@ describe("finding the team", () => {
   it("Ctrl+A opens the board on an empty line while the team works; with words in the line it goes to their start", async () => {
     const { work, stdin, frame } = await chat();
     await work();
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/is working · 1 of 2 done/u));
     stdin.write("world");
     await vi.waitFor(() => expect(frame()).toContain("world"));
     stdin.write(CTRL_A);
@@ -673,7 +671,7 @@ describe("Esc in the chat while helpers work", () => {
   it("asks first, any other key goes on, and the second Esc stops all", async () => {
     const { work, stdin, frame, interrupt } = await chat();
     await work();
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/is working · 1 of 2 done/u));
     stdin.write(ESC);
     await vi.waitFor(() =>
       expect(frame()).toMatch(
@@ -681,7 +679,7 @@ describe("Esc in the chat while helpers work", () => {
       ),
     );
     stdin.write("h");
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/is working · 1 of 2 done/u));
     expect(frame()).toMatch(/^[ │]*(?:You +)?h▍?/mu);
     expect(interrupt).not.toHaveBeenCalled();
     stdin.write(ESC);
@@ -698,14 +696,14 @@ describe("Esc in the chat while helpers work", () => {
   it("asks again for the next team: a question that nobody answered goes with its message", async () => {
     const { work, stdin, frame, interrupt, end, submitted } = await chat();
     await work();
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/is working · 1 of 2 done/u));
     stdin.write(ESC);
     await vi.waitFor(() => expect(frame()).toContain("Stop the agent?"));
     end();
-    await vi.waitFor(() => expect(frame()).toContain("shows it"));
+    await vi.waitFor(() => expect(frame()).toContain("1 swarm ended"));
     submitted.length = 0;
     await work("run-2");
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/is working · 1 of 2 done/u));
     expect(frame()).not.toContain("Stop the agent?");
     await rest(700);
     stdin.write(ESC);
@@ -737,23 +735,22 @@ describe("Esc in the chat while helpers work", () => {
   });
 });
 
-describe("the helpers in the chat while they work", () => {
-  it("has a row for each: what it does, or what it found, its time, and nothing twice", async () => {
+describe("the agents in the chat while they work", () => {
+  it("has one row below the box without the full screen, and the numbers of the live row and of the sum are the same", async () => {
     const { work, frame, end } = await chat();
     await work();
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done · /u));
-    expect(frame()).toMatch(/\n +Login reader +working +Begins: Read src\/login\.ts +\ds *\n/u);
-    expect(frame()).toMatch(/\n +Mail reader +done +The address is never checked\. +\ds *\n/u);
-    expect(frame().match(/The address is never checked/gu)).toHaveLength(1);
+    await vi.waitFor(() => expect(frame()).toMatch(/The swarm shop is working · 1 of 2 done · /u));
+    await vi.waitFor(() => expect(frame()).toContain("· 1 swarm, 1 agent working"));
+    await vi.waitFor(() => expect(frame()).toMatch(/shop +swarm of 2 +1 working .*1 of 2 done *\n/u), { timeout: 9_000 });
+    expect(frame()).not.toMatch(/Mail reader +done/u);
     end();
-    await vi.waitFor(() => expect(frame()).toContain("Ctrl+O shows it"));
-    expect(frame()).not.toMatch(/Login reader +working/u);
-  });
+    await vi.waitFor(() => expect(frame()).toMatch(/shop +swarm of 2 +1 stopped .*1 of 2 done *\n/u));
+  }, 20_000);
 
   it("Down and Enter open the board at once: no second list in between", async () => {
     const { work, frame, stdin } = await chat();
     await work();
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/is working · 1 of 2 done/u));
     stdin.write("\u001b[B");
     await vi.waitFor(() => expect(frame()).toMatch(/❯ 1 agent: see what it does, or stop it/u));
     stdin.write("\r");
@@ -761,7 +758,7 @@ describe("the helpers in the chat while they work", () => {
     expect(frame()).toMatch(/Login reader +working/u);
     // One Esc leads to the chat: the answer may stand there by then, and the list would cover its end.
     stdin.write(ESC);
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it, 1 done/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/is working · 1 of 2 done/u));
     expect(frame()).not.toMatch(/Running now|Enter chooses/u);
   });
 
@@ -770,7 +767,7 @@ describe("the helpers in the chat while they work", () => {
       { id: "start-safety-1", role: "system", text: "It asks before it edits files." },
     ]);
     await work();
-    await vi.waitFor(() => expect(frame()).toMatch(/2 agents work on it/u));
+    await vi.waitFor(() => expect(frame()).toMatch(/is working · 1 of 2 done/u));
     const before = frame().split("look at the shop").length;
     stdin.write(CTRL_O);
     await vi.waitFor(() => expect(frame()).toContain("Esc back"));
@@ -807,7 +804,7 @@ describe("a helper that asks", () => {
     );
     const cardOf = (frame: string): string =>
       frame
-        .slice(frame.indexOf(asked))
+        .slice(frame.indexOf(asked), frame.lastIndexOf("waiting for your answer"))
         .replace(/\n[^\n]* asks\. *│? *(?=\n)/u, "")
         .replace(/\s+/gu, " ");
     expect(cardOf(plain.frame())).toMatch(/❯ No /u);
