@@ -8,6 +8,7 @@ import {
   type Job,
   type JobNumbers,
   type JobStep,
+  laterIn,
   PARTS_FROM,
   partsOf,
 } from "./agent-groups.js";
@@ -19,11 +20,23 @@ import type { TeamBoardModel, TeamGroup, TeamHelper } from "./team-rows.js";
 /** What a step says while it waits for your answer. */
 export const NEEDS_YOUR_YES = "Needs your yes before it goes on";
 
+const hasOpen = (agents: Iterable<TeamHelper>): boolean => {
+  for (const { end } of agents) if (end === undefined) return true;
+  return false;
+};
 const capital = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 const isOver = (is: AgentState): boolean => is === "done" || is === "failed" || is === "stopped";
 
-/** `groups`: its teams and its agents of the background, as they stand right below Omega on the board. */
-export function toldJob(board: TeamBoardModel, job: BoardJob, groups: readonly TeamGroup[]): Job {
+/**
+ * `groups`: its teams and its agents of the background, as they stand right below Omega on the board. `seen`: the runs whose
+ * tasks to come are counted already.
+ */
+export function toldJob(
+  board: TeamBoardModel,
+  job: BoardJob,
+  groups: readonly TeamGroup[],
+  seen: Set<string>,
+): Job {
   const steps = [...job.steps.values()];
   const teams = new Map<BoardStep, TeamGroup[]>();
   for (const group of groups) {
@@ -31,7 +44,11 @@ export function toldJob(board: TeamBoardModel, job: BoardJob, groups: readonly T
     if (step !== undefined) teams.set(step, [...(teams.get(step) ?? []), group]);
   }
   const ofTeams = (step: BoardStep): TeamHelper[] => [...newestFirst(teams.get(step) ?? [])];
-  const agents = (): Iterable<TeamHelper> => newestFirst(groups);
+  const later = laterIn(board, groups, seen);
+  const agents = function* (): Generator<TeamHelper> {
+    yield* newestFirst(groups);
+    yield* later.named;
+  };
   const shown = steps.map((step) => ({
     step,
     drawn: stepOf(step, ofTeams(step), job.isStopping === true),
@@ -43,10 +60,14 @@ export function toldJob(board: TeamBoardModel, job: BoardJob, groups: readonly T
     outcome: lastWords,
     endedAt: lastAgent,
     ...facts
-  } = factsOf(agents(), { isOver: groups.every((group) => board.isOver(group)) });
+  } = factsOf(agents(), {
+    toBegin: later.unnamed,
+    // Nobody begins anything of it any more.
+    isLeft: board.endedAt !== undefined || job.end !== undefined,
+    isOver: groups.every((group) => board.isOver(group)),
+  });
   // Its agents go on after its end, or after the answer: then so does the job. Also those that do a finished part once more.
-  const { needsYou, working, stopping: beingStopped, waiting, again = 0 } = counted;
-  const hasOpenAgent = needsYou + working + beingStopped + waiting + again > 0;
+  const hasOpenAgent = counted.waiting > 0 || hasOpen(newestFirst(groups));
   const lastEnd = Math.max(job.startedAt, ...steps.map(({ endedAt = 0 }) => endedAt));
   const endedAt = hasOpenAgent
     ? undefined

@@ -470,7 +470,7 @@ const keyOf = (group: TeamGroup): string => group.job?.id ?? firstTry(group).id;
 const isSingles = ({ runId, job }: TeamGroup): boolean => runId === PLAN_RUN && job === undefined;
 
 /** The tasks that nobody has begun, of every run at work in `groups`, also of a team that one of the agents has started. */
-function laterIn(
+export function laterIn(
   board: TeamBoardModel,
   groups: readonly TeamGroup[],
   seen: Set<string>,
@@ -521,7 +521,7 @@ export function jobsOf(board: TeamBoardModel): Job[] {
   for (const [key, groups] of together) {
     const told = board.jobs.get(key);
     if (told !== undefined) {
-      jobs.push(toldJob(board, told, groups));
+      jobs.push(toldJob(board, told, groups, seen));
       continue;
     }
     const [root] = groups;

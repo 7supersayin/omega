@@ -286,6 +286,64 @@ describe("the steps of a plan, told one by one", () => {
     expect(plan().steps?.[0]?.endedAt).toBeUndefined();
   });
 
+  it("counts the parts of a step's team that nobody has begun, and one who waits with a finished part once more", () => {
+    const { boards, tell, plan } = board();
+    let sequence = 0;
+    const team = (kind: string, nodeId: string, metadata: Record<string, unknown>): void => {
+      sequence += 1;
+      boards.event({
+        protocol: "omega-society-tree-event/v0",
+        runId: "r",
+        sequence,
+        timestamp: new Date(at + 60_000 + sequence * 1_000).toISOString(),
+        kind,
+        nodeId,
+        metadata,
+      } as unknown as SocietyBoardEvent);
+    };
+    const one = { memberId: "agent-a-explore", subtaskId: "a", objective: "Read a.js" };
+    tell({ kind: "forming", talk: false, planned: true, way: "w1", node: "look", runId: "r" });
+    const names = ["a", "b", "c"].map((id) => ({ id, name: `Read ${id}.js` }));
+    tell({ kind: "tasks", runId: "r", tasks: 3, names });
+    team("agent.task.delegated", "n1", one);
+    // Two steps are still to come, one of them for an agent.
+    expect(plan().numbers).toMatchObject({ all: 4, working: 1, waiting: 3 });
+    expect([...plan().agents()].map(({ name }) => name)).toEqual(["a.js", "b.js", "c.js"]);
+    boards.messageEnded("ended", "Done.");
+    expect(plan().numbers).toMatchObject({ waiting: 0 });
+
+    const other = board();
+    other.tell({
+      kind: "forming",
+      talk: false,
+      planned: true,
+      way: "w1",
+      node: "look",
+      runId: "r",
+    });
+    const tellTeam = (kind: string, nodeId: string, metadata: Record<string, unknown>): void => {
+      sequence += 1;
+      other.boards.event({
+        protocol: "omega-society-tree-event/v0",
+        runId: "r",
+        sequence,
+        timestamp: new Date(at + 60_000 + sequence * 1_000).toISOString(),
+        kind,
+        nodeId,
+        metadata,
+      } as unknown as SocietyBoardEvent);
+    };
+    tellTeam("agent.task.delegated", "n1", one);
+    tellTeam("agent.task.completed", "n1", { ...one, ok: true, summary: "Fine." });
+    tellTeam("agent.society.expanded", "n2", { parentId: "n1", trigger: "grow-on-struggle" });
+    tellTeam("agent.task.delegated", "n2", one);
+    for (const id of ["look", "decide", "join"]) other.tell(step(id, "done", "Fine."));
+    for (const helper of other.plan().agents()) helper.queued = true;
+    other.boards.boards[0]!.version += 1;
+    expect(other.plan().numbers.again).toBeUndefined();
+    expect(other.plan().endedAt).toBeUndefined();
+  });
+
   it("calls the agent of a step by what the step is about, and keeps the whole title on the step", () => {
     const { tell, plan } = board();
     const titles = [
