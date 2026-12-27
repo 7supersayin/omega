@@ -14,7 +14,7 @@ overrides:
 
 patchedDependencies:
   ink@6.8.0:
-    hash: 9de494663394f5b17aea7700669362aee32d4fb31d2b1855a3642d6a57e5f940
+    hash: 6222e5d6f418d4cbd3132c036576088d2daa33da731d3963eed414e6d49554a7
     path: patches/ink@6.8.0.patch
   string-width@7.2.0:
     hash: f3f2fb99963f1dc5659eda390445aca63d72f57765c0874a70be57e55cc9b808
@@ -249,7 +249,7 @@ importers:
         version: link:../studio-protocol
       ink:
         specifier: ^6.8.0
-        version: 6.8.0(patch_hash=9de494663394f5b17aea7700669362aee32d4fb31d2b1855a3642d6a57e5f940)(@types/react@19.2.17)(react@19.2.7)
+        version: 6.8.0(patch_hash=6222e5d6f418d4cbd3132c036576088d2daa33da731d3963eed414e6d49554a7)(@types/react@19.2.17)(react@19.2.7)
       react:
         specifier: ^19.2.7
         version: 19.2.7
@@ -4108,7 +4108,7 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.2.17
 
-  ink@6.8.0(patch_hash=9de494663394f5b17aea7700669362aee32d4fb31d2b1855a3642d6a57e5f940)(@types/react@19.2.17)(react@19.2.7):
+  ink@6.8.0(patch_hash=6222e5d6f418d4cbd3132c036576088d2daa33da731d3963eed414e6d49554a7)(@types/react@19.2.17)(react@19.2.7):
     dependencies:
       '@alcalzone/ansi-tokenize': 0.2.5
       ansi-escapes: 7.3.0

@@ -540,7 +540,7 @@ index 2324f29aa6b00acb66fb7f3a1364aac394d94898..9e742277c74e31606de651c02934d7d9
  //# sourceMappingURL=index.js.map
 \ No newline at end of file
 diff --git a/build/ink.js b/build/ink.js
-index 30019a073d38ed05dca08f6221af187c429a536b..784cb83a58cd71edf73f40b95d82534bbe617329 100644
+index 30019a073d38ed05dca08f6221af187c429a536b..35d923c0d4116827e99dca67caa1072fd95f2836 100644
 --- a/build/ink.js
 +++ b/build/ink.js
 @@ -14,13 +14,22 @@ import { isDev } from './utils.js';
@@ -588,7 +588,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..784cb83a58cd71edf73f40b95d82534b
          this.isScreenReaderEnabled =
              options.isScreenReaderEnabled ??
                  process.env['INK_SCREEN_READER'] === 'true';
-@@ -127,21 +143,23 @@ export default class Ink {
+@@ -127,24 +143,30 @@ export default class Ink {
              this.throttledOnRender = undefined;
          }
          else {
@@ -617,7 +617,14 @@ index 30019a073d38ed05dca08f6221af187c429a536b..784cb83a58cd71edf73f40b95d82534b
          this.throttledLog = unthrottled
              ? this.log
              : throttle((output) => {
-@@ -190,6 +208,18 @@ export default class Ink {
++                this.lookAtSize();
++                if (this.resizedSince !== undefined) {
++                    return;
++                }
+                 const shouldWrite = this.log.willRender(output);
+                 const sync = shouldSynchronize(this.options.stdout);
+                 if (sync && shouldWrite) {
+@@ -190,6 +212,18 @@ export default class Ink {
                  options.stdout.off('resize', this.resized);
              };
          }
@@ -636,7 +643,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..784cb83a58cd71edf73f40b95d82534b
          this.initKittyKeyboard();
      }
      getTerminalWidth = () => {
-@@ -203,16 +233,47 @@ export default class Ink {
+@@ -203,16 +237,47 @@ export default class Ink {
      };
      resized = () => {
          const currentWidth = this.getTerminalWidth();
@@ -676,7 +683,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..784cb83a58cd71edf73f40b95d82534b
 +        this.resizedSince ??= now;
 +        clearTimeout(this.paintAfterResize);
 +        this.paintAfterResize = setTimeout(this.paintResized, isTall ? tallPauseMs : Math.min(resizePauseMs, Math.max(0, this.resizedSince + 4 * resizePauseMs - now)));
-+    };
+     };
 +    paintResized = () => {
 +        clearTimeout(this.paintAfterResize);
 +        this.resizedSince = undefined;
@@ -684,13 +691,13 @@ index 30019a073d38ed05dca08f6221af187c429a536b..784cb83a58cd71edf73f40b95d82534b
 +            this.log.setCursorPosition(this.cursorPosition);
 +            this.onRender();
 +        }
-     };
++    };
 +    // Omega patch: what the terminal says about the cursor and its size is an answer to a frame after a resize, and no key.
 +    takeReport = (input) => this.log.takeReport?.(input) ?? false;
      resolveExitPromise = () => { };
      rejectExitPromise = () => { };
      unsubscribeExit = () => { };
-@@ -242,9 +303,84 @@ export default class Ink {
+@@ -242,16 +307,103 @@ export default class Ink {
          this.rootNode.yogaNode.setWidth(terminalWidth);
          this.rootNode.yogaNode.calculateLayout(undefined, undefined, Yoga.DIRECTION_LTR);
      };
@@ -769,14 +776,22 @@ index 30019a073d38ed05dca08f6221af187c429a536b..784cb83a58cd71edf73f40b95d82534b
 +            this.restoreLastOutput();
 +        }
 +    }
++    // Omega patch: the window can have another size already, and the program hears of it only after the timer that draws this
++    // frame. Written for the old size it would begin in a wrong row, and stay there. Whoever listens for a new size hears it now.
++    lookAtSize = () => {
++        if (this.options.stdout.isTTY && this.resizedSince === undefined) {
++            this.options.stdout._refreshSize?.();
++        }
++    };
      onRender = () => {
          this.hasPendingThrottledRender = false;
 -        if (this.isUnmounted) {
 +        if (this.isUnmounted || this.framesHeld) {
              return;
          }
++        this.lookAtSize();
          const startTime = performance.now();
-@@ -252,6 +388,10 @@ export default class Ink {
+         const { output, outputHeight, staticOutput } = render(this.rootNode, this.isScreenReaderEnabled);
          this.options.onRender?.({ renderTime: performance.now() - startTime });
          // If <Static> output isn't empty, it means new children have been added to it
          const hasStaticOutput = staticOutput && staticOutput !== '\n';
@@ -787,7 +802,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..784cb83a58cd71edf73f40b95d82534b
          if (this.options.debug) {
              if (hasStaticOutput) {
                  this.fullStaticOutput += staticOutput;
-@@ -318,13 +458,33 @@ export default class Ink {
+@@ -318,13 +470,33 @@ export default class Ink {
          // Detect fullscreen: output fills or exceeds terminal height.
          // Only apply when writing to a real TTY — piped output always gets trailing newlines.
          const isFullscreen = this.options.stdout.isTTY && outputHeight >= this.options.stdout.rows;
@@ -824,7 +839,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..784cb83a58cd71edf73f40b95d82534b
              this.lastOutput = output;
              this.lastOutputToRender = outputToRender;
              this.lastOutputHeight = outputHeight;
-@@ -334,14 +494,39 @@ export default class Ink {
+@@ -334,14 +506,39 @@ export default class Ink {
              }
              return;
          }
@@ -867,7 +882,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..784cb83a58cd71edf73f40b95d82534b
              this.log(outputToRender);
              if (sync) {
                  this.options.stdout.write(esu);
-@@ -351,13 +536,145 @@ export default class Ink {
+@@ -351,13 +548,145 @@ export default class Ink {
              // ThrottledLog manages its own bsu/esu at actual write time
              this.throttledLog(outputToRender);
          }
@@ -1014,7 +1029,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..784cb83a58cd71edf73f40b95d82534b
          if (this.options.concurrent) {
              // Concurrent mode: use updateContainer (async scheduling)
              reconciler.updateContainer(tree, this.container, null, noop);
-@@ -372,6 +689,15 @@ export default class Ink {
+@@ -372,6 +701,15 @@ export default class Ink {
          if (this.isUnmounted) {
              return;
          }
@@ -1030,7 +1045,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..784cb83a58cd71edf73f40b95d82534b
          if (this.options.debug) {
              this.options.stdout.write(data + this.fullStaticOutput + this.lastOutput);
              return;
-@@ -384,8 +710,12 @@ export default class Ink {
+@@ -384,8 +722,12 @@ export default class Ink {
          if (sync) {
              this.options.stdout.write(bsu);
          }
@@ -1045,7 +1060,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..784cb83a58cd71edf73f40b95d82534b
          this.restoreLastOutput();
          if (sync) {
              this.options.stdout.write(esu);
-@@ -404,12 +734,26 @@ export default class Ink {
+@@ -404,12 +746,26 @@ export default class Ink {
              this.options.stderr.write(data);
              return;
          }
@@ -1072,7 +1087,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..784cb83a58cd71edf73f40b95d82534b
          this.restoreLastOutput();
          if (sync) {
              this.options.stdout.write(esu);
-@@ -455,7 +799,10 @@ export default class Ink {
+@@ -455,7 +811,10 @@ export default class Ink {
          // Mark as unmounted after the final render but before stdout writes
          // that could re-enter exit() via synchronous write callbacks.
          this.isUnmounted = true;
@@ -1083,7 +1098,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..784cb83a58cd71edf73f40b95d82534b
          if (typeof this.restoreConsole === 'function') {
              this.restoreConsole();
          }
-@@ -485,6 +832,7 @@ export default class Ink {
+@@ -485,6 +844,7 @@ export default class Ink {
                  this.options.stdout.write(this.lastOutput + '\n');
              }
              else if (!this.options.debug) {
@@ -1091,7 +1106,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..784cb83a58cd71edf73f40b95d82534b
                  this.log.done();
              }
          }
-@@ -544,6 +892,9 @@ export default class Ink {
+@@ -544,6 +904,9 @@ export default class Ink {
      }
      clear() {
          if (!isInCi && !this.options.debug) {
