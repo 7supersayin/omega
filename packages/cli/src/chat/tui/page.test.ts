@@ -27,6 +27,7 @@ describe("placeholderIn", () => {
     );
     expect(placeholderIn("Write here, it goes out after this", 33)).toBe("Write here");
     expect(placeholderIn("What should we do? · /exit leaves", 20)).toBe("What should we do?");
+    expect(placeholderIn("Write here — Omega reads while agents work", 20)).toBe("Write here");
   });
 });
 

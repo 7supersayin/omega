@@ -256,7 +256,7 @@ function wrongIn(picture: Picture, whole: Whole, hangs: boolean): readonly strin
   if (top === undefined) return ["no row of the chat is there"];
   if (!isUp(picture)) return ["no scroll bar"];
   const wrong: string[] = [];
-  const hasOwn = picture[0]!.includes("Shift+Up");
+  const hasOwn = /^\s*You\s+/u.test(picture[0]!);
   // The own message and the empty row below it, unless the next one begins right there.
   const from = !hasOwn ? 0 : words(picture[1]!) === "" ? 2 : 1;
   /** The one row in which a name may stand that the chat itself does not have there. */
@@ -342,7 +342,7 @@ it.each([
     ] as const) {
       const seen = new Set<string>();
       for (let picture = chat.pictures.at(-1)!; ; ) {
-        for (const row of picture.slice(picture[0]!.includes("Shift+Up") ? 1 : 0))
+        for (const row of picture.slice(/^\s*You\s+/u.test(picture[0]!) ? 1 : 0))
           if (MARK.test(row)) seen.add(MARK.exec(row)![0]);
         if (isThere(picture)) break;
         const was = place(picture);

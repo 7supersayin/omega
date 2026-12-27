@@ -354,7 +354,7 @@ async function chatAtComposer(
   await sleep(1_500);
   if (steps === "open") {
     await session.submit("/verbose verbose");
-    await session.until("output mode: verbose", "the open steps");
+    await session.until("Steps stay open now", "the open steps");
   }
   return session;
 }

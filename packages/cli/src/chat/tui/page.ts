@@ -25,8 +25,21 @@ export function pageHasFrames(on: boolean): void {
 }
 export const namesHang = (columns: number): boolean => !hasFrames && columns >= NAMES_HANG_FROM;
 
+/** On wide windows (>= 200 cols) where the right side panel lives, balance chat + panel without leaving a 50-col void on the left. */
+const WIDE_PAGE_COLUMNS = 148;
+/** Free gap (3) + max right-side panel (48) + trailing empty column (1). */
+const RIGHT_SIDE_BAND = 52;
+
 /** The free columns at the left and at the right of every surface. A wide window keeps the page in its middle, a narrow one has none. */
 function marginsOf(columns: number): readonly [number, number] {
+  if (!hasFrames && columns >= FROM_COLUMNS.rightSide) {
+    const least = NAME_MARGIN + 2;
+    const chat = Math.min(WIDE_PAGE_COLUMNS, columns - least - RIGHT_SIDE_BAND);
+    const spread = chat + RIGHT_SIDE_BAND - END_MARGIN;
+    const flushLeft = columns - chat - RIGHT_SIDE_BAND;
+    const left = flushLeft <= 24 ? Math.max(least, flushLeft) : Math.max(least, Math.floor((columns - spread) / 2));
+    return [left, columns - left - chat];
+  }
   const [least, end] = namesHang(columns) ? [NAME_MARGIN, END_MARGIN] : columns >= 80 ? [1, 1] : [0, 0];
   const rest = columns - Math.min(PAGE_COLUMNS, columns - least - end);
   const left = Math.max(least, Math.floor(rest / 2));
@@ -157,7 +170,7 @@ export const boxMargin = (columns: number): number => (columns < 60 ? 0 : 2);
  * and go with them, and the box would move while Omega works.
  */
 export const placeholderIn = (words: string, columns: number): string =>
-  cellWidth(words) <= columns ? words : words.split(/, | · /u, 1)[0]!;
+  cellWidth(words) <= columns ? words : words.split(/, | · | — /u, 1)[0]!;
 
 /**
  * A text in rows of at most `columns` cells, broken between its words; a word that is longer than a row is left to Ink. Ink puts the space

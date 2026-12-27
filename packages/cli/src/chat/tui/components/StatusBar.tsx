@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import path from "node:path";
 import { Box, Text, useStdout } from "ink";
 import { memo, useEffect, useState } from "react";
 import { useSignWidths } from "../ink-widths.js";
@@ -123,7 +125,9 @@ export function shortWorkspacePath(workspacePath: string, home = process.env.HOM
 /** The folder and the branch, for the second row: the name, `shop`, and with `/verbose` the whole way to it. */
 export function workspaceStatusLabel(status: Pick<TuiStatus, "workspacePath" | "branch">, whole = false): { readonly folder?: string; readonly branch?: string } {
   const { workspacePath, branch } = status;
-  const folder = workspacePath === undefined
+  const home = process.env.HOME || homedir();
+  const isHome = workspacePath !== undefined && home !== "" && path.resolve(workspacePath) === path.resolve(home);
+  const folder = workspacePath === undefined || (isHome && (branch === undefined || branch === ""))
     ? undefined
     : (whole ? undefined : workspacePath.replace(/[\\/]+$/u, "").split(/[\\/]/u).at(-1)) || shortWorkspacePath(workspacePath);
   return { ...(folder === undefined ? {} : { folder: nameOnScreen(folder) }), ...(branch === undefined ? {} : { branch: nameOnScreen(branch) }) };
@@ -247,7 +251,7 @@ function secondBottomRow({ status, details, columns, settle, cacheWarning, runni
     const sum = `${status.usedUsdIsPart === true ? "at least " : ""}${fmtCost(status.usedUsd)}`;
     add("money", "quiet", status.voiceNotCounted === true ? [[withVoiceNote(sum, status), 39], [`${sum} + voice`, 40]] : [[sum, 40]]);
   }
-  else if ((status.usedTokens ?? 0) > 0 && status.keylessFallback !== true) add("money", "quiet", [[`${fmtTokens(status.usedTokens!)} tokens in all`, 5], [`${fmtTokens(status.usedTokens!)} tokens`, 40]]);
+  // Raw total tokens live in /cost; keep the footer uncluttered when no dollar price is known.
   if (gateway !== undefined) {
     if (gateway.authenticated && gateway.balanceUsd !== undefined && !low) add("credit", "quiet", [[`gateway credit ${fmtCost(gateway.balanceUsd)}`, 36]]);
     const who = gateway.userName || gateway.userEmail;

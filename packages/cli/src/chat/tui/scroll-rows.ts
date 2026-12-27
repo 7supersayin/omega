@@ -34,11 +34,6 @@ export const LANDING_STEPS = 3;
 /** From this height of the window on an empty row stands below the own message. */
 export const AIR_BELOW_OWN_FROM = FROM_ROWS.medium;
 
-/** From this width on the hints are whole sentences; below the second one the row at the top has none. */
-const [WIDE_FROM, HINT_FROM] = [FROM_COLUMNS.barAndSentences, FROM_COLUMNS.twoRows] as const;
-/** So much of the message is worth more than the longer hint. */
-const WORDS_FROM = 24;
-
 /** Free between a name in the margin and the surfaces, as in components/surface/InMargin.tsx. */
 const BEFORE_SURFACE = 2;
 
@@ -130,10 +125,8 @@ export function drawOwnMessage({
   text,
   columns,
   theme,
-  hasMouse,
-  hasKeys = true,
 }: OwnMessageRow): string {
-  const { youLanding, you, bright, dim } = rolesOf(theme);
+  const { youLanding, you, bright } = rolesOf(theme);
   const name = { text: "You", colour: you, isBold: true };
   const isBeside = namesHang(columns) && hasBand(youLanding);
   const before = isBeside ? [] : [name, { text: "  ", colour: "" }];
@@ -143,51 +136,20 @@ export function drawOwnMessage({
     .map((line) => line.replace(/\s+/gu, " ").trim())
     .filter((line) => line !== "");
   const first = lines[0] ?? "";
-  const key = `${hasMouse ? "click or " : ""}${OWN_MESSAGE_KEY}`;
-  const further = `  and ${lines.length - 1} more line${lines.length === 2 ? "" : "s"}`;
-  const goesOn = lines.length > 1 ? " \u2026" : "";
-  const forms: readonly (readonly [more: string, hint: string, words: string])[] = [
-    ...(columns < WIDE_FROM
-      ? []
-      : ([
-          [lines.length > 1 ? further : "", `${key}: go to it`, first],
-          ["", `${key}: go to it`, first + goesOn],
-        ] as const)),
-    ...(columns < HINT_FROM
-      ? []
-      : ([
-          ["", key, first + goesOn],
-          ["", hasMouse ? "click" : "", first + goesOn],
-        ] as const)),
-    ["", "", first + goesOn],
-  ];
-  const shown = hasKeys
-    ? forms
-    : ([
-        [lines.length > 1 && columns >= WIDE_FROM ? further : "", "", first],
-        ["", "", first + goesOn],
-      ] as const);
-  const room = ([more, hint]: (typeof forms)[number]): number =>
-    insideMargins(columns) -
-    widthOf(before) -
-    cellWidth(more) -
-    (hint === "" ? 0 : cellWidth(hint) + 2);
-  const form =
-    shown.find((one) => room(one) >= Math.min(WORDS_FROM, cellWidth(one[2]))) ?? shown.at(-1)!;
-  const [more, hint, words] = form;
+  const words = lines.length > 1 ? `${first} \u2026` : first;
+  const room = Math.max(1, insideMargins(columns) - widthOf(before));
   return band(
     columns,
     youLanding,
     [
       ...before,
       {
-        text: bidiVisualText(cutToCells(words, Math.max(1, room(form)))),
+        text: bidiVisualText(cutToCells(words, room)),
         colour: bright,
         isBold: !hasBand(youLanding),
       },
-      { text: more, colour: dim },
     ],
-    [{ text: hint, colour: dim }],
+    [],
     isBeside ? name : undefined,
   );
 }
@@ -227,21 +189,17 @@ export function withOmegasName(
   return `${RESET}${" ".repeat(Math.max(0, edge - BEFORE_SURFACE - nameWidth(isDone)))}${BOLD}${colour}${nameOf(isDone)}${RESET}${" ".repeat(BEFORE_SURFACE)}${codes.join("")}${row.slice(at)}`;
 }
 
-/** Said beside the name where the first words of the answer are out of sight. */
-const BEGINS_ABOVE = "  begins further up";
-
-/** The same in a row of its own, where the names have no margin. `isCut`: what Omega said does not begin here. */
+/** The same in a row of its own, where the names have no margin. */
 export function drawOmegasName(
   columns: number,
   theme: TuiTheme,
   isDone: boolean,
-  isCut = false,
+  _isCut = false,
 ): string {
   const at = marginOf(columns) - (isDone ? Math.min(2, surfacePad(columns)) : 0);
   const words = nameOf(isDone);
-  const { accent, dim } = rolesOf(theme);
-  const also = isCut && at + cellWidth(words + BEGINS_ABOVE) <= columns ? BEGINS_ABOVE : "";
-  return `${RESET}${" ".repeat(at)}${BOLD}${inColour(accent, false) ?? ""}${words}${RESET}${inColour(dim, false) ?? ""}${also}${RESET}${" ".repeat(Math.max(0, columns - at - cellWidth(words + also)))}`;
+  const { accent } = rolesOf(theme);
+  return `${RESET}${" ".repeat(at)}${BOLD}${inColour(accent, false) ?? ""}${words}${RESET}${" ".repeat(Math.max(0, columns - at - cellWidth(words)))}`;
 }
 
 /** Where one reads: the rows of the chat above the window, in it, and all of them. */
@@ -284,9 +242,9 @@ const BAR = "\u2590";
  * in the terminal's own colour: the faint attribute makes of it whatever the terminal likes.
  */
 export function withBar(row: string, column: number, theme: TuiTheme, isThumb: boolean): string {
-  const { raised, dim } = rolesOf(theme);
+  const { raised, text } = rolesOf(theme);
   const track = inColour(raised, false);
-  const colour = isThumb ? ((track && inColour(dim, false)) ?? "") : track;
+  const colour = isThumb ? ((track && inColour(text, false)) ?? "") : track;
   return colour === undefined ? row : `${row}${RESET}\u001B[${column}G${colour}${BAR}${RESET}`;
 }
 

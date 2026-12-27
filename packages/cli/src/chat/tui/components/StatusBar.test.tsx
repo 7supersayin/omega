@@ -186,8 +186,8 @@ describe("StatusBar — two rows, always there", () => {
     expect(frame).not.toContain("tok");
     const used = (more: Partial<TuiStatus>): string => plain(render(<StatusBar theme={defaultTuiTheme} status={{ ...priced, ...more }} columns={120} />).lastFrame() ?? "");
     expect(used({ usedTokens: 90_000, usedUsd: 0.42 })).toContain("Opus 4.8 · $0.42");
-    expect(used({ usedTokens: 90_000, usedUsd: undefined, contextUsed: 9_000, contextMax: 200_000 })).toContain("Opus 4.8 · 90k tokens in all");
-    expect(used({ usedTokens: 90_000, usedUsd: undefined })).toContain("Opus 4.8 · 90k tokens");
+    expect(used({ usedTokens: 90_000, usedUsd: undefined, contextUsed: 9_000, contextMax: 200_000 })).not.toContain("tokens in all");
+    expect(used({ usedTokens: 90_000, usedUsd: undefined })).not.toContain("90k tokens");
     expect(used({ usedTokens: 90_000, usedUsd: 0.42, voiceNotCounted: true })).toContain("$0.42, voice not counted");
     // One model had no price: what is known stays there.
     expect(used({ usedTokens: 90_000, usedUsd: 0.17, usedUsdIsPart: true })).toContain("Opus 4.8 · at least $0.17");
@@ -331,6 +331,7 @@ describe("StatusBar — workspace identity", () => {
 
   it("does not speak of lanes", () => {
     expect(workspaceStatusLabel({ workspacePath: "/work/omega", branch: "main" })).toEqual({ folder: "omega", branch: "main" });
+    expect(workspaceStatusLabel({ workspacePath: process.env.HOME ?? "/Users/alice" })).toEqual({});
     const frame = plain(render(
       <StatusBar theme={defaultTuiTheme} status={baseStatus({ workspacePath: "/work/omega", branch: "main", backgroundWorktrees: 1 })} columns={120} />
     ).lastFrame() ?? "");

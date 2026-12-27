@@ -59,42 +59,30 @@ describe("the own message at the top", () => {
         }
   });
 
-  it("says who, the first words, and at the right how to go there", () => {
+  it("says who and the first words cleanly without click/Shift+Up or line-count clutter", () => {
     const words = "why is the checkout so slow?";
-    expect(plain(own(words, 100))).toMatch(
-      /^ {5}You {5}why is the checkout so slow\? {2,}click or Shift\+Up: go to it {4}$/u,
-    );
-    expect(plain(own(words, 100, { hasMouse: false }))).toMatch(
-      /slow\? {2,}Shift\+Up: go to it {4}$/u,
-    );
-    expect(plain(own(words, 60))).toMatch(
-      /^ {3}You {2}why is the checkout so slow\? {2,}click or Shift\+Up {3}$/u,
-    );
-    expect(plain(own(words, 50))).toMatch(
-      /^ {2}You {2}why is the checkout so slow\? +click(?: or Shift\+Up)? {2}$/u,
-    );
-    expect(plain(own(words, 42))).toMatch(/^ {2}You {2}why is the checkout so slow\? *$/u);
-    expect(plain(own("a message\n\nof some\nlines", 100))).toMatch(
-      /You {5}a message {2}and 2 more lines {2,}click or/u,
-    );
-    expect(plain(own("a message\n\nof some lines", 60))).toMatch(
-      /You {2}a message … {2,}click or Shift\+Up {3}$/u,
-    );
-    expect(plain(own(words.repeat(20), 100))).toMatch(/… {2}click or Shift\+Up: go to it {4}$/u);
+    for (const columns of WIDTHS) {
+      expect(plain(own(words, columns))).not.toMatch(/click|Shift\+Up|more line/u);
+    }
+    expect(plain(own(words, 100))).toMatch(/^ {5}You {5}why is the checkout so slow\? +$/u);
+    expect(plain(own(words, 60))).toMatch(/^ {3}You {2}why is the checkout so slow\? +$/u);
+    expect(plain(own("a message\n\nof some\nlines", 100))).toMatch(/^ {5}You {5}a message … +$/u);
+    expect(plain(own("a message\n\nof some lines", 60))).toMatch(/^ {3}You {2}a message … +$/u);
+    expect(plain(own(words.repeat(20), 100))).toMatch(/^ {5}You {5}why is .*… +$/u);
     expect(plain(own(words, 30))).toMatch(/^ *You {2}why is the checkout.*…/u);
   });
 
-  it("names no way there while a list or a question has the keys, and its hint is quiet all through", () => {
+  it("never shows click/Shift hints or line counts while a list or question has keys", () => {
     const words = "why is the checkout so slow?";
     for (const columns of WIDTHS)
-      expect(plain(own(words, columns, { hasKeys: false }))).not.toMatch(/click|Shift/u);
+      expect(plain(own(words, columns, { hasKeys: false }))).not.toMatch(/click|Shift|more line/u);
     expect(plain(own("a message\nof two lines", 100, { hasKeys: false }))).toMatch(
-      /You {5}a message {2}and 1 more line +$/u,
+      /You {5}a message … +$/u,
     );
-    const { dim, bright } = rolesOf(theme);
+    const { bright } = rolesOf(theme);
     const ink = (hex: string): string => paint(hex).replace("[48;", "[38;");
     const row = own(words, 100);
-    expect(row).toContain(`${ink(dim)}click or Shift+Up: go to it`);
+    expect(row).not.toContain("Shift+Up");
     expect(row.split(ink(bright))).toHaveLength(2 + (rolesOf(theme).you === bright ? 1 : 0));
   });
 
@@ -136,7 +124,7 @@ describe("the own message at the top", () => {
       expect(row.replace(/\u001b\[[\d;]*m/gu, "")).not.toMatch(
         /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/u,
       );
-      expect(plain(row)).toMatch(/^ +You {2,}gone helloevil world {2,}click or/u);
+      expect(plain(row)).toMatch(/^ +You {2,}gone helloevil world +$/u);
     }
   });
 });

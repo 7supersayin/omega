@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import path from "node:path";
 import { cleanup, render } from "ink-testing-library";
 import { afterEach, describe, expect, it } from "vitest";
@@ -58,10 +59,13 @@ describe("the first line of a chat", () => {
 });
 
 describe("the first line when the star has left", () => {
-  it("keeps the version, the folder and the model", () => {
+  it("keeps the version, the folder and the model, and omits bare home folder", () => {
     expect(
       lines(<Branding theme={defaultTuiTheme} branch="main" cwd="/work/shop" version="1.2.3" model="gpt" columns={80} />),
     ).toEqual(["    Omega 1.2.3 in shop, main · gpt"]);
+    expect(
+      lines(<Branding theme={defaultTuiTheme} cwd={homedir()} version="1.16.0" model="Opus 5.6" columns={80} />),
+    ).toEqual(["    Omega 1.16.0 · Opus 5.6"]);
   });
 });
 

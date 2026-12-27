@@ -152,6 +152,8 @@ function withoutModelNotes(text: string): string {
 function isStartDetail({ id, text }: Pick<TuiMessage, "id" | "text">): boolean {
   return (
     /^(?:reduced-trust|trust-withheld|full-access|start-detail)-/u.test(id) ||
+    (id === "sys-stored-choice" && !/[,.] /u.test(text)) ||
+    (id === "sys-payer" && /^Using .+ with the key in [A-Z0-9_]+\.$/u.test(text)) ||
     (id === "sys-network-none" && !text.includes("this project's"))
   );
 }
@@ -166,6 +168,15 @@ export function safetyAtStart(messages: readonly TuiMessage[]): string | undefin
   const at = messages.findIndex(({ id }) => id.startsWith("start-safety-"));
   const isFirst = !messages.slice(0, Math.max(0, at)).some(({ role }) => role === "user" || role === "assistant");
   return isFirst ? messages[at]?.text : undefined;
+}
+
+/** Of the safety line, only what a person must act on or know at the start; the permission level itself stands in the bottom row. */
+export function neededAtStart(line: string | undefined): string | undefined {
+  if (line === undefined || / changes that\.| not used until you trust this folder: /u.test(line)) return line;
+  const kept = line
+    .split(/(?<=[a-z]\.) (?=\S)/u)
+    .filter((one) => /rarely asks|Files can be lost|outside this folder\.$|held for your last chat/iu.test(one));
+  return kept.length === 0 ? undefined : kept.join(" ");
 }
 
 /**

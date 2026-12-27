@@ -5715,7 +5715,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         const next = mode === "toggle" ? !verbose : mode === "verbose";
         setVerbose(next);
         const saveOk = persistPreference({ stepsOpen: next });
-        dispatch({ type: "system", text: `output mode: ${next ? "verbose (full tool output + thinking)" : "compact (truncated)"}${savedSuffix(saveOk)}` });
+        if (fullscreen) sayInBox(`${next ? "Steps stay open now" : "Steps are one line again"}${saveOk ? "" : savedSuffix(saveOk)}`);
+        else dispatch({ type: "system", text: `output mode: ${next ? "verbose (full tool output + thinking)" : "compact (truncated)"}${savedSuffix(saveOk)}` });
       },
       editor: (name) => { dispatch({ type: "localEcho", text: line }); wantEditor(name); },
       messageBox: (mode) => {
@@ -7274,7 +7275,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const knownSafety = state.messages.find(saysSafety)?.text, safetyForHeader = isRaw || remoteOrigin !== undefined ? undefined : knownSafety;
   const printedHeader = useRef<{ readonly key: number; readonly safety: string | undefined }>(undefined);
   if (headerPrintedRef.current === transcriptKey && printedHeader.current?.key !== transcriptKey) printedHeader.current = { key: transcriptKey, safety: safetyForHeader };
-  const safetyLine = fullscreen ? (isRaw || remoteOrigin !== undefined ? undefined : safetyAtStart(state.messages)) : headerWaits ? safetyForHeader : printedHeader.current?.safety;
+  const safetyLine = fullscreen ? (isRaw || remoteOrigin !== undefined ? undefined : neededAtStart(safetyAtStart(state.messages))) : headerWaits ? safetyForHeader : printedHeader.current?.safety;
   /** What the chat prints below its header: without the line that the header has said. */
   const belowHeader = (messages: readonly TuiMessage[]): readonly TuiMessage[] => (printedHeader.current?.safety === undefined ? messages : withoutSafety(messages));
   // With the message box at the bottom the start stands in the same rows of the window on every screen, until somebody speaks. Where a
@@ -7582,7 +7583,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       {/* R3 — full-screen app mode: a fixed-height root with a bounded auto-scroll transcript (justifyContent
           flex-end + overflow hidden clips the OLDEST and pins the newest at the bottom — the live region + composer
           + status stay pinned below). Default (scrollback) keeps the proven Ink <Static> native-scrollback transcript. */}
-      <Box ref={liveBudget.rootRef} flexDirection="column" {...(fullscreen ? { height: Math.max(8, rows) } : {})}>
+      <Box ref={liveBudget.rootRef} flexDirection="column" {...(fullscreen ? { height: Math.max(8, rows), overflow: "hidden" as const } : {})}>
       {/* While the message box is at the bottom this stays as it is, so that coming back writes only what is new. */}
       {fullscreen && printed.current === undefined ? null : (
         <Transcript
@@ -8977,7 +8978,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
               : stopWords !== undefined ? stopWords /* here, so that the box stays as high as it is */
               : registryAsks !== undefined ? registryAsks
               : composerBusy
-              ? verbose ? `working…${queuedCount > 0 ? ` (${queuedCount} queued)` : ""} Esc or Ctrl-C to interrupt` : nobodySpoke && state.status.statusLabel === "starting" ? emptyBox /* as on the first screen */ : WRITE_WHILE_IT_WORKS
+              ? nobodySpoke && state.status.statusLabel === "starting" ? emptyBox /* as on the first screen */ : WRITE_WHILE_IT_WORKS
               : addressee !== undefined
                 ? `A message to ${addressee} (/talk all: to Omega again)`
                 : state.status.keylessFallback === true || startWaitsForService
@@ -9028,7 +9029,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         // Only where it is the first line of the list: what runs stands above it.
         opens={hasList && noScreen === undefined && signInAgain === undefined && !rowsStand && !liveActivity.tray.entries.some(({ status }) => status === "running") && !team.boards.boards.some(({ exists, endedAt }) => exists && endedAt === undefined) ? nameToOpen : undefined}
         theme={theme}
-        status={remoteIdentity === undefined ? effectiveStatus : withoutLocalWorkspace(effectiveStatus)} details={verbose}
+        status={remoteIdentity === undefined ? effectiveStatus : withoutLocalWorkspace(effectiveStatus)} details={isRaw}
         columns={cols} rows={rows}
         {...bottom}
         {...(pendingLogin.view !== undefined ? { signIn: signInCard.nextTryAt !== undefined ? () => "waits for the network" : signInWords(pendingLogin.view, !vimEnabled) } : {})}
@@ -9036,7 +9037,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         frames={spinnerFrames}
         motion={motionLevel}
         // While it is paused or stopped the running rows say so: "done" below them would contradict.
-        {...(liveActivity.settle !== undefined && !(runRowsSayIt && !state.status.busy) ? { settle: liveActivity.settle } : {})}
+        {...(!fullscreen && liveActivity.settle !== undefined && !(runRowsSayIt && !state.status.busy) ? { settle: liveActivity.settle } : {})}
         society={societyMode || societyAuto}
         {...(sessionCostBudgetUsd !== undefined ? { costBudgetUsd: sessionCostBudgetUsd } : {})}
         {...(state.societyTree !== undefined && state.societyTree.totalAgents > 0
@@ -9221,3 +9222,4 @@ import { enterScreen, groundBackAfterCrash, leaveScreen } from "./own-ground.js"
 import { useOwnGround } from "./use-own-ground.js";
 import { GO_ON } from "../trouble.js";
 import { omegaDebugEnabled } from "../debug-receipt-lines.js"; import { whereRowGoes } from "./run-rows.js";
+import { neededAtStart } from "./plain-screen.js";
