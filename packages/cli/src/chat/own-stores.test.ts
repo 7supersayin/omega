@@ -42,6 +42,17 @@ const THEIRS = [
   ".omega/rules/g.md",
   ".omega/hooks.json",
   ".omega/society/roster.json",
+  // Files of a project with the names of stores.
+  "src/chat-sessions.json",
+  "src/chat-sessions.json.ts",
+  "src/chat-sessions.jsonl",
+  "src/fixtures/chat-memory.json",
+];
+/** `grep` looks at the last name only, and a project can have a file of these names: so it reads them in `.omega` too. */
+const NOT_BY_GREP = [
+  ".omega/chat-sessions.json",
+  ".omega/chat-memory.json",
+  ".omega/chat-memory.json.tombstones.json",
 ];
 let root: string;
 beforeAll(() => {
@@ -66,12 +77,11 @@ const play = (line: string) => {
     status,
   };
 };
+/** The `grep` itself walks through the folders. */
+const regExpGrep = /^(?!git)(?!find).*grep -\S*r/u;
 const hasRg = spawnSync("rg", ["--version"]).status === 0;
 
-const GREP =
-  "'--exclude-dir=.tool-output' '--exclude-dir=chat-sessions.v2' '--exclude-dir=society-copies' '--exclude-dir=background-recovery' '--exclude=chat-sessions.json*' '--exclude=chat-memory.json*' '--exclude=run-" +
-  "[0-9]".repeat(15) +
-  "-*.jsonl*'";
+const GREP = `'--exclude-dir=.tool-output' '--exclude-dir=chat-sessions.v2' '--exclude-dir=society-copies' '--exclude-dir=background-recovery' '--exclude=run-${"[0-9]".repeat(15)}-*.jsonl*'`;
 
 describe("lines that pass over the stores", () => {
   it.each([
@@ -105,7 +115,10 @@ describe("lines that pass over the stores", () => {
   ])("%s", (line) => {
     const [before, after] = [play(line), play(changed(line))];
     expect(before.names.some((name) => STORED.includes(name))).toBe(true);
-    expect(after.names).toEqual(before.names.filter((name) => !STORED.includes(name)));
+    const stays = regExpGrep.test(line) ? NOT_BY_GREP : [];
+    expect(after.names).toEqual(
+      before.names.filter((name) => !STORED.includes(name) || stays.includes(name)),
+    );
     // `xargs` cannot take the blank in a name, before and after.
     expect(after.names.length).toBeGreaterThanOrEqual(THEIRS.length - 1);
     if (!line.startsWith("time")) expect(after.stderr).toBe(before.stderr);
@@ -114,7 +127,7 @@ describe("lines that pass over the stores", () => {
 
   it("start with these bytes", () => {
     expect(changed("find . -not -path '*/.tool-output/*' | xargs grep x")).toContain(
-      "find . ! -path '*/chat-sessions.v2/*' ",
+      "find . ! -path '*/.omeg[a]/chat-sessions.v2/*' ",
     );
     // What is searched for can have such a name.
     expect(changed('grep -rnI "chat-sessions.v2" .')).toBe(
@@ -125,7 +138,7 @@ describe("lines that pass over the stores", () => {
       `grep -rnI ${GREP} a . ; grep -rnI ${GREP} 'b c' src`,
     );
     expect(changed("rg -uu MARK")).toContain(
-      "rg -uu --iglob '!.tool-output' --iglob '!chat-sessions.v2'",
+      "rg -uu --iglob '!**/.tool-output' --iglob '!**/.omeg[a]/chat-sessions.v2'",
     );
     expect(changed("git grep --no-index MARK | wc -l")).toContain(
       "git grep --no-index MARK ':(exclude,glob)**/.tool-output/**' ",
@@ -134,6 +147,13 @@ describe("lines that pass over the stores", () => {
       "find . -maxdepth 3 ! -path '*/.tool-output/*' ",
     );
   });
+});
+
+it("names a rarer folder to grep only where the project has it", () => {
+  const line = "grep -rnI x .";
+  const other = withReplacedParts(line, withoutOwnStores(line, path.join(root, "src")));
+  expect(other).toContain("chat-sessions.v2");
+  expect(other).not.toMatch(/society-copies|background-recovery/u);
 });
 
 it.each([
@@ -214,6 +234,23 @@ const sandboxes: readonly [string, (folder: string) => Sandbox][] = [
   ],
   ["a member of a team", (folder) => laneSandbox("one", folder, folder)],
 ];
+it.each([
+  "grep -rnI MARK .",
+  "find . -type f | xargs grep MARK",
+  "git grep --no-index MARK",
+  ...(hasRg ? ["rg -uu MARK ."] : []),
+])("the sandbox of the chat takes the changed line: %s", async (line) => {
+  const sandbox = new ReadRootSandbox({
+    primaryRoot: root,
+    policyOptions: { confineShell: "off" },
+  });
+  const { stdout } = await sandbox.run({ command: "bash", args: ["-c", line] });
+  expect(stdout).toContain("<src/fixtures/chat-memory.json>");
+  expect(stdout).toContain("<.omega/agents/e.md>");
+  expect(stdout).not.toContain("<.omega/chat-sessions.v2");
+  expect(stdout).not.toContain("<.tool-output");
+});
+
 it.each(sandboxes)(
   "the same search again and again stays the same: %s",
   async (_who, sandboxAt) => {

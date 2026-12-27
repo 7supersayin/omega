@@ -4,6 +4,7 @@
  * of a search with `grep` or `rg`, of `git grep --no-index`, and of a `find` that hands its files to one. Nothing else in the line
  * changes, nothing is decided here, and what people keep in `.omega` themselves is found as before.
  */
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { planTerminalExecCommand, type LocalSandbox, type SandboxRunCommand } from "@omega/core";
 import { regExpReplace, regExpTest } from "../own-fields.js";
@@ -15,25 +16,47 @@ import { searchesOf, type Search } from "./searches.js";
 interface Store {
   /** What its name begins with. A line that names such a place itself is about it and searches it. */
   readonly begins: string;
-  /** The whole name as a pattern. `grep` knows a folder by its last name only, so each is one that nobody else has. */
-  readonly pattern: string;
+  /** Where it stands, as `rg`, `git grep` and `find` take it. A name such as `chat-memory.json` can be a file of the project elsewhere. */
+  readonly place: string;
   readonly isFolder: boolean;
+  /** Its last name, the only one that `grep` looks at; none where a project can well have a file of that name. */
+  readonly forGrep?: string;
+  /** For `grep` it is left out only where the open folder has it: the name is less rare. */
+  readonly ifThere?: true;
 }
-const folder = (name: string): Store => ({ begins: name, pattern: name, isFolder: true });
-const file = (begins: string, pattern = `${begins}*`): Store => ({
-  begins,
-  pattern,
-  isFolder: false,
-});
+/** No name stands in full: the sandbox refuses a line that names this folder. */
+const IN_OMEGA = ".omeg[a]/";
+const TEAM_RUN = `run-${"[0-9]".repeat(15)}-*.jsonl*`;
 const STORES: readonly Store[] = [
-  folder(".tool-output"),
-  folder("chat-sessions.v2"),
-  folder("society-copies"),
-  folder("background-recovery"),
-  file("chat-sessions.json"),
-  file("chat-memory.json"),
-  // `.omega/societies/<team>/run-<time>-<number>.jsonl`
-  file("run-00", `run-${"[0-9]".repeat(15)}-*.jsonl*`),
+  { begins: ".tool-output", place: ".tool-output", isFolder: true, forGrep: ".tool-output" },
+  {
+    begins: "chat-sessions.v2",
+    place: `${IN_OMEGA}chat-sessions.v2`,
+    isFolder: true,
+    forGrep: "chat-sessions.v2",
+  },
+  {
+    begins: "society-copies",
+    place: `${IN_OMEGA}society-copies`,
+    isFolder: true,
+    forGrep: "society-copies",
+    ifThere: true,
+  },
+  {
+    begins: "background-recovery",
+    place: `${IN_OMEGA}background-recovery`,
+    isFolder: true,
+    forGrep: "background-recovery",
+    ifThere: true,
+  },
+  { begins: "chat-sessions.json", place: `${IN_OMEGA}chat-sessions.json*`, isFolder: false },
+  { begins: "chat-memory.json", place: `${IN_OMEGA}chat-memory.json*`, isFolder: false },
+  {
+    begins: "run-00",
+    place: `${IN_OMEGA}societies/*/${TEAM_RUN}`,
+    isFolder: false,
+    forGrep: TEAM_RUN,
+  },
 ];
 
 /** Whether a word, or the value of an option such as `--include=…`, can be a place in this store. */
@@ -57,7 +80,7 @@ export function withoutOwnStores(line: string, root = "", grepCan = true): reado
   // `{}` of `find -exec` is a plain word, and the reader knows no brackets.
   const { commands, searches } = searchesOf(line.replaceAll("{}", "__"));
   return [
-    ...searches.flatMap((one) => (one.name === "rg" || grepCan ? inSearch(one, stores) : [])),
+    ...searches.flatMap((one) => (one.name === "rg" || grepCan ? inSearch(one, stores, root) : [])),
     ...commands.flatMap((command, at) => [
       ...inGitGrep(command, stores),
       ...inFind(line, command, commands.slice(at + 1), stores),
@@ -68,7 +91,7 @@ export function withoutOwnStores(line: string, root = "", grepCan = true): reado
 const put = (at: number, words: readonly string[]): readonly LineChange[] =>
   words.length === 0 ? [] : [{ start: at, end: at, text: ` ${words.join(" ")}` }];
 
-function inSearch(search: Search, stores: readonly Store[]): readonly LineChange[] {
+function inSearch(search: Search, stores: readonly Store[], root: string): readonly LineChange[] {
   // `grep price *`: the shell names no file with a dot in front.
   if (search.isShallow) return [];
   const { name, places, takesHidden, end } = search;
@@ -79,12 +102,18 @@ function inSearch(search: Search, stores: readonly Store[]): readonly LineChange
   const at = words.findIndex((one) => regExpTest(/^(?:.*\/)?(?:[ef]?grep|rg)$/u, one)) + 1;
   const pattern = words.findIndex((one, i) => i >= at && !one.startsWith("-"));
   const named = words.filter((_, i) => i !== pattern);
+  const left = leftOut(stores, named);
+  if (name === "rg")
+    return put(
+      end,
+      left.map(({ place }) => `--iglob '!**/${place}'`),
+    );
   return put(
     end,
-    leftOut(stores, named).map((one) =>
-      name === "rg"
-        ? `--iglob '!${one.pattern}'`
-        : `'--exclude${one.isFolder ? "-dir" : ""}=${one.pattern}'`,
+    left.flatMap(({ forGrep, ifThere, isFolder }) =>
+      forGrep === undefined || (ifThere && !existsSync(path.join(root, ".omega", forGrep)))
+        ? []
+        : [`'--exclude${isFolder ? "-dir" : ""}=${forGrep}'`],
     ),
   );
 }
@@ -102,7 +131,7 @@ function inGitGrep({ words }: PlainCommand, stores: readonly Store[]): readonly 
   return put(
     words.at(-1)!.end,
     leftOut(stores, named).map(
-      ({ pattern, isFolder }) => `':(exclude,glob)**/${pattern}${isFolder ? "/**" : ""}'`,
+      ({ place, isFolder }) => `':(exclude,glob)**/${place}${isFolder ? "/**" : ""}'`,
     ),
   );
 }
@@ -147,7 +176,7 @@ function inFind(
   return put(
     words[at - 1]!.end,
     leftOut(stores, said).map(
-      ({ pattern, isFolder }) => `! -path '*/${pattern}${isFolder ? "/*" : ""}'`,
+      ({ place, isFolder }) => `! -path '*/${place}${isFolder ? "/*" : ""}'`,
     ),
   );
 }
