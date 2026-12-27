@@ -480,6 +480,8 @@ export function previewToolResult(result: ToolResult, summary?: string): ToolOut
   }
   const content = result.content;
   if (content === undefined || content === null) { return { output: "" }; }
+  // Its agents work on when the call is over: "done" would be untrue (swarm-beside.ts).
+  if (result.name === "delegate_to_society" && isJsonObject(content) && ownField(content, "started") === true) { return { output: "Started, and works beside the chat" }; }
   const diff = evidenceDiff(content);
   if (diff !== undefined) {
     return cappedBody(diff);

@@ -7,8 +7,9 @@
  * same cards, for the message that started them, and never for a later one. A swarm that writes files, a swarm inside a swarm,
  * one that Omega starts without a message of the person, and every swarm of a script or of the line chat hold the answer.
  */
-import type {
-  JsonObject,
+import {
+  OMEGA_FAN_OUT_MAX_CONCURRENCY,
+  type JsonObject,
   JsonValue,
   SocietyTreeStreamEvent,
   ToolDefinition,
@@ -74,6 +75,8 @@ const STARTED =
 export class SwarmsBeside {
   /** The end of each swarm that goes on, in the order they began. */
   private readonly live = new Set<Promise<void>>();
+  /** How many agents of each of them may work at once. */
+  private readonly widths = new Map<object, number>();
 
   /** `tool` with this in front of it: what may not go beside the chat runs in it unchanged. */
   around(tool: ToolDefinition, wiring: ChatDelegateSocietyWiring | undefined): ToolDefinition {
@@ -97,7 +100,9 @@ export class SwarmsBeside {
         )
           return tool.execute(input, context);
         // Under a limit of money one after the other: what the calls under way will cost is not counted before the next one goes out.
-        if (chat.isLimited()) await this.quiet(context.signal);
+        if (chat.isLimited()) await this.until(() => this.live.size === 0, context.signal);
+        // All of them together ask no more often than one large swarm may.
+        await this.until(() => this.left() > 0, context.signal);
         return context.signal?.aborted === true
           ? tool.execute(input, context)
           : this.begin(tool, input, context, wiring, chat);
@@ -105,12 +110,19 @@ export class SwarmsBeside {
     };
   }
 
-  private async quiet(signal: AbortSignal | undefined): Promise<void> {
+  /** Waits until `holds`, looking again whenever a swarm has ended. */
+  private async until(holds: () => boolean, signal: AbortSignal | undefined): Promise<void> {
+    if (holds()) return;
     const stopped = new Promise<void>((resolve) =>
       signal?.addEventListener("abort", () => resolve(), { once: true }),
     );
-    while (this.live.size > 0 && signal?.aborted !== true)
-      await Promise.race([...this.live, stopped]);
+    while (!holds() && signal?.aborted !== true) await Promise.race([...this.live, stopped]);
+  }
+
+  private left(): number {
+    let taken = 0;
+    for (const width of this.widths.values()) taken += width;
+    return OMEGA_FAN_OUT_MAX_CONCURRENCY - taken;
   }
 
   private async begin(
@@ -187,6 +199,14 @@ export class SwarmsBeside {
           level,
           trusted,
           held,
+          room: (wanted) => {
+            // A second try, and a team inside it, has the room of the first.
+            const known = this.widths.get(held);
+            if (known !== undefined) return Math.min(wanted, known);
+            const width = Math.max(1, Math.min(wanted, this.left()));
+            this.widths.set(held, width);
+            return width;
+          },
           wiring: {
             ...wiring,
             memberBinding: () => ownTools,
@@ -243,6 +263,7 @@ export class SwarmsBeside {
       .then(() => {
         context.signal?.removeEventListener("abort", withAnswer);
         this.live.delete(over);
+        this.widths.delete(held);
         release();
       });
     this.live.add(over);

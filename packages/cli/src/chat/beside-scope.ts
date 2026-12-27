@@ -16,6 +16,8 @@ export interface BesideScope {
   readonly trusted: boolean;
   /** The state of its message, by what keeps it. */
   readonly held: ReadonlyMap<KeepsForMessage, unknown>;
+  /** How many of its agents may work at once, of the `wanted`: all living swarms of the chat share one number. */
+  readonly room: (wanted: number) => number;
   /** What its runs are told and take from the chat (swarm-beside.ts). */
   readonly wiring: unknown;
 }
@@ -35,6 +37,9 @@ export const runBeside = <T>(scope: BesideScope, run: () => T): T => beside.run(
 /** The state that `keeper` holds for the swarm that asks; undefined for the chat itself. */
 export const heldFor = <T>(keeper: KeepsForMessage): T | undefined =>
   beside.getStore()?.held.get(keeper) as T | undefined;
+
+/** `wanted` for a swarm that holds the answer; what is left for one that goes on beside the chat. */
+export const roomBeside = (wanted: number): number => besideNow()?.room(wanted) ?? wanted;
 
 const FROM_STRICT: readonly ChatPermissionMode[] = ["plan", "default", "auto-edit", "full-access"];
 

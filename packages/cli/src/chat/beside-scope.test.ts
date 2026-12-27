@@ -23,6 +23,7 @@ function begin(...keepers: readonly KeepsForMessage[]) {
     trusted: true,
     held: new Map(holds.map(({ keeper, held }) => [keeper, held])),
     wiring: undefined,
+    room: (wanted) => wanted,
   };
   return {
     inside: <T>(run: () => T): T => runBeside(scope, run),
@@ -245,6 +246,7 @@ describe("the level and the trust", () => {
     trusted,
     held: new Map(),
     wiring: undefined,
+    room: (wanted) => wanted,
   });
 
   it("a looser level that is chosen later does not reach the swarm, a stricter one does", () => {

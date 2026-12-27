@@ -88,6 +88,59 @@ describe("a question of a swarm beside the chat", () => {
     expect(cards).toHaveLength(1);
   }, 60_000);
 
+  it("a stop of the answer closes the card of a swarm as a no, and the swarm goes on", async () => {
+    const { release, until, cards, controller, send, atWork, model } = await open([
+      { text: "never said", gate: "the answer" },
+    ]);
+    send("what is the weather?");
+    await until(() => atWork("the answer"));
+    release(page(0));
+    await until(() => cards.length === 1);
+    controller.interrupt();
+    await until(() => cards.length === 0);
+    // Not opened, and the other agent works on.
+    await until(() => model.agents.filter((one) => textOf(one).includes(PARTS[0])).length === 3);
+    expect(atWork(page(1))).toBe(true);
+    // Nobody said no for the message: the other one may ask.
+    release(page(1));
+    await until(() => cards.length === 1);
+  }, 60_000);
+
+  it.each([true, false])(
+    "what its agents read (%s) counts in the chat that hears of it: an address that Omega makes up then asks because of it",
+    async (reads) => {
+      chat = await openSwarmChat({
+        replies: [
+          { calls: [swarmCall("call-1", "compare the prices", PARTS)] },
+          { text: "A swarm looks." },
+          { text: "It is 14 degrees." },
+          { calls: [fetchCall("page-1", "https://made-up.invalid/prices")] },
+          { text: "over" },
+        ],
+        member: (request, goal) => {
+          const steps = request.messages.filter(({ role }) => role === "tool").length;
+          if (steps > 0 || !reads)
+            return { content: `${goal}: the price is 40.`, after: `report: ${goal}` };
+          return {
+            content: "",
+            toolCalls: [{ id: `read-${goal}`, name: "file_read", arguments: { path: "src/a.js" } }],
+            after: `read: ${goal}`,
+          };
+        },
+      });
+      const { send, until, release, status, answers, cards } = chat;
+      send("compare the prices, use a swarm");
+      await until(() => status.busy === false && chat!.model.open.size === 2);
+      send("what is the weather?");
+      await until(() => answers().includes("It is 14 degrees.") && status.busy === false);
+      // Everything is read and reported after the next message.
+      release(...PARTS.map((goal) => `read: ${goal}`), ...PARTS.map((goal) => `report: ${goal}`));
+      await until(() => cards.length === 1);
+      expect(JSON.stringify(cards[0]).includes("after it had read something of yours")).toBe(reads);
+    },
+    60_000,
+  );
+
   it("its agents have no browser of the chat's own, and everything else they had", async () => {
     const { model } = await open([]);
     const names = model.agents[0]!.tools!.map(({ name }) => name);

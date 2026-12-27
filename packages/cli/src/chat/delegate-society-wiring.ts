@@ -469,10 +469,10 @@ export function createCooperativeDelegateSocietyTool(
           error: `One team takes up to ${PARTS_AT_MOST.toLocaleString("en-US")} parts, and this call names ${parts.toLocaleString("en-US")}. Give each team a share of them, one team after the other.`,
         };
       }
-      const width = widthForParts(
+      const width = roomBeside(widthForParts(
         parts,
         wiring?.hasMoneyLimit() === true || spendBudgetLedgerForProvider(options.provider) !== undefined, process.env, askedAtOnce(given), wiring?.isOnThisComputer?.() === true,
-      );
+      ));
       const writing = await startWritingTeam(input, (delegationLevel.getStore() ?? 0) > 0 ? undefined : wiring?.memberBinding()?.writing); if (writing !== undefined && "refused" in writing) return writing.refused; if (writing !== undefined) input = writing.input; const termination = timeForParts(options.termination, Math.max(Math.ceil(parts / width), longestWait(input)));
       const helperLimitMs = termination?.perSubtaskMs, teamLimitMs = termination?.maxWallClockMs;
       const tellParts = partsTeller(watch, input); const teamOver = announceTeam(watch, { kind: "forming", at: Date.now(), talk: true, atOnce: width, ...(helperLimitMs !== undefined ? { helperLimitMs } : {}), ...(teamLimitMs !== undefined ? { teamLimitMs } : {}) });
@@ -628,3 +628,4 @@ export interface DelegateSocietyMemberBinding {
 import { partsTold } from "./parts-told.js";
 import { SwarmControls } from "./swarm-controls.js";
 import { type BesideTheChat, SwarmsBeside, wiringBeside } from "./swarm-beside.js";
+import { roomBeside } from "./beside-scope.js";

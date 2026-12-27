@@ -2,14 +2,23 @@
  * Swarms that go on beside the full-screen chat. The model is a script, and its agents wait at gates, so a test sees who works
  * at the same time. What such a swarm may do is in `swarms-beside-rights.test.ts`.
  */
+import type { ToolResult } from "@omega/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { openSwarmChat, type SwarmChat, swarmCall, textOf } from "./swarm-chat.test-helper.js";
+import { previewToolResult } from "./tool-output-preview.js";
 
 const CHECKOUT = swarmCall("call-1", "make the checkout fast", ["read cart.js", "read tax.js"]);
 const LANGUAGES = swarmCall("call-2", "find missing texts", ["look at german", "look at french"]);
 const FIRST = ["read cart.js", "read tax.js"] as const;
 const SECOND = ["look at german", "look at french"] as const;
 const ASK = "use a swarm for the checkout and another one for the languages";
+
+it("the step of a swarm that has only begun does not say that it is done", () => {
+  const step = (content: ToolResult["content"]) =>
+    previewToolResult({ id: "call-1", name: "delegate_to_society", ok: true, content }).output;
+  expect(step({ ok: true, started: true, agents: 2 })).toBe("Started, and works beside the chat");
+  expect(step({ ok: true, mergedArtifact: "found" })).not.toContain("Started");
+});
 
 describe("swarms beside the chat", () => {
   let chat: SwarmChat | undefined;
@@ -182,6 +191,30 @@ describe("swarms beside the chat", () => {
     expect(textOf(chat.model.chat[1]!)).not.toContain(
       "Omega was closed before this swarm was done",
     );
+  }, 60_000);
+
+  it("all swarms together have no more agents at work than one may have", async () => {
+    const parts = (name: string): string[] =>
+      Array.from({ length: 20 }, (_, at) => `${name} ${at}`);
+    const [first, second] = [parts("alpha"), parts("beta")];
+    chat = await openSwarmChat({
+      replies: [
+        {
+          calls: [
+            swarmCall("call-1", "all of alpha", first),
+            swarmCall("call-2", "all of beta", second),
+          ],
+        },
+        { text: "Two swarms look at it." },
+      ],
+      env: { OMEGA_SOCIETY_FAN_OUT_CONCURRENCY: "20" },
+    });
+    chat.send(ASK);
+    const open = (goals: readonly string[]): number =>
+      goals.filter((goal) => chat!.atWork(goal)).length;
+    await chat.until(() => open(first) === 20 && open(second) > 0 && chat!.status.busy === false);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect([open(first), open(second)]).toEqual([20, 12]);
   }, 60_000);
 
   it("one that the person stops starts no turn, and Omega hears of it with the next message", async () => {
