@@ -109,6 +109,8 @@ While you are at the chat, a line that only shows something needs no card in any
 
 In a directory that runs reduced, Omega changes two things when it runs them. Git starts none of the project's hooks, file monitor or pager, stays out of repositories inside the project, and leaves files with secrets out of the changes it shows (`git diff`, `git show`, `git log -p`). A search through whole folders leaves them out too and does not follow links.
 
+In a trusted directory a search with `grep` or `rg` does the same whenever it runs without a card, also as a part of a longer line, and its result names what was not searched. A search with an option that is not on Omega's list runs as it was written there. So does every search at the level `full-access`, and one that you said yes to on a card.
+
 ## Git commands
 
 A git command that changes the repository of the open folder asks first, and works after your yes: `add`, `commit`, `branch`, `tag`, `rm`, `mv`, `init`, `fetch` and `push`, `switch -c` and `checkout -b` for a new branch from where you are, and `restore` or `reset` for files, which takes an `add` back. So do `git config` for names, mail addresses and settings that start nothing, and `git remote add` with an ordinary address.
