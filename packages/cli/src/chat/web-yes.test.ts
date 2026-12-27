@@ -1238,10 +1238,109 @@ describe("one question about the web for everybody who works on a message", () =
     expect(await asks("web_search", { query: "quiet laptops" })).toBe(true);
     expect(await page(MADE_UP[0]!)).toBe(false);
     expect(last.approved).toBe(false);
-    // One to an address that is asked about for itself is about that address.
+  });
+
+  it.each([
+    ["with something typed in it", "https://a.example/77001122"],
+    ["with a port", "https://a.example:8443/"],
+    ["in the person's own network", "http://192.168.1.4/"],
+  ])(
+    "Omega alone: a no to the card with only Yes and No, about an address %s, holds for the pages of the message",
+    async (_what, url) => {
+      // A yes for the chat was given before: the no counts more, until the next message.
+      expect(await page(MADE_UP[0]!)).toBe(true);
+      answers.nextMessage("my order is 77001122");
+      state.answer = "no";
+      expect(await page(url)).toBe(true);
+      expect(cards.at(-1)).toMatchObject({
+        grants: [],
+        yes: { no: "no, no other page for this message" },
+      });
+      for (const other of [url, MADE_UP[1]!, "https://b.example:8443/"]) {
+        expect(await page(other), other).toBe(false);
+        expect(last.approved).toBe(false);
+      }
+      expect(why()).toContain("The person said no to opening a page for this message");
+      expect(await asks("web_search", { query: "quiet laptops" })).toBe(false);
+      expect(last.approved).toBe(true);
+      answers.nextMessage("and now phones");
+      expect(await page(MADE_UP[1]!)).toBe(false);
+      expect(last.approved).toBe(true);
+      expect(await page(url)).toBe(true);
+    },
+  );
+
+  it("after a page and private data were read a no holds for the pages, and the line of the card says so", async () => {
+    answers.nextMessage("which laptop is quiet");
+    state.answer = "no";
+    state.reason =
+      "trifecta_egress: this turn read untrusted source web_fetch and sensitive source .env";
+    expect(await page(NAMED)).toBe(true);
+    expect(cards[0]!.yes).toMatchObject({ no: "no, no other page for this message" });
+    expect(await page(MADE_UP[0]!)).toBe(false);
+    expect(last.approved).toBe(false);
+  });
+
+  it.each([
+    ["a page", () => page(NAMED)],
+    ["an address in the own network", () => page("http://192.168.1.4/")],
+    ["a search", () => asks("web_search", { query: "quiet laptops" })],
+  ] as const)(
+    "while helpers work, a no to %s after a page and private data were read ends all of it, as its line says",
+    async (_what, first) => {
+      team();
+      state.answer = "no";
+      state.reason =
+        "trifecta_egress: this turn read untrusted source web_fetch and sensitive source .env";
+      expect(await first()).toBe(true);
+      expect(cards[0]!.yes!.no).toBe("no, nothing else for this message");
+      expect(await first()).toBe(false);
+      expect(await page(MADE_UP[0]!)).toBe(false);
+      expect(await asks("web_search", { query: "light laptops" })).toBe(false);
+      expect(last.approved).toBe(false);
+    },
+  );
+
+  it("the line of a no says what it does, where it is one of two or speaks for the message", async () => {
+    const line = (): string | undefined => cards.at(-1)!.yes!.no;
+    state.answer = "nobody";
     answers.nextMessage("my order is 77001122");
-    expect(await page("https://a.example/77001122")).toBe(true);
-    expect(await page(MADE_UP[0]!)).toBe(true);
+    await page(NAMED);
+    expect(cards.at(-1)!.grants).toEqual(["session"]);
+    expect(line()).toBeUndefined();
+    await page("https://a.example:8443/");
+    expect(line()).toBe("no, no other page for this message");
+    await asks("web_search", { query: "77001122" });
+    expect(line()).toBe("no, nothing else for this message");
+    await page(MADE_UP[0]!);
+    expect(cards.at(-1)!.yes!.title).toBe("search and read public pages for this");
+    expect(line()).toBe("no, nothing else for this message");
+    team();
+    await page("http://192.168.1.4/");
+    expect(line()).toBe("no, no address like this for this message");
+  });
+
+  it("where nobody can answer no answer is kept", async () => {
+    const approve = makeChatApproveTool(
+      { stdout: { write: () => true }, sessionToolApprovals: answers, env: {} },
+      false,
+      new LocalSandbox(chatSandboxPolicy(root, { confineShell: "off" })),
+      false,
+      () => [],
+    );
+    answers.nextMessage("which laptop is quiet");
+    const open = (url: string) =>
+      approve({
+        id: "r",
+        callId: "c",
+        toolName: "web_fetch",
+        arguments: { url },
+        reason: "asks",
+        annotations: tools.web_fetch.annotations,
+      } as unknown as ToolApprovalRequest);
+    const [first, second] = [await open("https://a.example:8443/"), await open(MADE_UP[0]!)];
+    expect(answers.facts.webAnswer).toBeUndefined();
+    for (const { reason } of [first, second]) expect(reason).not.toContain("you said no");
   });
 
   it("more pages in one reply: the first card is the one for all", async () => {

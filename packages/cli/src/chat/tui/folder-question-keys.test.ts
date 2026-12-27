@@ -156,18 +156,17 @@ describe("the keys at the question about a folder", () => {
   it("2. an early Enter does nothing, and a later one takes the mark", () => {
     const card = at(900).press(enter);
     expect([card.did(), card.says(), card.marked()]).toEqual([[], "early", YES]);
-    // Behind it no Enter answers for a second. Who presses again and again gets through.
-    expect(card.wait(700).press(enter).did()).toEqual([]);
+    // It does not hold back the next one, which counts as soon as the question could be read.
+    expect(card.wait(200).press(enter).did()).toEqual([]);
     expect(card.says()).toBe("early");
-    expect(card.wait(700).press(enter).did()).toEqual(["answer yes"]);
-    // A key that is held down never does, however long: the second begins when it is let go.
+    expect(card.wait(200).press(enter).did()).toEqual(["answer yes"]);
+    // A key that is held down never answers, however long. The next press does.
     const held = at(900).press(enter);
     held.isHeld = true;
     for (let repeat = 0; repeat < 100; repeat += 1)
       expect(held.wait(33).press(enter).did()).toEqual([]);
     held.isHeld = false;
-    expect(held.wait(900).press(enter).did()).toEqual([]);
-    expect(held.wait(100).press(enter).did()).toEqual(["answer yes"]);
+    expect(held.wait(250).press(enter).did()).toEqual(["answer yes"]);
     // The person marks something: that is no Enter by accident.
     expect(at(900).press(enter).wait(400).press(key("1")).press(enter).did()).toEqual([
       "answer yes",
@@ -494,7 +493,7 @@ function fault(
   let needsYes = false;
   /** A yes in words stands there from its first letter to its last, and nothing but Enter came behind it. */
   let isYesTyped = false;
-  /** When an Enter came that gave no answer, and nothing was marked by the person since. */
+  /** When the Enter behind a yes in words marked Yes, and nothing was marked by the person since. */
   let enterAt = Number.NEGATIVE_INFINITY;
   for (let step = 0; step < 16; step += 1) {
     if (card.keys.begun === "p" && card.now - card.keys.begunAt >= KEY_ALONE_MS)
@@ -512,7 +511,7 @@ function fault(
       if (did.includes("answer yes")) {
         seen.trusted += 1;
         return card.now - enterAt < 1_000
-          ? wrong("trusted by an Enter right behind one that gave no answer")
+          ? wrong("trusted by an Enter right behind a yes in words")
           : needsYes
             ? wrong("trusted, and no key said yes since")
             : !isReadable
@@ -540,11 +539,7 @@ function fault(
         return wrong("an Enter took the mark back");
       if (isYesInWords && !isReadable) return wrong("yes in words counted too early");
       if (isYesInWords && !isYesTyped) return wrong("yes in words counted behind another key");
-      if (
-        !did.includes("show") &&
-        !(marked !== undefined && isReadable && card.now - enterAt < 1_000)
-      )
-        enterAt = card.now;
+      if (isYesInWords) enterAt = card.now;
     } else {
       // A digit behind a "p" is a sign of a word, and no key.
       const digit = part.kind === "press" && !stands && card.words === words ? part.key : "";

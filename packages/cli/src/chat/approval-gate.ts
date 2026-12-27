@@ -782,7 +782,7 @@ function makeChatApproveToolBase(
     // so the screen and the runtime state one rule. A non-waived request falls through to
     // `approveNonShellTool`, which rates a browser tool `high` (openWorld + destructive) and prompts —
     // and fail-closes when there is no one to ask.
-    const leftOut = lane === undefined ? browserLeftOut(builtIn, request.arguments, chatToolApprovals.facts) : undefined; if (leftOut !== undefined) return notAskedAgain(leftOut); if (!forcedAskByPolicy && mode !== "plan" && toolNameLooksBrowser(builtIn)) {
+    const leftOut = lane === undefined ? browserLeftOut(builtIn, request.arguments, chatToolApprovals.facts) : undefined; if (leftOut !== undefined) return notAskedAgain(leftOut); if (!forcedAskByPolicy && mode !== "plan" && toolNameLooksBrowser(builtIn) && !asksLikeWebFetch(request)) {
       const autoApproveReason = browserAutonomyAutoApproveReason({
         autonomy: browserAutonomy?.() ?? DEFAULT_CHAT_BROWSER_AUTONOMY,
         annotations: request.annotations,
@@ -984,7 +984,7 @@ function makeChatApproveToolBase(
     // The card before this one was answered just now, and its answer can be the one for all: its call notes it first.
     if (secondLook.getStore()?.asked !== undefined && WEB_CALLS.has(builtIn)) await othersEnd();
     const webOffer = HELD.pages && foregroundIo.sessionToolApprovals !== undefined && lane === undefined && personAnswers(io, isTty) && trustAllowsAutoApprovals?.refused?.() !== true
-      ? answerToWeb(builtIn, request.arguments, chatToolApprovals, { trustedFolder: trustAllowsAutoApprovals?.() === true, fenced: true }, request.callId) : undefined;
+      ? answerToWeb(toolNameLooksBrowser(builtIn) && asksLikeWebFetch(request) && opensWebAddress(request.arguments) ? "web_fetch" : builtIn, request.arguments, chatToolApprovals, { trustedFolder: trustAllowsAutoApprovals?.() === true, fenced: true }, request.callId) : undefined;
     return builtIn === ""
       ? approveToolNotOmegas(request, io, isTty, sandbox, trustAllowsAutoApprovals, lane === undefined ? sessionApprovedNonShellCommands : undefined, lane === undefined ? durableApprovalRules : undefined)
       : approveNonShellTool(request, io, isTty, sandbox, trustAllowsAutoApprovals, lane === undefined ? sessionAllowedFetchHosts : undefined, onEgressHostRecorded, lane === undefined ? sessionApprovedNonShellCommands : undefined, lane === undefined ? durableApprovalRules : undefined, editOffer, webOffer);
@@ -1611,7 +1611,7 @@ async function approveNonShellTool(
     ...(hasHiddenApprovalText([request.toolName, request.arguments, ownField(request, "annotations")?.title]) ? { hasHiddenControlCharacters: true } : {}),
     risk: effectiveLevel,
     ...(effectiveFactor !== undefined ? { factor: effectiveFactor } : {}),
-    ...(trifectaEgress ? { ...ruleFields, ...(webOffer === undefined ? {} : { yes: { ...withoutAnswer(webOffer.card), always: AFTER_READING } }) } : webOffer !== undefined ? webGrants(webOffer, webFetchEgress?.highEntropy === true, () => { grantedSessionScope = true; for (const host of webFetchEgress?.unallowlistedHosts ?? []) onEgressHostRecorded?.(host, "session_grant"); }) : editOffer !== undefined ? editGrants(editOffer) : ruleFields),
+    ...(trifectaEgress ? { ...ruleFields, ...(webOffer === undefined ? {} : { yes: { ...withoutAnswer(webOffer.card), always: AFTER_READING, no: webOffer.no(webConcern) } }) } : webOffer !== undefined ? webGrants(webOffer, webFetchEgress?.highEntropy === true, () => { grantedSessionScope = true; for (const host of webFetchEgress?.unallowlistedHosts ?? []) onEgressHostRecorded?.(host, "session_grant"); }) : editOffer !== undefined ? editGrants(editOffer) : ruleFields),
     ...(plain === undefined ? wide === undefined ? {} : { yes: wide.card } : { yes: {
       ...plain.card, shows: plain.shows, ...(plainFields === "" ? {} : { fields: plainFields }),
       ...(trifectaEgress ? { because: "this chat has read web pages and private data" } : wide !== undefined ? wide.card : { again: `don't ask again for exactly this ${UNTIL_CLOSED}`, brief: "exactly this", note: "It covers the same tool with the same fields. Anything else still asks." })
@@ -1619,8 +1619,8 @@ async function approveNonShellTool(
   };
   const webAnswered = secondLook.getStore()?.asked === undefined ? webOffer?.asks(webConcern) : undefined;
   const { approved, cause, saidNo } = await requestChatConfirmationOutcome(ioWithSandboxScope(io, sandbox), isTty, confirmRequest);
-  // Words in place of an answer go to Omega: they can ask for other pages. A call that waited can have been settled by the card before it.
-  if (secondLook.getStore()?.settled === undefined) webAnswered?.(approved ? (grantedSessionScope ? "kept" : "once") : (saidNo === true || cause === "denied") && secondLook.getStore()?.words === undefined ? "no" : undefined);
+  // Words in place of an answer go to Omega: they can ask for other pages, so they close the page of the card alone. A call that waited can have been settled by the card before it.
+  const said = secondLook.getStore()?.words; if (secondLook.getStore()?.settled === undefined) webAnswered?.(approved ? (grantedSessionScope ? "kept" : "once") : saidNo === true || cause === "denied" ? (said === undefined ? "no" : { words: said }) : undefined);
   if (approved && webFetchEgress !== undefined) {
     if (!grantedSessionScope) {
       for (const host of webFetchEgress.unallowlistedHosts) {
@@ -3890,8 +3890,8 @@ function withoutAnswer({ once: _once, again: _again, brief: _brief, note: _note,
 }
 
 /** The same for a search or a page. */
-function webGrants({ card, keep }: WebAnswer, holdsSecret: boolean, onKept: () => void): Pick<ChatConfirmRequest, "grants" | "onApprovalScope" | "yes"> {
-  if (holdsSecret) return { grants: [], yes: { ...withoutAnswer(card), always: "the address carries something that looks like a key or a password" } };
+function webGrants({ card, keep, no }: WebAnswer, holdsSecret: boolean, onKept: () => void): Pick<ChatConfirmRequest, "grants" | "onApprovalScope" | "yes"> {
+  if (holdsSecret) return { grants: [], yes: { ...withoutAnswer(card), always: "the address carries something that looks like a key or a password", no: no("address") } };
   return keep === undefined ? { grants: [], yes: card } : { grants: ["session"], yes: card, onApprovalScope: laneLocalApprovalGrant(() => { keep(); onKept(); }) };
 }
 
@@ -4175,3 +4175,13 @@ function tellWhatRuns(io: ChatCommandIo, command: string, found: Extractions | u
   const line = command.length > 160 ? `${command.slice(0, 160)}…` : command;
   (io.stderr ?? process.stderr).write(`${maskForDisplay(printableName(`omega: ${line}: ${first}. It runs, because nobody is here to ask.`))}\n`);
 }
+
+/**
+ * After text from outside together with private data a step of the browser that names an address of another computer asks as web_fetch
+ * does. A file, a page of this computer and a look at the open page ask nothing.
+ */
+function asksLikeWebFetch(request: ToolApprovalRequest): boolean {
+  const address = addressIn(request.arguments);
+  return address !== undefined && !staysHere(address) && request.reason.includes(TRIFECTA_EGRESS_REASON_PREFIX);
+}
+import { addressIn, opensWebAddress, staysHere } from "./browser-approval-posture.js";

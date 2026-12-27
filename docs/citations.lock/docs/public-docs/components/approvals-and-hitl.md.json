@@ -3,7 +3,7 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "docs/public-docs/components/approvals-and-hitl.md": {
-      "packages/cli/src/chat/approval-gate.ts:1609-1619": [{ "text": "const confirmRequest: ChatConfirmRequest = {", "sha": "90e3c20ea5f6" }],
+      "packages/cli/src/chat/approval-gate.ts:1609-1619": [{ "text": "const confirmRequest: ChatConfirmRequest = {", "sha": "d2e4b10cf1f7" }],
       "packages/cli/src/chat/approval-gate.ts:1762-1817": [{ "text": "function renderToolApprovalPreview(request: ToolApprovalRequest): string {", "sha": "656f3f12fcfd" }],
       "packages/cli/src/chat/approval-gate.ts:1832-1842": [{ "text": "function truncatePreview(value: string, maxChars: number): string {", "sha": "1475a8418126" }],
       "packages/cli/src/chat/approval-gate.ts:2791-2794": [{ "text": "const hidden = request.hasHiddenControlCharacters === true || hasHiddenApprovalText([", "sha": "f98f3ae35dd7" }],

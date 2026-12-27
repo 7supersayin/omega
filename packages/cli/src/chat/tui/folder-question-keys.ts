@@ -11,8 +11,8 @@ import { KEY_ALONE_MS, msSince } from "./typing-pause.js";
  *     marked when no key came at all.
  *  3. What leads away from a yes counts at once.
  *  4. What leads to a yes waits until the question could be read.
- *  5. An Enter takes nothing back. Behind one that came too early or was held down no Enter answers for a second, unless the person marks
- *     something. One that is refused only for that does not begin the second anew: who presses again and again gets through.
+ *  5. An Enter takes nothing back. One that is held down never answers; one that came too early does not hold back the next press. Behind
+ *     a "yes" in words the next Enter answers after a second, so that pressing twice gives no yes.
  *
  * No clock and no screen here: the state, a key and what is true now give the next state and what is to be done.
  */
@@ -33,7 +33,7 @@ export interface FolderKeys {
   /** A digit or a "p" on the empty line, which can be the beginning of a sentence. */
   readonly begun: string;
   readonly begunAt: number;
-  /** When an Enter came that gave no answer. */
+  /** When the Enter behind a "yes" in words marked an answer. */
   readonly enterAt: number;
 }
 
@@ -111,7 +111,7 @@ export interface FolderStep {
   readonly acts: readonly FolderAct[];
 }
 
-/** Behind an Enter that gave no answer, the next one gives one only after this long (ms). */
+/** Behind the Enter of a "yes" in words, the next one answers only after this long (ms). */
 const ENTER_AGAIN_MS = 1_000;
 const DIGIT = /^\d$/u;
 /** Only these two: "ok" and its like are words that people send. */
@@ -319,16 +319,14 @@ function enterOfQuestion(keys: FolderKeys, at: FolderNow): FolderStep {
   const marked = markedIn(keys, at);
   if (marked === at.answers.length) return { keys, acts: [{ do: "show" }] };
   const answersNot = (what?: FolderSays): FolderStep => ({
-    keys: { ...keys, enterAt: at.now },
+    keys,
     acts: what === undefined ? [] : [says(what)],
   });
   if (marked === undefined) return answersNot(keys.isOwnGone ? "choose" : "early");
-  const isSoon = msSince(keys.enterAt, at.now) < ENTER_AGAIN_MS;
-  if (at.isSecondPress)
-    return answersNot(isSoon && keys.chosen !== undefined ? undefined : "second"); // the card says already that Enter chooses it
+  if (msSince(keys.enterAt, at.now) < ENTER_AGAIN_MS) return answersNot(); // the card says already that Enter chooses it
+  if (at.isSecondPress) return answersNot("second");
   if (at.answers[marked] === true ? !at.isReadable || !at.isSettled : !at.hasStood)
     return answersNot("early");
-  if (isSoon) return { keys, acts: keys.chosen === undefined ? [says("early")] : [] };
   return {
     keys,
     acts: [{ do: "answer", at: marked, isNamed: keys.isNamed && marked === keys.chosen }],

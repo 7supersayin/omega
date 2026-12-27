@@ -219,6 +219,7 @@ export function queryTerminalBackground(
       detach();
       const typed = typedDuringQuery(buffer);
       if (typed.length > 0) io.giveBack?.(typed);
+      else if (/[\r\n]$/u.test(buffer.replace(ESCAPE_SEQUENCE, ""))) enterThrownAway(); // a question that comes next has to know
     }
     detach = io.subscribe((chunk) => {
       if (settled) return;
@@ -376,6 +377,7 @@ export function backgroundWithoutAsking(env: NodeJS.ProcessEnv, profiles: unknow
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { WriteStream } from "node:tty";
 import { writeTtyControlSequence } from "./terminal-input.js";
+import { enterThrownAway } from "./held-key.js";
 
 /**
  * The console of Windows reads bytes that go to its descriptor in its own code page, and signs such as `─` come out as others.

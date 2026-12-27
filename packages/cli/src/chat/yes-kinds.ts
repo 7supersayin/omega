@@ -735,6 +735,10 @@ export function isSurelyOwn(host: string): boolean {
     : inOwnNetwork(pair.flatMap((part) => [part >> 8, part & 255]).join("."));
 }
 
+/** It is this very computer, and no other one in the person's own network. */
+export const isThisComputer = (host: string): boolean =>
+  isSurelyOwn(host) && regExpTest(THIS_COMPUTER, host);
+
 /** Where a host is, for the card. */
 export function whereOwnHostIs(host: string): string {
   if (!isSurelyOwn(host))

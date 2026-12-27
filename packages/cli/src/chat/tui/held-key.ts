@@ -86,6 +86,12 @@ export class KeyRuns {
   private readonly sincePress = createReadingClock(FIRST_REPEAT_MS);
   private readonly listeners = new Set<() => void>();
 
+  /** `key` was pressed right before the first event that is seen here. */
+  follows(key: string): void {
+    this.lastKey = key;
+    this.sincePress.restart();
+  }
+
   /** The run of the latest press, until a pause that no held key makes. */
   current(): KeyRun | undefined {
     if (
@@ -135,6 +141,12 @@ export class KeyRuns {
 
 const watched = new WeakMap<object, KeyRuns>();
 
+/** The last key that was read and thrown away before anybody watched the keys. It can be held down still. */
+let thrownAway: string | undefined;
+export const enterThrownAway = (): void => {
+  thrownAway = "enter";
+};
+
 /** Reading time since `key` was pressed at this emitter, see {@link KeyRuns.sincePressed}. Without {@link keyRuns} nobody counts it. */
 export function sincePressed(emitter: object, key: string): number {
   return watched.get(emitter)?.sincePressed(key) ?? FIRST_REPEAT_MS;
@@ -145,6 +157,8 @@ export function keyRuns(emitter: InputEmitter): KeyRuns {
   let runs = watched.get(emitter);
   if (runs === undefined) {
     const created = new KeyRuns();
+    if (thrownAway !== undefined) created.follows(thrownAway);
+    thrownAway = undefined;
     emitter.prependListener("input", (event) => created.see(event));
     watched.set(emitter, created);
     runs = created;
