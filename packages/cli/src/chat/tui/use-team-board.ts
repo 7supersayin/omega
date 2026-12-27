@@ -737,11 +737,9 @@ const ANSWER_WORDS: ReadonlyMap<string, string> = new Map([
 
 /** Who asks on a card, for somebody who has never heard of this helper; undefined for a question of Omega itself. */
 export function whoAsks(team: TeamBoardHandle, card: TuiApprovalRequest): string | undefined {
-  // The card of a background task names that task already, as it always did.
-  if (card.askedBy?.lane !== undefined) return undefined;
   for (const board of team.boards.boards) {
     if (board.endedAt !== undefined) continue;
-    const helper = [...board.helpers.values()].find((one) => one.needs?.id === card.id);
+    const helper = [...board.helpers.values()].find((one) => one.needs?.id === card.id || (card.askedBy?.lane !== undefined && one.memberId === card.askedBy.lane));
     if (helper === undefined) continue;
     const all = board.counts().all;
     return all > 1 ? `${helper.name}, one of your ${all} agents` : `${helper.name}, your agent`;
