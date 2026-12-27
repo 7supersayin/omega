@@ -166,7 +166,7 @@ describe("finding a command in the full-screen chat (real PTY, scripted offline 
     const capture = drive(80, 24, [...run("/now", "running"), ...run("/yolo", "/yolo →")], "end");
     expect(capture.failedWait).toBeNull();
     const { history } = await screenAt(capture, 80, 24);
-    const now = history.findIndex((line) => /^ *(?:│ |You +|▸ You +)?\/now *│? *$/u.test(line)); // in the block of the person
+    const now = history.findIndex((line) => /^ *(?:▸ )?You +\/now *$/u.test(line)); // in the block of the person
     expect(now, history.join("\n")).toBeGreaterThan(-1);
     expect(history.slice(now + 1).map((line) => line.trim()).filter((line) => line.length > 0 && !/^└─+┘$|^◆ Omega$/u.test(line)).slice(0, 3)).toEqual([
       "model    echo, the offline stand-in (no real model answers)",

@@ -276,7 +276,8 @@ describe("readable on any terminal, through a real PTY (X02, X12, X13)", () => {
   }, 300_000);
 
   it("in GNU screen no colour has 24 bit, whatever the terminal around it can", async () => {
-    const run = await drive({ ordinary: true, env: { COLORTERM: "truecolor", TERM: "screen.xterm-256color", STY: "1.test" }, osc11: WHITE, takes: false, steps: FOLDER_QUESTION });
+    const run = await drive({ ordinary: true, env: { COLORTERM: "truecolor", TERM: "screen.xterm-256color", STY: "1.test" }, osc11: WHITE, takes: false,
+      steps: [...FOLDER_QUESTION, ["send", "\u001b"], ["wait", "What should we do?", 60], ["send", "hello"], ["sleep", 1]] });
     expect(run.failedWait).toBeNull();
     expect(coloursSet(run.raw).length).toBeGreaterThan(0);
     expect(coloursSet(run.raw).map((colour) => colour.code).filter((code) => /^[34]8;2/u.test(code))).toEqual([]);

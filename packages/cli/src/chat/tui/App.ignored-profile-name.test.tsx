@@ -111,6 +111,7 @@ describe("a chat that goes on without an invalid OMEGA_PROFILE", () => {
     const { inst, last, seen, home, store } = await chat("my.work", true, "/logout");
     await vi.waitFor(() => {
       expect(last()).toContain("Removethekey?");
+      expect(last()).toContain(packed("Omega deletes from this computer: the OpenAI key."));
       expect(last()).toContain(packed(`This deletes from the home ${home}, ${BECAUSE}`));
     }, waits);
     expect((await store.load()).credentials.openai).toBeDefined();
