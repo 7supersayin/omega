@@ -111,13 +111,20 @@ function askedMs(error: unknown): number | undefined {
 interface PaceWidth {
   readonly first?: number;
   readonly most?: number;
+  /** Optional rolling provider limit. When supplied, calls are admitted by a shared token window. */
+  readonly ratePerMinute?: number;
 }
 
 export function createProviderPace({
   first = MOST_AT_ONCE,
   most = MOST_AT_ONCE,
+  ratePerMinute,
 }: PaceWidth = {}): ProviderPace {
   const now = Date.now;
+  const configuredRate =
+    typeof ratePerMinute === "number" && Number.isFinite(ratePerMinute) && ratePerMinute > 0
+      ? Math.max(1, Math.floor(ratePerMinute))
+      : undefined;
   let places = first;
   /** So many were taken at the same time when it refused the last time: up to there it goes fast again, then with care. */
   let wall: number | undefined;
@@ -132,9 +139,12 @@ export function createProviderPace({
   let last: boolean[] = [];
   /** When each call of the last minute went out that was not refused, in that order. */
   let sent: number[] = [];
-  let inAMinute: number | undefined;
+  // A configured limit is a rolling token window from the first request. This keeps a known
+  // 100-rpm provider from receiving a burst of retries while retaining the 32-way fast path
+  // for providers whose limit is not known yet.
+  let inAMinute: number | undefined = configuredRate;
   /** One more than that goes out from time to time. When it is taken, more may go out, and the next try comes soon. */
-  let tryAt = 0;
+  let tryAt = configuredRate === undefined ? 0 : Number.POSITIVE_INFINITY;
   let tryGapMs = FIRST_TRY_MS;
   let tryWins = 1;
   let isTrying = false;
@@ -164,7 +174,8 @@ export function createProviderPace({
     rounds = 1;
     answered = 0;
     last = [];
-    inAMinute = undefined;
+    inAMinute = configuredRate;
+    tryAt = configuredRate === undefined ? 0 : Number.POSITIVE_INFINITY;
     isTrying = false;
     lastError = undefined;
     refusedSince = undefined;

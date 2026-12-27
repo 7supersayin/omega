@@ -150,6 +150,20 @@ describe("the pace of a team at its provider", () => {
     expect(seen.refused).toBeLessThan(30);
   });
 
+  it("paces a 200-agent swarm below a known 100-rpm limit without a 429 cascade", async () => {
+    const { model, seen } = provider(0, ({ lastMinute }) =>
+      lastMinute >= 100 ? 1_000 : undefined,
+    );
+    const chat = asTheChat(model, createProviderPace({ first: 32, most: 200, ratePerMinute: 100 }));
+    const all = Promise.all(Array.from({ length: 200 }, () => chat.generate(ask())));
+    const took = await minutes(all, 3);
+    const refusalRate = seen.refused / (seen.refused + seen.answered);
+    console.log("provider pace benchmark", { answered: seen.answered, refused: seen.refused, refusalRate, minutes: took });
+    expect(seen.answered).toBe(200);
+    expect(refusalRate).toBeLessThan(0.05);
+    expect(took).toBeLessThan(2);
+  });
+
   it("goes on after a minute that was full, and all 200 are answered in the minutes they need", async () => {
     const { model, seen } = provider(1_000, ({ lastMinute }) =>
       lastMinute >= 50 ? true : undefined,
