@@ -3982,6 +3982,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // route (submit) and bound to that turn's epoch, so it dies with the turn: an interrupt, a newer turn
   // or an idle slash command (no model turn active) all read `false`. See turnAsksForOrchestration.
   let turnOrchestrationConsent = { epoch: -1, requested: false, text: "" };
+  const swarm = new SwarmOfChat({ costOf: (usage) => priceChatTurn({ providerId: activeProviderId, usage, model, route: liveProvider?.route }), limitUsd: () => tuiHardBudget?.budgetUsd });
   const orchestrationRequestedThisTurn = (request: ToolApprovalRequest): boolean =>
     modelTurnActive && turnOrchestrationConsent.epoch === turnEpoch && turnAsksForOrchestration(turnOrchestrationConsent, request, taskTreeReceipts, taskTreesStartedHere);
   const history: Message[] = [];
@@ -4767,7 +4768,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       const branches = createBranchShown(() => currentGitBranchAsync(options.workspaceRoot), (name) => { if (!stopped) safeHandlers.onStatus({ branch: name }); });
       const lookAtBranch = (): void => { if (options.headless !== true) void branches.look(); };
       const h: TuiEventHandlers = {
-        ...safeHandlers,
+        ...swarm.hears(safeHandlers),
         onStatus: (status) => {
           if (typeof status.statusLabel === "string") { lastHudLabel = status.statusLabel; }
           safeHandlers.onStatus(ready ? { ...status, ...levelFacts(answersFn(), liveInstructionTrust) } : status);
@@ -5047,7 +5048,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         };
         delegateSocietyWiring.attachSocietyStreamSink(emitToolSocietyStreamEvent);
         delegateSocietyWiring.attachMemberToolResultSink((event) => emitSocietyMemberToolResult(h, event)); delegateSocietyWiring.attachMoneyLimit(() => tuiHardBudget !== undefined);
-        const watchTeam: TeamWatch = (event) => h.onTeamWatch?.(event);
+        const watchTeam: TeamWatch = (event) => h.onTeamWatch?.(event); swarm.hasMoneyLimit = () => delegateSocietyWiring.hasMoneyLimit();
         delegateSocietyWiring.attachTeamWatchSink(watchTeam);
         // Esc/Ctrl-C on the foreground turn must abort a delegated society run too (all member lanes),
         // not just detach the UI. Gated on modelTurnActive: `abort` outlives its turn, so an idle or
@@ -5578,7 +5579,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         // W2-09 — governed cross-session search: the agent can find prior sessions by id/title/content
         // and gets each hit's durable receipt/artifact refs back. Reads the LIVE store lazily at call
         // time, and reports `current` from the post-switch session identity (session-switch truth).
-        const ownTools = toolsForCommandsOfChats(toolRuntime.tools, () => sessionShellJobs.list(), wordsOfChats), sessionSearchTools = [createSessionSearchTool({ admits: wordsOfChats.admitsChat,
+        const ownTools = swarm.tellsIn(toolsForCommandsOfChats(toolRuntime.tools, () => sessionShellJobs.list(), wordsOfChats)), sessionSearchTools = [createSessionSearchTool({ admits: wordsOfChats.admitsChat,
           listRecords: async () => sessionStore === undefined ? [] : sessionStore.list(),
           getCurrentSessionId: () => currentSessionId(), getProjectId: () => activeProjectId,
           // only this chat's user's sessions (the project filter is the live project, active route).
@@ -5849,7 +5850,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         const permissionModeForRun = () => refusedTeamChanges.permissionMode(permissionModeForChatRun(operatorState.permissionMode));
         const sessionEgressHostSources = new Map<string, Set<EgressHostSource>>();
         const approveTool = makeChatApproveTool(
-          { ...captureIo, sessionToolApprovals: operatorState.approvedToolCalls, stdout: { write: () => true } }, true, toolRuntime.mentionSandbox, false,
+          { ...captureIo, sessionToolApprovals: operatorState.approvedToolCalls, swarm, stdout: { write: () => true } }, true, toolRuntime.mentionSandbox, false,
           () => operatorState.approvedCommandPrefixes,
           (file, isChange) => undoKeeps(options.workspaceRoot, file, isChange),
           true,
@@ -6022,7 +6023,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           };
           omega.app.runtime.tools.register(submissionBroker);
         }
-        bindExecutedVerifierEligibilityGoal = omega.bindExecutedVerifierEligibilityGoal;
+        bindExecutedVerifierEligibilityGoal = omega.bindExecutedVerifierEligibilityGoal; swarm.endsTrue(omega.app.runtime);
         emitLifecycle("runtime.provider-deadline", providerDeadlinePolicy.providerOperationDeadline);
         runtimeFlagshipOrgans = omega.flagshipOrgans;
         runtimeForgeEnabled = omega.forgeEnabled;
@@ -9007,6 +9008,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       turnEpoch += 1;
       const epoch = turnEpoch;
       turnOrchestrationConsent = { epoch, requested: orchestrationRequested || (operatorTurn && !pastedMessages.has(text) && helpersRequested(text)), text: routeText };
+      swarm.messageBegan(operatorTurn ? text : "");
       const ownsTurn = (): boolean => epoch === turnEpoch;
       // `/resume` rebinds the store's live record without changing the process-boot record id.
       // Snapshot the record that owns this submitted turn so a late provisional/final receipt cannot
@@ -15411,7 +15413,7 @@ import { factsOf } from "../made-pages.js";
 import { createTypedFolder } from "../typed-folder.js";
 import { announceTeam, currentHelper, helperAsksModel, untilHelperEnds, type TeamWatch } from "../../society/member-watch.js";
 
-import { teamForming } from "../../society/run-society.js"; import { tellWhereItIs } from "../../society/helper-asks.js";
+import { teamForming } from "../../society/run-society.js"; import { tellWhereItIs } from "../../society/helper-asks.js"; import { SwarmOfChat } from "../swarm-of-chat.js";
 import { maskedTexts, type TeamLogPlace } from "./team-log.js"; import { createBranchShown } from "./branch-shown.js"; import { forgetPrinted, isCommandTool, keepPrinted, takeHeard, takePrinted, type PrintedOutput } from "../printed-output.js"; import { OUTPUT_CHARS_KEPT, liveLines, moreOfIt, outputEnds, type OutputEnds, pause, type WholeOutput, wholeOutput } from "./whole-output.js";
 import { LaneReports, tellPlan } from "./team-lanes.js";
 import { toolOutputSessionDirectory } from "./tool-output-artifacts.js";

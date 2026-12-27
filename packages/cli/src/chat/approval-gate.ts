@@ -44,6 +44,8 @@ import { assessWebFetchEgress, isWebFetchToolName, webFetchEgressApprovalRequire
 import { matchApprovalRule, type ApprovalRule } from "./approval-rules.js";
 import { APPROVAL_PREVIEW_MAX_LINES, editApprovalPreview, editRequestsFromArguments, textTooLongToShow, writeApprovalPreviewWithCount } from "./approval-edit-preview.js"; import { askAboutTheFileAsItIs } from "./change-on-card.js";
 import { isTaskTreeOrchestrationRequest, helpersCard, taskTreeOrchestrationSummary } from "./approval-orchestration.js";
+import { manyStart, swarmQuestion, type SwarmQuestion } from "./swarm-question.js";
+import type { SwarmOfChat } from "./swarm-of-chat.js";
 import { buildOrchestrationScriptCard, escapeOrchestrationAgentId, orchestrationScriptApprovalFactor, renderOrchestrationScriptCard } from "./orchestration-script-card.js";
 import { loadOrchestrationScriptParser, orchestrationNetworkScanError, scanOrchestrationScript } from "./orchestration-script-scan.js";
 import {
@@ -547,6 +549,39 @@ async function approveTaskTreeOrchestration(
     };
 }
 
+/** Before many agents start, at every level: one question, answered with Enter or Esc. A yes counts for this message. */
+async function approveManyAgents(
+  request: ToolApprovalRequest,
+  io: ChatCommandIo,
+  isTty: boolean,
+  sandbox: LocalSandbox,
+  { inAll, agents, yes }: SwarmQuestion,
+  swarm: SwarmOfChat
+): Promise<ToolApprovalDecision> {
+  const summary = taskTreeOrchestrationSummary(request);
+  const { approved, cause } = await requestChatConfirmationOutcome(ioWithSandboxScope(io, sandbox), isTty, {
+    command: summary,
+    yes,
+    ...(hasHiddenApprovalText([request.toolName, request.arguments]) ? { hasHiddenControlCharacters: true } : {}),
+    risk: toolRiskToCommandRisk(request.risk ?? request.annotations?.risk) ?? "high",
+    factor: "orchestration",
+    kind: "orchestration",
+    tool: String(request.toolName),
+    grants: []
+  });
+  if (approved) {
+    swarm.allow(inAll);
+    swarm.starts(request.callId, agents);
+    return { approved: true, reason: `Confirmed by operator (${yes.title}).`, reviewerId: CHAT_CONFIRM_REVIEWER };
+  }
+  return {
+    approved: false,
+    reason: approvalDeclineReason(`to ${yes.title}`, cause, `Declined: the operator does not want Omega to ${yes.title}. No agent has begun. Do the work yourself, or ask how many agents they want.`),
+    reviewerId: CHAT_CONFIRM_REVIEWER,
+    ...approvalDeclineMetadata(cause)
+  };
+}
+
 /**
  * Omega's own tools whose `command` argument IS a real command line, rendered as `$ …` on the approval
  * card (`renderToolApprovalPreview`) AND, since B4, routed through the SAME content-based risk
@@ -787,6 +822,12 @@ function makeChatApproveToolBase(
         metadata: { posture: "plan" }
       };
     }
+    const many = lane === undefined ? swarmQuestion(request, foregroundIo.swarm) : undefined;
+    if (many !== undefined && !canAsk && mode === "full-access") { // nobody is there: it goes on as it always did, and says so once
+      (io.stderr ?? process.stderr).write(manyStart(many, foregroundIo.swarm?.price));
+      foregroundIo.swarm?.allow(Number.POSITIVE_INFINITY);
+    }
+    if (many !== undefined && canAsk && (isTaskTreeOrchestrationRequest(request) || mode === "full-access")) return askedByRule(ruleSays, () => approveManyAgents(request, io, isTty, sandbox, many, foregroundIo.swarm!));
     if (mode === "full-access" && !keepsRule(request)) { // a rule that nobody typed is asked about there too: it holds in every later chat
       // `rm` under kernel confinement asks every time a person is there (refused where the gate cannot ask them); headless, full access approves it (confinement keeps it in the workspace). A line not checked to its end is asked about too, and refused where nobody can be asked.
       if (builtIn === "" && await isAskedEveryTime(sandbox, request)) return approveToolNotOmegas(request, io, isTty, sandbox); // lead ruling 152: not Omega's own, the same line asks
@@ -944,7 +985,7 @@ function makeChatApproveToolBase(
     }
     if (isTaskTreeOrchestrationRequest(request)) {
       return approveTaskTreeOrchestration(request, io, isTty, sandbox, {
-        requested: !forcedAskByPolicy && lane === undefined && orchestrationRequested?.(request) === true,
+        requested: !forcedAskByPolicy && lane === undefined && (orchestrationRequested?.(request) === true || foregroundIo.swarm?.saidYes === true),
         trusted: !forcedAskByPolicy && trustAllowsAutoApprovals?.() === true, // under a rule it asks each time, so its card offers no more
         // The yes "for this chat": it ends with the chat, also when the tools are made anew. Lanes' own edits and commands ask.
         session: lane?.orchestration ?? chatToolApprovals.helpers, teamsMayGrow: chatToolApprovals.sources.teamsMayGrow?.() === true

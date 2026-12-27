@@ -41,6 +41,10 @@ export interface TeamInRun {
   readonly othersWork?: boolean;
   /** `6 agents done, 1 failed`, for the time after that. */
   readonly ended?: string | undefined;
+  /** `You asked for 200 agents: the work was split into 5 tasks`, when fewer work than the person asked for. */
+  readonly fewer?: string | undefined;
+  /** The tasks of the plan on which a team works now, by their ids. */
+  readonly inHand?: readonly string[];
   readonly needYou: number;
   /** The one that needs you, when it is only one. */
   readonly asker?: string | undefined;
@@ -48,6 +52,12 @@ export interface TeamInRun {
   readonly asksFirst: boolean;
   /** That question, while it stands. */
   readonly asked?: ((room: number) => string) | undefined;
+}
+
+export interface PlannedStep {
+  readonly id?: string;
+  readonly title: string;
+  readonly state: "pending" | "running" | "done" | "failed" | "stale" | "cancelled";
 }
 
 /** What the app knows beside the steps. */
@@ -59,6 +69,8 @@ export interface RunFacts {
         /** The part that is worked on, and those that are done, in their own words. */
         readonly now?: string | undefined;
         readonly finished?: readonly string[];
+        /** Every part by its name, with how it stands. */
+        readonly steps?: readonly PlannedStep[];
       }
     | undefined;
   readonly team?: TeamInRun | undefined;

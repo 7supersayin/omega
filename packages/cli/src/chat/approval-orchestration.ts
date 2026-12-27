@@ -2,6 +2,7 @@ import { partGoals } from "./delegate-parts.js";
 import { builtInToolCallName, type JsonObject, type ToolApprovalRequest } from "@omega/core";
 import { ownField } from "../own-fields.js";
 import { OMEGA_TASK_TREE_ORGANISM_ENTRYPOINT_TOOLS } from "./task-tree-core-catalog.js";
+import { agentsWishedIn, mayNameNumber, type AgentsWished } from "./agents-wished.js";
 import { mayAskForHelpers, sentenceAsksForHelpers } from "./asks-for-helpers.js";
 import type { CardYes } from "./types.js";
 import { parseTaskTreeBackgroundContinuationPrompt, taskTreeBackgroundContinuationPrompt } from "./task-tree-continuation-hint.js";
@@ -287,6 +288,17 @@ export function orchestrationVocabularyRequested(text: string): boolean {
  */
 export function helpersRequested(message: string): boolean {
   return mayAskForHelpers(message) && anySentenceAsks(message, sentenceAsksForHelpers);
+}
+
+/** A longer message holds text from somewhere else. */
+const LONGEST_WISH = 1_500;
+
+/** How many agents the person asks for in this message; undefined when it names no number. */
+export function agentsWished(message: string): AgentsWished | undefined {
+  if (message.length > LONGEST_WISH || !mayNameNumber(message)) return undefined;
+  let wished: AgentsWished | undefined;
+  anySentenceAsks(message, (asked) => (wished = agentsWishedIn(asked)) !== undefined);
+  return wished;
 }
 
 function anySentenceAsks(text: string, isAsk: IsAsk): boolean {

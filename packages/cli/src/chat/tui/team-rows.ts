@@ -19,6 +19,8 @@ import type { SocietyTree } from "../../society/contract.js";
 import { TeamFeed, type TeamMessage, type TeamParty } from "./team-feed.js";
 import { helperName, nameKey, roleOfId } from "./team-names.js";
 import { ownField } from "../../own-fields.js";
+import { agentsWished } from "../approval-orchestration.js";
+import type { AgentsWished } from "../agents-wished.js";
 import { teamRow, teamText } from "./error-safety.js";
 import {
   AGENT,
@@ -266,6 +268,11 @@ export class TeamBoardModel {
   planPays = false;
   /** Counts every change, so a drawing knows when it is old. */
   version = 0;
+  /** The most of them that worked at the same time. */
+  mostAtOnce = 0;
+  /** How many may work at the same time, as the newest team said it. */
+  atOnce?: number;
+  private readonly openRows = new Set<TeamHelper>();
 
   private readonly groups = new Map<string, TeamGroup>();
   private readonly groupById = new Map<TeamParty, TeamGroup>();
@@ -310,6 +317,33 @@ export class TeamBoardModel {
   /** Omega answered while background tasks still worked: what came out of them is not in its answer. */
   get answeredBefore(): boolean {
     return this.over !== undefined && this.endedAt !== undefined && this.endedAt > this.over.at;
+  }
+
+  /** How many agents the person asked for, in the message that began this team. */
+  get wished(): AgentsWished | undefined {
+    if (this.byHand) return undefined;
+    this.asked ??= { wish: agentsWished(this.job) };
+    return this.asked.wish;
+  }
+  private asked?: { readonly wish: AgentsWished | undefined };
+
+  /** The tasks of the plan, by their ids, on which a team works now. A background task has a state of its own. */
+  private readonly planned = new Map<string, string>();
+  get inHand(): readonly string[] {
+    return [...this.planned.values()];
+  }
+
+  /** Omega cut the work into tasks itself, before it gave any of them out. */
+  get hasPlan(): boolean {
+    return this.plans.has(PLAN_RUN);
+  }
+
+  /** True to the rows after every change of one: who works now counts, whoever waits for its turn does not. */
+  private counted(row: TeamHelper | undefined): void {
+    if (row === undefined) return;
+    if (row.end !== undefined || row.queued === true) this.openRows.delete(row);
+    else this.openRows.add(row);
+    this.mostAtOnce = Math.max(this.mostAtOnce, this.openRows.size);
   }
 
   /** Whether there is anything of a team to show. */
@@ -460,11 +494,14 @@ export class TeamBoardModel {
       if (event.lane === undefined) this.formingAt ??= event.at;
       this.heardAt = Math.max(this.heardAt ?? 0, event.at);
       this.ways.push(event);
+      if (event.atOnce !== undefined) this.atOnce = event.atOnce;
+      if (event.node !== undefined && event.way !== undefined) this.planned.set(event.way, event.node);
       const plan = event.planned === true ? this.plans.get(PLAN_RUN) : undefined;
       plan?.begun.add(`${A_TEAM}${plan.begun.size}`);
       return;
     }
     if (event.kind === "forming-over") {
+      this.planned.delete(event.way);
       const at = this.ways.findIndex((one) => one.way === event.way);
       if (at === -1) {
         // It did come to be. Whoever of it has reported no end by now will not any more.
@@ -499,11 +536,13 @@ export class TeamBoardModel {
       });
       const row = this.newest.get(key);
       if (row !== undefined) row.queued = true;
+      this.counted(row);
       return;
     }
     if (event.kind === "lane-turn") {
       const row = this.newest.get(rowKey(BACKGROUND, BACKGROUND, event.id, undefined));
       if (row !== undefined && row.end === undefined) begins(row, event.at);
+      this.counted(row);
       return;
     }
     if (event.kind === "lane-end") {
@@ -517,6 +556,7 @@ export class TeamBoardModel {
       const helper = event.of === undefined ? undefined : this.watchedRow(event.of);
       if (helper !== undefined) {
         begins(helper, event.at);
+        this.counted(helper);
         helper.tokens = added(helper.tokens, event);
         helper.model = event.model;
         helper.heardAt = Math.max(helper.heardAt, event.at);
@@ -526,6 +566,7 @@ export class TeamBoardModel {
     const row = this.watchedRow(event.of);
     if (row === undefined) return;
     begins(row, event.at);
+    this.counted(row);
     if (event.kind === "asks") {
       if (event.is === "over") delete row.asks;
       else row.asks = { is: event.is, at: event.at };
@@ -719,6 +760,7 @@ export class TeamBoardModel {
     if (how === "stopped") row.stoppedBy ??= YOU_STOPPED;
     if (how === "stopped" && row.queued === true) {
       neverBegan(row, at, YOU_STOPPED);
+      this.counted(row);
       this.closeWhenDone(at, "stopped by you");
       return;
     }
@@ -739,6 +781,7 @@ export class TeamBoardModel {
   /** What stands at a helper that reported no end. A report that comes later still counts. */
   private settle(row: TeamHelper, at: number, how: TeamEndHow): void {
     if (row.end !== undefined) return;
+    this.openRows.delete(row);
     if (row.queued === true) {
       neverBegan(
         row,
@@ -975,6 +1018,7 @@ export class TeamBoardModel {
     if (plan === undefined) this.early.set(event.runId, begun);
     const key = rowKey(event.runId, event.nodeId, memberId, partId);
     this.give(key, group, at, { memberId, partId, taskId, objective, role, lane });
+    this.counted(this.newest.get(key));
   }
 
   /** A task is given to a helper: a new row, or the row of its last try when that gave nothing. */
@@ -1168,6 +1212,7 @@ export class TeamBoardModel {
     const gave = kind === "done" || kind === "unconfirmed";
     const held = gave ? couldNotDo(text) : undefined;
     row.end = stoppedBy !== undefined ? "stopped" : held !== undefined ? "could not" : kind;
+    this.openRows.delete(row);
     delete row.reason;
     const why = stoppedBy ?? (held === undefined ? reason : teamRow(held, LINE_CHARS));
     if (why !== undefined) row.reason = why;
@@ -1237,6 +1282,7 @@ export class TeamBoardModel {
       row.stoppedBy = actor === "user" ? YOU_STOPPED : "Omega stopped it";
       if (action === "stopping" || row.end !== undefined) return;
       row.end = "stopped";
+      this.openRows.delete(row);
       row.endedAt = at;
       row.reason = row.stoppedBy;
       row.assumed = true;

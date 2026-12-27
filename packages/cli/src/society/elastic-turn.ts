@@ -629,9 +629,9 @@ async function runBoundedElasticSocietyChatTurn(input: ElasticChatTurnInput, bou
       : baseWhy;
     if (spendStop !== undefined) input.spend?.stopped?.(spendStop);
     if (joined.trim().length > 0) {
-      joined = `${joined}\n\n_Partial result: ${why} after ${result.rounds} round${result.rounds === 1 ? "" : "s"} with up to ${Math.max(1, result.peakMembers)} agent${result.peakMembers === 1 ? "" : "s"}${uncovered !== undefined ? `; ${uncovered}` : ""}._`;
+      joined = `${joined}\n\n_Partial result: ${why} after ${result.rounds} round${result.rounds === 1 ? "" : "s"} of up to ${Math.max(1, result.peakMembers)} task${result.peakMembers === 1 ? "" : "s"}${uncovered !== undefined ? `; ${uncovered}` : ""}._`;
     } else {
-      joined = `I stopped before producing an answer: ${why} (after ${result.rounds} round${result.rounds === 1 ? "" : "s"} with up to ${Math.max(1, result.peakMembers)} agent${result.peakMembers === 1 ? "" : "s"}). Nothing usable came back from the members — ask me again, or narrow the task.`;
+      joined = `I stopped before producing an answer: ${why} (after ${result.rounds} round${result.rounds === 1 ? "" : "s"} of up to ${Math.max(1, result.peakMembers)} task${result.peakMembers === 1 ? "" : "s"}). Nothing usable came back from the members — ask me again, or narrow the task.`;
     }
   } const unfinished = deliverable && uncovered === undefined ? [] : elasticUnfinished(evidence), unfinishedNote = societyUnfinishedNote(unfinished); if (unfinishedNote !== undefined && uncovered === undefined) joined = `${joined}\n\n${unfinishedNote}`;
   if (joined.trim().length === 0) {

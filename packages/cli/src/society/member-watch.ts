@@ -74,6 +74,10 @@ export type TeamWatchEvent =
       readonly lane?: string;
       /** It does one task of a plan. */
       readonly planned?: true;
+      /** Which one, by its id in the plan. */
+      readonly node?: string;
+      /** How many of them may work at the same time. */
+      readonly atOnce?: number;
     }
   /** The work announced as `way` is over: a team that has not begun by now never will, and its limits are nobody's. */
   | { readonly kind: "forming-over"; readonly at: number; readonly way: string }

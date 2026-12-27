@@ -2,6 +2,7 @@
  * The whole team board as rows of text (pure): on the left always the team, on the right what belongs to it. The number
  * of rows is that of the window less one, however many helpers and messages there are, and no row is wider than the window.
  */
+import { numbersOf, paceWords, whyFewer, wishWords } from "../swarm-numbers.js";
 import { insideMargins, isLowWindow, pageColumns } from "./page.js";
 import { plainOutput } from "./step-words.js";
 import {
@@ -440,9 +441,10 @@ export function teamName(board: TeamBoardModel): string {
   const isTheirs = message !== "" && (message.includes(name) || name.includes(message));
   if (name !== "" && !isTheirs) return teamRow(about, 400);
   const counts = board.counts();
-  // As many as the numbers behind it speak of: "10 helpers · 1 of 13 done" reads like two teams.
-  const all = tasksOf(board, counts) ?? counts.all;
-  return all === 0 ? "Agents" : countOf(all, AGENT);
+  // As many as the numbers behind it speak of: "10 helpers · 1 of 13 done" reads like two teams. Tasks that nobody has yet are no agents.
+  const tasks = tasksOf(board, counts);
+  if (tasks !== undefined) return countOf(tasks, "task");
+  return counts.all === 0 ? "Agents" : countOf(counts.all, AGENT);
 }
 
 function dayOf(at: number, now: number): string {
@@ -2907,6 +2909,8 @@ export function teamInRun(
     atWork: open > 0,
     othersWork: open > asking.length,
     ended: endedWords(board.counts()),
+    fewer: fewerWords(board),
+    inHand: board.inHand,
     needYou: asking.length,
     asker: asking.length === 1 ? asking[0]?.name : undefined,
     asksFirst: openOfMessage > 0,
@@ -2919,7 +2923,15 @@ export function teamInRun(
   };
 }
 
-/** `5 agents work on it, 2 done, 1 failed`; once they have ended Omega goes on with what they found. */
+/** Why fewer work than the person asked for; an ordinary team is not looked through for it. */
+const fewerWords = (board: TeamBoardModel): string | undefined =>
+  board.wished === undefined ? undefined : whyFewer(numbersOf(board));
+
+/** Behind the number that there was, where the person asked for more. */
+const askedForMore = ({ wished }: TeamBoardModel, all: number): string =>
+  wished === undefined || all >= wished.count ? "" : ` · you asked for ${wishWords(wished)}`;
+
+/** `4 agents work, 36 done, 160 to come`: only who works now is counted as at work. Once all have ended Omega goes on with what they found. */
 function headlineOf(board: TeamBoardModel): string {
   const counts = board.counts();
   const all = counts.all + board.toBegin;
@@ -2929,12 +2941,24 @@ function headlineOf(board: TeamBoardModel): string {
     return `${how}. Putting it together`;
   }
   const [only] = all === 1 ? [...board.current()] : [];
-  const waits = counts.working + counts.needsYou === 0;
-  const who = only === undefined ? countOf(all, AGENT) : only.name;
-  const does = waits
-    ? only === undefined ? "wait for their turn" : "waits for its turn"
-    : only === undefined ? "work on it" : "works on it";
-  return [`${who} ${does}`, ...ended].join(", ");
+  const { working, needsYou, waiting } = counts;
+  if (only !== undefined) {
+    const does = working > 0 ? "works on it" : needsYou > 0 ? "needs you" : "waits for its turn";
+    return [`${only.name} ${does}`, ...ended].join(", ");
+  }
+  const say = (many: number, one: string, more: string): string[] =>
+    many === 0 ? [] : [`${plainNumber(many)} ${many === 1 ? one : more}`];
+  const works = working === 1 ? "works" : "work";
+  const parts = [
+    ...(working === 0 ? [] : [`${countOf(working, AGENT)} ${works}${working === all ? " on it" : ""}`]),
+    ...say(needsYou, "needs you", "need you"),
+    ...(working + needsYou === 0
+      ? waiting === 0
+        ? ["The next agents begin"]
+        : [`${countOf(waiting, AGENT)} ${waiting === 1 ? "waits for its turn" : "wait for their turn"}`]
+      : say(waiting, "waits", "wait")),
+  ];
+  return [...parts, ...ended, ...(board.toBegin === 0 ? [] : [`${plainNumber(board.toBegin)} to come`])].join(", ");
 }
 
 /** `3 requests wait: the provider has too many, next try in 12s`. */
@@ -2991,7 +3015,8 @@ function chatWords(
         : only.end === "could not"
           ? `${only.name} could not do all of it: ${why(only)}`
           : `${only.name} is done · ${teamClock(timeOfHelper(only, now))}`;
-      return [AGENT, [{ text, tone }]];
+      const asked = askedForMore(board, 1);
+      return [AGENT, [{ text: cells(text + asked) <= room ? text + asked : text, tone }]];
     }
     const missing = [...board.current()]
       .filter((helper) => gaveNothing(helper) || helper.end === "could not")
@@ -3012,7 +3037,16 @@ function chatWords(
         : ([whole, `${stopped}${some}, ${never}`, `${some}, ${never}`].find(
             (words) => cells(words) <= room,
           ) ?? `${never}, ${some}`);
-    const words = `${numbers}${numbers === whole && missing.length > 0 ? ` · ${missing.join(" · ")}` : ""}`;
+    const missed = numbers === whole && missing.length > 0 ? ` · ${missing.join(" · ")}` : "";
+    const asked = askedForMore(board, all);
+    const pace = paceWords({ agents: people, mostAtOnce: board.mostAtOnce });
+    const together = pace === undefined || rest > 0 ? "" : ` · ${pace}`;
+    const words =
+      cells(numbers + missed + together + asked) <= room
+        ? numbers + missed + together + asked
+        : cells(numbers + missed + asked) <= room
+        ? numbers + missed + asked
+        : cells(numbers + asked) <= room ? numbers + asked + missed : numbers + missed;
     return ["team", [{ text: words, tone }]];
   }
   const held =
