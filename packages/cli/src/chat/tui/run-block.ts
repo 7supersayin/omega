@@ -27,6 +27,7 @@ import {
   wholeMinutes,
   type DoneStep,
   type ModelActivity,
+  type PlannedStep,
   type Run,
   type RunState,
   type RunningStep,
@@ -143,6 +144,54 @@ const TALL_ROWS = 40;
 const WIDE_COLUMNS = 100;
 /** Several commands at once: so many are named. */
 const NAMED_COMMANDS = 5;
+/** The tasks of a plan that have a row each, in a high window. */
+const PLAN_ROWS = 8;
+const PLAN_SIGNS: Readonly<Record<PlannedStep["state"], string>> = {
+  done: "✓",
+  running: "●",
+  failed: "✗",
+  stale: "✗",
+  cancelled: "✗",
+  pending: "○",
+};
+
+/** The tasks of a plan by name, at most so many pieces: what is done is counted first, then what comes last. */
+function planNames(steps: readonly PlannedStep[], most: number): readonly Word[] {
+  const named = ({ title, state }: PlannedStep): Word => ({
+    text: `${PLAN_SIGNS[state]} ${oneLine(title)}`,
+    ...(state === "running" ? { bold: true } : state === "done" ? { tone: "muted" as const } : {}),
+  });
+  if (steps.length <= most) return steps.map(named);
+  const done = steps.filter(({ state }) => state === "done").length;
+  const open = steps.filter(({ state }) => state !== "done");
+  const inOrder = [...open.filter(({ state }) => state !== "pending"), ...open.filter(({ state }) => state === "pending")];
+  const shown = inOrder.slice(0, Math.max(1, most - (done > 0 ? 1 : 0) - 1));
+  const more = open.length - shown.length;
+  return [
+    ...(done > 0 ? [{ text: `✓ ${count(done)} done`, tone: "muted" as const }] : []),
+    ...shown.map(named),
+    ...(more > 0 ? [{ text: `and ${count(more)} more` }] : []),
+  ];
+}
+
+/** `pieces` in as many rows of `room` cells as they need, two spaces between them. */
+function sideBySide(pieces: readonly Word[], room: number): readonly (readonly Word[])[] {
+  const rows: Word[][] = [];
+  let left = 0;
+  for (const piece of pieces) {
+    const words = { ...piece, text: fit(piece.text, room) };
+    const needs = cells(words.text);
+    const row = rows.at(-1);
+    if (row === undefined || needs + 2 > left) {
+      rows.push([words]);
+      left = room - needs;
+    } else {
+      row.push({ text: "  " }, words);
+      left -= needs + 2;
+    }
+  }
+  return rows;
+}
 
 export interface RunBlock {
   readonly rows: () => readonly BlockRow[];
@@ -365,16 +414,45 @@ export function createRunBlock(
     step,
   });
 
-  /** `Part 2 of 5: the checkout`, only when Omega has a list of its own. */
+  /**
+   * The plan as a list: `Plan, 2 of 5 tasks done`, then each task by its name, only when Omega has a list of its own. A bare
+   * "Part 3 of 5" left everybody asking which parts. A high window has a row for each; elsewhere they stand side by side.
+   */
   const planRows = (): readonly BlockRow[] => {
     const { plan } = s.facts;
     if (plan === undefined || plan.total < 2) return [];
-    const part = `Part ${count(Math.min(plan.total, plan.done + 1))} of ${count(plan.total)}`;
-    const words: readonly Word[] =
+    // A list that nobody works on, beside a team that does something else, says nothing about this message.
+    if (s.facts.team?.hasPlan === false && (plan.steps ?? []).every(({ state }) => state === "pending")) return [];
+    const head =
       plan.done >= plan.total
-        ? [{ text: `All ${count(plan.total)} parts done`, bold: true }]
-        : [{ text: part, bold: true }, ...(plan.now === undefined ? [] : [{ text: `: ${fit(oneLine(plan.now), width() - cells(part) - 2)}` }])];
-    return [plain("plan", textOf(words), { words }), ...(isTall() ? [ROOM] : [])];
+        ? `Plan, all ${count(plan.total)} tasks done`
+        : `Plan, ${count(plan.done)} of ${count(plan.total)} tasks done`;
+    // The list hears of a team's task only when it is over; the team says which one it works on.
+    const inHand = new Set(s.facts.team?.inHand);
+    const steps = (plan.steps ?? []).map((step) =>
+      step.state === "pending" && step.id !== undefined && inHand.has(step.id) ? { ...step, state: "running" as const } : step);
+    if (steps.length === 0 || s.window.calm) {
+      const words: readonly Word[] = [
+        { text: head, bold: true },
+        ...(plan.now === undefined ? [] : [{ text: `: ${fit(oneLine(plan.now), width() - cells(head) - 2)}` }]),
+      ];
+      return [plain("plan", textOf(words), { words }), ...(isTall() ? [ROOM] : [])];
+    }
+    if (isTall()) {
+      const most = Math.max(3, Math.min(PLAN_ROWS, Math.floor(mostRows() / 2)));
+      const words = planNames(steps, most).map((name): Wording => [{ ...name, text: fit(name.text, width()) }]);
+      return [
+        plain("plan", head, { words: [{ text: head, bold: true }] }),
+        ...words.map((one) => plain("plan", textOf(one), { words: one })),
+        ROOM,
+      ];
+    }
+    const most = mostRows() < 8 ? 2 : 3;
+    for (let named = steps.length; ; named -= 1) {
+      const rows = sideBySide([{ text: head, bold: true }, ...planNames(steps, named)], width());
+      if (rows.length <= most || named <= 2)
+        return rows.slice(0, most).map((words) => plain("plan", textOf(words), { words }));
+    }
   };
 
   /** The helpers work, or the call that waits for them runs. */
@@ -386,15 +464,17 @@ export function createRunBlock(
   const teamRows = (): readonly BlockRow[] => {
     const { team } = s.facts;
     if (team === undefined) return [];
+    // Fewer than the person asked for: it is said while they work, and not only at the end.
+    const fewer = team.fewer === undefined ? [] : [plain("team", team.fewer)];
     // The table in the chat has a row for each of them: here stands only what none of those rows can say.
     if (hasTable()) {
       const trouble = hasRowBelow() ? undefined : teamTrouble();
-      return trouble === undefined ? [] : [plain("team", trouble)];
+      return trouble === undefined ? fewer : [...fewer, plain("team", trouble)];
     }
-    if (agentsWork()) return [teamRow(team)];
-    if (team.ended === undefined) return [];
+    if (agentsWork()) return [...fewer, teamRow(team)];
+    if (team.ended === undefined) return fewer;
     const isGood = !/failed|stopped|not begun/u.test(team.ended);
-    return [stepAs("step", { kind: isGood ? "Team" : "Failed", thing: team.ended })];
+    return [...fewer, stepAs("step", { kind: isGood ? "Team" : "Failed", thing: team.ended })];
   };
   /** Where that table stands the live row is about all of them. */
   const hasTable = (): boolean =>
