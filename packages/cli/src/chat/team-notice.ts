@@ -11,7 +11,7 @@
 import type { OmegaRuntime, RunOutput } from "@omega/core";
 import { ownField } from "../own-fields.js";
 
-export const HELPERS_ARE_MISSING = "Not every helper finished its part of the work.";
+export const HELPERS_ARE_MISSING = "Not every agent finished its part of the work.";
 
 type Ended = Pick<RunOutput, "content" | "metadata"> & Partial<Pick<RunOutput, "toolResults">>;
 

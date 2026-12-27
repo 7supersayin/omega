@@ -77,6 +77,7 @@ const TOOL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
   framework_status: "System status",
   request_background_merge: "Merge background work",
   run_society: "Run agents",
+  run_orchestration_script: "Run a script with agents",
   society_run: "Run agents",
   spawn_society: "Run agents",
   society_status: "Agent status",

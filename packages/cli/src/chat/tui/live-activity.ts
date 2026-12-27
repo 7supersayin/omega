@@ -231,7 +231,9 @@ function toolPhrase(tool: ActivityTool): {
     case "Check plan":
       return { key: "plan", phrase: () => "planning tasks" };
     case "Run agents":
-      return { key: "agents", phrase: () => "running helper agents" };
+      return { key: "agents", phrase: () => "running agents" };
+    case "Run a script with agents":
+      return { key: "agents", phrase: () => "running a script with agents" };
     case "Remember":
     case "Recall":
     case "Forget":
