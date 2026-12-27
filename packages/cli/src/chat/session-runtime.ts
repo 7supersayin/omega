@@ -19,12 +19,14 @@ import {
   persistTranscriptToRecord,
   renderResumeMarker,
   resolveSessionRecord,
+  restoreSessionGoalState,
   restoreSessionTitle,
   adoptSavedTranscript, restoreTranscript, withKeptSteps,
   restoreChatUsageAccounting,
   restoreTuiTurnQueue,
   type ChatUsageAccounting
 } from "./session-controls.js";
+import type { PersistedSessionGoalState } from "./goal-checkpoint.js";
 import type { ChatCommandIo, ChatResumeRecord, ChatStartupNoticeRecord } from "./types.js";
 import {
   latestAssistantMessageText,
@@ -95,6 +97,7 @@ export interface ChatSessionRuntime {
   readonly restoredUsage?: ChatUsageAccounting;
   /** TUI follow-ups held at shutdown, restored as a visible queue. */
   readonly restoredTuiTurnQueue?: unknown;
+  readonly restoredGoalState?: PersistedSessionGoalState;
 }
 
 export interface RenderChatSessionStartOptions {
@@ -134,6 +137,7 @@ export async function createChatSessionRuntime(options: ChatSessionRuntimeOption
     .map((message) => typedWords(message.content));
   const restoredRsiSpec = options.rsiEnabled ? restoreRsiAgentSpec(sessionRecord, options.agent.id) : undefined;
   const restoredTitle = restoreSessionTitle(sessionRecord);
+  const restoredGoalState = restoreSessionGoalState(sessionRecord);
   const restoredUsage = restoreChatUsageAccounting(sessionRecord);
   const restoredCount = countTranscriptTurns(restored);
 
@@ -151,7 +155,8 @@ export async function createChatSessionRuntime(options: ChatSessionRuntimeOption
     ...(restoredRsiSpec !== undefined ? { restoredRsiSpec } : {}),
     ...(restoredTitle !== undefined ? { restoredTitle } : {}),
     ...(restoredUsage !== undefined ? { restoredUsage } : {}),
-    restoredTuiTurnQueue: restoreTuiTurnQueue(sessionRecord)
+    restoredTuiTurnQueue: restoreTuiTurnQueue(sessionRecord),
+    ...(restoredGoalState !== undefined ? { restoredGoalState } : {})
   };
 }
 

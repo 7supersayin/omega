@@ -1,3 +1,4 @@
+import type { PersistedSessionGoalState } from "./goal-checkpoint.js";
 import { runAsSessionSpend } from "./turn-cost.js"; import { endEdits } from "./take-back-yes.js";
 import { emptyTurnOutcomes } from "./turn-outcomes.js";
 import { randomUUID } from "node:crypto"; import { fencedJsonString } from "@omega/memory";
@@ -294,7 +295,9 @@ export interface ChatSlashCompositionInput {
   readonly editActiveTurnQueueItem?: (id: number, text: string) => ChatActiveTurnQueueMutationReceipt;
   readonly moveActiveTurnQueueItem?: (id: number, position: number) => ChatActiveTurnQueueMutationReceipt;
   readonly clearActiveTurnQueue?: () => ChatActiveTurnQueueMutationReceipt;
-  readonly restoreActiveTurnQueue?: (value: unknown) => number; /** For /run, /test, /lint and /git on the full screen: the sandbox whose commands stand in the list of what runs, and their limit. */ readonly ownLines?: { readonly sandbox: LocalSandbox; readonly timeoutMs: number; readonly onStart: () => void; readonly endsOf: NonNullable<QuickShellInput["endsOf"]> };
+  readonly restoreActiveTurnQueue?: (value: unknown) => number;
+  readonly restoreGoalState?: (state: PersistedSessionGoalState | undefined) => void;
+  readonly onGoalStateChanged?: () => void; /** For /run, /test, /lint and /git on the full screen: the sandbox whose commands stand in the list of what runs, and their limit. */ readonly ownLines?: { readonly sandbox: LocalSandbox; readonly timeoutMs: number; readonly onStart: () => void; readonly endsOf: NonNullable<QuickShellInput["endsOf"]> };
   /** The commands the chat started in the background that still run, and how `/restart` ends them. */
   readonly backgroundCommands?: { readonly running: () => readonly string[]; readonly end: () => Promise<void> };
   /** The waiting messages move to the session `/cd` makes in the other folder. */
@@ -688,7 +691,8 @@ export function createChatSlashComposition(
     operatorState: input.operatorState,
     rich: input.rich,
     getLastWorkflowReceipt: input.getLastWorkflowReceipt,
-    getEffortRoute: liveEffortRoute
+    getEffortRoute: liveEffortRoute,
+    ...(input.onGoalStateChanged !== undefined ? { onGoalStateChanged: input.onGoalStateChanged } : {})
   });
 
   const sessionsSlashCommand = createSessionsSlashCommand<ChatSlashContext>({
@@ -1309,6 +1313,7 @@ export function createChatSlashComposition(
       input.setTurn(turns);
     },
     ...(input.restoreActiveTurnQueue !== undefined ? { restoreActiveTurnQueue: input.restoreActiveTurnQueue } : {}),
+    ...(input.restoreGoalState !== undefined ? { restoreGoalState: input.restoreGoalState } : {}),
     restoreTaskTreeReceipts: async (restored) => {
       // This is a session switch, not an in-place merge. Replacing the active registry keeps an
       // older session's late tool result out of the resumed session; the late result is persisted

@@ -1,3 +1,4 @@
+import type { PersistedSessionGoalState } from "./goal-checkpoint.js";
 import { lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type AgentSpec, type DurableRunRecord, type DurableRunStore, isPathInsideRoot, type Message } from "@omega/core";
@@ -100,6 +101,8 @@ export interface SessionLifecycleSlashCommandInput {
   readonly restoreTaskTreeReceipts?: (receipts: readonly ChatTaskTreeReceiptRecord[]) => Promise<number> | number;
   /** Restore held TUI follow-ups after switching to a saved session. */
   readonly restoreActiveTurnQueue?: (value: unknown) => number;
+  /** Restore persisted session goal, rules/side notes, and paused goal-loop checkpoint on /resume. */
+  readonly restoreGoalState?: (state: PersistedSessionGoalState | undefined) => void;
   /**
    * Apply the resumed session's persisted `/title` to the live operator state (QA #9) — wire this to
    * `operatorState.title = title`. Called with `undefined` when the loaded session has no title.
@@ -382,6 +385,7 @@ function createResumeSlashCommand<Ctx>(input: SessionLifecycleSlashCommandInput)
       const turnCount = countTranscriptTurns(input.history); const turns = turnCount.live; // a `/compact` summary row is not a turn
       input.restoreChatUsageAccounting?.(loaded.usage);
       input.restoreActiveTurnQueue?.(loaded.tuiTurnQueue); // what waited there stands in the input box then
+      input.restoreGoalState?.(loaded.goalState);
       await input.afterResume(turnCount.live + turnCount.summarized);
       await persistTranscript(input.sessionStore, loaded.recordId, input.history, input.getChatUsageAccounting?.());
       const routeLine = opened?.line ?? (parsed.json || loaded.route === undefined ? undefined : await input.goOnWithRoute?.(loaded.route, target));

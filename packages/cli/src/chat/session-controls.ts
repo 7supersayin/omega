@@ -1,4 +1,5 @@
 import { readdirSync } from "node:fs"; import path from "node:path"; import { COMPACT_SUMMARY_FENCE_HEADER, COMPACT_SUMMARY_HEADER } from "./auto-compaction.js"; import { fencedJsonString } from "@omega/memory";
+import { CHAT_GOAL_CHECKPOINT_METADATA_KEY, parseSessionGoalState, serializeSessionGoalState, type PersistedSessionGoalState } from "./goal-checkpoint.js";
 import { withShortKeys } from "./typed-keys.js";
 import { parseBackgroundExecutionReceipt, type BackgroundExecutionReceipt } from "./background-execution-receipt.js";
 import type {
@@ -125,6 +126,7 @@ const CHAT_TASK_TREE_RECEIPTS_METADATA_KEY = "taskTreeReceipts";
 const CHAT_WORKFLOW_RECEIPT_METADATA_KEY = "workflowReceipt";
 /** The TUI's held follow-up prompts, restored only as a visible local queue. */
 export const CHAT_TUI_TURN_QUEUE_METADATA_KEY = "tuiTurnQueue" as const;
+const sessionGoalStateWrites = new WeakMap<DurableRunStore, Map<string, Promise<void>>>();
 const tuiTurnQueueWrites = new WeakMap<DurableRunStore, Map<string, Promise<void>>>();
 /** The protocol tag stamped on a chat session's durable record (provenance; reuses the run store). */
 export const CHAT_SESSION_PROTOCOL = "omega-chat-session-transcript/v0";
@@ -744,6 +746,32 @@ function serializeTaskTreeReceiptWrite<T>(
     }
   });
   return operation;
+}
+
+export function restoreSessionGoalState(record: DurableRunRecord): PersistedSessionGoalState | undefined {
+  return parseSessionGoalState(record.metadata?.[CHAT_GOAL_CHECKPOINT_METADATA_KEY]);
+}
+
+export async function persistSessionGoalState(
+  store: DurableRunStore,
+  recordId: string,
+  state: PersistedSessionGoalState | undefined,
+): Promise<void> {
+  let byRecord = sessionGoalStateWrites.get(store);
+  if (byRecord === undefined) {
+    byRecord = new Map();
+    sessionGoalStateWrites.set(store, byRecord);
+  }
+  const previous = byRecord.get(recordId) ?? Promise.resolve();
+  const next = previous
+    .then(async () => {
+      await storeFields(store, recordId, {
+        [CHAT_GOAL_CHECKPOINT_METADATA_KEY]: serializeSessionGoalState(state),
+      });
+    })
+    .catch(() => undefined);
+  byRecord.set(recordId, next);
+  await next;
 }
 
 export function restoreTuiTurnQueue(record: DurableRunRecord): unknown {
@@ -2040,7 +2068,10 @@ export type ChatSessionLoadResult =
       /** The provider and model that last answered in it. */
       readonly route?: SavedSessionRoute;
       /** Held TUI follow-ups, restored as a visible queue. */
-      readonly tuiTurnQueue?: unknown; /** What a chat says when some of the session's messages cannot be read. */ readonly unreadNote?: string;
+      readonly tuiTurnQueue?: unknown;
+      /** Persisted session goal, rules/side notes, and goal-loop checkpoint. */
+      readonly goalState?: PersistedSessionGoalState;
+      /** What a chat says when some of the session's messages cannot be read. */ readonly unreadNote?: string;
     }
   | { readonly ok: false };
 
@@ -2061,14 +2092,14 @@ export async function loadSessionTranscript(
   }
   noteChatRead(record);
   const title = restoreSessionTitle(record);
-  const usage = restoreChatUsageAccounting(record), unreadNote = unreadMessagesNote(record), route = savedSessionRoute(record);
+  const usage = restoreChatUsageAccounting(record), unreadNote = unreadMessagesNote(record), route = savedSessionRoute(record), goalState = restoreSessionGoalState(record);
   const loaded: ChatSessionLoadResult = {
     ok: true,
     history: restoreTranscript(record),
     recordId: record.id,
     taskTreeReceipts: restoreTaskTreeReceipts(record),
     tuiTurnQueue: restoreTuiTurnQueue(record), ...(unreadNote !== undefined ? { unreadNote } : {}),
-    ...(title !== undefined ? { title } : {}), ...(route !== undefined ? { route } : {}),
+    ...(title !== undefined ? { title } : {}), ...(route !== undefined ? { route } : {}), ...(goalState !== undefined ? { goalState } : {}),
     ...(usage !== undefined ? { usage } : {})
   };
   loadedRecords.set(loaded, record);
