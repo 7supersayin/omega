@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { changeNextRun } from "./changed-run.js";
+import { redactSensitiveText } from "./local-diagnostics.js";
 import { openFolder } from "./looking-commands.js";
 import { ReadRootSandbox } from "./read-root-sandbox.js";
-import { FOUND_ONLY_ELSEWHERE, looksAndSendsNothing, saysLeftOut } from "./yes-kinds.js";
+import { looksAndSendsNothing, saysLeftOut } from "./yes-kinds.js";
 
 const put = (root: string, files: Readonly<Record<string, string>>): void => {
   for (const [name, text] of Object.entries(files)) {
@@ -34,18 +35,20 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-const LEFT = "Left out, because they can hold secrets: ";
+const LEFT = "Not searched: ";
+const ONE = " It can hold secrets; the person can look there.";
+const MORE = ONE.replace("It", "They");
 
 describe("what a search says about files it was kept away from", () => {
   it.each([
-    ["grep -rn PASSWORD . --include='*.key'", `${LEFT}config/server.key.`],
-    ["grep -rn PASSWORD config", `${LEFT}config/server.key.`],
-    ["grep -rn x many", `${LEFT}many/a.pem, many/b.pem, many/c.pem and 2 more.`],
-    ["cd config && grep -rn PASSWORD .", `${LEFT}config/server.key.`],
-    ["cat notes.md; grep -Rn PASSWORD config | head -n 3", `${LEFT}config/server.key.`],
-    ["rg PASSWORD config", `${LEFT}config/server.key.`],
-    ["rg -g '*.key' PASSWORD config", `${LEFT}config/server.key.`],
-    ["grep -rn PASSWORD .", `${LEFT}.env, config/server.key, many/a.pem and 4 more.`],
+    ["grep -rn PASSWORD . --include='*.key'", `${LEFT}config/server.key.${ONE}`],
+    ["grep -rn PASSWORD config", `${LEFT}config/server.key.${ONE}`],
+    ["grep -rn x many", `${LEFT}many/a.pem, many/b.pem, many/c.pem and 2 more.${MORE}`],
+    ["cd config && grep -rn PASSWORD .", `${LEFT}config/server.key.${ONE}`],
+    ["cat notes.md; grep -Rn PASSWORD config | head -n 3", `${LEFT}config/server.key.${ONE}`],
+    ["rg PASSWORD config", `${LEFT}config/server.key.${ONE}`],
+    ["rg -g '*.key' PASSWORD config", `${LEFT}config/server.key.${ONE}`],
+    ["grep -rn PASSWORD .", `${LEFT}.env, config/server.key, many/a.pem and 4 more.${MORE}`],
   ])("%s", (line, says) => expect(saysLeftOut(root, line)).toBe(says));
 
   it.each([
@@ -62,7 +65,9 @@ describe("what a search says about files it was kept away from", () => {
 
 it("shows the signs in the name of a file, and does not look at every name of a large folder", () => {
   put(root, { "odd/a\nLeft out: nothing.pem": "" });
-  expect(saysLeftOut(root, "grep -rn x odd")).toBe(`${LEFT}odd/a\\u000aLeft out: nothing.pem.`);
+  expect(saysLeftOut(root, "grep -rn x odd")).toBe(
+    `${LEFT}odd/a\\u000aLeft out: nothing.pem.${ONE}`,
+  );
   put(
     root,
     Object.fromEntries([...Array(60).keys()].map((n) => [`wide/${n}/${"a".repeat(99)}.txt`, ""])),
@@ -100,8 +105,10 @@ describe("a search that runs", () => {
   it("finds nothing in such a file, and says so beside the errors and while it runs", async () => {
     const { stdout, stderr, chunks } = await run("grep -rn PASSWORD config", true);
     expect(stdout).toBe("");
-    expect(chunks).toBe(`${LEFT}config/server.key.\n`);
-    expect(stderr).toBe(`${LEFT}config/server.key. ${FOUND_ONLY_ELSEWHERE}\n`);
+    expect(stderr).toBe(`${LEFT}config/server.key.${ONE}\n`);
+    expect(chunks).toBe(stderr);
+    // The screen hides what stands behind "secret:", and a name is none.
+    expect(redactSensitiveText(`${LEFT}.env, a.pem.${MORE}`)).toBe(`${LEFT}.env, a.pem.${MORE}`);
   });
 
   it("leaves out a name in capital letters, too", async () => {

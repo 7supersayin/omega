@@ -12,7 +12,7 @@ import { registerHeldSecretValues } from "../connect/known-secret-values.js";
 import { SPAWN_OBSERVER, type ObservedCommand } from "../second-signal.js";
 import { keepingResult } from "./kept-result.js"; import { withWordsForModel } from "./refusal-words.js"; import { chatSandboxPolicy, type ChatSandboxPolicyOptions } from "./sandbox-policy.js";
 import { startToolWait } from "./tool-wait.js";
-import { FOUND_ONLY_ELSEWHERE, saysLeftOut } from "./yes-kinds.js";
+import { saysLeftOut } from "./yes-kinds.js";
 import { withChangedRun } from "./changed-run.js";
 import { withOpenedFiles } from "./opened-files.js";
 import { hasYesToLine, withYesToLine } from "./unfinished-line.js";
@@ -85,11 +85,11 @@ export class ReadRootSandbox extends LocalSandbox {
       }
     };
     const result = await withYesToLine(this, command, () => keepingResult(() => withOpenedFiles(this, command, observed, (opened) => super.run(opened)))).catch(throwWithWayToRead).finally(() => endWait());
-    // Only what Omega itself put into the line keeps files out of a search. Beside the errors, for the person while it runs and for the model in the result.
+    // Only what Omega itself put into the line keeps files out of a search. Beside the errors, so that the model and the step say the same.
     const says = started === command ? undefined : saysLeftOut(this.primaryRoot, command.args?.at(-1) ?? "", command.cwd);
     if (says !== undefined) stderr?.push(`${says}\n`);
     await Promise.all([stdout?.flush(), stderr?.flush()]);
-    return { ...result, stdout: maskSecretValues(result.stdout, values), stderr: maskSecretValues(says === undefined ? result.stderr : `${result.stderr}${result.stderr === "" || result.stderr.endsWith("\n") ? "" : "\n"}${says} ${FOUND_ONLY_ELSEWHERE}\n`, values) };
+    return { ...result, stdout: maskSecretValues(result.stdout, values), stderr: maskSecretValues(says === undefined ? result.stderr : `${result.stderr}${result.stderr === "" || result.stderr.endsWith("\n") ? "" : "\n"}${says}\n`, values) };
   }
 
   private withChatSecrets(env: Readonly<Record<string, string>> | undefined): Record<string, string> {

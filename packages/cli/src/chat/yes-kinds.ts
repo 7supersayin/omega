@@ -340,11 +340,9 @@ export function saysLeftOut(root: string, line: string, cwd = "."): string | und
   if (found.size === 0) return undefined;
   const names = [...found].sort();
   const more = names.length - MOST_NAMED;
-  return `Left out, because they can hold secrets: ${names.slice(0, MOST_NAMED).map(printableName).join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
+  // The names do not stand behind "secrets:", where the screen would take the first one for a secret and hide it.
+  return `Not searched: ${names.slice(0, MOST_NAMED).map(printableName).join(", ")}${more > 0 ? ` and ${more} more` : ""}. ${names.length === 1 ? "It" : "They"} can hold secrets; the person can look there.`;
 }
-/** Behind that sentence for the model, so that it does not take "found nothing" for "stands nowhere". */
-export const FOUND_ONLY_ELSEWHERE =
-  "What stands only there was not found. The person can look there without Omega.";
 
 function entriesOf(folder: string): readonly Dirent[] {
   try {
