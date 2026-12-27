@@ -27,6 +27,8 @@ export function describeApprovalFactor(factor: string): string | undefined {
       return "configures a Git hook or pager that executes an arbitrary command";
     case "far_act":
       return "publishes something or can change another computer, and Omega cannot take it back";
+    case "names_private_file":
+      return "reads a file that can hold secrets";
     case "outside_workspace_path":
       return "references a path or symlink resolving outside the workspace";
     case "privilege_escalation":

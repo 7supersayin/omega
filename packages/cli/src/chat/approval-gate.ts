@@ -824,7 +824,7 @@ function makeChatApproveToolBase(
     const ruleSays = !forcedAskByPolicy ? undefined
       : asking.of === "profile" && asking.isDeny === true && asking.by !== undefined ? closedOnCard(asking)
       : `${asking.of === "company" ? "your company's rules say so" : `your permission profile "${activeProfile?.name}" says so`} (${asking.isUnread ? asking.reason : asking.rule})`;
-    if (mode === "plan" && planModeRefuses(request)) {
+    if (request.reason === NAMES_PRIVATE_FILE && mode !== "full-access" && !forcedAskByPolicy) return approvePrivateRead(request, builtIn, io, isTty, sandbox, commandAnswers, trustAllowsAutoApprovals?.() === true); if (mode === "plan" && planModeRefuses(request)) {
       return {
         approved: false,
         reason: PLAN_MODE_REFUSAL_REASON,
@@ -1180,7 +1180,7 @@ export type TerminalCommandEscalation =
   | "command_substitution_shape"
   | "writes_workspace_file"
   | "untrusted_artifact_execution"
-  | "outside_workspace_path"
+  | "outside_workspace_path" | typeof NAMES_PRIVATE_FILE
   | SandboxCommandUnresolved["factor"];
 
 /**
@@ -1486,7 +1486,7 @@ async function approveTerminalCommand(
   const autoApprovable = assessment.level === "low";
   // A fence keeps files, not what is sent away: a command of that list asks a person each time. Where nobody can answer, it is decided as without the list.
   const farLine = argvLine ?? command, asksPerson = io.nobodyAnswers !== true && (io.confirm !== undefined || hasInteractiveApprovalInput(io, isTty));
-  const farRoot = sandboxScopeFromSandbox(sandbox), asksFar = options.asksFarActs === true && asksPerson;
+  const readsIn = openFolder(sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io) ?? process.cwd()), privateFiles = readsIn === undefined ? [] : privateFilesOfLine(readsIn, farLine, cwd).filter((file) => commandAnswers?.allowsCommand(privateFileKey(file), { trustedFolder: directoryTrustAllowsAutoApprovals?.() === true, fenced: !chatShellUnconfined(held) }) !== true); const farRoot = sandboxScopeFromSandbox(sandbox), asksFar = options.asksFarActs === true && asksPerson;
   // The readers of far-acts.ts go into the line of a shell themselves, but not behind `wsl`.
   const farFolder = path.resolve(farRoot ?? process.cwd(), cwd ?? "."), behindWsl = inside !== undefined && /^\S*\bwsl\b/i.test(farLine) ? inside : undefined;
   const isApart = commandsAreApart(held), ends = isApart ? undefined : whomItEnds(farLine);
@@ -1502,7 +1502,7 @@ async function approveTerminalCommand(
       ?? rateLineWhereItRuns(isConfined, () => terminalCommandEscalation(judged, { ...options, ...(stdin !== undefined ? { stdin } : {}), ...(cwd !== undefined ? { cwd } : {}) }))
       ?? (judgedInside === undefined ? undefined : rateLineWhereItRuns(isConfined, () => terminalCommandEscalation(judgedInside, { ...SHELL_LINE_ESCALATIONS, ...(stdin !== undefined ? { stdin } : {}), ...(cwd !== undefined ? { cwd } : {}) })))
       ?? (isTooLong ? "opaque_or_egress_shape" : undefined)
-      ?? (outsidePath !== undefined ? "outside_workspace_path" : undefined)
+      ?? (outsidePath !== undefined ? "outside_workspace_path" : privateFiles.length > 0 ? NAMES_PRIVATE_FILE : undefined)
       ?? unresolved?.factor ?? factorOfGitWork(git) ?? (extractions?.all.some(({ loses, makes }) => loses !== undefined || makes !== undefined) === true ? "writes_workspace_file" : undefined)
     : undefined;
   /** Only its name says that something goes out: without that it would run here without a question. */ const goesOut = lineEscalation === undefined && !trifectaEgress && !hiddenInput && trustAllowsAutoApprovals?.() === true ? wordOfName : undefined; const escalation = lineEscalation ?? ((far !== undefined || goesOut !== undefined) && autoApprovable ? FAR_ACT_FACTOR : undefined);
@@ -1643,7 +1643,7 @@ async function approveTerminalCommand(
       : far !== undefined || confinedDelete !== undefined || unfinished !== undefined || !honorRememberedApprovals || trifectaEgress || untrustedArtifactEscalated || shellUnconfined || directoryTrustAllowsAutoApprovals?.heldBack?.() === true
         || (!offersExactLine && (answer !== undefined || exactLineInTrust)) ? { grants: [] } : {})
   };
-  const { approved, cause } = await requestChatConfirmationOutcome(ioWithSandboxScope(io, sandbox), isTty, confirmRequest);
+  const { approved, cause } = await requestChatConfirmationOutcome(ioWithSandboxScope(io, sandbox), isTty, factor === NAMES_PRIVATE_FILE ? { ...confirmRequest, ...privateFileOffer(privateFiles, commandAnswers, standing, answer?.card.place) } : confirmRequest);
   // What the person changed while the card was open can be lost too: then they read a new card.
   if (approved && git !== undefined && saysMore(git, readGitWork(await inspectBeforeApproval(sandbox, request), sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), besideTheFolder(request, sandbox, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), command)).git)) return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers, durableApprovalRules, directoryTrustAllowsAutoApprovals, options);
   // Words in place of a yes are a new order: only this line stays refused, not everything of its kind.
@@ -3191,7 +3191,7 @@ export function chatApprovalRequirement(
   );
   const rememberSupersession = rememberSupersessionApprovalRequirement(options.hasUntrustedTurnRead, options.hasOutsideText);
   // Last: the gate has to know when only a rule brings the call there.
-  return firstApprovalRequirement(planMode, reducedNetwork, trifectaEgress, webFetchEgress, rememberSupersession, inPlaceOfRule, toolRuleRequirement(options.env as NodeJS.ProcessEnv | undefined ?? process.env, options.profile ?? (() => undefined), options.root));
+  return firstApprovalRequirement(planMode, reducedNetwork, trifectaEgress, webFetchEgress, rememberSupersession, (tool, call) => permissionMode() !== "full-access" && tool !== undefined && readsPrivateFile(call.name, call.arguments) ? NAMES_PRIVATE_FILE : undefined, inPlaceOfRule, toolRuleRequirement(options.env as NodeJS.ProcessEnv | undefined ?? process.env, options.profile ?? (() => undefined), options.root));
 }
 
 /** The factor a command card names when the only reason it asks is a REDUCED directory. */
@@ -4502,3 +4502,22 @@ import { planRuns, willBeHandedBack } from "./many-agents-wish.js"; import { tea
 import { heldFor, type KeepsForMessage } from "./beside-scope.js"; import { secretsReadIn } from "./settled-lane-results.js";
 import { folderOfNames, isAboutOwnFiles, neverByAgents, sandboxOfTheCall } from "./in-the-copy.js";
 import { keptRunIn } from "./files-for-later.js";
+import { NAMES_PRIVATE_FILE, readsPrivateFile, privateFileCard, privateFileKey, privateFilesOfCall, privateFilesOfLine } from "./private-file-read.js";
+/** The card's own words and its answer for the chat: about these files, however they are read. */
+function privateFileOffer(files: readonly string[], answers: SessionToolApprovals | undefined, standing: { readonly trustedFolder: boolean; readonly fenced: boolean }, place?: string): Pick<ChatConfirmRequest, "yes" | "grants" | "onApprovalScope"> {
+  const keeps = answers === undefined ? [] : files.map((file) => answers.commandOnCard(privateFileKey(file), `reading ${file}`, standing));
+  return {
+    yes: { ...privateFileCard(files), ...(place === undefined ? {} : { place }) },
+    ...(answers === undefined ? { grants: [] } : { grants: ["session"], onApprovalScope: laneLocalApprovalGrant(() => { for (const keep of keeps) keep(); }) }),
+  };
+}
+/** One of Omega's own tools reads a file that can hold secrets by its name. Without a person there it does not. */
+async function approvePrivateRead(request: ToolApprovalRequest, builtIn: string, io: ChatCommandIo, isTty: boolean, sandbox: LocalSandbox, answers: SessionToolApprovals | undefined, trustedFolder: boolean): Promise<ToolApprovalDecision> {
+  const folder = folderForEdits(sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io) ?? process.cwd()), standing = { trustedFolder, fenced: !chatShellUnconfined(sandbox) };
+  const files = (folder === undefined ? [] : privateFilesOfCall(folder, builtIn, request.arguments)).filter((file) => answers?.allowsCommand(privateFileKey(file), standing) !== true);
+  if (files.length === 0) return { approved: true, reason: "Nothing asks about it.", reviewerId: CHAT_CONFIRM_REVIEWER };
+  const { approved, cause } = await requestChatConfirmationOutcome(ioWithSandboxScope(io, sandbox), isTty, { command: `read ${files.join(", ")}`, risk: "high", factor: NAMES_PRIVATE_FILE, ...privateFileOffer(files, answers, standing) });
+  if (approved) return { approved: true, reason: `Confirmed by operator (${NAMES_PRIVATE_FILE}).`, reviewerId: CHAT_CONFIRM_REVIEWER };
+  return { approved: false, reason: approvalDeclineReason(`reading ${files.join(", ")}, which can hold secrets`, cause, `Reading ${files.join(", ")} was not approved: it can hold secrets.`), reviewerId: CHAT_CONFIRM_REVIEWER, ...approvalDeclineMetadata(cause) };
+}
+import { folderForEdits } from "./looking-commands.js";

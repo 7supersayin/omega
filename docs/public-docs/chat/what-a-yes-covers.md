@@ -113,6 +113,8 @@ In the chat, in its background commands and for its helpers, a search through fo
 
 What Omega itself stores in a project is no part of a search through folders, and nothing is said about it: saved chats, long outputs in `.tool-output`, and the records and copies of teams. When a line with `grep`, `rg`, `git grep --no-index`, or a `find` that hands its files to one of them starts, Omega adds options that pass over these places, also at the level `full-access` and in a line that you said yes to on a card. The card shows the line as it was written, and nothing else in it changes. A line that names such a place reads it, and your own files in `.omega`, such as skills, agents and rules, are found as before.
 
+Omega asks before it reads such a file by its name, with its own tools or with a command that prints it, such as `cat config/.env.production`, `jq . credentials.json` or `cat config/*`. The card says which file it is, and one of its answers covers this file for the chat, however it is read. `.env` at the top of the folder stays closed. Nothing asks about `.env.test`, about templates, or about a command that only uses the file, such as `cp .env.example .env.local` or `node --env-file=.env.local app.js`.
+
 ## Git commands
 
 A git command that changes the repository of the open folder asks first, and works after your yes: `add`, `commit`, `branch`, `tag`, `rm`, `mv`, `init`, `fetch` and `push`, `switch -c` and `checkout -b` for a new branch from where you are, and `restore` or `reset` for files, which takes an `add` back. So do `git config` for names, mail addresses and settings that start nothing, and `git remote add` with an ordinary address.
