@@ -3,7 +3,7 @@
 // read. The first process is told a fact and the model saves it with the chat's `remember` tool; a
 // second process resumes the session with --continue and asks about it. The transcript shows both
 // turns and what the second process's first request carried: the project's AGENTS.md, the recalled
-// memory, the restored turns and the new message. From the repository root:
+// memory, the restored turns, the record of what was done for them and the new message. From the repository root:
 //   node --import tsx --import ./examples/docs/_shared/preload.ts examples/docs/chat/ch1/context-across-sessions.ts
 import { cleanEnv, omega, records, sandbox } from "./chat-cli.ts";
 import { gatewayEnv, startScriptedModel, textOf, type SeenRequest } from "./scripted-model.ts";

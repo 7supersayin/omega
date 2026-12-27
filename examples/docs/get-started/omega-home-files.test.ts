@@ -163,6 +163,8 @@ export const WRITERS: Readonly<Record<string, Writer>> = {
     spelledIn: { file: cli("connect/agreed-key.ts"), names: ["chat-model-choice.json"] },
     other: ["models.json"]
   },
+  // Takes the home as a name for what it has read from the model list, and writes nothing.
+  [cli("chat/auto-model-newest.ts")]: { writes: [] },
   // Read which keys got a yes or a no; chat/unnamed-model.ts writes the file.
   [cli("chat/chat-model-memory.ts")]: { writes: [] },
   [cli("chat-command/env-key-question.ts")]: { writes: [] },
@@ -172,8 +174,22 @@ export const WRITERS: Readonly<Record<string, Writer>> = {
   [cli("chat/first-touch-hints.ts")]: { writes: ["chat-first-touch-hints.json"] },
   [cli("chat/notify-sinks.ts")]: { writes: ["notify-settings.json"], derived: ["notify-settings.json.corrupt-<time>"] },
   [cli("chat/tui/input-history-store.ts")]: { writes: ["chat-input-history.jsonl"] },
+  // Names the folder of the unsent messages; the two sources below write in it.
+  [cli("chat/tui/draft-files.ts")]: { writes: [] },
   // The unsent message of each chat session, named by a digest of the session id.
-  [cli("chat/tui/composer-draft-store.ts")]: { writes: ["composer-drafts"], derived: ["<digest>.json"] },
+  [cli("chat/tui/composer-draft-store.ts")]: {
+    writes: [],
+    spelledIn: { file: cli("chat/tui/draft-files.ts"), names: ["composer-drafts"] },
+    derived: ["<digest>.json"],
+    via: cli("chat/tui/draft-files.ts")
+  },
+  // What was typed and not sent when a chat ended that could not keep it itself.
+  [cli("chat/tui/unsent-words.ts")]: {
+    writes: [],
+    spelledIn: { file: cli("chat/tui/draft-files.ts"), names: ["composer-drafts"] },
+    derived: ["unsent.<folder>.<person>.<time>.<id>.json"],
+    via: cli("chat/tui/draft-files.ts")
+  },
   // Cookies and local storage of the browser tools, one file per profile name (browser.profile).
   [cli("chat/browser-profile.ts")]: {
     writes: ["browser-profiles"],
@@ -249,8 +265,15 @@ export const WRITERS: Readonly<Record<string, Writer>> = {
   // Read-only / workspace-scoped / confinement policy readers referencing home or $OMEGA_HOME without writing there.
   [cli("chat-command.ts")]: { writes: [], other: ["trajectories.jsonl"] },
   [cli("chat/tui/background-question.ts")]: { writes: [], other: ["tui-preferences.json"] },
-  // The first picture looks whether this folder has its answer; chat/directory-trust.ts writes it.
-  [cli("chat/tui/fast-boot.tsx")]: { writes: [], other: ["decisions.json"] },
+  // Reads for the first picture: the answer for this folder, the settings, which provider is connected and was used last, and the
+  // kept mode. It writes none of these files.
+  [cli("chat/tui/fast-boot.tsx")]: {
+    writes: [],
+    other: [
+      ...["decisions.json", "chat.config.json", "config.json", "tui-preferences.json", "connect.json", "models.json"],
+      ...["chat-model-choice.json", "kept-levels.json"]
+    ]
+  },
   [cli("chat/tui/editor-links.ts")]: { writes: [], other: ["tui-preferences.json"] },
   [cli("chat/kept-level.ts")]: { writes: ["kept-levels.json"] },
   [cli("chat/tui/fast-boot-start.ts")]: {

@@ -110,7 +110,7 @@ export function runDmBot() {
 const isPureSystemReminder = (content) =>
   typeof content === "string" && /^\s*<system-reminder>[\s\S]*<\/system-reminder>\s*$/u.test(content);
 const stripSystemReminder = (content) =>
-  typeof content === "string" ? content.replace(/\n\n<system-reminder>[\s\S]*<\/system-reminder>$/u, "") : content;
+  typeof content === "string" ? content.replace(/\n\n<system-reminder>[\s\S]*<\/system-reminder>$/u, "").replace(/^What you did for the earlier messages of this chat [\s\S]*?\n\n/u, "") : content;
 const logicalMessages = (body) =>
   body.messages.filter((message) => !(message.role === "user" && isPureSystemReminder(message.content)));
 const userMessages = (body) =>

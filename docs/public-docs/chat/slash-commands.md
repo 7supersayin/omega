@@ -52,7 +52,7 @@ Three prefixes start something other than a message to the model:
 | You type | What runs |
 | --- | --- |
 | `/<command>` | A slash command from this page. |
-| `!command` | One shell line in the sandbox. `! cd src` alone holds for the next ones, inside the open folder; `! cd` goes back to it. What it printed goes to the model with your next message, with keys masked. What a file with keys or passwords holds, such as `credentials.json`, `id_rsa` or `config/secrets.yml`, stays on your screen, where Omega can tell from the line or its output that it is such a file: the model reads only that you ran the line, and not the line itself where a password can stand in it, as in `echo "db: ..." >> config/secrets.yml`. To look at something without that, use another terminal, or type `/new` before your next message. Every program and path in it is checked against the denylist and the protected paths first, and high-risk lines ask before they run. |
+| `!command` | One shell line in the sandbox. `! cd src` alone holds for the next ones, inside the open folder; `! cd` goes back to it. What it printed goes to the model with your next message, with keys masked. What a file with keys or passwords holds, such as `credentials.json`, `id_rsa` or `config/secrets.yml`, stays on your screen, where Omega can tell from the line or its output that it is such a file: the model reads only that you ran the line, and not the line itself where a password can stand in it, as in `echo "db: ..." >> config/secrets.yml`. To look at something without that, use another terminal, or type `/new` before your next message. Omega checks the line as it is written against the denylist and the protected paths first, and lines that it recognises as high-risk ask before they run. |
 | `@path` | Your message, with that workspace file attached as context. |
 
 <details><summary>Source</summary>
@@ -108,7 +108,7 @@ The chat prints six JSON receipts, keyed `model`, `mode`, `permissions`, `privac
 
 ## Every command
 
-The tables list 162 commands in nine groups and use the registry's summaries. In a default chat session, `/help --json` reports `home.inventory.total: 173`, and each registered saved workflow adds one to that total. Some commands run when typed but are not listed:
+The tables list 163 commands in nine groups and use the registry's summaries. In a default chat session, `/help --json` reports `home.inventory.total: 174`, and each registered saved workflow adds one to that total. Some commands run when typed but are not listed:
 
 - The names below come from other terminal agents and do nothing in Omega's line mode, so no menu, palette, completion or `/help all` offers them. Typed, each prints one line that names what to use instead, for example `/yolo → /mode full-access lets Omega act without asking; or start it with omega chat --yolo`, and changes nothing. With `--json`, each prints a receipt with `status: "guidance-only"`.
   - Providers and your account: `/setup-vertex`, `/setup-bedrock`, `/claude-api`, `/usage-credits`, `/upgrade`, `/passes`, `/stickers`, `/privacy-settings`, `/profile`
@@ -380,7 +380,7 @@ The full-screen terminal (`omega chat` in a terminal, or `omega chat --tui`) han
 | `/skin` |  | branding skin — `/skin default\|mono\|neon\|paper` | TUI only |
 | `/indicator` | `/spinner` | busy-spinner style — `/indicator braille\|line\|arc\|circle\|bounce\|dots\|pulse` | TUI only |
 | `/motion` | `/animation` | animation motion — `full · reduced · off` (calmer / still) | TUI only |
-| `/keys` | `/keybindings` | show keyboard shortcuts (also `/keymap`) | TUI only |
+| `/keys` | `/keybindings` | show the keys most people need; `/keys all` shows every one (also `/keymap`) | TUI only |
 | `/vim` |  | vim editing mode in the composer — `/vim on · off · status` (bare toggles) | same name |
 | `/ime` | `/hardware-cursor` | keep IME candidates at the input caret — `/ime on · off · status` | TUI only |
 | `/access` | `/accessibility` | accessibility profile — calm & quiet: no motion, plain high-contrast, quiet notifications — `/access on\|off` | TUI only |
