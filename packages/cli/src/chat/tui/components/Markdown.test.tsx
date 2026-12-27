@@ -405,6 +405,13 @@ describe("Markdown: a block of code", () => {
     expect(diffPlain).toContain("-const port = 3000;");
     expect(diffPlain).toContain("+const port = 8080;");
     diff.unmount();
+
+    for (const tag of ["__proto__", "constructor", "toString"]) {
+      const protoFence = render(<Markdown theme={defaultTuiTheme} text={`\`\`\`${tag}\nconst x = 1;\n\`\`\``} columns={60} />);
+      const protoRows = cells(protoFence.lastFrame() ?? "").split("\n").map((r) => r.trimEnd()).filter((r) => !/^(?:▄+|▀+)$/u.test(r));
+      expect(protoRows).toEqual(["const x = 1;"]);
+      protoFence.unmount();
+    }
   });
 
   it("renders <br> inside markdown table cells as stacked lines rather than raw HTML tags", () => {

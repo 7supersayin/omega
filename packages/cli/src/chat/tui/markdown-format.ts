@@ -744,7 +744,7 @@ export function codeLanguageLabel(info: string): string | undefined {
   const raw = info.trim().split(/[\s{:]/u, 1)[0]?.toLowerCase() ?? "";
   if (raw === "" || isDiffFence(raw)) return undefined;
   if (/^python3(?:\.\d+)*$/u.test(raw)) return "Python";
-  return CODE_LANGUAGE_LABELS[raw];
+  return Object.hasOwn(CODE_LANGUAGE_LABELS, raw) ? CODE_LANGUAGE_LABELS[raw] : undefined;
 }
 
 const HEADING_LINE = /^\s{0,3}#{1,6}\s/u;
@@ -1015,7 +1015,8 @@ function wrapStyledCell(source: string, width: number): string[] {
 /** A table's key clipped to `width` cells; what is left of it keeps its style. */
 function clipStyledLabel(source: string, width: number): string {
   const { text, markers } = cellMarkers(source);
-  const clipped = clipLabel(text, width);
+  const flat = text.replaceAll("\n", " ");
+  const clipped = clipLabel(flat, width);
   return clipped === text ? source : withMarkers(clipped, (_unit, index) => markers[index] ?? "");
 }
 

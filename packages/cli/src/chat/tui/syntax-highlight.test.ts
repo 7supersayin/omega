@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { guessLanguage, highlightLines, type LanguageId, type SyntaxKind, type SyntaxToken } from "./syntax-highlight.js";
+import { guessLanguage, highlightLines, languageOfFile, type LanguageId, type SyntaxKind, type SyntaxToken } from "./syntax-highlight.js";
 
 /** Reconstruct each line's visible text from its spans (the losslessness contract). */
 const flatten = (out: readonly SyntaxToken[][]): string[] => out.map((toks) => toks.map((t) => t.text).join(""));
@@ -195,5 +195,15 @@ describe("highlightLines — diff", () => {
     const out = highlightLines(["+++ b/file", "--- a/file"], "diff");
     expect(out[0]![0]!.kind).toBe("diffMeta");
     expect(out[1]![0]!.kind).toBe("diffMeta");
+  });
+});
+
+describe("Object.prototype safety in language lookup", () => {
+  it("ignores Object.prototype keys in guessLanguage, languageOfFile, and highlightLines", () => {
+    for (const key of ["__proto__", "constructor", "toString", "valueOf"]) {
+      expect(guessLanguage(key)).toBe("generic");
+      expect(languageOfFile(`file.${key}`)).toBeUndefined();
+      expect(highlightLines(["const x = 1;"], guessLanguage(key))).toHaveLength(1);
+    }
   });
 });

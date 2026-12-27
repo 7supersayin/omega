@@ -223,6 +223,20 @@ describe("layTable: a table of an answer", () => {
     // Bold closes and re-opens cleanly across the break
     expect(laid.rows[1]!.pieces[2]!.text.trim()).toBe("**first**");
     expect(laid.rows[2]!.pieces[2]!.text.trim()).toBe("**second** and `<br>`");
+
+    // Narrow plain-output transposed headers (e.g. 22 cols) flatten <br> into a space with no raw tag or embedded newline
+    const narrowHeader = parseTableAt([
+      "| **Log<br>Source** | **Event<br/>Time** | **Node** | **Code** |",
+      "|---|---|---|---|",
+      "| msg-broker.log:12096<br>05:40:33 | started | web-1 | 200 |",
+    ], 0)!;
+    const transposed = renderTableLines(narrowHeader, 22);
+    expect(transposed.strategy).toBe("transpose");
+    const rendered = transposed.lines.map((line) => visibleInlineText(lineText(line)));
+    expect(rendered.join("\n")).not.toContain("<br");
+    for (const row of rendered) expect(row).not.toContain("\n");
+    expect(rendered.some((row) => row.includes("Log Source"))).toBe(true);
+    expect(rendered.some((row) => row.includes("Event Time"))).toBe(true);
   });
 });
 
@@ -252,9 +266,9 @@ describe("codeFile & codeLanguageLabel", () => {
     expect(["js", "", "python3.11", "c++", "py {1-3}", "js 2.5", "text"].map(codeFile)).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, undefined]);
   });
 
-  it("maps known fence languages to crisp labels and skips diff or plain fences", () => {
-    expect(["js", "ts", "bash", "python3.11", "py {1-3}", "c++", "rust", "diff", "patch", "text", ""].map(codeLanguageLabel))
-      .toEqual(["JavaScript", "TypeScript", "Command", "Python", "Python", "C++", "Rust", undefined, undefined, undefined, undefined]);
+  it("maps known fence languages to crisp labels and skips diff, plain, or Object.prototype keys", () => {
+    expect(["js", "ts", "bash", "python3.11", "py {1-3}", "c++", "rust", "diff", "patch", "text", "", "__proto__", "constructor", "toString"].map(codeLanguageLabel))
+      .toEqual(["JavaScript", "TypeScript", "Command", "Python", "Python", "C++", "Rust", undefined, undefined, undefined, undefined, undefined, undefined, undefined]);
   });
 });
 
