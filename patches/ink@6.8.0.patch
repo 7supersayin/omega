@@ -540,7 +540,7 @@ index 2324f29aa6b00acb66fb7f3a1364aac394d94898..9e742277c74e31606de651c02934d7d9
  //# sourceMappingURL=index.js.map
 \ No newline at end of file
 diff --git a/build/ink.js b/build/ink.js
-index 30019a073d38ed05dca08f6221af187c429a536b..6542c7c510ac147bb8d06683302a511661cba687 100644
+index 30019a073d38ed05dca08f6221af187c429a536b..784cb83a58cd71edf73f40b95d82534bbe617329 100644
 --- a/build/ink.js
 +++ b/build/ink.js
 @@ -14,13 +14,22 @@ import { isDev } from './utils.js';
@@ -636,7 +636,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..6542c7c510ac147bb8d06683302a5116
          this.initKittyKeyboard();
      }
      getTerminalWidth = () => {
-@@ -203,16 +233,46 @@ export default class Ink {
+@@ -203,16 +233,47 @@ export default class Ink {
      };
      resized = () => {
          const currentWidth = this.getTerminalWidth();
@@ -649,7 +649,8 @@ index 30019a073d38ed05dca08f6221af187c429a536b..6542c7c510ac147bb8d06683302a5116
 +        // A frame that fills the terminal puts every row to its place.
 +        if (this.screen !== undefined) {
 +            if (currentWidth < this.lastTerminalWidth) {
-+                this.log.clear();
++                // Omega patch: nothing is erased here. That would go out as a write of its own, and the window would stand empty
++                // until the next frame, which erases the screen inside its own write.
 +                this.lastOutput = '';
 +                this.lastOutputToRender = '';
 +            }
@@ -689,7 +690,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..6542c7c510ac147bb8d06683302a5116
      resolveExitPromise = () => { };
      rejectExitPromise = () => { };
      unsubscribeExit = () => { };
-@@ -242,9 +302,84 @@ export default class Ink {
+@@ -242,9 +303,84 @@ export default class Ink {
          this.rootNode.yogaNode.setWidth(terminalWidth);
          this.rootNode.yogaNode.calculateLayout(undefined, undefined, Yoga.DIRECTION_LTR);
      };
@@ -775,7 +776,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..6542c7c510ac147bb8d06683302a5116
              return;
          }
          const startTime = performance.now();
-@@ -252,6 +387,10 @@ export default class Ink {
+@@ -252,6 +388,10 @@ export default class Ink {
          this.options.onRender?.({ renderTime: performance.now() - startTime });
          // If <Static> output isn't empty, it means new children have been added to it
          const hasStaticOutput = staticOutput && staticOutput !== '\n';
@@ -786,7 +787,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..6542c7c510ac147bb8d06683302a5116
          if (this.options.debug) {
              if (hasStaticOutput) {
                  this.fullStaticOutput += staticOutput;
-@@ -318,13 +457,33 @@ export default class Ink {
+@@ -318,13 +458,33 @@ export default class Ink {
          // Detect fullscreen: output fills or exceeds terminal height.
          // Only apply when writing to a real TTY — piped output always gets trailing newlines.
          const isFullscreen = this.options.stdout.isTTY && outputHeight >= this.options.stdout.rows;
@@ -823,7 +824,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..6542c7c510ac147bb8d06683302a5116
              this.lastOutput = output;
              this.lastOutputToRender = outputToRender;
              this.lastOutputHeight = outputHeight;
-@@ -334,14 +493,39 @@ export default class Ink {
+@@ -334,14 +494,39 @@ export default class Ink {
              }
              return;
          }
@@ -866,7 +867,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..6542c7c510ac147bb8d06683302a5116
              this.log(outputToRender);
              if (sync) {
                  this.options.stdout.write(esu);
-@@ -351,13 +535,145 @@ export default class Ink {
+@@ -351,13 +536,145 @@ export default class Ink {
              // ThrottledLog manages its own bsu/esu at actual write time
              this.throttledLog(outputToRender);
          }
@@ -1013,7 +1014,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..6542c7c510ac147bb8d06683302a5116
          if (this.options.concurrent) {
              // Concurrent mode: use updateContainer (async scheduling)
              reconciler.updateContainer(tree, this.container, null, noop);
-@@ -372,6 +688,15 @@ export default class Ink {
+@@ -372,6 +689,15 @@ export default class Ink {
          if (this.isUnmounted) {
              return;
          }
@@ -1029,7 +1030,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..6542c7c510ac147bb8d06683302a5116
          if (this.options.debug) {
              this.options.stdout.write(data + this.fullStaticOutput + this.lastOutput);
              return;
-@@ -384,8 +709,12 @@ export default class Ink {
+@@ -384,8 +710,12 @@ export default class Ink {
          if (sync) {
              this.options.stdout.write(bsu);
          }
@@ -1044,7 +1045,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..6542c7c510ac147bb8d06683302a5116
          this.restoreLastOutput();
          if (sync) {
              this.options.stdout.write(esu);
-@@ -404,12 +733,26 @@ export default class Ink {
+@@ -404,12 +734,26 @@ export default class Ink {
              this.options.stderr.write(data);
              return;
          }
@@ -1071,7 +1072,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..6542c7c510ac147bb8d06683302a5116
          this.restoreLastOutput();
          if (sync) {
              this.options.stdout.write(esu);
-@@ -455,7 +798,10 @@ export default class Ink {
+@@ -455,7 +799,10 @@ export default class Ink {
          // Mark as unmounted after the final render but before stdout writes
          // that could re-enter exit() via synchronous write callbacks.
          this.isUnmounted = true;
@@ -1082,7 +1083,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..6542c7c510ac147bb8d06683302a5116
          if (typeof this.restoreConsole === 'function') {
              this.restoreConsole();
          }
-@@ -485,6 +831,7 @@ export default class Ink {
+@@ -485,6 +832,7 @@ export default class Ink {
                  this.options.stdout.write(this.lastOutput + '\n');
              }
              else if (!this.options.debug) {
@@ -1090,7 +1091,7 @@ index 30019a073d38ed05dca08f6221af187c429a536b..6542c7c510ac147bb8d06683302a5116
                  this.log.done();
              }
          }
-@@ -544,6 +891,9 @@ export default class Ink {
+@@ -544,6 +892,9 @@ export default class Ink {
      }
      clear() {
          if (!isInCi && !this.options.debug) {

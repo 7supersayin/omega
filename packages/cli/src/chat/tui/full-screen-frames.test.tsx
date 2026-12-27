@@ -41,6 +41,7 @@ import type {
  */
 const ESC = String.fromCharCode(27);
 const FRAME_START = `${ESC}[?2026h`;
+const FRAME_END = `${ESC}[?2026l`;
 const CLEAR = `${ESC}[2J`;
 const CLEAR_SCROLLBACK = `${ESC}[3J`;
 
@@ -400,6 +401,45 @@ describe("full-screen frames", () => {
       normal.getLine(y)?.translateToString(true),
     );
     expect(shell.filter(Boolean)).toEqual(["$ echo shell work", "shell work", "$ fg"]);
+  });
+  it.each([
+    ["narrower", [[80, 34]]],
+    ["narrower and lower", [[80, 24]]],
+    ["narrower and higher", [[80, 44]]],
+    ["wider and higher", [[150, 44]]],
+    ["narrower step by step", [[110, 34], [100, 32], [90, 30], [80, 28]]],
+    ["narrower and back", [[80, 24], [120, 34]]],
+  ])("never shows an empty window while it gets %s", async (_, sizes) => {
+    holdClock();
+    const stdout = new ScreenStdout(120, 34);
+    const tree = () => <Screen lines={filled(stdout.columns, stdout.rows)} rows={stdout.rows} />;
+    const instance = mount(tree(), stdout, { maxFps: 0 });
+    instance.rerender(tree());
+    // The same writes on a second terminal, one by one: what a person can see is what stands there whenever no picture is open.
+    const seen = new Terminal({ cols: 120, rows: 34, allowProposedApi: true, convertEol: true });
+    cleanups.push(() => seen.dispose());
+    const settled = (chunk: string) => new Promise<void>((resolve) => seen.write(chunk, resolve));
+    const rowsSeen = () => Array.from({ length: seen.rows }, (_, y) => seen.buffer.active.getLine(seen.buffer.active.baseY + y)?.translateToString(true, 0, seen.cols).trim() ?? "");
+    await settled(`${ESC}[?1049h${ESC}[H${stdout.take()}`);
+    const least: number[] = [];
+    for (const [columns, rows] of sizes) {
+      const chunks: string[] = [];
+      stdout.onWrite = (chunk) => chunks.push(chunk);
+      seen.resize(columns!, rows!);
+      stdout.resizeTo(columns!, rows!);
+      instance.rerender(tree()); // the app has drawn itself for the new size
+      let isOpen = false;
+      for (const chunk of chunks) {
+        await settled(chunk);
+        isOpen = chunk.lastIndexOf(FRAME_START) > chunk.lastIndexOf(FRAME_END) || (isOpen && !chunk.includes(FRAME_END));
+        if (!isOpen) least.push(rowsSeen().filter((row) => row !== "").length);
+      }
+      expect(isOpen).toBe(false);
+      instance.rerender(tree());
+      expect(await stdout.screen()).toEqual(await drawnWhole(tree(), columns!, rows!));
+    }
+    expect(least.length).toBeGreaterThanOrEqual(sizes.length);
+    expect(Math.min(...least)).toBeGreaterThan(20);
   });
   it("leaves the event loop free when a frame is slow to draw", () => {
     // A clock this test owns: the terminal takes 300 ms per frame, and something commits every 100 ms.
