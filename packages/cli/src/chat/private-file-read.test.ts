@@ -122,6 +122,10 @@ describe("lines that print one", () => {
     "echo hi &",
     "cat notes.txt 1>&2",
     "cat\u00a0notes.txt",
+    "cat $TMPDIR/out.log",
+    'cat "$TMPDIR/build.txt"',
+    "cat $LOG",
+    "head -n 5 $HOME/notes.txt",
   ])("not %s", (line) => expect(privateFilesOfLine(folder(), line)).toEqual([]));
 });
 
@@ -263,6 +267,12 @@ describe("wrappers, redirections, globs, braces, vars, git forms, extra readers,
     ["timeout 10 tail id_rsa", ["id_rsa"]],
     ["time cat .env.local", [".env.local"]],
     ["nohup cat .env.local", [".env.local"]],
+    ["nice -n5 cat .env.local", [".env.local"]],
+    ["timeout .5 cat .env.local", [".env.local"]],
+    ["/usr/bin/time -f %e cat .env.local", [".env.local"]],
+    ["exec cat .env.local", [".env.local"]],
+    ["stdbuf -oL cat .env.local", [".env.local"]],
+    ["setsid cat .env.local", [".env.local"]],
     // /dev/stdout & /dev/stderr redirection still prints
     ["cat .env.local > /dev/stdout", [".env.local"]],
     ["cat .env.local > /dev/stderr", [".env.local"]],
@@ -293,6 +303,11 @@ describe("wrappers, redirections, globs, braces, vars, git forms, extra readers,
     ["git blame config/.env.production", ["config/.env.production"]],
     ["git diff .env.local", [".env.local"]],
     ["git diff --no-index /dev/null config/.env.production", ["config/.env.production"]],
+    ["git log -U3 .env.local", [".env.local"]],
+    ["git log --patch-with-stat config/.env.production", ["config/.env.production"]],
+    ["git whatchanged -p .env.local", [".env.local"]],
+    ["git diff-tree -p HEAD config/.env.production", ["config/.env.production"]],
+    ['cat "$UNKNOWN/.env.production"', ["$UNKNOWN/.env.production"]],
     // Extended reader programs
     ["openssl x509 -in a.pem -text", ["a.pem"]],
     ["openssl rsa -in=id_rsa -text", ["id_rsa"]],
@@ -300,6 +315,8 @@ describe("wrappers, redirections, globs, braces, vars, git forms, extra readers,
     ["expand config/.env.production", ["config/.env.production"]],
     ["comm notes.txt .env.local", [".env.local"]],
     ["look KEY .env.local", [".env.local"]],
+    ["fmt .env.local", [".env.local"]],
+    ["shuf config/.env.production", ["config/.env.production"]],
     // find -exec / -execdir and xargs
     ["find config/.env.production -exec cat {} \\;", ["config/.env.production"]],
     ["find config -name '.env*' -exec cat {} +", ["config/.env.production"]],
@@ -323,12 +340,14 @@ describe("wrappers, redirections, globs, braces, vars, git forms, extra readers,
     expect(allowed.cards).toHaveLength(1);
   });
 
-  it("fails closed when a fallback line exceeds the token or length cap before a private read", () => {
+  it("asks when a fallback line exceeds the token or length cap, including split variable paths", () => {
     const manyTokens = `echo hi & ${"echo a; ".repeat(5_100)}cat config/.env.production`;
     expect(privateFilesOfLine(folder(), manyTokens)).toEqual(["config/.env.production"]);
+    const splitMany = `echo hi & ${"echo a; ".repeat(5_100)}D=config; cat "$D/.env.production"`;
+    expect(privateFilesOfLine(folder(), splitMany).length).toBeGreaterThan(0);
     const overLength = `echo ${"a".repeat(100_050)} & cat .env.local`;
     expect(privateFilesOfLine(folder(), overLength)).toEqual([".env.local"]);
-    const benignMany = `echo hi & ${"echo a; ".repeat(5_100)}echo done`;
-    expect(privateFilesOfLine(folder(), benignMany)).toEqual([]);
+    const overLengthSplit = `echo ${"a".repeat(100_050)} & D=config; cat "$D/.env.production"`;
+    expect(privateFilesOfLine(folder(), overLengthSplit).length).toBeGreaterThan(0);
   });
 });

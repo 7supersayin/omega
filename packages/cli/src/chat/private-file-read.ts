@@ -92,7 +92,7 @@ function asked(folder: OpenFolder, file: string): readonly string[] {
 const PRINTS: ReadonlySet<string> = new Set(
   (
     "cat tac nl head tail less more bat batcat sed awk gawk mawk jq yq sort uniq cut paste column fold rev grep egrep fgrep zgrep rg " +
-    "strings base64 base32 xxd od hexdump diff openssl pr expand comm look"
+    "strings base64 base32 xxd od hexdump diff openssl pr expand comm look fmt shuf"
   ).split(" "),
 );
 /** The first word that is no option is what they look for or do, not a file. */
@@ -126,6 +126,7 @@ interface ParsedWord {
   readonly quoted: boolean;
   readonly pattern: boolean;
   readonly dynamic?: boolean;
+  readonly dynamicAssigned?: boolean;
 }
 
 interface ParsedCommand {
@@ -312,9 +313,27 @@ interface ResolvedPlaces {
   readonly unresolved: readonly string[];
 }
 
+/** Whether an unresolved dynamic token could target a private file (not e.g. `$TMPDIR/out.log` or ambient `$LOG`). */
+function dynamicTokenMayBePrivate(word: ParsedWord): boolean {
+  const text = word.text;
+  if (text.includes("$(") || text.includes("`")) return true;
+  const stripped = regExpReplace(text, /\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)/gu, "");
+  const suffix = regExpReplace(stripped, /^\/+/, "");
+  if (suffix !== "") {
+    if (regExpTest(GLOB_META, suffix)) return true;
+    const normalized = path.posix
+      .normalize(suffix.replaceAll("\\", "/"))
+      .replace(/^(?:\.\/)+/u, "");
+    return isAskedAbout(normalized) || isAskedAbout(path.posix.basename(normalized));
+  }
+  return word.dynamicAssigned === true;
+}
+
 function resolveWordPlaces(word: ParsedWord, dir: string): ResolvedPlaces {
   if (word.dynamic === true) {
-    return { files: [], unresolved: [word.text] };
+    return dynamicTokenMayBePrivate(word)
+      ? { files: [], unresolved: [word.text] }
+      : { files: [], unresolved: [] };
   }
   const choices = word.quoted ? [word.text] : expandBraces(word.text);
   if (choices === undefined) {
@@ -401,7 +420,7 @@ function unwrapWords(
           i += 2;
           continue;
         }
-        if (regExpTest(/^(?:--adjustment=|-\d+$)/u, t)) {
+        if (regExpTest(/^(?:--adjustment=|-n-?\d+$|-\d+$)/u, t)) {
           i += 1;
           continue;
         }
@@ -431,7 +450,7 @@ function unwrapWords(
         }
         break;
       }
-      if (i < words.length && regExpTest(/^\d+(?:\.\d+)?[smhd]?$/u, words[i]!.text)) {
+      if (i < words.length && regExpTest(/^(?:\d+(?:\.\d+)?|\.\d+)[smhd]?$/u, words[i]!.text)) {
         i += 1;
       }
       if (i < words.length) {
@@ -448,7 +467,86 @@ function unwrapWords(
           i += 1;
           break;
         }
+        if (t === "-f" || t === "--format" || t === "-o" || t === "--output") {
+          i += 2;
+          continue;
+        }
         if (t.startsWith("-") || regExpTest(/^[A-Za-z_]\w*=/u, t)) {
+          i += 1;
+          continue;
+        }
+        break;
+      }
+      if (i < words.length) {
+        at = i;
+        continue;
+      }
+      break;
+    }
+    if (prog === "exec") {
+      let i = at + 1;
+      while (i < words.length) {
+        const t = words[i]!.text;
+        if (t === "--") {
+          i += 1;
+          break;
+        }
+        if (t === "-a") {
+          i += 2;
+          continue;
+        }
+        if (t === "-c" || t === "-l") {
+          i += 1;
+          continue;
+        }
+        break;
+      }
+      if (i < words.length) {
+        at = i;
+        continue;
+      }
+      break;
+    }
+    if (prog === "stdbuf") {
+      let i = at + 1;
+      while (i < words.length) {
+        const t = words[i]!.text;
+        if (t === "--") {
+          i += 1;
+          break;
+        }
+        if (
+          t === "-i" ||
+          t === "-o" ||
+          t === "-e" ||
+          t === "--input" ||
+          t === "--output" ||
+          t === "--error"
+        ) {
+          i += 2;
+          continue;
+        }
+        if (t.startsWith("-")) {
+          i += 1;
+          continue;
+        }
+        break;
+      }
+      if (i < words.length) {
+        at = i;
+        continue;
+      }
+      break;
+    }
+    if (prog === "setsid") {
+      let i = at + 1;
+      while (i < words.length) {
+        const t = words[i]!.text;
+        if (t === "--") {
+          i += 1;
+          break;
+        }
+        if (t.startsWith("-")) {
           i += 1;
           continue;
         }
@@ -574,15 +672,18 @@ function parseGitSubcommand(
   return { sub, args: rest.slice(at + 1), dir };
 }
 
+const GIT_PATCH_OPT =
+  /^(?:-[puW]|-U\d*|--(?:patch|patch-with-stat|patch-with-raw|full-diff|function-context|unified(?:=\d*)?))$/u;
+
 function gitHasPatchFlag(args: readonly ParsedWord[]): boolean {
   for (const { text } of args) {
     if (text === "--") break;
-    if (text === "-p" || text === "--patch" || text === "-u" || text === "--full-diff") return true;
+    if (regExpTest(GIT_PATCH_OPT, text)) return true;
     if (text === "-L" || text.startsWith("-L")) return true;
     if (
       text.startsWith("-") &&
       !text.startsWith("--") &&
-      regExpTest(/^-[a-zA-Z0-9]*[pu][a-zA-Z0-9]*$/u, text)
+      regExpTest(/^-[a-zA-Z0-9]*[puU][a-zA-Z0-9]*$/u, text)
     ) {
       return true;
     }
@@ -592,7 +693,7 @@ function gitHasPatchFlag(args: readonly ParsedWord[]): boolean {
 
 function isPrintingGitSubcommand(sub: string, args: readonly ParsedWord[]): boolean {
   if (sub === "show" || sub === "cat-file" || sub === "blame" || sub === "annotate") return true;
-  if (sub === "log") return gitHasPatchFlag(args);
+  if (sub === "log" || sub === "whatchanged" || sub === "diff-tree") return gitHasPatchFlag(args);
   if (sub === "diff") {
     const hasMetaOnly = args.some(({ text }) => regExpTest(GIT_DIFF_METADATA_ONLY, text));
     return !hasMetaOnly || gitHasPatchFlag(args);
@@ -638,7 +739,7 @@ function filesOfGit(rest: readonly ParsedWord[], startDir: string): ResolvedPlac
     return { files, unresolved };
   }
 
-  if (sub === "log") {
+  if (sub === "log" || sub === "whatchanged" || sub === "diff-tree") {
     if (!gitHasPatchFlag(args)) return { files: [], unresolved: [] };
     let afterDash = false;
     for (let i = 0; i < args.length; i += 1) {
@@ -1259,15 +1360,22 @@ function evaluateCommandList(
 function expandTrackedVars(
   raw: string,
   vars: ReadonlyMap<string, readonly string[]>,
+  dynamicVars: ReadonlySet<string>,
   cwd: string,
-): { readonly values: readonly string[]; readonly unresolved: boolean } {
-  if (!raw.includes("$")) return { values: [raw], unresolved: false };
-  if (raw.includes("$(") || raw.includes("`")) return { values: [raw], unresolved: true };
+): {
+  readonly values: readonly string[];
+  readonly unresolved: boolean;
+  readonly dynamicAssigned: boolean;
+} {
+  if (!raw.includes("$")) return { values: [raw], unresolved: false, dynamicAssigned: false };
+  if (raw.includes("$(") || raw.includes("`"))
+    return { values: [raw], unresolved: true, dynamicAssigned: true };
   let results = [""];
   let unresolved = false;
+  let dynamicAssigned = false;
   let last = 0;
   const matches = [...raw.matchAll(/\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/gu)];
-  if (matches.length === 0) return { values: [raw], unresolved: true };
+  if (matches.length === 0) return { values: [raw], unresolved: true, dynamicAssigned: false };
   for (const m of matches) {
     const idx = m.index ?? 0;
     const literal = raw.slice(last, idx);
@@ -1278,20 +1386,22 @@ function expandTrackedVars(
     else vals = vars.get(name);
     if (vals === undefined || vals.length === 0) {
       unresolved = true;
+      if (dynamicVars.has(name)) dynamicAssigned = true;
       vals = [m[0]];
     }
     const next: string[] = [];
     for (const prefix of results) {
       for (const v of vals) {
         next.push(`${prefix}${literal}${v}`);
-        if (next.length > MAX_BRACE_EXPANSIONS) return { values: [raw], unresolved: true };
+        if (next.length > MAX_BRACE_EXPANSIONS)
+          return { values: [raw], unresolved: true, dynamicAssigned: true };
       }
     }
     results = next;
     last = idx + m[0].length;
   }
   const tail = raw.slice(last);
-  return { values: results.map((r) => `${r}${tail}`), unresolved };
+  return { values: results.map((r) => `${r}${tail}`), unresolved, dynamicAssigned };
 }
 
 interface RawFallbackToken {
@@ -1304,9 +1414,10 @@ interface RawFallbackToken {
 function lexFallbackLine(line: string): {
   readonly tokens: readonly RawFallbackToken[];
   readonly unclosed: boolean;
+  readonly truncated: boolean;
 } {
   const tokens: RawFallbackToken[] = [];
-  if (line.length > 100_000) return { tokens, unclosed: true };
+  if (line.length > 100_000) return { tokens, unclosed: true, truncated: true };
   let i = 0;
   let unclosed = false;
   const n = line.length;
@@ -1476,8 +1587,9 @@ function lexFallbackLine(line: string): {
     }
     tokens.push({ text, quoted, singleQuoted, kind: "word" });
   }
-  if (i < n) unclosed = true;
-  return { tokens, unclosed };
+  const truncated = i < n;
+  if (truncated) unclosed = true;
+  return { tokens, unclosed, truncated };
 }
 
 /** Fallback analyzer for shell lines that `readPlainCommandLine` does not parse (stdin `<`, `{a,b}`, `$VAR`, subshells, escapes). */
@@ -1487,8 +1599,9 @@ function privateFilesOfUnparsedLine(
   startDir: string | undefined,
   depth = 0,
 ): readonly string[] {
-  const { tokens, unclosed } = lexFallbackLine(line);
+  const { tokens, unclosed, truncated } = lexFallbackLine(line);
   const vars = new Map<string, readonly string[]>();
+  const dynamicVars = new Set<string>();
   const parsedCommands: ParsedCommand[] = [];
   let curWords: ParsedWord[] = [];
   let curInputs: ParsedWord[] = [];
@@ -1500,8 +1613,8 @@ function privateFilesOfUnparsedLine(
 
   const pushToken = (tok: RawFallbackToken): void => {
     const expanded = tok.singleQuoted
-      ? { values: [tok.text], unresolved: false }
-      : expandTrackedVars(tok.text, vars, currentCwd);
+      ? { values: [tok.text], unresolved: false, dynamicAssigned: false }
+      : expandTrackedVars(tok.text, vars, dynamicVars, currentCwd);
     if (expanded.unresolved) sawUnresolvedInLine = true;
     if (pendingRedir === "in") {
       pendingRedir = undefined;
@@ -1511,6 +1624,7 @@ function privateFilesOfUnparsedLine(
           quoted: tok.quoted,
           pattern: !tok.quoted && regExpTest(GLOB_META, val),
           ...(expanded.unresolved ? { dynamic: true } : {}),
+          ...(expanded.dynamicAssigned ? { dynamicAssigned: true } : {}),
         });
       }
       return;
@@ -1526,6 +1640,7 @@ function privateFilesOfUnparsedLine(
         quoted: tok.quoted,
         pattern: !tok.quoted && regExpTest(GLOB_META, val),
         ...(expanded.unresolved ? { dynamic: true } : {}),
+        ...(expanded.dynamicAssigned ? { dynamicAssigned: true } : {}),
       });
     }
   };
@@ -1544,7 +1659,13 @@ function privateFilesOfUnparsedLine(
             vals.push(item.text);
           }
         }
-        vars.set(varName, vals);
+        if (curWords.slice(3).some((item) => item.dynamic === true)) {
+          vars.delete(varName);
+          dynamicVars.add(varName);
+        } else {
+          dynamicVars.delete(varName);
+          vars.set(varName, vals);
+        }
       } else if (
         curWords.length === 1 &&
         curInputs.length === 0 &&
@@ -1555,15 +1676,22 @@ function privateFilesOfUnparsedLine(
         const val = curWords[0]!.text.slice(eq + 1);
         if (curWords[0]!.dynamic === true) {
           vars.delete(name);
+          dynamicVars.add(name);
         } else {
+          dynamicVars.delete(name);
           vars.set(name, expandBraces(val) ?? [val]);
         }
       } else if (curWords[0]?.text === "export" && curWords.length >= 2) {
         for (const w of curWords.slice(1)) {
           const assign = regExpExec(/^([A-Za-z_]\w*)=(.*)$/su, w.text);
           if (assign !== null) {
-            if (w.dynamic === true) vars.delete(assign[1]!);
-            else vars.set(assign[1]!, expandBraces(assign[2]!) ?? [assign[2]!]);
+            if (w.dynamic === true) {
+              vars.delete(assign[1]!);
+              dynamicVars.add(assign[1]!);
+            } else {
+              dynamicVars.delete(assign[1]!);
+              vars.set(assign[1]!, expandBraces(assign[2]!) ?? [assign[2]!]);
+            }
           }
         }
       } else {
@@ -1635,7 +1763,9 @@ function privateFilesOfUnparsedLine(
     });
   if (allNonPrinting) return [];
 
-  return privateFilesMentionedInLine(folder, line, startDir ?? folder.root);
+  const mentioned = privateFilesMentionedInLine(folder, line, startDir ?? folder.root);
+  if (mentioned.length > 0) return mentioned;
+  return truncated ? ["files named by this command"] : [];
 }
 
 /** Extract any existing private file of `folder` literally named anywhere in an unparseable shell line. */
