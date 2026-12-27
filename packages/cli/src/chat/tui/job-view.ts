@@ -44,7 +44,9 @@ export interface Way {
 
 const LEADS_TO = " › ";
 /** `Chat › checkout › tax`, and at the right edge `right`. Where that has no room the names in the middle go first, never the last one. */
-export function wayRow(names: readonly string[], right: string, room: number): Way {
+const rowCells = (pieces: Row): number => pieces.reduce((sum, { text }) => sum + cells(text), 0);
+
+export function wayRow(names: readonly string[], right: string | Row, room: number): Way {
   const last = names.length - 1;
   const wide = (hidden: number): number =>
     names.reduce(
@@ -54,11 +56,22 @@ export function wayRow(names: readonly string[], right: string, room: number): W
           : sum + cells(name) + (index === 0 ? 0 : cells(LEADS_TO)),
       hidden > 0 && last > 1 ? cells(LEADS_TO) + 1 : 0,
     );
-  const said = [right, right.split(" · ")[0]!, ""].find(
-    (text) => cells(names[last]!) + (text === "" ? 0 : cells(text) + 2) <= room,
-  );
-  const end = said ?? "";
-  const space = room - (end === "" ? 0 : cells(end) + 2);
+  const fullRight: Row =
+    typeof right === "string" ? (right === "" ? [] : [{ text: right, tone: "soft" }]) : right;
+  const firstRight: Row =
+    typeof right === "string"
+      ? right === ""
+        ? []
+        : [{ text: right.split(" · ")[0]!, tone: "soft" }]
+      : fullRight.length === 0
+        ? []
+        : [fullRight[0]!];
+  const endPieces: Row =
+    [fullRight, firstRight, [] as Row].find(
+      (pieces) => cells(names[last]!) + (pieces.length === 0 ? 0 : rowCells(pieces) + 2) <= room,
+    ) ?? [];
+  const endWidth = rowCells(endPieces);
+  const space = room - (endWidth === 0 ? 0 : endWidth + 2);
   let hidden = 0;
   while (hidden < last - 1 && wide(hidden) > space) hidden += 1;
   const row: Piece[] = [];
@@ -81,11 +94,7 @@ export function wayRow(names: readonly string[], right: string, room: number): W
     spans.push([at, at + cells(text)]);
     add(isLast ? { text, bold: true } : { text, tone: "soft" });
   });
-  if (end !== "")
-    row.push(
-      { text: " ".repeat(Math.max(1, room - at - cells(end))) },
-      { text: end, tone: "soft" },
-    );
+  if (endWidth > 0) row.push({ text: " ".repeat(Math.max(1, room - at - endWidth)) }, ...endPieces);
   return { row, spans };
 }
 

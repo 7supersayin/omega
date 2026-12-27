@@ -451,10 +451,10 @@ export class TeamBoardModel {
     if (job?.kind === "plan") return this.over !== undefined && this.toBeginOf(PLAN_RUN) === 0;
     // A swarm beside the chat is over when its own run is, not with the message.
     const way = this.runWays.get(runId);
-    if (way?.beside !== undefined && way.way !== undefined && this.besides.has(way.way)) return this.runsOver.has(runId);
+    if (way?.beside !== undefined && way.way !== undefined && this.besides.has(way.way))
+      return this.runsOver.has(runId);
     return this.over !== undefined || this.runsOver.has(runId);
   }
-
 
   /** Whether a swarm of it goes on beside the chat. */
   get goesOnBeside(): boolean {
@@ -624,7 +624,8 @@ export class TeamBoardModel {
       this.ways.push(event);
       if (event.beside !== undefined && event.way !== undefined) this.besides.set(event.way, event);
       if (event.atOnce !== undefined) this.atOnce = event.atOnce;
-      if (event.node !== undefined && event.way !== undefined) this.planned.set(event.way, event.node);
+      if (event.node !== undefined && event.way !== undefined)
+        this.planned.set(event.way, event.node);
       if (event.planned === true && this.aside !== undefined && !this.hasPlan) {
         this.plans.set(PLAN_RUN, this.aside);
         delete this.aside;
@@ -1005,7 +1006,13 @@ export class TeamBoardModel {
 
   /** The team ends with its last helper once the message is over. */
   private closeWhenDone(at: number, how: TeamEndHow): void {
-    if (this.over === undefined || this.endedAt !== undefined || this.jobs.goOn || this.goesOnBeside) return;
+    if (
+      this.over === undefined ||
+      this.endedAt !== undefined ||
+      this.jobs.goOn ||
+      this.goesOnBeside
+    )
+      return;
     for (const row of this.helpers.values()) if (row.end === undefined) return;
     this.endedAt = Math.max(at, this.over.at);
     this.endedHow = how;
@@ -1398,13 +1405,11 @@ export class TeamBoardModel {
       part: string | undefined,
       useRole: boolean,
       other = before?.task,
-      file?: string,
     ): string => {
       const name = helperName(
         {
           task,
           ...(part !== undefined ? { part: teamText(part) } : {}),
-          ...(file !== undefined ? { file } : {}),
           taken: team.names,
           ...(ownRole !== undefined ? { role: ownRole } : {}),
           ...(other !== undefined ? { taskBefore: other } : {}),
@@ -1425,7 +1430,7 @@ export class TeamBoardModel {
         ? called === undefined
           ? taskName(authored, team.names)
           : jobName(called, team.names, "Agent", true)
-        : named(authored, partId, !twins && !team.roles.has(ownRole ?? ""), before?.task, told?.file));
+        : named(authored, partId, !twins && !team.roles.has(ownRole ?? "")));
     team.names.add(nameKey(name));
     const beside = this.runWays.get(team.runId)?.beside;
     const row: TeamHelper = {

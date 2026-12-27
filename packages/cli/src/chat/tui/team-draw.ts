@@ -5,19 +5,125 @@
 import { wayRow, type JobView, type Way } from "./job-view.js";
 import { insideMargins, isLowWindow, pageColumns } from "./page.js";
 import { plainOutput } from "./step-words.js";
-import { cells, fit, fitPath, fitRow, padEnd, padStart, rowCells, spread, wrap, type Piece, type Row, type Tone } from "./team-cells.js";
-import { AIR, capital, countsOf, endAt, headRow as tableHead, helperRow, isRoomy, lay, memberRows, namesIn, PAGE, restWords, stateWord, tableColumns, tokensShort, whatOf, type At, type Laid, type RowLook, type TableColumns } from "./team-table.js";
+import {
+  cells,
+  fit,
+  fitPath,
+  fitRow,
+  padEnd,
+  padStart,
+  rowCells,
+  spread,
+  wrap,
+  type Piece,
+  type Row,
+  type Tone,
+} from "./team-cells.js";
+import {
+  AIR,
+  capital,
+  countsOf,
+  endAt,
+  headRow as tableHead,
+  helperRow,
+  isRoomy,
+  lay,
+  memberRows,
+  namesIn,
+  PAGE,
+  restWords,
+  stateWord,
+  tableColumns,
+  tokensShort,
+  whatOf,
+  type At,
+  type Laid,
+  type RowLook,
+  type TableColumns,
+} from "./team-table.js";
 import { toolCardBody } from "./tool-card-body.js";
 import { frameSigns, lineAcross } from "../cell-width.js";
 import { CHOICE_HINT, MARKED, markOf, UNMARKED } from "./components/choice-hint.js";
 import { teamRow } from "./error-safety.js";
 import { withHiddenKeys } from "../hidden-keys.js";
 import { involves, type TeamMessage, type TeamParty } from "./team-feed.js";
-import { byNeed, countWords, differentModels, fileWords, FOLD_LEVELS, itemRows, othersIn, placeOf, spentOf, stateWords, teamColumns, teamHeadRow, teamItems, tokensOfAll, type TeamAct, type TeamItem, type TeamListChoice } from "./team-list.js";
-import { countedTokens, doingOf, endsIn, filesOf, hasBegun, lastOf, longWaitOf, QUIET_AFTER_MS, stateOf, timeOfHelper, tokensOf, tryName, waitWords, type HelperState, type TeamBoardModel, type TeamHelper, type TeamTokens } from "./team-rows.js";
-import { AGENT, countOf, doingNow, money, plainNumber, teamClock, timeOfDay, tokenCount, withoutSigns } from "./team-words.js";
-import { LARGE_TEAM, SMALL_COLUMNS, BLOCK_ROWS, FIRST_VIEW, tasksOf, standing, notBegunOf, goesOn, gaveNothing, openHelpers, isBackgroundTask, memberRoom, chatWords, type TeamNews } from "./team-now.js";
-export { LARGE_TEAM, FIRST_VIEW, openHelpers, openElsewhere, isBackgroundTask, stopRow, memberRoom, teamInRun, type TeamWait, type TeamNews } from "./team-now.js";
+import {
+  byNeed,
+  countWords,
+  differentModels,
+  fileWords,
+  FOLD_LEVELS,
+  itemRows,
+  othersIn,
+  placeOf,
+  spentOf,
+  stateWords,
+  teamColumns,
+  teamHeadRow,
+  teamItems,
+  tokensOfAll,
+  type TeamAct,
+  type TeamItem,
+  type TeamListChoice,
+} from "./team-list.js";
+import {
+  countedTokens,
+  doingOf,
+  endsIn,
+  filesOf,
+  hasBegun,
+  lastOf,
+  longWaitOf,
+  QUIET_AFTER_MS,
+  stateOf,
+  timeOfHelper,
+  tokensOf,
+  tryName,
+  waitWords,
+  type HelperState,
+  type TeamBoardModel,
+  type TeamHelper,
+  type TeamTokens,
+} from "./team-rows.js";
+import {
+  AGENT,
+  countOf,
+  doingNow,
+  money,
+  plainNumber,
+  teamClock,
+  timeOfDay,
+  tokenCount,
+  withoutSigns,
+} from "./team-words.js";
+import {
+  LARGE_TEAM,
+  SMALL_COLUMNS,
+  BLOCK_ROWS,
+  FIRST_VIEW,
+  tasksOf,
+  standing,
+  notBegunOf,
+  goesOn,
+  gaveNothing,
+  openHelpers,
+  isBackgroundTask,
+  memberRoom,
+  chatWords,
+  type TeamNews,
+} from "./team-now.js";
+export {
+  LARGE_TEAM,
+  FIRST_VIEW,
+  openHelpers,
+  openElsewhere,
+  isBackgroundTask,
+  stopRow,
+  memberRoom,
+  teamInRun,
+  type TeamWait,
+  type TeamNews,
+} from "./team-now.js";
 
 /** What fills the right half instead of all messages. */
 export type TeamReader =
@@ -1449,7 +1555,9 @@ function stepReader(
   // Less than a second says nothing.
   const isTimed = ms >= 1_000;
   const said: Row[] = wrap(
-    capital(`${step.endedAt === undefined ? step.words.doing : step.words.did} ${step.words.subject}`),
+    capital(
+      `${step.endedAt === undefined ? step.words.doing : step.words.did} ${step.words.subject}`,
+    ),
     width,
   ).map((line): Row => [{ text: line, bold: true }]);
   said.push(
@@ -1473,7 +1581,9 @@ function stepReader(
       ),
     );
   else if (step.output.trim() === "") said.push(softRow("It gave nothing."));
-  else for (const line of wrap(stepOutput(step.output), width - 2)) said.push([saidIn(view), { text: line }]);
+  else
+    for (const line of wrap(stepOutput(step.output), width - 2))
+      said.push([saidIn(view), { text: line }]);
   const room = height - 2;
   const from = Math.max(0, Math.min(scroll, said.length - room));
   const rows = [
@@ -1530,9 +1640,7 @@ function helperReader(
   const stands = [
     stateWords(helper),
     ...(hasBegun(helper) ? [teamClock(timeOfHelper(helper, now))] : []),
-    ...(helper.tokens === undefined
-      ? []
-      : [`${tokensOf(helper)} tokens`]),
+    ...(helper.tokens === undefined ? [] : [`${tokensOf(helper)} tokens`]),
     ...(doing.startsWith("task “") ? [] : [doing]),
   ].join(" · ");
   const head = wrap(stands, width, 2).map((text): Row => [{ text }]);
@@ -1559,9 +1667,7 @@ function helperReader(
       ),
     ];
   life.forEach(({ step, message }, index) => {
-    const lead: Row = [
-      { text: index === chosen ? MARKED : UNMARKED, tone: "title", bold: true },
-    ];
+    const lead: Row = [{ text: index === chosen ? MARKED : UNMARKED, tone: "title", bold: true }];
     if (step !== undefined) {
       const runs = step.endedAt === undefined;
       const took = teamClock((step.endedAt ?? now) - step.at);
@@ -1751,12 +1857,22 @@ function drawPlain(screen: TeamScreen): TeamFrame {
   if (view.keysShown) return page(keyRows(room).map((row) => ({ row })));
   if (isAsked) return page(questionLines(inside, view.question!, room, free));
   if (view.reader?.kind === "files")
-    return page([...fileLines(board, room), ...(way === undefined ? [AIR, ...actLines(inside)] : [])]);
+    return page([
+      ...fileLines(board, room),
+      ...(way === undefined ? [AIR, ...actLines(inside)] : []),
+    ]);
   if (view.reader?.kind === "team") return page(actLines(inside));
   if (view.reader?.kind === "message") {
     const message = board.feed.get(view.reader.no);
     if (message !== undefined) {
-      const [rows, scrolls] = messagePage(inside, message, view.reader.scroll, room, free, frame.messages);
+      const [rows, scrolls] = messagePage(
+        inside,
+        message,
+        view.reader.scroll,
+        room,
+        free,
+        frame.messages,
+      );
       return page(rows, { scrolls });
     }
   }
@@ -1797,9 +1913,11 @@ function titleLine(screen: TeamScreen): Laid {
   const counts = board.counts();
   const all = tasksOf(board, counts) ?? counts.all;
   const name = teamName(board);
-  const title = all > 0 && name === countOf(all, AGENT) ? `Team of ${plainNumber(all)}` : `Team: ${name}`;
+  const title =
+    all > 0 && name === countOf(all, AGENT) ? `Team of ${plainNumber(all)}` : `Team: ${name}`;
   const time = teamClock((board.endedAt ?? now) - board.startedAt);
-  const left = room - cells(time) - 3 - Math.min(cells(title), Math.max(12, Math.floor(room * 0.5))) - 2;
+  const left =
+    room - cells(time) - 3 - Math.min(cells(title), Math.max(12, Math.floor(room * 0.5))) - 2;
   const { model: _model, ...unnamed } = screen;
   const spent = left < SPENT_CELLS ? "" : spentWords(unnamed, left);
   const right = spent === "" ? time : `${time} · ${spent}`;
@@ -1815,12 +1933,17 @@ function countsLine({ board }: TeamScreen, room: number): Laid {
   const works = board.endedAt === undefined;
   const isYours = counts.needsYou > 0 || board.omegaAsks !== undefined;
   const parts = [
-    ...(board.omegaAsks === undefined ? [] : [{ words: "Omega asks something", tone: "need" as Tone, bold: true as const }]),
-    ...(board.endedHow === "stopped by you" ? [{ words: "you stopped it", tone: "soft" as Tone }] : []),
+    ...(board.omegaAsks === undefined
+      ? []
+      : [{ words: "Omega asks something", tone: "need" as Tone, bold: true as const }]),
+    ...(board.endedHow === "stopped by you"
+      ? [{ words: "you stopped it", tone: "soft" as Tone }]
+      : []),
     ...(board.endedHow === "closed" ? [{ words: "Omega was closed", tone: "soft" as Tone }] : []),
     ...countsOf({ ...counts, notBegun: notBegunOf(board, counts) }, works ? board.toBegin : 0),
   ];
-  if (parts.length === 0) parts.push({ words: works ? "being put together" : "nobody began", tone: "soft" });
+  if (parts.length === 0)
+    parts.push({ words: works ? "being put together" : "nobody began", tone: "soft" });
   const row = parts.flatMap(({ words, tone, ...bold }, index) => [
     ...(index === 0 ? [] : [{ text: " · ", tone: "soft" as Tone }]),
     { text: words, tone, ...bold },
@@ -1828,12 +1951,17 @@ function countsLine({ board }: TeamScreen, room: number): Laid {
   const all = counts.all + (works ? board.toBegin : 0);
   const free = room - row.reduce((sum, { text }) => sum + cells(text), 0) - 3;
   // A true amount: done of all. Of a small team the numbers say it.
-  const bar = all >= BAR_FROM && counts.done > 0 && free >= BAR_CELLS ? { share: counts.done / all, cells: BAR_CELLS } : undefined;
+  const bar =
+    all >= BAR_FROM && counts.done > 0 && free >= BAR_CELLS
+      ? { share: counts.done / all, cells: BAR_CELLS }
+      : undefined;
   return {
     row,
     look: {
       kind: "surface",
-      ...(works ? { star: isYours && counts.working === 0 ? ("waits" as const) : ("omega" as const) } : {}),
+      ...(works
+        ? { star: isYours && counts.working === 0 ? ("waits" as const) : ("omega" as const) }
+        : {}),
       ...(bar === undefined ? {} : { bar }),
     },
   };
@@ -1911,7 +2039,9 @@ function listLines(
         rows.push({
           key: item.key,
           row,
-          ...(item === chosen ? { look: { kind: index === 0 ? ("marked" as const) : ("marked too" as const) } } : {}),
+          ...(item === chosen
+            ? { look: { kind: index === 0 ? ("marked" as const) : ("marked too" as const) } }
+            : {}),
         }),
       );
       return;
@@ -1946,7 +2076,15 @@ function listLines(
   list.slice(first, last + 1).forEach((item, index, shown) => {
     const before = shown[index - 1];
     if (hasTwo) rows.push(AIR);
-    else if (!isLow && !isLong && list.length < space && before !== undefined && isNeeded(before) && !isNeeded(item) && item.rails === "")
+    else if (
+      !isLow &&
+      !isLong &&
+      list.length < space &&
+      before !== undefined &&
+      isNeeded(before) &&
+      !isNeeded(item) &&
+      item.rails === ""
+    )
       rows.push(AIR);
     add(item);
   });
@@ -1965,8 +2103,7 @@ const quiet = (text: string): Laid => ({ row: text === "" ? [] : [{ text, tone: 
 function itemRow(screen: TeamScreen, item: TeamItem, columns: TableColumns): Row {
   const { board, now } = screen;
   const { room, state, what, tokensEnd } = columns;
-  if (item.kind === "act")
-    return actRow(item.name, actMore(screen, item.act), 0, room);
+  if (item.kind === "act") return actRow(item.name, actMore(screen, item.act), 0, room);
   if (item.kind === "omega")
     return lay(
       [
@@ -1977,11 +2114,11 @@ function itemRow(screen: TeamScreen, item: TeamItem, columns: TableColumns): Row
       room,
     );
   const inset = item.rails.length;
-  if (item.helper !== undefined)
-    return helperRow(board, item.helper, now, columns, { inset });
+  if (item.helper !== undefined) return helperRow(board, item.helper, now, columns, { inset });
   const of = item.of ?? [];
   const counts = board.counts(of);
-  if (item.kind === "more") return lay([{ at: inset, text: `and ${item.name}`, tone: "soft" }], room);
+  if (item.kind === "more")
+    return lay([{ at: inset, text: `and ${item.name}`, tone: "soft" }], room);
   if (item.sums === true) {
     const used = { input: 0, output: 0, unknown: 0 };
     for (const { tokens } of of) {
@@ -2005,19 +2142,29 @@ function itemRow(screen: TeamScreen, item: TeamItem, columns: TableColumns): Row
     ];
     const end = tokensShort(used);
     const gap = tokensEnd === undefined ? 0 : tokensEnd - cells(end) - rowCells(row);
-    return end === "" || gap < 2 ? row : [...row, { text: " ".repeat(gap) }, { text: end, tone: "soft" }];
+    return end === "" || gap < 2
+      ? row
+      : [...row, { text: " ".repeat(gap) }, { text: end, tone: "soft" }];
   }
   if (item.kind === "team" || item.key.startsWith("before "))
     return lay(
       [
         { at: inset, text: capital(item.name), bold: item.kind === "team" },
-        { at: Math.max(state, inset + cells(item.name) + 2), text: `${plainNumber(counts.done)} of ${plainNumber(counts.all)} done`, tone: "soft" },
+        {
+          at: Math.max(state, inset + cells(item.name) + 2),
+          text: `${plainNumber(counts.done)} of ${plainNumber(counts.all)} done`,
+          tone: "soft",
+        },
       ],
       room,
     );
   const word = item.name.replace(/^done \S+$/u, "done");
   const [said, tone] =
-    word === "need you" ? stateWord("needs you") : word in GROUPS ? stateWord(GROUPS[word]!) : [word, "soft" as Tone];
+    word === "need you"
+      ? stateWord("needs you")
+      : word in GROUPS
+        ? stateWord(GROUPS[word]!)
+        : [word, "soft" as Tone];
   return lay(
     [
       { at: inset, text: countOf(of.length, "other"), bold: true },
@@ -2040,7 +2187,15 @@ const ACT_MORE_AT = 45;
 /** What can be done, and behind it a quiet word about it where that has room as a whole. */
 function actRow(words: string, more: string, at: number, room: number): Row {
   const moreAt = Math.min(at + ACT_MORE_AT, room - cells(more));
-  return lay([{ at, text: words }, ...(moreAt < at + cells(words) + 2 ? [] : [{ at: moreAt, text: more, tone: "soft" as const }])], room);
+  return lay(
+    [
+      { at, text: words },
+      ...(moreAt < at + cells(words) + 2
+        ? []
+        : [{ at: moreAt, text: more, tone: "soft" as const }]),
+    ],
+    room,
+  );
 }
 
 /** Behind a line of what can be done: how much there is, or what happens first. */
@@ -2067,7 +2222,10 @@ function actLines(screen: TeamScreen, at = 0): readonly Laid[] {
   const marked =
     reader === undefined || (reader.kind === "helper" && reader.at !== undefined)
       ? undefined
-      : markedAct(acts, reader.kind === "helper" || reader.kind === "team" ? reader.act : undefined);
+      : markedAct(
+          acts,
+          reader.kind === "helper" || reader.kind === "team" ? reader.act : undefined,
+        );
   return acts.map(([act, words]) => ({
     act,
     row: actRow(words, actMore(screen, act), at, screen.columns),
@@ -2106,7 +2264,9 @@ function questionLines(
     ...(isMarked ? { look: { kind: "marked" } } : {}),
   });
   return [
-    ...asked.map((text): Laid => ({ row: [{ text, tone: "need", bold: true }], look: { kind: "question" } })),
+    ...asked.map(
+      (text): Laid => ({ row: [{ text, tone: "need", bold: true }], look: { kind: "question" } }),
+    ),
     ...(isLowWindow(screen.rows) ? [] : [AIR]),
     ...wrap(after, pageColumns(room), most).map((text): Laid => ({ row: [{ text }] })),
     AIR,
@@ -2118,7 +2278,9 @@ function questionLines(
 /** Who changes which file; the ones that several change stand first. */
 function fileLines(board: TeamBoardModel, room: number): readonly Laid[] {
   const [head, ...rows] = changedRows(board, room + 1).map(setOut);
-  return head === undefined ? [] : [{ row: head, look: { kind: "head" } }, ...rows.map((row): Laid => ({ row }))];
+  return head === undefined
+    ? []
+    : [{ row: head, look: { kind: "head" } }, ...rows.map((row): Laid => ({ row }))];
 }
 
 /** Where the words of an opened one begin, and what its steps are about. */
@@ -2141,7 +2303,13 @@ function helperPage(
   const width = pageColumns(room - OPEN_KIND);
   const say = (label: string, text: string, most: number, tone?: Tone): readonly Laid[] =>
     wrap(text, width, most).map((line, index) => ({
-      row: lay([{ at: 0, text: index === 0 ? label : "", tone: "soft" }, { at: OPEN_KIND, text: line, tone }], room),
+      row: lay(
+        [
+          { at: 0, text: index === 0 ? label : "", tone: "soft" },
+          { at: OPEN_KIND, text: line, tone },
+        ],
+        room,
+      ),
     }));
   const { changes } = filesOf(helper);
   const shared = changes.flatMap((file) =>
@@ -2149,23 +2317,27 @@ function helperPage(
   );
   const wait = longWaitOf(helper, now);
   const ends = endsIn(helper, now);
-  const hasEndedBadly = helper.end !== undefined && helper.end !== "done" && helper.end !== "unconfirmed";
+  const hasEndedBadly =
+    helper.end !== undefined && helper.end !== "done" && helper.end !== "unconfirmed";
   const life = board.treeOnly ? [] : lifeOf(board, helper);
   const hasJob = life.some(({ message }) => message?.kind === "tasks");
   const facts: readonly Laid[] = [
     ...(helper.task === "" || hasJob ? [] : say("Its job", helper.task, isLow ? 2 : 4)),
     ...(changes.length === 0 ? [] : say("Changed", listOf(changes), 2)),
     ...(shared.length === 0 ? [] : say("Also", shared.join(", "), 2)),
-    ...(hasEndedBadly && helper.reason !== undefined ? say("Why", whatOf(board, helper, now), 3, helper.end === "failed" ? "bad" : undefined) : []),
+    ...(hasEndedBadly && helper.reason !== undefined
+      ? say("Why", whatOf(board, helper, now), 3, helper.end === "failed" ? "bad" : undefined)
+      : []),
     ...(board.treeOnly ? [quiet("What it does and says does not reach this window.")] : []),
   ];
-  const silence = wait !== undefined
-    ? say(
-        "Now",
-        `${capital(waitWords(wait))}.${ends === undefined ? "" : ` Omega ends it by itself in ${teamClock(ends)}.`}`,
-        2,
-      )
-    : [];
+  const silence =
+    wait !== undefined
+      ? say(
+          "Now",
+          `${capital(waitWords(wait))}.${ends === undefined ? "" : ` Omega ends it by itself in ${teamClock(ends)}.`}`,
+          2,
+        )
+      : [];
   const chosen = isPeek || at === undefined ? undefined : Math.min(at, life.length - 1);
   const lines = lifeLines(screen, helper, life, columns, chosen);
   // Keep preview band height constant whenever the helper has steps so moving the mark or ticking never shifts the list.
@@ -2185,28 +2357,67 @@ function helperPage(
       ? []
       : [
           ...tail.map((text, index) => ({
-            row: lay([{ at: 0, text: index === 0 ? "It gave" : "", tone: "soft" }, { at: OPEN_KIND, text, tone: "soft" }], room),
+            row: lay(
+              [
+                { at: 0, text: index === 0 ? "It gave" : "", tone: "soft" },
+                { at: OPEN_KIND, text, tone: "soft" },
+              ],
+              room,
+            ),
           })),
           ...Array.from({ length: Math.max(0, tailLimit - tail.length) }, () => AIR),
         ];
-  const head: Laid = { row: helperRow(board, helper, now, columns, { isOpened: helper.end !== undefined }), look: { kind: "head" } };
-  const fixed = 1 + air.length + facts.length + silence.length + below.length + (acts.length === 0 ? 0 : acts.length + 1);
+  const head: Laid = {
+    row: helperRow(board, helper, now, columns, { isOpened: helper.end !== undefined }),
+    look: { kind: "head" },
+  };
+  const fixed =
+    1 +
+    air.length +
+    facts.length +
+    silence.length +
+    below.length +
+    (acts.length === 0 ? 0 : acts.length + 1);
   const space = Math.max(1, height - fixed);
-  const last = lines.reduce((found, { index }, place) => (index === chosen ? place : found), lines.length - 1);
-  const first = Math.max(0, Math.min(last - space + 1 + Math.min(3, lines.length - 1 - last), lines.length - space));
+  const last = lines.reduce(
+    (found, { index }, place) => (index === chosen ? place : found),
+    lines.length - 1,
+  );
+  const first = Math.max(
+    0,
+    Math.min(last - space + 1 + Math.min(3, lines.length - 1 - last), lines.length - space),
+  );
   const start =
-    chosen === undefined ? first : Math.min(first, Math.max(0, lines.findIndex(({ index }) => index === chosen)));
+    chosen === undefined
+      ? first
+      : Math.min(
+          first,
+          Math.max(
+            0,
+            lines.findIndex(({ index }) => index === chosen),
+          ),
+        );
   const shown = lines.slice(start, start + space).map(({ laid }) => laid);
   if (start > 0 && shown.length > 1)
     shown[0] = {
-      row: lay([{ at: 0, text: "Its steps", tone: "soft" }, { at: OPEN_KIND, text: `${plainNumber(start + 1)} earlier rows`, tone: "soft" }], room),
+      row: lay(
+        [
+          { at: 0, text: "Its steps", tone: "soft" },
+          { at: OPEN_KIND, text: `${plainNumber(start + 1)} earlier rows`, tone: "soft" },
+        ],
+        room,
+      ),
     };
   return [
     head,
     ...air,
     ...facts,
     ...(shown.length === 0 && !board.treeOnly && helper.end === undefined
-      ? say("Its steps", hasBegun(helper) ? "It has begun, no step yet." : "It begins when it is its turn.", 1)
+      ? say(
+          "Its steps",
+          hasBegun(helper) ? "It has begun, no step yet." : "It begins when it is its turn.",
+          1,
+        )
       : shown),
     ...silence,
     ...below,
@@ -2234,7 +2445,10 @@ function lifeLines(
     const add = (pieces: readonly At[], look?: RowLook["kind"]): void => {
       const isFurther = rows.at(-1)?.index === index;
       const kind = isMarked ? (isFurther ? "marked too" : "marked") : look;
-      rows.push({ index, laid: { row: lay(pieces, room), ...(kind === undefined ? {} : { look: { kind } }) } });
+      rows.push({
+        index,
+        laid: { row: lay(pieces, room), ...(kind === undefined ? {} : { look: { kind } }) },
+      });
     };
     if (step !== undefined) {
       const runs = step.endedAt === undefined;
@@ -2242,13 +2456,22 @@ function lifeLines(
       const [kind = "", ...rest] = (runs ? step.words.doing : step.words.did).split(" ");
       const thing = [...rest, step.words.subject].join(" ").trim();
       const result =
-        step.ok === false ? "failed" : !runs && (step.lines ?? 0) > 0 ? countOf(step.lines ?? 0, "line") : "";
+        step.ok === false
+          ? "failed"
+          : !runs && (step.lines ?? 0) > 0
+            ? countOf(step.lines ?? 0, "line")
+            : "";
       const time = took >= 1_000 ? teamClock(took) : "";
       const free = timeEnds - cells(time) - 2;
       const at = resultAt ?? Math.min(OPEN_THING + cells(thing) + 2, free - cells(result));
       add([
         { at: 0, text: hasSteps ? "" : "Its steps", tone: "soft" },
-        { at: OPEN_KIND, text: capital(kind), tone: step.ok === false ? "bad" : runs ? undefined : "soft", bold: runs },
+        {
+          at: OPEN_KIND,
+          text: capital(kind),
+          tone: step.ok === false ? "bad" : runs ? undefined : "soft",
+          bold: runs,
+        },
         { at: OPEN_THING, text: fit(thing, at - OPEN_THING - 2), bold: runs },
         { at, text: result, tone: step.ok === false ? "bad" : "soft" },
         ...(time === "" ? [] : [endAt(timeEnds, time)]),
@@ -2265,17 +2488,29 @@ function lifeLines(
       wrap(words, pageColumns(room - at), most).filter((line) => line !== "");
     if (message.kind === "tasks") {
       lines(OPEN_KIND, 4).forEach((line, row) =>
-        add([{ at: 0, text: row === 0 ? "Its job" : "", tone: "soft" }, { at: OPEN_KIND, text: line }]),
+        add([
+          { at: 0, text: row === 0 ? "Its job" : "", tone: "soft" },
+          { at: OPEN_KIND, text: line },
+        ]),
       );
       return;
     }
-    if (isIts && message.kind !== "question" && message.kind !== "answer" && message.kind !== "needs") {
+    if (
+      isIts &&
+      message.kind !== "question" &&
+      message.kind !== "answer" &&
+      message.kind !== "needs"
+    ) {
       const isEnd = message.kind === "failed" || message.kind === "stopped";
       const shown = lines(OPEN_KIND, 6);
       (shown.length === 0 ? [message.kind] : shown).forEach((line, row) =>
         add([
           { at: 0, text: row > 0 ? "" : isEnd ? "Its end" : "It says", tone: "soft" },
-          { at: OPEN_KIND, text: line, ...(message.kind === "failed" ? { tone: "bad" as const } : {}) },
+          {
+            at: OPEN_KIND,
+            text: line,
+            ...(message.kind === "failed" ? { tone: "bad" as const } : {}),
+          },
         ]),
       );
       return;
@@ -2287,11 +2522,31 @@ function lifeLines(
           ? ["Asked you", "need"]
           : message.kind === "allowed"
             ? ["You", "need"]
-            : [message.kind === "question" ? (isIts ? "Asked" : "Question") : isIts ? "Answered" : "Answer", "soft"];
-    const who = message.kind === "question" || message.kind === "answer" ? `${isIts ? "to" : "from"} ${other}: ` : "";
-    const shown = wrap(who + words, pageColumns(room - OPEN_THING), 3).filter((line) => line !== "");
+            : [
+                message.kind === "question"
+                  ? isIts
+                    ? "Asked"
+                    : "Question"
+                  : isIts
+                    ? "Answered"
+                    : "Answer",
+                "soft",
+              ];
+    const who =
+      message.kind === "question" || message.kind === "answer"
+        ? `${isIts ? "to" : "from"} ${other}: `
+        : "";
+    const shown = wrap(who + words, pageColumns(room - OPEN_THING), 3).filter(
+      (line) => line !== "",
+    );
     shown.forEach((line, row) =>
-      add([{ at: OPEN_KIND, text: row === 0 ? kind : "", tone, bold: look === "yours" }, { at: OPEN_THING, text: line }], look),
+      add(
+        [
+          { at: OPEN_KIND, text: row === 0 ? kind : "", tone, bold: look === "yours" },
+          { at: OPEN_THING, text: line },
+        ],
+        look,
+      ),
     );
   });
   return rows;
@@ -2300,7 +2555,10 @@ function lifeLines(
 /** Below the list, where the window has room: the marked one with its job and its newest steps, so that Up and Down show each one's work. */
 function peekLines(screen: TeamScreen, helper: TeamHelper, free: number): readonly Laid[] {
   if (free < PEEK_ROWS) return [];
-  const inside: TeamScreen = { ...screen, view: { ...screen.view, reader: { kind: "helper", id: helper.id } } };
+  const inside: TeamScreen = {
+    ...screen,
+    view: { ...screen.view, reader: { kind: "helper", id: helper.id } },
+  };
   const rows = helperPage(inside, helper, free - 3, true);
   return [PAGE, AIR, ...rows.slice(0, free - 3), AIR];
 }
@@ -2330,14 +2588,20 @@ function talkPage(
           : "";
   const notes = note === "" ? [] : wrap(note, pageColumns(room)).map((text) => quiet(text));
   const rowsOf = (message: TeamMessage): readonly Laid[] => [
-    ...(older > 0 && message.no === shown[0]?.no ? [quiet(`${plainNumber(older)} older ones cannot be shown any more`)] : []),
-    ...(message.no === newFrom ? [{ row: [{ text: "new since you last looked", tone: "title" as Tone }] }] : []),
+    ...(older > 0 && message.no === shown[0]?.no
+      ? [quiet(`${plainNumber(older)} older ones cannot be shown any more`)]
+      : []),
+    ...(message.no === newFrom
+      ? [{ row: [{ text: "new since you last looked", tone: "title" as Tone }] }]
+      : []),
     ...talkRows(screen, message, room, message.no === marked),
   ];
   const air = isLowWindow(screen.rows) ? [] : [AIR];
   const space = Math.max(1, height - 1 - notes.length - air.length);
   const { drawn, topFor } = inSpace(shown, view.top, space, (message) => rowsOf(message));
-  const rows = drawn.flatMap(({ message, rows: its }) => its.map((one): Laid => ({ ...one, no: message.no }))).slice(0, space);
+  const rows = drawn
+    .flatMap(({ message, rows: its }) => its.map((one): Laid => ({ ...one, no: message.no })))
+    .slice(0, space);
   const last = drawn.at(-1)?.message;
   const first = drawn[0]?.message;
   const below = last === undefined ? 0 : shown.length - 1 - shown.indexOf(last);
@@ -2355,7 +2619,14 @@ function talkPage(
     [
       {
         look: { kind: "head" },
-        row: lay([{ at: 0, text: title, bold: true }, { at: cells(title) + 2, text: plainNumber(all), tone: "soft" }, endAt(room, hint)], room),
+        row: lay(
+          [
+            { at: 0, text: title, bold: true },
+            { at: cells(title) + 2, text: plainNumber(all), tone: "soft" },
+            endAt(room, hint),
+          ],
+          room,
+        ),
       },
       ...notes,
       ...air,
@@ -2377,14 +2648,24 @@ function talkRows(
   const helper = isReport ? board.helper(message.from) : undefined;
   const isWide = room >= TALK_WIDE_FROM;
   const at = isWide ? TALK_WORDS_AT : 2;
-  const isYours = message.kind === "needs" || message.kind === "allowed" || message.from === "you" || message.to.includes("you");
+  const isYours =
+    message.kind === "needs" ||
+    message.kind === "allowed" ||
+    message.from === "you" ||
+    message.to.includes("you");
   const who =
     helper !== undefined
       ? helper.name
       : message.to.length > 1
         ? `${board.nameOf(message.from)} to ${countOf(message.to.length, AGENT)}`
-        : whoIn(screen, message).replace(/ · (?:question|answer(?:, after [^·]*)?|result|task|needs your yes|failed|stopped)$/u, "");
-  const after = message.kind === "answer" && message.afterMs !== undefined ? `after ${teamClock(message.afterMs)}` : "";
+        : whoIn(screen, message).replace(
+            / · (?:question|answer(?:, after [^·]*)?|result|task|needs your yes|failed|stopped)$/u,
+            "",
+          );
+  const after =
+    message.kind === "answer" && message.afterMs !== undefined
+      ? `after ${teamClock(message.afterMs)}`
+      : "";
   const words =
     message.kind === "tasks" && message.to.length > 1
       ? `Gave out ${countOf(message.to.length, "job")}: ${message.to.map((party) => board.nameOf(party)).join(", ")}`
@@ -2396,31 +2677,48 @@ function talkRows(
             ? `needs your yes: ${message.text}`
             : [
                 readable(message),
-                message.kind === "try" ? (message.note?.split("\n").slice(1).join("\n") ?? "") : message.kind === "check" || message.kind === "gap" ? "" : (message.note ?? ""),
+                message.kind === "try"
+                  ? (message.note?.split("\n").slice(1).join("\n") ?? "")
+                  : message.kind === "check" || message.kind === "gap"
+                    ? ""
+                    : (message.note ?? ""),
               ]
                 .filter((part) => part !== "")
                 .join("\n");
   const most = helper !== undefined ? 1 : isLowWindow(screen.rows) ? 3 : 4;
   const width = pageColumns(room - at - (after === "" || !isWide ? 0 : cells(after) + 2));
   const lines = wrap(words, width).filter((line) => line !== "");
-  const shown = lines.length <= most ? lines : [...lines.slice(0, most - 1), `${plainNumber(lines.length - most + 1)} more lines`];
+  const shown =
+    lines.length <= most
+      ? lines
+      : [...lines.slice(0, most - 1), `${plainNumber(lines.length - most + 1)} more lines`];
   const isCut = (index: number): boolean => lines.length > most && index === most - 1;
   const tone: Tone | undefined = message.kind === "failed" ? "bad" : isYours ? "need" : undefined;
   const look = (index: number) =>
     isMarked ? { look: { kind: index === 0 ? ("marked" as const) : ("marked too" as const) } } : {};
   const name: At = { at: 0, text: who, tone, bold: true };
-  const text = (line: string, index: number): At => ({ at, text: line, ...(isCut(index) ? { tone: "soft" as const } : {}) });
+  const text = (line: string, index: number): At => ({
+    at,
+    text: line,
+    ...(isCut(index) ? { tone: "soft" as const } : {}),
+  });
   const end = after === "" ? [] : [endAt(room, after)];
   // A long pair of names, and a narrow window, has the words below it.
   const isBeside = isWide && cells(who) <= at - 2;
   const own: readonly Laid[] = isBeside
     ? (shown.length === 0 ? [""] : shown).map((line, index) => ({
         ...look(index),
-        row: lay([...(index === 0 ? [name] : []), text(line, index), ...(index === 0 ? end : [])], room),
+        row: lay(
+          [...(index === 0 ? [name] : []), text(line, index), ...(index === 0 ? end : [])],
+          room,
+        ),
       }))
     : [
         { ...look(0), row: lay([name, ...end], room) },
-        ...shown.map((line, index) => ({ ...look(index + 1), row: lay([text(line, index)], room) })),
+        ...shown.map((line, index) => ({
+          ...look(index + 1),
+          row: lay([text(line, index)], room),
+        })),
       ];
   return own;
 }
@@ -2450,7 +2748,8 @@ function stepPage(
 ): readonly [rows: readonly Laid[], scrolls: number] {
   const [rows, scrolls] = stepReader(screen, helper, id, scroll, room, height);
   // Below the way there is nothing left to name, but which lines are seen of a long one.
-  if (screen.way !== undefined && scrolls === 0) return [rows.slice(2).map((row): Laid => ({ row })), 0];
+  if (screen.way !== undefined && scrolls === 0)
+    return [rows.slice(2).map((row): Laid => ({ row })), 0];
   return [asPage(rows), scrolls];
 }
 
@@ -2540,8 +2839,10 @@ export function footRow(screen: TeamScreen): Row {
 function footLine(screen: TeamScreen, marked: TeamItem | undefined, isLong: boolean): Laid {
   const { view, columns: room } = screen;
   const [first, ...rest] = footRow({ ...screen, columns: room + 1 });
-  const said: Row = first === undefined ? [] : [{ ...first, text: first.text.replace(/^ /u, "") }, ...rest];
-  if (view.input !== undefined) return { row: said, look: { kind: view.input.mode === "write" ? "yours" : "title" } };
+  const said: Row =
+    first === undefined ? [] : [{ ...first, text: first.text.replace(/^ /u, "") }, ...rest];
+  if (view.input !== undefined)
+    return { row: said, look: { kind: view.input.mode === "write" ? "yours" : "title" } };
   if (first?.tone !== "soft") return { row: said };
   const { reader } = view;
   const esc =
@@ -2559,7 +2860,8 @@ function footLine(screen: TeamScreen, marked: TeamItem | undefined, isLong: bool
           ? "Enter opens it"
           : "Enter chooses"
       : enterWords(marked, view);
-  const isRead = reader?.kind === "message" || (reader?.kind === "helper" && reader.step !== undefined);
+  const isRead =
+    reader?.kind === "message" || (reader?.kind === "helper" && reader.step !== undefined);
   // A page of files is only read, too.
   const isOnlyRead = isRead || (reader?.kind === "files" && screen.way !== undefined);
   const forms = view.keysShown
@@ -2576,7 +2878,9 @@ function footLine(screen: TeamScreen, marked: TeamItem | undefined, isLong: bool
 /** What Enter does with this line, by its name. */
 function enterWords(item: TeamItem | undefined, { open }: TeamView): string {
   if (item?.helper !== undefined)
-    return item.helper.needs === undefined ? `Enter opens ${item.name}` : `Enter opens the question of ${item.name}`;
+    return item.helper.needs === undefined
+      ? `Enter opens ${item.name}`
+      : `Enter opens the question of ${item.name}`;
   if (item?.kind === "omega") return "Enter opens the question";
   if (item === undefined || item.kind === "act") return "Enter chooses";
   return open.has(item.key.replace(/^more /u, "")) ? "Enter folds them" : "Enter shows them";
@@ -2587,11 +2891,7 @@ function stillOpen(board: TeamBoardModel): string {
   const open = openHelpers(board);
   if (open < board.counts().all)
     return open === 1 ? "the one that still works" : `the ${plainNumber(open)} that still work`;
-  return open === 1
-    ? "the agent"
-    : open === 2
-      ? "both agents"
-      : `all ${plainNumber(open)} agents`;
+  return open === 1 ? "the agent" : open === 2 ? "both agents" : `all ${plainNumber(open)} agents`;
 }
 
 /** The team without its messages, for a person who wants it above the input all the time (`OMEGA_SOCIETY_TREE`). */
@@ -2619,7 +2919,13 @@ export function teamAbove(
 
 /** Whoever needs you and whoever failed stands on top; the others keep the order in which they began, so that nothing else moves. */
 const ON_TOP: ReadonlySet<HelperState> = new Set(["needs you", "failed"]);
-const SEEN_FIRST: Readonly<Partial<Record<HelperState, number>>> = { "needs you": 0, failed: 1, "could not": 1, working: 2, waiting: 3 };
+const SEEN_FIRST: Readonly<Partial<Record<HelperState, number>>> = {
+  "needs you": 0,
+  failed: 1,
+  "could not": 1,
+  working: 2,
+  waiting: 3,
+};
 
 /** The team in the chat, the same table as on the board: who does what, and what each one said last. Empty where one row has to do. */
 export function teamBlock(
@@ -2638,7 +2944,9 @@ export function teamBlock(
   const isWhole = hasTwo || all.length <= Math.min(most, BLOCK_ROWS);
   const rank = (helper: TeamHelper): number => SEEN_FIRST[stateOf(helper)] ?? 4;
   const chosen = new Set(
-    isWhole ? all : [...all].sort((a, b) => rank(a) - rank(b)).slice(0, Math.min(BLOCK_ROWS, most - 1)),
+    isWhole
+      ? all
+      : [...all].sort((a, b) => rank(a) - rank(b)).slice(0, Math.min(BLOCK_ROWS, most - 1)),
   );
   const isOnTop = (helper: TeamHelper): boolean => ON_TOP.has(stateOf(helper));
   const shown = all.filter((helper) => chosen.has(helper));
@@ -2655,27 +2963,40 @@ export function teamBlock(
   const more = rest.length === 0 ? others : `and ${plainNumber(rest.length + board.toBegin)} more`;
   return [
     ...(isLow ? [] : [AIR, tableHead(columns)]),
-    ...[...shown.filter(isOnTop), ...shown.filter((helper) => !isOnTop(helper))].flatMap((helper): Laid[] =>
-      hasTwo
-        ? [AIR, ...memberRows(board, helper, now, columns).map((row): Laid => ({ key: helper.id, row }))]
-        : [{ key: helper.id, row: helperRow(board, helper, now, columns) }],
+    ...[...shown.filter(isOnTop), ...shown.filter((helper) => !isOnTop(helper))].flatMap(
+      (helper): Laid[] =>
+        hasTwo
+          ? [
+              AIR,
+              ...memberRows(board, helper, now, columns).map(
+                (row): Laid => ({ key: helper.id, row }),
+              ),
+            ]
+          : [{ key: helper.id, row: helperRow(board, helper, now, columns) }],
     ),
     // Whoever is still to come has its rows already, so that nothing moves when it begins.
     ...(hasTwo
-      ? Array.from({ length: board.toBegin * 3 }, (_, index): Laid => (index === 1 ? quiet(others) : AIR))
+      ? Array.from(
+          { length: board.toBegin * 3 },
+          (_, index): Laid => (index === 1 ? quiet(others) : AIR),
+        )
       : rest.length + board.toBegin === 0
-      ? []
-      : [
-          {
-            row: lay(
-              [
-                { at: 0, text: more, tone: "soft" },
-                { at: Math.max(columns.state, cells(more) + 2), text: rest.length === 0 ? "" : others, tone: "soft" },
-              ],
-              columns.room,
-            ),
-          },
-        ]),
+        ? []
+        : [
+            {
+              row: lay(
+                [
+                  { at: 0, text: more, tone: "soft" },
+                  {
+                    at: Math.max(columns.state, cells(more) + 2),
+                    text: rest.length === 0 ? "" : others,
+                    tone: "soft",
+                  },
+                ],
+                columns.room,
+              ),
+            },
+          ]),
     ...air,
     {
       row: [
@@ -2706,6 +3027,9 @@ export function teamChatRow(
   const right: Row = opens === "" ? [] : [{ text: opens, tone: "soft" }];
   const room = columns - CHAT_LABEL_CELLS - (opens === "" ? 0 : cells(opens) + 2);
   const [label, words] = chatWords(board, news, now, room, true);
-  return spread([{ text: capital(label).padEnd(CHAT_LABEL_CELLS), bold: true }, ...words], right, columns);
+  return spread(
+    [{ text: capital(label).padEnd(CHAT_LABEL_CELLS), bold: true }, ...words],
+    right,
+    columns,
+  );
 }
-

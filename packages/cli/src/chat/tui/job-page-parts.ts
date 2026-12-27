@@ -21,7 +21,7 @@ import {
   type TeamHelper,
 } from "./team-rows.js";
 import type { TeamMessage } from "./team-feed.js";
-import { AGENT, countOf, plainNumber, teamClock } from "./team-words.js";
+import { AGENT, countOf, plainNumber, teamClock, tokenCount } from "./team-words.js";
 
 export const capital = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 const small = (text: string): string => `${text.charAt(0).toLowerCase()}${text.slice(1)}`;
@@ -68,8 +68,52 @@ export const stateIn = (agent: TeamHelper, { states }: Pick<Around, "states">): 
   states?.get(agent) ?? agentStateOf(agent);
 
 /** After so long without a word from the model, or between two steps, the page says so. */
+const MODEL_WAIT_AFTER_MS = 2_000;
 const SILENT_AFTER_MS = 20_000;
+const SINCE_STEP_AFTER_MS = 10_000;
 const BETWEEN_STEPS_MS = 30_000;
+/** Only show a countdown when an agent is within two minutes of its limit. */
+const NEAR_LIMIT_MS = 120_000;
+
+/** Total input + output tokens for an agent (`14k`, `33k`), or undefined until non-zero usage is reported. */
+export function agentTokens(agent: TeamHelper): string | undefined {
+  if (agent.tokens === undefined) return undefined;
+  const total = agent.tokens.input + agent.tokens.output;
+  if (total <= 0) return undefined;
+  return `${agent.tokens.unknown > 0 ? "≥" : ""}${tokenCount(total)}`;
+}
+
+/** Total input + output tokens across all agents of `job`, when non-zero (cached per Job snapshot). */
+const cachedJobTokens = new WeakMap<Job, string | undefined>();
+export function jobTokens(job: Job): string | undefined {
+  if (cachedJobTokens.has(job)) return cachedJobTokens.get(job);
+  let total = 0;
+  let unknown = 0;
+  for (const { tokens } of job.agents()) {
+    if (tokens === undefined) continue;
+    total += tokens.input + tokens.output;
+    unknown += tokens.unknown;
+  }
+  const value = total <= 0 ? undefined : `${unknown > 0 ? "≥" : ""}${tokenCount(total)}`;
+  cachedJobTokens.set(job, value);
+  return value;
+}
+
+/** Truthful live model-wait text while an agent has an open model request and no running step. */
+export function modelWaitOf(agent: TeamHelper, around: Around): string | undefined {
+  const { now, model } = around;
+  if (agent.end !== undefined || stateIn(agent, around) !== "working") return undefined;
+  if (agent.steps.some(({ endedAt }) => endedAt === undefined)) return undefined;
+  const { asks } = agent;
+  if (asks === undefined) return undefined;
+  const ms = now - asks.at;
+  if (ms < MODEL_WAIT_AFTER_MS) return undefined;
+  const name = agent.model ?? model;
+  const who = name === undefined ? "the model" : modelSaid(name);
+  if (ms >= SILENT_AFTER_MS)
+    return `${asks.is === "sent" ? "No answer from" : "No further word from"} ${who} for ${teamClock(ms)}`;
+  return `Waiting for ${who} · ${teamClock(ms)}`;
+}
 
 /** What an agent that does no step at this moment waits for, once that takes long; undefined while there is nothing to say. */
 export function silenceOf(agent: TeamHelper, around: Around): string | undefined {
@@ -89,7 +133,7 @@ export function silenceOf(agent: TeamHelper, around: Around): string | undefined
   const ms = now - (last?.endedAt ?? agent.heardAt);
   if (ms < BETWEEN_STEPS_MS) return undefined;
   return last === undefined
-    ? "Working, no step yet"
+    ? "Working on its task"
     : `Still working, last step ${teamClock(ms)} ago`;
 }
 
@@ -128,9 +172,25 @@ function workForms(agent: TeamHelper, around: Around): readonly string[] {
   const step = lastOf(agent.steps, ({ endedAt }) => endedAt === undefined);
   const last = agent.steps.at(-1);
   const ends = endsIn(agent, around.now);
-  const tail = ends === undefined ? "" : `, Omega ends it in ${teamClock(ends)}`;
+  const tail =
+    ends === undefined || ends > NEAR_LIMIT_MS ? "" : `, Omega ends it in ${teamClock(ends)}`;
   const silence = silenceOf(agent, around);
   if (step === undefined && silence !== undefined) return [`${silence}${tail}`, silence];
+  const wait = step === undefined ? modelWaitOf(agent, around) : undefined;
+  if (step === undefined && wait !== undefined) {
+    if (last === undefined)
+      return [`${wait}${tail}`, wait, agent.task === "" ? wait : `Begins: ${taskApart(agent)}`];
+    const did = capital(`${last.words.did} ${last.words.subject}`.trim());
+    return [`${did} · ${small(wait)}${tail}`, `${withoutFolders(did)} · ${small(wait)}`, wait, did];
+  }
+  if (
+    step === undefined &&
+    agent.activity !== undefined &&
+    agent.activity.at >= (last?.endedAt ?? 0)
+  ) {
+    const live = capital(agent.activity.text);
+    return [`${live}${tail}`, live];
+  }
   if (last === undefined) {
     // A chat that is sent only who works for whom knows their newest words and no step.
     if (agent.says !== undefined) return [capital(agent.says)];
@@ -141,12 +201,20 @@ function workForms(agent: TeamHelper, around: Around): readonly string[] {
   const { words } = step ?? last;
   const said =
     step === undefined ? capital(`${words.did} ${words.subject}`.trim()) : stepNow(words);
+  const since = step === undefined && last.endedAt !== undefined ? around.now - last.endedAt : 0;
+  const age = since >= SINCE_STEP_AFTER_MS ? ` · ${teamClock(since)}` : "";
   const others = around.board === undefined ? [] : othersIn(around.board, agent, words.subject);
   const also =
     others.length === 0
       ? ""
       : `, also changed by ${others.length === 1 ? others[0]!.name : countOf(others.length, "other")}`;
-  return [`${said}${also}${tail}`, `${said}${also}`, `${withoutFolders(said)}${also}`, said];
+  return [
+    `${said}${also}${age}${tail}`,
+    `${said}${also}${age}`,
+    `${withoutFolders(said)}${also}${age}`,
+    `${withoutFolders(said)}${also}`,
+    said,
+  ];
 }
 
 /** Why an agent ended without a whole result, as a sentence. */
@@ -156,6 +224,11 @@ export function reasonOf(agent: TeamHelper): string {
   if (reason !== undefined && reason !== "") return capital(reason);
   if (agentStateOf(agent) === "failed") return "It gave no reason";
   return end === "not begun" ? "It had not begun" : "It was stopped";
+}
+
+/** Shared truthful activity/outcome forms for pages, rows, and the right side: longest form first. */
+export function activityForms(agent: TeamHelper, around: Around): readonly string[] {
+  return whatForms(agent, around);
 }
 
 /** What an agent does now, needs, found, or why it ended: the longest form first. */
@@ -174,8 +247,12 @@ export function whatForms(agent: TeamHelper, around: Around): readonly string[] 
     case "failed":
     case "stopped":
       return [reasonOf(agent)];
-    case "done":
-      return [agent.sentence ?? ""];
+    case "done": {
+      if (agent.sentence !== undefined && agent.sentence !== "") return [agent.sentence];
+      if (agent.changed.size === 1) return [`Wrote ${withoutFolders([...agent.changed][0]!)}`];
+      if (agent.changed.size > 1) return [`Wrote ${countOf(agent.changed.size, "file")}`];
+      return [""];
+    }
     case "stopping":
       return ["You stopped it, it ends now", "You stopped it"];
     case "waiting":
@@ -299,6 +376,13 @@ export function reasonForms(reasons: readonly Reason[]): readonly string[] {
   ];
 }
 
+/** `Too much for this model to read · Police and Weather`, falling back cleanly to the reason when narrow. */
+export function groupReasonForms(says: string, agents: readonly TeamHelper[]): readonly string[] {
+  const names = agents.map(({ name }) => name).filter((name) => name !== "");
+  if (names.length === 0) return [says];
+  return [`${says} · ${namesOf(names, 3)}`, says];
+}
+
 // ---- The parts of a large swarm
 
 /** From so many agents on a page shows its parts instead of each agent. */
@@ -315,7 +399,16 @@ const sameNumbers = (numbers: JobNumbers, part: JobPart): JobNumbers => ({
  * The parts of a large swarm, whose numbers always add up to those of the swarm; undefined when its agents are few, or when nothing tells
  * them apart. As they were told at the start, else by the teams, the kinds of agents or the folders their tasks name.
  */
+const cachedParts = new WeakMap<Job, readonly JobPart[] | undefined>();
+
 export function partsOf(job: Job): readonly JobPart[] | undefined {
+  if (cachedParts.has(job)) return cachedParts.get(job);
+  const found = computePartsOf(job);
+  cachedParts.set(job, found);
+  return found;
+}
+
+function computePartsOf(job: Job): readonly JobPart[] | undefined {
   if (job.kind !== "swarm" || job.numbers.all < LARGE_FROM) return undefined;
   let parts = job.parts ?? [];
   if (parts.length < 2) {
@@ -378,7 +471,10 @@ const TALK: ReadonlySet<TeamMessage["kind"]> = new Set(["question", "answer", "s
 const LOOKED_BACK = 400;
 
 /** The newest thing that the agents of `job` told each other, or you told one of them. */
-export function lastTalk(board: TeamBoardModel, ids: ReadonlySet<string>): TeamMessage | undefined {
+export function lastTalk(
+  board: TeamBoardModel,
+  ids: Pick<ReadonlySet<string>, "has">,
+): TeamMessage | undefined {
   const { kept } = board.feed;
   for (let index = kept.length - 1; index >= Math.max(0, kept.length - LOOKED_BACK); index -= 1) {
     const message = kept[index]!;

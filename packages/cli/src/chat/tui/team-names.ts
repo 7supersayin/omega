@@ -348,8 +348,28 @@ export interface NameWanted {
 }
 
 /** Files whose name says nothing of what they are for. */
-const NO_SUBJECT =
-  /^(?:app|config|constants|helpers?|index|init|lib|main|mod|page|readme|route|styles?|test|types?|utils?)$/iu;
+const NO_SUBJECT_NAMES: ReadonlySet<string> = new Set([
+  "app",
+  "config",
+  "constants",
+  "helper",
+  "helpers",
+  "index",
+  "init",
+  "lib",
+  "main",
+  "mod",
+  "page",
+  "readme",
+  "route",
+  "style",
+  "styles",
+  "test",
+  "type",
+  "types",
+  "util",
+  "utils",
+]);
 
 /** A human role name from a part file (`neon-district/physics.js` → `Physics`), skipping generic filenames. */
 export function subjectOf(file: string | undefined): string | undefined {
@@ -361,7 +381,7 @@ export function subjectOf(file: string | undefined): string | undefined {
     .replace(/[-_.]+/gu, " ")
     .trim()
     .toLowerCase();
-  if (stem === undefined || !/\p{L}{3}/u.test(stem) || NO_SUBJECT.test(stem)) return undefined;
+  if (stem === undefined || !/\p{L}{3}/u.test(stem) || NO_SUBJECT_NAMES.has(stem)) return undefined;
   return `${stem.charAt(0).toUpperCase()}${stem.slice(1)}`;
 }
 
@@ -379,7 +399,6 @@ export function helperName(
     partName(part),
     useRole ? roleName(role) : undefined,
     title,
-    subjectOf(file),
     ...(path !== undefined && isSurely(path) ? [...paths, ...words] : [...words, ...paths]),
   ];
   const above = leader === undefined ? undefined : nameKey(leader);

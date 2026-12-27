@@ -61,11 +61,13 @@ describe("what stands on a page", () => {
     const lines = linesOf(madeUpPage("two swarms", "checkout"));
     expect(lines[1]).toMatch(/^Chat › checkout +1m 14s · \$0\.44 so far$/u);
     expect(lines[2]).toBe("Make the checkout fast and safe");
-    expect(lines[3]).toBe("4 working · 1 of 5 done");
-    expect(lines[5]).toMatch(/^Who +State +What it does +Time +Cost$/u);
-    expect(lines.join("\n")).toMatch(/\nmail +working +Reading src\/mail\.js +1m 10s +\$0\.09\n/u);
+    expect(lines[3]).toMatch(/^4 working · 1 of 5 done +━+─+$/u);
+    expect(lines[5]).toMatch(/^Who +State +What it does +Time +Tokens +Cost$/u);
     expect(lines.join("\n")).toMatch(
-      /\ntests +done +No test covers an empty cart +41s +\$0\.10\n/u,
+      /\nmail +working +Reading src\/mail\.js +1m 10s +[0-9.,]+k +\$0\.09\n/u,
+    );
+    expect(lines.join("\n")).toMatch(
+      /\ntests +done +No test covers an empty cart +41s +[0-9.,]+k +\$0\.10\n/u,
     );
     expect(lines.at(-2)).toBe("Up and Down move · Enter opens mail · Esc back to the chat");
   });
@@ -781,4 +783,452 @@ it("every state of an agent is one of the seven, also for those that work for an
   );
   expect(text(page)).toMatch(/Its \d+ agents? /u);
   expect(backName(page.view.page, page)).toBe("the chat");
+});
+
+describe("rich swarm, agent, workflow, and large-scale drill-down pages", () => {
+  it("shows a Tokens column beside Cost when wide and standalone Tokens on plan-paid swarms", () => {
+    const boards = teamOf([
+      { name: "Physics", task: "Write physics engine" },
+      { name: "Lights", task: "Write neon lights" },
+    ]);
+    const board = boards.boards[0]!;
+    board.planPays = true;
+    for (const helper of board.current()) {
+      helper.tokens = { input: 12_000, output: 2_000, cached: 0, usd: 0.08, unknown: 0 };
+    }
+    const jobs = pagesOnBoards(boards);
+    const screen = screenOf(jobs, pageFor(pageAt(jobs.now().jobs[0]!.open)), "middle");
+    const lines = linesOf(screen);
+    expect(lines[1]).toMatch(/^Chat › .+ · 28k tokens$/u);
+    expect(lines[3]).toMatch(/━|─/u);
+    expect(lines[5]).toMatch(/^Who +State +What it does +Time +Tokens$/u);
+    expect(lines.join("\n")).toMatch(/\nPhysics +working +.+ +14k\n/u);
+  });
+
+  it("names failed agents in a grouped failure row and previews group members without duplicating failure rows", () => {
+    const boards = teamOf([
+      {
+        name: "Police",
+        task: "Build police patrol AI",
+        end: { ok: false, says: "executor-error:the input is too long" },
+      },
+      {
+        name: "Weather",
+        task: "Build rain and fog shaders",
+        end: { ok: false, says: "executor-error:the input is too long" },
+      },
+      { name: "Physics", task: "Build car suspension" },
+    ]);
+    const jobs = pagesOnBoards(boards);
+    const screen = screenOf(jobs, pageFor(pageAt(jobs.now().jobs[0]!.open)), "large");
+    const out = text(screen);
+    expect(out).toMatch(/2 agents +failed +Too much for this model to read · Police and Weather/u);
+    expect(out).toContain("2 agents in this group");
+    expect(out).toContain("Build police patrol AI");
+    expect(out).toContain("Build rain and fog shaders");
+    expect(linesOf(screen).filter((line) => / failed {2,}/u.test(line))).toHaveLength(1);
+  });
+
+  it("offers 'Finish the N that are missing' on ended swarms with failed parts and puts targeted retry text into the composer", () => {
+    const boards = teamOf([
+      { name: "Physics", task: "Build car physics", end: { ok: true, says: "Car physics ready." } },
+      { name: "Lights", task: "Build neon lights", end: { ok: true, says: "Neon lights ready." } },
+      {
+        name: "Police",
+        task: "Build police AI",
+        end: { ok: false, says: "executor-error:the input is too long" },
+      },
+      {
+        name: "Weather",
+        task: "Build rain weather",
+        end: { ok: false, says: "executor-error:the input is too long" },
+      },
+    ]);
+    boards.boards[0]!.endedAt = MADE_UP_AT;
+    const jobs = pagesOnBoards(boards);
+    const screen = screenOf(jobs, pageFor(pageAt(jobs.now().jobs[0]!.open)), "large");
+    expect(text(screen)).toContain("Finish the 2 that are missing");
+    expect(text(screen)).toContain("Puts Police and Weather into your message box");
+    // Move to the retry action and press Enter
+    let cur = screen;
+    for (let i = 0; i < 10; i += 1) {
+      if (markedLine(cur).includes("Finish the 2 that are missing")) break;
+      cur = after(cur, DOWN);
+    }
+    expect(markedLine(cur)).toContain("Finish the 2 that are missing");
+    const pressed = pressJobPage(cur, "", ENTER);
+    expect(pressed.effect).toEqual({
+      kind: "again",
+      text: "Finish the missing parts without redoing completed ones: Police (Build police AI); Weather (Build rain weather)",
+    });
+  });
+
+  it("single agent page shows changed files, usage details, own model, live model wait, dynamic result height, zero 'It may in', and zero row jump", () => {
+    const boards = teamOf([{ name: "Lights", task: "Write neon lights and bloom shader" }]);
+    const board = boards.boards[0]!;
+    const [agent] = [...board.current()];
+    agent!.changed.add("src/lights.js");
+    agent!.changed.add("src/bloom.js");
+    agent!.model = "claude-haiku-4-5-20251001";
+    agent!.tokens = { input: 12_000, output: 2_000, cached: 0, usd: 0.04, unknown: 0 };
+    agent!.steps.push(
+      {
+        id: "s1",
+        at: MADE_UP_AT - 30_000,
+        endedAt: MADE_UP_AT - 20_000,
+        ok: true,
+        lines: 42,
+        words: { doing: "writing", did: "wrote", subject: "src/lights.js" },
+        output: "export function createLights() {\n  return { bloom: true };\n}",
+      },
+      {
+        id: "s2",
+        at: MADE_UP_AT - 18_000,
+        endedAt: MADE_UP_AT - 12_000,
+        ok: true,
+        lines: 18,
+        words: { doing: "reading", did: "read", subject: "src/bloom.js" },
+      },
+    );
+    agent!.stepCount = 2;
+    agent!.asks = { is: "sent", at: MADE_UP_AT - 10_000 };
+    const jobs = pagesOnBoards(boards);
+    const job = jobs.now().jobs[0]!;
+    const page: PageScreen = {
+      ...screenOf(
+        jobs,
+        pageFor(pageAt({ ...(job.open as { board: number }), agent: agent!.id })),
+        "large",
+        { now: MADE_UP_AT },
+      ),
+      model: "claude-opus-4-6",
+    };
+    const out = text(page);
+    expect(out).not.toContain("It may in");
+    expect(out).toMatch(/Changed +src\/lights\.js and src\/bloom\.js/u);
+    expect(out).toMatch(
+      /Details +2 steps · 14k tokens \(12k in, 2k out\) · claude-haiku-4-5-20251001/u,
+    );
+    expect(out).toContain("Waiting for claude-haiku-4-5-20251001 · 10s");
+
+    // Zero vertical row jump when stepping between a step with output and a step without output.
+    const rowOf = (scr: PageScreen, needle: string): number =>
+      linesOf(scr).findIndex((line) => line.includes(needle));
+    const step1 = after(page, UP);
+    expect(text(step1)).toContain("export function createLights()");
+    const step2 = after(step1, DOWN);
+    expect(rowOf(step1, "src/lights.js")).toBe(rowOf(step2, "src/lights.js"));
+    expect(rowOf(step1, "src/bloom.js")).toBe(rowOf(step2, "src/bloom.js"));
+    expect(rowOf(step1, "Waiting for claude-haiku-4-5")).toBe(
+      rowOf(step2, "Waiting for claude-haiku-4-5"),
+    );
+  });
+
+  it("shows an agent's own model even before its first step when it differs from the chat model", () => {
+    const boards = teamOf([{ name: "Scout", task: "Scan config files" }]);
+    const [agent] = [...boards.boards[0]!.current()];
+    agent!.model = "claude-haiku-4-5-20251001";
+    const jobs = pagesOnBoards(boards);
+    const job = jobs.now().jobs[0]!;
+    const page: PageScreen = {
+      ...screenOf(
+        jobs,
+        pageFor(pageAt({ ...(job.open as { board: number }), agent: agent!.id })),
+        "middle",
+        { now: MADE_UP_AT },
+      ),
+      model: "claude-opus-4-6",
+    };
+    expect(text(page)).toMatch(/Details +claude-haiku-4-5-20251001/u);
+  });
+
+  it("shows more than 6 lines of 'What it found' on a tall single-agent page", () => {
+    const boards = teamOf([{ name: "Reviewer", task: "Review architecture" }]);
+    const board = boards.boards[0]!;
+    const [agent] = [...board.current()];
+    const longResult = Array.from(
+      { length: 12 },
+      (_, i) => `Finding ${i + 1}: verified module ${i + 1}`,
+    ).join("\n");
+    agent!.end = "done";
+    agent!.endedAt = MADE_UP_AT;
+    agent!.sentence = "Finding 1: verified module 1";
+    board.feed.kept.push({
+      no: 1,
+      at: MADE_UP_AT,
+      kind: "result",
+      from: agent!.id,
+      to: ["omega"],
+      text: longResult,
+    });
+    const jobs = pagesOnBoards(boards);
+    const job = jobs.now().jobs[0]!;
+    const page = screenOf(
+      jobs,
+      pageFor(pageAt({ ...(job.open as { board: number }), agent: agent!.id })),
+      "large",
+      { now: MADE_UP_AT },
+    );
+    const out = text(page);
+    expect(out).toContain("What it found");
+    expect(out).toContain("Finding 10: verified module 10");
+  });
+
+  it("renders actionable Approve/Reject chat guidance on workflow steps needing approval", () => {
+    const base = madeUpJobs("two swarms");
+    const workflow = base.jobs.find(({ kind }) => kind === "workflow")!;
+    const withApproval = {
+      ...base,
+      jobs: base.jobs.map((job) =>
+        job !== workflow
+          ? job
+          : {
+              ...job,
+              steps: [
+                ...(job.steps ?? []),
+                {
+                  id: "deploy-gate",
+                  name: "Approve production deploy",
+                  state: "needs you" as const,
+                  since: MADE_UP_AT - 15_000,
+                  asks: {
+                    text: "Ready to deploy release 1.16.0 to production?",
+                    command: "/approve deploy-prod [--reject]",
+                  },
+                },
+              ],
+            },
+      ),
+    };
+    const jobs = pagesOf(withApproval);
+    const stepScreen = screenOf(
+      jobs,
+      pageFor({ is: "step", of: workflow.open, id: "deploy-gate" }),
+      "middle",
+    );
+    const out = text(stepScreen);
+    expect(out).toContain("Ready to deploy release 1.16.0 to production?");
+    expect(out).toContain("Answer in the chat:");
+    expect(out).toMatch(/Approve +\/approve deploy-prod/u);
+    expect(out).toMatch(/Reject +\/approve deploy-prod --reject/u);
+  });
+
+  it("bubbles depth-2 nested subagent permission requests to the top oldest-first and never calls partial swarms done", () => {
+    const t0 = MADE_UP_AT - 40_000;
+    const boards = new TeamBoards(() => ({ text: "Build game", at: t0 - 1_000 }));
+    boards.watch({
+      kind: "lane",
+      at: t0,
+      id: "bg-1",
+      role: "Lead",
+      task: "Look at the docs",
+      by: "you",
+    });
+    boards.watch({ kind: "lane-turn", at: t0 + 10, id: "bg-1" });
+    boards.watch({
+      kind: "tasks",
+      at: t0 + 20,
+      runId: "r-sub",
+      tasks: 2,
+      lane: "bg-1",
+      names: [
+        { id: "collisions", name: "Collisions" },
+        { id: "car", name: "Car" },
+      ],
+    });
+    boards.event({
+      protocol: "omega-society-tree-event/v0",
+      runId: "r-sub",
+      nodeId: "root",
+      sequence: 1,
+      timestamp: new Date(t0 + 30).toISOString(),
+      kind: "agent.task.delegated",
+      metadata: {
+        memberId: "agent-col",
+        subtaskId: "collisions",
+        taskId: "task-col",
+        objective: "Test collisions",
+        lane: "bg-1",
+      },
+    } as Parameters<TeamBoards["event"]>[0]);
+    boards.asking([
+      {
+        id: "card-nested",
+        what: "Run npm test",
+        by: {
+          runId: "r-sub",
+          teamId: "root",
+          memberId: "agent-col",
+          partId: "collisions",
+          task: "Test collisions",
+          lane: "bg-1",
+        },
+      },
+    ]);
+    const jobs = pagesOnBoards(boards);
+    const [job] = jobs.now().jobs;
+    // Parent agent page surfaces nested depth-2 permission requests immediately.
+    const bossScreen = screenOf(jobs, pageFor(pageAt(job!.open)), "middle", { now: MADE_UP_AT });
+    expect(text(bossScreen)).toMatch(/Its 1 agent +1 needs you/u);
+    // Drilling in (Enter) shows the nested agent at the top with its permission prompt.
+    const subScreen = after(bossScreen, ENTER);
+    const subRows = linesOf(subScreen);
+    const nestedRow = subRows.findIndex((line) => line.startsWith("Collisions"));
+    expect(nestedRow).toBeGreaterThan(0);
+    expect(subRows[nestedRow]).toMatch(/^Collisions +needs you +Needs your yes: Run npm test/u);
+    // The job-level summary also counts the nested depth-2 permission request immediately.
+    expect(job!.numbers.needsYou).toBe(1);
+    expect(text(subScreen)).toContain("1 needs you");
+
+    const partial = teamOf([
+      { name: "Physics", task: "Build car physics", end: { ok: true, says: "Ready." } },
+      {
+        name: "Police",
+        task: "Build police AI",
+        end: { ok: false, says: "executor-error:the input is too long" },
+      },
+    ]);
+    partial.boards[0]!.endedAt = MADE_UP_AT;
+    const partialJobs = pagesOnBoards(partial);
+    const partialScreen = screenOf(
+      partialJobs,
+      pageFor(pageAt(partialJobs.now().jobs[0]!.open)),
+      "middle",
+    );
+    expect(text(partialScreen)).toContain("1 failed · 1 of 2 done");
+  });
+
+  it("never falls onto 'Do this part again' when an agent fails while the mark is on 'Write to it' (B1 wrong-Enter guard)", () => {
+    const boards = teamOf([
+      { name: "Tax", task: "Audit tax rules", read: [["src/tax.js", "export const tax = 0.2;"]] },
+      { name: "Mail", task: "Audit mail queue" },
+    ]);
+    const board = boards.boards[0]!;
+    const tax = [...board.current()].find(({ name }) => name === "Tax")!;
+    const jobs = pagesOnBoards(boards);
+    const job = jobs.now().jobs[0]!;
+    const workingPage: PageScreen = {
+      ...screenOf(
+        jobs,
+        {
+          ...pageFor(pageAt({ ...(job.open as { board: number }), agent: tax.id })),
+          marked: "write",
+        },
+        "large",
+        { now: MADE_UP_AT },
+      ),
+      controls: true,
+    };
+    expect(markedLine(workingPage)).toContain("Write to it");
+
+    // Agent fails right as user presses Enter aimed at "Write to it".
+    tax.end = "failed";
+    tax.endedAt = MADE_UP_AT;
+    tax.reason = "Too much for this model to read";
+    const pressed = pressJobPage(workingPage, "", ENTER);
+    expect(pressed.effect).not.toEqual(expect.objectContaining({ kind: "again" }));
+
+    // Even with 0 steps, stray Enter does not trigger "again", and Down still reaches "Do this part again".
+    const mail = [...board.current()].find(({ name }) => name === "Mail")!;
+    mail.end = "failed";
+    mail.endedAt = MADE_UP_AT;
+    mail.reason = "Too much for this model to read";
+    const noStepsPage: PageScreen = {
+      ...screenOf(
+        jobs,
+        {
+          ...pageFor(pageAt({ ...(job.open as { board: number }), agent: mail.id })),
+          marked: "write",
+        },
+        "large",
+        { now: MADE_UP_AT },
+      ),
+      controls: true,
+    };
+    expect(pressJobPage(noStepsPage, "", ENTER).effect).toBeUndefined();
+    const afterDown = after(noStepsPage, DOWN);
+    expect(markedLine(afterDown)).toContain("Do this part again");
+  });
+
+  it("keeps way, task, first step, and keys rows anchored across lifecycle changes and bounds huge step output (B2/B6)", () => {
+    const boards = teamOf([
+      {
+        name: "Lights",
+        task: "Write street lights",
+        read: [["src/game.js", "line ".repeat(10_000)]],
+      },
+      { name: "Audio", task: "Write synth" },
+    ]);
+    const board = boards.boards[0]!;
+    const lights = [...board.current()].find(({ name }) => name === "Lights")!;
+    const jobs = pagesOnBoards(boards);
+    const job = jobs.now().jobs[0]!;
+    const atPage = (now: number, marked?: string): PageScreen => ({
+      ...screenOf(
+        jobs,
+        {
+          ...pageFor(pageAt({ ...(job.open as { board: number }), agent: lights.id })),
+          ...(marked === undefined ? {} : { marked }),
+        },
+        "large",
+        { now },
+      ),
+      controls: true,
+    });
+    const idx = (scr: PageScreen, needle: string): number =>
+      linesOf(scr).findIndex((line) => line.includes(needle));
+    const s0 = atPage(MADE_UP_AT);
+    const way0 = idx(s0, "Chat › ");
+    const task0 = idx(s0, "Write street lights");
+    const step0 = idx(s0, "src/game.js");
+    const keys0 = linesOf(s0).length - 2;
+
+    // 25s silence
+    lights.asks = { is: "sent", at: MADE_UP_AT };
+    const sSilent = atPage(MADE_UP_AT + 25_000);
+    expect(idx(sSilent, "Chat › ")).toBe(way0);
+    expect(idx(sSilent, "Write street lights")).toBe(task0);
+    expect(idx(sSilent, "src/game.js")).toBe(step0);
+    expect(linesOf(sSilent).length - 2).toBe(keys0);
+
+    // Agent finishes
+    delete lights.asks;
+    lights.end = "done";
+    lights.endedAt = MADE_UP_AT + 30_000;
+    lights.sentence = "Street lights are wired cleanly.";
+    const sDone = atPage(MADE_UP_AT + 30_000);
+    expect(idx(sDone, "Chat › ")).toBe(way0);
+    expect(idx(sDone, "Write street lights")).toBe(task0);
+    expect(idx(sDone, "src/game.js")).toBe(step0);
+    expect(linesOf(sDone).length - 2).toBe(keys0);
+
+    // Huge 50k-char step output renders cleanly and quickly (<25ms).
+    const t0 = performance.now();
+    drawJobPage(sDone);
+    expect(performance.now() - t0).toBeLessThan(25);
+  });
+
+  it("keeps 1,000-agent drill-down and Up/Down fast via indexed Job snapshots", () => {
+    const boards = teamOf(
+      Array.from({ length: 1_000 }, (_, index) => ({
+        name: `agent-${index}`,
+        task: `Edit src/part${index % 6}/file${index}.ts`,
+        ...(index % 3 === 0 ? { end: { ok: true, says: "Updated cleanly." } } : {}),
+      })),
+    );
+    const jobs = pagesOnBoards(boards);
+    const root = screenOf(jobs, pageFor(pageAt(jobs.now().jobs[0]!.open)), "large");
+    // Open the first part slice (`some part:...`) and press Down 20 times.
+    const openedPart = after(root, ENTER);
+    const t0 = performance.now();
+    let cur = openedPart;
+    for (let i = 0; i < 20; i += 1) {
+      cur = after(cur, DOWN);
+      drawJobPage(cur);
+    }
+    const elapsedMs = performance.now() - t0;
+    expect(linesOf(cur)).toHaveLength(SIZES.large[2]);
+    // 20 frames over a 1,000-agent swarm should average well under 25ms each even on busy CI.
+    expect(elapsedMs / 20).toBeLessThan(25);
+  });
 });
