@@ -1426,7 +1426,7 @@ async function approveTerminalCommand(
   const farFolder = path.resolve(farRoot ?? process.cwd(), cwd ?? "."), behindWsl = inside !== undefined && /^\S*\bwsl\b/i.test(farLine) ? inside : undefined;
   const isApart = commandsAreApart(held), ends = isApart ? undefined : whomItEnds(farLine);
   const far = !asksFar ? undefined : ends ?? (mayActFar(farLine) ? farAct(farLine, await commandsStartedByCall(request, sandbox, farRoot), isApart) : undefined)
-    ?? farActOfScripts(farLine, farFolder) ?? (behindWsl === undefined ? undefined : farAct(behindWsl) ?? farActOfScripts(behindWsl, farFolder)); const wordOfName = !asksFar || far !== undefined || !autoApprovable ? undefined : wordThatGoesOut(farLine, farFolder) ?? (behindWsl === undefined ? undefined : wordThatGoesOut(behindWsl, farFolder));
+    ?? farActOfScripts(farLine, farFolder) ?? (behindWsl === undefined ? undefined : farAct(behindWsl) ?? farActOfScripts(behindWsl, farFolder)); const wordOfName = !asksFar || far !== undefined || !autoApprovable ? undefined : wordToAskAbout([farLine, behindWsl], farFolder, approvedCommandPrefixes, () => durableApprovalRules?.() ?? []);
   // The safety net (unclassified destructive shapes, opaque/egress payloads, interpreter stdin code,
   // outside-workspace paths/symlinks, and — per `options` — command substitution and workspace-file
   // writes) only escalates a command that was already auto-approvable; a command rated high/critical
@@ -1492,7 +1492,7 @@ async function approveTerminalCommand(
   // The sandbox judges the changed line too: one that it refuses is not run in its place, and the person is asked about the line as it stands.
   const changed = changedLine !== undefined && spawn !== undefined && (await sandbox.inspectCommand?.({ ...spawn, command: changedLine.command, args: [...changedLine.args] }))?.refusal === undefined && changeNextRun(sandbox, spawn, changedLine);
   // A line or a part of it that only looks does so with Omega's changes in it. A sandbox that cannot take them (a container) has the person asked.
-  if (answer?.covered !== undefined && goesOut === undefined && (answer.needsChanges !== true || answer.changes.length === 0 || changed)) {
+  if (answer?.covered !== undefined && (answer.needsChanges !== true || answer.changes.length === 0 || changed)) {
     answer.starts?.();
     return { approved: true, reason: `${answer.covered} (risk ${level}${factor !== undefined ? `, ${factor}` : ""}).`, reviewerId: CHAT_CONFIRM_REVIEWER };
   }
@@ -1509,7 +1509,7 @@ async function approveTerminalCommand(
     const autoApprovalsAllowed = trustAllowsAutoApprovals?.() === true;
     // For a command that acts far away only a rule that was saved for exactly this line counts, below: a permission once given holds.
     const approvedPrefix = far !== undefined || canonicalArgv === undefined ? undefined
-      : approvedCommandPrefixes().find((prefix) => (goesOut === undefined || prefix === answerLine) && commandMatchesApprovedPrefix(canonicalArgv, prefix));
+      : approvedCommandPrefixes().find((prefix) => commandMatchesApprovedPrefix(canonicalArgv, prefix));
     // "session" on a card: exactly the line that stood on it, also one that is asked about each time where nothing is trusted.
     if (far === undefined && answer?.forOnce !== true && autoApprovalsAllowed && unresolved === undefined && commandAnswers?.allowsCommand(answerKey, standing) === true) {
       await keepSecretsOut();
@@ -3983,7 +3983,7 @@ function refuseTooLongCommand(request: ToolApprovalRequest, builtIn: string, san
 }
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { whyWithoutTrust, SAVED_ANSWER_NEEDS_TRUST, withWordsOfPerson } from "./approval-decline-copy.js"; import { aboutRefusedFiles, heldAfterARefusedWrite, isAboutRefusedFiles, namesRefusedFile, type TrustOrRefusal } from "./declined-write-gate.js";
-import { goesOutInWords, withoutAnswers, wordThatGoesOut } from "./goes-out.js"; import { asLocked, bringsPrograms } from "./brought-programs.js"; import { answerToCommand, asksForLine, onlyRunsTheProject, SAME_COMMAND } from "./command-yes.js"; import { dryClean, lookFor } from "./git-work-card.js"; import { type Extractions, extractionsOfCall, ratedWithout } from "./written-over.js"; import { HELD } from "./held-kinds.js"; import { allSaid, answerForGitWork, canLoseWork, factorOfGitWork, ratingBesideGit, readGitWork, saysMore } from "./git-work-card.js";
+import { goesOutInWords, withoutAnswers, wordToAskAbout } from "./goes-out.js"; import { asLocked, bringsPrograms } from "./brought-programs.js"; import { answerToCommand, asksForLine, onlyRunsTheProject, SAME_COMMAND } from "./command-yes.js"; import { dryClean, lookFor } from "./git-work-card.js"; import { type Extractions, extractionsOfCall, ratedWithout } from "./written-over.js"; import { HELD } from "./held-kinds.js"; import { allSaid, answerForGitWork, canLoseWork, factorOfGitWork, ratingBesideGit, readGitWork, saysMore } from "./git-work-card.js";
 import { answerToEdit, answerToMoves, isOwnFileMove, type EditAnswer, type EditAnswers, type MoveCall } from "./edit-yes.js"; import { saidWithOthers, severalNewFiles, type SeveralNewFiles } from "./several-new-files.js"; import { outsideFolderRefusal, realFolder } from "./outside-folder-refusal.js"; import { outsideChange, type OutsideChange } from "./outside-file-yes.js";
 import { browserAsksLikeFetch, answerToWeb, type WebAnswer } from "./web-yes.js"; import { isShellBracket, LONGEST_RATED_LINE, lineOfShell } from "./line-of-shell.js";
 import { bringsOutsideText } from "./settled-lane-results.js"; import { refuseTooManyWords } from "./too-many-words.js";

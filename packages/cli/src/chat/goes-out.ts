@@ -9,6 +9,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { commandsWrittenIn } from "@omega/core";
 import { regExpExec, regExpReplace, regExpTest } from "../own-fields.js";
+import { type ApprovalRule, matchApprovalRule } from "./approval-rules.js";
 import { isKnownProgram, programOf } from "./far-acts.js";
 import {
   BEFORE,
@@ -21,6 +22,7 @@ import {
   TARGETS,
   TASKS,
 } from "./far-scripts.js";
+import { commandMatchesApprovedPrefix } from "./operator-state.js";
 import { foldersOfLine } from "./other-computer.js";
 import type { CardYes } from "./types.js";
 
@@ -273,13 +275,40 @@ function onlyLooks({ names, words }: Started, command: string, line: string, cwd
   return meant.length > 0 && meant.every((one) => speaksOf(one, said));
 }
 
-/** The word that the name of a script in this line begins with, when that says that it puts something out. */
-export function wordThatGoesOut(line: string, cwd: string): string | undefined {
+/**
+ * The word that the name of a script in this line begins with, when that says that it puts something out. A command that the
+ * person allowed is passed over.
+ */
+export function wordThatGoesOut(
+  line: string,
+  cwd: string,
+  isAllowed: (command: string) => boolean = () => false,
+): string | undefined {
   for (const command of commandsWrittenIn(line).commands) {
     const started = startedBy(command);
     if (started === undefined) continue;
     const found = started.names.map(saidByName).find((word) => word !== undefined);
-    if (found !== undefined && !onlyLooks(started, command, line, cwd)) return found;
+    if (found !== undefined && !onlyLooks(started, command, line, cwd) && !isAllowed(command))
+      return found;
+  }
+  return undefined;
+}
+
+/**
+ * The same for the lines of a call, less what the person said yes to before: `/approve npm run` covers `npm run deploy`, and an
+ * "always" that was saved covers exactly its line.
+ */
+export function wordToAskAbout(
+  lines: readonly (string | undefined)[],
+  cwd: string,
+  prefixes: () => readonly string[],
+  rules: () => readonly ApprovalRule[],
+): string | undefined {
+  const isAllowed = (command: string): boolean =>
+    prefixes().some((prefix) => commandMatchesApprovedPrefix(command, prefix));
+  for (const line of lines) {
+    const word = line === undefined ? undefined : wordThatGoesOut(line, cwd, isAllowed);
+    if (word !== undefined && matchApprovalRule(rules(), line!) === undefined) return word;
   }
   return undefined;
 }

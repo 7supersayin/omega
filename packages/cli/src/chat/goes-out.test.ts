@@ -65,8 +65,19 @@ interface Place {
   readonly isHeld?: boolean;
   readonly person?: boolean;
   readonly prefixes?: readonly string[];
+  /** What was saved with "always". */
+  readonly saved?: readonly string[];
+  /** Trust comes later. */
+  readonly trust?: { now: boolean };
 }
-function chat({ trusted = true, isHeld = true, person = true, prefixes = [] }: Place = {}) {
+function chat({
+  trusted = true,
+  isHeld = true,
+  person = true,
+  prefixes = [],
+  saved = [],
+  trust,
+}: Place = {}) {
   const cards: ChatConfirmRequest[] = [];
   let answer: "no" | "once" | "session" = "no";
   const sandbox = new LocalSandbox({ mode: "local", root, inheritEnv: false });
@@ -101,8 +112,8 @@ function chat({ trusted = true, isHeld = true, person = true, prefixes = [] }: P
     undefined,
     true,
     () => "auto-edit",
-    () => [],
-    () => trusted,
+    () => saved.map((pattern) => ({ pattern })) as never,
+    () => trust?.now ?? trusted,
   );
   let calls = 0;
   /** `asks` or `runs`, and the card. */
@@ -276,10 +287,35 @@ describe("in a trusted folder, where commands are held", () => {
     }
   });
 
-  it("what was typed with /approve counts for the whole line only", async () => {
-    const line = "npm run deploy";
-    expect((await chat({ prefixes: ["npm run"] })(line, "no", "terminal_exec")).card).toBeDefined();
-    expect((await chat({ prefixes: [line] })(line, "no", "terminal_exec")).card).toBeUndefined();
+  it("a yes that was given before keeps counting", async () => {
+    for (const tool of ["shell", "terminal_exec"]) {
+      for (const place of [{ prefixes: ["npm run"] }, { prefixes: ["npm run deploy"] }]) {
+        expect((await chat(place)("npm run deploy", "no", tool)).approved, tool).toBe(true);
+        expect((await chat(place)("npm run deploy -- now", "no", tool)).approved, tool).toBe(true);
+        // It is one for npm, and for no other program.
+        expect((await chat(place)("make deploy", "no", tool)).card, tool).toBeDefined();
+      }
+      for (const prefixes of [["npm run build"], ["npm run dep"], ["make"]])
+        expect((await chat({ prefixes })("npm run deploy", "no", tool)).card, tool).toBeDefined();
+      const saved = ["npm run deploy"];
+      expect((await chat({ saved })("npm run deploy", "no", tool)).approved, tool).toBe(true);
+      expect((await chat({ saved })("npm run deploy -- now", "no", tool)).card).toBeDefined();
+      expect((await chat({ saved })("npm run release", "no", tool)).card, tool).toBeDefined();
+    }
+    const both = chat({ prefixes: ["npm run"] });
+    expect((await both("cd shop && npm run deploy")).approved).toBe(true);
+    expect((await both("npm run deploy && ./deploy.sh")).card).toBeDefined();
+  });
+
+  it("a yes for another script, also from before the folder was trusted, counts for none of these", async () => {
+    const trust = { now: false };
+    const ask = chat({ trust });
+    for (const line of ["npm run build", "make build", "./run.sh"])
+      expect((await ask(line, "session")).card?.grants, line).toContain("session");
+    trust.now = true;
+    expect(await ask("npm run build")).toEqual({ card: undefined, approved: true });
+    for (const line of ["npm run deploy", "make release", "make deploy", "./deploy.sh"])
+      expect((await ask(line)).card, line).toBeDefined();
   });
 
   it("a name that every object has is no script", () => {
