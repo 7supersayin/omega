@@ -2,7 +2,7 @@
  * Commands that few people send, as the chat lists them. What they do is loaded when one of them is sent: a chat starts without it.
  * commands-later.test.ts holds the lists together with the modules.
  */
-import type { ChatSlashCommand } from "../chat-slash-registry.js";
+import { slashToken, type ChatSlashCommand } from "../chat-slash-registry.js";
 import type {
   ChatCapabilitySlashCommandInput,
   ChatCapabilitySlashCommands,
@@ -25,7 +25,9 @@ import type { TourSlashCommandInput } from "./tour-surface.js";
 import type { WorkflowModeSlashCommandInput, WorkflowModeSlashContext } from "./workflow-mode-surface.js";
 import type { WorkflowRouteSlashCommandInput } from "./workflow-route-surface.js";
 
-type Listed = Omit<ChatSlashCommand<never>, "run" | "match">;
+type Listed = Omit<ChatSlashCommand<never>, "run">;
+
+const matchTokens = (...tokens: readonly string[]) => (line: string): boolean => tokens.includes(slashToken(line));
 
 /** `load` gives the commands of the module; the one with this name runs. */
 const later = <Ctx>(
@@ -573,17 +575,20 @@ const SESSION_LIFECYCLE: readonly Listed[] = [
     summary: "go on in a chat of its own, with what was said so far - /fork [name] [turn]",
     acceptsArgs: true,
     source: "builtin",
+    match: matchTokens("/fork"),
   },
   {
     name: "/archive",
     summary: "archive/checkpoint this session transcript",
     source: "builtin",
+    match: matchTokens("/archive"),
   },
   {
     name: "/delete",
     summary: "clear this session transcript - requires /delete confirm",
     acceptsArgs: true,
     source: "builtin",
+    match: matchTokens("/delete"),
   },
   {
     name: "/resume",
@@ -592,6 +597,7 @@ const SESSION_LIFECYCLE: readonly Listed[] = [
       "switch to a saved session by number (from /sessions, newest first) or id — new turns save there - /resume <n|session-id>",
     acceptsArgs: true,
     source: "builtin",
+    match: matchTokens("/resume", "/continue"),
   },
   {
     name: "/history",
@@ -600,12 +606,14 @@ const SESSION_LIFECYCLE: readonly Listed[] = [
       "search or inspect this transcript - /history [query] · /history --all <query> searches every session",
     acceptsArgs: true,
     source: "builtin",
+    match: matchTokens("/history", "/transcript", "/search", "/find"),
   },
   {
     name: "/export",
     summary: "export the current transcript - /export [file]",
     acceptsArgs: true,
     source: "builtin",
+    match: matchTokens("/export"),
   },
   {
     name: "/offload",
@@ -614,6 +622,7 @@ const SESSION_LIFECYCLE: readonly Listed[] = [
       "queue a task to run without a terminal (/cloud: in an E2B or Daytona sandbox); this version has no runner, so it stays queued — /offload <task> | /cloud <task> | confirm | list | review [id]",
     acceptsArgs: true,
     source: "builtin",
+    match: matchTokens("/offload", "/cloud"),
   },
 ];
 
@@ -621,6 +630,7 @@ const TEAM_AGENTS: Listed = {
   name: "/agents",
   summary: "agent/subagent roster, scopes, and delegation routes",
   source: "builtin",
+  match: matchTokens("/agents"),
 };
 
 const TEAM_SOCIETY: Listed = {
@@ -628,6 +638,7 @@ const TEAM_SOCIETY: Listed = {
   summary: "society/subagent capability surface and read-only team plans",
   acceptsArgs: true,
   source: "builtin",
+  match: matchTokens("/society"),
 };
 
 const TEAM_DELEGATE: Listed = {
@@ -649,6 +660,7 @@ const CONTEXT_COMMANDS: readonly Listed[] = [
     summary: "copy current chat context snapshot",
     acceptsArgs: true,
     source: "builtin",
+    match: matchTokens("/copy-context"),
   },
   {
     name: "/add",
@@ -713,18 +725,21 @@ const CONFIG_SAFETY: readonly Listed[] = [
     name: "/config",
     summary: "show effective non-secret chat config",
     source: "builtin",
+    match: matchTokens("/config"),
     acceptsArgs: true,
   },
   {
     name: "/settings",
     summary: "show effective settings (alias of /config)",
     source: "builtin",
+    match: matchTokens("/settings"),
     acceptsArgs: true,
   },
   {
     name: "/debug-config",
     summary: "structured config/debug settings snapshot",
     source: "builtin",
+    match: matchTokens("/debug-config"),
     acceptsArgs: true,
   },
   {
@@ -733,12 +748,15 @@ const CONFIG_SAFETY: readonly Listed[] = [
     summary: "choose the chat language — /language auto|en|es|fr|de|pt-BR|ja|zh-CN",
     source: "builtin",
     acceptsArgs: true,
+    match: matchTokens("/language", "/lang", "/locale"),
   },
   {
     name: "/permissions",
     aliases: ["/allowed-tools"],
     summary: "show sandbox, approval, and tool permission posture",
     source: "builtin",
+    match: (line) => ["/permissions", "/allowed-tools"].includes(slashToken(line))
+        && !/^\/permissions\s+(?:rules|revoke)(?:\s|$)/i.test(line.trim()),
   },
   {
     name: "/sandbox",

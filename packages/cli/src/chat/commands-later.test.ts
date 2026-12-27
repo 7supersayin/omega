@@ -47,6 +47,7 @@ const input = {
   sessionStore: {},
   sessionId: "test-session",
   sessionRecordId: "test-record",
+  memory: { filePath: "/tmp/commands-later-test-memory.json" },
 } as never;
 /** A list as the chat shows it. A function counts by being there. */
 const shown = (commands: unknown): unknown =>

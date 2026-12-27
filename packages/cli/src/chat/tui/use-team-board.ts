@@ -28,7 +28,7 @@ import {
 import type { TeamView } from "./team-draw.js";
 import type { TeamInRun } from "./run-state.js";
 import type { TeamEffect } from "./team-keys.js";
-import { goesOnAlone, type TeamBoardModel, type TeamCard, type TeamHelper } from "./team-rows.js";
+import type { TeamBoardModel, TeamCard, TeamHelper } from "./team-rows.js";
 import type { TuiApprovalRequest, TuiMessage, TuiStatus } from "./types.js";
 
 /** What `/team` says before a team exists. */
