@@ -204,7 +204,10 @@ describe("helpers at the same time in the full-screen chat", () => {
 
   it("asks a model on this computer for four answers at a time", async () => {
     const provider = new Counting(() => files(12));
-    const local = withLocalServerPatience(provider, { baseUrl: "http://127.0.0.1:11434/v1" });
+    const local = withLocalServerPatience(provider, {
+      model: MODEL,
+      baseUrl: "http://127.0.0.1:11434/v1",
+    });
     await (await screen(local)).say(ASK);
     expect([provider.helpers, provider.most]).toEqual([12, 4]);
   }, 120_000);
