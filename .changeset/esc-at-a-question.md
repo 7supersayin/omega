@@ -2,4 +2,4 @@
 "@omega/cli": patch
 ---
 
-Fixed: Esc at a question is always taken as No.
+Changed: after Esc at a question, the next question takes new keys only after a moment.

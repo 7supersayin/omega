@@ -246,19 +246,22 @@ describe("local git work at the level that edits without asking", () => {
 });
 
 describe("git stash after a yes for git commands", () => {
-  it.each(["default", "auto-edit"] as const)("runs at %s, but not where it puts back a file that asks by itself", async (level) => {
-    const answers = new SessionToolApprovals();
-    expect((await said("git stash", { level })).says).toBe("asks");
-    expect((await said("git stash", { level: "default", answers })).says).toBe("asks");
-    expect((await said("git stash", { level, answers })).says).toBe("runs");
-    put("package.json", "{}\n");
-    const again = await said("git stash", { level, answers });
-    expect(again.says).toBe("asks");
-    expect(again.card?.yes?.always).toContain("package.json is loaded by programs by itself");
-    git("stash");
-    for (const line of ["git stash pop", "git stash drop", "git stash clear"])
-      expect((await said(line, { level, answers })).says, line).not.toBe("runs");
-  });
+  it.each(["default", "auto-edit"] as const)(
+    "runs at %s, but not where it puts back a file that asks by itself",
+    async (level) => {
+      const answers = new SessionToolApprovals();
+      expect((await said("git stash", { level })).says).toBe("asks");
+      expect((await said("git stash", { level: "default", answers })).says).toBe("asks");
+      expect((await said("git stash", { level, answers })).says).toBe("runs");
+      put("package.json", "{}\n");
+      const again = await said("git stash", { level, answers });
+      expect(again.says).toBe("asks");
+      expect(again.card?.yes?.always).toContain("package.json is loaded by programs by itself");
+      git("stash");
+      for (const line of ["git stash pop", "git stash drop", "git stash clear"])
+        expect((await said(line, { level, answers })).says, line).not.toBe("runs");
+    },
+  );
 });
 
 describe("what is said of the level", () => {

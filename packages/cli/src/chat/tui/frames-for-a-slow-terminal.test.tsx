@@ -57,28 +57,47 @@ function open(rows = ROWS) {
   const terminal = new Terminal();
   let paint: Paint = () => true;
   let print: (text: string) => void = () => {};
-  const View = ({ says, printed = [] }: { readonly says: string; readonly printed?: readonly string[] }) => {
+  const View = ({
+    says,
+    printed = [],
+  }: {
+    readonly says: string;
+    readonly printed?: readonly string[];
+  }) => {
     ({ paintPending: paint, write: print } = useStdout());
     return (
       <>
-        {printed.length > 0 && <Static items={[...printed]}>{(line) => <Text key={line}>{line}</Text>}</Static>}
+        {printed.length > 0 && (
+          <Static items={[...printed]}>{(line) => <Text key={line}>{line}</Text>}</Static>
+        )}
         <Box height={rows} width={COLUMNS}>
           <Text>{says}</Text>
         </Box>
       </>
     );
   };
-  const app = render(<View says="state 0" />, { stdout: terminal as unknown as NodeJS.WriteStream, exitOnCtrlC: false, patchConsole: false });
+  const app = render(<View says="state 0" />, {
+    stdout: terminal as unknown as NodeJS.WriteStream,
+    exitOnCtrlC: false,
+    patchConsole: false,
+  });
   cleanups.push(() => {
     app.unmount();
     app.cleanup();
   });
-  const say = (says: string, printed?: readonly string[]) => app.rerender(<View says={says} {...(printed !== undefined ? { printed } : {})} />);
+  const say = (says: string, printed?: readonly string[]) =>
+    app.rerender(<View says={says} {...(printed !== undefined ? { printed } : {})} />);
   // Ink owns the screen from the second frame on, and none rests any more.
   say("state 1");
   vi.advanceTimersByTime(2_000);
   expect(terminal.take()).toContain("state 1");
-  return { terminal, app, say, paint: (now?: boolean | "soon") => paint(now), print: (text: string) => print(text) };
+  return {
+    terminal,
+    app,
+    say,
+    paint: (now?: boolean | "soon") => paint(now),
+    print: (text: string) => print(text),
+  };
 }
 const frames = (written: string): number => written.split(FRAME_START).length - 1;
 

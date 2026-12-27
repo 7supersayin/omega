@@ -1,6 +1,6 @@
 ---
-"@omega/core": patch
 "@omega/cli": patch
+"@omega/core": patch
 ---
 
-Changed: the card of a line with git commands names each file of the line that needs a yes of its own.
+Changed: the card of a line with git commands says why a file of the line needs a yes of its own.

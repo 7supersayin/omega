@@ -9,6 +9,11 @@ import { isNewerRelease } from "../../cli-version.js";
  * lines of the next release: no comments inside.
  */
 export const WHATS_NEW: Readonly<Record<string, readonly string[]>> = {
+  "1.15.4": [
+    "Edits without asking: git commits run too",
+    "Omega asks before scripts named deploy",
+    "/scroll-speed sets how far the chat scrolls",
+  ],
   "1.15.3": [
     "Long thinking is shown as thinking",
     "Planning and other steps of Omega have a name",

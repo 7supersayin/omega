@@ -370,6 +370,7 @@ The full-screen terminal (`omega chat` in a terminal, or `omega chat --tui`) han
 | `/steps` |  | see all steps of this chat and what they printed | TUI only |
 | `/focus` |  | keep the latest answer, failures, and edited files in view — `/focus on\|off\|status` | TUI only |
 | `/message-box` |  | keep the message box at the bottom while the chat scrolls, or let the terminal scroll — `on\|off` | TUI only |
+| `/scroll-speed` |  | how far the chat moves for a step of the wheel — 1 to 10 rows | TUI only |
 | `/editor` |  | choose where your code opens when you click on a file | TUI only |
 | `/resume` |  | pick up a past conversation | same name |
 | `/continue` |  | resume cancelled work, or pick a past conversation | alias |

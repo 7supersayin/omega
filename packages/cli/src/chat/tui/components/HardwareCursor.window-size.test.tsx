@@ -50,7 +50,11 @@ it("goes with the message box to its place in the new window", async () => {
       return true;
     },
   });
-  const app = render(<Page columns={120} rows={30} />, { stdout: stdout as unknown as NodeJS.WriteStream, exitOnCtrlC: false, patchConsole: false });
+  const app = render(<Page columns={120} rows={30} />, {
+    stdout: stdout as unknown as NodeJS.WriteStream,
+    exitOnCtrlC: false,
+    patchConsole: false,
+  });
   cleanups.push(() => {
     app.unmount();
     app.cleanup();
@@ -58,11 +62,16 @@ it("goes with the message box to its place in the new window", async () => {
   });
   const place = () => [terminal.buffer.active.cursorX, terminal.buffer.active.cursorY];
   await vi.waitFor(() => expect(place()).toEqual([13, 28]));
-  for (const [columns, rows] of [[80, 24], [130, 34]] as const) {
+  for (const [columns, rows] of [
+    [80, 24],
+    [130, 34],
+  ] as const) {
     terminal.resize(columns, rows);
     Object.assign(stdout, { columns, rows });
     stdout.emit("resize");
     app.rerender(<Page columns={columns} rows={rows} />);
-    await vi.waitFor(() => expect(place(), `${columns} columns`).toEqual([columns >= 100 ? 13 : 4, rows - 2]));
+    await vi.waitFor(() =>
+      expect(place(), `${columns} columns`).toEqual([columns >= 100 ? 13 : 4, rows - 2]),
+    );
   }
 });
