@@ -58,6 +58,9 @@ const TIMER_ALLOWLIST: readonly string[] = [
   // Non-animation: reports of the wheel that come within one picture go with the next one (PICTURE_MS).
   // Also with motion off, or the last movement of the fingers would be missing.
   "wheel-step.ts",
+  // Non-animation: a change of the list beside the chat that came while the wheel turned is shown once it rests (WHEEL_RESTS_MS). Also
+  // with motion off, or it would go on saying what is no longer true.
+  "right-side.ts",
   // Non-animation: the offline slash-command bridge's time-out and "still running" notice
   // (TUI-BRIDGE-003) — a deadline on a boot that can hang, which must fire with motion off.
   "backend-bridge.ts",

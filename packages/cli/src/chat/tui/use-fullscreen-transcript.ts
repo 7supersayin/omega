@@ -6,7 +6,8 @@ import { forTerminal } from "./answer-files.js";
 import { drawWholeStarOnly } from "./components/StartStar.js";
 import { drawnRows, linkAt, withoutMargin } from "./drawn-text.js";
 import { behindThing, firstWholeRow, seenRow, type SeenRow } from "./above-card.js";
-import { marginOf, namesHang } from "./page.js";
+import { barColumn, marginOf, namesHang } from "./page.js";
+import { RightSide, type RightSideInput } from "./right-side.js";
 import { ChatRows, type PaintedBar } from "./chat-rows.js";
 import { ChatScroll, RUNNING_ANSWER, type DrawnItem } from "./fullscreen-scroll.js";
 import { YOGA_EDGE_TOP } from "./live-region-cap.js";
@@ -55,6 +56,8 @@ export interface FullscreenTranscriptInput {
   readonly open?: (address: string) => boolean;
   /** Whether a click opens something at this moment. */
   readonly opensNow?: () => boolean;
+  /** What is listed beside the chat where the window has room for it. */
+  readonly rightSide?: RightSideInput;
 }
 
 export interface FullscreenTranscript {
@@ -134,7 +137,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
   const findRef = useRef<ChatFind | undefined>(undefined);
   const [, draw] = useReducer((frame: number) => frame + 1, 0);
   const drawAsked = useRef(false);
-  const hooked = useRef<{ readonly remove: () => void } | undefined>(undefined);
+  const hooked = useRef<{ readonly remove: () => void; readonly repaint: () => void } | undefined>(undefined);
   const chain = useRef(0);
   const wasLaidOutAnew = useRef(false);
 
@@ -344,8 +347,9 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
       const place = isHeard || !hasBarColumn(width) ? undefined : scroll.placeInAll();
       const thumb = place === undefined ? undefined : thumbOf(place, high);
       if (thumb !== undefined) {
-        paintedBar.current = { column: width - 1, top: from, rows: high, ...thumb };
-        for (let row = 0; row < high; row += 1) lines[from + row] = withBar(lines[from + row]!, width, colours, row >= thumb.from && row < thumb.to);
+        const column = barColumn(width);
+        paintedBar.current = { column, top: from, rows: high, ...thumb };
+        for (let row = 0; row < high; row += 1) lines[from + row] = withBar(lines[from + row]!, column + 1, colours, row >= thumb.from && row < thumb.to);
       }
       lines[newerAt] = drawNewer({ ...newer, rows: newer.rows + leftOut.current, ways, columns: width, theme: colours, isRead: isHeard });
     }
@@ -379,6 +383,12 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
   const { paintPending } = useStdout();
   const painter = useRef<ReturnType<typeof createKeyPainter> | undefined>(undefined);
   const wheelRef = useRef<WheelRows | undefined>(undefined);
+  const sideRef = useRef<RightSide | undefined>(undefined);
+  // Also while a page stands in the place of the chat, so the root is asked that the chat was hooked to.
+  const side = (sideRef.current ??= new RightSide(() => hooked.current?.repaint()));
+  const { rightSide } = input;
+  // It is in the picture that this drawing makes: see above.
+  useInsertionEffect(() => { side.take(enabled ? rightSide : undefined); });
   const wheel = (wheelRef.current ??= new WheelRows((moved) => {
     scroll.scrollBy(moved);
     drawSoon();
@@ -487,8 +497,9 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     if (hooked.current === undefined && root !== undefined && layout !== undefined) {
       const placed = (): void => placeRef.current(layout);
       root.onComputeLayout = placed;
-      root.onRows = (output) => withRows(selection.paint(output));
-      hooked.current = { remove: () => { selection.end(); endLanding(); delete root.onRows; if (root.onComputeLayout === placed) root.onComputeLayout = layout; } };
+      // The right side comes last: nothing is painted over it, and no row of the chat is measured with it.
+      root.onRows = (output) => side.paint(withRows(selection.paint(output)), outside.current);
+      hooked.current = { repaint: () => root.onRender?.(), remove: () => { selection.end(); endLanding(); delete root.onRows; if (root.onComputeLayout === placed) root.onComputeLayout = layout; } };
       draw(); // the frame before this one was not measured
       return;
     }
@@ -502,6 +513,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
   });
   useLayoutEffect(() => () => {
     wheelRef.current?.forget();
+    side.stop();
     painter.current?.stop();
     painter.current = undefined;
     hooked.current?.remove();
@@ -516,7 +528,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     contentRef,
     atEnd: () => scroll.atEnd,
     scrollBy: (rows) => { scroll.scrollBy(rows); drawSoon(); },
-    wheelBy: (rows) => { wheel.add(rows); },
+    wheelBy: (rows) => { side.wheelCame(); wheel.add(rows); },
     page: (direction) => {
       wheel.settle();
       // The own message and the empty row below it, at the newest line also the rows that the name of Omega took; and the empty row above the newer lines.
@@ -526,7 +538,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
       drawSoon();
     },
     toOwnMessage: goToOwnMessage,
-    clicked: (event) => { wheel.give(); const isOurs = rows.mouse(event); if (isOurs) selection.clear(); return isOurs; },
+    clicked: (event) => { wheel.give(); const isOurs = side.mouse(event, outside.current.opensNow?.() !== false) || rows.mouse(event); if (isOurs) selection.clear(); return isOurs; },
     toLatest: () => { wheel.settle(); scroll.toEnd(); drawSoon(); },
     drawn: (id = RUNNING_ANSWER) => { const box = boxOf(id); return box === undefined ? undefined : withoutMargin(forTerminal(drawNode(box)), marginOf(outside.current.columns)); },
     find,
