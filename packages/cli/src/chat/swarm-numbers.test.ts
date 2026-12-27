@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { agentsNamedIn } from "./agents-wished.js";
 import { agentsWished } from "./approval-orchestration.js";
-import { numbersOf, swarmForModel, swarmTold, whyFewer, type SwarmNumbers } from "./swarm-numbers.js";
+import {
+  numbersOf,
+  swarmForModel,
+  swarmTold,
+  whyFewer,
+  type SwarmNumbers,
+} from "./swarm-numbers.js";
 import { trueLine } from "./swarm-of-chat.js";
 import { recordedTeam, cleaned, type RecordedTeam } from "./tui/team-recorded.test-helper.js";
 import { SwarmOfChat } from "./swarm-of-chat.js";
@@ -14,7 +20,11 @@ describe("how many agents a person asks for", () => {
     ["use 200 agents to build this fast", 200, "200"],
     ["please launch 1,000 sub-agents, one for each file", 1_000, "1,000"],
     ["use 2k agents for this", 2_000, "2k"],
-    ["use multi-society architecture to span this out to thousands of agents", 2_000, "thousands of"],
+    [
+      "use multi-society architecture to span this out to thousands of agents",
+      2_000,
+      "thousands of",
+    ],
     ["spin up a hundred agents and compare them", 100, "a hundred"],
     ["Let two hundred agents work on it", 200, "two hundred"],
     ["use a swarm of 40 for this", 40, "40"],
@@ -78,15 +88,41 @@ describe("what is said of the agents", () => {
       "200 agents worked on this, at most 32 at the same time: all done.",
     ],
     [
-      { agents: 36, atWork: 4, tasks: 200, mostAtOnce: 4, done: 32, noResult: 0, notBegun: 0, toCome: 164 },
+      {
+        agents: 36,
+        atWork: 4,
+        tasks: 200,
+        mostAtOnce: 4,
+        done: 32,
+        noResult: 0,
+        notBegun: 0,
+        toCome: 164,
+      },
       "36 agents have begun, at most 4 at the same time: 4 work now, 32 done, 164 tasks not begun yet.",
     ],
     [
-      { wished: undefined, agents: 5, atWork: 5, tasks: 5, mostAtOnce: 5, done: 0, noResult: 0, notBegun: 0 },
+      {
+        wished: undefined,
+        agents: 5,
+        atWork: 5,
+        tasks: 5,
+        mostAtOnce: 5,
+        done: 0,
+        noResult: 0,
+        notBegun: 0,
+      },
       "5 agents have begun, all at the same time: 5 work now.",
     ],
     [
-      { agents: 40, tasks: 200, mostAtOnce: 32, done: 8, noResult: 32, notBegun: 160, isStopped: true },
+      {
+        agents: 40,
+        tasks: 200,
+        mostAtOnce: 32,
+        done: 8,
+        noResult: 32,
+        notBegun: 160,
+        isStopped: true,
+      },
       "40 agents worked on this, at most 32 at the same time: 8 done, 32 gave no result, 160 tasks not begun. You asked for 200 agents: you stopped it before the others began.",
     ],
     [{ agents: 0, tasks: 0, done: 0, noResult: 0, notBegun: 0 }, "No agent has worked on this."],
@@ -96,14 +132,29 @@ describe("what is said of the agents", () => {
 
   it("gives the model the numbers it may say, and none of a limit", () => {
     const told = swarmForModel({ ...NUMBERS, usd: 1.204, tokens: 90_000 });
-    expect(told).toMatchObject({ askedFor: 200, worked: 4, atWorkNow: 0, mostAtTheSameTime: 1, tasks: 5, done: 3, noResult: 1, notBegun: 1 });
-    expect(told["tellThePerson"]).toMatch(/^4 agents worked on this.*It has cost about \$1\.20 up to now\.$/u);
+    expect(told).toMatchObject({
+      askedFor: 200,
+      worked: 4,
+      atWorkNow: 0,
+      mostAtTheSameTime: 1,
+      tasks: 5,
+      done: 3,
+      noResult: 1,
+      notBegun: 1,
+    });
+    expect(told["tellThePerson"]).toMatch(
+      /^4 agents worked on this.*It has cost about \$1\.20 up to now\.$/u,
+    );
     expect(JSON.stringify(told)).not.toMatch(/society|lane|elastic|orchestrat/iu);
-    expect(JSON.stringify(swarmForModel({ ...NUMBERS, planPays: true }))).toContain("Your plan pays for it.");
+    expect(JSON.stringify(swarmForModel({ ...NUMBERS, planPays: true }))).toContain(
+      "Your plan pays for it.",
+    );
   });
 
   it("counts of a plan only the tasks for agents", () => {
-    expect(whyFewer({ ...NUMBERS, tasks: 4, isPlan: true })).toBe("You asked for 200 agents: the plan has work for 4");
+    expect(whyFewer({ ...NUMBERS, tasks: 4, isPlan: true })).toBe(
+      "You asked for 200 agents: the plan has work for 4",
+    );
   });
 
   it("says nothing of a wish that came true, or that is on its way", () => {
@@ -119,7 +170,9 @@ describe("the line under an answer", () => {
     "I launched 200 agents and all of them finished.",
     "A swarm of 200 completed the page.",
   ])("stands under: %s", (answer) => {
-    expect(trueLine(answer, NUMBERS)).toMatch(/^What really ran: 4 agents worked on this, one after the other/u);
+    expect(trueLine(answer, NUMBERS)).toMatch(
+      /^What really ran: 4 agents worked on this, one after the other/u,
+    );
   });
 
   it.each([

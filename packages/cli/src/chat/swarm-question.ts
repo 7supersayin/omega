@@ -52,19 +52,23 @@ export function agentsOfCall(
   const name = builtInToolCallName(request as ToolApprovalRequest);
   const args = request.arguments;
   if (name === "delegate_to_society") {
-    const agents = Math.max(partGoals(args).length, length(ownField(args, "children")), length(ownField(args, "roles")));
-    return agents === 0
-      ? undefined
-      : { agents, isMost: false, atOnce: widthFor(agents) };
+    const agents = Math.max(
+      partGoals(args).length,
+      length(ownField(args, "children")),
+      length(ownField(args, "roles")),
+    );
+    return agents === 0 ? undefined : { agents, isMost: false, atOnce: widthFor(agents) };
   }
   if (name === "start_background_task") return { agents: 1, isMost: false, atOnce: undefined };
-  const isTeam = name !== undefined && TEAM_ON_A_PLAN.has(name) &&
-    (name === "run_task_tree_elastic" || ownField(args, "route") === "elastic");
-  if (!isTeam) return undefined;
+  if (name === undefined || !TEAM_ON_A_PLAN.has(name)) return undefined;
   const agents = count(ownField(args, "maxMembers"));
   return agents === 0
     ? undefined
-    : { agents, isMost: true, atOnce: Math.min(agents, modelElasticConcurrency(ownField(args, "maxConcurrent"))) };
+    : {
+        agents,
+        isMost: true,
+        atOnce: Math.min(agents, modelElasticConcurrency(ownField(args, "maxConcurrent"))),
+      };
 }
 
 /**
@@ -72,8 +76,16 @@ export function agentsOfCall(
  * has about 21,000 tokens (56 kB with its 33 tools, played on 27 Dec 2026). A small task is taken as 3 requests, one with
  * files to write and commands to run as 15; what was sent before is taken from the cache.
  */
-const SMALL_TASK: TurnUsageTokens = { inputTokens: 63_000, cacheReadInputTokens: 42_000, outputTokens: 1_500 };
-const LARGE_TASK: TurnUsageTokens = { inputTokens: 480_000, cacheReadInputTokens: 440_000, outputTokens: 10_000 };
+const SMALL_TASK: TurnUsageTokens = {
+  inputTokens: 63_000,
+  cacheReadInputTokens: 42_000,
+  outputTokens: 1_500,
+};
+const LARGE_TASK: TurnUsageTokens = {
+  inputTokens: 480_000,
+  cacheReadInputTokens: 440_000,
+  outputTokens: 10_000,
+};
 
 /** To the first figure, the second only as a half: a guess must not look like a measurement. */
 function roughly(value: number): number {
@@ -95,7 +107,8 @@ function tokenWords(tokens: number): string {
 
 const between = (low: string, high: string): string => (low === high ? low : `${low} to ${high}`);
 
-const inAll = ({ inputTokens = 0, outputTokens = 0 }: TurnUsageTokens): number => inputTokens + outputTokens;
+const inAll = ({ inputTokens = 0, outputTokens = 0 }: TurnUsageTokens): number =>
+  inputTokens + outputTokens;
 
 /** The same with the limit of money, where one is set: it ends the work before more is spent. */
 export function costReason(
@@ -147,7 +160,9 @@ export interface SwarmQuestion {
 /** For a run that nobody can answer: one line on its error channel, because its bill can be a large one. */
 export function manyStart({ yes }: SwarmQuestion, price: SwarmPrice | undefined): string {
   const limit = price?.limitUsd?.();
-  const what = (yes.title ?? "").replace(/^start (.*) for this/u, "$1").replace(/^split this up for agents/u, "agents");
+  const what = (yes.title ?? "")
+    .replace(/^start (.*) for this/u, "$1")
+    .replace(/^split this up for agents/u, "agents");
   return `omega chat: starts ${what}. ${limit === undefined ? "No limit of money is set, --max-budget-usd sets one." : `All stop at the limit of ${money(limit)}.`}\n`;
 }
 

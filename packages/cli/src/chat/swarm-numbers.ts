@@ -88,22 +88,30 @@ export function numbersOf(board: TeamBoardModel): SwarmNumbers {
 }
 
 /** `at most 32 at the same time`; nothing of a single one. */
-export function paceWords({ agents, mostAtOnce }: Pick<SwarmNumbers, "agents" | "mostAtOnce">): string | undefined {
+export function paceWords({
+  agents,
+  mostAtOnce,
+}: Pick<SwarmNumbers, "agents" | "mostAtOnce">): string | undefined {
   if (agents < 2) return undefined;
   if (mostAtOnce >= agents) return "all at the same time";
-  return mostAtOnce < 2 ? "one after the other" : `at most ${plainNumber(mostAtOnce)} at the same time`;
+  return mostAtOnce < 2
+    ? "one after the other"
+    : `at most ${plainNumber(mostAtOnce)} at the same time`;
 }
 
 /** What really ran, in words that a person may read as they are. */
 export function swarmSentence(numbers: SwarmNumbers): string {
-  const { agents, atWork, tasks, done, couldNot, noResult, waitingForYou, toCome, notBegun } = numbers;
+  const { agents, atWork, tasks, done, couldNot, noResult, waitingForYou, toCome, notBegun } =
+    numbers;
   if (agents === 0) return "No agent has worked on this.";
   const open = atWork + waitingForYou + toCome > 0;
   const parts = [
     ...(atWork === 0 ? [] : [`${plainNumber(atWork)} ${atWork === 1 ? "works" : "work"} now`]),
     ...(waitingForYou === 0
       ? []
-      : [`${plainNumber(waitingForYou)} ${waitingForYou === 1 ? "waits" : "wait"} for your answer`]),
+      : [
+          `${plainNumber(waitingForYou)} ${waitingForYou === 1 ? "waits" : "wait"} for your answer`,
+        ]),
     ...(done === 0
       ? []
       : [!open && done === tasks && done > 1 ? "all done" : `${plainNumber(done)} done`]),
@@ -118,10 +126,18 @@ export function swarmSentence(numbers: SwarmNumbers): string {
 }
 
 /** `200 agents`, `hundreds of agents`, as the person said it. */
-export const wishWords = ({ words }: AgentsWished): string => `${words} ${words === "1" ? AGENT : `${AGENT}s`}`;
+export const wishWords = ({ words }: AgentsWished): string =>
+  `${words} ${words === "1" ? AGENT : `${AGENT}s`}`;
 
 /** Why fewer agents work than the person asked for; undefined when nobody named a number, or as many came. */
-export function whyFewer({ wished, agents, tasks, toCome, isStopped, isPlan }: SwarmNumbers): string | undefined {
+export function whyFewer({
+  wished,
+  agents,
+  tasks,
+  toCome,
+  isStopped,
+  isPlan,
+}: SwarmNumbers): string | undefined {
   if (wished === undefined || agents >= wished.count) return undefined;
   const asked = `You asked for ${wishWords(wished)}`;
   if (tasks >= wished.count) {
@@ -151,8 +167,19 @@ export function swarmTold(numbers: SwarmNumbers): string {
 
 /** What the result of a tool says to the model about the agents of this message. */
 export function swarmForModel(numbers: SwarmNumbers): JsonObject {
-  const { wished, agents, atWork, mostAtOnce, tasks, done, noResult, couldNot, toCome, notBegun, waitingForYou } =
-    numbers;
+  const {
+    wished,
+    agents,
+    atWork,
+    mostAtOnce,
+    tasks,
+    done,
+    noResult,
+    couldNot,
+    toCome,
+    notBegun,
+    waitingForYou,
+  } = numbers;
   const cost = costWords(numbers);
   return {
     tellThePerson: `${swarmTold(numbers)}${cost === undefined ? "" : ` ${cost}`}`,

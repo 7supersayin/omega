@@ -2911,6 +2911,7 @@ export function teamInRun(
     ended: endedWords(board.counts()),
     fewer: fewerWords(board),
     inHand: board.inHand,
+    hasPlan: board.hasPlan,
     needYou: asking.length,
     asker: asking.length === 1 ? asking[0]?.name : undefined,
     asksFirst: openOfMessage > 0,

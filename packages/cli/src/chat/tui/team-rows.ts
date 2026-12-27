@@ -496,8 +496,10 @@ export class TeamBoardModel {
       this.ways.push(event);
       if (event.atOnce !== undefined) this.atOnce = event.atOnce;
       if (event.node !== undefined && event.way !== undefined) this.planned.set(event.way, event.node);
-      const plan = event.planned === true ? this.plans.get(PLAN_RUN) : undefined;
-      plan?.begun.add(`${A_TEAM}${plan.begun.size}`);
+      const plan = this.plans.get(PLAN_RUN);
+      if (event.planned === true) plan?.begun.add(`${A_TEAM}${plan.begun.size}`);
+      // Another team begins and nothing of the plan has: Omega has laid it aside, and nobody will come for its tasks.
+      else if (event.lane === undefined && plan?.begun.size === 0) this.plans.delete(PLAN_RUN);
       return;
     }
     if (event.kind === "forming-over") {

@@ -23,7 +23,11 @@ afterEach(() => {
 });
 
 let calls = 0;
-function request(toolName: string, args: object, source = "@omega/cli/chat/task-tree-run-tool"): ToolApprovalRequest {
+function request(
+  toolName: string,
+  args: object,
+  source = "@omega/cli/chat/task-tree-run-tool",
+): ToolApprovalRequest {
   calls += 1;
   return {
     id: `a${calls}`,
@@ -31,20 +35,36 @@ function request(toolName: string, args: object, source = "@omega/cli/chat/task-
     callId: `c${calls}`,
     arguments: args as ToolApprovalRequest["arguments"],
     reason: "t",
-    annotations: withBuiltInToolIdentity(toolName, { readOnly: false, destructive: false, openWorld: false, risk: "high", provenance: { kind: "local", source } }),
+    annotations: withBuiltInToolIdentity(toolName, {
+      readOnly: false,
+      destructive: false,
+      openWorld: false,
+      risk: "high",
+      provenance: { kind: "local", source },
+    }),
   };
 }
 const teamOf = (parts: number): ToolApprovalRequest =>
   request(
     "delegate_to_society",
-    { children: Array.from({ length: parts }, (_, index) => ({ id: `p${index}`, goal: `Look at page ${index}` })) },
+    {
+      children: Array.from({ length: parts }, (_, index) => ({
+        id: `p${index}`,
+        goal: `Look at page ${index}`,
+      })),
+    },
     DELEGATE_SOCIETY_TOOL_PROVENANCE_SOURCE,
   );
 
-const opus = new SwarmOfChat({ costOf: (usage) => priceChatTurn({ providerId: "anthropic:claude-opus-5-6", usage }) }).price!;
+const opus = new SwarmOfChat({
+  costOf: (usage) => priceChatTurn({ providerId: "anthropic:claude-opus-5-6", usage }),
+}).price!;
 
 /** The gate of a chat whose person asked for agents, or did not. */
-function chat(mode: ChatPermissionMode, { asked = true, trusted = true, yes = true, io = {} as Partial<ChatCommandIo> } = {}) {
+function chat(
+  mode: ChatPermissionMode,
+  { asked = true, trusted = true, yes = true, io = {} as Partial<ChatCommandIo> } = {},
+) {
   const cards: ChatConfirmRequest[] = [];
   const swarm = new SwarmOfChat(opus);
   swarm.messageBegan("use 200 agents for this");
@@ -85,7 +105,9 @@ describe("before many agents start", () => {
         because: expect.stringMatching(/^200 agents may cost about \$\d+ to \$\d+$/u) as string,
       });
       expect(cards[0]!.grants).toEqual([]);
-      expect(JSON.stringify(cards[0]!.yes)).not.toMatch(/society|lane|elastic|orchestrat|task tree/iu);
+      expect(JSON.stringify(cards[0]!.yes)).not.toMatch(
+        /society|lane|elastic|orchestrat|task tree/iu,
+      );
     },
   );
 
@@ -105,7 +127,9 @@ describe("before many agents start", () => {
   it("many are asked about once, not by two cards", async () => {
     const { gate, cards } = chat("default", { asked: false, trusted: false });
     await gate(teamOf(40));
-    expect(cards.map(({ yes }) => yes?.title)).toEqual(["start 40 agents for this, 32 at the same time"]);
+    expect(cards.map(({ yes }) => yes?.title)).toEqual([
+      "start 40 agents for this, 32 at the same time",
+    ]);
   });
 
   it("a no starts nobody, and says so to the model", async () => {
@@ -121,7 +145,9 @@ describe("before many agents start", () => {
     await gate(teamOf(3));
     expect(cards).toHaveLength(0);
     await gate(teamOf(3));
-    expect(cards.map(({ yes }) => yes?.title)).toEqual(["start 3 more agents for this, all at the same time"]);
+    expect(cards.map(({ yes }) => yes?.title)).toEqual([
+      "start 3 more agents for this, all at the same time",
+    ]);
     swarm.messageBegan("and the tests");
     await gate(teamOf(3));
     expect(cards).toHaveLength(1);
@@ -148,17 +174,33 @@ describe("before many agents start", () => {
   it("agents in the background count one by one", async () => {
     const { gate, cards } = chat("full-access");
     for (let index = 0; index <= FEW_AGENTS; index += 1)
-      await gate(request("start_background_task", { agent: "researcher", task: `look ${index}` }, "@omega/cli/chat/background-task-tool"));
+      await gate(
+        request(
+          "start_background_task",
+          { agent: "researcher", task: `look ${index}` },
+          "@omega/cli/chat/background-task-tool",
+        ),
+      );
     expect(cards.map(({ yes }) => yes?.title)).toEqual(["start one more agent for this"]);
   });
 
   it("of a plan it says the most that can start", () => {
     const width = (parts: number): number => parts;
-    expect(agentsOfCall(request("run_task_tree", { task: "x", route: "elastic", maxMembers: 200 }), width)).toEqual({ agents: 200, isMost: true, atOnce: 3 });
+    expect(
+      agentsOfCall(
+        request("run_task_tree", { task: "x", route: "elastic", maxMembers: 200 }),
+        width,
+      ),
+    ).toEqual({ agents: 200, isMost: true, atOnce: 3 });
     expect(agentsOfCall(request("run_task_tree", { task: "x" }), width)).toBeUndefined();
     expect(agentsOfCall(request("file_read", { path: "x" }), width)).toBeUndefined();
     // A tool of somebody else with the same name is none of Omega's.
-    expect(agentsOfCall({ toolName: "delegate_to_society", arguments: { children: [{ goal: "x" }] } } as never, width)).toBeUndefined();
+    expect(
+      agentsOfCall(
+        { toolName: "delegate_to_society", arguments: { children: [{ goal: "x" }] } } as never,
+        width,
+      ),
+    ).toBeUndefined();
   });
 
   it("a plan is asked about once, with its limit called a limit", async () => {
@@ -169,18 +211,24 @@ describe("before many agents start", () => {
     expect(cards.map(({ yes }) => yes)).toMatchObject([
       {
         title: "split this up for agents, 200 at most, 3 at the same time",
-        because: expect.stringMatching(/^how many start is only known once it is split, and 200 agents may cost about \$/u) as string,
+        because: expect.stringMatching(
+          /^how many start is only known once it is split, and 200 agents may cost about \$/u,
+        ) as string,
       },
     ]);
   });
 
   it("where nobody can answer all goes on as before", async () => {
     const lines: string[] = [];
-    const { gate, cards } = chat("full-access", { io: { oneShot: true, stderr: { write: (text: string) => lines.push(text) } as never } });
+    const { gate, cards } = chat("full-access", {
+      io: { oneShot: true, stderr: { write: (text: string) => lines.push(text) } as never },
+    });
     expect((await gate(teamOf(200))).approved).toBe(true);
     expect((await gate(teamOf(20))).approved).toBe(true);
     expect(cards).toEqual([]);
-    expect(lines).toEqual(["omega chat: starts 200 agents, 32 at the same time. No limit of money is set, --max-budget-usd sets one.\n"]);
+    expect(lines).toEqual([
+      "omega chat: starts 200 agents, 32 at the same time. No limit of money is set, --max-budget-usd sets one.\n",
+    ]);
   });
 
   it("the level that only plans starts nobody", async () => {
@@ -190,26 +238,38 @@ describe("before many agents start", () => {
   });
 
   it("opens on the yes, and on the no when another computer asks", () => {
-    const card = { risk: "high", factor: "orchestration", kind: "orchestration", yes: { enterStarts: true }, fromLocalGate: true } as never;
+    const card = {
+      risk: "high",
+      factor: "orchestration",
+      kind: "orchestration",
+      yes: { enterStarts: true },
+      fromLocalGate: true,
+    } as never;
     expect(approvalEnterDefault(card)).toBe("once");
-    expect(approvalEnterDefault({ ...(card as object), fromLocalGate: false } as never)).toBe("deny");
-    expect(approvalEnterDefault({ ...(card as object), hasHiddenControlCharacters: true } as never)).toBe("deny");
+    expect(approvalEnterDefault({ ...(card as object), fromLocalGate: false } as never)).toBe(
+      "deny",
+    );
+    expect(
+      approvalEnterDefault({ ...(card as object), hasHiddenControlCharacters: true } as never),
+    ).toBe("deny");
     expect(approvalEnterDefault({ ...(card as object), yes: {} } as never)).toBe("deny");
   });
 });
 
 describe("about what it costs", () => {
   it("names money only where a price is known", () => {
-    expect(costReason(200, { costOf: () => ({ unpricedReason: CHAT_PLAN_BILLED_REASON }) }, undefined)).toBe(
-      "200 agents may use about 15 million to 100 million tokens of your plan",
-    );
+    expect(
+      costReason(200, { costOf: () => ({ unpricedReason: CHAT_PLAN_BILLED_REASON }) }, undefined),
+    ).toBe("200 agents may use about 15 million to 100 million tokens of your plan");
     expect(costReason(200, undefined, undefined)).toBe(
       "200 agents may use about 15 million to 100 million tokens, and Omega does not know what they cost",
     );
   });
 
   it("names the limit that the person has set", () => {
-    expect(costReason(100, { ...opus, limitUsd: () => 50 }, { tokens: 50_000, usd: 0.1 })).toMatch(/\. All stop at your limit of \$50\.00$/u);
+    expect(costReason(100, { ...opus, limitUsd: () => 50 }, { tokens: 50_000, usd: 0.1 })).toMatch(
+      /\. All stop at your limit of \$50\.00$/u,
+    );
   });
 
   it("goes by what agents of this chat really used", () => {

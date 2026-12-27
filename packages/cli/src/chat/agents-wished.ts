@@ -30,7 +30,10 @@ const KIND = String.raw`(?:(?:of|your|independent|parallel|separate|different|mo
 /** What a person does with agents that they ask for, before the number. */
 const ASKS =
   /\b(?:use|using|launch|spawn|start|run|send|get|take|give|want|need|let|have|with|spin\s+up|fan\s+out|spread|split|span|bring\s+in|put|make|form|create|build)\b/iu;
-const COUNTED = new RegExp(String.raw`(?<![\p{L}\p{N}.,$])(${NUMBER})\s+${KIND}(\p{L}[\p{L}-]*)`, "giu");
+const COUNTED = new RegExp(
+  String.raw`(?<![\p{L}\p{N}.,$])(${NUMBER})\s+${KIND}(\p{L}[\p{L}-]*)`,
+  "giu",
+);
 const TEAM_OF = new RegExp(
   String.raw`\b(?:teams?|swarms?|soci\w*t\w*|groups?|crews?|fleets?)\s+of\s+(${NUMBER})(?![\p{L}\p{N}])`,
   "iu",
@@ -66,7 +69,10 @@ function countIn(words: string): number | undefined {
             : 0;
   if (second !== undefined) return small(first) * (LARGE.get(second) ?? 0) || undefined;
   // "Hundreds of agents" are two hundred at least.
-  return LARGE.get(first) ?? ((LARGE.get(first.replace(/s$/u, "")) ?? 0) * 2 || small(first) || undefined);
+  return (
+    LARGE.get(first) ??
+    ((LARGE.get(first.replace(/s$/u, "")) ?? 0) * 2 || small(first) || undefined)
+  );
 }
 
 /** One letter too many, too few, wrong or changed with the next one: "aghents", "agnets". */
@@ -92,7 +98,10 @@ const isAgent = (word: string): boolean => {
 
 /** How the person said it, for a sentence that says it back: `200`, `hundreds of`. */
 const wordsOf = (said: string): string => {
-  const plain = said.trim().toLowerCase().replace(/(\d)s$/u, "$1");
+  const plain = said
+    .trim()
+    .toLowerCase()
+    .replace(/(\d)s$/u, "$1");
   return /^(?:dozen|hundred|thousand)s$/u.test(plain) ? `${plain} of` : plain;
 };
 

@@ -3,7 +3,13 @@
  * same reports as the board on the screen and counts them with the same rows (`tui/team-boards.ts`), without the texts: a
  * chat in lines has no board, and the board of the screen is not there yet when a tool answers.
  */
-import type { JsonValue, OmegaRuntime, RunOutput, SocietyTreeStreamEvent, ToolDefinition } from "@omega/core";
+import type {
+  JsonValue,
+  OmegaRuntime,
+  RunOutput,
+  SocietyTreeStreamEvent,
+  ToolDefinition,
+} from "@omega/core";
 import type { SocietyBoardEvent } from "@omega/studio-protocol";
 import { ownField } from "../own-fields.js";
 import { currentHelper, type TeamWatchEvent } from "../society/member-watch.js";
@@ -26,7 +32,8 @@ const STARTS: ReadonlySet<string> = new Set([
 const TASK_CHARS = 400;
 
 /** Whether the text says all of its work was done is decided from it, so that sentence is kept, and nothing else of it. */
-const shorter = (text: string): string => couldNotDo(text) ?? firstSentence(text).slice(0, TASK_CHARS);
+const shorter = (text: string): string =>
+  couldNotDo(text) ?? firstSentence(text).slice(0, TASK_CHARS);
 
 /** The report without its long texts; undefined when it changes no number. */
 function lean(event: TeamWatchEvent): TeamWatchEvent | undefined {
@@ -79,7 +86,9 @@ export class SwarmOfChat {
   }
 
   /** `handlers`, of which this hears what they are told of agents. */
-  hears<Handlers extends Pick<TuiEventHandlers, "onSocietyBoardEvent" | "onTeamWatch">>(handlers: Handlers): Handlers {
+  hears<Handlers extends Pick<TuiEventHandlers, "onSocietyBoardEvent" | "onTeamWatch">>(
+    handlers: Handlers,
+  ): Handlers {
     return {
       ...handlers,
       onSocietyBoardEvent: (event: SocietyBoardEvent) => {
@@ -178,11 +187,14 @@ export class SwarmOfChat {
   }
 
   private withNumbers(result: JsonValue): JsonValue {
-    const { numbers } = this;
-    if (numbers === undefined || result === null || typeof result !== "object" || Array.isArray(result))
-      return result;
-    // First: a long result is cut at its end.
-    return { agents: swarmForModel(numbers), ...result };
+    if (result === null || typeof result !== "object" || Array.isArray(result)) return result;
+    // First: a long result is cut at its end. A call that started nobody says that too.
+    return { agents: swarmForModel(this.numbers ?? this.nobody), ...result };
+  }
+
+  private get nobody(): SwarmNumbers {
+    const wished = agentsWished(this.wish.text);
+    return wished === undefined ? NOBODY : { ...NOBODY, wished };
   }
 
   /** One true line under an answer that names more agents than there were. */
@@ -199,8 +211,11 @@ export class SwarmOfChat {
     // An answer in JSON is for a program.
     if (typeof content !== "string" || /^\s*[{[]/u.test(content)) return output;
     const board = this.boards.message;
-    const isAsked = agentsWished(this.wish.text) !== undefined;
-    const line = trueLine(content, board?.exists === true ? numbersOf(board) : isAsked ? NOBODY : undefined);
+    const { nobody } = this;
+    const line = trueLine(
+      content,
+      board?.exists === true ? numbersOf(board) : nobody.wished === undefined ? undefined : nobody,
+    );
     return line === undefined ? output : { ...output, content: `${content.trimEnd()}\n\n${line}` };
   }
 }
@@ -217,7 +232,8 @@ function callIdOf(input: unknown, context: unknown): string | undefined {
 const HAVE_WORKED =
   /\b(?:used|using|ran|running|launched|started|spawned|deployed|sent|work(?:s|ed|ing)?|completed|finished|coordinated|budget)\b/iu;
 /** The sentence says itself that this many were only asked for. */
-const ONLY_ASKED = /\b(?:asked|requested|wanted|instead|not|couldn['’]t|cannot|can['’]t|rather|only|but|up to|limit)\b/iu;
+const ONLY_ASKED =
+  /\b(?:asked|requested|wanted|instead|not|couldn['’]t|cannot|can['’]t|rather|only|but|up to|limit)\b/iu;
 
 /** What stands under `answer` when it names more agents than worked on this message. */
 export function trueLine(answer: string, numbers: SwarmNumbers | undefined): string | undefined {

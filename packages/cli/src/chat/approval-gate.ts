@@ -563,7 +563,7 @@ async function approveManyAgents(
     command: summary,
     yes,
     ...(hasHiddenApprovalText([request.toolName, request.arguments]) ? { hasHiddenControlCharacters: true } : {}),
-    risk: toolRiskToCommandRisk(request.risk ?? request.annotations?.risk) ?? "high",
+    risk: "high",
     factor: "orchestration",
     kind: "orchestration",
     tool: String(request.toolName),

@@ -3,7 +3,10 @@ import { functionModel } from "@omega/core/testing";
 import type { JsonObject, ToolDefinition } from "@omega/core";
 import type { SocietyBoardEvent } from "@omega/studio-protocol";
 import { afterEach, expect, it, vi } from "vitest";
-import { createCooperativeDelegateSocietyTool, createDelegateSocietyWiring } from "./delegate-society-wiring.js";
+import {
+  createCooperativeDelegateSocietyTool,
+  createDelegateSocietyWiring,
+} from "./delegate-society-wiring.js";
 import { SwarmOfChat } from "./swarm-of-chat.js";
 
 afterEach(() => {
@@ -44,7 +47,9 @@ async function team(message: string, parts: number, width: number, fails = 0) {
   const wiring = createDelegateSocietyWiring();
   wiring.attachSocietyStreamSink((event) => swarm.event(event as unknown as SocietyBoardEvent));
   wiring.attachTeamWatchSink((event) => swarm.watch(event));
-  const [tool] = swarm.tellsIn([createCooperativeDelegateSocietyTool({ provider, wiring }) as ToolDefinition]);
+  const [tool] = swarm.tellsIn([
+    createCooperativeDelegateSocietyTool({ provider, wiring }) as ToolDefinition,
+  ]);
   swarm.messageBegan(message);
   const names = Array.from({ length: parts }, (_, index) => `page-${index + 1}`);
   const result = (await tool!.execute!(
@@ -101,7 +106,9 @@ it("puts the true line under an answer, and leaves other answers and tools alone
   expect(swarm.withTrueLine({ content: "I launched 200 agents for it." }).content).toBe(
     "I launched 200 agents for it.\n\nWhat really ran: No agent has worked on this.",
   );
-  expect(swarm.withTrueLine({ content: '{"note":"I launched 200 agents"}' }).content).toBe('{"note":"I launched 200 agents"}');
+  expect(swarm.withTrueLine({ content: '{"note":"I launched 200 agents"}' }).content).toBe(
+    '{"note":"I launched 200 agents"}',
+  );
   const quiet = { content: "The page is ready." };
   expect(swarm.withTrueLine(quiet)).toBe(quiet);
   const other = { name: "file_read" } as unknown as ToolDefinition;

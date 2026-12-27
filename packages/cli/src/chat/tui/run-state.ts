@@ -45,6 +45,8 @@ export interface TeamInRun {
   readonly fewer?: string | undefined;
   /** The tasks of the plan on which a team works now, by their ids. */
   readonly inHand?: readonly string[];
+  /** Whether this team works on the plan of the message; false when Omega has laid the plan aside for it. */
+  readonly hasPlan?: boolean;
   readonly needYou: number;
   /** The one that needs you, when it is only one. */
   readonly asker?: string | undefined;

@@ -249,6 +249,18 @@ describe("what was done", () => {
     expect(planRowsOf(tally)[2]).toBe("○ Build");
   });
 
+  it("shows no plan that was laid aside for another team", () => {
+    const tally = chat(112, 50);
+    run(tally, edit("a.ts"));
+    const steps = ["Look", "Build"].map((title) => ({ title, state: "pending" as const }));
+    const team = { words: () => ["team", "3 work"] as const, atWork: true, needYou: 0, asksFirst: false };
+    const plan = { done: 0, total: 2, steps };
+    tally.facts({ plan, team: { ...team, hasPlan: false } });
+    expect(planRowsOf(tally)).toEqual([]);
+    tally.facts({ plan, team: { ...team, hasPlan: true } });
+    expect(planRowsOf(tally)).toHaveLength(3);
+  });
+
   it("says above the team that the person asked for more", () => {
     const tally = chat();
     run(tally, read("a.ts"));
