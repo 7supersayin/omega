@@ -17,6 +17,7 @@ import { AIR_BELOW_OWN_FROM, APART_FROM_ROWS, drawNews, drawOmegasName, drawOwnM
 import type { TuiTheme } from "./theme.js";
 import type { TuiMessage } from "./types.js";
 import { createKeyPainter } from "./key-painter.js";
+import { firstWordsRow, stepsIn, StepsPlace } from "./steps-place.js";
 import { WheelRows } from "./wheel-step.js";
 
 /**
@@ -435,13 +436,19 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
   };
   /** The row the column was put to; undefined where the window holds it at its end. A new column stands at no row yet. */
   const placedAt = useRef<{ readonly column: DOMElement; readonly top: number | undefined } | undefined>(undefined);
+  const stepsPlace = useRef(new StepsPlace()).current;
   const placeColumn = (layout: () => void): void => {
     layout();
     const viewport = viewportRef.current?.yogaNode;
     const column = contentRef.current;
     if (viewport === undefined || column?.yogaNode === undefined) return;
     const free = viewport.getComputedHeight();
-    if (free < 1) return;
+    const found = stepsIn(liveRef.current);
+    if (free < 1) {
+      // A card takes the whole window: the steps stand where they are laid out, or they would stand over it.
+      if (found !== undefined && stepsPlace.put(found.box, 0)) layout();
+      return;
+    }
     const boxes = column.childNodes.filter((node) => node.nodeName === "ink-box");
     const ids = shown.current.visible.map((message) => message.id);
     const item = (id: string, node: (typeof boxes)[number] | undefined): DrawnItem | undefined => {
@@ -452,7 +459,12 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     const drawn = [...ids.map((id, at) => item(id, boxes[at])), item(RUNNING_ANSWER, boxes.at(-1))].filter((one) => one !== undefined);
     if (drawn.length !== ids.length + 1) return;
     const columnRows = column.yogaNode.getComputedHeight();
-    const live = { rows: liveRef.current?.yogaNode?.getComputedHeight() ?? 0, window: windowHeight };
+    // Read aloud the place says nothing, and every row that moves is said again.
+    const steps = outside.current.isRead ? undefined : found;
+    const live = {
+      rows: liveRef.current?.yogaNode?.getComputedHeight() ?? 0, window: windowHeight, hasSteps: steps !== undefined, hasWords: steps?.words !== undefined,
+      firstWords: (id: string) => { const box = boxOf(id); return box === undefined ? undefined : firstWordsRow(box); },
+    };
     const place = (): number => scroll.layout(drawn, columnRows, free, live);
     let top = place();
     // An answer that is written has got another form above marked words: they stay where they are on the screen.
@@ -466,6 +478,13 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
       placedAt.current = { column, top: wanted };
       column.yogaNode.setPosition(YOGA_EDGE_TOP, wanted);
       layout();
+    }
+    if (found !== undefined) {
+      // Only where nothing else stands between the chat and them. One row stays empty above them, as it does below the chat.
+      const from = windowRows().top, height = region.getComputedHeight(), end = top + columnRows;
+      const isBelowChat = steps !== undefined && screenRow(found.box) + stepsPlace.upOf(found.box) === from + height + 1;
+      if (stepsPlace.put(found.box, isBelowChat && end < free ? height - end : 0)) layout();
+      scroll.wordsStandAt(steps?.words === undefined ? undefined : screenRow(steps.words) - from);
     }
     if (drawWholeStarOnly((box) => windowRows().top + free - screenRow(box))) layout();
     selection.placed();

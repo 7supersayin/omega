@@ -100,6 +100,8 @@ export interface BlockRow {
   readonly words?: Wording;
   /** Omega needs the person, or it seems to be stuck. */
   readonly warn: boolean;
+  /** The words that are being written: nobody knows yet whether they are the answer. */
+  readonly isWritten?: true;
   /** It says how many helpers are at work. */
   readonly team?: boolean;
   /** What a command printed. */
@@ -389,7 +391,7 @@ export function createRunBlock(
     }
     if (written !== "") {
       if (isTall() && out.length > 0) out.push(ROOM);
-      out.push(plain("said", written));
+      out.push(plain("said", written, { isWritten: true }));
     }
     return out;
   };

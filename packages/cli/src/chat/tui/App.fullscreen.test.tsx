@@ -563,6 +563,70 @@ describe("--fullscreen settled transcript (F35)", () => {
     expect([...seen]).toEqual([1]);
   }, 30_000);
 
+  describe.each([[221, 61], [120, 34], [80, 24], [60, 30]] as const)("the answer after a few steps (%i x %i)", (columns, rows) => {
+    const rowOf = (harness: Harness, words: string | RegExp): number =>
+      screen(harness.terminal).findIndex((line) => (typeof words === "string" ? line.includes(words) : words.test(line)));
+    const STEP = /Read .*cart\.js/u;
+    // Two kinds by turns, so that each of them is a row.
+    const step = (harness: Harness, id: string, name: string, state: "running" | "ok"): void =>
+      harness.handlers().onTool({ id, name, detail: name === "grep" ? id : `src/${id}.js`, state, ...(state === "ok" ? { output: "x", summary: "9 lines" } : {}) });
+    /** Six steps, a sentence below them, and then so much more that it is the answer. Returns the rows of that sentence, picture by picture. */
+    const answerAfterSteps = async (harness: Harness): Promise<{ readonly said: number[]; readonly steps: number; readonly question: number }> => {
+      harness.stdin.type("make it faster");
+      await pause(60);
+      harness.stdin.type("\r");
+      await vi.waitFor(() => expect(harness.submitted).toContain("make it faster"));
+      harness.handlers().onStatus({ busy: true, statusLabel: "working" });
+      for (const [id, name] of [["cart", "file_read"], ["total", "grep"], ["tax", "file_read"], ["price", "grep"], ["mail", "file_read"], ["send", "grep"]] as const) {
+        step(harness, id, name, "running");
+        await pause(30);
+        step(harness, id, name, "ok");
+      }
+      await vi.waitFor(() => expect(rowOf(harness, STEP)).toBeGreaterThan(0), { timeout: 5_000 });
+      const steps = rowOf(harness, STEP);
+      const question = rowOf(harness, "make it faster");
+      const said: number[] = [];
+      harness.stdout.onScreen = () => {
+        const row = rowOf(harness, "The cart is slow.");
+        if (row >= 0 && said.at(-1) !== row) said.push(row);
+      };
+      harness.handlers().onStreamDelta("The cart is slow. ");
+      await vi.waitFor(() => expect(said.length).toBeGreaterThan(0), { timeout: 5_000 });
+      await pause(200);
+      for (let part = 0; part < 4; part += 1) {
+        harness.handlers().onStreamDelta(`\n\nPart ${part} says more about it.\n`);
+        await pause(80);
+      }
+      await vi.waitFor(() => expect(rowOf(harness, STEP)).toBe(-1), { timeout: 5_000 });
+      await vi.waitFor(() => expect(rowOf(harness, "Part 3")).toBeGreaterThan(0));
+      await pause(200);
+      harness.stdout.onScreen = undefined;
+      return { said, steps, question };
+    };
+
+    it("the steps stand right below the question, and when they go the first line of the answer stays in its row", async () => {
+      const harness = await mountFullscreen(columns, rows);
+      const { said, steps, question } = await answerAfterSteps(harness);
+      const text = screen(harness.terminal).join("\n");
+      expect(steps - question, text).toBeLessThanOrEqual(4);
+      const moves = said.slice(1).map((row, at) => said[at]! - row);
+      // Never down. Only where the answer has filled the window it goes up, with each new paragraph.
+      if (rows > 30) expect(moves, text).toEqual([]);
+      else for (const move of moves) expect([1, 2], `${said.join(", ")}\n${text}`).toContain(move);
+      // The question still stands above it, once.
+      expect(said.at(-1)! - rowOf(harness, "make it faster"), text).toBeLessThanOrEqual(4);
+    }, 30_000);
+
+    it("in a chat that fills the window the first line of the answer never jumps over the steps", async () => {
+      const harness = await mountFullscreen(columns, rows);
+      harness.handlers().onMessage({ id: "a0", role: "assistant", text: paragraphs(60) });
+      await vi.waitFor(() => expect(shownParagraphs(harness)).toContain(59));
+      const { said } = await answerAfterSteps(harness);
+      const moves = said.slice(1).map((row, at) => said[at]! - row);
+      for (const move of moves) expect([1, 2], `${said.join(", ")}\n${screen(harness.terminal).join("\n")}`).toContain(move);
+    }, 30_000);
+  });
+
   it.each([[24, "stays where it is"], [40, "stays where it is"], [23, "goes down into the rows of the live row"]] as const)("in a window of %i rows the text of an answer that ends %s", async (rows, what) => {
     const harness = await mountFullscreen(80, rows);
     const paragraph = (): number => rowIndex(screen(harness.terminal), /paragraph 38 of/u);
@@ -1568,6 +1632,47 @@ describe("--fullscreen settled transcript (F35)", () => {
       await vi.waitFor(() => expect(harness.terminal.buffer.active.type).toBe("normal"));
       await command(harness, "/access off");
       await vi.waitFor(() => expect(harness.terminal.buffer.active.type).toBe("alternate"));
+    }, 30_000);
+
+    it.each([[80, 24], [100, 30]] as const)("a list that leaves the chat no row takes no step away, in a window of %i by %i", async (columns, rows) => {
+      const harness = await mountFullscreen(columns, rows);
+      const rowOf = (words: RegExp): number => screen(harness.terminal).findIndex((line) => words.test(line));
+      const steps = (): number[] => [rowOf(/Read .*cart\.js/u), rowOf(/Searched/u), rowOf(/Read .*tax\.js/u)];
+      await ask(harness, "look at it");
+      harness.handlers().onStatus({ busy: true, statusLabel: "working" });
+      for (const [id, name, detail] of [["t1", "file_read", "src/cart.js"], ["t2", "grep", "price"], ["t3", "file_read", "src/tax.js"]] as const)
+        for (const state of ["running", "ok"] as const) harness.handlers().onTool({ id, name, detail, state, ...(state === "ok" ? { output: "x", summary: "9 lines" } : {}) });
+      await vi.waitFor(() => expect(steps()[2]).toBeGreaterThan(0), { timeout: 5_000 });
+      const before = steps();
+      harness.stdin.type("/");
+      await vi.waitFor(() => expect(rowOf(/\/model/u)).toBeGreaterThan(0));
+      await pause(300);
+      // Right above the live row, all that has room there.
+      expect(rowOf(/Esc stops/u) - steps()[2]!, screen(harness.terminal).join("\n")).toBe(2);
+      harness.stdin.type("\u007f");
+      await vi.waitFor(() => expect(rowOf(/\/model/u)).toBe(-1));
+      await pause(300);
+      expect(steps(), screen(harness.terminal).join("\n")).toEqual(before);
+    }, 30_000);
+
+    it("steps that stood right below the question stand above the live row again when the terminal scrolls", async () => {
+      const harness = await mountFullscreen(100, 40);
+      const rowOf = (words: RegExp): number => screen(harness.terminal).findIndex((line) => words.test(line));
+      const between = (): number => rowOf(/Esc stops/u) - rowOf(/Read .*cart\.js/u);
+      await ask(harness, "look at it");
+      harness.handlers().onStatus({ busy: true, statusLabel: "working" });
+      harness.handlers().onTool({ id: "t1", name: "file_read", detail: "src/cart.js", state: "running" });
+      harness.handlers().onTool({ id: "t1", name: "file_read", detail: "src/cart.js", state: "ok", output: "x", summary: "9 lines" });
+      await vi.waitFor(() => expect(rowOf(/Read .*cart\.js/u)).toBeGreaterThan(0), { timeout: 5_000 });
+      expect(between(), screen(harness.terminal).join("\n")).toBeGreaterThan(10);
+      await command(harness, "/message-box off");
+      await vi.waitFor(() => expect(harness.terminal.buffer.active.type).toBe("normal"));
+      await pause(300);
+      expect(between(), screen(harness.terminal).join("\n")).toBe(2);
+      await command(harness, "/message-box on");
+      await vi.waitFor(() => expect(harness.terminal.buffer.active.type).toBe("alternate"));
+      await pause(300);
+      expect(between(), screen(harness.terminal).join("\n")).toBeGreaterThan(10);
     }, 30_000);
 
     it("an answer that is being written goes along both ways", async () => {

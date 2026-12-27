@@ -5,7 +5,7 @@ What the full-screen terminal shows while Omega works on a message and afterward
 
 ## The rows above the input
 
-The rows above the input say what Omega is doing, for how long, what it has reached, and what runs now: four rows at most, two in a window below 60 columns or 16 rows. They are rewritten in place: the chat does not grow with the number of steps, whether a task takes 5 steps or 100,000.
+The rows above the input say what Omega is doing, for how long, what it has reached, and what runs now: four rows at most, two in a window below 60 columns or 16 rows. With the message box at the bottom, what is done stands right below your message while the chat is lower than the window, and what runs now right above the box. They are rewritten in place: the chat does not grow with the number of steps, whether a task takes 5 steps or 100,000.
 
 ```text
 ● Looking at how the age is counted · 1m 12s · Esc stops

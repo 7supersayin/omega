@@ -57,6 +57,9 @@ export function fromTheStart(messages: readonly TuiMessage[]): readonly TuiMessa
 /** What the person said to Omega. A command (`/cost`) or a line for the shell (`! ls`) stands in the chat too, also in the middle of an answer. */
 const isOwnMessage = ({ role, text }: TuiMessage): boolean => role === "user" && !opensNoTurn(text);
 
+/** The first message behind the start: it is another one in another chat. */
+const firstSaid = (messages: readonly TuiMessage[]): string | undefined => messages.find(({ id }) => id !== CHAT_START.id)?.id;
+
 /** What one frame drew, oldest first: its place in the column and its height. */
 export interface DrawnItem {
   readonly id: string;
@@ -91,6 +94,12 @@ export interface LiveBlock {
   readonly rows: number;
   /** The height of the whole window. */
   readonly window: number;
+  /** Steps stand above the live row. */
+  readonly hasSteps?: boolean;
+  /** The words that are being written stand below them. */
+  readonly hasWords?: boolean;
+  /** The row of a drawn message in which its first words stand. */
+  readonly firstWords?: (id: string) => number | undefined;
 }
 
 /** In a lower window the rows of the live row go back to the chat at once: there every row of it counts. */
@@ -141,6 +150,11 @@ export class ChatScroll {
     | undefined;
   /** What Omega's work gave back below the chat, and how much of it is still empty. */
   private below: RowsBelow | undefined;
+  /** The words that were written below the steps in the last frame: their row of the window, and how many messages there were. */
+  private written: { readonly row: number; readonly messages: number } | undefined;
+  /** So many rows are free above a chat that is lower than the window. For which size, says `startOf`. */
+  private start = 0;
+  private startOf = "";
   /** What the last frame drew, and the row its column began at. */
   private shown: { readonly drawn: readonly DrawnItem[]; readonly top: number } = { drawn: [], top: 0 };
   /** The window goes elsewhere with the next frame, so what the last one drew does not say what is seen. */
@@ -176,6 +190,7 @@ export class ChatScroll {
     if (messages === this.messages) return;
     const before = this.messages;
     this.messages = messages;
+    if (firstSaid(before) !== undefined && firstSaid(before) !== firstSaid(messages)) this.beginsAnew(); // another chat
     this.index = new Map(messages.map((message, at) => [message.id, at]));
     this.own = messages.flatMap((message, at) => (isOwnMessage(message) ? [at] : []));
     const { place } = this;
@@ -421,7 +436,8 @@ export class ChatScroll {
     let cut = place.cut + rows;
     while (cut < 0 && at > 0) cut += this.rowsAt((at -= 1));
     // The next layout carries it on into the messages below. Not to the end: what is held there would run away with the next line.
-    this.place = { id: this.messages[at]?.id ?? RUNNING_ANSWER, cut: Math.max(0, cut), of: this.rowsAt(at), key: this.key };
+    // Rows that are free above the chat stay free.
+    this.place = { id: this.messages[at]?.id ?? RUNNING_ANSWER, cut: Math.max(-this.start, cut), of: this.rowsAt(at), key: this.key };
   }
 
   /** The message in a row of the window, and its own row there. Beside the messages: the nearest one. */
@@ -577,13 +593,54 @@ export class ChatScroll {
     return top;
   }
 
-  /** At the end: a chat that is lower than the window begins at its top, and so does the start as long as it stands there alone. */
+  /** The row of the window in which the words stand that are being written below the steps: the hook says it when they are laid out. */
+  wordsStandAt(row: number | undefined): void {
+    // When the steps have gone the row is still wanted: the answer comes with this picture or one of the next.
+    if (row !== undefined) this.written = { row, messages: this.messages.length };
+  }
+
+  private beginsAnew(): void {
+    [this.start, this.written] = [0, undefined];
+  }
+
+  /**
+   * The words below the steps have turned out to be the answer: the steps go, and it stands in the chat. Somebody reads it already, so its first
+   * row stays where it is, and what stands above the steps comes down to it.
+   */
+  private holdAnswer(drawn: readonly DrawnItem[], columnRows: number, free: number, live: LiveBlock | undefined): void {
+    const { written } = this;
+    if (written === undefined) return;
+    if (live?.hasSteps === true) {
+      // A step followed, so they were a sentence between two steps, and now they are one of the steps.
+      if (live.hasWords !== true) this.written = undefined;
+      return;
+    }
+    const isRunning = this.rowsAt(this.messages.length) > 0;
+    const since = this.messages.slice(written.messages);
+    const id = isRunning ? RUNNING_ANSWER : since.find(({ role }) => role === "assistant")?.id;
+    const item = drawn.find((one) => one.id === id);
+    if (this.place === undefined && item === undefined && !since.some(isOwnMessage)) return;
+    this.written = undefined;
+    if (this.place !== undefined || item === undefined) return;
+    const top = written.row - item.top - (live?.firstWords?.(item.id) ?? item.above ?? 0);
+    this.start = Math.max(0, top);
+    if (this.below === undefined) return;
+    const bottom = Math.min(free, top + columnRows);
+    const empty = free - bottom;
+    this.below = { ...this.below, bottom, empty, most: Math.max(this.below.most, empty) };
+  }
+
+  /** At the end: a chat that is lower than the window begins at its top or where it was put, and the start at the top as long as it stands there alone. */
   private endOf(drawn: readonly DrawnItem[], columnRows: number, free: number): number {
     const isStartAlone = drawn.every(({ id, rows }) => id === CHAT_START.id || rows === 0);
+    if (isStartAlone) this.beginsAnew();
     const rows = this.below?.bottom ?? free;
     // After a high list has closed too little can be drawn for the higher window. The older messages come with the next picture.
     const isWhole = drawn[0]?.id === (this.messages[0]?.id ?? RUNNING_ANSWER);
-    return (columnRows <= rows && isWhole) || isStartAlone ? 0 : rows - columnRows;
+    const top = isStartAlone ? 0 : columnRows <= rows && isWhole ? Math.min(this.start, rows - columnRows) : rows - columnRows;
+    // What was pushed up does not come down again, but for a list that closes.
+    if ((this.below?.taken ?? 0) === 0) this.start = Math.max(0, top);
+    return top;
   }
 
   /**
@@ -608,7 +665,8 @@ export class ChatScroll {
     const rows = Math.max(free, before.rows + gone);
     const taken = rows - free;
     const limit = Math.floor(live.window * EMPTY_AT_MOST);
-    const most = Math.min(limit, Math.max(before.live, before.empty === 0 ? 0 : before.most));
+    // Below an answer whose row was held there can be more than that, until it has grown into them.
+    const most = Math.max(before.empty, Math.min(limit, Math.max(before.live, before.empty === 0 ? 0 : before.most)));
     // The live block has left, or is lower now: the text stays where it stood. Else what is new takes the empty rows, and so does the live row.
     const stood = before.bottom + (gone > 0 ? came : Math.max(0, came));
     const empty = Math.min(most, Math.max(0, gone > 0 ? rows - stood : before.empty + gone - Math.max(0, came)));
@@ -623,6 +681,10 @@ export class ChatScroll {
     for (const { id, rows } of drawn) this.measured(id, rows);
     this.view = Math.max(1, view);
     this.keepRows(drawn, columnRows, view, live, this.followTheFinishedAnswer(runningBefore));
+    const size = `${this.key} ${live?.window ?? 0}`;
+    if (size !== this.startOf) this.beginsAnew();
+    this.startOf = size;
+    this.holdAnswer(drawn, columnRows, view, live);
     if (this.rowsAt(this.messages.length) > 0) this.messagesWhileRunning = this.messages.length;
     const { place } = this;
     if (place === undefined) return this.endOf(drawn, columnRows, view);

@@ -464,6 +464,13 @@ class Working {
   /** Rows that an open list or a higher box takes. */
   list = 0;
   running = 0;
+  /** Rows of the steps in the live block, and whether words are being written in the row below them. */
+  steps = 0;
+  words = false;
+  /** Empty rows above the first words of a message. */
+  above: number | undefined;
+  /** The row below the last one of the chat. */
+  end = 0;
   columns = 80;
   top = 0;
   messages: TuiMessage[] = [];
@@ -486,7 +493,13 @@ class Working {
     }
     drawn.push({ id: RUNNING_ANSWER, top, rows: this.running });
     const free = this.window - 5 - this.live - this.list;
-    this.top = this.scroll.layout(drawn, top + this.running, free, { rows: this.live, window: this.window });
+    const { steps, words } = this;
+    this.top = this.scroll.layout(drawn, top + this.running, free, {
+      rows: this.live, window: this.window, hasSteps: steps > 0, hasWords: words, ...(this.above === undefined ? {} : { firstWords: () => this.above }),
+    });
+    this.end = this.top + top + this.running;
+    // They stand right below the text, and below them the words that are being written.
+    if (steps > 0) this.scroll.wordsStandAt(words ? Math.min(this.end, free) + steps : undefined);
     this.places = new Map(drawn.map((item) => [item.id, item.top + this.top]));
     return this;
   }
@@ -647,6 +660,131 @@ describe("when an answer is finished and the live row leaves", () => {
     expect(chat.frame().at("m0")).toBeUndefined();
     expect(chat.at("m11")).toBe(at);
     expect(chat.frame().at("m11")).toBe(at);
+  });
+
+  describe("the words below the steps are the answer", () => {
+    /** A question, five steps, and words below them; then the steps go and the answer has so many rows. Returns the row of the words. */
+    const answered = (chat: Working, rows = 3): number => {
+      chat.add(`q${chat.messages.length}`, 3, "user").frame();
+      [chat.live, chat.steps] = [10, 5];
+      chat.frame();
+      chat.words = true;
+      chat.frame();
+      const at = Math.min(chat.end, chat.window - 5 - chat.live) + 5;
+      [chat.live, chat.steps, chat.words, chat.running, chat.above] = [3, 0, false, rows, 1];
+      chat.frame();
+      return at;
+    };
+
+    it.each([24, 40, 61])("their row stays, in a window of %i rows whose chat is short", (window) => {
+      const chat = new Working(window);
+      const at = answered(chat);
+      expect(chat.at(RUNNING_ANSWER)! + 1).toBe(at);
+      // What stands above it comes down to it. It goes on below, and nothing of it moves again: not when it ends, nor with the next question.
+      expect(chat.at("q0")! + 3).toBe(chat.at(RUNNING_ANSWER));
+      const top = chat.top;
+      [chat.running, chat.live] = [0, 0];
+      chat.add("a", 3).frame();
+      expect(chat.at("a")! + 1).toBe(at);
+      chat.add("next", 3, "user").frame();
+      expect(chat.top).toBe(top);
+    });
+
+    it("in a full window it goes up only by the rows for which there is no room below it", () => {
+      // The rows of an empty one and of the words, and two more that were free above the live row.
+      for (const [rows, up] of [[2, 0], [3, 0], [4, 1], [5, 2]] as const) {
+        const chat = filled(40);
+        const at = answered(chat, rows);
+        expect(at - (chat.at(RUNNING_ANSWER)! + 1), `${rows} rows`).toBe(up);
+      }
+    });
+
+    it("rows that stay free below it until it has grown into them do not close by themselves", () => {
+      // A command has just closed its card: its rows are kept below the words, so that the live row stays where it is.
+      const chat = filled(30).add("q", 3, "user");
+      [chat.live, chat.steps, chat.words] = [16, 4, true];
+      chat.frame();
+      const at = Math.min(chat.end, 30 - 5 - 16) + 4;
+      [chat.live, chat.steps, chat.words, chat.running, chat.above] = [3, 0, false, 2, 1];
+      for (let n = 0; n < 3; n += 1) expect(chat.frame().at(RUNNING_ANSWER)! + 1, `picture ${n}`).toBe(at);
+      for (; chat.end < 30 - 5 - 3; chat.running += 1) expect(chat.frame().at(RUNNING_ANSWER)! + 1, `${chat.running} rows`).toBe(at);
+    });
+
+    it("an answer that comes as a message, one picture after the steps have gone, stands there too", () => {
+      const chat = new Working(40).add("q", 3, "user");
+      [chat.live, chat.steps, chat.words] = [10, 5, true];
+      chat.frame();
+      const at = chat.end + 5;
+      [chat.live, chat.steps, chat.words, chat.above] = [0, 0, false, 1];
+      chat.frame();
+      expect(chat.at("q")).toBe(0);
+      chat.add("a", 2).frame();
+      expect(chat.at("a")! + 1).toBe(at);
+    });
+
+    it("a sentence that turns out to stand between two steps moves nothing", () => {
+      const chat = new Working(40).add("q", 3, "user");
+      [chat.live, chat.steps, chat.words] = [10, 5, true];
+      chat.frame();
+      chat.words = false;
+      chat.frame();
+      [chat.live, chat.steps] = [3, 0];
+      chat.add("a", 2).frame();
+      expect([chat.at("q"), chat.at("a")]).toEqual([0, 3]);
+    });
+
+    it("the free rows above the chat are used up when it grows, and never come back", () => {
+      const chat = new Working(40);
+      answered(chat);
+      const { top } = chat;
+      expect(top).toBeGreaterThan(0);
+      for (const rows of [20, 27, 30, 31]) {
+        chat.running = rows;
+        chat.frame();
+        expect(chat.top, `${rows} rows`).toBe(Math.min(top, 40 - 5 - 3 - 3 - rows));
+      }
+    });
+
+    it("a list that opens pushes the chat up, and it is back afterwards", () => {
+      const chat = new Working(40);
+      answered(chat);
+      const { top } = chat;
+      chat.list = 25;
+      expect(chat.frame().top).toBeLessThan(top);
+      chat.list = 0;
+      expect(chat.frame().top).toBe(top);
+    });
+
+    it("another chat and another size of the window begin at the top", () => {
+      for (const change of ["chat", "columns", "window"]) {
+        const chat = new Working(40);
+        answered(chat);
+        expect(chat.top).toBeGreaterThan(0);
+        if (change === "chat") chat.messages = [];
+        if (change === "columns") chat.columns = 100;
+        if (change === "window") chat.window = 50;
+        expect(chat.add("other", 2).frame().top, change).toBe(0);
+      }
+    });
+
+    it("marking with the mouse holds a chat with free rows above it", () => {
+      const chat = new Working(40);
+      answered(chat);
+      const { top } = chat;
+      chat.scroll.hold(true, false, true);
+      expect(chat.frame().top).toBe(top);
+      chat.scroll.hold(false, false, true);
+      expect(chat.frame().top).toBe(top);
+    });
+
+    it("who reads further up stays there when the steps go", () => {
+      const chat = filled(40).add("q", 3, "user");
+      [chat.live, chat.steps, chat.words] = [10, 5, true];
+      chat.frame().scroll.scrollBy(12);
+      const at = chat.frame().at("long");
+      [chat.live, chat.steps, chat.words, chat.running] = [3, 0, false, 3];
+      expect(chat.frame().at("long")).toBe(at);
+    });
   });
 
   it("a chat that is lower than the window still begins at its top", () => {
