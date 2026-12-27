@@ -1504,7 +1504,7 @@ async function approveTerminalCommand(
   // mechanisms are scoped to the structured, no-shell-evaluation `terminal_exec` tool only.
   // Interpreter stdin payloads and outside-workspace path/symlink reads also withhold remembered grants
   // because prefix/exact-command matching never covers stdin contents or mutated symlinks.
-  /** Exactly this line can be allowed for the chat. */ const allowsThisLine = goesOut !== undefined && commandAnswers !== undefined; if (allowsThisLine && commandAnswers.allowsCommand(answerKey, standing)) return { approved: true, reason: `Session approval matched '${answerLine}' (risk ${level}, ${factor}).`, reviewerId: CHAT_CONFIRM_REVIEWER }; const remembered = honorRememberedApprovals && !hiddenInput && !stdinEscalated && !untrustedArtifactEscalated && outsidePath === undefined;
+  /** Exactly this line can be allowed for the chat. */ const allowsThisLine = goesOut !== undefined && commandAnswers !== undefined; if (allowsThisLine && commandAnswers.allowsCommand(answerKey, standing)) { await keepSecretsOut(); return { approved: true, reason: `Session approval matched '${answerLine}' (risk ${level}, ${factor}).`, reviewerId: CHAT_CONFIRM_REVIEWER }; } const remembered = honorRememberedApprovals && !hiddenInput && !stdinEscalated && !untrustedArtifactEscalated && outsidePath === undefined;
   if (remembered) {
     const autoApprovalsAllowed = trustAllowsAutoApprovals?.() === true;
     // For a command that acts far away only a rule that was saved for exactly this line counts, below: a permission once given holds.

@@ -27,7 +27,7 @@ beforeAll(() => {
     "notes.md": "one\ntwo\nthree\n",
     "src/a.ts": "export const a = 1;\n",
     ".env": "KEY=x\n",
-    "package.json": '{"name":"shop","scripts":{"test":"node t.js"}}',
+    "package.json": '{"name":"shop","scripts":{"test":"node t.js","deploy":"node t.js"}}',
   }))
     writeFileSync(path.join(root, name), text);
   symlinkSync(tmpdir(), path.join(root, "out"));
@@ -45,12 +45,14 @@ async function ask(
     refused = false,
     reason = BOTH_READ,
     nobody = false,
+    allowed = new SessionToolApprovals(),
     ...more
   }: {
     trusted?: boolean;
     refused?: boolean;
     reason?: string;
     nobody?: boolean;
+    allowed?: SessionToolApprovals;
     stdin?: string;
     cwd?: string;
   } = {},
@@ -63,13 +65,14 @@ async function ask(
   const approve = makeChatApproveTool(
     {
       stdout: { write: () => true },
-      sessionToolApprovals: new SessionToolApprovals(),
+      sessionToolApprovals: allowed,
       env: {},
       ...(nobody
         ? {}
         : {
             confirm: async (card) => {
               cards.push(card);
+              if (card.grants?.includes("session")) await card.onApprovalScope?.("session");
               return true;
             },
           }),
@@ -114,6 +117,14 @@ describe("a search that runs without a question in a trusted folder", () => {
         line.includes("rg ") ? /-g '!\.(?:e|\[eE\])/u : /'--exclude=\.(?:e|\[eE\])/u,
       );
     }
+  });
+  it("leaves them out too when the line was allowed for this chat", async () => {
+    const allowed = new SessionToolApprovals();
+    const line = "npm run deploy && grep -rn two .";
+    expect((await ask(line, { reason: "asks", allowed })).asked).toBe(true);
+    const again = await ask(line, { reason: "asks", allowed });
+    expect([again.asked, again.approved]).toEqual([false, true]);
+    expect(again.runs).toMatch(/'--exclude=\.(?:e|\[eE\])/u);
   });
   it.each(["grep -n two notes.md", "cat notes.md | grep two", "ls -la", "node --version"])(
     "runs as it was written when it is none through folders: %s",
