@@ -22,6 +22,7 @@
 import { execFile } from "../own-programs.js";
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, rename, writeFile } from "node:fs/promises";
+import { lstatSync } from "node:fs";
 import path from "node:path";
 import {
   createSocietyWorkDirectoryCopy,
@@ -328,7 +329,22 @@ export async function startSocietyMemberCopies(input: { readonly workspaceRoot: 
   const options = copyOptions(runDirectory, input.limits, input.linkedNames);
   let startSnapshot: SocietyWorkDirectorySnapshot;
   let staging: SocietyWorkDirectoryCopy;
-  if (input.start !== undefined) ({ snapshot: startSnapshot, staging } = input.start); else { await mkdir(membersDirectory, { recursive: true });
+  if (input.start !== undefined) {
+    const expectedRoot = path.resolve(path.join(runDirectory, "root"));
+    const isRealDir = (dir: string): boolean => {
+      const info = lstatSync(dir, { throwIfNoEntry: false });
+      return info !== undefined && info.isDirectory() && !info.isSymbolicLink();
+    };
+    if (
+      path.resolve(input.start.staging.path) !== expectedRoot ||
+      !isRealDir(path.dirname(runDirectory)) ||
+      !isRealDir(runDirectory) ||
+      !isRealDir(expectedRoot)
+    ) {
+      throw new Error("The kept staging directory is missing or is not a real directory.");
+    }
+    ({ snapshot: startSnapshot, staging } = input.start);
+  } else { await mkdir(membersDirectory, { recursive: true });
   try {
     await writeFile(path.join(runDirectory, ".git"), NO_REPOSITORY_GITFILE, { flag: "wx" });
     await mkdir(teamsDirectory, { recursive: true });

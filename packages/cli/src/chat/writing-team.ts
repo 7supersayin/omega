@@ -833,6 +833,7 @@ async function bringTheFilesIn(
       : filesMade(copies.runDirectory);
   const place = asOpened(path.relative(folder, copies.stagingRoot).split(path.sep).join("/"));
   const isRefused = outcome.asked && !outcome.approved && !stopped;
+  if (isRefused) writing.places?.refuseBringIn();
   const waits =
     made.length > 0 && arrived.size === 0 && outcome.kept !== undefined && notIn.length === 0;
   if (waits) noteKept(copies, made.length);
@@ -903,6 +904,8 @@ export async function bringKeptFilesIn(
   if (run === undefined) return undefined;
   const no = (why: string): JsonObject => ({ ok: false, agentsStarted: 0, error: why });
   if (writing === undefined) return no("Kept files cannot be brought in from here.");
+  if (writing.places?.isBringInRefused() === true)
+    return no("The person already said not now to these files in this message. Wait until they ask to bring them in.");
   const edits = writing.edits();
   if (edits === "refused") return no(`${ONLY_PLANS} The files stay kept.`);
   if (edits === "asked" && writing.confirm === undefined) return no(NOBODY_ANSWERS);

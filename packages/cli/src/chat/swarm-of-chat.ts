@@ -125,6 +125,7 @@ export class SwarmOfChat {
     this.said = text;
     this.saidNo = false;
     this.allowedOnPlan = 0;
+    this.places.resetBringInRefusal();
   }
 
   /**

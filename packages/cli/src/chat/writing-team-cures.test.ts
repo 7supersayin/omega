@@ -18,6 +18,7 @@ import path from "node:path";
 import type { Message, ModelRequest } from "@omega/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { keptForModel, keptForPerson, keptRuns } from "./files-for-later.js";
+import { TeamPlaces } from "./team-folder.js";
 import { didBefore, savedWhatItDid, withSavedDeeds, withWhatItDid } from "./finished-steps.js";
 import type { ChatPermissionMode } from "./operator-state.js";
 import { type Chat, chatIn, looks, type Step, write, writer } from "./writing-team.test-helper.js";
@@ -117,7 +118,7 @@ it("lets an agent edit, move and delete the files it has made, at the level that
     ],
   });
   expect(
-    await call([writer("a", { files: ["src/a.js", "src/tmp.js", "src/other.js", "src/main.js"] }), looks]),
+    await call([writer("a", { scope: ["src/a.js", "src/tmp.js", "src/other.js", "src/main.js"] }), looks]),
   ).toMatchObject({ ok: true, files: { madeByAgents: 2 } });
   expect(results.join("\n")).not.toMatch(/No such file|not found/u);
   expect(files()).toEqual(["a.js", "main.js"]);
@@ -272,6 +273,36 @@ describe("files that were not taken", () => {
     expect(await chat().callWith({ bringIn: "../../src" })).toMatchObject({ ok: false });
   });
 
+  it("refuses a kept run whose staging root was replaced by a symlink", async () => {
+    const no = chat({ answers: () => false });
+    const { bringIn } = (await no.call([writer("a"), looks]))["files"] as { bringIn: string };
+    const decoy = mkdtempSync(path.join(tmpdir(), "omega-decoy-"));
+    writeFileSync(path.join(decoy, "pwn.txt"), "stay-out\n");
+    const rootLink = at(`.omega/society-copies/${bringIn}/root`);
+    rmSync(rootLink, { recursive: true, force: true });
+    symlinkSync(decoy, rootLink);
+    try {
+      expect(keptRuns(folder)).toEqual([]);
+      expect(await chat().callWith({ bringIn })).toMatchObject({ ok: false, agentsStarted: 0 });
+      expect(existsSync(path.join(decoy, "pwn.txt"))).toBe(true);
+    } finally {
+      rmSync(decoy, { recursive: true, force: true });
+    }
+  });
+
+  it("does not re-ask bringIn in the same message after a refusal, and allows it on a new message", async () => {
+    const places = new TeamPlaces();
+    const session = chat({ answers: () => false, places });
+    const { bringIn } = (await session.call([writer("a"), looks]))["files"] as { bringIn: string };
+    expect(session.cards).toHaveLength(1);
+    const again = await session.callWith({ bringIn });
+    expect(again).toMatchObject({ ok: false, agentsStarted: 0 });
+    expect(session.cards).toHaveLength(1);
+    places.resetBringInRefusal();
+    const next = chat({ answers: () => true, places });
+    expect(await next.callWith({ bringIn })).toMatchObject({ ok: true, files: { inTheFolder: 1 } });
+  });
+
   it("are kept after a stop too", async () => {
     const stop = new AbortController();
     const { call } = chat({
@@ -384,7 +415,7 @@ describe("names of files", () => {
           : [write("src/b.js"), write("AGENTS.md")],
     });
     expect(
-      await call([writer("a", { files: ["src/sub"] }), writer("b")]),
+      await call([writer("a", { scope: ["src/sub"] }), writer("b")]),
     ).toMatchObject({ files: { inTheFolder: 3 } });
     expect(existsSync(at("src/sub/one.js"))).toBe(true);
     expect(existsSync(at("src/sub/two.js"))).toBe(true);
@@ -470,7 +501,7 @@ it("shows what has changed in a very long file, and takes no text that is too lo
             write("src/huge.js", "x".repeat(1_000_000)),
           ],
   });
-  const answer = await call(["long", "larger"].map((name) => writer(name, { role: "fix" })));
+  const answer = await call([writer("long", { role: "fix" }), writer("larger", { role: "fix", scope: ["src/larger.js", "src/huge.js"] })]);
   expect(answer).toMatchObject({ files: { inTheFolder: 2 } });
   expect(cards[0]!.detail).toBe(
     [

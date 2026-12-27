@@ -5,7 +5,7 @@
  *
  * What is known of them is read from the disk each time. A run whose Omega still lives and works is none of them.
  */
-import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { SocietyWorkDirectorySnapshotEntry } from "@omega/core";
 import { ownField } from "../own-fields.js";
@@ -141,8 +141,15 @@ export function isAlive(pid: number): boolean {
   }
 }
 
+/** True only when `dir` exists as a real directory and is not a symbolic link. */
+function realDirectory(dir: string): boolean {
+  const info = lstatSync(dir, { throwIfNoEntry: false });
+  return info !== undefined && info.isDirectory() && !info.isSymbolicLink();
+}
+
 /** The files that agents have written and that are there. One that an agent took away again is none. */
 export function filesMade(runDirectory: string): readonly string[] {
+  if (!realDirectory(runDirectory) || !realDirectory(path.join(runDirectory, "root"))) return [];
   try {
     const names = new Set(readFileSync(path.join(runDirectory, MADE), "utf8").split("\n"));
     names.delete("");
@@ -168,6 +175,7 @@ export function keptRuns(workspaceRoot: string): readonly KeptRun[] {
 
 function keptIn(folder: string): readonly KeptRun[] {
   const copies = path.join(folder, SOCIETY_COPIES_DIRECTORY);
+  if (!realDirectory(copies)) return [];
   let names: string[];
   try {
     names = readdirSync(copies).filter((name) => RUN_NAME.test(name));
@@ -180,6 +188,7 @@ function keptIn(folder: string): readonly KeptRun[] {
     .slice(0, 50)
     .flatMap((run) => {
       const directory = path.join(copies, run);
+      if (!realDirectory(directory) || !realDirectory(path.join(directory, "root"))) return [];
       const state = atWork.has(directory) ? undefined : readState(directory);
       if (state === undefined) return [];
       const { at, pid, files } = state;
@@ -242,7 +251,11 @@ export function startOfKept(
   | undefined {
   const folder = keptRuns(workspaceRoot).find((one) => one.run === run)?.folder;
   if (folder === undefined) return undefined;
-  const runDirectory = path.join(folder, SOCIETY_COPIES_DIRECTORY, run);
+  const copiesRoot = path.join(folder, SOCIETY_COPIES_DIRECTORY);
+  const runDirectory = path.join(copiesRoot, run);
+  const stagingRoot = path.join(runDirectory, "root");
+  if (!realDirectory(copiesRoot) || !realDirectory(runDirectory) || !realDirectory(stagingRoot))
+    return undefined;
   const saved = read(path.join(runDirectory, START));
   if (!isObject(saved) || ownField(saved, "protocol") !== PROTOCOL) return undefined;
   const entries = entriesIn(ownField(saved, "entries"));

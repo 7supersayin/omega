@@ -158,6 +158,10 @@ describe("the folder in which a team writes", () => {
     [{ newFolder: "bin" }, /system or to programs/u],
     [{ folder: "Documents" }, /everything of its kind/u],
     [{ newFolder: "../other" }, /outside the home folder/u],
+    [{ folder: "/etc/cron.d" }, /outside the home folder/u],
+    [{ newFolder: "/tmp/outside-home" }, /outside the home folder/u],
+    [{ folder: "go/bin" }, /system or to programs/u],
+    [{ newFolder: "tools/node_modules" }, /system or to programs/u],
     [{ newFolder: "Documents/PowerShell" }, /^taken/u],
   ] as const)("is none of %j", (more, why) => {
     expect(refused(call(["a.js"], more))).toMatch(why);
@@ -190,5 +194,19 @@ describe("the folder in which a team writes", () => {
     expect(taken(call(["shop/main.py"], { folder: "shop" }), "shop").inside("shop/main.py")).toBe(
       "shop/main.py",
     );
+  });
+
+  it("refuses folders on PATH below home", () => {
+    const prev = process.env["PATH"];
+    const customDir = path.join(home, "my-tools", "scripts");
+    mkdirSync(customDir, { recursive: true });
+    process.env["PATH"] = `${customDir}${path.delimiter}${prev ?? ""}`;
+    try {
+      expect(refused(call(["a.js"], { folder: "my-tools/scripts" }))).toMatch(/PATH/u);
+      expect(refused(call(["a.js"], { folder: "my-tools" }))).toMatch(/PATH/u);
+    } finally {
+      if (prev === undefined) delete process.env["PATH"];
+      else process.env["PATH"] = prev;
+    }
   });
 });

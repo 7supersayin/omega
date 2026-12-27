@@ -45,7 +45,7 @@ const HERE =
 
 /** Of the system and of installed programs, on any of the three systems, and what the shell finds programs in. */
 const NOT_THE_PERSONS =
-  /^(?:library|applications|appdata|application data|local settings|scoop|snap|bin|sbin|node_modules)(?:\/|$)/iu;
+  /(?:^|\/)(?:library|applications|appdata|application data|local settings|scoop|snap|bin|sbin|node_modules)(?:\/|$)/iu;
 /** Folders that hold all of something. One below them is fine. */
 const HOLDS_EVERYTHING =
   /^(?:desktop|documents|downloads|music|movies|pictures|videos|public|templates|onedrive[^/]*|dropbox|google drive|icloud drive|creative cloud files)$/iu;
@@ -108,9 +108,39 @@ export function folderName(words: string): string {
   return name === "" ? "omega-project" : name;
 }
 
+/** Whether `real` coincides with, lies inside, or contains a directory on PATH below `realHome`. */
+function isPathDirectory(real: string, realHome: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = env["PATH"] ?? env["Path"] ?? "";
+  for (const entry of raw.split(path.delimiter)) {
+    const trimmed = entry.trim();
+    if (trimmed === "" || trimmed === ".") continue;
+    const expanded =
+      trimmed === "~"
+        ? realHome
+        : trimmed.startsWith("~/") || trimmed.startsWith("~\\")
+          ? path.join(realHome, trimmed.slice(2))
+          : trimmed;
+    const resolved = placeOnDisk(expanded) ?? path.resolve(expanded);
+    if (resolved === realHome) continue;
+    const relToPath = path.relative(resolved, real).split(path.sep).join("/");
+    if (relToPath === "" || (relToPath !== ".." && !relToPath.startsWith("../") && !path.isAbsolute(relToPath)))
+      return true;
+    const pathInHome = path.relative(realHome, resolved).split(path.sep).join("/");
+    const isBelowHome =
+      pathInHome !== "" && pathInHome !== ".." && !pathInHome.startsWith("../") && !path.isAbsolute(pathInHome);
+    if (isBelowHome) {
+      const pathInCandidate = path.relative(real, resolved).split(path.sep).join("/");
+      if (pathInCandidate === "" || (pathInCandidate !== ".." && !pathInCandidate.startsWith("../") && !path.isAbsolute(pathInCandidate)))
+        return true;
+    }
+  }
+  return false;
+}
+
 /** Why agents may not write in this folder below home; undefined when they may. */
 function objectionTo(name: string, home: string): string | undefined {
-  if (name === ".." || name.startsWith("../")) return "it lies outside the home folder";
+  if (path.isAbsolute(name) || /^[a-z]:/iu.test(name) || name === ".." || name.startsWith("../"))
+    return "it lies outside the home folder";
   const hidden = name.split("/").find((part) => part.startsWith("."));
   if (hidden !== undefined)
     return `~/${name} is hidden, and hidden folders hold settings of programs`;
@@ -127,6 +157,8 @@ function objectionTo(name: string, home: string): string | undefined {
   if (own === "" || own === ".." || own.startsWith("../") || path.isAbsolute(own))
     return `~/${name} is a link that leads out of the folders below home`;
   if (own !== name) return objectionTo(own, realHome);
+  if (isPathDirectory(real, realHome))
+    return `~/${name} is on PATH, where the shell finds programs`;
   if (goesOnFrom(home, name) !== undefined) return `what lies in ~/${name} starts by itself`;
   return existsSync(folder) && !lstatSync(real).isDirectory() ? `~/${name} is a file` : undefined;
 }
@@ -224,7 +256,7 @@ export class TeamPlaces {
     if ([asked, wanted].some((one) => one === "" || one === "." || one === "here"))
       return { why: HERE };
     const isThere = (name: string | undefined): name is string =>
-      name !== undefined && isInUse(path.join(home, name));
+      name !== undefined && !path.isAbsolute(name) && !/^[a-z]:/iu.test(name) && isInUse(path.join(home, name));
     const ofFiles = asked ?? wanted ?? folderOfFiles(files, home);
     // What this chat has made for the same name is meant again, and nothing else that is there.
     const fresh =
@@ -280,6 +312,18 @@ export class TeamPlaces {
   }
   wasShown(given: JsonObject): boolean {
     return this.shown.has(keyOf(given));
+  }
+
+  /** Whether the person already declined bringing kept files in during this message. */
+  private bringInRefused = false;
+  refuseBringIn(): void {
+    this.bringInRefused = true;
+  }
+  isBringInRefused(): boolean {
+    return this.bringInRefused;
+  }
+  resetBringInRefusal(): void {
+    this.bringInRefused = false;
   }
 
   /** The team of this call has ended: the same words later mean new work, unless the folder is there now. */

@@ -175,3 +175,23 @@ it("a team that works beside another call is counted once", async () => {
   swarm.watch({ kind: "lane", at: 1, id: "bg-1", role: "researcher", task: "Look", by: "omega" });
   expect(swarm.withMore(1)).toBe(12);
 }, 30_000);
+
+it("resets read/write allowances and refusal state when switching chats, while keeping refusal across self-turns", () => {
+  const swarm = new SwarmOfChat();
+  swarm.messageBegan("start agents", "chat-1");
+  swarm.allow(20, false);
+  swarm.allow(15, true);
+  swarm.refuse();
+  expect(swarm.isAllowed(20, false)).toBe(true);
+  expect(swarm.isAllowed(15, true)).toBe(true);
+  expect(swarm.saidNo).toBe(true);
+  // Self-turn keeps refusal and allowances
+  swarm.messageBegan("", "chat-1");
+  expect(swarm.saidNo).toBe(true);
+  expect(swarm.isAllowed(15, true)).toBe(true);
+  // Switching to another chat clears read/write allowances and refusal
+  swarm.messageBegan("", "chat-2");
+  expect(swarm.saidNo).toBe(false);
+  expect(swarm.isAllowed(1, false)).toBe(false);
+  expect(swarm.isAllowed(1, true)).toBe(false);
+});

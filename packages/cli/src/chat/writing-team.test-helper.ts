@@ -27,6 +27,7 @@ import type { ChatPermissionMode } from "./operator-state.js";
 import type { PermissionProfile } from "./permission-profiles.js";
 import { chatSandboxPolicy } from "./sandbox-policy.js";
 import { teamWriting } from "./society-member-copies.js";
+import type { TeamPlaces } from "./team-folder.js";
 import { holdToolCallsToRules, toolRuleRequirement } from "./tool-rules-in-force.js";
 import type { ChatConfirmRequest, ChatEditDelta } from "./types.js";
 
@@ -58,6 +59,7 @@ export interface Chat {
   /** The model of a part fails with this. */
   readonly fails?: (part: string) => string | undefined;
   readonly canWrite?: boolean;
+  readonly places?: TeamPlaces;
 }
 
 /** One call of the tool as the chat makes it. */
@@ -81,6 +83,7 @@ export function chatIn(
     tools: ruled,
     hasHooks = false,
     fails = () => undefined,
+    places,
   }: Chat = {},
 ) {
   const files = (): string[] => readdirSync(path.join(folder, "src")).sort();
@@ -108,7 +111,7 @@ export function chatIn(
         part = /Subtask contract:\\nid: ([\w-]+)/u.exec(text)?.[1] ?? "";
       const seen = request.messages.filter(({ role }) => role === "tool");
       for (const result of seen)
-        if (JSON.stringify(result).includes("belongs to another"))
+        if (JSON.stringify(result).includes("belongs to another") || JSON.stringify(result).includes("was not assigned to this agent"))
           refusals.push(JSON.stringify(result));
       if (seen.length > 0 && part !== LOOKS) results.push(JSON.stringify(seen.at(-1)));
       if (part === LOOKS) return "I have looked.";
@@ -200,6 +203,7 @@ export function chatIn(
             history,
             confirm,
             say: (line) => said.push(line),
+            ...(places === undefined ? {} : { places }),
           }),
         }
       : {}),
