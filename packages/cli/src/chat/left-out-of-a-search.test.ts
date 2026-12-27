@@ -1,6 +1,14 @@
 /** What a search really leaves out, name by name: each file that it does not find is one that Omega names, and no other. The searches run for real. */
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { JsonObject, ToolApprovalRequest } from "@omega/core";
@@ -204,13 +212,53 @@ describe("a grep that cannot leave files out", () => {
     expect(await grepLeavesOut({ PATH: bin })).toBe(false);
     expect(await grepLeavesOut({ PATH: path.join(root, "nothing") })).toBe(false);
   });
+
+  it("caches confirmed unsupported-option failures and retries indeterminate failures", async () => {
+    if (process.platform === "win32") return;
+    const realGrep =
+      spawnSync("which", ["grep"], { encoding: "utf8" }).stdout.trim() || "/usr/bin/grep";
+
+    // Confirmed unsupported option is cached so grep is only probed once.
+    const unsupportedBin = mkdtempSync(path.join(root, "unsupported-bin-"));
+    const unsupportedCalls = path.join(unsupportedBin, "calls");
+    writeFileSync(
+      path.join(unsupportedBin, "grep"),
+      `#!/bin/sh\necho x >> "${unsupportedCalls}"\necho "grep: illegal option -- -" >&2\nexit 2\n`,
+      { mode: 0o755 },
+    );
+    const unsupportedEnv = { PATH: unsupportedBin };
+    expect(await grepLeavesOut(unsupportedEnv)).toBe(false);
+    expect(await grepLeavesOut(unsupportedEnv)).toBe(false);
+    expect(readFileSync(unsupportedCalls, "utf8").trim().split("\n")).toHaveLength(1);
+
+    // Transient non-option failure (e.g. resource error) is NOT cached and succeeds on retry.
+    const flakyBin = mkdtempSync(path.join(root, "flaky-bin-"));
+    const flakyMarker = path.join(flakyBin, "called");
+    writeFileSync(
+      path.join(flakyBin, "grep"),
+      `#!/bin/sh\nif [ ! -f "${flakyMarker}" ]; then touch "${flakyMarker}"; echo "grep: memory exhausted" >&2; exit 2; fi\nexec "${realGrep}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    const flakyEnv = { PATH: `${flakyBin}:${process.env.PATH ?? ""}` };
+    expect(await grepLeavesOut(flakyEnv)).toBe(false);
+    expect(await grepLeavesOut(flakyEnv)).toBe(true);
+
+    // Missing executable (ENOENT) is NOT cached and succeeds once available.
+    const lateBin = mkdtempSync(path.join(root, "late-bin-"));
+    const lateEnv = { PATH: lateBin };
+    expect(await grepLeavesOut(lateEnv)).toBe(false);
+    writeFileSync(path.join(lateBin, "grep"), `#!/bin/sh\nexec "${realGrep}" "$@"\n`, {
+      mode: 0o755,
+    });
+    expect(await grepLeavesOut(lateEnv)).toBe(true);
+  });
+
   it("asks again after a probe timeout instead of remembering false", {
     timeout: 20_000,
   }, async () => {
     if (process.platform === "win32") return;
-    const slowBin = path.join(root, "slow-bin");
+    const slowBin = mkdtempSync(path.join(root, "slow-bin-"));
     const marker = path.join(slowBin, "called");
-    mkdirSync(slowBin, { recursive: true });
     const realGrep =
       spawnSync("which", ["grep"], { encoding: "utf8" }).stdout.trim() || "/usr/bin/grep";
     writeFileSync(

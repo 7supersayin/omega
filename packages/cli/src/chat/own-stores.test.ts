@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -383,3 +384,160 @@ it.each(sandboxes)(
   },
   60_000,
 );
+
+describe("symlink canonicalization for cwd and search targets", () => {
+  let symRoot: string;
+  beforeAll(() => {
+    symRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-own-stores-sym-")));
+    for (const name of [...STORED, ...THEIRS]) {
+      mkdirSync(path.dirname(path.join(symRoot, name)), { recursive: true });
+      writeFileSync(path.join(symRoot, name), `MARK <${name}>\n`);
+    }
+    symlinkSync(".omega", path.join(symRoot, "link-omega"));
+    symlinkSync(".omega/chat-sessions.v2", path.join(symRoot, "link-store"));
+    symlinkSync(".omega/chat-memory.json", path.join(symRoot, "link-mem.json"));
+    symlinkSync(".tool-output", path.join(symRoot, "link-out"));
+    symlinkSync(".omega/agents", path.join(symRoot, "link-agents"));
+    symlinkSync("src/society-copies", path.join(symRoot, "link-proj-copies"));
+  });
+  afterAll(() => rmSync(symRoot, { recursive: true, force: true }));
+
+  const symChanged = (line: string, startCwd = symRoot): string =>
+    withReplacedParts(line, withoutOwnStores(line, symRoot, true, startCwd));
+  const symPlay = (line: string, cwd = symRoot) => {
+    const { stdout, stderr, status } = spawnSync("bash", ["-c", line], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return {
+      names: [...STORED, ...THEIRS].filter((name) => stdout.includes(`<${name}>`)),
+      stderr,
+      status,
+    };
+  };
+
+  it.each([
+    "cd link-omega && grep -rnI MARK .",
+    "cd link-omega && find . -type f -print0 | xargs -0 grep MARK",
+    "cd link-omega && find -type f -print0 | xargs -0 grep MARK",
+    "cd link-omega && git grep --no-index MARK",
+    "grep -rnI MARK link-omega",
+    "grep -rnI MARK link-omega/",
+    "find link-omega/ -type f -print0 | xargs -0 grep MARK",
+    "find -L link-omega -type f -print0 | xargs -0 grep MARK",
+    'D=link-omega; find "$D/" -type f -print0 | xargs -0 grep MARK',
+    "find .omega/chat-sessions.v2/.. -type f -print0 | xargs -0 grep MARK",
+  ])("excludes stores reached via symlink to .omega while keeping user files: %s", (line) => {
+    const played = symPlay(symChanged(line));
+    expect(played.status).toBe(0);
+    expect(played.names).toContain(".omega/agents/e.md");
+    for (const stored of STORED) expect(played.names).not.toContain(stored);
+  });
+
+  it.each([
+    "cd link-store && grep -rnI MARK .",
+    "cd link-store && find . -type f -print0 | xargs -0 grep MARK",
+    "cd link-store && git grep --no-index MARK",
+    "cd src && cd ../link-store && grep -rnI MARK .",
+    "grep -rnI MARK link-store",
+    "grep -rnI MARK link-store/",
+    "grep -rnI MARK link-mem.json",
+    "grep -rnI MARK link-out",
+    'D=link-store; grep -rnI MARK "$D"',
+    "find link-store/ -type f -print0 | xargs -0 grep MARK",
+    "find -L link-store -type f -print0 | xargs -0 grep MARK",
+    "find link-mem.json -type f -print0 | xargs -0 grep MARK",
+  ])("excludes stores reached through a direct symlink alias: %s", (line) => {
+    const played = symPlay(symChanged(line));
+    for (const stored of STORED) expect(played.names).not.toContain(stored);
+  });
+
+  it.each([
+    "grep -rnI MARK src link-store",
+    "grep -rnI MARK src link-store/",
+    "grep -rnI MARK src link-mem.json",
+    "find src link-store/ -type f -print0 | xargs -0 grep MARK",
+    "find src link-omega/ -type f -print0 | xargs -0 grep MARK",
+    "grep -rnI MARK .tool-output/..",
+  ])(
+    "keeps project files searchable when combined with symlink or traversal targets: %s",
+    (line) => {
+      const played = symPlay(symChanged(line));
+      expect(played.status).toBe(0);
+      expect(played.names).toContain("src/a.ts");
+      const allowedByGrep = line === "grep -rnI MARK .tool-output/.." ? NOT_BY_GREP : [];
+      for (const stored of STORED) {
+        if (!allowedByGrep.includes(stored)) expect(played.names).not.toContain(stored);
+      }
+    },
+  );
+
+  it("canonicalizes command.cwd and non-shell argv commands in passingOverOwnStores", async () => {
+    const omegaCwdCmd = await passingOverOwnStores(
+      {
+        command: "bash",
+        args: ["-c", "find . -type f -print0 | xargs -0 grep MARK"],
+        cwd: "link-omega",
+      },
+      symRoot,
+    );
+    const omegaPlayed = symPlay(omegaCwdCmd.args![1]!, path.join(symRoot, "link-omega"));
+    expect(omegaPlayed.names).toContain(".omega/agents/e.md");
+    for (const stored of STORED) expect(omegaPlayed.names).not.toContain(stored);
+
+    const storeCwdCmd = await passingOverOwnStores(
+      { command: "bash", args: ["-c", "grep -rnI MARK ."], cwd: "link-store" },
+      symRoot,
+    );
+    const storePlayed = symPlay(storeCwdCmd.args![1]!, path.join(symRoot, "link-store"));
+    for (const stored of STORED) expect(storePlayed.names).not.toContain(stored);
+
+    const argvCmd = await passingOverOwnStores(
+      { command: "grep", args: ["-rnI", "MARK", "link-store"] },
+      symRoot,
+    );
+    expect(argvCmd.args).toContain("--exclude=*");
+  });
+
+  it("walks up to nearest existing realpath ancestor for non-existent paths under symlinks", () => {
+    const missingUnderStore = symChanged("grep -rnI MARK link-store/new-sub/file.json");
+    expect(missingUnderStore).toContain("--exclude=*");
+    const missingUnderFind = symChanged("find link-store/new-sub -type f -exec grep MARK {} +");
+    expect(missingUnderFind).toContain("! -path 'link-store/new-sub/*'");
+  });
+
+  it("adds ripgrep exclusions for symlinked .omega and store targets even without --hidden", () => {
+    expect(symChanged("rg MARK link-omega")).toContain("--iglob '!**/link-omega/chat-sessions.v2'");
+    expect(symChanged("cd link-omega && rg MARK .")).toContain("--iglob '!chat-sessions.v2'");
+    expect(symChanged("rg MARK link-store")).toContain("--iglob '!**/link-store/**'");
+    expect(symChanged("cd link-store && rg MARK .")).toContain("--iglob '!*'");
+    if (hasRg) {
+      for (const line of ["rg MARK link-omega", "cd link-omega && rg MARK ."]) {
+        const played = symPlay(symChanged(line));
+        expect(played.names).toContain(".omega/agents/e.md");
+        for (const stored of STORED) expect(played.names).not.toContain(stored);
+      }
+      for (const line of ["rg MARK link-store", "cd link-store && rg MARK ."]) {
+        const played = symPlay(symChanged(line));
+        for (const stored of STORED) expect(played.names).not.toContain(stored);
+      }
+    }
+  });
+
+  it("still allows explicit store names inside a symlinked .omega and symlinks to user dirs", () => {
+    expect(symPlay(symChanged("cd link-omega && grep -rnI MARK chat-sessions.v2")).names).toContain(
+      STORED[1],
+    );
+    expect(symPlay(symChanged("cd link-omega && grep -rnI MARK societies/crew")).names).toContain(
+      STORED[6],
+    );
+    expect(symPlay(symChanged("grep -rnI MARK link-agents")).names).toContain(".omega/agents/e.md");
+    expect(symPlay(symChanged("grep -rnI MARK link-proj-copies")).names).toContain(
+      "src/society-copies/x.txt",
+    );
+    expect(
+      symPlay(symChanged("find link-proj-copies/ -type f -print0 | xargs -0 grep MARK")).names,
+    ).toContain("src/society-copies/x.txt");
+  });
+});
