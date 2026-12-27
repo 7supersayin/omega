@@ -272,6 +272,8 @@ export class TeamBoardModel {
   mostAtOnce = 0;
   /** How many may work at the same time, as the newest team said it. */
   atOnce?: number;
+  /** The person let only the first ones start, of so many. */
+  firstOf?: number;
   private readonly openRows = new Set<TeamHelper>();
 
   private readonly groups = new Map<string, TeamGroup>();
@@ -500,6 +502,10 @@ export class TeamBoardModel {
       if (event.planned === true) plan?.begun.add(`${A_TEAM}${plan.begun.size}`);
       // Another team begins and nothing of the plan has: Omega has laid it aside, and nobody will come for its tasks.
       else if (event.lane === undefined && plan?.begun.size === 0) this.plans.delete(PLAN_RUN);
+      return;
+    }
+    if (event.kind === "first-only") {
+      this.firstOf = event.asked;
       return;
     }
     if (event.kind === "forming-over") {

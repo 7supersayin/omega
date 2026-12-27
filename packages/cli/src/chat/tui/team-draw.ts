@@ -2926,11 +2926,11 @@ export function teamInRun(
 
 /** Why fewer work than the person asked for; an ordinary team is not looked through for it. */
 const fewerWords = (board: TeamBoardModel): string | undefined =>
-  board.wished === undefined ? undefined : whyFewer(numbersOf(board));
+  board.wished === undefined && board.firstOf === undefined ? undefined : whyFewer(numbersOf(board));
 
 /** Behind the number that there was, where the person asked for more. */
-const askedForMore = ({ wished }: TeamBoardModel, all: number): string =>
-  wished === undefined || all >= wished.count ? "" : ` · you asked for ${wishWords(wished)}`;
+const askedForMore = ({ wished, firstOf = 0 }: TeamBoardModel, all: number): string =>
+  all < firstOf ? ` · the first ones of ${plainNumber(firstOf)}` : wished === undefined || all >= wished.count ? "" : ` · you asked for ${wishWords(wished)}`;
 
 /** `4 agents work, 36 done, 160 to come`: only who works now is counted as at work. Once all have ended Omega goes on with what they found. */
 function headlineOf(board: TeamBoardModel): string {

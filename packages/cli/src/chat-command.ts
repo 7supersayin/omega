@@ -3116,7 +3116,7 @@ async function runChatCommand(
     // cannot poison the next. `signal` threads into `runtime.run` → model request → the core abort
     // seam, which rejects the in-flight model/tool call once aborted.
     const controller = new AbortController();
-    swarm.messageBegan(operatorInput ? line : "");
+    swarm.messageBegan(operatorInput ? line : "", liveChatSessionRef(sessionStore)?.sessionId ?? sessionId);
     const memberToolTurn = memberToolBridge.beginTurn({
       controller,
       activity,

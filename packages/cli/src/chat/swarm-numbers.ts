@@ -33,6 +33,8 @@ export interface SwarmNumbers {
   /** Tasks that nobody has begun and nobody will. */
   readonly notBegun: number;
   readonly isStopped: boolean;
+  /** The person let only the first ones start, of so many. */
+  readonly firstOf?: number;
   /** Omega has made a plan: some of its tasks can be Omega's own, and those are not counted here. */
   readonly isPlan: boolean;
   readonly tokens?: number;
@@ -79,6 +81,7 @@ export function numbersOf(board: TeamBoardModel): SwarmNumbers {
     waitingForYou: counts.needsYou,
     toCome: isOver ? 0 : board.toBegin + queued,
     notBegun: counts.notBegun + (isOver ? board.toBegin : 0),
+    ...(board.firstOf === undefined ? {} : { firstOf: board.firstOf }),
     isPlan: board.hasPlan,
     isStopped: board.over?.how === "stopped by you",
     ...(tokens === undefined ? {} : { tokens: tokens.input + tokens.output }),
@@ -137,7 +140,10 @@ export function whyFewer({
   toCome,
   isStopped,
   isPlan,
+  firstOf,
 }: SwarmNumbers): string | undefined {
+  if (firstOf !== undefined && tasks < firstOf)
+    return `You let the first ${plainNumber(tasks)} of ${plainNumber(firstOf)} start`;
   if (wished === undefined || agents >= wished.count) return undefined;
   const asked = `You asked for ${wishWords(wished)}`;
   if (tasks >= wished.count) {

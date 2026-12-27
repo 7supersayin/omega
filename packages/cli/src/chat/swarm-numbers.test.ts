@@ -151,6 +151,14 @@ describe("what is said of the agents", () => {
     );
   });
 
+  it("names the person's own choice, not the work, where they let only the first ones start", () => {
+    expect(whyFewer({ ...NUMBERS, tasks: 10, agents: 10, firstOf: 200 })).toBe(
+      "You let the first 10 of 200 start",
+    );
+    // Later the others were allowed too.
+    expect(whyFewer({ ...NUMBERS, tasks: 200, agents: 200, firstOf: 200 })).toBeUndefined();
+  });
+
   it("counts of a plan only the tasks for agents", () => {
     expect(whyFewer({ ...NUMBERS, tasks: 4, isPlan: true })).toBe(
       "You asked for 200 agents: the plan has work for 4",

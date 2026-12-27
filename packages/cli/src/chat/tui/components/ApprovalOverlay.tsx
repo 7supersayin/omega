@@ -373,7 +373,7 @@ export function ApprovalOverlay({
   const chatFirst = request.yes?.chatFirst === true && offered.includes("session");
   /** A change to a file: there it is also the marked line, and the plain yes stands right behind it. */
   const editsFirst = chatFirst && isEditsFirst(request);
-  const opts = isQuestion ? (editsFirst ? EDITS_FIRST_ORDER : chatFirst ? CHAT_FIRST_ORDER : QUESTION_ORDER).filter((option) => offered.includes(option)) : offered;
+  const opts = isQuestion ? (editsFirst ? EDITS_FIRST_ORDER : chatFirst ? CHAT_FIRST_ORDER : request.yes?.onlySome !== undefined ? SOME_SECOND_ORDER : QUESTION_ORDER).filter((option) => offered.includes(option)) : offered;
   /** Where the answer for the chat stands first, 1 marks that line, as 2 does, and 3 the plain yes. No digit answers there by itself. */
   const digitChoice = (digit: string): TuiApprovalDecision | undefined =>
     chatLeads() && digit === "1" ? "session" : chatLeads() && digit === "3" ? "once" : approvalDigitDecision(digit, opts);
@@ -1857,6 +1857,8 @@ function hasRead(review: EditReview, text: string, newFor: number): boolean {
 
 /** The choices of a question: yes, no, and what covers more than this one time below them, where one key too many does not land. */
 const QUESTION_ORDER: readonly TuiApprovalDecision[] = ["once", "deny", "session", "always"];
+/** All of them, the first ten, none. */
+const SOME_SECOND_ORDER: readonly TuiApprovalDecision[] = ["once", "session", "deny"];
 /** The same for a command that only tests, checks or builds the project. The keys keep their meaning: 1 is only this time. */
 const CHAT_FIRST_ORDER: readonly TuiApprovalDecision[] = ["session", "deny", "once", "always"];
 /** And for a change to a file that /undo takes back: both of its yeses, then no. */
@@ -1971,6 +1973,7 @@ function questionReasons(yes: CardYes): readonly string[] {
 /** A choice in words. What the wider yes covers is said by the choice itself. */
 function questionChoice(option: TuiApprovalDecision, yes: CardYes | undefined, kind: ReturnType<typeof approvalCardKind>, short = false, chatFirst = false): string {
   if (option === "deny") return yes?.no === undefined ? "No" : asSentence(yes.no).replace(/\.$/u, "");
+  if (option === "session" && yes?.onlySome !== undefined) return asSentence(yes.onlySome).replace(/\.$/u, "");
   // The answer for the chat stands before it.
   if (option === "once" && chatFirst) return yes?.once === undefined && kind === "file_edit" ? "Yes, only this one" : asSentence(lastAnswer(yes ?? {})).replace(/\.$/u, "").replace(short ? /,.*$/u : /(?!)/u, "");
   if (option === "once") return short ? "Yes" : asSentence(yes?.once ?? "yes").replace(/\.$/u, "");

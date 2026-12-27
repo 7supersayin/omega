@@ -9008,7 +9008,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       turnEpoch += 1;
       const epoch = turnEpoch;
       turnOrchestrationConsent = { epoch, requested: orchestrationRequested || (operatorTurn && !pastedMessages.has(text) && helpersRequested(text)), text: routeText };
-      swarm.messageBegan(operatorTurn ? text : "");
+      swarm.messageBegan(operatorTurn ? text : "", currentSessionId());
       const ownsTurn = (): boolean => epoch === turnEpoch;
       // `/resume` rebinds the store's live record without changing the process-boot record id.
       // Snapshot the record that owns this submitted turn so a late provisional/final receipt cannot

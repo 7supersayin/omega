@@ -3,10 +3,15 @@
  * them, Esc does not. A few agents start as the level allows, without it.
  *
  * It is asked at every level, also at the one that rarely asks: that level allows what Omega does on this computer, and
- * this is about money. A yes counts for the message, up to the number that stood in the question. Where nobody can answer
+ * this is about money. A yes counts in this chat, up to the number that stood in the question. Where nobody can answer
  * (a script, a run without a terminal) nothing is asked and nothing is refused, as before.
  */
-import { builtInToolCallName, type ToolApprovalRequest } from "@omega/core";
+import {
+  builtInToolCallName,
+  type JsonObject,
+  type ToolApprovalDecision,
+  type ToolApprovalRequest,
+} from "@omega/core";
 import { ownField } from "../own-fields.js";
 import { partGoals } from "./delegate-parts.js";
 import type { SwarmOfChat } from "./swarm-of-chat.js";
@@ -16,7 +21,7 @@ import { CHAT_PLAN_BILLED_REASON, type ChatTurnCost, type TurnUsageTokens } from
 import type { CardYes } from "./types.js";
 
 /** So many agents of one message start without this question. */
-export const FEW_AGENTS = 5;
+export const FEW_AGENTS = 10;
 
 /** What the chat knows about its model: what so many tokens cost. */
 export interface SwarmPrice {
@@ -44,6 +49,16 @@ const TEAM_ON_A_PLAN: ReadonlySet<string> = new Set([
   "run_task_tree_elastic",
 ]);
 
+/** Omega's own tool for a task in the background. It carries no built-in identity, so its place in Omega names it. */
+function isBackgroundTask({ toolName, annotations }: Partial<ToolApprovalRequest>): boolean {
+  const provenance = annotations?.provenance;
+  return (
+    toolName === "start_background_task" &&
+    provenance?.kind === "local" &&
+    provenance.source === "@omega/cli/chat/background-task-tool"
+  );
+}
+
 /** How many agents this call can start, as far as the call itself says it. */
 export function agentsOfCall(
   request: Pick<ToolApprovalRequest, "toolName" | "arguments"> & Partial<ToolApprovalRequest>,
@@ -55,11 +70,12 @@ export function agentsOfCall(
     const agents = Math.max(
       partGoals(args).length,
       length(ownField(args, "children")),
+      length(ownField(args, "parts")),
       length(ownField(args, "roles")),
     );
     return agents === 0 ? undefined : { agents, isMost: false, atOnce: widthFor(agents) };
   }
-  if (name === "start_background_task") return { agents: 1, isMost: false, atOnce: undefined };
+  if (isBackgroundTask(request)) return { agents: 1, isMost: false, atOnce: undefined };
   if (name === undefined || !TEAM_ON_A_PLAN.has(name)) return undefined;
   const agents = count(ownField(args, "maxMembers"));
   return agents === 0
@@ -100,15 +116,7 @@ const dollars = (usd: number): string => {
   return about >= 1 && Number.isInteger(about) ? `$${plainNumber(about)}` : money(about);
 };
 
-function tokenWords(tokens: number): string {
-  const about = roughly(tokens);
-  return about >= 1_000_000 ? `${about / 1_000_000} million` : plainNumber(about);
-}
-
 const between = (low: string, high: string): string => (low === high ? low : `${low} to ${high}`);
-
-const inAll = ({ inputTokens = 0, outputTokens = 0 }: TurnUsageTokens): number =>
-  inputTokens + outputTokens;
 
 /** The same with the limit of money, where one is set: it ends the work before more is spent. */
 export function costReason(
@@ -121,7 +129,7 @@ export function costReason(
   return limit === undefined ? cost : `${cost}. All stop at your limit of ${money(limit)}`;
 }
 
-/** `200 agents may cost about $20 to $80`, behind "Asks because". */
+/** `200 agents may cost about $20 to $80`, behind "Asks because". A price that is not known is never guessed. */
 function costWords(
   agents: number,
   price: SwarmPrice | undefined,
@@ -129,18 +137,44 @@ function costWords(
 ): string {
   const many = countOf(agents, AGENT);
   const [small, large] = [SMALL_TASK, LARGE_TASK].map((usage) => price?.costOf(usage));
-  const tokens =
-    usedByOne === undefined
-      ? between(tokenWords(agents * inAll(SMALL_TASK)), tokenWords(agents * inAll(LARGE_TASK)))
-      : tokenWords(agents * usedByOne.tokens);
   if (small?.unpricedReason === CHAT_PLAN_BILLED_REASON)
-    return `${many} may use about ${tokens} tokens of your plan`;
+    return `your plan pays for them, and ${many} use a lot of it`;
   if (usedByOne?.usd !== undefined && usedByOne.usd > 0)
     return `${many} may cost about ${dollars(agents * usedByOne.usd)}, as much for each as the ones before in this chat`;
   if (small?.usd !== undefined && large?.usd !== undefined && large.usd > 0)
     return `${many} may cost about ${between(dollars(agents * small.usd), dollars(agents * large.usd))}`;
-  return `${many} may use about ${tokens} tokens, and Omega does not know what they cost`;
+  return `${many} cost more than one, and the cost is not known for this model`;
 }
+
+/** The same call with its first ten agents only: parts that wait for one that is left out are left out too. */
+export function firstOnly(args: JsonObject): JsonObject {
+  const most = ownField(args, "maxMembers");
+  const cut = (list: unknown): JsonObject[] => {
+    const kept: JsonObject[] = [];
+    const ids = new Set<unknown>();
+    for (const part of list as JsonObject[]) {
+      if (kept.length === FEW_AGENTS) break;
+      const needs =
+        part !== null && typeof part === "object" ? ownField(part, "dependsOn") : undefined;
+      if (Array.isArray(needs) && needs.some((id) => !ids.has(id))) continue;
+      kept.push(part);
+      if (part !== null && typeof part === "object") ids.add(ownField(part, "id"));
+    }
+    return kept;
+  };
+  return {
+    ...args,
+    ...Object.fromEntries(
+      PART_LISTS.flatMap((name) => {
+        const list = ownField(args, name);
+        return Array.isArray(list) && list.length > FEW_AGENTS ? [[name, cut(list)]] : [];
+      }),
+    ),
+    ...(typeof most === "number" ? { maxMembers: Math.min(most, FEW_AGENTS) } : {}),
+  };
+}
+/** Where a call names its parts, one agent for each. */
+const PART_LISTS = ["children", "parts", "roles"] as const;
 
 /** `, 32 at the same time` */
 function paceOf(agents: number, atOnce: number | undefined): string {
@@ -175,35 +209,84 @@ export function swarmQuestion(
   const call = agentsOfCall(request, (parts) => swarm.atOnce(parts));
   if (call === undefined) return undefined;
   const { agents, isMost, atOnce } = call;
+  if (isBackgroundTask(request)) return oneByOne(swarm, request);
   // A number that is a limit is no number of agents: it is one yes for the plan, and it holds until more have begun.
   const inThisMessage = isMost ? Math.max(agents, swarm.given + 1) : swarm.withMore(agents);
   if (inThisMessage <= FEW_AGENTS || swarm.isAllowed(inThisMessage)) {
     if (!isMost) swarm.starts(request.callId, agents);
     return undefined;
   }
-  if (isMost)
-    return {
-      inAll: inThisMessage,
-      agents: 0,
-      yes: {
-        title: `split this up for agents, ${plainNumber(agents)} at most${paceOf(agents, atOnce)}`,
-        about: "task",
-        because: `how many start is only known once it is split, and ${costReason(agents, swarm.price, swarm.usedByOne)}`,
-        inBothChats: true,
-        enterStarts: true,
-      },
-    };
-  const before = inThisMessage - agents;
-  const more = before === 0 ? "" : "more ";
+  const more = inThisMessage > agents && !isMost ? "more " : "";
+  const cost = costReason(agents, swarm.price, swarm.usedByOne);
+  const what = `${plainNumber(agents)} ${more}${agents === 1 ? AGENT : `${AGENT}s`}`;
+  const isTeam = !isMost;
   return {
     inAll: inThisMessage,
-    agents,
+    agents: isMost ? 0 : agents,
     yes: {
-      title: `start ${agents === 1 ? `one more ${AGENT}` : `${plainNumber(agents)} ${more}${AGENT}s`} for this${paceOf(agents, atOnce)}`,
+      title: isMost
+        ? `split this up for agents, ${plainNumber(agents)} at most${paceOf(agents, atOnce)}`
+        : `start ${what} for this${paceOf(agents, atOnce)}`,
       about: "task",
-      because: costReason(agents, swarm.price, swarm.usedByOne),
+      because: isMost ? `how many start is only known once it is split, and ${cost}` : cost,
+      ...(isTeam && !swarm.agentsWrite(request.arguments) ? { warns: ONLY_READ } : {}),
+      ...(isTeam ? { once: `start ${what}` } : {}),
+      ...(agents > FEW_AGENTS
+        ? { onlySome: `start with ${FEW_AGENTS}${isMost ? " at most" : " first"}` }
+        : {}),
       inBothChats: true,
       enterStarts: true,
     },
   };
 }
+/**
+ * Tasks in the background come one by one, and nobody knows how many there will be: a yes is one for twice as many as there
+ * are, so that a person is not asked about each.
+ */
+function oneByOne(swarm: SwarmOfChat, request: ToolApprovalRequest): SwarmQuestion | undefined {
+  const inThisMessage = swarm.withMore(1);
+  if (inThisMessage <= FEW_AGENTS || swarm.isAllowed(inThisMessage)) {
+    swarm.starts(request.callId, 1);
+    return undefined;
+  }
+  let inAll = FEW_AGENTS;
+  while (inAll < inThisMessage) inAll *= 2;
+  return {
+    inAll,
+    agents: 1,
+    yes: {
+      title: `start more agents for this, ${plainNumber(inAll)} in all at most`,
+      about: "task",
+      because: `${plainNumber(inThisMessage - 1)} have begun, and ${costReason(inAll, swarm.price, swarm.usedByOne)}`,
+      inBothChats: true,
+      enterStarts: true,
+    },
+  };
+}
+
+/**
+ * Asks before this call starts many agents. Undefined: nothing has to be asked, or not any more, because what the person
+ * said to another call of the same answer covers this one.
+ */
+export async function askBeforeMany(
+  request: ToolApprovalRequest,
+  swarm: SwarmOfChat,
+  ask: (question: SwarmQuestion) => Promise<ToolApprovalDecision>,
+): Promise<ToolApprovalDecision | undefined> {
+  while (swarm.question !== undefined) await swarm.question;
+  const question = swarmQuestion(request, swarm);
+  if (question === undefined) return undefined;
+  if (swarm.isRefused(question.inAll)) return { approved: false, reason: saidNo(question) };
+  const isOver = swarm.asksNow();
+  try {
+    return await ask(question);
+  } finally {
+    isOver();
+  }
+}
+
+/** What the model hears after a no. */
+export const saidNo = ({ yes }: SwarmQuestion): string =>
+  `Declined: the operator does not want Omega to ${yes.title}. No agent of this call has begun. Do the work yourself, or ask how many agents they want.`;
+
+const ONLY_READ = "They read and look things up. Omega writes the files itself";

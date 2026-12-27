@@ -4,6 +4,7 @@
  * chat in lines has no board, and the board of the screen is not there yet when a tool answers.
  */
 import type {
+  JsonObject,
   JsonValue,
   OmegaRuntime,
   RunOutput,
@@ -63,11 +64,18 @@ export class SwarmOfChat {
   constructor(readonly price?: SwarmPrice) {}
   /** Whether a team works under a limit of money: then fewer of them work at the same time. The team's own answer to it. */
   hasMoneyLimit: () => boolean = () => false;
+  /** Whether agents of a team called with these arguments change files. */
+  agentsWrite: (args: JsonObject) => boolean = () => false;
 
   private wish = { text: "", at: 0 };
   private boards = this.newBoards();
-  /** What the person has said yes to for this message: so many agents in all. */
+  /** What the person has said yes to in this chat: so many agents for one message. */
   private allowed = 0;
+  private chat?: string;
+  /** Whether they said it for this message. */
+  saidYes = false;
+  /** Calls of which the person let only the first ten agents start, with the number that was asked for. */
+  private readonly cut = new Map<string, number>();
   /** Agents of calls that were allowed and have not answered yet, by call. */
   private readonly starting = new Map<string, number>();
 
@@ -76,19 +84,27 @@ export class SwarmOfChat {
   }
 
   /** A message is sent. `text` is what the person wrote, empty for one that Omega sends itself. */
-  messageBegan(text: string): void {
+  messageBegan(text: string, chat?: string): void {
+    // Another chat was opened: what was allowed in the one before is not allowed here.
+    if (chat !== this.chat) this.allowed = 0;
+    if (chat !== undefined) this.chat = chat;
     this.boards.messageEnded("ended", undefined);
     this.boards.sent();
     this.wish = { text, at: Date.now() };
-    this.allowed = 0;
+    this.saidYes = false;
+    this.refused = Number.POSITIVE_INFINITY;
     this.starting.clear();
+    this.cut.clear();
     this.boards.messageBegan();
   }
+
+  private tellScreen?: (event: TeamWatchEvent) => void;
 
   /** `handlers`, of which this hears what they are told of agents. */
   hears<Handlers extends Pick<TuiEventHandlers, "onSocietyBoardEvent" | "onTeamWatch">>(
     handlers: Handlers,
   ): Handlers {
+    this.tellScreen = (event) => handlers.onTeamWatch?.(event);
     return {
       ...handlers,
       onSocietyBoardEvent: (event: SocietyBoardEvent) => {
@@ -152,14 +168,46 @@ export class SwarmOfChat {
     return agents <= this.allowed;
   }
 
-  /** Whether the person has said yes in this message to agents, with their number before them. */
-  get saidYes(): boolean {
-    return this.allowed > 0;
+  /** The person said no to so many agents for this message, or to more of them. */
+  refuse(agents: number): void {
+    this.refused = Math.min(this.refused, agents);
   }
+
+  isRefused(agents: number): boolean {
+    return agents >= this.refused;
+  }
+  private refused = Number.POSITIVE_INFINITY;
+
+  /**
+   * One question at a time: several calls of one answer come at once, and what is said to the first one decides about the
+   * others. Comes back with the way to end this one; whoever waits looks again whether it still has to ask.
+   */
+  asksNow(): () => void {
+    let end = (): void => undefined;
+    const question = new Promise<void>((resolve) => {
+      end = () => {
+        if (this.question === question) this.question = undefined;
+        resolve();
+      };
+    });
+    this.question = question;
+    return end;
+  }
+  question: Promise<void> | undefined;
 
   /** The person said yes to so many agents in all. */
   allow(agents: number): void {
     this.allowed = Math.max(this.allowed, agents);
+    this.saidYes = true;
+  }
+
+  /** The person let only the first agents of the call `id` start, of `asked` in all. */
+  startsSome(id: string | undefined, asked: number): void {
+    if (id !== undefined) this.cut.set(id, asked);
+    this.saidYes = true;
+    const event: TeamWatchEvent = { kind: "first-only", at: Date.now(), asked };
+    this.watch(event);
+    this.tellScreen?.(event);
   }
 
   /** The call `id` may start `agents` now. */
@@ -176,20 +224,29 @@ export class SwarmOfChat {
     return {
       ...tool,
       execute: async (input, context) => {
+        const id = callIdOf(input, context);
         try {
-          return this.withNumbers(await tool.execute(input, context));
+          return this.withNumbers(
+            await tool.execute(input, context),
+            id === undefined ? undefined : this.cut.get(id),
+          );
         } finally {
-          const id = callIdOf(input, context);
           if (id !== undefined) this.starting.delete(id);
         }
       },
     };
   }
 
-  private withNumbers(result: JsonValue): JsonValue {
+  private withNumbers(result: JsonValue, asked?: number): JsonValue {
     if (result === null || typeof result !== "object" || Array.isArray(result)) return result;
+    const some =
+      asked === undefined
+        ? {}
+        : {
+            firstOnly: `The person let only the first ones of ${asked} start. Tell them what these found and cost, and ask before you start the others.`,
+          };
     // First: a long result is cut at its end. A call that started nobody says that too.
-    return { agents: swarmForModel(this.numbers ?? this.nobody), ...result };
+    return { agents: { ...swarmForModel(this.numbers ?? this.nobody), ...some }, ...result };
   }
 
   private get nobody(): SwarmNumbers {

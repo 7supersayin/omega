@@ -439,7 +439,7 @@ Include "use the team", "fan this out", "in parallel" or "split this up" to lift
 
 Through `delegate_to_society`, members use read-only tools, call `ask_member` and run in parallel waves (default 4, max 32, via `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY`). Unrequested delegation asks first ("Delegate this to a team of agents: …") and declines in piped or `--json` sessions outside `full-access`. Member tool calls use the same approvals.
 
-Before more than 5 agents start for one message, chat asks once, at every level except the one that only plans: how many, how many at the same time, and about what they may cost. In the full screen Enter starts them and Esc does not. A yes covers that message, up to the number in the question. A run that nobody can answer goes on and writes one line about it to stderr. While agents work, the number on the screen counts those that work now; when fewer work than you asked for, it says why.
+Before more than 10 agents start for one message, chat asks once, at every level except the one that only plans: how many, how many at the same time, and what they may cost where the price of the model is known. You can start all, start with 10 first, or say no; in the full screen Enter starts all and Esc starts none. A yes counts in this chat up to the number in the question. A run that nobody can answer goes on and writes one line about it to stderr. While agents work, the number on the screen counts those that work now; when fewer work than you asked for, it says why.
 
 A member's `FORGED_TOOL:` tool is saved after its offline, read-only tests pass and any approval card settles ([team tools](mcp-plugins-and-skills.md#let-the-agent-build-its-own-tools)).
 

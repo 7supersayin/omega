@@ -163,6 +163,8 @@ export interface CardYes {
   readonly onlyReads?: true;
   /** The question before many agents start (swarm-question.ts): Enter starts them. */
   readonly enterStarts?: true;
+  /** There the second answer is no wider yes but a smaller one: `start with 10 first`. */
+  readonly onlySome?: string;
   /** Programs load this file without being told: the change is read to its end before a yes to it. */
   readonly loadedAlone?: true;
   /** /undo gives the file back as it is now, and nobody else's text can have led to the change: its beginning is enough for a yes. */
