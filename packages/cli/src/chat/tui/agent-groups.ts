@@ -11,7 +11,7 @@ import type { TrayEntry } from "./background-tray.js";
 import type { TeamBoards } from "./team-boards.js";
 import type { TeamParty } from "./team-feed.js";
 import { foldersIn, isReservedName, roleName, shortName } from "./team-names.js";
-import { helperName, nameKey } from "./team-names.js";
+import { jobName, nameKey } from "./team-names.js";
 import {
   lastOf,
   type TeamBoardModel,
@@ -541,7 +541,7 @@ function jobsInLine(board: TeamBoardModel, before: readonly Job[]): Job[] {
   const shown = isOver ? board.inLine.filter(({ tasks }) => tasks > 0) : board.inLine;
   return shown.map(({ id, at, name, about, tasks, begins }) => {
     // A name from the model goes the same way as that of an agent: none can pass for Omega, for you or for a state.
-    const own = shortName(helperName({ task: name ?? about, taken: names }, false));
+    const own = jobName(name ?? about, names, "Swarm", name !== undefined);
     names.add(nameKey(own));
     const waitsFor = isOver || begins === true ? undefined : last;
     last = own;
