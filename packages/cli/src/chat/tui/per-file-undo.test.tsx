@@ -118,7 +118,7 @@ describe("per-file /undo across multi-file turns and writing teams", () => {
           if (step && step.written.length + step.removed.length > 0) {
             return { ok: true, note: `undid ${filePath}` };
           }
-          return { ok: false, needsForce: step?.left.some((l) => l.force), note: "blocked" };
+          return { ok: false, ...(step?.left.some((l) => l.force) ? { needsForce: true } : {}), note: "blocked" };
         }}
         onRedoFile={(filePath) => {
           const step = stepSingleFile("redo", history, root, filePath);

@@ -47,7 +47,7 @@ export function extractUserImagePaths(text: string): readonly MediaRef[] {
     out.push({ display: raw, title: path.basename(raw) });
   };
   for (const ref of detectLocalImageAttachmentRefs(text)) {
-    add(ref.raw);
+    add(ref.value);
     if (out.length >= MAX_MEDIA_PER_MESSAGE) return out;
   }
   for (const match of text.matchAll(BARE_IMAGE_TOKEN_RE)) {
@@ -61,7 +61,7 @@ const IMAGE_PATH_FIELD_KEYS = ["path", "filePath", "file_path", "outputPath", "o
 
 /** Up to 2 deduplicated local image paths produced or saved by a successful tool call. */
 export function extractToolImagePaths(tool: NonNullable<TuiMessage["tool"]>): readonly MediaRef[] {
-  if (tool.state === "failed" || tool.state === "refused") return [];
+  if (tool.state !== "ok") return [];
   const candidates: string[] = [];
   if (tool.detail !== undefined && isImageFilePath(tool.detail)) candidates.push(tool.detail.trim());
   for (const source of [tool.raw, tool.output]) {

@@ -92,9 +92,9 @@ describe("inline terminal image protocols & media previews", () => {
       (result) => told.push(result),
     );
     expect(written).toEqual([NAME_QUESTION]);
-    withoutAnswers(`${ESC}P>|iTerm2 3.6.12${END}${ESC}[6;20;8t${LAST_ANSWER}`);
+    withoutAnswers(`${ESC}P>|iTerm2 3.6.12${END}${ESC}[6;20;8t${LAST_ANSWER}`, () => {});
     expect(written).toEqual([NAME_QUESTION, SIGNS_QUESTION]);
-    withoutAnswers(`${LAST_ANSWER}`);
+    withoutAnswers(`${LAST_ANSWER}`, () => {});
     expect(told).toEqual([
       { cell: { width: 8, height: 20 }, isInTmux: false, terminal: "iTerm2 3.6.12", protocol: "iterm2" },
     ]);
