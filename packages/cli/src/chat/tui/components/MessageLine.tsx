@@ -1,3 +1,4 @@
+import { omegaDebugEnabled } from "../../debug-receipt-lines.js";
 import { NOT_SAVED_NOW } from "../../session-saves.js";
 import { frameSigns } from "../../cell-width.js";
 import { memo, useMemo } from "react"; import { readInEveryWindow, rolesOf, textOnCard } from "../theme.js"; import { EndRow } from "./EndRow.js";
@@ -464,10 +465,10 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
             theme={theme}
             text={message.reasoning}
             {...(message.reasoningDurationMs !== undefined ? { durationMs: message.reasoningDurationMs } : {})}
-            expanded={fullscreen}
+            expanded={false}
           />
         ) : null}
-        {outputMax > TOOL_OUTPUT_MAX && messageHasReference(message.text)
+        {outputMax > TOOL_OUTPUT_MAX && !fullscreen && messageHasReference(message.text)
           ? <Text color={theme.muted}>/links · open or copy references</Text> : null}
         {plain ? (
           <Box {...(columns !== undefined ? { width: pageColumns(columns) } : {})}><Text wrap="wrap">{bidiVisualText(withoutMark(saysWho ? heardAsAnswer(message.text) : message.text))}</Text></Box>
@@ -739,7 +740,7 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
   // `<Text wrap="wrap">` here let Ink re-wrap already-aligned receipts to column 2 and cut JSON
   // mid-key (OMEGA-QA-001 / OMEGA-QA-009 / OMEGA-QA-010).
   if (outputMax <= TOOL_OUTPUT_MAX && drawsNothing(message)) return null;
-  return <SystemNotice theme={theme} message={message} columns={columns} isVerbose={outputMax > TOOL_OUTPUT_MAX} fullscreen={fullscreen} underName={underName} isLow={isLow} saysWho={saysWho} />;
+  return <SystemNotice theme={theme} message={message} columns={columns} isVerbose={outputMax > TOOL_OUTPUT_MAX && (!fullscreen || message.id.startsWith("worked-") || omegaDebugEnabled(process.env))} fullscreen={fullscreen} underName={underName} isLow={isLow} saysWho={saysWho} />;
 }
 
 /** Whether the ordinary view shows no row at all for a message, so that the name of Omega waits for the next one. */

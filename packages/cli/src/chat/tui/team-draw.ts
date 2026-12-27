@@ -2147,7 +2147,6 @@ function helperPage(
   const hasJob = life.some(({ message }) => message?.kind === "tasks");
   const facts: readonly Laid[] = [
     ...(helper.task === "" || hasJob ? [] : say("Its job", helper.task, isLow ? 2 : 4)),
-    ...(helper.may === undefined || hasJob ? [] : say("It may", `${helper.may}.`, 1)),
     ...(changes.length === 0 ? [] : say("Changed", listOf(changes), 2)),
     ...(shared.length === 0 ? [] : say("Also", shared.join(", "), 2)),
     ...(hasEndedBadly && helper.reason !== undefined ? say("Why", whatOf(board, helper, now), 3, helper.end === "failed" ? "bad" : undefined) : []),

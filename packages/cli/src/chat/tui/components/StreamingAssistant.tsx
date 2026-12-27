@@ -318,7 +318,7 @@ export const StreamingAssistant = memo(function StreamingAssistant({ theme, stre
 
         {/* ST1c — the answer hasn't started: a subtle shimmer marks where it will materialize, replaced by the
             body below with its first words. */}
-        {awaitingFirstToken ? (
+        {awaitingFirstToken && !(fullscreen && (thinkingVisible || toolsShown.length > 0 || settledShown.length > 0)) ? (
           <Shimmer
             theme={theme}
             motion={motion}

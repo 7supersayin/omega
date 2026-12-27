@@ -1260,6 +1260,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // admitted exactly when /verbose is on at that moment; settled <Static> rows never re-render.
   const verboseRef = useRef(verbose);
   verboseRef.current = verbose;
+  // Open steps are for the person: what Omega notes for whoever repairs it stays out, but for OMEGA_DEBUG. The chat that the terminal scrolls keeps all of it.
+  const isRaw = verbose && (!fullscreen || omegaDebugEnabled(env ?? process.env)), rawRef = useRef(isRaw);
+  rawRef.current = isRaw;
   const fullscreenRef = useRef(false);
   fullscreenRef.current = fullscreen;
   useEffect(() => tally.setOpen(verbose), [tally, verbose]);
@@ -2617,6 +2620,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           return;
         }
         if (message.verboseOnly !== true) tally.message(message);
+        if (!rawRef.current && message.role === "system" && (message.verboseOnly === true || whereRowGoes(message) === "note")) return;
         flushStream();
         const disposition = message.liveStream ?? (message.role === "assistant" ? "discard" : "keep");
         if (disposition === "fold") {
@@ -3078,7 +3082,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     if (state.status.busy) { return; } // a newer turn already claimed this settle
     const store = firstTouchHintStoreRef.current;
     const baseline = firstTouchBaselineRef.current;
-    if (store === undefined || baseline === undefined || !verboseRef.current) { return; } // nobody asked: /verbose only
+    if (store === undefined || baseline === undefined || !rawRef.current) { return; } // nobody asked
     // GATE-CT-013 — only a diff from a tool that WRITES counts. Any tool output can parse as a
     // unified diff (`shell` running `git diff`, a review printing the diff it reviewed), and counting
     // those made `/review` end a read-only run by offering to undo an edit that never happened.
@@ -3264,10 +3268,10 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // R3/F35 — full-screen has NO native scrollback, so the transcript scrolls itself, a ROW at a time (a
   // single answer taller than the screen reads top to bottom): PageUp/PageDown page it (handler below),
   // the wheel scrolls it, a new turn jumps back to the newest line. See use-fullscreen-transcript.ts.
-  const drawnMessages = useMemo(() => (fullscreen ? fromTheStart(verbose ? state.messages : drawnOnOwnScreen(state.messages, remoteOrigin === undefined)) : state.messages), [state.messages, fullscreen, verbose, remoteOrigin]); const focusedMessages = useMemo(() => focusMessages(drawnMessages), [drawnMessages]);
+  const drawnMessages = useMemo(() => (fullscreen ? fromTheStart(isRaw ? state.messages : drawnOnOwnScreen(state.messages, remoteOrigin === undefined)) : state.messages), [state.messages, fullscreen, isRaw, remoteOrigin]); const focusedMessages = useMemo(() => focusMessages(drawnMessages), [drawnMessages]);
   // Where every step is drawn, a long run of them is drawn in pieces.
   const isOpenRun = fullscreen && !focusMode && (verbose || !progressGrouping), ownScreenMessages = useMemo(() => (isOpenRun ? inPieces(drawnMessages) : fullscreen && focusMode ? focusedMessages : drawnMessages), [isOpenRun, drawnMessages, focusedMessages, fullscreen, focusMode]);
-  const omegaRows = useMemo(() => (fullscreen ? omegaBegins(ownScreenMessages, (message) => verbose || !hasNoRow(message)) : undefined), [ownScreenMessages, fullscreen, verbose]);
+  const omegaRows = useMemo(() => (fullscreen ? omegaBegins(ownScreenMessages, (message) => isRaw || !hasNoRow(message)) : undefined), [ownScreenMessages, fullscreen, isRaw]);
   const waysDown = useRef<WaysDown>({ hasKeys: false, escGoesDown: false, escStops: false, hasMouse: false, findKey: undefined }); // written below, where the keys are known
   const liveBlockRef = useRef<DOMElement | null>(null);
   /** How high the message box is, as long as it has the keys: on a page it stays as high. */
@@ -7098,7 +7102,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // meanwhile; a header that was printed before the line was known leaves it to the chat.
   // A card needs every row of a small window: it has the header printed at once.
   const hasSpokenRef = useRef(false); if (!nobodySpoke) hasSpokenRef.current = true; // also after /clear
-  const isEmpty = !state.messages.some((message) => verbose || !drawsNothing(message)), headerPrintedRef = useRef<typeof transcriptKey>(undefined);
+  const isEmpty = !state.messages.some((message) => isRaw || !drawsNothing(message)), headerPrintedRef = useRef<typeof transcriptKey>(undefined);
   // The star beside the words of a new chat. One that opens with its messages has none.
   const [mayHaveStar] = useState(() => isEmpty && remoteIdentity === undefined);
   // The star and what is new belong to the start of the program: after `/clear` the header names the place, and no more.
@@ -7127,16 +7131,16 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const starStays = starSizeNow !== undefined && !isLastFrame && !isTooHigh && hasRoomBelow(starSizeNow, rows, rowsOfNotice + ROWS_OF_A_MENU), starIsOpen = starMoves || starStays;
   // A card needs the rows for itself: the star waits, and comes when it is answered. That answer stands below the star at once where it has
   // room, and is printed with the header a few seconds later; anything else that has to be said ends the motion.
-  const isEmptyBelow = !state.messages.some((message) => (verbose || !drawsNothing(message)) && !(starIsOpen && !verbose && remoteOrigin === undefined && (saysSafety(message) || message.text === TRUSTED_FROM_NOW_ON)));
+  const isEmptyBelow = !state.messages.some((message) => (isRaw || !drawsNothing(message)) && !(starIsOpen && !isRaw && remoteOrigin === undefined && (saysSafety(message) || message.text === TRUSTED_FROM_NOW_ON)));
   const nothingDrawn = !fullscreen && isEmptyBelow, starWaits = overlayActive && (starIsOpen || (folderBegun !== undefined && isFolderAsked && trustCommand === undefined)); // the first screen has no header above the question either
   if (!fullscreen && (!isEmptyBelow || isTooHigh || (overlayActive && !starWaits))) headerPrintedRef.current = transcriptKey;
   const headerWaits = nothingDrawn && headerPrintedRef.current !== transcriptKey;
   const trustAnswer = headerWaits && starIsOpen && hasRoomBelow(starSizeNow, rows, 2 + rowsOfNotice) ? state.messages.find(({ text }) => text === TRUSTED_FROM_NOW_ON) : undefined;
   const skinWord = resolveSkin(skinName)?.wordmark, ownWord = resolveSkin(DEFAULT_SKIN_NAME)!.wordmark, isRenamed = skinWord !== undefined && skinWord !== ownWord;
-  const knownSafety = state.messages.find(saysSafety)?.text, safetyForHeader = verbose || remoteOrigin !== undefined ? undefined : knownSafety;
+  const knownSafety = state.messages.find(saysSafety)?.text, safetyForHeader = isRaw || remoteOrigin !== undefined ? undefined : knownSafety;
   const printedHeader = useRef<{ readonly key: number; readonly safety: string | undefined }>(undefined);
   if (headerPrintedRef.current === transcriptKey && printedHeader.current?.key !== transcriptKey) printedHeader.current = { key: transcriptKey, safety: safetyForHeader };
-  const safetyLine = fullscreen ? (verbose || remoteOrigin !== undefined ? undefined : safetyAtStart(state.messages)) : headerWaits ? safetyForHeader : printedHeader.current?.safety;
+  const safetyLine = fullscreen ? (isRaw || remoteOrigin !== undefined ? undefined : safetyAtStart(state.messages)) : headerWaits ? safetyForHeader : printedHeader.current?.safety;
   /** What the chat prints below its header: without the line that the header has said. */
   const belowHeader = (messages: readonly TuiMessage[]): readonly TuiMessage[] => (printedHeader.current?.safety === undefined ? messages : withoutSafety(messages));
   // With the message box at the bottom the start stands in the same rows of the window on every screen, until somebody speaks. Where a
@@ -9034,3 +9038,4 @@ import { wayWithoutKey } from "../ways-without-key.js";
 import { enterScreen, groundBackAfterCrash, leaveScreen } from "./own-ground.js";
 import { useOwnGround } from "./use-own-ground.js";
 import { GO_ON } from "../trouble.js";
+import { omegaDebugEnabled } from "../debug-receipt-lines.js"; import { whereRowGoes } from "./run-rows.js";

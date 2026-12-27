@@ -1308,7 +1308,6 @@ function agentPage(
     ...(agent.role === undefined || !isBackgroundTask(agent)
       ? []
       : [heading(`Kind of agent: ${agent.role}`)]),
-    ...(agent.may === undefined || !isAiry ? [] : [heading(`It may ${agent.may}`)]),
     ...[...writers].slice(0, 2).map((text) => words([{ text }])),
     ...(board?.treeOnly === true
       ? [heading("What it does and says does not reach this window.")]
