@@ -138,3 +138,31 @@ test("the guard leaves every other name alone", async () => {
     assert.equal(result.stdout, "ok", result.stderr);
   });
 });
+
+test("the parts of the bundle are looked up once each, and only beside each other", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "omega-guard-parts-"));
+  try {
+    const cli = path.join(dir, "cli");
+    await mkdir(path.join(cli, "chunks", "deep"), { recursive: true });
+    await cp(GUARD, path.join(cli, "held-name-guard.cjs"));
+    const put = (name, text) => writeFile(path.join(cli, name), text);
+    await put("package.json", JSON.stringify({ name: "@futureagi/omega", type: "module" }));
+    await put("chunks/shared.mjs", 'export default "part";\n');
+    await put("chunks/deep/shared.mjs", 'export default "deep";\n');
+    await put("shared.mjs", 'export default "beside";\n');
+    for (const name of ["chunks/a.mjs", "chunks/b.mjs", "chunks/c.mjs", "chunks/deep/d.mjs", "e.mjs"]) await put(name, 'export { default } from "./shared.mjs";\n');
+    await put("probe.cjs", [
+      'const Module = require("node:module"); let asked = 0;',
+      'Module.registerHooks({ resolve(s, c, next) { if (s === "./shared.mjs") asked += 1; return next(s, c); } });',
+      'require("./held-name-guard.cjs");',
+      '(async () => { const out = []; for (const f of ["chunks/a", "chunks/b", "chunks/c", "chunks/deep/d", "e"]) out.push((await import(`./${f}.mjs`)).default);',
+      'let gone; try { await import("./chunks/none.mjs"); } catch (error) { gone = error.code; }',
+      "process.stdout.write(JSON.stringify({ asked, out, gone })); })();"
+    ].join("\n"));
+    const { stdout } = await run(process.execPath, [path.join(cli, "probe.cjs")], { cwd: dir, env: { PATH: process.env.PATH } });
+    // Once for the three parts, once for the file in the folder below, once for the file beside the guard.
+    assert.deepEqual(JSON.parse(stdout), { asked: 3, out: ["part", "part", "part", "deep", "beside"], gone: "ERR_MODULE_NOT_FOUND" });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -50,6 +50,11 @@ const FIRST: Record<SmallWindowCard, string> = {
   "sign-in": "Omega is paused",
 };
 
+/** The no about a web page says what it holds for where that takes one row; beside it stand the mark and the edge of the window. */
+const PAGES_NO = "No, no other page for this message";
+const noOf = (name: SmallWindowCard, columns: number): string =>
+  name === "web page" && columns >= PAGES_NO.length + 4 ? PAGES_NO : "No";
+
 async function open(
   name: SmallWindowCard,
   rows: number,
@@ -109,6 +114,41 @@ it("never takes a line away that a yes has counted as read when the keys of the 
   }
 });
 
+it.each([
+  ["with an answer for the chat", PAGES_NO, true],
+  ["about one address", PAGES_NO, false],
+  ["about one address while helpers work", "No, no address like this for this message", false],
+])("a web card %s says what its no holds for only where nothing gives way for it", async (_which, no, isForChat) => {
+  const web = cards["web page"];
+  const { title } = web.yes!;
+  const strict = { title, because: "it made up this address, and neither you nor a search named docs.example.com" };
+  const plain = isForChat ? { ...web.yes!, no: undefined } : strict;
+  const request = isForChat ? web : { ...web, allowedDecisions: ["deny", "once"] as const };
+  const border = no.length + 4;
+  let questions = 0;
+  for (const rows of [10, 11, 12, 13, 20])
+    for (const columns of [32, border - 1, border, 60]) {
+      const stands: string[][] = [];
+      for (const yes of [plain, { ...plain, no: `n${no.slice(1)}` }]) {
+        const card = await open("web page", rows, columns, { ...request, yes } as TuiApprovalRequest);
+        vi.advanceTimersByTime(2_000);
+        await pause(20);
+        const before = card.rows();
+        card.view.stdin.write("n");
+        await pause(20);
+        stands.push([...before, ...card.rows()].map((row) => row.trimEnd()));
+        if (isQuestion(card)) questions += 1;
+        cleanup();
+      }
+      const [short, long] = stands;
+      const says = columns >= border ? no : "No";
+      expect(long, `${rows}x${columns}`).toEqual(
+        short!.map((row) => (row === "❯ No" ? `❯ ${says}` : row)),
+      );
+    }
+  expect(questions).toBeGreaterThan(20);
+}, 60_000);
+
 it("the browser sign-in card never cuts its address: where it has no room it takes only a no", async () => {
   const card = await open("sign-in", 8, 40);
   expect(card.screen()).toContain(packed("sign-in page · https://example.test/in"));
@@ -166,6 +206,24 @@ async function readToTheEnd(card: Card, rows: number): Promise<number> {
   }
   throw new Error("the text has no end");
 }
+
+// 36 columns is one letter less than "Show the rest first, 3 more lines" needs, 22 the same for its second row.
+it.each([
+  ["one line", 9, 36, "v"],
+  ["one line", 12, 22, "v"],
+  ["web page", 11, 36, "1"],
+] as const)("%s at %ix%i: the card comes to rest when all of its text was read", async (name, rows, columns, key) => {
+  const place = "https://www.museum-of-old-lamps.example/collections/european-paintings/room-seven/opening-hours/tickets-and-tours/zz9end";
+  const card = await open(name, rows, columns, name === "web page" ? { ...cards[name], command: place } : cards[name]);
+  await card.press(key);
+  for (let page = 0; page < 12; page += 1) {
+    card.view.stdin.write(" ");
+    await pause(3);
+  }
+  await pause(50);
+  expect(card.view.lastFrame()).not.toContain("Maximum update depth");
+  expect(card.screen()).toContain("❯");
+});
 
 it("a path without room for all of it takes no yes", async () => {
   const card = cards["file outside"];
@@ -246,7 +304,8 @@ describe.each(SMALL_WINDOW_CARDS)("%s", (name) => {
       const isUnread = closed.includes("Showtherestfirst");
       const asQuestion = isQuestion(card);
       if (asQuestion) {
-        expect(card.rows().filter((row) => /^\s*(?:❯ )?No\s*$/u.test(row))).toHaveLength(1);
+        const choices = card.rows().map((row) => row.replace(/^\s*(?:❯ )?/u, "").trimEnd());
+        expect(choices.filter((row) => row === noOf(name, columns))).toHaveLength(1);
         // No yes stands on the card before all that has to be read was on the screen.
         expect(card.rows().some((row) => /^\s*(?:❯ )?Yes/u.test(row))).toBe(!isUnread);
       } else expect(closed).toMatch(/[Ee]sc(?:no|deny)/u);

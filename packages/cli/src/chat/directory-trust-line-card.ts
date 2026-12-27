@@ -37,7 +37,7 @@ export interface LineModeTrustCardInput {
   readonly gitRoot?: string;
   readonly write: (text: string) => void;
   /** The question of a start: the answer is not repeated, the start's safety line follows (`startSafetyLine`). A failure is said. */
-  readonly atStart?: boolean;
+  readonly atStart?: boolean; /** The permission level of the running chat, after the answer. */ readonly level?: () => ChatPermissionMode;
   /**
    * One answer line; `undefined` for end of input or Ctrl-C. `card` writes what the question is about once more, for a
    * process that goes on after a stop.
@@ -112,7 +112,7 @@ export async function runLineModeTrustCard(input: LineModeTrustCardInput): Promi
         confirmProjectProviders({ ...where, entries: providers });
         allowFolder({ ...where, review });
       }
-      if (input.atStart !== true) input.write(`${wrapOutside(directoryTrustSessionNote(decision, savedDirectoryTrustDecision(input), next), terminalColumns())}\n`);
+      if (input.atStart !== true) input.write(`${wrapOutside(directoryTrustSessionNote(decision, savedDirectoryTrustDecision(input), next) + (decision === "reduced" ? ownLevelStays(input.level?.()) : ""), terminalColumns())}\n`);
       return decision;
     }
     const adopted = adoptDirectoryTrustDecision({
@@ -126,7 +126,7 @@ export async function runLineModeTrustCard(input: LineModeTrustCardInput): Promi
       confirmProjectProviders({ workspaceRoot: input.workspaceRoot, entries: providers, save: adopted.recorded, env: input.env });
       allowFolder({ workspaceRoot: input.workspaceRoot, review, save: adopted.recorded, env: input.env });
     }
-    if (!adopted.recorded || input.atStart !== true) input.write(`${adopted.recorded ? (decision === "trusted" ? TRUSTED_FROM_NOW_ON : NOT_TRUSTED_ANY_MORE) : directoryTrustUnsavedNote(decision, adopted.error)}\n`);
+    if (!adopted.recorded || input.atStart !== true) input.write(`${adopted.recorded ? (decision === "trusted" ? TRUSTED_FROM_NOW_ON : NOT_TRUSTED_ANY_MORE + ownLevelStays(input.level?.())) : directoryTrustUnsavedNote(decision, adopted.error)}\n`);
     return decision;
   }
 }
@@ -158,6 +158,8 @@ export async function runLineModeNewThingsCard(input: LineModeTrustCardInput): P
 
 import { terminalColumns, wrapOutside } from "../consent-text.js";
 import { ciEnvironment } from "../cli-headless-exit.js";
+import { ownLevelStays } from "./folder-level.js";
+import type { ChatPermissionMode } from "./operator-state.js";
 import { allowFolder, folderThingInWords, leftOutInWords, refuseFolder, reviewFolder } from "./folder-review.js";
 
 // Beside the other headless check, so a command that asks only this does not load the trust question.

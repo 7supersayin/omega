@@ -209,13 +209,7 @@ export const TRUST_AFTER_STOP = "the chat was stopped: press it again";
 export const TRUST_KEY_HELD = "let go for a second, then press it again";
 /** Said while an Enter behind one that did nothing waits whether it stays alone. */
 const TRUST_ALONE = "one moment ...";
-/**
- * A key that is held down comes again within this time (ms), once it has begun to: Windows repeats twice a second at its slowest. So an
- * Enter behind one that did nothing answers only when it has stayed alone for as long.
- */
-export const ALONE_MS = 620;
-/** The first time it comes again after this long (ms) at the most. */
-const LONGEST_DELAY_MS = 2_000;
+export { ALONE_MS };
 /** Said while nothing is marked, in a row of its own: then Enter chooses nothing. */
 export const TRUST_CHOOSE = "Choose with Up or Down, then Enter.";
 /** The last line while an answer in words stands there. */
@@ -327,10 +321,7 @@ export function TrustPrompt({ theme, ceremony, columns, rows, onDecide, onStrayI
     else unsure.current = { ...unsure.current, then: act };
   };
   /**
-   * What the latest Enter is behind the one before it; undefined before the first one on this question. A key that is held down comes again
-   * after a pause the first time, and then in one rhythm. So behind one that came too `early`, or before this question, the next can be that
-   * first repeat (`maybe`) and answers nothing. The one behind that, after a pause as well, can be a hand that presses `again`: it answers
-   * when no other one follows within {@link ALONE_MS}.
+   * What the latest Enter is behind the one before it ({@link enterBehind}); undefined before the first one on this question.
    */
   /** At a start an Enter from before the question can still be held down, so it is one that came too early. `/trust` marks what is in force. */
   const enterRun = useRef<"early" | "first" | "maybe" | "again" | "held" | undefined>(current === undefined ? "early" : undefined);
@@ -340,10 +331,7 @@ export function TrustPrompt({ theme, ceremony, columns, rows, onDecide, onStrayI
     const since = clock.sinceSameKey() ?? Number.POSITIVE_INFINITY;
     const before = enterRun.current;
     const isRead = standsForMs() >= newForMs() && reading !== "reading" && reach !== "unread" && shownInThisSize();
-    enterRun.current = entersInRead.current > 1 || since < ALONE_MS ? "held"
-      : since >= (before === undefined ? FIRST_REPEAT_MS : LONGEST_DELAY_MS) ? (isRead ? "first" : "early")
-      : since >= FIRST_REPEAT_MS ? (isRead ? "again" : "early")
-      : before === undefined || before === "early" ? "maybe" : "again";
+    enterRun.current = entersInRead.current > 1 ? "held" : enterBehind(before, since, isRead);
   };
   /** A "p", or such an Enter, that waits to be alone. */
   const waiter = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -859,7 +847,7 @@ import { CHOICE_HINT, markOf } from "./choice-hint.js";
 import { asAnswerKey, lastAnsweringKey } from "../terminal-input-guard.js";
 import { KEY_NOT_SHOWN, wordsToShow } from "../open-field.js";
 import { KEY_ALONE_MS } from "../typing-pause.js";
-import { FIRST_REPEAT_MS } from "../held-key.js";
+import { ALONE_MS, enterBehind } from "../held-key.js";
 import { approvalTypedRow } from "./approval-card-text.js";
 import { folderInRows, outsideRows, printableName, textInRows, wrapOutside } from "../../../consent-text.js";
 import { maskForDisplay } from "../../../display-cut.js";

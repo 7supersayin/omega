@@ -4,7 +4,7 @@
   "docs": {
     "docs/public-docs/chat/orchestration-script-run-checks.md": {
       "packages/cli/src/chat/approval-gate.ts:319-325": [{ "text": "function orchestrationRunNotFound(runId: string, workspaceRoot: string | undefined, sessionId: string | undefined): string | undefined {", "sha": "14ec070b62a5" }],
-      "packages/cli/src/chat/background-runtime.ts:1240-1262": [{ "text": "// Both lane types label requests from shared tools; the worktree gate keeps its own grant policy.", "sha": "d9f3debee50e" }],
+      "packages/cli/src/chat/background-runtime.ts:1240-1262": [{ "text": "// Both lane types label requests from shared tools; the worktree gate keeps its own grant policy.", "sha": "1e8ed91f8150" }],
       "packages/cli/src/chat/background-runtime.ts:1253-1260": [{ "text": "if (requireReadOnly) {", "sha": "73a7bc2771cc" }],
       "packages/cli/src/chat/background-runtime.ts:1263-1269": [{ "text": "const admitLaneDispatch = (): void => { if (isScriptPermissionApprovalRequired?.()) throw new ScriptPermissionApprovalRequiredError(); dispatchAdmitted = true; askedTheModel.add(record.id); }; // charged once a model request is sent", "sha": "3a196a18acf9" }],
       "packages/cli/src/chat/background-runtime.ts:1723-1731": [{ "text": "// A script lane is read-only by its provenance too, so a direct caller that omits requireReadOnly is refused alike.", "sha": "c5229813b5a7" }],

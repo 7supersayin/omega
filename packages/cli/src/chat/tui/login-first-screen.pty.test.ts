@@ -201,6 +201,19 @@ describe.skipIf(process.platform === "win32")("the ways to connect on the first 
     expect(browserCalls(machine)).toEqual([]);
   }, 300_000);
 
+  it("80x24: one Enter chooses the marked line behind a message that was typed at the question about the folder", async () => {
+    const machine = freshMachine();
+    const run = drive(machine, 80, 24, [
+      ["wait", WAYS, 60], ["wait", "Your message goes out after this.", 30], ["sleep", 1.5],
+      ["send", "\r"], ["wait", PLANS, 30], ["quiet", 0.8, 15],
+    ], [
+      ["wait", "Do you trust the folder", 150], ["quiet", 0.8, 15], ["send", "what is this project?"], ["sleep", 0.5], ["send", "\r"],
+    ]);
+    expect(run.failedWait, plain(run.raw)).toBeNull();
+    expect((await screenAt(run.raw, 80, 24)).viewport.join("\n")).toContain(PLANS);
+    expect(browserCalls(machine)).toEqual([]);
+  }, 300_000);
+
   it("80x24: Esc on that menu gives the message box; it sticks, so the next launch opens neither menu nor guide and names /login", async () => {
     const machine = freshMachine();
     const first = drive(machine, 80, 24, [["send", "\u001b"], ["wait", EMPTY_BOX, 30], ["quiet", 0.8, 15]]);

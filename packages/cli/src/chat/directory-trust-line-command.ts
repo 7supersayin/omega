@@ -4,7 +4,7 @@ import { forgetProjectProviders, forgottenProvidersNote } from "../connect/proje
 import { runLineModeTrustCard } from "./directory-trust-line-card.js";
 import { hasControlPromptTransport, withControlPrompt } from "./terminal-io.js";
 import { nextStartHere } from "./trust-answer-kept.js";
-import type { ChatCommandIo } from "./types.js";
+import type { ChatCommandIo } from "./types.js"; import type { ChatPermissionMode } from "./operator-state.js";
 import { writeOut } from "./utils.js";
 
 /**
@@ -19,7 +19,7 @@ export interface DirectoryTrustLineCommandInput {
   readonly promptIo?: ChatCommandIo;
   readonly workspaceRoot: string;
   readonly isTty: boolean;
-  readonly json: boolean;
+  readonly json: boolean; /** The permission level of the chat, read after the answer. */ readonly level?: () => ChatPermissionMode;
   /** Rebuild what directory trust gates for this session; resolves with the lines that say what it loaded. */
   readonly applyDirectoryTrust?: () => Promise<readonly string[]>;
 }
@@ -106,7 +106,7 @@ export function createDirectoryTrustLineCommand<Ctx>(input: DirectoryTrustLineCo
           workspaceRoot: input.workspaceRoot,
           env,
           ...(gitRoot !== undefined ? { gitRoot } : {}),
-          write,
+          write, ...(input.level !== undefined ? { level: input.level } : {}),
           ...(session.line === undefined ? {} : { send: session.line.send }),
           readAnswer: async (question, card) => {
             let isDrawnAgain = false; // after a stop of the process

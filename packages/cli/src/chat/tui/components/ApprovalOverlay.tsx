@@ -543,7 +543,7 @@ export function ApprovalOverlay({
   const markStands = useRef<{ readonly line: QuestionLine; readonly at: number }>({ line: ownMark, at: 0 });
   const choiceText = (option: TuiApprovalDecision, short = false): string => drawnInOneLine(sanitizeApprovalText(questionChoice(option, yes, cardKind, short, chatFirst)));
   const whatEnterChooses = (option: TuiApprovalDecision): string => {
-    const text = choiceText(option);
+    const text = option === SAFE_DECISION ? "No" : choiceText(option); // its line says what it holds for, where there is room
     return `Enter: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
   };
   /** In a closed card the choices came in the place of "Show the rest first" at this moment. */
@@ -1256,7 +1256,7 @@ export function ApprovalOverlay({
     const planWith = (foot: string | undefined, staysCut = false): QuestionPlan => planQuestion({
       headline: sentence, reasons, body, ...(isEdit && detailText !== undefined ? { diff: detailText } : {}),
       more: isLeftOut || transactionViewAvailable || notShownAtAll > 0,
-      choices: opts.map((option) => ({ line: option, text: choiceText(option), short: choiceText(option, true) })),
+      choices: opts.map((option) => ({ line: option, text: choiceText(option), short: choiceText(option, true), ...(option === SAFE_DECISION ? { inOneRow: "No" } : {}) })),
       unread: hidden || !wasRead,
       opens: hidden || notShownAtAll > 0,
       beginning, editsFirst,

@@ -5,6 +5,7 @@ import { ensurePrivateOmegaDir } from "./omega-dir.js";
 import path from "node:path";
 import { ownField, ownJsonCopy } from "../own-fields.js";
 import type { ChatConfig } from "./config.js";
+import { replaceFileOnDiskSync } from "../replace-file.js";
 
 /**
  * W3-09 — config forensics. Two questions this module answers for `/debug-config`:
@@ -252,7 +253,7 @@ export function restoreConfigHistoryFiles(
       ensurePrivateOmegaDir(path.dirname(file));
       const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
       writeFileSync(tmp, `${JSON.stringify(current, null, 2)}\n`, { mode: 0o600 });
-      renameSync(tmp, file);
+      replaceFileOnDiskSync(tmp, file, renameSync);
     }
     return true;
   } catch {

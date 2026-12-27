@@ -850,8 +850,10 @@ export function forgetDirectoryTrustDecision(input: {
         // An EMPTY store next to a key reads as a deleted log (`emptyStoreIsFreshInstall`), which would fail every
         // directory closed and quarantine the file on the next write. With no decision left anywhere, the honest
         // state is the one a machine that never decided is in: no store and no key.
-        rmSync(file, { force: true });
-        rmSync(directoryTrustKeyPath(env), { force: true });
+        for (const gone of [file, directoryTrustKeyPath(env)]) {
+          rmSync(gone, { force: true });
+          flushFolderOf(gone); // after a power cut it would be back, and the folder trusted again
+        }
       }
       return { outcome: "forgotten", decision: last.decision, session, removed: mine.length };
     });
@@ -869,7 +871,7 @@ function writeFileAtomic(file: string, content: string): void {
   } catch {
     // best-effort: the write itself succeeded; permissions stay whatever the platform allows
   }
-  replaceFileSync(tmp, file);
+  replaceFileOnDiskSync(tmp, file);
 }
 
 // ── The ceremony copy (pure data → thin Ink shell + unit-tested) ─────────────────────────────────
@@ -1120,7 +1122,7 @@ function brokenLogForgetRefusal(now: DirectoryTrustResolution): string {
 // P-POLL B2 close-out (R57-1): the key check above calls the RegExp method own-fields.ts captured at load.
 import { regExpTest } from "../own-fields.js";
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { replaceFileSync } from "../replace-file.js";
+import { flushFolderOf, replaceFileOnDiskSync } from "../replace-file.js";
 import { NO_GIT_PROGRAMS } from "./git-programs.js";
 import { repositoryOnDisk } from "./repository-on-disk.js";
 

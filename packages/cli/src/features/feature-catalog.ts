@@ -320,7 +320,7 @@ function writeJsonAtomically(file: string, raw: Record<string, unknown>): void {
 `,
     { mode: 0o600 },
   );
-  replaceFileSync(tmp, file);
+  replaceFileOnDiskSync(tmp, file);
   if (process.platform !== "win32") {
     try {
       chmodSync(file, 0o600);
@@ -779,5 +779,5 @@ export function formatFeatureValue(value: boolean | string): string {
   return value;
 }
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { replaceFileSync } from "../replace-file.js";
+import { replaceFileOnDiskSync } from "../replace-file.js";
 import { readJsonFileSync } from "../json-file.js";

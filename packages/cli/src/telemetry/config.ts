@@ -186,7 +186,7 @@ export function writeTelemetryState(
     } catch {
       // ignore on platforms without POSIX chmod
     }
-    replaceFileSync(tmpPath, filePath);
+    replaceFileOnDiskSync(tmpPath, filePath);
   } catch {
     // Telemetry state persistence must never fail CLI execution.
   } finally {
@@ -372,4 +372,4 @@ function isOff(value: unknown): boolean {
   return value !== undefined && value !== true;
 }
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { replaceFileSync } from "../replace-file.js";
+import { replaceFileOnDiskSync } from "../replace-file.js";

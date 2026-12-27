@@ -3034,6 +3034,7 @@ describe("which rows reach the chat", () => {
       "failover-rollback-",
       "failover-signed-out-",
       "failover-skipped-",
+      "folder-level-",
       "full-access-",
       "git-left-alone-",
       "omega-withheld-",
@@ -3113,6 +3114,15 @@ describe("which rows reach the chat", () => {
       /\s+/u,
     ),
   );
+
+  it("says that the folder's own level is over also when many other rows came in the same message", () => {
+    const tally = chat();
+    start(tally);
+    const shown = (id: string, text: string): number => tally.message(row(id, text)).length;
+    const others = Array.from({ length: 9 }, (_, at) => shown(`told-${at}`, `Row ${at}.`));
+    expect(others.at(-1)).toBe(0);
+    expect(shown("folder-level-x", "This folder had set that Omega rarely asks.")).toBe(1);
+  });
 
   it("every row the engine can write has its place; a new one has to be decided here", () => {
     const placed = new Map<string, RowPlace>();

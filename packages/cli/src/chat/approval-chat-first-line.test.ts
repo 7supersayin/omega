@@ -61,6 +61,7 @@ describe("npm test in the chat without the full screen", () => {
       again: "don't ask again for searches and public pages until you close Omega",
       once: "yes, this page",
       no: "no, nothing else for this message",
+      coversMessage: true as const,
     };
     const { text } = await answered("n", web);
     expect(text).toContain("| once   : yes, this page.\n");

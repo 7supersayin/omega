@@ -2322,6 +2322,7 @@ interface TranscriptSaves {
   wrote?: boolean;
   /** The deletion after which memory has nothing of the session any more, as far as this window knows. */
   forgottenAt?: string; /** The record without what was said, for the case that the chat is erased. */ made?: DurableRunRecord;
+  /** Its file when this window wrote or looked at it last. */ seenFile?: string | undefined;
 }
 
 /** Messages of a session that was deleted while a window still held them. No save writes one of them again. */
@@ -2339,13 +2340,39 @@ interface OpenConversation {
   readonly onDeleted: (deletedAt: string | undefined) => void;
   /** Takes out of memory what it kept of the session. `going`: that goes on by itself, and the chat is given nothing of it. */
   readonly forget?: ((session: DeletedSession) => Promise<"gone" | "going" | "left">) | undefined;
+  /** The same for a chat that this window has left. What it knows of the open one stays. */
+  readonly forgetLeft?: ((session: Omit<DeletedSession, "isNews">) => Promise<unknown>) | undefined;
 }
 
 const openConversations = new WeakMap<DurableRunStore, OpenConversation>();
 
 /** The conversation this window shows and sends. When another window deletes the session, its messages leave it too. */
-export function followDeletion(store: DurableRunStore, history: Message[], onDeleted: (deletedAt: string | undefined) => void, forget?: (session: DeletedSession) => Promise<"gone" | "going" | "left">): void {
-  openConversations.set(store, { history, onDeleted, forget });
+export function followDeletion(store: DurableRunStore, history: Message[], onDeleted: (deletedAt: string | undefined) => void, forget?: OpenConversation["forget"], forgetLeft?: OpenConversation["forgetLeft"]): void {
+  openConversations.set(store, { history, onDeleted, forget, forgetLeft });
+}
+
+/**
+ * A chat that this window has left can be deleted as well, by another window or by `omega memory erase`. The window then still knows what
+ * was done in it, and would tell the open chat's model. So before each turn and command it looks at the files of the chats it had open.
+ */
+async function forgetChatsLeft(store: DurableRunStore, openId: string): Promise<void> {
+  const forgetLeft = openConversations.get(store)?.forgetLeft;
+  const files = store as Partial<ChatSessionStoreV2>;
+  if (forgetLeft === undefined || files.fileMark === undefined || files.erasedAt === undefined) return;
+  for (const [recordId, saves] of savesByStore.get(store) ?? []) {
+    const sessionId = saves.made === undefined ? undefined : metadataString(saves.made.metadata, CHAT_SESSION_METADATA_KEY);
+    if (recordId === openId || saves.sync === undefined || sessionId === undefined) continue;
+    const file = await files.fileMark(recordId).catch(() => saves.seenFile);
+    if (file === undefined || file === saves.seenFile) continue;
+    const record = file === "" ? undefined : await store.get(recordId).catch(() => undefined);
+    const deletedAt = record === undefined ? await files.erasedAt(recordId) : deletedAtOf(record);
+    // A file that could not be read, or is gone and nobody says why, is looked at again before the next message.
+    if (record !== undefined || deletedAt !== undefined) saves.seenFile = file;
+    if (deletedAt === undefined || deletedAt === saves.deletedAt) continue;
+    noteDeletedMessages(saves.messages ?? []);
+    Object.assign(saves, { sync: undefined, messages: [], deletedAt });
+    await forgetLeft({ sessionId, deletedAt }).catch(() => undefined);
+  }
 }
 
 /**
@@ -2389,6 +2416,7 @@ function drop(store: DurableRunStore, messages: readonly Message[], deletedAt: s
  */
 export async function dropWhatWasDeleted(store: DurableRunStore, startRecordId: string, asked?: Message): Promise<void> {
   const recordId = resolveLiveChatSessionRecordId(store, startRecordId);
+  await forgetChatsLeft(store, recordId);
   const saves = transcriptSaves(store, recordId);
   if (saves.sync === undefined || !canReadModifyWrite(store)) return;
   saves.queue = saves.queue.then(async () => {
@@ -2549,6 +2577,7 @@ async function storeTranscript(
   if (isDeleted) remember(saves, written, [], []);
   else remember(saves, written, own, at, asked);
   saves.wrote = true;
+  saves.seenFile = fileMarkOf(written);
   if (isDeleted) return true;
   if (wasWrittenOver) noteOlderWindow(store, recordId);
   else if (isFromAnotherWindow && sessionId !== undefined) noteTurnsFromAnotherWindow(store, recordId, sessionId);
@@ -2721,5 +2750,5 @@ function withLastStep<Row extends { readonly updatedAt: string }>(row: Row, dire
   const at = lastStepAt(directory);
   return at > Date.parse(row.updatedAt) ? { ...row, updatedAt: new Date(at).toISOString() } : row;
 }
-import { isDiskFull } from "./session-store-v2.js"; import { isOfErasedChat, recordAsMade, wasErased } from "./erased-chats.js"; import { withoutTouchedFiles } from "./instruction-file-events.js";
+import { fileMarkOf, isDiskFull } from "./session-store-v2.js"; import { isOfErasedChat, recordAsMade, wasErased } from "./erased-chats.js"; import { withoutTouchedFiles } from "./instruction-file-events.js";
 import { type ProcessName, readProcessName } from "./process-name.js";

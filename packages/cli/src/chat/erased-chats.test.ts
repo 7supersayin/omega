@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { AgentSpec, Message, ToolCall, ToolResult } from "@omega/core";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eraseChatSessions, listChatSessionRecords } from "../chat-session-erasure.js";
 import { erasedChatAt, noteErasedChats } from "./erased-chats.js";
 import { InstructionFileEvents } from "./instruction-file-events.js";
@@ -13,6 +13,7 @@ import {
   persistTranscript,
   resolveSessionRecord,
   restoreTranscript,
+  updateSessionMetadata,
 } from "./session-controls.js";
 import { ChatSessionStoreV2 } from "./session-store-v2.js";
 import { takeSharedSessionNotice } from "./shared-session.js";
@@ -169,5 +170,53 @@ describe("a chat that is erased while a window has it open", () => {
     const noted = await readFile(path.join(folder(), "erased-chats.json"), "utf8");
     expect(noted).not.toMatch(/Quokka|mine/u);
     expect(noted).not.toContain(id);
+  });
+});
+
+describe("a chat that the window has left", () => {
+  const tooManyFiles = Object.assign(new Error("too many open files"), { code: "EMFILE" });
+
+  it.each([
+    ["its file cannot be looked at", "fileMark", false],
+    ["its file cannot be read", "get", false],
+    ["the note of the erase cannot be read", "erasedAt", true],
+  ] as const)("is looked at again when %s", async (_what, read, isErased) => {
+    const store = new ChatSessionStoreV2(storePath(), { notify: () => undefined });
+    const agent = AGENT as unknown as AgentSpec;
+    const [left, open] = [
+      await resolveSessionRecord(store, agent, "left", "p"),
+      await resolveSessionRecord(store, agent, "open", "p"),
+    ];
+    for (const { id } of [left, open])
+      await persistTranscript(store, id, [user(SAID), answer("Good name.")]);
+    const forgotten: string[] = [];
+    followDeletion(
+      store,
+      [],
+      () => undefined,
+      async () => "gone",
+      async ({ sessionId }) => void forgotten.push(sessionId),
+    );
+    await dropWhatWasDeleted(store, open.id);
+    const other = new ChatSessionStoreV2(storePath(), { notify: () => undefined });
+    if (isErased) {
+      const records = (await listChatSessionRecords(storePath())).filter(
+        ({ id }) => id === left.id,
+      );
+      await mkdir(path.join(root, "receipts"));
+      await eraseChatSessions(storePath(), records, path.join(root, "receipts"), {
+        reason: "asked for",
+        requestedBy: "a test",
+      });
+    } else await updateSessionMetadata(other, left.id, { deletedAt: new Date().toISOString() });
+    const failing = vi.spyOn(store, read as "get");
+    if (read === "erasedAt")
+      failing.mockResolvedValueOnce(undefined); // what it says when it cannot read
+    else failing.mockRejectedValueOnce(tooManyFiles);
+    await dropWhatWasDeleted(store, open.id);
+    expect(failing).toHaveBeenCalled();
+    expect(forgotten).toEqual([]);
+    for (let look = 0; look < 2; look += 1) await dropWhatWasDeleted(store, open.id);
+    expect(forgotten).toEqual(["left"]);
   });
 });

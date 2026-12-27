@@ -239,6 +239,11 @@
       "version": "1.14.4",
       "date": "2026-12-27",
       "commit": "47be64226266d9c3dfb9f285082ad57af636be5f"
+    },
+    {
+      "version": "1.14.5",
+      "date": "2026-12-27",
+      "commit": "6388b62c7cb9a02101d2bd090f9c8c763dc65c18"
     }
   ]
 }

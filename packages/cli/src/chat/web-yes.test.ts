@@ -107,6 +107,7 @@ it.each([false, true])(
       yes: {
         title: "read a web page",
         once: "yes, for this question",
+        no: "no, no other page for this message",
         again: "don't ask again for searches and public pages until you close Omega",
       },
     });
@@ -123,6 +124,7 @@ it.each([
 ])("a search only reads when no word of it looks like a key: %s", async (query, onlyReads) => {
   await asks("web_search", { query });
   expect(cards[0]?.yes?.title).toBe("search the web");
+  expect(cards[0]?.yes?.no).toBe("no, nothing else for this message");
   expect(cards[0]?.yes?.onlyReads).toBe(onlyReads);
 });
 
@@ -771,11 +773,35 @@ it("is not offered where nobody notes what was read: each search and page of a h
   }
 });
 
-it("says at a line prompt what a plain yes to a search lasts for", async () => {
-  await asks("web_search", { query: "weather" });
-  expect(renderConfirmGate(cards[0]!)).toContain(
-    "once   : yes, for this question: searches and public pages, until your next message.",
-  );
+it.each([
+  ["a search", () => asks("web_search", { query: "weather" }), "nothing else"],
+  ["a page", () => page("https://one.example/a"), "no other page"],
+] as const)(
+  "says at a line prompt what a plain yes to %s lasts for, and what a no holds for",
+  async (_what, opens, leftOut) => {
+    answers.nextMessage("the weather, and one.example/a");
+    await opens();
+    const card = renderConfirmGate(cards[0]!);
+    expect(card).toContain(
+      "once   : yes, for this question: searches and public pages, until your next message.",
+    );
+    expect(card).toContain(`no     : no, ${leftOut} for this message.`);
+    expect(card).toContain("[o] once / [s] session / [d] deny");
+  },
+);
+
+it("a no to a page that Omega chose closes the pages of the message, as the line of the usual card says", async () => {
+  answers.nextMessage("compare two laptops");
+  state.answer = "no";
+  expect(await page(MADE_UP[0]!)).toBe(true);
+  expect(cards[0]).toMatchObject({
+    grants: ["session"],
+    yes: { title: "read a web page", no: "no, no other page for this message" },
+  });
+  expect(await page(MADE_UP[1]!)).toBe(false);
+  expect(last.approved).toBe(false);
+  answers.nextMessage("and once more");
+  expect(await page(MADE_UP[1]!)).toBe(true);
 });
 
 describe("what the chat knows of an address and of a search", () => {
@@ -1301,13 +1327,13 @@ describe("one question about the web for everybody who works on a message", () =
     },
   );
 
-  it("the line of a no says what it does, where it is one of two or speaks for the message", async () => {
+  it("the line of a no says what it does, on every card about the web", async () => {
     const line = (): string | undefined => cards.at(-1)!.yes!.no;
     state.answer = "nobody";
     answers.nextMessage("my order is 77001122");
     await page(NAMED);
     expect(cards.at(-1)!.grants).toEqual(["session"]);
-    expect(line()).toBeUndefined();
+    expect(line()).toBe("no, no other page for this message");
     await page("https://a.example:8443/");
     expect(line()).toBe("no, no other page for this message");
     await asks("web_search", { query: "77001122" });

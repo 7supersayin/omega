@@ -131,7 +131,7 @@ function writeAtomic(filePath: string, content: string, mode?: number): void {
   const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${randomBytes(4).toString("hex")}.tmp`;
   writeFileSync(tmpPath, content, { encoding: "utf8", ...(mode !== undefined ? { mode } : {}) });
   assertNotSymlinkIfExists(filePath);
-  renameSync(tmpPath, filePath);
+  replaceFileOnDiskSync(tmpPath, filePath, renameSync);
 }
 
 function readJsonRecordSafe(workspaceRoot: string, relPath: string): Record<string, unknown> {
@@ -684,3 +684,4 @@ export function rollbackMigration(
 
 // Imported last (hoisted) so the lines above keep their numbers.
 import { readJsonFileSync } from "../json-file.js";
+import { replaceFileOnDiskSync } from "../replace-file.js";

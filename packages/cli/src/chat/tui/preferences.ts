@@ -231,7 +231,8 @@ export function fileTuiPreferencesStore(
         const next = { ...readRaw(), ...persisted };
         ensurePrivateOmegaDir(path.dirname(filePath));
         writeFileSync(filePath, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
-        if (persisted.theme !== undefined) {
+        // Every preference is saved with the theme. The settings are written, which waits for the disk, only for another one.
+        if (persisted.theme !== undefined && persisted.theme !== loadPersistedThemeFromConfig(omegaDirEnv)) {
           savePersistedThemeToConfig(persisted.theme, omegaDirEnv);
         }
         return true;

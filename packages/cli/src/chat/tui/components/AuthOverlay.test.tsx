@@ -226,13 +226,101 @@ describe("SubscriptionTermsCard (X03: the terms are asked inside the TUI)", () =
 
 describe("a login menu that opened by itself", () => {
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-  const open = (props: { readonly openedItself?: boolean; readonly typedBefore?: boolean; readonly onSend?: () => boolean }) => {
+  interface Opened { readonly openedItself?: boolean; readonly typedBefore?: boolean; readonly boxHolds?: "message" | "text" | undefined; readonly onSend?: () => boolean }
+  const open = (props: Opened) => {
     const onChoose = vi.fn();
     const onStrayInput = vi.fn();
     const onKeyText = vi.fn();
-    const view = render(<AuthOverlay theme={defaultTuiTheme} onChoose={onChoose} onStrayInput={onStrayInput} onKeyText={onKeyText} {...props} />);
-    return { ...view, onChoose, onStrayInput, onKeyText };
+    const menu = (now: Opened) => <AuthOverlay theme={defaultTuiTheme} onChoose={onChoose} onStrayInput={onStrayInput} onKeyText={onKeyText} {...now} />;
+    const view = render(menu(props));
+    return { ...view, onChoose, onStrayInput, onKeyText, change: (now: Opened) => view.rerender(menu({ ...props, ...now })) };
   };
+  /** Behind a message that was typed before the menu, and goes out as the menu comes. */
+  const openBehindMessage = async () => {
+    const menu = open({ openedItself: true, typedBefore: true, boxHolds: "message", onSend: () => false });
+    menu.stdin.write("\u001b[I"); // the terminal is read from here on
+    menu.change({ typedBefore: false, boxHolds: undefined });
+    await vi.waitFor(() => expect(menu.lastFrame()).toContain("Your message goes out after this."));
+    return menu;
+  };
+
+  it("one Enter chooses the marked line behind a message that went out as the menu came", async () => {
+    const menu = await openBehindMessage();
+    await pause(1_300);
+    menu.stdin.write("\r");
+    await vi.waitFor(() => expect(menu.lastFrame()).toContain("Which account do you have?"), 2_000);
+  });
+
+  it.each([
+    ["500 ms, then every 33 ms", 500, 33],
+    ["1 s, then every 500 ms", 1_000, 500],
+    ["1.8 s, then every 450 ms", 1_800, 450],
+  ])("the Enter of that message chooses nothing while it is held down: it repeats after %s", async (_name, first, every) => {
+    const menu = await openBehindMessage();
+    menu.stdin.write("\r");
+    await pause(first);
+    for (let held = first; held < 3_600; held += every) { menu.stdin.write("\r"); await pause(every); }
+    expect(menu.lastFrame()).toContain("Let go for a second, then press Enter once.");
+    await pause(1_100);
+    expect(menu.lastFrame()).toContain("Connect a model");
+    menu.stdin.write("\r");
+    await vi.waitFor(() => expect(menu.lastFrame()).toContain("Which account do you have?"), 2_000);
+  }, 15_000);
+
+  it("an Enter that comes too early chooses nothing and says so, a second one right behind it neither, and the next one counts", async () => {
+    const menu = await openBehindMessage();
+    menu.stdin.write("\r");
+    await vi.waitFor(() => expect(menu.lastFrame()).toContain("Wait a second, then press Enter once."));
+    await pause(250);
+    menu.stdin.write("\r");
+    await vi.waitFor(() => expect(menu.lastFrame()).toContain("Let go for a second, then press Enter once."));
+    await pause(1_100);
+    expect(menu.lastFrame()).toContain("Connect a model");
+    menu.stdin.write("\r");
+    await vi.waitFor(() => expect(menu.lastFrame()).toContain("One moment ..."));
+    await vi.waitFor(() => expect(menu.lastFrame()).toContain("Which account do you have?"), 2_000);
+  }, 15_000);
+
+  it.each([
+    ["behind one that chose nothing", 1_200, "\r\r\r"],
+    ["while one waits to be alone", 300, "\r\r"],
+  ])("several Enters in one read are a held key: they choose nothing, are no typing, and the next Enter counts: %s", async (name, after, read) => {
+    const menu = await openBehindMessage();
+    menu.stdin.write("\r");
+    if (name.startsWith("while")) {
+      await pause(1_200);
+      menu.stdin.write("\r");
+      await vi.waitFor(() => expect(menu.lastFrame()).toContain("One moment ..."));
+    }
+    await pause(after);
+    menu.stdin.write(read);
+    await vi.waitFor(() => expect(menu.lastFrame()).toContain("Let go for a second, then press Enter once."));
+    await pause(1_100);
+    expect(menu.lastFrame()).toContain("Connect a model");
+    expect(menu.lastFrame()).toContain("Your message goes out after this.");
+    menu.stdin.write("\r");
+    await vi.waitFor(() => expect(menu.lastFrame()).toContain("Which account do you have?"), 2_000);
+  }, 15_000);
+
+  it("a command that went out as the menu came is no message that waits, and Enter chooses", async () => {
+    const menu = open({ openedItself: true, typedBefore: true, boxHolds: "text", onSend: () => false });
+    menu.change({ typedBefore: false, boxHolds: undefined });
+    await vi.waitFor(() => expect(menu.lastFrame()).not.toContain("What you type is your message."));
+    expect(menu.lastFrame()).not.toContain("Your message goes out");
+    await pause(1_300);
+    menu.stdin.write("\r");
+    await vi.waitFor(() => expect(menu.lastFrame()).toContain("Which account do you have?"), 2_000);
+  });
+
+  it("text that is still in the message box keeps Enter for the message, also when it looks like a key by now", async () => {
+    const menu = open({ openedItself: true, typedBefore: true, boxHolds: "message", onSend: () => false });
+    menu.change({ typedBefore: false, boxHolds: "text" });
+    await pause(1_300);
+    menu.stdin.write("\r");
+    await vi.waitFor(() => expect(menu.lastFrame()).toContain("so Enter chose nothing"));
+    await pause(1_000);
+    expect(menu.lastFrame()).toContain("Connect a model");
+  }, 15_000);
 
   it("keeps a digit pressed for the screen before it as text, and lets that Enter go", async () => {
     const menu = open({ openedItself: true });

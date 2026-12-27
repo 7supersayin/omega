@@ -211,6 +211,9 @@ export interface ChatFileState {
 }
 /** By the path of the file: a chat can be opened again through another store of the same folder. */
 const chatFiles = new Map<string, ChatFileState>();
+/** Of a record that this program has just written: its file at that moment ({@link ChatSessionStoreV2.fileMark}). */
+const fileMarks = new WeakMap<DurableRunRecord, string | undefined>();
+export const fileMarkOf = (record: DurableRunRecord): string | undefined => fileMarks.get(record);
 const sumOf = (text: string): string => createHash("sha256").update(text).digest("hex");
 
 export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLookup, ChatSessionIndexLookup {
@@ -519,7 +522,7 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
     const read = await this.readIndex();
     const index = read.ok ? read.index : await this.rebuildIndexLocked(read.reason);
     // The row is cut from the masked record on disk: a label cut from the raw one could end inside a key and keep its start.
-    const masked = JSON.parse(written) as DurableRunRecord, entry = await this.indexEntryForRecord(masked, file);
+    const masked = JSON.parse(written) as DurableRunRecord, entry = await this.indexEntryForRecord(masked, file); fileMarks.set(masked, await this.fileMark(record.id).catch(() => undefined));
     const kept = index.entries.filter((row) => row.id !== entry.id && row.file !== file);
     // The search index is refreshed when a search needs it, so a turn's write stays O(session).
     await this.writeIndexLocked([...kept, entry]); return masked;
@@ -875,6 +878,20 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
       const at = (await fileExists(file)) ? undefined : await erasedChatAt(this.root, made.id);
       return at === undefined ? undefined : await this.writeRecordLocked(emptyRecordOf(made, at));
     });
+  }
+
+  /** Of the file of a chat what changes with each write; "" when it is not there. Throws when the disk does not say. */
+  async fileMark(id: string): Promise<string> {
+    const info = await stat(path.join(this.recordsDir, chatSessionRecordFileName(id))).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    });
+    return info === undefined ? "" : `${info.ino} ${info.size} ${info.mtimeMs}`;
+  }
+
+  /** When `omega memory erase` took a chat away; undefined when it did not. */
+  async erasedAt(id: string): Promise<string | undefined> {
+    return erasedChatAt(this.root, id);
   }
 
   /** Where the long outputs of a chat stand, and the steps of its running turn (running-steps.ts). */

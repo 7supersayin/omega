@@ -16,7 +16,7 @@
       "packages/cli/src/chat/backend-resolution.ts:392-436": [{ "text": "// is not the vendor's model set, and gating on it refused models the vendor still serves", "sha": "ed53662ce4cf" }],
       "packages/cli/src/chat/backend-resolution.ts:601-623": [{ "text": "}", "sha": "92dd71c7a730" }],
       "packages/cli/src/chat/background-merge-review.ts:13-34": [{ "text": "export function backgroundTaskMergeReview(task: ChatBackgroundTask): ChatBackgroundTaskMergeReview | undefined {", "sha": "8e7cee5683a6" }],
-      "packages/cli/src/chat/background-runtime.ts:1235-1283": [{ "text": "// An artifact-only lane runs on the CHAT's runtime and would inherit its interactive adversarial", "sha": "e088ef3adb5c" }],
+      "packages/cli/src/chat/background-runtime.ts:1235-1283": [{ "text": "// An artifact-only lane runs on the CHAT's runtime and would inherit its interactive adversarial", "sha": "4078a6de907a" }],
       "packages/cli/src/chat/background-tasks.ts:1400-1404": [{ "text": "commands: {", "sha": "10050b0b7d5f" }],
       "packages/cli/src/chat/background-worktrees.ts:206-230": [{ "text": "let startPoint = input.base?.commit ?? \"HEAD\";", "sha": "3f813483e592" }],
       "packages/cli/src/chat/config.ts:1088-1151": [{ "text": "}", "sha": "ce292ff2e861" }],

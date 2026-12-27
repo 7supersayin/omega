@@ -82,6 +82,8 @@ export interface ChatRunActivityLedgerOptions {
   readonly maxTurns?: number;
   readonly maxToolsPerTurn?: number;
   readonly now?: () => number;
+  /** The chat that is open now, for {@link ChatRunActivityLedger.forgetRequests}. */
+  readonly chat?: () => string | undefined;
 }
 
 export interface ChatRunActivityToolResultInput {
@@ -106,8 +108,8 @@ export interface ChatRunActivityLedger {
   recordToolStart(id: string, name: string): void;
   recordToolResult(result: ChatRunActivityToolResultInput): void;
   settleTurn(input: ChatRunActivitySettleInput): void;
-  /** The chat of the turns so far was deleted: what was asked in them is not told any more. */
-  forgetRequests(): void;
+  /** A chat was deleted: what was asked in it is not told any more. Without `chat` all of the turns so far go. */
+  forgetRequests(chat?: string): void;
   snapshot(): ChatRunActivitySnapshot;
 }
 
@@ -192,8 +194,12 @@ export function createChatRunActivityLedger(
   let toolCallsSettled = 0;
   let toolCallsFailed = 0;
   let lastError: string | undefined;
+  let lastErrorIn: string | undefined;
+  let currentIn: string | undefined;
+  const chatOf = new WeakMap<ChatRunTurnRecord, string | undefined>();
 
   const pushSettled = (record: ChatRunTurnRecord): void => {
+    chatOf.set(record, currentIn);
     settled.unshift(record);
     if (settled.length > maxTurns) {
       settled.length = maxTurns;
@@ -213,6 +219,7 @@ export function createChatRunActivityLedger(
       }
       inFlight.clear();
       turnsStarted += 1;
+      currentIn = options.chat?.();
       const startedMs = now();
       current = {
         turn,
@@ -253,6 +260,7 @@ export function createChatRunActivityLedger(
       const error = result.error !== undefined ? clampRunActivityText(result.error) : undefined;
       if (!result.ok) {
         toolCallsFailed += 1;
+        lastErrorIn = currentIn;
         if (error !== undefined && error.length > 0) {
           lastError = `${result.name}: ${error}`;
         } else {
@@ -294,6 +302,7 @@ export function createChatRunActivityLedger(
         if (error.length > 0) {
           current.error = error;
           lastError = error;
+          lastErrorIn = currentIn;
         }
       }
       if (input.route !== undefined) {
@@ -305,9 +314,12 @@ export function createChatRunActivityLedger(
       inFlight.clear();
     },
 
-    forgetRequests() {
-      settled.length = 0;
-      lastError = undefined;
+    forgetRequests(chat) {
+      const isIts = (one: string | undefined): boolean => chat === undefined || one === chat;
+      settled.splice(0, settled.length, ...settled.filter((record) => !isIts(chatOf.get(record))));
+      if (isIts(lastErrorIn)) lastError = undefined;
+      // The last turn stands beside them until the next one begins.
+      if (isIts(currentIn) && current?.state !== "running") current = undefined;
     },
 
     snapshot() {

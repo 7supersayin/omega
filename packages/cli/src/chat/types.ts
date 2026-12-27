@@ -117,6 +117,8 @@ export interface CardYes {
   readonly place?: string;
   /** The words of the plain yes when it is about more than one thing or lasts a little: `yes, both`. */
   readonly once?: string; /** The same for the no, where it is about more than this one step: `no, nothing else for this message`. */ readonly no?: string;
+  /** It speaks for the whole message: its plain yes covers no more than its own words say. */
+  readonly coversMessage?: true;
   /** What stands above the main lines of the card in place of "command": `files`. */
   readonly about?: string;
   /** What the answer for the chat covers, behind "yes, and ". Absent: the card offers none. */

@@ -34,6 +34,7 @@ async function cardOf(
   more: Partial<TuiApprovalRequest> = {},
   isReady = true,
   draft = "",
+  columns = 80,
 ) {
   const answers: TuiApprovalDecision[] = [];
   const view = render(
@@ -49,7 +50,7 @@ async function cardOf(
         yes,
         ...more,
       }}
-      columns={80}
+      columns={columns}
       rows={24}
       draft={() => draft}
       onStrayInput={() => undefined}
@@ -236,6 +237,28 @@ describe("the question about the web for a whole message", () => {
       /^ *❯ Yes, for this question\n *No, nothing else for this message\n *Yes, for every public page until I close Omega\n/mu,
     );
   });
+
+  it.each([80, 60])(
+    "the usual card says what its no holds for, in one row of a window with %i columns",
+    async (columns) => {
+      const { who: _who, once: _once, ...rest } = WEB;
+      const yes = {
+        ...rest,
+        title: "read a web page",
+        no: "no, no other page for this message",
+        brief: "searches and public pages",
+      };
+      const more = {
+        kind: "tool",
+        command: "https://made-up.example/a",
+        factor: "open_world_tool",
+      } as const;
+      const { text } = await cardOf(yes, more, true, "", columns);
+      expect(text()).toMatch(
+        /^ *Yes\n *❯ No, no other page for this message\n *Yes, for searches and public pages until I close Omega\n/mu,
+      );
+    },
+  );
 
   it("shows a long address whole, also in a small window", async () => {
     const words = Array.from({ length: 60 }, (_, at) => `word${at}`).join("-");

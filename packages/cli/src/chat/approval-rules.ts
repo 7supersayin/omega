@@ -513,14 +513,14 @@ function writeFileAtomic(file: string, content: string): void {
   } catch {
     // best-effort: the write itself succeeded; permissions stay whatever the platform allows
   }
-  replaceFileSync(tmp, file);
+  replaceFileOnDiskSync(tmp, file);
 }
 // P-POLL B2 close-out (R57-1): the key check above calls the RegExp method own-fields.ts captured at load.
 import { regExpTest } from "../own-fields.js";
 import { earlierReleaseEnd, unchangedSinceEarlierRelease } from "../first-start.js";
 import { gitMayTrack, linkedFile, type LinkHold } from "../project-data-gate.js";
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { replaceFileSync } from "../replace-file.js";
+import { replaceFileOnDiskSync } from "../replace-file.js";
 import { accessSync, constants } from "node:fs";
 import { withFileLock } from "./directory-trust-lock.js";
 import { printableLine } from "./terminal-text-sanitizer.js";

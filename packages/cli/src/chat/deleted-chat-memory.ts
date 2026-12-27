@@ -163,12 +163,16 @@ export function turnAsksToForget(memory: MemoryStore): void {
   chats.forgot = turnNow(chats);
 }
 
-/** The chat of this session is deleted: from now on memory takes nothing more of the work that is under way in it. */
-export function chatIsDeleted(memory: MemoryStore, sessionId: string): void {
+/**
+ * The chat of this session is deleted: from now on memory takes nothing more of the work that is under way in it. `isLeft`: this window
+ * has gone on to another chat, and what it has of that one's turns stays.
+ */
+export function chatIsDeleted(memory: MemoryStore, sessionId: string, isLeft = false): void {
   const chats = chatsIn(memory);
   chats.count += 1;
   chats.deleted.set(sessionId, chats.count);
   chats.late.set(sessionId, new Set(chats.written));
+  if (isLeft) return;
   chats.isNew = true;
   for (const forget of chats.turns) forget();
 }
@@ -505,6 +509,18 @@ async function startErase(
     })),
   };
 }
+
+/**
+ * What `omega memory erase --sessions` takes of these chats: the same as `/delete`. The notes on the tasks of a chat name it, but are
+ * the project's, so that they were left there, and the next chat was given them.
+ */
+export const keptOfChats = (
+  stored: readonly MemoryRecord[],
+  chats: readonly ChatInMemory[],
+): readonly MemoryRecord[] => {
+  const now = new Date().toISOString();
+  return [...new Set(chats.flatMap((chat) => whatGoes(stored, chat, now)))];
+};
 
 /** What of `stored` goes with the chat: what was said and noted in it up to `deletedAt`, or is in `late`, and what was made of that. */
 function whatGoes(

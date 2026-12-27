@@ -31,6 +31,8 @@ interface Kind {
   readonly shows: string;
   readonly key: string;
   readonly says: RegExp;
+  /** The pause (ms) that it asks for before the next press. */
+  readonly pause?: number;
 }
 
 const none = (): void => undefined;
@@ -116,7 +118,8 @@ const KINDS: readonly Kind[] = [
     draw: (chosen) => <AuthOverlay theme={theme} onChoose={chosen} openedItself startAt="apikey" />,
     shows: "Connect a model",
     key: "\r",
-    says: ENTER_AGAIN,
+    says: /Wait a second, then press Enter once/u,
+    pause: 1_050,
   },
   {
     name: "the first guide",
@@ -164,7 +167,7 @@ async function pressedEarly({ draw, ask, shows, key, says }: Kind) {
 describe("a key that comes before a question can be read", () => {
   it.each(KINDS)("$name says so, and the next press counts", async (kind) => {
     const { chosen, press } = await pressedEarly(kind);
-    await pause(600);
+    await pause(kind.pause ?? 600);
     press();
     await vi.waitFor(() => expect(chosen).toHaveBeenCalledTimes(1), { timeout: 1_000 });
   });
@@ -177,7 +180,7 @@ describe("a key that comes before a question can be read", () => {
     ]),
   )("$name: $other $after ms behind the second press takes it back", async (kind) => {
     const { chosen, press, view } = await pressedEarly(kind);
-    await pause(650);
+    await pause(kind.pause ?? 650);
     press();
     await pause(kind.after);
     view.stdin.write(kind.keys);
@@ -199,7 +202,7 @@ describe("a key that comes before a question can be read", () => {
         press();
         await pause(kind.every);
       }
-      await pause(550);
+      await pause(kind.pause ?? 550);
       expect(chosen).not.toHaveBeenCalled();
       press();
       await vi.waitFor(() => expect(chosen).toHaveBeenCalledTimes(1), { timeout: 700 });

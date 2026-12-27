@@ -264,7 +264,7 @@ import {
   directoryTrustUsedLine, directoryTrustWithheldLine, levelInFolder,
   resolveGitRoot
  } from "./chat/directory-trust.js"; import { chatBegins } from "./chat/far-start.js";
-import { saysGitLeftAlone } from "./chat/git-left-alone.js"; import { letYesCoverWhatCameLater } from "./chat/directory-trust.js"; import { applyDirectoryTrustArgv, trustCeremonyNeededAfterArgv } from "./chat/directory-trust-argv.js"; import { lineModeTrustAnswerReader, lineModeTrustCardAsks, runLineModeNewThingsCard, runLineModeTrustCard } from "./chat/directory-trust-line-card.js"; import { LOAD_SKILL_TOOL_NAME, learnedSkillRows, loadLiveLearnedSkillSet, withheldSkillsNotice } from "./chat/learned-skills-loader.js";
+import { saysGitLeftAlone } from "./chat/git-left-alone.js"; import { letYesCoverWhatCameLater } from "./chat/directory-trust.js"; import { endFolderLevelWithTrust } from "./chat/folder-level.js"; import { applyDirectoryTrustArgv, trustCeremonyNeededAfterArgv } from "./chat/directory-trust-argv.js"; import { lineModeTrustAnswerReader, lineModeTrustCardAsks, runLineModeNewThingsCard, runLineModeTrustCard } from "./chat/directory-trust-line-card.js"; import { LOAD_SKILL_TOOL_NAME, learnedSkillRows, loadLiveLearnedSkillSet, withheldSkillsNotice } from "./chat/learned-skills-loader.js";
 import { sanitizeSkillToken } from "./chat/skills-registry.js";
 import {
   shouldEmitSentinel,
@@ -1021,7 +1021,7 @@ async function runChatCommand(
   // `/effort` and `/fast` commands describe, so what they say is what the next request carries.
   // The OpenAI auth route (an API key, or the subscription backend) is read off the provider in use, the route
   // its requests take; any other provider leaves it unknown, which offers no OpenAI fast tier.
-  const beside = createBesideAnswer(io, !json && isTty && io.oneShot !== true); // lines that no answer is about
+  const beside = createBesideAnswer(io, !json && isTty && io.oneShot !== true); const stopFolderLevel = endFolderLevelWithTrust(operatorState, { workspaceRoot, env: io.env ?? process.env, args, onEnd: (line) => { if (!json && isInteractiveChatIo(io)) beside.say(`\n  ${line}\n`); else (io.stderr ?? process.stderr).write(`omega chat: ${line}\n`); } }); // lines that no answer is about
   const rulesInUse = new RulesInUse(chatEnv, (line) => { if (isInteractiveChatIo(io)) beside.say(`\n  ${line}\n`); else (io.stderr ?? process.stderr).write(`omega: ${line}\n`); }); rulesInUse.admit(startupProvider, () => launchModelRefusal(startedLaunch));
   let lineInnerProvider: ModelProvider = startupProvider; const lineTurnPrompts = new ChatTurnPrompts(), chatBefore = new ChatBefore();
   const saidWithoutEffort = new Set<string>();
@@ -4041,7 +4041,7 @@ async function runChatCommand(
     throw error;
   } finally {
     if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
-    inputCoordinator.close(); if (liveSessionTimer !== undefined) clearInterval(liveSessionTimer); liveSessionEntry?.close();
+    inputCoordinator.close(); stopFolderLevel(); if (liveSessionTimer !== undefined) clearInterval(liveSessionTimer); liveSessionEntry?.close();
     finishLegacySignalTurn?.();
     // Society hang-on-exit (2026-08-05 live audit case 2f): background society lanes outlive the
     // settled turn, and this line-mode exit never closed the runtime — an in-flight lane request

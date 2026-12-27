@@ -1338,6 +1338,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // A key that was pasted while the chat started, before anything asked for one: it leaves the message box before that is drawn, and the
   // field for a key has it already when it opens.
   const earlyKeyRef = useRef("");
+  /** Text that goes to a model. One sign is no message: somebody tried a digit. */
+  const isMessage = (text: string): boolean => !/^\s*(?:[/!]|.?\s*$)/u.test(text) && !mayBeKey(text);
   const takeEarlyKey = (): void => {
     const text = composerDraft.read().trim();
     if (text === "" || /\s/u.test(text) || !mayBeKey(text)) return;
@@ -3248,7 +3250,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     // Where a yes never lasts none is written, whatever the card gives back. A no is: it ends a yes that was saved there before.
     if (!choice.remember || (decision === "trusted" && launchAnswerIsKept.never === true)) {
       holdDirectoryTrustForSession({ workspaceRoot, decision, ...(env !== undefined ? { env } : {}) }); confirmProjectProviders({ workspaceRoot, entries: choice.providers ?? [], save: false, ...(env !== undefined ? { env } : {}) }); if (decision === "trusted" && shown !== undefined) allowFolder({ workspaceRoot, review: shown, save: false, ...(env !== undefined ? { env } : {}) });
-      sayTrust(directoryTrustSessionNote(decision, savedDirectoryTrustDecision({ workspaceRoot, ...(env !== undefined ? { env } : {}) }), nextStartHere(workspaceRoot, env)) + sessionProvidersNote(choice.providers ?? [], savedDirectoryTrustDecision({ workspaceRoot, ...(env !== undefined ? { env } : {}) }))); noteUnconfirmedProviders(decision);
+      sayTrust(directoryTrustSessionNote(decision, savedDirectoryTrustDecision({ workspaceRoot, ...(env !== undefined ? { env } : {}) }), nextStartHere(workspaceRoot, env)) + (fromCommand && decision === "reduced" ? ownLevelStays(controller.permissionMode?.()) : "") + sessionProvidersNote(choice.providers ?? [], savedDirectoryTrustDecision({ workspaceRoot, ...(env !== undefined ? { env } : {}) }))); noteUnconfirmedProviders(decision);
       controller.applyDirectoryTrust?.(); startAfterAnswer();
       return;
     }
@@ -3270,7 +3272,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       controller.applyDirectoryTrust?.(); startAfterAnswer();
       return;
     }
-    const refused = fromCommand ? NOT_TRUSTED_ANY_MORE : NOT_TRUSTED_FROM_NOW_ON;
+    const refused = fromCommand ? NOT_TRUSTED_ANY_MORE + ownLevelStays(controller.permissionMode?.()) : NOT_TRUSTED_FROM_NOW_ON;
     dispatch({ type: "system", text: decision === "trusted" ? came?.afterYes ?? TRUSTED_FROM_NOW_ON : refused });
     if (adopted.receipt.quarantinedTo !== undefined) {
       dispatch({ type: "system", text: `Omega's list of your answers had been damaged or changed by something else, so it was moved aside to ${adopted.receipt.quarantinedTo}. Answers from before are asked again.` });
@@ -7428,7 +7430,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           terminalRows={rows}
           localServers={runningServers}
           {...(wayRef.current !== undefined ? { startAt: wayRef.current } : {})}
-          {...(loginMenuUnaskedRef.current ? { openedItself: true, typedBefore: composerDraft.hasNonWhitespace() && !mayBeKey(composerDraft.read()) } : {})}
+          {...(loginMenuUnaskedRef.current ? { openedItself: true, typedBefore: composerDraft.hasNonWhitespace() && !mayBeKey(composerDraft.read()), boxHolds: !composerDraft.hasNonWhitespace() ? undefined : isMessage(composerDraft.read()) ? "message" as const : "text" as const } : {})}
           {...(foundLogins.inMenu.length > 0 ? { detectedReusables: foundLogins.inMenu } : {})}
           onCancel={() => {
             // A key that came letter by letter stands in the message box, which shows what it holds.
@@ -7448,7 +7450,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           onStrayInput={addStray}
           {...(loginMenuUnaskedRef.current ? { onSend: () => {
             const text = composerDraft.read();
-            if (/^\s*(?:[/!]|.?\s*$)/u.test(text) || mayBeKey(text)) return false; // one sign is no message: somebody tried a digit
+            if (!isMessage(text)) return false;
             submitRef.current(text);
             return true;
           } } : {})}
@@ -8171,5 +8173,5 @@ import { isAskedAbout } from "../key-question.js";
 import { KeyQuestion } from "./components/KeyQuestion.js";
 import { useKeyQuestion } from "./use-key-question.js";
 // Where a page without a field puts a paste, last for the same reason.
-import { KeepsPaste } from "./picker-input.js";
+import { KeepsPaste } from "./picker-input.js"; import { ownLevelStays } from "../folder-level.js";
 import { API_KEY_OVERLAY_VENDORS } from "./components/ApiKeyOverlay.js";

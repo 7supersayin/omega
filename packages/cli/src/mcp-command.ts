@@ -1,5 +1,5 @@
 import { goOnAfterStop } from "./after-stop.js";
-import { existsSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import path from "node:path";
 import type { McpClient } from "@omega/core";
@@ -966,7 +966,7 @@ function writeServers(file: string, servers: McpServerEntry[], io: McpCommandIo)
   host.mcpServers = next.value;
   if (file === scopeFile("user", io)) recordEarlierMcpServers(io.env ?? process.env);
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  writeFileSync(file, JSON.stringify(raw, null, 2) + "\n", { mode: 0o600 });
+  writeFileOnDiskSync(file, JSON.stringify(raw, null, 2) + "\n", { mode: 0o600 });
 }
 
 function mcpUrlOrigin(url: string | undefined): string | undefined {
@@ -1601,3 +1601,4 @@ function shellWord(value: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
 }
 import { wordToCopy } from "./copy-line.js";
+import { writeFileOnDiskSync } from "./replace-file.js";

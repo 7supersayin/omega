@@ -2,7 +2,7 @@
   "generator": "scripts/docs/generate-env-reference.mjs",
   "scope": "packages/*/src/**/*.ts, excluding *.test.ts, packages/cli/src/chat/tui/**, the internal packages (scripts/lib/internal-packages.mjs) and packages/core/src/model-registry/models-dev-providers.ts; OMEGA_HARBOR_* in integrations/harbor/omega-entry.mjs",
   "counts": {
-    "filesScanned": 5818,
+    "filesScanned": 5819,
     "variables": 689,
     "documented": 532,
     "undocumented": 157,
@@ -9781,7 +9781,7 @@
         "packages/agent-server/src/acp-server.ts:1303",
         "packages/agent-server/src/acp-server.ts:1310",
         "packages/cli/src/chat/config.ts:741",
-        "packages/cli/src/chat/config.ts:1887",
+        "packages/cli/src/chat/config.ts:1888",
         "packages/cli/src/chat/saved-payer.ts:36",
         "packages/cli/src/cli-model-providers.ts:148",
         "packages/cli/src/memory-embedder-selection.ts:364",
@@ -9830,7 +9830,7 @@
       "reads": [
         "packages/agent-server/src/acp-server.ts:1309",
         "packages/cli/src/chat-command/env-key-question.ts:89",
-        "packages/cli/src/chat/config.ts:1887",
+        "packages/cli/src/chat/config.ts:1888",
         "packages/cli/src/chat/model-effort-profile.ts:67",
         "packages/cli/src/chat/saved-payer.ts:37",
         "packages/cli/src/chat/stable-prompt.ts:46",

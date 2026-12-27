@@ -102,7 +102,11 @@ export interface QuestionInput {
   /** There is more behind "Show the whole text" also when every row stands here. */
   readonly more: boolean;
   /** The choices, without the line that shows more. `short` for a narrow window. */
-  readonly choices: readonly (QuestionChoice & { readonly short: string })[];
+  readonly choices: readonly (QuestionChoice & {
+    readonly short: string;
+    /** In their place where they would need a second row, so that nothing else gives way for them. */
+    readonly inOneRow?: string;
+  })[];
   /** What has no room here was not on the screen yet: no yes stands on the card before it was. */
   readonly unread: boolean;
   /** The same also when every row stands here: characters that cannot be seen, lines that Omega cannot show. */
@@ -189,10 +193,11 @@ export function planQuestion(input: QuestionInput): QuestionPlan {
       width,
     );
     const foot = input.foot ?? (hint ? input.hint : undefined);
-    const allChoices: readonly QuestionChoice[] = input.choices.map((choice) => ({
-      line: choice.line,
-      text: short ? choice.short : choice.text,
-    }));
+    const allChoices: readonly QuestionChoice[] = input.choices.map((choice) => {
+      const text = short ? choice.short : choice.text;
+      const isFolded = heightOf([text], width - 2) > 1;
+      return { line: choice.line, text: isFolded ? (choice.inOneRow ?? text) : text };
+    });
     const heightAround = (names: readonly string[]): number =>
       headline.length +
       heightOf(input.reasons, width) +
@@ -203,21 +208,22 @@ export function planQuestion(input: QuestionInput): QuestionPlan {
      * Everything but what is asked about. A choice has two cells of mark in front of it. The room is always the one beside all
      * choices, so the same rows of the text stand there before and after it was read.
      */
-    const around = (hasMore: boolean): number =>
+    const around = (hidden?: number): number =>
       heightAround([
         ...allChoices.map(({ text }) => text),
-        ...(hasMore ? [wholeTextChoice(1)] : []),
+        ...(hidden === undefined ? [] : [wholeTextChoice(hidden)]),
       ]);
-    const free = (hasMore: boolean): number => input.rows - around(hasMore) - gap;
-    const isWhole = total === 0 || total <= free(input.more);
+    const free = (hidden?: number): number => input.rows - around(hidden) - gap;
+    const isWhole = total === 0 || total <= free(input.more ? 1 : undefined);
     let body = input.body;
     let hiddenRows = 0;
     let hiddenChanged = 0;
     if (!isWhole) {
+      const most = input.body.length; // the line with the count is one letter longer from two lines on, and can need a second row for it
       const wanted = isDiff
-        ? free(true)
-        : Math.max(LEAST_BODY_ROWS, QUESTION_ROWS - around(true) - gap);
-      const room = Math.max(0, Math.min(free(true), wanted));
+        ? free(most)
+        : Math.max(LEAST_BODY_ROWS, QUESTION_ROWS - around(most) - gap);
+      const room = Math.max(0, Math.min(free(most), wanted));
       if (input.diff !== undefined) {
         const noLine = (): undefined => undefined; // the last choice counts what is left out
         const fitted: ApprovalDiffWindow = fitApprovalDiff(
@@ -248,6 +254,10 @@ export function planQuestion(input: QuestionInput): QuestionPlan {
       input.unread &&
       allChoices.some(({ line }) => line !== "deny") &&
       (input.opens === true || (isDiff ? hiddenChanged > 0 : hiddenRows > 0));
+    const onceRead: readonly QuestionChoice[] =
+      hiddenRows > 0 || input.more
+        ? [...allChoices, { line: "whole", text: wholeTextChoice(hiddenRows) }]
+        : allChoices;
     const choices: readonly QuestionChoice[] = isUnread
       ? [
           { line: "rest", text: restChoice(hiddenRows) },
@@ -261,11 +271,9 @@ export function planQuestion(input: QuestionInput): QuestionPlan {
             ),
             { line: "whole", text: beginning.whole },
           ]
-        : hiddenRows > 0 || input.more
-          ? [...allChoices, { line: "whole", text: wholeTextChoice(hiddenRows) }]
-          : allChoices;
-    const height =
-      heightAround(choices.map(({ text }) => text)) +
+        : onceRead;
+    const heightWith = (lines: readonly QuestionChoice[]): number =>
+      heightAround(lines.map(({ text }) => text)) +
       (body.length === 0
         ? 0
         : gap +
@@ -273,6 +281,7 @@ export function planQuestion(input: QuestionInput): QuestionPlan {
             body.map(({ text }) => text),
             width - 2,
           ));
+    const height = heightWith(choices);
     const isNarrow = [...headline, ...input.reasons, ...(foot === undefined ? [] : [foot])].every(
       (text) => wrapApprovalPaint(text, width).every((row) => approvalCellWidth(row) <= width),
     );
@@ -296,7 +305,9 @@ export function planQuestion(input: QuestionInput): QuestionPlan {
           (hiddenChanged > 0 &&
             shown >= LEAST_BEGINNING &&
             (!beginning.takesOut || body.some(({ tone }) => tone === "del")))) &&
-        height <= input.rows &&
+        // Its text was read a moment later: a card that has no room for the answers then would give way to another one, and that one
+        // is unread again, without an end.
+        Math.max(height, isUnread ? heightWith(onceRead) : 0) <= input.rows &&
         // For the moment that a line of Omega's own stands there it can take the row of a changed one.
         (isWhole ||
           input.foot !== undefined ||

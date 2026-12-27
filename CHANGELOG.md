@@ -16,6 +16,10 @@ What changed in Omega, newest first. Releases from `v1.0.0` onward are grouped b
 
 ## Highlights
 
+### v1.14.5 (2026-12-27)
+
+- **Omega 1.14.5.** 7 changes, with no breaking changes to stable exports. See the [Omega 1.14.5 release notes](docs/public-docs/releases/1.14.5.md).
+
 ### v1.14.4 (2026-12-27)
 
 - **Omega 1.14.4.** 3 changes, with no breaking changes to stable exports. See the [Omega 1.14.4 release notes](docs/public-docs/releases/1.14.4.md).
@@ -196,6 +200,20 @@ omega provider catalog --json
 ### Docs
 
 - Future AGI tracing sends no prompts, answers or tool input and output unless `OMEGA_FI_CAPTURE_CONTENT=true`. Up to `v1.0.1` content was sent by default; the default is off from `v1.1.0` (`1.2.0` was the first npm release with it off). Upgrade: set `OMEGA_FI_CAPTURE_CONTENT=true` to keep sending content to Future AGI Observe. [Upgrading](docs/public-docs/help/upgrading.md#future-agi-traces-carry-no-content-unless-you-turn-it-on)
+
+## v1.14.5 (2026-12-27)
+
+A patch release on the `1.x` line with no breaking changes to stable exports. See the [Omega 1.14.5 release notes](docs/public-docs/releases/1.14.5.md).
+
+### Fixed
+
+- the row of a helper that waits for the model says so and for how long, for example "waits for the model, 1m 38s". It read "nothing new for 1m 38s", which sounded as if the helper were stuck, also where only the account was slow. The line of the whole team says it when everybody waits, and a helper whose result is being checked says that. (@future-agi/omega)
+- a connected tool (MCP) with a field named like `headers`, `env` or `password` no longer stops every message of the full-screen chat and of a bot of `omega gateway`, nor a managed agent built with `@future-agi/omega-core`. (@future-agi/omega, @future-agi/omega-core)
+- more is hidden in the commands that Omega remembers as a way that worked. (@future-agi/omega-core) Upgrade: nothing to do.
+- Omega no longer stands still while it writes a long page or another very long command. (@future-agi/omega) Upgrade: nothing to do.
+- the question about the folder treats the first keys in the same way, whatever options you start Omega with. (@future-agi/omega)
+- `omega -p` and `omega chat` without a terminal write the notice of a newer version to standard error. It stood on standard output, in front of the answer, so a script that keeps the answer got the notice with it. With `--json` there was none, and there is none now. (@future-agi/omega)
+- a rule that you send as a message of its own, such as "Always answer me in German", is kept at once, also when a web page or the answer of a connected server has come into the chat. When it takes the place of another rule, Omega shows it first, as before. (@future-agi/omega)
 
 ## v1.14.4 (2026-12-27)
 

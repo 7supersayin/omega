@@ -50,7 +50,7 @@ export interface WebAnswer {
   readonly asks: (
     found?: WebConcern,
   ) => (end?: "kept" | "once" | "no" | { readonly words: string }) => void;
-  /** What a no does, for its line on a card that offers only yes and no. */
+  /** What a no to the card does, for its line there. */
   readonly no: (found?: WebConcern) => string;
 }
 
@@ -217,6 +217,7 @@ function answer(
       again: `don't ask again for searches and public pages ${UNTIL_CLOSED}`,
       brief: "searches and public pages",
       ...(isForAll ? forAll(facts, card, isNamed) : {}),
+      no: no(),
       note: facts.hasRead
         ? "Omega then opens the pages that you, a search or another page named. It has read something of yours, so it still asks before it opens an address it made up."
         : "Omega then opens any public page by itself. It still asks when an address looks like it holds a key, and after it has read something of yours before it opens an address it made up.",
@@ -231,14 +232,14 @@ function answer(
 const isLeftOut = (last: CardFacts["webAnswer"], { isSearch }: Asked): boolean =>
   last === "no" || (last === "no page" && isSearch !== true);
 
-/** The card for the whole message. The plain yes is for this page alone, as on every other card; the no speaks for the message, and says so. */
+/** The card for the whole message. The plain yes is for this page alone, as on every other card; the no speaks for the message ({@link whatNoDoes}). */
 function forAll(facts: CardFacts, { about }: CardYes, isNamed: boolean): Partial<CardYes> {
   return {
     title: "search and read public pages for this",
+    coversMessage: true,
     ...(facts.hasHelpers ? { who: "Omega and its helpers" } : {}),
     brief: facts.hasRead ? "searches and the pages they find" : "every public page",
     ...(isNamed ? {} : { once: about === "addresses" ? "yes, these pages" : "yes, this page" }),
-    no: NOTHING_ELSE,
   };
 }
 
