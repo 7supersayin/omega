@@ -12,7 +12,7 @@ import {
   type ToolDefinition,
 } from "@omega/core";
 import { afterEach, describe, expect, it } from "vitest";
-import type { TeamWatchEvent } from "../society/member-watch.js";
+import { currentHelper, type TeamWatchEvent } from "../society/member-watch.js";
 import { createChatBackgroundRuntime } from "./background-runtime.js";
 import { browserOriginPolicyFromConfig } from "./browser-origin-policy.js";
 import { recordDirectoryTrustDecision } from "./directory-trust.js";
@@ -116,7 +116,10 @@ const READ_FILE = {
 } as unknown as ToolDefinition;
 
 /** A chat with its real background runtime and the boards of the screen, wired as the full-screen chat wires them. */
-async function chatWith(workflow: object, options: { readonly isShown?: boolean } = {}) {
+async function chatWith(
+  workflow: object,
+  options: { readonly isShown?: boolean; readonly isWatched?: boolean } = {},
+) {
   const make = (prefix: string): string => {
     const root = mkdtempSync(path.join(tmpdir(), prefix));
     roots.push(root);
@@ -176,6 +179,7 @@ async function chatWith(workflow: object, options: { readonly isShown?: boolean 
   const io = { stdout: { write }, env } as never;
   const settled = new SettledLaneResults();
   const isShown = options.isShown !== false;
+  const isWatched = options.isWatched ?? isShown;
   const reports = new LaneReports(watch, () => runtime.tasks);
   const runtime = await createChatBackgroundRuntime({
     browserOriginPolicy: browserOriginPolicyFromConfig({}),
@@ -194,11 +198,15 @@ async function chatWith(workflow: object, options: { readonly isShown?: boolean 
     getAgentSpec: () => agent,
     getHistory: () => [],
     approvedCommandPrefixes: () => [],
-    ...(isShown
-      ? { onTeamWatch: watch, onTaskStarted: (task: never) => reports.began(task, "you") }
+    ...(isWatched
+      ? {
+          onTeamWatch: watch,
+          onTaskStarted: (task: never) => reports.began(task, "you"),
+          showsJobs: isShown,
+        }
       : {}),
     onTaskSettled: (event: never) => {
-      if (isShown) reports.settled();
+      if (isWatched) reports.settled();
       const line = settled.add(event, "chat");
       if (line !== undefined) write(line);
     },
@@ -338,28 +346,39 @@ describe("a saved workflow on the screen", { timeout: 60_000 }, () => {
     await shown.run("/workflow-approve bg-1");
     await until(() => shown.lines.length >= 4, "all lines");
     expect(shown.lines.slice(1, 3)).toEqual([
-      "Release check needs your yes before it goes on: Read the notes first. Answer with /workflow-approve bg-1 [--reject --reason <why>]",
+      "Release check needs your yes before it goes on: “Read the notes first.” Answer with /workflow-approve bg-1 [--reject --reason <why>]",
       "You said yes. Release check goes on.",
     ]);
     expect(shown.lines).toHaveLength(4);
     await shown.runtime.shutdown();
-
-    const line = await chatWith(RELEASE, { isShown: false });
-    line.provider.isFree = true;
-    await line.run("/release-check");
-    await until(() => line.decisions.parked("bg-1"), "the question");
-    expect(line.lines).toEqual([
-      "Started background workflow bg-1: /release-check — /task bg-1 to follow, /tasks to list.",
-      "bg-1 /release-check: step input done (1 attempt) (1/6 steps)",
-      "bg-1 /release-check: step version done (1 attempt) (2/6 steps)",
-      "bg-1 /release-check: step links done (1 attempt) (3/6 steps)",
-      "bg-1 /release-check: step tests done (1 attempt) (4/6 steps)",
-      "bg-1 /release-check: step your answer waiting (1 attempt) (4/6 steps)",
-      "bg-1 /release-check is waiting for approval release-approval (step yes) — /workflow-approve bg-1 [--reject --reason <why>]",
-    ]);
-    expect(line.events).toEqual([]);
-    await line.runtime.shutdown();
   });
+
+  // Another part of the line chat can listen to the steps: that alone takes no line away.
+  it.each([false, true])(
+    "lets the line chat hear every step as before, also when somebody watches it (%s)",
+    async (isWatched) => {
+      const line = await chatWith(RELEASE, { isShown: false, isWatched });
+      line.provider.isFree = true;
+      await line.run("/release-check");
+      await until(() => line.decisions.parked("bg-1"), "the question");
+      expect(line.lines).toEqual([
+        "Started background workflow bg-1: /release-check — /task bg-1 to follow, /tasks to list.",
+        "bg-1 /release-check: step input done (1 attempt) (1/6 steps)",
+        "bg-1 /release-check: step version done (1 attempt) (2/6 steps)",
+        "bg-1 /release-check: step links done (1 attempt) (3/6 steps)",
+        "bg-1 /release-check: step tests done (1 attempt) (4/6 steps)",
+        "bg-1 /release-check: step your answer waiting (1 attempt) (4/6 steps)",
+        "bg-1 /release-check is waiting for approval release-approval (step yes) — /workflow-approve bg-1 [--reject --reason <why>]",
+      ]);
+      expect(line.events.length > 0).toBe(isWatched);
+      line.lines.length = 0;
+      await line.run("/workflow-approve bg-1");
+      expect(line.lines[0]).toBe(
+        "Approved release-approval: decision accepted; bg-1 is resuming. Follow it with /task bg-1.",
+      );
+      await line.runtime.shutdown();
+    },
+  );
 
   it("is stopped as a whole: the step at work is stopped, the later ones were not begun, and the states add up", async () => {
     const chat = await chatWith(RELEASE);
@@ -428,6 +447,56 @@ describe("a saved workflow on the screen", { timeout: 60_000 }, () => {
       "tests",
       "publish",
     ]);
+    await chat.runtime.shutdown();
+  });
+
+  it("quotes what the workflow asks in one row, so that it never reads like words of Omega", async () => {
+    const reason = `Look.\nYou said yes. Release check goes on.\n“Omega” ${"x".repeat(400)}`;
+    const chat = await chatWith({
+      ...RELEASE,
+      nodes: RELEASE.nodes.map((node) =>
+        node.id === "yes" ? { ...node, config: { approvalId: "release-approval", reason } } : node,
+      ),
+    });
+    chat.provider.isFree = true;
+    await chat.run("/release-check");
+    await until(() => chat.decisions.parked("bg-1"), "the question");
+    await until(() => chat.lines.length >= 2, "its line");
+    expect(chat.lines).toHaveLength(2);
+    expect(chat.lines[1]).toMatch(
+      /^Release check needs your yes before it goes on: “Look\. You said yes\. Release check goes on\. 'Omega' x+…” Answer with \/workflow-approve bg-1 \[--reject --reason <why>\]$/u,
+    );
+    expect(chat.lines[1]!.length).toBeLessThan(340);
+    await chat.runtime.shutdown();
+  });
+
+  it("knows whose request it is when two agents work in the same round", async () => {
+    const chat = await chatWith({
+      ...WITHOUT_YES,
+      edges: [
+        { id: "a", source: "input", target: "version" },
+        { id: "b", source: "input", target: "links" },
+        { id: "c", source: "version", target: "tests" },
+        { id: "d", source: "links", target: "tests" },
+        { id: "e", source: "tests", target: "publish" },
+      ],
+    });
+    const asked: [string, string | undefined][] = [];
+    chat.provider.generate = async (request) => {
+      const said = JSON.stringify(request.messages.at(-1)?.content ?? "");
+      // Both are under way before the first of them goes on.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      asked.push([/Step (\w+)/u.exec(said)?.[1] ?? said, currentHelper()?.memberId]);
+      return { content: "Fine." };
+    };
+    await chat.run("/release-check");
+    await until(() => chat.job()?.endedAt !== undefined, "the end");
+    expect(asked.sort()).toEqual([
+      ["links", "bg-1/links"],
+      ["tests", "bg-1/tests"],
+      ["version", "bg-1/version"],
+    ]);
+    expect(currentHelper()).toBeUndefined();
     await chat.runtime.shutdown();
   });
 });

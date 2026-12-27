@@ -95,8 +95,8 @@ export class TeamBoards {
   /** Whether the background task `id` stands on a board. */
   hasTask(id: string): boolean {
     const board = this.lanes.get(id);
-    // Between two steps of a workflow, and while it waits for you, no agent speaks of it.
-    return board !== undefined && !board.jobs.isAlone(id) || this.besides.has(id);
+    // No agent stands for a workflow itself: between two steps, and while it waits for you, nothing here would speak of it.
+    return (board !== undefined && board.jobs.get(id) === undefined) || this.besides.has(id);
   }
 
   /** The person leaves the chat: whoever still works ends now, not at the last report of it. */

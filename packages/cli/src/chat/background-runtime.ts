@@ -203,7 +203,7 @@ export interface ChatBackgroundRuntimeInput {
   readonly orgPolicy?: OrgModelPolicy;
   /** Called after a lane has been assigned its worktree and entered the running state. */
   readonly onTaskStarted?: (task: ChatBackgroundTask) => void;
-  readonly onTaskSettled?: ChatBackgroundTaskSettlementHandler; /** Hears of each step a background task really takes. */ readonly onTeamWatch?: TeamWatch;
+  readonly onTaskSettled?: ChatBackgroundTaskSettlementHandler; /** Hears of each step a background task really takes. */ readonly onTeamWatch?: TeamWatch; /** The full-screen chat: it shows a workflow with its steps, so the chat gets no line for each of them. To hear of the steps is not enough for that. */ readonly showsJobs?: boolean;
   readonly onBackgroundMerged?: ChatBackgroundMergedHandler;
   /**
    * SOC-S2 — told the usage of each model response a lane's run gets (every attempt, also one that later fails or
@@ -361,8 +361,10 @@ export interface ChatBackgroundExternalLaneContext {
   readonly checkpoint: () => Promise<void>;
   /** Writes a lane notice to the runtime io (stderr under --json). */
   readonly notify: (text: string) => void;
-  /** Tells the screen the steps of a workflow and the agents that do them; undefined where no screen shows them. */
+  /** Tells whoever watches the steps of a workflow and the agents that do them. */
   readonly job?: WorkflowReports;
+  /** The steps stand on the screen by name. */
+  readonly isShown?: true;
 }
 
 export interface ChatBackgroundExternalLaneOutcome {
@@ -2333,7 +2335,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
     const ctx: ChatBackgroundExternalLaneContext = {
       taskId: record.id,
       signal,
-      ...(job === undefined ? {} : { job }),
+      ...(job === undefined ? {} : { job }), ...(input.showsJobs === true ? { isShown: true as const } : {}),
       update: (patch) => {
         if (patch.workflowRun === undefined) return;
         record.workflowRun = patch.workflowRun; job?.changed(patch.workflowRun);
@@ -2446,7 +2448,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
     getBackgroundTasks: () => backgroundTasks,
     housekeepingNotes: () => housekeepingNotes,
     continueBackgroundTask,
-    startExternalLane, ...(input.onTeamWatch === undefined ? {} : { showsJobs: true as const }),
+    startExternalLane, ...(input.showsJobs === true ? { showsJobs: true as const } : {}),
     relaunchExternalLane,
     registerExternalLaneResumer,
     waitForRunningBackgroundTasks,

@@ -388,7 +388,7 @@ async function runSavedWorkflowLane(lane: {
       const denials = event.nodeId === undefined ? undefined : stepDenials.get(event.nodeId);
       if (event.nodeId !== undefined) stepDenials.delete(event.nodeId);
       // The steps stand on the screen by name, so the chat gets no line for each.
-      if (ctx.job === undefined) ctx.notify(formatWorkflowLaneStepNotice({
+      if (ctx.isShown !== true) ctx.notify(formatWorkflowLaneStepNotice({
         taskId: ctx.taskId, ref, ...(step !== undefined ? { step } : {}), ...(denials !== undefined ? { denials } : {})
       }));
     }
@@ -441,7 +441,7 @@ async function runSavedWorkflowLane(lane: {
       return { status: "done", result: `Workflow run ${record.id} is waiting for a reply. Answer it with: ${next}`, workflowRun: ref };
     }
     ctx.notify(
-      ctx.job === undefined
+      ctx.isShown !== true
         ? `${ctx.taskId} ${descriptor.command} is waiting for approval ${approvals.map(workflowLaneApprovalLabel).join(", ")} — ` +
           workflowLaneApprovalCommand(ctx.taskId, approvals.length)
         : needsYesLine(descriptor.command, approvals, workflowLaneApprovalCommand(ctx.taskId, approvals.length))

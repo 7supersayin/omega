@@ -4,7 +4,11 @@
  * always said.
  */
 import type { AgentWorkflow } from "@omega/core";
+import { teamRow, teamText } from "./tui/error-safety.js";
 import { workflowName } from "./workflow-job.js";
+
+/** So much of what a workflow asks stands in the chat; its page has all of it. */
+const REASON_CHARS = 200;
 
 const capital = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 const nameOf = (command: string): string => capital(workflowName(command));
@@ -18,8 +22,9 @@ export function needsYesLine(
   approvals: readonly { readonly reason?: string }[],
   answer: string,
 ): string {
-  const why = approvals.flatMap(({ reason }) => (reason?.trim() ? [reason.trim()] : []));
-  const asks = why.length === 0 ? "." : `: ${why.join(" ")}`;
+  // Its words come from the file of the workflow: one row in quotes, so that they never read like words of Omega.
+  const why = approvals.flatMap(({ reason }) => (reason?.trim() ? [reason.trim()] : [])).join(" ");
+  const asks = why === "" ? "." : `: “${teamRow(teamText(why), REASON_CHARS)}”`;
   return `${nameOf(command)} needs your yes before it goes on${asks} Answer with ${answer}`;
 }
 

@@ -103,12 +103,6 @@ export class BoardJobs {
     return false;
   }
 
-  /** Whether the background task `id` is a workflow of which nobody works now: no row of an agent speaks of it then. */
-  isAlone(id: string): boolean {
-    const job = this.jobs.get(id);
-    return job !== undefined && ![...job.helpers].some(goesOn);
-  }
-
   /** The plan of the message, when it has the step `node`. */
   private planWith(node: string | undefined): BoardJob | undefined {
     const plan = this.jobs.get(PLAN_JOB);

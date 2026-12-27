@@ -6908,7 +6908,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           // GATE-CT-018 — a lane inherits the conversation's declines.
           declinedWritePaths: operatorState.declinedWritePaths,
           getToolCallBudget: () => activeTurnToolCallBudget,
-          onLaneUsage: (usage, child) => sessionSpend.add(usage, "lanes", child), onTeamWatch: watchTeam,
+          onLaneUsage: (usage, child) => sessionSpend.add(usage, "lanes", child), onTeamWatch: watchTeam, showsJobs: options.headless !== true,
           browserOriginPolicy: toolRuntime.browserOriginPolicy,
           onTaskStarted: (task) => { laneReports.began(task, commandScopes.current() !== undefined ? "you" : "omega");
             // Keep the always-on workspace HUD honest as soon as an isolated lane receives its checkout.
