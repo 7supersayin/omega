@@ -7,6 +7,7 @@ import { connectHomeDir } from "../connect/store.js";
 import { noteFirstStart } from "../first-start.js";
 import { holdTrustDecisionInHand, trustDecisionInHand, type InHandTrustDecision } from "./directory-trust-in-hand.js";
 import { FileLockTimeoutError, withFileLock } from "./directory-trust-lock.js";
+import { readIfChanged, type FileRead } from "./unchanged-file.js";
 
 /**
  * W3-05 directory trust ceremony. One concern: a per-directory, tamper-evident TRUST DECISION store +
@@ -282,30 +283,31 @@ function readQuarantineNotices(value: unknown, env: NodeJS.ProcessEnv): Director
 
 /**
  * The log that verified last, word for word, and the key it verified under. The gate is asked again and again while a chat is drawn, and
- * most of the answer was the same chain of hashes. Both files are still read each time: another byte in either means a new check, and a log
- * that did not verify is never remembered.
+ * most of the answer was the same chain of hashes. The key is still read each time, and the log whenever it is another file or was changed
+ * (`readIfChanged`): another byte in either means a new check, and a log that did not verify is never remembered.
  */
-let verifiedLog: { readonly raw: Buffer; readonly key: Buffer; readonly entries: readonly DirectoryTrustEntry[]; readonly quarantined: unknown } | undefined;
+let verifiedLog: { readonly read: FileRead; readonly key: Buffer; readonly entries: readonly DirectoryTrustEntry[]; readonly quarantined: unknown } | undefined;
 
 /** Load + verify the log. Missing file ⇒ empty, and trustworthy ONLY on a machine that has never
  *  recorded a decision (see `emptyStoreIsFreshInstall`). Unparseable JSON / invalid entries ⇒
  *  whatever survives parsing is returned for LISTING with `chainOk: false` (fail-closed). */
 export function loadDirectoryTrustLog(env: NodeJS.ProcessEnv = process.env): DirectoryTrustLog {
   const file = directoryTrustStorePath(env);
-  let raw: Buffer;
+  let read: FileRead;
   try {
-    raw = readFileSync(file);
+    read = readIfChanged(file, verifiedLog?.read);
   } catch {
     return { entries: [], chainOk: emptyStoreIsFreshInstall(env) };
   }
   const key = readTrustKey(env);
-  if (verifiedLog !== undefined && key !== undefined && verifiedLog.key.equals(key) && verifiedLog.raw.equals(raw)) {
+  if (verifiedLog !== undefined && key !== undefined && verifiedLog.key.equals(key) && (verifiedLog.read === read || verifiedLog.read.bytes.equals(read.bytes))) {
+    verifiedLog = { ...verifiedLog, read };
     const quarantined = readQuarantineNotices(verifiedLog.quarantined, env);
     return { entries: verifiedLog.entries, chainOk: true, ...(quarantined.length > 0 ? { quarantined } : {}) };
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw.toString("utf8"));
+    parsed = JSON.parse(read.bytes.toString("utf8"));
   } catch {
     return { entries: [], chainOk: false };
   }
@@ -325,7 +327,7 @@ export function loadDirectoryTrustLog(env: NodeJS.ProcessEnv = process.env): Dir
   if (chainOk && key !== undefined) {
     // The same entries answer every later question, so nobody who gets them can change one.
     for (const entry of entries) Object.freeze(entry);
-    verifiedLog = { raw, key, entries: Object.freeze(entries), quarantined: container.quarantined };
+    verifiedLog = { read, key, entries: Object.freeze(entries), quarantined: container.quarantined };
   }
   return {
     entries,
