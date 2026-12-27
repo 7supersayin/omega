@@ -512,7 +512,7 @@ async function memoryPut(args: string[], io: MemoryCommandIo): Promise<void> {
       : undefined);
   const agentId = valueAfter(args, "--agent-id");
   const sessionId = valueAfter(args, "--session-id");
-  const metadata = metadataFromArgs(args);
+  const { chatsKnow, PUT_BY_A_TOOL } = await import("./chat/put-fact.js"), { omegaToolCallContext, processAncestry } = await import("./chat/tool-call-ancestry.js"), given = metadataFromArgs(args); const isByATool = omegaToolCallContext(process.env, processAncestry()) !== undefined, metadata = isByATool ? { ...given, [PUT_BY_A_TOOL]: true } : given;
   const input: Mutable<Omit<MemoryRecord, "id" | "createdAt" | "updatedAt">> = {
     content,
     scope,
@@ -543,9 +543,9 @@ async function memoryPut(args: string[], io: MemoryCommandIo): Promise<void> {
   const { record, deduplicated } = await putMemoryRecordForCli(store, stamped, !args.includes("--allow-duplicate"));
   // Masking is never silent: say which fields and kinds were masked (never the values) and how to keep them.
   const masked = maskedMemoryWrite(record, CLI_KEEP_PERSONAL_DATA);
-  const ungatedWarning = ungated ? CLI_UNGATED_WARNING : undefined;
+  const ungatedWarning = ungated ? CLI_UNGATED_WARNING : undefined; const inChats = valueAfter(args, "--store") === undefined ? await chatsKnow(record, process.cwd(), process.env) : "not-for-chats";
   output(io, args, {
-    store: storePathFromArgs(args), record,
+    store: storePathFromArgs(args), record, ...(inChats === "known" ? { knownInChats: true } : {}),
     ...(deduplicated ? { deduplicated: true } : {}),
     ...(masked !== undefined ? { masked } : {}),
     ...(ungatedWarning !== undefined ? { warning: ungatedWarning } : {})
@@ -555,7 +555,7 @@ async function memoryPut(args: string[], io: MemoryCommandIo): Promise<void> {
     // The workspace a put took from the folder's name is named, with the flag that reads it back from anywhere else.
     ...(explicitWorkspaceId === undefined && workspaceId !== undefined
       ? [`workspace ${maskEchoedValue(workspaceId)} (this folder's name); read it back elsewhere with --workspace-id ${maskEchoedValue(workspaceId)}`]
-      : []),
+      : []), ...(inChats === "known" ? ["Chats in this folder know this from now on."] : inChats === "refused" ? ["Chats in this folder do not use it: it holds a key, or reads like an order to Omega."] : []),
     ...(masked !== undefined
       ? [`masked personal data in ${masked.fields.join(", ")} (${masked.kinds.join(", ")}). ${masked.optIn}`]
       : [])

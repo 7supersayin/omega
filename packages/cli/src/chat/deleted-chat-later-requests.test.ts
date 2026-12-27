@@ -1,10 +1,13 @@
 /** After `/delete` nothing of the chat stands in a request, though the program that had it goes on. */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { InMemoryMemoryStore, type ModelProvider, type ModelRequest } from "@omega/core";
 import { afterEach, expect, it, vi } from "vitest";
+import { eraseChatSessions } from "../chat-session-erasure.js";
 import type { ChatBackgroundTask } from "./background-tasks.js";
+import { CHAT_SESSION_METADATA_KEY } from "./session-controls.js";
+import { ChatSessionStoreV2 } from "./session-store-v2.js";
 import { SettledLaneResults } from "./settled-lane-results.js";
 import { JobsForModel } from "./tui/jobs-for-model.js";
 import { createLiveTuiController } from "./tui/live-controller.js";
@@ -17,9 +20,12 @@ afterEach(async () => {
 });
 
 /** A chat whose model asks for six files that are not there: after that the runtime warns of the call with what it was made with. */
-async function chat() {
-  const root = await mkdtemp(path.join(tmpdir(), "omega-later-requests-"));
-  cleanups.push(() => rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+async function chat(folder?: string, session: readonly string[] = []) {
+  const root = folder ?? (await mkdtemp(path.join(tmpdir(), "omega-later-requests-")));
+  if (folder === undefined)
+    cleanups.push(() =>
+      rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }),
+    );
   vi.stubEnv("OMEGA_HOME", path.join(root, "home"));
   const requests: string[] = [];
   const provider = {
@@ -37,9 +43,10 @@ async function chat() {
     },
   } as unknown as ModelProvider;
   const said: string[] = [];
+  let settled = 0;
   const controller = createLiveTuiController({
     io: { provider, memory: new InMemoryMemoryStore(), workspace: root },
-    args: ["--model", "gpt-4.1", "--no-society-auto", "--no-learning"],
+    args: ["--model", "gpt-4.1", "--no-society-auto", "--no-learning", ...session],
     workspaceRoot: root,
   });
   cleanups.push(async () => controller.stop());
@@ -50,7 +57,7 @@ async function chat() {
     onStreamEnd: nothing,
     onTool: nothing,
     onThinking: nothing,
-    onStatus: nothing,
+    onStatus: ({ settledTurn }) => void (settled += settledTurn === true ? 1 : 0),
     onApproval: nothing,
     onModelOptions: nothing,
     onSocietyTree: nothing,
@@ -59,12 +66,13 @@ async function chat() {
   const until = (check: () => void) => vi.waitFor(check, { timeout: 20_000, interval: 20 });
   /** Sends a message and returns the first request that it makes. */
   const send = async (text: string): Promise<string> => {
-    const before = requests.length;
+    const [before, ended] = [requests.length, settled];
     const answers = said.filter((line) => /Answer \d+\./u.test(line)).length;
     controller.submit(text);
     await until(() =>
       expect(said.filter((line) => /Answer \d+\./u.test(line)).length).toBeGreaterThan(answers),
     );
+    await until(() => expect(settled).toBeGreaterThan(ended));
     return requests[before]!;
   };
   const remove = async () => {
@@ -72,7 +80,13 @@ async function chat() {
     await until(() => expect(said.join("\n")).toContain("Deleted the stored transcript"));
     said.length = 0;
   };
-  return { send, remove };
+  const leave = async () => {
+    const left = controller.currentSessionId!();
+    controller.dispatchSlash!("/new");
+    await until(() => expect(controller.currentSessionId!()).not.toBe(left));
+    return left!;
+  };
+  return { root, send, remove, leave };
 }
 
 it("the arguments of its calls are in no later request", async () => {
@@ -85,6 +99,33 @@ it("the arguments of its calls are in no later request", async () => {
   await remove();
   expect(await send("what do you know?")).not.toMatch(/quokka/iu);
 }, 90_000);
+
+it.each([
+  ["another window deletes it", async (root: string, left: string) => (await chat(root, ["--session", left])).remove()],
+  [
+    "`omega memory erase` takes it away",
+    async (root: string, left: string) => {
+      const store = path.join(root, ".omega", "chat-sessions.json");
+      const records = (await new ChatSessionStoreV2(store).list()).filter(
+        ({ metadata }) => metadata?.[CHAT_SESSION_METADATA_KEY] === left,
+      );
+      expect(records).toHaveLength(1);
+      await mkdir(path.join(root, "receipts"));
+      await eraseChatSessions(store, records, path.join(root, "receipts"), { reason: "asked for", requestedBy: "a test" });
+    },
+  ],
+])("a chat that this window has left is in no later request once %s", async (_how, take) => {
+  const { root, send, leave } = await chat();
+  await send("look at my notes");
+  const left = await leave();
+  // The window knows what it did, in whichever chat that was.
+  expect(await send("thank you")).toMatch(/tends to FAIL on args.*quokka/u);
+  await take(root, left);
+  for (const text of ["hello", "and now?"]) expect(await send(text)).not.toMatch(/quokka/iu);
+  await send("look at my notes");
+  // What is done from now on is remembered as before.
+  expect(await send("thank you")).toMatch(/tends to FAIL on args.*quokka/u);
+}, 120_000);
 
 const task = (startedAt: string) =>
   ({

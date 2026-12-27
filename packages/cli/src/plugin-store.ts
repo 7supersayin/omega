@@ -579,7 +579,7 @@ export function writePluginRegistry(registry: OmegaPluginRegistry, env: NodeJS.P
   const temporary = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
   try {
     writeFileSync(temporary, `${JSON.stringify(registry, null, 2)}\n`, { mode: 0o600 });
-    replaceFileSync(temporary, file);
+    replaceFileOnDiskSync(temporary, file);
   } catch (error) {
     rmSync(temporary, { force: true });
     throw error;
@@ -676,5 +676,5 @@ function asReadBeforeSandbox(value: unknown): unknown {
 }
 import { printableLine } from "./chat/terminal-text-sanitizer.js";
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { replaceFileSync } from "./replace-file.js";
+import { replaceFileOnDiskSync } from "./replace-file.js";
 import { readJsonFileSync } from "./json-file.js";

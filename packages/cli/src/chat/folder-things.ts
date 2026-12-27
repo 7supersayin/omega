@@ -24,6 +24,7 @@ import {
   sealOfThisComputer,
   yesCoversWhatCameLater,
 } from "./directory-trust.js";
+import { replaceFileOnDiskSync } from "../replace-file.js";
 import { withFileLock } from "./directory-trust-lock.js";
 
 export type FolderThingKind = "hook";
@@ -422,7 +423,7 @@ function updateStore(env: NodeJS.ProcessEnv, change: (folders: Folders) => void)
       writeFileSync(temporary, `${JSON.stringify({ version: STORE_VERSION, seal, folders })}\n`, {
         mode: 0o600,
       });
-      renameSync(temporary, file);
+      replaceFileOnDiskSync(temporary, file, renameSync);
       return true;
     });
   } catch {

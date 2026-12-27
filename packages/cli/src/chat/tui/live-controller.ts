@@ -403,7 +403,7 @@ import {
   type ImportedMcpServer,
 } from "../../import/index.js";
 import { workspaceOmegaStoresTrusted, workspaceOmegaWithheldNotice, workspaceScheduledTaskStore } from "../scheduler-store.js"; import { scheduleCutOffNotice, scheduleNotSavedNotice, scheduleStoppedNotice } from "../schedule-surface.js"; import { processIsGone, isOpenElsewhere } from "../live-sessions.js";
-import { watchSchedules } from "../schedule-watch.js"; import { upgradeChatMemoryFile } from "../../user-data-migration.js"; import { memoryFileProblem } from "../../memory-file-problem.js"; import { answeredMemoryProblem } from "../memory-command-problem.js";
+import { watchSchedules } from "../schedule-watch.js"; import { endFolderLevelWithTrust, levelIsOfPerson, rememberLevelOwner } from "../folder-level.js"; import { upgradeChatMemoryFile } from "../../user-data-migration.js"; import { memoryFileProblem } from "../../memory-file-problem.js"; import { answeredMemoryProblem } from "../memory-command-problem.js";
 import {
   existsSync,
   mkdirSync,
@@ -1538,7 +1538,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // for the current or next task only, so a long computer-use run does not stall on per-action cards.
   // The original session mode is restored at every terminal boundary (success, failure, interrupt,
   // and stop). Managed settings and directory trust are checked at the moment of elevation.
-  let taskPermissionModeScope: TaskPermissionModeScope | undefined;
+  let taskPermissionModeScope: TaskPermissionModeScope | undefined; let giveLevelBack: (() => void) | undefined, rememberLevelOwnerFn: () => () => void = () => () => undefined;
   let managedModeSettings: Parameters<typeof checkManagedModePolicy>[0] | undefined; let confinementNotice: string | undefined;
   const beginOperatorTaskPermissionMode = (): { readonly ok: true } | { readonly ok: false; readonly reason: string } => {
     const current = permissionModeFn();
@@ -1552,7 +1552,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     }
     const scope = beginTaskPermissionMode(current);
     if (scope === undefined) return { ok: false, reason: `Omega ${levelWords(current)} already.` };
-    taskPermissionModeScope = scope;
+    taskPermissionModeScope = scope; giveLevelBack = rememberLevelOwnerFn();
     setPermissionModeImpl(scope.mode);
     handlers?.onStatus({ mode: scope.mode, temporaryPermissionMode: { mode: scope.mode, restoreTo: scope.restoreTo } });
     handlers?.onMessage({ id: `task-permission-start-${createIdentifierSuffix()}`, role: "system", text: `For this task only: ${levelChanged(scope.mode)} After it: ${levelWords(scope.restoreTo)}.` });
@@ -1568,9 +1568,9 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     const restoreTo = endTaskPermissionMode(taskPermissionModeScope);
     if (restoreTo !== undefined) {
       taskPermissionModeScope = undefined;
-      setPermissionModeImpl(restoreTo);
-      handlers?.onStatus({ mode: restoreTo, temporaryPermissionMode: undefined });
-      handlers?.onMessage({ id: `task-permission-restore-${createIdentifierSuffix()}`, role: "system", text: `The task is done. ${levelChanged(restoreTo)}` });
+      setPermissionModeImpl(restoreTo); giveLevelBack?.(); const now = permissionModeFn(); // the folder may have lost the trust meanwhile
+      handlers?.onStatus({ mode: now, temporaryPermissionMode: undefined });
+      handlers?.onMessage({ id: `task-permission-restore-${createIdentifierSuffix()}`, role: "system", text: `The task is done. ${levelChanged(now)}` });
     }
   };
   let strictTaskToolCapWitnessWritten = false;
@@ -2487,7 +2487,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   let modeFn: () => string = () => "on-request"; let answersFn = (): ChatOperatorState | undefined => undefined; const levelFacts = createLevelFacts(() => isGuardMissing({ workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env }));
   // Phase Y — named permission mode get/set, bound to the live operator state in start(); until then, what the user chose.
   const startupPermissions = createStartupPermissions(options.args, { workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env, getLastWorkflowReceipt: () => lastWorkflowReceipt }, () => turnQueue, (text) => { handlers?.onMessage({ id: `mode-${createIdentifierSuffix()}`, role: "system", text }); }, () => handlers?.onTextReturned); let permissionModeFn: () => ChatPermissionMode = startupPermissions.mode;
-  let setPermissionModeImpl: (mode: ChatPermissionMode) => void = () => {}; let endEditAnswersFn: () => void = () => {};
+  let setPermissionModeImpl: (mode: ChatPermissionMode, byPerson?: boolean) => void = () => {}; let endEditAnswersFn: () => void = () => {};
   // Browser autonomy uses the same live operator state as approval posture. It remains auto unless
   // explicitly changed through `/browser` or `--browser-approve`.
   let browserAutonomyFn: () => "auto" | "approve" = startupPermissions.browser;
@@ -2760,7 +2760,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // which is why "i asked status, it canno reply" was literally true. This ledger mirrors the same
   // events the tool cards are drawn from and is read by `harness_status.thisRun` — so the model can
   // answer "what are you doing / what failed" about its own run, mid-turn and on the next turn.
-  const runActivityLedger = createChatRunActivityLedger();
+  const runActivityLedger = createChatRunActivityLedger({ chat: () => currentSessionId() });
   // W2-05 — the ACTIVE turn's in-flight governed shell command lines by tool-call id. interrupt()
   // turns these into kill-tree targets (command hints), so Esc kills the OS processes THIS turn
   // started — a background lane's identical spawn shape survives because its command line differs.
@@ -3460,7 +3460,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // Each prompt carries the origin "scheduled" (to the fire handler, and to `submit` through this count by text): it
   // is not the operator's turn, and nothing that marks an operator's turn holds it.
   const scheduledTurnInputs = new Map<string, readonly string[]>(); // the ids of the tasks handed over
-  let stopSchedules: (() => void) | undefined;
+  let stopSchedules: (() => void) | undefined; let stopFolderLevel: (() => void) | undefined;
   // The TUI approval card, once the runtime has built it: a command monitor that needs a person is
   // confirmed here at creation (undefined before start → such a monitor is refused, never unasked).
   let scheduleMonitorConfirm: ((request: ChatConfirmRequest) => Promise<boolean>) | undefined; const refusedTeamChanges = createRefusedTeamChanges(options.headless !== true, (mode) => levelInFolder(mode, { workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env }));
@@ -5317,7 +5317,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             : withChatMemoryWritePolicy(options.io.memory),
           options.io.env ?? process.env
         );
-        const memory: MemoryStore = withRankedRecall(withoutDeletedChats(withOwnWordsOnly(withChatUserMemory(createProvenanceStampingMemoryStore(rawMemory, { source: "conversation", writerAgentId: CHAT_AGENT_ID }), resolveChatUserId(options.args), wordsOfChats))), options.headless !== true);
+        const memory: MemoryStore = withRankedRecall(withPutFacts(withoutDeletedChats(withOwnWordsOnly(withChatUserMemory(createProvenanceStampingMemoryStore(rawMemory, { source: "conversation", writerAgentId: CHAT_AGENT_ID }), resolveChatUserId(options.args), wordsOfChats))), options.io.memory === undefined ? putFactsPlace(options.args, { workspaceRoot: options.workspaceRoot, project: resolveProjectId(options.args, options.workspaceRoot), env: options.io.env ?? process.env }, options.headless !== true) : undefined), options.headless !== true);
         memoryStore = memory; brain = brain === undefined ? undefined : brainWithoutDeletedChats(brain, memory, options.workspaceRoot, () => lookForDeletion()); forgetsTurnsOfDeletedChats(memory, () => runActivityLedger.forgetRequests());
         // The workspace id used for BOTH the turn's memory recall AND the `remember` tool's writes — they MUST
         // match or remembered facts won't be recalled. Same resolver the session runtime uses → consistent.
@@ -5357,7 +5357,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         sessionTitleFn = () => operatorState.title;
         permissionModeFn = () => operatorState.permissionMode;
         applyOperatorFrameFn = (input) => applyOperatorControlFrame(input, operatorState); // D3 — bind the control-plane injector for runTurn
-        endEditAnswersFn = () => { const said = endEdits(operatorState); if (said.length > 0) { handlers?.onMessage({ id: `edits-end-${createIdentifierSuffix()}`, role: "system", text: said.join("\n") }); handlers?.onStatus({}); } }; setPermissionModeImpl = (mode) => { const prevMode = operatorState.permissionMode; operatorState.permissionMode = mode; if (prevMode !== mode) { getTelemetryClient({ env: options.io.env ?? process.env, workspaceRoot: options.workspaceRoot, isTty: true }).capture("tui_mode_changed", { from_mode: prevMode, to_mode: mode, source: "tui", surface: "tui" }); } handlers?.onStatus({ mode: modeFn() }); refreshLiveSelfAwareness?.(); };
+        endEditAnswersFn = () => { const said = endEdits(operatorState); if (said.length > 0) { handlers?.onMessage({ id: `edits-end-${createIdentifierSuffix()}`, role: "system", text: said.join("\n") }); handlers?.onStatus({}); } }; rememberLevelOwnerFn = () => rememberLevelOwner(operatorState); setPermissionModeImpl = (mode, byPerson = false) => { const prevMode = operatorState.permissionMode; operatorState.permissionMode = mode; if (byPerson) levelIsOfPerson(operatorState); if (prevMode !== mode) { getTelemetryClient({ env: options.io.env ?? process.env, workspaceRoot: options.workspaceRoot, isTty: true }).capture("tui_mode_changed", { from_mode: prevMode, to_mode: mode, source: "tui", surface: "tui" }); } handlers?.onStatus({ mode: modeFn() }); refreshLiveSelfAwareness?.(); };
         browserAutonomyFn = () => operatorState.browserAutonomy;
         setBrowserAutonomyImpl = (mode) => { operatorState.browserAutonomy = mode; refreshLiveSelfAwareness?.(); };
         applyDisplayPreferencesFn = () => {
@@ -5388,7 +5388,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           });
         } else if (!checkManagedModePolicy(tuiLaunchPolicy.managed.settings, operatorState.permissionMode).allowed) {
           operatorState.permissionMode = checkManagedModePolicy(tuiLaunchPolicy.managed.settings, "default").allowed ? "default" : "plan";
-        } startupPermissions.attach({ state: operatorState, settings: tuiLaunchPolicy.managed.settings, setMode: setPermissionModeImpl, setBrowser: setBrowserAutonomyImpl }); // what the user chose meanwhile beats every flag
+        } stopFolderLevel = endFolderLevelWithTrust(operatorState, { workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env, args: options.args, onEnd: (line) => { handlers?.onMessage({ id: `folder-level-${createIdentifierSuffix()}`, role: "system", text: line }); handlers?.onStatus({ mode: modeFn() }); refreshLiveSelfAwareness?.(); } }); startupPermissions.attach({ state: operatorState, settings: tuiLaunchPolicy.managed.settings, setMode: setPermissionModeImpl, setBrowser: setBrowserAutonomyImpl }); // what the user chose meanwhile beats every flag
         // A team's execution check runs bash and python answers outside a container only on OMEGA_SOCIETY_VERIFY_UNCONFINED=1: say so, with the access they get (or that another value is refused).
         const societyVerifyNotice = societyVerifyUnconfinedNotice(options.io.env ?? process.env);
         if (societyVerifyNotice !== undefined) {
@@ -7260,7 +7260,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         });
         void liveLivingMemory.refreshDreamHistory();
 
-        const composition = createChatSlashComposition({ anotherChat: () => { wordsOfChats.anotherChat(); forgetEpisodes(omega.app.runtime.embodiment?.memory); }, chatOpened: wordsOfChats.chatOpened, chatBranched: (from) => filesRead.branchedFrom(from), onChatDeleted: () => { unfinishedTurn.wipe(); besideChat.forget(); for (const wipe of teamWipes) wipe(); }, forgetResults: (sessionId, deletedAt) => { filesRead.forget(sessionId); settledLanes.forget(sessionId, deletedAt); jobsForModel.forget(sessionId, deletedAt); }, goalRun: goalLoop, getSocietyAuto: () => societyAutoMode, getHardBudget: () => tuiHardBudget,
+        const composition = createChatSlashComposition({ anotherChat: () => { wordsOfChats.anotherChat(); forgetEpisodes(omega.app.runtime.embodiment?.memory); }, chatOpened: wordsOfChats.chatOpened, chatBranched: (from) => filesRead.branchedFrom(from), onChatDeleted: () => { unfinishedTurn.wipe(); besideChat.forget(); for (const wipe of teamWipes) wipe(); }, forgetResults: (sessionId, deletedAt) => { filesRead.forget(sessionId); settledLanes.forget(sessionId, deletedAt); jobsForModel.forget(sessionId, deletedAt); runActivityLedger.forgetRequests(sessionId); }, goalRun: goalLoop, getSocietyAuto: () => societyAutoMode, getHardBudget: () => tuiHardBudget,
           args: options.args, cfgArgs, io: captureIo, promptIo: captureIo, json: false, isTty: true,
           // `/review --independent`: the fresh-context reviewer is not part of this build. The flag says so
           // and queues a normal review in this conversation. Its runner is ../independent-review-live.ts; to
@@ -8595,7 +8595,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             });
           }
         }
-        if (rebindBeforeReady !== undefined) { applyLiveProviderRebind(rebindBeforeReady.rebind, rebindBeforeReady.authRoute); committedLiveProvider = liveProvider; } const endedAtStart = keylessFallback || !canAskAccess() ? undefined : endedBefore(providerCredential(liveInnerProvider), options.io.env ?? process.env); if (endedAtStart !== undefined) { endedCredential = providerCredential(liveInnerProvider); h.onMessage({ id: `access-ended-${createIdentifierSuffix()}`, role: "system", text: endedAtStart.sentence }); askAccess(endedAtStart); }
+        const answersOf = (recordId: string) => ({ store: session.sessionStore, recordId, workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env, mode: operatorState.permissionMode }); const stillAllowed = options.headless === true ? undefined : openKeptAnswers(operatorState.approvedToolCalls, answersOf(session.sessionRecord.id)); /* before the frame below: the first message can go with it, and what it names must stay known */ if (rebindBeforeReady !== undefined) { applyLiveProviderRebind(rebindBeforeReady.rebind, rebindBeforeReady.authRoute); committedLiveProvider = liveProvider; } const endedAtStart = keylessFallback || !canAskAccess() ? undefined : endedBefore(providerCredential(liveInnerProvider), options.io.env ?? process.env); if (endedAtStart !== undefined) { endedCredential = providerCredential(liveInnerProvider); h.onMessage({ id: `access-ended-${createIdentifierSuffix()}`, role: "system", text: endedAtStart.sentence }); askAccess(endedAtStart); }
         h.onStatus({ busy: false, statusLabel: "ready", sessionReady: true, start: undefined, unlisted: keylessFallback ? rt.unlisted : undefined, autoModel: autoModelMode, model, requestedModel, providerId: activeProviderId, vendor: activeProvider, keylessFallback, mode: modeFn(), inputTokens: sessionInputTokens, outputTokens: sessionOutputTokens, ...effortStatusFn(), statusline: statuslineFn(), workflowReceipt: lastWorkflowReceipt, ...contextHudFields() });
         // X-8 — paint what was resumed, so a resumed session does not look like an empty one. Bounded:
         // a long session's full replay would push the composer off a scrollback and bury the very thing
@@ -8632,7 +8632,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
             });
           }
         }
-        const answersOf = (recordId: string) => ({ store: session.sessionStore, recordId, workspaceRoot: options.workspaceRoot, env: options.io.env ?? process.env, mode: operatorState.permissionMode }); chatAnswersFn = (recordId) => void reopenKeptAnswers(operatorState.approvedToolCalls, answersOf(recordId)); tellInChat((text) => h.onMessage({ id: `sys-program-${createIdentifierSuffix()}`, role: "system", text })); const notes = [unreadMessagesNote(session.sessionRecord), sessionOpenElsewhereNote(activeSessionId, options.io.env ?? process.env), turnsRemovedNote(session.sessionRecord), beside.ended, keptInChat(activeSessionId, options.io.env), options.headless === true ? undefined : openKeptAnswers(operatorState.approvedToolCalls, answersOf(session.sessionRecord.id))]; for (const note of notes) if (note !== undefined) h.onMessage({ id: `sys-saved-session-${createIdentifierSuffix()}`, role: "system", text: note });
+        chatAnswersFn = (recordId) => void reopenKeptAnswers(operatorState.approvedToolCalls, answersOf(recordId)); tellInChat((text) => h.onMessage({ id: `sys-program-${createIdentifierSuffix()}`, role: "system", text })); const notes = [unreadMessagesNote(session.sessionRecord), sessionOpenElsewhereNote(activeSessionId, options.io.env ?? process.env), turnsRemovedNote(session.sessionRecord), beside.ended, keptInChat(activeSessionId, options.io.env), stillAllowed]; for (const note of notes) if (note !== undefined) h.onMessage({ id: `sys-saved-session-${createIdentifierSuffix()}`, role: "system", text: note });
         if (notes.at(-1) !== undefined) h.onStatus({}); // what is still allowed in this chat stands beside the level at once (levelFacts)
         await summaryModelNote.check(); // Fresh startup (nothing resumed), before any held input drains below: the same one
         // Sandbox: line the line-mode first run prints, only where chat's own shell runs here without a mount namespace or
@@ -14269,7 +14269,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     setPermissionMode(mode: ChatPermissionMode) {
       if (startupFailure !== undefined) return;
       dropTaskPermissionScope(); if (!ready) { startupPermissions.hold(`/mode ${mode}`); return; } startupPermissions.supersede(["mode"]);
-      refusedTeamChanges.lift(); setPermissionModeImpl(mode); if (mode === "default") endEditAnswersFn(); // chosen on purpose: every edit asks again
+      refusedTeamChanges.lift(); setPermissionModeImpl(mode, true); if (mode === "default") endEditAnswersFn(); // chosen on purpose: every edit asks again
     },
 
     setTaskPermissionMode() {
@@ -14489,7 +14489,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     keptRules: chatRules(options.io.env ?? process.env, options.workspaceRoot, resolveChatUserId(options.args)),
     followFacts: async (facts) => makeRulesOf(memoryStore!, factScope(), controller.keptRules!, facts),
     async recallUserFacts(): Promise<readonly string[]> {
-      if (memoryStore === undefined) return [];
+      if (memoryStore === undefined) await memoryOpened; if (memoryStore === undefined) return [];
       try {
         return userFactContents(await asThePerson(() => listProjectMemoryRecords(memoryStore!, {
           projectId: workspaceId,
@@ -14901,7 +14901,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       void closeBrowser();
       void startGovernedChildShutdown();
       sleepInhibitor.release(); // W4-09 — teardown must never leave a caffeinate/systemd-inhibit child alive
-      if (stopSchedules !== undefined) { stopSchedules(); stopSchedules = undefined; }
+      stopFolderLevel?.(); if (stopSchedules !== undefined) { stopSchedules(); stopSchedules = undefined; }
       if (elicitationPollTimer !== undefined) { clearInterval(elicitationPollTimer); elicitationPollTimer = undefined; } setMcpWarningSink(undefined);
       handlers?.onExit();
     },
@@ -15369,7 +15369,7 @@ import { checkSignIn, commandSignInRefusal, permittedInUse, signInAllowedCandida
 import { resolveLaunchReasoningEffort } from "../atif-trajectory.js";
 import { leftSavedProviderLine, leftSignInLine, signInElsewhereLine } from "../saved-payer.js";
 import { leaveTroubledVendor, VendorTrouble } from "./leave-troubled-vendor.js"; import { automaticPin, isChosenStart, typedBackend } from "../kept-backend.js";
-import { namedUserRecordsLine, withChatUserBrain, withChatUserMemory } from "../chat-user-memory.js"; import { withRankedRecall } from "../ranked-recall.js"; import { FilesReadInWindow } from "../files-read.js"; import { withOwnWordsOnly } from "../own-words-memory.js"; import { brainWithoutDeletedChats, forgetsTurnsOfDeletedChats, memoryWorkBegins, pastTurnsWithoutDeletedChats, withoutDeletedChats } from "../deleted-chat-memory.js"; import { PLAYBOOKS_HEADING, lastingWishesBlock, recalledFactsBlock, textToSearchWith, withoutFront } from "../recalled-facts.js"; import { FACTS_BEFORE_A_MESSAGE, searchFactsOfTurn, turnRecallQuery } from "../turn-recall-query.js"; import { asksAboutThePerson, FACTS_ABOUT_THE_PERSON } from "../about-the-person.js";
+import { namedUserRecordsLine, withChatUserBrain, withChatUserMemory } from "../chat-user-memory.js"; import { withRankedRecall } from "../ranked-recall.js"; import { FilesReadInWindow } from "../files-read.js"; import { withOwnWordsOnly } from "../own-words-memory.js"; import { putFactsPlace, withPutFacts } from "../put-facts.js"; import { brainWithoutDeletedChats, forgetsTurnsOfDeletedChats, memoryWorkBegins, pastTurnsWithoutDeletedChats, withoutDeletedChats } from "../deleted-chat-memory.js"; import { PLAYBOOKS_HEADING, lastingWishesBlock, recalledFactsBlock, textToSearchWith, withoutFront } from "../recalled-facts.js"; import { FACTS_BEFORE_A_MESSAGE, searchFactsOfTurn, turnRecallQuery } from "../turn-recall-query.js"; import { asksAboutThePerson, FACTS_ABOUT_THE_PERSON } from "../about-the-person.js";
 import { countForgetMatchesOfNamedUsers } from "../memory-operator.js";
 import { signInFailureLine } from "../../connect/sign-in-failure-words.js";
 import { keyNotCheckedNote } from "../../providers/live-key-check.js";

@@ -801,7 +801,7 @@ export function removeSavedOldDefault(saved: NonNullable<ChatConfig["savedOldDef
       const file = realpathSync(saved.file); // a link to the person's own settings stays a link
       const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
       writeFileSync(tmp, `${JSON.stringify(raw, null, 2)}\n`, { mode: 0o600 });
-      renameSyncWithRetry(tmp, file);
+      replaceFileOnDiskSync(tmp, file, renameSyncWithRetry);
       return true;
     });
   } catch {
@@ -1325,7 +1325,8 @@ export function writeChatConfigFileAtomicallyWhileLocked(file: string, raw: Reco
   const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
   writeFileSync(tmp, `${JSON.stringify(!isConfig || existsSync(file) ? raw : { [CONFIG_VERSION_KEY]: CURRENT_CONFIG_VERSION, ...raw }, null, 2)}\n`, { mode: 0o600 });
   try {
-    renameSyncWithRetry(tmp, file);
+    if (isConfig) replaceFileOnDiskSync(tmp, file, renameSyncWithRetry);
+    else renameSyncWithRetry(tmp, file); // what Omega only remembers, such as the provider used last, is not worth a wait
   } catch (error) {
     try { unlinkSync(tmp); } catch { /* preserve the rename error */ }
     throw error;
@@ -1945,3 +1946,4 @@ export function projectChatConfigPermissionMode(workspaceRoot: string): string |
   return mode === "default" || mode === "plan" ? undefined : mode;
 }
 import { hasGit } from "./repository-on-disk.js"; // last, so no line above moves
+import { replaceFileOnDiskSync } from "../replace-file.js";

@@ -42,6 +42,7 @@ const PLACES: readonly (readonly [string, RowPlace])[] = [
   ["full-access-", "account"],
   ["git-left-alone-", "account"],
   ["permission-mode-", "account"],
+  ["folder-level-", "account"], // the level that the folder had set is over
   ["approval-rule-", "account"],
   ["task-permission-", "account"],
   ["sched-waits-", "account"],

@@ -47,7 +47,7 @@ export function applyChatBackendFix(configPath: string, vendor: string): FixOutc
       : config;
     target.backend = vendor;
     target.model = model;
-    writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
+    writeFileOnDiskSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
     return { ok: true, model, ...(backupPath !== undefined ? { backupPath } : {}) };
   } catch (error) {
     return { ok: false, error: maskCaughtErrorText(error, jsonReadErrorText(error)) };
@@ -59,3 +59,4 @@ import { maskCaughtErrorText } from "../environment-variable-name.js"; import { 
 
 // Imported last (hoisted) so the lines above keep their numbers.
 import { readTextFileSync } from "../json-file.js";
+import { writeFileOnDiskSync } from "../replace-file.js";

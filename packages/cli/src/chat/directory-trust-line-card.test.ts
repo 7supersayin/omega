@@ -22,7 +22,7 @@ afterEach(() => {
 
 async function askCard(
   answers: readonly (string | undefined)[],
-  options: { readonly setup?: (workspace: string, env: NodeJS.ProcessEnv) => void; readonly atStart?: boolean; readonly isHome?: boolean } = {}
+  options: { readonly setup?: (workspace: string, env: NodeJS.ProcessEnv) => void; readonly atStart?: boolean; readonly isHome?: boolean; readonly level?: "default" | "full-access" } = {}
 ): Promise<{
   readonly decision: DirectoryTrustDecision | undefined;
   readonly output: string;
@@ -47,6 +47,7 @@ async function askCard(
     workspaceRoot: workspace,
     env,
     ...(options.atStart === true ? { atStart: true } : {}),
+    ...(options.level !== undefined ? { level: () => options.level! } : {}),
     write: (text) => {
       chunks.push(text);
     },
@@ -155,6 +156,17 @@ describe("directory-trust-line-card", () => {
       expect(run.output).not.toMatch(/for this chat only|until you say so|The\s+next\s+chat/u);
       expect(savedDirectoryTrustDecision({ workspaceRoot: run.workspace, env: run.env })).toBe(saved);
       expect(directoryTrustAllowsRelaxations({ workspaceRoot: run.workspace, env: run.env })).toBe(saved === "trusted");
+    }
+  });
+
+  it("says behind a no that the person's own level stays, saved and for this chat only", async () => {
+    const stays = "The level is your own and stays: Omega rarely asks. /mode changes it.";
+    for (const isHome of [false, true]) {
+      const said = async (answer: string, level: "default" | "full-access"): Promise<string> =>
+        (await askCard([answer], { isHome, level })).output.replace(/\s+/gu, " ");
+      expect(await said("d\n", "full-access")).toContain(stays);
+      expect(await said("d\n", "default")).not.toContain("The level is your own");
+      expect(await said("trust\n", "full-access")).not.toContain("The level is your own");
     }
   });
 

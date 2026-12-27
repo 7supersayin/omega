@@ -16,6 +16,29 @@ export const HELD_ENTER_MS = 200;
 /** A press this soon after another one of the same key is its second tap: a finger that bounced, or the habit of pressing twice. */
 export const SECOND_TAP_MS = 300;
 
+/**
+ * A key that is held down comes again within this time (ms), once it has begun to: Windows repeats twice a second at its slowest. So an
+ * Enter behind one that did nothing answers only when it has stayed alone for as long.
+ */
+export const ALONE_MS = 620;
+/** The first time it comes again after this long (ms) at the most. */
+const LONGEST_DELAY_MS = 2_000;
+
+/** What an Enter is behind the one before it, see {@link enterBehind}. */
+export type EnterRun = "early" | "first" | "maybe" | "again" | "held";
+/**
+ * What an Enter is that comes `sinceMs` behind the one before it, which was `before` at this question; undefined before the first one. A
+ * key that is held down comes again after a pause the first time, and then in one rhythm. So behind one that came too `early`, or before
+ * this question, the next can be that first repeat (`maybe`) and answers nothing. The one behind that, after a pause as well, can be a hand
+ * that presses `again`: it answers when no other one follows within {@link ALONE_MS}.
+ */
+export function enterBehind(before: EnterRun | undefined, sinceMs: number, isReadable: boolean): EnterRun {
+  if (sinceMs < ALONE_MS) return "held";
+  if (sinceMs >= (before === undefined ? FIRST_REPEAT_MS : LONGEST_DELAY_MS)) return isReadable ? "first" : "early";
+  if (sinceMs >= FIRST_REPEAT_MS) return isReadable ? "again" : "early";
+  return before === undefined || before === "early" ? "maybe" : "again";
+}
+
 export interface KeyRun {
   readonly key: string;
   presses: number;

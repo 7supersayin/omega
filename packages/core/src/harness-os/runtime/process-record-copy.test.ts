@@ -201,9 +201,10 @@ describe("a damaged process record", () => {
 
   it("a harness root starts from the copy", async () => {
     const rootDir = fixture().dir;
-    const first = createHarnessOs({ rootDir });
+    const first = createHarnessOs({ rootDir, now: () => at });
     first.processes.spawn({ id: "agent", identity: { role: "worker" } });
     first.processes.start("agent");
+    at += 60_000;
     first.processes.recordSpend("agent", { costUsd: 1 });
     first.processes.heartbeat("agent");
     await first.close();

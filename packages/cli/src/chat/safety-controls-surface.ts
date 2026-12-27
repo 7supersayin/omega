@@ -815,7 +815,7 @@ function runPermissionProfileCommand(input: SafetyControlSlashCommandInput, line
   }
   const prevMode = input.state.permissionMode;
   input.state.permissionProfile = resolved.profile.name;
-  input.state.permissionMode = resolved.profile.mode;
+  input.state.permissionMode = resolved.profile.mode; levelIsOfProfile(input.state);
   if (prevMode !== resolved.profile.mode && input.preview === undefined) {
     getTelemetryClient({ env }).capture("tui_mode_changed", { from_mode: prevMode, to_mode: resolved.profile.mode, source: "permission_profile" });
   }
@@ -833,4 +833,4 @@ function runPermissionProfileCommand(input: SafetyControlSlashCommandInput, line
   }
   writeOut(input.io, `Active permission profile set to "${resolved.profile.name}" (mode=${resolved.profile.mode}, source=${resolved.profile.source}).\n`);
 }
-import { afterClearing } from "./session-tool-approvals.js";
+import { levelIsOfProfile } from "./folder-level.js"; import { afterClearing } from "./session-tool-approvals.js";

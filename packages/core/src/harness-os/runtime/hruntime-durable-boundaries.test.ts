@@ -84,8 +84,9 @@ describe("HRUNTIME file snapshot interruption boundaries", () => {
     expect(() => runWithPersistenceSyncIoForTest(failingIo(boundary), () => kernel.start("job"))).toThrow(`fixture-${boundary}`);
     expect(readFileSync(snapshotPath, "utf8")).toBe(committed);
     expect(boot().snapshotKernel()).toEqual(before);
-    // Only the rename comes after the copy of the committed record is made.
-    expect(readdirSync(dir).sort()).toEqual(boundary === "rename" ? ["kernel.json", "kernel.json.bak"] : ["kernel.json"]);
+    // The copy of the committed record is made before anything is written, so a write that fails leaves a good one.
+    expect(readdirSync(dir).sort()).toEqual(["kernel.json", "kernel.json.bak"]);
+    expect(readFileSync(`${snapshotPath}.bak`, "utf8")).toBe(committed);
   });
 
   it("a publish followed by an exception is indeterminate, and fresh boot observes the published state", () => {

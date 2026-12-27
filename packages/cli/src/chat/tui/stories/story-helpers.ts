@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { expect, vi } from "vitest";
 import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "../types.js";
 import type { ComposerKey } from "../components/Composer.js";
+import { COMPOSER_ALT_ENTER_MS } from "../terminal-input.js";
 
 export const STORY_STATUS: TuiStatus = {
   model: "echo",
@@ -18,7 +19,7 @@ export const STORY_STATUS: TuiStatus = {
   costPriced: false,
   bgTasks: 0,
   busy: false,
-  statusLabel: "ready"
+  statusLabel: "ready",
 };
 
 export function composerKey(partial: Partial<ComposerKey> = {}): ComposerKey {
@@ -35,7 +36,7 @@ export function composerKey(partial: Partial<ComposerKey> = {}): ComposerKey {
     meta: false,
     tab: false,
     escape: false,
-    ...partial
+    ...partial,
   };
 }
 
@@ -48,7 +49,7 @@ export const settleInkInput = (): Promise<void> => new Promise((resolve) => setI
 export async function submitSlashLine(
   stdin: { write: (s: string) => void },
   lastFrame: () => string | undefined,
-  line: string
+  line: string,
 ): Promise<void> {
   stdin.write(line);
   await vi.waitFor(() => expect(lastFrame() ?? "").toContain(line));
@@ -57,16 +58,19 @@ export async function submitSlashLine(
   // With no panel on screen nothing owns the key, and an idle Esc clears the draft like any other
   // (flow-slash-discovery), so it is pressed only over a panel. The panel paints a frame after the text.
   await delay(60);
-  if (/(?:· esc(?: dismiss)?|Esc back)\s*$/mu.test(lastFrame() ?? "")) {
-    stdin.write(String.fromCharCode(27));
-  }
-  await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(/esc dismiss|Enter (?:chooses|sends)/iu));
+  const isOpen = /(?:· esc(?: dismiss)?|Esc back)\s*$/mu.test(lastFrame() ?? "");
+  if (isOpen) stdin.write(String.fromCharCode(27));
+  await vi.waitFor(() =>
+    expect(lastFrame() ?? "").not.toMatch(/esc dismiss|Enter (?:chooses|sends)/iu),
+  );
   await settleInkInput();
+  // An Enter right behind Esc is Alt+Enter, a new line in the box.
+  if (isOpen) await delay(3 * COMPOSER_ALT_ENTER_MS);
   stdin.write("\r");
 }
 
 export function createScriptedController(
-  extras: Partial<ChatTuiController> = {}
+  extras: Partial<ChatTuiController> = {},
 ): ChatTuiController & {
   readonly submitted: ReturnType<typeof vi.fn>;
   readonly fire: (fn: (h: TuiEventHandlers) => void) => void;
@@ -97,7 +101,7 @@ export function createScriptedController(
     resolveApproval() {
       handlers?.onStatus({ statusLabel: "ready", busy: false });
     },
-    ...extras
+    ...extras,
   };
   return controller;
 }

@@ -685,6 +685,30 @@ describe("ChatApp — TUI-B08 trust card (X15: Esc decides later, /trust, /trust
     }
   });
 
+  it("says behind a no that the person's own level stays, saved and for this chat only", async () => {
+    for (const isKept of [true, false]) {
+      const { ws, env } = setup();
+      recordDirectoryTrustDecision({ workspaceRoot: ws, decision: "trusted", sessionId: "s", env });
+      const { controller } = controllerWithTrustSpy();
+      const { lastFrame, stdin, unmount } = render(
+        <ChatApp controller={{ ...controller, permissionMode: () => "full-access" }} initialStatus={STATUS} columns={100} workspaceRoot={ws} env={env} />
+      );
+      await submitLine(stdin, lastFrame, "/trust");
+      await vi.waitFor(() => expect(flat(lastFrame())).toContain("Do you trust the folder"));
+      await promptTakesEnter();
+      if (!isKept) stdin.write(" ");
+      await sleep(KEY_ALONE_MS + 50);
+      stdin.write("2");
+      await vi.waitFor(() => expect(flat(lastFrame())).toContain("❯ Not now, allow nothing more"));
+      await promptTakesEnter();
+      stdin.write("\r");
+      const begins = isKept ? "Not trusted from now on." : "Not trusted in this chat,";
+      await vi.waitFor(() => expect(flat(lastFrame())).toContain(begins));
+      expect(flat(lastFrame())).toContain("The level is your own and stays: Omega rarely asks. /mode changes it.");
+      unmount();
+    }
+  });
+
   it("/trust in the home folder: no key makes a yes last", async () => {
     const { ws, env } = setup();
     env.HOME = ws;

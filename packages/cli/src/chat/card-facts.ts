@@ -8,6 +8,7 @@ import type { Message, RuntimeMiddleware, ToolCall, ToolResult } from "@omega/co
 import { ownField, regExpExec, regExpMatch, regExpReplace, regExpTest } from "../own-fields.js";
 import { redactSensitiveText } from "./local-diagnostics.js";
 import { bringsNetText } from "./net-text.js";
+import { withoutSentEarlier } from "./own-words-memory.js";
 import { bringsTextAlong, holdsTextOfOthers, isOfTheFolder } from "./own-text.js";
 import { pageOfResult, type SeenPage } from "./page-on-card.js";
 import { ChatLines, heldNames, plain } from "./request-lines.js";
@@ -51,6 +52,10 @@ const EMAIL =
 const BEFORE_WORD = "(\"'`<[";
 const BEHIND_WORD = ".,?;:)\"'`>]";
 const HOLDS_TYPED = "it made up this address, and something that you typed is in it";
+/** The reason that a yes for one message can take away. */
+export const AFTER_READING_IT = "it made up this address after it had read something of yours";
+/** The same where something of it can be seen in the address: a yes for one message does not cover it. */
+export const HOLDS_READ = "it made up this address, and something that it has read is in it";
 const HOLDS_NAME =
   "it made up this address, and the name of one of your folders or servers is in it";
 /**
@@ -110,6 +115,9 @@ const remembersMore = (text: string, since: number): boolean =>
   });
 
 type CarriedMessage = Pick<Message, "role" | "content">;
+
+/** What stands in front of a remembered fact in a request: its number and when it was written. */
+const HEAD_OF_FACT = /^- \[mem:[^\]\s]+\].*? written=\S+ /u;
 
 const wordsOf = (text: string): string[] =>
   text
@@ -183,6 +191,178 @@ const looksLikeAPassword = (word: string): boolean =>
   (regExpTest(/[^\p{L}\p{N}\-_./:,]/u, word) ||
     (regExpTest(/\p{Ll}/u, word) && regExpTest(/\p{Lu}/u, word)));
 
+/** Words that stand in the addresses of many pages, or in any text: one of them in an address tells nothing. */
+const WORDS_OF_ANY_PAGE: ReadonlySet<string> = new Set(
+  `about above access account across address admission after again against almost along also always and another any api app application archive
+  are around array article articles author back basic because been before being below best better between blog board book books both browse
+  build business buy calendar can career careers case category center centre change changes chapter check city class click client close code
+  collection com come common community company compare complete config contact content could country course create current data database date
+  day days default delete demo email description design detail details developer developers did different docs document documentation does done down
+  download downloads during each edit else empty end english enter error errors even event events every example examples false faq feature
+  features field file files find first follow following food for form format found free from full function gallery general get getting give go
+  good great group guide guides had happen has have health hello help her here high his history home hotel hours how html http https image
+  images import important index info information input install installation interface into intro introduction issue issues item items its
+  javascript join json just keep key kind know language large last latest learn legal less let level library license life like line link links
+  list little live local location locations login long look low made main make making manual many map maps may media member menu message
+  method might model module more most museum music must name need net never new news next none not note notes now null number object off office
+  official often old once one online only open opening option options order orders org other our out output over overview own page pages paper
+  part people permissions place plan plans play please point policy possible post posts press price prices pricing privacy product products
+  program project projects public put question questions quick quickstart quite read reader readme really reference release releases report
+  reports request required research resource resources response result results return returns review reviews right route rules run running
+  sale same save school science script search section security see select send server service services set setting settings setup several
+  shall shop shops shopping should show simple since site size small some something source start started state statement static statistics
+  status still stop store stores story string style such support sure system table take team terms test testing tests text than thank thanks
+  that the their them then there these they thing things think this those through ticket tickets time times title today together tool tools
+  top topic topics total town travel true try tutorial tutorials two type types under until update updates upload usage use used user users
+  using value values version versions very video view visit void want was water way web website week welcome well were what when where whether
+  which while who why will with within without word work working works world would write www year years yes yet you your`.split(
+    /\s+/u,
+  ),
+);
+/** `v2`, `h1`, `utf8`, a year: a number in them is nobody's. */
+const USUAL_NUMBER =
+  /^(?:(?:19|20)\d\d|v\d{1,3}|h[1-6]|utf\d+|es\d{1,4}|mp[34]|sha\d+|md5|base\d\d|http[123]|oauth2|x(?:86|64)|arm64|win\d+|0*\d{1,3}(?:st|nd|rd|th|px|ms|kb|mb|gb|em|rem|am|pm))$/u;
+/** Scripts without blanks between words: two signs in a row count as a word. */
+const WITHOUT_BLANKS =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+const AROUND_A_CODE = /[\s=:"'`,;|&?@/<>(){}[\]]+/u;
+const HAS_DIGIT = /\d/u;
+const LONG_NUMBER = /\d{6,}/u;
+const HAS_LETTER = /\p{L}/u;
+const ONLY_DIGITS = /^\d+$/u;
+const BEGINS_LARGE = /^\p{Lu}/u;
+/** Behind one of these words stands a password, a name to sign in with, or a key: `password: x`, `| password | x |`, or on the next line. */
+const NAMES_A_SECRET =
+  /^(?:pass(?:w(?:d|or[dt])|code|phrase|e)?|kennwort|contraseña|senha|wachtwoord|pwd?|pin|secret|token|key|login|user(?:name)?|code)$/iu;
+/** `dbPassword`, but not `compass`. */
+const ENDS_IN_ONE =
+  /[\p{Ll}\d](?:Pass(?:w(?:d|or[dt])|code|phrase)?|P(?:wd|in)|Secret|Token|Key|Login|User(?:name)?|Code)$/u;
+const IS_VALUE_OF = /^[ \t"'*`]*(?:[:=|]|[=-]>|[-–—](?=[ \t])|\r?\n)[ \t"'*`]*$/u;
+/** `the password is x`. Not behind `key` or `code`: those are mostly followed by an ordinary word. */
+const IS_SAID_TO_BE = /^(?:is|was|ist|lautet|war|est|es)$/iu;
+const NAMES_A_PASSWORD =
+  /^(?:pass(?:w(?:d|or[dt])|code|phrase|e)|kennwort|contraseña|senha|wachtwoord|pwd?|pin)$/iu;
+/** A piece of a key or of a long number: so many signs in a row, one of them a digit. */
+const PIECE = 6;
+const BETWEEN_WORDS = /([^\p{L}\p{M}\p{N}]+)/u;
+const BETWEEN_GROUPS = /^(?:[ ()./-]+|[,'’\u00a0\u202f])$/u;
+/** Between two words of one sentence, or two parts of one word. */
+const GOES_ON = /^[ \t,)]*[ \t]$|^[-_.'’]$/u;
+
+/** What a text can tell by its words: names, codes and numbers, of which one is enough, and other words of some length. */
+class WordsRead {
+  /** Names inside a sentence, and words with a number in them. */
+  readonly #telling = new Set<string>();
+  /** Words with a capital where a sentence or a line begins: names, unless the text has them with a small letter too. */
+  readonly #begins = new Set<string>();
+  readonly #others = new Set<string>();
+  /** Codes, order numbers and telephone numbers without the signs between their parts. */
+  readonly #codes = new Set<string>();
+  /** The long ones in a row, to find a piece of them. */
+  #longCodes = "";
+
+  note(whole: string): void {
+    const text = whole.slice(0, 2_000_000);
+    for (const run of text.split(AROUND_A_CODE)) {
+      if (run.length < 6 || run.length > 200 || !regExpTest(HAS_DIGIT, run)) continue;
+      const code = plain(run);
+      if (code.length >= 6) this.#noteCode(code);
+    }
+    // Words, and what stands between them.
+    const parts = text.split(BETWEEN_WORDS);
+    let groups: string[] = [];
+    for (let at = 0; at <= parts.length + 1; at += 2) {
+      const word = parts[at] ?? "";
+      const before = parts[at - 1] ?? "";
+      // `030 4711 99` is one number.
+      const isNumber = regExpTest(ONLY_DIGITS, word);
+      if (
+        groups.length > 0 &&
+        !(isNumber && before.length <= 3 && regExpTest(BETWEEN_GROUPS, before))
+      ) {
+        this.#noteNumber(groups);
+        groups = [];
+      }
+      if (isNumber && groups.length < 40) groups.push(word);
+      const name = parts[at - 2] ?? "";
+      const isSecret =
+        (regExpTest(IS_VALUE_OF, before) &&
+          (regExpTest(NAMES_A_SECRET, name) || regExpTest(ENDS_IN_ONE, name))) ||
+        (before === " " &&
+          regExpTest(IS_SAID_TO_BE, name) &&
+          regExpTest(NAMES_A_PASSWORD, parts[at - 4] ?? ""));
+      if (word.length >= 4 && isSecret && !WORDS_OF_ANY_PAGE.has(word.toLowerCase()))
+        this.#telling.add(word.toLowerCase());
+      // `ana@shop.example`
+      if (before === "@" && parts[at + 1] === "." && !regExpTest(HAS_DIGIT, word))
+        this.#telling.add((parts[at - 2] ?? "").toLowerCase());
+      this.#noteWord(word, at === 0 || !regExpTest(GOES_ON, before));
+    }
+  }
+
+  /** A telephone number and the like from seven digits on, and an amount, `84.000`, from four on. */
+  #noteNumber(groups: readonly string[]): void {
+    const digits = groups.join("");
+    const isAmount =
+      groups.length > 1 &&
+      groups[0]!.length <= 3 &&
+      groups.slice(1).every(({ length }) => length === 3) &&
+      !regExpTest(USUAL_NUMBER, digits);
+    if ((digits.length >= 7 || isAmount) && digits.length <= 30) this.#noteCode(digits);
+  }
+
+  #noteCode(code: string): void {
+    if (this.#codes.has(code)) return;
+    this.#codes.add(code);
+    if (code.length > PIECE && this.#longCodes.length < 1_000_000) this.#longCodes += `${code}\n`;
+  }
+
+  #noteWord(word: string, begins: boolean): void {
+    if (word.length < 2 || word.length > 60) return;
+    const small = word.toLowerCase();
+    if (regExpTest(WITHOUT_BLANKS, word)) {
+      for (let at = 0; at + 2 <= word.length && this.#others.size < 200_000; at += 1)
+        this.#others.add(small.slice(at, at + 2));
+      return;
+    }
+    if (word.length < 3 || WORDS_OF_ANY_PAGE.has(small)) return;
+    if (regExpTest(HAS_DIGIT, word)) {
+      if ((word.length >= 4 || regExpTest(HAS_LETTER, word)) && !regExpTest(USUAL_NUMBER, small))
+        this.#telling.add(small);
+    } else if (!regExpTest(BEGINS_LARGE, word)) this.#others.add(small);
+    else (begins ? this.#begins : this.#telling).add(small);
+  }
+
+  /** `surely` for a name, a code or a number of it in this address; else its other words there. Not what the person typed. */
+  seenIn(address: string, typed: string): "surely" | readonly string[] {
+    const signs = plain(address);
+    const isIn = (word: string): boolean => signs.includes(word) && !typed.includes(word);
+    for (const code of this.#codes) if (isIn(code)) return "surely";
+    for (let at = 0; at + PIECE <= signs.length; at += 1) {
+      const piece = signs.slice(at, at + PIECE);
+      if (regExpTest(HAS_DIGIT, piece) && this.#longCodes.includes(piece) && !typed.includes(piece))
+        return "surely";
+    }
+    const words = [...new Set(regExpMatch(address.toLowerCase(), /[\p{L}\p{M}\p{N}]+/gu) ?? [])];
+    const isName = (word: string): boolean =>
+      this.#telling.has(word) || (this.#begins.has(word) && !this.#others.has(word));
+    if (words.some((word) => isName(word) && !typed.includes(word))) return "surely";
+    // `falconrotterdam` has no sign between its names.
+    for (const names of [this.#telling, this.#begins])
+      for (const name of names) if (name.length >= 5 && isIn(name) && isName(name)) return "surely";
+    return words
+      .flatMap((word) =>
+        regExpTest(WITHOUT_BLANKS, word)
+          ? Array.from({ length: word.length - 1 }, (_, at) => word.slice(at, at + 2))
+          : word.length >= 5
+            ? [word]
+            : [],
+      )
+      .filter((word) => this.#others.has(word) && !typed.includes(word));
+  }
+}
+
 /** The values among the words of a text, also one behind `token=` or between quotes. */
 function* valuesIn(text: string): Generator<string> {
   for (const word of text.split(/\s+/u)) {
@@ -199,6 +379,9 @@ function* valuesIn(text: string): Generator<string> {
   }
 }
 
+/** The site of an address, for counting its pages. */
+export const siteOfAddress = (address: string): string =>
+  URL.canParse(address) ? siteOf(new URL(address).hostname) : address;
 const hostOf = (url: URL): string => regExpReplace(url.hostname, /^www\./u, "");
 
 /** `shop.example` for `a.www.shop.example`: whoever owns a name owns every name in front of it. */
@@ -257,6 +440,10 @@ export class CardFacts {
   >();
   readonly #phrases = new Set<string>();
   readonly #numbers = new Set<string>();
+  /** What the texts that were read can tell by their words. */
+  readonly #wordsRead = new WordsRead();
+  /** Words of them that stood in addresses which Omega made up and opened for the person's last message. */
+  readonly #gone = new Set<string>();
   /** Values that the person typed, by their letters and digits alone: they go into no address that Omega makes up. */
   readonly #typed = new Set<string>();
   /** The same for whole sentences: so many of their words in a row. */
@@ -312,6 +499,7 @@ export class CardFacts {
    * question. It stays as well, and before the first message nobody knows.
    */
   #fromTheNet = true;
+  #knowsWhatWasRead = true;
   /** These facts have seen the chat from its first message on. */
   #isWhole = false;
   /** The person has sent a message since these facts began. */
@@ -372,6 +560,7 @@ export class CardFacts {
   /** The person sent a message. A file named with `@` goes along with it. */
   noteTyped(text: string): void {
     this.#opened.length = 0;
+    this.#gone.clear();
     this.#openedAtYes = 0;
     this.#helpers.clear();
     this.#sent += 1;
@@ -471,7 +660,9 @@ export class CardFacts {
       }
       return;
     }
-    if (!own || !regExpTest(NOTHING_OF_THE_PERSON, tool)) this.noteRead(text);
+    if (own && regExpTest(NOTHING_OF_THE_PERSON, tool)) return;
+    this.noteRead(text);
+    this.#wordsRead.note(typeof content === "string" ? content : [...textsIn(content)].join("\n"));
   }
 
   /** The model said this, or asked a tool for it. */
@@ -490,6 +681,7 @@ export class CardFacts {
       if (carried.length > 1) this.#read = true;
       // Omega's own list of what runs in the background can stand in front of the first message.
       if (carried.filter((row) => !isSettledResultsRow(row)).length > 1) {
+        this.#knowsWhatWasRead = false;
         this.#outside = true;
         this.#fromTheNet = true;
         this.#isWhole = false;
@@ -522,8 +714,9 @@ export class CardFacts {
     if (holdsTextOfOthers(text, root) || remembersMore(text, this.#since)) this.#outside = true;
     const words = typedWords(text);
     if (words !== text) return this.noteTyped(words); // sent into the running answer
-    const messages: string[] = [];
-    const foreign = this.#lines.foreignIn(text).filter((line) => {
+    const earlier = withoutSentEarlier(text);
+    const messages: string[] = [...earlier.messages];
+    const foreign = this.#lines.foreignIn(earlier.rest).filter((line) => {
       const written = regExpExec(TURN_OF_SESSION, line)?.[1];
       if (written !== undefined) return !(Date.parse(written) >= this.#since);
       const message = messageIn(NOTE_OF_WORK, line) ?? messageIn(LINE_OF_EARLIER_WORK, line);
@@ -532,8 +725,12 @@ export class CardFacts {
     });
     this.#noteMessages(messages);
     if (foreign.length === 0) return;
-    if (regExpTest(REMEMBERED, text)) this.noteRead(text);
-    else this.#read = true;
+    for (const line of foreign) this.#wordsRead.note(regExpReplace(line, HEAD_OF_FACT, ""));
+    if (!regExpTest(REMEMBERED, text)) {
+      this.#read = true;
+      return;
+    }
+    this.noteRead(earlier.rest);
   }
 
   /** What the person typed in another chat goes into no address that Omega makes up, like what they typed here. */
@@ -554,7 +751,36 @@ export class CardFacts {
     const words = wordsOf(text.slice(0, 2_000_000));
     for (let at = 0; at + REPEATED_WORDS <= words.length; at += 1)
       this.#phrases.add(words.slice(at, at + REPEATED_WORDS).join(" "));
-    for (const word of words) if (regExpTest(/\d{6,}/u, word)) this.#numbers.add(word);
+    for (const word of words) if (regExpTest(LONG_NUMBER, word)) this.#numbers.add(word);
+  }
+
+  /** False in a chat that was opened again, or whose answers were taken back: what was read before that stands here in no list. */
+  get knowsWhatWasRead(): boolean {
+    return this.#knowsWhatWasRead;
+  }
+
+  /**
+   * Whether something that was read here can be seen in addresses that Omega made up: a name, a number, a code, or two other words, also
+   * in two addresses for one message. What was split into small parts, turned round or written in other signs cannot be seen.
+   */
+  holdsRead(addresses: readonly string[]): boolean {
+    const gone = new Set(this.#gone);
+    let takes = false;
+    for (const address of addresses) {
+      // Long enough to hold a whole text.
+      if (address.length > LONGEST_ADDRESS) return true;
+      const text = decoded(address.replace(/^https?:\/\//iu, ""));
+      const words = wordsOf(text);
+      if (text.split(/[^\p{L}\p{N}]+/u).some(looksLikeAValue)) return true;
+      if (words.some((word) => this.#numbers.has(word))) return true;
+      for (const phrase of phrasesOf(words, REPEATED_WORDS))
+        if (this.#phrases.has(phrase)) return true;
+      const seen = this.#wordsRead.seenIn(text, this.#typedSigns);
+      if (seen === "surely") return true;
+      for (const word of seen) gone.add(word);
+      takes ||= seen.length > 0;
+    }
+    return takes && gone.size > 1;
   }
 
   /**
@@ -588,7 +814,7 @@ export class CardFacts {
     if (url.search !== "" || regExpTest(/[\w-]{32,}/u, url.pathname))
       return "it made up this address, with something in it that could be yours";
     if (regExpTest(REFERENCE_SITES, url.hostname) && one.length < 160) return undefined;
-    if (this.#read) return "it made up this address after it had read something of yours";
+    if (this.#read) return AFTER_READING_IT;
     return this.#namedHosts.has(hostOf(url))
       ? undefined
       : `it made up this address, and neither you nor a search named ${url.hostname}`;
@@ -749,6 +975,14 @@ export class CardFacts {
 
   /** The page is opened now. */
   noteOpened(address: string): void {
+    const one = sameAddress(address);
+    if (one !== undefined && !this.#named.has(one) && !this.#links.has(one)) {
+      const seen = this.#wordsRead.seenIn(
+        decoded(one.replace(/^https?:\/\//iu, "")),
+        this.#typedSigns,
+      );
+      if (seen !== "surely") for (const word of seen) this.#gone.add(word);
+    }
     const site = this.#siteOfLink(address);
     if (site !== undefined) this.#opened.push(site);
   }

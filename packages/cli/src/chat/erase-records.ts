@@ -8,6 +8,7 @@ import {
 } from "@omega/core";
 import { playbooksFirst, playbooksMadeOf } from "../playbooks-of-users.js";
 import type { SocietyBrain } from "../society/brain.js";
+import { putFactsBeside } from "./chat-user-memory.js";
 import { hasRecalledBlock, ownWords } from "./recalled-facts.js";
 
 export interface NotErased {
@@ -55,6 +56,10 @@ export async function eraseRecords(
   ): boolean => done.some(({ record }) => record.id === id);
   const isDone = (record: MemoryRecord): boolean => isIn(gone, record) || isIn(failed, record);
   const list = playbooksFirst(records);
+  /** A fact of `omega memory put` stands in a file of its own, and its proof is made there. */
+  const beside = putFactsBeside(whole);
+  const fileOf = ({ id }: MemoryRecord): MemoryStore =>
+    beside?.has(id) === true ? beside.file() : whole;
   for (const first of list) {
     if (isDone(first)) continue;
     if (Date.now() >= until) break;
@@ -81,32 +86,36 @@ export async function eraseRecords(
         failed.push({ record, reason: why(error) });
       }
     }
-    try {
-      const receipts = await verifiablyDeleteMemories(
-        whole,
-        ready.map(({ id }) => id),
-        { reason },
-      );
-      for (const [index, receipt] of receipts.entries()) {
-        const record = ready[index]!;
-        if (receipt.deleted)
-          gone.push({
-            record,
-            proofSha256: receipt.contentSha256 ?? "",
-            verified: receipt.verified,
-            receipt,
-          });
-        else failed.push({ record, reason: "the store did not delete the record" });
-      }
-    } catch (error) {
-      // It stopped at one of them: the store says which are gone. Without an answer none is called gone.
-      const left = await whole.list().then(
-        (all) => new Set(all.map(({ id }) => id)),
-        () => undefined,
-      );
-      for (const record of ready) {
-        if (left?.has(record.id) === false) gone.push({ record, proofSha256: "", verified: false });
-        else failed.push({ record, reason: why(error) });
+    for (const file of new Set(ready.map(fileOf))) {
+      const theirs = ready.filter((record) => fileOf(record) === file);
+      try {
+        const receipts = await verifiablyDeleteMemories(
+          file,
+          theirs.map(({ id }) => id),
+          { reason },
+        );
+        for (const [index, receipt] of receipts.entries()) {
+          const record = theirs[index]!;
+          if (receipt.deleted)
+            gone.push({
+              record,
+              proofSha256: receipt.contentSha256 ?? "",
+              verified: receipt.verified,
+              receipt,
+            });
+          else failed.push({ record, reason: "the store did not delete the record" });
+        }
+      } catch (error) {
+        // It stopped at one of them: the store says which are gone. Without an answer none is called gone.
+        const left = await file.list().then(
+          (all) => new Set(all.map(({ id }) => id)),
+          () => undefined,
+        );
+        for (const record of theirs) {
+          if (left?.has(record.id) === false)
+            gone.push({ record, proofSha256: "", verified: false });
+          else failed.push({ record, reason: why(error) });
+        }
       }
     }
   }

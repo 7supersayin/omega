@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { withFileLockSync } from "@omega/core";
+import { replaceFileOnDiskSync } from "./replace-file.js";
 /** `absent` when there is no such file, `undefined` for a file that is there and cannot be read. */
 export function readHomeRecord<T>(
   file: string,
@@ -31,7 +32,7 @@ export function changeHomeRecord(file: string, next: () => object | undefined): 
     const temporary = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
     try {
       writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
-      renameSync(temporary, file);
+      replaceFileOnDiskSync(temporary, file, renameSync);
     } catch (error) {
       rmSync(temporary, { force: true });
       throw error;

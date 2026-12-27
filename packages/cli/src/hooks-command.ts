@@ -1,3 +1,4 @@
+import { replaceFileOnDiskSync } from "./replace-file.js";
 import { noAnswerAfterStop } from "./after-stop.js";
 import { randomUUID } from "node:crypto";
 import {
@@ -73,7 +74,7 @@ function writeHooksFile(file: string, content: string, env: NodeJS.ProcessEnv): 
   const before = reviewFolder(folder);
   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
   writeFileSync(temporary, content, { encoding: "utf8", flag: "wx" });
-  renameSync(temporary, file);
+  replaceFileOnDiskSync(temporary, file, renameSync);
   allowAddedSince({ ...folder, before }); // the person asked for these: a model's shell does not get here
 }
 

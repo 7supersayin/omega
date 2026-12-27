@@ -26,7 +26,7 @@ import {
   unlinkSync,
   writeFileSync
 } from "node:fs";
-import { replaceFileSync } from "./replace-file.js";
+import { replaceFileOnDiskSync } from "./replace-file.js";
 import path from "node:path";
 import { FileMemoryStore, isSealedMemoryFile, MemoryFileCipher } from "@omega/core";
 import { connectBaseHomeDir, connectHomeDir } from "./connect/store.js"; import { placeElsewhere } from "./chat/other-computer.js";
@@ -105,7 +105,7 @@ function writePrivateAtomic(filePath: string, content: string): void {
   const tmp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
   writeFileSync(tmp, content, { encoding: "utf8", mode: FILE_MODE });
   safeChmod(tmp, FILE_MODE);
-  replaceFileSync(tmp, filePath);
+  replaceFileOnDiskSync(tmp, filePath);
 }
 
 function formatBackupStamp(now: Date): string {

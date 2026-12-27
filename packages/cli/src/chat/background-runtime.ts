@@ -1246,7 +1246,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
       ? laneScopeAtChatGate(input, record.id, sub.spec.name, laneSignal, onApproval)
       : laneOriginConfirm(record.id, sub.spec.name, laneSignal, onApproval);
     let dispatchAdmitted = false; const laneOf = laneHelper(record);
-    record.promise = besideTheTurns(input.memory, () => (input.atOnePlace ?? ((work) => work()))(() => runTurnWithRetry({
+    record.promise = callsOfChat(record.chat ?? chatNow(), () => besideTheTurns(input.memory, () => (input.atOnePlace ?? ((work) => work()))(() => runTurnWithRetry({
       run: () => laneAutoEditAtLaunch.run(allowsAutoEdit, () => askingAsLane(laneConfirm, () => inLaneTurn(record, provider, laneSignal, async (leftProvider) => { // each attempt waits its turn before `run` assembles context
         attemptLeftNoTrace = true;
         delete record.answered;
@@ -1325,7 +1325,7 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
       signal: laneSignal,
       attemptLeftNoTrace: () => attemptLeftNoTrace,
       sleep: (ms, signal) => sleepForBackgroundRetry(input.sleep, ms, signal),
-    }))).then(async (run) => {
+    })))).then(async (run) => {
       laneAborts.release(record.id); // settled on its own — drop the controller
       executionRecorder.settle();
       record.executionReceipt = executionRecorder.snapshot();
@@ -2776,3 +2776,4 @@ import { personTypesLines } from "./own-slash-commands.js";
 import { asHelper, memberStepHooks, tellTurn, type TeamWatch } from "../society/member-watch.js";
 import { laneHelper } from "./tui/team-lanes.js";
 import { LOOKED_AT_RUNS } from "./interactive-verification.js";
+import { callsOfChat } from "./forget-calls.js";

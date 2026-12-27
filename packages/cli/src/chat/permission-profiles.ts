@@ -258,9 +258,9 @@ export function saveUserPermissionProfile(
     encoding: "utf8",
     mode: 0o600,
   });
-  replaceFileSync(tmpPath, filePath);
+  replaceFileOnDiskSync(tmpPath, filePath);
   return filePath;
 }
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { replaceFileSync } from "../replace-file.js";
+import { replaceFileOnDiskSync } from "../replace-file.js";
 import { readTextFileSync } from "../json-file.js";

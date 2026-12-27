@@ -264,7 +264,7 @@ import {
   directoryTrustUsedLine, directoryTrustWithheldLine, levelInFolder,
   resolveGitRoot
  } from "./chat/directory-trust.js"; import { chatBegins } from "./chat/far-start.js";
-import { saysGitLeftAlone } from "./chat/git-left-alone.js"; import { letYesCoverWhatCameLater } from "./chat/directory-trust.js"; import { applyDirectoryTrustArgv, trustCeremonyNeededAfterArgv } from "./chat/directory-trust-argv.js"; import { lineModeTrustAnswerReader, lineModeTrustCardAsks, runLineModeNewThingsCard, runLineModeTrustCard } from "./chat/directory-trust-line-card.js"; import { LOAD_SKILL_TOOL_NAME, learnedSkillRows, loadLiveLearnedSkillSet, withheldSkillsNotice } from "./chat/learned-skills-loader.js";
+import { saysGitLeftAlone } from "./chat/git-left-alone.js"; import { letYesCoverWhatCameLater } from "./chat/directory-trust.js"; import { endFolderLevelWithTrust } from "./chat/folder-level.js"; import { applyDirectoryTrustArgv, trustCeremonyNeededAfterArgv } from "./chat/directory-trust-argv.js"; import { lineModeTrustAnswerReader, lineModeTrustCardAsks, runLineModeNewThingsCard, runLineModeTrustCard } from "./chat/directory-trust-line-card.js"; import { LOAD_SKILL_TOOL_NAME, learnedSkillRows, loadLiveLearnedSkillSet, withheldSkillsNotice } from "./chat/learned-skills-loader.js";
 import { sanitizeSkillToken } from "./chat/skills-registry.js";
 import {
   shouldEmitSentinel,
@@ -1021,7 +1021,7 @@ async function runChatCommand(
   // `/effort` and `/fast` commands describe, so what they say is what the next request carries.
   // The OpenAI auth route (an API key, or the subscription backend) is read off the provider in use, the route
   // its requests take; any other provider leaves it unknown, which offers no OpenAI fast tier.
-  const beside = createBesideAnswer(io, !json && isTty && io.oneShot !== true); // lines that no answer is about
+  const beside = createBesideAnswer(io, !json && isTty && io.oneShot !== true); const stopFolderLevel = endFolderLevelWithTrust(operatorState, { workspaceRoot, env: io.env ?? process.env, args, onEnd: (line) => { if (!json && isInteractiveChatIo(io)) beside.say(`\n  ${line}\n`); else (io.stderr ?? process.stderr).write(`omega chat: ${line}\n`); } }); // lines that no answer is about
   const rulesInUse = new RulesInUse(chatEnv, (line) => { if (isInteractiveChatIo(io)) beside.say(`\n  ${line}\n`); else (io.stderr ?? process.stderr).write(`omega: ${line}\n`); }); rulesInUse.admit(startupProvider, () => launchModelRefusal(startedLaunch));
   let lineInnerProvider: ModelProvider = startupProvider; const lineTurnPrompts = new ChatTurnPrompts(), chatBefore = new ChatBefore();
   const saidWithoutEffort = new Set<string>();
@@ -1357,10 +1357,10 @@ async function runChatCommand(
     });
   }
   let pastTurnsFile: string | undefined; const wordsOfChats = createWordsOfChats({ place: () => io.provider !== undefined ? AT_A_PROVIDER : placeOfModel(askedBackend, model, chatEnv, lineInnerProvider), pastTurnsFile: () => pastTurnsFile, earlier: () => earlierChats({ env: chatEnv, workspaceRoot, asked: askedBackend, pastTurnsFile }), openChat: () => liveChatSessionRef(sessionStore)?.sessionId ?? sessionId, helpers: () => backgroundRuntime.getBackgroundTasks(), chosen: () => isChosenStart(startup.runtime.requestedBackend) }); const mayReadWorkflow = wordsOfChats.ofWindow(() => lastWorkflowReceipt === undefined ? [] : [lastWorkflowReceipt], (one) => one), workflowForModel = () => lastWorkflowReceipt !== undefined && mayReadWorkflow(lastWorkflowReceipt) ? lastWorkflowReceipt : undefined;
-  const memory: MemoryStore = withRankedRecall(withoutDeletedChats(withOwnWordsOnly(withChatUserMemory(withKnownCredentialMemoryWrites(
+  const memory: MemoryStore = withRankedRecall(withPutFacts(withoutDeletedChats(withOwnWordsOnly(withChatUserMemory(withKnownCredentialMemoryWrites(
     io.memory === undefined ? createChatMemoryStore(resolvedChatMemoryPath, io.env ?? process.env, readNamedMemory, namedMemory) : withChatMemoryWritePolicy(io.memory),
     io.env ?? process.env
-  ), resolveChatUserId(args), wordsOfChats))));
+  ), resolveChatUserId(args), wordsOfChats))), io.memory === undefined ? putFactsPlace(args, { workspaceRoot, project: resolveProjectId(args, workspaceRoot), env: chatEnv }) : undefined));
   sharedSocietyBrain = brainWithoutDeletedChats(withChatUserBrain(brainWithPlace(openSocietyBrain(args, { workspaceRoot, env: io.env ?? process.env }), wordsOfChats), resolveChatUserId(args)), memory, workspaceRoot, () => dropWhatWasDeleted(sessionStore, sessionRecord.id));
   const toolWorkspaceId = resolveProjectId(args, workspaceRoot);
   // the one resolved `--user` value for every run, tool and session call of this chat.
@@ -4041,7 +4041,7 @@ async function runChatCommand(
     throw error;
   } finally {
     if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
-    inputCoordinator.close(); if (liveSessionTimer !== undefined) clearInterval(liveSessionTimer); liveSessionEntry?.close();
+    inputCoordinator.close(); stopFolderLevel(); if (liveSessionTimer !== undefined) clearInterval(liveSessionTimer); liveSessionEntry?.close();
     finishLegacySignalTurn?.();
     // Society hang-on-exit (2026-08-05 live audit case 2f): background society lanes outlive the
     // settled turn, and this line-mode exit never closed the runtime — an in-flight lane request
@@ -4177,7 +4177,7 @@ import { chatContinueWord, chatContinueWordIndex, formatContinueWordRefusal, res
 import { maskEchoedSpan, maskEchoedField } from "./environment-variable-name.js";
 import { changedFilesRow } from "./chat/undo-plan.js"; import { FilesReadInWindow } from "./chat/files-read.js"; import { didBefore } from "./chat/finished-steps.js"; import { textToSearchWith } from "./chat/recalled-facts.js"; import { turnRecallQuery } from "./chat/turn-recall-query.js"; import { beginReply, undoKeepsDeletedFile } from "./chat/edit-history-recorder.js"; import { mergedEdits } from "./chat/background-merge-receipt.js";
 // (S4): the project's memory blocks in each turn's prompt (fenced, capped; --no-memory-blocks turns it off). Appended so no line above moves.
-import { withChatMemoryBlockSection } from "./chat/memory-block-send.js"; import { standingSectionReader } from "./chat/standing-section.js"; import { fewFacts, openingOf, withoutFactsInBlock } from "./chat/few-facts.js"; import { chatRules } from "./chat/rules.js";  import { resolveChatMemoryBlockSend } from "./chat/memory-block-flag.js";
+import { withChatMemoryBlockSection } from "./chat/memory-block-send.js"; import { standingSectionReader } from "./chat/standing-section.js"; import { putFactsPlace, withPutFacts } from "./chat/put-facts.js"; import { fewFacts, openingOf, withoutFactsInBlock } from "./chat/few-facts.js"; import { chatRules } from "./chat/rules.js";  import { resolveChatMemoryBlockSend } from "./chat/memory-block-flag.js";
 import { chatHeadlessVerifyGateOption, chatVerifyGateLaunchError, chatVerifyGateSetting } from "./chat/headless-verify-gate.js"; // appended so no line above moves
 
 // Appended so no line above moves.

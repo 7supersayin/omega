@@ -1,5 +1,5 @@
-import { Box, Text, useInput, type Key } from "ink";
-import { useEffect, useRef, useState } from "react";
+import { Box, Text, useInput, useStdin, type Key } from "ink";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLiveState } from "../live-state.js"; import { useShownAt } from "../use-shown-at.js";
 import type { WithTheme } from "../types.js";
 import { carriesPasteMarker, sanitizeStrayPromptText } from "../terminal-input.js";
@@ -10,6 +10,7 @@ import type { ConnectVendor } from "../../../connect/store.js";
 import { regExpTest } from "../../../own-fields.js";
 import { CONSENT_SHORTCUT_ARM_MS, consentShortcutsArmed } from "../consent-gesture.js"; import { notYet } from "./approval-keys.js";
 import { asConsentKey, isPasteText, mayStillBeHeld, terminalQuietBefore, wasPressedAgain } from "../terminal-input-guard.js";
+import { ALONE_MS, enterBehind, isEnterRun, keyRuns, type EnterRun } from "../held-key.js";
 import { TYPING_PAUSE_MS } from "../typing-pause.js";
 import { CHOICE_HINT, markOf } from "./choice-hint.js";
 import { PickList } from "./PickList.js";
@@ -190,6 +191,11 @@ export interface AuthOverlayProps extends WithTheme {
   readonly openedItself?: boolean;
   /** The message box already holds text, so the person may still be typing it: the menu opens as if it was typed here. */
   readonly typedBefore?: boolean;
+  /**
+   * What the message box holds now, if anything: a message, or other text (a command, one sign, what may be a key). No key of this menu
+   * empties the box, so once it is empty again that text has been sent, and nobody is typing it any more.
+   */
+  readonly boxHolds?: "message" | "text" | undefined;
   /** The way that was chosen before and led back here: its line is marked, a plan in the list of plans. */
   readonly startAt?: AuthMethod;
   readonly columns?: number;
@@ -208,6 +214,11 @@ function PickedMethod({ take }: { readonly take: () => void }) {
 
 type MenuStep = "main" | "plans" | "logins" | "servers";
 
+/** What the last line says behind an Enter that has not chosen yet. */
+const ONE_MOMENT = "One moment ...";
+const WAIT_A_SECOND = "Wait a second, then press Enter once.";
+const LET_GO = "Let go for a second, then press Enter once.";
+
 /** The ways to connect a model. A plan, one of several found logins and one of several servers are chosen from a list of their own. */
 function AuthMenu({
   theme,
@@ -220,6 +231,7 @@ function AuthMenu({
   onKeyText,
   openedItself = false,
   typedBefore = false,
+  boxHolds,
   startAt = "oauth",
   columns,
   terminalRows,
@@ -240,6 +252,20 @@ function AuthMenu({
   const pastingRef = useRef(false);
   const handleKey = useRef<(ch: string, key: Key) => void>(() => undefined);
   const setTyped = (value: boolean): void => { typedRef.current = value; setTypedState(value); };
+  const boxHeld = useRef(boxHolds);
+  useEffect(() => {
+    if (boxHeld.current !== undefined && boxHolds === undefined && typedRef.current) {
+      setTyped(false);
+      setRefused(false);
+      setSent(boxHeld.current === "message");
+    }
+    boxHeld.current = boxHolds;
+  }, [boxHolds]);
+  const { internal_eventEmitter: emitter } = useStdin();
+  const runs = useMemo(() => (openedItself && emitter !== undefined ? keyRuns(emitter) : undefined), [openedItself, emitter]);
+  /** What the latest Enter was ({@link enterBehind}). The one from before this menu can still be held down. */
+  const enterRun = useRef<EnterRun>("early");
+  const entersInRead = useRef(0);
   /** The person moved with the arrows after the menu was on screen. */
   const navigatedRef = useRef(false);
   /** A digit or Enter that chooses when nothing follows it. `text`: the digit and what came right behind it. */
@@ -269,21 +295,39 @@ function AuthMenu({
     const choice = waitingRef.current?.choice;
     const text = stopWaiting();
     if (choice === undefined) { return; }
+    setTooEarly(undefined);
     const mayBeKey = text.length > 1 && !/\s/u.test(text) && choice.kind === "choose" && choice.method === "apikey";
     if (mayBeKey) { onKeyText?.(text.slice(1)); }
     if (mayBeKey || (!more && text.length <= 1)) { act.current(choice); }
     else if (text.length > 0) { act.current({ kind: "stray", text }); }
     else { setTyped(true); }
   };
-  const wait = (choice: AuthOverlayAction, text: string): void => {
+  const wait = (choice: AuthOverlayAction, text: string, ms = TYPING_PAUSE_MS): void => {
     stopWaiting();
     const waiting = {
       choice,
       text,
       // On a busy machine the time can be over while the next key is still unread, so read once more first.
-      timer: setTimeout(() => { setImmediate(() => { if (waitingRef.current === waiting) { settle.current(false); } }); }, TYPING_PAUSE_MS),
+      timer: setTimeout(() => { setImmediate(() => { if (waitingRef.current === waiting) { settle.current(false); } }); }, ms),
     };
     waitingRef.current = waiting;
+  };
+  /**
+   * Enter for the marked line, while nobody has moved the mark in a menu that opened by itself. It chooses by the rule of the question about
+   * the folder: never as a key that is held down since before the menu, and with one press once that key was let go.
+   */
+  const takeEnter = (choice: AuthOverlayAction): void => {
+    entersInRead.current += 1;
+    setImmediate(() => { entersInRead.current = 0; });
+    const isWaiting = waitingRef.current !== undefined;
+    stopWaiting();
+    if (isWaiting && enterRun.current === "first") { return wait(choice, ""); } // the last one of them chooses
+    const since = runs?.sinceSame;
+    const isReadable = Date.now() - shownAtRef.current >= CONSENT_SHORTCUT_ARM_MS && (since !== undefined || terminalQuietBefore() >= TYPING_PAUSE_MS);
+    enterRun.current = entersInRead.current > 1 ? "held" : enterBehind(enterRun.current, since ?? Number.POSITIVE_INFINITY, isReadable);
+    if (enterRun.current === "first") { return wait(choice, ""); }
+    if (enterRun.current === "again") { wait(choice, "", ALONE_MS); }
+    setTooEarly(enterRun.current === "again" ? ONE_MOMENT : enterRun.current === "early" ? WAIT_A_SECOND : LET_GO);
   };
   handleKey.current = (ch, key) => {
     const marker = carriesPasteMarker(ch);
@@ -301,13 +345,25 @@ function AuthMenu({
       return;
     }
     const held = waitingRef.current;
+    const isOnMark = openedItself && !navigatedRef.current;
+    const isForMark = isOnMark && key.return;
+    if (!pastePayload && !key.return && isEnterRun(ch) && (held?.text ?? "") === "") {
+      // Several Enters in one read, as a key that is held down sends them over a slow line. They are no typing, and choose nothing.
+      stopWaiting();
+      if (isOnMark && !typedRef.current) {
+        enterRun.current = "held";
+        setTooEarly(LET_GO);
+      }
+      return;
+    }
     if (held !== undefined && held.text.length > 0 && text !== undefined) {
       wait(held.choice, held.text + text);
       if (/\s/u.test(text)) { settle.current(true); }
       return;
     }
     if (held !== undefined && held.text.length === 0 && key.return) {
-      wait(held.choice, ""); // Enter pressed again is no typing: the last one of them chooses
+      if (isForMark) { takeEnter(held.choice); }
+      else { wait(held.choice, ""); } // Enter pressed again is no typing: the last one of them chooses
       return;
     }
     if (held !== undefined) {
@@ -319,6 +375,7 @@ function AuthMenu({
         ? { kind: "stray" as const, text: pastedText }
         : { kind: "noop" as const }
       : authOverlayAction(ch, key, indexOf(markedRef.current), methods.length, methods, typedRef.current);
+    if (isForMark && pressed.kind === "choose") { return takeEnter(pressed); }
     const onScreen = consentShortcutsArmed({ shownMs: Date.now() - shownAtRef.current, keyHeld: mayStillBeHeld(), again: wasPressedAgain() });
     if (pressed.kind === "choose" && onScreen && wasPressedAgain()) {
       act.current(pressed);
@@ -368,6 +425,7 @@ function AuthMenu({
         setRefused(false);
         setSent(true);
         navigatedRef.current = false;
+        enterRun.current = "early";
         shownAtRef.current = Date.now(); // the next Enter is an answer once the list has stood for a moment again
       } else setRefused(true);
     }

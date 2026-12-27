@@ -22,7 +22,7 @@
       "packages/cli/src/chat/process-registry.ts:220-238": [{ "text": "/** Compose the truthful `/processes` detail line for a supervised MCP server. */", "sha": "dd4182fc62b6" }],
       "packages/cli/src/chat/status-formatters.ts:155-157": [{ "text": "export const AGENT_CONTROL_PROTOCOL = \"omega-chat-agent-control/v0\";", "sha": "855120222919" }],
       "packages/cli/src/chat/status-formatters.ts:955-977": [{ "text": "export function buildMcpInventory(input: Omit<ChatMcpInventoryInput, \"json\"> & { readonly json?: boolean }): ChatMcpInventory {", "sha": "464243d10686" }],
-      "packages/cli/src/chat/tui/App.tsx:2534": [{ "text": "onUnknownSlash: (line) => unknownSlashRef.current(line), onTextReturned: (text) => queueMicrotask(() => returnText(() => composerDraft.giveBack(text))), onModelRefused: (refused) => modelRefusedRef.current(refused),", "sha": "64753195d13e" }],
+      "packages/cli/src/chat/tui/App.tsx:2536": [{ "text": "onUnknownSlash: (line) => unknownSlashRef.current(line), onTextReturned: (text) => queueMicrotask(() => returnText(() => composerDraft.giveBack(text))), onModelRefused: (refused) => modelRefusedRef.current(refused),", "sha": "64753195d13e" }],
       "packages/cli/src/chat/tui/error-safety.ts:77-80": [{ "text": "export function safeTuiError(code: string, action: string, cause?: unknown): string {", "sha": "94ea414dfebe" }],
       "packages/cli/src/chat/tui/live-controller.ts:1224": [{ "text": "export const TUI_STARTUP_TIMEOUT_MS = 30_000;", "sha": "a4eb519e8a29" }],
       "packages/cli/src/chat/tui/live-controller.ts:1226": [{ "text": "export const TUI_MCP_STARTUP_WAIT_MS = 5_000;", "sha": "de5631ce2df0" }],

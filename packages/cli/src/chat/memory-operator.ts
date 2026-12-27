@@ -8,7 +8,7 @@ import { checkMemoryDurability, maskedMemoryWrite, verifiablyDeleteMemory } from
 import { extractActionEpisodeFromRecord } from "@omega/memory";
 import { backupCopiesLeft } from "../memory-backup-copies.js";
 import { formatLivingMemoryStatusLine, LIVING_MEMORY_EPISODE_TAG, type LivingMemoryTelemetry } from "./living-memory-bridge.js";
-import { ownField } from "../own-fields.js"; import { eraseFacts, forgetForTeams, takeOutOfMessages, type ErasedRecords } from "./erase-records.js"; import type { SocietyBrain } from "../society/brain.js"; import type { NamesTurn } from "./deleted-chat-turns.js"; import { namedFacts, stayLines } from "./named-facts.js"; import { giveTurnsAgain, keepTurnsOut, pastTurnsBackWords, pastTurnsWords, turnsStillGiven } from "./forgotten-turns.js"; import { hasFact, onlyRecalled, recalledFactsIn, sameWords } from "./recalled-facts.js"; import { chatUserMayUse, countNamedUserRecords, unfilteredChatMemory } from "./chat-user-memory.js"; import { everyPlaybookMadeOf, hasItsTasks, isNamelessPlaybook, playbooksMadeOf } from "../playbooks-of-users.js"; import { memoryFileProblem } from "../memory-file-problem.js";
+import { ownField } from "../own-fields.js"; import { eraseFacts, forgetForTeams, takeOutOfMessages, type ErasedRecords } from "./erase-records.js"; import type { SocietyBrain } from "../society/brain.js"; import type { NamesTurn } from "./deleted-chat-turns.js"; import { namedFacts, stayLines } from "./named-facts.js"; import { giveTurnsAgain, keepTurnsOut, pastTurnsBackWords, pastTurnsWords, turnsStillGiven } from "./forgotten-turns.js"; import { hasFact, onlyRecalled, recalledFactsIn, sameWords } from "./recalled-facts.js"; import { chatUserMayUse, countNamedUserRecords, everyRecord, putFactsBeside, unfilteredChatMemory } from "./chat-user-memory.js"; import { everyPlaybookMadeOf, hasItsTasks, isNamelessPlaybook, playbooksMadeOf } from "../playbooks-of-users.js"; import { memoryFileProblem } from "../memory-file-problem.js";
 
 export const MEMORY_USER_FACT_TAG = "user-fact";
 export { FORGET_MAX_MATCHES } from "./named-facts.js";
@@ -323,7 +323,7 @@ async function findForgetRecords(
     ? (await listProjectMemoryRecords(store, ctx)).filter((record) => isUserFactRecord(record) && record.content.trim() === needle)
     : await findForgetTargets(store, needle, ctx);
   const directIds = new Set(direct.map((record) => record.id));
-  const { said: alike, messages, erasedBefore } = copiesToForget(await unfilteredChatMemory(store).list(), direct, needle, await idsIn(store), ctx), copyIds = new Set([...alike, ...messages].map(({ id }) => id));
+  const { said: alike, messages, erasedBefore } = copiesToForget(await everyRecord(store), direct, needle, await idsIn(store), ctx), copyIds = new Set([...alike, ...messages].map(({ id }) => id));
   // A task, a playbook or a lesson is no message: the person reads each of them.
   const said = alike.filter(({ scope }) => scope === "session");
   const derived = [...alike.filter((record) => !said.includes(record)), ...
@@ -336,7 +336,7 @@ async function findForgetRecords(
           return direct.some((erasedFact) => derivedRecordCarriesFact(record, erasedFact));
         }))];
   // `direct` can be empty here: a note of an earlier erase is left.
-  const known = new Set([...direct, ...derived, ...alike, ...messages].map(({ id }) => id)), whole = await unfilteredChatMemory(store).list(), mayRead = await idsIn(store);
+  const known = new Set([...direct, ...derived, ...alike, ...messages].map(({ id }) => id)), whole = await everyRecord(store), mayRead = await idsIn(store);
   derived.push(...notesOfFacts(whole.filter((record) => mayRead.has(record.id)), direct, needle, ctx).filter(({ id }) => !known.has(id)));
   return { direct, derived, said, messages, erasedBefore, all: [...direct, ...derived, ...said, ...messages] };
 }
@@ -391,7 +391,7 @@ export async function factsLeft(
   const waiting = notYet.length === 0 ? [] : [`${messagesOf(notYet.length)} that memory kept still ${notYet.length === 1 ? "has" : "have"} it: there are too many for one time. Run the same /forget again, and it goes on.`];
   if (facts.length === 0) return { ids: new Set(), lines: waiting };
   let stored: readonly MemoryRecord[], readable: ReadonlySet<string>;
-  try { stored = await unfilteredChatMemory(store).list(); readable = await idsIn(store); } catch (error) {
+  try { stored = await everyRecord(store); readable = await idsIn(store); } catch (error) {
     return { ids: new Set(facts.map(({ id }) => id)), lines: [`Could not look again whether it is gone everywhere: ${error instanceof Error ? error.message : String(error)}. Run the same /forget again.`] };
   }
   const user = ownField(ctx, "userId"), ids = new Set<string>(), lines = [...waiting], told = new Set(notYet.map(({ id }) => id));
@@ -433,7 +433,7 @@ export async function restoreForgottenRecords(
   for (const record of [...records.filter((one) => !isNamelessPlaybook(one)), ...records.filter(isNamelessPlaybook)]) {
     const nameless = isNamelessPlaybook(record);
     try {
-      if (nameless && !hasItsTasks(record, await whole.list())) throw new Error(PLAYBOOK_NOT_PUT_BACK);
+      const back = await putFactsBeside(store)?.putBack(record.id); if (back !== undefined) { restored.push({ content: record.content, id: back.id }); continue; } /* where `omega memory put` had it */ if (nameless && !hasItsTasks(record, await whole.list())) throw new Error(PLAYBOOK_NOT_PUT_BACK);
       const workspaceId = ownField(record, "workspaceId");
       const agentId = ownField(record, "agentId");
       const sessionId = ownField(record, "sessionId");

@@ -66,6 +66,11 @@ export function commandAnswerKey(
     .join(" ");
 }
 
+/** After so many pages of one message the person has another look. */
+const MADE_UP_FOR_ONE_MESSAGE = 20;
+/** And after so many of one site: what Omega cannot see in an address goes in many small parts, or not at all. */
+const MADE_UP_OF_ONE_SITE = 3;
+
 /** A no of the person: how often it was given, and at which of their messages the last time. */
 interface SaidNo {
   readonly label: string;
@@ -86,6 +91,8 @@ export class SessionToolApprovals {
   #edits = new Map<string, Standing>();
   /** Searches and pages: for the whole chat, or until the message after the one with this number. */
   #pages: { readonly standing: Standing; readonly message?: number }[] = [];
+  /** Pages that Omega makes up after it has read something of the person's: for the message with this number, and so many of them. */
+  #madeUp: { readonly standing: Standing; readonly message: number; readonly sites: string[] } | undefined;
   /** What the person said no to. It is not asked again before their next message, and after a second no not in this chat. */
   #noes = new Map<string, SaidNo>();
   #message = 0;
@@ -249,6 +256,32 @@ export class SessionToolApprovals {
     return !this.#facts.hasRead && this.#pages.some(({ standing, message }) => message === undefined && stillStands(standing, now));
   }
 
+  /** For the card of such a page: the answer holds until the person's next message, and never longer. */
+  madeUpOnCard(standing: Standing, sites: readonly string[]): () => void {
+    const message = this.#message;
+    return () => void (this.#madeUp = { standing, message, sites: [...sites] });
+  }
+
+  /** Whether pages of these sites are allowed now. */
+  allowsMadeUpForMessage(now: Standing, sites: readonly string[]): boolean {
+    const given = this.#madeUp;
+    return (
+      given !== undefined &&
+      given.message === this.#message &&
+      given.sites.length + sites.length <= MADE_UP_FOR_ONE_MESSAGE &&
+      sites.every(
+        (site) =>
+          [...given.sites, ...sites].filter((one) => one === site).length <= MADE_UP_OF_ONE_SITE,
+      ) &&
+      stillStands(given.standing, now)
+    );
+  }
+
+  /** Pages of these sites were opened on that answer. */
+  madeUpOpened(sites: readonly string[]): void {
+    this.#madeUp?.sites.push(...sites);
+  }
+
   /** Searches and pages are allowed for the whole chat. */
   get pagesForChat(): boolean {
     return this.#pages.some(({ message }) => message === undefined);
@@ -308,6 +341,7 @@ export class SessionToolApprovals {
   /** Searches and pages ask again. */
   endPages(): void {
     this.#pages.length = 0;
+    this.#madeUp = undefined;
   }
 
   /** Helpers ask again. In place: a card that is open now keeps its answer here. */
@@ -361,6 +395,7 @@ export class SessionToolApprovals {
     this.#noes = new Map();
     this.#together = new Map();
     this.#pages = [];
+    this.#madeUp = undefined;
     this.#facts = new CardFacts();
     this.#outside = new OutsideFiles();
     this.#computers = new Set();

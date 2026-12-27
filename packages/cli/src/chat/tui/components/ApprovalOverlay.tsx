@@ -543,7 +543,7 @@ export function ApprovalOverlay({
   const markStands = useRef<{ readonly line: QuestionLine; readonly at: number }>({ line: ownMark, at: 0 });
   const choiceText = (option: TuiApprovalDecision, short = false): string => drawnInOneLine(sanitizeApprovalText(questionChoice(option, yes, cardKind, short, chatFirst)));
   const whatEnterChooses = (option: TuiApprovalDecision): string => {
-    const text = choiceText(option);
+    const text = option === SAFE_DECISION ? "No" : choiceText(option); // its line says what it holds for, where there is room
     return `Enter: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
   };
   /** In a closed card the choices came in the place of "Show the rest first" at this moment. */
@@ -1256,7 +1256,7 @@ export function ApprovalOverlay({
     const planWith = (foot: string | undefined, staysCut = false): QuestionPlan => planQuestion({
       headline: sentence, reasons, body, ...(isEdit && detailText !== undefined ? { diff: detailText } : {}),
       more: isLeftOut || transactionViewAvailable || notShownAtAll > 0,
-      choices: opts.map((option) => ({ line: option, text: choiceText(option), short: choiceText(option, true) })),
+      choices: opts.map((option) => ({ line: option, text: choiceText(option), short: choiceText(option, true), ...(option === SAFE_DECISION ? { inOneRow: "No" } : {}) })),
       unread: hidden || !wasRead,
       opens: hidden || notShownAtAll > 0,
       beginning, editsFirst,
@@ -1718,6 +1718,7 @@ function questionChoice(option: TuiApprovalDecision, yes: CardYes | undefined, k
   if (option === "once" && chatFirst) return yes?.once === undefined && kind === "file_edit" ? "Yes, only this one" : asSentence(lastAnswer(yes ?? {})).replace(/\.$/u, "").replace(short ? /,.*$/u : /(?!)/u, "");
   if (option === "once") return short ? "Yes" : asSentence(yes?.once ?? "yes").replace(/\.$/u, "");
   if (option === "always") return yes?.lasting === undefined ? "Yes, also after I close Omega" : `Yes, always for ${yes.lasting}, also after I close Omega`;
+  if (yes?.forMessage === true) return "Yes, for this message";
   const what = yes?.brief ?? (kind === "file_edit" ? "all edits in this folder" : kind === "orchestration" ? "splitting work into tasks" : "exactly this");
   // Only an answer that is kept with the chat holds when the chat is opened again.
   const isKept = yes?.again === undefined ? kind === "file_edit" : !yes.again.endsWith(UNTIL_CLOSED);
