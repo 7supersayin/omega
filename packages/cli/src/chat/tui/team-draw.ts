@@ -2,105 +2,22 @@
  * The whole team board as rows of text (pure): on the left always the team, on the right what belongs to it. The number
  * of rows is that of the window less one, however many helpers and messages there are, and no row is wider than the window.
  */
-import { numbersOf, paceWords, whyFewer, wishWords } from "../swarm-numbers.js";
 import { wayRow, type JobView, type Way } from "./job-view.js";
 import { insideMargins, isLowWindow, pageColumns } from "./page.js";
 import { plainOutput } from "./step-words.js";
-import {
-  cells,
-  fit,
-  fitPath,
-  fitRow,
-  padEnd,
-  padStart,
-  rowCells,
-  spread,
-  wrap,
-  type Piece,
-  type Row,
-  type Tone,
-} from "./team-cells.js";
-import {
-  AIR,
-  capital,
-  countsOf,
-  endAt,
-  headRow as tableHead,
-  helperRow,
-  isRoomy,
-  lay,
-  memberRows,
-  namesIn,
-  PAGE,
-  restWords,
-  stateWord,
-  tableColumns,
-  tokensShort,
-  whatOf,
-  type At,
-  type Laid,
-  type RowLook,
-  type TableColumns,
-} from "./team-table.js";
+import { cells, fit, fitPath, fitRow, padEnd, padStart, rowCells, spread, wrap, type Piece, type Row, type Tone } from "./team-cells.js";
+import { AIR, capital, countsOf, endAt, headRow as tableHead, helperRow, isRoomy, lay, memberRows, namesIn, PAGE, restWords, stateWord, tableColumns, tokensShort, whatOf, type At, type Laid, type RowLook, type TableColumns } from "./team-table.js";
 import { toolCardBody } from "./tool-card-body.js";
 import { frameSigns, lineAcross } from "../cell-width.js";
 import { CHOICE_HINT, MARKED, markOf, UNMARKED } from "./components/choice-hint.js";
 import { teamRow } from "./error-safety.js";
-import type { TeamInRun } from "./run-state.js";
 import { withHiddenKeys } from "../hidden-keys.js";
 import { involves, type TeamMessage, type TeamParty } from "./team-feed.js";
-import {
-  byNeed,
-  countWords,
-  differentModels,
-  fileWords,
-  FOLD_LEVELS,
-  itemRows,
-  othersIn,
-  placeOf,
-  spentOf,
-  stateWords,
-  teamColumns,
-  teamHeadRow,
-  teamItems,
-  tokensOfAll,
-  type TeamAct,
-  type TeamItem,
-  type TeamListChoice,
-} from "./team-list.js";
-import {
-  goesOnAlone,
-  countedTokens,
-  doingOf,
-  endsIn,
-  filesOf,
-  hasBegun,
-  lastOf,
-  longWaitOf,
-  longWaitOfAll,
-  QUIET_AFTER_MS,
-  stateOf,
-  timeOfHelper,
-  tokensOf,
-  tryName,
-  waitWords,
-  type HelperState,
-  type TeamBoardModel,
-  type TeamCounts,
-  type TeamHelper,
-  type TeamTokens,
-} from "./team-rows.js";
-import {
-  AGENT,
-  countOf,
-  doingNow,
-  money,
-  plainNumber,
-  teamClock,
-  timeOfDay,
-  tokenCount,
-  withoutSigns,
-} from "./team-words.js";
+import { byNeed, countWords, differentModels, fileWords, FOLD_LEVELS, itemRows, othersIn, placeOf, spentOf, stateWords, teamColumns, teamHeadRow, teamItems, tokensOfAll, type TeamAct, type TeamItem, type TeamListChoice } from "./team-list.js";
+import { countedTokens, doingOf, endsIn, filesOf, hasBegun, lastOf, longWaitOf, QUIET_AFTER_MS, stateOf, timeOfHelper, tokensOf, tryName, waitWords, type HelperState, type TeamBoardModel, type TeamHelper, type TeamTokens } from "./team-rows.js";
+import { AGENT, countOf, doingNow, money, plainNumber, teamClock, timeOfDay, tokenCount, withoutSigns } from "./team-words.js";
+import { LARGE_TEAM, SMALL_COLUMNS, BLOCK_ROWS, FIRST_VIEW, tasksOf, standing, notBegunOf, goesOn, gaveNothing, openHelpers, isBackgroundTask, memberRoom, chatWords, type TeamNews } from "./team-now.js";
+export { LARGE_TEAM, FIRST_VIEW, openHelpers, openElsewhere, isBackgroundTask, stopRow, memberRoom, teamInRun, type TeamWait, type TeamNews } from "./team-now.js";
 
 /** What fills the right half instead of all messages. */
 export type TeamReader =
@@ -168,20 +85,6 @@ export interface TeamView extends TeamListChoice {
   readonly seen: number;
 }
 
-export const FIRST_VIEW: TeamView = {
-  shows: "team",
-  half: "team",
-  chosen: "",
-  open: new Set(),
-  sort: "who works for whom",
-  filter: undefined,
-  search: "",
-  wide: false,
-  all: false,
-  keysShown: false,
-  seen: 0,
-};
-
 export interface TeamScreen {
   readonly board: TeamBoardModel;
   /** How much of its file is read, 0 to 1. Until all of it is, nothing is said about its helpers: they would seem to work. */
@@ -227,10 +130,7 @@ export interface TeamFrame {
 
 const BESIDE_FROM = 100;
 const TWO_ROWS_BELOW = 70;
-const SMALL_COLUMNS = 60;
 const SMALL_ROWS = 16;
-/** With more helpers than this the messages show what matters, and tasks and plain results are a number. */
-export const LARGE_TEAM = 12;
 const MESSAGES_AT_LEAST = 8;
 const DETAIL_ROWS = 7;
 
@@ -509,35 +409,6 @@ export function teamNumbers(board: TeamBoardModel, narrow = false): string {
   return [...asks, ...standing(board, counts, board.endedAt === undefined, narrow)].join(" · ");
 }
 
-/** All tasks of the team, once it is known that some have not begun: `212 done` alone sounds like nearly everything. */
-function tasksOf({ toBegin }: TeamBoardModel, { all, notBegun }: TeamCounts): number | undefined {
-  return toBegin + notBegun === 0 ? undefined : all + toBegin;
-}
-
-/**
- * The numbers of the whole team. What was never begun is said, or a team that was cut off looks nearly finished; where not
- * all of them fit it stands right behind the done ones.
- */
-function standing(
-  board: TeamBoardModel,
-  counts: TeamCounts,
-  soFar: boolean,
-  narrow = false,
-): readonly string[] {
-  const { toBegin } = board;
-  const rest = notBegunOf(board, counts);
-  const words = countWords({ ...counts, notBegun: rest }, soFar, tasksOf(board, counts));
-  if (narrow && rest > 0) words.splice(counts.needsYou > 0 ? 2 : 1, 0, ...words.splice(-1));
-  return board.endedAt !== undefined || toBegin === 0
-    ? words
-    : [...words, `${plainNumber(toBegin)} to come`];
-}
-
-/** Tasks that nobody began and nobody will: those nobody had, once the team has ended, and those that were stopped before their turn. */
-function notBegunOf({ toBegin, endedAt }: TeamBoardModel, { notBegun }: TeamCounts): number {
-  return endedAt === undefined ? notBegun : notBegun + toBegin;
-}
-
 /** Model, tokens and money of the whole message, as much of it as is known and as fits into `room`: the numbers of the helpers go first. */
 function spentWords({ board, model }: TeamScreen, room: number): string {
   const count = board.tokens === undefined ? undefined : countedTokens(board.tokens);
@@ -599,11 +470,6 @@ function numbersRow(screen: TeamScreen): Row {
     [{ text: spent, tone: "soft" }],
     columns,
   );
-}
-
-/** Its message is over, or it never had one, and background tasks still work. */
-function goesOn(board: TeamBoardModel): boolean {
-  return board.over !== undefined && board.endedAt === undefined;
 }
 
 interface LeftForm {
@@ -894,11 +760,6 @@ function resultRows(all: readonly TeamHelper[], width: number): readonly Row[] {
       ? [softRow(`    and ${plainNumber(found.length - named.length)} more`)]
       : []),
   ];
-}
-
-/** It worked, or was to, and there is no result of it. */
-function gaveNothing({ end }: TeamHelper): boolean {
-  return end !== "done" && end !== "unconfirmed" && end !== "could not" && end !== "not begun";
 }
 
 /** `81 tasks were never begun: Omega's time limit for this team`. */
@@ -2704,50 +2565,6 @@ function enterWords(item: TeamItem | undefined, { open }: TeamView): string {
   return open.has(item.key.replace(/^more /u, "")) ? "Enter folds them" : "Enter shows them";
 }
 
-/** Helpers that have not ended; `of the message` leaves out those that work in the background and outlive it. */
-export function openHelpers(
-  board: TeamBoardModel,
-  which: "all" | "of the message" = "all",
-): number {
-  let open = 0;
-  for (const helper of board.current())
-    if (helper.end === undefined && (which === "all" || !goesOnAlone(helper))) open += 1;
-  return open;
-}
-
-/** Helpers that work now on other boards than this one. */
-export function openElsewhere(boards: readonly TeamBoardModel[], board: TeamBoardModel): number {
-  return boards
-    .filter((one) => one !== board && one.endedAt === undefined)
-    .reduce((sum, one) => sum + openHelpers(one), 0);
-}
-
-/** Whether `helper` is a background task itself, not one of the helpers it put to work. */
-export function isBackgroundTask(helper: TeamHelper): boolean {
-  return helper.lane !== undefined && helper.lane === helper.memberId;
-}
-
-/** What the first Esc in the chat asks while helpers work. */
-export function stopRow(board: TeamBoardModel, columns: number): Row {
-  const open = openHelpers(board, "of the message");
-  const them = open === 1 ? "It" : "They";
-  const long = `${stopQuestion(open)} ${them} cannot go on afterwards. Esc again stops ${open === 1 ? "it" : "them"}, any other key goes on`;
-  return fitRow(
-    [
-      {
-        text:
-          cells(long) <= columns
-            ? long
-            : `${stopQuestion(open)} Esc again: yes, any other key: no`,
-        tone: "need",
-        bold: true,
-      },
-    ],
-    columns,
-    false,
-  );
-}
-
 /** `all 5 agents`, `the 2 that still work`: whom a stop of all reaches. */
 function stillOpen(board: TeamBoardModel): string {
   const open = openHelpers(board);
@@ -2758,17 +2575,6 @@ function stillOpen(board: TeamBoardModel): string {
     : open === 2
       ? "both agents"
       : `all ${plainNumber(open)} agents`;
-}
-
-function stopQuestion(open: number): string {
-  return open === 1 ? "Stop the agent?" : `Stop all ${plainNumber(open)} agents?`;
-}
-
-/** Requests that the provider sent back and that are sent again. */
-export interface TeamWait {
-  readonly calls: number;
-  readonly reason: string;
-  readonly nextAtMs: number;
 }
 
 /** The team without its messages, for a person who wants it above the input all the time (`OMEGA_SOCIETY_TREE`). */
@@ -2792,22 +2598,6 @@ export function teamAbove(
   ];
   while (rows.at(-1)?.length === 0) rows.pop();
   return rows;
-}
-
-/** Of the helpers that ask the person, the one that has waited longest. */
-function firstToAsk(board: TeamBoardModel): TeamHelper | undefined {
-  return [...board.current()]
-    .filter((helper) => stateOf(helper) === "needs you")
-    .sort((a, b) => (a.needs?.at ?? 0) - (b.needs?.at ?? 0))[0];
-}
-
-/** So many of them stand in the chat by name; the others are one sentence. */
-const BLOCK_ROWS = 5;
-
-/** How many rows of the chat may name them in a window of this size; 0 where one row has to do for all. */
-export function memberRoom({ columns, rows }: { readonly columns: number; readonly rows: number }): number {
-  const most = columns < SMALL_COLUMNS ? 0 : Math.min(BLOCK_ROWS + 1, rows - 18);
-  return most < 2 ? 0 : most;
 }
 
 /** Whoever needs you and whoever failed stands on top; the others keep the order in which they began, so that nothing else moves. */
@@ -2877,17 +2667,6 @@ export function teamBlock(
   ];
 }
 
-/** What the chat says of a team, beside other things it knows. */
-export interface TeamNews {
-  /** The newest thing one of them said. */
-  readonly said?: TeamMessage | undefined;
-  readonly wait?: TeamWait | undefined;
-  /** Helpers of other teams of this chat that work too. */
-  readonly others?: number;
-  /** The answer stands there and nobody works any more; that the message is over is told a moment later. */
-  readonly isOver?: boolean;
-}
-
 const CHAT_LABEL_CELLS = 8;
 
 /** One row for the chat while a team works, and after it until the next message; `door` is what opens its board. */
@@ -2908,231 +2687,3 @@ export function teamChatRow(
   return spread([{ text: capital(label).padEnd(CHAT_LABEL_CELLS), bold: true }, ...words], right, columns);
 }
 
-/** The same words as one of the rows above the input while Omega works (run-block.ts): how long it takes stands there already. */
-export function teamInRun(
-  board: TeamBoardModel,
-  news: () => TeamNews,
-  /** The question of the first Esc stands. */
-  asks: boolean,
-): TeamInRun {
-  const asking: TeamHelper[] = [];
-  let open = 0;
-  let openOfMessage = 0;
-  for (const helper of board.current()) {
-    if (helper.needs !== undefined) asking.push(helper);
-    if (helper.end !== undefined) continue;
-    open += 1;
-    if (!goesOnAlone(helper)) openOfMessage += 1;
-  }
-  return {
-    words: (room) => {
-      const [label, words] = chatWords(board, news(), Date.now(), room, false);
-      return [label, words.map((piece) => piece.text).join("")];
-    },
-    headline: board.helpers.size === 0 ? undefined : () => headlineOf(board),
-    trouble: () => {
-      const { wait, others = 0 } = news();
-      const now = Date.now();
-      const silence = wait === undefined ? longWaitOfAll(board, now) : undefined;
-      const parts = [
-        ...(wait === undefined ? [] : [requestsWait(wait, now)]),
-        ...(silence === undefined ? [] : [waitWords(silence)]),
-        ...(others === 0 ? [] : [`${countOf(others, "other")} in the background`]),
-      ];
-      return parts.length === 0 ? undefined : parts.join(" · ");
-    },
-    atWork: open > 0,
-    othersWork: open > asking.length,
-    ended: endedWords(board.counts()),
-    fewer: fewerWords(board),
-    inHand: board.inHand,
-    hasPlan: board.hasPlan,
-    needYou: asking.length,
-    asker: asking.length === 1 ? asking[0]?.name : undefined,
-    asksFirst: openOfMessage > 0,
-    asked: asks
-      ? (room) =>
-          stopRow(board, room)
-            .map((piece) => piece.text)
-            .join("")
-      : undefined,
-  };
-}
-
-/** Why fewer work than the person asked for; an ordinary team is not looked through for it. */
-const fewerWords = (board: TeamBoardModel): string | undefined =>
-  board.wished === undefined && board.firstOf === undefined ? undefined : whyFewer(numbersOf(board));
-
-/** Behind the number that there was, where the person asked for more. */
-const askedForMore = ({ wished, firstOf = 0 }: TeamBoardModel, all: number): string =>
-  all < firstOf ? ` · the first ones of ${plainNumber(firstOf)}` : wished === undefined || all >= wished.count ? "" : ` · you asked for ${wishWords(wished)}`;
-
-/** `4 agents work, 36 done, 160 to come`: only who works now is counted as at work. Once all have ended Omega goes on with what they found. */
-function headlineOf(board: TeamBoardModel): string {
-  const counts = board.counts();
-  const all = counts.all + board.toBegin;
-  const ended = countsOf({ ...counts, needsYou: 0, working: 0, waiting: 0 }).map(({ words }) => words);
-  if (openHelpers(board) + board.toBegin === 0) {
-    const how = counts.done === all && all > 1 ? `All ${plainNumber(all)} are done` : ended.join(", ");
-    return `${how}. Putting it together`;
-  }
-  const [only] = all === 1 ? [...board.current()] : [];
-  const { working, needsYou, waiting } = counts;
-  if (only !== undefined) {
-    const does = working > 0 ? "works on it" : needsYou > 0 ? "needs you" : "waits for its turn";
-    return [`${only.name} ${does}`, ...ended].join(", ");
-  }
-  const say = (many: number, one: string, more: string): string[] =>
-    many === 0 ? [] : [`${plainNumber(many)} ${many === 1 ? one : more}`];
-  const works = working === 1 ? "works" : "work";
-  const parts = [
-    ...(working === 0 ? [] : [`${countOf(working, AGENT)} ${works}${working === all ? " on it" : ""}`]),
-    ...say(needsYou, "needs you", "need you"),
-    ...(working + needsYou === 0
-      ? waiting === 0
-        ? ["The next agents begin"]
-        : [`${countOf(waiting, AGENT)} ${waiting === 1 ? "waits for its turn" : "wait for their turn"}`]
-      : say(waiting, "waits", "wait")),
-  ];
-  return [...parts, ...ended, ...(board.toBegin === 0 ? [] : [`${plainNumber(board.toBegin)} to come`])].join(", ");
-}
-
-/** `3 requests wait: the provider has too many, next try in 12s`. */
-function requestsWait(wait: TeamWait, now: number): string {
-  return `${countOf(wait.calls, "request")} ${wait.calls === 1 ? "waits" : "wait"}: ${wait.reason}, next try in ${teamClock(Math.max(1_000, wait.nextAtMs - now))}`;
-}
-
-/** `6 agents done, 1 failed`. */
-function endedWords({ done, couldNot, failed, stopped, notBegun }: TeamCounts): string | undefined {
-  const parts = (
-    [
-      [done, "done"],
-      [couldNot, "could not do all of it"],
-      [failed, "failed"],
-      [stopped, "stopped"],
-      [notBegun, "not begun"],
-    ] as const
-  ).filter(([many]) => many > 0);
-  return (
-    parts
-      .map(
-        ([many, word], index) =>
-          `${plainNumber(many)}${index > 0 ? "" : many === 1 ? " agent" : " agents"} ${word}`,
-      )
-      .join(", ") || undefined
-  );
-}
-
-/** `team` or `agent`, and what is said of it, for `room` cells; the end may be cut, the numbers stand first. */
-function chatWords(
-  board: TeamBoardModel,
-  { said, wait, others = 0, isOver = false }: TeamNews,
-  now: number,
-  room: number,
-  timed: boolean,
-): readonly [label: string, words: Row] {
-  const counts = board.counts();
-  const asks = board.omegaAsks !== undefined || counts.needsYou > 0;
-  const behind = goesOn(board) ? " in the background" : "";
-  const more = others === 0 ? "" : ` · ${plainNumber(others)} more in the background`;
-  if (board.endedAt !== undefined || isOver) {
-    const none = counts.failed + counts.stopped;
-    // Red is for what failed, not for what you stopped yourself.
-    const isYours = board.endedHow === "stopped by you" && counts.failed === 0;
-    const tone = isYours ? "soft" : none > 0 ? "bad" : counts.couldNot > 0 ? "held" : "text";
-    const stopped = board.endedHow === "stopped by you" ? "you stopped it · " : "";
-    const why = ({ reason = "no result", tries }: TeamHelper): string =>
-      `${tries === undefined ? "" : `${tries} tries, `}${reason.replace(/^(you stopped it), no end reported$/u, "$1")}`;
-    const rest = notBegunOf(board, counts);
-    const [only] = counts.all === 1 && rest === 0 ? [...board.current()] : [];
-    if (only !== undefined) {
-      const text = gaveNothing(only)
-        ? `${only.name} gave no result: ${why(only)}`
-        : only.end === "could not"
-          ? `${only.name} could not do all of it: ${why(only)}`
-          : `${only.name} is done · ${teamClock(timeOfHelper(only, now))}`;
-      const asked = askedForMore(board, 1);
-      return [AGENT, [{ text: cells(text + asked) <= room ? text + asked : text, tone }]];
-    }
-    const missing = [...board.current()]
-      .filter((helper) => gaveNothing(helper) || helper.end === "could not")
-      // Said once for all of them.
-      .filter(({ reason }) => stopped === "" || reason?.startsWith("you stopped it") !== true)
-      .map((helper) => `${helper.name}: ${why(helper)}`);
-    const never = `${plainNumber(rest)} not begun`;
-    const all = tasksOf(board, counts) ?? counts.all;
-    // A helper with two tasks has two rows: then they are tasks, not so many helpers.
-    const people = new Set(
-      [...board.current()].map(({ team, memberId }) => `${team.id} ${memberId}`),
-    ).size;
-    const whole = `${stopped}${countOf(all, people === all ? AGENT : "task")}: ${plainNumber(counts.done)} done${counts.couldNot > 0 ? `, ${plainNumber(counts.couldNot)} could not do all of it` : ""}${none > 0 ? `, ${plainNumber(none)} gave no result` : ""}${rest > 0 ? `, ${never}` : ""}`;
-    const some = `${plainNumber(counts.done)} of ${plainNumber(all)} done`;
-    const numbers =
-      rest === 0
-        ? whole
-        : ([whole, `${stopped}${some}, ${never}`, `${some}, ${never}`].find(
-            (words) => cells(words) <= room,
-          ) ?? `${never}, ${some}`);
-    const missed = numbers === whole && missing.length > 0 ? ` · ${missing.join(" · ")}` : "";
-    const asked = askedForMore(board, all);
-    const pace = paceWords({ agents: people, mostAtOnce: board.mostAtOnce });
-    const together = pace === undefined || rest > 0 ? "" : ` · ${pace}`;
-    const words =
-      cells(numbers + missed + together + asked) <= room
-        ? numbers + missed + together + asked
-        : cells(numbers + missed + asked) <= room
-        ? numbers + missed + asked
-        : cells(numbers + asked) <= room ? numbers + asked + missed : numbers + missed;
-    return ["team", [{ text: words, tone }]];
-  }
-  const held =
-    wait === undefined
-      ? ""
-      : ` · ${requestsWait(wait, now)}`;
-  const time = teamClock(now - (board.formingAt ?? board.startedAt));
-  const long = held === "" ? longWaitOfAll(board, now) : undefined;
-  const silent = long === undefined ? "" : ` · ${waitWords(long)}`;
-  if (counts.all === 0)
-    return ["team", [{ text: `is being put together · ${time}${held}${silent}` }]];
-  const asking = counts.needsYou === 0 ? undefined : firstToAsk(board);
-  const [only] = counts.all === 1 ? [...board.current()] : [];
-  if (only !== undefined) {
-    const step = only.steps.find((one) => one.endedAt === undefined);
-    const clock = hasBegun(only) ? ` · ${teamClock(timeOfHelper(only, now))}` : "";
-    const says = (where: string): string =>
-      `${only.name} ${stateOf(only) === "needs you" ? "needs you" : !hasBegun(only) ? `waits for its turn${where}` : only.end === undefined ? `works${where}` : stateOf(only)}${clock}`;
-    // In a small window the place gives way to the time.
-    const first = cells(says(behind)) <= room ? says(behind) : says("");
-    const text = `${first}${step === undefined ? "" : ` · ${doingNow(step.words)}`}${held}${silent}${more}`;
-    return [AGENT, [{ text, ...(asks ? { tone: "need" as const } : {}) }]];
-  }
-  // Who needs you stands first.
-  const say = (narrow: boolean): string => standing(board, counts, false, narrow).join(", ");
-  const counted = say(cells(say(false)) > room);
-  const clock = timed ? ` · ${time}` : "";
-  const where = cells(`${counted}${behind}${more}${clock}`) <= room ? behind : "";
-  const numbers = `${counted}${where}${more}`;
-  const quote =
-    held !== ""
-      ? held
-      : asking !== undefined
-        ? ` · ${asking.name} asks you`
-        : silent !== ""
-          ? silent
-          : said === undefined || counts.all > LARGE_TEAM
-            ? ""
-            : ` · ${saidShort(board, said)}`;
-  return [
-    "team",
-    [{ text: numbers, ...(asks ? { tone: "need" as const } : {}) }, { text: `${clock}${quote}` }],
-  ];
-}
-
-function saidShort(board: TeamBoardModel, message: TeamMessage): string {
-  if (message.kind === "failed" || message.kind === "stopped")
-    return `${board.nameOf(message.from)}: ${message.note ?? "failed"}`;
-  const words = teamRow(message.text, 200);
-  return message.kind === "result"
-    ? `${board.nameOf(message.from)}: “${board.helper(message.from)?.sentence ?? words}”`
-    : `${board.nameOf(message.from)} to ${board.nameOf(message.to[0] ?? "")}: “${words}”`;
-}

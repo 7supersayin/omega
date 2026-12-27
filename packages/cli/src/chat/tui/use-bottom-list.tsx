@@ -16,7 +16,7 @@ import { type Job, jobFar, jobKindWords, type JobPage, type JobsNow, jobStateWor
 import type { FileChoice, NoScreen } from "./open-file.js";
 import { type FileLines, type FileOfChat, type FilesOfChat, isPage } from "./answer-files.js";
 import type { TrayEntry, TrayState } from "./background-tray.js";
-import { openHelpers } from "./team-draw.js";
+import { openHelpers } from "./team-now.js";
 import { wrapWords } from "./components/approval-card-text.js";
 import { count } from "./step-words.js";
 import type { ChatTuiController, TuiAccessQuestion, TuiStatus, WithTheme } from "./types.js";

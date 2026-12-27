@@ -1,6 +1,6 @@
 /** The pages as the chat has them: opened by the hook, with the keys of a terminal, in the place of the chat above the message box. */
 import { Box, Text } from "ink";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { SocietyBoardEvent } from "@omega/studio-protocol";
 import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
 import { KeepsPaste } from "../picker-input.js";
@@ -11,6 +11,8 @@ import { TeamBoard } from "./TeamBoard.js";
 
 const { render, cleanup } = createTrackedInkRenderer();
 afterEach(cleanup);
+// The pages are loaded late; how long the first loading takes on a busy machine is no matter here.
+beforeAll(async () => void (await import("./TeamBoardScreen.js")), 60_000);
 const ESC = "\u001b";
 const DOWN = "\u001b[B";
 const UP = "\u001b[A";

@@ -27,7 +27,8 @@ import {
 } from "../team-keys.js";
 import type { TeamBoardModel } from "../team-rows.js";
 import { LaidRows } from "./surface/LaidRows.js";
-import { TeamRowText, type TeamBoardProps } from "./TeamBoard.js";
+import type { TeamBoardProps } from "./TeamBoard.js";
+import { TeamRowText } from "./TeamChatLine.js";
 
 const CLOSES: ReadonlySet<TeamEffect["kind"]> = new Set(["close", "question", "again", "task"]);
 /** A little less than the second after which everything is drawn anew. */

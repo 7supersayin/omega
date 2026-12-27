@@ -36,7 +36,7 @@ import {
 } from "./run-state.js";
 import { freeSearchWaitsSince, WHY_SEARCH_WAITS } from "../free-search-notice.js";
 import { isLowWindow, pageColumns, withoutMark } from "./page.js";
-import { memberRoom } from "./team-draw.js";
+import { memberRoom } from "./team-now.js";
 import { quoted } from "../plain-tool-card.js";
 import { listOf, nameNow, noteThought, triesBefore, tryWords, type Done } from "./run-reached.js";
 import { commandAtStart, whyFailed } from "./run-tested.js";

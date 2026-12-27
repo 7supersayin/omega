@@ -23,9 +23,9 @@ import {
   openElsewhere,
   openHelpers,
   teamInRun,
-  type TeamView,
   type TeamWait,
-} from "./team-draw.js";
+} from "./team-now.js";
+import type { TeamView } from "./team-draw.js";
 import type { TeamInRun } from "./run-state.js";
 import type { TeamEffect } from "./team-keys.js";
 import type { TeamBoardModel, TeamCard, TeamHelper } from "./team-rows.js";
