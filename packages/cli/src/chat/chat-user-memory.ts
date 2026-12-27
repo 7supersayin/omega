@@ -195,36 +195,6 @@ export function unfilteredChatMemory<S extends MemoryStore>(memory: S): S {
   return (Reflect.get(memory, UNFILTERED) as S | undefined) ?? memory;
 }
 
-/** The facts that a chat reads beside its own memory file (put-facts.ts, which only a chat loads). */
-export interface FactsBeside {
-  /** The facts as a chat sees them; none while the file is not there, may not be read, or cannot be. */
-  readonly all: () => Promise<readonly MemoryRecord[]>;
-  /** Whether the file has, or had, the fact with this id. */
-  readonly has: (id: string) => boolean;
-  /** The file itself. */
-  readonly file: () => MemoryStore;
-  /** Puts back what was erased. Undefined when the fact with this id was never one of these. */
-  readonly putBack: (id: string) => Promise<MemoryRecord> | undefined;
-}
-
-const besideByWhole = new WeakMap<MemoryStore, FactsBeside>();
-
-/** Notes that the chats which use `memory` read `facts` too. */
-export function noteFactsBeside(memory: MemoryStore, facts: FactsBeside): void {
-  besideByWhole.set(unfilteredChatMemory(memory), facts);
-}
-
-/** Those that a chat's memory has beside its own file; `memory` can be the whole store behind it too. */
-export function putFactsBeside(memory: MemoryStore): FactsBeside | undefined {
-  return besideByWhole.get(unfilteredChatMemory(memory));
-}
-
-/** Every record that a chat's memory is made of, whoever may read it: its own file, and the facts beside it. */
-export async function everyRecord(memory: MemoryStore): Promise<MemoryRecord[]> {
-  const own = await unfilteredChatMemory(memory).list();
-  return [...own, ...((await putFactsBeside(memory)?.all()) ?? [])];
-}
-
 /**
  * How many records of named users `matches` covers that a chat without `--user` does not use, so that the person at the
  * machine learns they exist. A chat with `--user` is told nothing about other users: 0.

@@ -127,15 +127,9 @@ export function fewFacts(memory: MemoryStore, scope: () => MemoryProjectScope): 
     section: async (opening) => {
       const saved = await listProjectMemoryRecords(memory, scope()).catch(() => undefined);
       if (saved === undefined) return text; // not readable now: what was read before still holds
-      const said = new Set([""]);
       const live = [...liveFacts(saved.filter(isUserFactRecord))]
         .sort(bySaving)
-        .filter(({ content }) => {
-          const words = plain(content).toLowerCase();
-          const isNew = !said.has(words);
-          said.add(words);
-          return isNew;
-        });
+        .filter(({ content }) => plain(content) !== "");
       const facts = new Map(
         live.map(({ id, content, createdAt }) => [
           id,

@@ -36,7 +36,7 @@ Back up, check, restore, prune and consolidate the files that hold agent memory,
 | A SQLite database (`SqliteMemoryStore`, the SQLite event store) | the store | Use SQLite's online backup, or stop the writer and copy the database with its `-wal` and `-shm` files |
 | `<store>.lock`, `<store>.*.tmp` | a write in progress | No: leave them out |
 
-`omega memory` and `omega chat` keep separate files, so pass `--store` on every command. Chats also read [what `put` saves](../memory/cli-options.md#put).
+`omega memory` and `omega chat` keep separate files, so pass `--store` on every command.
 
 A sealed store (the default) also needs its key. Copy `<store>.key` apart from the store, or run `omega memory key export --store <file>` and keep the output in a secret store: it writes to stdout only, and it is refused for a store the key does not open. Treat that output as a secret. A keyfile beside the store protects only against that file leaking alone, so a deployment should give the key through the `key` option or `OMEGA_MEMORY_FILE_KEY` from a secret store.
 

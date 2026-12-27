@@ -63,7 +63,7 @@ async function composedStore(surface: "line" | "tui", readNamedMemory: boolean, 
     options: { io, args, workspaceRoot: directory },
     resolveMemoryStorePath: () => path.join(directory, "chat-memory.json"),
     resolvedChatMemoryPath: path.join(directory, "chat-memory.json"),
-    resolveChatUserId: () => undefined, wordsOfChats: undefined, resolveProjectId: () => SCOPE.projectId, chatEnv: {}
+    resolveChatUserId: () => undefined, wordsOfChats: undefined
   };
   for (const statement of source.statements) {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier) ||
@@ -72,7 +72,6 @@ async function composedStore(surface: "line" | "tui", readNamedMemory: boolean, 
           !statement.moduleSpecifier.text.endsWith("/ranked-recall.js") &&
           !statement.moduleSpecifier.text.endsWith("/own-words-memory.js") &&
           !statement.moduleSpecifier.text.endsWith("/deleted-chat-memory.js") &&
-          !statement.moduleSpecifier.text.endsWith("/put-facts.js") &&
           !statement.moduleSpecifier.text.endsWith("/chat-memory-policy.js"))) continue;
     const url = new URL(statement.moduleSpecifier.text.replace(/\.js$/, ".ts"), sourceUrl).href;
     const module = await import(/* @vite-ignore */ url) as Record<string, unknown>;

@@ -27,7 +27,7 @@ import {
 import { MAX_EVENT_TIME_FACT_CHARS, proposeEventTimeEnvelope } from "@omega/memory";
 import { holdsField, ownCopy, ownField, setOwn } from "../own-fields.js";
 import { requiredStringArg } from "./utils.js"; import { memoryFileProblem } from "../memory-file-problem.js"; import { isTooBroadQuery, queryTooBroadRefusal } from "./query-terms.js";
-import type { SocietyBrain } from "../society/brain.js"; import { everyRecord, unfilteredChatMemory } from "./chat-user-memory.js"; 
+import type { SocietyBrain } from "../society/brain.js"; import { unfilteredChatMemory } from "./chat-user-memory.js"; 
 import { rememberToolMaskedFields } from "./memory-masked-notice.js"; import { rememberToolSecretsField } from "./tool-secret-notice.js";
 export interface ChatMemoryToolsDeps {
   readonly memory: MemoryStore;
@@ -401,7 +401,7 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
         const store = unfilteredChatMemory(deps.memory);
         let stored: readonly MemoryRecord[];
         try {
-          stored = await everyRecord(deps.memory);
+          stored = await store.list();
         } catch (error) {
           return { ok: false, forgotten: 0, proof: [], note: memoryFileProblem(error)?.text ?? "could not read memory; nothing was forgotten" };
         }
