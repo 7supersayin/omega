@@ -21,7 +21,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import path from "node:path";
 import type { JsonObject, JsonValue, ToolDefinition } from "@omega/core";
-import { ownField } from "../own-fields.js";
+import { ownField, regExpTest } from "../own-fields.js";
 import { execFile } from "../own-programs.js";
 import {
   type SocietyMemberCopiesCardFacts,
@@ -192,7 +192,7 @@ export function fileOfScope(entry: string, folder: string): string | undefined {
     path.isAbsolute(relative)
   )
     return undefined;
-  return LOOKS_LIKE_A_PATH.test(bare) || existsSync(path.join(folder, relative))
+  return regExpTest(LOOKS_LIKE_A_PATH, bare) || existsSync(path.join(folder, relative))
     ? relative
     : undefined;
 }
