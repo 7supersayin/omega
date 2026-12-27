@@ -1,4 +1,4 @@
-import { Box, Text, useStdout, type Key } from "ink";
+import { Box, type DOMElement, Text, useStdout, type Key } from "ink";
 import { useEffect, useRef, useState } from "react";
 import { rolesOf } from "../theme.js";
 import type { WithTheme } from "../types.js";
@@ -19,6 +19,8 @@ import { usePaintAtOnce, usePromptClock } from "./use-shown-ms.js";
 import { cellWidth, cutToCells, padToCells } from "../../cell-width.js";
 import { modelPickerAction } from "./ModelPicker.js";
 import { parseMouseEvent } from "../mouse.js";
+import { writeTtyControlSequence } from "../terminal-input.js";
+import { clickedRow, CURSOR_REPORT_RE, type ClickTarget } from "../terminal-row.js";
 import { withoutMark } from "../page.js";
 import { filterChunkText, usePickerInput } from "../picker-input.js";
 
@@ -348,6 +350,9 @@ export function SessionPicker({ theme, sessions, elsewhere = [], notLookedInto, 
   const { stdout } = useStdout();
   const clock = now ?? Date.now();
   const cols = columns ?? stdout?.columns ?? 80;
+  const listRef = useRef<DOMElement | null>(null);
+  const pendingClick = useRef<ClickTarget | undefined>(undefined);
+  const viewRef = useRef({ from: 0, visibleCount: 0, filteredCount: 0, belowCount: 0 });
 
   /** The chats to show, as of the latest render: keys can come before the next one. */
   const lists = useRef({ own, others });
@@ -396,6 +401,7 @@ export function SessionPicker({ theme, sessions, elsewhere = [], notLookedInto, 
   const mark = Math.min(sel, Math.max(0, filtered.length + below.length - 1)); // a deleted row leaves the mark on the next one
   const from = Math.max(0, Math.min(mark - Math.floor(room / 2), filtered.length - room));
   const visible = filtered.slice(from, from + room);
+  viewRef.current = { from, visibleCount: visible.length, filteredCount: filtered.length, belowCount: below.length };
   const rowTexts = sessionPickerRowTexts(visible, cols, clock, said);
   const foundThere = below.includes(OTHERS) ? filterSessions(others, query).length : 0;
 
@@ -483,10 +489,22 @@ export function SessionPicker({ theme, sessions, elsewhere = [], notLookedInto, 
   const handleKey = (ch: string, key: SessionPickerKey, pasted: boolean): boolean => {
     if (live.current.isLeaving && key.escape !== true) return false; // the row under the mark can be the one that goes
     setNews(undefined);
-    // W4-03 — mouse: the wheel moves the highlight (arrow-key parity), a left-click opens the
-    // highlighted session (there is no terminal-position oracle for a bordered overlay, so a click
-    // activates the current row rather than guessing which row the pointer landed on). Handled FIRST
-    // so the raw SGR sequence never falls through into the type-to-filter buffer.
+    // Cursor position report answering ESC[6n] from a left-click: map to the exact rendered row.
+    const report = CURSOR_REPORT_RE.exec(ch);
+    if (report !== null) {
+      const target = pendingClick.current;
+      pendingClick.current = undefined;
+      if (target !== undefined) {
+        const line = clickedRow(listRef.current, { ...target, cursorRow: Number(report[1]) }, stdout);
+        const { from: top, visibleCount, filteredCount, belowCount } = viewRef.current;
+        if (line === undefined || line < 0 || line >= visibleCount + belowCount) return false;
+        const index = line < visibleCount ? top + line : filteredCount + (line - visibleCount);
+        setSel(() => index);
+        return resume(index);
+      }
+      return false;
+    }
+    // Mouse: wheel moves the highlight; left-click asks the terminal where the cursor sits so the clicked row opens.
     const mouse = parseMouseEvent(ch);
     if (mouse !== undefined) {
       if (mouse.kind === "wheel-up") {
@@ -495,7 +513,8 @@ export function SessionPicker({ theme, sessions, elsewhere = [], notLookedInto, 
         const count = countOfRows();
         setSel((s) => Math.min(Math.max(0, count - 1), s + 1));
       } else if (mouse.kind === "click" && mouse.button === "left") {
-        return resume(live.current.sel);
+        pendingClick.current = { row: mouse.row, cursorRow: undefined };
+        if (process.stdout.isTTY === true) writeTtyControlSequence(process.stdout, "\x1b[6n");
       }
       return false;
     }
@@ -651,8 +670,9 @@ export function SessionPicker({ theme, sessions, elsewhere = [], notLookedInto, 
         <Text color={rolesOf(theme).muted}>{atDelete ? "There are no other saved chats." : "There are no saved chats yet."}</Text>
       ) : visible.length === 0 ? (
         <Text color={rolesOf(theme).muted} wrap="truncate-end">{isLooking ? "Looking through what was said …" : foundThere > 0 ? "Nothing found here." : nothingFound(query, insideFrame(cols))}</Text>
-      ) : (
-        visible.map((s, i) => (
+      ) : null}
+      <Box flexDirection="column" ref={listRef}>
+        {visible.map((s, i) => (
           <ListRow
             key={`${folderNameOf(s) ?? ""} ${s.id}`}
             theme={theme}
@@ -661,11 +681,11 @@ export function SessionPicker({ theme, sessions, elsewhere = [], notLookedInto, 
             more={rowTexts[i]?.more ?? ""}
             typed={query}
           />
-        ))
-      )}
-      {below.map((line, i) => (
-        <ListRow key={line} theme={theme} isMarked={mark === filtered.length + i} words={line} more={line === OTHERS && query.length > 0 ? `${foundThere} found` : ""} />
-      ))}
+        ))}
+        {below.map((line, i) => (
+          <ListRow key={line} theme={theme} isMarked={mark === filtered.length + i} words={line} more={line === OTHERS && query.length > 0 ? `${foundThere} found` : ""} />
+        ))}
+      </Box>
       {missing !== undefined ? (
         <Box marginTop={1}>
           <Text color={theme.muted} wrap="wrap">{missing}</Text>

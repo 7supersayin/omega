@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
+  editBatchOf,
   fileOf,
   readNow,
   shownName,
@@ -181,7 +182,7 @@ function stepOnce(
       ? buildTargetSet(options.workspaceRoot, options.paths)
       : undefined;
 
-  // When targeting specific file(s), locate the newest reply on `source` that touched them
+  // When targeting specific file(s), locate the newest reply/batch on `source` that touched them
   // while leaving any newer unrelated replies untouched in `afterReply`.
   let endIndex = source.length;
   if (targets !== undefined) {
@@ -194,17 +195,32 @@ function stepOnce(
     }
     if (found < 0) return { step: undefined, later: [] };
     const matchedReply = source[found]!.reply;
-    // Advance endIndex to the end of `matchedReply` so the full reply is grouped atomically.
+    const matchedBatch = editBatchOf(source[found]!);
+    // Advance endIndex to the end of `matchedReply`/`matchedBatch` so the full group stays together.
     endIndex = found + 1;
-    while (options.wholeReply && matchedReply !== undefined && endIndex < source.length && source[endIndex]?.reply === matchedReply) {
+    while (
+      endIndex < source.length &&
+      ((options.wholeReply && matchedReply !== undefined && source[endIndex]?.reply === matchedReply) ||
+        (matchedBatch !== undefined && editBatchOf(source[endIndex]!) === matchedBatch))
+    ) {
       endIndex += 1;
     }
   }
 
   const afterReply = endIndex < source.length ? source.splice(endIndex) : [];
-  const reply = source.at(-1)?.reply;
+  const top = source.at(-1);
+  if (top === undefined) {
+    source.push(...afterReply);
+    return { step: undefined, later: [] };
+  }
+  const reply = top.reply;
+  const topBatch = editBatchOf(top);
   let count = 1;
-  while (options.wholeReply && reply !== undefined && source.at(-1 - count)?.reply === reply)
+  while (
+    source.at(-1 - count) !== undefined &&
+    ((options.wholeReply && reply !== undefined && source.at(-1 - count)?.reply === reply) ||
+      (topBatch !== undefined && editBatchOf(source.at(-1 - count)!) === topBatch))
+  )
     count += 1;
   const edits = source.splice(-count).reverse();
 
@@ -215,6 +231,7 @@ function stepOnce(
   const done = new Set<ChatEditDelta>();
   const retry = new Set<ChatEditDelta>();
   const untouched = new Set<ChatEditDelta>();
+  const selectedGroups: ChatEditDelta[][] = [];
   for (const group of groupsOfOneFile(edits, options.workspaceRoot)) {
     if (
       targets !== undefined &&
@@ -223,21 +240,75 @@ function stepOnce(
       for (const edit of group) untouched.add(edit);
       continue;
     }
-    const outcome = stepGroup(command, group, options, dryRun);
-    if ("left" in outcome) {
-      step.left.push(outcome.left);
-      if (outcome.left.retry) for (const edit of group) retry.add(edit);
+    selectedGroups.push([...group]);
+  }
+
+  // Phase 1: preflight every selected file group in memory before touching disk.
+  const planned = selectedGroups.map((group) => ({
+    group,
+    batch: group.map(editBatchOf).find((one) => one !== undefined),
+    plan: planGroup(command, group, options),
+  }));
+  const failedBatches = new Set<object>();
+  for (const item of planned) {
+    if ("left" in item.plan && item.batch !== undefined) failedBatches.add(item.batch);
+  }
+  const atomicBuckets = new Map<object, PlannedGroup[]>();
+  const readySolo: PlannedGroup[] = [];
+  for (const item of planned) {
+    if ("left" in item.plan) {
+      step.left.push(item.plan.left);
+      if (item.plan.left.retry) for (const edit of item.group) retry.add(edit);
       continue;
     }
-    for (const edit of group) done.add(edit);
-    step.written.push(...outcome.written);
-    step.removed.push(...outcome.removed);
-    step.leftByMove.push(...outcome.leftByMove);
-    step.already.push(...outcome.already);
-    step.copies.push(...outcome.copies);
-    for (const kind of ["changed", "new", "deleted", "moved"] as const)
-      kinds[kind] += outcome.kinds[kind];
+    if (item.batch !== undefined && failedBatches.has(item.batch)) {
+      // Keep the entire atomic batch untouched & retryable when any sibling failed preflight.
+      for (const edit of item.group) retry.add(edit);
+      continue;
+    }
+    if (item.batch !== undefined) {
+      const bucket = atomicBuckets.get(item.batch) ?? [];
+      bucket.push(item.plan);
+      atomicBuckets.set(item.batch, bucket);
+    } else {
+      readySolo.push(item.plan);
+    }
   }
+
+  const recordOutcome = (plans: readonly PlannedGroup[], outcomes: readonly AppliedGroup[]): void => {
+    for (let i = 0; i < plans.length; i += 1) {
+      const outcome = outcomes[i]!;
+      for (const edit of plans[i]!.edits) done.add(edit);
+      step.written.push(...outcome.written);
+      step.removed.push(...outcome.removed);
+      step.leftByMove.push(...outcome.leftByMove);
+      step.already.push(...outcome.already);
+      step.copies.push(...outcome.copies);
+      for (const kind of ["changed", "new", "deleted", "moved"] as const)
+        kinds[kind] += outcome.kinds[kind];
+    }
+  };
+
+  // Phase 2: apply atomic multi-file batches with full cross-file rollback on any mid-apply write error.
+  for (const bucket of atomicBuckets.values()) {
+    const applied = applyPlansAtomically(command, bucket, options, dryRun);
+    if ("left" in applied) {
+      step.left.push(applied.left);
+      if (applied.left.retry) for (const plan of bucket) for (const edit of plan.edits) retry.add(edit);
+    } else {
+      recordOutcome(bucket, applied.outcomes);
+    }
+  }
+  for (const plan of readySolo) {
+    const applied = applyPlansAtomically(command, [plan], options, dryRun);
+    if ("left" in applied) {
+      step.left.push(applied.left);
+      if (applied.left.retry) for (const edit of plan.edits) retry.add(edit);
+    } else {
+      recordOutcome([plan], applied.outcomes);
+    }
+  }
+
   target.push(...edits.filter((edit) => done.has(edit)));
   const later = edits.filter((edit) => retry.has(edit)).reverse();
   const kept = edits.filter((edit) => untouched.has(edit)).reverse();
@@ -458,14 +529,24 @@ interface Track {
   last: Content;
 }
 
-type GroupOutcome = { readonly left: LeftFiles } | Omit<EditStep, "left" | "reply">;
+type AppliedGroup = Omit<EditStep, "left" | "reply">;
+type TrackNow = Track & { readonly now: FileNow; readonly hash: string };
+interface PlannedGroup {
+  readonly edits: readonly ChatEditDelta[];
+  readonly paths: readonly string[];
+  readonly files: readonly TrackNow[];
+  readonly todo: readonly TrackNow[];
+  readonly gone: readonly TrackNow[];
+  readonly changed: string | undefined;
+  readonly ordered: readonly TrackNow[];
+}
+type PlanOutcome = { readonly left: LeftFiles } | PlannedGroup;
 
-function stepGroup(
+function planGroup(
   command: "undo" | "redo",
   edits: readonly ChatEditDelta[],
   { workspaceRoot, force }: StepOptions,
-  dryRun: boolean,
-): GroupOutcome {
+): PlanOutcome {
   const nameOf = (one: ChatEditSide): string => shownName(workspaceRoot, one);
   const paths = [...new Set(edits.flatMap(sidesOf).map(nameOf))];
   const leave = (
@@ -474,7 +555,7 @@ function stepGroup(
     retry = true,
     canForce = false,
     gone = false,
-  ): GroupOutcome => ({
+  ): PlanOutcome => ({
     left: {
       paths,
       why: paths.length === 1 ? why : `${at}: ${why}`,
@@ -538,28 +619,65 @@ function stepGroup(
     return leave(changed, why, true, true, isGone);
   }
 
-  const copies: string[] = [];
-  try {
-    if (changed !== undefined && !dryRun)
-      for (const one of todo)
-        if (one.now.kind !== "none") copies.push(keepCopy(workspaceRoot, one.file, one.outside));
-  } catch (error) {
-    return leave(changed!, (error as Error).message);
-  }
   // Write first, remove then: a move that stops halfway has lost nothing.
   const ordered = [
     ...todo.filter((one) => one.last.bytes !== null),
     ...todo.filter((one) => one.last.bytes === null),
   ];
-  const touched: typeof ordered = [];
+  return { edits, paths, files, todo, gone, changed, ordered };
+}
+
+function applyPlansAtomically(
+  command: "undo" | "redo",
+  plans: readonly PlannedGroup[],
+  { workspaceRoot, force }: StepOptions,
+  dryRun: boolean,
+): { readonly left: LeftFiles } | { readonly outcomes: readonly AppliedGroup[] } {
+  const allPaths = [...new Set(plans.flatMap((plan) => plan.paths))];
+  const allOutside = plans.every((plan) => plan.edits.every((edit) => edit.outside === true));
+  const leaveAll = (at: string, why: string): { readonly left: LeftFiles } => ({
+    left: {
+      paths: allPaths,
+      why: allPaths.length === 1 ? why : `${at}: ${why}`,
+      retry: true,
+      force: false,
+      at,
+      gone: false,
+      outside: allOutside,
+    },
+  });
+
+  // Save all --force backup copies before modifying any file.
+  const copiesByPlan: string[][] = plans.map(() => []);
   try {
-    for (const one of dryRun ? [] : ordered) {
+    if (!dryRun) {
+      for (let i = 0; i < plans.length; i += 1) {
+        const plan = plans[i]!;
+        if (plan.changed === undefined) continue;
+        for (const one of plan.todo) {
+          if (one.now.kind !== "none")
+            copiesByPlan[i]!.push(keepCopy(workspaceRoot, one.file, one.outside));
+        }
+      }
+    }
+  } catch (error) {
+    const at = plans.find((plan) => plan.changed !== undefined)?.changed ?? allPaths[0] ?? "";
+    return leaveAll(at, (error as Error).message);
+  }
+
+  // Write all restored files across the batch first, then remove newly-created files; roll back every touched file on error.
+  const writes = plans.flatMap((plan) => plan.ordered.filter((one) => one.last.bytes !== null));
+  const removals = plans.flatMap((plan) => plan.ordered.filter((one) => one.last.bytes === null));
+  const sequence = [...writes, ...removals];
+  const touched: TrackNow[] = [];
+  try {
+    for (const one of dryRun ? [] : sequence) {
       touched.push(one);
       if (one.outside) putOutside(one.file, one.last, one.hash);
       else put(one.file, one.last, one.now.kind === "none" || one.first.mode !== one.last.mode);
     }
   } catch (error) {
-    for (const one of touched) {
+    for (const one of [...touched].reverse()) {
       try {
         if (one.outside) continue; // written whole or not at all
         if (one.now.kind === "none") rmSync(one.file, { force: true });
@@ -568,35 +686,41 @@ function stepGroup(
         // The error below names the file; its content is still held, so the command can be sent again.
       }
     }
-    return leave(
+    return leaveAll(
       touched.at(-1)!.path,
       `it could not be read or written: ${(error as Error).message}`,
     );
   }
-  if (command === "undo" && !dryRun)
-    for (const edit of edits)
-      deletedBefore.set(
-        edit,
-        gone.map((one) => one.path),
-      );
-  const kinds = kindsOf(
-    ordered.map((one) => (command === "undo" ? [one.last, one.first] : [one.first, one.last])),
-  );
-  const removed = ordered.filter((one) => one.last.bytes === null);
-  const places = edits.flatMap((edit) =>
-    edit.also === undefined ? [] : [fileOf(workspaceRoot, command === "undo" ? edit.also : edit)],
-  );
-  return {
-    written: ordered.filter((one) => one.last.bytes !== null).map((one) => one.path),
-    removed: removed.map((one) => one.path),
-    leftByMove:
-      kinds.moved > 0
-        ? removed.filter((one) => places.includes(one.file)).map((one) => one.path)
-        : [],
-    already: todo.length === 0 ? files.map((one) => one.path) : [],
-    copies,
-    kinds,
-  };
+
+  const outcomes: AppliedGroup[] = plans.map((plan, index) => {
+    if (command === "undo" && !dryRun) {
+      for (const edit of plan.edits)
+        deletedBefore.set(
+          edit,
+          plan.gone.map((one) => one.path),
+        );
+    }
+    const kinds = kindsOf(
+      plan.ordered.map((one) => (command === "undo" ? [one.last, one.first] : [one.first, one.last])),
+    );
+    const removed = plan.ordered.filter((one) => one.last.bytes === null);
+    const places = plan.edits.flatMap((edit) =>
+      edit.also === undefined ? [] : [fileOf(workspaceRoot, command === "undo" ? edit.also : edit)],
+    );
+    return {
+      written: plan.ordered.filter((one) => one.last.bytes !== null).map((one) => one.path),
+      removed: removed.map((one) => one.path),
+      leftByMove:
+        kinds.moved > 0
+          ? removed.filter((one) => places.includes(one.file)).map((one) => one.path)
+          : [],
+      already: plan.todo.length === 0 ? plan.files.map((one) => one.path) : [],
+      copies: copiesByPlan[index]!,
+      kinds,
+    };
+  });
+  void force;
+  return { outcomes };
 }
 
 /** `files`: each as it was before the answer and as the answer left it. Files that a move ties together are one group. */

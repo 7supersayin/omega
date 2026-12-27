@@ -17,6 +17,7 @@ import { beginReply, noteFilesThatCome } from "./edit-history-recorder.js";
 import { createEditHistorySlashCommands } from "./edit-history-surface.js";
 import { TeamPlaces } from "./team-folder.js";
 import type { ChatEditDelta } from "./types.js";
+import { stepEditHistory } from "./edit-history-step.js";
 import { planUndo } from "./undo-plan.js";
 import {
   type AgentSpec,
@@ -368,5 +369,108 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
     await runSlash(home, undoStack, redoStack, reply, "/undo", "yes");
     expect(readFileSync(path.join(neon, "game.js"), "utf8")).toBe(originals["game.js"]);
     expect(existsSync(path.join(neon, "src/new-feature.js"))).toBe(false);
+  });
+
+  it("preflights all 12 team files atomically: mutating 1 file after team settles leaves ALL 12 files untouched and keeps undo retryable", async () => {
+    const originals = seedNeonDistrict(home);
+    const neon = path.join(home, "neon-district");
+    const ALL_FILES = [...MODIFIED_FILES, ...NEW_FILES];
+    const reply = beginReply(4, "Atomic 12-agent conflict check in ~/neon-district");
+
+    const { callWith, undoStack, redoStack } = chatIn(home, {
+      places: placesNamingNeon(home),
+      reply,
+      level: "auto-edit",
+      steps: (id) => {
+        const idx = Number(id.replace("part", "")) - 1;
+        const file = ALL_FILES[idx]!;
+        return [write(file, `// written by ${id} for ${file}\n`)];
+      },
+    });
+    const parts = ALL_FILES.map((file, idx) => ({
+      id: `part${idx + 1}`,
+      goal: `Write ${file}`,
+      files: [file],
+    }));
+
+    const res = await callWith({
+      task: "Build neon-district atomically",
+      folder: "neon-district",
+      children: parts,
+    } as unknown as JsonObject);
+    expect(res).toMatchObject({ ok: true, files: { inTheFolder: 12 }, parts: { done: 12 } });
+    expect(undoStack).toHaveLength(12);
+
+    // Mutate 1 of the 12 files after the team settled
+    writeFileSync(path.join(neon, "audio.js"), "// hand-edited after swarm\n");
+
+    // 1. Direct stepEditHistory (non-interactive /undo) leaves ALL 12 files untouched and keeps all 12 deltas retryable
+    const direct = stepEditHistory("undo", { undoStack, redoStack }, { workspaceRoot: home, wholeReply: true, force: false });
+    expect(direct?.written).toEqual([]);
+    expect(direct?.removed).toEqual([]);
+    expect(direct?.left[0]?.at).toContain("audio.js");
+    expect(direct?.left[0]?.force).toBe(true);
+    expect(undoStack).toHaveLength(12);
+    expect(redoStack).toHaveLength(0);
+
+    // 2. Interactive /undo asks about audio.js with safe default No (leaves all 12 untouched)
+    const { out: refused, asked } = await runSlash(home, undoStack, redoStack, reply, "/undo", "1");
+    expect(asked.join("\n")).toContain("audio.js");
+    expect(refused).toContain("Nothing was taken back");
+    expect(undoStack).toHaveLength(12);
+    expect(redoStack).toHaveLength(0);
+    for (const [idx, file] of ALL_FILES.entries()) {
+      const expected = file === "audio.js"
+        ? "// hand-edited after swarm\n"
+        : `// written by part${idx + 1} for ${file}\n`;
+      expect(readFileSync(path.join(neon, file), "utf8")).toBe(expected);
+    }
+
+    // /undo --force backs up the hand-edited file and cleanly restores/removes all 12 files atomically
+    await runSlash(home, undoStack, redoStack, reply, "/undo --force");
+    for (const file of MODIFIED_FILES) {
+      expect(readFileSync(path.join(neon, file), "utf8")).toBe(originals[file]);
+    }
+    for (const file of NEW_FILES) {
+      expect(existsSync(path.join(neon, file))).toBe(false);
+    }
+  });
+
+  it("rolls back already-restored files if a mid-apply write fails during multi-file /undo", async () => {
+    const originals = seedNeonDistrict(home);
+    const neon = path.join(home, "neon-district");
+    const reply = beginReply(5, "Mid-apply rollback test");
+
+    const undoStack: ChatEditDelta[] = [];
+    const redoStack: ChatEditDelta[] = [];
+    const finish = noteFilesThatCome(
+      { undoStack, redoStack, reply: () => reply },
+      home,
+      ["neon-district/game.js", "neon-district/src/locked/mod.js"],
+    );
+    writeFileSync(path.join(neon, "game.js"), "// team game.js\n");
+    mkdirSync(path.join(neon, "src/locked"), { recursive: true });
+    writeFileSync(path.join(neon, "src/locked/mod.js"), "// team mod.js\n");
+    finish();
+    expect(undoStack).toHaveLength(2);
+
+    // Lock parent dir of mod.js so unlink fails mid-apply AFTER game.js has already been restored
+    const { chmodSync } = await import("node:fs");
+    const lockedDir = path.join(neon, "src/locked");
+    chmodSync(lockedDir, 0o555);
+    try {
+      const { out } = await runSlash(home, undoStack, redoStack, reply, "/undo", "1");
+      if (process.getuid?.() !== 0) {
+        // On non-root Linux, unlink fails -> game.js must be rolled back to team version and both deltas stay retryable!
+        expect(out).toContain("could not");
+        expect(readFileSync(path.join(neon, "game.js"), "utf8")).toBe("// team game.js\n");
+        expect(existsSync(path.join(neon, "src/locked/mod.js"))).toBe(true);
+        expect(undoStack).toHaveLength(2);
+      } else {
+        expect(readFileSync(path.join(neon, "game.js"), "utf8")).toBe(originals["game.js"]);
+      }
+    } finally {
+      chmodSync(lockedDir, 0o755);
+    }
   });
 });

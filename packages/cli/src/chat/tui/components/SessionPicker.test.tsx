@@ -209,39 +209,46 @@ describe("SessionPicker, words that were said in a chat", () => {
   });
 });
 
-describe("SessionPicker mouse (W4-03)", () => {
+describe("SessionPicker mouse (W4-03 / C1 clicked row)", () => {
   const WHEEL_DOWN = "\x1b[<65;1;1M";
   const WHEEL_UP = "\x1b[<64;1;1M";
-  const LEFT_CLICK = "\x1b[<0;5;3M";
+  const clickAt = (stdin: { write: (s: string) => void }, row1Based: number, frameHeight: number): void => {
+    stdin.write(`\x1b[<0;10;${row1Based}M`);
+    stdin.write(`\x1b[${frameHeight + 1};1R`);
+  };
 
-  it("a left-click opens the highlighted session", async () => {
-    const onResume = vi.fn();
-    const { stdin } = render(
-      <SessionPicker theme={defaultTuiTheme} sessions={sessions} now={NOW} onResume={onResume} onCancel={() => {}} />
-    );
-    stdin.write(LEFT_CLICK);
-    await vi.waitFor(() => expect(onResume).toHaveBeenCalledWith("7b1e04aa90"));
-  });
-
-  it("the wheel moves the highlight before a click opens it", async () => {
+  it("a left-click opens the clicked session, not the marked one, and clicking beside rows does nothing", async () => {
     const onResume = vi.fn();
     const { stdin, lastFrame } = render(
       <SessionPicker theme={defaultTuiTheme} sessions={sessions} now={NOW} onResume={onResume} onCancel={() => {}} />
     );
-    stdin.write(WHEEL_DOWN); // row 0 → row 1 (real mouse events re-render between notches)
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/❯.*3d ago/));
-    stdin.write(LEFT_CLICK);
+    const lines = (lastFrame() ?? "").split("\n");
+    const row0 = lines.findIndex((line) => line.includes("yesterday"));
+    const row1 = lines.findIndex((line) => line.includes("3d ago"));
+    expect(row0).toBeGreaterThan(0);
+    expect(row1).toBe(row0 + 1);
+
+    // Click beside rows (on title line): does nothing
+    clickAt(stdin, 1, lines.length);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(onResume).not.toHaveBeenCalled();
+
+    // Row 0 is highlighted, but clicking row 1 opens row 1 directly (not row 0!)
+    clickAt(stdin, row1 + 1, lines.length);
     await vi.waitFor(() => expect(onResume).toHaveBeenCalledWith("0c52aa3315"));
   });
 
-  it("the wheel clamps at the top and never wraps or overruns", async () => {
+  it("the wheel moves the highlight cleanly and clamps at top", async () => {
     const onResume = vi.fn();
-    const { stdin } = render(
+    const { stdin, lastFrame } = render(
       <SessionPicker theme={defaultTuiTheme} sessions={sessions} now={NOW} onResume={onResume} onCancel={() => {}} />
     );
     stdin.write(WHEEL_UP); // already at the top — stays on row 0
-    stdin.write(LEFT_CLICK);
-    await vi.waitFor(() => expect(onResume).toHaveBeenCalledWith("7b1e04aa90"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/❯.*yesterday/));
+    stdin.write(WHEEL_DOWN); // row 0 → row 1
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/❯.*3d ago/));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onResume).toHaveBeenCalledWith("0c52aa3315"));
   });
 
   it("does NOT type the raw mouse escape sequence into the type-to-filter buffer", async () => {
