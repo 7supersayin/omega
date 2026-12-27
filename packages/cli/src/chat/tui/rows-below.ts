@@ -31,6 +31,8 @@ export interface RowsSource {
   /** What runs now, counted once for each change (`jobsNow`). */
   readonly jobs: (now: number) => JobsNow;
   readonly isBoxEmpty: () => boolean;
+  /** True while Omega is still answering a turn, so a submitted message waits in the queue. */
+  readonly isBusy?: () => boolean;
   readonly clock?: () => number;
 }
 
@@ -61,7 +63,7 @@ export class RowsBelow {
   #onTop: readonly string[] = [];
   #begun: number | undefined;
   #words = "";
-  #waiting = new Map<string, number>();
+  #waiting = new Map<string, { readonly begun: number; readonly queued: boolean }>();
 
   constructor(source: RowsSource) {
     this.#source = source;
@@ -121,7 +123,7 @@ export class RowsBelow {
     if (text !== "" && this.#words === "") this.#begun = this.#now();
     if (text === "" && this.#words !== "" && this.#begun !== undefined) {
       this.#waiting.delete(this.#words);
-      this.#waiting.set(this.#words, this.#begun);
+      this.#waiting.set(this.#words, { begun: this.#begun, queued: this.#source.isBusy?.() === true });
       for (const oldest of this.#waiting.keys()) {
         if (this.#waiting.size <= REMEMBERED) break;
         this.#waiting.delete(oldest);
@@ -136,8 +138,11 @@ export class RowsBelow {
    */
   sent(text: string): boolean {
     const words = text.trim();
-    const begun = this.#waiting.get(words) ?? this.#now();
+    const kept = this.#waiting.get(words);
     this.#waiting.delete(words);
+    // A message that waited while the turn was still answering clears nothing from that turn.
+    if (kept?.queued === true) return false;
+    const begun = kept?.begun ?? this.#now();
     let hasGone = false;
     for (const { id, kind, endedAt } of this.#picture.jobs) {
       if (kind === "command" || endedAt === undefined || endedAt > begun) continue;

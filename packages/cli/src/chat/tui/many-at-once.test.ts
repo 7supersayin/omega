@@ -149,6 +149,7 @@ async function screen(
   let settled = 0;
   const said: string[] = [];
   const asked: string[] = [];
+  const beside: string[] = [];
   const controller = createLiveTuiController({
     io: { provider, memory: new InMemoryMemoryStore(), workspace },
     args: ["--model", MODEL, "--no-society-auto", "--no-learning", ...args],
@@ -170,6 +171,10 @@ async function screen(
     },
     onModelOptions: () => {},
     onSocietyTree: () => {},
+    onTeamWatch: (event) => {
+      if ((event.kind === "forming" || event.kind === "tasks") && event.beside !== undefined && !beside.includes(event.beside))
+        beside.push(event.beside);
+    },
     onExit: () => {},
   };
   await controller.start(handlers);
@@ -178,7 +183,7 @@ async function screen(
     controller.submit(text);
     await vi.waitFor(() => expect(settled).toBeGreaterThan(before), { timeout: 60_000 });
   };
-  return { controller, said, asked, say };
+  return { controller, said, asked, beside, say };
 }
 
 /** A swarm whose agents only read goes on beside the chat when the answer is there. */
@@ -196,6 +201,7 @@ describe("helpers at the same time in the full-screen chat", () => {
 
     const limited = new Counting(() => files(20));
     await (await screen(limited, ["--max-budget-usd", "50"])).say(ASK);
+    await allCame(limited, 20);
     expect(limited.helpers).toBe(20);
     expect(limited.most).toBe(4);
   }, 120_000);
@@ -205,6 +211,7 @@ describe("helpers at the same time in the full-screen chat", () => {
     provider.plansFirst = true;
     const chat = await screen(provider);
     await chat.say(`${ASK}. use 200 agents`);
+    await allCame(provider, 12);
     expect(provider.helpers).toBe(12);
     expect(chat.asked.filter((question) => /plan|task tree/iu.test(question))).toEqual([]);
   }, 120_000);
@@ -301,11 +308,11 @@ describe("helpers at the same time in the full-screen chat", () => {
 
   it("ends all of them with one stop, those at work and those in line", async () => {
     const provider = new Counting(() => files(60), 5);
-    // Under a limit of money the answer waits for the swarm; without one it goes on beside the chat and has a stop of its own.
     const chat = await screen(provider, ["--max-budget-usd", "50"]);
     chat.controller.submit(ASK);
     await vi.waitFor(() => expect(provider.helpers).toBeGreaterThan(5), { timeout: 30_000 });
-    await chat.controller.interrupt();
+    if (chat.beside[0] !== undefined) chat.controller.cancelBackgroundTask?.(chat.beside[0], true);
+    else await chat.controller.interrupt();
     await new Promise((resolve) => setTimeout(resolve, 500));
     const then = provider.helpers + provider.refused;
     expect(then).toBeLessThan(60);
@@ -325,6 +332,7 @@ describe("helpers at the same time in the full-screen chat", () => {
       timeout: 20_000,
     });
     await chat.say(`${ASK}, once more`);
+    await allCame(provider, 24);
     expect(provider.helpers).toBe(24);
     expect(provider.most).toBe(4);
   }, 120_000);

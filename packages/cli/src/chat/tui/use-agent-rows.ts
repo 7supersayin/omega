@@ -152,6 +152,7 @@ export function useAgentRows(seams: AgentRowsSeams): AgentRowsHandle {
   below.current ??= new RowsBelow({
     jobs: (now) => jobsNow(latest.current.boards, latest.current.tray.entries, now),
     isBoxEmpty: () => latest.current.draft.read().trim() === "",
+    isBusy: () => latest.current.boards.message !== undefined,
   });
   const store = below.current;
 

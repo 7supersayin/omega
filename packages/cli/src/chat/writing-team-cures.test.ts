@@ -118,7 +118,7 @@ it("lets an agent edit, move and delete the files it has made, at the level that
     ],
   });
   expect(
-    await call([writer("a", { scope: ["src/a.js", "src/tmp.js", "src/other.js", "src/main.js"] }), looks]),
+    await call([writer("a", { scope: ["src"] }), looks]),
   ).toMatchObject({ ok: true, files: { madeByAgents: 2 } });
   expect(results.join("\n")).not.toMatch(/No such file|not found/u);
   expect(files()).toEqual(["a.js", "main.js"]);
@@ -487,7 +487,7 @@ it("shows what has changed in a very long file, and takes no text that is too lo
   writeFileSync(at("src/long.js"), lines(40_000));
   writeFileSync(at("src/larger.js"), lines(90_000));
   const { call, cards, results } = chat({
-    steps: (part) =>
+    steps: (part, request) =>
       part === "long"
         ? [
             step("edit_file", {
@@ -496,10 +496,12 @@ it("shows what has changed in a very long file, and takes no text that is too lo
               newString: "a new line\n",
             }),
           ]
-        : [
-            step("file_write", { path: "src/larger.js", content: "\nthe end", mode: "append" }),
-            write("src/huge.js", "x".repeat(1_000_000)),
-          ],
+        : JSON.stringify(request.messages).includes("second and last try")
+          ? []
+          : [
+              step("file_write", { path: "src/larger.js", content: "\nthe end", mode: "append" }),
+              write("src/huge.js", "x".repeat(1_000_000)),
+            ],
   });
   const answer = await call([writer("long", { role: "fix" }), writer("larger", { role: "fix", scope: ["src/larger.js", "src/huge.js"] })]);
   expect(answer).toMatchObject({ files: { inTheFolder: 2 } });

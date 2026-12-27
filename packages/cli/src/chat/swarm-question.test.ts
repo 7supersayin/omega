@@ -356,13 +356,12 @@ describe("before many agents start", () => {
   });
 
   it("agents that a small card refused are not counted", async () => {
-    const { gate, cards } = chat("default", { asked: false, yes: false });
+    const { gate, cards, swarm } = chat("default", { asked: false, yes: false });
     await gate(teamOf(3), {} as never);
+    expect(swarm.begun).toBe(0);
+    expect(swarm.saidNo).toBe(true);
     await gate(teamOf(200), {} as never);
-    expect(cards.map(({ yes }) => yes?.title)).toEqual([
-      "let 3 agents work on this",
-      expect.stringMatching(/^start 200 agents for this/u),
-    ]);
+    expect(cards.map(({ yes }) => yes?.title)).toEqual(["let 3 agents work on this"]);
   });
 
   it("agents in the background count one by one", async () => {

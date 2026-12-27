@@ -94,11 +94,14 @@ for (const engine of ["ripgrep", "grep"] as const)
   describe.skipIf(engine === "ripgrep" && which("rg") === undefined)(
     `the search tool with ${engine}`,
     () => {
-      const sandboxAt = (root: string): LocalSandbox =>
-        new LocalSandbox({
+      const sandboxAt = (root: string): LocalSandbox => {
+        const bin = programs(...(engine === "ripgrep" ? ["rg"] : []));
+        return new LocalSandbox({
           ...chatSandboxPolicy(root),
-          env: { PATH: programs(...(engine === "ripgrep" ? ["rg"] : [])) },
+          extraWritablePaths: [bin],
+          env: { PATH: bin },
         });
+      };
 
       it("passes over the files that can hold secrets, at any depth, and finds all others", async () => {
         const sandbox = sandboxAt(folder([...PRIVATE, ...ORDINARY]));

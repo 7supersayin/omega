@@ -473,11 +473,12 @@ describe.skipIf(process.platform === "win32")("live activity in a real terminal"
     const session = await chatAtComposer();
     try {
       await session.submit("/background BGTASK collect the release notes");
-      const works = /^ *Agent +BGTASK collect works in the background · \d+s.* +\/team opens it *$/m;
+      const works = /^ *(?:◆ +)?BGTASK collect +working\b.*\d+s *$/m;
       await session.until(works, "the background row", 60_000);
-      // Said once: not below the input again.
+      // Said once below the box with the way to open it; no separate legacy task tray.
+      expect(await session.viewport()).toContain("Down: open one");
       expect(await session.viewport()).not.toMatch(/[◦✓] task\s/);
-      const done = /^ *Agent +BGTASK collect is done · \d+s +\/team shows it *$/m;
+      const done = /^ *BGTASK collect +done +Notes collected\. +\d+s *$/m;
       await session.until(done, "the background finish", 120_000);
       // Idle: the row stands still, and nothing repaints.
       await sleep(9_000);

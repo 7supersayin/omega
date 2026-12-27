@@ -70,22 +70,21 @@ function Chat({
   readonly seams: Seams;
 }) {
   const regionRef = useRef<DOMElement | null>(null);
+  const boxRef = useRef<DOMElement | null>(null);
   const liveRef = useRef<DOMElement | null>(null);
   const waysDown = useRef<WaysDown>({
     hasKeys: true,
-    escGoesDown: true,
     escStops: false,
     hasMouse: true,
-    findKey: undefined,
   });
   const chat = useFullscreenTranscript({
     enabled: true,
     messages: MESSAGES,
     columns,
     layoutKey: "",
-    fallbackViewportRows: rows - 6,
+    fallbackViewportRows: rows - 5,
     windowHeight: rows,
-    regionRef,
+    boxRef,
     liveRef,
     theme: defaultTuiTheme,
     isRead: false,
@@ -109,7 +108,6 @@ function Chat({
           theme={defaultTuiTheme}
           messages={chat.visible}
           gap={chat.gap}
-          below={chat.below}
           regionRef={regionRef}
           viewportRef={chat.viewportRef}
           contentRef={chat.contentRef}
@@ -118,7 +116,7 @@ function Chat({
           begins={omegaBegins(MESSAGES, () => true)}
         />
       )}
-      <Box height={5} flexShrink={0} flexDirection="column">
+      <Box ref={boxRef} height={5} flexShrink={0} flexDirection="column">
         {[1, 2, 3, 4, 5].map((at) => (
           <Text key={at}>under the chat</Text>
         ))}
@@ -185,9 +183,15 @@ async function open(columns: number, rows: number, current?: () => SideNow | und
     }
     return pictures.at(-1)!;
   };
-  await vi.waitFor(() => expect(pictures.at(-1)?.text.join("\n")).toContain("part = 5"), {
-    timeout: 10_000,
-  });
+  const room = current === undefined ? undefined : sideRoom(columns, rows);
+  await vi.waitFor(
+    () => {
+      const latest = pictures.at(-1);
+      expect(latest?.text.join("\n")).toContain("part = 5");
+      if (room !== undefined) expect(latest?.grounds[0]?.[room.from]).toBe(SURFACE);
+    },
+    { timeout: 10_000 },
+  );
   const first = await rest();
   // The very first pictures come before the chat is laid out and hooked to the terminal.
   pictures.splice(0, Infinity, first);
@@ -239,7 +243,7 @@ describe.each([
       expect(side.join("\n")).toContain(words);
     // The own message, the empty rows, the row about the lines below and the rows below the chat are among them.
     const all = here.map(({ text }) => text.map((row) => row.slice(0, from)).join("\n")).join("\n");
-    for (const words of ["Shift+Up: go to it", "lines below", "under the chat"])
+    for (const words of ["Shift+Up: go to it", "under the chat"])
       expect(all).toContain(words);
     expect(chat.pictures.length).toBeGreaterThan(10);
     for (const { text, grounds } of chat.pictures)
@@ -271,7 +275,7 @@ describe.each([
       chat.api.now!.scrollBy(20);
       const picture = await chat.rest();
       const bar = picture.text.flatMap((row, y) => (row[page + 1] === "\u2590" ? [y] : []));
-      expect(bar.length, picture.text.join("\n")).toBe(rows - 6);
+      expect(bar.length, picture.text.join("\n")).toBe(rows - 5);
       expect(picture.text.some((row) => row.replace("\u2590", "").includes("\u2590"))).toBe(false);
       const button = (kind: "press" | "drag" | "release", row: number): boolean =>
         chat.api.now!.clicked({ kind, button: "left", col: page + 2, row });
@@ -369,7 +373,7 @@ it.each([
     const [here, there] = [await chat.rest(), await alone.rest()];
     expect(here).toEqual(there);
     expect(here.text.filter((row) => row.endsWith("\u2590")).length).toBe(
-      columns < 200 ? rows - 6 : 0,
+      columns < 200 ? rows - 5 : 0,
     );
     expect(here.text.join("\n")).not.toContain("agents working");
   },

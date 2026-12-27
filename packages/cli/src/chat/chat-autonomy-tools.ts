@@ -558,4 +558,3 @@ export interface CreateChatAutonomyToolsOptions {
   /** Whether a rule of the company or the profile closes `delegate_to_society`: then a plan is the only way to several agents. */
   readonly isTeamClosed?: () => boolean;
 }
-import { modelElasticConcurrency } from "./task-tree-elastic/input.js";
