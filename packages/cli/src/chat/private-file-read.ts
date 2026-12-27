@@ -1476,6 +1476,7 @@ function lexFallbackLine(line: string): {
     }
     tokens.push({ text, quoted, singleQuoted, kind: "word" });
   }
+  if (i < n) unclosed = true;
   return { tokens, unclosed };
 }
 

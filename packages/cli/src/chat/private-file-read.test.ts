@@ -322,4 +322,13 @@ describe("wrappers, redirections, globs, braces, vars, git forms, extra readers,
     expect(await allowed.ask("file_read", { path: "config/.env.production" })).toBe(true);
     expect(allowed.cards).toHaveLength(1);
   });
+
+  it("fails closed when a fallback line exceeds the token or length cap before a private read", () => {
+    const manyTokens = `echo hi & ${"echo a; ".repeat(5_100)}cat config/.env.production`;
+    expect(privateFilesOfLine(folder(), manyTokens)).toEqual(["config/.env.production"]);
+    const overLength = `echo ${"a".repeat(100_050)} & cat .env.local`;
+    expect(privateFilesOfLine(folder(), overLength)).toEqual([".env.local"]);
+    const benignMany = `echo hi & ${"echo a; ".repeat(5_100)}echo done`;
+    expect(privateFilesOfLine(folder(), benignMany)).toEqual([]);
+  });
 });
