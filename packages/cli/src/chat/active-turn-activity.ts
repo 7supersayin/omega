@@ -125,11 +125,13 @@ export function queueActivityCounts(snapshot: ChatActiveTurnQueueSnapshot): {
 }
 import { localModelWait } from "../connect/local-model-wait.js";
 import { answerCheckWait } from "./answer-check-wait.js";
-import { unansweredRequest } from "./held-request.js"; import { ownWait } from "./own-wait.js";
+import { LONGEST_PAUSE_MS, modelSigns, unansweredRequest } from "./held-request.js"; import { ownWait } from "./own-wait.js";
 
 /** What the first word of the answer waits for, once that is long; the line itself says since when the turn runs. */
 function lateAnswerWords(now = Date.now()): string | undefined {
-  const wait = ownWait() ?? unansweredRequest();
+  const own = ownWait(), wait = own ?? unansweredRequest(), sign = modelSigns();
+  // This line has no row below it that could say when the last sign came.
+  if (own === undefined && sign?.thinks === true && now - (sign.lastAt ?? now) > LONGEST_PAUSE_MS) return `nothing more comes from ${sign.from ?? "the model"}`;
   return wait !== undefined && now - wait.since >= LATE_ANSWER_MS ? wait.text : undefined;
 }
 const LATE_ANSWER_MS = 5_000;

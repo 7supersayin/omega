@@ -239,7 +239,7 @@ describe("the chat with closed steps", () => {
     await begin();
     await step(shell("npm test"));
     await pause(2_300);
-    expect(frame()).toMatch(/Nothing has come back yet\. Esc stops, then Up and Enter ask again/u);
+    expect(frame()).toMatch(/Nothing since npm test\. Esc stops, \/continue goes on/u);
     const loaded = noteLocalModelWait("stub-model", "the server is loading the model");
     await pause(1_300);
     expect(frame()).toContain("The server is loading the model");

@@ -12,7 +12,7 @@ import { ChatScroll, RUNNING_ANSWER, type DrawnItem } from "./fullscreen-scroll.
 import { YOGA_EDGE_TOP } from "./live-region-cap.js";
 import { subscribeMotion, type MotionLevel } from "./motion.js";
 import type { MouseButtonEvent } from "./mouse.js";
-import { AIR_BELOW_OWN_FROM, APART_FROM_ROWS, drawNewer, drawOmegasName, drawOwnMessage, hasBarColumn, isNamed, LANDING_MS, LANDING_STEPS, lighter, OWN_MESSAGE_FROM_ROWS, ROWS_LOOKED_AT, rowsLeftOut, thumbOf, withBar, withOmegasName, type WaysDown } from "./scroll-rows.js";
+import { AIR_BELOW_OWN_FROM, APART_FROM_ROWS, drawNewer, drawOmegasName, drawOwnMessage, hasBarColumn, isNamed, LANDING_MS, LANDING_STEPS, lighter, OWN_MESSAGE_FROM_ROWS, thumbOf, withBar, withOmegasName, type WaysDown } from "./scroll-rows.js";
 import type { TuiTheme } from "./theme.js";
 import type { TuiMessage } from "./types.js";
 import { createKeyPainter } from "./key-painter.js";
@@ -224,15 +224,16 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     const { top, rows: height } = windowRows();
     return shown.current.below && height > 0 ? top + height : undefined;
   };
-  /** So many of the last rows of the window were left empty in the last picture, to keep that row apart from the chat. */
+  /** Whether the last row of the window was left empty in the last picture, to keep that row apart from the chat: 1 or 0, whatever stands there. */
   const leftOut = useRef(0);
   /** The rows of the last picture and what stands in them: nearly all of them stand there again. */
   const looked = useRef<Map<string, SeenRow>>(new Map());
   /**
    * The first rows of the chat below the own message: nothing of a surface without a word of it, above a card only whole things, and the name
-   * of Omega at the first words that one sees of its part.
+   * of Omega at the first words that one sees of its part. Further up (`isFurtherUp`) only the text moves: nothing is left out, and the name
+   * stands in one row for as long as what Omega said goes by below it.
    */
-  const dressTop = (lines: string[], painted: readonly string[], from: number): void => {
+  const dressTop = (lines: string[], painted: readonly string[], from: number, isFurtherUp: boolean): void => {
     const covered = coveredRows();
     // An own message whose words are all to be seen has lost only its upper edge: it stays, or nothing would say what the text belongs to.
     const isOwn = covered === 0 && searched.current[scroll.order(scroll.pointAt(0)?.id ?? "")]?.role === "user";
@@ -256,7 +257,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
       return firstOwn < 0 || at <= firstOwn || searched.current[at]?.role === "user" || isNamed(painted[row]!, width) ? undefined : at;
     };
     const hangs = namesHang(width);
-    let first = firstWholeRow(seen, covered, isWhole);
+    let first = isFurtherUp ? covered : firstWholeRow(seen, covered, isWhole);
     let words = wordsFrom(first);
     let at = unnamed(words);
     /** Where the thing with these words begins, and the rows of the name above it: before a surface an empty one, too. */
@@ -284,6 +285,14 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     lines.fill("", from + covered, from + first);
     if (at === undefined) return;
     const isDone = !waysDown.current.escStops || at < lastOwn;
+    if (isFurtherUp) {
+      // The end of a message of the person can still stand in that row: it is not Omega's.
+      if (searched.current[scroll.order(scroll.pointAt(covered)?.id ?? "")]?.role === "user") return;
+      if (hangs) lines[from + covered] = withOmegasName(lines[from + covered]!, width, colours, isDone);
+      // The empty row below the own message has it, so it hides no text. Where that row is not there, the own message alone says whose turn it is.
+      else if (covered > 1) lines[from + covered - 1] = drawOmegasName(width, colours, isDone, !beginsPart(words));
+      return;
+    }
     if (hangs) {
       lines[from + words] = withOmegasName(lines[from + words]!, width, colours, isDone);
       return;
@@ -321,14 +330,15 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
       lines[from] = ownRow.current.row;
       if (hasAirBelowOwn(message)) lines[from + 1] = "";
     }
-    if (isCutAbove.current && !isHeard) dressTop(lines, painted, from);
+    // A button that is held at the newest line keeps the chat there: that is not further up, and the name stays where it is.
+    if (isCutAbove.current && !isHeard) dressTop(lines, painted, from, newerAt !== undefined && !scroll.isHeldByHand);
     const here = landing.current === undefined ? undefined : scroll.ownMessageHere();
     if (here !== undefined) {
       const { top } = windowRows();
       for (let row = top; row < Math.min(top + here.rows, lines.length); row += 1) lines[row] = lighter(lines[row]!, colours, landing.current!.left / LANDING_STEPS);
     }
     if (newerAt !== undefined) {
-      if (!scroll.isHeldByHand && high >= APART_FROM_ROWS) leftOut.current = rowsLeftOut(lines.slice(Math.max(0, newerAt - ROWS_LOOKED_AT), newerAt));
+      if (!scroll.isHeldByHand && high >= APART_FROM_ROWS) leftOut.current = 1;
       lines.fill("", newerAt - leftOut.current, newerAt);
       const newer = scroll.newer();
       const place = isHeard || !hasBarColumn(width) ? undefined : scroll.placeInAll();
@@ -509,9 +519,9 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     wheelBy: (rows) => { wheel.add(rows); },
     page: (direction) => {
       wheel.forget();
-      // The own message, the empty row below it and the name of Omega; and the empty row above the newer lines.
+      // The own message and the empty row below it, at the newest line also the rows that the name of Omega took; and the empty row above the newer lines.
       const hasRoom = scroll.rows >= APART_FROM_ROWS;
-      const above = isRead || scroll.rows < OWN_MESSAGE_FROM_ROWS ? 0 : 1 + (hasRoom && pictureRows.current >= AIR_BELOW_OWN_FROM ? 1 : 0) + (hasRoom && !namesHang(columns) ? 1 : 0);
+      const above = isRead || scroll.rows < OWN_MESSAGE_FROM_ROWS ? 0 : Math.max(coveredRows(), 1 + (hasRoom && pictureRows.current >= AIR_BELOW_OWN_FROM ? 1 : 0));
       scroll.page(direction, above + (scroll.rows > APART_FROM_ROWS ? 1 : 0));
       drawSoon();
     },

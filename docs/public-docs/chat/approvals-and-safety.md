@@ -123,7 +123,7 @@ The mode and `--dangerously-allow-all-tools` set the session's baseline. `/appro
 
 <details><summary>Source</summary>
 
-The modes and their descriptions: `packages/cli/src/chat/operator-state.ts:28-105`; the ⇧⇥ cycle leaves out `full-access`, `packages/cli/src/chat/operator-state.ts:61-63` and `packages/cli/src/chat/tui/App.tsx:4444-4456`. Command usage lines are the chat's registry (`/commands --all --json`, [Slash commands](slash-commands.md)). Confinement variables: `packages/cli/src/chat/sandbox-policy.ts:88-153`. Browser autonomy: `packages/cli/src/chat/browser-approval-posture.ts:84-114`. `--max-turns` is read by `resolveChatMaxTurns`, `packages/cli/src/chat/omega-runtime.ts:491-510`. `--preaction-deny` builds a default-deny authorizer that trusts only tools whose read-only claim counts: `packages/cli/src/chat/omega-runtime.ts:512-524`.
+The modes and their descriptions: `packages/cli/src/chat/operator-state.ts:28-105`; the ⇧⇥ cycle leaves out `full-access`, `packages/cli/src/chat/operator-state.ts:61-63` and `packages/cli/src/chat/tui/App.tsx:4450-4462`. Command usage lines are the chat's registry (`/commands --all --json`, [Slash commands](slash-commands.md)). Confinement variables: `packages/cli/src/chat/sandbox-policy.ts:88-153`. Browser autonomy: `packages/cli/src/chat/browser-approval-posture.ts:84-114`. `--max-turns` is read by `resolveChatMaxTurns`, `packages/cli/src/chat/omega-runtime.ts:491-510`. `--preaction-deny` builds a default-deny authorizer that trusts only tools whose read-only claim counts: `packages/cli/src/chat/omega-runtime.ts:512-524`.
 
 </details>
 

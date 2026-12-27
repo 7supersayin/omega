@@ -6,7 +6,7 @@ import { parseAutoModelArgument } from "../auto-model-selector.js";
 import { offlineSlashRefusal } from "./backend-bridge.js";
 import { NO_SESSION_STORE, registerTuiExitEpilogue, registerTuiLastWords, SAVE_DID_NOT_FINISH, waitingCommandsNotRun, type TuiExitSave } from "./exit-epilogue.js"; import { lastWords } from "./last-words.js"; import { guardScreen, setTerminalGuard, TERMINAL_RESTORE, terminalGuard } from "./terminal-guard.js"; import { hasNoRecord } from "../session-saves.js";
 import { Box, Text, useApp, useInput, useStdin, useStdout, wrapsRows, type DOMElement, type Key } from "ink";
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { detectReusableLoginEntries, reusableLoginPaths, type ReusableLoginEntry, type ReusableLoginVendor } from "../reusable-login.js";
 import { ASKS_WHAT_TO_DO, Branding, cardFitsBeside, CardGap, chatsAtStart, FIRST_ON_PAGE, HOW_TO_LEAVE, NOTICE_ROWS_BELOW, noticeStandsBeside, StartGap, WRITE_WHILE_IT_WORKS } from "./components/Branding.js"; import { MARKED } from "./components/choice-hint.js";
 import { isClaudeCodeRoute } from "../claude-code-chat-only.js";
@@ -812,7 +812,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       : memoryNotifySettingsStore();
   }
   const { exit } = useApp();
-  const { stdout, write: writeAroundFrame, holdFrames, whenAnswered, forgetPrinted } = useStdout();
+  const { stdout, write: writeAroundFrame, holdFrames, whenAnswered, forgetPrinted, paintPending } = useStdout();
   // Resize-aware width: seed from the launch width, then track the terminal's `resize` events so the live chat
   // area (composer, status bar, overlays, streaming region) reflows when the window changes — Ink doesn't re-read
   // `stdout.columns` for us on resize. A fixed `columns` prop (tests) wins and skips the subscription.
@@ -1283,6 +1283,11 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // Running-process / task manager (Phase U).
   const [processPanelOpen, setProcessPanelOpen] = useState(false); const [bottomPage, setBottomPage] = useBottomList(); const cameFrom = useRef<string | undefined>(undefined);
   const isBottomListOpen = bottomPage !== undefined;
+  // An answer that came in one piece is drawn at once, as the first words of one that is still being written (StreamingAssistant).
+  const lastAnswer = state.messages.slice(-8).reverse().find(({ id }) => id.startsWith("a-final-"))?.id;
+  useLayoutEffect(() => {
+    if (lastAnswer !== undefined) queueMicrotask(() => paintPending());
+  }, [lastAnswer, paintPending]);
   // Read when the list opens, and not with each row that moves in it: a voice of unknown cost is offered there while it is on.
   const silentVoice = useMemo(() => isBottomListOpen && speechOutput.enabled && speechOutput.configured ? speechOutput.silentUnderLimit?.() : undefined, [isBottomListOpen, speechOutput]);
   const [processes, setProcesses] = useState<readonly RunningProcess[]>([]);
@@ -3335,7 +3340,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     },
     onMouse: (event) => {
       wheelMayBeKeys.current = false;
-      if (!chatHasMouse) { return false; }
+      // Reports that were on their way when the last view that wanted them closed, or a question came: they are no text for anybody.
+      if (!chatHasMouse) { return !mouseOverlayActiveRef.current; }
       const mouse = parseMouseEvent(event);
       if (mouse?.kind === "wheel-up" || mouse?.kind === "wheel-down") fsTranscript.selection.wheel();
       if (mouse?.kind === "wheel-up") {
@@ -7464,7 +7470,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         frames={spinnerFrames}
         motion={motionLevel}
         columns={cols}
-        buildActivity={(input) => liveActivity.handle.source({ ...input, verbose, aboutModel: tally.aboutModel(input.room), waitingFor: localModelWait(state.status.model) ?? answerCheckWait(), answerWait: ownWait() ?? unansweredRequest(), toolWait: oldestToolWait() })}
+        buildActivity={(input) => liveActivity.handle.source({ ...input, verbose, aboutModel: tally.aboutModel(input.room), awaitsFirstWord: tally.awaitsFirstWord(), waitingFor: localModelWait(state.status.model) ?? answerCheckWait(), answerWait: ownWait() ?? unansweredRequest(), toolWait: oldestToolWait() })}
       />
       </Box>
 

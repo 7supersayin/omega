@@ -513,6 +513,37 @@ async function openChat(stdout: ScreenStdout, stdin: QuietStdin): Promise<TuiEve
   return handlers!;
 }
 describe("full-screen chat", () => {
+  it.each(["word by word", "in one piece"])("draws the first words of an answer that comes %s without the rest that follows a dear frame", async (how) => {
+    const stdout = new ScreenStdout(90, 30);
+    const handlers = await openChat(stdout, new QuietStdin());
+    handlers.onStatus({ busy: true, statusLabel: "working" });
+    const { write } = stdout;
+    stdout.write = (chunk: string): boolean => {
+      const end = performance.now() + (/Note\dstands/u.test(chunk) ? 60 : 0); // a rest of 180 ms follows
+      while (performance.now() < end);
+      return write(chunk);
+    };
+    const shown = async (word: string): Promise<number> => {
+      const from = performance.now();
+      while (!stdout.written.includes(word)) {
+        if (performance.now() - from > 3_000) throw new Error(`${word} was never drawn`);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+      }
+      return performance.now() - from;
+    };
+    const waits: number[] = [];
+    for (let answer = 1; answer <= 5; answer += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      handlers.onMessage({ id: `note-${answer}`, role: "system", text: `Note${answer}stands.` });
+      await shown(`Note${answer}stands`);
+      if (how === "word by word") for (const piece of ["Re", `ply${answer}begins`, " he"]) handlers.onStreamDelta(piece);
+      else handlers.onMessage({ id: `a-final-${answer}`, role: "assistant", text: `Reply${answer}begins.` });
+      waits.push(await shown(`Reply${answer}begins`));
+      if (how === "word by word") handlers.onStreamEnd();
+    }
+    expect(waits.sort((a, b) => a - b)[2]).toBeLessThan(110);
+  });
+
   it("hands the terminal to the shell on Ctrl-Z and takes it back on fg", async () => {
     const [columns, rows] = [90, 30];
     const [stdout, stdin] = [new ScreenStdout(columns, rows), new QuietStdin()];

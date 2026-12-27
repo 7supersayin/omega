@@ -39,7 +39,8 @@ import { memberRoom } from "./team-draw.js";
 import { quoted } from "../plain-tool-card.js";
 import { listOf, nameNow, noteThought, triesBefore, tryWords, type Done } from "./run-reached.js";
 import { commandAtStart, whyFailed } from "./run-tested.js";
-import type { ModelSigns } from "../held-request.js";
+import { LONGEST_PAUSE_MS, type ModelSigns } from "../held-request.js";
+import { ownStepWords, PLANNING } from "./own-step-words.js";
 import { stepName, stepPhrase } from "./step-names.js";
 import { hasOwnTime } from "./elapsed-words.js";
 import {
@@ -129,6 +130,10 @@ const SILENT_COMMAND_MS = 20_000;
 /** The columns of `  12m 05s` in the line of `/verbose`. */
 const TIME_BESIDE = 9;
 const CHECKING = "Checking the answer";
+/** Without a sign for this long the row says that this is usual, and from a minute on only the fact. */
+const LONG_SILENCE_MS = 30_000;
+/** A step of Omega's own that runs this long is named. */
+const OWN_STEP_COUNTS_MS = 1_000;
 /** A command that failed this often without a success in between. */
 const STUCK_AFTER = 3;
 /** With less room than this for what happens now, the time goes. */
@@ -147,6 +152,8 @@ export interface RunBlock {
   readonly rows: () => readonly BlockRow[];
   /** What the model does, for a line that has a time of its own; undefined while a step runs or nobody knows what came of the request. */
   readonly aboutModel: (room?: number) => string | undefined;
+  /** The model has taken up the request and nothing of its answer has come: a silence is usual then. */
+  readonly awaitsFirstWord: () => boolean;
   /** The answer that is being written is drawn above the rows. */
   readonly showsText: () => boolean;
   /** New work: nothing of the old rows is held on to. */
@@ -577,22 +584,45 @@ export function createRunBlock(
     const trouble = teamTrouble();
     if (trouble !== undefined) return trouble;
     const silent = silentFor();
-    if (silent !== undefined && run.phase === "working") {
-      const isFirst = s.written.chars === 0 && thought === undefined;
-      if (s.window.down?.askAgain === true)
-        return oneOf(["Nothing has come back yet. Down: ask again, or take another model", "Nothing yet. Down: ask again, or another model"]);
-      const what = isFirst ? "Nothing has come back yet" : `Nothing has come for ${silent}`;
-      return oneOf([`${what}. Esc stops, then Up and Enter ask again`, `${what}. Esc stops`]);
-    }
+    if (silent !== undefined && run.phase === "working" && !awaitsFirstWord()) return silenceWords(run, silent);
+    if (ownStepNow() === PLANNING) return "Omega splits it into parts first";
     if (s.running.size > 0 || s.written.chars > 0 || s.call !== undefined) return "";
-    if (model()?.thinks === true && (thought?.text ?? "") !== "") return thought!.text;
-    // Slow and dead must not look the same: this one is there.
     const sign = signs();
+    const ago = now() - (sign?.lastAt ?? now());
+    const isLong = hasBegun() && ago >= LONGEST_PAUSE_MS && !s.window.calm;
+    if (model()?.thinks === true && (thought?.text ?? "") !== "") return isLong ? `No sign for ${longTime(ago)}` : thought!.text;
+    // Slow and dead must not look the same: when the last sign came is a fact, what it means is not.
     if (sign?.lastAt === undefined || s.window.calm || now() - sign.askedAt < SIGNS_AFTER_MS) return "";
-    const ago = now() - sign.lastAt;
-    // Then the row itself says that nothing comes.
-    if (ago >= QUIET_MS) return "";
-    return ago < 1_500 ? "The service is there: it sends signs of life" : `The service is there: last sign of life ${longTime(ago)} ago`;
+    const last = `Last sign ${ago < 1_500 ? "just now" : `${longTime(ago)} ago`}`;
+    const what = sign.thinks ? "Its thoughts are not shown" : "No words yet";
+    if (isLong) return oneOf([`${what}. No sign for ${longTime(ago)}`, `No sign for ${longTime(ago)}`]);
+    if (hasBegun() && ago >= LONG_SILENCE_MS)
+      return sign.thinks
+        ? oneOf([`${what}, and long ones can take minutes. ${last}`, `Long thoughts can take minutes. ${last}`, last])
+        : oneOf([`${what}, that can take minutes. ${last}`, `That can take minutes. ${last}`, last]);
+    // Else the live row itself says that nothing comes.
+    return !hasBegun() && ago >= QUIET_MS ? "" : oneOf([`${what}. ${last}`, last]);
+  };
+
+  /** Nobody answers, or the answer has stopped: what is safe, and which key helps. A key that has another job now is not named. */
+  const silenceWords = (run: Run, silent: string): string => {
+    const hasEsc = s.window.escIsTaken !== true;
+    if (s.window.down?.askAgain === true)
+      return oneOf(["Nothing has come back yet. Down: ask again, or take another model", "Nothing yet. Down: ask again, or another model"]);
+    if (s.written.chars > 0) return hasEsc ? "What is written stays when you press Esc" : "";
+    const last = run.steps === 0 ? undefined : run.lastStep;
+    const hasCome = thought !== undefined || s.call !== undefined;
+    const what = hasCome
+      ? `Nothing has come for ${silent}`
+      : signs()?.lastAt !== undefined
+        ? "Nothing more has come"
+        : last === undefined
+          ? "Nothing has come back yet"
+          : `Nothing since ${resultName(last)}`;
+    if (!hasEsc) return what;
+    return last === undefined
+      ? oneOf([`${what}. Esc stops, then Up and Enter ask again`, `${what}. Esc stops`])
+      : oneOf([`${what}. Esc stops, /continue goes on`, "The steps so far stay. Esc stops, /continue goes on", "Esc stops, /continue goes on"]);
   };
 
   /**
@@ -639,6 +669,12 @@ export function createRunBlock(
     return `Writing ${fit(what, Math.max(4, room))}${much}`;
   };
 
+  /** What Omega does itself, once that takes longer than a moment. */
+  const ownStepNow = (): string | undefined => {
+    const step = [...s.running.values()].find(({ own, row }) => own && now() - row.at >= OWN_STEP_COUNTS_MS);
+    return step === undefined ? undefined : ownStepWords(step.row.tool ?? "");
+  };
+
   /** Why a free web search waits for its turn, when nothing but searches runs. */
   const searchWaitWords = (running: readonly RunningStep[], end: string): string | undefined => {
     const from = freeSearchWaitsSince();
@@ -653,6 +689,7 @@ export function createRunBlock(
     const running = [...s.running.values()].filter((step) => !step.own);
     const [step] = running;
     const call = callBeingWritten();
+    const own = ownStepNow();
     const next =
       s.facts.team !== undefined && agentsWork()
         ? { key: "team", draw: () => teamHeadline() ?? "Working with agents" }
@@ -664,6 +701,8 @@ export function createRunBlock(
             }
           : call !== undefined
             ? { key: `call ${call.id}`, draw: () => callWords(call, end) }
+            : own !== undefined
+              ? { key: `own ${own}`, draw: () => own }
             : { key: "model", draw: () => modelWords(run, width() - cells(end), width() - cells(stop)) };
     const isShort = step === undefined || now() - step.row.at < STEP_COUNTS_MS;
     const holds = live?.seq !== undefined && live.key !== next.key && isShort && next.key !== "team" && now() - live.shownAt < LIVE_MS;
@@ -685,7 +724,15 @@ export function createRunBlock(
   };
   /** Only the model is awaited, and nothing comes. A command may be quiet. */
   const isQuiet = (): boolean =>
-    s.running.size === 0 && !isChecked() && !agentsWork() && signs() !== undefined && quietMs() >= QUIET_MS;
+    s.running.size === 0 &&
+    !isChecked() &&
+    !agentsWork() &&
+    signs() !== undefined &&
+    quietMs() >= (awaitsFirstWord() ? LONGEST_PAUSE_MS : QUIET_MS);
+  /** The service has taken up the request, or says that its model thinks. Then many send nothing for a long time, and nothing is wrong. */
+  const hasBegun = (): boolean => signs()?.begun === true || signs()?.thinks === true;
+  /** It has begun, and nothing of the answer has come. Once a text or a call is written, a silence is a silence. */
+  const awaitsFirstWord = (): boolean => hasBegun() && s.written.chars === 0 && s.call === undefined;
   /** What the model does while no step runs. "Thinking" is said only when thoughts come: else nobody has answered yet, and who that is. A short form takes the place of words that would be cut; words with a time of their own have `whole`, for the other time goes. */
   const modelWords = (run: Run, room: number, whole: number): string => {
     const activity = model();
@@ -726,19 +773,28 @@ export function createRunBlock(
     const quiet = quietMs();
     // Omega has asked again by itself: a time that begins anew must have a reason.
     const again = sign?.tries === undefined ? "" : `, try ${sign.tries}`;
-    if (sign !== undefined && quiet >= QUIET_MS && !s.window.calm) {
-      const no = `No ${run.steps === 0 && sign.lastAt === undefined ? "answer" : "sign"}`;
+    // That it thinks comes before that it is quiet: a service says the first, and nobody knows what the second means.
+    if (activity?.thinks === true || sign?.thinks === true) return oneOf([`${capital(named())} is thinking${again}`, `Thinking${again}`], room);
+    if (sign !== undefined && quiet >= QUIET_MS && !hasBegun() && !s.window.calm) {
+      const no = `No ${sign.lastAt === undefined ? "answer" : "sign"}`;
       const long = `for ${longTime(quiet)}${again}`;
       return oneOf([`${no} from ${named()} ${long}, still waiting`, `${no} ${long}, still waiting`, `${no} ${long}`], whole);
     }
-    if (activity?.thinks === true || sign?.thinks === true) return "Thinking";
     // What Omega does itself before it asks, or that the model has begun to think and sends nothing more. That nobody has answered yet says the row below.
     if (activity?.answerWait !== undefined && !activity.answerWait.text.endsWith(NOT_ANSWERED)) return capital(activity.answerWait.text);
     // What the person allowed is about to begin.
     if (s.repliedAt > 0 && now() - s.repliedAt < GOES_ON_MS) return "Going on";
+    // Only signs of life: it has arrived, and nobody knows more.
+    if (sign?.lastAt !== undefined && !hasBegun()) {
+      const who = capital(sign.from ?? "the service");
+      const last = run.steps === 0 ? undefined : run.lastStep;
+      return last === undefined
+        ? oneOf([`${who} has your message${again}`, `The service has your message${again}`], room)
+        : oneOf([...(last.kind === "run" ? [`${who} has the result of ${nameOf(last)}${again}`] : []), `${who} has the last result${again}`, `The service has the last result${again}`], room);
+    }
     // The service has begun to answer, and the first word has not come.
     if (sign?.lastAt !== undefined)
-      return oneOf([capital(named()), "The model"].map((who) => `${who} works on ${run.steps === 0 ? "your message" : "the next step"}`), room);
+      return oneOf([capital(named()), "The model", "It"].map((who) => `${who} works on ${run.steps === 0 ? "your message" : "the next step"}${again}`), room);
     if (again !== "") return oneOf([`Asking ${named()} again${again}`, `Asking again${again}`], room);
     return oneOf([...(run.steps === 0 ? [] : [`Asking ${named()} what comes next`]), `Asking ${named()}`, "Asking the model"], room);
   };
@@ -754,12 +810,18 @@ export function createRunBlock(
     if (!isAsked && s.written.chars === 0 && !(run.steps === 0 && now() - run.startedAt < LIVE_FROM_MS)) return undefined;
     noteThinking();
     const call = callBeingWritten();
-    return call === undefined ? modelWords(run, room - TIME_BESIDE, room) : callWords(call, "");
+    if (call !== undefined) return callWords(call, "");
+    const words = modelWords(run, room - TIME_BESIDE, room);
+    // This line has no row below it that could say so.
+    return isQuiet() && awaitsFirstWord() && !s.window.calm
+      ? oneOf([`${words}, no sign for ${longTime(quietMs())}`, `Thinking, no sign for ${longTime(quietMs())}`], room - TIME_BESIDE)
+      : words;
   };
 
   return {
     rows,
     aboutModel,
+    awaitsFirstWord,
     showsText,
     thoughtEnds,
     forget: () => {
@@ -895,6 +957,11 @@ function runningWords(running: readonly RunningStep[], room: number): string {
         ).join(" "),
       );
   return fit(words, room - cells(more)) + more;
+}
+
+/** A command has a name of its own; "since cart.js" would say nothing. */
+function resultName(step: DoneStep): string {
+  return step.kind === "run" ? nameOf(step) : "the last step";
 }
 
 function nameOf(step: RunningStep | DoneStep): string {

@@ -17,7 +17,7 @@ const saved = vi.hoisted(() => {
 });
 
 import { Terminal } from "@xterm/headless";
-import { Box, render, Text, type DOMElement } from "ink";
+import { Box, render, Text, useStdout, type DOMElement } from "ink";
 import { cloneElement, useRef } from "react";
 import { FullscreenTranscript } from "./components/FullscreenTranscript.js";
 import type { WaysDown } from "./scroll-rows.js";
@@ -35,6 +35,23 @@ afterAll(() => {
     else process.env[key] = value;
 });
 
+/** What was written to the screens and what of it a screen has not read yet, and how the newest chat paints a picture that waits. */
+const drawing: { writes: number; unread: number; paint?: () => void } = { writes: 0, unread: 0 };
+/**
+ * Until the picture stands. A picture can wait for its turn, long where this machine is slow: so what waits is painted now, until nothing
+ * more comes. A fixed time looks at a picture that is still to come when many tests run at once.
+ */
+async function settled(): Promise<void> {
+  for (let still = 0; still < 3; ) {
+    const before = drawing.writes;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    drawing.paint?.();
+    do await new Promise((resolve) => setImmediate(resolve));
+    while (drawing.unread > 0);
+    still = drawing.writes === before ? still + 1 : 0;
+  }
+}
+
 class Screen extends EventEmitter {
   readonly isTTY = true;
   constructor(
@@ -45,7 +62,9 @@ class Screen extends EventEmitter {
     super();
   }
   write = (chunk: string): boolean => {
-    this.terminal.write(chunk);
+    drawing.writes += 1;
+    drawing.unread += 1;
+    this.terminal.write(chunk, () => (drawing.unread -= 1));
     return true;
   };
 }
@@ -80,6 +99,8 @@ function Chat({
   readonly api: { now?: Transcript; drawn?: number };
 }) {
   api.drawn = (api.drawn ?? 0) + 1;
+  const { paintPending } = useStdout();
+  drawing.paint = paintPending;
   const regionRef = useRef<DOMElement | null>(null);
   const liveRef = useRef<DOMElement | null>(null);
   const waysDown = useRef<WaysDown>({
@@ -181,7 +202,7 @@ async function open(
     );
   };
   await vi.waitFor(() => expect(seen().join("")).not.toBe(""));
-  await new Promise((resolve) => setTimeout(resolve, 60));
+  await settled();
   /** The last column of these rows: the scroll bar, and its colour. */
   const bar = (): readonly string[] =>
     Array.from({ length: seen().length }, (_, at) => {
@@ -248,7 +269,7 @@ describe("the upper edge of the chat", () => {
         expect(isThere, `${rows}, ${points}:\n${all}`).toBe(points <= (rows === 24 ? 15 : 14));
       }
     expect(saw).toEqual(new Set(["there", "cut"]));
-  }, 30_000);
+  }, 120_000);
 
   it("a table right below the name is where the answer begins, too", async () => {
     const table = `| What | Saves |\n| --- | --- |\n${Array.from({ length: 30 }, (_, at) => `| part ${at + 1} | ${at} ms |`).join("\n")}`;
@@ -275,7 +296,7 @@ describe("the upper edge of the chat", () => {
       expect(all.includes("begins further up"), all).toBe(!isWhole);
     }
     expect(starts).toEqual(new Set(["true", "false"]));
-  }, 30_000);
+  }, 120_000);
 
   it("a chat that fits has none of it, and what Omega said before the person wrote has no name", async () => {
     const { seen } = await open(
@@ -303,7 +324,7 @@ describe("the upper edge of the chat", () => {
         `${card}:\n${seen().join("\n")}`,
       ).toHaveLength(1);
     }
-  }, 30_000);
+  }, 120_000);
 
   it("above a card no block of code has lost its first line to the name of Omega", async () => {
     const lines = Array.from({ length: 5 }, (_, at) => `const line${at + 1} = ${at + 1};`).join(
@@ -353,7 +374,7 @@ describe("the upper edge of the chat", () => {
     const starts = new Set<boolean>();
     for (let step = 0; step < 5; step += 1) {
       api.now!.scrollBy(1);
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      await settled();
       starts.add(
         /^ {3}The paragraph/u.test(
           seen()
@@ -363,7 +384,7 @@ describe("the upper edge of the chat", () => {
       );
     }
     expect(starts, "read by hand a paragraph goes out row by row").toEqual(new Set([true, false]));
-  }, 30_000);
+  }, 120_000);
 });
 
 describe("the scroll bar at the right edge", () => {
@@ -379,7 +400,7 @@ describe("the scroll bar at the right edge", () => {
         said(`a${at}`, "assistant", PARAGRAPHS(at === 5 ? 30 : 4, `part ${at} paragraph`)),
       ]).flat();
       const { seen, bar, api } = await open(messages, columns, rows);
-      const rest = async (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 60));
+      const rest = settled;
       expect(bar().filter((cell) => cell !== "")).toEqual([]);
       const { dim, raised } = rolesOf(defaultTuiTheme);
       const thumb = (): number => bar().indexOf(dim);
@@ -401,7 +422,7 @@ describe("the scroll bar at the right edge", () => {
       await rest();
       expect(bar().filter((cell) => cell !== "")).toEqual([]);
     },
-    30_000,
+    120_000,
   );
 });
 
@@ -411,7 +432,7 @@ describe("a place that was found", () => {
       "\n",
     );
     const messages = [said("u1", "user", "explain it"), said("a1", "assistant", points)];
-    const rest = async (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 80));
+    const rest = settled;
     for (const columns of [120, 60]) {
       const { seen, api } = await open(messages, columns, 40, { busy: true });
       const first = Number(/point (\d+):/u.exec(seen().join("\n"))![1]);
@@ -434,11 +455,10 @@ describe("a place that was found", () => {
       expect(api.now!.find.snapshot().result).toBe("none");
       api.now!.find.close();
     }
-  }, 30_000);
+  }, 120_000);
 });
 
 describe("a turn of the wheel", () => {
-  const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 60));
   const long = Array.from({ length: 12 }, (_, at) => [
     said(`u${at}`, "user", `question ${at}`),
     said(`a${at}`, "assistant", PARAGRAPHS(6, `part of answer ${at}`)),
@@ -477,5 +497,5 @@ describe("a turn of the wheel", () => {
     await settled();
     expect(api.now!.atEnd()).toBe(true);
     expect(seen()).toEqual(end);
-  }, 30_000);
+  }, 120_000);
 });

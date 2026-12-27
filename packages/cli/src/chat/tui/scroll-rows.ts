@@ -19,7 +19,6 @@ import {
   surfaceWidth,
 } from "./page.js";
 import { rolesOf, tuiColourDepth, type TuiTheme } from "./theme.js";
-import { rowsLeftOutBelow, seenRow } from "./above-card.js";
 
 /** The key that goes to the own message, as its row names it. */
 export const OWN_MESSAGE_KEY = "Shift+Up";
@@ -45,7 +44,6 @@ const BEFORE_SURFACE = 2;
 
 const RESET = "\u001B[0m";
 const BOLD = "\u001B[1m";
-const FAINT = "\u001B[2m";
 
 /** The colours that a palette of sixteen has for words (readable-palette.ts). */
 const NAMED: Readonly<Record<string, number>> = {
@@ -113,15 +111,6 @@ function band(
     write(blank(columns - edge - surfaceWidth(columns)), ""),
   ].join("");
 }
-
-/**
- * The last of these painted rows of the chat that stay empty above the second one: always one, and with it a surface that only begins there
- * with its title. So the person's next block never stands there without its words.
- */
-export const rowsLeftOut = (above: readonly string[]): number =>
-  rowsLeftOutBelow(above.map(seenRow));
-/** So many of the last rows of the chat are looked at for it. */
-export const ROWS_LOOKED_AT = 5;
 
 const KEYS = /(\bclick\b|Shift\+Up|Ctrl\+F|\bEsc\b|\bEnd\b)/u;
 /** The keys in a hint stand out from its other words. */
@@ -300,12 +289,12 @@ const BAR = "\u2590";
 /**
  * A painted row with its part of the scroll bar in the last column, where no words stand. The terminal is told the column, so the bar is
  * straight also beside a sign that it draws wider or narrower than was counted. Where no surface can be drawn only the thumb stands there,
- * and faint: in the terminal's own colour it would be the brightest thing in the window.
+ * in the terminal's own colour: the faint attribute makes of it whatever the terminal likes.
  */
 export function withBar(row: string, columns: number, theme: TuiTheme, isThumb: boolean): string {
   const { raised, dim } = rolesOf(theme);
   const track = inColour(raised, false);
-  const colour = isThumb ? ((track && inColour(dim, false)) ?? FAINT) : track;
+  const colour = isThumb ? ((track && inColour(dim, false)) ?? "") : track;
   return colour === undefined ? row : `${row}${RESET}\u001B[${columns}G${colour}${BAR}${RESET}`;
 }
 

@@ -106,6 +106,8 @@ export interface RunTally {
   readonly showsText: () => boolean;
   /** What the model does now, for the line that `/verbose` has in place of the running rows. */
   readonly aboutModel: (room?: number) => string | undefined;
+  /** It has begun, and nothing of its answer has come: that line does not call the silence a fault then. */
+  readonly awaitsFirstWord: () => boolean;
   /** That text is finished: a second look judges it, and nothing is added to it. */
   readonly isWhole: () => boolean;
   /** So far this text is the refused answer that stands right above it. */
@@ -1017,6 +1019,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     getSnapshot: () => view,
     showsText: block.showsText,
     aboutModel: block.aboutModel,
+    awaitsFirstWord: block.awaitsFirstWord,
     isWhole: () => s.written.checkedSince !== undefined,
     isRepeat: (text) =>
       text.trim() !== "" && refusedOnScreen?.trim().startsWith(text.trim()) === true,

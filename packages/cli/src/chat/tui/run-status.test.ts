@@ -559,7 +559,7 @@ describe("the running rows", () => {
         }) as ReturnType<NonNullable<RunTallyOptions["model"]>>,
     });
     start(tally);
-    expect(doing(tally)).toBe("● Thinking · Esc stops");
+    expect(doing(tally)).toBe("● The model is thinking · Esc stops");
     expect(below(tally)).toBe("Two ways to send it later");
     vi.advanceTimersByTime(8_000);
     run(tally, read("a.ts"));
@@ -663,7 +663,7 @@ describe("the running rows", () => {
     expect(doing(tally)).toBe("● Asking Opus 5.6 · Esc stops");
     model = { ...model, thinks: true };
     vi.advanceTimersByTime(2_000);
-    expect(doing(tally)).toBe("● Thinking · Esc stops");
+    expect(doing(tally)).toBe("● Opus 5.6 is thinking · Esc stops");
     model = { tone: "working", phase: "checking the answer", elapsed: "1s", hint: "", waitingFor: "checking the answer" };
     vi.advanceTimersByTime(4_000);
     expect(doing(tally)).toMatch(/^● Checking the answer · \ds · Esc stops$/u);
@@ -893,7 +893,7 @@ describe("the running rows", () => {
     };
     vi.advanceTimersByTime(1_000);
     expect(doing(tally)).toMatch(/^● Asking the model what comes next(?: · \ds)? · Esc stops$/u);
-    expect(below(tally)).toBe("Nothing has come back yet. Esc stops, then Up and Enter ask again");
+    expect(below(tally)).toBe("Nothing since the last step. Esc stops, /continue goes on");
     // Down is named only where its first rows really do that.
     const window = { columns: 100, rows: 40, calm: false, key: true };
     tally.fitTo({ ...window, down: { askAgain: true } });
@@ -1404,7 +1404,7 @@ describe("a long call while the model writes it", () => {
     expect(doing(tally)).toMatch(/^● Writing index\.html, 35,600 characters · \d+m \d\ds/u);
     vi.advanceTimersByTime(30_000);
     expect(doing(tally)).toMatch(/^● Writing index\.html, 35,600 characters · /u);
-    expect(below(tally)).toMatch(/^Nothing has come (?:back yet|for 3\ds)\. Esc stops, then Up/u);
+    expect(below(tally)).toMatch(/^Nothing has come for 3\ds\. Esc stops, \/continue goes on$/u);
     // The file is complete and the step begins.
     tally.step({ id: "w", name: "file_write", state: "running", detail: "index.html" });
     expect(doing(tally)).toMatch(/^● Changing index\.html · /u);

@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Box, Text, useStdout } from "ink";
 import type { TuiThinking, TuiTool, TuiToolCard, WithTheme } from "../types.js";
 import { MarkdownParts } from "./MarkdownParts.js";
@@ -165,7 +165,7 @@ export const StreamingAssistant = memo(function StreamingAssistant({ theme, stre
   const thinking = useMemo(() => (givenThinking === undefined ? undefined : { ...givenThinking, text: withoutMark(givenThinking.text) }), [givenThinking]);
   const tools = useMemo(() => unmarkedTools(givenTools), [givenTools]);
   const settledRun = useMemo(() => (givenRun === undefined ? undefined : unmarkedTools(givenRun)), [givenRun]);
-  const { stdout } = useStdout();
+  const { stdout, paintPending } = useStdout();
   const cadenceOn = revealCadenceMs !== undefined && revealCadenceMs > 0;
   // ST1a — paced reveal: `committedLength` trails `streamingText`, advanced one whole line per tick so the
   // markdown body isn't re-parsed+repainted on every delta. The clamp on render (revealed-slice below) keeps
@@ -219,6 +219,11 @@ export const StreamingAssistant = memo(function StreamingAssistant({ theme, stre
   const open = useMemo(() => fullRows(partial, bodyWidth, bodyWidth, isFirstLine), [partial, bodyWidth, isFirstLine]);
   const answer = open === "" ? written.text : written.text === "" ? open : `${written.text}${written.text.endsWith("\n") ? "" : "\n"}${open}`;
   const hasAnswer = answer.trim() !== "";
+  // A person waits for the first words: they do not wait for the pace of the frames. Behind this commit and those that it asks for,
+  // because the full screen puts the new row into its window with a second one.
+  useLayoutEffect(() => {
+    if (hasAnswer) queueMicrotask(() => paintPending());
+  }, [hasAnswer, paintPending]);
   // ST1c — before the first words stand there, a subtle shimmer marks where the body will be; not beside the App's own live row.
   const awaitingFirstToken = !hasAnswer && !activityLine;
   // Looked up while it is written, so that no name changes its colour at the end. Each name is looked up once (answer-files.ts).

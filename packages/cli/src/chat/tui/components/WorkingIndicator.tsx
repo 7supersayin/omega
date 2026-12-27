@@ -82,7 +82,7 @@ export const WorkingIndicator = memo(function WorkingIndicator({ theme, label = 
     ? "!"
     : view.tone === "retry" && /^(?:retrying|reconnecting|trying again)/u.test(view.phase)
       ? "↻"
-      : motion === "off"
+      : motion === "off" || view.rests === true
         ? STILL_ACTIVITY_GLYPH
         : cels[clock.frame % cels.length] ?? "";
   return (

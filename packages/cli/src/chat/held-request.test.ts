@@ -69,13 +69,14 @@ describe("a request that its provider holds", () => {
   it("counts a try from when it goes out, also one that Omega sends again after a silence", async () => {
     const { after } = asking();
     const began = Date.now();
+    const none = { thinks: false, begun: false, from: "the model" };
     await after(60_000);
-    expect(modelSigns()).toEqual({ askedAt: began, thinks: false });
+    expect(modelSigns()).toEqual({ ...none, askedAt: began });
     noteFailedTry("server error", 5_000);
     await after(2_000);
-    expect(modelSigns()).toEqual({ askedAt: began + 62_000, thinks: false, tries: 2 });
+    expect(modelSigns()).toEqual({ ...none, askedAt: began + 62_000, tries: 2 });
     await after(4_000);
-    expect(modelSigns()).toEqual({ askedAt: began + 65_000, thinks: false, tries: 2 });
+    expect(modelSigns()).toEqual({ ...none, askedAt: began + 65_000, tries: 2 });
     await after(0, { kind: "model.stream.retracted", metadata: { code: "MODEL_STREAM_STALLED", status: "Model stream stalled; retrying" } });
     expect(modelSigns()).toMatchObject({ askedAt: began + 66_000, tries: 3 });
   });
@@ -109,7 +110,7 @@ describe("a request that its provider holds", () => {
       const began = Date.now();
       const thinking = { text: "thinking", since: began, kind: "held" };
       const { after, stop } = asking();
-      expect(await after(2_000, raw({ type: "response.created" }))).toEqual(silent(began));
+      expect(await after(2_000, raw({ type: "response.created" }))).toEqual(held(began));
       expect(await after(1_000, begins)).toEqual(thinking);
       expect(await after(50_000)).toEqual(thinking);
       expect(
@@ -125,14 +126,48 @@ describe("a request that its provider holds", () => {
     raw: { type: "content_block_start", index: 0, content_block: { type: "thinking" } },
   };
 
-  it("a thought after which nothing comes for a minute is a silence, counted from the last sign", async () => {
+  it("tells what a service opens from the signs of life of its queue, and forgets it when a try fails", async () => {
+    const raw = (event: object) => ({ kind: "model.stream.raw", raw: event });
+    for (const [event, begun] of [
+      [{ type: "ping" }, false],
+      [{ type: "response.created", response: { status: "queued" } }, false],
+      [{ choices: [{ delta: { content: "" } }] }, false],
+      [{ choices: [null, { delta: null }, {}] }, false],
+      [{ response: null }, false],
+      [{ type: "message_start" }, true],
+      [{ type: "response.in_progress", response: { status: "in_progress" } }, true],
+    ] as const) {
+      const { after, stop } = asking();
+      await after(1_000, raw(event));
+      expect(modelSigns(), JSON.stringify(event)).toMatchObject({ begun, thinks: false });
+      noteFailedTry("server error", 500);
+      expect(modelSigns()?.begun).toBe(false);
+      await stop();
+    }
+  });
+
+  it("knows the thoughts of Chat Completions by either name", async () => {
+    for (const name of ["reasoning_content", "reasoning"]) {
+      const { after, stop } = asking();
+      const thought = (text: string) => ({ kind: "model.stream.raw", raw: { choices: [{ delta: { [name]: text } }] } });
+      await after(1_000, thought(""));
+      expect(modelSigns()?.thinks).toBe(false);
+      await after(1_000, thought("Let me see"));
+      expect(modelSigns()?.thinks).toBe(true);
+      await after(1_000, { kind: "model.stream.delta", content: "Yes" });
+      expect(modelSigns()?.thinks).toBe(false);
+      await stop();
+    }
+  });
+
+  it("a thought stays a thought, however long nothing comes: the time of the last sign is told beside it", async () => {
     const began = Date.now();
     const { after } = asking();
     expect(await after(3_000, THINKS)).toMatchObject({ text: "thinking", kind: "held" });
     expect(await after(50_000, EMPTY)).toMatchObject({ text: "thinking", kind: "held" });
     expect(await after(60_000)).toMatchObject({ text: "thinking", kind: "held" });
-    const dead = { text: "nothing more comes from the model", since: began + 53_000, kind: "silent" };
-    expect(await after(1_000)).toEqual(dead);
+    expect(await after(1_000)).toEqual({ text: "thinking", since: began, kind: "held" });
+    expect(modelSigns()?.lastAt).toBe(began + 53_000);
     expect(await after(1_000, EMPTY)).toMatchObject({ text: "thinking", kind: "held" });
   });
 
