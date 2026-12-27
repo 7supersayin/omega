@@ -9,7 +9,7 @@ import { Markdown } from "./Markdown.js";
 import { MessageMedia } from "./Picture.js";
 import { extractToolImagePaths, extractUserImagePaths } from "../inline-media.js";
 import { osc8Link, looksLikeDiff, summarizeDiff, diffFileStateLabel, prepareToolDiff, type DiffSummary, type DiffAnnotatedLine, type DiffFileState, type DiffFileSummary } from "../markdown-format.js";
-import { DiffLines } from "./DiffView.js"; import { CARD_SIDES, changedFiles, comparedInWords, diffRows, isWholeFile, plainRows, stateColor, type DiffRow } from "../diff-rows.js"; import { BETWEEN_PLACES, ChangedLine, Counts } from "./ChangedLine.js"; import { plural } from "../step-words.js";
+import { DiffLines } from "./DiffView.js"; import { CARD_SIDES, changedFiles, comparedInWords, diffRows, isWholeFile, plainRows, stateColor, type DiffRow } from "../diff-rows.js"; import { BETWEEN_PLACES, ChangedLine, Counts } from "./ChangedLine.js"; import { changedWords, type Span } from "./changed-words.js"; import { plural } from "../step-words.js";
 import { drawsNothing, oldFailure, screenFailure, screenToolDetail, screenToolLine, screenToolName, screenToolOutcome, type ScreenToolLine } from "../plain-screen.js";
 import { isLongRun } from "../long-run.js";
 import { deriveTuiToolState, isRefusedLookup } from "../tool-result-status.js"; import { cardState } from "../step-words.js";
@@ -110,7 +110,7 @@ function diffKindColor(theme: WithTheme["theme"], kind: DiffAnnotatedLine["kind"
  * kind color. Hunk rows span the gutter (a quiet location separator); content rows show their numbers. This
  * is the Codex-style body — no `--- a/`, `+++ b/`, `index …` noise (dropped by `prepareToolDiff`).
  */
-function ToolDiffRow({ theme, row, gutterWidth, width, file, state }: WithTheme & { readonly row: DiffAnnotatedLine; readonly gutterWidth: number; readonly width: number; readonly file: string | undefined; readonly state: DiffFileState | undefined }) {
+function ToolDiffRow({ theme, row, gutterWidth, width, file, state, changed }: WithTheme & { readonly row: DiffAnnotatedLine; readonly gutterWidth: number; readonly width: number; readonly file: string | undefined; readonly state: DiffFileState | undefined; readonly changed?: Span | undefined }) {
   // S5 — a multi-file boundary: a compact `── path` separator (bold muted), no line-number gutter.
   if (row.kind === "file") {
     return (
@@ -128,6 +128,7 @@ function ToolDiffRow({ theme, row, gutterWidth, width, file, state }: WithTheme 
         text={row.kind === "hunk" ? BETWEEN_PLACES : row.text.replaceAll("\t", "  ")}
         width={width}
         isWholeFile={isWholeFile(state)}
+        changed={changed}
         file={file}
       />
     </Box>
@@ -341,48 +342,69 @@ function RunRow({ theme, message, columns, isFirst, isLow }: WithTheme & { reado
 /** What `/diff` found, whole: each file with its counts over its lines. */
 function WholeDiff({ theme, diff, label, columns, isFirst }: WithTheme & { readonly diff: string; readonly label: string; readonly columns: number; /** The name of Omega stands above it, or beside its first row. */ readonly isFirst: boolean }) {
   const files = changedFiles(diff);
+  const find = fileFinder();
   const width = Math.max(20, columns);
   return (
     <Box flexDirection="column" marginTop={isFirst ? 0 : 1}>
       <Text bold wrap="truncate-end" color={textOnCard(theme)}>{`Changed${comparedInWords(label)}: ${plural(files.length, "file")}`}</Text>
-      {files.map((file, index) => (
-        <Box key={index} flexDirection="column" marginTop={1}>
-          <Text wrap="truncate-end">
-            <Text color={theme.accent} bold>{file.oldPath === undefined ? file.path : `${file.oldPath} → ${file.path}`}</Text>
-            {"  "}
-            <Counts theme={theme} {...file} />
-            {file.state === "edited" ? null : <Text color={stateColor(theme, file.state)}>{`  ${diffFileStateLabel(file.state).verb.toLowerCase()}`}</Text>}
-          </Text>
-          <DiffLines theme={theme} rows={plainRows(diffRows([file], width))} width={width} indent={0} />
-        </Box>
-      ))}
+      {files.map((file, index) => {
+        const labelText = file.oldPath === undefined ? file.path : `${file.oldPath} → ${file.path}`;
+        const href = find?.(file.path)?.href;
+        return (
+          <Box key={index} flexDirection="column" marginTop={1}>
+            <Text wrap="truncate-end">
+              <Text color={theme.accent} bold underline={href !== undefined && !rolesOf(theme).hasColour}>
+                {href !== undefined ? osc8Link(labelText, href) : labelText}
+              </Text>
+              {"  "}
+              <Counts theme={theme} {...file} />
+              {file.state === "edited" ? null : <Text color={stateColor(theme, file.state)}>{`  ${diffFileStateLabel(file.state).verb.toLowerCase()}`}</Text>}
+            </Text>
+            <DiffLines theme={theme} rows={plainRows(diffRows([file], width))} width={width} indent={0} file={file.path} />
+          </Box>
+        );
+      })}
     </Box>
   );
 }
 
-/** Per-file diff summary (ST10/ST11): each file's STATE + path (+ rename arrow) + line counts, plus a
- * total line for multi-file diffs — the headline diff affordance mined from Codex/Hermes. */
+/** Per-file diff summary (ST10/ST11): each file's STATE + clickable path (+ rename arrow) + non-zero line counts. */
 function DiffSummaryHeader({ theme, summary }: WithTheme & { readonly summary: DiffSummary }) {
   if (summary.files.length === 0) {
     return null;
   }
+  const find = fileFinder();
+  const hasTotals = summary.totalAdded > 0 || summary.totalRemoved > 0;
   return (
     <Box flexDirection="column" paddingLeft={OUTPUT_INDENT}>
       {summary.files.length > 1 ? (
         <Box>
           <Text color={theme.muted} bold>{`${summary.files.length} files changed`}</Text>
-          <Text color={theme.success}>{`  +${summary.totalAdded}`}</Text>
-          <Text color={theme.danger}>{` −${summary.totalRemoved}`}</Text>
+          {hasTotals ? (
+            <>
+              <Text>{"  "}</Text>
+              <Counts theme={theme} added={summary.totalAdded} removed={summary.totalRemoved} />
+            </>
+          ) : null}
         </Box>
       ) : null}
       {summary.files.map((f, i) => {
         const { glyph, verb } = diffFileStateLabel(f.state);
+        const label = f.oldPath !== undefined ? `${f.oldPath} → ${f.path}` : f.path;
+        const href = find?.(f.path)?.href;
+        const hasCounts = f.added > 0 || f.removed > 0;
         return (
           <Box key={i}>
             <Text color={stateColor(theme, f.state)} bold>{`${glyph} ${verb} `}</Text>
-            <Text color={theme.text}>{f.oldPath !== undefined ? `${f.oldPath} → ${f.path}` : f.path}</Text>
-            <Text color={theme.success}>{`  +${f.added}`}</Text>
-            <Text color={theme.danger}>{` −${f.removed}`}</Text>
+            <Text color={href !== undefined ? theme.accent : theme.text} underline={href !== undefined && !rolesOf(theme).hasColour}>
+              {href !== undefined ? osc8Link(label, href) : label}
+            </Text>
+            {hasCounts ? (
+              <>
+                <Text>{"  "}</Text>
+                <Counts theme={theme} added={f.added} removed={f.removed} />
+              </>
+            ) : null}
           </Box>
         );
       })}
@@ -655,10 +677,13 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
           ) : diff !== undefined && diffSummary !== undefined ? (
             <>
               <DiffSummaryHeader theme={theme} summary={diffSummary} />
-              {diff.rows.map((row, j) =>
-                row.kind === "hunk" && (j === 0 || diff.rows[j - 1]!.kind === "file") ? null
-                  : <ToolDiffRow key={j} theme={theme} row={row} gutterWidth={diff.gutterWidth} width={diffWidth} {...fileOfRow(diff.rows.slice(0, j), diffSummary.files)} />
-              )}
+              {(() => {
+                const spans = changedWords(diff.rows.map((row) => row.text));
+                return diff.rows.map((row, j) =>
+                  row.kind === "hunk" && (j === 0 || diff.rows[j - 1]!.kind === "file") ? null
+                    : <ToolDiffRow key={j} theme={theme} row={row} gutterWidth={diff.gutterWidth} width={diffWidth} changed={spans[j]} {...fileOfRow(diff.rows.slice(0, j), diffSummary.files)} />
+                );
+              })()}
               {message.tool.diffTruncated === true ? (
                 <Box paddingLeft={OUTPUT_INDENT}>
                   <Text color={theme.dim}>

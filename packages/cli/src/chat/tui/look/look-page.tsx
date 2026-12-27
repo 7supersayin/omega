@@ -170,6 +170,9 @@ export interface LookPageProps extends WithTheme {
   readonly noScreen?: NoScreen | undefined;
   readonly fileChoices: (file: FileOfChat) => readonly FileChoice[];
   readonly showLines: (file: FileOfChat, lines: FileLines, back: OpenPage) => void;
+  readonly canUndoFile?: ((filePath: string) => "undo" | "redo" | undefined) | undefined;
+  readonly undoFile?: ((filePath: string) => void) | undefined;
+  readonly redoFile?: ((filePath: string) => void) | undefined;
   readonly onText: (text: string) => void;
   readonly status?: Pick<TuiStatus, "statusLabel"> | undefined;
   /** What Omega does now, in the words of the rows that stand above the message box. */
@@ -259,6 +262,9 @@ function OpenFile({
   noScreen,
   fileChoices,
   showLines,
+  canUndoFile,
+  undoFile,
+  redoFile,
   onText,
   tally,
   hasFailed,
@@ -274,7 +280,18 @@ function OpenFile({
   };
   const choicesAt = (line: number | undefined): readonly FileChoice[] => {
     const here: FileAtLine = line === undefined ? file : { ...file, line };
-    return fileChoices(here).map((one) => ({ ...one, run: close(one.run) }));
+    const base = fileChoices(here).map((one) => ({ ...one, run: close(one.run) }));
+    const undoState = canUndoFile?.(file.path);
+    const undoAction: FileChoice | undefined =
+      undoState === "undo" && undoFile !== undefined
+        ? { text: "Undo changes in this file", run: close(() => undoFile(file.path)) }
+        : undoState === "redo" && redoFile !== undefined
+          ? { text: "Bring this file back", run: close(() => redoFile(file.path)) }
+          : undefined;
+    if (undoAction === undefined) return base;
+    const first = base.filter((c) => c.isFirst === true);
+    const rest = base.filter((c) => c.isFirst !== true);
+    return [...first, undoAction, ...rest];
   };
   // The card of a file says these, too.
   const why = [

@@ -8165,6 +8165,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           files={() => chatFiles(state.messages, tally.files, tally.steps.output)}
           showLines={(file, lines, back) => setDiffShown({ diff: lines.diff, label: file.name, ofChat: lines, back })}
           fileChoices={(file) => fileChoices(file, { env: env ?? process.env, copy: deliverCopy, opensAsItIs, editor: preferencesRef.current?.editor, inThisWindow: runTerminalEditor, askThenOpen: (one) => clicks.openLater(one), say: sayNote })}
+          {...(controller.canUndoFile !== undefined ? { canUndoFile: (filePath: string) => controller.canUndoFile!(filePath) } : {})}
+          {...(controller.undoFile !== undefined ? { undoFile: (filePath: string) => { const res = controller.undoFile!(filePath, false); dispatch({ type: "system", text: res.note }); } } : {})}
+          {...(controller.redoFile !== undefined ? { redoFile: (filePath: string) => { const res = controller.redoFile!(filePath); dispatch({ type: "system", text: res.note }); } } : {})}
           noScreen={noScreen} toOpen={toOpen}
         />
       ) : processPanelOpen ? (
@@ -8639,6 +8642,25 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           onClose={() => { setDiffShown(undefined); if (diffShown.back !== undefined) setBottomPage(diffShown.back); }}
           onText={(text, isPaste) => { setDiffShown(undefined); takeForMessage(text, isPaste); }}
           onCopy={(text) => copiedWords(deliverCopy(text))}
+          {...(workspaceRoot !== undefined ? { onOpenFile: (filePath: string) => clicks.openFile({ path: path.resolve(workspaceRoot, filePath) }) } : {})}
+          {...(workspaceRoot !== undefined ? {
+            onPreviewFile: (filePath: string) => {
+              setDiffShown(undefined);
+              const list = chatFiles(state.messages, tally.files, tally.steps.output);
+              const abs = path.resolve(workspaceRoot, filePath);
+              const found = list.files.find((f) => f.path === abs || f.name === filePath) ?? {
+                name: filePath,
+                path: abs,
+                word: "changed",
+                showsItself: false,
+                isToEdit: true,
+              };
+              setBottomPage(pageFor(found, list));
+            },
+          } : {})}
+          {...(controller.canUndoFile !== undefined ? { canUndoFile: (filePath: string) => controller.canUndoFile!(filePath) } : {})}
+          {...(controller.undoFile !== undefined ? { onUndoFile: (filePath: string) => controller.undoFile!(filePath, false) } : {})}
+          {...(controller.redoFile !== undefined ? { onRedoFile: (filePath: string) => controller.redoFile!(filePath) } : {})}
         />
       ) : quickHelpOpen && helpAsList ? (
         <HelpList
@@ -9047,6 +9069,7 @@ import { VIM_KEYS } from "./vim-mode.js";
 import { StepsView, stepsRequest, type StepsRequest } from "./components/StepsView.js";
 import { useOverTheChat } from "./use-over-the-chat.js"; import { questionAbove, useQuestionUnderList } from "./use-question-under-list.js"; import { oneLine } from "./step-words.js"; import { YouRow } from "./components/surface/YouBlock.js";
 import { DiffView } from "./components/DiffView.js";
+import { pageFor } from "./look/look-page.js";
 import { ChatPictures } from "./components/Picture.js";
 import { useChatPictures } from "./inline-media.js";
 import { changesInWords, fitsWindow } from "./diff-rows.js";

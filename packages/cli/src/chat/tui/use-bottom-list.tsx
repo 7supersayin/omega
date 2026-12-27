@@ -100,6 +100,10 @@ export interface BottomListSeams extends WithTheme {
   readonly toOpen?: FileOfChat | undefined;
   /** All changed lines of a file, over the chat. `back`: the page that comes back after them. */
   readonly showLines: (file: FileOfChat, lines: FileLines, back: Page) => void;
+  /** Per-file undo/redo availability & actions for files Omega changed (FILES.md 5.2 #2). */
+  readonly canUndoFile?: ((filePath: string) => "undo" | "redo" | undefined) | undefined;
+  readonly undoFile?: ((filePath: string) => void) | undefined;
+  readonly redoFile?: ((filePath: string) => void) | undefined;
 }
 
 export interface BottomListHandle {
@@ -353,6 +357,11 @@ export function BottomLists({
         lines={shown}
         choices={[
           ...does.filter(({ isFirst }) => isFirst),
+          ...(seams.canUndoFile?.(file.path) === "undo" && seams.undoFile !== undefined
+            ? [{ id: "undo-file", text: "Undo changes in this file", onChoose: close(() => seams.undoFile!(file.path)) }]
+            : seams.canUndoFile?.(file.path) === "redo" && seams.redoFile !== undefined
+              ? [{ id: "redo-file", text: "Bring this file back", onChoose: close(() => seams.redoFile!(file.path)) }]
+              : []),
           ...(lines === undefined || isWhole
             ? []
             : [

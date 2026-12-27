@@ -14,8 +14,10 @@ import {
   type ChangedFile,
   type DiffRow,
 } from "../diff-rows.js";
+import { fileFinder } from "../answer-files.js";
 import { useLiveState } from "../live-state.js";
-import { diffFileStateLabel } from "../markdown-format.js";
+import { diffFileStateLabel, osc8Link } from "../markdown-format.js";
+import { rolesOf } from "../theme.js";
 import { parseMouseEvent, WHEEL_LINE_STEP } from "../mouse.js";
 import { usePickerInput } from "../picker-input.js";
 import { cells, count, countsInWords, plural } from "../step-words.js";
@@ -50,6 +52,14 @@ export interface DiffViewProps extends WithTheme {
   /** Text is the begin of a message and goes there; the caller closes the page. */
   readonly onText?: ((text: string, isPaste: boolean) => void) | undefined;
   readonly onCopy: (text: string) => string;
+  /** Open the highlighted file in the user's editor or default program. */
+  readonly onOpenFile?: ((filePath: string) => void) | undefined;
+  /** Inspect the full file inside Omega (FileLook) without leaving the chat. */
+  readonly onPreviewFile?: ((filePath: string) => void) | undefined;
+  /** Whether a file can be selectively undone or brought back right from this view. */
+  readonly canUndoFile?: ((filePath: string) => "undo" | "redo" | undefined) | undefined;
+  readonly onUndoFile?: ((filePath: string) => { readonly ok: boolean; readonly note: string }) | undefined;
+  readonly onRedoFile?: ((filePath: string) => { readonly ok: boolean; readonly note: string }) | undefined;
 }
 
 export function DiffView({
@@ -62,10 +72,29 @@ export function DiffView({
   onClose,
   onText,
   onCopy,
+  onOpenFile,
+  onPreviewFile,
+  canUndoFile,
+  onUndoFile,
+  onRedoFile,
 }: DiffViewProps) {
   const { stdout } = useStdout();
-  const files = useMemo(() => changedFiles(diff), [diff]);
-  const isOne = files.length === 1;
+  const allFiles = useMemo(() => changedFiles(diff), [diff]);
+  const [filter, setFilter] = useState<string | undefined>(undefined);
+  const filterRef = useRef(filter);
+  filterRef.current = filter;
+  const [collapsed, setCollapsed] = useState(false);
+  const [pendingUndo, setPendingUndo] = useState<{ readonly path: string; readonly mode: "undo" | "redo" } | undefined>(undefined);
+  const pendingUndoRef = useRef(pendingUndo);
+  pendingUndoRef.current = pendingUndo;
+  const [, setUndoTick] = useState(0);
+  const files = useMemo(() => {
+    if (filter === undefined || filter.trim() === "") return allFiles;
+    const needle = filter.trim().toLowerCase();
+    const matched = allFiles.filter((one) => nameOf(one).toLowerCase().includes(needle));
+    return matched.length > 0 ? matched : allFiles;
+  }, [allFiles, filter]);
+  const isOne = allFiles.length === 1;
   const [at, setAt, liveAt] = useLiveState(0);
   /** The first row that is shown of the open file. */
   const [from, setFrom, liveFrom] = useLiveState<number | undefined>(isOne ? 0 : undefined);
@@ -87,11 +116,14 @@ export function DiffView({
 
   const width = insideFrame(columns);
   const room = Math.max(4, rows - OWN_ROWS - listCardRows(theme, rows));
-  const listRows = Math.min(files.length, Math.max(2, Math.floor(room / (room < 24 ? 3 : 2)), room - sizes.lines));
+  const listRows = collapsed
+    ? Math.min(files.length, room + 1)
+    : Math.min(files.length, Math.max(2, Math.floor(room / (room < 24 ? 3 : 2)), room - sizes.lines));
   /** As many as the longest file needs: the frame keeps its height while the mark moves, and has no empty half. */
-  const peekRows = Math.min(sizes.lines, room - listRows);
+  const peekRows = collapsed ? 0 : Math.min(sizes.lines, room - listRows);
   const openRows = room + 1;
-  const file = files[at]!;
+  const safeAt = Math.min(at, Math.max(0, files.length - 1));
+  const file = files[safeAt]!;
   const isOpen = from !== undefined;
   const all = useMemo(() => {
     if (!isOpen) return [];
@@ -155,8 +187,74 @@ export function DiffView({
       else scroll(start + by);
       return;
     }
+    const activeFilter = filterRef.current;
+    if (activeFilter !== undefined && start === undefined) {
+      if (key.escape) {
+        setFilter(undefined);
+        setAt(0);
+        return;
+      }
+      if (key.backspace || key.delete) {
+        setFilter(activeFilter.length > 0 ? activeFilter.slice(0, -1) : undefined);
+        setAt(0);
+        return;
+      }
+      if (!key.ctrl && !key.meta && !key.return && !key.upArrow && !key.downArrow && ch.length > 0 && !/[\u0000-\u001f\u007f]/u.test(ch)) {
+        setFilter(activeFilter + ch);
+        setAt(0);
+        return;
+      }
+    }
+    const armedUndo = pendingUndoRef.current;
+    if (armedUndo !== undefined) {
+      if (key.escape) {
+        setPendingUndo(undefined);
+        return;
+      }
+      if (key.return) {
+        setPendingUndo(undefined);
+        const res =
+          armedUndo.mode === "redo"
+            ? onRedoFile?.(armedUndo.path)
+            : onUndoFile?.(armedUndo.path);
+        if (res !== undefined) {
+          setUndoTick((n) => n + 1);
+          setSaid(res.note);
+        }
+        return;
+      }
+      setPendingUndo(undefined);
+    }
+    const currentFile = files[Math.min(liveAt(), Math.max(0, files.length - 1))]!;
+    if (ch === "/" && !key.ctrl && start === undefined && allFiles.length > 1) {
+      setFilter("");
+      return;
+    }
+    if (ch === "t" && !key.ctrl && start === undefined && allFiles.length > 1) {
+      setCollapsed((was) => !was);
+      return;
+    }
+    if (ch === "o" && !key.ctrl && onOpenFile !== undefined) {
+      onOpenFile(currentFile.path);
+      return;
+    }
+    if (ch === "v" && !key.ctrl && onPreviewFile !== undefined) {
+      onPreviewFile(currentFile.path);
+      return "closed";
+    }
+    if (ch === "u" && !key.ctrl && (onUndoFile !== undefined || onRedoFile !== undefined)) {
+      const undoState = canUndoFile?.(currentFile.path);
+      if (undoState === "redo" && onRedoFile !== undefined) {
+        setPendingUndo({ path: currentFile.path, mode: "redo" });
+        return;
+      }
+      if (onUndoFile !== undefined) {
+        setPendingUndo({ path: currentFile.path, mode: "undo" });
+        return;
+      }
+    }
     if (ch === "c" && !key.ctrl) {
-      setSaid(onCopy(files[liveAt()]!.text));
+      setSaid(onCopy(currentFile.text));
       return;
     }
     const closes = key.escape || (key.return && start !== undefined);
@@ -166,7 +264,10 @@ export function DiffView({
     }
     if (closes) setFrom(undefined);
     else if (key.return) setFrom(0);
-  }, { onText, letters: "jkbgGc" });
+  }, {
+    onText: filter !== undefined ? undefined : onText,
+    letters: `jkbgGct/${onOpenFile !== undefined ? "o" : ""}${onPreviewFile !== undefined ? "v" : ""}${onUndoFile !== undefined || onRedoFile !== undefined ? "u" : ""}`,
+  });
 
   const framed = (title: string, note: Wording, lines: ReactNode, keys: readonly string[]) => (
     <ListFrame
@@ -190,21 +291,57 @@ export function DiffView({
       cutName(file, Math.max(8, width - cells(`  ${countsOf(file)}${place}`))),
       [...countsWords(file), ...(place === "" ? [] : [{ text: place }])],
       <DiffLines theme={theme} rows={all.slice(from, until)} width={width} indent={0} file={file.path} />,
-      said !== undefined || until === all.length
-        ? [said ?? "Esc back"]
-        : [`Down shows ${plural(all.length - until, "more row")} · Esc back`, "Esc back"],
+      pendingUndo !== undefined
+        ? [
+            `${pendingUndo.mode === "redo" ? "Bring back" : "Undo changes in"} ${nameOnScreen(pendingUndo.path)}? Enter confirms · Esc cancels`,
+            "Enter confirms · Esc cancels",
+          ]
+        : said !== undefined || until === all.length
+          ? [said ?? "Esc back"]
+          : [`Down shows ${plural(all.length - until, "more row")} · Esc back`, "Esc back"],
     );
   }
-  const top = topOf(at);
-  const isWhole = peek.length <= peekRows && file.text.length <= PEEK_CHARS;
+  const top = topOf(safeAt);
+  const isWhole = !collapsed && peek.length <= peekRows && file.text.length <= PEEK_CHARS;
   const shown = files.slice(top, top + listRows);
-  const nameWidth = Math.min(sizes.name, Math.max(8, width - 6 - sizes.counts - sizes.state));
+  const roles = rolesOf(theme);
+  const find = fileFinder();
+  const hasUndoBadges = canUndoFile !== undefined;
+  const badgeReserve = hasUndoBadges ? 9 : 0;
+  const nameWidth = Math.min(sizes.name, Math.max(8, width - 6 - sizes.counts - sizes.state - badgeReserve));
   const which =
     listRows < files.length
-      ? `${count(at + 1)} of ${plural(files.length, "file")}`
+      ? `${count(safeAt + 1)} of ${plural(files.length, "file")}`
       : plural(files.length, "file");
-  const title = `Changed${comparedInWords(label)}: ${which}`;
+  const title =
+    filter !== undefined
+      ? `Filter: /${filter} (${files.length} of ${allFiles.length})`
+      : `Changed${comparedInWords(label)}: ${which}`;
   const sums = countsInWords(sizes.added, sizes.removed);
+  const undoNow = canUndoFile?.(file.path);
+  const extras = [
+    ...(onOpenFile !== undefined ? ["o open"] : []),
+    ...(onPreviewFile !== undefined ? ["v view"] : []),
+    ...(undoNow === "undo" && onUndoFile !== undefined
+      ? ["u undo file"]
+      : undoNow === "redo" && onRedoFile !== undefined
+        ? ["u bring back"]
+        : []),
+  ];
+  const baseHint = isWhole ? "Esc back" : "Enter opens · Esc back";
+  const hints =
+    pendingUndo !== undefined
+      ? [
+          `${pendingUndo.mode === "redo" ? "Bring back" : "Undo changes in"} ${nameOnScreen(pendingUndo.path)}? Enter confirms · Esc cancels`,
+          "Enter confirms · Esc cancels",
+        ]
+      : said !== undefined
+        ? [said]
+        : filter !== undefined
+          ? ["Type to filter · Enter opens · Esc clears filter", "Esc clears filter"]
+          : extras.length > 0
+            ? [`${isWhole ? "" : "Enter opens · "}${extras.join(" · ")} · Esc back`, baseHint]
+            : [baseHint];
   return framed(
     cells(`${title}  ${sums}`) <= width ? title : which,
     countsWords(sizes),
@@ -212,29 +349,37 @@ export function DiffView({
       <Box flexDirection="column" ref={listRef}>
         {shown.map((one, index) => {
           const name = cutName(one, nameWidth);
+          const pad = " ".repeat(Math.max(0, nameWidth - cells(name)));
+          const href = find?.(one.path)?.href;
+          const fileUndo = canUndoFile?.(one.path);
           return (
             <ListRow
               key={top + index}
               theme={theme}
-              isMarked={top + index === at}
-              words={name + " ".repeat(Math.max(0, nameWidth - cells(name)))}
+              isMarked={top + index === safeAt}
+              words={href !== undefined && top + index !== safeAt ? `${osc8Link(name, href)}${pad}` : `${name}${pad}`}
               more={
                 <>
                   <Counts theme={theme} {...one} />
                   {" ".repeat(Math.max(0, sizes.counts - cells(countsOf(one))))}
                   <Text color={stateColor(theme, one.state)}>{`  ${stateOf(one)}`}</Text>
+                  {fileUndo === "redo" ? <Text color={roles.good}>{"  undone"}</Text> : null}
                 </>
               }
             />
           );
         })}
       </Box>
-      <Text> </Text>
-      <Box flexDirection="column" height={peekRows}>
-        <DiffLines theme={theme} rows={peek.slice(0, peekRows)} width={width} indent={0} file={file.path} />
-      </Box>
+      {peekRows > 0 ? (
+        <>
+          <Text> </Text>
+          <Box flexDirection="column" height={peekRows}>
+            <DiffLines theme={theme} rows={peek.slice(0, peekRows)} width={width} indent={0} file={file.path} />
+          </Box>
+        </>
+      ) : null}
     </>,
-    [said ?? (isWhole ? "Esc back" : "Enter opens · Esc back")],
+    hints,
   );
 }
 
@@ -300,7 +445,7 @@ export function DiffLines({
   /** The file that the first lines belong to; with several each begins with a row of its name. */
   readonly file?: string | undefined;
 }) {
-  const spans = rowChangedSpans(rows);
+  const spans = useMemo(() => rowChangedSpans(rows), [rows]);
   let name = file;
   return rows.map((row, index) => {
     if (row.kind === "file") name = row.text;
