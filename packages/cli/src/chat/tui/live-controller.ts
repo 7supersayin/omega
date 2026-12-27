@@ -6025,7 +6025,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           // W1-05: durable "always" rules — read fresh per approval so /permissions revoke applies
           // immediately; a store whose hash chain fails verification is IGNORED (fail-closed).
           () => {
-            const rulesSnapshot = loadApprovalRules(options.workspaceRoot);
+            const rulesSnapshot = loadApprovalRules(options.workspaceRoot, options.io.env);
             return rulesSnapshot.chainOk ? rulesSnapshot.rules : [];
           },
           // Directory-trust posture: withhold the remembered auto-approvals unless THIS directory is

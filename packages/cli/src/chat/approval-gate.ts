@@ -1665,6 +1665,7 @@ async function approveTerminalCommand(
   // What the person changed while the card was open can be lost too: then they read a new card.
   if (approved && git !== undefined && saysMore(git, readGitWork(await inspectBeforeApproval(sandbox, request), sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), besideTheFolder(request, sandbox, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), command)).git)) return approveTerminalCommand(request, io, isTty, approvedCommandPrefixes, sandbox, commandAnswers, durableApprovalRules, directoryTrustAllowsAutoApprovals, options);
   // Words in place of a yes are a new order: only this line stays refused, not everything of its kind.
+  if (!approved && cause === "denied") commandAnswers?.forgetSeen(answerKey);
   if (answer !== undefined && !approved && cause === "denied") {
     const words = secondLook.getStore()?.words, { line } = answer.no;
     if (words === undefined) commandAnswers?.noteNo([...answer.no.keys, line.key], answer.no.label);

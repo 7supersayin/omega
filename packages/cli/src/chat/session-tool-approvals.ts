@@ -253,9 +253,17 @@ export class SessionToolApprovals implements KeepsForMessage {
   /** The person chose no on a card. `keys` say what it was, `label` names it in a sentence. */
   noteNo(keys: readonly string[], label: string): void {
     // A line of git commands is its own kind, so the same key comes twice: that is one no.
-    for (const key of new Set(keys)) this.#noes.set(key, { label, times: (this.#noes.get(key)?.times ?? 0) + 1, message: this.#own.message });
+    for (const key of new Set(keys)) {
+      this.#noes.set(key, { label, times: (this.#noes.get(key)?.times ?? 0) + 1, message: this.#own.message });
+      this.#seen.delete(key);
+    }
     for (const { answer } of this.#families) if (label.includes(answer.name)) this.#notKept.add(answer.name);
     this.#changed();
+  }
+
+  /** Forget an earlier one-time approval for this exact command key (for example after a later No). */
+  forgetSeen(key: string): void {
+    this.#seen.delete(key);
   }
 
   /** What the person said no to, when one of `keys` may not be asked about now. */

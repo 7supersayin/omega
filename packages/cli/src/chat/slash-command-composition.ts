@@ -102,6 +102,7 @@ import {
   type TrajectDbBridge
 } from "./trajectdb-bridge.js";
 import type { VerifyTreeController } from "./verify-tree.js";
+import { liftDeclinedWritesForNewUserTurn } from "./declined-write-gate.js";
 import { createTeamSlashCommands } from "./team-surface.js";
 import { createBackgroundLaneSlashCommands } from "./background-lane-surface.js"; import type { CommandOfTasks } from "./tui/work-beside.js";
 import type { OrchestrationRunRegistry } from "./orchestration-script-registry.js";
@@ -1455,6 +1456,10 @@ export function createChatSlashComposition(
       historyCharCount.appendMany(messages);
     },
     runSubAgent: async (spec, task, carriedHistory) => {
+      // A fresh operator-invoked `/delegate` starts a new user turn so a single No from an earlier
+      // turn or `/delegate` asks cleanly again instead of staying stuck refused.
+      liftDeclinedWritesForNewUserTurn(input.operatorState.declinedWritePaths);
+      input.operatorState.approvedToolCalls.nextMessage(task);
       const signal = input.getSignal?.();
       return runAsSessionSpend(input.getSessionSpend?.(), "side", { id: spec.id, model: input.getModel() }, () => input.app.runtime.run(spec, {
         input: task,
