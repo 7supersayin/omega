@@ -124,7 +124,7 @@ export interface GitWork {
   readonly adds: readonly GitAdd[];
   /**
    * `cd sub && git add    && npm test && git commit         `: the line with each word at its place, and blanks for what the
-   * writing git commands and `echo` were given. Everything that shows a file stands there as it is.
+   * writing git commands and `echo` were given. Everything that shows a file or writes one stands there as it is.
    */
   readonly outline: string;
   /** `npm test`; empty for a line of git commands. */
@@ -696,7 +696,12 @@ function shortOf(steps: readonly Step[], line: string): string {
       if (name !== undefined && verb > 0) {
         keep(...first);
         for (const [at, letter] of [...name].entries()) kept[places[verb]![0] + at] = letter;
-      } else keep(first[0], regExpTest(ONLY_SPEAKS, words[0]?.text ?? "") ? first[1] : end);
+      } else {
+        keep(first[0], end);
+        // What they say is no command. Where they write it stays: whoever judges the line has to see each file.
+        if (regExpTest(ONLY_SPEAKS, words[0]?.text ?? ""))
+          for (const [from, to] of places.slice(1)) kept.fill(" ", from, to);
+      }
     }
   }
   return kept.join("");
