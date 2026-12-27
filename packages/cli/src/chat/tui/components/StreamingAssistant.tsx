@@ -236,6 +236,10 @@ export const StreamingAssistant = memo(function StreamingAssistant({ theme, stre
   // erase a repainting region taller than the terminal and then eats the transcript's last line.
   const budgeted = maxRows !== undefined && maxRows > 0;
   const settled = settledRun ?? [];
+  const visibleSettled = fullscreen
+    ? settled.filter((tool) => tool.name !== "tool_search" && tool.name !== "load_skill")
+    : settled;
+  const showShimmer = awaitingFirstToken && !fullscreen;
   const thinkingCursor = thinking?.streaming === true ? CURSOR_CELL : "";
   // Thinking is re-wrapped only when its text or the width changes, not on every tick.
   const thinkingTextRowCount = useMemo(
@@ -244,20 +248,20 @@ export const StreamingAssistant = memo(function StreamingAssistant({ theme, stre
   );
   // The rows of the name count, too. In a very small window the answer needs them more.
   const hasName = beginsOmega && (!budgeted || maxRows >= LEAST_ROWS_FOR_NAME);
-  const isApartFromName = showThinking || settled.length > 0 || tools.length > 0 || awaitingFirstToken || beginsWithBlock(streamingText);
+  const isApartFromName = showThinking || visibleSettled.length > 0 || tools.length > 0 || showShimmer || beginsWithBlock(streamingText);
   const nameRows = hasName ? omegaRows(terminalColumns, isApartFromName) : 0;
   const plan = budgeted
     ? planLiveBlock({
         maxRows,
-        settledCount: settled.length,
+        settledCount: visibleSettled.length,
         toolRows: tools.map((tool) => isOrchestrationChipRow(tool) ? 1 : textRowCount(`${screenToolName(tool.name)} · queued${tool.detail !== undefined && tool.detail.length > 0 ? ` · ${tool.detail}` : ""}`, bodyWidth - TOOL_ROW_CHROME_CELLS)),
         thinking: showThinking,
         thinkingTextRows: thinkingTextRowCount,
         hasAnswer: streamingText.length > 0,
-        extraRows: (awaitingFirstToken ? 1 : 0) + nameRows
+        extraRows: (showShimmer ? 1 : 0) + nameRows
       })
     : undefined;
-  const settledShown = plan !== undefined ? settled.slice(settled.length - plan.settledShown) : settled;
+  const settledShown = plan !== undefined ? visibleSettled.slice(visibleSettled.length - plan.settledShown) : visibleSettled;
   const toolsShown = plan !== undefined ? tools.slice(tools.length - plan.toolsShown) : tools;
   const thinkingTailRows = plan !== undefined && plan.thinkingShown ? plan.thinkingTextRows : undefined;
   const thinkingTail = useMemo(
@@ -318,7 +322,7 @@ export const StreamingAssistant = memo(function StreamingAssistant({ theme, stre
 
         {/* ST1c — the answer hasn't started: a subtle shimmer marks where it will materialize, replaced by the
             body below with its first words. */}
-        {awaitingFirstToken && !(fullscreen && (thinkingVisible || toolsShown.length > 0 || settledShown.length > 0)) ? (
+        {showShimmer ? (
           <Shimmer
             theme={theme}
             motion={motion}

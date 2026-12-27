@@ -95,5 +95,34 @@ describe("Markdown and DiffLines truecolor craft", () => {
     expect(endFrame).toContain("38;2;184;197;226");
     expect(endFrame).toContain("\u001b]8;;file:///tmp/police.js\u0007police.js\u001b]8;;\u0007");
     end.unmount();
+
+    // 5. LiveRow star: flows from ice (#b4e1ff = 180;225;255) while active, rests still in accent (#a4b4ff = 164;180;255) once quiet
+    const { LiveRow } = await import("./surface/LiveRow.js");
+    const activeRow = render(
+      React.createElement(LiveRow, {
+        theme,
+        columns: 100,
+        words: "Reading files",
+        motion: "full",
+        isQuiet: false,
+      }),
+    );
+    expect(activeRow.lastFrame() ?? "").toContain("38;2;180;225;255");
+    activeRow.unmount();
+
+    const quietRow = render(
+      React.createElement(LiveRow, {
+        theme,
+        columns: 100,
+        words: "Waiting for model",
+        motion: "full",
+        isQuiet: true,
+      }),
+    );
+    const quietFrame = quietRow.lastFrame() ?? "";
+    expect(quietFrame).toContain("◆");
+    expect(quietFrame).toContain("38;2;164;180;255");
+    expect(quietFrame).not.toContain("38;2;180;225;255");
+    quietRow.unmount();
   }, COLD_IMPORT_BUDGET_MS);
 });
