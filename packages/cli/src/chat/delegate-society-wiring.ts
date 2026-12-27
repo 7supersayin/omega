@@ -417,7 +417,7 @@ export function createCooperativeDelegateSocietyTool(
   // when the operator asked for a team) instead of the generic tool card: the tool asks at the default
   // threshold (risk "high"), and its members' own tool calls still reach the same gate.
   const identity: ToolDefinition = {
-    ...engineIdentity, description: STARTS_AGENTS + NAME_THE_PARTS + PARTS_THAT_WRITE + engineIdentity.description, inputSchema: withoutTask(engineIdentity.inputSchema),
+    ...engineIdentity, description: STARTS_AGENTS + NAME_THE_PARTS + PARTS_THAT_WRITE + engineIdentity.description, inputSchema: schemaWithFiles(withoutTask(engineIdentity.inputSchema)),
     annotations: withBuiltInToolIdentity("delegate_to_society", {
       ...engineIdentity.annotations,
       provenance: { kind: "local", source: DELEGATE_SOCIETY_TOOL_PROVENANCE_SOURCE },
@@ -426,7 +426,7 @@ export function createCooperativeDelegateSocietyTool(
   const tool: ToolDefinition = {
     ...identity,
     async execute(given, context) {
-      let input = withTask(given);
+      let input = withTask(withNamedFiles(given));
       if (insideBackgroundLane()) {
         return {
           ok: false,
@@ -595,7 +595,7 @@ import { withSocietyModelRetry } from "../society/society-model-retry.js";
 import { STARTS_AGENTS } from "./tool-surface.js";
 import { createTeamStarts } from "../society/team-starts.js";
 import { announceTeam, tellTasks, type TeamWatch } from "../society/member-watch.js";
-import { PARTS_THAT_WRITE, startWritingTeam, type TeamWriting, withoutFiles } from "./writing-team.js";
+import { PARTS_THAT_WRITE, schemaWithFiles, startWritingTeam, type TeamWriting, withNamedFiles, withoutFiles } from "./writing-team.js";
 
 /** Agents that write, merged into the `DelegateSocietyMemberBinding` declared above (declared here so the cited lines keep their numbers). */
 export interface DelegateSocietyMemberBinding {

@@ -70,7 +70,7 @@ function chat({ steps = (part) => [write(`src/${part}.js`)], answers = () => tru
       await new Promise((done) => setTimeout(done, 20));
       working -= 1;
       for (const tool of request.tools) offered.add(tool.name);
-      const text = JSON.stringify(request.messages), part = /Subtask contract:\\nid: (\w+)/u.exec(text)?.[1] ?? "";
+      const text = JSON.stringify(request.messages), part = /Subtask contract:\\nid: ([\w-]+)/u.exec(text)?.[1] ?? "";
       const results = request.messages.filter(({ role }) => role === "tool");
       for (const result of results) if (JSON.stringify(result).includes("belongs to another")) refusals.push(JSON.stringify(result));
       const step = steps(part, request)[results.length];
@@ -144,6 +144,24 @@ it("asks nothing where edits do not ask, and starts nobody in plan mode or where
     expect(await call(["a1", "a2"].map((name) => writer(name)))).toMatchObject({ ok: false, agentsStarted: 0, error: expect.stringMatching(/^No agent was started\./u) });
     expect(most()).toBe(0);
   }
+});
+
+it("needs only a goal and the files of a part, and gives every agent what stands in the task", async () => {
+  const read: string[] = [];
+  const { call, tool } = chat({
+    steps: (part, request) => {
+      read.push(JSON.stringify(request.messages));
+      return part.startsWith("part") ? [write(part === "part-1" ? "src/a.js" : "src/b.js")] : [];
+    },
+  });
+  const answer = await call([{ goal: "The map", files: ["src/a.js"] }, { goal: "The cars", files: ["./src/b.js"] }]);
+  expect(answer).toMatchObject({ ok: true, files: { new: ["src/a.js", "src/b.js"] } });
+  expect(read.every((text) => text.includes("Build the game"))).toBe(true);
+  const { children } = tool.inputSchema["properties"] as Record<string, { items: { required: string[]; properties: object } }>;
+  expect(children!.items.required).toEqual(["goal"]);
+  expect(Object.keys(children!.items.properties)).toContain("files");
+  const clash = await call([{ goal: "The map", files: ["src/c.js"] }, { goal: "Roads", files: ["src/c.js"] }]);
+  expect(clash["error"]).toContain("src/c.js (part-1 and part-2)");
 });
 
 it("sends parts back that name the same file, before anybody starts", async () => {
@@ -245,7 +263,7 @@ it("knows a path from a word", () => {
   for (const entry of ["the map module", "Zenbook", "../other/a.js", "/etc/hosts", "https://a.example/b.js", "src/*.js", "", "."])
     expect(fileOfScope(entry, folder), entry).toBeUndefined();
   expect(asksForWriters({ children: [writer("a", { role: "review" })] }, folder)).toBe(false);
-  expect(whyPartsCollide([{ id: "a", goal: "", role: "implement", files: [] }])).toContain("names no path in `scope`: a");
+  expect(whyPartsCollide([{ id: "a", goal: "", role: "implement", files: [] }])).toContain("names none of their `files`: a");
 });
 
 it("leaves out what git ignores, but not a name that git keeps elsewhere or that a part writes", async () => {

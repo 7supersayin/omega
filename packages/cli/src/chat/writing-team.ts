@@ -1,13 +1,12 @@
 /**
  * Agents of a team that write.
  *
- * A part of `delegate_to_society` with the role `implement`, `fix` or `package` makes the team a writing one. All its agents
- * work at the same time in ONE copy of the open folder (`society/member-copies.ts` makes it), and what they made comes into
+ * A part of `delegate_to_society` that names `files` writes them (in the long form: the role `implement`, `fix` or `package`
+ * and the paths in `scope`), and one such part makes the team a writing one. All its agents work at the same time in ONE copy of the open folder (`society/member-copies.ts` makes it), and what they made comes into
  * the person's folder in one go at the end. One copy, and not one for each: a copy of a project with 3,000 files takes most
  * of a second, so two hundred of them would be minutes before the last agent begins.
  *
- * - Nobody writes a file of somebody else, so nothing is lost and nothing has to be merged. The parts name their files in
- *   `scope`; parts that name the same one are sent back before anything starts. A file that nobody has named belongs to the
+ * - Nobody writes a file of somebody else, so nothing is lost and nothing has to be merged. Parts that name the same file are sent back before anything starts. A file that nobody has named belongs to the
  *   first agent that writes it. The file tools refuse a file of another part, and say whose it is.
  * - The agents have no tool that runs a command: a command could write anywhere, and would run what nobody has seen yet. The
  *   chat runs the tests when all parts are together.
@@ -58,10 +57,68 @@ export interface TeamWriting {
 
 /** What the model is told about parts that write. It stands in the description of `delegate_to_society`. */
 export const PARTS_THAT_WRITE =
-  "Agents also write files: give a part the role `implement` or `fix` and name in `scope` the paths of the files that it alone writes. " +
-  "Cut the work so that no file belongs to two parts, one part for each file where that is possible, and say in each goal the names " +
-  "that other parts use from it: they all write at the same time. The files come into the folder together at the end. " +
-  "Then it is your turn: connect the parts, run the tests, repair. ";
+  "A part that names `files` writes them, at the same time as all the others; a part without `files` only reads. " +
+  "Cut the work so that no file stands in two parts, one file for each part where that is possible. What all of them have to know stands in `task`: " +
+  "also the names that each file offers to the others. Their files come into the folder together at the end. They run no commands: then it is your turn to " +
+  "connect the parts, run the tests and repair. ";
+
+const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+const isObject = (value: unknown): value is JsonObject =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** The schema of the call with the short form of a part that writes: its goal and its files. */
+export function schemaWithFiles(schema: ToolDefinition["inputSchema"]): ToolDefinition["inputSchema"] {
+  const properties = ownField(schema, "properties");
+  const children = isObject(properties) ? ownField(properties, "children") : undefined;
+  const items = isObject(children) ? ownField(children, "items") : undefined;
+  const fields = isObject(items) ? ownField(items, "properties") : undefined;
+  if (!isObject(properties) || !isObject(children) || !isObject(items) || !isObject(fields)) return schema;
+  const files = {
+    type: "array",
+    minItems: 1,
+    items: { type: "string", minLength: 1 },
+    description: "The paths of the files that this agent writes, and no other one. With `goal` it is all that such a part needs. Without it the agent only reads.",
+  };
+  return {
+    ...schema,
+    properties: {
+      ...properties,
+      children: { ...children, items: { ...items, properties: { ...fields, files }, required: ["goal"] } },
+    },
+  };
+}
+
+/** The call with every part that names `files` in the long form that the plan needs. The other parts stay as they are. */
+export function withNamedFiles(input: JsonObject): JsonObject {
+  const children = ownField(input, "children");
+  if (!Array.isArray(children)) return input;
+  const taken = new Set(children.map((part) => (isObject(part) ? text(ownField(part, "id")) : "")));
+  const freeId = (place: number): string => {
+    let id = `part-${place + 1}`;
+    while (taken.has(id)) id += "-b";
+    taken.add(id);
+    return id;
+  };
+  return {
+    ...input,
+    children: children.map((part, place): JsonValue => {
+      if (!isObject(part)) return part;
+      const { files, ...rest } = part;
+      const paths = list(files).filter((file): file is string => typeof file === "string" && file.trim() !== "");
+      if (paths.length === 0) return rest;
+      const waits = list(ownField(part, "dependsOn")).length > 0;
+      return {
+        ...rest,
+        id: text(ownField(part, "id")) || freeId(place),
+        role: MAY_WRITE.test(text(ownField(part, "role"))) ? ownField(part, "role")! : "implement",
+        independent: !waits,
+        scope: paths,
+        successCriterion: `exactly ${JSON.stringify(paths[0])}`,
+      };
+    }),
+  };
+}
 
 const WRITING_ROLE = /^(?:implement|fix|package)$/u;
 /** In a team that writes, an agent that tests may write its test files too. */
@@ -99,8 +156,6 @@ interface Part {
 /** `src/map`, `index.html`, `Makefile`; not `Zenbook`, which is a path only where the folder has it. */
 const LOOKS_LIKE_A_PATH = /[/\\]|\.[a-z][a-z0-9]{0,11}$|^\.\w|^(?:make|docker|gem|rake|proc|brew|just)file$|^(?:licen[cs]e|readme|changelog|codeowners)$/iu;
 
-const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
-const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
 const count = (n: number, one: string): string =>
   `${n.toLocaleString("en-US")} ${n === 1 ? one : `${one}s`}`;
 const firstOf = (names: readonly string[], most = 12): string =>
@@ -157,7 +212,7 @@ export const asksForWriters = (input: unknown, folder: string): boolean =>
 export function withoutFiles(input: unknown, answer: JsonValue): JsonValue {
   const isCalledWriter = childrenOf(input).some((child) => WRITING_ROLE.test(text(ownField(child, "role"))));
   if (!isCalledWriter || answer === null || typeof answer !== "object" || Array.isArray(answer)) return answer;
-  return { ...answer, files: { madeByAgents: 0, why: "These agents could only read. A part that writes has the paths of its files in `scope`." } };
+  return { ...answer, files: { madeByAgents: 0, why: "These agents could only read. A part that writes names them in `files`." } };
 }
 
 /** Who writes which file. */
@@ -209,7 +264,7 @@ export function whyPartsCollide(parts: readonly Part[]): string | undefined {
   const problems: string[] = [];
   if (without.length > 0) {
     problems.push(
-      `${without.length === 1 ? "This part writes but names" : "These parts write but name"} no path in \`scope\`: ${firstOf(without)}. Name each file, such as "src/map.js".`,
+      `${without.length === 1 ? "This part writes but names" : "These parts write but name"} none of their \`files\`: ${firstOf(without)}. Name each path, such as "src/map.js".`,
     );
   }
   const owners = new Owners([]);
@@ -268,11 +323,11 @@ export async function startWritingTeam(
 ): Promise<WritingTeam | NotStarted | undefined> {
   if (!asksForWriters(given, writing?.copyTools.workspaceRoot ?? process.cwd())) return undefined;
   if (writing === undefined) {
-    return notStarted("Agents that write cannot be started from here. Write the files yourself, or start parts that only read (role `explore` or `review`).");
+    return notStarted("Agents that write cannot be started from here. Write the files yourself, or start parts that only read (without `files`).");
   }
   const edits = writing.edits();
   if (edits === "refused") {
-    return notStarted("The person has set that nothing is changed now. Plan the work, or start parts that only read (role `explore` or `review`).");
+    return notStarted("The person has set that nothing is changed now. Plan the work, or start parts that only read (without `files`).");
   }
   if (edits === "asked" && writing.confirm === undefined) {
     return notStarted("Files need a yes of the person here, and nobody can answer.");
@@ -296,6 +351,9 @@ export async function startWritingTeam(
   const byId = new Map(parts.map((part) => [part.id, part]));
   const owners = new Owners(parts.filter(isWriter));
   const again = new Set<string>();
+  const wish = text(ownField(given, "task"));
+  /** What all of them have to know stands once in the call, and each agent reads it. */
+  const workOf = (part: Part): string => (wish === "" ? part.goal : `For all parts:\n${wish}\n\nYour part:\n${part.goal}`);
   const held: { readonly file: string; readonly event: SocietyMemberToolEvent }[] = [];
 
   const toolsOf = (part: Part): readonly ToolDefinition[] =>
@@ -330,14 +388,14 @@ export async function startWritingTeam(
         const work = (): Promise<string> => runner({ ...input, objective, context });
         return edits === "asked" ? askedAtTheEnd.run(true, work) : work();
       };
-      if (!isWriter(part)) return run(part.goal);
+      if (!isWriter(part)) return run(workOf(part));
       const files = async (): Promise<readonly string[]> => missingIn(copies.stagingRoot, part.files);
       const notThereBefore = new Set(await files());
       const missing = async (): Promise<readonly string[]> =>
         (await files()).filter((file) => notThereBefore.has(file));
       let why: string;
       try {
-        const answer = await run(part.goal);
+        const answer = await run(workOf(part));
         const lacking = await missing();
         if (lacking.length === 0) return answer;
         why = `You ended without writing ${firstOf(lacking)}.`;
@@ -347,7 +405,7 @@ export async function startWritingTeam(
       }
       again.add(part.id);
       const answer = await run(
-        `${part.goal}\n\n${why} This is the second and last try: write your files now, with your file tools.`,
+        `${workOf(part)}\n\n${why} This is the second and last try: write your files now, with your file tools.`,
       );
       const lacking = await missing();
       if (lacking.length > 0) {
