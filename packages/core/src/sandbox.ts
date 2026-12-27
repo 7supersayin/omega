@@ -1167,7 +1167,7 @@ export class LocalSandbox implements Sandbox {
     // Under an allowlist the run's PATH is the one the guard resolved program names against.
     if (pathDirectories !== undefined) env["PATH"] = pathDirectories.join(path.delimiter);
     // Before the guard reads `env`, so a `$TMPDIR` in the line expands to what the child will get.
-    const directory = await this.tempDirectory.applyTo(env, this.explicitEnvironmentNames(command));
+    const directory = await this.tempDirectory.applyTo(env, this.explicitEnvironmentNames(command), { hostTmpBlocked: this.shellConfinement.active && !sharesHostTmpDir(this.tempDirectory.mode, this.policy) });
     const shell = this.shellConfinementFor(directory, opened);
     // A confined command cannot create `$HOME/.npm`, so npm's cache goes in the private temp directory.
     if (shell.active && directory !== undefined) applySandboxNpmCache(env, { tempDirectory: directory, writableRoots: shell.writableRoots });
@@ -9414,3 +9414,24 @@ class AntiLeakContentWalk {
  * looked up when it starts, never here. A sandbox that describes itself in a way of its own does not know the word and says all.
  */
 const ONLY_WHAT_HOLDS: unique symbol = Symbol.for("omega.sandbox.only-what-holds");
+
+/** Whether the sandbox policy allows commands to write directly to host `/tmp`. */
+function sharesHostTmpDir(mode: SandboxTempDirectoryMode, policy: LocalSandboxPolicy): boolean {
+  if (mode === "shared") return true;
+  const resolveReal = (target: string): string | undefined => {
+    try {
+      return realpathSync(target);
+    } catch {
+      return undefined;
+    }
+  };
+  const tmpRoot = resolveReal("/tmp") ?? "/tmp";
+  const extraWritablePaths = ownField(policy, "extraWritablePaths") ?? [];
+  return extraWritablePaths.some((entry) => {
+    if (typeof entry !== "string" || entry.length === 0) return false;
+    const normalized = path.resolve(entry);
+    if (normalized === "/tmp" || normalized === tmpRoot) return true;
+    const resolved = resolveReal(entry);
+    return resolved === "/tmp" || resolved === tmpRoot;
+  });
+}
