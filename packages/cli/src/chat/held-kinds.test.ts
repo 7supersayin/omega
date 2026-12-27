@@ -241,7 +241,7 @@ describe("the switch of each kind of yes", () => {
       "he project's own checks (husky) do not run here. To run them after the commit: ";
     const mixed = await line("echo x >> notes.txt; git commit -am x");
     expect(mixed?.yes?.because).toBe(
-      `this changes the git repository of this project, and t${checks}\`npm test\``,
+      `this adds to notes.txt, and t${checks}\`npm test\``,
     );
     const shown = (await line("git add notes.txt"))!;
     const card = shown.yes;
