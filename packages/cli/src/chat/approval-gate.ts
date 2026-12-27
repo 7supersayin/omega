@@ -4393,8 +4393,9 @@ import { refusalOfNotRead } from "./rule-not-read.js";
 /** The next run of `line` with Omega's own exclusions in its searches. Where they cannot be put in, it runs as it was written. */
 async function keepSearchesFromSecrets(sandbox: LocalSandbox, root: string | undefined, line: string, cwd: string | undefined, spawn: SandboxRunCommand | undefined, evaluatedByShell: boolean): Promise<void> {
   const changes = spawn === undefined ? [] : changesOfSearches(root, line, cwd);
-  if (spawn === undefined || changes.length === 0) return;
+  if (spawn === undefined || changes.length === 0 || !(await grepLeavesOut())) return;
   const changed = changedSpawn(spawn, line, changes, evaluatedByShell);
   const inspection = await sandbox.inspectCommand?.({ ...spawn, command: changed.command, args: [...changed.args] });
   if (inspection?.refusal === undefined) changeNextRun(sandbox, spawn, changed);
 }
+import { grepLeavesOut } from "./grep-leaves-out.js";

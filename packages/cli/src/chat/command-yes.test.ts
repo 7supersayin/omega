@@ -765,7 +765,7 @@ describe("looking", () => {
       cwd: ".",
     });
     expect(search.args.at(-1)).toMatch(
-      /^grep -rn '--exclude=\.\[eE\]\[nN\]\[vV\]\*' .* foo src \| head -5$/u,
+      /^grep -rn '--exclude=\.\[eE\]\[nN\]\[vV\]' .* foo src \| head -5$/u,
     );
     // Used up: the next run of the same line starts as it is written.
     expect(

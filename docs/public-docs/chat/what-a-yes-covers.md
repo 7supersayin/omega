@@ -109,7 +109,7 @@ While you are at the chat, a line that only shows something needs no card in any
 
 In a directory that runs reduced, Omega changes two things when it runs them. Git starts none of the project's hooks, file monitor or pager, stays out of repositories inside the project, and leaves files with secrets out of the changes it shows (`git diff`, `git show`, `git log -p`). A search through whole folders leaves them out too and does not follow links.
 
-In a trusted directory a search with `grep` or `rg` does the same whenever it runs without a card, also as a part of a longer line, and its result names what was not searched. A search with an option that is not on Omega's list runs as it was written there. So does every search at the level `full-access`, and one that you said yes to on a card.
+In a trusted directory a search through folders does the same when it runs without a card, also as a part of a longer line, and its result names what was not searched. Omega has to be able to read the line to its end, `grep` or `rg` has to be the first word of the search, and each option has to be on Omega's list. Any other search runs there as it was written, such as `egrep`, `LC_ALL=C grep` or one with `$PWD`. So does every search at the level `full-access`, and one that you said yes to on a card. Templates such as `.env.example` are searched.
 
 ## Git commands
 

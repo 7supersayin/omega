@@ -137,6 +137,40 @@ const SECRET_FOLDERS = [
   ".config",
   ".terraform.d",
 ];
+/** `.env.example` and its like are written to be read: everybody commits them. */
+const TEMPLATES = ["example", "sample", "template", "dist"];
+/**
+ * Patterns for each name that begins with `.env`, but for `.env.example` and the other templates. `grep` has no "but": so they say, sign
+ * by sign, where a name stops being one of these. A later `--include` would do on Linux; the `grep` of a Mac then searches nothing else.
+ */
+const ENV_FILES: readonly string[] = (() => {
+  const all = [".env", ".env[!.]*"];
+  const longest = Math.max(...TEMPLATES.map((word) => word.length));
+  for (let length = 0; length <= longest; length += 1) {
+    const starts = [
+      ...new Set(TEMPLATES.filter((word) => word.length > length).map((w) => w.slice(0, length))),
+    ];
+    // The name ends here. Where no template has this length, one pattern is enough.
+    if (!TEMPLATES.some((word) => word.length === length)) all.push(`.env.${"?".repeat(length)}`);
+    else all.push(...starts.map((start) => `.env.${start}`));
+    // It goes on with another sign than any template.
+    for (const start of starts) {
+      const next = TEMPLATES.filter((word) => word.startsWith(start) && word.length > length);
+      all.push(`.env.${start}[!${[...new Set(next.map((word) => word[length]))].join("")}]*`);
+    }
+  }
+  return [...all, ...TEMPLATES.map((word) => `.env.${word}?*`)];
+})();
+const asExpression = (pattern: string): string =>
+  regExpReplace(pattern, /[.*]/gu, (sign) => (sign === "*" ? ".*" : "\\."));
+const LEFT_OUT_FILE = new RegExp(`^(?:${SECRET_FILES.map(asExpression).join("|")})$`, "iu");
+const LEFT_OUT_FOLDER = new RegExp(`^(?:${SECRET_FOLDERS.map(asExpression).join("|")})$`, "iu");
+const TEMPLATE = new RegExp(`^\\.env\\.(?:${TEMPLATES.join("|")})$`, "iu");
+/** Whether a search that Omega changed passes over an entry of this name, also where nothing private has to stand in it. */
+export const isPassedOver = (name: string, isDirectory: boolean): boolean =>
+  isDirectory
+    ? regExpTest(LEFT_OUT_FOLDER, name)
+    : regExpTest(LEFT_OUT_FILE, name) && !regExpTest(TEMPLATE, name);
 /** The same for git, which is told to leave them out. No name stands there in full: the sandbox refuses a line that names one. */
 const LEFT_OUT_OF_GIT = [
   ...SECRET_FILES,
@@ -152,7 +186,11 @@ const LEFT_OUT_OF_GIT = [
  * protected one, also where the line leaves it out. With both forms of a letter `.ENV` is meant, too: on a Mac it is the same file.
  */
 const asPattern = (name: string): string =>
-  regExpReplace(name, /[a-z]/gu, (letter) => `[${letter}${letter.toUpperCase()}]`);
+  regExpReplace(name, /\[![a-z.]+\]|[a-z]/gu, (part) =>
+    part.length === 1
+      ? `[${part}${part.toUpperCase()}]`
+      : `[!${[...new Set([...part.slice(2, -1), ...part.slice(2, -1).toUpperCase()])].join("")}]`,
+  );
 
 /** `target` with links followed, also when its last parts do not exist yet; undefined for a link that leads nowhere. */
 export function realPlace(
@@ -815,7 +853,9 @@ function lookOfSearch(
       name === "rg"
         ? [...SECRET_FILES, ...SECRET_FOLDERS].map((one) => `-g '!${asPattern(one)}'`)
         : [
-            ...SECRET_FILES.map((one) => `'--exclude=${asPattern(one)}'`),
+            ...[...ENV_FILES, ...SECRET_FILES.filter((one) => one !== ".env*")].map(
+              (one) => `'--exclude=${asPattern(one)}'`,
+            ),
             ...SECRET_FOLDERS.map((one) => `'--exclude-dir=${asPattern(one)}'`),
           ];
     changes.push({ start: optionsEnd, end: optionsEnd, text: ` ${leftOut.join(" ")}` });

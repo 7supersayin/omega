@@ -86,7 +86,7 @@ export class ReadRootSandbox extends LocalSandbox {
     };
     const result = await withYesToLine(this, command, () => keepingResult(() => withOpenedFiles(this, command, observed, (opened) => super.run(opened)))).catch(throwWithWayToRead).finally(() => endWait());
     // Only what Omega itself put into the line keeps files out of a search. Beside the errors, so that the model and the step say the same.
-    const says = started === command ? undefined : saysLeftOut(this.primaryRoot, command.args?.at(-1) ?? "", command.cwd);
+    const says = started === command || result.exitCode === 127 ? undefined : saysLeftOut(this.primaryRoot, command.args?.at(-1) ?? "", command.cwd);
     if (says !== undefined) stderr?.push(`${says}\n`);
     await Promise.all([stdout?.flush(), stderr?.flush()]);
     return { ...result, stdout: maskSecretValues(result.stdout, values), stderr: maskSecretValues(says === undefined ? result.stderr : `${result.stderr}${result.stderr === "" || result.stderr.endsWith("\n") ? "" : "\n"}${says}\n`, values) };

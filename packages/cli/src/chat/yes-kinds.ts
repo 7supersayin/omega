@@ -21,6 +21,7 @@ import {
   exists,
   HOLDS_SECRETS,
   holdsSecrets,
+  isPassedOver,
   isFolder,
   LEADS_OUTSIDE,
   LONGEST_PAUSE_S,
@@ -301,6 +302,7 @@ export function saysLeftOut(root: string, line: string, cwd = "."): string | und
   const start = folder === undefined ? undefined : realPlace(path.resolve(folder.root, cwd));
   if (folder === undefined || start === undefined) return undefined;
   const found = new Set<string>();
+  const leavesSecrets = exists(path.join(folder.root, "secrets"));
   let dir = start;
   let left = MOST_NAMES;
   for (const command of readPlainCommandLine(line) ?? []) {
@@ -317,11 +319,17 @@ export function saysLeftOut(root: string, line: string, cwd = "."): string | und
     const endings = [...options, ...globs].flatMap(
       (one) => regExpExec(/^(?:--include=|--glob=|-g)\*(\.\w+)$/u, one)?.[1] ?? [],
     );
-    const places = rest
+    const named = rest
       .filter(({ text }) => !text.startsWith("-"))
-      .map(({ text }) => path.resolve(dir, text))
-      .filter(isFolder);
-    const folders = places.length > 0 ? places : [dir];
+      .map(({ text }) => path.resolve(dir, text));
+    const places = named.filter(isFolder);
+    // A file that the line itself names is passed over, too.
+    for (const one of named)
+      if (!places.includes(one) && isPassedOver(path.basename(one), false) && exists(one))
+        found.add(path.relative(folder.root, one));
+    // Only files were named: nothing else is searched.
+    const isOnlyFiles = places.length === 0 && named.slice(1).some(exists);
+    const folders = places.length > 0 ? places : isOnlyFiles ? [] : [dir];
     for (const place of folders) {
       if (left < 0) break;
       for (const entry of entriesOf(place)) {
@@ -331,7 +339,11 @@ export function saysLeftOut(root: string, line: string, cwd = "."): string | und
         if (regExpTest(NOT_NAMED, entry.name) || (isRg && entry.name.startsWith("."))) continue;
         const file = path.join(place, entry.name);
         const name = path.relative(folder.root, file);
-        if (holdsSecrets(name)) {
+        if (
+          holdsSecrets(name) ||
+          isPassedOver(entry.name, entry.isDirectory()) ||
+          (leavesSecrets && regExpTest(/^secrets$/iu, entry.name) && entry.isDirectory())
+        ) {
           if (endings.length === 0 || endings.some((one) => name.endsWith(one))) found.add(name);
         } else if (entry.isDirectory()) folders.push(file);
       }
@@ -341,7 +353,8 @@ export function saysLeftOut(root: string, line: string, cwd = "."): string | und
   const names = [...found].sort();
   const more = names.length - MOST_NAMED;
   // The names do not stand behind "secrets:", where the screen would take the first one for a secret and hide it.
-  return `Not searched: ${names.slice(0, MOST_NAMED).map(printableName).join(", ")}${more > 0 ? ` and ${more} more` : ""}. ${names.length === 1 ? "It" : "They"} can hold secrets; the person can look there.`;
+  const others = left < 0 ? " and more" : more > 0 ? ` and ${more} more` : "";
+  return `Not searched: ${names.slice(0, MOST_NAMED).map(printableName).join(", ")}${others}. ${names.length === 1 && others === "" ? "It" : "They"} can hold secrets; the person can look there.`;
 }
 
 function entriesOf(folder: string): readonly Dirent[] {
