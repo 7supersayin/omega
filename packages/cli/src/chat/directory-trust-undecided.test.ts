@@ -397,7 +397,7 @@ describe("line mode: the trust card at a terminal", () => {
       const run = await interactiveLaunch(workspace, [message]);
       expect(run.asked).toBe(1);
       expect(run.stdout.replace(/\s+/gu, " ")).toContain(FOLDER_NOT_SAID);
-      expect(run.stdout.replace(/\u001b\[[0-9;]*m/gu, "")).toContain(`\n  You  ${message}\n`);
+      expect(run.stdout.replace(/\u001b\[[0-9;]*m/gu, "")).toContain(`\n▸ You  ${message}\n`);
       expect(run.stdout.split("noted")).toHaveLength(3); // to this message and to "hello"
       expect(run.prompt).not.toContain(FILE_MARKER);
       expect(savedDirectoryTrustDecision({ workspaceRoot: workspace })).toBeUndefined();

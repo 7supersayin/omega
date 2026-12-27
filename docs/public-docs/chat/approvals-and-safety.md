@@ -23,12 +23,10 @@ Where nobody asked for the look, not every answer costs that call. The skeptic t
 
 ## When to use
 
-| What | In detail |
-| --- | --- |
-| The agent works in a real project | and must not touch secrets or run destructive commands unasked ([Smallest working example](#smallest-working-example)). |
-| You allow file edits but still review shell commands | ([Permission modes](#permission-modes)). |
-| One answer should hold for the rest of the chat | ([What a yes covers](what-a-yes-covers.md#what-a-yes-covers)). |
-| A new directory must be trusted first | ([Directory trust](sandbox-and-safety-trust.md#directory-trust)). |
+- **The agent works in a real project** and must not touch secrets or run destructive commands unasked ([Smallest working example](#smallest-working-example)).
+- **You allow file edits but still review shell commands** ([Permission modes](#permission-modes)).
+- **One answer should hold for the rest of the chat** ([What a yes covers](what-a-yes-covers.md#what-a-yes-covers)).
+- **A new directory must be trusted first** ([Directory trust](sandbox-and-safety-trust.md#directory-trust)).
 
 <details><summary>Source</summary>
 
@@ -173,10 +171,12 @@ Any other tool, whatever its name, is decided by the mode and where it comes fro
 
 An MCP tool, a forged, team-written or composite tool, or a tool with no known source does not get a more permissive answer than Omega's own tool gets for the same call, whatever it declares. When its call reaches the gate (a trusted MCP server's read-only tools are not sent there outside plan mode):
 
-- `full-access` approves its call, but asks about a `command` argument that runs `rm` in a confined shell or cannot be fully checked;
-- `plan` refuses it;
-- the default and auto-edit modes ask about it, rated high risk or higher;
-- `omega web` refuses it.
+| What happens to its call |
+| --- |
+| `full-access` approves its call, but asks about a `command` argument that runs `rm` in a confined shell or cannot be fully checked |
+| `plan` refuses it |
+| the default and auto-edit modes ask about it, rated high risk or higher |
+| `omega web` refuses it |
 
 In the default and auto-edit modes, a `command` argument of any tool that is not Omega's own is refused before anyone is asked when the sandbox refuses that line from Omega's own command tools.
 

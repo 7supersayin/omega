@@ -239,4 +239,13 @@ describe("the keys of a list", () => {
     expect(keysOfList("Esc back", 100)).toEqual(["Esc back"]);
     expect(keysOfList("Enter sends · Esc back", 100)).toEqual(["Enter sends", "Esc back"]);
   });
+
+  it("stand there once, also where a screen names them itself", () => {
+    expect(keysOfList("Up and Down choose · Enter chooses · Esc back", 100).join(" · ")).toBe(
+      "Up and Down choose · Enter chooses · Esc back",
+    );
+    expect(keysOfList("Enter chooses · Type to search · Esc back", 100, true).join(" · ")).toBe(
+      "Up and Down choose · Enter chooses · Type to search · Esc back",
+    );
+  });
 });

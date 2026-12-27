@@ -45,7 +45,6 @@ export function EditorQuestion({
       digits={false}
       marked={lines.current.now ?? lines.current.all[0]!.value}
       lines={lines.current.all}
-      hint="Up and Down choose · Enter chooses · Esc back"
       tooEarly={() =>
         performance.now() - opened.current < QUESTION_NEW_MS
           ? "That was too quick to be read. Enter chooses."

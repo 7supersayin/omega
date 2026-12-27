@@ -293,13 +293,13 @@ export class ChatScroll {
   /**
    * Puts this row of a message into the window, a third from its top. A row that is seen below the first one stays where it is. Whoever
    * holds the chat holds it at the new place. False when something moved: what stands above may turn out to be of another height than
-   * was expected, so whoever asked asks again after the next layout.
+   * was expected, so whoever asked asks again after the next layout. `covered`: rows at the top in which something else stands than the text.
    */
-  show(id: string, row: number): boolean {
+  show(id: string, row: number, covered = 0): boolean {
     const seen = this.shown.drawn.find((item) => item.id === id);
     if (!this.isMoving && seen !== undefined && row < seen.rows) {
       const at = this.shown.top + seen.top + row;
-      if (at > 0 && at < this.view - (this.view >= WINDOW_WITH_AIR ? 3 : 2)) return true; // the last ones say what is below
+      if (at >= Math.max(1, covered) && at < this.view - (this.view >= WINDOW_WITH_AIR ? 3 : 2)) return true; // the last ones say what is below
     }
     const before = this.place;
     if (this.place === undefined) this.left = { messages: this.messages.length, running: this.rowsAt(this.messages.length) };

@@ -320,8 +320,6 @@ const asFact = (sentence: string): string => {
   return /[.!?] /u.test(fact) ? fact : fact.replace(/\.$/u, "");
 };
 
-const NO_MODEL = "none yet. Omega answers with an account or a key that you have";
-
 /** The same as facts in two columns, where the star leaves room for them. */
 function startFacts({ name, cwd, branch, model, safety, news, width, isPage = false }: {
   readonly name: string; readonly cwd: string | undefined; readonly branch: string | undefined; /** Undefined while it is not known. */ readonly model: string | undefined;
@@ -337,7 +335,7 @@ function startFacts({ name, cwd, branch, model, safety, news, width, isPage = fa
     { ...word(name, "name"), lead: name.lastIndexOf(" ") },
     word("", "quiet"),
     ...(folder === "" ? [] : [fact("Folder", `${folder}${branch === undefined || branch === "" ? "" : `, branch ${fromOutside(branch)}`}`, { rows: 1 })]),
-    fact("Model", model === undefined ? "" : model === "none yet" ? NO_MODEL : fromOutside(model)),
+    fact("Model", model === undefined ? "" : fromOutside(model)),
     // It comes a moment later: its rows are kept.
     safety === undefined
       ? fact("", "", { rows: Math.ceil(ASKS_FIRST_LENGTH / room) })

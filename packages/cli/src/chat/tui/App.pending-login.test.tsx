@@ -891,10 +891,13 @@ describe("after every way in", () => {
     expect(frames.join("")).not.toContain("Choose a model");
     expect(frames.join("")).not.toContain("sk-ant-fake");
     // Nobody chose Omega's own model, so it is not written down: the next default takes its place by itself.
-    for (const settings of nextStart(home()).slice(0, 2)) {
+    const [project, person, remembered] = nextStart(home());
+    for (const settings of [project, person]) {
       expect(settings).toMatchObject({ backend: "anthropic" });
       expect(settings).not.toHaveProperty("model");
     }
+    // But it is remembered, so the next start does not call it a new default.
+    expect(remembered).toMatchObject({ anthropic: "claude-opus-5-6" });
   });
 
   it.each([true, false])(

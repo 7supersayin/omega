@@ -217,8 +217,9 @@ describe("the question itself", () => {
 
   it("opens on stop here, says nothing twice, and Esc stops", async () => {
     const { screen, rows, onChoose } = await shown();
-    expect(rows()[0]).toBe("The limit of $5.00 for this chat is used up.");
-    expect(rows().slice(1, 4)).toEqual(["Go on, up to $10.00", "Set another limit", "❯ Stop here"]);
+    const words = rows().filter((row) => !/^[▄▀]*$/u.test(row));
+    expect(words[0]).toBe("The limit of $5.00 for this chat is used up.");
+    expect(words.slice(1, 4)).toEqual(["Go on, up to $10.00", "Set another limit", "❯ Stop here"]);
     screen.stdin.write("\u001b");
     await vi.waitFor(() => expect(onChoose).toHaveBeenCalledExactlyOnceWith(asked.choices[2]));
   });

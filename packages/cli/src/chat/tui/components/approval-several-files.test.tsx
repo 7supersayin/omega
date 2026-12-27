@@ -172,7 +172,7 @@ describe("the card of several new files", () => {
     expect(card.marked()).toBe("Show more");
     // The first page ends within the first or the second file.
     expect(card.flat()).toMatch(
-      /Yes, all 3, also to \d+ lines you have not seen \((?:index\.html, )?hours\.html, style\.css\) No ❯ Show more/u,
+      /Yes, all 3, also to \d+ lines you have not seen \((?:index\.html, )?hours\.html, style\.css\) No (?:You )?❯ Show more/u,
     );
   });
 

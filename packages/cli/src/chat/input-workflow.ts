@@ -1,3 +1,4 @@
+import { notThePerson } from "./who-speaks-in-lines.js";
 import type { OutputEnds } from "./tui/whole-output.js";
 import path from "node:path";
 import { keptWithTyped } from "./kept-files.js";
@@ -525,13 +526,14 @@ export async function handleQuickShell(input: QuickShellInput): Promise<void> {
     const ends = await input.endsOf?.({ stdout: result.stdout ?? "", stderr: result.stderr ?? "" }, line, cwd);
     writeOut(input.io, `\n  \u250c\u2500 !${cwd === "." ? "" : ` ${cwd}`} $ ${withoutPasted(cmd, "••••••")}\n`);
     const shown = (text: string | undefined): string => withoutPasted(sanitizeExternalTerminalText(text ?? "").replace(/\n$/, ""), "••••••");
+    const byOthers = (text: string): string => input.isTty === true ? notThePerson(input.io, text) : text;
     const out = ends === undefined ? shown(result.stdout) : withoutPasted([...ends.top, ends.gap, ...ends.end].join("\n"), "••••••");
     const err = ends === undefined ? shown(result.stderr) : "";
     if (out.length > 0) {
-      writeOut(input.io, `  \u2502 ${out.split("\n").join("\n  \u2502 ")}\n`);
+      writeOut(input.io, `  \u2502 ${byOthers(out).split("\n").join("\n  \u2502 ")}\n`);
     }
     if (err.length > 0) {
-      writeOut(input.io, `  \u2502 ${err.split("\n").join("\n  \u2502 ")}\n`);
+      writeOut(input.io, `  \u2502 ${byOthers(err).split("\n").join("\n  \u2502 ")}\n`);
     }
     const ended = result.timedOut === true ? `Omega ended it after ${Math.round((Date.now() - startedAt) / 1_000)} s` : shellTerminationLabel(result);
     const termination = ended === undefined ? "" : ` (${ended})`;

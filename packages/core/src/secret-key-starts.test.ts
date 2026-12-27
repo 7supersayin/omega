@@ -552,6 +552,7 @@ const OTHER_LISTS = [
   "packages/cli/src/chat/key-in-address.ts",
   "packages/cli/src/chat/sensitive-text-redaction.ts",
   "packages/cli/src/chat/tui/open-field.ts",
+  "packages/cli/src/chat/typed-keys.ts",
   "packages/cli/src/connect/vendor-argument.ts",
   "packages/cli/src/import/settings-secrets.ts",
   "packages/core/src/shown-name.ts",

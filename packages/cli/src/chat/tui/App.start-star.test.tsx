@@ -149,10 +149,12 @@ async function start(
     more = {},
     hasStar = true,
     atBottom = false,
+    status = {},
   }: {
     readonly more?: Readonly<Record<string, string>>;
     readonly hasStar?: boolean;
     readonly atBottom?: boolean;
+    readonly status?: object;
   } = {},
 ) {
   const home = mkdtempSync(path.join(tmpdir(), "omega-star-"));
@@ -174,7 +176,7 @@ async function start(
   const app = render(
     <ChatApp
       controller={controller}
-      initialStatus={STATUS}
+      initialStatus={{ ...STATUS, ...status }}
       workspaceRoot={home}
       version="1.14.2"
       news={NEWS}
@@ -216,6 +218,19 @@ async function start(
     above: () => window.terminal.buffer.active.baseY,
   };
 }
+
+describe("the row with the model beside the star", () => {
+  it.each([
+    ["none yet", "while no account is connected", { model: "echo", keylessFallback: true }],
+    ["Opus 5.6", "once a model answers", { model: "claude-opus-5-6" }],
+    ["", "before it is known", { model: "echo" }],
+  ])("says '%s' %s", async (says, _when, status) => {
+    const { window } = await start(120, 34, { atBottom: true, status });
+    const row = () => window.all().find((line) => / Model(?: |$)/u.test(line));
+    await vi.waitFor(() => expect(row()).toBeDefined(), { timeout: 5_000 });
+    expect(row()!.replace(/^.* Model */u, "").trim()).toBe(says);
+  }, 30_000);
+});
 
 describe("the star that moves above the message box", () => {
   it.each([

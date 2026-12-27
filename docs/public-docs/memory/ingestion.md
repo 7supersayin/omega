@@ -13,12 +13,10 @@ Ingestion turns documents, files, websites and database tables into memory recor
 
 ## When to use
 
-| What | In detail |
-| --- | --- |
-| Documents, PDFs or web pages become searchable memory | Ingest them ([Smallest working example](#smallest-working-example), [Document Q&A](../tutorials/document-qa.md)). |
-| Database rows as memory | Pull them with a query ([`databasePuller`](#databasepuller)). |
-| A site to crawl | Use [`crawlSite`](#crawlsite). |
-| Every chunk must keep its tenant and source | ([Chunking, tenancy and provenance](#chunking-tenancy-and-provenance)). |
+- **Documents, PDFs or web pages become searchable memory.** Ingest them ([Smallest working example](#smallest-working-example), [Document Q&A](../tutorials/document-qa.md)).
+- **Database rows as memory.** Pull them with a query ([`databasePuller`](#databasepuller)).
+- **A site to crawl.** Use [`crawlSite`](#crawlsite).
+- **Every chunk must keep its tenant and source.** ([Chunking, tenancy and provenance](#chunking-tenancy-and-provenance)).
 
 ## When not to use
 
@@ -765,9 +763,11 @@ The recalled record cites `UID=9f2c-kestrel-review`, with the channel `connector
 
 ### What a connector cannot do
 
-- **Do I/O.** For a source you must fetch, write a puller.
-- **Choose a chunker.** Every segment goes through the prose chunker; your segment boundaries are the lever.
-- **Name a tenant.** The binding is in the spec, which the connector does not see.
+| What | In detail |
+| --- | --- |
+| Do I/O | For a source you must fetch, write a puller. |
+| Choose a chunker | Every segment goes through the prose chunker; your segment boundaries are the lever. |
+| Name a tenant | The binding is in the spec, which the connector does not see. |
 
 <details><summary>Source</summary>
 

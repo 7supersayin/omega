@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measures what an open chat costs, with a model that stands in on this machine. Linux only; prints one line of JSON.
 
-    python3 scripts/release/measure-chat.py [folder of the bundle, packages/cli/dist-bundle]
+    python3 scripts/release/measure-chat.py    (the bundle in packages/cli/dist-bundle)
 
 No number is a time on the clock, because the machines of the checks are shared and differ. Processor time is given as a multiple of a
 fixed piece of work of Node on the same machine, and the rest is counted. The chat runs without the full screen: in it an answer
@@ -15,10 +15,10 @@ moves every row of the window, so what a frame costs too much would not be seen.
   wakeups    how often the main thread wakes up in a second while nobody touches the chat
   requests   requests to the model for one message
 """
-import fcntl, http.server, json, os, pty, re, select, shutil, signal, struct, subprocess, sys, tempfile, termios, threading, time
+import fcntl, http.server, json, os, pty, re, select, shutil, signal, struct, subprocess, tempfile, termios, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BUNDLE = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "../../packages/cli/dist-bundle"))
+BUNDLE = os.path.abspath(os.path.join(HERE, "../../packages/cli/dist-bundle"))
 PROGRAM = os.path.join(BUNDLE, "omega-launch.cjs")
 NODE = os.path.realpath(shutil.which("node"))
 STARTS, LETTERS, REST_S = 5, "the quick brown fox jumps over", 10

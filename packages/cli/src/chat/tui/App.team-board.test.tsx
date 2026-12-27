@@ -8,6 +8,7 @@ import { MOUSE_DISABLE, MOUSE_ENABLE } from "./mouse.js";
 import { foldSocietyTree } from "../../society/fold-tree.js";
 import type { SocietyEvent } from "../../society/contract.js";
 import { TeamBoards } from "./team-boards.js";
+import type { ChatWorkflowTurnReceipt } from "../workflow-turn-receipt.js";
 import type { ChatTuiController, TuiEventHandlers, TuiMessage, TuiStatus } from "./types.js";
 
 const { render, cleanup } = createTrackedInkRenderer();
@@ -26,6 +27,19 @@ const STATUS: TuiStatus = {
   busy: false,
   statusLabel: "ready",
 };
+/** What the turn of a team leaves: a tool of one agent did not work. */
+const RECEIPT = {
+  routeMode: "organism",
+  source: "classifier",
+  execution: {
+    modelTurn: true,
+    taskTree: { expected: false, toolCalled: false },
+    memberTools: [
+      { family: "society", toolName: "file_read", resultId: "m1-read", ok: true, memberId: "m1" },
+      { family: "society", toolName: "file_search", resultId: "m1-search", ok: false, memberId: "m1" },
+    ],
+  },
+} as unknown as ChatWorkflowTurnReceipt;
 const CTRL_A = "\u0001";
 const CTRL_O = "\u000f";
 const CTRL_C = "\u0003";
@@ -134,6 +148,22 @@ describe("finding the team", () => {
     await type("/team");
     await vi.waitFor(() => expect(frame()).toMatch(/1 done · 1 stopped/u));
     expect(submitted).toEqual(["look at the shop"]);
+  });
+
+  it("the summary of a team that is done does not come back with the next message", async () => {
+    const { work, type, frame, end, handlers, submitted } = await chat();
+    await work();
+    handlers.onStatus({ workflowReceipt: RECEIPT });
+    end();
+    await vi.waitFor(() => expect(frame()).toMatch(/Team {4}2 agents: 1 done/u));
+    expect(frame()).not.toContain("agent tool run");
+    await type("and what now?");
+    await vi.waitFor(() => expect(submitted).toHaveLength(2));
+    // The message is sent, and nothing runs yet.
+    await vi.waitFor(() => expect(frame()).not.toContain("Team    2 agents"));
+    expect(frame()).toContain("and what now?");
+    expect(frame()).not.toContain("agent tool run");
+    expect(frame()).not.toContain("/verbose for the full report");
   });
 
   it("opened again it follows the newest message, says what is new, and after the end begins with what came out", async () => {

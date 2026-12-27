@@ -606,7 +606,7 @@ const LiveStreamingRegion = memo(function LiveStreamingRegion({
   const [, forget] = useReducer((times: number) => times + 1, 0);
   const written = useRef<{ readonly live: LiveStreamSnapshot; readonly messages: readonly TuiMessage[] } | undefined>(undefined);
   if (current.streaming.length > 0) written.current = { live: current, messages };
-  else if (written.current?.messages !== messages) written.current = undefined;
+  else if (written.current?.messages !== messages || tally?.isInRows(written.current.live.streaming) === true) written.current = undefined; // a sentence before a step goes into the rows below, not into a message
   const live = fullscreen && written.current !== undefined ? written.current.live : current;
   const waitsForMessage = fullscreen && live !== current;
   useEffect(() => {
@@ -6865,7 +6865,10 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const workflowReceiptPanelVisible =
     workflowReceiptSettled && verbose && workflowReceipt !== undefined && workflowReceiptIsNotable(workflowReceipt);
   // A failed or stopped turn leaves no receipt: the one still held is an earlier turn's.
-  const workflowReceiptLine = workflowReceiptSettled && !verbose && !team.ownsKey /* the row about the team says more */ && (liveActivity.settle?.outcome ?? "done") === "done"
+  // The row about the team says more. It goes with the next message; the line about the same turn must not come in its place.
+  const receiptOfTeam = useRef<typeof workflowReceipt>(undefined);
+  if (team.ownsKey) receiptOfTeam.current = workflowReceipt;
+  const workflowReceiptLine = workflowReceiptSettled && !verbose && !team.ownsKey && receiptOfTeam.current !== workflowReceipt && (liveActivity.settle?.outcome ?? "done") === "done"
     ? workflowReceiptSettledLine(workflowReceipt)
     : undefined;
   const teamPhase = useOwnScreen(team.open, { already: fullscreen });
@@ -7074,7 +7077,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         {...(saysNotice ? { notice } : {})}
         safetyComes={headerWaits && remoteOrigin === undefined}
         {...(picture === undefined ? {} : { picture })}
-        {...(starDrawn === undefined || modelOnScreen(state.status) === "none yet" ? {} : { model: modelOnScreen(state.status) })}
+        {...(starDrawn === undefined || (state.status.model === "echo" && state.status.keylessFallback !== true) ? {} : { model: modelOnScreen(state.status) })}
         {...(cardIsBeside ? { card: lastChatsCard ?? (true as const), isCardBelow } : {})}
         {...(starHasLeft && starDrawn !== undefined ? { version: starDrawn.version } : {})}
         {...(isRenamed ? { name: skinWord } : {})}

@@ -37,6 +37,53 @@ describe("what the full-screen chat leaves in the shell", () => {
       "❯ the first question\n\n  drawn a1\n\n",
     );
   });
+  it("goes past commands to the last question that was answered", () => {
+    const effort: readonly TuiMessage[] = [
+      { id: "u3", role: "user", text: "/effort high" },
+      { id: "s3", role: "system", text: "effort high" },
+      { id: "u4", role: "user", text: "!ls" },
+      { id: "s4", role: "system", text: "a.txt" },
+    ];
+    expect(lastWords([...messages, ...effort], "", drawn)).toBe(
+      "❯ the last question\n\n  drawn a3\n\n",
+    );
+    expect(lastWords(effort, "", drawn)).toBe("");
+    // A command that a model answers is a question, too; so is a message that begins with a file, or that went into a running answer.
+    const review: readonly TuiMessage[] = [
+      { id: "u5", role: "user", text: "/my-review" },
+      { id: "a5", role: "assistant", text: "Two faults." },
+    ];
+    expect(lastWords([...messages, ...review, ...effort], "", drawn)).toBe(
+      "❯ /my-review\n\n  drawn a5\n\n",
+    );
+    expect(lastWords([...messages, review[0]!], "half", drawn)).toBe(
+      "❯ /my-review\n\n  drawn running\n\n",
+    );
+    for (const more of [
+      { text: "/srv/a.png what is this?" },
+      { text: "/tmp too", steered: true },
+    ] as const)
+      expect(lastWords([...messages, { id: "u6", role: "user", ...more }], "", drawn)).toBe(
+        `❯ ${more.text}\n\n`,
+      );
+    const failure = { id: "f1", role: "system", text: "Message failed: no connection." } as const;
+    expect(lastWords([...messages, review[0]!, failure], "", drawn)).toBe(
+      "❯ /my-review\n\n  drawn f1\n\n",
+    );
+  });
+  it("prints no key of the question, also behind a command", () => {
+    const key = ["sk", "ant", "api03", "MADEUP0123456789abcdefMADEUP0123456789"].join("-");
+    const left = (text: string): string =>
+      lastWords(
+        [{ id: "u1", role: "user", text }, messages[1]!, { id: "u2", role: "user", text: "/cost" }],
+        "",
+        drawn,
+      );
+    const once = left(`is ${key} right?`);
+    expect(once).not.toContain("MADEUP0123456789abcdef");
+    expect(once).toMatch(/^❯ is sk-\S*•{4}\S+ right\?\n\n  drawn a1/u);
+    expect(left(once.slice(2).split("\n")[0]!)).toBe(once);
+  });
   it("is what was written so far when somebody leaves in the middle, and nothing in an empty chat", () => {
     expect(lastWords(messages.slice(0, 3), "half", drawn)).toBe(
       "❯ the last question\n\n  drawn running\n\n",

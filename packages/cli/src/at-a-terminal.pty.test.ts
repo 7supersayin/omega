@@ -96,8 +96,12 @@ describe("omega at a terminal", () => {
     const chat = start([]);
     await chat.until("shop");
     await chat.until("rust");
-    await chat.wait(1_500);
+    await chat.until("Enter chooses");
     await chat.type("\r");
+    // An Enter that comes before the question could be read is not taken, and the question says when to press again.
+    const isAnswered = (): boolean => /Connect a model|Now press Enter once/u.test(chat.written());
+    for (let at = 0; at < 100 && !isAnswered(); at += 1) await chat.wait(100);
+    if (!chat.written().includes("Connect a model")) await chat.type("\r");
     await chat.until("Connect a model");
     expect(chat.written()).not.toContain("how do you want to start");
     expect(chat.written()).not.toContain("two steps");

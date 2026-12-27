@@ -536,6 +536,25 @@ describe("--fullscreen settled transcript (F35)", () => {
     for (const frame of seen) expect(frame.split(",").map(Number).at(-1), [...seen].join(" | ")).toBe(39);
   }, 30_000);
 
+  it.each([[80, 24], [120, 34]] as const)("a sentence before a step stands once in every picture (%i x %i)", async (columns, rows) => {
+    const harness = await mountFullscreen(columns, rows);
+    const sentence = "I make a page and a style sheet, then I start it.";
+    const at = (words: string): number[] => screen(harness.terminal).flatMap((line, row) => (line.includes(words) ? [row] : []));
+    await ask(harness, "another");
+    harness.handlers().onStreamDelta(sentence);
+    await vi.waitFor(() => expect(at("I make a page")).toHaveLength(1));
+    await pause(200);
+    const seen = new Set<number>();
+    harness.stdout.onScreen = () => { seen.add(at("I make a page").length); };
+    // The model begins its call: the sentence is finished, and the running rows have it from now on.
+    harness.handlers().onMessage({ id: "a-seg-1-0-x", role: "assistant", text: sentence });
+    harness.handlers().onTool({ id: "t1", name: "file_write", detail: "site/index.html", state: "running" });
+    await vi.waitFor(() => expect(at(sentence)).toHaveLength(1));
+    await pause(300);
+    harness.stdout.onScreen = undefined;
+    expect([...seen]).toEqual([1]);
+  }, 30_000);
+
   it.each([[24, "stays where it is"], [40, "stays where it is"], [23, "goes down into the rows of the live row"]] as const)("in a window of %i rows the text of an answer that ends %s", async (rows, what) => {
     const harness = await mountFullscreen(80, rows);
     const paragraph = (): number => rowIndex(screen(harness.terminal), /paragraph 38 of/u);

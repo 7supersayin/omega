@@ -5,13 +5,11 @@ Run agents on a model your Ollama server runs, through Ollama's own chat API, `/
 
 ## When to use
 
-| What | In detail |
-| --- | --- |
-| Data that must not leave your machine | Private documents or customer records stay where Ollama runs. [Run it on your machine](#run-it-on-your-machine) shows a tool call and a JSON answer on a 0.5B model. |
-| Development and tests with no key and no bill | A small model answers in under a second on a laptop, so you can try an agent's tools and flow for free. [Run it on your machine](#run-it-on-your-machine). |
-| Working offline | After [`ollama pull`](#start-the-server-and-pull-a-model), nothing needs the internet: on a train, or on a server with no way out. |
-| You need Ollama's own settings | The context window (`numCtx`), how long the model stays loaded (`keepAlive`) and thinking. The `/v1` route cannot set them. See [Options](#options). A JSON Schema works on both: `format` here, or `response_format` on `/v1` with `nativeStructuredOutput: true` ([an example](openai-compatible.md#run-it-on-your-machine)). |
-| Recall by meaning, also on your machine | The same server embeds text: [the OpenAI-compatible embedder](../../memory/embeddings.md#the-openai-compatible-embedder), and step 6 of [Document Q&A](../../tutorials/document-qa.md#6-recall-by-meaning). |
+- **Data that must not leave your machine.** Private documents or customer records stay where Ollama runs. [Run it on your machine](#run-it-on-your-machine) shows a tool call and a JSON answer on a 0.5B model.
+- **Development and tests with no key and no bill.** A small model answers in under a second on a laptop, so you can try an agent's tools and flow for free. [Run it on your machine](#run-it-on-your-machine).
+- **Working offline.** After [`ollama pull`](#start-the-server-and-pull-a-model), nothing needs the internet: on a train, or on a server with no way out.
+- **You need Ollama's own settings.** The context window (`numCtx`), how long the model stays loaded (`keepAlive`) and thinking. The `/v1` route cannot set them. See [Options](#options). A JSON Schema works on both: `format` here, or `response_format` on `/v1` with `nativeStructuredOutput: true` ([an example](openai-compatible.md#run-it-on-your-machine)).
+- **Recall by meaning, also on your machine.** The same server embeds text: [the OpenAI-compatible embedder](../../memory/embeddings.md#the-openai-compatible-embedder), and step 6 of [Document Q&A](../../tutorials/document-qa.md#6-recall-by-meaning).
 
 ## When not to use
 
@@ -276,10 +274,12 @@ structured: {"city":"Lisbon","country":"Portugal"}
 usage (structured call): 30 input, 20 output tokens
 ```
 
-- **`tool calls`** shows the model called the tool once, with an object argument. This is the step small models fail most: if yours prints `none`, pick a model whose Ollama page lists *tools*.
-- **`stream`** counts the pieces the answer arrived in. More than one means streaming works end to end.
-- **`structured`** is valid JSON with both fields, because `format` constrains the model.
-- **`usage`** comes from Ollama's `prompt_eval_count` and `eval_count`.
+| What | In detail |
+| --- | --- |
+| `tool calls` | shows the model called the tool once, with an object argument. This is the step small models fail most: if yours prints `none`, pick a model whose Ollama page lists *tools*. |
+| `stream` | counts the pieces the answer arrived in. More than one means streaming works end to end. |
+| `structured` | is valid JSON with both fields, because `format` constrains the model. |
+| `usage` | comes from Ollama's `prompt_eval_count` and `eval_count`. |
 
 To try another model, pass the server's root and the model's name as the two arguments: `... ollama-local.ts http://localhost:11434 <model>`. Your words may differ from the ones above; the shape of each line should not.
 

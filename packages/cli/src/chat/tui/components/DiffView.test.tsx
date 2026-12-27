@@ -105,7 +105,7 @@ describe("a diff that is larger than the window", () => {
 });
 
 describe("what a message changed, under the row that closes it", () => {
-  const closing = (files: Readonly<Record<string, number>>, most = 6): string => {
+  const closing = (files: Readonly<Record<string, number>>, most = 6, isLow = false): string => {
     const changes = changedFiles(added(files)).map(({ path: name, text: diff, added: count }) => ({
       name,
       added: count,
@@ -114,7 +114,7 @@ describe("what a message changed, under the row that closes it", () => {
     }));
     const text = "✓ 2s · changed something, +9 · not tested";
     const message = { id: "run-closed-1", role: "system", text, changes: { files: changes, most } } as const;
-    return render(<MessageLine theme={defaultTuiTheme} columns={80} message={message} />).lastFrame() ?? "";
+    return render(<MessageLine theme={defaultTuiTheme} columns={80} message={message} isLow={isLow} />).lastFrame() ?? "";
   };
 
   it("has the lines of a short change, and of a long one only the first with the way to the rest", () => {
@@ -124,6 +124,11 @@ describe("what a message changed, under the row that closes it", () => {
     expect(long).toContain("a.txt line 3");
     expect(long).not.toContain("a.txt line 4");
     expect(long).toContain('37 more rows · Down, then "Files of this chat"');
+  });
+
+  it("has only its row in a window of few rows, so that the answer above it stays in sight", () => {
+    expect(closing({ "a.txt": 2 }, 6, true).trim()).toBe("2s · changed something, +9 · not tested");
+    expect(closing({ "a.txt": 40, "b.txt": 3 }, 6, true).trim().split("\n")).toHaveLength(1);
   });
 
   it("names the files where there are many", () => {

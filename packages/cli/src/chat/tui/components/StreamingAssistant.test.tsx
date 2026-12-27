@@ -472,6 +472,18 @@ describe("the answer while it is written", () => {
     expect(shown(`${ANSWER}\n`, 90)).toEqual(rows);
   });
 
+  it("has the rows of the finished answer in every width, and one empty row between paragraphs, also when their lines end in a blank", () => {
+    const text = Array.from({ length: 4 }, (_, at) => `Paragraph ${at} ${"says that the sum is shown to the person who buys. ".repeat(4)}`).join("\n\n");
+    const gaps = (rows: readonly string[]): number => rows.join("\n").trim().split("\n").filter((row) => row.trim() === "").length;
+    for (let columns = 40; columns <= 130; columns += 1) {
+      const finished = render(<MessageLine theme={defaultTuiTheme} message={{ id: "a", role: "assistant", text }} columns={columns} fullscreen />);
+      const rows = plainRows(finished.lastFrame());
+      finished.unmount();
+      expect(shown(`${text}\n`, columns), `${columns} columns`).toEqual(rows);
+      expect(gaps(rows), `${columns} columns`).toBe(3);
+    }
+  });
+
   it("brings a paragraph row by row, long before it ends", () => {
     const half = ANSWER.slice(0, 160);
     const rows = shown(half, 60);

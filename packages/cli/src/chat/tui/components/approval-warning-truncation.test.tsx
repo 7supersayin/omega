@@ -16,8 +16,8 @@ const WARNING = "It holds characters that cannot be seen; they are shown here as
 const SMALL_WARNING = "Hidden characters found. View hides unsafe types; you approve the original.";
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 50));
 const rowsOf = (frame: string): string[] => frame
-  .split(new RegExp(`${ESC}\\[[0-9;]*m`, "g")).join("")
-  .split("\n").map((row) => row.replace(/^[\s║│╭╮╰╯─]+|[\s║│╭╮╰╯─]+$/gu, ""));
+  .split(new RegExp(`${ESC}\\[[0-9;]*m`, "g")).join("").replace(/You(\s+)❯/gu, "   $1❯")
+  .split("\n").map((row) => row.replace(/^[\s║│╭╮╰╯─]+|[\s║│╭╮╰╯─]+$/gu, "").replace(/^You +(?=❯)/u, ""));
 const prose = (frame: string) => rowsOf(frame).join(" ").replace(/\s+/gu, " ");
 
 beforeEach(() => {

@@ -111,7 +111,7 @@ it.each([
     'New in this project since you said yes, and left out: "touch new", when a chat starts (.omega/hooks.json).',
   );
   expect(frame()).toMatch(
-    /Yes, use it too ❯ Yes, but leave out what is new No, do not trust this folder/u,
+    /Yes, use it too (?:You )?❯ Yes, but leave out what is new No, do not trust this folder/u,
   );
   await press(...keys);
   expect(waits()).toEqual(left);
@@ -127,7 +127,7 @@ it("a check that is gone: the question says so, and Enter keeps every step askin
   const { frame, press } = await openTrust();
   expect(frame()).toContain('is gone: "check", before each step');
   expect(frame()).toMatch(
-    /Yes, go on without it ❯ Yes, but ask me before each change No, do not trust this folder/u,
+    /Yes, go on without it (?:You )?❯ Yes, but ask me before each change No, do not trust this folder/u,
   );
   await press(ENTER);
   expect(reviewFolder(folder)).toMatchObject({ asks: false, missing: [{ name: "check" }] });
@@ -149,7 +149,7 @@ it("more than one question holds: each yes covers what it names, and the next qu
   await press("1", REST, ENTER);
   await wait(2_000);
   expect(waits(), frame()).toHaveLength(2);
-  expect(frame()).toMatch(/Yes, use it too ❯ Yes, but leave out what is new/u);
+  expect(frame()).toMatch(/Yes, use it too (?:You )?❯ Yes, but leave out what is new/u);
   await press("1", REST, ENTER);
   expect(waits()).toEqual([]);
 });

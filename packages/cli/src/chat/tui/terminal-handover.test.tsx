@@ -203,6 +203,25 @@ describe("whatever writes after the last frame", () => {
       );
     }
   });
+
+  it("has it there again when the chat is back from the shell, and when the box comes back, before any key", async () => {
+    for (const height of [5, ROWS - 1, ROWS]) {
+      const { stdout, instance } = await mountFrame(height, true);
+      const isInInput = async (): Promise<void> => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        await stdout.text();
+        const { active } = stdout.terminal.buffer;
+        expect(active.getLine(active.baseY + active.cursorY)?.translateToString(true)).toBe("› draft");
+        expect(active.cursorX, String(height)).toBe(7);
+      };
+      for (const wentOn of process.listeners("SIGCONT")) wentOn("SIGCONT");
+      await isInInput();
+      instance.rerender(<Frame height={height} cursor={false} />);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      instance.rerender(<Frame height={height} cursor />);
+      await isInInput();
+    }
+  });
 });
 
 /** A TTY-shaped stdin the test types into: Ink pulls each chunk with `read()` after a `readable` event. */

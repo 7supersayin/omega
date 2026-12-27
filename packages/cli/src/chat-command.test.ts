@@ -14829,7 +14829,7 @@ describe("chatCommand (Phase 1A interactive loop)", () => {
     // waiting/thinking states are only visible in the transient spinner frames.
     expect(text).not.toContain("status: turn=1");
     // A line that was there before the chat could read it is named like every other one of the person.
-    expect(text.replace(/\u001b\[[0-9;]*m/gu, "")).toContain("\n  You  hello\n");
+    expect(text.replace(/\u001b\[[0-9;]*m/gu, "")).toContain("\n▸ You  hello\n");
     expect(waitingFrameAt).toBeGreaterThanOrEqual(0);
     expect(thinkingFrameAt).toBeGreaterThan(waitingFrameAt);
     expect(clearAt).toBeGreaterThan(thinkingFrameAt);

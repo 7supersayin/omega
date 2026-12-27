@@ -320,12 +320,12 @@ function ChangesInChat({ theme, changes, columns }: WithTheme & { readonly chang
   );
 }
 
-function RunRow({ theme, message, columns, isFirst }: WithTheme & { readonly message: TuiMessage; readonly columns: number; /** The name of Omega stands right above. */ readonly isFirst: boolean }) {
+function RunRow({ theme, message, columns, isFirst, isLow }: WithTheme & { readonly message: TuiMessage; readonly columns: number; /** The name of Omega stands right above. */ readonly isFirst: boolean; /** A window of few rows has none for the changed lines: they would push the answer out at the top. */ readonly isLow: boolean }) {
   const find = useMemo(() => finderOfRow(message.files), [message]);
   return (
     <Box flexDirection="column" marginTop={isFirst || message.id.startsWith("run-time-") ? 0 : 1}>
       <EndRow theme={theme} text={message.text} draw={(words) => rowWords(words, find)}>
-        {message.changes === undefined ? null : <ChangesInChat theme={theme} changes={message.changes} columns={columns} />}
+        {message.changes === undefined || isLow ? null : <ChangesInChat theme={theme} changes={message.changes} columns={columns} />}
       </EndRow>
     </Box>
   );
@@ -697,7 +697,7 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
     })}</Box>;
   }
 
-  if (message.id.startsWith("run-")) return <RunRow theme={theme} message={message} columns={columns ?? 80} isFirst={underName} />;
+  if (message.id.startsWith("run-")) return <RunRow theme={theme} message={message} columns={columns ?? 80} isFirst={underName} isLow={isLow} />;
 
   // Sentences that the start has said already are drawn as sentences: `--a-flag is not in force: it takes ...` is no table.
   if (message.id.startsWith("before-chat-") && outputMax <= TOOL_OUTPUT_MAX)

@@ -711,10 +711,18 @@ export function codeFile(info: string): string | undefined {
 }
 
 const HEADING_LINE = /^\s{0,3}#{1,6}\s/u;
+/** Only the sign of a heading or of a point: without the blank behind it, it would be something else. */
+const ONLY_A_SIGN = /^\s*(?:#{1,6}|[-*+>]|\d+[.)])(?:\s+\[[ xX]\])?$/u;
+/** A blank at the end of a line that fills its row would be an empty row of its own. */
+const withoutLastBlanks = (line: string): string => {
+  const words = line.trimEnd();
+  return words === line || ONLY_A_SIGN.test(words) ? line : words;
+};
 
 /**
  * The lines of an answer with even room between its parts: never two empty lines in a row, none at the start and at the end, one before a
- * heading and round a table, and none between a heading and the words, the list or the table that belong to it. Code stays as it is. What is written
+ * heading and round a table, and none between a heading and the words, the list or the table that belong to it. Code stays as it is, and a line of
+ * words has no blank at its end. What is written
  * later changes nothing above it, so an answer is laid out alike while it grows and when it is finished. Doing it twice changes nothing.
  */
 export function withEvenGaps(lines: readonly string[]): readonly string[] {
@@ -764,7 +772,7 @@ export function withEvenGaps(lines: readonly string[]): readonly string[] {
     const table = at < tableEnds ? null : parseTableAt(lines, at);
     if (table !== null) tableEnds = table.next;
     if ((table !== null && !HEADING_LINE.test(out.at(-1) ?? "")) || at === tableEnds || HEADING_LINE.test(line)) gap();
-    out.push(line);
+    out.push(withoutLastBlanks(line));
   }
   if (fence === null) while (out.length > 0 && (isBlank(out.at(-1)) || isRule(out.at(-1)))) out.pop();
   return out;

@@ -8,7 +8,7 @@ import { modelsForKey } from "../connect/model-list-refresh.js";
 import { isConnectVendor, type ConnectCredential, type ConnectVendor } from "../connect/store.js";
 import { VENDOR_PROFILES } from "../connect/vendor-metadata.js";
 import { asksOwnServer } from "./config.js";
-import { rememberInsteadOfDefault } from "./default-model-notice.js";
+import { rememberInsteadOfDefault, rememberTakenDefault } from "./default-model-notice.js";
 import { modelSaid } from "./model-name.js";
 import { isOmegaDefaultModel } from "./old-default-models.js";
 import { shareOfUsual, usualCostsLess } from "./other-models.js";
@@ -95,7 +95,11 @@ export function firstModelWords(vendor: ConnectVendor, env: NodeJS.ProcessEnv, l
  * Omega's default of that company, which they leave out. Another service has no default of Omega's, so there it is the model itself.
  */
 export function keepTakenModel(vendor: string, model: string, env: NodeJS.ProcessEnv): string {
-  if (!isConnectVendor(vendor) || isOmegaDefaultModel(vendor, model) || asksOwnServer(vendor, env)) return model;
+  if (!isConnectVendor(vendor) || asksOwnServer(vendor, env)) return model;
+  if (isOmegaDefaultModel(vendor, model)) {
+    rememberTakenDefault(vendor, model, env);
+    return model;
+  }
   const { modelEnv, defaultModel } = VENDOR_PROFILES[vendor];
   if ((env[modelEnv]?.trim() ?? "") !== "" || defaultModel.includes("/")) return model;
   rememberInsteadOfDefault(vendor, defaultModel, model, env);

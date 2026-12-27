@@ -245,11 +245,21 @@ export function withOmegasName(
   return `${RESET}${" ".repeat(Math.max(0, edge - BEFORE_SURFACE - nameWidth(isDone)))}${BOLD}${colour}${nameOf(isDone)}${RESET}${" ".repeat(BEFORE_SURFACE)}${codes.join("")}${row.slice(at)}`;
 }
 
-/** The same in a row of its own, where the names have no margin. */
-export function drawOmegasName(columns: number, theme: TuiTheme, isDone: boolean): string {
+/** Said beside the name where the first words of the answer are out of sight. */
+const BEGINS_ABOVE = "  begins further up";
+
+/** The same in a row of its own, where the names have no margin. `isCut`: what Omega said does not begin here. */
+export function drawOmegasName(
+  columns: number,
+  theme: TuiTheme,
+  isDone: boolean,
+  isCut = false,
+): string {
   const at = marginOf(columns) - (isDone ? Math.min(2, surfacePad(columns)) : 0);
   const words = nameOf(isDone);
-  return `${RESET}${" ".repeat(at)}${BOLD}${inColour(rolesOf(theme).accent, false) ?? ""}${words}${RESET}${" ".repeat(Math.max(0, columns - at - cellWidth(words)))}`;
+  const { accent, dim } = rolesOf(theme);
+  const also = isCut && at + cellWidth(words + BEGINS_ABOVE) <= columns ? BEGINS_ABOVE : "";
+  return `${RESET}${" ".repeat(at)}${BOLD}${inColour(accent, false) ?? ""}${words}${RESET}${inColour(dim, false) ?? ""}${also}${RESET}${" ".repeat(Math.max(0, columns - at - cellWidth(words + also)))}`;
 }
 
 /** What stands below the window, and what came while one reads further up. */

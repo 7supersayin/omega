@@ -246,7 +246,7 @@ describe("approval diff viewer (>80 lines) and long-command unlock", () => {
       await new Promise((r) => setTimeout(r, 700));
     }
     expect(decisions).toEqual([]);
-    expect(withoutFrame(lastFrame() ?? "")).toMatch(/^ *❯ No *$/mu);
+    expect(withoutFrame(lastFrame() ?? "").replace(/^ *You +(?=❯)/gmu, "")).toMatch(/^ *❯ No *$/mu);
     unmount();
   }, 20_000);
 
@@ -270,7 +270,7 @@ describe("approval diff viewer (>80 lines) and long-command unlock", () => {
     expect(lastFrame() ?? "").not.toContain("Show the whole text");
     for (let downs = 0; downs < 5; downs += 1) stdin.write("\u001b[B");
     await new Promise((r) => setTimeout(r, 200));
-    expect(withoutFrame(lastFrame() ?? "")).toMatch(/^ *❯ Yes, always for npm install in this chat *$/mu);
+    expect(withoutFrame(lastFrame() ?? "").replace(/^ *You +(?=❯)/gmu, "")).toMatch(/^ *❯ Yes, always for npm install in this chat *$/mu);
     stdin.write("\r");
     await new Promise((r) => setTimeout(r, 400));
     expect(decisions).toEqual(["session"]);

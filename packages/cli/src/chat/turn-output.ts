@@ -1,3 +1,4 @@
+import { notThePerson } from "./who-speaks-in-lines.js";
 import type { ClthFusionTelemetry, JsonObject, MemoryRecord, RunOutput } from "@omega/core";
 import type { ChatCompletionFileCheck } from "./completion-contract-surface.js"; import type { mergeNotCompleteRecord } from "./background-merge-receipt.js";
 import { outputTruncationNotice } from "../output-truncation.js";
@@ -450,14 +451,14 @@ function renderAssistantReply(input: RenderSuccessfulTurnOutputInput): void {
       const color = input.io.color ?? process.env.NO_COLOR === undefined;
       // QA #13: sanitize the MODEL text first, then style it — renderAssistant's own SGR theme
       // escapes are applied after the strip, so Omega's colors survive while injected ones don't.
-      writeOut(input.io, indentSubsequentLines(renderAssistant(sanitizeExternalTerminalText(input.content), answerLayout(input.io, color)), "  "));
+      writeOut(input.io, indentSubsequentLines(renderAssistant(notThePerson(input.io, sanitizeExternalTerminalText(input.content)), answerLayout(input.io, color)), "  "));
     }
     writeOut(input.io, "\n");
     return;
   }
 
   if (input.streamed.length === 0 && input.content.length > 0) {
-    writeOut(input.io, sanitizeExternalTerminalText(input.content));
+    writeOut(input.io, notThePerson(input.io, sanitizeExternalTerminalText(input.content)));
     writeOut(input.io, "\n");
     return;
   }
@@ -470,7 +471,7 @@ export function renderRefusedAnswer(io: ChatCommandIo, refused: RefusedAnswer, t
     writeOut(io, `\n  ${refusedAnswerLine(refused.flaw)}\n`);
     return;
   }
-  const text = sanitizeExternalTerminalText(refused.answer);
+  const text = notThePerson(io, sanitizeExternalTerminalText(refused.answer));
   const color = io.color ?? process.env.NO_COLOR === undefined;
   const shown = turnRich ? indentSubsequentLines(renderAssistant(text, { color, width: chatOutputColumns(io) ?? 80 }), "  ") : text;
   writeOut(io, `${shown.trimEnd()}\n\n  ${refusedAnswerLine(refused.flaw)}\n`);
@@ -481,7 +482,7 @@ function renderMissingStreamSuffix(input: RenderSuccessfulTurnOutputInput): bool
     return true;
   }
   if (input.content.startsWith(input.streamed)) {
-    const suffix = sanitizeExternalTerminalText(input.content.slice(input.streamed.length));
+    const suffix = notThePerson(input.io, sanitizeExternalTerminalText(input.content.slice(input.streamed.length)));
     writeOut(input.io, input.turnRich ? suffix.replace(/\n/g, "\n  ") : suffix);
     return true;
   }
@@ -493,7 +494,7 @@ function renderStreamFinalUpdate(input: RenderSuccessfulTurnOutputInput): void {
     return;
   }
   const color = input.io.color ?? process.env.NO_COLOR === undefined;
-  const safeContent = sanitizeExternalTerminalText(input.content);
+  const safeContent = notThePerson(input.io, sanitizeExternalTerminalText(input.content));
   const content = input.turnRich
     ? renderAssistant(safeContent, answerLayout(input.io, color))
     : safeContent;

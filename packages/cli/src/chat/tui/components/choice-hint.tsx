@@ -45,10 +45,11 @@ const FIRST_TO_GO = [MOVES, SEARCH_HINT, GROUPS_HINT];
 export function keysOfList(text: string, room: number, isSearched = false): readonly string[] {
   const said = text.split(" · ");
   const takes = said.findIndex((key) => key.startsWith("Enter "));
-  const keys = [
+  // A screen that names one of them itself has it once.
+  const keys = [...new Set([
     ...(takes >= 0 && said[takes] === "Enter chooses" ? [MOVES] : []),
     ...said.flatMap((key) => (key === "Esc back" && isSearched ? [SEARCH_HINT, key] : [key])),
-  ];
+  ])];
   for (const least of FIRST_TO_GO)
     if (cellWidth(keys.join(" · ")) > room && keys.includes(least)) keys.splice(keys.indexOf(least), 1);
   return keys;

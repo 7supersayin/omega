@@ -13,11 +13,9 @@ Set how `omega chat` looks and answers, which keys it uses, what a project's sha
 
 ## When to use
 
-| What | In detail |
-| --- | --- |
-| You want the chat to look or answer differently | [Smallest working example](#smallest-working-example) |
-| A team shares project settings safely | [Share settings with your team](#share-settings-with-your-team) |
-| You want a notification when work finishes | [Get told when work finishes](#get-told-when-work-finishes) |
+- **You want the chat to look or answer differently** ([Smallest working example](#smallest-working-example)).
+- **A team shares project settings** safely ([Share settings with your team](#share-settings-with-your-team)).
+- **You want a notification when work finishes** ([Get told when work finishes](#get-told-when-work-finishes)).
 
 ## When not to use
 
@@ -149,11 +147,13 @@ The two files merge key by key: the project's backend and theme apply, and your 
 
 The project cannot loosen five things:
 
-- It cannot turn learning back on.
-- It cannot raise a token or dollar budget above yours.
-- It cannot turn off `preactionDeny` once you turned it on.
-- It cannot widen your browser policy: its `browser.allowedOrigins` is cut to your list, and its `browser.blockIpLiterals` cannot turn your block off.
-- It cannot start an MCP server. A cloned repository would otherwise run a program on your machine the moment you open a chat in it.
+| What it cannot do |
+| --- |
+| Turn learning back on. |
+| Raise a token or dollar budget above yours. |
+| Turn off `preactionDeny` once you turned it on. |
+| Widen your browser policy: its `browser.allowedOrigins` is cut to your list, and its `browser.blockIpLiterals` cannot turn your block off. |
+| Start an MCP server. A cloned repository would otherwise run a program on your machine the moment you open a chat in it. |
 
 <details><summary>Source</summary>
 

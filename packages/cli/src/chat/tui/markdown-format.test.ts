@@ -199,6 +199,11 @@ describe("withEvenGaps", () => {
     expect(withEvenGaps(["# A", "", ...table, "b", ...table])).toEqual(["# A", ...table, "", "b", "", ...table]);
   });
 
+  it("takes the blanks at the end of a line of words, but not behind a sign alone and not in code", () => {
+    for (const sign of ["- ", "1. ", "# ", "> ", "- [ ] "]) expect(withEvenGaps([sign])).toEqual([sign]);
+    expect(withEvenGaps(["one  ", "", "- two ", "```", "three  ", "```"])).toEqual(["one", "", "- two", "```", "three  ", "```"]);
+  });
+
   it("changes nothing when it is done again, and nothing in code", () => {
     const text = "\n\n# A\n\nb\n\n\n---\n\nc\n| x | y |\n|---|---|\n| 1 | 2 |\nd\n```\n# no heading\n\n\n\n---\n```\n## B\n\n```js\n1\n```\n\n";
     const once = withEvenGaps(text.split("\n"));

@@ -204,14 +204,67 @@ describe("the upper edge of the chat", () => {
     expect(wide.seen().find((row) => row.includes("Omega"))).toMatch(/^ *Omega {5}\S/u);
     const narrow = await open(messages, 60, 24);
     expect(narrow.seen()[0]).toMatch(/^ {3}You {2}explain it +click or Shift\+Up$/u);
-    expect(narrow.seen().slice(1, 3)).toEqual(["", " ◆ Omega"]);
+    expect(narrow.seen().slice(1, 3)).toEqual(["", " ◆ Omega  begins further up"]);
     // A low window gives no row for air.
     const low = await open(messages, 60, 20);
     expect(low.seen().slice(0, 2)).toEqual([
       expect.stringMatching(/^ {3}You {2}explain it/u),
-      " ◆ Omega",
+      " ◆ Omega  begins further up",
     ]);
   });
+
+  it("the name never lies over the first words of an answer, and says so where they are out of sight", async () => {
+    const lines = Array.from({ length: 24 }, (_, at) => `- point ${at + 1}`).join("\n");
+    const of = (points: number): readonly TuiMessage[] => [
+      said("u1", "user", "make a website"),
+      said(
+        "a1",
+        "assistant",
+        `It runs. Open http://localhost:8123 now.\n\n${lines.split("\n").slice(0, points).join("\n")}`,
+      ),
+    ];
+    const saw = new Set<string>();
+    for (const rows of [22, 24])
+      for (let points = 10; points <= 20; points += 1) {
+        const { seen } = await open(of(points), 80, rows);
+        const all = seen().join("\n");
+        const name = seen().find((row) => row.includes("Omega"));
+        const isThere = all.includes("http://localhost:8123");
+        if (name !== undefined)
+          expect(name.includes("begins further up"), `${rows}, ${points}:\n${all}`).toBe(!isThere);
+        saw.add(isThere ? "there" : "cut");
+        // Its row is the fifth of the chat: it goes when the person's own row, and in a high window the empty one below that, need the place.
+        expect(isThere, `${rows}, ${points}:\n${all}`).toBe(points <= (rows === 24 ? 15 : 14));
+      }
+    expect(saw).toEqual(new Set(["there", "cut"]));
+  }, 30_000);
+
+  it("a table right below the name is where the answer begins, too", async () => {
+    const table = `| What | Saves |\n| --- | --- |\n${Array.from({ length: 30 }, (_, at) => `| part ${at + 1} | ${at} ms |`).join("\n")}`;
+    const starts = new Set<string>();
+    for (let count = 10; count <= 22; count += 2) {
+      const { seen } = await open(
+        [
+          said("u1", "user", "how fast is it"),
+          said(
+            "a1",
+            "assistant",
+            table
+              .split("\n")
+              .slice(0, count + 2)
+              .join("\n"),
+          ),
+        ],
+        80,
+        24,
+      );
+      const all = seen().join("\n");
+      const isWhole = all.includes("What");
+      starts.add(String(isWhole));
+      expect(all.includes("begins further up"), all).toBe(!isWhole);
+    }
+    expect(starts).toEqual(new Set(["true", "false"]));
+  }, 30_000);
 
   it("a chat that fits has none of it, and what Omega said before the person wrote has no name", async () => {
     const { seen } = await open(
@@ -299,5 +352,37 @@ describe("the upper edge of the chat", () => {
       );
     }
     expect(starts, "read by hand a paragraph goes out row by row").toEqual(new Set([true, false]));
+  }, 30_000);
+});
+
+describe("a place that was found", () => {
+  it("stands on the screen, never behind the own message or the name above the text", async () => {
+    const points = Array.from({ length: 80 }, (_, at) => `- point ${at + 1}: this is one row`).join(
+      "\n",
+    );
+    const messages = [said("u1", "user", "explain it"), said("a1", "assistant", points)];
+    const rest = async (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 80));
+    for (const columns of [120, 60]) {
+      const { seen, api } = await open(messages, columns, 40, { busy: true });
+      const first = Number(/point (\d+):/u.exec(seen().join("\n"))![1]);
+      // The first that one sees, and those right behind the rows above it.
+      for (let point = first; point > first - 5; point -= 1) {
+        const words = `point ${point}:`;
+        api.now!.find.open();
+        await rest();
+        api.now!.find.type(words);
+        await rest();
+        expect(api.now!.find.snapshot().result).toBe("only");
+        expect(seen().join("\n"), `${columns}, ${point} of ${first}`).toContain(words);
+        api.now!.find.close();
+        api.now!.toLatest();
+        await rest();
+      }
+      api.now!.find.open();
+      api.now!.find.type("not in this chat");
+      await rest();
+      expect(api.now!.find.snapshot().result).toBe("none");
+      api.now!.find.close();
+    }
   }, 30_000);
 });

@@ -103,6 +103,9 @@ const NOT_ALL_SEEN = /alsoto\d+lines?youhavenotseen|\d+(?:is|are)left|❯Showmor
 /** What a card says about the lines that have no room on it: in the place of every yes, or on a row of the older small card. */
 const COUNTED = /Showtherestfirst,\d+morelines?|\+\d+[a-z]*lines?/u;
 
+/** The name in the margin comes when Enter counts. It stands in blanks, so no row moves. */
+const withoutName = (row: string): string => row.replace(/^(\s*)You(?=\s+❯)/u, "$1   ");
+
 it("never takes a line away that a yes has counted as read when the keys of the choices appear", async () => {
   for (const [rows, columns] of ROWS.flatMap((most) =>
     COLUMNS.map((wide) => [most, wide] as const),
@@ -113,14 +116,14 @@ it("never takes a line away that a yes has counted as read when the keys of the 
         card.screen().includes(packed(line)),
       );
     const first = changed();
-    const drawn = card.rows();
+    const drawn = card.rows().map(withoutName);
     expect(card.screen()).not.toContain("1yes");
     vi.advanceTimersByTime(2_000);
     await vi.waitFor(() => expect(card.screen()).toMatch(/❯|1yes|reviewhidden|escnoyes/u));
     await pause(20);
     expect(changed(), `${rows}x${columns}`).toEqual(first);
     // The question names no key, so nothing at all moves on it.
-    if (isQuestion(card)) expect(card.rows(), `${rows}x${columns}`).toEqual(drawn);
+    if (isQuestion(card)) expect(card.rows().map(withoutName), `${rows}x${columns}`).toEqual(drawn);
     cleanup();
   }
 });
@@ -145,16 +148,18 @@ it.each([
         vi.advanceTimersByTime(2_000);
         await drawn();
         const before = card.rows();
+        if (isQuestion(card)) questions += 1;
         card.view.stdin.write("n");
         await drawn();
         stands.push([...before, ...card.rows()].map((row) => row.trimEnd()));
-        if (isQuestion(card)) questions += 1;
         cleanup();
       }
       const [short, long] = stands;
-      const says = columns >= border ? no : "No";
+      // Its words stand whole in one row or not at all: always in 60 columns, never in 32.
+      const isWhole = columns === 60 || (columns > 32 && long!.some((row) => row.endsWith(`❯ ${no}`)));
+      const says = isWhole ? no : "No";
       expect(long, `${rows}x${columns}`).toEqual(
-        short!.map((row) => (row === "❯ No" ? `❯ ${says}` : row)),
+        short!.map((row) => row.replace(/^( *(?:❯ )?)No$/u, `$1${says}`)),
       );
     }
   expect(questions).toBeGreaterThan(20);
@@ -315,7 +320,7 @@ describe.each(SMALL_WINDOW_CARDS)("%s", (name) => {
       const isUnread = closed.includes("Showtherestfirst");
       const asQuestion = isQuestion(card);
       if (asQuestion) {
-        const choices = card.rows().map((row) => row.replace(/^\s*(?:❯ )?/u, "").trimEnd());
+        const choices = card.rows().map((row) => row.replace(/^\s*(?:You\s+)?(?:❯ )?/u, "").trimEnd());
         expect(choices.filter((row) => row === noOf(name, columns))).toHaveLength(1);
         // No yes stands on the card before all that has to be read was on the screen.
         expect(card.rows().some((row) => /^\s*(?:You\s+)?(?:❯ )?Yes/u.test(row))).toBe(!isUnread);

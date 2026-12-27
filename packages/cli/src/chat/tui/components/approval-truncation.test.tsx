@@ -45,9 +45,9 @@ function commandOf(bytes: number): string {
   return line + "x".repeat(bytes - Buffer.byteLength(line, "utf8"));
 }
 
-/** The frame's text rows, colour codes taken off. */
+/** The frame's text rows, without colour codes and without the name in the margin. */
 const rowsOf = (frame: string): string[] =>
-  withoutFrame(frame.split(new RegExp(`${ESC}\\[[0-9;]*m`, "g")).join("")).split("\n").map((row) => row.trim());
+  withoutFrame(frame.split(new RegExp(`${ESC}\\[[0-9;]*m`, "g")).join("")).split("\n").map((row) => row.trim().replace(/^You\s+(?=❯)/u, ""));
 /** Phrases read across the card's wrapped rows. */
 const folded = (frame: string): string => rowsOf(frame).join(" ").replace(/\s+/gu, " ").trim();
 

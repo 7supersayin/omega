@@ -49,7 +49,7 @@
       "packages/cli/src/memory-erase-command.ts:201": [{ "text": "const atWorkWords = transcripts?.module.tasksAtWorkWords(atWork, shown);", "sha": "18f6a1af8ed7" }],
       "packages/cli/src/memory-erase-command.ts:254": [{ "text": "await writeFile(file, `${JSON.stringify(receipt, null, 2)}\\n`, { encoding: \"utf8\", mode: 0o644 });", "sha": "18bae4a7de3a" }],
       "packages/cli/src/memory-erase-command.ts:283": [{ "text": "return plansKept.length === 0 && verified === receipts.length && notedLeft.length === 0 && blockReceipts.every((receipt) => receipt.verified) && sessionReceipts.every((receipt) => receipt.verified) ? 0 : ERASE_EXIT_UNVERIFIED;", "sha": "dca1d2f45df6" }],
-      "packages/cli/src/memory-erase-command.ts:316": [{ "text": "const heldBy = new Map<string, readonly string[]>();", "sha": "e95944e9afe6" }],
+      "packages/cli/src/memory-erase-command.ts:352": [{ "text": "const HELD_TEXT_REASON = \"Erasure is incomplete: an operation-log entry in the erased record's tenant and scope still names the erased id or holds its text.\";", "sha": "58701d7cbf21" }],
       "packages/cli/src/model-catalog-list.ts:41-45": [{ "text": "function providerIdMissing(args: readonly string[]): boolean {", "sha": "dad0c2f6de86" }],
       "packages/cli/src/model-catalog-list.ts:66-69": [{ "text": "// No id after `--provider` listed every provider, or read the next flag as an id.", "sha": "f9d523a8a42d" }],
       "packages/cli/src/model-catalog-list.ts:72-75": [{ "text": "if (providerFilter !== undefined && !registry.listProviders().some((p) => p.id === providerFilter)) {", "sha": "0e7978700e7e" }],

@@ -66,11 +66,12 @@ export function laidOutOnScreen(
 }
 
 /**
- * The cursor as a thin bar between two letters, and as the person has it in their shell. The "\r" ends the word for a stream that holds
- * back letters at the end of a write (output-mask-stream.ts); Ink always says the column anew.
+ * The cursor as a thin bar between two letters, and as the person has it in their shell. The NUL ends the word for a stream that holds
+ * back letters at the end of a write (output-mask-stream.ts), and no terminal does anything with it: the cursor stays where the last frame
+ * has put it, also when nothing is drawn after this.
  */
-export const CURSOR_AS_BAR = "\x1b[6 q\r";
-export const CURSOR_AS_IT_WAS = "\x1b[0 q\r";
+export const CURSOR_AS_BAR = "\x1b[6 q\0";
+export const CURSOR_AS_IT_WAS = "\x1b[0 q\0";
 
 /**
  * A place that is worked out when it is read, `column` cells and `row` rows from the corner of an element. Ink reads it while it writes

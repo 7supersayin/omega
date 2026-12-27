@@ -105,6 +105,8 @@ export interface RunTally {
   readonly isWhole: () => boolean;
   /** So far this text is the refused answer that stands right above it. */
   readonly isRepeat: (text: string) => boolean;
+  /** This text is finished and stands in the running rows now: no message comes for it. */
+  readonly isInRows: (text: string) => boolean;
   readonly steps: StepSource;
   readonly fitTo: (window: RunWindow) => void;
   readonly facts: (facts: RunFacts) => void;
@@ -453,6 +455,8 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
   };
   /** The answer that a second look refused, as it stands on the screen: only there one line can speak of it. */
   let refusedOnScreen: string | undefined;
+  /** The newest text that went into the running rows, until the next one is written. */
+  let inRows = "";
   const orItStays = (row: TuiMessage): readonly TuiMessage[] => {
     if (isSameAnswer(row.text, refusedOnScreen)) return [];
     // The same words once more, only that this one was cut for good.
@@ -643,6 +647,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     leaveInList(run);
     if (s.open) return [];
     if (isRemark) {
+      inRows = row.text;
       run.unprinted = row.text;
       return [];
     }
@@ -1008,6 +1013,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     isWhole: () => s.written.checkedSince !== undefined,
     isRepeat: (text) =>
       text.trim() !== "" && refusedOnScreen?.trim().startsWith(text.trim()) === true,
+    isInRows: (text) => text.trim() !== "" && inRows.trim().startsWith(text.trim()),
     steps: memory,
     fitTo: (window) => {
       if (JSON.stringify(window) === JSON.stringify(s.window)) return;
@@ -1064,6 +1070,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
       if (s.run === undefined && s.busy && s.side === undefined) begin();
       const before = block.showsText();
       const { head, chars, lines } = s.written;
+      inRows = "";
       if (chars === 0) block.thoughtEnds();
       s.written = {
         head: head.length < 600 ? (head + text).slice(0, 600) : head,

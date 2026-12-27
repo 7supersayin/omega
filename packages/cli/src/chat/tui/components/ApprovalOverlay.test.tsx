@@ -86,10 +86,12 @@ const alone = (): Promise<void> => sleep(KEY_ALONE_MS + 100);
 /** Longer than the mark that a 2 or a 3 has moved stands before an Enter takes it. */
 const MARK_STANDS_MS = 1_100;
 
+/** In a wide window "You" stands in the margin beside the marked answer. */
+const withoutName = (text: string): string => text.replace(/^(\s*)You(?= +❯)/gmu, "$1   ");
 /** A frame as one line of words: no colour codes, no card border, whitespace collapsed (the pill row). */
 const plain = (text: string): string =>
-  text
-    .split(new RegExp(`${ESC}\\[[0-9;]*m`, "g")).join("")
+  withoutName(text
+    .split(new RegExp(`${ESC}\\[[0-9;]*m`, "g")).join(""))
     .replace(/[║╔╗╚╝═│╭╮╰╯─]/g, " ")
     .split("\n")
     .map((line) => line.trim())
@@ -1776,7 +1778,7 @@ describe("ApprovalOverlay · height budget, changed lines first, v, and allow-ed
   const ARMED_AFTER_MS = 700;
   const SHIFT_TAB = `${ESC}[Z`;
   /** Without colours, and the lines of a change without their numbers. */
-  const strip = (text: string): string => text.split(new RegExp(`${ESC}\\[[0-9;]*m`, "g")).join("").replace(/^(\s*)\d+ ([+ -]) {2}/gmu, "$1$2");
+  const strip = (text: string): string => withoutName(text.split(new RegExp(`${ESC}\\[[0-9;]*m`, "g")).join("")).replace(/^(\s*)\d+ ([+ -]) {2}/gmu, "$1$2");
   const readable = (text: string): string =>
     strip(text).replace(/[║╔╗╚╝═│╭╮╰╯─]/g, " ").split("\n").map((line) => line.trim()).join(" ").replace(/\s+/g, " ").trim();
   /** The first line of a card whose text was not read. It stands in the place of every yes. */
@@ -1816,9 +1818,9 @@ describe("ApprovalOverlay · height budget, changed lines first, v, and allow-ed
       expect(frame).toContain("-status: draft");
       expect(frame).toContain("+status: ready for review");
       expect(readable(frame)).toMatch(/❯ Yes .*\bNo\b/u);
-      // Nothing on it moves later: no line comes after a second.
+      // Nothing on it moves later: no line comes after a second, only the name beside the marked answer.
       await promptTakesEnter();
-      expect(lastFrame()).toBe(first);
+      expect(strip(lastFrame() ?? "")).toBe(frame);
     }, 30_000);
 
     it(`a diff with more changes than fit at ${columns}x${rows} is not approved by one Enter, and says how many are hidden`, async () => {

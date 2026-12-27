@@ -3690,7 +3690,7 @@ describe("which rows reach the chat", () => {
     replaced: ["replaced-change-"],
   };
   const other = new Set(
-    `told- steps-not-kept- kept-files- sys-program- refused-answer- refused-answer-why- refused-picture- interrupt-left- sys-starts-on- start-safety- undo- redo- auto-model- auto-model-feedback- auto-model-toggle- autocompact-ask- autocompact-failed- autocompact-hold-
+    `told- left-in-paste- asked-in-paste- steps-not-kept- kept-files- sys-program- refused-answer- refused-answer-why- refused-picture- interrupt-left- sys-starts-on- start-safety- undo- redo- auto-model- auto-model-feedback- auto-model-toggle- autocompact-ask- autocompact-failed- autocompact-hold-
     autocompact-released- autocompact-stopped- bg-follow- bg-runtime-
     browser-grounding-unresolved- browser-profile- cancel-task- candidate-resolution-audit-receipt- candidate-resolution-gate-
     candidate-resolution-presentation-mismatch- candidate-resolution-unresolved- beside-ended- candidate-verify-resolved- cmd- cmd-empty-turn- ends-

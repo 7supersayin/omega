@@ -236,7 +236,9 @@ describe("what one can do", () => {
     const page = show(
       await open(
         "config/prod.env",
-        ["NAME=shop", `PASSWORD=${["Winter", "In", "Oslo", "77"].join("-")}`, "TAX=on", ""].join("\n"),
+        ["NAME=shop", `PASSWORD=${["Winter", "In", "Oslo", "77"].join("-")}`, "TAX=on", ""].join(
+          "\n",
+        ),
       ),
     );
     await pause();

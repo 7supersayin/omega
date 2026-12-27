@@ -5,7 +5,7 @@
     "docs/public-docs/chat/background-tasks.md": {
       "packages/cli/src/chat-command.ts:2329-2394": [{ "text": "setWorkflowOverride: workflowRouteState.setMode,", "sha": "5692574408c9" }],
       "packages/cli/src/chat-command.ts:3084-3085": [{ "text": "organismAutoRoute: organismSignalAutoRouteEnabled(io.env ?? process.env) ||", "sha": "e8353e4c14b9" }],
-      "packages/cli/src/chat-command/member-tool-bridge.ts:62-75": [{ "text": "function createTaskTreePlanSink(input: TaskTreePlanSinkInput): TaskTreePlanObserver {", "sha": "ce236c76daf2" }],
+      "packages/cli/src/chat-command/member-tool-bridge.ts:63-76": [{ "text": "function createTaskTreePlanSink(input: TaskTreePlanSinkInput): TaskTreePlanObserver {", "sha": "ce236c76daf2" }],
       "packages/cli/src/chat/agent-control-surface.ts:35-87": [{ "text": "export function createAgentControlSlashCommand<Ctx>(", "sha": "8f69feb127e8" }],
       "packages/cli/src/chat/approval-gate.ts:2680-2682": [{ "text": "// A lane running on the chat's runtime asks here too: its request carries the lane's origin (SEC-2).", "sha": "22b215c2ceff" }],
       "packages/cli/src/chat/approval-gate.ts:487-548": [{ "text": "/**", "sha": "aaf91586c86c" }],

@@ -62,7 +62,7 @@ async function cardOf(
     />,
   );
   if (isReady) await promptTakesEnter();
-  const rows = (): readonly string[] => cardRows(view.lastFrame(), 80);
+  const rows = (): readonly string[] => cardRows(view.lastFrame(), columns);
   const press = async (...keys: string[]): Promise<void> => {
     for (const key of keys) {
       view.stdin.write(key);
@@ -256,7 +256,7 @@ describe("the question about the web for a whole message", () => {
       } as const;
       const { text } = await cardOf(yes, more, true, "", [columns, 24]);
       expect(text()).toMatch(
-        /^ *Yes\n *❯ No, no other page for this message\n *Yes, for searches and public pages until I close Omega\n/mu,
+        /^ *Yes\n *(?:❯ )?No, no other page for this message\n *Yes, for searches and public pages until I close Omega\n/mu,
       );
     },
   );

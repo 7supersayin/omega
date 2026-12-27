@@ -1,3 +1,4 @@
+import { notThePerson } from "./who-speaks-in-lines.js";
 import { partGoals } from "./delegate-parts.js";
 import { createHash } from "node:crypto";
 import { modelStreamStallStatusOf, screenToolResultSecrets, type JsonObject, type JsonValue, type ModelStreamEvent, type RunOutput, type ToolCall, type ToolResult } from "@omega/core";
@@ -52,18 +53,18 @@ export function handleStreamRender(
       if (echo) {
         // QA #13: model-originated deltas are sanitized at the WRITE (not in `onText`, which feeds
         // the transcript accumulator) so raw escape sequences never reach the terminal in line mode.
-        const safe = sanitizeExternalTerminalText(text);
+        const safe = notThePerson(io, sanitizeExternalTerminalText(text));
         if (layout !== undefined) layout.push(safe); else writeOut(io, rich ? safe.replace(/\n/g, "\n  ") : safe);
       }
     }
     return;
   }
   if (event.kind === "model.stream.tool_call" && event.toolCall) {
-    layout?.flush(); writeOut(io, renderToolCallCard(event.toolCall, person));
+    layout?.flush(); writeOut(io, notThePerson(io, renderToolCallCard(event.toolCall, person)));
   }
   // A stalled model stream sent once more (the stream-idle guard): show its status line.
   const stallStatus = modelStreamStallStatusOf(event);
-  if (stallStatus !== undefined) layout?.flush(); if (stallStatus !== undefined) writeOut(io, `\n  ${sanitizeExternalTerminalText(stallStatus)}\n  `);
+  if (stallStatus !== undefined) layout?.flush(); if (stallStatus !== undefined) writeOut(io, `\n  ${notThePerson(io, sanitizeExternalTerminalText(stallStatus))}\n  `);
 }
 
 /** `text` with the secrets in it masked: what the model may not read, and then what the other outputs mask besides. */

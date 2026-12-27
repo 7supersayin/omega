@@ -194,6 +194,9 @@ describe.each(Object.entries(KINDS))("%s", (_name, { request, mark, answer, wait
       const card = await show(request);
       expect(card.frame()).toContain(`${mark} `);
       await open(card);
+      // On a busy machine the key can need longer than the time in which it waits to be alone.
+      for (let wait = 0; wait < 50 && !card.frame().includes("Nothing has run yet"); wait += 1) await pause(100);
+      expect(card.frame()).toContain("Nothing has run yet");
       expect(card.frame()).not.toContain(last);
       await readOn(card);
       expect(card.frame()).toContain(last);

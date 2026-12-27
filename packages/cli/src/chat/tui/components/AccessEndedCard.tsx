@@ -1,15 +1,24 @@
-import { CHOICE_HINT, markOf } from "./choice-hint.js";
+import { CHOICE_HINT } from "./choice-hint.js";
 import { Box, Text, useStdout } from "ink";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { cutToCells } from "../../cell-width.js";
 import { type AccessChoice, choiceWords } from "../../ended-access.js";
 import { HAPPENS_ALONE } from "../../limit-wait.js";
 import { ENTER_KEY } from "../consent-gesture.js";
 import { useLiveState } from "../live-state.js";
+import { isLowWindow } from "../page.js";
+import { rolesOf } from "../theme.js";
 import type { WithTheme } from "../types.js";
 import { planAccessCard, TOO_SMALL_TO_CHOOSE } from "./access-card-layout.js";
-import { approvalTypedRow } from "./approval-card-text.js";
+import { approvalTypedRow, wrapApprovalPaint } from "./approval-card-text.js";
+import { holdsKey } from "../../typed-keys.js";
 import { wordsToShow } from "../open-field.js";
 import { keyNotUsedNotice } from "./approval-keys.js";
+import { ChosenRow } from "./surface/MarkedRow.js";
+import { usePlace } from "./surface/place.js";
+import { Row, SIGN_BEFORE } from "./surface/Row.js";
+import { Surface } from "./surface/Surface.js";
+import type { Tone } from "./surface/Words.js";
 import { useQuestionKeys } from "./use-question-keys.js";
 import { usePaintAtOnce } from "./use-shown-ms.js";
 
@@ -46,6 +55,8 @@ const TITLE = "How do you want to go on?";
 /** Said when Enter came before the marked choice stood whole on a small card. */
 const READ_FIRST = "read the marked one, then press ⏎";
 const KEYS = CHOICE_HINT;
+/** The rows of the two edges of the surface, or of the frame where none can be drawn. */
+const EDGES = 2;
 
 const isInstead = (choice: AccessChoice | undefined): boolean =>
   choice?.kind === "go-on" &&
@@ -68,6 +79,8 @@ const isMarkedByCard = (choice: AccessChoice | undefined): boolean =>
 const opensSomething = (choice: AccessChoice | undefined): boolean =>
   isMarkedByCard(choice) || choice?.kind === "choose-model";
 
+/** Said behind an Enter that was meant for a message: only an arrow makes the next one count. */
+const MOVE_FIRST = "Up or Down, then Enter · Esc back";
 const NOT_NOW: AccessChoice = { kind: "not-now", label: "Not now" };
 
 /**
@@ -111,7 +124,12 @@ export function AccessEndedCard({
     if (choice === undefined) return false;
     if (choice.kind === "open") {
       defaultOpenBrowser(choice.url);
-      setAt(Math.max(0, choices.findIndex(({ kind }) => kind === "again")));
+      setAt(
+        Math.max(
+          0,
+          choices.findIndex(({ kind }) => kind === "again"),
+        ),
+      );
       return say("The page opens in your browser. Press Enter here when you are done.");
     }
     clock.answered();
@@ -137,6 +155,12 @@ export function AccessEndedCard({
   const costsMoney = choices.some(
     (choice) => choice.kind === "raise" || (choice.kind === "take-up" && choice.atOnce === true),
   );
+  /** The card itself put the mark there, and words stand below it: an Enter is meant for them, unless they are the next key. */
+  const isBehindWords = (): boolean => {
+    const marked = choices[readAt()];
+    return !moved.current && opensSomething(marked) && draft().trim().length > 0 && !(opensWaysIn(marked) && holdsKey(draft()));
+  };
+  const howToChoose = (): string => (isBehindWords() ? MOVE_FIRST : KEYS);
   const { keys, clock } = useQuestionKeys({
     prompt: choices.map(({ label }) => label).join("\n"),
     isKey: (key) => !costsMoney && /^\d$/u.test(key),
@@ -157,7 +181,7 @@ export function AccessEndedCard({
           return say(undefined);
         case "message":
           onStrayInput(input.text);
-          return say(keyNotUsedNotice("", "typing", KEYS));
+          return say(keyNotUsedNotice("", "typing", howToChoose()));
         case "key": {
           const row = Number(input.key) - 1;
           if (choices[row] === undefined) return say(`there is no ${input.key} here · ${KEYS}`);
@@ -170,11 +194,13 @@ export function AccessEndedCard({
           keys.line = "";
           setLine("");
           onStrayInput(input.text);
-          return say(keyNotUsedNotice(ENTER_KEY, "typing", KEYS));
+          return say(keyNotUsedNotice(ENTER_KEY, "typing", howToChoose()));
         case "enter":
           // The card itself put the mark there: behind a message this Enter was meant for the message.
-          if (!moved.current && opensSomething(choices[readAt()]) && draft().trim().length > 0)
-            return say(keyNotUsedNotice(ENTER_KEY, "typing", KEYS));
+          if (isBehindWords()) return say(keyNotUsedNotice(ENTER_KEY, "typing", MOVE_FIRST));
+          // Another key was pasted: "Not now" leads to the message box, and the next Enter there to the question about the key.
+          if (!moved.current && opensWaysIn(choices[readAt()]) && holdsKey(draft()))
+            return answer(choices.find(({ kind }) => kind === "not-now") ?? NOT_NOW);
           return take(readAt());
         case "esc":
           return answer(choices.find(({ kind }) => kind === "not-now") ?? NOT_NOW);
@@ -192,8 +218,11 @@ export function AccessEndedCard({
   const shown =
     pressed !== undefined && choices[Number(pressed) - 1] !== undefined ? Number(pressed) - 1 : at;
   const width = columns ?? stdout?.columns ?? 80;
-  const drawn = (index: number, words: string): string => `${markOf(index === shown)}${words}`;
-  const texts = choices.map((choice, index) => drawn(index, choiceWords(choice, waits)));
+  const place = usePlace(width);
+  // Without a column beside the words the sign of the marked row takes two cells of them.
+  const signs = place.pad >= SIGN_BEFORE ? 0 : SIGN_BEFORE;
+  const room = Math.max(1, place.room - signs);
+  const texts = choices.map((choice) => choiceWords(choice, waits));
   const typed = line.trim().length > 0;
   const keysLine =
     waitsByItself && !isTouched
@@ -202,52 +231,70 @@ export function AccessEndedCard({
         ? `${HAPPENS_ALONE} ${KEYS}`
         : KEYS;
   const footer = typed
-    ? `${approvalTypedRow(`${wordsToShow(line) ?? "••••••"}${/\s$/u.test(line) ? " " : ""}`, Math.max(8, width - 40))}  Enter: kept for your message`
+    ? `${approvalTypedRow(`${wordsToShow(line) ?? "••••••"}${/\s$/u.test(line) ? " " : ""}`, Math.max(8, room - 38))}  Enter: kept for your message`
     : (notice ?? keysLine);
+  const high = rows ?? stdout?.rows;
+  const isLow = isLowWindow(high);
   const plan = planAccessCard({
     texts,
-    short: drawn(shown, choices[shown]?.label ?? ""),
+    short: choices[shown]?.label ?? "",
     at: shown,
     title,
     footer,
     says: footer !== keysLine,
-    columns: width,
-    rows: rows ?? stdout?.rows,
+    width: room,
+    air: place.pad === 0 ? [] : isLow ? [EDGES] : [EDGES + (title === "" ? 1 : 2), EDGES],
+    rows: high,
     draft: draft().trim().length > 0,
   });
   const says = JSON.stringify([shown, line, notice, plan]);
   const onScreen = usePaintAtOnce(says);
-  // A text whose way of wrapping changes gets another key: Ink would keep the height that it had.
-  const small = plan.whole ? "wrap" : "truncate-end";
+  const inRows = (text: string): readonly string[] =>
+    plan.whole ? wrapApprovalPaint(text, room) : [cutToCells(text, room)];
+  const said = (text: string, tone: Tone, isBold = false): ReactNode =>
+    inRows(text).map((words, index) => (
+      <Row key={index} theme={theme} pieces={[{ at: 0, words, tone, bold: isBold }]} />
+    ));
+  const gap = plan.air > EDGES ? <Text> </Text> : null;
+  const { hasSurfaces } = rolesOf(theme);
   return (
-    <Box flexDirection="column" paddingX={1}>
-      {plan.title && title !== "" ? (
-        <Text key={`title ${small}`} color={theme.text} bold wrap={small}>
-          {title}
-        </Text>
-      ) : null}
-      {plan.shown.map((index) => (
-        <Text
-          key={`${choices[index]!.label} ${index === shown ? "wrap" : small}`}
-          color={index === shown ? theme.accentBright : theme.text}
-          bold={index === shown}
-          wrap={index === shown ? "wrap" : small}
-        >
-          {index === shown ? plan.marked : texts[index]}
-        </Text>
-      ))}
-      {plan.hidden > 0 && !plan.cut ? (
-        <Text
-          color={theme.dim}
-          wrap="truncate-end"
-        >{`  +${plan.hidden} more, ↑/↓ shows them`}</Text>
-      ) : null}
-      {plan.footer ? (
-        <Text key={`keys ${small}`} color={theme.dim} wrap={small}>
-          {plan.cut ? TOO_SMALL_TO_CHOOSE : footer}
-        </Text>
-      ) : null}
-    </Box>
+    <Surface
+      theme={theme}
+      columns={width}
+      isTight={plan.air <= EDGES}
+      hasEdges={plan.air > 0}
+      hasKeys={!hasSurfaces && plan.air > 0}
+      head={
+        plan.title && title !== "" ? (
+          <Box flexDirection="column">{said(title, "bright", true)}</Box>
+        ) : undefined
+      }
+    >
+      {plan.shown.map((index) => {
+        const isMarked = index === shown;
+        // What is marked is never cut: its end says who pays.
+        const lines = isMarked ? wrapApprovalPaint(plan.marked, room) : inRows(texts[index]!);
+        return lines.map((words, line) => (
+          <ChosenRow
+            key={`${index} ${line}`}
+            theme={theme}
+            isMarked={isMarked}
+            isFirst={line === 0}
+            pieces={[
+              {
+                at: isMarked && line === 0 ? Math.max(0, signs - 1) : signs,
+                words,
+                tone: isMarked ? "plateInk" : "text",
+                bold: isMarked,
+              },
+            ]}
+          />
+        ));
+      })}
+      {plan.hidden > 0 && !plan.cut ? said(`+${plan.hidden} more, ↑/↓ shows them`, "muted") : null}
+      {plan.footer ? gap : null}
+      {plan.footer ? said(plan.cut ? TOO_SMALL_TO_CHOOSE : footer, "dim") : null}
+    </Surface>
   );
 }
 import { defaultOpenBrowser } from "../../../open-browser.js"; // last, so no line above moves

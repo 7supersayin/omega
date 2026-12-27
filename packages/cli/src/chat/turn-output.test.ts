@@ -237,7 +237,7 @@ describe("successful turn output", () => {
       });
       return out.text();
     };
-    expect(shown(false)).toBe("╭────────┬─────────╮\n  │ Day    │ Workout │\n  ├────────┼─────────┤\n  │ Monday │ Rest    │\n  ╰────────┴─────────╯\n  \n  Mean: (2 + 4) / 2 = 3\n");
+    expect(shown(false)).toBe("Day    │ Workout\n  ───────┼────────\n  Monday │ Rest\n  \n  Mean: (2 + 4) / 2 = 3\n");
     expect(shown(true)).toBe("| Day | Workout |\n  |---|---|\n  | Monday | Rest |\n  \n  Mean: \\(\\frac{2+4}{2}=3\\)\n");
   });
 

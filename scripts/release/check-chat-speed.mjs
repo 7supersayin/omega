@@ -4,7 +4,7 @@
 // It also prints the work of a start and of Enter, the memory and the wake-ups at rest beside the number each should stay under. They move
 // with the machine and the version of Node, so they stop nothing. See measure-chat.py for how each one is taken.
 //
-//   node scripts/release/check-chat-speed.mjs [folder of the bundle, packages/cli/dist-bundle]
+//   node scripts/release/check-chat-speed.mjs    (the bundle in packages/cli/dist-bundle)
 //
 // Linux only (it reads /proc) and about a minute long. CI runs it on the bundle that the job `cli-bundle-update` has built.
 // Over a limit? Find what your change made every start or every key do, and do it later or once. Raise a limit only when the cost is wanted,
@@ -63,8 +63,8 @@ export function lower(first, second) {
   );
 }
 
-function measure(bundle) {
-  const run = spawnSync("python3", [path.join(HERE, "measure-chat.py"), bundle], {
+function measure() {
+  const run = spawnSync("python3", [path.join(HERE, "measure-chat.py")], {
     encoding: "utf8",
     timeout: 300_000,
   });
@@ -74,7 +74,7 @@ function measure(bundle) {
 }
 
 async function main() {
-  const bundle = path.resolve(process.argv[2] ?? path.join(HERE, "../../packages/cli/dist-bundle"));
+  const bundle = path.resolve(HERE, "../../packages/cli/dist-bundle");
   if (!existsSync(path.join(bundle, "omega-launch.cjs")))
     throw new Error(`no bundle in ${bundle}; run node packages/cli/scripts/bundle.mjs first`);
   const { count, broken } = await brokenParts(bundle);
@@ -86,10 +86,10 @@ async function main() {
     console.log("the chat is measured on Linux only");
     return;
   }
-  let measured = measure(bundle);
+  let measured = measure();
   let result = judge(measured);
   if (result.over.length > 0) {
-    measured = lower(measured, measure(bundle));
+    measured = lower(measured, measure());
     result = judge(measured);
   }
   console.log(result.lines.join("\n"));

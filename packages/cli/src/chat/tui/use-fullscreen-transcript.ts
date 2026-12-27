@@ -244,8 +244,15 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
       return begins;
     };
     const rowsOfName = (row: number): number => (seen[row]!.isFilled ? 2 : 1);
+    /** Nothing but an empty row and the name stands above these words in their message, and before it the person wrote: here the answer begins. */
+    const beginsPart = (row: number): boolean => {
+      const point = scroll.pointAt(row);
+      // Steps, a table and code have an empty row below the name.
+      const air = row > 0 && !seen[row - 1]!.hasWords && !seen[row - 1]!.isFilled && !seen[row]!.isFilled ? 1 : 0;
+      return point !== undefined && point.row <= 1 + rowsOfName(row) + air && searched.current[scroll.order(scroll.pointAt(row - point.row - 1)?.id ?? "")]?.role === "user";
+    };
     // Above a card the name takes no row out of a thing: that thing goes, too.
-    const missing = at === undefined || !isWhole || hangs ? 0 : rowsOfName(words) - (beginOf(words) - covered);
+    const missing = at === undefined || !isWhole || hangs || beginsPart(words) ? 0 : rowsOfName(words) - (beginOf(words) - covered);
     const next = missing > 0 ? behindThing(seen, words) : undefined;
     if (next !== undefined) {
       first = next;
@@ -260,10 +267,13 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
       return;
     }
     const begins = beginOf(words);
-    const nameAt = Math.max(covered, begins - rowsOfName(words));
+    const isBegin = beginsPart(words);
+    // The name then takes the empty row above them. Where there is none the words are worth more: a name over them would hide the answer.
+    const nameAt = isBegin ? covered - 1 : Math.max(covered, begins - rowsOfName(words));
+    if (isBegin && covered < 2) return;
     // In a window of few rows the text itself is worth more than the name.
     if (nameAt >= begins && painted.length < APART_FROM_ROWS) return;
-    lines[from + nameAt] = drawOmegasName(width, colours, isDone);
+    lines[from + nameAt] = drawOmegasName(width, colours, isDone, !isBegin);
     const isTight = seen[words]!.isFilled && nameAt + 1 >= begins;
     if (isTight) lines[from + nameAt + 1] = "";
     underName.current = Math.max(0, nameAt + (isTight ? 2 : 1) - begins);
@@ -359,7 +369,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     ids: () => scroll.ids(),
     textOf: (id) => { const box = scroll.drawnIds().includes(id) ? boxOf(id) : undefined; return box === undefined ? undefined : drawnRows(box); },
     lastSeen: () => scroll.pointAt((viewportRef.current?.yogaNode?.getComputedHeight() ?? 1) - 1),
-    show: (id, row) => { const isSeen = scroll.show(id, row); drawSoon(); return isSeen; },
+    show: (id, row) => { const isSeen = scroll.show(id, row, coveredRows()); drawSoon(); return isSeen; },
     isCovered: (id, row) => scroll.isCovered(id, row),
     remember: () => { const back = scroll.remember(); return () => { back(); drawSoon(); }; },
     hold: (held, stays) => { scroll.hold(held, stays); drawSoon(); },

@@ -1,3 +1,4 @@
+import { notThePerson } from "../chat/who-speaks-in-lines.js";
 import { AsyncScope } from "../async-scope.js";
 import {
   modelStreamEventToJson,
@@ -350,7 +351,7 @@ export async function runChatCommandTurnRuntime(
           if (!input.json) {
             modelActivityActive = false;
             input.activity.stop(); layout?.flush();
-            writeOut(input.io, renderToolResultCard(shown, { verbose: input.verboseTools, person: speaksToPerson(input.io, input.verboseTools), wasAsked: input.wasAsked?.(result.id) }));
+            writeOut(input.io, notThePerson(input.io, renderToolResultCard(shown, { verbose: input.verboseTools, person: speaksToPerson(input.io, input.verboseTools), wasAsked: input.wasAsked?.(result.id) })));
             // Only a person's chat says it on screen; a script's output stays as it was, and the model is told either way.
             const person = isInteractiveChatIo(input.io) && input.io.oneShot !== true;
             const over = wroteOver(result), replaced = person ? (over.said ?? replacedChangeNotice(result.content, "line", over.canUndo)) : undefined;
