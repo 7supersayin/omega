@@ -407,7 +407,7 @@ it("the next screen waits on with what stood behind an Esc, and a question on it
     ends.push(() => (end(), close()));
     await vi.advanceTimersByTimeAsync(1_000);
     expect(first).toEqual([ESC]);
-    expect(next).toEqual(isAsked ? [] : ["3", BEHIND.Down, "\r"]);
+    expect(next).toEqual(isAsked ? [] : ["3", BEHIND.Down]);
     for (const done of ends.splice(0)) done();
   }
 });
@@ -483,4 +483,39 @@ it("an arrow that is cut between two reads is that arrow, and no Esc", async () 
     expect(heard).toEqual([begun + rest]);
     end();
   }
+});
+
+describe("text behind an Esc at a question", () => {
+  const ENTERS = ["\r", "\n", `${ESC}[13u`, `${ESC}[13;129u`, "\r\r"];
+
+  it("an answer for that question stays in the box, a message is sent", async () => {
+    for (const enter of ENTERS)
+      for (const gapMs of [0, 12]) {
+        for (const text of ["1", "3", "y", "yes", "no", "ok"]) {
+          const { emitter, toBox, end } = questions(1);
+          await send(emitter, gapMs === 0 ? [ESC + text + enter] : [ESC, text, enter], gapMs);
+          await vi.advanceTimersByTimeAsync(1_000);
+          expect(toBox.join(""), JSON.stringify([text, enter, gapMs])).toBe(text);
+          end();
+        }
+        for (const text of ["hello", "use the other file", "/model", "12 files", "no, the other one"]) {
+          const { emitter, toBox, end } = questions(1);
+          await send(emitter, gapMs === 0 ? [ESC + text + enter] : [ESC, text, enter], gapMs);
+          await vi.advanceTimersByTimeAsync(1_000);
+          expect(toBox.join(""), JSON.stringify([text, enter, gapMs])).toBe(text + enter);
+          end();
+        }
+      }
+  });
+
+  it("goes to a list that has opened by itself as a paste, without its Enter, and a key goes nowhere", () => {
+    const list = { isAsked: true, isQuestion: false, isText: false };
+    const isQuestion = { isAsked: true, isQuestion: true, isText: false };
+    for (const [part, text] of [["3", "3"], ["hello\r", "hello"], ["3\r", "3"], ["\thi\n", "hi"]] as const) {
+      expect(goesOn(part, list)).toBe(`${ESC}[200~${text}${ESC}[201~`);
+      expect(goesOn(part, isQuestion)).toBe("");
+    }
+    for (const part of [BEHIND.Down, BEHIND.Up, BEHIND.PageDown, "\r", "\r\r", "\t", `${ESC}[13u`])
+      expect(goesOn(part, list), JSON.stringify(part)).toBe("");
+  });
 });

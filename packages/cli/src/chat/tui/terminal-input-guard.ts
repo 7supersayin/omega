@@ -743,8 +743,9 @@ export function installTerminalInputGuard(
       return waitBehindEsc([text.slice(1)], false, isList);
     }
     let isText = false;
+    let typed = "";
     for (const [at, part] of parts.entries()) {
-      const rest = goesOn(part, { isAsked: guard.isAsked(), isQuestion: questionIsOnScreen(), isText, isFromList });
+      const rest = goesOn(part, { isAsked: guard.isAsked(), isQuestion: questionIsOnScreen(), isText, typed, isFromList });
       if (rest === "") {
         seen(part); // held down, it is still the same press
         continue;
@@ -754,7 +755,10 @@ export function installTerminalInputGuard(
         for (const piece of given) deliver(piece);
         continue;
       }
-      isText ||= isTextForBox(rest);
+      if (isTextForBox(rest)) {
+        isText = true;
+        typed += rest;
+      }
       takeIn(rest);
       if (rowBehindEsc() !== undefined) return void rowBehindEsc()!.reads.push(...parts.slice(at + 1));
     }
