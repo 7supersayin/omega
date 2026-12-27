@@ -402,7 +402,7 @@ import { formatTuiStartupException } from "./turn-error-copy.js"; import { noCom
 import { chatSkepticJudgedRun, foregroundTurnReview, failedTestLine, formatVerificationCaveat, reconcileTurnVerdict, saysStillOpen, turnCheckCaveat, onlyLooks } from "../interactive-verification.js";
 import { chatCompletionFileCheck } from "../completion-contract-surface.js";
 import { createRefusedAnswers, createTakenBack, refusedAnswerLine } from "../refused-answer.js"; import { asksForALook, hasFilesSince, waitsForAYes } from "../look-verdict.js";
-import { changedNothing, writtenFilesFromToolResults } from "../written-files.js";
+import { changedNothing, mayHaveWritten, writtenFilesFromToolResults } from "../written-files.js";
 import { readWorkspaceBaseRevision, readWorkspaceDiff, workspaceDiffReviewable } from "./workspace-diff.js";
 import {
   exactAnswerWithheldError, formatTuiTurnFailure,
@@ -446,7 +446,7 @@ import {
 import { memberObjectiveDetail } from "./tool-call-detail.js"; import { callWord } from "./call-word.js"; import { hearToolWriting } from "./tool-writing.js";
 import { openAgainLine, resumedTranscriptMessages, resumedTranscriptTail, resumedTurnCount as countResumedTurns, type TranscriptTurnCount, newestMessageOf } from "../transcript-turns.js";
 import { keepLevel, keptLevel } from "../kept-level.js"; import { startSafetyLine, withheldSentence } from "../start-safety-line.js"; import { aboutOwnReceipt } from "./plain-screen.js"; import { summarizeToolResult } from "./tool-result-summary.js"; import { startWithoutQuestion } from "../trust-answer-kept.js";
-import { answerEvidence } from "./answer-evidence.js";
+import { answerEvidence } from "./answer-evidence.js"; import { fileCheckLines } from "./file-check-lines.js";
 import { deriveToolResultState } from "./tool-result-status.js"; import { mcpReconnectFailureNote } from "./mcp-reconnect-failure.js";
 import { reasoningStatusPhrase } from "./reasoning-status.js";
 import { contextSwitchNeedsCompaction, contextWindowForModel, createContextLedger, estimateTokensFromChars, statedContextWindow } from "./context-ledger.js"; import { overlaySessionVendor } from "../../connect/model-registry-overlay.js"; import { askWhereItRuns } from "../free-call.js";
@@ -9063,7 +9063,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       const turnBackgroundMerge = pendingBackgroundMerge;
       pendingBackgroundMerge = undefined;
       const showEvidence = (answer: string, results: ToolResult[]) => {
-        const text = answerEvidence(persistedTurnText, answer, results, extractChangedFilesFromToolResults(results.filter((result) => !changedNothing(result)), options.workspaceRoot));
+        const text = answerEvidence(persistedTurnText, answer, results, extractChangedFilesFromToolResults(results.filter((result) => !changedNothing(result)), options.workspaceRoot), results.some((result) => mayHaveWritten(result, onlyReads)));
         if (text) h.onMessage({ id: `evidence-${epoch}`, role: "system", text });
       };
       let turnCompleted = false;
@@ -12075,7 +12075,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                 writtenFilesFromToolResults(out.toolResults, options.workspaceRoot, turnStartedAtMs),
               );
               if (completionFileReceipt?.notice !== undefined) {
-                for (const line of completionFileReceipt.notice.split("\n")) {
+                for (const line of fileCheckLines(completionFileReceipt, options.workspaceRoot, stepsOfTurn())) {
                   h.onMessage({ id: `completion-file-check-${turn}-${createIdentifierSuffix()}`, role: "system", text: line });
                 }
               }

@@ -31,6 +31,12 @@ export function changedNothing(result: ToolResult): boolean {
   return verification === undefined || ownField(verification, "status") !== "mismatch";
 }
 
+/** Whether nobody can say if this call changed a file: a command, or a tool that does not call itself a reading one. */
+export const mayHaveWritten = (
+  result: Pick<ToolResult, "name">,
+  onlyReads: (tool: string) => boolean,
+): boolean => !MUTATING_TOOL_NAMES.has(result.name) && !onlyReads(result.name);
+
 /**
  * The workspace-relative files that this turn's tools wrote, for text that shows them as done.
  *

@@ -1,0 +1,75 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { JsonObject, JsonValue } from "@omega/core";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { chatCompletionFileCheck } from "../completion-contract-surface.js";
+import { fileCheckLines } from "./file-check-lines.js";
+
+let home: string;
+beforeEach(() => {
+  home = mkdtempSync(path.join(tmpdir(), "omega-file-check-"));
+  mkdirSync(path.join(home, "shop", "src"), { recursive: true });
+  writeFileSync(path.join(home, "shop", "src", "price.js"), "exports.line = 1;\n");
+});
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+const lines = (
+  unchecked: readonly string[],
+  calls: readonly {
+    readonly name: string;
+    readonly arguments: JsonObject;
+    readonly content: JsonValue;
+  }[] = [],
+  written: readonly string[] = [],
+): readonly string[] => {
+  const metadata = {
+    completionContract: {
+      missingOutputs: [],
+      missingClaimedFiles: [],
+      uncheckedPaths: [...unchecked],
+    },
+  };
+  const check = chatCompletionFileCheck({ metadata, toolResults: [] }, home, written);
+  return fileCheckLines(check!, home, {
+    calls: calls.map((call, index) => ({
+      id: `c${index}`,
+      name: call.name,
+      arguments: call.arguments,
+    })),
+    results: calls.map(({ name, content }, index) => ({
+      id: `c${index}`,
+      name,
+      ok: true,
+      content,
+    })),
+  });
+};
+const shell = (command: string, exitCode = 0) => ({
+  name: "shell",
+  arguments: { command },
+  content: { exitCode },
+});
+
+describe("what the chat says of the files that an answer names", () => {
+  it("says nothing of a file that a command has just worked on in another folder", () => {
+    expect(
+      lines(["src/price.js"], [shell("cd ~/shop && sed -i 's|a|b|' src/price.js && npm test")]),
+    ).toEqual([]);
+    expect(lines(["src/price.js"], [shell("cat ~/shop/src/price.js")])).toEqual([]);
+  });
+
+  it("names a file that was written once, and by its real path", () => {
+    expect(lines(["src/price.js"], [], ["shop/src/price.js"])).toEqual([
+      `Files written and checked: ${path.join(home, "shop/src/price.js")}`,
+    ]);
+  });
+
+  it("still tells of a name that nothing in this turn worked on, without a folder nobody knows", () => {
+    expect(lines(["src/price.js"])).toEqual(["File check could not complete: src/price.js"]);
+    expect(lines(["src/price.js"], [shell("cd ~/shop && cat src/price.js", 1)])).toEqual([
+      "File check could not complete: src/price.js",
+    ]);
+    expect(lines(["src/price.js"], [shell("cat old-src/price.js.txt")])).toHaveLength(1);
+  });
+});

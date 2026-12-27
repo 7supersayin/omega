@@ -23,6 +23,12 @@ describe("the note about code in an answer", () => {
     expect(evidence(answer)).toBe(NOTE);
   });
 
+  it("does not stand after a command: nobody knows whether the code is in a file already", () => {
+    const answer = "Fixed:\n```js\nexports.line = 1;\n```";
+    expect(answerEvidence("fix it", answer, [], [], true)).toBe("");
+    expect(answerEvidence("fix it", answer, [], ["src/price.js"], true)).toContain("Applied changes recorded in 1 file(s).");
+  });
+
   it("reads a longer fence around quoted Markdown as one quotation", () => {
     expect(evidence("````markdown\n# Title\n```ts\nconst quoted = 1;\n```\n````")).toBe("");
   });

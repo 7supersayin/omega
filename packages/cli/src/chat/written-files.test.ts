@@ -1,5 +1,5 @@
 /** A turn's text names a file as written only when its write succeeded. */
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -63,7 +63,11 @@ describe("the files a turn reports as written", () => {
       expect(await readFile(path.join(root, name), "utf8"), name).toBe(LONG);
   }
 
-  async function screen(ok?: string): Promise<string> {
+  async function screen(
+    ok?: string,
+    provider: ModelProvider = new FileCallsProvider(ok),
+    ready = "Displayed code is a suggestion.",
+  ): Promise<string> {
     const said: string[] = [];
     const handlers: TuiEventHandlers = {
       onMessage: ({ text }) => said.push(text),
@@ -78,7 +82,7 @@ describe("the files a turn reports as written", () => {
       onExit: () => {},
     };
     controller = createLiveTuiController({
-      io: { provider: new FileCallsProvider(ok), workspace: root },
+      io: { provider, workspace: root },
       args: ["--model", "fixture", "--no-society-auto"],
       workspaceRoot: root,
     });
@@ -86,7 +90,7 @@ describe("the files a turn reports as written", () => {
     controller.setPermissionMode?.("full-access");
     controller.setWorkflowMode?.("direct");
     controller.submit("change the files");
-    await vi.waitFor(() => expect(said.join("\n")).toContain("Displayed code is a suggestion."), {
+    await vi.waitFor(() => expect(said.join("\n")).toContain(ready), {
       timeout: 30_000,
     });
     return said.join("\n");
@@ -98,6 +102,31 @@ describe("the files a turn reports as written", () => {
     expect(text).not.toContain("Files written and checked");
     expect(text).toContain("No applied edits recorded.");
   }, 60_000);
+
+  it.skipIf(process.platform === "win32")(
+    "say nothing untrue after a command that changed a file in a folder below, in the full screen",
+    async () => {
+      await mkdir(path.join(root, "shop", "src"), { recursive: true });
+      await writeFile(path.join(root, "shop", "src", "price.js"), "old\n");
+      // A link is not followed, so the name in the answer cannot be looked up everywhere.
+      await symlink(path.join(root, "shop"), path.join(root, "another"));
+      const command = "cd shop && sed -i.bak s/old/new/ src/price.js";
+      const provider: ModelProvider = {
+        id: "fixture",
+        supports: ["text"],
+        generate: async ({ messages }) =>
+          messages.some(({ role }) => role === "tool")
+            ? { content: "Fixed `src/price.js`:\n```js\nnew\n```\nThat is all." }
+            : { content: "", toolCalls: [{ id: "c1", name: "shell", arguments: { command } }] },
+      };
+      const text = await screen(undefined, provider, "That is all.");
+      await controller?.shutdown?.();
+      expect(await readFile(path.join(root, "shop", "src", "price.js"), "utf8")).toBe("new\n");
+      expect(text).not.toContain("No applied edits recorded.");
+      expect(text).not.toContain("File check");
+    },
+    60_000,
+  );
 
   it("are only the ones that were written, in the full screen", async () => {
     const text = await screen("good.txt");
