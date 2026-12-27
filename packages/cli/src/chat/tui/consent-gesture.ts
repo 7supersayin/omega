@@ -1,6 +1,6 @@
 import { answerInWords, questionKey, saysNo, saysStop } from "../answer-words.js";
 import { QUESTION_NEW_MS } from "./question-times.js";
-import { LONGEST_DELAY_MS, SECOND_TAP_AT_MOST_MS } from "./held-key.js";
+import { ALONE_MS, LONGEST_DELAY_MS, SECOND_TAP_AT_MOST_MS } from "./held-key.js";
 import { KEY_ALONE_MS, msSince, TYPING_PAUSE_MS } from "./typing-pause.js";
 
 /**
@@ -105,6 +105,8 @@ export interface QuestionHost {
   readonly mayHaveStopped?: () => boolean;
   /** From when on it takes keys: {@link QUESTION_NEW_MS} or more. */
   readonly newForMs: () => number;
+  /** From when on a plain Enter on the card's own mark counts (e.g. a yes for the whole chat waits longer). */
+  readonly enterNewForMs?: () => number;
   /** Whether text begun before the question is still being typed. */
   readonly typing: () => boolean;
   /** More of that text came. */
@@ -310,9 +312,13 @@ export class QuestionKeys {
       if (begun !== undefined) return this.toMessage(begun + part.text);
     }
     const again = this.meantHere(part);
-    const isNew = this.host.shownMs() < this.host.newForMs();
+    const baseNew = this.host.newForMs();
+    const enterNew = part.kind === "enter" && this.line.length === 0 && this.waiting === undefined
+      ? Math.max(baseNew, this.host.enterNewForMs?.() ?? 0)
+      : baseNew;
+    const isNew = this.host.shownMs() < enterNew;
     if (!again && (isNew || this.stillAtWindow(part) || this.answeredAnother(part))) {
-      this.wasAimedAt ||= !isNew; // an Enter that is not used here says so, and the next one is meant
+      this.wasAimedAt ||= this.host.shownMs() >= baseNew; // an Enter that is not used here says so, and the next one is meant
       return this.tooEarly(part, !isNew && this.stillAtWindow(part) ? "pause" : "new");
     }
     this.wasAimedAt = true;
@@ -457,7 +463,8 @@ export class QuestionKeys {
    */
   private behindLast(key: string, since = Number.POSITIVE_INFINITY): Held & { readonly goesOn: boolean } {
     const last = this.down?.key === key ? this.down : undefined;
-    const goesOn = since < (last?.sinceBefore === true && key !== ENTER_KEY ? REPEAT_MS : TYPING_PAUSE_MS);
+    // Where an Enter can be one that is held down, the next repeat of the slowest keyboards tells, as in the question about the folder.
+    const goesOn = since < (key === ENTER_KEY ? (last?.mayBeHeld === true ? ALONE_MS : TYPING_PAUSE_MS) : last?.sinceBefore === true ? REPEAT_MS : TYPING_PAUSE_MS);
     // Behind a press that counts, a later one is a tap. Behind one that did not count, or that went to something else, the
     // key can still be down: then the next repeat says so.
     // The Enter that answers with what it gave before must not be that Enter, still down.
@@ -489,7 +496,8 @@ export class QuestionKeys {
       this.missedMove = false;
       return this.tell({ kind: "unused", key: ENTER_KEY, why: "arrow" });
     }
-    if (!settled || unsure || ((!words || this.asked !== undefined) && mayBeHeld)) return this.wait(ENTER_KEY, "", mayBeHeld, pause);
+    const isAlone = (words && this.asked === undefined) || !mayBeHeld;
+    if (!settled || unsure || !isAlone) return this.wait(ENTER_KEY, "", mayBeHeld, isAlone ? pause : Math.max(pause, ALONE_MS));
     this.answerWithLine();
   }
 

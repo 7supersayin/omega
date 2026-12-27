@@ -559,8 +559,6 @@ it("asks the terminal for its size before the prompt's own handler takes a key",
 
 describe("five approvals in a row, answered at a steady pace", () => {
   it.each([
-    // An Enter within half a second of the one that answered the card before can be its second tap: two presses for each card but the first.
-    { everyMs: 400, presses: 9 },
     { everyMs: 700, presses: 5 },
     { everyMs: 1_100, presses: 5 },
     { everyMs: 2_000, presses: 5 },
@@ -711,7 +709,7 @@ describe("an Enter behind the one that sent the message, on the yes that the car
     [100, 320],
     [100, TAP_MS - 101],
   ])("is no yes as the second tap of it, says so, and the next one is: a card %i ms behind the message, the Enter %i ms behind the card", async (card, after) => {
-    expect(await yesesAfterMessage(card, [card + after, ENTER], [card + after + 600, ENTER])).toEqual([0, 1]);
+    expect(await yesesAfterMessage(card, [card + after, ENTER], [card + after + 700, ENTER])).toEqual([0, 1]);
   });
 
   it.each([100, 700, 1_500, 4_000].flatMap((card) => [NEW_MS + 1, 450, 700, 1_200].map((after) => [card, after] as const)).filter(([card, after]) => card + after >= TAP_MS))(

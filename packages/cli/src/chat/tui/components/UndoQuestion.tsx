@@ -4,6 +4,7 @@ import { answerInWords, mayBecomeAnswer } from "../../answer-words.js";
 import type { UndoPlan } from "../../undo-plan.js";
 import { rolesOf } from "../theme.js";
 import type { WithTheme } from "../types.js";
+import { ENTER_KEY } from "../consent-gesture.js";
 import { keyArrivedNotice, keyNotUsedNotice } from "./approval-keys.js";
 import { wrapWords } from "./approval-card-text.js";
 import { cardWordsWidth } from "./surface/card-words.js";
@@ -116,7 +117,7 @@ export function UndoQuestion({
         case "line": {
           if (!mayBecomeAnswer(keys.line)) return goOnAsMessage();
           setLine(keys.line);
-          return say(waits === "1" && plan.takes ? keyArrivedNotice(waits, "Yes") : undefined);
+          return say(waits === "1" && plan.takes ? keyArrivedNotice(waits, "Yes") : waits === ENTER_KEY && keys.line.trim() === "" ? keyArrivedNotice(ENTER_KEY, textOf(markRef.current)) : undefined);
         }
         case "message":
           onStrayInput(input.text);

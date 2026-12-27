@@ -114,6 +114,6 @@ it("an Enter counts at once when the card has been there for a while, or an Ente
   await entered.until(await entered.first(ENTER), 1_300);
   entered.stdin.write(ENTER);
   await vi.waitFor(() => expect(entered.decided).toEqual(["one once", "two once"]), {
-    timeout: 500,
+    timeout: 1_500,
   });
 }, 30_000);

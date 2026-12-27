@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { UndoPlan } from "../undo-plan.js";
 import { ChatApp } from "./App.js";
 import { CONSENT_SHORTCUT_ARM_MS } from "./consent-gesture.js";
+import { LONGEST_DELAY_MS } from "./held-key.js";
 import { createTrackedInkRenderer } from "./ink-test-renderer.test-helper.js";
 import { promptTakesEnter } from "./prompt-ready.test-helper.js";
 import { createScriptedController } from "./stories/story-helpers.js";
@@ -117,7 +118,7 @@ it("a held Enter takes back nothing when it is the one that sent /undo, and else
   await hold(40);
   await shows(PLAN.question);
   expect(undoEdits).not.toHaveBeenCalled();
-  await promptTakesEnter(); // it is let go
+  await pause(LONGEST_DELAY_MS + 100); // it is let go past the slowest first-repeat delay
   await hold(40);
   expect(undoEdits.mock.calls).toEqual([[false, PLAN]]);
 }, 15_000);

@@ -188,17 +188,17 @@ describe("a key that was meant for something else gives no yes for the chat", ()
     await promptTakesEnter();
     for (let press = 0; press < 5; press += 1) {
       await card.press(ENTER);
-      await wait(700);
+      await wait(200);
     }
     expect(card.answers).toEqual([]);
-    expect(card.text()).toContain("Wait a moment, then press Enter once.");
+    expect(card.text()).toMatch(/Wait a moment, then press Enter once|held down or came too fast/u);
     await wait(1_400);
     await card.press(ENTER);
-    await wait(300);
+    await wait(700);
     expect(card.answers).toEqual(["session"]);
   });
 
-  it.each([[[200, 700, 600]], [[100, 300, 300, 300, 300, 300]], [[250, 1_100]]])(
+  it.each([[[200, 700, 600]], [[100, 300, 300, 300, 300, 300]], [[250, 800]]])(
     "quick Enters, the first ones before the card takes keys (%j)",
     async (pauses) => {
       const card = await cardOf(EDITS, {}, false);
@@ -206,11 +206,11 @@ describe("a key that was meant for something else gives no yes for the chat", ()
         await wait(pause);
         card.write(ENTER);
       }
-      await wait(400);
+      await wait(700);
       expect(card.answers).toEqual([]);
-      await wait(1_600);
+      await wait(1_400);
       await card.press(ENTER);
-      await wait(300);
+      await wait(700);
       expect(card.answers).toEqual(["session"]);
     },
   );

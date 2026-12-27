@@ -580,11 +580,12 @@ export function ApprovalOverlay({
   const saidNo = useRef<SaidNo>(undefined);
   saidNo.current ??= new SaidNo();
   /** What the keys do now. `keys` lives as long as the card and always asks the newest render. */
-  const latest = useRef({ draftNow: (): string => "", begun: (): boolean => false, asksAgain: (_text: string): boolean => false, needsCare: true, isKey: (_key: string): boolean => false, answers: (_key: string): boolean => false, onInput: (_input: QuestionInput): boolean => false, onStrayInput });
+  const latest = useRef({ draftNow: (): string => "", begun: (): boolean => false, enterNewForMs: (): number => QUESTION_NEW_MS, asksAgain: (_text: string): boolean => false, needsCare: true, isKey: (_key: string): boolean => false, answers: (_key: string): boolean => false, onInput: (_input: QuestionInput): boolean => false, onStrayInput });
   const keysRef = useRef<QuestionKeys>(undefined);
   keysRef.current ??= new QuestionKeys({
     shownMs: clock.shownMs,
     newForMs: () => newFor.current,
+    enterNewForMs: () => latest.current.enterNewForMs(),
     typing: clock.typing,
     writing: clock.writing,
     wroteOn: clock.wroteOn,
@@ -897,6 +898,9 @@ export function ApprovalOverlay({
     if (!chosenRef.current && draftNow().trim().length > 0) return say(isQuestion ? TYPED_NOT_CHOSEN : keyNotUsedNotice(ENTER_KEY, "typing", keysInWords()));
     if (isQuestion) {
       if (line === "rest") return showRest();
+      // Who presses Enter again because nothing seems to happen can meet a card that has only just come. Of the yes for one time that costs
+      // one change. The yes for the whole chat has to be seen first, where the card marks it itself, and the time runs to the press.
+      if (!chosenRef.current && marked === "session" && clock.shownMs() - (clock.sinceEnter() ?? 0) < SEEN_MS) return say(WAIT_A_MOMENT);
       if (marked !== SAFE_DECISION) return allow(marked);
       return isForBefore() ? say(CAME_TOO_EARLY) : decide(marked);
     }
@@ -991,6 +995,11 @@ export function ApprovalOverlay({
     // A key that waits to be alone gets its time before the no goes out. Anything but a second Enter takes the no's place.
     if (input.kind === "line" && keys.pressed() !== undefined && saidNo.current?.waits() === true) noGoesOutLater();
     if (input.kind !== "enter" && input.kind !== "unused" && !(input.kind === "line" && keys.line.length === 0)) saidNo.current?.stop();
+    if (input.kind !== "line") {
+      const nextPressed = keys.pressed();
+      const nextStands = keys.standing();
+      setTyped((was) => (was.line === keys.line && was.pressed === nextPressed && was.stands === nextStands ? was : { line: keys.line, pressed: nextPressed, stands: nextStands }));
+    }
     switch (input.kind) {
       case "line":
         setTyped({ line: keys.line, pressed: keys.pressed(), stands: keys.standing() });
@@ -1042,7 +1051,8 @@ export function ApprovalOverlay({
     }
   };
   const answers = (key: string): boolean => !pagerUnderRef.current && digitChoice(key) !== undefined;
-  latest.current = { draftNow, begun: () => draftNow().trim().length > 0, asksAgain, needsCare: approvalNeedsCare(request), isKey, answers, onInput, onStrayInput };
+  const enterNewForMs = (): number => isQuestion && !chosenRef.current && markNow() === "session" && draftNow().trim().length === 0 ? SEEN_MS : newFor.current;
+  latest.current = { draftNow, begun: () => draftNow().trim().length > 0, enterNewForMs, asksAgain, needsCare: approvalNeedsCare(request), isKey, answers, onInput, onStrayInput };
 
   useInput((ch, inkKey) => {
     const key = asAnswerKey(inkKey, ch); // the held key of a split Esc stays Alt+key: it never decides
@@ -1171,6 +1181,9 @@ export function ApprovalOverlay({
   /** In the opened text of a change that can be allowed before its end, "Show more" is one line, whatever is left of the text. */
   const showsMore = viewTop !== undefined && !readsToTheEnd;
   const selected = pressed ?? asDecision(markedLine(marks(sel), linesRef.current, ownMark, showsMore));
+  /** What stands there at once for a key that is taken and waits to be alone. */
+  const taken = pressed !== undefined && !onlyMarks(pressed) ? keyArrivedNotice(typed.pressed!, doesNow(pressed), panelWidth, draftNow().trim().length === 0)
+    : isQuestion && typed.pressed === ENTER_KEY && typed.line.trim() === "" && selected !== undefined ? keyArrivedNotice(ENTER_KEY, doesNow(selected), panelWidth, false) : undefined;
   const whatEnterDoes = (line: string): string => {
     if (typed.stands !== undefined && typed.again !== true) return isQuestion ? TYPED_NOT_CHOSEN : youWereTyping(typed.stands, wayOf(typed.stands, true));
     const said = typed.stands ?? line.trim();
@@ -1212,8 +1225,8 @@ export function ApprovalOverlay({
     ? `Submitting ${labelOf(selected, "short")}... · esc stop waiting · ctrl-c stop the turn`
     : visibleError !== undefined
       ? `Submission failed: ${visibleError} Choose again to retry.`
-      : pressed !== undefined && !onlyMarks(pressed)
-        ? keyArrivedNotice(typed.pressed!, doesNow(pressed), panelWidth, draftNow().trim().length === 0)
+      : taken !== undefined
+        ? taken
       : typed.line.trim().length > 0
         ? `${approvalTypedRow(typed.stands ?? typed.line, Math.max(1, cardWidth(panelWidth) - (isQuestion ? YOU_CELLS : 0)))}\n${whatEnterDoes(typed.line)}`
         : refusal;
@@ -1500,7 +1513,7 @@ export function ApprovalOverlay({
     if (notSeen > 0 && canAllow) return [...answers.filter(({ line }) => line === "once"), ...no, { line: "rest", text: "Show more" }];
     return [...answers, ...(isEnd ? [] : [{ line: "whole" as const, text: "Show more" }])];
   };
-  const viewNotice = viewNote ?? (pressed !== undefined && !onlyMarks(pressed) ? keyArrivedNotice(typed.pressed!, doesNow(pressed), panelWidth, draftNow().trim().length === 0) : refusal);
+  const viewNotice = viewNote ?? taken ?? refusal;
   /** What an opened text gives up in a low window, one after the other: the empty rows, the last line, the choices but the yes (it says what was not seen) and the marked one, and that yes. */
   let givesUp = 0;
   /** An opened text has empty rows at both ends of its surface only where the window has many: they would make more pages of it. */
@@ -1867,6 +1880,8 @@ const EDITS_LEAVE_OUT = "Deletes and settings files still ask each time.";
 const QUESTION_HINT = "Or write what it should do instead.";
 const TYPED_NOT_CHOSEN = "You were typing, so nothing was chosen. Up or Down, then Enter.";
 const WAIT_A_MOMENT = "Wait a moment, then press Enter once.";
+/** Whoever looks at a card has seen it after this long (ms), and a finger on its way has stopped. */
+const SEEN_MS = 1_200;
 const CAME_TOO_EARLY = "The choices had only just changed: press it again in a moment.";
 
 /** No digits stand on the lines of a question. */

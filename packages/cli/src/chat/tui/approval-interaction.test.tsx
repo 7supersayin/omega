@@ -838,14 +838,14 @@ describe("ChatApp approval, and which keys answer it", () => {
     }
     stdin.write("\r");
     await vi.waitFor(() => expect(harness.submit.mock.calls.flat()).toContain("fix it"));
-    await new Promise((resolve) => setTimeout(resolve, 700)); // one that comes sooner counts as held down
+    await new Promise((resolve) => setTimeout(resolve, 100));
     harness.emit(EDIT_REQUEST);
     await shown(lastFrame);
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await new Promise((resolve) => setTimeout(resolve, 250)); // second tap within 500ms of the message Enter
     stdin.write("\r");
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await new Promise((resolve) => setTimeout(resolve, 700));
     expect(harness.resolveApproval).not.toHaveBeenCalled();
-    expect(lastFrame()).not.toMatch(/came|again/u);
+    expect(lastFrame()).toMatch(/Wait a moment, then press Enter once|too early/u);
     stdin.write("\r");
     await vi.waitFor(() => expect(harness.resolveApproval.mock.calls).toEqual([["ap-1", "once"]]));
     unmount();

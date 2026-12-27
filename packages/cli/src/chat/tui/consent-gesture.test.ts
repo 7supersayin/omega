@@ -1,4 +1,4 @@
-import { SECOND_TAP_AT_MOST_MS } from "./held-key.js";
+import { ALONE_MS, SECOND_TAP_AT_MOST_MS } from "./held-key.js";
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -449,7 +449,7 @@ describe("a digit while a message is being written", () => {
     expect(card.heard).toEqual([{ kind: "again", text: "1" }]);
     card.wait(600);
     card.press("\r");
-    card.wait(TYPING_PAUSE_MS + 50); // so soon behind the first it could be that Enter, still down
+    card.wait(ALONE_MS + 50); // so soon behind the first it could be that Enter, still down
     expect(card.heard.at(-1)).toEqual({ kind: "key", key: "1" });
   });
 
@@ -841,7 +841,18 @@ describe("a key that is held down", () => {
     },
   );
 
-  it.each([310, 400, 480])("Enter tapped every %i ms answers the next card too, and never locks it", (every) => {
+  it.each([310, 400, 480])("Enter repeated every %i ms (slow keyboard repeat) never grants while held", (every) => {
+    const card = question(0, { last: "Enter" });
+    card.before("\r", 20);
+    for (let repeat = 0; repeat < 10; repeat += 1) {
+      card.wait(every);
+      card.press("\r");
+    }
+    card.wait(ALONE_MS + 50);
+    expect(card.answer()).toBeUndefined();
+  });
+
+  it.each([650, 800, 1_100])("Enter tapped every %i ms answers the next card too, and never locks it", (every) => {
     const card = question(0, { last: "Enter" });
     card.before("\r", 20);
     let taps = 0;
@@ -850,7 +861,7 @@ describe("a key that is held down", () => {
       card.press("\r");
       card.wait(1);
     }
-    card.wait(TYPING_PAUSE_MS);
+    card.wait(ALONE_MS + 50);
     expect(card.answer()).toEqual({ kind: "enter" });
     expect(taps).toBeLessThanOrEqual(3);
   });

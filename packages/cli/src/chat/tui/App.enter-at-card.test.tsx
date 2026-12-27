@@ -22,7 +22,7 @@ const change = (id: string): TuiApprovalRequest => ({
 });
 
 /** A message is sent with Enter, and the card stands `cardMs` later. Then the keys, at their times (ms) after the card was drawn. */
-async function play(cardMs: number, keys: readonly (readonly [at: number, key: string])[]) {
+async function play(cardMs: number, keys: readonly (readonly [at: number, key: string])[], card = change) {
   let handlers: TuiEventHandlers | undefined;
   const decided: string[] = [];
   const controller = {
@@ -46,7 +46,7 @@ async function play(cardMs: number, keys: readonly (readonly [at: number, key: s
   const sent = performance.now();
   stdin.write(ENTER);
   await pause(Math.max(0, sent + cardMs - performance.now()));
-  handlers!.onApproval(change("one"));
+  handlers!.onApproval(card("one"));
   while (!frame().includes("one.js")) await pause(2);
   const drawn = performance.now();
   const said: string[] = [];
@@ -56,7 +56,7 @@ async function play(cardMs: number, keys: readonly (readonly [at: number, key: s
     await pause(60);
     said.push(frame());
   }
-  await pause(700);
+  await pause(1_000);
   return { decided, said, sinceSent: drawn - sent };
 }
 
@@ -84,13 +84,41 @@ it.each([
 }, 20_000);
 
 it("an Enter that is held down never says yes", async () => {
-  for (const [first, every] of [[250, 33], [500, 33], [500, 90], [1_000, 60]] as const) {
-    const keys: [number, string][] = Array.from({ length: 30 }, (_, k) => [Math.max(0, first - 200) + k * every, ENTER]);
+  for (const [first, every] of [[250, 33], [500, 33], [500, 90], [1_000, 60], [375, 300], [500, 450], [250, 500], [1_020, 330], [1_800, 90]] as const) {
+    const count = Math.min(30, Math.max(8, Math.ceil(3_500 / every)));
+    const keys: [number, string][] = Array.from({ length: count }, (_, k) => [Math.max(0, first - 200) + k * every, ENTER]);
     // The key went down with the message and comes again and again.
     expect((await playHeld(200, keys)).decided, `${first} ms, then every ${every} ms`).toEqual([]);
     cleanup();
   }
 }, 60_000);
+
+/** In a trusted folder the first change to a file begins with the yes for all of them, and the card marks that itself. */
+const forTheChat = (id: string): TuiApprovalRequest => ({
+  ...change(id),
+  allowedDecisions: ["deny", "once", "session"],
+  yes: { act: `Omega wants to change ${id}.js`, brief: "all edits in this folder", chatFirst: true, takesBack: true },
+}) as TuiApprovalRequest;
+
+it("the yes for the whole chat that the card marks itself has to be seen first, and the Enter behind a refused one counts", async () => {
+  for (const [card, enter] of [[700, 400], [1_500, 700], [2_500, 1_100]] as const) {
+    const { decided, said } = await play(card, [[enter, ENTER], [Math.max(1_300, enter + 400), ENTER]], forTheChat);
+    expect(said[0]).toMatch(/❯ (?:1\. )?Yes, and all edits/u);
+    expect(said[0]).toContain("Wait a moment, then press Enter once");
+    expect(decided, `the card ${card} ms behind the message, the Enter ${enter} ms behind the card`).toEqual(["one session"]);
+    cleanup();
+  }
+  expect((await play(1_500, [[500, ENTER]], forTheChat)).decided).toEqual([]);
+  cleanup();
+  // Who has moved the mark has seen the card.
+  expect((await play(1_500, [[400, "\u001b[B"], [480, ENTER]], forTheChat)).decided).toEqual(["one once"]);
+}, 60_000);
+
+it("an Enter that can still be one that is held down is shown as taken at once", async () => {
+  const { decided, said } = await play(700, [[400, ENTER]]);
+  expect(said[0]).toMatch(/Enter: .*counts in a moment/u);
+  expect(decided).toEqual(["one once"]);
+}, 20_000);
 
 it("a 1 is seen at once, and an Enter within its wait confirms it and is used up", async () => {
   for (const enter of [80, 300, 600]) {
