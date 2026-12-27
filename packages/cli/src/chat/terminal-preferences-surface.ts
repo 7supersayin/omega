@@ -95,7 +95,7 @@ async function runTitleCommand(input: TerminalPreferenceSlashCommandInput, line:
     writeOut(input.io, formatTerminalPreferenceReceipt(input, "title", { title: input.state.title ?? "untitled" }, parsed.json));
     return;
   }
-  input.state.title = /^(clear|reset|none)$/i.test(parsed.value) ? undefined : truncateText(parsed.value, 120);
+  input.state.title = /^(clear|reset|none)$/i.test(parsed.value) ? undefined : truncateText(parsed.value.length > 120 ? withoutShownSecrets(parsed.value) : parsed.value, 120);
   writeOut(input.io, formatTerminalPreferenceReceipt(input, "title", { title: input.state.title ?? "untitled" }, parsed.json));
   // QA #9: titles used to live only in memory and were lost on resume; persist onto the durable
   // session record (best-effort — the receipt above reflects the live state either way).
@@ -324,3 +324,6 @@ function formatTerminalPreferenceArgumentError(
     ""
   ].join("\n");
 }
+
+// Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
+import { withoutShownSecrets } from "./shown-secrets.js";

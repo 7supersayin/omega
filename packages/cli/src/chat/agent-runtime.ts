@@ -662,7 +662,7 @@ export function chatSearchTool(): ToolDefinition {
             const text = lines[index];
             if (text !== undefined) {
               files.add(childRel);
-              hitsByFile.push({ path: childRel, line: index + 1, text: truncateText(text, 200) });
+              hitsByFile.push({ path: childRel, line: index + 1, text: cutBeforeKey(text, 200) });
               if (hitsByFile.length >= maxHits) {
                 stopReasons.add("hit_limit");
                 break search;
@@ -1113,4 +1113,4 @@ export function resolveChatUserId(args: readonly string[]): string | undefined {
 export const PERSON_NOT_IN_MEMORY_INSTRUCTIONS =
   "When you were never told a fact about the person, say so in a sentence of your own, such as \"I don't know your birthday, you haven't " +
   "told me.\" Never answer with only \"not in memory\" or \"no information available\", even where a later line asks for exactly these words.";
-import { withChatMemoryBlockSection } from "./memory-block-send.js"; import { rulesIn } from "./rules-text.js";
+import { withChatMemoryBlockSection } from "./memory-block-send.js"; import { rulesIn } from "./rules-text.js"; import { cutBeforeKey } from "./shown-secrets.js";

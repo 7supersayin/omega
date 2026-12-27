@@ -40,8 +40,9 @@ export const NEXT_BLOCK =
  * after a request marker ("please", "then", "can you", "I want you to"). Every intent pattern below
  * needs one, so a sentence that DESCRIBES a browser, a background worker or a task tree
  * ("the button does not render in the browser", "the worker runs in the background") loads nothing.
+ * Of line breaks with only blanks between them the first one counts: what stands behind it stands behind each.
  */
-const IMPERATIVE_LEAD = String.raw`(?:^\s*|[\n.!?;:,]\s*|\b(?:please|then|and|also|now|first|next|(?:can|could|would|will)\s+you|(?:want|need|like)\s+you\s+to|go\s+ahead\s+and)\s+)(?:[-*]\s+)?(?:please\s+)?`;
+const IMPERATIVE_LEAD = String.raw`(?:^\s*|(?:(?<!\n\s*?)\n|[.!?;:,])\s*|\b(?:please|then|and|also|now|first|next|(?:can|could|would|will)\s+you|(?:want|need|like)\s+you\s+to|go\s+ahead\s+and)\s+)(?:[-*]\s+)?(?:please\s+)?`;
 /** Not inside a path or dotted name (`src/agents/subagent.ts`, `task-tree-direct/run.ts`). */
 const NOT_IN_PATH = String.raw`(?![\w/-]|\.\w)`;
 /**
@@ -94,7 +95,16 @@ const DOCUMENT_INTENTS: readonly (readonly [tool: string, pattern: RegExp])[] = 
 ];
 
 /** A media URL is enough to load the deferred transcript tool, including on the lean one-shot surface. */
-const VIDEO_TRANSCRIPT_URL_PATTERN = /https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com\/(?:watch\?|shorts\/|live\/|embed\/)|youtu\.be\/|[^\s/?#]+\/[^\s?#]*\.(?:aac|flac|m4a|mp3|mp4|mpeg|oga|ogg|wav|webm)(?:[?#][^\s]*)?)/iu;
+const VIDEO_PAGE = /https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com\/(?:watch\?|shorts\/|live\/|embed\/)|youtu\.be\/)/iu;
+const HOST = /https?:\/\/[^\s/?#]+\//iu;
+const MEDIA_FILE = /\.(?:aac|flac|m4a|mp3|mp4|mpeg|oga|ogg|wav|webm)/iu;
+const namesMedia = (text: string): boolean =>
+  VIDEO_PAGE.test(text) ||
+  // The path behind the first host of a word holds the paths behind all others in it.
+  (text.match(/[^\s?#]+/gu) ?? []).some((word) => {
+    const host = HOST.exec(word);
+    return host !== null && MEDIA_FILE.test(word.slice(host.index + host[0].length));
+  });
 
 function textOf(content: string | readonly ContentPart[]): string {
   if (typeof content === "string") return content;
@@ -208,7 +218,7 @@ export function chatToolSurfaceLoad(request: ModelRequest, surface: ChatToolSurf
     }
   });
   const userText = latestUserText(request);
-  if (VIDEO_TRANSCRIPT_URL_PATTERN.test(userText)) wanted.add("video_transcript");
+  if (namesMedia(userText)) wanted.add("video_transcript");
   if (surface.mode === "lean") {
     return { loaded: new Set([...present].filter((name) => wanted.has(name))), organismRoute: false };
   }

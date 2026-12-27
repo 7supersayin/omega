@@ -3385,22 +3385,25 @@ import { maskModelRequestForProvider } from "../../../provider-secret-mask.js"; 
 import { keepInternalCallsOnGenerate, overridesOnlyGenerate } from "../../../provider-generate-layer.js";
 
 /**
- * `: tool 'mail_send', at 'headers'`, for whoever has to repair it. Each tool is attested alone, so no name is read out of a sentence that
- * holds a server's text; and of that text only the plain name of the tool and one of the known names of a field are repeated.
+ * `: tool 'mail_send', at 'headers'`, for whoever has to repair it. In the end the tool is attested alone, so no name is read out of a sentence that
+ * holds a server's text. Of that text only the plain name of the tool is repeated, and the known name of the field that the check says itself.
  */
 function toolWithKey({ declaration, composition }: AttestOmegaSurfaceInput): string {
-  for (const name of composition.mountedToolNames) {
+  const refusal = (tools: readonly string[]): string => {
     const { promptHash } = attestOmegaSurface({
       declaration,
-      composition: { ...composition, agent: { ...composition.agent, tools: [name] }, mountedToolNames: [name] }
+      composition: { ...composition, agent: { ...composition.agent, tools: [...tools] }, mountedToolNames: tools }
     }).attestation.facts;
-    const [, place] = promptHash.known ? [] : promptHash.reason.split(`execution composition rejects secret-bearing key tool.${name}.`);
-    if (place === undefined || !/^[\w.@/-]{1,64}$/u.test(name)) continue;
-    const field = KNOWN_FIELD.exec(place)?.[1];
-    return `: tool '${name}'${field === undefined ? "" : `, at '${field}'`}`;
+    return !promptHash.known && promptHash.reason.includes("execution composition rejects secret-bearing key tool.") ? promptHash.reason : "";
+  };
+  let left = composition.mountedToolNames;
+  while (left.length > 1) {
+    const half = left.slice(0, Math.ceil(left.length / 2));
+    left = refusal(half) === "" ? left.slice(half.length) : half;
   }
-  return "";
+  const [name] = left;
+  const reason = name === undefined ? "" : refusal([name]);
+  if (name === undefined || reason === "" || !/^[\w.@/-]{1,64}$/u.test(name)) return "";
+  const field = / \(below "([\w-]+)"\)$/u.exec(reason)?.[1];
+  return `: tool '${name}'${field === undefined ? "" : `, at '${field}'`}`;
 }
-/** The names that the check knows (execution-composition-attestation.ts). */
-const KNOWN_FIELD =
-  /(?:^|\.)(api[_-]?key|access[_-]?token|auth(?:orization)?|credential|secret|password|cookie|headers?|env(?:ironment)?)(?=[.[]|$)/i;

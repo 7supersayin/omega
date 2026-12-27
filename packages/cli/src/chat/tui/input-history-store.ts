@@ -138,7 +138,7 @@ export function fileTuiInputHistoryStore(
         // would dump the payload back into the composer, and one entry could balloon the file.
         return;
       }
-      if (holdsKey(line)) return;
+      if (holdsKey(line) || givesAServerValues(line)) return;
       if (!primed) {
         prime(); // dedup works against the previous session's newest entry too
       }
@@ -203,3 +203,9 @@ export function memoryTuiInputHistoryStore(
     },
   };
 }
+
+import { regExpTest } from "../../own-fields.js"; // last, so the documented line numbers above stay
+import { SERVER_VALUES } from "../hidden-keys.js";
+
+/** `/mcp add` with a value for the server, which is often a key that looks like none. */
+const givesAServerValues = (line: string): boolean => regExpTest(/^\/mcp\s+add\s/iu, line) && regExpTest(SERVER_VALUES, line);

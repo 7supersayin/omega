@@ -13,6 +13,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { ownField } from "../own-fields.js";
+import { isOnAnotherComputer } from "./outside-folder-refusal.js";
 import { chatForbiddenPaths } from "./sandbox-policy.js";
 import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
 
@@ -722,6 +723,15 @@ function nameAsked(url: string): string | undefined {
   }
 }
 
+/** Whether `file` lies on another computer than `root`, also by a link. Asked before each look at a name from a call or the project. */
+export function isAway(root: string, file: string): boolean {
+  try {
+    return isOnAnotherComputer(file, [root]);
+  } catch {
+    return true; // a folder on the way that this person may not read
+  }
+}
+
 /**
  * A file below `root` that a browser shows, with its real path; none that the chat's own tools may not read. A link counts as
  * the file it leads to.
@@ -731,7 +741,7 @@ export function fileOf(root: string, name: string): string | undefined {
     below !== "" &&
     !path.isAbsolute(below) &&
     !below.split(/[\\/]/u).some((part) => part.startsWith("."));
-  if (!isOpen(name)) return undefined;
+  if (!isOpen(name) || isAway(root, path.join(root, name))) return undefined;
   try {
     const real = realpathSync(root);
     const file = realpathSync(path.join(root, name));

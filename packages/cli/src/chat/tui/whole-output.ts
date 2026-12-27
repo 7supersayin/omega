@@ -5,7 +5,7 @@
  */
 import { redactFindings, scanSecretsAndPii } from "@omega/memory";
 import type { OutputListener, PrintedOutput } from "../printed-output.js";
-import { reasonIn } from "./failure-reason.js";
+import { lastReasonIn, reasonIn } from "./failure-reason.js";
 import { failureLines, lastLines, linesOf } from "./step-words.js";
 
 /** What the rows say about an output without reading it again. */
@@ -16,6 +16,10 @@ export interface OutputFacts {
   /** Its last lines; of a command that failed, the one that says why with those behind it. */
   readonly end: readonly string[];
   readonly why?: string;
+  /** Of a command that failed: the last line that says why, when several of its commands said something wrong. */
+  readonly lastWhy?: string;
+  /** What stood on stderr of a command that failed: the line there that says why, or an empty text when none does. */
+  readonly errors?: string;
 }
 
 /** Where the output is kept. It can be long: it comes in pieces. */
@@ -71,7 +75,11 @@ export function wholeOutput(
   const mask = (text: string): string => options.mask(withoutSecrets(withoutOldFrames(text)));
   if (raw.length <= AT_ONCE) {
     const text = mask(raw);
-    const facts = factsOf(text, options.failed, linesOf(text).all);
+    const facts = {
+      ...factsOf(text, options.failed, linesOf(text).all),
+      ...lastReason(text, options.failed),
+      ...errorsOf(printed.stderr, options.failed, mask),
+    };
     if (text.length <= options.cardChars) return { output: text, facts, saved: Promise.resolve() };
     const file = options.open(text);
     file?.end();
@@ -84,7 +92,10 @@ export function wholeOutput(
   }
   const pieces = piecesOf(raw, mask);
   const first = pieces.next().value!;
-  const found = longFacts(raw, mask, options.failed);
+  const found = {
+    ...longFacts(raw, mask, options.failed),
+    ...errorsOf(printed.stderr, options.failed, mask),
+  };
   const facts =
     printed.lines === undefined || printed.lines <= found.lines
       ? found
@@ -132,6 +143,26 @@ async function write(
   } finally {
     file.end();
   }
+}
+
+function lastReason(text: string, failed: boolean): Pick<OutputFacts, "lastWhy"> {
+  const at = failed ? lastReasonIn(text) : undefined;
+  return at === undefined || at === reasonIn(text)
+    ? {}
+    : { lastWhy: text.slice(at, lineEnd(text, at)).trim() };
+}
+
+/** The outputs come joined to the card, and only here it is known which of them is which. */
+function errorsOf(
+  stderr: string,
+  failed: boolean,
+  mask: (text: string) => string,
+): Pick<OutputFacts, "errors"> {
+  if (!failed || stderr.trim() === "") return {};
+  const at = reasonAt(stderr);
+  return {
+    errors: at === undefined ? "" : maskedLines(stderr, at, lineEnd(stderr, at), mask).trim(),
+  };
 }
 
 /** `at`: where the reason of the failure begins in `text`, when that is known already. */

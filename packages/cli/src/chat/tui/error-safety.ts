@@ -1,8 +1,10 @@
 import { withoutSecretsOnCard, withoutShownSecrets, type PathsAre } from "../shown-secrets.js";
 import { credentialValueMustBeHidden, isCredentialKeyName } from "../credential-value.js";
-import { countAddedRedactionSpans, hasHiddenApprovalText, sanitizeExternalTerminalText, stringifyTerminalSafeJson } from "../terminal-text-sanitizer.js";
+import { hidesAPart } from "../card-part-hidden.js";
+import { countAddedRedactionSpans, hasHiddenApprovalText, sanitizeExternalTerminalText, partHiddenFirst, stringifyTerminalSafeJson, withPartHiddenNote } from "../terminal-text-sanitizer.js";
 import { currentHeldSecretValues, currentHeldStoreSecretValues } from "../../connect/known-secret-values.js";
 import { sanitizeApprovalText } from "../approval-visible-text.js";
+import { SHELL_TOOL } from "./red-green-shell.js";
 import type { TuiApprovalRequest, TuiEventHandlers, TuiMessage, TuiThinking, TuiTool } from "./types.js";
 
 /**
@@ -33,7 +35,14 @@ export function safeTuiErrorDetail(error: unknown, maxChars = TUI_ERROR_CAUSE_MA
  * {@link safeTuiErrorDetail} keeps its own contract unchanged: it labels a thrown value, always.
  */
 export function safeTuiDetailText(text: string, maxChars = TUI_ERROR_CAUSE_MAX_CHARS, paths: PathsAre = "shown"): string {
-  const detail = safeTuiTextDetailed(text, true, paths).text.replace(/\s+/g, " ").trim();
+  return inOneLine(safeTuiTextDetailed(text, true, paths).text, maxChars);
+}
+
+/** {@link safeTuiDetailText} for the command of a step. */
+export const safeTuiCommandLine = (command: string, maxChars: number): string => inOneLine(partHiddenFirst(safeTuiCommand(command)), maxChars);
+
+function inOneLine(text: string, maxChars: number): string {
+  const detail = text.replace(/\s+/g, " ").trim();
   if (detail.length === 0) return "no cause reported";
   if (detail.length <= maxChars) return detail;
   // The ellipsis counts against `maxChars` too — a caller sizing a box asked about the TOTAL that
@@ -265,6 +274,16 @@ export function safeTuiText(value: string): string {
   return safeTuiTextDetailed(value).text;
 }
 
+/**
+ * The command of a step as a person reads it: what stands behind a secret in quotes stays, as on the card that asks for it.
+ * Where more than a secret is hidden, a note at its end says so.
+ */
+export function safeTuiCommand(command: string): string {
+  const text = sanitizeExternalTerminalText(command);
+  const shown = maskHeldSecretValues(withoutShownSecrets(text, "shown", true), liveMaskedSecretValues());
+  return hidesAPart(text, shown) ? withPartHiddenNote(shown) : shown;
+}
+
 /** {@link safeTuiText} for what leaves this screen, for a log, a report or another computer: paths are masked as well. */
 export const safeReportText = (value: string): string => safeTuiTextDetailed(value, true, "masked").text;
 
@@ -273,10 +292,11 @@ function safeMessage(message: TuiMessage): TuiMessage {
 }
 
 function safeTool(tool: TuiTool): TuiTool {
+  const called = SHELL_TOOL.test(tool.name) ? safeTuiCommand : safeTuiText;
   return {
     ...tool,
-    ...(tool.detail !== undefined ? { detail: safeTuiText(tool.detail) } : {}),
-    ...(tool.whole !== undefined ? { whole: safeTuiText(tool.whole) } : {}),
+    ...(tool.detail !== undefined ? { detail: called(tool.detail) } : {}),
+    ...(tool.whole !== undefined ? { whole: called(tool.whole) } : {}),
     ...(tool.output !== undefined ? { output: safeTuiText(tool.output) } : {}),
     ...(tool.executionTarget !== undefined ? { executionTarget: safeTuiText(tool.executionTarget) } : {}),
     // `raw` is already sanitized at the preview seam and is valid JSON, where safeTuiText is idempotent.
@@ -310,12 +330,17 @@ function safeApproval(request: TuiApprovalRequest): TuiApprovalRequest {
     (executionTarget?.maskedSpans ?? 0) +
     (standing ?? []).reduce((sum, line) => sum + line.maskedSpans, 0);
   const totalMaskedSpans = Math.max(request.maskedSpanCount ?? 0, maskedSpans);
+  const hidesPart =
+    hidesAPart(sanitizeApprovalText(request.command), command.text) ||
+    (request.detail !== undefined && request.kind !== "file_edit" && hidesAPart(sanitizeApprovalText(request.detail), detail?.text ?? "")) ||
+    (request.origin !== undefined && hidesAPart(sanitizeApprovalText(request.origin), origin?.text ?? ""));
   return {
     ...request,
     ...(hasHiddenApprovalText([request.command, request.origin, request.executionTarget, request.risk, request.factor, request.detail, request.kind, request.takeover?.loginUrl])
       || hasHiddenApprovalText(request.takeover?.loginUrl, true)
       ? { hasHiddenControlCharacters: true } : {}),
     ...(totalMaskedSpans > 0 ? { maskedSpanCount: totalMaskedSpans } : {}),
+    ...(hidesPart ? { hidesPart: true } : {}),
     command: command.text,
     risk: risk.text,
     ...(origin !== undefined ? { origin: origin.text } : {}),

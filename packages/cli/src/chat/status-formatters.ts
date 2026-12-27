@@ -765,7 +765,7 @@ export function formatMcpInventory(input: ChatMcpInventoryInput): string {
   if (inventory.servers.length === 0) {
     const workflow = inventory.workflow !== undefined ? `  workflow: ${formatWorkflowCockpitSummary(inventory.workflow)}\n` : "";
     // REVIEW-20 — dual-surface truth: only the interactive TUI can bridge live; line mode loads at start.
-    return inventory.notes.map((note) => `\n  ${note}`).join("") + "\n  No MCP servers configured. Add one:\n    omega mcp add <name> <command> [args…] [--trusted]\n    e.g. omega mcp add filesystem npx -y @modelcontextprotocol/server-filesystem " + (process.platform === "win32" ? "." : "/tmp") + "\n" + workflow + "  Its tools load at the next start; in the interactive TUI, /mcp reconnect <name> bridges them live — no restart.\n\n";
+    return inventory.notes.map((note) => `\n  ${note}`).join("") + "\n  No MCP servers configured. Add one:\n    /mcp add filesystem npx -y @modelcontextprotocol/server-filesystem " + (process.platform === "win32" ? "." : "/tmp") + "\n  Or write /mcp add and paste what the server's own page says: its mcp add line or its JSON block.\n  In your shell: omega mcp add <name> <command> [args…] [--trusted]\n" + workflow + "  Its tools are there at the next start. The full screen asks whether to use them at once.\n\n";
   }
   const s = chatStyle(input.color === true);
   const width = Math.min(input.width ?? 60, 60);

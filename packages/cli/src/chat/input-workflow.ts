@@ -17,7 +17,7 @@ import type { QuickShellNoResult } from "./tui/quick-shell-cancel.js";
 import type { TypedFolder } from "./typed-folder.js";
 import { shellTerminationLabel } from "./tui/tool-result-summary.js";
 import { createChatActivityIndicator } from "./activity-indicator.js"; import { allSaid, readGitWork, type GitWorkOnCard } from "./git-work-card.js";
-import { writeOut } from "./utils.js"; import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
+import { writeOut } from "./utils.js"; import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js"; import { withoutPasted } from "./hidden-keys.js";
 import { attachmentKind, attachmentOnDisk } from "./image-input.js"; import { MENTIONED_FILE_READ_BYTES, mentionedFile, type MentionedFile } from "./mentioned-files.js";
 import {
   buildK1Display, createK1Identity, k1OriginalRedactions,
@@ -462,7 +462,7 @@ export async function handleQuickShell(input: QuickShellInput): Promise<void> {
   const activity = createChatActivityIndicator({
     io: input.io,
     enabled: !json && input.isTty === true,
-    label: `running ${cmd}`,
+    label: `running ${withoutPasted(cmd, "••••••")}`,
     hint: "sandboxed"
   });
   activity.start();
@@ -479,9 +479,8 @@ export async function handleQuickShell(input: QuickShellInput): Promise<void> {
       writeOut(input.io, `${JSON.stringify({ bash: cmd, exitCode: result.exitCode, timedOut: result.timedOut, ...(result.signal !== undefined ? { signal: result.signal } : {}), ...(result.cancelled === true ? { cancelled: true } : {}) })}\n`);
       return;
     }
-    writeOut(input.io, `\n  \u250c\u2500 !${cwd === "." ? "" : ` ${cwd}`} $ ${cmd}\n`);
-    const out = sanitizeExternalTerminalText(result.stdout ?? "").replace(/\n$/, "");
-    const err = sanitizeExternalTerminalText(result.stderr ?? "").replace(/\n$/, "");
+    writeOut(input.io, `\n  \u250c\u2500 !${cwd === "." ? "" : ` ${cwd}`} $ ${withoutPasted(cmd, "••••••")}\n`);
+    const [out = "", err = ""] = [result.stdout, result.stderr].map((text) => withoutPasted(sanitizeExternalTerminalText(text ?? "").replace(/\n$/, ""), "••••••"));
     if (out.length > 0) {
       writeOut(input.io, `  \u2502 ${out.split("\n").join("\n  \u2502 ")}\n`);
     }

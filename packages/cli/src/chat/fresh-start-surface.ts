@@ -157,7 +157,7 @@ function transcriptTurns(history: readonly Message[]): OmegaTranscriptTurnInput[
         kind: message.role === "user" ? "question" : "answer",
         intent: message.role === "user" ? "request" : "response",
         status: "acknowledged" as const,
-        contentSummary: message.content.slice(0, 2_000),
+        contentSummary: cutBeforeKey(message.content, 2_000, ""),
         evidenceRefs: [],
         artifactRefs: [],
       },
@@ -236,3 +236,6 @@ function formatFreshStartError(json: boolean, input: string): string {
   }
   return `\n  Command not run: ${input.split(/\s+/)[0] ?? "/checkpoint-fresh"} only accepts --json.\n`;
 }
+
+// Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
+import { cutBeforeKey } from "./shown-secrets.js";

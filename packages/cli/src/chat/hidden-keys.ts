@@ -4,7 +4,7 @@
  * before core is there; typed-keys.ts hands in core's own rule when it is loaded.
  */
 import { regExpExec, regExpMatchAll, regExpTest } from "../own-fields.js";
-import { VENDOR_START } from "../secret-key-starts.js";
+import { KEY_BEHIND_A_WORD, VENDOR_START } from "../secret-key-starts.js";
 
 export type KeyPlace = readonly [from: number, to: number];
 
@@ -21,6 +21,9 @@ const FIRST_PIECE = new RegExp(
   String.raw`(?<![A-Za-z0-9])(?:${VENDOR_START}|sk-(?:lf-)?|gh[pousr]_|github_pat_|r8_|glpat-|AKIA|ASIA|ABSK|tvly-|pcsk_|lsv2_|xox[abposr]-|npm_|eyJ|[sr]k_live_|whsec_)(?:(?<=sk-(?:ant|proj|svcacct)-|gh[pousr]_|github_pat_|glpat-|gsk_|AIza)(?=[A-Za-z0-9]{8})|(?=(?:[A-Za-z0-9]{0,7}[-_.]){0,3}(?=[A-Za-z]*\d)(?=\d*[A-Za-z])[A-Za-z0-9]{8}))[A-Za-z0-9_+/.=~-]*[A-Za-z0-9_=~-]`,
   "gu",
 );
+
+/** A whole key straight behind a word, where the first piece of one can be the rest of the word: `task-…`. */
+const BEHIND_A_WORD = new RegExp(KEY_BEHIND_A_WORD, "g");
 
 /**
  * A long value behind a name that says what it is: `aws_secret_access_key=…`, `"clientSecret": "…"`. In it stand ten letters and
@@ -44,6 +47,43 @@ export function namedPlaces(text: string): readonly KeyPlace[] {
     });
 }
 
+/** Where the first key begins in `text`, or the first piece of one; -1 without. */
+export const keyStart = (text: string): number => regExpMatchAll(text, FIRST_PIECE)[0]?.index ?? -1;
+
+/**
+ * Keys that came into the message box in one go. There each one stood for itself, so it was known for what it is. These signs are a key
+ * from then on wherever they stand: straight behind a word, straight before one, beside another key, or broken over two lines.
+ */
+let pasted: readonly string[] = [];
+
+export function rememberPasted(key: string): void {
+  if (key === "" || pasted.includes(key)) return;
+  pasted = [...pasted, key].sort((a, b) => b.length - a.length);
+}
+
+/** Where such keys stand in `text`, and `text` with blanks in their place, for the rules that find the others. */
+export function pastedPlaces(text: string): {
+  readonly places: readonly KeyPlace[];
+  readonly rest: string;
+} {
+  const places: KeyPlace[] = [];
+  let rest = text;
+  for (const key of pasted) {
+    for (let at = rest.indexOf(key); at >= 0; at = rest.indexOf(key, at + key.length)) {
+      places.push([at, at + key.length]);
+      rest = rest.slice(0, at) + " ".repeat(key.length) + rest.slice(at + key.length);
+    }
+  }
+  return { places, rest };
+}
+
+/** What a `!` line of the person printed, or the line itself, without such keys: a rule knows the others, but not one without a form. */
+export function withoutPasted(text: string, mark: string): string {
+  let out = text;
+  for (const key of pasted) out = out.split(key).join(mark);
+  return out;
+}
+
 let byCore: ((text: string) => readonly KeyPlace[]) | undefined;
 
 /** Takes the rule of core, which knows more keys, but only whole ones. */
@@ -52,10 +92,13 @@ export function alsoHide(places: (text: string) => readonly KeyPlace[]): void {
 }
 
 /** Where a key stands, or the first piece of one. */
-function placesOf(text: string): readonly KeyPlace[] {
+function placesOf(whole: string): readonly KeyPlace[] {
+  const { places: known, rest: text } = pastedPlaces(whole);
   const found = [
-    ...regExpMatchAll(text, FIRST_PIECE).map(
-      ({ index, 0: key }): KeyPlace => [index, index + key.length],
+    ...[FIRST_PIECE, BEHIND_A_WORD].flatMap((pattern) =>
+      regExpMatchAll(text, pattern).map(
+        ({ index, 0: key }): KeyPlace => [index, index + key.length],
+      ),
     ),
     ...namedPlaces(text),
     ...(byCore?.(text) ?? []),
@@ -66,7 +109,7 @@ function placesOf(text: string): readonly KeyPlace[] {
     if (last !== undefined && from <= last[1]) last[1] = Math.max(last[1], to);
     else places.push([from, to]);
   }
-  return places;
+  return known.length === 0 ? places : [...known, ...places].sort(([a], [b]) => a - b);
 }
 
 const DOTS = "••••••";
@@ -79,15 +122,15 @@ export interface KeysHidden {
   readonly isLast: boolean;
 }
 
-/** `text` as it is drawn when a key stands in it; undefined without one. */
-export function keysHidden(text: string, cursor = text.length): KeysHidden | undefined {
+/** `text` as it is drawn when a key stands in it; undefined without one. `showsStart`: with the first letters that say whose key it is. */
+export function keysHidden(text: string, cursor = text.length, showsStart = true): KeysHidden | undefined {
   const places = placesOf(text);
   if (places.length === 0) return undefined;
   let out = "";
   let at = cursor;
   let from = 0;
   for (const [start, end] of places) {
-    const shown = (regExpExec(BEGINNING, text.slice(start, end))?.[0] ?? "") + DOTS;
+    const shown = ((showsStart ? regExpExec(BEGINNING, text.slice(start, end))?.[0] : undefined) ?? "") + DOTS;
     out += text.slice(from, start);
     if (cursor > start)
       at =
@@ -106,3 +149,10 @@ export const withHiddenKeys = (text: string): string => keysHidden(text)?.text ?
 
 /** What stands behind a hidden key, or in the row below the box when words follow it there. */
 export const LOOKS_LIKE_A_KEY = "looks like a key";
+
+/**
+ * Where an `/mcp add` line gives a server a header, a variable or a key of its own, or a block that may hold them. Its value is
+ * often a key that looks like none.
+ */
+export const SERVER_VALUES =
+  /\s(?:--header|-H|--env|-e|--?[\w-]*(?:key|token|secret|passw|credential|dsn)[\w-]*)(?:[\s=]|$)|\s["'`]?(?:"[^"]+"\s*:\s*)?\{|[?&][\w-]*(?:key|token|secret)[\w-]*=/iu;

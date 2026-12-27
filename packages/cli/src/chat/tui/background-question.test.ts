@@ -199,6 +199,15 @@ describe("the question of an ordinary start", () => {
     expect(t.ends).toEqual(["left", "interrupted"]);
   });
 
+  it("is out until the closing answer has come, also when the colour is known", () => {
+    const t = terminal();
+    expect(t.question.isOut()).toBe(true);
+    t.come(WHITE);
+    expect(t.question.isOut()).toBe(true);
+    t.come(DA1);
+    expect(t.question.isOut()).toBe(false);
+  });
+
   it("leaves the terminal as it was as soon as all is said, and keeps what was typed for the first screen", () => {
     const t = terminal();
     t.come(`h${WHITE}`);

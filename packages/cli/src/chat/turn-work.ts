@@ -451,7 +451,7 @@ const saysGoOn = (message: string): boolean =>
     message
       .trim()
       .toLowerCase()
-      .replace(/[\s.!?,…]+$/u, "")
+      .replace(/(?<![\s.!?,…])[\s.!?,…]+$/u, "")
       .replace(/,/gu, ""),
   );
 

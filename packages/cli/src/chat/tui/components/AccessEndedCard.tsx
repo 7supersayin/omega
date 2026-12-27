@@ -7,6 +7,7 @@ import { useLiveState } from "../live-state.js";
 import type { WithTheme } from "../types.js";
 import { planAccessCard, TOO_SMALL_TO_CHOOSE } from "./access-card-layout.js";
 import { approvalTypedRow } from "./approval-card-text.js";
+import { wordsToShow } from "../open-field.js";
 import { keyNotUsedNotice } from "./approval-keys.js";
 import { useQuestionKeys } from "./use-question-keys.js";
 import { usePaintAtOnce } from "./use-shown-ms.js";
@@ -42,7 +43,9 @@ const isInstead = (choice: AccessChoice | undefined): boolean =>
 
 /** What the card marks itself: with it nobody else reads the message, and nobody else pays. */
 const isMarkedByCard = (choice: AccessChoice | undefined): boolean =>
-  choice?.kind === "again" || isInstead(choice);
+  choice?.kind === "again" ||
+  (choice?.kind === "sign-in" && choice.isNext === true) ||
+  isInstead(choice);
 
 /**
  * The ways on after a sign-in, a key or a plan ended. It comes while the person may be typing, or stands there before the
@@ -150,7 +153,8 @@ export function AccessEndedCard({
       }
     },
   });
-  const shown = pressed !== undefined && choices[Number(pressed) - 1] !== undefined ? Number(pressed) - 1 : at;
+  const shown =
+    pressed !== undefined && choices[Number(pressed) - 1] !== undefined ? Number(pressed) - 1 : at;
   const width = columns ?? stdout?.columns ?? 80;
   const drawn = (index: number, words: string): string => `${markOf(index === shown)}${words}`;
   const texts = choices.map((choice, index) => drawn(index, choiceWords(choice, waits)));
@@ -160,7 +164,7 @@ export function AccessEndedCard({
       ? `${KEYS} · after ${Math.round(waitsAfterMs / 1000)} s it waits by itself`
       : KEYS;
   const footer = typed
-    ? `${approvalTypedRow(line, Math.max(8, width - 40))}  Enter: kept for your message`
+    ? `${approvalTypedRow(`${wordsToShow(line) ?? "••••••"}${/\s$/u.test(line) ? " " : ""}`, Math.max(8, width - 40))}  Enter: kept for your message`
     : (notice ?? keysLine);
   const plan = planAccessCard({
     texts,

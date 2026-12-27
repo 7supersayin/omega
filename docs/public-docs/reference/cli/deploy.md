@@ -245,10 +245,35 @@ Deployed sample revision 9 to local Docker (replaced revision 8)
 The bundle is a deterministic tar.gz of the project: the same tree gives the same bytes. It leaves out `.omega/`, `node_modules/`, version control and secret files such as `.env`; `omega deploy bundle` and a local deploy name what they left out. A local deploy's summary names them on its `Left out` line and says what became of the project's own `.env`: `.env (may hold secrets; not sent: pass --env-file .env to send its values)` when the deploy sends no setting or secret from any source, and `(sent as secrets by --env-file, not bundled)` for a file inside the project that `--env-file` sent.
 
 - **Name:** `--name`, else one made from the project's name. A deployment name is lowercase letters, digits and dashes, starts with a letter, and has at most 40 characters.
-- **Settings:** `--env NAME=value` (repeatable) reaches the served project's environment. With `--local-docker`, a redeploy also keeps the settings set with `omega deploy env set`, and `--reset-settings` drops them (see [Settings set with env set](#settings-set-with-env-set)).
+- **Settings:** `--env NAME=value` (repeatable) reaches the served project's environment. With `--local-docker`, a redeploy also keeps the settings set with `omega deploy env set`, and `--reset-settings` drops them (see [Settings set with env set](#settings-set-with-env-set)). With `--control-plane` and `--platform`, see [Settings of the live version](#settings-of-the-live-version).
 - **Secrets:** `--secret NAME` (repeatable) sends the name only. A control plane resolves it from its own secret store; local Docker takes its value from this shell. With `--local-docker`, secret values are container environment variables (the deployment's `OMEGA_SERVE_TOKEN` there is only the token's `sha256:` digest): they are kept out of logs, status and project files, but anyone who can use the Docker socket on that host (which is root-equivalent) can read them with `docker inspect`. For secrets that are not readable from the container's configuration, deploy to a control plane (`--control-plane` or `--platform`). `--env-file <file>` is for local Docker only; a control plane takes the dotenv file `langgraph.json` `env` names, as secrets, and `--no-project-env` leaves it out. With `--local-docker`, a redeploy that passes fewer secrets than the live revision recorded drops the rest that have no kept value from the new revision for good (the secrets it passes are those of `--secret`, `--env-file` and, unless `--no-project-env`, the dotenv file `langgraph.json` `env` names), so it is confirmed before anything is listed or started: on an interactive terminal it asks `… Deploy without it? [y/N]` (anything but `y` or `yes` deploys nothing, prints `Nothing was deployed.` and exits 1); without a terminal and without `--yes` it refuses, exit 2, naming the dropped secrets, then one full command per choice, each on its own line and built from the command you ran (each argument single-quoted for the shell when it needs it): `To keep it: omega deploy --local-docker --name ux --port 18699 --secret DB_PASSWORD --secret API_KEY --release-command 'echo boom; exit 3'` and `To deploy without it: omega deploy --local-docker --name ux --port 18699 --secret DB_PASSWORD --release-command 'echo boom; exit 3' --yes` (when the record's names are withheld, the first says to run the deploy again with `--secret NAME` for each secret to keep); with `--yes` it deploys, first printing one warning naming the dropped secrets (names only, from the record), for example `Warning: API_KEY was a secret of revision 1 and is not passed now; revision 2 will run without it. Pass --secret API_KEY to keep it.` A deploy that then fails does not say it again after its failure, as the warning above already told it; only when that warning was not shown (a failure before it, or `--json`, which shows no progress) does the failure end with `Not passed to this deploy: API_KEY (a secret of revision 1). Pass --secret API_KEY to keep it.` With `--json` the result lists them as `droppedSecrets: ["API_KEY"]` (the field is absent when none was dropped); it lists only names of a proven live revision (see [Secret names come from the record](#omega-deploy-rollback)). Nine variables are the deployment's own and cannot be a setting or a secret: `OMEGA_SERVE_TOKEN`, `OMEGA_DEPLOY_NAME`, `OMEGA_DEPLOY_REVISION`, `OMEGA_RUN_EVENTS_URL`, `OMEGA_RUN_EVENTS_KEY_ID`, `OMEGA_RUN_EVENTS_SECRET_FILE`, `OMEGA_RUN_EVENTS_SECRET`, `OMEGA_PLATFORM_CREDENTIAL_DIGEST` and `OMEGA_REVISION_CONTROL_DIGEST`.
 - **Studio:** the deployment serves the Studio page unless `--no-studio` is given.
 - **Waiting:** `--timeout <seconds>` bounds the wait for the deployment to be live: 600 s with `--control-plane`, 120 s for `/health` with `--local-docker`. With `--local-docker` it is the wait for the new revision's `/health`, not the release command's limit, which is `--release-timeout` (see [A release command before traffic](#a-release-command-before-traffic)).
+
+### Settings of the live version
+
+With `--control-plane` and `--platform`, a deploy that is given no setting and no secret leaves those of the live version as they are, also what `omega deploy env set` added, and names them:
+
+<!-- verified-by: packages/cli/src/deploy-kept.test.ts -->
+```text
+  Kept from revision 2: BYHAND, TONE, WORD (secret)
+```
+
+A deploy that is given some, by `--env`, by `--secret`, by `--no-studio` or by the `env` of `langgraph.json`, replaces the whole set. It names what the live version had and the new one has not, and how to get it back:
+
+```text
+  Not passed any more, so gone now: SHOP_KEY (secret).
+  To get it back, add --secret SHOP_KEY to the same deploy, or go back to revision 2: omega deploy rollback 2 ...
+  --secret takes a value that is stored on the control plane; one that came from a .env file has to come from there again.
+```
+
+An older control plane drops the settings all the same. The command then says `This server does not keep settings between deploys.`, names what is gone, and gives the two ways back: the same deploy with `--env` and `--secret`, or a rollback. The settings of a version that never ran are not kept either.
+
+`--no-studio` holds for the deploy that names it: the next one without it serves the Studio page again.
+
+To take some away on purpose, name them: `omega deploy env unset TONE --secret WORD --control-plane <url> --token-file <path> --name <name> --yes`. With `--platform`, change them on the deployment page.
+
+Only names are printed. With `--json` the same names are in `kept`, `gone` and `notPassed`, each with the lists `settings` and `secrets`; `kept` and `gone` have the version in `fromRevision`. A field is there only when it names something.
 
 ### Kept secret values
 
@@ -768,7 +793,7 @@ A scale serves the live revision's recorded image with its recorded settings, so
 
 <details><summary>Source</summary>
 
-- Environment selector and sizes output: `packages/cli/src/deploy-command.ts:496-518`; `packages/cli/src/deploy-command.ts:679-696`; `packages/cli/src/deploy-local-management.ts:1212-1222`.
+- Environment selector and sizes output: `packages/cli/src/deploy-command.ts:496-518`; `packages/cli/src/deploy-command.ts:679-696`; `packages/cli/src/deploy-local-management.ts:1215-1225`.
 
 </details>
 
@@ -798,8 +823,9 @@ Writes the live revision's settings to a local dotenv file, as `vercel env pull`
 - **Plain settings:** one `NAME=value` line each, sorted by name. A value is written bare when it holds only letters, digits and `_@%+:,./-`. Any other value without a `'` or a line break is written in single quotes, which every reader takes literally. A value with a `'` or a line break is double-quoted, with `\\`, `\"`, `\n`, `\r`, `\$` and `` \` `` escapes, so a shell that sources the file expands nothing.
 - **Reading it back:** `omega deploy env set --env-file <file>` reads a pulled file back to the same values: inside double quotes `--env-file` unescapes `\\`, `\"`, `\n`, `\r`, `\$` and `` \` `` (a double-quoted value in an older file that holds those sequences reads differently than it did before), and single-quoted text is taken literally.
 - **Secrets:** a secret reference is a name in the workspace's vault and its value cannot be read back, so it is listed as a comment, `# NAME=  (secret on the deployment; its value cannot be read back)`, and not given a value. A name listed as a secret reference is a secret even when the revision's settings also hold a value for it: that value is not written, printed or counted as a variable in any case.
+- **Settings without a value:** a control plane can show `[redacted]` in place of a value, and today's do so for every setting. Such a name is listed as a comment too, `# NAME=  (setting on the deployment; this control plane does not show its value)`, and the command says how many there are. `omega deploy env set` and `omega deploy` refuse a value that is exactly `[redacted]`, name the setting and send nothing.
 - **Header:** the first line is a comment naming the deployment as `--name` gave it, its live revision, the control-plane host (no credentials) and the time.
-- **Output:** `Wrote N variables (M secrets listed without values) to <file>.` With `--json`: `{ "deployment": { "id", "name" }, "file", "variables": { "count", "names" }, "secrets": { "count", "names" } }`. No value is printed, in either form or in an error.
+- **Output:** `Wrote N variables (M secrets listed without values) to <file>.` With `--json`: `{ "deployment": { "id", "name" }, "file", "variables": { "count", "names" }, "secrets": { "count", "names" }, "masked": { "count", "names" } }`; `masked` holds the settings without a value, and its count is `0` when every value was written. No value is printed, in either form or in an error.
 - **Exit codes:** `0` written; `1` the read failed, nothing is live, the control plane answered a setting that is not `NAME=text`, `--out` names a directory, or the file could not be written (nothing is left behind); `2` a usage error (a NAME argument, `--env`, `--secret` or `--idempotency-key`) or an existing file without `--yes`.
 
 It takes the same connection forms as the other `env` verbs (`--control-plane` and `--token-file`, a saved target, or a profile) and `--region`.

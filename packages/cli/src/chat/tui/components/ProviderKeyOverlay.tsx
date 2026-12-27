@@ -1,6 +1,8 @@
 import { Box, Text } from "ink";
+import { useRef, useState } from "react";
 import { useLiveState } from "../live-state.js";
 import { usePickerInput } from "../picker-input.js";
+import { NO_KEY_HAS_SPACES, TypedKeyText } from "../typed-key-text.js";
 import type { WithTheme } from "../types.js";
 import { apiKeyOverlayAction } from "./ApiKeyOverlay.js";
 import { ChoiceHint, FIELD_HINT } from "./choice-hint.js";
@@ -31,17 +33,28 @@ export function ProviderKeyOverlay({
   columns,
 }: ProviderKeyOverlayProps) {
   const [value, setValue, readValue] = useLiveState("");
+  const [notice, setNotice] = useState<string | undefined>(undefined);
+  const typed = useRef(new TypedKeyText()).current;
 
   usePickerInput(
     (ch, k) => {
       const action = apiKeyOverlayAction(ch, k);
+      setNotice(undefined);
+      if (!k.ctrl && !k.meta && !k.return && !k.tab) typed.add(ch);
       if (action.kind === "submit") {
-        const typed = readValue().trim();
-        if (typed.length === 0 && !optional) return undefined;
-        onSubmit(typed);
+        if (typed.hasSpaces) {
+          typed.begin();
+          setValue("");
+          setNotice(NO_KEY_HAS_SPACES);
+          return undefined;
+        }
+        const key = readValue().trim();
+        if (key.length === 0 && !optional) return undefined;
+        onSubmit(key);
         return "closed";
       } else if (action.kind === "backspace") {
         setValue(readValue().slice(0, -1));
+        typed.back(readValue() === "");
       } else if (action.kind === "append") {
         setValue(readValue() + action.ch);
       } else if (action.kind === "cancel") {
@@ -65,6 +78,11 @@ export function ProviderKeyOverlay({
         <Text color={theme.accentBright}>▏</Text>
         {value.length === 0 ? <Text color={theme.dim}>paste it here, it stays hidden</Text> : null}
       </Box>
+      {notice === undefined ? null : (
+        <Text color={theme.warn} wrap="wrap">
+          {notice}
+        </Text>
+      )}
       <Box marginTop={1}>
         <ChoiceHint theme={theme} text={optional ? "Enter goes on · Esc back" : FIELD_HINT} />
       </Box>

@@ -167,10 +167,36 @@ export function countAddedRedactionSpans(before: string, after: string): number 
 }
 
 /** Explicit disclosure printed on any approval card whose displayed text masked one or more sensitive spans. */
-export function formatApprovalMaskedNotice(maskedSpanCount: number): string {
+export function formatApprovalMaskedNotice(maskedSpanCount: number, hidesPart = false): string {
+  if (hidesPart) return `${APPROVAL_HIDES_PART} You approve the original.`;
   const count = Math.max(1, Math.floor(maskedSpanCount));
   return `Display masked: ${count} ${count === 1 ? "span" : "spans"} redacted in view; you approve the original.`;
 }
+
+/** Stands on a card, and beside the command of a step, that hides more than a secret (card-part-hidden.ts). */
+export const APPROVAL_HIDES_PART = "A part of this line is hidden here.";
+const PART_HIDDEN_NOTE = ` # ${APPROVAL_HIDES_PART}`;
+
+/** The command of a step with that sentence at its end, as a note of a shell. */
+export const withPartHiddenNote = (command: string): string =>
+  command.endsWith(PART_HIDDEN_NOTE) ? command : `${command}${PART_HIDDEN_NOTE}`;
+
+/** The command without its note; undefined when it has none. */
+export const beforePartHiddenNote = (command: string): string | undefined =>
+  command.endsWith(PART_HIDDEN_NOTE) ? command.slice(0, -PART_HIDDEN_NOTE.length) : undefined;
+
+/** {@link APPROVAL_HIDES_PART} in the row of a step: the command has to be read there as well, in a narrow window too. */
+const PART_HIDDEN_FRONT = "(part hidden) ";
+
+/** The same text for a row that is cut at its end: it is said in front. */
+export function partHiddenFirst(command: string): string {
+  const before = beforePartHiddenNote(command);
+  return before === undefined ? command : `${PART_HIDDEN_FRONT}${before}`;
+}
+
+/** The text without those words in front, for a row that has room for a name only. */
+export const withoutPartHiddenFront = (text: string): string =>
+  text.startsWith(PART_HIDDEN_FRONT) ? text.slice(PART_HIDDEN_FRONT.length) : text;
 
 export const APPROVAL_HIDDEN_TEXT_WARNING = "Hidden characters found. View hides unsafe types; you approve the original.";
 

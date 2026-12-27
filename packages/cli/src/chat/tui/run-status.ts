@@ -8,7 +8,8 @@
  * (step-source.ts), so step 1,000,000 costs what step 5 costs and nothing about single steps is printed.
  */
 import { withShortKeys } from "../typed-keys.js";
-import { commandWords, type CommandWords } from "./command-words.js";
+import { commandWords, type CommandWords, wordsOfFailure } from "./command-words.js";
+import { exitCodeOnCard } from "./tool-result-status.js";
 import { ownStopInNotice } from "./context-recovery-notice.js";
 import { DEFAULT_MOTION_LEVEL, motionIntervalMs } from "./motion.js";
 import { screenNotice } from "./plain-screen.js";
@@ -48,6 +49,7 @@ import { besideStillOpen, noteProof, testedWords } from "./run-tested.js";
 import { stepName } from "./step-names.js";
 import { createStepMemory, type StepRow, type StepSource } from "./step-source.js";
 import {
+  commandLine,
   count,
   fit,
   isFileWork,
@@ -755,7 +757,11 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
       if (end.state === "ok") files.note(kind, row, end);
       kept.step(row, failedBefore, workOf(kind, end));
       const { call } = done;
-      const command = before?.command ?? wordsOf({ ...done, detail: row.what });
+      const words = before?.command ?? wordsOf({ ...done, detail: row.what });
+      const command =
+        words !== undefined && end.state === "failed"
+          ? wordsOfFailure(words, commandLine(done), exitCodeOnCard(done) ?? 1)
+          : words;
       const counted = { kind, about: row.what, command, call, end, elapsedMs: row.elapsedMs };
       // The event has only the beginning of a long output, and a test program says at the end how it went.
       const saved =
@@ -808,6 +814,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
       if (kind === "move" && end.moved !== undefined) run.files.move(...end.moved);
       else if (kind === "move" || kind === "copy") run.files.change(end.moved?.[1] ?? about);
     }
+    if (end.state === "unclear") run.times[kind] += 1;
     if (end.state === "failed") {
       run.failed += 1;
       if (kind === "run") run.failedCommands += 1;
@@ -833,7 +840,7 @@ export function createRunTally(options: RunTallyOptions = {}): RunTally {
     if (end.state === "cut") run.cut = { about: stepName(done), afterMs: done.elapsedMs ?? 0 };
     if (!onlyLooks(name) && end.state !== "notRun") noteCutOff(run, done);
     if (kind === "run" && end.state === "cut") run.lastCommand = done;
-    if (kind === "run" && (end.state === "ok" || end.state === "failed"))
+    if (kind === "run" && end.state !== "cut" && end.state !== "notRun")
       countCommand(run, done, end.state === "failed");
   };
   /** Work that was cut off may be half done. That stays open until the same command or change runs again. */

@@ -4447,8 +4447,10 @@ function commandSuggestionScore(needle: string, candidate: string): number {
   if (contains >= 0) {
     return 8 + contains / 100;
   }
-  const distance = editDistance(needle, candidate);
   const maxDistance = needle.length <= 4 ? 1 : needle.length <= 8 ? 2 : 3;
+  // Each letter more or less is one change.
+  if (Math.abs(needle.length - candidate.length) > maxDistance) return Number.POSITIVE_INFINITY;
+  const distance = editDistance(needle, candidate);
   return distance <= maxDistance ? 20 + distance + candidate.length / 100 : Number.POSITIVE_INFINITY;
 }
 

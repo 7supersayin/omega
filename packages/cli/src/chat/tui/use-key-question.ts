@@ -6,7 +6,7 @@ import {
   SentKeys,
   type SignInState,
 } from "../key-question.js";
-import { restOfMessage, withShortKeys } from "../typed-keys.js";
+import { keepPastedKeys, restOfMessage, withShortKeys } from "../typed-keys.js";
 import type { ComposerDraft } from "./composer-draft.js";
 import { expandPastePlaceholders } from "./paste-collapse.js";
 
@@ -38,6 +38,8 @@ export interface KeyQuestionOptions {
   readonly canSignIn: () => boolean;
   readonly isStored: SignInState["isStored"];
   readonly signIn: (key: string, vendor: string | undefined) => void;
+  /** A key was refused, and no message has gone out since. */
+  readonly isKeyAwaited: () => boolean;
 }
 
 /**
@@ -45,7 +47,13 @@ export interface KeyQuestionOptions {
  * was sent or stored yet, and what is typed on stands in the empty box. A key that was sent on purpose is not asked about
  * again in this chat.
  */
-export function useKeyQuestion({ box, canSignIn, isStored, signIn }: KeyQuestionOptions) {
+export function useKeyQuestion({
+  box,
+  canSignIn,
+  isStored,
+  signIn,
+  isKeyAwaited,
+}: KeyQuestionOptions) {
   const [question, setQuestion] = useState<KeyQuestionText | undefined>(undefined);
   const asked = useRef<Asked>(undefined);
   const sent = useRef<SentKeys>(undefined);
@@ -60,7 +68,9 @@ export function useKeyQuestion({ box, canSignIn, isStored, signIn }: KeyQuestion
       return true;
     }
     const before = box.snapshot();
-    const keys = sent.current!.newIn(expandPastePlaceholders(text, before.pastes).text);
+    const whole = expandPastePlaceholders(text, before.pastes).text;
+    if (isKeyAwaited()) keepPastedKeys(whole, true); // also what was typed by hand
+    const keys = sent.current!.newIn(whole);
     if (keys.length === 0) return false;
     box.edit(text);
     const next: Asked = {

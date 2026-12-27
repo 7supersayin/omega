@@ -894,7 +894,7 @@ function normalizeSessionTitle(title: string | undefined): string | undefined {
   if (trimmed === undefined || trimmed.length === 0) {
     return undefined;
   }
-  return trimmed.slice(0, CHAT_SESSION_TITLE_MAX_LENGTH);
+  return beginningWithoutSecrets(trimmed, CHAT_SESSION_TITLE_MAX_LENGTH);
 }
 
 /**
@@ -2752,3 +2752,4 @@ function withLastStep<Row extends { readonly updatedAt: string }>(row: Row, dire
 }
 import { fileMarkOf, isDiskFull } from "./session-store-v2.js"; import { isOfErasedChat, recordAsMade, wasErased } from "./erased-chats.js"; import { withoutTouchedFiles } from "./instruction-file-events.js";
 import { type ProcessName, readProcessName } from "./process-name.js";
+import { beginningWithoutSecrets } from "./shown-secrets.js";

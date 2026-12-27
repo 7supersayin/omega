@@ -72,7 +72,7 @@ import {
 import { ApprovalOverlay, approvalTimeoutFromEnv } from "./components/ApprovalOverlay.js";
 import { ApprovalWaitingBanner } from "./components/ApprovalWaitingBanner.js";
 import { approvalReleaseReason, useApprovalSubmission } from "./useApprovalSubmission.js";
-import { ModelPicker, hasAccount } from "./components/ModelPicker.js"; import { KEY_NOT_SHOWN, mayBeKey, wordsToShow } from "./open-field.js"; import { keyGoesTo } from "../../connect/own-address.js"; import { isConnectVendor } from "../../connect/store.js";
+import { ModelPicker, hasAccount } from "./components/ModelPicker.js"; import { KEY_NOT_SHOWN, mayBeKey, wordsToShow } from "./open-field.js"; import { keepPastedKeys } from "../typed-keys.js"; import { keyGoesTo } from "../../connect/own-address.js"; import { isConnectVendor } from "../../connect/store.js";
 import { OnboardingWizard, type WizardState } from "./components/OnboardingWizard.js";
 import { answerLinks, openAnswerLink } from "./answer-links.js"; import { lookForFilesIn } from "./answer-files.js"; import { chatFiles } from "./file-changes.js"; import { fileChoices, withoutScreen } from "./open-file.js"; import { useFileToOpen } from "./use-file-to-open.js";
 import { TrustPrompt, trustCardOpensOn, trustCommandCard, type TrustCommandCard, type TrustPromptChoice } from "./components/TrustPrompt.js";
@@ -146,7 +146,7 @@ import { applyTuiEvent, initialTuiState, type TuiAppState, type TuiEvent } from 
 import { filesTouchedInDiffs, writerCardDiffs } from "./turn-summary.js";
 import { formatBackgroundExitNotice } from "../background-tasks.js";
 import { isFileWriterTool } from "./tool-diff-evidence.js";
-import { safeReportText, safeTuiError, safeTuiHandlers, safeTuiText } from "./error-safety.js";
+import { safeReportText, safeTuiError, safeTuiHandlers, safeTuiCommand, safeTuiText } from "./error-safety.js";
 import { signInFailureText } from "./sign-in-failure.js";
 // W3-11 — first-touch hints (fire once at the behavior fork, from capabilities never exercised) +
 // rotating welcome tips generated from the palette registry (can't rot). Pure logic + a durable
@@ -169,8 +169,8 @@ import {
   shouldDispatchSlashToRemoteController
 } from "./slash.js"; import { projectSlashCommandEntries } from "./project-slash-commands.js";
 import { slashCommandOpensArgumentComposer } from "./slash-command-preview.js";
-import { parseMcpAddArgs } from "../mcp-add.js";
-import { formatMcpBridgeOfferToolList, mcpBridgeOfferAnswer } from "../mcp-probe.js";
+import { parseMcpAddArgs, shownMcpAdd } from "../mcp-add.js";
+import { formatMcpBridgeOfferToolList, mcpAddWords, mcpBridgeOfferAnswer } from "../mcp-probe.js";
 import { parseScheduleCommand, nextFireOf, scheduledLineRefusal, type ScheduledTask, type ScheduledWorkflowTarget } from "../scheduler.js";
 import { isScheduleDaemonAlive, readScheduleDaemonHeartbeatLater, resolveScheduleDaemonHeartbeatPath } from "../../schedule-daemon.js";
 import { detectImportSources, describeImportSource } from "../import-config.js";
@@ -459,7 +459,7 @@ interface ConfiguratorSession {
 function safeProcessRow(process: RunningProcess): RunningProcess {
   return {
     ...process,
-    label: safeTuiText(process.label),
+    label: process.kind === "shell" ? safeTuiCommand(process.label) : safeTuiText(process.label),
     ...(process.detail !== undefined ? { detail: safeTuiText(process.detail) } : {}),
     ...(process.output !== undefined ? { output: safeTuiText(process.output) } : {})
   };
@@ -958,7 +958,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const keyAsksCompanyRef = useRef(false);
   const saveApiKeyRef = useRef<((vendor: string, key: string, pick: { readonly vendor: string; readonly source: "login" }) => void) | undefined>(undefined);
   const keyQuestion = useKeyQuestion({
-    box: composerDraft,
+    box: composerDraft, isKeyAwaited: () => isKeyAwaited.current,
     canSignIn: () => controller.loginApiKey !== undefined && remoteIdentity === undefined,
     isStored: (vendor) => state.modelOptions.length === 0 ? undefined : state.modelOptions.some((option) => option.via === "connect" && option.configured && (vendor === undefined || option.vendor === vendor)),
     signIn: (key, vendor) => {
@@ -976,9 +976,13 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     permitted: () => controller.modelRuleRefusal?.() === undefined,
     restore: (line, refused) => {
       keepUnsent(line);
-      if (refused) holdRefused();
+      if (refused || typingReplaces.current) holdRefused();
     },
   });
+  /** The message in the box came back because a key was refused: what is typed takes its place. */
+  const typingReplaces = useRef(false);
+  /** A key was refused, and no message was sent since: the next paste is often another key. */
+  const isKeyAwaited = useRef(false);
   /** The message in the box was not sent. */
   const holdRefused = (): void => {
     const text = liveInput();
@@ -1097,7 +1101,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const pastedStartRef = useRef<string | undefined>(undefined);
   const namesCommand = (name: string): boolean => [...commandNames, ...(unlistedCommandTokens ?? [])].includes(name) || answersCommand(name);
   /** All that was pasted into the draft, and before it: it is not what the person typed. */ const pastedRef = useRef<readonly string[]>(initialPasted ?? []), pastedEarlierRef = useRef<readonly string[]>([]);
-  const notePasted = useCallback((text: string, atStart: boolean): void => { pastedRef.current = [...pastedRef.current, text]; if (atStart) pastedStartRef.current = text.trim().slice(0, 200); }, []);
+  const notePasted = useCallback((text: string, atStart: boolean): void => { keepPastedKeys(text, isKeyAwaited.current); pastedRef.current = [...pastedRef.current, text]; if (atStart) pastedStartRef.current = text.trim().slice(0, 200); }, []);
   const addPaste = (paste: CollapsedPaste): void => {
     const draft = liveInput();
     const pastes = [...composerDraft.pastes(), paste];
@@ -1363,7 +1367,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // The ways on after the sign-in, key or plan of this chat ended. The card stands aside while one of them is tried.
   const [accessQuestion, setAccessQuestion] = useState<TuiAccessQuestion | undefined>(undefined);
   const [accessTried, setAccessTried] = useState(false);
-  const accessCardOpen = accessQuestion !== undefined && !accessTried;
+  const accessCardOpen = accessQuestion !== undefined && !accessTried; if (accessQuestion !== undefined && !accessQuestion.choices.some(({ kind }) => kind === "again")) isKeyAwaited.current = true;
   const [authPicked, setAuthPicked] = useState<AuthMethod | undefined>(undefined);
   // TUI-B06 (FR-03): a /model pick of a provider with no key opens the key field for THAT provider; once
   // the key is saved, the switch goes on to the model already chosen.
@@ -2533,7 +2537,13 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         }
       },
       onAccessQuestion: setAccessQuestion,
-      onUnknownSlash: (line) => unknownSlashRef.current(line), onTextReturned: (text) => queueMicrotask(() => returnText(() => composerDraft.giveBack(text))), onModelRefused: (refused) => modelRefusedRef.current(refused),
+      onUnknownSlash: (line) => unknownSlashRef.current(line), onTextReturned: (text, isKeyRefused) => queueMicrotask(() => {
+        const before = liveInput();
+        if (isKeyRefused === true) isKeyAwaited.current = true;
+        typingReplaces.current = isKeyRefused === true && (before.trim() === "" || (typingReplaces.current && refusedMessage.shows(before)));
+        returnText(() => composerDraft.giveBack(text));
+        if (typingReplaces.current) holdRefused();
+      }), onModelRefused: (refused) => modelRefusedRef.current(refused),
       onSessionId: syncDraftSession,
       onExit: () => { preserveDraftOnExit(); flushStream(); dispatch({ type: "exit" }); }
     })); };
@@ -4490,16 +4500,16 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           dispatch({ type: "system", text: `bridging isn't available yet (still starting up) — /mcp reconnect ${offer.name} once ready.` });
           return;
         }
-        dispatch({ type: "system", text: `bridging "${offer.name}"…` });
+        dispatch({ type: "system", text: safeTuiText(mcpAddWords.loading(offer.name)) });
         void liveActivity.handle.track(`connecting MCP ${safeTuiText(offer.name)}`, controller.reconnectMcp(offer.name))
-          .then((res) => { dispatch({ type: "system", text: safeTuiText(res.note) }); })
+          .then((res) => { dispatch({ type: "system", text: safeTuiText(res.ok ? mcpAddWords.ready(offer.name, controller.permissionMode?.()) : res.note) }); })
           .catch(() => { dispatch({ type: "system", text: safeTuiError("TUI-MCP-002", "MCP bridge") }); });
         return;
       }
       if (answer === "skip") {
         pendingMcpBridgeRef.current = undefined;
         dispatch({ type: "localEcho", text: line });
-        dispatch({ type: "system", text: `kept unbridged — "${offer.name}" loads at the next start, or /mcp reconnect ${offer.name} bridges it anytime.` });
+        dispatch({ type: "system", text: safeTuiText(mcpAddWords.later(offer.name)) });
         return;
       }
       if (answer === "select") {
@@ -4509,7 +4519,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         return;
       }
       pendingMcpBridgeRef.current = undefined;
-      dispatch({ type: "system", text: `(bridge offer dismissed — /mcp reconnect ${offer.name} bridges "${offer.name}" later)` });
+      dispatch({ type: "system", text: safeTuiText(mcpAddWords.later(offer.name)) });
     }
     if (line.length === 0) { return; }
     // The first words anybody tries. Alone in the box they do what `/exit` and `/` do; beside other words they are a message.
@@ -4527,11 +4537,12 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       setInput("");
       if (before !== undefined) keepUnsent(before);
       keepUnsent(refused);
+      typingReplaces.current = false;
       holdRefused();
       dispatch({ type: "system", text: safeTuiText(ruleRefusal) });
       return;
     }
-    if (reachesModel) refusedMessage.sent();
+    if (reachesModel) { refusedMessage.sent(); isKeyAwaited.current = false; }
     // W1-13 — swap the composer's atomic paste tokens back to their real payloads: what RUNS and
     // what the durable history REMEMBERS is the full paste (so the token's "sent in full" is true and
     // recall works across sessions); the transcript echo and this session's ↑ keep the short token so
@@ -5978,8 +5989,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       modelRegistry: (argv) => { if (argv.length === 2 && argv[0] === "providers" && argv[1] === "add") { dispatch({ type: "localEcho", text: line }); setOwnService("chat"); } else modelRegistrySlash.start(argv, line); }, mcpAdd: (argv) => {
         // Phase MCP — `/mcp add …`: a REAL (gated) config write, human-initiated only. Echo what was typed,
         // parse it, then write through the controller; surface the honest "tools load on next start" note.
-        dispatch({ type: "localEcho", text: `/mcp add ${argv.join(" ")}` });
         const parsed = parseMcpAddArgs(argv);
+        dispatch({ type: "localEcho", text: shownMcpAdd(argv, parsed) }); if (parsed.ok && parsed.note !== undefined) dispatch({ type: "system", text: parsed.note });
         if (!parsed.ok) {
           dispatch({ type: "system", text: parsed.error });
           return;
@@ -5990,8 +6001,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         // commands in the note. (Controllers without the prober keep the plain config-write path.)
         if (controller.probeAddMcpServer !== undefined) {
           const probeAdd = controller.probeAddMcpServer.bind(controller);
-          dispatch({ type: "system", text: `probing "${parsed.entry.name}" — connecting + listing tools…` });
-          void probeAdd(parsed.entry)
+          dispatch({ type: "system", text: safeTuiText(mcpAddWords.connecting(parsed.entry)) });
+          void liveActivity.handle.track(`connecting MCP ${safeTuiText(parsed.entry.name)}`, probeAdd(parsed.entry))
             .then((res) => {
               dispatch({ type: "system", text: safeTuiText(res.note) });
               if (res.ok && res.connected && res.name !== undefined) {
@@ -7928,7 +7939,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
             chatIsShort: !state.messages.some((message) => message.role === "user"),
             ...(messageDraft !== undefined ? { messageDraft } : {}),
             ...(messageDraft !== undefined && refusedMessage.shows(messageDraft)
-              ? { messageDraftNote: controller.modelRuleRefusal?.() === undefined ? KEPT_MESSAGE_NOTE : REFUSED_MESSAGE_NOTE, onMessageDraftReplaced: refusedMessage.setAside }
+              ? { messageDraftNote: controller.modelRuleRefusal?.() === undefined ? KEPT_MESSAGE_NOTE : REFUSED_MESSAGE_NOTE, onMessageDraftReplaced: refusedMessage.setAside, ...(typingReplaces.current ? { onMessageDraftEdited: () => { typingReplaces.current = false; refusedMessage.sent(); setMessageDraft(undefined); } } : {}) }
               : {}),
             ...(controller.listPathEntries !== undefined ? { listPathEntries: controller.listPathEntries } : {}), ...(controller.findPaths !== undefined ? { findPaths: controller.findPaths } : {}),
             ...(controller.previewInputCost !== undefined ? { previewInputCost: controller.previewInputCost } : {}),

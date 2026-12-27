@@ -440,6 +440,8 @@ export interface TuiApprovalRequest extends K1DisplayCarrier {
   readonly hasHiddenControlCharacters?: boolean;
   /** Display-only count of sensitive spans masked when sanitizing this card for terminal display. */
   readonly maskedSpanCount?: number;
+  /** More than the value of a secret is hidden: the card says so, and its mark stands on No. */
+  readonly hidesPart?: true;
   readonly id: string;
   readonly command: string;
   /** Separate lane provenance, including legacy approvals; sanitize at paint, never join to command. */
@@ -986,7 +988,7 @@ export interface TuiEventHandlers {
    * Text the user sent that did not run, because the session failed to start: put it back into the
    * message box, before what is there now. Called once per text, in the order they were sent.
    */
-  onTextReturned?(text: string): void;
+  onTextReturned?(text: string, /** Because a key was refused. */ isKeyRefused?: boolean): void;
   /** The provider in use does not have this model, or not for this account: the models it has are listed, and the message is back in the box. */
   onModelRefused?(refused: { readonly vendor: string; readonly model: string }): void;
   /**

@@ -6,6 +6,8 @@ import { holdsKey, keysIn, restOfMessage, SHORT_KEYS, withShortKeys } from "./ty
 
 const mixed = (length: number): string => "aB3dE5gH7jK9".repeat(12).slice(0, length - 4) + "9f2c";
 const hex = (length: number): string => "0a1b2c3d4e5f".repeat(12).slice(0, length - 4) + "9f2c";
+/** What a terminal copies along: empty lines, and blanks to the end of each. */
+const BLANKS = ` \t${" ".repeat(80)}\n`;
 const ANTHROPIC = `sk-ant-${"api03-"}${mixed(80)}`;
 const KEYS: readonly (readonly [key: string, short: string])[] = [
   [ANTHROPIC, "sk-ant-…9f2c"],
@@ -49,6 +51,21 @@ describe("a key in a message", () => {
   it.each(KEYS)("is known by its short form in a stored text: %#", (_, short) => {
     expect(`use ${short}, please`.replace(SHORT_KEYS, "[key]")).toBe("use [key], please");
   });
+
+  it.each(KEYS)(
+    "is found and written short straight behind a word, which stays: %#",
+    (key, short) => {
+      // Beside `9f2c` some of them are too regular to be a key there.
+      const made = key.replace("aB3dE5gH7jK9aB3dE5gH", "aB3dEFgH7jK9sT4uVW2x");
+      for (const word of ["look at the shop", "my key is", "page 2", "MY_KEY"]) {
+        const text = `${word}${made} please`;
+        expect(holdsKey(text)).toBe(true);
+        expect(keysIn(text)).toEqual([made]);
+        expect(withShortKeys(text)).toBe(`${word}${short} please`);
+        expect(restOfMessage(text)).toBe(`${word}${short} please`);
+      }
+    },
+  );
 
   it("is written short once more without a change", () => {
     const short = withShortKeys(`use ${ANTHROPIC}`);
@@ -161,6 +178,8 @@ describe("what stays in the box when the key signs in", () => {
     (before) => expect(restOfMessage(`${before}${ANTHROPIC}`)).toBe(""),
   );
   it("is the message with the short form", () => {
+    expect(restOfMessage(`${BLANKS.repeat(40)}export A_KEY = ${ANTHROPIC};${BLANKS.repeat(40)}`)).toBe("");
+    expect(restOfMessage(`${BLANKS.repeat(40)}${ANTHROPIC}\n x`)).toContain("x");
     expect(restOfMessage(`my key is ${ANTHROPIC}, now fix the test`)).toBe(
       "my key is sk-ant-…9f2c, now fix the test",
     );

@@ -7,7 +7,7 @@ import { Markdown } from "./Markdown.js";
 import { osc8Link, looksLikeDiff, summarizeDiff, diffFileStateLabel, prepareToolDiff, type DiffSummary, type DiffAnnotatedLine } from "../markdown-format.js";
 import { DiffLines } from "./DiffView.js"; import { CARD_SIDES, changedFiles, diffRows, stateColor } from "../diff-rows.js";
 import { drawsNothing, screenFailure, screenNotice, screenToolDetail, screenToolLine, screenToolName, screenToolOutcome, type ScreenToolLine } from "../plain-screen.js";
-import { deriveTuiToolState, isRefusedLookup } from "../tool-result-status.js";
+import { deriveTuiToolState, isRefusedLookup } from "../tool-result-status.js"; import { cardState } from "../step-words.js";
 import { statusToolCardDetail } from "../../status-tool-card-summary.js";
 import { toolCardBody, isOmegaWireEnvelope, formatToolOutput } from "../tool-card-body.js";
 import { commandDiffTints, isFileChangeDiffTool } from "../tool-diff-evidence.js";
@@ -234,11 +234,11 @@ function statusToolBoardTitle(name: string): string {
 
 /** One call as one line without a box: what it does, how it ended, how long it took. */
 function ToolLine({ theme, tool, line }: WithTheme & { readonly tool: NonNullable<TuiMessage["tool"]>; readonly line: ScreenToolLine }) {
-  const failed = tool.state === "failed";
+  const state = cardState(tool), failed = state === "failed";
   return (
     <Box>
       <Text wrap="wrap">
-        <Text color={failed ? theme.danger : theme.success} bold>{failed ? "✗ " : "✓ "}</Text>
+        <Text color={failed ? theme.danger : state === "unclear" ? theme.warn : theme.success} bold>{failed ? "✗ " : state === "unclear" ? "· " : "✓ "}</Text>
         <Text color={theme.accent} bold>{screenToolName(tool.name)}</Text>
         {line.detail !== undefined ? <Text color={readInEveryWindow(theme.muted)}>{` · ${line.detail}`}</Text> : null}
         {line.outcome !== undefined ? <Text color={failed ? theme.danger : theme.muted}>{` · ${line.outcome}`}</Text> : null}
@@ -446,14 +446,14 @@ export const MessageLine = memo(function MessageLine({ theme, message: given, ou
 
   if (message.role === "tool" && message.tool !== undefined) {
     // A step that has something to read: its line (how it ended, what it was, for how long), and what it printed under it.
-    const failed = message.tool.state === "failed";
+    const state = cardState(message.tool), failed = state === "failed";
     // A refused lookup (session_search / recall: query too broad or empty) is a settled call, not an error:
     // it takes a neutral glyph and colour, neither the red failure state nor the green success tick.
     const receiptObject = !failed && message.tool.raw !== undefined ? parseReceiptObject(message.tool.raw) : undefined;
     const refused = receiptObject !== undefined && isRefusedLookup(message.tool.name, receiptObject);
     // A refusal card: the cause and the next step as plain text that wraps at the view width, the code small.
     const refusal = refused ? refusalCardFields(receiptObject) : undefined;
-    const statusColor = failed ? theme.danger : refused ? theme.warn : theme.success;
+    const statusColor = failed ? theme.danger : refused || state === "unclear" ? theme.warn : theme.success;
     const verboseCard = outputMax > TOOL_OUTPUT_MAX;
     const line = verboseCard || refused ? undefined : screenToolLine(message.tool);
     if (line !== undefined) return <ToolLine theme={theme} tool={message.tool} line={line} />;
@@ -516,7 +516,7 @@ export const MessageLine = memo(function MessageLine({ theme, message: given, ou
           {/* One text layout wraps the header as prose. Sibling flex items independently measured
               the long nested-member objective and expanded Static cards beyond the terminal. */}
           <Text wrap="wrap">
-            <Text color={statusColor} bold>{failed ? "✗ " : refused ? "· " : "✓ "}</Text>
+            <Text color={statusColor} bold>{failed ? "✗ " : refused || state === "unclear" ? "· " : "✓ "}</Text>
             <Text color={theme.accent} bold>{screenToolName(message.tool.name)}</Text>
             {message.tool.detail !== undefined && message.tool.detail.length > 0 ? (
               <Text color={readInEveryWindow(theme.muted)}>{` · ${message.tool.detail}`}</Text>

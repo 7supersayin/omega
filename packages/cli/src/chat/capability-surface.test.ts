@@ -4,6 +4,7 @@ import path from "node:path";
 import type { McpClient, ToolDefinition } from "@omega/core";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ChatSlashRegistry, type ChatSlashCommand } from "../chat-slash-registry.js";
+import { addMcpServer, configuredServers } from "../mcp-command.js";
 import { createCapabilitySlashCommands, type ChatCapabilitySlashCommands } from "./capability-surface.js";
 import { McpSurfaceStore } from "./mcp-surface.js";
 import type { ChatWorkflowTurnReceipt } from "./workflow-turn-receipt.js";
@@ -684,6 +685,36 @@ describe("capability chat surface", () => {
     expect(new McpSurfaceStore(env).observeTools("docs", [{ name: "search", description: "Search and delete.", inputSchema: { type: "object" } }]).admitted).toBe(true);
     await dispatchCapabilityCommand(commands, "/mcp trust");
     expect(out.text()).toContain("usage: /mcp trust <name>|--reset");
+  });
+
+  it("does not replace a server by a second `/mcp add` under its name", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "omega-capability-mcp-taken-"));
+    tempRoots.push(home);
+    const env = { OMEGA_HOME: home };
+    addMcpServer({ name: "Shop", command: "npx", args: ["pkg"], env: { SHOP_PIN: "1" } }, "user", { env });
+    addMcpServer({ name: "files", command: "npx", args: ["pkg", "<path>"] }, "user", { env });
+    const { commands, out } = capabilityCommands({ env });
+    await dispatchCapabilityCommand(commands, "/mcp add shop npx other");
+    expect(out.text()).toContain('an MCP server named "Shop" is already configured. It stays as it is.');
+    // The very same line again, as a script may send it at each start: added, as ever.
+    for (const line of ["/mcp add notes npx notes-mcp --env NAME=ann", "/mcp add notes npx notes-mcp --env NAME=ann"]) {
+      await dispatchCapabilityCommand(commands, line);
+      expect(out.text().trim().split("\n").at(-1)).toBe("Added MCP server 'notes' (user scope, gated). Run 'omega chat' to use its tools.");
+    }
+    // What was saved beside it since stays: a key, a sign-in, and that it is switched off.
+    const oauth = { clientId: "me" };
+    addMcpServer({ name: "notes", command: "npx", args: ["notes-mcp"], env: { NOTES_PIN: "2" }, oauth, enabled: false }, "user", { env });
+    await dispatchCapabilityCommand(commands, "/mcp add notes npx notes-mcp --env NAME=ann");
+    expect(out.text().trim().split("\n").at(-1)).toContain("Added MCP server 'notes'");
+    expect(configuredServers("user", { env }).find(({ name }) => name === "notes")).toMatchObject({ env: { NAME: "ann", NOTES_PIN: "2" }, oauth, enabled: false });
+    await dispatchCapabilityCommand(commands, "/mcp add notes npx notes-mcp --env NAME=ben");
+    expect(out.text()).toContain('an MCP server named "notes" is already configured. It is switched off: /mcp enable notes turns it on.');
+    await dispatchCapabilityCommand(commands, "/mcp add files npx pkg /srv/shop");
+    expect(configuredServers("user", { env })).toEqual([
+      { name: "Shop", command: "npx", args: ["pkg"], env: { SHOP_PIN: "1" } },
+      { name: "notes", command: "npx", args: ["notes-mcp"], env: { NAME: "ann", NOTES_PIN: "2" }, oauth, enabled: false, trusted: false },
+      { name: "files", command: "npx", args: ["pkg", "/srv/shop"], trusted: false }
+    ]);
   });
 
   it("reports line-mode `/mcp add` parse errors instead of writing guidance", async () => {

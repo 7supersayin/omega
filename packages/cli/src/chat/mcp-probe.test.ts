@@ -10,6 +10,7 @@ import {
   formatMcpBridgeOfferToolList,
   formatMcpProbeStatus,
   formatMcpTestReport,
+  mcpAddWords,
   mcpBridgeOfferAnswer,
   mcpTestJsonReceipt,
   probeMcpServer
@@ -125,7 +126,8 @@ describe("`/mcp add` probe copy — the receipt after the caller persisted the e
       { mcpClientFactory: () => fakeClient(Array.from({ length: 12 }, (_, i) => `t${i}`)), now: scriptedNow([0, 312]), env: env() }
     );
     expect(formatMcpAddProbeNote("notion", probe)).toBe(
-      `✓ "notion" connected (312ms) · 12 tools — bridge now? [Y/n/select]`
+      `✓ "notion" is connected: 12 tools.
+  Use them in this chat? Enter = yes · n = not yet · select = show them`
     );
   });
 
@@ -143,11 +145,15 @@ describe("`/mcp add` probe copy — the receipt after the caller persisted the e
       { env: env(), mcpClientFactory: () => throwingClient("401 unauthorized") }
     );
     const note = formatMcpAddProbeNote("notion", probe);
-    expect(note).toContain(`✗ "notion" didn't connect — saved disabled`);
+    expect(note).toContain(`✗ "notion" did not connect. It is saved, but switched off.`);
     expect(note).toContain("needs its key"); // the classified headline IS the fix
-    expect(note).toContain("/mcp enable notion");
-    expect(note).toContain("omega mcp test notion");
+    expect(note).toContain("Type the line again, put right, or try once more: /mcp enable notion");
   });
+});
+
+it("says that a server is ready, and when its tools can be used", () => {
+  expect(mcpAddWords.ready("shop", "default")).toBe('"shop" is ready. Omega can use its tools from now on.');
+  expect(mcpAddWords.ready("shop", "plan")).toBe('"shop" is ready. Omega can use its tools once you leave plan mode.');
 });
 
 describe("bridge-now offer answers (pure)", () => {
@@ -168,11 +174,11 @@ describe("bridge-now offer answers (pure)", () => {
   it("`select` lists the probed tools capped at 8 (+N more) and re-asks without promising absent UI", () => {
     const names = Array.from({ length: 12 }, (_, i) => `tool_${i}`);
     const line = formatMcpBridgeOfferToolList({ name: "notion", toolNames: names });
-    expect(line).toContain(`"notion" — 12 tools:`);
+    expect(line).toContain(`"notion" has 12 tools:`);
     expect(line).toContain("tool_7");
     expect(line).not.toContain("tool_8"); // capped
     expect(line).toContain("+4 more");
-    expect(line).toContain("bridge all? [Y/n]");
+    expect(line).toContain("Use them in this chat? Enter = yes");
     expect(formatMcpBridgeOfferToolList({ name: "e", toolNames: [] })).toContain("(none reported)");
   });
 });

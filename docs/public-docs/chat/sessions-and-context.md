@@ -138,7 +138,7 @@ The store layout, atomic 0600 writes, quarantine and lock: `packages/cli/src/cha
 
 ### A key in a message
 
-When a message holds a key, Enter asks before the message goes to the model: use the key to sign in, send it as it is, or go back to the message. The same question comes for the words behind a command and on a permission card. Commands that take a key themselves, such as `/login`, and `!` lines are not asked about. After you send it, the same key is not asked about again in this chat. The screen and the saved session show only its beginning and its end, `sk-ant-…9f2c`. Line mode and `-p` do not ask; what they save has the short form too.
+When a message holds a key, Enter asks before the message goes to the model: use the key to sign in, send it as it is, or go back to the message. The same question comes for the words behind a command and on a permission card. Commands that take a key themselves, such as `/login`, and `!` lines are not asked about. After you send it, the same key is not asked about again in this chat. The screen and the saved session show only its beginning and its end, `sk-ant-…9f2c`. Line mode asks too, `-p` does not; what both save has the short form.
 
 ### Input history
 
@@ -158,7 +158,7 @@ There is no setting to turn it off. Line mode writes no history file. Within one
 
 <details><summary>Source</summary>
 
-The file and its limits: `packages/cli/src/chat/tui/input-history-store.ts:21-25`, `packages/cli/src/chat/tui/input-history-store.ts:38-41` and `packages/cli/src/chat/tui/input-history-store.ts:134-177`; `OMEGA_HOME` and `OMEGA_PROFILE` resolve at `packages/cli/src/connect/store.ts:205-210` and `packages/cli/src/connect/store.ts:231-235`. The full-screen interface stores the expanded paste at `packages/cli/src/chat/tui/App.tsx:1053-1070`, a draft cleared with Ctrl-C at `packages/cli/src/chat/tui/App.tsx:1082-1087` (called at `packages/cli/src/chat/tui/App.tsx:3814-3822`) and the draft left at exit at `packages/cli/src/chat/tui/App.tsx:3014-3025`.
+The file and its limits: `packages/cli/src/chat/tui/input-history-store.ts:21-25`, `packages/cli/src/chat/tui/input-history-store.ts:38-41` and `packages/cli/src/chat/tui/input-history-store.ts:134-177`; `OMEGA_HOME` and `OMEGA_PROFILE` resolve at `packages/cli/src/connect/store.ts:205-210` and `packages/cli/src/connect/store.ts:231-235`. The full-screen interface stores the expanded paste at `packages/cli/src/chat/tui/App.tsx:1057-1074`, a draft cleared with Ctrl-C at `packages/cli/src/chat/tui/App.tsx:1086-1091` (called at `packages/cli/src/chat/tui/App.tsx:3824-3832`) and the draft left at exit at `packages/cli/src/chat/tui/App.tsx:3024-3035`.
 
 </details>
 

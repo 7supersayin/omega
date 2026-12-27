@@ -278,7 +278,7 @@ export function createChatOperatorState(defaults: ChatOperatorDefaults | undefin
     }
   }
   if (defaults.title !== undefined && defaults.title.trim().length > 0) {
-    state.title = truncateText(defaults.title.trim(), 120);
+    state.title = shortWithoutSecrets(defaults.title.trim(), 120);
   }
   if (defaults.theme !== undefined) {
     state.theme = defaults.theme;
@@ -444,7 +444,7 @@ export function handleFeedbackCommand(note: string, state: ChatOperatorState, js
   }
   const item: ChatFeedbackItem = {
     id: `fb-${state.feedbackItems.length + 1}`,
-    text: truncateText(note, 500),
+    text: cutBeforeKey(note, 500),
     createdAt: new Date().toISOString()
   };
   state.feedbackItems.push(item);
@@ -471,7 +471,7 @@ export function handleSideNoteCommand(note: string, state: ChatOperatorState, js
       ? `${JSON.stringify({ side: { cleared } })}\n`
       : `\n  cleared ${cleared} side note(s).\n`;
   }
-  pushUniqueBounded(state.sideNotes, truncateText(note, 240), 12);
+  pushUniqueBounded(state.sideNotes, cutBeforeKey(note, 240), 12);
   return json
     ? `${JSON.stringify({ side: { ok: true, notes: state.sideNotes } })}\n`
     : `\n  side note added (${state.sideNotes.length} active).\n`;
@@ -608,3 +608,6 @@ export function applyLaunchBrowserAutonomy<T extends { browserAutonomy: ChatBrow
   }
   return state;
 }
+
+// Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
+import { cutBeforeKey, shortWithoutSecrets } from "./shown-secrets.js";

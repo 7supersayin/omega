@@ -26,7 +26,7 @@ const read = (file) => {
   }
 };
 const table = read(TABLE);
-const { KEY_STARTS, SURE_KEYS, NAMED_KEYS } = await import(new URL(TABLE, root).href);
+const { KEY_STARTS, SURE_KEYS, NAMED_KEYS, KEY_BEHIND_A_WORD } = await import(new URL(TABLE, root).href);
 
 const quoted = (text) => {
   if (text.includes('"') || text.endsWith("\\"))
@@ -40,7 +40,13 @@ const bridge = read(BRIDGE);
 const from = bridge.indexOf("_KEY_STARTS = (\n") + "_KEY_STARTS = (\n".length;
 const to = bridge.indexOf("\n)\n", from) + 1;
 const wanted = new Map(COPIES.map((file) => [file, table]));
-wanted.set(BRIDGE, bridge.slice(0, from) + rows(KEY_STARTS) + bridge.slice(to));
+const withRows = bridge.slice(0, from) + rows(KEY_STARTS) + bridge.slice(to);
+const BEHIND_A_WORD = /^_BEHIND_A_WORD = .*$/mu;
+if (!BEHIND_A_WORD.test(withRows)) throw new Error(`${BRIDGE} has no line for _BEHIND_A_WORD`);
+wanted.set(
+  BRIDGE,
+  withRows.replace(BEHIND_A_WORD, () => `_BEHIND_A_WORD = re.compile(${quoted(KEY_BEHIND_A_WORD)}, re.ASCII)`),
+);
 wanted.set(
   CLIENT,
   `"""Keys that are known by how they begin: a piece that each key of the row has, and the form.

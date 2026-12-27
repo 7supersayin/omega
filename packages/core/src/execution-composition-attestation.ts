@@ -7,6 +7,8 @@ import {
   OMEGA_CANONICAL_AGENT_CONTROLLER_VERSION,
   type CanonicalAgentController
 } from "./canonical-agent-controller.js";
+import { regExpTest } from "./own-fields.js";
+import { NAMES_IN_SCHEMA } from "./runtime-tool-result-screen.js";
 import { secretValueShape } from "./secret-redaction.js";
 import type {
   AgentSpec,
@@ -739,10 +741,6 @@ function normalizeCanonicalValue(
   }
 }
 
-/** Parts of a JSON schema whose keys are names that its author chose: of arguments, or of other schemas. */
-const NAMES_IN_SCHEMA =
-  /^(?:properties|patternProperties|\$defs|definitions|dependentSchemas|dependentRequired|dependencies)$/;
-
 /**
  * The annotations of a connected tool hold what its server says: the schema of the result, and hints. The names in them are the author's
  * as well. Everything else in the annotations is Omega's own and stays under the strict rule.
@@ -756,8 +754,8 @@ function sanitizeAnnotations(annotations: unknown, path: string): unknown {
   }
   const { outputSchema, mcpAnnotations, ...own } = metadata as Record<string, unknown>;
   assertSecretFree({ ...normalized, metadata: own }, path);
-  assertNoKeyInSchema(outputSchema, `${path}.metadata.outputSchema`, false, false);
-  assertNoKnownKey(mcpAnnotations, `${path}.metadata.mcpAnnotations`, false);
+  assertNoKeyInSchema(outputSchema, `${path}.metadata.outputSchema`, undefined, false);
+  assertNoKnownKey(mcpAnnotations, `${path}.metadata.mcpAnnotations`, undefined);
   return normalized;
 }
 
@@ -768,33 +766,37 @@ function sanitizeAnnotations(annotations: unknown, path: string): unknown {
  */
 function sanitizeSchema(schema: unknown, path: string): unknown {
   const normalized = normalizeCanonicalValue(schema, path, new WeakSet<object>());
-  assertNoKeyInSchema(normalized, path, false, false);
+  assertNoKeyInSchema(normalized, path, undefined, false);
   return normalized;
 }
 
-/** `isBelow`: below a name that {@link FORBIDDEN_OBSERVED_KEY} knows. `holdsNames`: the keys of `value` are names. */
-function assertNoKeyInSchema(value: unknown, path: string, isBelow: boolean, holdsNames: boolean): void {
+/** `below`: the name that {@link FORBIDDEN_OBSERVED_KEY} knows and that `value` stands below. `holdsNames`: the keys of `value` are names. */
+function assertNoKeyInSchema(value: unknown, path: string, below: string | undefined, holdsNames: boolean): void {
   if (Array.isArray(value)) {
-    value.forEach((item, index) => assertNoKeyInSchema(item, `${path}[${index}]`, isBelow, false));
+    value.forEach((item, index) => assertNoKeyInSchema(item, `${path}[${index}]`, below, false));
     return;
   }
   if (value === null || typeof value !== "object") return;
   for (const [key, child] of Object.entries(value)) {
     const here = `${path}.${key}`;
-    if (holdsNames) assertNoKeyInSchema(child, here, isBelow || FORBIDDEN_OBSERVED_KEY.test(key), false);
-    else if (key === "default" || key === "const") assertNoKnownKey(child, here, isBelow);
+    if (holdsNames) assertNoKeyInSchema(child, here, below ?? knownName(key), false);
+    else if (key === "default" || key === "const") assertNoKnownKey(child, here, below);
     else if (key !== "enum" && key !== "examples" && key !== "example")
-      assertNoKeyInSchema(child, here, isBelow, NAMES_IN_SCHEMA.test(key) && !Array.isArray(child));
+      assertNoKeyInSchema(child, here, below, NAMES_IN_SCHEMA.test(key) && !Array.isArray(child));
   }
 }
 
-function assertNoKnownKey(value: unknown, path: string, isBelow: boolean): void {
+const knownName = (key: string): string | undefined => (regExpTest(FORBIDDEN_OBSERVED_KEY, key) ? key : undefined);
+
+/** The message ends with the known name, the one part of the place that is no text of a server: who shows it takes it from there. */
+function assertNoKnownKey(value: unknown, path: string, below: string | undefined): void {
   if (typeof value === "string") {
-    if (isBelow && secretValueShape(value) !== undefined) throw new TypeError(`execution composition rejects secret-bearing key ${path}`);
+    if (below !== undefined && secretValueShape(value) !== undefined)
+      throw new TypeError(`execution composition rejects secret-bearing key ${path} (below "${below}")`);
   } else if (Array.isArray(value)) {
-    value.forEach((item, index) => assertNoKnownKey(item, `${path}[${index}]`, isBelow));
+    value.forEach((item, index) => assertNoKnownKey(item, `${path}[${index}]`, below));
   } else if (value !== null && typeof value === "object") {
-    for (const [key, child] of Object.entries(value)) assertNoKnownKey(child, `${path}.${key}`, isBelow || FORBIDDEN_OBSERVED_KEY.test(key));
+    for (const [key, child] of Object.entries(value)) assertNoKnownKey(child, `${path}.${key}`, below ?? knownName(key));
   }
 }
 

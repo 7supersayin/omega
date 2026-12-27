@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { REPO_ROOT, loadDistribution as load } from "./coordinates.mjs";
+import { START_PACK, startPackProblems, writeStartPack } from "../../packages/cli/scripts/start-pack.mjs";
+import { checkReleaseTarball } from "./load-sites.mjs";
 import { HELD_NAME_WARNING, NODE_ENGINES, NODE_TYPE_STRIPPING, filesExclusion, linkFields, lintStagedText, stageCli, stageLibrary, stagedReadme, stagedRuntimeLoads } from "./stage-npm.mjs";
 
 const dist = load();
@@ -50,24 +52,29 @@ test("a staged package's run-time loads are checked: a computed one that is not 
   });
 });
 
+/** The Node and Python runtimes that a staged CLI must hold. */
+async function writeRuntimes(bundle) {
+  for (const rel of [
+    "node_runtime/runtime.mjs",
+    "node_runtime/registry.mjs",
+    "node_runtime/adapters/langgraph-js.js",
+    "node_runtime/adapters/vercel-ai.js",
+    "node_runtime/adapters/mastra.js",
+    "python-bridge/omega_bridge/bootstrap.py",
+    "python-bridge/omega_bridge/_orjson_compat.py",
+    "python-bridge/omega_bridge/adapters/langgraph.py"
+  ]) {
+    await write(path.join(bundle, rel), rel.endsWith(".py") ? "# fixture\n" : "export {};\n");
+  }
+}
+
 test("the staged CLI carries the release identity and one Node requirement in its manifest and README", async () => {
   await withTemp(async (repo) => {
     await write(path.join(repo, "LICENSE"), "Apache-2.0\n");
     const bundle = path.join(repo, "packages", "cli", "dist-bundle");
     await write(path.join(repo, "packages", "cli", "package.json"), JSON.stringify({ name: "@omega/cli", version: "0.0.1", license: "Apache-2.0" }));
     await write(path.join(bundle, "package.json"), JSON.stringify({ name: "@omega/cli", version: "0.0.1", type: "module", description: "CLI.", bin: { omega: "./omega-launch.cjs" }, files: ["omega-launch.cjs", "held-name-guard.cjs", "omega.mjs", "README.md", "THIRD-PARTY-NOTICES", "node_runtime", "python-bridge"], engines: { node: ">=22" }, optionalDependencies: { playwright: "1.65.1" } }));
-    for (const rel of [
-      "node_runtime/runtime.mjs",
-      "node_runtime/registry.mjs",
-      "node_runtime/adapters/langgraph-js.js",
-      "node_runtime/adapters/vercel-ai.js",
-      "node_runtime/adapters/mastra.js",
-      "python-bridge/omega_bridge/bootstrap.py",
-      "python-bridge/omega_bridge/_orjson_compat.py",
-      "python-bridge/omega_bridge/adapters/langgraph.py"
-    ]) {
-      await write(path.join(bundle, rel), rel.endsWith(".py") ? "# fixture\n" : "export {};\n");
-    }
+    await writeRuntimes(bundle);
     await write(path.join(bundle, "omega-launch.cjs"), "#!/usr/bin/env node\n// launcher\n");
     await write(path.join(bundle, "THIRD-PARTY-NOTICES"), 'Fixture legal artifact. '.repeat(10));
     await write(path.join(repo, 'packages/cli/README.md'), '# CLI\n\nPackage-specific CLI instructions.\n');
@@ -101,6 +108,33 @@ test("the staged CLI carries the release identity and one Node requirement in it
     const thin = JSON.parse(await readFile(thinPath, "utf8"));
     await write(thinPath, JSON.stringify({ ...thin, optionalDependencies: { ...thin.optionalDependencies, "left-pad": "1.3.0" } }));
     await assert.rejects(stageCli(dist, { repoRoot: repo, version: "1.2.3", outDir: path.join(repo, "out") }), /may name only playwright as an optional dependency, not left-pad/);
+  });
+});
+
+test("the parts of a start that a package holds twice are the same in both places", async () => {
+  await withTemp(async (repo) => {
+    const bundle = path.join(repo, "packages", "cli", "dist-bundle");
+    await write(path.join(repo, "LICENSE"), "Apache-2.0\n");
+    await write(path.join(repo, "packages/cli/README.md"), "# CLI\n");
+    await write(path.join(repo, "packages", "cli", "package.json"), JSON.stringify({ name: "@omega/cli", version: "0.0.1", license: "Apache-2.0" }));
+    await write(path.join(bundle, "package.json"), JSON.stringify({ name: "@omega/cli", version: "0.0.1", type: "module", description: "CLI.", bin: { omega: "./omega-launch.cjs" }, files: ["omega-launch.cjs", "omega.mjs", "chunks", START_PACK, "THIRD-PARTY-NOTICES", "node_runtime", "python-bridge"], engines: { node: ">=22" } }));
+    await write(path.join(bundle, "omega-launch.cjs"), '#!/usr/bin/env node\nuseStartPack(__dirname, "0.0.1", []);\n');
+    await write(path.join(bundle, "omega.mjs"), "// entry\n");
+    await writeRuntimes(bundle);
+    await write(path.join(bundle, "THIRD-PARTY-NOTICES"), "Fixture legal artifact. ".repeat(10));
+    const named = 'export const hint = { packageHint: "@omega/core" };\n';
+    await write(path.join(bundle, "chunks", "app.mjs"), named);
+    await writeStartPack(bundle, ["app.mjs"], "0.0.1");
+
+    const { stageDir } = await stageCli(dist, { repoRoot: repo, version: "1.2.3", outDir: path.join(repo, "out") });
+    assert.notEqual(await readFile(path.join(stageDir, "chunks", "app.mjs"), "utf8"), named, "staging gives the part its published names");
+    assert.deepEqual(await startPackProblems(stageDir), [], "and the pack is made again from it");
+    assert.deepEqual(await lintStagedText(stageDir, { workspace: "@omega/cli", owed: [] }), []);
+
+    await writeFile(path.join(stageDir, "chunks", "app.mjs"), "export const hint = {};\n");
+    const problem = `${START_PACK}: app.mjs is not the part that lies in chunks/`;
+    assert.ok((await lintStagedText(stageDir, { workspace: "@omega/cli", owed: [] })).includes(problem));
+    assert.ok((await checkReleaseTarball(stageDir)).problems.includes(problem));
   });
 });
 

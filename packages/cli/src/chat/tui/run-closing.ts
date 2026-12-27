@@ -204,7 +204,8 @@ function cutOffRows(run: Run, words: string, room: number): readonly string[] {
 /** The last command or the last change when it failed; of both the later one. */
 function failedLast(run: Run, asBefore: readonly string[] = []): DoneStep | undefined {
   const failed = [run.lastCommand, run.lastChange].filter(
-    (step) => step?.end.state === "failed" && !isSettled(step, asBefore),
+    (step) =>
+      (step?.end.state === "failed" || step?.end.state === "unclear") && !isSettled(step, asBefore),
   );
   return failed.find((step) => step === run.lastWork) ?? failed[0];
 }
@@ -246,7 +247,8 @@ function doneRow(
   const failures = [open?.text, cut].filter((part) => part !== undefined);
   // It stands at the end of the row, so it belongs to what stands last there.
   const why = cut !== undefined ? undefined : open === undefined ? tested?.why : open.why;
-  const mark = failures.length > 0 || tested?.failed === true ? "✗" : "✓";
+  const isOnlyUnclear = open?.isUnclear === true && cut === undefined && tested?.failed !== true;
+  const mark = isOnlyUnclear ? "–" : failures.length > 0 || tested?.failed === true ? "✗" : "✓";
   if (run.files.size === 0 && mark === "✗") {
     const tests =
       tested?.failed === true ? (failedTestsRow(run) ?? commandAtStart(tested.text)) : undefined;
@@ -339,7 +341,9 @@ function openFailure(
   run: Run,
   tested: Tested | undefined,
   asBefore: readonly string[] = [],
-): { readonly text: string; readonly why?: string | undefined } | undefined {
+):
+  | { readonly text: string; readonly why?: string | undefined; readonly isUnclear?: true }
+  | undefined {
   const last = failedLast(run, asBefore);
   // A look that found nothing is no failure of the work.
   const isLook = last?.command?.effect === "looks";
@@ -355,6 +359,12 @@ function openFailure(
     step === open?.step
       ? open.changedSince
       : isFileWork(run.lastWork?.kind ?? "read") && step !== run.lastWork;
+  // Which command of the line has the code is not known, so none is named that may have done its work.
+  if (step.end.state === "unclear")
+    return {
+      text: `${step === run.lastCommand && !isPassed ? "the last command" : what} ${step.end.result}${isPassed ? " before the last change" : ""}`,
+      isUnclear: true,
+    };
   if (isPassed) return { text: `${what} failed before the last change` };
   return { text: `${what} failed`, why: whyFailed(step) };
 }

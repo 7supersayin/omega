@@ -5,6 +5,7 @@
  * the model or printed for a script does not change.
  */
 import { PROTECTED_PATH_REFUSAL, refusesOwnFolder } from "../own-folder-refusal.js";
+import { partHiddenFirst } from "../terminal-text-sanitizer.js";
 import { toolDisplayName } from "./tool-format.js";
 import { VERBOSE_RECEIPT_HINT } from "./turn-summary.js";
 import type { TuiMessage, TuiToolCard } from "./types.js";
@@ -67,7 +68,7 @@ export function screenToolName(name: string): string {
 
 /** What the call is about; the settings of an own tool (`route=auto waitMs=300`) say nothing to a person. */
 export function screenToolDetail(name: string, detail: string | undefined): string | undefined {
-  const text = detail?.trim() ?? "";
+  const text = partHiddenFirst(detail?.trim() ?? "");
   if (text.length === 0 || (isOwnTool(name) && /^[a-z]\w*=/iu.test(text))) return undefined;
   return text;
 }

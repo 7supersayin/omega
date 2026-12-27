@@ -871,7 +871,6 @@ export const ROWS: readonly Row[] = [
 ["cli","sandbox-command.ts","else if (cleanLine.startsWith(\"data:\")) dataLines.push(cleanLine.slice(\"data:\".length).trimStart());","not-display",1,"sandbox-command.ts:204 census sync (bounded/non-display slice)"],
 ["cli","sandbox-command.ts","const headArgs = sepIdx === -1 ? args.slice(1) : args.slice(1, sepIdx);","not-display",1,"sandbox-command.ts:526 census sync (bounded/non-display slice)"],
 ["cli","sandbox-command.ts","const execCmdArgs = sepIdx === -1 ? [] : args.slice(sepIdx + 1);","not-display",1,"sandbox-command.ts:527 census sync (bounded/non-display slice)"],
-["cli","startup-fast-path.ts","return `${trimmed.slice(0, 4)}…${trimmed.slice(-2)}`;","not-display",1,"startup-fast-path.ts:133 census sync (bounded/non-display slice)"],
 ["cli","update/github-release-source.ts","const assetMatch = CLI_ASSET_PATTERN.exec(rawFile);","not-display",1,"update/github-release-source.ts:75 census sync (bounded/non-display slice)"],
 ["cli","workflow-resume-claim.ts","return childApprovalStep(checkpointNode(graph, state, childId), step, path.slice(1));","not-display",1,"workflow-resume-claim.ts:359 census sync (bounded/non-display slice)"],
 ["core","action-follow-through.ts","return question.slice(start).trimStart();","not-display",1,"action-follow-through.ts:10 census sync (bounded/non-display slice)"],

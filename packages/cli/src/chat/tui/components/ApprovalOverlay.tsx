@@ -1,7 +1,7 @@
 import { saysOnlyNow } from "../../answer-words.js";
 import { drawnApprovalText, drawnInOneLine, hasUnseenText, sanitizeApprovalText } from "../../approval-visible-text.js";
 import type { K1SemanticIdentity, K1DisplayEnvelope } from "../../decision-surface-envelope.js";
-import { countAddedRedactionSpans, formatApprovalMaskedNotice, APPROVAL_HIDDEN_TEXT_WARNING, hasHiddenApprovalText, redactApprovalTextWithCount, sanitizeExternalTerminalText } from "../../terminal-text-sanitizer.js";
+import { APPROVAL_HIDES_PART, countAddedRedactionSpans, formatApprovalMaskedNotice, APPROVAL_HIDDEN_TEXT_WARNING, hasHiddenApprovalText, redactApprovalTextWithCount, sanitizeExternalTerminalText } from "../../terminal-text-sanitizer.js";
 import { Box, Text, useInput, useStdout } from "ink";
 import { useApprovalAutoDeny } from "./useApprovalAutoDeny.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -389,35 +389,39 @@ export function ApprovalOverlay({
   ]) || hasHiddenApprovalText(request.takeover?.loginUrl, true)
     || [request.command, request.origin, request.executionTarget, request.detail, request.yes?.fields, error].some((text) => text !== undefined && hasUnseenText(text)), [request, error]);
   // Only layout/rendering consumes this projection; choices and callbacks keep request.
-  const { displayRequest, originRedacted, maskedSpanCount } = useMemo(() => {
+  const { displayRequest, originRedacted, maskedSpanCount, hidesPart } = useMemo(() => {
     const commandSanitized = sanitizeApprovalText(request.kind === "orchestration" && request.yes !== undefined ? approvalTaskOnly(request.command) : request.command);
     const detailSanitized = request.detail !== undefined ? sanitizeApprovalText(request.detail) : undefined;
     const shouldRedactUnscreened = request.maskedSpanCount === undefined && request.kind !== "orchestration-script";
     const originSanitized = request.origin !== undefined ? sanitizeApprovalText(request.origin) : undefined;
-    const commandRedacted = shouldRedactUnscreened ? redactApprovalTextWithCount(commandSanitized) : { text: commandSanitized, maskedSpans: 0 };
+    const commandRedacted = shouldRedactUnscreened ? redactForCard(commandSanitized) : { text: commandSanitized, maskedSpans: 0, hidesPart: false };
     const detailRedacted = detailSanitized === undefined
       ? undefined
-      : shouldRedactUnscreened ? redactApprovalTextWithCount(detailSanitized) : { text: detailSanitized, maskedSpans: 0 };
+      : shouldRedactUnscreened ? redactForCard(detailSanitized, request.kind !== "file_edit") : { text: detailSanitized, maskedSpans: 0, hidesPart: false };
     const originRedacted = originSanitized === undefined
       ? undefined
-      : shouldRedactUnscreened ? redactApprovalTextWithCount(originSanitized) : { text: originSanitized, maskedSpans: 0 };
+      : shouldRedactUnscreened ? redactForCard(originSanitized) : { text: originSanitized, maskedSpans: 0, hidesPart: false };
     const k1RedactedSpans = request.decisionDisplay?.fields.reduce((total, field) => {
       if (field.redactions.length === 0) return total;
       const added = field.redactions.reduce((sum, redaction) => sum + Math.max(1, countAddedRedactionSpans(field.original, redaction.replacement)), 0);
       return total + added;
     }, 0) ?? 0;
+    const fieldsRedacted = request.yes?.fields === undefined ? undefined : redactForCard(sanitizeApprovalText(request.yes.fields));
+    const hidesPart = [commandRedacted, detailRedacted, originRedacted, fieldsRedacted].some((one) => one?.hidesPart === true) || request.hidesPart === true
+      // The sentence of the card masks the command once more, also one that has been masked on its way here.
+      || (request.kind !== "orchestration-script" && [commandSanitized, drawnApprovalText(commandSanitized)].some((text) => redactForCard(text).hidesPart));
     const maskedSpanCount = Math.max(
       request.maskedSpanCount ?? 0,
       k1RedactedSpans,
       commandRedacted.maskedSpans + (detailRedacted?.maskedSpans ?? 0) + (originRedacted?.maskedSpans ?? 0)
-        + (request.yes?.fields === undefined ? 0 : redactApprovalTextWithCount(sanitizeApprovalText(request.yes.fields)).maskedSpans)
+        + (fieldsRedacted?.maskedSpans ?? 0)
     );
     const displayRequest = {
       ...request,
       command: drawnApprovalText(commandRedacted.text),
       ...(detailRedacted !== undefined ? { detail: drawnApprovalText(detailRedacted.text) } : {})
     };
-    return { displayRequest, originRedacted, maskedSpanCount };
+    return { displayRequest, originRedacted, maskedSpanCount, hidesPart };
   }, [request]);
   const destination = browserLoginTakeover ? browserLoginDestination(request.takeover?.loginUrl) : undefined;
   const takeoverBody = [
@@ -484,7 +488,7 @@ export function ApprovalOverlay({
   const isScriptCard = cardKind === "orchestration-script";
   const goesOut = request.factor === "trifecta_egress";
   /** The choice that the card marks itself. */
-  const ownMark: TuiApprovalDecision = isQuestion && hidden ? SAFE_DECISION : opts[approvalOpeningIndex(opts, request)] ?? SAFE_DECISION;
+  const ownMark: TuiApprovalDecision = isQuestion && (hidden || hidesPart) ? SAFE_DECISION : opts[approvalOpeningIndex(opts, request)] ?? SAFE_DECISION;
   /**
    * All of a text was on the terminal before a yes to it stands there. Only a change that `/undo` takes back, to a file
    * that no program loads by itself, can be allowed before that: its yes says how much was not seen.
@@ -512,7 +516,7 @@ export function ApprovalOverlay({
     ...(() => {
       const warningLines = [
         ...(hidden ? [APPROVAL_HIDDEN_TEXT_WARNING] : []),
-        ...(maskedSpanCount > 0 ? [formatApprovalMaskedNotice(maskedSpanCount)] : [])
+        ...(maskedSpanCount > 0 ? [formatApprovalMaskedNotice(maskedSpanCount, hidesPart)] : [])
       ];
       return warningLines.length > 0 ? { warning: warningLines.join("\n") } : {};
     })(),
@@ -1231,7 +1235,7 @@ export function ApprovalOverlay({
     ...(request.executionTarget === undefined ? [] : [`On the computer ${drawnApprovalText(sanitizeApprovalText(request.executionTarget))}.`]),
     ...(kindBit === undefined || kindBit === "command" ? [] : [`It is called ${drawn(kindBit)} there.`]),
     ...(hidden ? [`It holds characters that cannot be seen${standAsCodes ? "; they are shown here as codes" : ""}.`] : []),
-    ...(maskedSpanCount > 0 ? [`${maskedSpanCount} secret${maskedSpanCount === 1 ? " is" : "s are"} hidden here.`] : [])
+    ...(hidesPart ? [APPROVAL_HIDES_PART] : maskedSpanCount > 0 ? [`${maskedSpanCount} secret${maskedSpanCount === 1 ? " is" : "s are"} hidden here.`] : [])
   ];
   const reasons = !isQuestion ? [] : [
     ...always,
@@ -1430,7 +1434,7 @@ export function ApprovalOverlay({
     const position = small ? isScriptCard ? `${counted}, ${viewNote ?? smallViewHint(end === fullViewRows.length)}` : isBare ? counted : withChoice
       : `${viewLabel} · lines ${start + 1}–${end} of ${fullViewRows.length}`;
     const chrome = [...(small ? [] : [viewHeadline]), ...(hidden ? [APPROVAL_HIDDEN_TEXT_WARNING] : []),
-      ...(maskedSpanCount > 0 ? [formatApprovalMaskedNotice(maskedSpanCount)] : []),
+      ...(maskedSpanCount > 0 ? [formatApprovalMaskedNotice(maskedSpanCount, hidesPart)] : []),
       ...(originLine !== undefined && !(small && ownChat) ? [originLine] : []), ...(executionTargetLine !== undefined ? [executionTargetLine] : []), ...standingLines, position, ...(small ? [] : [viewHint])];
     const body = fullViewRows.slice(start, start + count);
     const fits = panelWidth >= 7 && (small ? 0 : 2) + chrome.reduce((sum, text) => sum + wrappedRows(text, inner), 0)
@@ -1575,7 +1579,7 @@ export function ApprovalOverlay({
           <Text wrap="wrap"><Text bold color={theme.warn}>{wrapApprovalText(viewHeadline, inner).join("\n")}</Text></Text>
         </Box>}
         {hidden ? <Box width={inner} flexShrink={0}><Text color={theme.warn} wrap="wrap">{wrapApprovalText(APPROVAL_HIDDEN_TEXT_WARNING, inner).join("\n")}</Text></Box> : null}
-        {maskedSpanCount > 0 ? <Box width={inner} flexShrink={0}><Text color={theme.warn} wrap="wrap">{wrapApprovalText(formatApprovalMaskedNotice(maskedSpanCount), inner).join("\n")}</Text></Box> : null}
+        {maskedSpanCount > 0 ? <Box width={inner} flexShrink={0}><Text color={theme.warn} wrap="wrap">{wrapApprovalText(formatApprovalMaskedNotice(maskedSpanCount, hidesPart), inner).join("\n")}</Text></Box> : null}
         {originLine !== undefined && !(smallView && ownChat) ? <Box width={inner} flexShrink={0}><Text color={theme.dim}>{wrapApprovalText(originLine, inner).join("\n")}</Text></Box> : null}
         {executionTargetLine !== undefined ? <Box width={inner} flexShrink={0}><Text color={theme.dim}>{wrapApprovalText(executionTargetLine, inner).join("\n")}</Text></Box> : null}
         {standingLines.map((line) => <Box key={line} width={inner} flexShrink={0}><Text color={theme.dim}>{wrapApprovalText(line, inner).join("\n")}</Text></Box>)}
@@ -1718,6 +1722,7 @@ function questionChoice(option: TuiApprovalDecision, yes: CardYes | undefined, k
   if (option === "once" && chatFirst) return yes?.once === undefined && kind === "file_edit" ? "Yes, only this one" : asSentence(lastAnswer(yes ?? {})).replace(/\.$/u, "").replace(short ? /,.*$/u : /(?!)/u, "");
   if (option === "once") return short ? "Yes" : asSentence(yes?.once ?? "yes").replace(/\.$/u, "");
   if (option === "always") return yes?.lasting === undefined ? "Yes, also after I close Omega" : `Yes, always for ${yes.lasting}, also after I close Omega`;
+  if (yes?.forMessage === true) return "Yes, for this message";
   const what = yes?.brief ?? (kind === "file_edit" ? "all edits in this folder" : kind === "orchestration" ? "splitting work into tasks" : "exactly this");
   // Only an answer that is kept with the chat holds when the chat is opened again.
   const isKept = yes?.again === undefined ? kind === "file_edit" : !yes.again.endsWith(UNTIL_CLOSED);
@@ -1765,6 +1770,7 @@ import { beginningOf, planQuestion, QUESTION_COLUMNS, standsApart, type Question
 import { typesIntoPage } from "../../plain-tool-card.js";
 import { UNTIL_CLOSED } from "../../kept-families.js";
 import { CHOICE_HINT, markOf } from "./choice-hint.js";
+import { redactForCard } from "../../card-part-hidden.js";
 import { approvalRunsLines, lastAnswer, REACHES_OUTSIDE } from "../../approval-runs-lines.js";
 import type { CardYes } from "../../types.js";
 import { lastKeyElsewhereAt } from "../terminal-input-guard.js";

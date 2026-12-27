@@ -30,7 +30,7 @@
       "packages/core/src/baseline-bash-permission-guard.ts:47-85": [{ "text": "function guardShellTool(", "sha": "b271e996e935" }],
       "packages/core/src/baseline-bash-tools.ts:107-108": [{ "text": "/** Host checks exact command grants/approval and target suitability, not just edit approval.", "sha": "8b20b96f2d1b" }],
       "packages/core/src/baseline-bash-tools.ts:215-220": [{ "text": "", "sha": "818622fbec8e" }],
-      "packages/core/src/baseline-bash-tools.ts:221-766": [{ "text": "export function createBaselineBashTools(options: BaselineBashToolOptions = {}): ToolDefinition[] {", "sha": "11a1e244f9a9" }, { "text": "export function createBaselineBashTools(options: BaselineBashToolOptions = {}): ToolDefinition[] {", "sha": "11a1e244f9a9" }],
+      "packages/core/src/baseline-bash-tools.ts:221-766": [{ "text": "export function createBaselineBashTools(options: BaselineBashToolOptions = {}): ToolDefinition[] {", "sha": "970f7c4b35ac" }, { "text": "export function createBaselineBashTools(options: BaselineBashToolOptions = {}): ToolDefinition[] {", "sha": "970f7c4b35ac" }],
       "packages/core/src/baseline-bash-tools.ts:261": [{ "text": "// AUTHORIZES + RECORDS every exec/network/fs-write into the tamper-evident ledger (a permission-less", "sha": "5136c0455ccc" }],
       "packages/core/src/baseline-bash-tools.ts:328-347": [{ "text": "...(stderr.savedTo !== undefined ? { stderrFile: stderr.savedTo } : {}),", "sha": "41b017900e8a" }],
       "packages/core/src/baseline-bash-tools.ts:41-90": [{ "text": "export interface BaselineBashToolOptions {", "sha": "644f8af46fe5" }, { "text": "export interface BaselineBashToolOptions {", "sha": "644f8af46fe5" }],

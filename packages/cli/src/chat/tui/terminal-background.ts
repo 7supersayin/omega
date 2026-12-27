@@ -185,6 +185,8 @@ export interface TerminalBackgroundIo {
   readonly subscribe: (listener: (chunk: string) => void) => () => void;
   /** Puts typed text back for the next reader of the terminal; called after the detach. */
   readonly giveBack?: (text: string) => void;
+  /** Ctrl-C while nothing else listens for keys: it ends the program, as it does without the question. */
+  readonly interrupt?: () => void;
 }
 
 /**
@@ -225,17 +227,23 @@ export function queryTerminalBackground(
       if (settled) return;
       buffer += chunk;
       const sentinel = findDa1Response(buffer);
+      if (sentinel >= 0) answersCame();
       measured = measuredBackground(sentinel >= 0 ? buffer.slice(0, sentinel) : buffer) ?? measured;
-      if (sentinel >= 0) {
+      if (buffer.includes("\x03") && io.interrupt !== undefined) {
+        finish(measured);
+        io.interrupt(); // nobody else would hear Ctrl-C now
+      } else if (sentinel >= 0) {
         finish(measured); // DA1 answered: whatever OSC 11 had to say has been said
       } else if (buffer.length > 4096) {
         finish(measured); // garbage flood — stop buffering, fall through the cascade
       }
     });
     if (settled) { release(); return; } // a synchronous emit settled before detach was assigned
+    answersDue();
     try {
       io.write(OSC11_QUERY + DA1_QUERY);
     } catch {
+      forgetAnswers();
       finish(undefined);
     }
   });
@@ -347,6 +355,7 @@ export function nodeTerminalBackgroundIo(
         stdin.pause();
       };
     },
+    interrupt: () => endBy("SIGINT"),
     // Before what the tty still holds, so Ink reads it first.
     giveBack: (text) => { stdin.unshift(Buffer.from(text, "latin1")); },
   };
@@ -376,6 +385,7 @@ export function backgroundWithoutAsking(env: NodeJS.ProcessEnv, profiles: unknow
 
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { WriteStream } from "node:tty";
+import { answersCame, answersDue, endBy, forgetAnswers } from "./late-answers.js";
 import { writeTtyControlSequence } from "./terminal-input.js";
 import { enterThrownAway } from "./held-key.js";
 

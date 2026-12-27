@@ -1419,6 +1419,12 @@ async function addProvider(
       const { readLine, closeInteractivePrompt, PromptInterruptedError } = await import("./auth-command.js");
       try {
         raw = (await (io.prompt ?? readLine)("Paste API key (input hidden): ", { masked: true })).trim();
+        const { pastedApiKey, spaceInKeyReason } = await import("./auth/pasted-api-key.js");
+        const noKey = spaceInKeyReason(pastedApiKey(raw));
+        if (noKey !== undefined) {
+          out.warn(`${noKey} Nothing was saved.`);
+          return 1;
+        }
       } catch (error) {
         if (error instanceof PromptInterruptedError) {
           out.warn("Cancelled; nothing stored.");

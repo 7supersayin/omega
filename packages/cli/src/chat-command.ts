@@ -2466,7 +2466,9 @@ async function runChatCommand(
   await tickLineModeSchedules();
   // Readline reads Ctrl-C as a key, so no signal follows it: send running work the one its handlers wait for. A
   // second Ctrl-C while that work is still stopping ends the input.
+  let stopKeyQuestion = (): boolean => false; // Ctrl-C at the question about a key ends that alone
   const interruptRunningWork = (): boolean => {
+    if (stopKeyQuestion()) return true;
     if (!ownsProcessSignals) return false;
     const turnRunning = turnSignalOwned && !turnInterruptSent;
     if (!turnRunning && ![...liveSlashCommands].some((command) => !command.signal.aborted)) return false;
@@ -2518,7 +2520,7 @@ async function runChatCommand(
   const defaultModelWayOut = createDefaultModelWayOut(); let startsOnLine: string | undefined; // after the provider refused a model that nobody named (chat/refused-default.ts)
   let endedCredential: ProviderCredential | undefined; // the one that connect.json has noted as ended, until it answers
   let newerTakenFor: string | undefined; // the message that is sent again with a newer sign-in or key, until an answer comes
-  const nextLines = [...saidAtTrust, ...setup.kept?.waiting ?? []], notSentYet = setup.kept?.refused; setup.kept = undefined; setup.stands?.(); // what an answer to that question runs and sends
+  const nextLines = [...saidAtTrust, ...setup.kept?.waiting ?? []], notSentYet = setup.kept?.refused ?? setup.kept?.back; setup.kept = undefined; setup.stands?.(); // what an answer to that question runs and sends
   let operatorInputEnded = false; const sayUpdateLine = json || !isTty ? undefined : lineModeUpdates(io, workspaceRoot, () => { const chat = liveChatSessionRef(sessionStore); return turn > 0 && !sessionRecord.id.startsWith("chat-ephemeral-") ? chat?.sessionId ?? sessionId : undefined; });
   const chatTurnLines = (async function* endTurnPasses(): AsyncGenerator<{
     rawLine: string; origin: "schedule" | "operator";
@@ -2526,7 +2528,7 @@ async function runChatCommand(
     let lastWasScheduled = false;
     try {
       if (io.firstMessage !== undefined) {
-        if (io.firstMessage !== SEND_AGAIN) writeOut(io, `\nyou\n  ${io.firstMessage}\n`);
+        if (io.firstMessage !== SEND_AGAIN) writeOut(io, `\nyou\n  ${withShortKeys(io.firstMessage)}\n`);
         yield { rawLine: io.firstMessage, origin: "operator" };
       }
       while (!stopping) {
@@ -2539,7 +2541,7 @@ async function runChatCommand(
         }
         const next = nextLines.shift();
         if (next !== undefined) {
-          if (!next.startsWith("/")) writeOut(io, `\nyou\n  ${next}\n`);
+          if (!next.startsWith("/")) writeOut(io, `\nyou\n  ${withShortKeys(next)}\n`);
           yield { rawLine: next, origin: "operator" };
           continue;
         }
@@ -2584,6 +2586,20 @@ async function runChatCommand(
     if (sent !== undefined && ended !== undefined) { endedCredential = sent; await askAccess(ended, lineAccessChoices(ended, sent, io.env ?? process.env), notSentYet); }
     else lineToPutBack = notSentYet;
   }
+  // A person at this terminal is asked about a key in a message, as in the full screen; a script never is.
+  const lineKeys = person && !oneShot && eventStream === undefined ? new (await import("./chat/line-keys.js")).LineKeys() : undefined;
+  stopKeyQuestion = () => lineKeys?.stop() === true;
+  const signInWithKey: LineKeyOptions["signIn"] = async (vendor, key, rest) => {
+    if (activeProviderId === "echo") { // no model yet: the chat stands aside for the sign-in, and goes on with it
+      setup.signIn = { vendor, account: false, sessionId: liveChatSessionRef(sessionStore)?.sessionId ?? sessionId, kept: { refused: undefined, waiting: [], ...(rest === "" ? {} : { back: rest }) }, key };
+      return true;
+    }
+    const isUsedHere = await (await import("./chat/line-keys.js")).saveKeyInLine(io, vendor, key, { vendor: vendorInUse(), model });
+    if (isUsedHere !== true) return isUsedHere !== undefined;
+    const again = await rebindLineProvider({ vendor: askedBackend, model, typed: model, workspaceRoot, org: launchArgValue(args, "--org"), io });
+    if (again.ok) goOnWith(again.provider, again.model);
+    return true;
+  };
   let jsonlLineNumber = 0;
   const emitHardBudgetStop = (budgetErr: { readonly message: string; readonly budgetUsd: number; readonly spentUsd: number }): void => {
     hardBudgetExitCode = CHAT_HARD_BUDGET_EXIT_CODE;
@@ -2667,6 +2683,12 @@ async function runChatCommand(
         break;
       }
 
+      const aboutKey = await lineKeys?.ask(line, liveChatSessionRef(sessionStore)?.sessionId ?? sessionId, { io: promptIo, signIn: signInWithKey });
+      if (aboutKey === "kept" || aboutKey === "stopped") {
+        if (setup.signIn !== undefined) break;
+        if (aboutKey === "stopped") lineToPutBack = line;
+        continue;
+      }
       if (accessQuestion !== undefined && isMessageLine(line) && !typedAfterQuestion(accessQuestion, line, typing().sentAt)) {
         accessQuestion = { ...accessQuestion, waiting: [...accessQuestion.waiting, line], begun: "" };
         writeOut(io, BEGUN_BEFORE);
@@ -4392,7 +4414,7 @@ import { lookForFilesIn } from "./chat/tui/answer-files.js"; import { questionRo
 import { createDefaultModelWayOut } from "./chat/refused-default.js";
 import { noteAnswerCheck, SHOWN_BEFORE_CHECK } from "./chat/answer-check-wait.js";
 import { SettledLaneResults, settledResultsRow } from "./chat/settled-lane-results.js";
-import { savedChatLine, savedChatLineForScripts } from "./chat/chat-to-copy.js"; import { withShortKeys } from "./chat/typed-keys.js"; import type { OnPageLook } from "./chat/made-pages.js";
+import { savedChatLine, savedChatLineForScripts } from "./chat/chat-to-copy.js"; import { withShortKeys } from "./chat/typed-keys.js"; import type { LineKeyOptions } from "./chat/line-keys.js"; import type { OnPageLook } from "./chat/made-pages.js";
 import { andThen, goOnCommand, onNextLine, rememberLaunch } from "./chat/go-on-command.js";
 
 /** A command that is told to stop has 1.5 s to clean up. After this time the end of the chat says what it waits for. */

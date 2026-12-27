@@ -528,7 +528,7 @@ function hashPath(value: string): string {
 }
 
 function truncate(value: string, maxChars: number): string {
-  return value.length <= maxChars ? value : `${value.slice(0, maxChars)}\n... truncated ...`;
+  return value.length <= maxChars ? value : cutBeforeKey(value, maxChars, "\n... truncated ...");
 }
 
 function errorSummary(error: unknown): string {
@@ -540,3 +540,4 @@ function errorSummary(error: unknown): string {
 
 // Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
 import { GitProgramRefusal } from "./git-programs.js";
+import { cutBeforeKey } from "./shown-secrets.js";

@@ -2,7 +2,7 @@
  * `omega setup` at a terminal: the ways to connect a model as a list, in the words of the chat. It only asks. What was chosen goes to
  * the same code as an answer that is typed (setup-command.ts), and nothing is saved here. Loaded when the list opens.
  */
-import { incompleteApiKeyReason, pastedApiKey } from "./auth/pasted-api-key.js";
+import { incompleteApiKeyReason, pastedApiKey, spaceInKeyReason } from "./auth/pasted-api-key.js";
 import { API_KEY_VENDOR_CHOICES, vendorOfApiKey } from "./chat/auth-actions.js";
 import { compareNewest } from "./chat/tui/model-order.js";
 import { looksLikeTypedKey } from "./chat/credential-value.js";
@@ -281,7 +281,7 @@ async function pasteKey(host: SetupWaysHost): Promise<Answer | undefined> {
         const key = pastedApiKey(text);
         if (key === "") return NO_KEY;
         const vendor = vendorOfApiKey(key);
-        return vendor === undefined ? undefined : incompleteApiKeyReason(vendor, key);
+        return vendor === undefined ? spaceInKeyReason(key) : incompleteApiKeyReason(vendor, key);
       },
     });
     if (filled.kind === "stopped") return STOPPED;
@@ -424,7 +424,11 @@ async function ownService(host: SetupWaysHost): Promise<Answer | undefined> {
       ? "Most services on this computer need none: press Enter."
       : "Press Enter if it needs none.";
     for (;;) {
-      const filled = await screens.fill(`The key for ${name}`, { hidden: true, note: keyNote });
+      const filled = await screens.fill(`The key for ${name}`, {
+        hidden: true,
+        note: keyNote,
+        check: (text) => spaceInKeyReason(pastedApiKey(text)),
+      });
       if (filled.kind === "stopped") return STOPPED;
       if (filled.kind === "back") break;
       const key = pastedApiKey(filled.text);
@@ -488,7 +492,7 @@ async function gateway({ screens }: SetupWaysHost): Promise<Answer | undefined> 
     if (way.value === "browser") return { kind: "gateway" };
     const filled = await screens.fill("Paste your key of the Future AGI gateway", {
       hidden: true,
-      check: (text) => (pastedApiKey(text) === "" ? NO_KEY : undefined),
+      check: (text) => (pastedApiKey(text) === "" ? NO_KEY : spaceInKeyReason(pastedApiKey(text))),
     });
     if (filled.kind === "stopped") return STOPPED;
     if (filled.kind === "filled") return { kind: "gateway", key: pastedApiKey(filled.text) };

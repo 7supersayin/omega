@@ -32,7 +32,7 @@ const PLACES: Record<
   "chat/tui/mock-controller.ts": { made: 1, answers: "asks" },
   "chat/tui/workspace-diff.ts": { made: 1, answers: "asks" },
   "cli-main.ts": { made: 2, answers: "off" },
-  "code-worker-chat-runtime.ts": { made: 2, answers: "nobody" },
+  "code-worker-chat-runtime.ts": { made: 4, answers: "nobody" }, // two of them only for the company's rules, with the same policy
   "delegated-work-command-runner.ts": { made: 2, answers: "off" },
   "delegated-work-mailbox-control.ts": { made: 1, answers: "off" },
   "setup-command.ts": { made: 1, answers: "asks" },

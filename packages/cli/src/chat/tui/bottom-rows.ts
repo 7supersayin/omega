@@ -9,6 +9,7 @@
  */
 import { LEVEL_NAMES } from "../plain-mode-words.js";
 import { cellWidth, cutToCells } from "../cell-width.js";
+import { withoutPartHiddenFront } from "../terminal-text-sanitizer.js";
 import { formatActivityElapsed } from "./live-activity.js";
 import { contextLeft, contextShare } from "../context-left.js";
 import type { TrayEntry, TrayState } from "./background-tray.js";
@@ -124,21 +125,22 @@ export interface LongLoad {
   readonly checksNewFiles: boolean;
 }
 
-/** Without `checksNewFiles` it is said only when the loading takes this long. */
+/** It is said only when the loading takes this long. */
 const LONG_FROM_S = 3;
 /** How long the look at the new files takes at most, as far as it was seen. */
 const CHECK_AT_MOST_S = 30;
 
 /** Why the first screen stands there and nothing happens; undefined as long as that is no question. */
 export function longLoadWords({ loadsFor, checksNewFiles }: LongLoad): string | undefined {
-  if (!checksNewFiles) return loadsFor < LONG_FROM_S ? undefined : `still loading, ${loadsFor} s`;
-  const time = loadsFor === 0 ? `up to ${CHECK_AT_MOST_S} s` : loadsFor > CHECK_AT_MOST_S ? `${loadsFor} s` : `${loadsFor} s of up to ${CHECK_AT_MOST_S}`;
+  if (loadsFor < LONG_FROM_S) return undefined;
+  if (!checksNewFiles) return `still loading, ${loadsFor} s`;
+  const time = loadsFor > CHECK_AT_MOST_S ? `${loadsFor} s` : `${loadsFor} s of up to ${CHECK_AT_MOST_S}`;
   return `First start: Windows checks the new files, ${time}`;
 }
 
 /** The same for the row under the box: in a narrow window the reason and the seconds stay longer than the rest. */
 function longLoadForms(load: LongLoad): BottomPart["forms"] {
-  const words = longLoadWords(load), seconds = load.loadsFor === 0 ? "" : `, ${load.loadsFor} s`;
+  const words = longLoadWords(load), seconds = `, ${load.loadsFor} s`;
   if (words === undefined) return [["reading your settings", 60], ["starting", STAYS]];
   if (!load.checksNewFiles) return [[words, STAYS]];
   return [
@@ -342,12 +344,16 @@ export function runningNow({
 const LONGEST_LABEL = 28;
 const oneLine = (label: string, longest = LONGEST_LABEL): string => {
   // A line with `;` or `|` in it runs in a shell of its own; the person typed only the line.
-  const words = label
+  const words = withoutPartHiddenFront(label)
     .replace(/\s+/gu, " ")
     .trim()
     .replace(/^(?:ba|z|da)?sh -l?c /u, "");
   return cutToCells(words, longest);
 };
+
+/** What a label says in front of the name: a part of the command is hidden. */
+const frontOf = (label: string): string =>
+  label.slice(0, label.length - withoutPartHiddenFront(label).length);
 
 /** `12s`, `12m`, `3h 05m`: how long something runs, as long as a person cares about. */
 function runsFor(ms: number): string {
@@ -371,8 +377,10 @@ export function runningParts(running: RunningNow, now: number): readonly BottomP
       : total === 1 && helper !== undefined && /^\p{L}+$/u.test(helper)
         ? `${helper} works`
         : undefined;
+  const front = one === undefined ? "" : frontOf(one.label);
   if (total > 0)
     add("running", "strong", [
+      ...(front === "" ? [] : [[`${front}${name}`, 25] as const]),
       ...(name === undefined ? [] : [[name, 55] as const]),
       [`${total} running`, STAYS],
     ]);
@@ -569,7 +577,7 @@ export function workWords(
   { label, since }: Pick<TrayEntry, "label" | "since">,
   now: number,
 ): string {
-  return `${oneLine(label, 60)} · ${runsFor(now - since)}`;
+  return `${frontOf(label)}${oneLine(label, 60)} · ${runsFor(now - since)}`;
 }
 
 /** The level in one piece, for a line of its own. */

@@ -150,6 +150,19 @@ it("signs in with it, and leaves the rest of the message in the box", async () =
   expect(stored()).not.toContain(KEY);
 });
 
+it("asks about a key straight behind a word, and leaves the word in the box", async () => {
+  const { submit, loginApiKey, frame, shows, press } = await chat(`look at the shop${KEY}`);
+  await shows(QUESTION);
+  expect(frame()).not.toContain(KEY.slice(0, 30));
+  await press("\r");
+  await vi.waitFor(() =>
+    expect(loginApiKey).toHaveBeenCalledWith("anthropic", KEY, expect.anything()),
+  );
+  await shows("look at the shopsk-ant-…9f2c");
+  expect(submit).not.toHaveBeenCalled();
+  expect(stored()).not.toContain(KEY.slice(0, 30));
+});
+
 it("changes nothing with one Enter too many when a key is stored for that provider", async () => {
   const { submit, loginApiKey, shows, press } = await chat(KEY, { isStored: true });
   await shows("No, use it to sign in (replaces the stored key)");

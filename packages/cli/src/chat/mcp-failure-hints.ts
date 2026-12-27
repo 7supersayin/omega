@@ -188,10 +188,10 @@ export function classifyMcpFailure(
   }
 
   if (transport === "stdio" && isSpawnMissingShape(m)) {
-    const command = server.command ?? "";
+    const command = server.command ?? ""; const from = ownField(COMES_WITH, command); const install = from === undefined ? "install it" : `it comes with ${from}: install that`;
     const fix = catalog?.setupNote !== undefined
       ? `setup: ${catalog.setupNote} · ${thenRetry}`
-      : line ? `install it, ${thenRetry}` : `install it, then /mcp reconnect ${server.name} (no restart needed)`;
+      : line ? `${install}, ${thenRetry}` : `${install}, then /mcp reconnect ${server.name} (no restart needed)`;
     return buildHint("spawn-missing", `  ⚠ MCP "${server.name}" — command "${command}" not found on PATH · ${fix}`, server.name, shownError);
   }
 
@@ -295,3 +295,13 @@ function addressOrigin(url: string | undefined): string {
   return url !== undefined && URL.canParse(url) ? new URL(url).origin : "its address";
 }
 import { variableToCopy, wordToCopy } from "../copy-line.js";
+import { ownField } from "../own-fields.js";
+
+/** The programs that the pages of servers start them with, and what brings each one. */
+const COMES_WITH: Readonly<Record<string, string>> = {
+  npx: "Node.js (https://nodejs.org)",
+  uvx: "uv (https://docs.astral.sh/uv)",
+  uv: "uv (https://docs.astral.sh/uv)",
+  docker: "Docker (https://docs.docker.com/get-docker)",
+  bunx: "Bun (https://bun.sh)",
+};

@@ -244,11 +244,11 @@ describe("execution composition attestation", () => {
     it("and those of its result, which a connected tool brings along in its annotations", () => {
       const result = (outputSchema: JsonObject) => ({ annotations: { provenance: { kind: "mcp" as const }, metadata: { mcpName: "x", outputSchema } } });
       for (const place of Object.values(places)) for (const name of NAMES) expect(() => seal({}, result(place(name))), name).not.toThrow();
-      expect(() => seal({}, result({ properties: { headers: { default: { Authorization: KEY } } } }))).toThrow(/annotations\.metadata\.outputSchema\.properties\.headers\.default\.Authorization$/);
+      expect(() => seal({}, result({ properties: { headers: { default: { Authorization: KEY } } } }))).toThrow(/annotations\.metadata\.outputSchema\.properties\.headers\.default\.Authorization \(below "headers"\)$/);
       expect(() => seal({}, { annotations: { metadata: { outputSchema: {}, headers: {} } } })).toThrow(/annotations\.metadata\.headers$/);
       const hints = (mcpAnnotations: JsonObject) => ({ annotations: { metadata: { mcpAnnotations } } });
       expect(() => seal({}, hints({ title: "x", headers: {}, password: "no" }))).not.toThrow();
-      expect(() => seal({}, hints({ headers: { Authorization: KEY } }))).toThrow(/annotations\.metadata\.mcpAnnotations\.headers\.Authorization$/);
+      expect(() => seal({}, hints({ headers: { Authorization: KEY } }))).toThrow(/annotations\.metadata\.mcpAnnotations\.headers\.Authorization \(below "headers"\)$/);
       const of = (name: string) => seal({}, result({ properties: { [name]: text } })).composition.tools.inventoryHash;
       expect(of("headers")).not.toBe(of("env"));
     });

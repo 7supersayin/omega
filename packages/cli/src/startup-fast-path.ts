@@ -10,7 +10,7 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { redactPreview } from "./connect/redacted-secret.js";
+import { LAST4_DISPLAY_MIN_LENGTH, redactPreview } from "./connect/redacted-secret.js";
 import { ownField, regExpTest } from "./own-fields.js"; import { jsonReadErrorText } from "./json-read-error.js";
 
 export interface FastPathIo {
@@ -156,14 +156,6 @@ export function isFastAuthStatusInvocation(args: readonly string[]): boolean {
   if (args[0] !== "auth" || args[1]?.toLowerCase() !== "status") return false;
   if (args.length === 2) return true;
   return args.length === 3 && args[2] === "--json";
-}
-
-/** Mask any secret value down to a safe short preview (`sk-a…z9`) without ever returning the raw secret. */
-export function maskSecretPreview(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return "****";
-  if (trimmed.length <= 8) return "****";
-  return `${trimmed.slice(0, 4)}…${trimmed.slice(-2)}`;
 }
 
 /** Mask credential-shaped spans from fast-path stderr output. */
@@ -378,7 +370,7 @@ function credentialFromConnect(vendor: string, raw: unknown): FastCredentialCand
     authMode,
     credentialSource: source,
     source: "store",
-    preview: secretVal.length > 0 ? redactPreview(rawKey, `${vendor}-${authMode}`) : maskSecretPreview(rawKey),
+    preview: redactPreview(rawKey, `${vendor}-${authMode}`),
     ...(expiresAt !== undefined ? { expiresAt } : {})
   };
 }
@@ -413,13 +405,14 @@ function credentialFromProviderAccount(
     : "";
   if (raw.length === 0) return undefined;
   const authMode = kind === "oauth" ? "oauth" : "apiKey";
+  // A hint that an older rule saved, for a short key too, is left aside.
+  const hint = ownField(account, "hint");
+  const isLastFour = typeof hint === "string" && hint.length === 4 && raw.length >= LAST4_DISPLAY_MIN_LENGTH && raw.endsWith(hint);
   return {
     authMode,
     credentialSource: "providers-v2",
     source: "store",
-    ...(typeof account["hint"] === "string" && account["hint"].trim().length > 0
-      ? { preview: account["hint"].trim() }
-      : { preview: maskSecretPreview(raw) })
+    preview: isLastFour ? hint : redactPreview(raw, `${vendor}-${authMode}`)
   };
 }
 
@@ -436,7 +429,7 @@ function credentialFromKeyring(vendor: string, raw: unknown): FastCredentialCand
     authMode,
     credentialSource: "auth-keyring",
     source: "store",
-    preview: maskSecretPreview(rawToken)
+    preview: redactPreview(rawToken, `${vendor}-${authMode}`)
   };
 }
 

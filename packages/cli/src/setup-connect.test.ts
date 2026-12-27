@@ -226,6 +226,24 @@ describe("a service with its own address in omega setup", () => {
     );
   });
 
+  it("words are no key: they are not taken, whosever key is asked for", async () => {
+    const words = "q1 hello there";
+    const NONE = "A key has no spaces, and this has one. Paste only the key.";
+    for (const [before, back] of [
+      [[PASTE], 2],
+      [[OWN, "https://a.example.com"], 3],
+      [["Future AGI gateway", "Paste its key"], 3],
+    ] as const) {
+      const { shown } = await ask([
+        ...before,
+        words,
+        ...Array.from({ length: back }, (): typeof BACK => BACK),
+      ]);
+      expect(shown.join("\n"), before[0]).toContain(NONE);
+      expect(shown.join("\n"), before[0]).not.toContain(words);
+    }
+  });
+
   it("never shows a key that is pasted where the address belongs", async () => {
     const { shown } = await ask([OWN, "sk-ant-api03-made-up", BACK, BACK]);
     expect(shown[1]).toContain("(hidden)");

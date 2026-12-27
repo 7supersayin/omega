@@ -420,11 +420,13 @@ const MARK = "[redacted]";
 
 /** A text with its secrets marked alike: a saved chat and a record of a past turn each have marks of their own. */
 function markedAlike(text: string): string {
-  return regExpReplace(
+  const marked = regExpReplace(
     redactSensitiveText(redactSecretsInText(regExpReplace(text, SHORT_KEYS, MARK))),
     /\[redacted[^\]]{0,80}\]/giu,
     MARK,
-  ).trim();
+  );
+  // The short form of a key takes a word along that stands straight before it.
+  return regExpReplace(marked, /(?<![\w.-])[\w.-]{1,60}(?=\[redacted\])/gu, "").trim();
 }
 
 /** How much of a marked text is not a mark: any two secrets look the same there. */

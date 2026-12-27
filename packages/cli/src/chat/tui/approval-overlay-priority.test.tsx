@@ -116,8 +116,9 @@ async function submitSlashLine(stdin: { write: (s: string) => void }, lastFrame:
   if (/(?:· esc(?: dismiss)?|Esc back)\s*$/mu.test(lastFrame() ?? "")) {
     stdin.write(ESC); // dismiss the slash menu
   }
-  await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(/run command/i));
-  await new Promise((resolve) => setTimeout(resolve, COMPOSER_ALT_ENTER_MS + 10));
+  await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(/(?:· esc(?: dismiss)?|Esc back)\s*$/mu));
+  // An Enter right behind Esc is Alt+Enter, a new line in the box.
+  await new Promise((resolve) => setTimeout(resolve, 3 * COMPOSER_ALT_ENTER_MS));
   stdin.write("\r");
 }
 

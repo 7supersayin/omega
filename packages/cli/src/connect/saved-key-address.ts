@@ -29,7 +29,7 @@ export function variableThatMovesIt(
     case "openrouter":
       return moved("OPENROUTER_BASE_URL", "openrouter.ai");
     case "ollama": {
-      const local = ["localhost", "127.0.0.1"].flatMap((host) => [host, `${host}:11434`]);
+      const local = ["localhost", "127.0.0.1", "0.0.0.0", "[::1]", "[::]"].flatMap((host) => [host, `${host}:11434`]);
       return moved("OLLAMA_HOST", ...local, ...local.map((host) => `http://${host}`));
     }
     case "azure": {

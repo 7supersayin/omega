@@ -3,6 +3,7 @@ import { FILE_READ_HARD_CHAR_CAP, windowFileContent } from "./file-read-window.j
 import { filterPathsByGlob, normalizeSearchGlob, ripgrepFileListArgs } from "./file-glob.js";
 import { buildGrepArgs } from "./file-grep-args.js";
 import { withFileMutationLock, inFlightFileMutationCount } from "./file-mutation-queue.js";
+import { redactSecretsInText } from "./secret-redaction.js";
 
 const bigFile = Array.from({ length: 60_000 }, (_, index) => `line ${index + 1} of the file`).join("\n");
 
@@ -132,6 +133,42 @@ describe("grep arguments", () => {
   it("selects file-name and count modes", () => {
     expect(buildGrepArgs({ pattern: "x", path: ".", mode: "files" }).ripgrep).toContain("--files-with-matches");
     expect(buildGrepArgs({ pattern: "x", path: ".", mode: "count" }).ripgrep).toContain("--count-matches");
+  });
+});
+
+describe("windowFileContent: a long line with keys in it", () => {
+  const key = (at: number): string => `npm_${`${at}aB3dE5gH7jK9mN2pQ4rS6tU8vW1xY3zA5bC7d`.slice(0, 36)}`;
+  const keys = Array.from({ length: 14 }, (_, at) => key(at));
+  const line = JSON.stringify(keys.map((token, at) => ({ at, token })));
+
+  it("ends no window within a key, whatever its size, and the windows together are the line", () => {
+    for (let maxChars = 100; maxChars <= 180; maxChars += 1) {
+      let whole = "";
+      for (let charOffset: number | undefined = 0; charOffset !== undefined; ) {
+        const window = windowFileContent(line, { maxChars, charOffset });
+        expect(window.text.length).toBeLessThanOrEqual(maxChars);
+        const shown = redactSecretsInText(window.text);
+        for (const part of shown.match(/[A-Za-z0-9]{6,}/gu) ?? [])
+          expect(keys.some((one) => one.includes(part)), shown).toBe(false);
+        whole += window.text;
+        charOffset = window.nextCharOffset;
+      }
+      expect(whole).toBe(line);
+    }
+  });
+
+  it("says in the command for the rest where the window has ended", () => {
+    const window = windowFileContent(line, { maxChars: 110, path: "tokens.json" });
+    expect(window.text.length).toBeLessThan(110);
+    expect(window.notice).toContain(`cut -c${window.text.length + 1}-${line.length}`);
+  });
+
+  it("a line without a key fills its window", () => {
+    for (const text of ["x".repeat(9_000), "some words of a long line ".repeat(400)])
+      expect(windowFileContent(text, { maxChars: 1_000, charOffset: 0 })).toMatchObject({
+        text: text.slice(0, 1_000),
+        nextCharOffset: 1_000,
+      });
   });
 });
 

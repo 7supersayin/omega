@@ -158,10 +158,12 @@ async function submitCommand(view: { stdin: { write: (text: string) => void }; l
   const { COMPOSER_ALT_ENTER_MS } = await import("./terminal-input.js");
   view.stdin.write(command);
   await vi.waitFor(() => expect((view.lastFrame() ?? "").includes(command), "case command draft visible").toBe(true));
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  // The menu paints a frame after the text, and an Enter right behind its Esc is Alt+Enter, a new line in the box.
+  const isMenuOpen = (): boolean => /(?:· esc(?: dismiss)?|Esc back)\s*$/mu.test(view.lastFrame() ?? "");
+  await vi.waitFor(() => expect(isMenuOpen(), "case command menu open").toBe(true));
   view.stdin.write(String.fromCharCode(27));
-  await vi.waitFor(() => expect(!/run command/i.test(view.lastFrame() ?? ""), "case command menu dismissed").toBe(true));
-  await new Promise((resolve) => setTimeout(resolve, COMPOSER_ALT_ENTER_MS + 10));
+  await vi.waitFor(() => expect(isMenuOpen(), "case command menu dismissed").toBe(false));
+  await new Promise((resolve) => setTimeout(resolve, 3 * COMPOSER_ALT_ENTER_MS));
   view.stdin.write("\r");
 }
 for (const kind of ["reconnect", "probe"] as const) {

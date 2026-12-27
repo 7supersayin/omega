@@ -9,7 +9,7 @@ export const OLLAMA_DEFAULT_BASE_URL = "http://localhost:11434";
 
 /**
  * Reads `OLLAMA_HOST` the way Ollama's own client does: the scheme defaults to http and the port to 11434
- * (https defaults to 443), and `0.0.0.0`, which is how the server is told to listen, means this machine.
+ * (https defaults to 443), and `0.0.0.0` or `[::]`, which is how the server is told to listen, means this machine.
  * `0.0.0.0`, `localhost`, `host:port` and full URLs all work; a path is kept.
  */
 export function ollamaHostUrl(host: string): string {
@@ -22,6 +22,7 @@ export function ollamaHostUrl(host: string): string {
   }
   const explicitPort = /^(?:https?:\/\/)?(?:\[[^\]]*\]|[^/:]*):\d+/i.test(host);
   if (url.hostname === "0.0.0.0") url.hostname = "127.0.0.1";
+  if (url.hostname === "[::]") url.hostname = "[::1]";
   if (!explicitPort && !(hasScheme && url.protocol === "https:")) url.port = "11434";
   return url.toString().replace(/\/+$/, "");
 }

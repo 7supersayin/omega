@@ -22,7 +22,7 @@ import { defaultTuiTheme } from "./theme.js";
 import { wordsNotForThePerson } from "./plain-screen-words.test-helper.js";
 import { formatTodoLine, todoModelFromSocietyTree } from "./todo-feed.js";
 import { buildTranscriptEntries, pagerLines } from "./transcript-source.js";
-import { salientToolCallDetail } from "./tool-format.js";
+import { salientToolCallDetail } from "./tool-call-detail.js";
 import { previewToolResult } from "./tool-output-preview.js";
 import { deriveToolResultState } from "./tool-result-status.js";
 import { summarizeToolResult } from "./tool-result-summary.js";

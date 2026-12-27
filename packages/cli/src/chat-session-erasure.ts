@@ -118,6 +118,22 @@ export function chatSessionOwner(record: DurableRunRecord): { readonly sessionId
   return { sessionId: metadataString(record.metadata, CHAT_SESSION_METADATA_KEY) ?? "", userId: nonEmpty(metadataString(record.metadata, CHAT_SESSION_USER_METADATA_KEY)), since: record.createdAt };
 }
 
+/** The saved chats with these names, each with its one project. Of a chat of another user nothing is said. */
+export async function projectsOfChats(
+  storePath: string,
+  names: readonly string[],
+  userId: string | undefined,
+): Promise<(ReturnType<typeof chatSessionOwner> & { readonly projectId: string })[]> {
+  const selection = { sessionIds: names, ...(userId === undefined ? {} : { ownerId: userId }) };
+  return (await listChatSessionRecords(storePath)).flatMap((record) => {
+    const saved = chatSessionOwner(record);
+    const [projectId, ...others] = projectIds(record);
+    return projectId !== undefined && others.length === 0 && names.includes(saved.sessionId) && chatSessionEraseSelects(record, selection)
+      ? [{ ...saved, projectId }]
+      : [];
+  });
+}
+
 export function chatSessionMatch(record: DurableRunRecord): ChatSessionMatch {
   return { sessionId: metadataString(record.metadata, CHAT_SESSION_METADATA_KEY) ?? "", recordId: record.id, turns: countTurns(restoreTranscript(record)) };
 }

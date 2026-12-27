@@ -143,10 +143,12 @@ export interface SignInAgain {
   readonly account: boolean;
   readonly sessionId: string;
   readonly kept: KeptMessages;
+  /** The key, when it stood in a message: then nobody is asked for it. */
+  readonly key?: string;
 }
 
-/** The messages of a {@link LineAccessQuestion}, for the chat that goes on after the sign-in. */
-export type KeptMessages = Pick<LineAccessQuestion, "refused" | "waiting">;
+/** The messages of a {@link LineAccessQuestion}, for the chat that goes on after the sign-in. `back`: it stands on the input line then. */
+export type KeptMessages = Pick<LineAccessQuestion, "refused" | "waiting"> & { readonly back?: string };
 
 /** What is saved after a sign-in, and how to go on when Omega ends before the chat stands again. */
 export function savedAfterSignIn(
@@ -185,13 +187,15 @@ export async function signInAgain(
   readonly kept: KeptMessages;
   readonly stands: () => void;
 }> {
-  const { vendor, account, sessionId, kept } = signIn;
+  const { vendor, account, sessionId, kept, key } = signIn;
   const { loginCommand } = await import("../auth-command.js");
   // Ctrl+C while the browser is open ends the sign-in, not the chat: the question comes back. A second one ends Omega.
   const stopped = new AbortController();
   const stop = (): void => stopped.abort();
   process.once("SIGINT", stop);
-  const exitCode = await loginCommand([vendor, account ? "--oauth" : "--api-key"], {
+  const how = account ? "--oauth" : key === undefined ? "--api-key" : "--key-stdin";
+  const exitCode = await loginCommand([vendor, how], {
+    ...(key === undefined ? {} : { readStdin: async () => key }),
     stdout: process.stdout,
     stderr: process.stderr,
     isTty: true,

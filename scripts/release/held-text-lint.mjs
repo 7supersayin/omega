@@ -26,6 +26,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { isOwnedHost, loadDistribution } from "./coordinates.mjs";
+import { START_PACK, startPackProblems } from "../../packages/cli/scripts/start-pack.mjs";
 import { GUIDANCE_KEYS, collectComments, commentRanges, isSourceFile, loadTypeScript, parse } from "./rewrite-specifiers.mjs";
 
 /** The one sentence about held names a published file may carry: stagedReadme's warning, once per README. */
@@ -299,6 +300,10 @@ export async function lintStagedText(stageDir, { workspace, scope = "@futureagi"
   const commands = manifest.bin && typeof manifest.bin === 'object' ? Object.keys(manifest.bin) : [];
   for (const file of await walk(stageDir)) {
     if (isBrowserAsset(file)) continue;
+    if (file === START_PACK) {
+      problems.push(...(await startPackProblems(stageDir))); // its text is the one of chunks/, which is looked at there
+      continue;
+    }
     const bytes = await readFile(path.join(stageDir, file));
     if (bytes.includes(0)) continue;
     for (const finding of lintText(file, bytes.toString("utf8"), { scope, commands, distribution })) {

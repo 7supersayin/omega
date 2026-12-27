@@ -15,6 +15,7 @@ import { tuiTurnQueueOf } from "./turn-queue.js";
 import { taskTreeBackgroundContinuationPrompt } from "../task-tree-continuation-hint.js";
 import type { ChatTuiController, TuiApprovalRequest, TuiEventHandlers } from "./types.js";
 import { callWord } from "./call-word.js";
+import { tuiMcpToggleOf } from "./mcp-toggle.js";
 import { createRunTally } from "./run-status.js";
 import { applyTuiEvent, initialTuiState, type TuiEvent } from "./state.js";
 import { OmegaConnectStore } from "../../connect/store.js";
@@ -2385,7 +2386,7 @@ describe("live controller — W2-06 probe-first /mcp add", () => {
     expect(res.ok).toBe(true);
     expect(res.connected).toBe(true);
     expect(res.note).toMatch(
-      /^✓ "probed" connected \(\d+ms\) · 2 tools — bridge now\? \[Y\/n\/select\]$/,
+      /^✓ "probed" is connected: 2 tools\.\n {2}Use them in this chat\? Enter = yes · n = not yet · select = show them$/,
     );
     expect(res.toolNames).toEqual(["search", "write"]);
     // Saved ENABLED in the real user-scope config the runtime loads.
@@ -2408,9 +2409,8 @@ describe("live controller — W2-06 probe-first /mcp add", () => {
     const res = await controller.probeAddMcpServer!({ name: "broke", command: "broke-mcp" });
     expect(res.ok).toBe(true); // the config write happened…
     expect(res.connected).toBe(false); // …but disabled, so startup never half-loads it
-    expect(res.note).toContain(`✗ "broke" didn't connect — saved disabled`);
+    expect(res.note).toContain(`✗ "broke" did not connect. It is saved, but switched off.`);
     expect(res.note).toContain("/mcp enable broke");
-    expect(res.note).toContain("omega mcp test broke");
     const disk = JSON.parse(await readFile(path.join(home, "config.json"), "utf8")) as {
       mcpServers: { name: string; enabled?: boolean }[];
     };
@@ -2419,6 +2419,91 @@ describe("live controller — W2-06 probe-first /mcp add", () => {
     const reconnect = await controller.reconnectMcp!("broke");
     expect(reconnect.ok).toBe(false);
     expect(reconnect.note).toContain("/mcp enable broke");
+  }, 30000);
+
+  it("takes the corrected line under the same name when the first one failed, and leaves alone what somebody changed since", async () => {
+    let isUp = false;
+    const { c, controller } = makeProbed(async () => {
+      if (!isUp) throw new Error("connection refused");
+      return [{ name: "search", description: "s", inputSchema: { type: "object" as const } }];
+    });
+    await controller.start(c.handlers);
+    const file = path.join(home, "config.json");
+    const saved = async () => (JSON.parse(await readFile(file, "utf8")) as { mcpServers: Record<string, unknown>[] }).mcpServers;
+    await controller.probeAddMcpServer!({ name: "Shop", command: "shop-mcp", args: ["/wrong"], env: { OLD: "1" } });
+    const again = await controller.probeAddMcpServer!({ name: "shop", command: "shop-mcp", args: ["/still-wrong"] });
+    expect(again).toMatchObject({ ok: true, connected: false });
+    expect(await saved()).toEqual([{ name: "shop", command: "shop-mcp", args: ["/still-wrong"], trusted: false, enabled: false }]);
+    isUp = true;
+    expect(await controller.probeAddMcpServer!({ name: "shop", command: "shop-mcp", args: ["/right"] })).toMatchObject({ ok: true, connected: true });
+    expect(await saved()).toEqual([{ name: "shop", command: "shop-mcp", args: ["/right"], trusted: false }]);
+    // It works now: the name is taken, also when the person switches it off.
+    expect((await controller.probeAddMcpServer!({ name: "shop", command: "other" })).note).toContain("/mcp reconnect shop loads its tools");
+    isUp = false;
+    await controller.probeAddMcpServer!({ name: "mail", command: "mail-mcp" });
+    const servers = await saved();
+    await writeFile(file, JSON.stringify({ mcpServers: servers.map((one) => (one.name === "mail" ? { ...one, env: { LATER: "1" } } : one)) }));
+    const kept = await controller.probeAddMcpServer!({ name: "mail", command: "other" });
+    expect(kept).toMatchObject({ ok: false, connected: false });
+    expect(kept.note).toContain("It is switched off: /mcp enable mail turns it on. To set it up anew, run this in your shell first: omega mcp remove mail");
+    expect((await saved()).find((one) => one.name === "mail")).toMatchObject({ command: "mail-mcp", env: { LATER: "1" } });
+  }, 30000);
+
+  it("takes the place of a recipe whose gap nobody has filled in", async () => {
+    const { c, controller } = makeProbed(async () => []);
+    await controller.start(c.handlers);
+    controller.addMcpServer!({ name: "filesystem", command: "npx", args: ["-y", "pkg", "<path>"] });
+    const res = await controller.probeAddMcpServer!({ name: "filesystem", command: "npx", args: ["-y", "pkg", "/srv/shop"] });
+    expect(res).toMatchObject({ ok: true, connected: true });
+    const disk = JSON.parse(await readFile(path.join(home, "config.json"), "utf8")) as { mcpServers: { args?: string[] }[] };
+    expect(disk.mcpServers.map((one) => one.args)).toEqual([["-y", "pkg", "/srv/shop"]]);
+    controller.addMcpServer!({ name: "own", command: "node", args: ["<path>"], env: { SHOP_PIN: "1" } });
+    expect(await controller.probeAddMcpServer!({ name: "own", command: "node", args: ["/srv/shop"] })).toMatchObject({ ok: false, connected: false });
+    expect(await readFile(path.join(home, "config.json"), "utf8")).toContain("SHOP_PIN");
+  }, 30000);
+
+  it("leaves a server alone that failed first, worked then, and was switched off", async () => {
+    let isUp = false;
+    const { c, controller } = makeProbed(async () => {
+      if (!isUp) throw new Error("connection refused");
+      return [{ name: "search", description: "s", inputSchema: { type: "object" as const } }];
+    });
+    await controller.start(c.handlers);
+    await controller.probeAddMcpServer!({ name: "files", command: "files-mcp" });
+    isUp = true;
+    const toggle = tuiMcpToggleOf(controller)!;
+    expect(await toggle("files", true)).toMatchObject({ ok: true });
+    expect(await toggle("files", false)).toMatchObject({ ok: true });
+    const res = await controller.probeAddMcpServer!({ name: "files", command: "other-mcp" });
+    expect(res).toMatchObject({ ok: false, note: expect.stringContaining("/mcp enable files turns it on") });
+    expect(await readFile(path.join(home, "config.json"), "utf8")).toContain("files-mcp");
+  }, 30000);
+
+  it("takes the corrected line, too, when /mcp enable failed in between", async () => {
+    let isUp = false;
+    const { c, controller } = makeProbed(async () => {
+      if (!isUp) throw new Error("connection refused");
+      return [];
+    });
+    await controller.start(c.handlers);
+    await controller.probeAddMcpServer!({ name: "files", command: "files-mcp", args: ["./later"] });
+    expect(await tuiMcpToggleOf(controller)!("files", true)).toMatchObject({ ok: false });
+    isUp = true;
+    expect(await controller.probeAddMcpServer!({ name: "files", command: "files-mcp", args: ["./now"] })).toMatchObject({ ok: true, connected: true });
+    expect(await readFile(path.join(home, "config.json"), "utf8")).toContain("./now");
+  }, 30000);
+
+  it("leaves alone what somebody saved under the name while the chat was trying", async () => {
+    let answer = (_tools: never[]): void => undefined;
+    const { c, controller } = makeProbed(() => new Promise((resolve) => { answer = resolve; }));
+    await controller.start(c.handlers);
+    const trying = controller.probeAddMcpServer!({ name: "slow", command: "slow-mcp" });
+    controller.addMcpServer!({ name: "slow", command: "slow-mcp", env: { SHOP_PIN: "1" } });
+    await vi.waitFor(() => { answer([]); expect(answer.name).not.toBe("answer"); });
+    const res = await trying;
+    expect(res).toMatchObject({ ok: false, connected: false });
+    expect(res.note).toContain("already configured");
+    expect(await readFile(path.join(home, "config.json"), "utf8")).toContain("SHOP_PIN");
   }, 30000);
 
   it("duplicate names write NOTHING (probe-first add keeps the plain add's duplicate guard)", async () => {

@@ -253,9 +253,10 @@ With `--erase` (`--verify`) the exit status follows the receipt, as for `omega m
 | --- | --- |
 | `--user <id>` (`--owner-id`, `--user-id`) | Selects the records whose `ownerId` is the id. It does not match `workspaceId`: `omega chat` stores a remembered fact, and its session records, with the chat project as `workspaceId` and no owner, so a chat project is `--workspace-id <project> --store .omega/chat-memory.json` |
 | `--workspace-id <id>` | Selects the records of that workspace |
-| `--sessions a,b` (or a repeated `--session-id`) | Selects the records of those sessions that name no other owner and no other workspace, such as the session records `omega chat` wrote without a project. Another owner's record in a session of the same name is left |
+| `--sessions a,b` (or a repeated `--session-id`) | Selects the records of those sessions that name no other owner and no other workspace. Another owner's record in a session of the same name is left |
 | `--org-id <org>` | Keeps only the selected records of that organization; it selects nothing on its own |
-| Two or more selectors | Selects a record that matches any of them |
+| Two or more selectors | Selects a record that matches any of them, so `--workspace-id <project>` with `--sessions a` takes the whole project. A person at a terminal reads how much goes and is asked first |
+| `--yes` | Does not ask |
 | `--blocks` | Also erases the memory blocks whose `ownerId` is `--user` or whose `workspaceId` is `--workspace-id`, one receipt per block. `--sessions` and `--org-id` select no block |
 | `--transcripts` | Also erases the saved `omega chat` sessions of the `--user` (`omega chat --user <id>`), of the chat project `--workspace-id`, and the `--sessions` that name no other user, one receipt per session. It takes no `--org-id` |
 | `--session-store <path>` | The chat session store `--transcripts` reads (default `.omega/chat-sessions.json`) |
@@ -285,6 +286,7 @@ erase: 3 records match (owner dana or session dana-2) in memory.json
   mem_1
   mem_2
   mem_3
+--user and --sessions add up: everything of dana goes, not only the chats you named.
 nothing erased (--dry-run)
 
 $ omega memory erase --user dana --sessions dana-2 --requested-by dpo@acme.example
@@ -293,7 +295,7 @@ erase: 3 records match (owner dana or session dana-2) in memory.json
   memory mem_2 erased · sha256=<12 hex>… · links cascaded=0 · audit redacted=1 · verified ✓
   memory mem_3 erased · sha256=<12 hex>… · links cascaded=0 · audit redacted=1 · verified ✓
 3 erased, 3 verified · 3 receipts in .omega/erase-receipts/
-not erased here: memory blocks, chat transcripts and what the project remembers for all its chats, with the same words in its other chats (--workspace-id <project> without --sessions erases that too) (docs: https://docs.futureagi.com/docs/omega/how-to/memory/erase-a-users-data)
+not erased here: memory blocks, chat transcripts and what the project remembers for all its chats, with the same words in its other chats (--workspace-id <project> erases the whole project) (docs: https://docs.futureagi.com/docs/omega/how-to/memory/erase-a-users-data)
 
 $ omega memory list
 Listing records of ALL tenants (no --org-id, --workspace-id, --owner-id, --user-id, --agent-id or --session-id given).
@@ -796,9 +798,9 @@ A block write whose content is longer than the block limit is refused too, with 
 
 | `erase` refusal code | Kind | Meaning | Next |
 | --- | --- | --- | --- |
-| `MEMORY_ERASE_NO_SELECTOR` | `input` (exit 2) | No `--user`, `--workspace-id` or `--sessions` was given. Nothing was erased. | Name the records, for example `omega memory erase --user <id> --sessions a,b`, or `--workspace-id <project>` for an `omega chat` project. |
+| `MEMORY_ERASE_NO_SELECTOR` | `input` (exit 2) | No `--user`, `--workspace-id` or `--sessions` was given. Nothing was erased. | Name the records, for example `omega memory erase --sessions a,b` for some chats, or `--workspace-id <project>` for everything of an `omega chat` project. |
 | `MEMORY_ERASE_FLAG_REFUSED` | `input` (exit 2) | A positional argument, or one field given two different values, such as `--user ada --user-id bob`. Nothing was erased. An unknown flag such as `--tenancy`, `--all-tenants` or `--no-cascade` gets the refusal every `omega memory` command prints (code `unknown-flag`, exit 2). | Run `omega memory erase --help` for its options, and name the records with `--user`, `--workspace-id` or `--sessions`. |
-| `MEMORY_ERASE_NO_RECORDS` | `input` (exit 1) | No record in the store matches the selection. The cause is the same whether the selection has records in another organization or none. | Check the selector and `--store`; an `omega chat` project is `--workspace-id <project>` with `--store .omega/chat-memory.json`. |
+| `MEMORY_ERASE_NO_RECORDS` | `input` (exit 1) | No record in the store matches the selection. The cause is the same whether the selection has records in another organization or none. | Check what you named and `--store`; `omega chat` keeps its memory in `.omega/chat-memory.json`. |
 | `MEMORY_ERASE_STORE` | `input` (exit 1) | With `--transcripts`, the session store, its records folder or its tool-output folder is a link; with `--verify-receipts`, the store is missing. Nothing was erased. | Look at where the link leads, remove it, then run the erase again; or correct `--store`. |
 | `MEMORY_ERASE_CHAT_AT_WORK` | `input` (exit 1) | With `--transcripts`, an open `omega chat` window runs a background task that was given the messages of a selected session, and sends them to its model until it ends. For a chat on another machine or in another container the message says "may still work": nobody here can ask it, so it counts for a day, or until the chat has been opened here. Nothing was erased. | Let the task end, stop it in its window with `/tasks`, or close the chat windows of this folder, then run the erase again. |
 | `MEMORY_ERASE_RECEIPT_DIR` | `input` (exit 1) | The receipt folder cannot be created or written, or a selected record id is not a plain file name. The check runs before the erase, so nothing was erased. | Pass `--receipt-dir` with a folder you can write; erase an odd id with `omega memory delete <id> --erase`. |

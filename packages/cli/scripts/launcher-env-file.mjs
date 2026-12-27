@@ -181,6 +181,11 @@ const compileCache = { exports: {} };
 ((module) => {
 ${compileCache.code}
 })(compileCache);
+// The parts behind the first screen in one file, for Windows (src/start-pack.ts).
+const startPack = { exports: {} };
+if (process.platform === 'win32') ((module) => {
+${compileCache.startPack ?? 'module.exports = { useStartPack() {} };'}
+})(startPack);
 // An environment file does not choose where Omega keeps it, also not through the restart below.
 if (startEnv.OMEGA_HOME_AT_START !== undefined) {
   startEnv.OMEGA_HOME = startEnv.OMEGA_HOME_AT_START;
@@ -240,6 +245,7 @@ process.argv[1] = path.join(__dirname, 'omega.mjs');
 ${compileCache === undefined ? '' : `if ([undefined, 'chat', 'doctor'].includes(process.argv[2])) {
   compileCache.exports.useInstallCache(startEnv, __dirname);
 }
+if (process.platform === 'win32') startPack.exports.useStartPack(__dirname, ${JSON.stringify(compileCache.version)}, process.argv.slice(2), '${(compileCache.startPackBegins ?? []).join(' ')}'.split(' '));
 if (process.argv[2] === undefined || process.argv[2] === 'chat') {
   compileCache.exports.useCompileCache(startEnv, ${JSON.stringify(compileCache.version)}, process.argv.slice(2));
 } else {
@@ -414,10 +420,10 @@ async function npmCommandFiles(launcherPath, probeDir, env) {
   ];
 }
 
-/** src/compile-cache-folder.ts as CommonJS, for the launcher. */
-export async function compileCacheCode(esbuild) {
+/** src/compile-cache-folder.ts as CommonJS, for the launcher; another file of src/ by its name. */
+export async function compileCacheCode(esbuild, file = "compile-cache-folder.ts") {
   const { outputFiles } = await esbuild.build({
-    entryPoints: [fileURLToPath(new URL("../src/compile-cache-folder.ts", import.meta.url))],
+    entryPoints: [fileURLToPath(new URL(`../src/${file}`, import.meta.url))],
     bundle: true,
     platform: "node",
     format: "cjs",

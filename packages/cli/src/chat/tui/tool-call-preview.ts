@@ -3,7 +3,7 @@
  * One line for a tool call or its result on the screen, without the names the runtime keeps for itself.
  */
 import { governedShellCommandHint } from "../kill-tree.js";
-import { salientToolCallDetail } from "./tool-format.js";
+import { salientToolCallDetail } from "./tool-call-detail.js";
 import { browserChallengeDetail, browserTimingDetail } from "./browser-challenge-card.js";
 import { CANDIDATE_RESOLUTION_SUBMISSION_TOOL_NAMES } from "../candidate-resolution-submission-tool.js";
 

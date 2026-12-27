@@ -171,27 +171,36 @@ describe("what the person answered in a chat holds in a script too", () => {
     expect(run.lines[0]).not.toContain("It runs");
   });
 
-  it("where they chose to be asked before every step, a script goes on: the checks that are there run", {
-    timeout: 60_000,
-  }, async () => {
-    const answered = (): void => {
-      letYesCoverWhatCameLater(false);
-      const review = reviewFolder({ workspaceRoot, env });
-      expect(review.missing).toHaveLength(1);
-      refuseFolder({ workspaceRoot, env, review, save: true });
-    };
-    writeFileSync(file("check.cjs"), `${touches("looked")}${touches("changed")}`);
-    answered();
-    const changed = await script("--dangerously-allow-all-tools");
-    expect(changed.there).toEqual(["looked", "changed", "made.txt"]);
-    expect(changed.lines).toHaveLength(1);
-    for (const name of changed.there) rmSync(file(name));
-    rmSync(file(".omega/hooks.json"));
-    answered();
-    const gone = await script("--dangerously-allow-all-tools");
-    expect(gone.there).toEqual(["made.txt"]);
-    expect(gone.lines).toHaveLength(1);
-  });
+  it.each([
+    ["a script", [], ""],
+    ["a script that wants JSON", ["--json"], ""],
+    ["a script in CI", [], "1"],
+  ] as const)(
+    "where they chose to be asked before every step, %s goes on: the checks that are there run",
+    {
+      timeout: 60_000,
+    },
+    async (_, args, ci) => {
+      if (ci !== "") vi.stubEnv("CI", ci);
+      const answered = (): void => {
+        letYesCoverWhatCameLater(false);
+        const review = reviewFolder({ workspaceRoot, env });
+        expect(review.missing).toHaveLength(1);
+        refuseFolder({ workspaceRoot, env, review, save: true });
+      };
+      writeFileSync(file("check.cjs"), `${touches("looked")}${touches("changed")}`);
+      answered();
+      const changed = await script("--dangerously-allow-all-tools", ...args);
+      expect(changed.there).toEqual(["looked", "changed", "made.txt"]);
+      expect(changed.lines).toHaveLength(1);
+      for (const name of changed.there) rmSync(file(name));
+      rmSync(file(".omega/hooks.json"));
+      answered();
+      const gone = await script("--dangerously-allow-all-tools", ...args);
+      expect(gone.there).toEqual(["made.txt"]);
+      expect(gone.lines).toHaveLength(1);
+    },
+  );
 });
 
 it("a line that the full screen hands on to a chat of its own changes nothing for the person there", {

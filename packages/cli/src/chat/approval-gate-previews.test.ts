@@ -608,8 +608,8 @@ describe("a call of a browser tool, or of a tool that is not Omega's, is asked a
   it("a field that is called like a secret keeps a short text to itself, and shows a long one whole", async () => {
     const says = async (value: string) =>
       (await cardFor("browser_fill_form", { fields: [{ label: "token of thanks", type: "text", value }] }, ACTS)).yes?.shows;
-    expect(await says("abcdefghijkl")).toBe("token of thanks: not shown, it can be a secret (12 characters)");
-    expect(await says("x".repeat(100))).toBe("token of thanks: not shown, it can be a secret (100 characters)");
+    expect(await says("abcdefghijkl")).toBe("token of thanks is not shown, it can be a secret (12 characters)");
+    expect(await says("x".repeat(100))).toBe("token of thanks is not shown, it can be a secret (100 characters)");
     expect(await says("x".repeat(101))).toBe(`token of thanks: ${"x".repeat(101)}`);
   });
 
@@ -638,7 +638,7 @@ describe("a call of a browser tool, or of a tool that is not Omega's, is asked a
     const madeUp = ["k", "one", "two", "3"].join("-");
     const card = await cardFor("mcp__notion__create_page", { title: "Plan", api_key: madeUp, max_tokens: 100 }, NOTION);
     expect(card.yes?.title).toBe("use create_page of notion");
-    expect(card.yes?.shows).toBe(`title: Plan\napi_key: not shown, it can be a secret (${madeUp.length} characters)\nmax_tokens: 100`);
+    expect(card.yes?.shows).toBe(`title: Plan\napi_key is not shown, it can be a secret (${madeUp.length} characters)\nmax_tokens: 100`);
     expect(JSON.stringify(card.yes)).not.toContain(madeUp);
   });
 

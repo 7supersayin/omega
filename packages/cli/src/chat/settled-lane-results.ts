@@ -152,7 +152,7 @@ export const TYPED_STAYS_HERE = "Omega does not see this output: it can hold pas
  * half a key is no key any more.
  */
 const maskedForModel = (text: string): string =>
-  redactSensitiveText(redactSecretSpans(sanitizeExternalTerminalText(text))).trim();
+  redactSensitiveText(redactSecretSpans(withoutPasted(sanitizeExternalTerminalText(text), "[redacted]"))).trim();
 
 function withoutMiddle(text: string, { start, end }: { readonly start: number; readonly end: number }): string {
   const left = text.length - start - end;
@@ -198,5 +198,6 @@ function shortened(text: string, limit: number, id: string): string {
     : `${text.slice(0, limit)}\n… shortened: task ${id} holds all ${text.length} characters.`;
 }
 import type { HelperWork } from "./words-of-chats.js";
+import { withoutPasted } from "./hidden-keys.js";
 import { redactSensitiveText } from "./local-diagnostics.js";
 import { redactSecretSpans } from "./tool-secret-notice.js";

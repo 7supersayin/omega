@@ -176,7 +176,7 @@ function firstChoice({ vendor, why }: EndedAccess, sent: Sent | undefined): read
     return [{ kind: "sign-in", label, account: true }];
   }
   if (sent.source === "store")
-    return [{ kind: "sign-in", label: `Enter another ${makerName(vendor)} key`, account: false }];
+    return [{ kind: "sign-in", label: `Enter another ${makerName(vendor)} key`, account: false, ...(why === "refused" ? { isNext: true as const } : {}) }];
   return vendor === "anthropic" || isOpenAi(vendor)
     ? [{ kind: "sign-in", label: `Sign in to ${account}`, account: true }]
     : [];
@@ -332,7 +332,7 @@ export type AccessChoice =
       readonly byItself?: true;
     }
   /** `account`: its sign-in; else a key is typed. */
-  | { readonly kind: "sign-in"; readonly label: string; readonly account: boolean }
+  | { readonly kind: "sign-in"; readonly label: string; readonly account: boolean; /** A key was refused: another one is the next thing. */ readonly isNext?: true }
   | {
       readonly kind: "go-on";
       readonly label: string;

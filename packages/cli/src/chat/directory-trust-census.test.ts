@@ -66,7 +66,7 @@ export const GATED_SITES: readonly GatedSite[] = [
 ];
 
 /** BASE rows whose call text was replaced, keyed `file:baseLine`, with what reads trust there in this tree. */
-export const REPLACED_SITES: Readonly<Record<string, string>> = {
+export const REPLACED_SITES: Readonly<Record<string, string>> = { "web-command.ts:413": "approvalRequired: askedFirstRequirement(the folder, webReducedTrustApprovalRequirement(the same gate, env)) keeps the predicate gate and adds what the person asked to be asked about",
   "chat/chat-forge-wiring.ts:78": "chatForgeDirectoryPosture returns directoryTrustAllowsRelaxations(input) ? \"trusted\" : \"reduced\"",
   "chat/tui/App.tsx:673": "the launch card marks no yes unless the folder brings only files to read: trustCardOpensOn({ card: \"launch\" }) reads no trust state",
   "chat-command.ts:925": "readProjectInstructions passes trustAllowsFileInstructions: instructionTrust = directoryTrustAllowsRelaxations(...); instructionTrustChanged() compares it on every input line, at each turn and in /instructions",

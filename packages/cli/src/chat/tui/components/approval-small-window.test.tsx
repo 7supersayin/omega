@@ -34,6 +34,16 @@ const lines = (frame: string): string[] =>
     .replace(/[║╔╗╚╝═]/gu, " ")
     .split("\n");
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * The card begins to count its own time two turns after it was drawn. The test holds that time still, so a jump before
+ * the card counts is lost, and then no key ever counts. These turns come behind the card's, however busy the machine is.
+ */
+const cardCounts = (): Promise<void> =>
+  new Promise((resolve) => setImmediate(() => setImmediate(() => setImmediate(resolve))));
+/** A busy machine draws what a key or the time has changed some turns later. */
+const drawn = async (): Promise<void> => {
+  for (let turn = 0; turn < 5; turn += 1) await pause(20);
+};
 const packed = (text: string): string => text.replace(/\s+/gu, "");
 
 /** The beginning of what each card asks about, and the words that only its choices have. */
@@ -80,6 +90,7 @@ async function open(
     vi.advanceTimersByTime(2_000);
     await pause(20);
   };
+  await cardCounts();
   await pause(20);
   return { view, onDecide, screen, press, rows: () => lines(view.lastFrame() ?? "") };
 }
@@ -132,10 +143,10 @@ it.each([
       for (const yes of [plain, { ...plain, no: `n${no.slice(1)}` }]) {
         const card = await open("web page", rows, columns, { ...request, yes } as TuiApprovalRequest);
         vi.advanceTimersByTime(2_000);
-        await pause(20);
+        await drawn();
         const before = card.rows();
         card.view.stdin.write("n");
-        await pause(20);
+        await drawn();
         stands.push([...before, ...card.rows()].map((row) => row.trimEnd()));
         if (isQuestion(card)) questions += 1;
         cleanup();

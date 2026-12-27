@@ -65,6 +65,8 @@ function screen() {
   };
 }
 
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 describe("another service with its own address", () => {
   it("never shows a key that is pasted behind an address that stands there already; the address stays", async () => {
     const { stdin, lastFrame, frames } = screen();
@@ -249,4 +251,38 @@ describe("a saved service that has no model yet", () => {
     await sees("That looks like a key, so it is not shown.");
     expect(lastFrame()).not.toContain("sk-proj-");
   });
+});
+
+it("words where the key of a service is asked for are neither sent nor saved, and never shown", async () => {
+  const { stdin, frames, sees, onConnected, saved } = screen();
+  stdin.write(place);
+  await sees(place);
+  stdin.write("\r");
+  await sees("It stays hidden".toLowerCase());
+  for (const sign of "q1 hello there") stdin.write(sign);
+  await sees("•");
+  stdin.write("\r");
+  await sees("A key has no spaces, so this was not saved.");
+  expect(saved()).toEqual([]);
+  expect(frames.join("\n")).not.toMatch(/hello|q1/u);
+  for (const piece of [KEY.slice(0, 7), "\n   ", KEY.slice(7)]) stdin.write(piece); // copied over two lines
+  await pause(50);
+  stdin.write("\r");
+  await vi.waitFor(() => expect(onConnected).toHaveBeenCalled());
+});
+
+it("the right key goes in after a wrong one that had a space behind it", async () => {
+  const { stdin, sees, onConnected } = screen();
+  stdin.write(place);
+  await sees(place);
+  stdin.write("\r");
+  await sees("tays hidden");
+  stdin.write("made-up-wrong ");
+  await sees("•");
+  stdin.write("\r");
+  await sees("did not accept this key");
+  stdin.write(KEY);
+  await sees("•");
+  stdin.write("\r");
+  await vi.waitFor(() => expect(onConnected).toHaveBeenCalled());
 });

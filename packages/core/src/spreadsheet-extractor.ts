@@ -345,6 +345,8 @@ function parseWorkbook(
   const sheets: WorkbookSheet[] = [];
   const names = new Set<string>();
   let rootSeen = false;
+  // What only newer versions know stands in `extLst`: Excel 2013 and later write a second `workbookPr` there, of a namespace of its own.
+  let extensionDepth = 0;
   let workbookPropertiesSeen = false;
   let dateSystem: "1900" | "1904" = "1900";
   scanXml(bytes, {
@@ -356,6 +358,8 @@ function parseWorkbook(
         rootSeen = true;
       }
       const local = localName(name);
+      if (local === "extLst") extensionDepth += 1;
+      if (extensionDepth > 0) return;
       if (local === "workbookPr") {
         if (workbookPropertiesSeen) {
           throw new Error("extract_spreadsheet: workbook contains duplicate workbook properties.");
@@ -398,6 +402,9 @@ function parseWorkbook(
             ? { reason: "its package content type is not a standard worksheet" }
             : {})
       });
+    },
+    end(name) {
+      if (localName(name) === "extLst") extensionDepth -= 1;
     }
   });
   if (!rootSeen) throw new Error("extract_spreadsheet: empty workbook XML.");
@@ -730,6 +737,7 @@ function parseWorksheet(
       }
     },
     end(name) {
+      if (!insideSheetData) return; // behind the cells `<xdr:row>` is the place of a button or of an embedded file
       const local = localName(name);
       if (cell !== undefined && local === "v") {
         cell.inValue = false;

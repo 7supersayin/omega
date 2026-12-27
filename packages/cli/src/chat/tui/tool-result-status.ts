@@ -140,3 +140,14 @@ export function deriveTuiToolState(tool: PresentedToolStatus): TuiToolState {
   }
   return textProvesNonzeroExit(tool.name, tool.output) ? "failed" : "ok";
 }
+
+/**
+ * The exit code on a command's card when it is not 0. Undefined for a card that has none, and for one that is not the command's own
+ * word: it ran out of time, it was ended, it could not write where it wanted to.
+ */
+export function exitCodeOnCard(tool: Omit<PresentedToolStatus, "state">): number | undefined {
+  if (!isShellTool(tool.name)) return undefined;
+  const [, code] = /^exit ([1-9]\d*)(?: · |$)/u.exec(tool.summary ?? "") ?? [];
+  if (code === undefined || / · (?:timed out|killed by \w+)$/u.test(tool.summary!)) return undefined;
+  return tool.raw?.includes('"scratchWriteRefused"') === true ? undefined : Number(code);
+}

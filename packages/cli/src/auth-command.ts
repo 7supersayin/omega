@@ -5,7 +5,7 @@ import { gatewayCompletionsBaseUrl, loadGatewayAuth, loadGatewayAuthStrict, reso
 import { logoutGatewaySession } from "./gateway-client.js";
 import { createInterface } from "node:readline";
 import { defaultOpenBrowser, openBrowserWithResult } from "./open-browser.js";
-import { RedactedSecret } from "./connect/redacted-secret.js";
+import { LAST4_DISPLAY_MIN_LENGTH, RedactedSecret } from "./connect/redacted-secret.js";
 import {
   OmegaConnectStore,
   canChatOn,
@@ -2780,7 +2780,8 @@ function authHelp(): string {
     "                                           --anthropic reads Claude Code's existing OAuth credential file (or macOS Keychain)",
     "                                           into ~/.omega/connect.json; the source is never modified",
     "                                           use the interactive Claude Code choice for `omega chat --backend claude-code`",
-    "  status  [--json]                         show configured backends without printing secrets",
+    "  status  [--json]                         show configured backends; stored credential previews show at most",
+    `                                           the final four characters (values shorter than ${LAST4_DISPLAY_MIN_LENGTH} show no tail)`,
     "  logout  [--<vendor> | <vendor>] [--yes]  remove a stored credential",
     "  logout  --claude-token [--yes]           remove only a stored Anthropic OAuth token; asks first (type y), or --yes",
     "  list | providers | switch | remove | refresh",
@@ -2958,6 +2959,11 @@ async function runInteractiveLoginPicker(
     }
     const providerId = await promptChoiceWithoutKeyEcho(io, prompt, "Provider id (press Enter to derive from host): ");
     const apiKey = (await prompt("Paste API key (input hidden, or press Enter for keyless local endpoint): ", { masked: true })).trim();
+    const noKey = spaceInKeyReason(pastedApiKey(apiKey));
+    if (noKey !== undefined) {
+      writeErr(io, `${noKey} Nothing stored.\n`);
+      return 1;
+    }
     const { providersRegistryCommand } = await import("./models-registry-command.js");
     const env = io.env ?? process.env;
     const providerStore = env["OMEGA_PROVIDERS_FILE"]?.trim()
@@ -3032,7 +3038,7 @@ function logoutProviderStore(store: OmegaConnectStore, env: NodeJS.ProcessEnv): 
   return fromEnv.file !== defaultFromEnv.file ? fromEnv : new OmegaProviderStore({ env, dir: store.dir });
 }
 import { detectReusableLoginEntries, reusableLoginDetectedNotice, reusableLoginLabel } from "./chat/reusable-login.js";
-import { incompleteApiKeyReason, keyUnlessStored, misplacedApiKey, pastedApiKey, pasteHint } from "./auth/pasted-api-key.js";
+import { incompleteApiKeyReason, keyUnlessStored, misplacedApiKey, pastedApiKey, pasteHint, spaceInKeyReason } from "./auth/pasted-api-key.js";
 import { LOCAL_SERVER_VENDORS, VENDOR_ARGUMENT_VALUE_FLAGS } from "./connect/vendor-argument.js";
 
 /** The key of `omega login openai sk-...`, unless the command signs in another way or the word could replace a stored credential by mistake. */

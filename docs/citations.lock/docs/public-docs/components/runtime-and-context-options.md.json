@@ -229,7 +229,7 @@
       "packages/core/src/runtime.ts:9595-9606": [{ "text": "toolCallId: outcome.message.toolCallId ?? outcome.toolResult.id,", "sha": "1b7ff518100e" }],
       "packages/core/src/runtime.ts:9609-9611": [{ "text": ");", "sha": "3ce2b15c4667" }],
       "packages/core/src/runtime.ts:9658-9661": [{ "text": "if (selected !== undefined) {", "sha": "325afe7b208e" }],
-      "packages/core/src/runtime.ts:9668-9979": [{ "text": "// ── Context-manager: per-turn review (DEFAULT-OFF) ──────────────────", "sha": "5ee8a49e05a6" }],
+      "packages/core/src/runtime.ts:9668-9979": [{ "text": "// ── Context-manager: per-turn review (DEFAULT-OFF) ──────────────────", "sha": "66ddfae36350" }],
       "packages/core/src/runtime.ts:9714-9722": [{ "text": "// model actually read, so it belongs in the budget. cmPromptOverheadTokens already", "sha": "5f84c8965dbf" }],
       "packages/core/src/runtime.ts:9750-9752": [{ "text": "reason: review.decision.reason,", "sha": "e238c1d4bd6b" }],
       "packages/core/src/runtime.ts:9771-9828": [{ "text": "// Reset run-level turn trackers so the fresh attempt starts clean.", "sha": "c9892dbf09a1" }],

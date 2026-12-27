@@ -1,6 +1,6 @@
 import type { ChatSlashRegistry } from "../chat-slash-registry.js";
 import { beginsWithFile, resolveActiveTurnInputLine, type ChatActiveTurnInputDecision, type ChatActiveTurnInputDisposition } from "./active-turn-input.js";
-import { commandPaletteRecords, renderUnknownSlashCommand } from "./command-palette.js";
+import { commandPaletteRecords, renderUnknownSlashCommand } from "./command-palette.js"; import { keysAsDots } from "./hidden-on-line.js";
 import type { ChatBufferedLineQueueController } from "./input-source.js";
 import { detectCorrection } from "./learning-workflow.js";
 import type { ChatSlashRuntimeContext } from "./slash-command-runtime.js";
@@ -691,6 +691,6 @@ function commandFailureMessage(error: unknown): string {
 }
 
 function previewQueueInput(input: string, max = 80): string {
-  const value = input.replace(/\s+/g, (space) => (space.includes("\n") ? " " : space));
+  const value = keysAsDots(input).replace(/\s+/g, (space) => (space.includes("\n") ? " " : space));
   return value.length <= max ? value : `${value.slice(0, Math.max(0, max - 3))}...`;
 }

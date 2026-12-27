@@ -239,3 +239,60 @@ export function isPlainUserinfo(scheme: string, userinfo: string): boolean {
   const password = userinfo.slice(colon + 1);
   return isVariable(password) || isPlaceholder(password);
 }
+
+const KEY_MARK = String.raw`\[redacted(?:-key|-jwt|:sha256:[0-9a-f]+|:secret\.[a-z-]+)?\]`;
+/** The names that the detector of named values reads (untrusted-tool-result-screen-base-floor-detectors.ts), and `passphrase`. */
+const SECRET_NAME = String.raw`[A-Za-z0-9_.-]{0,128}(?:secret|passw(?:or)?d|passwd|pwd|pass[_-]?phrase|(?:api|access|private|auth)[_-]?key|credential|tokens?(?![a-z])|_tokens?)[A-Za-z0-9_.-]{0,128}`;
+const SIGN = String.raw`${KEY_MARK}|\$(?!\()|[^\s"'\`\\,;()[\]{}<>|$&]`;
+/**
+ * A secret's name with `:` or `=`, or an option, and a value with a mark in it: in quotes, behind `: ` or `= `, or as a shell writes it,
+ * where `&` ends it. A value that begins with a secret's name itself, `Token token=[redacted]`, is left to that name.
+ */
+const MARKED_VALUE = new RegExp(
+  String.raw`(?<![A-Za-z0-9_.-])(${SECRET_NAME})((?:\\?["'])?[ \t]{0,16}[:=]\s{0,16}|[ \t]{1,16})(?=(?:\\?["'\`])?[^\s"'\`\\]{0,256}?\[redacted)(?!(?:\\?["'\`])?${SECRET_NAME}[:=])` +
+    String.raw`(?:(\\?["'\`])([^\s"'\`\\]+)|(?<=:\s{0,16}|=\s{1,16})((?:${SIGN}|&)+)|((?:${SIGN})+))`,
+  "gi",
+);
+const firstMark = new RegExp(KEY_MARK, "i");
+/** `credential_file`, `secretName`: the value says where the secret is. */
+const namesAPlace = regExpTester(/(?:name|id|path|file|ref|arn|url|limit)$/i);
+/** `$HOME/…`, `~/…`, `./…`, `/srv/…`: a place, and `${NAME:?say what to do}`. */
+const beginsAPlace = regExpTester(/^[$~./]/);
+const isSeparator = regExpTester(/[:=]/);
+/** What an AWS signature has behind the id of a key: a day, a region and a service. */
+const isSignatureScope = regExpTester(/^\/\d{8}\//);
+
+/**
+ * What is left of a value behind a secret's name when a rule took only a part of it: `API_KEY="[redacted]:more"`. A key that is known
+ * by its form ends where the form ends, and the value may go on. Has to run last: it takes signs only, so that whatever is hidden
+ * already stays hidden, and a name that it takes with a broken quote has no secret behind it any longer.
+ */
+export function maskAroundMarks(text: string): string {
+  if (regExpExec(firstMark, text) === null) return text;
+  return regExpReplace(
+    text,
+    MARKED_VALUE,
+    (
+      match,
+      name: string,
+      between: string,
+      quote = "",
+      quoted: string | undefined,
+      long: string | undefined,
+      short: string | undefined,
+    ) => {
+      // Behind a space only an option has its value: in `grep token src/…` the next word is one of its own.
+      if (namesAPlace(name) || (!isSeparator(between) && !name.startsWith("-"))) return match;
+      const value = quoted ?? long ?? short!;
+      const end = quoted === undefined ? value.length : valueEnd(between + quote, value);
+      const whole = value.slice(0, end);
+      const mark = regExpExec(firstMark, whole);
+      if (mark === null || mark[0] === whole) return match;
+      const front = whole.slice(0, mark.index);
+      const rest = whole.slice(mark.index + mark[0].length);
+      if (beginsAPlace(front) || front.includes("://")) return match;
+      if (front === "" && isSignatureScope(rest)) return match;
+      return name + between + quote + mark[0] + value.slice(end);
+    },
+  );
+}

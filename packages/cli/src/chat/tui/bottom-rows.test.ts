@@ -101,7 +101,8 @@ describe("the permission level at the bottom", () => {
     expect(row(80, { mode: undefined })).toBe("reading your settings · 62% context left");
     expect(row(80, { mode: undefined, start: { loadsFor: 2, checksNewFiles: false } })).toBe("reading your settings · 62% context left");
     expect(row(80, { mode: undefined, start: { loadsFor: 4, checksNewFiles: false } })).toBe("still loading, 4 s · 62% context left");
-    expect(row(80, { mode: undefined, start: { loadsFor: 0, checksNewFiles: true } })).toContain("First start: Windows checks the new files, up to 30 s");
+    expect(row(80, { mode: undefined, start: { loadsFor: 2, checksNewFiles: true } })).toBe("reading your settings · 62% context left");
+    expect(row(80, { mode: undefined, start: { loadsFor: 3, checksNewFiles: true } })).toContain("First start: Windows checks the new files, 3 s of up to 30");
     expect(row(80, { mode: undefined, start: { loadsFor: 17, checksNewFiles: true } })).toContain("First start: Windows checks the new files, 17 s of up to 30");
     expect(row(80, { mode: undefined, start: { loadsFor: 41, checksNewFiles: true } })).toContain("First start: Windows checks the new files, 41 s");
     const narrow = (columns: number, loadsFor: number): string => row(columns, { mode: undefined, start: { loadsFor, checksNewFiles: true } });

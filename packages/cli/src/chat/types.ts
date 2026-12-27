@@ -122,7 +122,7 @@ export interface CardYes {
   /** What stands above the main lines of the card in place of "command": `files`. */
   readonly about?: string;
   /** What the answer for the chat covers, behind "yes, and ". Absent: the card offers none. */
-  readonly again?: string;
+  readonly again?: string; /** That answer holds until the person's next message only: `yes, for this message`. */ readonly forMessage?: true;
   /** The same in a few words, for a terminal with few rows: `all edits in shop`. */
   readonly brief?: string;
   /**

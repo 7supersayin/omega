@@ -1,9 +1,8 @@
 import { Box, Text } from "ink";
 import { useEffect, useRef, useState } from "react";
 import type { WithTheme } from "../types.js";
-import { sanitizeStrayPromptText } from "../terminal-input.js";
 import { API_KEY_VENDOR_CHOICES, vendorOfApiKey } from "../../auth-actions.js";
-import { useLiveState } from "../live-state.js"; import { pastedApiKey } from "../../../auth/pasted-api-key.js";
+import { useLiveState } from "../live-state.js"; import { inOneLine, pastedApiKey } from "../../../auth/pasted-api-key.js"; import { NO_KEY_HAS_SPACES, pastedLines, TypedKeyText } from "../typed-key-text.js";
 import { ChoiceHint, FIELD_HINT } from "./choice-hint.js";
 import { mayBeKey } from "../open-field.js";
 import { PickList } from "./PickList.js";
@@ -50,8 +49,8 @@ const PRINTABLE_KEY_RUN = /^[\x21-\x7e]+$/;
  * visible ASCII.
  */
 export function secretInputText(ch: string): string | undefined {
-  const cleaned = sanitizeStrayPromptText(ch)?.replace(/[\r\n\t]/g, "").trim();
-  return cleaned !== undefined && cleaned.length > 0 && PRINTABLE_KEY_RUN.test(cleaned) ? cleaned : undefined;
+  const cleaned = inOneLine(pastedLines(ch)).replace(/\t/gu, "").trim();
+  return cleaned.length > 0 && PRINTABLE_KEY_RUN.test(cleaned) ? cleaned : undefined;
 }
 
 /**
@@ -87,7 +86,7 @@ export interface ApiKeyOverlayProps extends WithTheme {
   readonly terminalRows?: number;
   /**
    * The field came from a menu that opened without being asked for, so what is typed may be a message. Enter saves
-   * only after nothing was typed for {@link TYPING_PAUSE_MS}, and never a text with a space in it, which no key has.
+   * only after nothing was typed for {@link TYPING_PAUSE_MS}.
    * Nothing typed here is ever shown or handed on: it may be a key.
    */
   readonly openedItself?: boolean;
@@ -121,15 +120,14 @@ export function ApiKeyOverlay({ theme, onSubmit, onCancel, vendor, startVendor, 
   const [notice, setNotice] = useState<string | undefined>(undefined);
   /** What stands here came before the field was on screen: who sees only dots pastes the key once more, in place of it. */
   const earlyAtRef = useRef<number | undefined>(undefined);
-  /** What was typed, with the spaces that a key does not keep. */
-  const typedRef = useRef("");
+  const typedRef = useRef(new TypedKeyText());
   const locked = labelOf(vendor);
   /** The company that the first letters of the key name, or the one that was asked for. */
   const namedBy = (text: string): string | undefined => vendorOfApiKey(pastedApiKey(text));
   const companyOf = (text: string): string | undefined => (locked !== undefined ? vendor : namedBy(text));
   const submit = (company: string): void => {
     const entered = liveKey().trim();
-    typedRef.current = "";
+    typedRef.current.begin();
     setKey(""); // the field may be shown again for the next key: it starts empty
     onSubmit(company, entered);
   };
@@ -137,12 +135,12 @@ export function ApiKeyOverlay({ theme, onSubmit, onCancel, vendor, startVendor, 
   usePickerInput((ch, k) => {
     const action = apiKeyOverlayAction(ch, k);
     setNotice(undefined);
-    if (!k.ctrl && !k.meta && !k.return && !k.tab) typedRef.current += sanitizeStrayPromptText(ch)?.replace(/[\r\n]/gu, "") ?? "";
+    if (!k.ctrl && !k.meta && !k.return && !k.tab) typedRef.current.add(ch);
     if (action.kind === "submit") {
-      if (openedItself && /\s\S/u.test(typedRef.current.trim())) { // the spaces copied around a key are none of it
-        typedRef.current = "";
+      if (typedRef.current.hasSpaces) {
+        typedRef.current.begin();
         setKey("");
-        setNotice("A key has no spaces, so nothing was saved. Paste only the key, or press Esc to write a message.");
+        setNotice(NO_KEY_HAS_SPACES);
         return undefined;
       }
       if (liveKey().trim().length === 0) {
@@ -167,15 +165,15 @@ export function ApiKeyOverlay({ theme, onSubmit, onCancel, vendor, startVendor, 
       return "closed";
     }
     if (action.kind === "backspace") {
-      typedRef.current = typedRef.current.slice(0, -1);
       setKey(liveKey().slice(0, -1));
+      typedRef.current.back(liveKey() === "");
     } else if (action.kind === "append") {
       // The second half of one paste goes behind the first; a key from its beginning, or one that comes later, is the whole once more.
       const early = earlyAtRef.current;
       const isLater = early !== undefined && msSince(early) > SAME_PASTE_MS;
       const isAgain = early !== undefined && action.ch.length > 1 && (namedBy(action.ch) !== undefined || (isLater && mayBeKey(action.ch)));
       if (isAgain || isLater) earlyAtRef.current = undefined;
-      if (isAgain) typedRef.current = action.ch;
+      if (isAgain) typedRef.current.begin(action.ch);
       setKey(isAgain ? action.ch : liveKey() + action.ch);
     } else if (action.kind === "cancel") {
       onCancel?.();
@@ -186,7 +184,7 @@ export function ApiKeyOverlay({ theme, onSubmit, onCancel, vendor, startVendor, 
 
   useEffect(() => {
     const early = takeEarlyText?.() ?? "";
-    typedRef.current += early;
+    typedRef.current.add(early);
     const text = secretInputText(early);
     if (text === undefined) return;
     setKey(liveKey() + text);

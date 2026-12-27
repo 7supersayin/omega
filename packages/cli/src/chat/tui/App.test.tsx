@@ -2935,7 +2935,7 @@ describe("ChatApp — W2-06 probe-first /mcp add (bridge-now offer)", () => {
           toolCount: 2,
           toolNames: ["search", "write"],
           latencyMs: 42,
-          note: `✓ "${entry.name}" connected (42ms) · 2 tools — bridge now? [Y/n/select]`
+          note: `✓ "${entry.name}" is connected: 2 tools. Use them in this chat?`
         };
       },
       reconnectMcp: async (target) => {
@@ -2951,13 +2951,14 @@ describe("ChatApp — W2-06 probe-first /mcp add (bridge-now offer)", () => {
     const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await submitSlashLine(stdin, lastFrame, "/mcp add demo npx -y pkg");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("bridge now? [Y/n/select]"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Use them in this chat?"));
+    expect(lastFrame() ?? "").toContain('Connecting to "demo"…');
     expect(probed).toEqual([{ name: "demo" }]); // the probe ran with the parsed entry
     // Answer Y through the composer — the offer consumes it and runs the real reconnect path.
     stdin.write("y");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ y")); // the DRAFT holds the answer (not the offer copy)
     stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`reconnected "demo" → +2 tools`));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`"demo" is ready. Omega can use its tools from now on.`));
     expect(reconnected).toEqual(["demo"]);
   });
 
@@ -2966,16 +2967,16 @@ describe("ChatApp — W2-06 probe-first /mcp add (bridge-now offer)", () => {
     const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await submitSlashLine(stdin, lastFrame, "/mcp add demo npx -y pkg");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("bridge now? [Y/n/select]"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Use them in this chat?"));
     stdin.write("select");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ select")); // the DRAFT holds the answer (not the offer copy)
     stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`"demo" — 2 tools: search, write — bridge all? [Y/n]`));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`"demo" has 2 tools: search, write.`));
     // A non-answer dismisses the offer (and the input routes as a normal message).
     stdin.write("carry on with the task");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("carry on with the task"));
     stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("bridge offer dismissed"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`"demo" comes with the next chat.`));
     expect(reconnected).toEqual([]); // nothing bridged without an explicit Y
   });
 });

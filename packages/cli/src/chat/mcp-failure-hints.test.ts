@@ -90,6 +90,13 @@ describe("classifyMcpFailure — the note IS the fix", () => {
     );
   });
 
+  it("spawn-missing: says what brings the program that a server's page starts it with", () => {
+    const hint = classifyMcpFailure({ name: "time", command: "uvx", placeholderEnvKeys: [] }, "spawn uvx ENOENT", {});
+    expect(hint.headline).toContain("it comes with uv (https://docs.astral.sh/uv): install that, then /mcp reconnect time");
+    const odd = classifyMcpFailure({ name: "x", command: "constructor", placeholderEnvKeys: [] }, "spawn constructor ENOENT", {});
+    expect(odd.headline).toContain("· install it, then");
+  });
+
   it("spawn-missing beats needs-key: the binary must exist before any key matters", () => {
     const hint = classifyMcpFailure(
       { name: "gh", command: "gh-mcp", placeholderEnvKeys: ["GITHUB_TOKEN"] },

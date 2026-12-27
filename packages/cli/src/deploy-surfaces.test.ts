@@ -422,7 +422,9 @@ describe("--backend ollama, the server's address", () => {
     ["http://192.168.1.5:11434", "http://192.168.1.5:11434/v1/chat/completions"],
     ["https://ollama.internal.example/", "https://ollama.internal.example/v1/chat/completions"],
     ["http://gpu-box:8080/v1", "http://gpu-box:8080/v1/chat/completions"],
-    ["  gpu-box  ", "http://gpu-box/v1/chat/completions"]
+    ["http://gpu-box", "http://gpu-box/v1/chat/completions"],
+    // Ollama itself reads a name without a port and without http:// as its own port.
+    ["  gpu-box  ", "http://gpu-box:11434/v1/chat/completions"]
   ])("OLLAMA_HOST=%j is called at %s", async (host, url) => {
     expect(await calledUrl(host)).toBe(url);
   });

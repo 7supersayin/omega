@@ -12,6 +12,7 @@ import { createDeployOutputRedactor, type DeployOutputRedactor } from "./deploy-
 import type { DeployArgs, DeployCommandIo } from "./deploy-command.js";
 import { DeployConfirmationRequired } from "./deploy-confirmation.js";
 import { managementFailure, managementName, openManagementSession, type DeploymentClientFactory } from "./deploy-list.js";
+import { MASKED_VALUE } from "./deploy-masked-value.js";
 import { quoteEnvValue } from "./env-file-quoting.js";
 import { ownField, regExpTest } from "./own-fields.js";
 
@@ -24,6 +25,9 @@ export class DeployEnvPullUsageError extends Error {}
 /** The words after a secret's name: its value lives in the vault and is never read back. */
 const SECRET_NOTE = "(secret on the deployment; its value cannot be read back)";
 
+/** The words after a setting's name when the control plane shows a mask in place of its value: the mask is never written as the value. */
+const MASKED_NOTE = "(setting on the deployment; this control plane does not show its value)";
+
 /** An environment variable name, the only kind of name a line of the file is written for. */
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
@@ -35,12 +39,13 @@ export function dotenvLine(name: string, value: string): string {
   return `${name}=${quoteEnvValue(value)}`;
 }
 
-/** The whole file: a header naming the deployment, the control-plane host and the time, then the variables, then the secrets. */
-export function dotenvText(deployment: string, revision: number, host: string, at: Date, variables: Readonly<Record<string, string>>, secrets: readonly string[]): string {
+/** The whole file: a header naming the deployment, the control-plane host and the time, then the variables, then the settings without a value, then the secrets. */
+export function dotenvText(deployment: string, revision: number, host: string, at: Date, variables: Readonly<Record<string, string>>, secrets: readonly string[], masked: readonly string[] = []): string {
   const names = Object.keys(variables).sort();
   return [
     `# Settings of deployment ${deployment} (live revision ${revision}), pulled from ${host} at ${at.toISOString()}.`,
     ...names.map((name) => dotenvLine(name, variables[name]!)),
+    ...masked.map((name) => `# ${name}=  ${MASKED_NOTE}`),
     ...secrets.map((name) => `# ${name}=  ${SECRET_NOTE}`),
     ""
   ].join("\n");
@@ -130,17 +135,19 @@ export async function pullEnv(parsed: DeployArgs, io: DeployCommandIo, output: D
   // A name listed as a secret reference is a secret: a value the settings hold for it is never copied.
   const secrets = [...new Set(settings.secretRefs)].sort();
   const variables: Record<string, string> = Object.create(null) as Record<string, string>;
+  const masked: string[] = [];
   for (const key of Object.keys(settings.env)) {
     if (secrets.includes(key)) continue;
     const value = ownField(settings.env, key);
     // Checked for any client: a name or value that could not be written as one line is refused, never repeated.
     if (!regExpTest(ENV_NAME, key) || typeof value !== "string") throw new Error("The control plane answered a setting that is not NAME=text; nothing was written.");
-    variables[key] = value;
+    if (value === MASKED_VALUE) masked.push(key);
+    else variables[key] = value;
   }
   if (!secrets.every((secret) => regExpTest(ENV_NAME, secret))) throw new Error("The control plane answered a secret reference that is not a NAME; nothing was written.");
   // The header names the deployment as --name gave it (checked), never as the control plane spelled it.
   const host = new URL(ownField(parsed, "controlPlane")!).host;
-  const text = dotenvText(name, settings.liveRevision, host, new Date(), variables, secrets);
+  const text = dotenvText(name, settings.liveRevision, host, new Date(), variables, secrets, masked.sort());
   try { writeWhole(file, text, replace); } catch (error) {
     if (error instanceof DeployConfirmationRequired) throw error;
     const code = errorCode(error);
@@ -151,7 +158,14 @@ export async function pullEnv(parsed: DeployArgs, io: DeployCommandIo, output: D
   // Names and counts only: no value reaches the result.
   session.emit({
     deployment: { id: settings.id, name }, file,
-    variables: { count: names.length, names }, secrets: { count: secrets.length, names: secrets }
-  }, [`Wrote ${names.length} variables (${secrets.length} secrets listed without values) to ${file}.`]);
+    variables: { count: names.length, names }, secrets: { count: secrets.length, names: secrets },
+    masked: { count: masked.length, names: masked }
+  }, [
+    `Wrote ${names.length} variables (${secrets.length} secrets listed without values) to ${file}.`,
+    ...(masked.length === 0 ? [] : [
+      `  This control plane does not show the value of a setting. ${masked.length === 1 ? "1 stands" : `${masked.length} stand`} in the file as a comment, without a value: ${masked.join(", ")}.`,
+      "  Write in the values that you need before you use the file. omega deploy env set changes only the names that it is given."
+    ])
+  ]);
   return 0;
 }

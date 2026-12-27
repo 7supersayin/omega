@@ -490,6 +490,29 @@ describe("what the next requests say of the earlier messages", () => {
     );
   });
 
+  it("tells a search that found nothing from a command that failed", () => {
+    const ran = (command: string, stdout = "", stderr = ""): string => {
+      const answer = JSON.stringify({ ok: true, exitCode: 1, stdout, stderr });
+      return lines(did(...step("shell", { command }, answer)))[0]!;
+    };
+    const failed = "Traceback (most recent call last):\nValueError: the price is missing";
+    expect(ran("python3 bad.py; grep -c cake a.txt", "0\n", failed)).toBe(
+      "- shell: ended with exit code 1",
+    );
+    expect(ran("npm run build 2>&1 | grep -i warning")).toBe("- shell: ended with exit code 1");
+    const change = `python3 - <<'E'\nopen('menu.html','w').write(s)\nE\ngrep -ci soup menu.html`;
+    expect(ran(change, "0\n")).toBe("- shell: ok (its last search found nothing)");
+    expect(ran("cd shop && diff a.txt b.txt", "1c1\n")).toBe(
+      "- shell: ok (its last comparison found a difference)",
+    );
+    expect(ran("cd shop && test -f a.txt")).toBe("- shell: ok");
+    expect(ran("cd shop && test -f a.txt", "", "bash: cd: shop: No such file or directory")).toBe(
+      "- shell: ended with exit code 1",
+    );
+    expect(ran("python3 check.py && grep x a.txt")).toBe("- shell: ended with exit code 1");
+    expect(ran("grep x a.txt; npm test")).toBe("- shell: ended with exit code 1");
+  });
+
   it("says ok only of what ended well, and leaves out a try that was made good", () => {
     expect(lines(did(...shell(1)))).toEqual(["- shell: ended with exit code 1"]);
     // A command that failed stays, whatever ran after it: nobody can tell whether that put it right.

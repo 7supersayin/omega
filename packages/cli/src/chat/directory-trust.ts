@@ -1154,12 +1154,12 @@ export function sealOfThisComputer(text: string, env: NodeJS.ProcessEnv = proces
   return key === undefined ? undefined : createHmac("sha256", key).update(text).digest("hex");
 }
 
-let coversLater = false;
-/** Set at the start of a run that can put no question to anybody (a pipe, `--json`, a prompt as an argument, CI): its yes to a folder covers what came later too. */
-export function letYesCoverWhatCameLater(is: boolean): void {
+let coversLater: boolean | "asks as answered" = false;
+/** Set at the start of a run that can put no question to anybody (a pipe, `--json`, a prompt as an argument, CI): its yes to a folder covers what came later too. "asks as answered": "ask me before each change" still holds there. */
+export function letYesCoverWhatCameLater(is: boolean | "asks as answered"): void {
   coversLater = is;
 }
-export const yesCoversWhatCameLater = (): boolean => coversLater;
+export const yesCoversWhatCameLater = (): boolean => coversLater !== false; export const asksAsAnswered = (): boolean => coversLater === "asks as answered";
 
 let guardsInForce: ((workspaceRoot: string, env: NodeJS.ProcessEnv) => boolean) | undefined;
 /** Set by what runs a folder's guards (lifecycle-hooks.ts): while one that the person knows is missing, every step asks as in a folder without a yes. */

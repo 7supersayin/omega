@@ -614,6 +614,11 @@ export interface ComposerProps extends WithTheme {
   readonly messageDraftNote?: string;
   /** Called when a `/` typed into the untouched `messageDraft` takes its place. */
   readonly onMessageDraftReplaced?: () => void;
+  /**
+   * There while `messageDraft` came back because a key was refused. The next thing is often another key, and behind the message it would go
+   * to the model: so what is typed or pasted takes the place of the message. An arrow or Backspace changes the message, and says so here.
+   */
+  readonly onMessageDraftEdited?: () => void;
 }
 
 const DEFAULT_SEARCH_BINDING: KeyBindingSpec = { ctrl: true, meta: false, input: "r" };
@@ -1191,6 +1196,7 @@ export const Composer = memo(function Composer({
   messageDraft,
   messageDraftNote,
   onMessageDraftReplaced,
+  onMessageDraftEdited,
   attachmentsEnabled = true,
   previewInputCost,
   hardwareCursor = false,
@@ -1730,6 +1736,18 @@ export const Composer = memo(function Composer({
         ? { ...key, return: true }
         : key;
     const vim = liveVim();
+    if (onMessageDraftEdited !== undefined && messageDraft !== undefined && value === messageDraft && (forcePaste || !(vimEnabled && vim.mode === "normal"))) {
+      const isTyped = !key.ctrl && !key.meta && !key.escape && !key.return && !key.tab && isPrintable(input);
+      if ((forcePaste && input.length > 0) || (isTyped && !/^[\s/]/u.test(input))) {
+        onMessageDraftReplaced?.();
+        emitChange("");
+        setCursor(0);
+        handleChunk(input, key, forcePaste, asTyped);
+        return;
+      }
+      // A blank goes on with the message, and so does a key that changes it.
+      if (isTyped ? /^\s/u.test(input) : !submitPressed && !key.return && !key.escape && !key.downArrow && !key.tab) onMessageDraftEdited();
+    }
     // A collapsed paste is inspectable in place: Ctrl-L expands the token under the cursor, and
     // Ctrl-Shift-L collapses an unchanged payload back to its token. The ledger remains intact, so
     // submit still carries the complete paste after either form.

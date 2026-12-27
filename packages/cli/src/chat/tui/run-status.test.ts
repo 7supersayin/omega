@@ -10,7 +10,7 @@ import { createLiveActivityTracker } from "./live-activity-tracker.js";
 import { whereRowGoes, type RowPlace } from "./run-rows.js";
 import { createRunTally, type RunTally, type RunTallyOptions } from "./run-status.js";
 import { callWord } from "./call-word.js";
-import { salientToolCallDetail } from "./tool-format.js";
+import { salientToolCallDetail } from "./tool-call-detail.js";
 import { replacedChangeNotice } from "./tool-output-preview.js";
 import { besideStillOpen } from "./run-tested.js";
 import { isClosingRow } from "./terminal-row.js";
@@ -101,6 +101,146 @@ const cutOff = (command: string): Partial<TuiTool> & { name: string } => ({
 });
 
 const says = (id: string, text: string): TuiMessage => ({ id, role: "assistant", text });
+
+describe("a command whose exit code is no failure", () => {
+  const CHANGE = "cd shop && python3 - <<'E'\nopen('menu.html','w').write(s)\nE\n";
+  /** As the full screen gets it: both outputs are known apart. */
+  const ended = (command: string, stdout: string, stderr = ""): ReturnType<typeof shell> =>
+    shell(command, [stdout, stderr].filter((text) => text !== "").join("\n") || "exit 1", {
+      state: "failed",
+      summary: stdout === "" ? "exit 1" : `exit 1 · ${stdout.split("\n")[0]}`,
+      raw: JSON.stringify({ exitCode: 1, timedOut: false, stdout, stderr }),
+    });
+  const closing = (...tools: (Partial<TuiTool> & { name: string })[]): string => {
+    const tally = chat();
+    start(tally, "no soups after all, two cakes instead");
+    for (const tool of tools) run(tally, tool, 1_000);
+    return texts(tally.message(says("a-final-1", "The soups are gone.")).slice(0, -1));
+  };
+  const rowOf = (tool: Partial<TuiTool> & { name: string }): readonly string[] => {
+    const tally = chat();
+    start(tally);
+    run(tally, tool, 1_000);
+    const step = tally.steps.page(0, 9, false).find(({ tool: name }) => name === "shell")!;
+    return [step.state, step.right[0]!];
+  };
+
+  it("has no failure under the answer when its last search found nothing", () => {
+    const line = `${CHANGE}sed -n '/<main>/,$p' menu.html; grep -ci soup menu.html`;
+    const row = closing(fails(line, "<main>\n</main>\n0"));
+    expect(row).toMatch(/^✓ /mu);
+    expect(row).not.toMatch(/fail|✗|exit code/iu);
+    expect(closing(read("menu.html"), fails("grep -rn soup .", ""))).not.toMatch(/fail|✗/iu);
+  });
+
+  it("fails as before when the last command failed, and has the name of that one", () => {
+    const row = closing(fails(`${CHANGE}node check.js`, "Error: no cake found"));
+    expect(row).toMatch(/^✗ node check\.js failed/mu);
+    expect(row).not.toContain("Python");
+    expect(closing(fails(CHANGE, "Traceback (most recent call last):\nKeyError: 's'"))).toMatch(
+      /^✗ A Python script failed/mu,
+    );
+    // Both said something wrong: the name and the reason are those of the same command.
+    const both = `Traceback (most recent call last):\n  File "<stdin>", line 2\nValueError: no soup\nnode:internal/modules:1478\n  throw err;\nError: Cannot find module '/shop/check.js'\n    at Function._load (node:internal:1175)\n  code: 'MODULE_NOT_FOUND'\n}\nNode.js v22`;
+    expect(closing(fails(`${CHANGE}node check.js`, both))).toMatch(
+      /^✗ node check\.js failed: Cannot find module '\/shop\/check\.js'$/mu,
+    );
+    expect(
+      closing(fails("cd shop; npm run build", "Error: no first page\nError: no second page")),
+    ).toMatch(/^✗ cd shop; npm run build failed: no first page$/mu);
+    expect(closing(fails("npm run lint && npm run build", "src/a.ts: ; expected"))).toMatch(
+      /^✗ npm run lint && npm run build failed/mu,
+    );
+  });
+
+  it("says the exit code when nobody can know which command it came from", () => {
+    const line = "cd shop && python3 fix.py && grep -c cake menu.html";
+    expect(closing(edit("menu.html"), fails(line, ""))).toMatch(
+      /^– .*changed menu\.html · the last command ended with exit code 1$/mu,
+    );
+    // The output says that it was the script.
+    const trace = 'Traceback (most recent call last):\n  File "fix.py", line 1\nKeyError: 1';
+    expect(closing(edit("menu.html"), fails(line, trace))).toMatch(/^✗ .* failed/mu);
+  });
+
+  it("keeps the failure of a command in front, whose own exit code is lost", () => {
+    const trace = "Traceback (most recent call last):\nValueError: the price is missing";
+    for (const line of ["python3 bad.py; grep -c cake a.txt", "python3 bad.py | grep cake"])
+      expect(closing(ended(line, "0", trace)), line).toMatch(
+        /^✗ python3 bad\.py[^:]* failed: the price is missing$/mu,
+      );
+    expect(
+      closing(
+        ended(
+          "cp a.txt b.txt; grep x c.txt",
+          "",
+          "cp: cannot stat 'a.txt': No such file or directory",
+        ),
+      ),
+    ).toMatch(/^✗ .* failed: cp: cannot stat 'a\.txt': No such file or directory$/mu);
+    expect(closing(ended("npm run bad; grep -c x a.txt", "not ok 1 - adds\n0"))).toMatch(/^✗ /mu);
+    expect(closing(ended("node a.js 2>&1 | grep -c fine", "0"))).toMatch(
+      /^– .*the last command ended with exit code 1$/imu,
+    );
+    const said = "grep -q cake a.txt || { echo 'cake is missing' >&2; exit 1; }";
+    expect(closing(ended(said, "", "cake is missing"))).toMatch(/^✗ .* failed: cake is missing$/mu);
+    // What was shown is a page, and nothing stands on stderr.
+    const page = `${CHANGE}sed -n '1,9p' menu.html; grep -ci soup menu.html`;
+    expect(closing(ended(page, "<main>\n<h2>Cakes</h2>\n0"))).toMatch(/^✓ /mu);
+  });
+
+  it("says in the list of steps how it ended", () => {
+    expect(rowOf(fails("grep -rn soup .", ""))).toEqual(["ok", "found nothing · 1s"]);
+    expect(rowOf(fails("cmp a.txt b.txt", ""))).toEqual(["ok", "is different · 1s"]);
+    expect(rowOf(fails("diff a.txt b.txt", "1c1\n< a\n---\n> b"))).toEqual(["ok", "4 lines · 1s"]);
+    expect(rowOf(fails("python3 fix.py && grep x a.txt", ""))).toEqual([
+      "unclear",
+      "ended with exit code 1 · 1s",
+    ]);
+    expect(rowOf(fails("npm run build", "src/a.ts: ; expected"))[0]).toBe("failed");
+  });
+
+  it("has no tick for a deploy that failed without a word in front of a search", () => {
+    expect(closing(fails("./deploy.sh; grep -c ERROR log.txt", "0"))).toMatch(
+      /^– .*[Tt]he last command ended with exit code 1$/mu,
+    );
+    expect(closing(fails("grep -c ERROR log.txt", "0"))).toMatch(/^✓ /mu);
+  });
+
+  it("does not take the tests for passed or failed by the code of a search behind them", () => {
+    const passed = "# tests 3\n# pass 3\n# fail 0";
+    const failed = "# tests 3\n# pass 2\n# fail 1";
+    expect(closing(edit("a.js"), fails("npm test; grep -c FAIL out.txt", "0"))).toMatch(
+      /^– .*tests ran, result not seen · the last command ended with exit code 1$/mu,
+    );
+    expect(closing(edit("a.js"), fails("npm test; grep -c FAIL out.txt", `${passed}\n0`))).toMatch(
+      /^– .*3 tests pass · the last command ended with exit code 1$/mu,
+    );
+    expect(closing(edit("a.js"), fails("npm test; grep -c FAIL out.txt", `${failed}\n0`))).toMatch(
+      /^✗ .*tests fail: 1 of 3/mu,
+    );
+    expect(closing(edit("a.js"), fails("npm test && grep -c FAIL out.txt", ""))).not.toMatch(
+      /tests? pass|failed/u,
+    );
+    expect(closing(edit("a.js"), fails("npm test", ""))).toMatch(/^✗ .*npm test failed/mu);
+    const none = "npm error code ENOENT\nnpm error Could not read package.json";
+    expect(closing(edit("a.js"), ended("npm test; grep -c FAIL out.txt", "0", none))).toMatch(
+      /^✗ .* failed: .*Could not read package\.json$/mu,
+    );
+    expect(closing(edit("a.js"), shell("npm test; grep -c FAIL out.txt", `2\n${none}`))).toMatch(
+      /^✗ .*tests could not start$/mu,
+    );
+  });
+
+  it("counts only failures as failed, and in a row", () => {
+    const tally = chat();
+    start(tally);
+    run(tally, fails("grep -rn soup .", ""));
+    run(tally, fails("python3 fix.py && grep x a.txt", ""));
+    run(tally, fails("npm run build", "src/a.ts: ; expected"));
+    expect(tally.steps.failed()).toBe(1);
+  });
+});
 
 describe("a last answer that is word for word the refused one above it", () => {
   const ANSWER = "Made index.html with 3 levels.\n\nOpen it in a browser.";

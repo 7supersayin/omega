@@ -81,7 +81,8 @@ export interface PickerInputOptions {
   readonly breaksAreText?: () => boolean;
   /**
    * For a field that hides what it holds. A key copied with its line break must not send itself, so an
-   * Enter in the same text as other characters is left out: only one that comes alone is pressed.
+   * Enter in the same text as other characters is no key: only one that comes alone is pressed. The field gets it as the line break that it is,
+   * since the spaces of an indented text stand around it.
    */
   readonly enterComesAlone?: boolean;
   /** The end of a paste has come. A terminal can hand one over in several pieces. */
@@ -154,7 +155,10 @@ export function usePickerInput(
     /** The keys that typed text stands for, one after the other, until one of them ends it. */
     const replay = (typed: string): PickerKeyOutcome => {
       for (const step of chunkSteps(typed)) {
-        if (step.kind === "enter" && enterComesAlone) continue;
+        if (step.kind === "enter" && enterComesAlone) {
+          press("\n", TEXT_KEY);
+          continue;
+        }
         const texts = step.kind === "text" ? textKeys(step.text) : [""];
         for (const text of texts) {
           const outcome =
@@ -180,6 +184,7 @@ export function usePickerInput(
     if (pasting) {
       const isText =
         !key.return && !key.ctrl && !key.meta && !key.escape && !key.tab && ch.length > 0;
+      if (key.return && enterComesAlone) press("\n", TEXT_KEY, true);
       if (isText && press(ch, TEXT_KEY, true) === "for-message") keepsPaste?.(pastedText(ch));
       return;
     }

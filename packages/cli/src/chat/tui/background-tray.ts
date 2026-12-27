@@ -15,6 +15,7 @@
  *   - every row says how to stop it, when it can be stopped: `/ps` opens the process panel, where
  *     ↑↓ pick a row and `k` stops it.
  */
+import { beforePartHiddenNote } from "../terminal-text-sanitizer.js";
 import { COMMAND_OF_A_STEP, type RunningProcess } from "../process-registry.js";
 import type { LaneAttention } from "../lane-attention.js";
 import { runningName } from "./command-words.js";
@@ -123,7 +124,7 @@ export function trayEntriesFromProcesses(
 /** Without what the answer itself waits for: the rows above the input name that command. `commands` are those that run now. */
 export function besideTheAnswer(entries: readonly TrayEntry[], commands: readonly string[]): readonly TrayEntry[] {
   const words = (text: string): string => text.replace(/["'\\]/gu, "").replace(/\s+/gu, " ").replace(/…$/u, "").trim();
-  const waited = commands.map(words).filter((command) => command !== "");
+  const waited = commands.map((command) => words(beforePartHiddenNote(command) ?? command)).filter((command) => command !== "");
   return entries.filter(({ id, kind, label }) => {
     if (kind !== "shell") return true;
     if (id.startsWith("shell:tool-")) return false;

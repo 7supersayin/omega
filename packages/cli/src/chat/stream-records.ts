@@ -27,7 +27,7 @@ import {
   formatWorkflowTaskTreeExecutionRoutesSummary,
   workflowTaskTreeExecutionCapabilitiesFromJsonObjects,
 } from "./workflow-task-tree-execution-capabilities.js";
-import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
+import { APPROVAL_HIDES_PART, sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js"; import { hidesAPart } from "./card-part-hidden.js";
 import { freeSearchGaveNoAnswer, NO_SEARCH_ANSWER } from "./free-search-notice.js";
 import { forgeToolCardSummary } from "./forge-surface.js"; import { loadSkillTrustRefusal } from "./load-skill-trust-refusal.js"; import { toolAllowlistRefusal } from "./tool-allowlist-refusal.js";
 import { withoutHeldSecrets } from "./tui/error-safety.js"; import { withoutSecretsInText } from "./shown-secrets.js";
@@ -75,9 +75,9 @@ function withoutSecrets(text: string): string {
 const VARIABLE_PASSWORD = /(:(?=[$<])(?<=:\/\/[^\s/@:"']*:)(?:\$(?:\{\w+\}|[A-Z_][A-Z0-9_]*|[A-Za-z_]+)|<[^<>\d\s]+>)@)/u;
 
 /** `text` for a row at the terminal, with the secrets in it masked as `--json` masks them. Before any cut: half a key is one too. */
-function withoutKeys(text: string): string {
+function withoutKeys(text: string, isCommand = false): string {
   const screened = withoutHeldSecrets(text).split(VARIABLE_PASSWORD).map((part, at) => at % 2 === 1 ? part : String(screenToolResultSecrets(part).value)).join("");
-  return withoutSecretsInText(screened);
+  return withoutSecretsInText(screened, isCommand);
 }
 
 const TOOL_CARD_MAX_WIDTH = 100;
@@ -122,7 +122,9 @@ function renderToolCallCard(call: ToolCall, person: boolean): string {
     return renderBoxHeader("edit", "high", target);
   }
   if (isShellCommandName(call.name)) {
-    return renderBoxHeader("run", "high", `$ ${commandTextFromArgs(call)}`);
+    const command = sanitizeExternalTerminalText(commandTextFromArgs(call));
+    const isPartHidden = hidesAPart(command, withoutKeys(command, true));
+    return `${renderBoxHeader("run", "high", `$ ${command}`, true)}${isPartHidden ? `  │ ${APPROVAL_HIDES_PART}\n` : ""}`;
   }
   if (call.name === "find_files") {
     const name = stringArg(call.arguments, "name");
@@ -354,16 +356,16 @@ export interface ToolCallRecordOptions {
   readonly recordArguments?: boolean;
 }
 
-function boundStrings(raw: JsonValue): JsonValue {
-  const value = typeof raw === "string" ? withoutSecretsInText(raw) : raw;
+function boundStrings(raw: JsonValue, isCommand: boolean): JsonValue {
+  const value = typeof raw === "string" ? withoutSecretsInText(raw, isCommand) : raw;
   if (typeof value === "string") {
     return value.length <= RECORDED_ARGUMENT_MAX_CHARS
       ? value
       : `${value.slice(0, RECORDED_ARGUMENT_MAX_CHARS)}… [${value.length - RECORDED_ARGUMENT_MAX_CHARS} more characters]`;
   }
-  if (Array.isArray(value)) return value.map(boundStrings);
+  if (Array.isArray(value)) return value.map((item) => boundStrings(item, isCommand));
   if (value !== null && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, boundStrings(item as JsonValue)]));
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, boundStrings(item as JsonValue, isCommand)]));
   }
   return value;
 }
@@ -376,7 +378,7 @@ export function toToolCallRecord(call: ToolCall, options: ToolCallRecordOptions 
     argumentKeys: Object.keys(call.arguments),
     argumentDigest,
     // The same masking the model-bound tool results get, so an audit sees what ran without the secrets in it.
-    ...(options.recordArguments === false ? {} : { arguments: boundStrings(screenToolResultSecrets(call.arguments).value) as JsonObject })
+    ...(options.recordArguments === false ? {} : { arguments: boundStrings(screenToolResultSecrets(call.arguments).value, isShellCommandName(call.name)) as JsonObject })
   };
 }
 
@@ -806,8 +808,8 @@ function renderBulletLine(body: string): string {
   return renderBoundedLine("\n  ◦ ", body) + "\n";
 }
 
-function renderBoxHeader(kind: string, risk: string, title: string): string {
-  return renderBoundedLine(`\n  ┌─ ${kind} · ${risk} ── `, title.length > 0 ? title : "(no target)", " ─┐") + "\n";
+function renderBoxHeader(kind: string, risk: string, title: string, isCommand = false): string {
+  return renderBoundedLine(`\n  ┌─ ${kind} · ${risk} ── `, title.length > 0 ? title : "(no target)", " ─┐", isCommand) + "\n";
 }
 
 function renderBoxedResult(detail: string): string {
@@ -882,11 +884,11 @@ function excerptCardLines(text: string, maxLines: number): string[] {
   ];
 }
 
-function renderBoundedLine(prefix: string, value: string, suffix = ""): string {
+function renderBoundedLine(prefix: string, value: string, suffix = "", isCommand = false): string {
   const budget = Math.max(1, TOOL_CARD_MAX_WIDTH - visiblePrefixLength(prefix) - suffix.length);
   // Card bodies can carry tool/model-originated text (error messages, summaries); sanitize the VALUE
   // only — the prefix/suffix are Omega's own card chrome (QA #13).
-  return `${prefix}${truncateToWidth(oneLine(withoutKeys(sanitizeExternalTerminalText(value))), budget)}${suffix}`;
+  return `${prefix}${truncateToWidth(oneLine(withoutKeys(sanitizeExternalTerminalText(value), isCommand)), budget)}${suffix}`;
 }
 
 /**

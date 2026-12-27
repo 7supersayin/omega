@@ -131,9 +131,21 @@ it("counts a page a command names when the command changed it, and no other", as
   const chat = run();
   await chat.calls("shell", { command: "cat old.html | wc -l; git checkout main" });
   expect(chat.waits()).toBe(false);
-  await chat.calls("shell", { command: "cd sub && cat > new.html" }, false);
+  await chat.calls("shell", { command: "cd sub && cat > new.html" });
   await chat.answers();
   expect(chat.opened).toEqual([path.join("sub", "new.html")]);
+});
+
+it("counts nothing of a call that was refused or stopped", async () => {
+  put("index.html");
+  put("game/package.json", '{"devDependencies":{"vite":"1"}}');
+  const chat = run();
+  await chat.calls("shell", { command: "cat > index.html" }, false);
+  await chat.calls("file_write", { path: "index.html" }, false);
+  await chat.calls("file_move", { from: "a.html", to: "index.html" }, false);
+  expect(chat.waits()).toBe(false);
+  await chat.calls("shell", { command: "cat > index.html" });
+  expect(chat.waits()).toBe(true);
 });
 
 it("finds the names that one expression over the whole command finds", () => {

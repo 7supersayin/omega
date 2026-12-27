@@ -31,7 +31,7 @@ import {
   deriveGateAgreement,
   renderHeldActionExplanation
 } from "../chat-gate-agreement.js";
-import { APPROVAL_HIDDEN_TEXT_WARNING, formatApprovalMaskedNotice, hasHiddenApprovalText, redactApprovalTextWithCount, sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
+import { APPROVAL_HIDDEN_TEXT_WARNING, formatApprovalMaskedNotice, hasHiddenApprovalText, sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js"; import { redactForCard } from "./card-part-hidden.js";
 import { confirmAddressed, hasControlPromptTransport, withControlPrompt } from "./terminal-io.js";
 import { pauseChatActivity } from "./activity-indicator.js"; import { askOnceMore, lineChoice, noLineAnswer, QUICK_PICK_QUESTION, type QuestionLine, readableAnswer, saysNo, type YesInLine, YES_OR_NO_QUESTION, EDIT_QUICK_PICK_QUESTION, YES_NO_OR_SESSION_QUESTION } from "./answer-words.js";
 import { computeLineDiff, editDiffFullyShown, renderEditDiffCard } from "./edit-diff.js";
@@ -2793,15 +2793,20 @@ export function renderConfirmGate(
     reason, options.sandboxScope
   ]);
   let maskedSpans = request.maskedSpanCount ?? 0;
+  let hidesPart = false;
+  const onMasked = (count: number, part: boolean): void => {
+    maskedSpans += count;
+    hidesPart ||= part;
+  };
   const redactField = request.kind !== "orchestration-script";
   const rows = [
-    ...(request.origin !== undefined ? renderSafetyCardField("from", request.origin, redactField ? (n) => { maskedSpans += n; } : undefined) : []), ...(request.askedForLackOfTrust === true ? renderSafetyCardField("trust", ASKED_FOR_LACK_OF_TRUST) : []),
-    ...renderSafetyCardField("command", request.command, redactField ? (n) => { maskedSpans += n; } : undefined),
-    ...(request.page === undefined ? [] : renderSafetyCardField("page", request.page, redactField ? (n) => { maskedSpans += n; } : undefined)), ...(request.tool !== undefined && request.tool.length > 0 ? renderSafetyCardField("tool", request.tool, redactField ? (n) => { maskedSpans += n; } : undefined) : []),
-    ...(request.detail !== undefined && request.detail.length > 0 ? renderSafetyCardField(request.kind === "orchestration-script" ? "script" : "change", request.detail, redactField ? (n) => { maskedSpans += n; } : undefined) : []),
-    ...renderSafetyCardField("risk", request.risk, redactField ? (n) => { maskedSpans += n; } : undefined),
+    ...(request.origin !== undefined ? renderSafetyCardField("from", request.origin, redactField ? onMasked : undefined) : []), ...(request.askedForLackOfTrust === true ? renderSafetyCardField("trust", ASKED_FOR_LACK_OF_TRUST) : []),
+    ...renderSafetyCardField("command", request.command, redactField ? onMasked : undefined),
+    ...(request.page === undefined ? [] : renderSafetyCardField("page", request.page, redactField ? onMasked : undefined)), ...(request.tool !== undefined && request.tool.length > 0 ? renderSafetyCardField("tool", request.tool, redactField ? onMasked : undefined) : []),
+    ...(request.detail !== undefined && request.detail.length > 0 ? renderSafetyCardField(request.kind === "orchestration-script" ? "script" : "change", request.detail, redactField ? onMasked : undefined, request.kind !== "file_edit") : []),
+    ...renderSafetyCardField("risk", request.risk, redactField ? onMasked : undefined),
     ...(request.yes?.typed === true ? (request.yes.because === undefined ? [] : renderSafetyCardField("why", `Omega asks because ${request.yes.because}.`)) : [
-      ...renderSafetyCardField("factor", factor, redactField ? (n) => { maskedSpans += n; } : undefined),
+      ...renderSafetyCardField("factor", factor, redactField ? onMasked : undefined),
       ...renderSafetyCardField("reason", reason)
     ]),
     ...(sandboxScope !== undefined && sandboxScope.length > 0
@@ -2819,20 +2824,20 @@ export function renderConfirmGate(
     "  +------------------------------------------------------------",
     ...rows,
     ...(hidden ? [`  | ${APPROVAL_HIDDEN_TEXT_WARNING}`] : []),
-    ...(maskedSpans > 0 ? [`  | ${formatApprovalMaskedNotice(maskedSpans)}`] : []),
+    ...(maskedSpans > 0 ? [`  | ${formatApprovalMaskedNotice(maskedSpans, hidesPart)}`] : []),
     "  +------------------------------------------------------------",
     `  Choice: ${choices} (default: deny) >`,
     ""
   ].join("\n");
 }
 
-function renderSafetyCardField(label: string, value: string, onMasked?: (count: number) => void): readonly string[] {
+function renderSafetyCardField(label: string, value: string, onMasked?: (count: number, hidesPart: boolean) => void, isRun = true): readonly string[] {
   const sanitized = sanitizeExternalTerminalText(value.length > 0 ? value : "(empty)");
   const rendered = onMasked === undefined
     ? sanitized
     : (() => {
-        const redacted = redactApprovalTextWithCount(sanitized);
-        if (redacted.maskedSpans > 0) onMasked(redacted.maskedSpans);
+        const redacted = redactForCard(sanitized, isRun);
+        if (redacted.maskedSpans > 0) onMasked(redacted.maskedSpans, redacted.hidesPart);
         return redacted.text;
       })();
   const [first = "", ...rest] = rendered.split(/\r?\n/);
@@ -3885,14 +3890,14 @@ function editGrants(offer: EditAnswer | undefined): Pick<ChatConfirmRequest, "gr
 
 const AFTER_READING = "after what was read in this message, this could send something of yours away";
 /** The card without its answer for more than this one time. */
-function withoutAnswer({ once: _once, again: _again, brief: _brief, note: _note, because: _because, ...card }: CardYes): CardYes {
+function withoutAnswer({ once: _once, again: _again, brief: _brief, note: _note, because: _because, forMessage: _forMessage, ...card }: CardYes): CardYes {
   return card;
 }
 
 /** The same for a search or a page. */
 function webGrants({ card, keep, no }: WebAnswer, holdsSecret: boolean, onKept: () => void): Pick<ChatConfirmRequest, "grants" | "onApprovalScope" | "yes"> {
   if (holdsSecret) return { grants: [], yes: { ...withoutAnswer(card), always: "the address carries something that looks like a key or a password", no: no("address") } };
-  return keep === undefined ? { grants: [], yes: card } : { grants: ["session"], yes: card, onApprovalScope: laneLocalApprovalGrant(() => { keep(); onKept(); }) };
+  return keep === undefined ? { grants: [], yes: card } : { grants: ["session"], yes: card, onApprovalScope: laneLocalApprovalGrant(() => { keep(); if (card.forMessage !== true) onKept(); }) };
 }
 
 /** What the chat's answers say about a call of Omega's own edit tools. A fence around commands does not matter for them. */

@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { spawnDetached } from "../background-worktree-actions.js";
 import { splitEditorCommand } from "../input-source.js";
+import { placeElsewhere } from "../other-computer.js";
 import { addressOfFile } from "./answer-files.js";
 import { sanitizeLinkUrl } from "./markdown-format.js";
 
@@ -136,7 +137,9 @@ function uniqueWorkspaces(workspaces: readonly string[]): readonly string[] {
 
 function resolveFile(fileName: string, root: string): string | undefined {
   try {
-    const file = realpathSync(path.resolve(root, fileName));
+    const named = path.resolve(root, fileName);
+    if (placeElsewhere(named, [root]) !== undefined) return undefined;
+    const file = realpathSync(named);
     const relative = path.relative(root, file);
     if (relative.startsWith("..") || path.isAbsolute(relative) || !statSync(file).isFile())
       return undefined;

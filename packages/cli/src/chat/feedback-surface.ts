@@ -3,7 +3,7 @@ import { handleFeedbackCommand, type ChatFeedbackItem, type ChatOperatorState } 
 import { loadLocalDiagnostics } from "./local-diagnostics.js";
 import { writeFeedbackPack, type WrittenFeedbackPack } from "./local-feedback-pack.js";
 import type { ChatCommandIo } from "./types.js";
-import { truncateText, writeOut } from "./utils.js";
+import { cutBeforeKey } from "./shown-secrets.js"; import { writeOut } from "./utils.js";
 import {
   buildWorkflowCockpitSummary,
   formatWorkflowCockpitSummary,
@@ -117,7 +117,7 @@ function formatFeedbackCommand(input: FeedbackSlashCommandInput, note: string, j
   }
   const item: ChatFeedbackItem = {
     id: `fb-${input.state.feedbackItems.length + 1}`,
-    text: truncateText(note, 500),
+    text: cutBeforeKey(note, 500),
     createdAt: new Date().toISOString()
   };
   input.state.feedbackItems.push(item);

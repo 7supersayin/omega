@@ -27,7 +27,7 @@
       "packages/core/src/mcp.ts:2654-2774": [{ "text": "} else {", "sha": "a379f8e2e680" }],
       "packages/core/src/mcp.ts:3231-3289": [{ "text": "}", "sha": "7f9bfeb0a5e5" }],
       "packages/core/src/mcp.ts:3634-3639": [{ "text": ".trim();", "sha": "9004dae50584" }, { "text": ".trim();", "sha": "9004dae50584" }, { "text": ".trim();", "sha": "9004dae50584" }],
-      "packages/core/src/mcp.ts:4509-4531": [{ "text": "const annotations = mcpToolAnnotations(tool, options);", "sha": "e1c028fe9ef8" }],
+      "packages/core/src/mcp.ts:4509-4531": [{ "text": "const annotations = mcpToolAnnotations(tool, options);", "sha": "40b72a006151" }],
       "packages/core/src/mcp.ts:4568-4572": [{ "text": "throw error;", "sha": "f7b4d10d3e79" }],
       "packages/core/src/mcp.ts:4869-4931": [{ "text": "duration: \"per-call\"", "sha": "c0812bd3262c" }],
       "packages/core/src/models.ts:1687-1690": [{ "text": "// OpenAI-compatible function names must match ^[a-zA-Z0-9_-]+$ (no dots),", "sha": "7b9668ca6345" }],

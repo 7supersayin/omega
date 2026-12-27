@@ -20,6 +20,27 @@ describe("the first piece of a key", () => {
     }
   });
 
+  it("hides a whole key straight behind a word, and the word stays", () => {
+    for (const [start, length] of [
+      [`sk-ant-${"api03-"}`, 93],
+      ["sk-proj-", 90],
+      ["ghp_", 36],
+      ["glpat-", 20],
+      ["gsk_", 52],
+    ] as const) {
+      const key = `${start}${"aB3dEFgH7jK9sT4uVW2x".repeat(12).slice(0, length)}`;
+      const hidden = withHiddenKeys(`look at the shop${key} please`);
+      expect(hidden).toMatch(/^look at the shop\S{3,8}•••••• please$/u);
+      expect(hidden.startsWith(`look at the shop${start.slice(0, 3)}`)).toBe(true);
+    }
+    for (const text of [
+      `task-${"0a1b2c3d".repeat(4)} is done, disk-${"0a1b2c3d".repeat(4)} is full`,
+      "see desk-proj-Farm-2024-Q3-Review-Of-The-API-v2-And-Its-Results-In-H1",
+      `configd_${"aB3dEFgH7jK9".repeat(4)}`,
+    ])
+      expect(keysHidden(text), text).toBeUndefined();
+  });
+
   it("needs no digit behind a beginning that no other word has", () => {
     for (const start of ["sk-proj-", "sk-ant-", "ghp_", "github_pat_", "glpat-", "gsk_", "AIza"])
       expect(withHiddenKeys(`use ${start}ABCDefgh`)).toMatch(/^use \S*••••••$/u);

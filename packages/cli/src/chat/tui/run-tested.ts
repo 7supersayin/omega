@@ -17,6 +17,8 @@ interface TestRun {
   readonly failedFiles: number;
   /** The program found no tests. */
   readonly isEmpty: boolean;
+  /** The package manager could not even start them. */
+  readonly isNotStarted?: true;
   /** How the command ended was seen; otherwise only what it printed says how the tests ended. */
   readonly isSeen: boolean;
   /** Nothing narrowed it down to some of the tests. */
@@ -102,13 +104,14 @@ export function noteProof(
   }
   noteOpen(proof, command.name.match(CHECKS) ?? [], done);
   if (command.testsToo && end.state !== "cut") {
+    const result = resultOf(done, output, exitedWell);
+    const areNamed = end.state === "failed" ? command.failsAsTests : result.passed === false;
     const tests: TestRun = {
-      ...resultOf(done, output, exitedWell),
+      ...result,
       all: command.allTests && !command.elsewhere,
       call: done.call ?? done.about,
-      // The script in front of them did not fail: the row speaks of the tests.
-      name:
-        end.state === "failed" && command.failsAsTests && !command.tests ? THE_TESTS : command.name,
+      // The script in front of them, or the search behind them, did not fail: the row speaks of the tests.
+      name: areNamed && !command.tests ? THE_TESTS : command.name,
       afterChange: proof.changed,
       why: whyFailed(done),
     };
@@ -132,15 +135,19 @@ export function noteProof(
 function noteOpen(proof: Proof, names: readonly string[], step: DoneStep): void {
   for (const name of names) {
     if (step.end.state !== "cut") proof.notDone.delete(name);
-    if (step.end.state === "failed") proof.notDone.set(name, { step, changedSince: false });
+    if (step.end.state === "failed" || step.end.state === "unclear")
+      proof.notDone.set(name, { step, changedSince: false });
   }
 }
+
+/** The package manager says itself that it could not run them; the code of the line can be that of the next command. */
+const NOT_STARTED = /^\s*(?:npm (?:error|ERR!)|ERR_PNPM_\w+|error Command "\w+" not found)/mu;
 
 function resultOf(
   { end, command }: DoneStep,
   output: string,
   exitedWell: boolean,
-): Pick<TestRun, "passed" | "counts" | "failedFiles" | "isEmpty" | "isSeen"> {
+): Pick<TestRun, "passed" | "counts" | "failedFiles" | "isEmpty" | "isNotStarted" | "isSeen"> {
   const all = readTestOutput(output);
   const { counts, failedFiles, isBroken, provesPass } =
     all.counts === undefined ? readTestOutput(`${output}\n${end.tail.join("\n")}`) : all;
@@ -154,12 +161,17 @@ function resultOf(
   };
   if (counts !== undefined && counts.failed > 0) return { ...nothing, passed: false, counts };
   if (failedFiles > 0 || isBroken) return { ...nothing, passed: false, failedFiles };
+  if (end.state !== "failed" && counts === undefined && NOT_STARTED.test(output))
+    return { ...nothing, passed: false, isNotStarted: true };
   const {
     endShowsTests = false,
     showsTests = false,
     testsLast = false,
     tests = false,
   } = command ?? {};
+  // `npm test; grep x out.txt`: the code is that of the search, and only the output says how the tests went.
+  if (end.state === "unclear")
+    return showsTests && provesPass ? { ...nothing, passed: true, counts } : nothing;
   if (end.state === "failed") {
     // No test failed, but the program did: too little was covered, or it broke off.
     if (counts === undefined || tests || (testsLast && endShowsTests))
@@ -252,6 +264,8 @@ export function testedWords(run: Run): Tested | undefined {
         : `tests ran${before}`;
     return { text: words, failed: false };
   }
+  if (tests.isNotStarted === true)
+    return { text: `tests could not start${before}`, failed: true, call };
   if (!passed) {
     const text =
       before !== "" && (counts !== undefined || name === THE_TESTS)
@@ -287,6 +301,7 @@ export function testedWords(run: Run): Tested | undefined {
 export function failedTestsRow(run: Run): string | undefined {
   const { tests, since } = run.proof;
   if (tests?.passed !== false || since !== undefined) return undefined;
+  if (tests.isNotStarted === true) return "The tests could not start";
   const { counts, name, failedFiles } = tests;
   const many =
     counts === undefined

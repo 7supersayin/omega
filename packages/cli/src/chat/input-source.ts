@@ -10,7 +10,7 @@ import {
   completeSlashCommand,
   type ChatCompletionSource
 } from "./input-completion.js";
-import { askAgainAfterStop } from "../after-stop.js";
+import { askAgainAfterStop } from "../after-stop.js"; import { hideKeysOnLine, holdsHiddenKey } from "./hidden-on-line.js";
 import { attachPasteInput, insertPaste, submitEditedLine } from "./pasted-input.js"; import { readSharedStore } from "../output-mask-stream.js"; import { nameOnScreen } from "./terminal-text-sanitizer.js";
 import type { ChatCommandIo } from "./types.js";
 
@@ -288,9 +288,9 @@ function interactiveLineSource(
     });
   };
   readSharedStore(); // the output mask holds the last word of every write until it knows the saved keys, and typed text is such a word
-  const rl = createInterface({ input, output: process.stdout, terminal: true, historySize: 1000, completer }); endWithClosedTerminal(rl);
+  const rl = createInterface({ input, output: process.stdout, terminal: true, historySize: 1000, completer }); endWithClosedTerminal(rl); hideKeysOnLine(rl);
   const editor = rl as Pick<EditableReadline, "line" | "cursor">;
-  const initialHistory = readlineHistoryFromInputs(options.history ?? [], 1000);
+  const initialHistory = readlineHistoryFromInputs(options.history ?? [], 1000).filter((line) => !holdsHiddenKey(line));
   if (initialHistory.length > 0) {
     (rl as typeof rl & { history: string[] }).history = initialHistory;
   }

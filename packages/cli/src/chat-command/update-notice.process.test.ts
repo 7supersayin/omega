@@ -44,6 +44,7 @@ describe.skipIf(!existsSync(bin))(
         env: {
           PATH: process.env.PATH ?? "/usr/bin:/bin",
           HOME: home,
+          USERPROFILE: home,
           NO_COLOR: "1",
           NODE_NO_WARNINGS: "1",
           OMEGA_TELEMETRY: "0",

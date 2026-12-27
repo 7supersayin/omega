@@ -728,18 +728,18 @@ function applyConfigAssignment(
       return { ok: true, applied: { thinking: parsed, fastMode: state.fastMode, effort: state.effort } };
     }
     case "personality":
-      state.personality = lower === "default" ? "default" : value.slice(0, 120);
+      state.personality = lower === "default" ? "default" : cutBeforeKey(value, 120, "");
       return { ok: true, applied: { personality: state.personality } };
     case "style":
     case "output-style":
       // The output style is its own setting (it used to overwrite the personality).
-      state.outputStyle = lower === "default" ? "default" : value.slice(0, 120);
+      state.outputStyle = lower === "default" ? "default" : cutBeforeKey(value, 120, "");
       return { ok: true, applied: { outputStyle: state.outputStyle } };
     case "title":
-      state.title = /^(clear|reset|none|untitled)$/iu.test(value) ? undefined : value.slice(0, 120);
+      state.title = /^(clear|reset|none|untitled)$/iu.test(value) ? undefined : beginningWithoutSecrets(value, 120);
       return { ok: true, applied: { title: state.title ?? "untitled" } };
     case "goal":
-      state.goal = /^(clear|reset|none|off|cancel)$/iu.test(value) ? undefined : value.slice(0, 500);
+      state.goal = /^(clear|reset|none|off|cancel)$/iu.test(value) ? undefined : cutBeforeKey(value, 500, "") || undefined;
       return { ok: true, applied: { goal: state.goal ?? "none" } };
     case "locale": {
       const locale = normalizeChatLocale(value);
@@ -1376,4 +1376,4 @@ function shellArg(value: string): string {
 
 // The report's own `network`, never one `Object.prototype` holds. Imports are hoisted; this one sits here so the change
 // leaves every earlier line where it was.
-import { ownField } from "../own-fields.js";
+import { ownField } from "../own-fields.js"; import { beginningWithoutSecrets, cutBeforeKey } from "./shown-secrets.js";

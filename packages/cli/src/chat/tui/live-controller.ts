@@ -207,7 +207,7 @@ import { createComponentStatusTool } from "../component-status-tool.js";
 import { createRealtimeStatusTool } from "../realtime-status-tool.js";
 import { createSafetyStatusTool } from "../safety-status-tool.js";
 import { aggregateProcesses, type ProcessSnapshot, type RunningProcess, type SnapshotMcpServer, type SnapshotShellJob } from "../process-registry.js";
-import { COMMAND_OF_A_STEP } from "../process-registry.js"; import { commandRow } from "./commands-beside.js"; import type { GovernedCommandRow } from "./governed-process-groups.js";
+import { COMMAND_OF_A_STEP } from "../process-registry.js"; import { commandRow, linesOfJobs } from "./commands-beside.js"; import type { GovernedCommandRow } from "./governed-process-groups.js";
 import { formatEndedLeftBehind, governedShellCommandHint, killGovernedShellTree, readProcessTable, type PsProcessRow, withKilledProcesses } from "../kill-tree.js";
 import {
   createQuickShellCancelRegistry,
@@ -466,7 +466,7 @@ import {
   resolveTuiWorkflowStatusControl,
   resolveTuiWorkflowTaskTreeEntry,
 } from "./workflow-task-tree-entry.js";
-import { memberObjectiveDetail } from "./tool-format.js"; import { callWord } from "./call-word.js"; import { hearToolWriting } from "./tool-writing.js";
+import { memberObjectiveDetail } from "./tool-call-detail.js"; import { callWord } from "./call-word.js"; import { hearToolWriting } from "./tool-writing.js";
 import { countTranscriptTurns, openAgainLine, resumedTranscriptMessages, resumedTranscriptTail, resumedTurnCount as countResumedTurns, type TranscriptTurnCount, newestMessageOf } from "../transcript-turns.js";
 import { startSafetyLine, withheldSentence } from "../start-safety-line.js"; import { aboutOwnReceipt } from "./plain-screen.js"; import { summarizeToolResult } from "./tool-result-summary.js"; import { placeWithoutProject } from "../trust-answer-kept.js";
 import { answerEvidence } from "./answer-evidence.js";
@@ -1351,7 +1351,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   const goesOnWith = (): readonly string[] =>
     accessChoices({ vendor: vendorInUse(), why: "no answer", sentence: "", short: "" }, providerCredential(liveInnerProvider), modelOptions(), options.io.env ?? process.env).flatMap((choice) => choice.kind === "go-on" ? [choice.vendor] : []);
   const canAskAccess = (): boolean => handlers?.onAccessQuestion !== undefined && options.headless !== true && !sessionUsesInjectedProvider;
-  let accessQuestion: { readonly refused: string | undefined; readonly forNow: boolean } | undefined;
+  let accessQuestion: { readonly refused: string | undefined; readonly forNow: boolean; readonly isKeyRefused?: boolean } | undefined;
   /** A provider that only stands in while another one does not answer: the next chat does not start on it. */
   let standIn: string | undefined;
   /** The message for which the person waits: no other provider is offered until this one was asked for the whole time. */
@@ -1361,7 +1361,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   const refusedDefaultOf = async (error: unknown, asked = askedModel(liveInnerProvider, { model, provider: activeProvider }, options.io.env ?? process.env)): Promise<RefusedDefault | undefined> =>
     canAskAccess() && !autoModelMode ? await defaultModelWayOut.refused(error, liveInnerProvider, asked) : undefined;
   const askAccess = ({ vendor, ...asked }: EndedAccess | RefusedDefault, refused?: string): void => {
-    accessQuestion = { refused, forNow: "why" in asked && asked.why === "no answer" };
+    accessQuestion = { refused, forNow: "why" in asked && asked.why === "no answer", isKeyRefused: "why" in asked && asked.why === "refused" && providerCredential(liveInnerProvider)?.authMode !== "oauth" };
     const ways = "choices" in asked ? asked.choices : accessChoices({ vendor, ...asked }, providerCredential(liveInnerProvider), modelOptions(), options.io.env ?? process.env);
     const again = patientPrompt === refused ? {} : { byItself: true as const };
     // With `--max-retries 0` no request is left with which another one could take over by itself.
@@ -3151,7 +3151,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // Text questions and addressed approvals share one slot. The channel below is only a transport
   // for the question of the admitted owner, not a second source of prompt admission.
   const controlPrompts = createControlPromptSerializer();
-  let connectorSetup: AbortController | undefined;
+  let connectorSetup: AbortController | undefined; const failedMcpAdds = new Map<string, string>(); // by name, as a failed `/mcp add` of this chat saved it
   let connectorSettingPrompt: string | undefined;
   const slashQuestions = createSlashQuestionChannel({
     readPrompt: () => {
@@ -4017,7 +4017,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   let buildProcessSnapshotAsync: (() => Promise<ProcessSnapshot>) | undefined;
   // Background shell jobs belong to this chat session, not one model invocation. Their output cursor is a
   // separate UI cursor so the model can still read its own shell_output stream independently.
-  const sessionShellJobs: RunShellJobs = createRunShellJobs({ persistent: true }); const jobsForModel = new JobsForModel((sessionId) => readBeside(stepsFolder(sessionStore, sessionId)));
+  const sessionShellJobs: RunShellJobs = createRunShellJobs({ persistent: true }); const lineOfJob = linesOfJobs(sessionShellJobs); const jobsForModel = new JobsForModel((sessionId) => readBeside(stepsFolder(sessionStore, sessionId)));
   const besideChat = createBesideChat({
     folder: () => stepsFolder(sessionStore, currentSessionId()),
     jobs: () => jobsForModel.ofChat(sessionShellJobs.list(), currentSessionId()),
@@ -6451,7 +6451,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           // Mark loaded ONLY the servers that actually bridged — a server that failed this reconnect stays
           // un-loaded so it can be retried again (consistent with the imported-only seed above).
           for (const d of bridged.diagnostics) {
-            if (d.status === "imported") loadedMcpServers.add(d.name.toLowerCase());
+            if (d.status === "imported") { loadedMcpServers.add(d.name.toLowerCase()); failedMcpAdds.delete(d.name.toLowerCase()); } // it works now: no new line takes its place
           }
           replanMcpRouting();
           // Rebuild + re-register so the new tools are in the agent spec + the app registry.
@@ -7046,7 +7046,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
                 const output = rememberSessionShellOutput(job.jobId, `${polled.stdout}${polled.stderr}`);
                 return {
                   id: job.jobId,
-                  command: job.commandLine ?? job.command,
+                  command: lineOfJob(job),
                   state: job.state === "exited" && job.exitCode === 0 ? "done" : job.state,
                   ...(job.exitCode !== undefined ? { exitCode: job.exitCode } : {}),
                   startedAt: job.startedAt,
@@ -7893,7 +7893,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           await observeAndPersistExecutionCompositionAttestation(
             turnSurface.executionComposition
           );
-          const newlyLeftOut = turnSurface.leftOut.filter(({ tool }) => !toolsLeftOut.has(tool)); for (const { tool } of newlyLeftOut) toolsLeftOut.add(tool);
+          const newlyLeftOut = turnSurface.leftOut.filter((tool) => !toolsLeftOut.has(tool)); for (const tool of newlyLeftOut) toolsLeftOut.add(tool);
           if (newlyLeftOut.length > 0) handlers?.onMessage({ id: `mcp-warning-${createIdentifierSuffix()}`, role: "system", text: toolsLeftOutLine(newlyLeftOut) });
           foregroundTurnRunInputs.add(input); foregroundTurnRunInputs.add(sentInput);
           // Settled before any tool can run: a turn that commits must still be diffed from its start.
@@ -12456,7 +12456,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
               sentWithNewer = newerTakenFor = refused;
             } else if (question !== undefined) {
               noteAccessEnded(sent, ended?.mark);
-              if (wayOn !== undefined) { accessQuestion = { refused, forNow: false }; controller.dismissAccessQuestion?.(); } // nothing to choose: the messages go back
+              if (wayOn !== undefined) { accessQuestion = { refused, forNow: false, isKeyRefused: ended?.why === "refused" && sent?.authMode !== "oauth" }; controller.dismissAccessQuestion?.(); } // nothing to choose: the messages go back
               else if (!paidRouteAsked) askAccess(question, refused);
               else if (refused !== undefined) h.onTextReturned?.(refused); // the "no" to the paid route was "not now"
             }
@@ -13553,9 +13553,10 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       const queued = ownWaiting();
       const texts = [accessQuestion?.refused, ...queued.map(({ input }) => input), ...heldKeylessTasks.splice(0)].filter((text) => text !== undefined);
       for (const { id } of queued) turnQueue.remove(id);
+      const why = accessQuestion?.isKeyRefused === true ? [true] : [];
       accessQuestion = undefined;
       handlers?.onAccessQuestion?.(undefined);
-      for (const text of texts) handlers?.onTextReturned?.(text);
+      for (const text of texts) handlers?.onTextReturned?.(text, ...why);
     },
 
     clearInterruptedTurn(): void {
@@ -14712,16 +14713,18 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       const existing = (() => {
         try { return configuredServerNames("user", cmdIo); } catch { return [] as readonly string[]; }
       })();
-      if (existing.some((n) => n.toLowerCase() === name.toLowerCase())) {
-        return { ok: false, connected: false, note: `an MCP server named "${name}" is already configured` };
-      }
+      const taken = existing.find((n) => n.toLowerCase() === name.toLowerCase());
+      const before = taken === undefined ? undefined : unfinishedMcpServer(taken, failedMcpAdds, cmdIo);
+      if (taken !== undefined && before === undefined) return { ok: false, connected: false, note: mcpNameTakenNote(taken, cmdIo) };
       const gated: McpServerEntry = { ...entry, name, trusted: false };
       const probe = await probeMcpServer(gated, {
         env: options.io.env ?? process.env,
         ...(options.io.mcpClientFactory !== undefined ? { mcpClientFactory: options.io.mcpClientFactory } : {})
       });
-      if (!probe.connected) {
-        addMcpServer({ ...gated, enabled: false }, "user", cmdIo);
+      const now = configuredServers("user", cmdIo).find((saved) => saved.name.toLowerCase() === name.toLowerCase()); // the try took a while: somebody else may have used the name
+      if (now !== undefined && JSON.stringify(now) !== JSON.stringify(before)) return { ok: false, connected: false, note: mcpNameTakenNote(now.name, cmdIo) };
+      if (before !== undefined) removeMcpServers((old) => old.name === before.name, "user", cmdIo); failedMcpAdds.delete(name.toLowerCase()); if (!probe.connected) {
+        addMcpServer({ ...gated, enabled: false }, "user", cmdIo); failedMcpAdds.set(name.toLowerCase(), whatItIs(configuredServers("user", cmdIo).find((saved) => saved.name === name) ?? gated));
         return { ok: true, connected: false, name, note: formatMcpAddProbeNote(name, probe) };
       }
       addMcpServer(gated, "user", cmdIo);
@@ -15421,3 +15424,5 @@ import { loadModelRegistry } from "../../connect/model-registry-overlay.js";
 readGivenPricesWith(loadModelRegistry);
 const KEY_CHECK_REPLACED = "replaced";
 import { withUsualLines } from "../approval-runs-lines.js";
+import { removeMcpServers } from "../../mcp-command.js"; // last, so the documented line numbers above stay
+import { mcpNameTakenNote, unfinishedMcpServer, whatItIs } from "../mcp-add.js";

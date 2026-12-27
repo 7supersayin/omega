@@ -51,6 +51,17 @@ function jsonLines(output: string): unknown[] {
 }
 
 describe("terminal preference slash commands", () => {
+  it("keeps no part of a key at the end of a long title", () => {
+    const key = `npm_${"aB3dE5gH7jK9mN2pQ4rS6tU8vW1xY3zA5bC7"}`;
+    const words = "the plan for the shop in the old town and its bread and cheese ".repeat(3);
+    for (let before = 80; before <= 120; before += 1) {
+      const h = createHarness();
+      h.run(`/title ${words.slice(0, before).trimEnd()} ${key} and more`);
+      expect(h.state.title?.startsWith("the plan for the shop")).toBe(true);
+      for (let at = 4; at + 6 <= key.length; at += 1) expect(h.state.title).not.toContain(key.slice(at, at + 6));
+    }
+  });
+
   it("emits typed JSON command errors for malformed one-value preferences before mutating state", () => {
     for (const { line, token } of [
       { line: "/theme neon --json", token: "/theme" },

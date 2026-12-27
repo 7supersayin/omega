@@ -11,7 +11,9 @@ import {
   screenToolResultSecrets,
 } from "@omega/core";
 import { heldSecretValuesNow, stringifyRedacted } from "../connect/known-secret-values.js";
+import { endOfLine } from "../exit-code-of-line.js";
 import { ownField, regExpTest } from "../own-fields.js";
+import { saidBy } from "./command-said.js";
 import { DID_BEFORE, omegaWrote } from "./request-lines.js";
 
 /** Core reads this key (context-dropped-digest.ts); finished-steps.test.ts holds the two spellings together. */
@@ -470,16 +472,28 @@ function exitCodeIn(answer: string, said: Fields | undefined): number | undefine
   return isCutFields && regExpTest(TIMED_OUT_FIELD, answer) ? undefined : Number(code);
 }
 
-function endInWords(answer: string | undefined, isCommand: boolean): string | undefined {
+/** What the exit code of `command` says, in the words of the record. The words `ok` and `failed` are for what is known. */
+function commandInWords(command: string, code: number, said: Fields | undefined): string {
+  const [stdout, stderr] = ["stdout", "stderr"].map((name) =>
+    said === undefined ? undefined : ownField(said, name),
+  );
+  const isKnown = isText(stdout) && isText(stderr);
+  const end = endOfLine(command, code, isKnown ? saidBy(stdout, stderr) : undefined);
+  if (end === "found nothing") return "ok (its last search found nothing)";
+  if (end === "is different") return "ok (its last comparison found a difference)";
+  return end === "is not so" || end === "well" ? "ok" : `ended with exit code ${code}`;
+}
+
+function endInWords(answer: string | undefined, command: string | undefined): string | undefined {
   if (answer === undefined) return NOT_SEEN;
   const said = fieldsIn(answer);
   if (said !== undefined && ownField(said, "repeated") === true) return undefined; // answered without making the call
   if (said !== undefined && ownField(said, "approval") === "rejected") return "refused, not run";
   const end = endOfStep(answer);
-  if (!isCommand) return end === "done" ? "ok" : end === "none" ? "failed" : NOT_SEEN;
+  if (command === undefined) return end === "done" ? "ok" : end === "none" ? "failed" : NOT_SEEN;
   // What a command prints can read as anything: only its exit code says that it went well.
   const code = exitCodeIn(answer, said);
-  if (code !== undefined && code !== 0) return `ended with exit code ${code}`;
+  if (code !== undefined && code !== 0) return commandInWords(command, code, said);
   return end === "none" ? "failed" : code === 0 ? "ok" : NOT_SEEN;
 }
 
@@ -504,8 +518,10 @@ export function withWhatItDid(row: Message, steps: readonly Message[]): Message 
     for (const { id, name, arguments: given } of step.role === "assistant"
       ? (step.toolCalls ?? [])
       : []) {
-      const isCommand = given !== undefined && ownField(given, "command") !== undefined;
-      const end = NOT_TOLD.has(name) ? undefined : endInWords(answerOf(steps, at, id), isCommand);
+      const command = given === undefined ? undefined : ownField(given, "command");
+      const end = NOT_TOLD.has(name)
+        ? undefined
+        : endInWords(answerOf(steps, at, id), command === undefined ? undefined : asText(command));
       if (end !== undefined) ends.push({ tool: name, end, subject: subjectOf(given) });
     }
   });

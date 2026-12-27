@@ -136,7 +136,12 @@ describe("the card after a sign-in ended", () => {
     expect(touched.onChoose).not.toHaveBeenCalled();
     expect(touched.frame()).toContain(`❯ ${PAID}`);
     expect(touched.frame()).not.toContain("by itself");
-    const again = card(1, [{ kind: "again", label: "Wait and try again" }, ...busy.slice(1)], undefined, waitsMs);
+    const again = card(
+      1,
+      [{ kind: "again", label: "Wait and try again" }, ...busy.slice(1)],
+      undefined,
+      waitsMs,
+    );
     await pause(waitsMs + 100);
     expect(again.onChoose).not.toHaveBeenCalled();
     const behind = card(1, busy); // an Enter behind a message was meant for the message
@@ -162,6 +167,21 @@ describe("the card after a sign-in ended", () => {
     await press("1");
     await press("\r");
     expect(onChoose).toHaveBeenCalledExactlyOnceWith(choices[0]);
+  });
+
+  it("shows nothing of a key that is pasted behind words, whoever made it, and gives all of it to the message box", async () => {
+    const without = `${"aB3dE5gH7jK9".repeat(2)}9f2c5b4a`;
+    for (const key of [["sk", "ant", "api03", "made0up1".repeat(6)].join("-"), without]) {
+      const { typed, frame, press } = card();
+      await pause(READABLE_MS);
+      for (const one of "why is") await press(one);
+      await press(key);
+      expect(frame()).toContain("Enter: kept for your message");
+      expect(frame()).toContain("why ••••••");
+      expect(frame()).not.toContain(key.slice(8, 20));
+      await press("\r");
+      expect(typed.join("")).toBe(`why is${key}`);
+    }
   });
 
   it("chooses nothing by a message that begins with a number, and gives all of it to the message box", async () => {

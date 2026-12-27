@@ -9,8 +9,11 @@
 import { webFetchRequestUrl, type JsonObject, type ToolCall } from "@omega/core";
 import { ownField } from "../own-fields.js";
 import {
+  AFTER_READING_IT,
+  HOLDS_READ,
   isSurelyOwnAddress,
   ownNetworkHost,
+  siteOfAddress,
   type AboutAddress,
   type CardFacts,
   type WebConcern,
@@ -194,8 +197,40 @@ function answer(
     unasked: (found?: WebConcern) => unaskedFor(facts, asked, found),
     asks: (found?: WebConcern) => asksFor(facts, asked, offersAll(found), isForWeb, found),
   };
+  // Omega made the page up after it had read something of the person's. One yes can speak for all of them in this message, but for no
+  // address that could take along what was read, and not for helpers, whose pages have a card of their own. In a chat that was opened
+  // again nobody can tell, nor what a picture holds, and where Omega remembers something of the person's they were told that it asks: there
+  // each page has its card.
+  const isFromFiles = objection === AFTER_READING_IT && facts.hasReadOnlyFiles;
+  const holdsRead = isFromFiles && facts.holdsRead(addresses);
+  if (isFromFiles && !facts.hasHelpers && facts.knowsWhatWasRead && !holdsRead) {
+    const sites = addresses.map(siteOfAddress);
+    if (!isLeftOut(facts.webAnswer, asked) && answers.allowsMadeUpForMessage(standing, sites))
+      return {
+        covered: true,
+        shows,
+        card,
+        ...rest,
+        opens: () => {
+          answers.madeUpOpened(sites);
+          opens();
+        },
+      };
+    return {
+      covered: false,
+      shows,
+      card: { ...card, because: objection, no: no(), ...FOR_THIS_MESSAGE },
+      keep: answers.madeUpOnCard(standing, sites),
+      ...rest,
+    };
+  }
   if (objection !== undefined && !isFirstOfTeam)
-    return { covered: false, shows, card: { ...card, because: objection, no: no() }, ...rest };
+    return {
+      covered: false,
+      shows,
+      card: { ...card, because: holdsRead ? HOLDS_READ : objection, no: no() },
+      ...rest,
+    };
   if (
     objection === undefined &&
     !isLeftOut(facts.webAnswer, asked) &&
@@ -219,14 +254,22 @@ function answer(
       ...(isForAll ? forAll(facts, card, isNamed) : {}),
       no: no(),
       note: facts.hasRead
-        ? "Omega then opens the pages that you, a search or another page named. It has read something of yours, so it still asks before it opens an address it made up."
-        : "Omega then opens any public page by itself. It still asks when an address looks like it holds a key, and after it has read something of yours before it opens an address it made up.",
+        ? "Omega then opens pages that you, a search or another page named. It has read something of yours, so it still asks about addresses it made up, except on a few sites such as nodejs.org."
+        : "Omega then opens any public page. It still asks if an address seems to hold a key. Once it has read something of yours, it asks about addresses it made up, except on a few sites such as nodejs.org.",
     },
     keep: answers.pagesOnCard(standing, true),
     ...(isNamed ? { keepForQuestion: answers.pagesOnCard(standing, false) } : {}),
     ...rest,
   };
 }
+
+/** The third answer on such a card. */
+const FOR_THIS_MESSAGE = {
+  again: "don't ask again for pages it makes up, for this message",
+  brief: "pages it makes up",
+  forMessage: true,
+  note: "Omega then opens the pages it makes up until your next message. When it sees a name, a number or a code in the address that it has read, it still asks.",
+} as const satisfies Partial<CardYes>;
 
 /** The person has said no for this message: that counts more than an earlier yes. */
 const isLeftOut = (last: CardFacts["webAnswer"], { isSearch }: Asked): boolean =>

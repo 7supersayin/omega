@@ -5449,24 +5449,6 @@
     },
     {
       "file": "packages/cli/src/chat/organism-workflow-choice/explicit-request.ts",
-      "fn": "maskCodeReferences",
-      "category": "regexp-decision",
-      "field": "redaction",
-      "site": "text.replace(/\\S+/gu, (token) => { const core = token.replace(/[.,;:!?)\"'`\\]]+$/u, \"\"); return core.length > 0 && CODE_PATH_TOKEN.test(co...",
-      "inventory": null,
-      "reason": "outside the gate files (recorded at the B2.5 widening, not reviewed site by site): R57-1 a redaction or sanitizing replace that a replaced RegExp.prototype method can answer; open: the captured regExp* helper (own-fields.ts) with a red case"
-    },
-    {
-      "file": "packages/cli/src/chat/organism-workflow-choice/explicit-request.ts",
-      "fn": "maskCodeReferences.<anonymous>",
-      "category": "regexp-decision",
-      "field": "redaction",
-      "site": "token.replace(/[.,;:!?)\"'`\\]]+$/u, \"\")",
-      "inventory": null,
-      "reason": "outside the gate files (recorded at the B2.5 widening, not reviewed site by site): R57-1 a redaction or sanitizing replace that a replaced RegExp.prototype method can answer; open: the captured regExp* helper (own-fields.ts) with a red case"
-    },
-    {
-      "file": "packages/cli/src/chat/organism-workflow-choice/explicit-request.ts",
       "fn": "maskCodeReferences.<anonymous>",
       "category": "regexp-decision",
       "field": "identifier",
@@ -7464,7 +7446,7 @@
       "fn": "secretInputText",
       "category": "regexp-decision",
       "field": "redaction",
-      "site": "sanitizeStrayPromptText(ch)?.replace(/[\\r\\n\\t]/g, \"\")",
+      "site": "inOneLine(pastedLines(ch)).replace(/\\t/gu, \"\")",
       "inventory": null,
       "reason": "outside the gate files (recorded at the B2.5 widening, not reviewed site by site): R57-1 a redaction or sanitizing replace that a replaced RegExp.prototype method can answer; open: the captured regExp* helper (own-fields.ts) with a red case"
     },

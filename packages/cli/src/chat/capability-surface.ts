@@ -4,9 +4,9 @@ import { loadSkillPacks } from "./skills-registry.js";
 import { slashToken, type ChatSlashCommand } from "../chat-slash-registry.js";
 import type { SentinelStatus } from "../chat-sentinel.js";
 import type { ChatConfig, ChatMcpServerConfig } from "./config.js";
-import { addMcpServer, setMcpServerEnabled } from "../mcp-command.js";
+import { addMcpServer, configuredServerNames, removeMcpServers, setMcpServerEnabled } from "../mcp-command.js";
 import { inspectWorkspaceLifecycleHooks, latestLifecycleHookAudit } from "./lifecycle-hooks.js";
-import { parseMcpAddArgs } from "./mcp-add.js";
+import { isSameMcpLine, mcpNameTakenNote, parseMcpAddArgs, unfinishedMcpServer } from "./mcp-add.js";
 import { discoverSkillFileInventory, type ChatSkillFileInventory } from "./file-backed-inventory.js";
 import { isToolOfMcpServer, mcpBridgeToolOutages, mcpServerToolPrefix, type ChatMcpBridgeDiagnostic } from "./mcp-bridge.js";
 import type { McpSmartRoutingPlan } from "./mcp-tool-selection.js";
@@ -351,7 +351,12 @@ export function createCapabilitySlashCommands<Ctx>(
               return;
             }
             try {
-              addMcpServer(parsed.entry, "user", { cwd: input.workspaceRoot, env: input.io.env ?? process.env });
+              const cmdIo = { cwd: input.workspaceRoot, env: input.io.env ?? process.env };
+              const taken = configuredServerNames("user", cmdIo).find((name) => name.toLowerCase() === parsed.entry.name.toLowerCase());
+              const isThere = taken !== undefined && isSameMcpLine(taken, parsed.entry, cmdIo); // a script may add the same line at each start
+              if (taken !== undefined && !isThere && unfinishedMcpServer(taken, new Map(), cmdIo) === undefined) throw new Error(mcpNameTakenNote(taken, cmdIo, "line"));
+              if (taken !== undefined && !isThere) removeMcpServers((old) => old.name === taken, "user", cmdIo);
+              addMcpServer(parsed.entry, "user", cmdIo);
               const receipt = {
                 protocol: "omega-chat-mcp-add/v1",
                 status: "added",
@@ -362,7 +367,7 @@ export function createCapabilitySlashCommands<Ctx>(
               };
               writeOut(input.io, input.json
                 ? `${JSON.stringify(receipt)}\n`
-                : `Added MCP server '${parsed.entry.name}' (user scope, gated). Run 'omega chat' to use its tools.\n`);
+                : `Added MCP server '${parsed.entry.name}' (user scope, gated). Run 'omega chat' to use its tools.\n${parsed.note !== undefined ? `${parsed.note}\n` : ""}`);
             } catch (error) {
               writeOut(input.io, input.json
                 ? `${JSON.stringify({ protocol: "omega-chat-mcp-add/v1", status: "error", error: error instanceof Error ? error.message : String(error) })}\n`

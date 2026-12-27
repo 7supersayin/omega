@@ -1,5 +1,5 @@
 export function hasTrailingLineContinuation(line: string): boolean {
-  const match = /(\\+)\s*$/.exec(line);
+  const match = /(?<!\\)(\\+)\s*$/.exec(line);
   return match !== null && match[1]!.length % 2 === 1;
 }
 

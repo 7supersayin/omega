@@ -33,7 +33,15 @@ import {
   projectsBegunBy,
 } from "./made-projects.js";
 import { ORCHESTRATION_SCRIPT_TOOL_NAME } from "./orchestration-script-tool.js";
-import { AS_ROOT, fileOf, lookAtPage, NO_BROWSER, NO_SANDBOX, type PageLook } from "./page-look.js";
+import {
+  AS_ROOT,
+  fileOf,
+  isAway,
+  lookAtPage,
+  NO_BROWSER,
+  NO_SANDBOX,
+  type PageLook,
+} from "./page-look.js";
 import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
 import { isChatOrganismActionTool } from "./tool-surface.js";
 
@@ -112,6 +120,8 @@ export function createMadePages(options: MadePagesOptions): MadePages {
       const made = madeIn(context);
       const before = thereBefore.get(context.call.id);
       thereBefore.delete(context.call.id);
+      // One that was refused or stopped made nothing, so nothing that it names is looked at.
+      if (!result.ok && !isTeam(context.call.name)) return;
       if (before !== undefined)
         for (const project of projectsBegunBy(
           root,
@@ -121,7 +131,7 @@ export function createMadePages(options: MadePagesOptions): MadePages {
           (folder) => ownProjects.has(folder),
         ))
           ownProjects.set(project, 0);
-      for (const file of filesChangedBy(root, context.call, result.ok, made.since))
+      for (const file of filesChangedBy(root, context.call, made.since))
         for (const page of pagesWith(root, file)) {
           made.pages.add(page);
           seen = undefined;
@@ -371,15 +381,16 @@ const isTeam = (tool: string): boolean =>
   isChatOrganismActionTool(tool) || tool === ORCHESTRATION_SCRIPT_TOOL_NAME;
 
 /** Web files a finished call changed, as paths below `root`. */
-function filesChangedBy(root: string, call: ToolCall, isOk: boolean, since: number): string[] {
+function filesChangedBy(root: string, call: ToolCall, since: number): string[] {
   const given = (name: string): string => {
     const value = ownField(call.arguments ?? {}, name);
     return typeof value === "string" ? value : "";
   };
   const below = (file: string): string[] => {
-    if (!WEB_FILE.test(file)) return [];
+    const full = path.resolve(root, file);
+    if (!WEB_FILE.test(file) || isAway(root, full)) return [];
     try {
-      const name = path.relative(realpathSync(root), realpathSync(path.resolve(root, file)));
+      const name = path.relative(realpathSync(root), realpathSync(full));
       return fileOf(root, name) === undefined ? [] : [name];
     } catch {
       return [];
@@ -388,9 +399,9 @@ function filesChangedBy(root: string, call: ToolCall, isOk: boolean, since: numb
   switch (call.name) {
     case "file_write":
     case "edit_file":
-      return isOk ? below(given("path")) : [];
+      return below(given("path"));
     case "file_move":
-      return isOk ? below(given("to")) : [];
+      return below(given("to"));
     case "shell":
     case "terminal_exec": {
       const args = ownField(call.arguments ?? {}, "args");
@@ -404,7 +415,10 @@ function filesChangedBy(root: string, call: ToolCall, isOk: boolean, since: numb
     }
     default:
       return isTeam(call.name)
-        ? pagesBelow(root).filter((file) => changedAt(path.join(root, file)) >= wholeSecond(since))
+        ? pagesBelow(root)
+            .map((file) => ({ file, full: path.join(root, file) }))
+            .filter(({ full }) => !isAway(root, full) && changedAt(full) >= wholeSecond(since))
+            .map(({ file }) => file)
         : [];
   }
 }

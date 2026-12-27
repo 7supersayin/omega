@@ -14,10 +14,12 @@ import { OmegaConnectStore } from "../connect/store.js";
 import { vendorForBackend } from "../connect/vendor-metadata.js";
 import {
   incompleteApiKeyReason,
+  inOneLine,
   keyUnlessStored,
   misplacedApiKey,
   pastedApiKey,
   pasteHint,
+  spaceInKeyReason,
 } from "./pasted-api-key.js";
 
 const KEY = "sk-test-not-real-0000000000WXYZ";
@@ -57,6 +59,26 @@ describe("pastedApiKey", () => {
     }
     expect(incompleteApiKeyReason("openai", KEY)).toBeUndefined();
     expect(incompleteApiKeyReason("vertex", "C:\\Users\\someone\\my key.json")).toBeUndefined();
+  });
+
+  it("says of words that they are no key, and leaves a JSON text and its path", () => {
+    for (const words of ["q1 hello there", "sk-made-up please", "sk-made\n-up"])
+      expect(spaceInKeyReason(words), words).toBe(
+        "A key has no spaces, and this has one. Paste only the key.",
+      );
+    for (const key of [KEY, "", '{ "type": "service_account" }', "/srv/my keys/key.json"])
+      expect(spaceInKeyReason(key), key).toBeUndefined();
+    for (const words of ["q1 hello there", "{ hello }"])
+      expect(incompleteApiKeyReason("openrouter", words), words).toContain("A key has no spaces");
+  });
+
+  it("joins a key that was copied over two lines, without what the page had around the break", () => {
+    for (const text of ["made-\nup", "made-  \r\n\t  up", "made-\n\nup"])
+      expect(inOneLine(text)).toBe("made-up");
+    expect(inOneLine(" made up ")).toBe("made up");
+    const since = performance.now(); // a big text that was pasted by mistake does not hold up the field
+    inOneLine(`made${" ".repeat(200_000)}up`);
+    expect(performance.now() - since).toBeLessThan(1_000);
   });
 });
 

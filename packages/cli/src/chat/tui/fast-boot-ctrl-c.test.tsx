@@ -321,7 +321,7 @@ describe("leaving while the terminal has not said its background yet", () => {
     unmount();
   });
 
-  it("waits half a second at the most, and not at all for a second press", async () => {
+  it("waits a moment at the most, and ends once, also when it is pressed again", async () => {
     ask();
     const first = await firstScreen();
     await first.press(CTRL_C);
@@ -329,9 +329,13 @@ describe("leaving while the terminal has not said its background yet", () => {
     await vi.waitFor(() => expect(first.exit).toHaveBeenCalledExactlyOnceWith(0));
     first.unmount();
 
+    ask();
     const second = await firstScreen();
     await second.press(CTRL_C);
+    expect(second.exit).not.toHaveBeenCalled();
     await second.press(CTRL_C);
+    await vi.waitFor(() => expect(second.exit).toHaveBeenCalled());
+    await settle();
     expect(second.exit).toHaveBeenCalledExactlyOnceWith(0);
     second.unmount();
   });

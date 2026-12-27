@@ -43,11 +43,14 @@ const pause = (ms = 60): Promise<void> => new Promise((r) => setTimeout(r, ms));
 async function submitLine(stdin: { write: (s: string) => void }, lastFrame: () => string | undefined, line: string): Promise<void> {
   stdin.write(line);
   await vi.waitFor(() => expect(lastFrame() ?? "").toContain(line));
-  await settleInkInput();
+  // The menu paints a frame after the text, and an Enter right behind its Esc is Alt+Enter, a new line in the box.
+  const menu = /(?:· esc(?: dismiss)?|Esc back)\s*$/mu;
+  // A line with an argument may open none; Esc is right for both.
+  await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(menu)).catch(() => undefined);
   stdin.write(String.fromCharCode(27)); // Esc dismisses the slash menu
-  await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(/run command/i));
+  await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(menu));
   await settleInkInput();
-  await new Promise((resolve) => setTimeout(resolve, COMPOSER_ALT_ENTER_MS + 10));
+  await new Promise((resolve) => setTimeout(resolve, 3 * COMPOSER_ALT_ENTER_MS));
   stdin.write("\r");
 }
 

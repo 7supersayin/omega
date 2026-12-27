@@ -676,6 +676,7 @@ export async function checkReleaseTarball(input, { workDir } = {}) {
   const { mkdtemp, readFile, readdir, rm, stat } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { execFileSync } = await import("node:child_process");
+  const { startPackProblems } = await import("../../packages/cli/scripts/start-pack.mjs");
   let root = input;
   let scratch;
   if ((await stat(input)).isFile()) {
@@ -697,6 +698,8 @@ export async function checkReleaseTarball(input, { workDir } = {}) {
     // The Studio page's assets run in a browser, which has no node_modules to resolve from.
     for (const file of shipped.sort()) if (["js", "shell"].includes(shippedFileKind(file))) files[file] = await readFile(path.join(root, file), "utf8");
     const result = checkLoadSites(files, { shipped, everyRowUsed: true });
+    // A chat's start on Windows runs what stands in this file: it has to be the parts that were checked here.
+    result.problems.push(...(await startPackProblems(root)));
     return { files: Object.keys(files).length, ...loadSitesReport(result) };
   } finally {
     if (scratch !== undefined) await rm(scratch, { recursive: true, force: true });

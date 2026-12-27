@@ -1,5 +1,5 @@
 import { beginsWithFile, beginsWithTopFile, opensNoTurn } from "./begins-with-file.js"; import { slashToken } from "../chat-slash-registry.js";
-import { builtinSlashLine } from "./tui/slash-newer-commands.js";
+import { builtinSlashLine } from "./tui/slash-newer-commands.js"; import { keysAsDots } from "./hidden-on-line.js";
 import type {
   ChatCommandPaletteRecord,
   ChatCommandTurnEffect
@@ -107,7 +107,7 @@ export function resolveActiveTurnInputLine(
 }
 
 function preview(input: string, max = 80): string {
-  const value = input.replace(/\s+/g, (space) => (space.includes("\n") ? " " : space));
+  const value = keysAsDots(input).replace(/\s+/g, (space) => (space.includes("\n") ? " " : space));
   if (value.length <= max) {
     return value;
   }

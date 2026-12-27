@@ -33,6 +33,7 @@ import { summarizeToolProgressGroup } from "./tool-progress.js";
 import { formatToolOutput } from "./tool-card-body.js";
 import { readToolOutputFile, toolOutputBytes } from "./tool-output-artifacts.js";
 import { drawsNothing } from "./plain-screen.js";
+import { partHiddenFirst } from "../terminal-text-sanitizer.js";
 import { wrapWords } from "./components/approval-card-text.js";
 
 // ---------------------------------------------------------------------------
@@ -116,10 +117,9 @@ function toolTitle(message: TuiMessage): string {
     return "tool";
   }
   const glyph = tool.state === "ok" ? "✓" : tool.state === "failed" ? "✗" : "…";
+  const about = partHiddenFirst(tool.detail ?? "");
   const detail =
-    tool.detail !== undefined && tool.detail.length > 0
-      ? ` — ${tool.detail.length > 40 ? `${tool.detail.slice(0, 39)}…` : tool.detail}`
-      : "";
+    about.length > 0 ? ` — ${about.length > 40 ? `${about.slice(0, 39)}…` : about}` : "";
   const elapsed = tool.elapsedMs !== undefined ? ` ${(tool.elapsedMs / 1000).toFixed(1)}s` : "";
   return `tool ${glyph} ${tool.name}${detail}${elapsed}`;
 }

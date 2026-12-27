@@ -192,7 +192,9 @@ export function needsAYesLine(calls: readonly string[]): string {
 }
 
 /** A call in a person's words, secrets masked, on one line and bounded. */
-function wantedCall(request: ToolApprovalRequest): string {
+function wantedCall(
+  request: Pick<ToolApprovalRequest, "toolName" | "arguments" | "annotations">,
+): string {
   const command = commandLineFromArgs(request.arguments, true);
   if (command.length > 0) return `\`${shownCommand(command)}\``;
   const tool = builtInToolCallName(request);
@@ -200,4 +202,9 @@ function wantedCall(request: ToolApprovalRequest): string {
   if (typeof named === "string" && tool === "file_delete") return `delete ${shownCommand(named)}`;
   if (typeof named === "string") return `open ${shownCommand(named)}`;
   return `use ${shownCommand(String(request.toolName))}`;
+}
+
+/** The same note for a step that is refused before the gate sees it, because a rule wants a question. */
+export function pageNeedsAYes(request: Parameters<typeof wantedCall>[0]): void {
+  here.getStore()?.needed.add(wantedCall(request));
 }

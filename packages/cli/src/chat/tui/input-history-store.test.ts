@@ -78,6 +78,17 @@ describe("fileTuiInputHistoryStore", () => {
     expect(fileTuiInputHistoryStore(file()).load()).toEqual(["before", "behind"]);
   });
 
+  it("never stores what /mcp add gives a server in a header or a variable, also when it looks like no key", () => {
+    const store = fileTuiInputHistoryStore(file());
+    store.append('/mcp add docs https://h.example/mcp --header "X-Api-Key: plain words"');
+    store.append('/mcp add {\n "mcpServers": { "box": { "command": "npx", "env": { "NAME": "plain" } } }\n}');
+    store.append("/mcp add box --env=NAME=plain npx -y pkg");
+    store.append('/mcp add {"mcpServers":{"box":{"command":"npx","args":["--pin","plain"]}}}');
+    store.append("/mcp add box npx -y pkg --api-key plain");
+    store.append("/mcp add box npx -y pkg");
+    expect(fileTuiInputHistoryStore(file()).load()).toEqual(["/mcp add box npx -y pkg"]);
+  });
+
   it("takes the lines with a key out of the file of an earlier version, and only these", () => {
     const line = (text: string) => `${JSON.stringify({ at: "2025-12-01T00:00:00.000Z", text })}\n`;
     const rest = `${line("one")}not a line of ours\n${line("two")}`;

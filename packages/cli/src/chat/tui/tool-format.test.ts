@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { memberObjectiveDetail, salientToolCallDetail, toolDisplayName, titleizeToolName, salientToolDetail } from "./tool-format.js";
+import { memberObjectiveDetail, salientToolCallDetail } from "./tool-call-detail.js";
+import { toolDisplayName, titleizeToolName, salientToolDetail } from "./tool-format.js";
 
 describe("salientToolDetail (UXC-2 — clean tool target, not raw JSON)", () => {
   it("extracts the path for file ops", () => {

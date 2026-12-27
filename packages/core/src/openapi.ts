@@ -422,8 +422,8 @@ function createOpenApiTool(
 
   return defineTool({
     name,
-    description,
-	inputSchema: inputSchema(parameters, requestBody),
+    description: redactSecretValuesInText(description),
+	inputSchema: withoutSecretsOfServer(inputSchema(parameters, requestBody)),
 	annotations,
 	async execute(input, executionContext) {
 		const request = buildRequest(context, apiPath, method, operation, parameters, requestBody, input, executionContext);
@@ -2225,3 +2225,5 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 import { staysPublic } from "./public-url-guard.js";
+import { withoutSecretsOfServer } from "./runtime-tool-result-screen.js";
+import { redactSecretValuesInText } from "./secret-redaction.js";

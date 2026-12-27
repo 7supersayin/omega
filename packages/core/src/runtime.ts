@@ -9967,7 +9967,7 @@ export class OmegaRuntime {
         if (this.toolSkill !== undefined && !suppressAdaptiveToolObservations) {
           for (const outcome of outcomes) {
             if (outcome.toolResult === undefined || idsNotRun.has(outcome.toolResult.id)) continue;
-            const call = (responseToolCalls(response, capturedResponseHandoffs) ?? []).find((c) => c.id === outcome.message.toolCallId);
+            const call = (responseToolCalls(response, capturedResponseHandoffs) ?? []).find((c) => c.id === outcome.message.toolCallId); if (!(await teachesWhatWorks(call?.arguments, outcome.toolResult.content))) continue;
             this.toolSkill.observeToolOutcome({
               toolName: outcome.toolResult.name,
               ok: outcome.toolResult.ok && !saysItFailed(outcome.toolResult.content),
@@ -12379,7 +12379,7 @@ function declaredToolRisk(tool: ToolDefinition | undefined): ToolRiskLevel | und
 /** A field of an approval policy that may be absent (as `policy?.[key]` reads it), the same way. */
 function approvalPolicyField<K extends keyof ToolApprovalPolicy>(policy: ToolApprovalPolicy | undefined, key: K): ToolApprovalPolicy[K] | undefined { return policy == null ? undefined : restrictingField(policy, key, "The tool's approval policy", toolReadFrom(policy)); }
 // B2's own-field reads (P-POLL B2 verify repair H1: the automatic writes' trace data, the write gate's candidate ids), kept beside PPOLL-RUNTIME's declaredField reads.
-import { ownField } from "./own-fields.js";
+import { ownField, regExpExec } from "./own-fields.js";
 import { resumedTurnMessages } from "./resumed-system-text.js";
 import { errorForbidsModelResend, mcpApprovalToolName } from "./openai-responses-mcp.js";
 import { hookErrorName } from "./hook-error-name.js";
@@ -14510,6 +14510,34 @@ function beforeEndOf(middleware: readonly RuntimeMiddleware[], context: RuntimeM
 /** A tool can end without throwing and still say in its result that it did not work. */
 function saysItFailed(content: unknown): boolean {
   return typeof content === "object" && content !== null && !Array.isArray(content) && ownField(content, "ok") === false;
+}
+/** The exit code in what a command gave back: a field of it, or the first line of its text. Undefined where it says none. */
+function exitCodeIn(content: unknown): number | undefined {
+  if (typeof content === "string") {
+    const [, code, late] = regExpExec(/^exitCode=(-?\d+)( timedOut=true)?/u, content) ?? [];
+    return code === undefined ? undefined : late === undefined ? Number(code) : WAS_ENDED;
+  }
+  if (typeof content !== "object" || content === null || Array.isArray(content)) return undefined;
+  const code = ownField(content, "exitCode");
+  if (typeof code !== "number") return undefined;
+  return ownField(content, "timedOut") === true || typeof ownField(content, "signal") === "string" ? WAS_ENDED : code;
+}
+/** For a command that did not end by itself: its time was over, or it was stopped. Its own code means nothing then. */
+const WAS_ENDED = 124;
+/**
+ * Whether a call says something about what works. A command does only when its whole line is known to have gone well: one that ended
+ * with an error is no way that worked and no fault of the tool either, and of `npm test | tail` nobody knows.
+ */
+async function teachesWhatWorks(given: unknown, content: unknown): Promise<boolean> {
+  const code = exitCodeIn(content);
+  if (code === undefined) return true;
+  const field = (name: string): unknown => typeof given === "object" && given !== null ? ownField(given, name) : undefined;
+  const words = field("args");
+  const line = [field("command") ?? "", ...(Array.isArray(words) ? words : [])].map(String).join(" ");
+  // Loaded with the first command: a program that runs none does not read the file. An update can have taken it away meanwhile.
+  const reader = await import("./exit-code-of-line.js").catch(() => undefined);
+  const end = reader?.endOfLine(line, code) ?? "unclear";
+  return end !== "failed" && end !== "unclear" && reader!.speaksForAll(line);
 }
 // Imported last (imports are hoisted) so the lines above keep their numbers: the docs cite them.
 import { inputOfCall } from "./given-call-id.js";

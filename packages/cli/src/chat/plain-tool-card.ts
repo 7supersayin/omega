@@ -139,15 +139,21 @@ function targetOf(args: JsonObject, words: readonly string[], thing: string): Ta
 const LONGEST_SECRET = 100;
 /** What the further lines of a value begin with. No field begins like that, so no value can look like the next field. */
 const FURTHER = "    ";
+const asText = (value: unknown): string =>
+  String(typeof value === "string" ? value : JSON.stringify(value));
+const valueInWords = (value: unknown): string =>
+  asText(value)
+    .split(/\r\n|\r|\n|\u2028|\u2029/u)
+    .join(`\n${FURTHER}`);
 /** A field that is called like a secret keeps its value to itself, and says how long that is. */
-function valueInWords(isSecret: boolean, value: unknown): string {
-  const shown = String(typeof value === "string" ? value : JSON.stringify(value));
-  return isSecret &&
-    typeof value !== "number" &&
-    typeof value !== "boolean" &&
-    shown.length <= LONGEST_SECRET
-    ? `not shown, it can be a secret (${shown.length} characters)`
-    : shown.split(/\r\n|\r|\n|\u2028|\u2029/u).join(`\n${FURTHER}`);
+function fieldInWords(name: string, isSecret: boolean, value: unknown): string {
+  const { length } = asText(value);
+  const isHidden =
+    isSecret && typeof value !== "number" && typeof value !== "boolean" && length <= LONGEST_SECRET;
+  // Behind `password:` the mask of the card takes the first word for the password.
+  return isHidden
+    ? `${name} is not shown, it can be a secret (${length} characters)`
+    : `${name}: ${valueInWords(value)}`;
 }
 /** The name of a field; in marks when it holds more than a name does. */
 const nameInWords = (name: string): string =>
@@ -210,8 +216,8 @@ function plainToolName(name: string, server: string | undefined): string {
 function fieldsInWords(args: JsonObject): { readonly shows: string; readonly count: number } {
   const names = Object.keys(args);
   const shows = shortFirst(
-    names.map(
-      (name) => `${nameInWords(name)}: ${valueInWords(regExpTest(SECRET_FIELD, name), args[name])}`,
+    names.map((name) =>
+      fieldInWords(nameInWords(name), regExpTest(SECRET_FIELD, name), args[name]),
     ),
   );
   return { shows: names.length === 0 ? "nothing" : shows, count: names.length };
@@ -219,7 +225,7 @@ function fieldsInWords(args: JsonObject): { readonly shows: string; readonly cou
 
 /** What a browser call says besides, in words. None of it is left out. */
 function inWords(name: string, value: unknown): readonly string[] {
-  const shown = valueInWords(false, value);
+  const shown = valueInWords(value);
   switch (name) {
     case "clear":
       return [
@@ -336,7 +342,7 @@ function browserCall(
           const isSecret = ["label", "name", "selector"].some((key) =>
             regExpTest(SECRET_FIELD, text(field, key) ?? ""),
           );
-          return `${name}: ${valueInWords(isSecret, ownField(field, "value"))}`;
+          return fieldInWords(name, isSecret, ownField(field, "value"));
         })
         .join("\n");
       const submit = ownField(args, "submit");
@@ -395,11 +401,9 @@ function browserCall(
     case "browser_select":
       return {
         shows: [
-          valueInWords(false, ownField(args, "value") ?? ownField(args, "label") ?? ""),
+          valueInWords(ownField(args, "value") ?? ownField(args, "label") ?? ""),
           ...["selector", "ref"].flatMap((name) =>
-            text(args, name) === undefined
-              ? []
-              : [`in the list ${valueInWords(false, text(args, name))}`],
+            text(args, name) === undefined ? [] : [`in the list ${valueInWords(text(args, name))}`],
           ),
         ].join("\n"),
         card: {

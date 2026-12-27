@@ -2,7 +2,13 @@
  * A command of the shell in words, for the rows that a person reads while Omega works and after it: a short one stands as it
  * was typed, a script, a here-document or a long line is named by what it is. The code itself is in the list of steps.
  */
+import { commandWithCode } from "../../exit-code-of-line.js";
 import { cells, oneLine } from "./step-words.js";
+import {
+  beforePartHiddenNote,
+  partHiddenFirst,
+  withPartHiddenNote,
+} from "../terminal-text-sanitizer.js";
 
 export interface CommandWords {
   /** Behind "Running" and "ran": `npm run build`, `a Python script`, `npm ci, npm run build and 2 more commands`. */
@@ -85,6 +91,13 @@ const TEST_BEHIND =
   /^(?:go|cargo|dotnet|swift|mix|gradle|gradlew|mvn|mvnw|make|deno|bun|playwright|flutter|dart|sbt|zig)$/u;
 
 export function commandWords(command: string): CommandWords {
+  const noted = beforePartHiddenNote(command);
+  if (noted !== undefined) {
+    const words = commandWords(noted);
+    // "a long command" shows nothing of it.
+    if (/^an? /u.test(words.name)) return words;
+    return { ...words, name: partHiddenFirst(withPartHiddenNote(words.name)) };
+  }
   const line = oneLine(command);
   if (/^[a-z]:\\/iu.test(line)) return commandWords(command.replaceAll("\\", "/"));
   const as = (name: string, more: Partial<CommandWords> = {}): CommandWords => ({
@@ -152,6 +165,12 @@ export function commandWords(command: string): CommandWords {
     `${names.slice(0, NAMED).join(", ")} and ${more} more command${more === 1 ? "" : "s"}`,
     about,
   );
+}
+
+/** A line that failed has the name of the one command that the exit code belongs to: `node check.js` of `npm ci; node check.js`. */
+export function wordsOfFailure(words: CommandWords, line: string, code: number): CommandWords {
+  const own = words.testsToo ? undefined : commandWithCode(line, code);
+  return own === undefined ? words : { ...words, name: commandWords(own).name };
 }
 
 /** The commands that are meant, without `cd`, `set` and what only chooses lines of an output. */
@@ -301,6 +320,8 @@ const SETS_A_VALUE = /^[A-Za-z_]\w*\+?=/u;
  */
 export function runningName(command: string): string {
   const whole = command.trim();
+  const noted = beforePartHiddenNote(whole);
+  if (noted !== undefined) return partHiddenFirst(withPartHiddenNote(runningName(noted)));
   if (HERE_DOCUMENT.test(whole)) return commandWords(whole).name;
   const parts = partsOf(
     whole

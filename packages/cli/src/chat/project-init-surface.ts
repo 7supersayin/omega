@@ -286,7 +286,7 @@ export async function handleProjectInitCommand(input: ProjectInitSlashCommandInp
       }
       const head = raw.split("\n").slice(0, take).join(" ").replace(/\s+/g, " ").trim();
       if (head.length > 0) {
-        signals.push(`${name}: ${head.slice(0, 300)}`);
+        signals.push(`${name}: ${cutBeforeKey(head, 300, "")}`);
       }
     } catch {
       // Absent or unreadable; skip.
@@ -304,9 +304,9 @@ export async function handleProjectInitCommand(input: ProjectInitSlashCommandInp
       instructionFiles.push({
         path: name,
         chars: raw.length,
-        preview: normalized.slice(0, 180)
+        preview: cutBeforeKey(normalized, 180, "")
       });
-      signals.push(`${name}: ${normalized.slice(0, 300)}`);
+      signals.push(`${name}: ${cutBeforeKey(normalized, 300, "")}`);
     } catch {
       // Optional instruction file; skip.
     }
@@ -837,3 +837,6 @@ function projectInitWorkflowCockpit(input: ProjectInitSlashCommandInput): ChatWo
   const receipt = input.getLastWorkflowReceipt?.();
   return receipt !== undefined ? buildWorkflowCockpitSummary(receipt) : undefined;
 }
+
+// Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
+import { cutBeforeKey } from "./shown-secrets.js";

@@ -50,7 +50,7 @@ If the grouped check exits 1, inspect each non-`live` row with scoped status. If
 
 - Status rendering, exit codes and log dispatch: `packages/cli/src/deploy-command.ts:1515-1532`; `packages/cli/src/deploy-command.ts:1620-1647`; `packages/cli/src/deploy-command.ts:1788-1800`; `packages/cli/src/deploy-command.ts:1760`; `packages/cli/src/deploy-command.ts:1364-1373`.
 - Status tests with simulated Docker: `packages/cli/src/deploy-local-environments.test.ts:69-99`.
-- Missing-record message: `packages/cli/src/deploy-local-management.ts:170-173`.
+- Missing-record message: `packages/cli/src/deploy-local-management.ts:171-174`.
 
 </details>
 
@@ -64,7 +64,7 @@ If `api-staging` belongs to `api` and `staging`, `omega deploy status --local-do
 
 <details><summary>Source</summary>
 
-- Management dispatch and name selection: `packages/cli/src/deploy-command.ts:495-526`; `packages/cli/src/deploy-command.ts:679-696`; `packages/cli/src/deploy-local-management.ts:113-143`; `packages/cli/src/deploy-local-management.ts:1081-1089`.
+- Management dispatch and name selection: `packages/cli/src/deploy-command.ts:495-526`; `packages/cli/src/deploy-command.ts:679-696`; `packages/cli/src/deploy-local-management.ts:114-144`; `packages/cli/src/deploy-local-management.ts:1084-1092`.
 - Collision refusals: `packages/agent-server/src/deploy/local-record.ts:275-283`; `packages/agent-server/src/deploy/local-docker-environments.test.ts:215-230`. CLI failure handling: `packages/cli/src/deploy-command.ts:2291-2312`; `packages/cli/src/deploy-command.ts:1479-1482`; `packages/cli/src/deploy-command.ts:2260-2269`.
 
 </details>

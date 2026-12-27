@@ -17,7 +17,13 @@ function open(text = "") {
   let question!: ReturnType<typeof useKeyQuestion>;
   function Host() {
     box = useComposerDraft({ initialText: text });
-    question = useKeyQuestion({ box, canSignIn: () => true, isStored: () => false, signIn });
+    question = useKeyQuestion({
+      isKeyAwaited: () => false,
+      box,
+      canSignIn: () => true,
+      isStored: () => false,
+      signIn,
+    });
     return <Text>{question.question?.question ?? "nothing is asked"}</Text>;
   }
   render(<Host />);

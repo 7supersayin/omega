@@ -17,6 +17,7 @@ import { isRefusedLookup } from "./tool-result-status.js";
 import { orchestrationScriptGateRefusal, orchestrationScriptOutcomeLines } from "../orchestration-script-outcome.js";
 import { releasedWorktreeContinuation } from "../background-continue-presentation.js";
 import { OUTSIDE_FILE } from "../outside-files.js";
+import { shortWithoutSecrets } from "../shown-secrets.js";
 
 /** Pluralize a count noun: `count(1,"file") → "1 file"`, `count(9,"file") → "9 files"`,
  *  `count(5,"match") → "5 matches"` (sibilant endings take -es). */
@@ -33,8 +34,7 @@ function isObj(v: unknown): v is Record<string, unknown> {
 /** First non-empty line of a string, whitespace-collapsed and capped — used for the generic fallback. */
 function firstLine(s: string, max = 60): string {
   const line = s.split("\n").map((l) => l.trim()).find((l) => l.length > 0) ?? "";
-  const one = line.replace(/\s+/g, " ");
-  return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+  return shortWithoutSecrets(line.replace(/\s+/g, " "), max);
 }
 
 /** Length of an array-valued field if present (paths/matches/results/items/…), else undefined. */

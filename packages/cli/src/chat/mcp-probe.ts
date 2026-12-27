@@ -214,12 +214,13 @@ export function formatMcpProbeStatus(probe: McpProbeResult): string {
  */
 export function formatMcpAddProbeNote(name: string, probe: McpProbeResult): string {
   if (probe.connected) {
-    return `✓ "${name}" ${formatMcpProbeStatus(probe)} — bridge now? [Y/n/select]`;
+    return `✓ "${name}" is connected: ${toolsInWords(probe.toolCount)}.
+  Use them in this chat? Enter = yes · n = not yet · select = show them`;
   }
   return [
-    `✗ "${name}" didn't connect — saved disabled (config kept; startup skips it until it works)`,
+    `✗ "${name}" did not connect. It is saved, but switched off.`,
     ...probeNoteLines(probe.note.replaceAll(`/mcp reconnect ${name}`, `/mcp enable ${name}`)).map(laidOutLine), // saved disabled: only enable loads it
-    `  recovery: fix it, then /mcp enable ${name} loads it — no restart · omega mcp test ${wordToCopy(name, "NAME")} re-probes`
+    `  Type the line again, put right, or try once more: /mcp enable ${name}`
   ].join("\n");
 }
 
@@ -252,7 +253,8 @@ export function formatMcpBridgeOfferToolList(offer: {
   const shown = offer.toolNames.slice(0, TOOL_LIST_CAP).map((tool) => consentText(tool, CONSENT_NAME_MAX)).join(", ");
   const more = total - Math.min(total, TOOL_LIST_CAP);
   const list = total === 0 ? "(none reported)" : `${shown}${more > 0 ? `, +${more} more` : ""}`;
-  return `"${offer.name}" — ${total} tool${total === 1 ? "" : "s"}: ${list} — bridge all? [Y/n]`;
+  return `"${offer.name}" has ${toolsInWords(total)}: ${list}.
+  Use them in this chat? Enter = yes · n = not yet`;
 }
 
 /** Human report for `omega mcp test <name>` — transport / auth / latency / tool count. */
@@ -325,3 +327,18 @@ function probeNoteLines(note: string): string[] {
 import { PrivateFileWriteError } from "./private-file-write.js"; // last, so the documented line numbers above stay
 import { toolServerVariable } from "./taken-env-keys.js"; // last, so the documented line numbers above stay
 import { wordToCopy } from "../copy-line.js";
+import type { ChatPermissionMode } from "./operator-state.js";
+
+const toolsInWords = (count: number): string => (count === 1 ? "1 tool" : `${count} tools`);
+
+/** What the chat says from `/mcp add` until the tools are there. */
+export const mcpAddWords = {
+  connecting: (entry: McpProbeTarget): string => {
+    const isRemote = Object.hasOwn(entry, "url") && entry.url !== undefined;
+    return `Connecting to "${entry.name}"…${isRemote ? "" : " The first start can take a minute."}`;
+  },
+  loading: (name: string): string => `Loading the tools of "${name}"…`,
+  ready: (name: string, level?: ChatPermissionMode): string =>
+    `"${name}" is ready. Omega can use its tools ${level === "plan" ? "once you leave plan mode" : "from now on"}.`,
+  later: (name: string): string => `"${name}" comes with the next chat. To have it in this one: /mcp reconnect ${name}`,
+};

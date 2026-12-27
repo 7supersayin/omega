@@ -93,7 +93,8 @@ export function finishedRow(
 /** The right edge of a step in the list, the longest form first: "failed · 212 lines · 6.1s". */
 function rightWords(end: StepEnd, elapsedMs: number | undefined): readonly string[] {
   const took = elapsedMs === undefined || end.lines === undefined ? undefined : stepTime(elapsedMs);
-  const failed = end.state === "failed" ? "failed" : undefined;
+  const failed =
+    end.state === "failed" ? "failed" : end.state === "unclear" ? end.result : undefined;
   const lines = end.lines === undefined || end.lines === 0 ? undefined : plural(end.lines, "line");
   const what = lines ?? (failed !== undefined || end.result === "" ? undefined : end.result);
   const forms = [[failed, what, took], [failed, what], [failed ?? what]].map((parts) =>

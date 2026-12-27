@@ -546,6 +546,25 @@ function whatGoes(
   return [...new Set([...everyPlaybookMadeOf(stored, said), ...made, ...ordered])];
 }
 
+/** Whether an id is of one chat alone, as Omega gives them. A name such as `main` is not: other projects and users have it too. */
+export const isNameOfOneChat = (sessionId: string): boolean => regExpTest(ONE_CHAT, sessionId);
+
+/** What memory noted of chats with these names in some project, for nobody or for `userId`. */
+export const notesOfSomeProject = (
+  stored: readonly MemoryRecord[],
+  names: readonly string[],
+  userId: string | undefined,
+): readonly MemoryRecord[] =>
+  stored.filter((record) => {
+    const owner = field(record, "ownerId");
+    return (
+      field(record, "workspaceId") !== undefined &&
+      (owner === undefined || owner === userId) &&
+      !savedOnPurpose(record) &&
+      sessionsOf(record).some((name) => names.includes(name))
+    );
+  });
+
 /** The records in groups with the same text: one of them alone cannot be confirmed as gone while another one has it. */
 function byText(records: readonly MemoryRecord[]): readonly MemoryRecord[][] {
   const groups = new Map<string, MemoryRecord[]>();

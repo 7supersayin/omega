@@ -10,8 +10,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { commandsWrittenIn, type ToolCall } from "@omega/core";
 import { ownField } from "../own-fields.js";
-import { isOnAnotherComputer } from "./outside-folder-refusal.js";
-import { fileOf } from "./page-look.js";
+import { fileOf, isAway } from "./page-look.js";
 
 const NEEDS_BUILD =
   /"(?:vite|webpack|webpack-dev-server|parcel|rollup|esbuild|snowpack|browserify|gulp|next|nuxt|astro|gatsby|react-scripts|electron|@angular\/cli|@sveltejs\/kit|@vue\/cli-service|@11ty\/eleventy)"\s*:/u;
@@ -39,7 +38,12 @@ export type BuiltPage = { readonly at: number } & (
 );
 
 export function needsBuild(root: string, folder: string): boolean {
-  return NEEDS_BUILD.test(textOf(path.join(root, folder, "package.json")));
+  return NEEDS_BUILD.test(packageIn(root, folder));
+}
+
+function packageIn(root: string, folder: string): string {
+  const file = path.join(root, folder, "package.json");
+  return isAway(root, file) ? "" : textOf(file);
 }
 
 /**
@@ -60,11 +64,7 @@ export function packagesNamedBy(
   const at = (place: string, name: string): string | undefined => {
     if (/^[\\/]{2}/u.test(name)) return undefined;
     const full = path.resolve(place, name.replace(/^~(?=[\\/]|$)/u, homedir()));
-    try {
-      return isOnAnotherComputer(full, [root]) ? undefined : full;
-    } catch {
-      return undefined; // a folder on the way that this person may not read
-    }
+    return isAway(root, full) ? undefined : full;
   };
   const foldersAt = (places: readonly string[], name: string): string[] =>
     places.flatMap((place) => at(place, name) ?? []).filter(isFolder);
@@ -75,7 +75,7 @@ export function packagesNamedBy(
       folder = path.dirname(folder)
     ) {
       seen.add(folder);
-      const text = isInstalled(folder) ? "" : textOf(path.join(root, folder, "package.json"));
+      const text = isInstalled(folder) ? "" : packageIn(root, folder);
       if (text !== "") found.set(folder === "." ? "" : folder, text);
       if (folder === "" || folder === "." || isOutside(folder)) return;
     }
@@ -164,8 +164,7 @@ export function builtPageOf(root: string, folder: string, since: number): BuiltP
   const at = Math.max(sources, built?.at ?? 0);
   if (at < since) return undefined;
   if (built !== undefined && built.at >= sources) return { at, page: built.page };
-  if (NEEDS_MORE_THAN_A_BUILD.test(textOf(path.join(root, folder, "package.json"))))
-    return undefined;
+  if (NEEDS_MORE_THAN_A_BUILD.test(packageIn(root, folder))) return undefined;
   const instead = PAGE_BEFORE_THE_BUILD.map((page) => path.join(folder, page)).find(
     (page) => fileOf(root, page) !== undefined,
   );
@@ -188,6 +187,7 @@ function newestIn(folder: string, isSource: boolean): number {
         (NO_SOURCE.test(entry.name) || (one === folder && BUILT_INTO.includes(entry.name)));
       if (entry.name.startsWith(".") || isLeftOut) continue;
       const full = path.join(one, entry.name);
+      if (entry.isSymbolicLink() && isAway(folder, full)) continue;
       if (entry.isDirectory()) folders.push(full);
       else if (!isSource || SOURCE.test(entry.name)) newest = Math.max(newest, changedAt(full));
     }

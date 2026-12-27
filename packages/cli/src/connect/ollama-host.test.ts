@@ -54,6 +54,59 @@ describe("every spelling of an Ollama model reaches the same server", () => {
     expect(ollamaHostBaseUrl({ OLLAMA_HOST: "http://gpu-box:8080/v1" })).toBe("http://gpu-box:8080/v1");
   });
 
+  // As `Host` and `ConnectableHost` of Ollama's envconfig/config.go read them, read 2026-12-27.
+  it.each([
+    ["0.0.0.0", "http://127.0.0.1:11434/v1"],
+    ["0.0.0.0:8080", "http://127.0.0.1:8080/v1"],
+    ["http://0.0.0.0:11434", "http://127.0.0.1:11434/v1"],
+    ["http://0.0.0.0:11434/", "http://127.0.0.1:11434/v1"],
+    ["http://0.0.0.0", "http://127.0.0.1/v1"],
+    ["[::]", "http://[::1]:11434/v1"],
+    ["::", "http://[::1]:11434/v1"],
+    ["[::]:8080", "http://[::1]:8080/v1"],
+    [":8080", "http://127.0.0.1:8080/v1"],
+    ["::1", "http://[::1]:11434/v1"],
+    ["fd00::12", "http://[fd00::12]:11434/v1"],
+    ["127.0.0.1", "http://127.0.0.1:11434/v1"],
+    ["localhost", "http://localhost:11434/v1"],
+    ["gpu-box", "http://gpu-box:11434/v1"],
+    ["gpu-box/", "http://gpu-box:11434/v1"],
+    ["gpu-box:", "http://gpu-box:11434/v1"],
+    ["gpu-box:99999", "http://gpu-box:11434/v1"],
+    ["gpu-box:11434/ollama", "http://gpu-box:11434/ollama/v1"],
+    ["gpu-box:11434/v1/", "http://gpu-box:11434/v1"],
+    ["'gpu-box'", "http://gpu-box:11434/v1"],
+    ['"0.0.0.0"', "http://127.0.0.1:11434/v1"],
+    ["http://gpu-box", "http://gpu-box/v1"],
+    ["https://gpu-box", "https://gpu-box/v1"],
+    ["ollama.com", "https://ollama.com/v1"]
+  ])("reads %s as Ollama does", (host, url) => {
+    expect(ollamaHostBaseUrl({ OLLAMA_HOST: host })).toBe(url);
+    expect(URL.canParse(url)).toBe(true);
+  });
+
+  // The part before the first colon is a name here and no computer: no message may go there.
+  it.each([
+    ["https://ann:word@gpu-box", "https://ann:word@gpu-box/v1"],
+    ["ann:word@gpu-box", "http://ann:word@gpu-box/v1"],
+    ["10.9.8.7:word@gpu-box", "http://10.9.8.7:word@gpu-box/v1"],
+    ["http://ann:word@gpu-box:8080/", "http://ann:word@gpu-box:8080/v1"],
+    ["ann@gpu-box", "http://ann@gpu-box/v1"],
+    ["gpu-box?a=b:1", "http://gpu-box?a=b:1/v1"],
+    ["gpu-box#a:1", "http://gpu-box#a:1/v1"],
+    ["//gpu-box", "http:////gpu-box/v1"]
+  ])("leaves %s as it is written", (host, url) => {
+    expect(ollamaHostBaseUrl({ OLLAMA_HOST: host })).toBe(url);
+    expect(new URL(url).hostname).toBe("gpu-box");
+  });
+
+  it("takes no name in front of a password for the computer, in any spelling of the model", async () => {
+    for (const args of SPELLINGS) {
+      const { url } = await called(args, { OLLAMA_HOST: "10.9.8.7:word@gpu-box" });
+      expect(new URL(url).hostname, args.join(" ")).toBe("gpu-box");
+    }
+  });
+
   it("with OLLAMA_HOST set, --backend ollama, ollama:<m> and ollama/<m> call it, with the model id alone", async () => {
     for (const args of SPELLINGS) {
       const seen = await called(args, { OLLAMA_HOST: "127.0.0.1:18931" });

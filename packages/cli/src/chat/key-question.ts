@@ -1,7 +1,7 @@
 import type { ConnectVendor } from "../connect/store.js";
 import { regExpTest } from "../own-fields.js";
 import { API_KEY_VENDOR_CHOICES, vendorOfApiKey } from "./auth-actions.js";
-import { keysIn } from "./typed-keys.js";
+import { isWholeKey, keysIn } from "./typed-keys.js";
 
 /** Commands that take a key for themselves, and a line of the shell, which has its own rules for what it runs. */
 const TAKES_KEYS =
@@ -52,13 +52,14 @@ export function askAboutKeys(
       marked: 0,
     };
   }
-  const key = keys[0] ?? "";
+  const key = (keys[0] ?? "").replace(/\s+/gu, ""); // broken over two lines, when it was copied so
   const maker = API_KEY_VENDOR_CHOICES.find(({ id }) => id === vendorOfApiKey(key));
   const name =
     maker === undefined ? "secret key" : `key for ${maker.label.replace(/\s*\(.*\)$/u, "")}`;
   const question = `This looks like a ${name}. Send it to the model?`;
   // Several makers write `sk-` alone: which one it is, the person says in the key field.
-  if (!canSignIn || (maker === undefined && !regExpTest(/^sk-(?!lf-)/u, key))) {
+  const isUnclear = key !== keys[0] && !isWholeKey(key); // several lines, and not each one has to be a part of the key
+  if (!canSignIn || isUnclear || (maker === undefined && !regExpTest(/^sk-(?!lf-)/u, key))) {
     return { question, choices: [BACK, SEND], marked: 0 };
   }
   const isReplaced = isStored(maker?.id);

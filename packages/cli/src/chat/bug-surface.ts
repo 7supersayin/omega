@@ -1,7 +1,7 @@
 import type { ChatSlashCommand } from "../chat-slash-registry.js";
 import type { ChatFeedbackItem, ChatOperatorState } from "./operator-state.js";
 import type { ChatCommandIo } from "./types.js";
-import { truncateText, writeOut } from "./utils.js";
+import { cutBeforeKey } from "./shown-secrets.js"; import { writeOut } from "./utils.js";
 import {
   buildWorkflowCockpitSummary,
   formatWorkflowCockpitSummary,
@@ -146,7 +146,7 @@ function bugWorkflowCockpit(input: Pick<BugSlashCommandInput, "getLastWorkflowRe
 function recordBugFeedback(operator: ChatOperatorState, summary: string): ChatFeedbackItem {
   const item: ChatFeedbackItem = {
     id: `fb-${operator.feedbackItems.length + 1}`,
-    text: `bug: ${truncateText(summary, 480)}`,
+    text: `bug: ${cutBeforeKey(summary, 480)}`,
     createdAt: new Date().toISOString()
   };
   operator.feedbackItems.push(item);

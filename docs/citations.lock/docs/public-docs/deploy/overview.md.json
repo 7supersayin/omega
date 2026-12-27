@@ -57,7 +57,7 @@
       "packages/cli/src/deploy-build.ts:124-148": [{ "text": "} else if (SWITCHES[verb].includes(flag)) {", "sha": "552d9e2e342f" }],
       "packages/cli/src/deploy-command.ts:1115-1120": [{ "text": "\"  omega deploy teardown --local-docker    remove a local deployment, including deployment-built images, stored runs and access token: asks first (a preview of what goes), or needs --yes; --keep-data keeps the data\",", "sha": "45f71d8b2aeb" }],
       "packages/cli/src/deploy-command.ts:1359-1373": [{ "text": "if (", "sha": "b7eb72217b32" }],
-      "packages/cli/src/deploy-control-plane.ts:95-169": [{ "text": "const view = await deployToControlPlane({", "sha": "0dad775f4555" }],
+      "packages/cli/src/deploy-control-plane.ts:104-179": [{ "text": "const view = await deployToControlPlane({", "sha": "69af6241a859" }],
       "packages/cli/src/deploy-dockerfile.ts:19-71": [{ "text": "export async function deployDockerfileCommand(args: readonly string[], io: DeployCommandIo): Promise<number> {", "sha": "936f42a44e35" }],
       "packages/cli/src/deploy-import.ts:18-36": [{ "text": "export function deployImportCommand(args: readonly string[], io: DeployCommandIo): number {", "sha": "5c7b49a49a6a" }],
       "packages/cli/src/deploy-remote.ts:176-230": [{ "text": "const auth = response.status === 401 || response.status === 403 ? \" Check --token-file or OMEGA_CONTROL_PLANE_TOKEN and workspace permissions.\" : \"\";", "sha": "15f072591512" }],

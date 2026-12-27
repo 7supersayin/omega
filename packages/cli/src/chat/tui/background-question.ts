@@ -32,6 +32,7 @@ import {
   shouldQueryTerminalBackground,
   type TerminalBackgroundIo,
 } from "./terminal-background.js";
+import { answersCame, answersDue, forgetAnswers, hearOutTerminal } from "./late-answers.js";
 import { createTerminalReplyFilter, type TerminalReplyFilter } from "./terminal-input.js";
 
 /** So long after the question an answer is still expected, for a link that stands still for a while. */
@@ -59,13 +60,18 @@ const PLACE_BEGUN = /^\x1b\[\d{1,5}(?:;\d{0,5})?$/u;
 export interface BackgroundQuestion {
   /** What the terminal said, or `undefined` so far. */
   readonly answer: () => MeasuredBackground | undefined;
-  /** Whether nothing has come yet and something still can: whoever reads the terminal next would get it as typed text. */
+  /** Whether an answer can still come: whoever reads the terminal next would get it as typed text. */
   readonly isOut: () => boolean;
+  /** Whoever leaves has waited long enough for it. */
+  readonly forget: () => void;
   /** Calls `listener` when an answer comes after now. Returns the way to stop. */
   readonly onAnswer: (listener: () => void) => () => void;
   /** Ends the reading here. What was typed, and an answer that is not whole, is left for the next reader. */
   readonly handOver: () => void;
-  /** {@link handOver}, and the terminal is as it was before: when everything is said, or no screen follows. */
+  /**
+   * {@link handOver}, and the terminal is as it was before: when everything is said, or no screen follows. What is still on its
+   * way is heard out here, because nobody else would read it.
+   */
   readonly giveUp: () => void;
   /** Takes the terminal's replies out of Ink's key events, in one piece or in many. */
   readonly replies: TerminalReplyFilter;
@@ -75,8 +81,6 @@ export interface BackgroundQuestion {
 export interface BackgroundQuestionIo extends TerminalBackgroundIo {
   /** Puts the terminal back as it was before the question. */
   readonly leave?: () => void;
-  /** Ctrl-C while nothing listens for keys yet: it ends the program, as it does without the question. */
-  readonly interrupt?: () => void;
 }
 
 let asked: BackgroundQuestion | undefined;
@@ -126,8 +130,7 @@ export function askBeforeFirstScreen(
   const leave = (): void => {
     if (!wasRaw) process.stdin.setRawMode(false);
   };
-  const interrupt = (): void => void process.kill(process.pid, "SIGINT");
-  return askBackground({ ...terminal, leave, interrupt }, Date.now, { colour, widths });
+  return askBackground({ ...terminal, leave }, Date.now, { colour, widths });
 }
 
 function savedTheme(env: NodeJS.ProcessEnv): string | undefined {
@@ -151,12 +154,14 @@ export function askBackground(
 ): BackgroundQuestion {
   let measured: MeasuredBackground | undefined;
   let expectedUntil = now() + ANSWER_EXPECTED_MS;
-  let isHeard = false;
+  /** Closing questions whose answer has not come. */
+  let open = 1;
   const listeners = new Set<() => void>();
   const replied = (reply: string): void => {
     if (heardPlace(reply)) return;
-    isHeard = true;
     if (reply.startsWith(`${ESC}[`)) {
+      open -= 1;
+      answersCame();
       expectedUntil = Math.min(
         expectedUntil,
         measured === undefined && asks.colour ? now() + COLOUR_AFTER_DA1_MS : now(),
@@ -183,16 +188,22 @@ export function askBackground(
     }
   });
   if (asks.widths) widthsAsked();
+  answersDue();
   try {
     io.write((asks.widths ? WIDTH_QUERY : "") + (asks.colour ? OSC11_QUERY : "") + DA1_QUERY);
   } catch {
     expectedUntil = now(); // nobody was asked
+    forgetAnswers();
   }
 
   let reading = true;
   const question: BackgroundQuestion = {
+    forget: () => {
+      open = 0;
+      forgetAnswers();
+    },
     answer: () => measured,
-    isOut: () => !isHeard && now() < expectedUntil,
+    isOut: () => open > 0 && now() < expectedUntil,
     onAnswer: (listener) => {
       listeners.add(listener);
       return () => void listeners.delete(listener);
@@ -206,6 +217,7 @@ export function askBackground(
     },
     giveUp: () => {
       if (!reading) return;
+      hearOutTerminal(read);
       question.handOver();
       io.leave?.();
     },

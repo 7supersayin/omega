@@ -2,7 +2,7 @@
   "generator": "scripts/docs/generate-env-reference.mjs",
   "scope": "packages/*/src/**/*.ts, excluding *.test.ts, packages/cli/src/chat/tui/**, the internal packages (scripts/lib/internal-packages.mjs) and packages/core/src/model-registry/models-dev-providers.ts; OMEGA_HARBOR_* in integrations/harbor/omega-entry.mjs",
   "counts": {
-    "filesScanned": 5819,
+    "filesScanned": 5831,
     "variables": 689,
     "documented": 532,
     "undocumented": 157,
@@ -11,7 +11,7 @@
     "readOnlyByExamples": 6,
     "literalOnlyNotShown": 164,
     "readSites": 803,
-    "namedSites": 920
+    "namedSites": 921
   },
   "describedButNotFound": [
     "OMEGA_CODE_WORKER_OAUTH_CLIENT_ID",
@@ -164,7 +164,7 @@
       "packages/studio-adapter-bridge/src/runtimes.ts:9"
     ],
     "OMEGA_CHAT_BUDGET_EXCEEDED": [
-      "packages/cli/src/chat-command.ts:2593",
+      "packages/cli/src/chat-command.ts:2609",
       "packages/cli/src/chat/hard-budget.ts:26",
       "packages/cli/src/chat/hard-budget.ts:82"
     ],
@@ -267,7 +267,7 @@
       "packages/cli/src/hub/registry/client.ts:130"
     ],
     "OMEGA_INPUT_JSONL_INVALID": [
-      "packages/cli/src/chat-command.ts:2626"
+      "packages/cli/src/chat-command.ts:2642"
     ],
     "OMEGA_INPUT_UNREADABLE": [
       "packages/cli/src/chat/terminal-io.ts:525"
@@ -369,7 +369,7 @@
       "packages/cli/src/output-mask-stream.ts:2129"
     ],
     "OMEGA_OUTPUT_SCHEMA_MISMATCH": [
-      "packages/cli/src/chat-command.ts:3737"
+      "packages/cli/src/chat-command.ts:3759"
     ],
     "OMEGA_PAUSE_TURN_LIMIT": [
       "packages/core/src/runtime.ts:997"
@@ -719,8 +719,8 @@
         "packages/cli/src/sign-in-policy.ts:314",
         "packages/cli/src/sign-in-policy.ts:447",
         "packages/cli/src/startup-fast-path.ts:53",
-        "packages/cli/src/startup-fast-path.ts:551",
-        "packages/cli/src/startup-fast-path.ts:568",
+        "packages/cli/src/startup-fast-path.ts:544",
+        "packages/cli/src/startup-fast-path.ts:561",
         "packages/core/src/one-key-gateway.ts:58",
         "packages/studio-protocol/src/manifest.ts:277",
         "packages/studio/src/keys/one-key.ts:34"
@@ -2056,7 +2056,7 @@
         "packages/agent-harness/src/agent/provider.ts:67",
         "packages/cli/src/chat/managed-settings.ts:911",
         "packages/cli/src/connect/vendor-metadata.ts:61",
-        "packages/cli/src/startup-fast-path.ts:743",
+        "packages/cli/src/startup-fast-path.ts:736",
         "packages/core/src/models.ts:7054",
         "packages/core/src/models.ts:7055"
       ],
@@ -3263,7 +3263,7 @@
       ],
       "named": [
         "packages/cli/src/chat-command.ts:1174",
-        "packages/cli/src/chat-command.ts:3805",
+        "packages/cli/src/chat-command.ts:3827",
         "packages/cli/src/chat-command/env-key-question.ts:46",
         "packages/cli/src/chat/managed-settings.ts:905",
         "packages/sandbox-hosted-provider/src/omega.ts:43"
@@ -5016,7 +5016,7 @@
         "packages/cli/src/sign-in-policy.ts:62"
       ],
       "named": [
-        "packages/cli/src/startup-fast-path.ts:553"
+        "packages/cli/src/startup-fast-path.ts:546"
       ],
       "literals": [
         "packages/cli/src/gateway-cli-commands.ts:91"
@@ -5158,7 +5158,7 @@
         "packages/cli/src/chat/permission-profiles.ts:76",
         "packages/cli/src/chat/session-save-fixture.test-helper.ts:95",
         "packages/cli/src/deploy-profile-connection.ts:181",
-        "packages/cli/src/startup-fast-path.ts:265",
+        "packages/cli/src/startup-fast-path.ts:257",
         "packages/core/src/oss-telemetry/config.ts:80",
         "packages/core/src/sandbox-linux-mount-confinement.ts:361",
         "packages/core/src/sandbox-shell-confinement.ts:174",
@@ -6858,8 +6858,8 @@
       "named": [
         "packages/cli/src/connect/store.ts:187",
         "packages/cli/src/profiles-command.ts:136",
-        "packages/cli/src/startup-fast-path.ts:267",
-        "packages/cli/src/startup-fast-path.ts:711"
+        "packages/cli/src/startup-fast-path.ts:259",
+        "packages/cli/src/startup-fast-path.ts:704"
       ],
       "literals": [
         "packages/cli/src/deploy-profile-connection.ts:81",
@@ -6901,7 +6901,7 @@
       ],
       "reads": [
         "packages/cli/src/auth-command.ts:1232",
-        "packages/cli/src/auth-command.ts:2963",
+        "packages/cli/src/auth-command.ts:2969",
         "packages/cli/src/chat/backend-resolution.ts:652",
         "packages/cli/src/chat/backend-resolution.ts:653",
         "packages/cli/src/chat/custom-providers/path.ts:5",
@@ -6919,7 +6919,7 @@
       ],
       "named": [
         "packages/cli/src/chat/config-surface.ts:261",
-        "packages/cli/src/startup-fast-path.ts:463"
+        "packages/cli/src/startup-fast-path.ts:456"
       ],
       "literals": []
     },
@@ -7630,13 +7630,15 @@
       "group": "Stores and paths",
       "documented": true,
       "packages": [
-        "@omega/agent-server"
+        "@omega/agent-server",
+        "@omega/cli"
       ],
       "reads": [
         "packages/agent-server/src/deploy/local-docker.ts:2528"
       ],
       "named": [
-        "packages/agent-server/src/serve/agent-server.ts:240"
+        "packages/agent-server/src/serve/agent-server.ts:240",
+        "packages/cli/src/deploy-kept.ts:11"
       ],
       "literals": []
     },
@@ -9852,7 +9854,7 @@
         "packages/studio/src/keys/key-check.ts:84"
       ],
       "named": [
-        "packages/cli/src/startup-fast-path.ts:514"
+        "packages/cli/src/startup-fast-path.ts:507"
       ],
       "literals": [
         "packages/agent-server/src/serve/auth/provider-settings.ts:25",

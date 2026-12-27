@@ -672,7 +672,7 @@ const knownKeyDetector: GuardDetector = {
   class: "secret",
   scan(text: string): readonly GuardFinding[] {
     const { clean, origin } = stripInvisibleForSecretScan(text);
-    const spans = [...keysByBeginning(clean)];
+    const spans = [...keysByBeginning(clean), ...keysBehindWords(clean)];
     const signs = regExpMatchAll(clean, WRITTEN_SIGN);
     signs.forEach((sign, at) => {
       const next = signs[at + 1], from = sign.index + sign[0].length;
@@ -841,7 +841,7 @@ function splitOnNameSeparators(value: string): string[] {
 
 // Through the RegExp.prototype methods captured at load (no-proto-reads regexp-decision). Imported last so the
 // cited lines above keep their numbers.
-import { regExpMatchAll, regExpReplace, regExpTest, regExpTester } from "../internal/own-fields.js"; import { KEY_START, KEY_STARTS, WRITTEN_SIGN } from "./secret-key-starts.js";
+import { regExpMatchAll, regExpReplace, regExpTest, regExpTester } from "../internal/own-fields.js"; import { KEY_BEHIND_A_WORD, KEY_START, KEY_STARTS, WRITTEN_SIGN } from "./secret-key-starts.js";
 
 // The per-value checks of the assigned-value detector, each built once through the methods captured at load. A copy per call
 // made a 1 MB text of short assignments cost more than a second.
@@ -877,3 +877,9 @@ function isBenignStructuredValue(value: string): boolean {
  * name anchor, so the anchor and the detector read the same names. Internal: the guards index does not export it.
  */
 export const SECRET_NAME_SOURCE = SECRET_NAME;
+
+const BEHIND_A_WORD = new RegExp(KEY_BEHIND_A_WORD, "g");
+/** The keys in `text` that stand straight behind a word, as a paste leaves them. */
+function keysBehindWords(text: string): readonly GuardSpan[] {
+  return regExpMatchAll(text, BEHIND_A_WORD).map((match) => ({ start: match.index, end: match.index + match[0].length }));
+}

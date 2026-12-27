@@ -373,7 +373,7 @@ async function addAccount(input: {
       }
       raw = pastedApiKey(answer);
       const vendor = CONNECT_VENDORS.find((id) => id === provider.id);
-      const refusal = vendor !== undefined && endpointId === undefined ? incompleteApiKeyNotice(vendor, raw) ?? await apiKeyRefusalNotice(vendor, raw, { whileNew: { say: input.warn }, env: input.io.env ?? process.env, ...(input.io.fetch !== undefined ? { fetch: input.io.fetch } : {}) }) : undefined;
+      const refusal = vendor !== undefined && endpointId === undefined ? incompleteApiKeyNotice(vendor, raw) ?? await apiKeyRefusalNotice(vendor, raw, { whileNew: { say: input.warn }, env: input.io.env ?? process.env, ...(input.io.fetch !== undefined ? { fetch: input.io.fetch } : {}) }) : spaceInKeyReason(raw) && `${spaceInKeyReason(raw)} Nothing was saved.`;
       if (refusal !== undefined) {
         input.warn(refusal);
         return 1;
@@ -781,7 +781,7 @@ import { withWholeModelId } from "./typed-model-id.js";
 import type { ProcessEntry } from "../chat/tool-call-ancestry.js";
 import { removalRefusal } from "../models-registry-command.js";
 import { customProvidersListJson, customProvidersListLines, isProvidersRegistryInvocation, providersRegistryCommand } from "../models-registry-command.js";
-import { goneProviderMessage, vendorOfModel } from "../gone-provider.js"; import { apiKeyRefusalNotice, incompleteApiKeyNotice } from "../chat/auth-actions.js"; import { pastedApiKey } from "../auth/pasted-api-key.js";
+import { goneProviderMessage, vendorOfModel } from "../gone-provider.js"; import { apiKeyRefusalNotice, incompleteApiKeyNotice } from "../chat/auth-actions.js"; import { pastedApiKey, spaceInKeyReason } from "../auth/pasted-api-key.js";
 
 /** `omega providers add --openai-compatible …`, `discover <id>` and `remove <custom id>`: the model registry overlay's providers. */
 async function customProviderCommand(args: readonly string[], io: ProvidersCommandIo): Promise<number | undefined> {

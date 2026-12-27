@@ -10,6 +10,7 @@
 import { Box, Text, useInput } from "ink";
 import { usePasteForMessage } from "../picker-input.js";
 import type { WithTheme } from "../types.js";
+import { partHiddenFirst } from "../../terminal-text-sanitizer.js";
 import { processStatusGlyph, summarizeProcesses, type ProcessStatus, type RunningProcess } from "../../process-registry.js";
 import { formatHostResourceUsage, type HostResourceUsage } from "../../process-resource-usage.js";
 import { parseMouseEvent } from "../mouse.js";
@@ -102,7 +103,7 @@ function ProcessRow({
         <Text color={statusColor(theme, proc.status)}>{`${statusGlyph(proc.status)} `}</Text>
         <Text color={theme.muted}>{`[${kindTag(proc.kind)}] `}</Text>
         <Text color={selected ? theme.accentBright : theme.text} bold={selected} inverse={selected}>
-          {proc.label.replace(/\s+/gu, " ").trim()}
+          {partHiddenFirst(proc.label.replace(/\s+/gu, " ").trim())}
         </Text>
         {proc.detail !== undefined ? <Text color={theme.dim}>{`  · ${proc.detail.replace(/\s+/gu, " ").trim()}`}</Text> : null}
       </Text>

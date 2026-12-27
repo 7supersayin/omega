@@ -21,7 +21,7 @@ import {
   resolveTuiTheme, setAutoThemeBackground, setTuiColourDepth,
   type TuiTheme,
 } from "./theme.js";
-import { configureInstalledThemes } from "./themes.js"; import { answerFor, drawnColourDepth } from "./drawn-colour-depth.js"; import { backgroundWithoutAsking, nodeTerminalBackgroundIo, queryTerminalBackground } from "./terminal-background.js"; import { askedBackground } from "./background-question.js"; import { inkCountsWideSigns, useSignWidths } from "./ink-widths.js"; import { askingWidthsToo, startAsksWidths } from "./sign-widths.js";
+import { configureInstalledThemes } from "./themes.js"; import { answerFor, drawnColourDepth } from "./drawn-colour-depth.js"; import { hearOutTerminal, LAST_ANSWERS_MS } from "./late-answers.js"; import { backgroundWithoutAsking, nodeTerminalBackgroundIo, queryTerminalBackground } from "./terminal-background.js"; import { askedBackground } from "./background-question.js"; import { inkCountsWideSigns, useSignWidths } from "./ink-widths.js"; import { askingWidthsToo, startAsksWidths } from "./sign-widths.js";
 import { cliVersion, versionIn } from "../../cli-version.js";
 import { installCrashHook } from "../../telemetry/crash-hook.js";
 import type { PreparedChatTuiLaunch } from "./entry.js";
@@ -241,8 +241,8 @@ function readFastBootSeed(args: readonly string[], env: NodeJS.ProcessEnv): Fast
   };
 }
 
-/** Leaving waits this long at the most for the terminal's answer about its background. */
-const ANSWER_WAIT_MS = 500;
+/** Leaving waits this long at the most for the terminal's answers. */
+const ANSWER_WAIT_MS = LAST_ANSWERS_MS;
 
 /** Optional runtime seams for deterministic unit tests of {@link tryRunFastChatTui}. */
 export interface FastBootRuntimeHooks {
@@ -695,6 +695,7 @@ export async function tryRunFastChatTui(
   const abortEarly = (): void => {
     if (abortedEarly) return;
     abortedEarly = true;
+    hearOutTerminal(); // after a signal nobody has waited yet, and the keyboard is still ours
     unmountInstance?.();
     try {
       if (altScreen) out.write("\x1b[?1049l");
@@ -707,10 +708,11 @@ export async function tryRunFastChatTui(
   // The rest of the chat still loads. Nobody waits for that: the shell is back at once.
   let isLeaving = false;
   const leave = (code = 0): void => {
+    if (isLeaving) return; // a second press changes nothing: it ends in a moment
+    isLeaving = true;
     const until = performance.now() + ANSWER_WAIT_MS;
     const go = (): void => {
-      if (!isLeaving) return; // a second press did not wait
-      isLeaving = false;
+      askedBackground()?.forget();
       abortEarly();
       (hooks?.exit ?? ((status: number) => process.exit(status)))(code);
     };
@@ -719,10 +721,7 @@ export async function tryRunFastChatTui(
       if (askedBackground()?.isOut() === true && performance.now() < until) setTimeout(wait, 10);
       else go();
     };
-    const isSecond = isLeaving;
-    isLeaving = true;
-    if (isSecond) go();
-    else wait();
+    wait();
   };
 
   let endChat: (code: number) => void = () => {};

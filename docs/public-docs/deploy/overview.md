@@ -20,7 +20,7 @@ Implementation references at commit `67c4aea59f202a81865335045e7fdec73ef44620`, 
 - **Local development:** `packages/cli/src/init-command.ts:236-265`; `packages/cli/src/cli-main.ts:930-991`; `packages/cli/src/dev/dev-command.ts:320-328`.
 - **Local Docker and serving:** `packages/agent-server/src/deploy/local-docker.ts:1-7`; `packages/agent-server/src/deploy/local-docker.ts:1398`; `packages/agent-server/src/deploy/dockerfile.ts:170-193`; `packages/agent-server/src/serve/agent-server.ts:422-433`.
 - **Image build and export:** `packages/cli/src/deploy-build.ts:124-148`; `packages/cli/src/deploy-dockerfile.ts:19-71`.
-- **Source-bundle upload and status polling:** `packages/cli/src/deploy-control-plane.ts:95-169`; `packages/agent-server/src/deploy/control-plane.ts:352-406`.
+- **Source-bundle upload and status polling:** `packages/cli/src/deploy-control-plane.ts:104-179`; `packages/agent-server/src/deploy/control-plane.ts:352-406`.
 
 </details>
 
