@@ -15,7 +15,7 @@ import { startToolWait } from "./tool-wait.js";
 import { saysLeftOut } from "./yes-kinds.js";
 import type { SandboxRunCommand } from "@omega/core";
 import { commandApprovalPrefix } from "./operator-state.js";
-import { withChangedRun } from "./changed-run.js"; import { LEFT_OUT_OF_SEARCHES, searchesLeaveOut } from "./searches-leave-out.js";
+import { withChangedRun } from "./changed-run.js"; import { passingOverOwnStores } from "./own-stores.js"; import { LEFT_OUT_OF_SEARCHES, searchesLeaveOut } from "./searches-leave-out.js";
 import { withOpenedFiles } from "./opened-files.js";
 import { hasYesToLine, withYesToLine } from "./unfinished-line.js";
 
@@ -74,7 +74,7 @@ export class ReadRootSandbox extends LocalSandbox {
     const stderr = command.onStderrChunk === undefined ? undefined : createSecretChunkMasker(values, command.onStderrChunk);
     const other = Object.hasOwn(command, SPAWN_OBSERVER) ? (command as ObservedCommand)[SPAWN_OBSERVER] : undefined;
     let endWait = startToolWait("not started yet: looking at the protected files in this folder");
-    const started = withChangedRun(this, command);
+    const changed = withChangedRun(this, command), started = await passingOverOwnStores(changed, this.primaryRoot);
     const observed: ObservedCommand = {
       ...started,
       env: this.withChatSecrets(command.env),
@@ -88,7 +88,7 @@ export class ReadRootSandbox extends LocalSandbox {
     };
     const result = await withYesToLine(this, command, () => keepingResult(() => withOpenedFiles(this, command, observed, (opened) => super.run(opened)))).catch(throwWithWayToRead).finally(() => endWait());
     // Only what Omega itself put into the line keeps files out of a search. Beside the errors, so that the model and the step say the same.
-    const says = started === command || result.exitCode === 127 ? undefined : saysLeftOut(this.primaryRoot, lineOf(command), command.cwd);
+    const says = changed === command || result.exitCode === 127 ? undefined : saysLeftOut(this.primaryRoot, lineOf(command), command.cwd);
     if (says !== undefined) stderr?.push(`${says}\n`);
     await Promise.all([stdout?.flush(), stderr?.flush()]);
     return { ...result, stdout: maskSecretValues(result.stdout, values), stderr: maskSecretValues(says === undefined ? result.stderr : `${result.stderr}${result.stderr === "" || result.stderr.endsWith("\n") ? "" : "\n"}${says}\n`, values) };

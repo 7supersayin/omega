@@ -1,0 +1,244 @@
+/** Which lines start without the stores of Omega, byte for byte, and that each finds the same files of the person as before. The lines run for real. */
+import { spawnSync } from "node:child_process";
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createBaselineBashTools, type Sandbox } from "@omega/core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { laneSandbox } from "../society/member-copies-runtime.js";
+import { passingOverOwnStores, withoutOwnStores } from "./own-stores.js";
+import { withReplacedParts } from "./plain-command-line.js";
+import { ReadRootSandbox } from "./read-root-sandbox.js";
+
+const RUN = `run-00${"1".repeat(13)}-0a1b2c3d.jsonl`;
+const STORED = [
+  ".tool-output/1-shell-stdout-9b.txt",
+  ".omega/chat-sessions.v2/records/one.json",
+  ".omega/chat-sessions.v2/tool-output/chat-1/steps-0-a.jsonl",
+  ".omega/chat-sessions.json",
+  ".omega/chat-memory.json",
+  ".omega/chat-memory.json.tombstones.json",
+  `.omega/societies/crew/${RUN}`,
+  ".omega/society-copies/r1/root/src/a.ts",
+  ".omega/background-recovery/one.patch",
+];
+/** What people keep, also beside those stores. */
+const THEIRS = [
+  "src/a.ts",
+  "src/my notes.txt",
+  ".github/b.yml",
+  "run-all.jsonl",
+  "tool-output/c.txt",
+  "chat-sessions/d.json",
+  ".omega/agents/e.md",
+  ".omega/skills/f/SKILL.md",
+  ".omega/rules/g.md",
+  ".omega/hooks.json",
+  ".omega/society/roster.json",
+];
+let root: string;
+beforeAll(() => {
+  root = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-own-stores-")));
+  for (const name of [...STORED, ...THEIRS]) {
+    mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    writeFileSync(path.join(root, name), `MARK <${name}>\n`);
+  }
+});
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+const changed = (line: string): string => withReplacedParts(line, withoutOwnStores(line, root));
+const play = (line: string) => {
+  const { stdout, stderr, status } = spawnSync("bash", ["-c", line], {
+    cwd: root,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  return {
+    names: [...STORED, ...THEIRS].filter((name) => stdout.includes(`<${name}>`)),
+    stderr,
+    status,
+  };
+};
+const hasRg = spawnSync("rg", ["--version"]).status === 0;
+
+const GREP =
+  "'--exclude-dir=.tool-output' '--exclude-dir=chat-sessions.v2' '--exclude-dir=society-copies' '--exclude-dir=background-recovery' '--exclude=chat-sessions.json*' '--exclude=chat-memory.json*' '--exclude=run-" +
+  "[0-9]".repeat(15) +
+  "-*.jsonl*'";
+
+describe("lines that pass over the stores", () => {
+  it.each([
+    "grep -rnI MARK .",
+    "grep -rniE 'MARK|other' --include='*' .",
+    "grep -rn MARK",
+    "grep -rn -- MARK .",
+    "grep -rn -e MARK -- .",
+    "egrep -rn MARK .",
+    "/usr/bin/grep -rn MARK .",
+    "\\grep -rnI MARK .",
+    "command grep -rnI MARK .",
+    "timeout 20 grep -rn MARK .",
+    "time grep -rnI MARK .",
+    "LC_ALL=C grep -rnI MARK .",
+    "env LC_ALL=C grep -rnI MARK .",
+    "cd src && cd .. && grep -rnI MARK . | sort | head -40",
+    "echo one; grep -rnI MARK . || echo none",
+    'X=MARK; grep -rnI "$X" .',
+    "grep -rnI MARK $PWD",
+    "find . -type f | xargs grep -n MARK",
+    "find . -type f -print0 | xargs -0 grep -Hn MARK",
+    "find . -type f -not -path './.git/*' | grep -v node_modules | xargs -I{} grep -Hn MARK {}",
+    "find . -maxdepth 9 -type f -exec grep -Hn MARK {} +",
+    "find . -type f -exec grep -Hno 'MARK <.*' {} \\;",
+    "find . \\( -name '*' -o -name '*.md' \\) -type f -exec grep -H MARK {} \\; | head -90",
+    "find -type f | xargs grep MARK",
+    "git grep --no-index -n MARK",
+    "git grep --no-index -n -e MARK -- .",
+    ...(hasRg ? ["rg -uu MARK .", "rg --hidden --no-ignore MARK", "rg -uuu -g '*' MARK ."] : []),
+  ])("%s", (line) => {
+    const [before, after] = [play(line), play(changed(line))];
+    expect(before.names.some((name) => STORED.includes(name))).toBe(true);
+    expect(after.names).toEqual(before.names.filter((name) => !STORED.includes(name)));
+    // `xargs` cannot take the blank in a name, before and after.
+    expect(after.names.length).toBeGreaterThanOrEqual(THEIRS.length - 1);
+    if (!line.startsWith("time")) expect(after.stderr).toBe(before.stderr);
+    expect(after.status).toBe(before.status);
+  });
+
+  it("start with these bytes", () => {
+    expect(changed("find . -not -path '*/.tool-output/*' | xargs grep x")).toContain(
+      "find . ! -path '*/chat-sessions.v2/*' ",
+    );
+    // What is searched for can have such a name.
+    expect(changed('grep -rnI "chat-sessions.v2" .')).toBe(
+      `grep -rnI ${GREP} "chat-sessions.v2" .`,
+    );
+    expect(changed("grep -rnI MARK . | head -5")).toBe(`grep -rnI ${GREP} MARK . | head -5`);
+    expect(changed("grep -rnI a . ; grep -rnI 'b c' src")).toBe(
+      `grep -rnI ${GREP} a . ; grep -rnI ${GREP} 'b c' src`,
+    );
+    expect(changed("rg -uu MARK")).toContain(
+      "rg -uu --iglob '!.tool-output' --iglob '!chat-sessions.v2'",
+    );
+    expect(changed("git grep --no-index MARK | wc -l")).toContain(
+      "git grep --no-index MARK ':(exclude,glob)**/.tool-output/**' ",
+    );
+    expect(changed("find . -maxdepth 3 -name '*.ts' -exec grep x {} +")).toContain(
+      "find . -maxdepth 3 ! -path '*/.tool-output/*' ",
+    );
+  });
+});
+
+it.each([
+  // It searches no folder, or passes over the stores by itself.
+  "grep MARK src/a.ts",
+  "ls | grep MARK",
+  "grep MARK *",
+  "rg MARK",
+  "rg MARK src",
+  "git grep MARK",
+  "git log --grep=x",
+  // `find` does something else with its files, or only names them.
+  "find . -type f",
+  "find . -type f | wc -l; grep a b",
+  "find . -name '*.log' -delete; grep a b",
+  "find . -type f -exec rm {} + ; grep a b",
+  "find . -type f | xargs rm; grep a b",
+  "find . -type f -exec cp {} /tmp \\; -exec grep a {} +",
+  "find . -name a -o -name b | xargs grep c",
+  // Read to its end by the shell only.
+  "for f in $(find . -type f); do grep x $f; done",
+  "bash -c 'grep -rnI x .'",
+  "grep -rnI `echo x` .",
+  "grep() { echo no; }; grep -rnI x .",
+  "echo 'grep -rnI x .'",
+  "./grep -rnI x .",
+  "sudo grep -rnI x .",
+  // It names such a place itself.
+  "grep -rnI x .tool-output",
+  "grep -rnI x .omega/chat-sessions.v2/records",
+  "find .omega/chat-sessions.v2 -type f | xargs grep x",
+  "git grep --no-index x -- .tool-output",
+  "cat > a.sh <<'E'\ngrep -rnI x .\nE",
+])("%s starts as it was written", (line) => expect(changed(line)).toBe(line));
+
+it.each([
+  ["grep -rnI MARK .tool-output", STORED[0]],
+  ["grep -rnI MARK .omega/chat-sessions.v2/records", STORED[1]],
+  ["grep -rnI MARK .omega/chat-sessions.v2", STORED[2]],
+  ["grep -rnI MARK .omega/chat-memory.json", STORED[4]],
+  ["find .tool-output -type f | xargs grep MARK", STORED[0]],
+  ["find .omega/chat-sessions.v2 -type f -exec grep MARK {} +", STORED[1]],
+  ["git grep --no-index MARK -- .tool-output", STORED[0]],
+  ["grep -rnI MARK --include='chat-memory.json' .", STORED[4]],
+  ["grep -rnI MARK $PWD/.tool-output", STORED[0]],
+  ["find . -path './.omega/chat-sessions.v2/*' -type f | xargs grep MARK", STORED[1]],
+  ...(hasRg ? [["rg -uu MARK .omega/chat-sessions.v2/records", STORED[1]]] : []),
+] as [string, string][])("%s reads the place it names", (line, name) =>
+  expect(play(changed(line)).names).toContain(name),
+);
+
+it("keeps a copy of a team's member searchable, which lies in a store itself", () => {
+  const copy = path.join(root, ".omega/society-copies/r1/root");
+  const line = `find ${copy} -type f | xargs grep MARK`;
+  expect(play(withReplacedParts(line, withoutOwnStores(line, copy))).names).toContain(
+    "src/a.ts".replace("src/", ".omega/society-copies/r1/root/src/"),
+  );
+});
+
+it("changes a program that starts without a shell word by word", async () => {
+  const run = await passingOverOwnStores(
+    { command: "grep", args: ["-rnI", "it's * $X", "."] },
+    root,
+  );
+  expect(run.command).toBe("grep");
+  expect(run.args?.[0]).toBe("-rnI");
+  expect(run.args?.slice(-2)).toEqual(["it's * $X", "."]);
+  expect(run.args).toContain("--exclude-dir=chat-sessions.v2");
+  const other = { command: "ls", args: ["-la"] };
+  expect(await passingOverOwnStores(other, root)).toBe(other);
+});
+
+const sandboxes: readonly [string, (folder: string) => Sandbox][] = [
+  [
+    "the chat",
+    (folder) =>
+      new ReadRootSandbox({ primaryRoot: folder, policyOptions: { confineShell: "off" } }),
+  ],
+  ["a member of a team", (folder) => laneSandbox("one", folder, folder)],
+];
+it.each(sandboxes)(
+  "the same search again and again stays the same: %s",
+  async (_who, sandboxAt) => {
+    const project = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-again-")));
+    try {
+      writeFileSync(path.join(project, "a.txt"), "MARK once\n".repeat(3_000)); // longer than what is shown: the whole is stored in `.tool-output`
+      const steps = path.join(project, ".omega/chat-sessions.v2/tool-output/chat-1");
+      mkdirSync(steps, { recursive: true });
+      const sandbox = sandboxAt(project);
+      const shell = createBaselineBashTools({ loginShell: false }).find(
+        ({ name }) => name === "shell",
+      )!;
+      const sizes: number[] = [];
+      for (let i = 0; i < 6; i += 1) {
+        const result = (await shell.execute({ command: "grep -rnI MARK ." }, {
+          sandbox,
+        } as never)) as { stdout: string };
+        appendFileSync(path.join(steps, "steps-0-a.jsonl"), `${JSON.stringify(result)}\n`);
+        expect(result.stdout).not.toMatch(/^\S*(?:chat-sessions|\.tool-output)\S*:\d+:/mu);
+        sizes.push(Number(/of (\d+)\)/u.exec(result.stdout)?.[1]));
+      }
+      expect(sizes).toEqual(sizes.map(() => 3_000));
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
