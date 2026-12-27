@@ -204,4 +204,22 @@ describe("a grep that cannot leave files out", () => {
     expect(await grepLeavesOut({ PATH: bin })).toBe(false);
     expect(await grepLeavesOut({ PATH: path.join(root, "nothing") })).toBe(false);
   });
+  it("asks again after a probe timeout instead of remembering false", {
+    timeout: 20_000,
+  }, async () => {
+    if (process.platform === "win32") return;
+    const slowBin = path.join(root, "slow-bin");
+    const marker = path.join(slowBin, "called");
+    mkdirSync(slowBin, { recursive: true });
+    const realGrep =
+      spawnSync("which", ["grep"], { encoding: "utf8" }).stdout.trim() || "/usr/bin/grep";
+    writeFileSync(
+      path.join(slowBin, "grep"),
+      `#!/bin/sh\nif [ ! -f "${marker}" ]; then touch "${marker}"; sleep 8; exit 0; fi\nexec "${realGrep}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    const env = { PATH: `${slowBin}:${process.env.PATH ?? ""}` };
+    expect(await grepLeavesOut(env)).toBe(false);
+    expect(await grepLeavesOut(env)).toBe(true);
+  });
 });
