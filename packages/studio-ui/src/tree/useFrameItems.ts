@@ -1,11 +1,13 @@
 // The items a run's stream carries (a tree's events, a society's frames, a turn's agent runs, a run's handoffs): one
 // concern. It reads the run's `custom` or `events` stream from the start (the stored part replays from the run's durable log, then live frames follow while the run
 // executes) and keeps each valid item once, in order. A dropped stream resumes after the last frame it got; nothing
-// is synthesised.
+// is synthesised. An `events` frame is the run's event as it is (a nested graph's, out of its `studio.subgraph`), so that
+// mode shares the page's one stream of the run (connection/run-stream.ts).
 
 import { useEffect, useState } from "react";
-import type { StudioModeFrame } from "@omega/studio-protocol/client";
+import type { StudioModeFrame, StudioStreamHandlers } from "@omega/studio-protocol/client";
 import { useConnection } from "../connection/ConnectionProvider.js";
+import { followRun } from "../connection/run-stream.js";
 
 export type ItemStreamState = "idle" | "reading" | "live" | "ended" | "failed";
 
@@ -67,25 +69,27 @@ export function useFrameItems<T>({ runId, mode, read, same, key, follow = 0, ena
   const [got, setRead] = useState<{ readonly runId: string | undefined } & StreamItems<T>>({ runId: undefined, items: [], state: "idle" });
   const ready = value?.gate?.kind === "ready" && enabled;
   useEffect(() => {
-    if (runId === undefined || !ready || connection === undefined || typeof connection.api?.streamRunModes !== "function") return;
+    const plain = mode === "events";
+    if (runId === undefined || !ready || typeof connection?.api?.[plain ? "streamRun" : "streamRunModes"] !== "function") return;
     setRead({ runId, items: [], state: "reading" });
     const controller = new AbortController();
     const accumulator = new FrameItemAccumulator(same, key);
-    const stream = connection.api.streamRunModes(runId, [mode], {
+    const handlers: StudioStreamHandlers = {
       lastEventId: "0",
       signal: controller.signal,
       onFrame: (frame) => {
         if (frame.event === "studio.replayed") { setRead((current) => ({ ...current, state: "live" })); return; }
         if (frame.event === "studio.end") { setRead((current) => ({ ...current, state: "ended" })); return; }
-        if (frame.event !== mode) return;
-        let parsed: StudioModeFrame;
-        try { parsed = JSON.parse(frame.data) as StudioModeFrame; } catch { return; }
-        const item = read(parsed);
+        if (!plain && frame.event !== mode) return;
+        let parsed: StudioModeFrame & { readonly kind?: unknown; readonly metadata?: { readonly event?: unknown } };
+        try { parsed = JSON.parse(frame.data) as typeof parsed; } catch { return; }
+        const item = read(plain ? { mode, data: parsed.kind === "studio.subgraph" ? parsed.metadata?.event : parsed } as unknown as StudioModeFrame : parsed);
         if (item === undefined || !accumulator.add(item)) return;
         setRead((current) => current.runId !== runId ? current : { ...current, items: [...accumulator.items] });
       },
       onReconnect: (_attempt, error) => { if (error !== undefined) connection.report(error); }
-    });
+    };
+    const stream = plain ? followRun(connection.api, runId, handlers) : connection.api.streamRunModes(runId, [mode], handlers);
     stream.done.catch(() => { if (!controller.signal.aborted) setRead((current) => ({ ...current, state: "failed" })); });
     return () => controller.abort();
   // `read` and `same` stay the same pair for a screen's life, so they are not dependencies.

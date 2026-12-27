@@ -17,6 +17,7 @@ import { StudioClientError, type StudioRerunRequest, type StudioRunView } from "
 import { reduceRunEvent } from "../app/registry.js";
 import { useProject } from "../changes/ProjectProvider.js";
 import { useConnection } from "../connection/ConnectionProvider.js";
+import { followRun } from "../connection/run-stream.js";
 import { refusedOnAttempt } from "../connection/caller-may.js";
 import { stopRefusalOf } from "../deployment/stop-state.js";
 import { parseRunFrame } from "../stream/frames.js";
@@ -156,7 +157,7 @@ export function useRun(entryId: string, runId: string | undefined, showRun: (run
       if (!live) { await showEnded(view); return; }
       setModel(followedRun(withLiveGraph(view, [], tasks)));
       setFollowing(true);
-      const stream = connection.api.streamRun(runId, {
+      const stream = followRun(connection.api, runId, {
         lastEventId: "0",
         signal: controller.signal,
         onFrame: (frame) => {

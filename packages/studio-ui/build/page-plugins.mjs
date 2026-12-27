@@ -112,7 +112,6 @@ export const INLINED_WORKSPACE_SUBCHUNKS = {
   "src/events/events-menu.ts": ["./EventsDrawer.js"],
   "src/fork/lazy-fork-panel.ts": ["./ForkPanel.js"],
   "src/calls/ToolDecisionForm.tsx": ["./decision-foot-clear.js"],
-  "src/threads/ImportThreadAction.tsx": ["./ImportThread.js"],
   "src/connection/key-facts-load.ts": ["./KeyFacts.js"],
   "src/app/registry.ts": ["../tree/TreeEntryView.js", "../society/SocietyEntryView.js", "../chat/BridgeChatScreen.js"],
   "src/app/App.tsx": ["./RunName.js"],

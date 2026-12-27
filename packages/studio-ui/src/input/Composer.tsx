@@ -145,6 +145,9 @@ export function Composer(props: ComposerProps): ReactElement {
   return <ComposerEditor key={props.entryId} {...props} schema={props.schema} />;
 }
 
+/** How long a pressed Stop may go without an answer before the composer says so. */
+const STOP_QUIET_MS = 5_000;
+
 function ComposerEditor({ entryId, thread, agent, schema, lastInput, example, where, phase, onSend, onCancel, busy, problem: actionProblem, secondary = false, stateless = false, runNote, onRunSettings, onRunMany, extra,
   inspecting = false, onStopAndUndo, earlierMessages = false, messageAgent = false, startsFresh = notAMessage, startsConversation = false }: ComposerProps & { readonly schema: InputSchema | null }): ReactElement {
   const shape = messageAgent && schema === null ? PLAIN_MESSAGE_SHAPE : composerShape(schema, lastInput);
@@ -219,7 +222,17 @@ function ComposerEditor({ entryId, thread, agent, schema, lastInput, example, wh
   rowsSeen.current = Math.max(rowsSeen.current, jsonRows(raw));
   const running = phase.kind === "running";
   // ⌘. is the Stop button, wherever the cursor is, the ask box included (its title says so).
-  useCancelKey(running, onCancel);
+  // The answer can take a moment (a step that ends slowly, a server that is busy): the button says that it was pressed, and after
+  // STOP_QUIET_MS a line says that nothing has come back.
+  const [stopping, setStopping] = useState<false | "asked" | "quiet">(false);
+  if (stopping && !(running && busy)) setStopping(false);
+  const stop = () => { setStopping("asked"); onCancel(); };
+  useEffect(() => {
+    if (stopping !== "asked") return;
+    const timer = setTimeout(() => setStopping("quiet"), STOP_QUIET_MS);
+    return () => clearTimeout(timer);
+  }, [stopping]);
+  useCancelKey(running, stop);
   const clear = () => { setProblems(new Map()); setProblem(undefined); setMore(false); };
   // The JSON box and the form start from the conversation's last input; it can arrive after the composer (a page opened
   // on a conversation reads its turns first). Until someone edits them, they follow it, so the note "this is the last
@@ -531,12 +544,13 @@ function ComposerEditor({ entryId, thread, agent, schema, lastInput, example, wh
           {!messageAgent && choices}
         {running && onStopAndUndo !== undefined && <StopAndUndo testId="run-stop-undo" onUndo={onStopAndUndo} />}
         {running
-          ? <button type="button" className="button" data-variant="secondary" data-testid="run-action" data-part="send" onClick={onCancel} title="Stop this turn (⌘.)">Stop</button>
+          ? <button type="button" className="button" data-variant="secondary" data-testid="run-action" data-part="send" onClick={stop} title="Stop this turn (⌘.)">{stopping ? "Stopping…" : "Stop"}</button>
           : <button type="submit" className="button" data-variant={secondary ? "secondary" : "primary"} data-testid="run-submit" data-part="send" aria-busy={busy}
             disabled={refused !== null} title={refused ?? `${words} (${mode === "message" ? "Enter" : "⌘↵"})`} {...(refused === null ? {} : { "data-refused": "true" })}>
             {words} <span aria-hidden="true">↵</span></button>}
         </>}
         note={refused !== null ? <p id="composer-refused" className="quiet composer-note" data-testid="composer-refused"><RefusedNote reason={refused} /></p> : undefined} />
+      {stopping === "quiet" && <p className="quiet composer-note" role="status" data-testid="run-stop-quiet">The server has not answered yet. This turn may still be running.</p>}
       {actionProblem !== undefined && <p className="form-problem" role="alert" data-testid="run-problem">{actionProblem}</p>}
       {earlierMessages && startsFresh(mode === "raw" ? rawValue(raw) : mode === "message" && shape.kind === "message" ? messageInput(shape, "message") : {}) && <p className="quiet composer-note" data-testid="run-fresh-note">{FRESH_RUN_NOTE}</p>}
       {sendNote(stateless, runNote) !== undefined && <p className="quiet composer-note" data-testid="run-note">{sendNote(stateless, runNote)}</p>}
