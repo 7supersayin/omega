@@ -7,7 +7,7 @@
  * only names that people give to files with passwords count, and only where the program can print what stands in the file.
  */
 import { type Dirent, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { expandHomeInPath, HOME_TOKEN_PREFIX } from "./home-signs.js";
 import path from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { regExpExec, regExpTest } from "../own-fields.js";
@@ -119,11 +119,12 @@ const TEXTS = new Set(
 const MOST_NAME = 255;
 
 const placeOf = (named: string, { root, cwd }: Place): string =>
-  path.resolve(root, cwd, named.replace(/^~(?=\/|$)/u, homedir()));
+  path.resolve(root, cwd, expandHomeInPath(named));
 
 /** Two bars in front name another computer, and a look there can sign in to it. */
 const FAR = /^[\\/]{2}/u;
-const isRelative = (named: string): boolean => !regExpTest(/^(?:[\\/~]|[a-zA-Z]:)/u, named);
+const isRelative = (named: string): boolean =>
+  !regExpTest(/^(?:[\\/]|[a-zA-Z]:)/u, named) && !HOME_TOKEN_PREFIX.test(named);
 
 /** Where `named` may be looked up on the disk, else undefined. */
 function lookAt(named: string, place: Place): string | undefined {

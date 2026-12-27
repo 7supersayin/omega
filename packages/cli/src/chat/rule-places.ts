@@ -7,6 +7,7 @@
  * place in it, or searches below one; and one that is started in the place and may do more than look. What a program does there by itself is not.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { expandHomeInPath } from "./home-signs.js";
 import {
   type Dirent,
   existsSync,
@@ -83,10 +84,8 @@ const partsOf = (text: string): readonly string[] =>
     .split(/[\\/]+/u)
     .filter((part) => part !== "" && part !== ".");
 
-const atHome = (text: string, env: NodeJS.ProcessEnv = process.env): string => {
-  const home = env["HOME"] ?? env["USERPROFILE"];
-  return home !== undefined && /^~(?=$|[\\/])/u.test(text) ? path.join(home, text.slice(1)) : text;
-};
+const atHome = (text: string, env: NodeJS.ProcessEnv = process.env): string =>
+  expandHomeInPath(text, env);
 
 /** Whether `file`, a whole path, is the place or stands in it. A name such as `prod` or `deploy/prod` means every folder and file of that name. */
 export function isIn(file: string, place: string): boolean {

@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { commandsWrittenIn } from "@omega/core";
 import { regExpExec, regExpReplace, regExpTest } from "../own-fields.js";
+import { ownHomePatternFragment, ownUserHome } from "./home-signs.js";
 import { placeOnDisk } from "./looking-commands.js";
 
 export const GOES_ON = "this goes on after Omega is closed";
@@ -29,7 +30,7 @@ const ALL =
 const IN_HOME = new RegExp(`^(?:${OWN})`, "iu");
 const ON_COMPUTER = new RegExp(`^(?:${ALL})`, "iu");
 /** The same places as a line or a script writes them. */
-const HOME = `(?:~|\\$\\{?HOME\\}?|\\$env:USERPROFILE|%USERPROFILE%|/(?:home|Users)/[^/\\s"']+|/root)`;
+const HOME = `(?:${ownHomePatternFragment()}|\\$env:USERPROFILE|%USERPROFILE%|/(?:home|Users)/[^/\\s"']+|/root)`;
 const PLACE = `(?:${HOME}/(?:${OWN})|${ALL})`;
 const NAMES_PLACE = new RegExp(PLACE, "iu");
 const IS_PLACE = new RegExp(`^${PLACE}`, "iu");
@@ -43,7 +44,7 @@ const KEPT_IN = new RegExp(`(?:^|[\\s;(])([A-Za-z_]\\w*)=["']?(${PLACE})`, "giu"
 /** The place as a card names it. */
 const shown = (place: string): string =>
   regExpReplace(
-    regExpReplace(place, /^(?:\$\{?HOME\}?|\$env:USERPROFILE|%USERPROFILE%)/iu, "~"),
+    regExpReplace(place, new RegExp(`^(?:${ownHomePatternFragment()}|\\$env:USERPROFILE|%USERPROFILE%)`, "iu"), "~"),
     /\/$/u,
     "",
   );
@@ -51,9 +52,11 @@ const inWords = (place: string): string =>
   `${regExpTest(FOR_SHELLS, place) ? EVERY_TERMINAL : GOES_ON} (${shown(place).slice(0, 80)})`;
 
 /** The home folder as the account names it and as the disk does. */
-const homes = (): readonly string[] => [
-  ...new Set([homedir(), placeOnDisk(homedir()) ?? homedir()]),
-];
+const homes = (): readonly string[] => {
+  const userHome = ownUserHome()?.homedir;
+  const bases = [homedir(), ...(userHome !== undefined ? [userHome] : [])];
+  return [...new Set(bases.flatMap((base) => [base, placeOnDisk(base) ?? base]))];
+};
 
 function byName(target: string): string | undefined {
   for (const home of homes()) {
@@ -69,12 +72,13 @@ const OFTEN_LINKS =
     " ",
   );
 function byLink(target: string): string | undefined {
-  const home = homes().at(-1)!;
-  for (const name of OFTEN_LINKS) {
-    const place = path.join(home, name);
-    const real = placeOnDisk(place);
-    if (real === undefined || real === place) continue;
-    if (target === real || target.startsWith(`${real}${path.sep}`)) return inWords(`~/${name}`);
+  for (const home of homes()) {
+    for (const name of OFTEN_LINKS) {
+      const place = path.join(home, name);
+      const real = placeOnDisk(place);
+      if (real === undefined || real === place) continue;
+      if (target === real || target.startsWith(`${real}${path.sep}`)) return inWords(`~/${name}`);
+    }
   }
   return undefined;
 }
@@ -127,7 +131,7 @@ export function goesOnInText(text: string, dir?: string): string | undefined {
 const BEHIND_C =
   /(?:^|[\s;|&(])(?:(?:ba|z|da|k)?sh\s+(?:-\w+\s+)*-\w*c|eval)\s+(["'])((?:\\[\s\S]|(?!\1)[\s\S])*)\1/gu;
 /** `cd`, `cd ~` and `cd "$HOME"` */
-const GOES_HOME = /(?:^|[\n;&(])\s*cd(?:\s+["']?(?:~|\$\{?HOME\}?)\/?["']?)?\s*(?=$|[\n;&)])/u;
+const GOES_HOME = new RegExp(`(?:^|[\\n;&(])\\s*cd(?:\\s+["']?${ownHomePatternFragment()}\\/?["']?)?\\s*(?=$|[\\n;&)])`, "u");
 const NAMES_OWN = new RegExp(`(?<![\\w./-])(?:\\./)?(?:${OWN})`, "iu");
 /** `for rc in ~/.bashrc ~/.zshrc; do` */
 const IN_TURN = /(?:^|[\s;(])for\s+([A-Za-z_]\w*)\s+in\s+([^;\n]*)/gu;

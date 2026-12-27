@@ -7,6 +7,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { commandsWrittenIn, lookupSpelling, namesShare } from "@omega/core";
+import { expandHomeInCommand } from "./home-signs.js";
 import { foldersOfLine, placeElsewhere, programElsewhere } from "./other-computer.js";
 import { regExpExec, regExpReplace, regExpTest } from "../own-fields.js";
 import { farActOfScript, programOf, UNREAD, withoutQuotes } from "./far-acts.js";
@@ -218,7 +219,9 @@ function startedBy({ text, dir }: Script): readonly Script[] {
   // `n''pm run deploy` is npm for the shell.
   if (![text, withoutQuotes(text)].some((one) => regExpTest(MAY_START, one))) return [];
   const commands = commandsIn(text).map((command) =>
-    command.split(/[\s'"`;|&()<>{}]+/u).filter((word) => word !== ""),
+    expandHomeInCommand(command)
+      .split(/[\s'"`;|&()<>{}]+/u)
+      .filter((word) => word !== ""),
   );
   const dirs = [
     dir,

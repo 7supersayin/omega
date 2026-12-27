@@ -64,7 +64,8 @@ import { commandApprovalPrefix, commandMatchesApprovedPrefix, DEFAULT_CHAT_BROWS
 import type { ChatCommandIo, ChatConfirmDeclineCause, ChatConfirmRequest } from "./types.js";
 import { asksAsLane, currentLaneApprovalScope, laneAwareConfirm, laneLocalApprovalGrant } from "./lane-approval-origin.js"; import { commandAnswerKey, SessionToolApprovals } from "./session-tool-approvals.js"; import { approvalAlwaysLine, approvalRunsLines, approvalSessionLine, lastAnswer } from "./approval-runs-lines.js";
 import { safeReportText, safeTuiText } from "./tui/error-safety.js";
-import { callFile, checkManagedModePolicy, evaluateManagedToolPolicy, loadManagedSettings } from "./managed-settings.js"; import { commandsOfCall, commandsStartedByCall, isHeldUnattended, isOfCompany, profileRule, readRules, ruleForCall, ruleOnCall, type RulesOfChat } from "./tool-rule-commands.js"; import { closedOnCard, ownProfileInWords, refusedByProfile } from "./profile-rules.js"; import { askedByRule, besideRule, isAskedByRule, lookOffer, ranWithoutAnswer, RULE_NAMES_CALL, toolRuleRequirement, withAskingRuleOnCard } from "./tool-rules-in-force.js"; import { terminalExecPlanOf } from "./terminal-exec-plan.js"; import { FAR_ACT_FACTOR, farAct, mayActFar, whomItEnds } from "./far-acts.js"; import { farActOfScripts } from "./far-scripts.js"; import { UNFINISHED_LINE_FACTOR, unfinishedLine, unfinishedLineRefusal, yesToUnfinishedLine } from "./unfinished-line.js";
+import { callFile, checkManagedModePolicy, evaluateManagedToolPolicy, loadManagedSettings } from "./managed-settings.js"; import { commandsOfCall, commandsStartedByCall, isHeldUnattended, isOfCompany, profileRule, readRules, ruleForCall, ruleOnCall, type RulesOfChat } from "./tool-rule-commands.js"; import { closedOnCard, ownProfileInWords, refusedByProfile } from "./profile-rules.js"; import { askedByRule, besideRule, isAskedByRule, lookOffer, ranWithoutAnswer, RULE_NAMES_CALL, toolRuleRequirement, withAskingRuleOnCard } from "./tool-rules-in-force.js"; import { terminalExecPlanOf } from "./terminal-exec-plan.js"; import { FAR_ACT_FACTOR, farAct, mayActFar, whomItEnds } from "./far-acts.js"; import { farActOfScripts } from "./far-scripts.js";
+import { expandHomeToken, HOME_TOKEN_PREFIX, homePathPrefixes } from "./home-signs.js"; import { UNFINISHED_LINE_FACTOR, unfinishedLine, unfinishedLineRefusal, yesToUnfinishedLine } from "./unfinished-line.js";
 import { getTelemetryClient } from "../telemetry/index.js";
 import {
   commandLineFromArgs,
@@ -2177,7 +2178,7 @@ const SAFE_VIRTUAL_DEVICE_PATHS: ReadonlySet<string> = new Set([
   "/dev/random"
 ]);
 
-const EXTERNAL_HOME_OR_VAULT_PREFIX = /^(?:~(?:\/|$)|\$HOME(?:\/|$)|\$\{HOME\}(?:\/|$)|\$OMEGA_HOME(?:\/|$)|\$\{OMEGA_HOME\}(?:\/|$))/;
+const EXTERNAL_HOME_OR_VAULT_PREFIX = /^(?:~(?:[A-Za-z_][A-Za-z0-9._-]*)?(?:\/|$)|\$HOME(?:\/|$)|\$\{HOME\}(?:\/|$)|\$OMEGA_HOME(?:\/|$)|\$\{OMEGA_HOME\}(?:\/|$))/;
 const URL_SCHEME_PREFIX = /^[a-z][a-z0-9+.-]*:\/\//i;
 
 function tryRealpath(target: string, plain?: Map<string, boolean>): string | undefined {
@@ -2199,17 +2200,10 @@ function isSafeVirtualDevice(token: string): boolean {
 }
 
 function expandKnownHomeToken(token: string): string | undefined {
+  const expandedHome = expandHomeToken(token);
+  if (expandedHome !== undefined) return expandedHome;
   const home = os.homedir();
   const omegaHome = process.env["OMEGA_HOME"]?.trim();
-  if (token === "~" || token.startsWith("~/")) {
-    return home ? path.resolve(home, token.slice(2)) : undefined;
-  }
-  if (token === "$HOME" || token.startsWith("$HOME/")) {
-    return home ? path.resolve(home, token.slice(6)) : undefined;
-  }
-  if (token === "${HOME}" || token.startsWith("${HOME}/")) {
-    return home ? path.resolve(home, token.slice(8)) : undefined;
-  }
   if (token === "$OMEGA_HOME" || token.startsWith("$OMEGA_HOME/")) {
     const base = omegaHome && omegaHome.length > 0 ? omegaHome : (home ? path.join(home, ".omega") : undefined);
     return base ? path.resolve(base, token.slice(12)) : undefined;
@@ -3610,8 +3604,7 @@ function sensitivePathSpelling(value: string, key?: string): string | undefined 
   // `.env.example` and its kin are committed templates; any other `.env*` file is treated as holding secrets.
   const envMatch = [...normalized.matchAll(ENV_FILE_WORD)]
     .some((match) => !/^\.env\.(?:example|sample|template|dist)$/u.test(match[1] ?? ""));
-  const home = os.homedir().replaceAll("\\", "/");
-  const homePrefixes = ["~/", "$HOME/", "${HOME}/", ...(home.length > 0 ? [`${home}/`] : [])];
+  const homePrefixes = homePathPrefixes();
   const lowered = normalized.toLowerCase();
   const homeStore = HOME_SECRET_STORE_WORDS.find(({ store, word }) =>
     word.test(normalized) || homePrefixes.some((prefix) => lowered.includes(`${prefix}${store}`.toLowerCase())))?.store;
@@ -4277,7 +4270,7 @@ const attachedPaths = (words: readonly string[]): string[] => words.flatMap((wor
     const value = word.slice(index + 2);
     if (value === "" || SYSTEM_FOLDER.test(value)) return [];
     // Any option may name a place that leads up. `cut -d/usr` splits at a sign.
-    return /^(?:\.\.(?:[\\/]|$)|~[\\/])/.test(value) || (regExpTest(TAKES_PATH, letter) && value.trim() !== "/") ? [value] : [];
+    return /^(?:\.\.(?:[\\/]|$))/.test(value) || HOME_TOKEN_PREFIX.test(value) || (regExpTest(TAKES_PATH, letter) && value.trim() !== "/") ? [value] : [];
   });
 });
 
