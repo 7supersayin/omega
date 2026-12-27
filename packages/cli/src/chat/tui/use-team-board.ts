@@ -28,7 +28,7 @@ import {
 import type { TeamView } from "./team-draw.js";
 import type { TeamInRun } from "./run-state.js";
 import type { TeamEffect } from "./team-keys.js";
-import type { TeamBoardModel, TeamCard, TeamHelper } from "./team-rows.js";
+import { goesOnAlone, type TeamBoardModel, type TeamCard, type TeamHelper } from "./team-rows.js";
 import type { TuiApprovalRequest, TuiMessage, TuiStatus } from "./types.js";
 
 /** What `/team` says before a team exists. */
@@ -201,12 +201,58 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
     let drawnAt = 0;
     let dueAt = 0;
     let pendingNeedsChat = false;
+    let lastChatAppSig = "";
+    const chatAppSig = (): string => {
+      const newest = boards.ofNewest?.exists === true ? boards.ofNewest : undefined;
+      const inRow = boards.inRow;
+      const hasRunning = boards.boards.some(({ exists, endedAt }) => exists && endedAt === undefined);
+      if (newest === undefined) return `${inRow?.startedAt ?? ""}|${hasRunning ? 1 : 0}`;
+      let openCount = 0;
+      let openOfMessage = 0;
+      let asking = 0;
+      let asker = "";
+      for (const helper of newest.current()) {
+        if (helper.needs !== undefined) {
+          asking += 1;
+          if (asking === 1) asker = helper.name;
+        }
+        if (helper.end !== undefined) continue;
+        openCount += 1;
+        if (!goesOnAlone(helper)) openOfMessage += 1;
+      }
+      const counts = newest.counts();
+      return [
+        newest.startedAt,
+        inRow?.startedAt ?? "",
+        hasRunning ? 1 : 0,
+        newest.helpers.size > 0 ? 1 : 0,
+        openCount > 0 ? 1 : 0,
+        openCount > asking ? 1 : 0,
+        openOfMessage > 0 ? 1 : 0,
+        asking,
+        asking === 1 ? asker : "",
+        counts.done,
+        counts.couldNot,
+        counts.failed,
+        counts.stopped,
+        counts.all,
+        counts.notBegun,
+        newest.endedAt !== undefined ? 1 : 0,
+        newest.inHand ? 1 : 0,
+        newest.hasPlan ? 1 : 0,
+      ].join("|");
+    };
     /**
      * Many events come at once. Who needs you, a failure and the end of a team are drawn within an eighth of a second, all other steps and
-     * numbers together once a second. While the board is open, quiet updates redraw TeamBoardScreen locally without re-rendering ChatApp.
+     * numbers together once a second. While the board is open, quiet updates redraw TeamBoardScreen locally; while closed, ChatApp is bumped only when its visible team summary changes.
      */
     const redraw = (isQuiet = false): void => {
       heard.current();
+      const closedQuiet = !isOpen && process.env.OMEGA_SOCIETY_TREE === undefined;
+      if (closedQuiet) {
+        const sig = chatAppSig();
+        if (sig === lastChatAppSig) return;
+      }
       if (!isOpen || !isQuiet || boardListeners.size === 0) pendingNeedsChat = true;
       const now = Date.now();
       const at = Math.max(now + SOCIETY_TREE_THROTTLE_MS, isQuiet ? drawnAt + QUIET_DRAW_MS : 0);
@@ -217,6 +263,11 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
       dueAt = at;
       timer.current = setTimeout(() => {
         timer.current = undefined;
+        if (!isOpen && process.env.OMEGA_SOCIETY_TREE === undefined) {
+          const sig = chatAppSig();
+          if (sig === lastChatAppSig) return;
+          lastChatAppSig = sig;
+        }
         drawnAt = Date.now();
         const shouldBumpChat = pendingNeedsChat;
         pendingNeedsChat = false;
@@ -633,11 +684,12 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
       onWatch: (event: TeamWatchEvent): void => {
         loadPages();
         boards.watch(event);
-        redraw(event.kind !== "lane-end");
+        const isLoudWatch = event.kind === "lane-end" && (isOpen || atWork().length === 0);
+        redraw(!isLoudWatch);
       },
       onTree: (tree: SocietyTree | undefined): void => {
         boards.tree(tree);
-        redraw();
+        redraw(true);
       },
       onMessage: (message: TuiMessage): void => {
         if (message.role === "assistant" && message.id.startsWith("a-final-")) {

@@ -92,7 +92,7 @@ import { ProcessPanel, type ProcessPanelKeyAction } from "./components/ProcessPa
 import { workflowReceiptSettledLine } from "./workflow-receipt-chip.js";
 import { useBottomRunning } from "./use-bottom-running.js";
 import { TodoPanel } from "./components/TodoPanel.js";
-import { annotateTodoChanges, formatTodoArchiveLine, loadResumedTodoModel, readLiveTaskTreeTodo, retireLiveTaskTreeTodo, todoModelFromSocietyTree, type TodoModel } from "./todo-feed.js";
+import { annotateTodoChanges, formatTodoArchiveLine, loadResumedTodoModel, readLiveTaskTreeTodo, retireLiveTaskTreeTodo, sameTodoModel, todoModelFromSocietyTree, type TodoModel } from "./todo-feed.js";
 import { AUTH_MENU_REUSABLE_LOGINS, AuthOverlay, SubscriptionTermsCard, authMenuOffers, oauthMethodToVendor, reuseMethodToVendor, type AuthMethod } from "./components/AuthOverlay.js";
 import { checkManagedLoginPolicy, loadManagedSettings, type ManagedLoginMethod } from "../managed-settings.js";
 import { CONNECT_OAUTH_PROVIDERS, configuredOAuthProviderLabel } from "../../connect/providers.js";
@@ -1785,6 +1785,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const [quickHelpOpen, setQuickHelpOpen] = useState(false);
   const [helpAsList, setHelpAsList] = useState(false); // `/help` rather than the keys behind `?`
   // The team of a message: who works for whom, what each one does and what they say (/team, use-team-board.ts).
+  const societyTreeActiveRef = useRef(state.societyTree?.rootId !== undefined);
+  societyTreeActiveRef.current = state.societyTree?.rootId !== undefined;
   const teamMessagesRef = useRef(state.messages);
   teamMessagesRef.current = state.messages;
   const rowsNow = useRef<TeamBoardSeams["jobs"]>(undefined);
@@ -2728,20 +2730,22 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           streamBatcher.statusLabel(status.statusLabel);
           return;
         }
-        flushStream();
+        const stateChange = changesTheState(status);
+        if (stateChange) flushStream();
         if (typeof status.statusLabel === "string") {
           liveStreamStore.setStatusLabel(status.statusLabel);
         }
         const backgroundTodo = readLiveTaskTreeTodo(controller);
         const current = liveTodoModel();
         if (backgroundTodo !== undefined && (current === undefined || current.source !== "live" || current.background === true)) {
-          setTodoModel(annotateTodoChanges(backgroundTodo, current));
+          const nextTodo = annotateTodoChanges(backgroundTodo, current);
+          if (!sameTodoModel(current, nextTodo)) setTodoModel(nextTodo);
         }
-        // One model call reports its tokens several times: while the steps are closed the bar below follows once a second.
-        if (verboseRef.current || changesTheState(status)) {
+        // One model call reports its tokens several times: numeric-only frames are coalesced so concurrent agents do not redraw ChatApp on every tick.
+        if (stateChange) {
           statusFrames.flush();
           dispatch({ type: "status", status });
-        } else statusFrames.add(status);
+        } else statusFrames.add(status, verboseRef.current ? VERBOSE_STATUS_FRAME_MS : STATUS_FRAME_MS);
       },
       onApproval: (request) => {
         aroundAQuestion();
@@ -2767,18 +2771,26 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       onSocietyBoardEvent: team.onEvent,
       onTeamWatch: team.onWatch,
       onSocietyTree: (tree) => { team.onTree(tree); workFrames.add("tree", () => {
-        streamBatcher.flush();
-        dispatch({ type: "societyTree", tree });
+        const isActive = tree?.rootId !== undefined;
+        const activeChanged = isActive !== societyTreeActiveRef.current;
         // W2-04 — fold the execution-event tree into the anchored todo checklist. Only a real
         // decomposition produces a model, so trivial turns never flash a plan line.
         const todo = todoModelFromSocietyTree(tree);
-        if (todo !== undefined) {
-          const previous = liveTodoModel();
-          if (previous?.background === true && !previous.steps.some(step => step.state === "running" || step.state === "pending")) {
-            dispatch({ type: "system", text: formatTodoArchiveLine(previous) });
-            retireLiveTaskTreeTodo(controller, previous);
-          }
-          setTodoModel(annotateTodoChanges(todo, previous?.background === true ? undefined : previous));
+        const previous = todo !== undefined ? liveTodoModel() : undefined;
+        const archiveBackground = todo !== undefined && previous?.background === true && !previous.steps.some(step => step.state === "running" || step.state === "pending");
+        const nextTodo = todo !== undefined ? annotateTodoChanges(todo, previous?.background === true ? undefined : previous) : undefined;
+        const todoChanged = nextTodo !== undefined && !sameTodoModel(previous, nextTodo);
+        if (activeChanged || archiveBackground || todoChanged) streamBatcher.flush();
+        if (activeChanged) {
+          societyTreeActiveRef.current = isActive;
+          dispatch({ type: "societyTree", tree });
+        }
+        if (archiveBackground && previous !== undefined) {
+          dispatch({ type: "system", text: formatTodoArchiveLine(previous) });
+          retireLiveTaskTreeTodo(controller, previous);
+        }
+        if (todoChanged && nextTodo !== undefined) {
+          setTodoModel(nextTodo);
         }
       }); },
       isWriting: () => liveInput().trim() !== "" && !refusedMessage.shows(liveInput()),
@@ -9211,7 +9223,7 @@ import { pageFor } from "./look/look-page.js";
 import { ChatPictures } from "./components/Picture.js";
 import { useChatPictures } from "./inline-media.js";
 import { changesInWords, fitsWindow } from "./diff-rows.js";
-import { changesTheState, createStatusFrames } from "./status-frames.js";
+import { changesTheState, createStatusFrames, STATUS_FRAME_MS, VERBOSE_STATUS_FRAME_MS } from "./status-frames.js";
 import { savedLine } from "./left-out-of-memory.js"; import { shortOnScreen } from "./resumed-transcript.js"; import { isClosingRow, textInRow } from "./terminal-row.js"; import { workBelowAnswer } from "./work-below-answer.js";
 import { clickWords, copiedWords, ownMarkingWord, stepsClosedNotice, waitingBelowCard, type WaitingMessage } from "./run-words.js"; import { boxNote, keptMessages, noteWithRows } from "./box-words.js";
 import type { TuiMessage } from "./types.js";

@@ -7,8 +7,10 @@ import {
   formatTodoArchiveLine,
   formatTodoLine,
   loadResumedTodoModel,
+  sameTodoModel,
   todoModelFromSessionRecord,
   todoModelFromSocietyTree,
+  type TodoModel,
   type TodoSessionRecordLike,
 } from "./todo-feed.js";
 
@@ -288,5 +290,30 @@ describe("loadResumedTodoModel — injectable record source, fail-soft", () => {
         },
       }),
     ).resolves.toBeUndefined();
+  });
+
+  it("sameTodoModel detects identical snapshots and change-badge transitions", () => {
+    const base: TodoModel = {
+      source: "live",
+      doneCount: 1,
+      totalCount: 2,
+      steps: [
+        { id: "a", title: "scan", state: "done" },
+        { id: "b", title: "patch", state: "running" },
+      ],
+    };
+    const identical = annotateTodoChanges(base, base);
+    expect(sameTodoModel(base, identical)).toBe(true);
+    const added = annotateTodoChanges(
+      { ...base, totalCount: 3, steps: [...base.steps, { id: "c", title: "test", state: "pending" }] },
+      base,
+    );
+    expect(sameTodoModel(base, added)).toBe(false);
+    const cleared = annotateTodoChanges(
+      { ...base, totalCount: 3, steps: [...base.steps, { id: "c", title: "test", state: "pending" }] },
+      added,
+    );
+    expect(sameTodoModel(added, cleared)).toBe(false);
+    expect(sameTodoModel(cleared, annotateTodoChanges(cleared, cleared))).toBe(true);
   });
 });

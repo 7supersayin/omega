@@ -129,6 +129,30 @@ export function todoModelFromSocietyTree(tree: SocietyTree | undefined): TodoMod
   return steps.length === 0 ? undefined : finishModel("live", steps);
 }
 
+/** Whether two TodoModels represent identical rendered checklist state. */
+export function sameTodoModel(a: TodoModel | undefined, b: TodoModel | undefined): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  if (
+    a.source !== b.source ||
+    a.background !== b.background ||
+    a.generation !== b.generation ||
+    a.doneCount !== b.doneCount ||
+    a.totalCount !== b.totalCount ||
+    a.steps.length !== b.steps.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.steps.length; i += 1) {
+    const left = a.steps[i]!;
+    const right = b.steps[i]!;
+    if (left.id !== right.id || left.title !== right.title || left.state !== right.state || left.change !== right.change) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Mark structural additions and retargeted steps for exactly one render. */
 export function annotateTodoChanges(next: TodoModel, previous: TodoModel | undefined): TodoModel {
   if (previous === undefined) return next;
