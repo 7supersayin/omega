@@ -447,7 +447,19 @@ function endInWords(
   const said = fieldsIn(answer);
   const isRepeat = said !== undefined && ownField(said, "repeated") === true;
   if (isRepeat && ownField(said!, "protocol") === OWN_REPEAT) return undefined; // answered without making the call
-  if (said !== undefined && ownField(said, "approval") === "rejected") return "refused, not run";
+  if (said !== undefined && ownField(said, "approval") === "rejected") {
+    const refusedBy = ownField(said, "refusedBy");
+    const reason = ownField(said, "reason");
+    if (
+      refusedBy === "operator" ||
+      (refusedBy === undefined &&
+        typeof reason === "string" &&
+        regExpTest(/\b(?:the operator chose deny|the person said no to)\b/u, reason))
+    ) {
+      return DECLINED_BY_PERSON;
+    }
+    return "refused, not run";
+  }
   const end = endOfStep(answer);
   if (line === undefined) {
     if (goesOnBeside(tool, answer)) return STARTED;
@@ -658,6 +670,7 @@ export function withWhatItDid(row: Message, steps: readonly Message[]): Message 
   if (ended.length === 0) return row;
   const isMadeGood = ({ tool, end, subject }: (typeof ended)[number], at: number): boolean =>
     end !== "ok" &&
+    end !== DECLINED_BY_PERSON &&
     subject !== undefined &&
     ended
       .slice(at + 1)
@@ -690,16 +703,23 @@ export function withWhatItDid(row: Message, steps: readonly Message[]): Message 
       others: Math.max(0, names.length - MOST_NAMES_TOLD),
     }),
   );
-  didBy.set(row, [
-    { steps: all.slice(-MOST_TOOLS_TOLD), older: Math.max(0, all.length - MOST_TOOLS_TOLD) },
-  ]);
+  didBy.set(row, [keepMostTools(all)]);
   return row;
 }
 
 /** The row that takes the place of `rows` (`/compact`) has what they did. */
 export function didInTheirPlace(row: Message, rows: readonly Message[]): Message {
   const done = rows.flatMap((one) => didBy.get(one) ?? []);
-  if (done.length > 0) didBy.set(row, done.slice(-MOST_MESSAGES_KEPT));
+  if (done.length === 0) return row;
+  if (done.length <= MOST_MESSAGES_KEPT) {
+    didBy.set(row, done);
+    return row;
+  }
+  const olderDeclined = mergeDeclined(done.slice(0, done.length - MOST_MESSAGES_KEPT));
+  didBy.set(row, [
+    ...(olderDeclined === undefined ? [] : [olderDeclined]),
+    ...done.slice(-MOST_MESSAGES_KEPT),
+  ]);
   return row;
 }
 
@@ -726,11 +746,10 @@ export function noteTakenBack(
     about: names.slice(0, MOST_NAMES_TOLD),
     others: Math.max(0, names.length - MOST_NAMES_TOLD),
   };
-  const steps = [...last.steps, step];
-  const left = Math.max(0, steps.length - MOST_TOOLS_TOLD);
+  const kept = keepMostTools([...last.steps, step]);
   didBy.set(row, [
     ...didBy.get(row)!.slice(0, -1),
-    { steps: steps.slice(left), older: last.older + left },
+    { steps: kept.steps, older: last.older + kept.older },
   ]);
   return true;
 }
@@ -759,8 +778,9 @@ const isShortLine = (value: unknown, most: number): value is string =>
   value.length <= most &&
   !regExpTest(/[\p{Cc}\p{Zl}\p{Zp}]/u, value);
 const TOOL_NAME = /^[\w./:-]{1,128}$/u;
+const DECLINED_BY_PERSON = "declined by the person, not run";
 const KNOWN_END =
-  /^(?:ok(?: \(its last (?:search found nothing|comparison found a difference)\))?|answered|failed|refused, not run|(?:started, )?not known how it ended|ended with exit code -?\d{1,10}|(?:taken back|put in again) by the person)$/u;
+  /^(?:ok(?: \(its last (?:search found nothing|comparison found a difference)\))?|answered|failed|(?:refused|declined by the person), not run|(?:started, )?not known how it ended|ended with exit code -?\d{1,10}|(?:taken back|put in again) by the person)$/u;
 /** A name as `aboutOf` writes it: the name of a file in quotes, or programs. */
 const KNOWN_NAME = /^(?:"[^"`]+"|`[\w./:+ ;|&…-]+`)$/u;
 const listIn = (value: unknown, most: number): readonly unknown[] =>
@@ -818,10 +838,69 @@ export function didBefore(history: readonly Message[]): string {
       ? omegaWrote(lineOf(one))
       : lineOf(one);
   const older = `- (tools ran for ${left} older message${left === 1 ? "" : "s"}, too)`;
+  const olderDeclined = left > 0 ? mergeDeclined(done.slice(0, left)) : undefined;
   const rows = [
     DID_BEFORE,
     ...(left > 0 ? [omegaWrote(older)] : []),
+    ...(olderDeclined === undefined ? [] : [rowOf(olderDeclined)]),
     ...done.slice(-MOST_TOLD).map(rowOf),
   ].join("\n");
   return `${rows}\n\n`;
+}
+
+/** Keeps up to `MOST_TOOLS_TOLD` steps in chronological order without evicting user permission denials. */
+function keepMostTools(all: readonly Did[]): DoneFor {
+  if (all.length <= MOST_TOOLS_TOLD) return { steps: [...all], older: 0 };
+  const declinedIndexes: number[] = [];
+  const otherIndexes: number[] = [];
+  for (let index = 0; index < all.length; index += 1) {
+    if (all[index]!.end === DECLINED_BY_PERSON) declinedIndexes.push(index);
+    else otherIndexes.push(index);
+  }
+  const keptDeclined = declinedIndexes.slice(-MOST_TOOLS_TOLD);
+  const remaining = MOST_TOOLS_TOLD - keptDeclined.length;
+  const keptOther = remaining > 0 ? otherIndexes.slice(-remaining) : [];
+  const chosen = [...keptDeclined, ...keptOther].sort((a, b) => a - b);
+  return {
+    steps: chosen.map((index) => all[index]!),
+    older: all.length - chosen.length,
+  };
+}
+
+/** Rolls user permission denials from pruned older turns into one compact marker so the model never claims they did not happen. */
+function mergeDeclined(done: readonly DoneFor[]): DoneFor | undefined {
+  const byTool = new Map<string, { tool: string; times: number; names: string[]; others: number }>();
+  for (const one of done) {
+    for (const step of one.steps) {
+      if (step.end !== DECLINED_BY_PERSON) continue;
+      const existing = byTool.get(step.tool) ?? { tool: step.tool, times: 0, names: [], others: 0 };
+      const names = [...existing.names];
+      let dropped = existing.others + step.others;
+      for (const name of step.about) {
+        const prev = names.indexOf(name);
+        if (prev >= 0) names.splice(prev, 1);
+        names.push(name);
+      }
+      if (names.length > MOST_NAMES_TOLD) {
+        dropped += names.length - MOST_NAMES_TOLD;
+        names.splice(0, names.length - MOST_NAMES_TOLD);
+      }
+      byTool.delete(step.tool);
+      byTool.set(step.tool, {
+        tool: step.tool,
+        times: existing.times + step.times,
+        names,
+        others: dropped,
+      });
+    }
+  }
+  if (byTool.size === 0) return undefined;
+  const steps: Did[] = [...byTool.values()].slice(-MOST_TOOLS_TOLD).map(({ tool, times, names, others }) => ({
+    tool,
+    end: DECLINED_BY_PERSON,
+    times,
+    about: names,
+    others,
+  }));
+  return { steps, older: 0 };
 }
