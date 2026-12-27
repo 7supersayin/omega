@@ -943,9 +943,7 @@ function makeChatApproveToolBase(
       return approveOrchestrationScript(request, io, isTty, sandbox, getOrchestrationRoster, context);
     }
     if (isTaskTreeOrchestrationRequest(request)) {
-      // The tool hands this call back and starts nothing: nobody has to decide about it.
-      if (!forcedAskByPolicy && builtInToolCallName(request) === "run_task_tree" && willBeHandedBack(request.callId, request.arguments)) return { approved: true, reason: "Nothing starts: a plan cannot give that many agents.", reviewerId: CHAT_CONFIRM_REVIEWER };
-      return approveTaskTreeOrchestration(request, io, isTty, sandbox, {
+      if (!forcedAskByPolicy && builtInToolCallName(request) === "run_task_tree" && willBeHandedBack(request.callId, request.arguments)) return { approved: true, reason: "Nothing starts: a plan cannot give that many agents.", reviewerId: CHAT_CONFIRM_REVIEWER }; /* handed back by the tool: nobody has to decide */ return approveTaskTreeOrchestration(request, io, isTty, sandbox, {
         requested: !forcedAskByPolicy && lane === undefined && orchestrationRequested?.(request) === true,
         trusted: !forcedAskByPolicy && trustAllowsAutoApprovals?.() === true, // under a rule it asks each time, so its card offers no more
         // The yes "for this chat": it ends with the chat, also when the tools are made anew. Lanes' own edits and commands ask.

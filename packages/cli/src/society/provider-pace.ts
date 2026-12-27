@@ -35,6 +35,8 @@ const LONGEST_ASKED_MS = 60_000;
 const MINUTE_MS = 61_000;
 /** So much more ask with every round that is answered: twice as many would be refused together at the limit. */
 const FASTER = 1.25;
+/** The others have just asked, and wait for the first word. */
+const NEARLY_ALL = 0.75;
 /** When the provider answered nobody for so long, those in line are told, and the team ends with what it has. */
 const NO_ANSWER_MS = 5 * 60_000;
 /** When nobody asked for so long, the next team begins as the first one did. */
@@ -85,6 +87,8 @@ function askedMs(error: unknown): number | undefined {
 export function createProviderPace(now: () => number = Date.now): ProviderPace {
   let places = USUAL_AT_ONCE;
   let asking = 0;
+  /** How many of them hear their answer now. */
+  let answering = 0;
   /** How many were answered since `places` changed the last time. */
   let answered = 0;
   /** With how many at the same time it refused the last time. */
@@ -167,12 +171,14 @@ export function createProviderPace(now: () => number = Date.now): ProviderPace {
     const answers = (): void => {
       if (isAnswered || isOver) return;
       isAnswered = true;
+      answering += 1;
       isTaken(began, mine);
       move();
     };
     const over = (error?: unknown): void => {
       if (isOver) return;
       isOver = true;
+      if (isAnswered) answering -= 1;
       if (error !== undefined && asksForLess(error)) {
         lastError = error;
         const place = sent.lastIndexOf(began);
@@ -256,7 +262,8 @@ export function createProviderPace(now: () => number = Date.now): ProviderPace {
       raisedAt = now();
     }
     answered += 1;
-    if (answered < places) return;
+    // A full round was answered, or nearly all of them hear their answer at this moment.
+    if (answered < places && answering < places * NEARLY_ALL) return;
     answered = 0;
     // Fast up to where it refused the last time, then one more with each round.
     const isNear = wall !== undefined && places >= wall;

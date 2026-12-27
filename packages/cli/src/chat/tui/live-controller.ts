@@ -5058,8 +5058,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         // or idle delegate call — the exact lanes an operator most needs described.
         delegateSocietyWiring.attachTaskTreeHooks(() => societyLaneTreeHooks);
         const autonomyTools = createChatAutonomyTools({
-          provider: startupProvider, workspaceRoot: options.workspaceRoot, hasMoneyLimit: delegateSocietyWiring.hasMoneyLimit,
-          getProvider: sessionProvider,
+          provider: startupProvider, workspaceRoot: options.workspaceRoot,
+          getProvider: sessionProvider, hasMoneyLimit: delegateSocietyWiring.hasMoneyLimit,
           mergeCoordinator: {
             getEditStackSize: () => structuredEditUndoStack.length,
             setPendingBackgroundMerge: (next) => {

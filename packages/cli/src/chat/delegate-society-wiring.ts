@@ -39,6 +39,9 @@ import {
   type ToolDefinition,
   type ToolExecutionContext,
 } from "@omega/core";
+import { isPatientLocalProvider } from "../connect/local-server-patience.js";
+import { atOnceSetOrFew, howManyAtOnce } from "../society/how-many-at-once.js";
+import { answersByPart, askedAtOnce, cannotWriteYet, MANY_AGENTS_IN_WORDS, MOST_WHO_ASK_EACH_OTHER, schemaOfParts, whatItIsFor, withoutGoodLists, withWholeParts } from "./named-parts.js";
 import type { SocietyEvent, SocietyTree } from "../society/contract.js";
 import { isConversationalTurn } from "../society/engagement-gate.js";
 import { createSocietyTreeFold } from "../society/fold-tree.js";
@@ -59,9 +62,13 @@ import { fitTeamResult, type SavedAnswer } from "./team-answer-room.js";
 import { ownField } from "../own-fields.js";
 
 /**
- * The width a delegation gets when the tool is made, before a call names its parts; each call then gets
- * its own ({@link widthForParts}). `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY` overrides both for this process;
- * an invalid value fails closed with the knob named, never a silent clamp: the chat does not start.
+ * The width a delegation gets when the tool is made, before a call names its parts (4). Each call
+ * then gets its own, from the parts it names and from what the person asked for: {@link widthForParts}.
+ *
+ * `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY` overrides both for this process, so that a person or an
+ * operator can hold every team of a chat to a number, whatever the model asks for. An invalid value
+ * fails closed with the knob named: the chat does not start. How fast a provider may be asked is not
+ * decided here; `provider-pace.ts` slows all helpers down together and lets them go faster again.
  */
 export function resolveDelegateSocietyMaxConcurrentSubtasks(
   env: Readonly<Record<string, string | undefined>> = process.env
@@ -137,22 +144,10 @@ function withTask(input: JsonObject): JsonObject {
 
 /** With a task alone the team is thought up by the model first: its roles, then a plan. That takes a minute. */
 const NAME_THE_PARTS =
-  "Many agents side by side: 5, 200 or 2,000. When the person asks for a number of agents, for as many as possible, for a swarm, " +
-  "or names the things to look at, name one part for each agent in `children`. Only `goal` is needed, one short line; what all of " +
-  "them have to know stands once in `task`. " +
-  `Each part gets an agent of its own. ${USUAL_AT_ONCE} work at the same time, or \`atOnce\`: the number the person named. The next ones begin as places ` +
-  `get free. ${THEY_READ}When the work has ` +
-  "fewer real parts than agents were asked for, name the parts it has and tell the person the number. Small work, and steps that wait " +
-  "for each other, you do yourself. Without `children` two to five parts are thought up first, which takes longer. The " +
-  "result holds the answer of each part.";
+  "Many agents side by side: 5, 200 or 2,000. " +
+  MANY_AGENTS_IN_WORDS;
 /** No limit a person meets: a call with more parts than this is a mistake. Those beyond the width wait for a free place. */
 const PARTS_AT_MOST = 10_000;
-
-/**
- * In a larger team nobody asks another one. Each helper was told the names of all the others, twice, and no two of them the
- * same: of two hundred, every request was half as long again, and no provider could keep a word of it for the next one.
- */
-const MOST_WHO_ASK_EACH_OTHER = 8;
 
 /** Everything the member runner needs; available only once the omega runtime exists. */
 export interface DelegateSocietyMemberBinding {
@@ -431,8 +426,7 @@ export function createCooperativeDelegateSocietyTool(
   const tool: ToolDefinition = {
     ...identity,
     async execute(given, context) {
-      const noWriting = cannotWriteYet(given); if (noWriting !== undefined) return { ok: false, error: noWriting };
-      const input = withWholeParts(withTask(given)), isFor = whatItIsFor(given), answers = new Map<string, string>();
+      const noWriting = cannotWriteYet(given); if (noWriting !== undefined) return { ok: false, error: noWriting }; const input = withWholeParts(withTask(given)), isFor = whatItIsFor(given), answers = new Map<string, string>();
       if (insideBackgroundLane()) {
         return {
           ok: false,
@@ -473,8 +467,7 @@ export function createCooperativeDelegateSocietyTool(
       }
       const width = widthForParts(
         parts,
-        wiring?.hasMoneyLimit() === true || spendBudgetLedgerForProvider(options.provider) !== undefined,
-        process.env, askedAtOnce(given), isPatientLocalProvider(options.provider),
+        wiring?.hasMoneyLimit() === true || spendBudgetLedgerForProvider(options.provider) !== undefined, process.env, askedAtOnce(given), isPatientLocalProvider(options.provider),
       );
       const termination = timeForParts(options.termination, Math.max(Math.ceil(parts / width), longestWait(input)));
       const helperLimitMs = termination?.perSubtaskMs, teamLimitMs = termination?.maxWallClockMs;
@@ -607,9 +600,6 @@ function named(result: JsonValue, input: JsonObject, answers: ReadonlyMap<string
 // Imports for the run-wide member limit, here so the lines above do not move.
 import { createSocietyRunLimiter } from "@omega/core";
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { isPatientLocalProvider } from "../connect/local-server-patience.js";
-import { atOnceSetOrFew, howManyAtOnce, USUAL_AT_ONCE } from "../society/how-many-at-once.js";
-import { answersByPart, askedAtOnce, cannotWriteYet, schemaOfParts, THEY_READ, whatItIsFor, withoutGoodLists, withWholeParts } from "./named-parts.js";
 import { firstCallGoesAhead } from "../society/team-first-call.js";
 import { withSocietyModelRetry } from "../society/society-model-retry.js";
 import { STARTS_AGENTS } from "./tool-surface.js";

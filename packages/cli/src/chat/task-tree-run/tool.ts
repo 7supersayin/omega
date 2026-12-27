@@ -23,8 +23,7 @@ export function createTaskTreeRunTool(
       "One-call path for a new complex Omega chat task: plan a generic dependency tree, dispatch ready " +
       "background lanes, optionally wait briefly for fast lanes, and drive ready direct coordinator nodes and " +
       "society nodes through the bounded task-tree driver when possible. Returns preflightAudit from organism_entry snapshots when " +
-      "present. Does not re-plan, merge, or claim verification. The plan has 2 to 8 steps with one agent each, whatever number " +
-      "is asked for: many agents side by side (\"use 200 agents\", a swarm) are `delegate_to_society`.",
+      "present. Does not re-plan, merge, or claim verification. The plan has 2 to 8 steps with one agent each, whatever number is asked for: many agents side by side (\"use 200 agents\", a swarm) are `delegate_to_society`.",
     inputSchema: {
       type: "object",
       properties: {

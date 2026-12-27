@@ -34,6 +34,8 @@ class Counting implements ModelProvider {
   private atWork = 0;
   private asked = 0;
   refused = 0;
+  /** It asks for a plan with 200 agents before it asks for the helpers. */
+  plansFirst = false;
   constructor(
     private readonly call: (nth: number) => JsonObject,
     /** It refuses a helper that comes when so many are at work. */
@@ -58,8 +60,28 @@ class Counting implements ModelProvider {
       .lastIndexOf(true);
     if (request.agent.id !== "omega-chat" || asked < 0)
       return { content: "VERDICT: CORRECT", usage };
-    if (request.messages.slice(asked).some((one) => one.role === "tool"))
-      return { content: "The helpers are done.", usage };
+    const results = request.messages.slice(asked).filter((one) => one.role === "tool");
+    if (
+      this.plansFirst &&
+      results.length < 2 &&
+      !JSON.stringify(results).includes("mergedArtifact")
+    ) {
+      const back = JSON.stringify(results.at(-1)?.content ?? "");
+      if (results.length === 0 || !back.includes("Nothing was started"))
+        return results.length === 0
+          ? {
+              content: "",
+              toolCalls: [
+                {
+                  id: "plan-1",
+                  name: "run_task_tree",
+                  arguments: { task: "Look at the files", route: "elastic", maxMembers: 200 },
+                },
+              ],
+              usage,
+            }
+          : { content: "The plan ran.", usage };
+    } else if (results.length > 0) return { content: "The helpers are done.", usage };
     this.asked += 1;
     return {
       content: "",
@@ -119,6 +141,7 @@ async function screen(provider: ModelProvider, args: readonly string[] = []) {
   });
   let settled = 0;
   const said: string[] = [];
+  const asked: string[] = [];
   const controller = createLiveTuiController({
     io: { provider, memory: new InMemoryMemoryStore(), workspace },
     args: ["--model", MODEL, "--no-society-auto", "--no-learning", ...args],
@@ -134,7 +157,10 @@ async function screen(provider: ModelProvider, args: readonly string[] = []) {
     onStatus: (status: Partial<TuiStatus>) => {
       if (status.settledTurn === true) settled += 1;
     },
-    onApproval: (request) => void controller.resolveApproval(request.id, "once"),
+    onApproval: (request) => {
+      asked.push(request.command);
+      void controller.resolveApproval(request.id, "once");
+    },
     onModelOptions: () => {},
     onSocietyTree: () => {},
     onExit: () => {},
@@ -145,7 +171,7 @@ async function screen(provider: ModelProvider, args: readonly string[] = []) {
     controller.submit(text);
     await vi.waitFor(() => expect(settled).toBeGreaterThan(before), { timeout: 60_000 });
   };
-  return { controller, said, say };
+  return { controller, said, asked, say };
 }
 
 describe("helpers at the same time in the full-screen chat", () => {
@@ -160,6 +186,15 @@ describe("helpers at the same time in the full-screen chat", () => {
     await (await screen(limited, ["--max-budget-usd", "50"])).say(ASK);
     expect(limited.helpers).toBe(20);
     expect(limited.most).toBe(4);
+  }, 120_000);
+
+  it("hands a plan for 200 agents back without a question, and the helpers come", async () => {
+    const provider = new Counting(() => files(12));
+    provider.plansFirst = true;
+    const chat = await screen(provider);
+    await chat.say(`${ASK}. use 200 agents`);
+    expect(provider.helpers).toBe(12);
+    expect(chat.asked.filter((question) => /plan|task tree/iu.test(question))).toEqual([]);
   }, 120_000);
 
   it("goes on more slowly when the provider refuses, and every part is done", async () => {

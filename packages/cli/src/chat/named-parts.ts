@@ -10,6 +10,7 @@ import {
   type ToolDefinition,
 } from "@omega/core";
 import { ownField } from "../own-fields.js";
+import { USUAL_AT_ONCE } from "../society/how-many-at-once.js";
 import { omegaWrote } from "./request-lines.js";
 
 /**
@@ -235,3 +236,20 @@ export function withoutGoodLists(result: JsonValue): JsonValue {
   }
   return short;
 }
+
+/** Behind the first words of the tool's description: when to use it, and how the parts are named. */
+export const MANY_AGENTS_IN_WORDS =
+  "When the person asks for a number of agents, for as many as possible, for a swarm, " +
+  "or names the things to look at, name one part for each agent in `children`. Only `goal` is needed, one short line; what all of " +
+  "them have to know stands once in `task`. " +
+  `Each part gets an agent of its own. ${USUAL_AT_ONCE} work at the same time, or \`atOnce\`: the number the person named. The next ones begin as places ` +
+  `get free. ${THEY_READ}When the work has ` +
+  "fewer real parts than agents were asked for, name the parts it has and tell the person the number. Small work, and steps that wait " +
+  "for each other, you do yourself. Without `children` two to five parts are thought up first, which takes longer. The " +
+  "result holds the answer of each part.";
+
+/**
+ * In a larger team nobody asks another one. Each helper was told the names of all the others, twice, and no two of them the
+ * same: of two hundred, every request was half as long again, and no provider could keep a word of it for the next one.
+ */
+export const MOST_WHO_ASK_EACH_OTHER = 8;

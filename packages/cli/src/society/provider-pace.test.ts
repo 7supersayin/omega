@@ -97,6 +97,33 @@ describe("the pace of a team at its provider", () => {
     expect(seen.refused).toBe(0);
   });
 
+  it("does not wait for the end of long answers to let more ask", async () => {
+    let asking = 0;
+    const model: ModelProvider = {
+      ...provider(0, () => undefined).model,
+      async *stream() {
+        asking += 1;
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        yield { kind: "model.stream.delta", content: "It begins" } as const;
+        await new Promise((resolve) => setTimeout(resolve, 60_000));
+        asking -= 1;
+        yield { kind: "model.stream.completed", response: { content: "It begins" } } as const;
+      },
+    };
+    const chat = withProviderPace(model, () => true);
+    const all = Promise.all(
+      Array.from({ length: 200 }, async () => {
+        for await (const _event of chat.stream!(ask()));
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(500);
+    expect(asking).toBe(32);
+    // At the most a second for each step: 40, 50, 63, 79, 99, 124, 155, 194, 200.
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(asking).toBe(200);
+    await minutes(all, 3);
+  });
+
   it("finds the number that the provider can take, and every one of 200 is answered", async () => {
     // It takes 20 at a time and refuses every other one.
     const { model, seen } = provider(2_000, ({ asking }) => (asking >= 20 ? true : undefined));
@@ -173,7 +200,7 @@ describe("the pace of a team at its provider", () => {
     const chat = withProviderPace(opaque, () => true);
     const read = async (): Promise<string> => {
       for await (const event of chat.stream!(ask()))
-        if (event.kind === "model.stream.completed") return String(event.response.content);
+        if (event.kind === "model.stream.completed") return String(event.response?.content);
       return "";
     };
     const all = Promise.allSettled(

@@ -21,10 +21,10 @@ export function agentWorkInstructions(names: AvailableToolNames): readonly strin
       "`delegate_to_society` once, with one entry in `children` for each agent, as many as they named, and their number in " +
       "`atOnce`: each entry one short line of at most fifteen words that says what this agent does, and no two the same. What all " +
       "of them have to know stands once in `task`. Look first what separate pieces the work has. For \"as many as you can\" " +
-      "name every one it really has. If it has fewer than the number they named, name fewer and tell the person first how many " +
-      "and why; make up none to reach the number. `run_task_tree` is not the way for this: its plan has 2 to 8 steps, " +
+      "name every one it really has. If it has fewer than the number they named, name fewer, and write the person one sentence " +
+      "before the call: how many agents, and why not the number they named. Make up none to reach it. `run_task_tree` is not the way for this: its plan has 2 to 8 steps, " +
       "whatever number is asked for.",
-    `The number of agents has no fixed limit: 2,000 are allowed. ${atOnce} work at the same time` +
+    `The number of agents has no fixed limit, several thousand are fine. ${atOnce} work at the same time` +
       (why === "set"
         ? ", as set before the start"
         : `, more when the person asks for more (up to ${MOST_AT_ONCE.toLocaleString("en-US")}), fewer under a cost limit`) +
