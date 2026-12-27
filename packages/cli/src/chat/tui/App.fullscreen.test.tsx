@@ -1479,10 +1479,24 @@ describe("--fullscreen settled transcript (F35)", () => {
       expect(await oneReport(harness)).toBe(key === ESC ? usualRows({}, process.platform, onlyWheelsHere) : 5);
     }, 30_000);
 
+    it("says nothing of trying where the list hides the chat, and that a speed counts in every terminal", async () => {
+      const harness = await mountFullscreen(44, 14, []);
+      harness.handlers().onMessage({ id: "a1", role: "assistant", text: POINTS });
+      await vi.waitFor(() => expect(text(harness)).toContain("point 89"));
+      await command(harness, "/scroll-speed");
+      await vi.waitFor(() => expect(text(harness)).toContain("Scroll speed"));
+      expect(text(harness)).not.toContain("Turn the wheel");
+      await pause(300);
+      harness.stdin.type("2");
+      await vi.waitFor(() => expect(text(harness)).toContain("❯ 2 rows"));
+      harness.stdin.type("\r");
+      await vi.waitFor(() => expect(text(harness).replace(/\s+/gu, " ")).toContain("for every terminal on this computer"));
+    }, 20_000);
+
     it("says where it counts when the terminal scrolls the chat", async () => {
       const harness = await mountFullscreen(100, 40, undefined, undefined, false);
       await command(harness, "/scroll-speed 4");
-      await vi.waitFor(() => expect(text(harness).replace(/\s+/gu, " ")).toContain("The chat now moves 4 rows for a step of the wheel: you set it. Here your terminal scrolls the chat"));
+      await vi.waitFor(() => expect(text(harness).replace(/\s+/gu, " ")).toContain("The chat now moves 4 rows for a step of the wheel: you set it, for every terminal on this computer. Here your terminal scrolls the chat"));
       await command(harness, "/scroll-speed 40");
       await vi.waitFor(() => expect(text(harness)).toContain("/scroll-speed [1-10|usual|status]"));
     }, 20_000);

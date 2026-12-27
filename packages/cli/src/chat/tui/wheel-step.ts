@@ -17,9 +17,9 @@ export const SCROLL_SPEEDS: readonly number[] = Array.from(
 
 export const rowsInWords = (rows: number): string => `${rows} row${rows === 1 ? "" : "s"}`;
 
-/** `3 rows for a step of the wheel: you set it`. */
+/** `3 rows for a step of the wheel: you set it, for every terminal on this computer`. */
 export const stepsInWords = (set: number | undefined, usual: number): string =>
-  `${rowsInWords(set ?? usual)} for a step of the wheel: ${set === undefined ? "the usual for this terminal" : "you set it"}`;
+  `${rowsInWords(set ?? usual)} for a step of the wheel: ${set === undefined ? "the usual for this terminal" : "you set it, for every terminal on this computer"}`;
 
 /** What stands in the settings as the speed, or nothing when it is no such number. */
 export function scrollSpeedIn(value: unknown): number | undefined {
