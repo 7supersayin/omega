@@ -183,12 +183,16 @@ export function withModelFallbacks(
       if (index > 0) request = refreshProviderRequestMask(request);
       const scope = createOneKeyGatewayReplayScope();
       let emitted = false;
+      let emittedOutput = false;
+      let retracted = false;
       try {
         const stream = ownField(provider, "stream");
         if (stream === undefined) {
           const response = await scope.run(() => generateAttempt(provider, projectModelRequestForProviderToolResultMedia(provider, request), context));
           ownField(request, "signal")?.throwIfAborted();
           emitted = true;
+          emittedOutput = true;
+          retracted = false;
           yield { kind: "model.stream.completed", response, metadata: { fallback: true } };
         } else {
           const source = () => {
@@ -199,6 +203,13 @@ export function withModelFallbacks(
           for await (const event of scope.iterate(scope.run(source))) {
             ownField(request, "signal")?.throwIfAborted();
             emitted = true;
+            if (event.kind === "model.stream.retracted") {
+              emittedOutput = false;
+              retracted = true;
+            } else {
+              retracted = false;
+              if (event.kind !== "model.stream.started") emittedOutput = true;
+            }
             yield event;
           }
         }
@@ -206,8 +217,12 @@ export function withModelFallbacks(
         return;
       } catch (caught) {
         const error = scope.failure(caught);
-        if (emitted) throw error;
+        const stallBeforeOutput = !emittedOutput && modelStreamStalledErrorOf(error) !== undefined;
+        if (emitted && !stallBeforeOutput) throw error;
         failed(error, index, request, failures, context);
+        if (emitted && !retracted) {
+          yield { kind: "model.stream.retracted", metadata: { code: MODEL_STREAM_STALLED_ERROR_CODE, reason: error instanceof Error ? error.message : String(error) } };
+        }
       }
     }
     throw new ModelFallbackError(failures);
@@ -237,8 +252,13 @@ function* velocityRefusals(error: unknown): Iterable<OneKeyGatewayRefusalError> 
   }
 }
 
+function isExhaustedStall(error: unknown): boolean {
+  const stalled = modelStreamStalledErrorOf(error);
+  return stalled !== undefined && stalled.attempts >= 2;
+}
+
 function terminal(error: unknown): boolean {
-  if (isProviderMaskRefusal(error) || isDeniedToolUnavailableError(error) || isOneKeyFailoverForbidden(error) || isModelTransportFinal(error) || isOneKeyReplayForbidden(error)) return true;
+  if (isProviderMaskRefusal(error) || isDeniedToolUnavailableError(error) || isOneKeyFailoverForbidden(error) || (!isExhaustedStall(error) && isModelTransportFinal(error)) || isOneKeyReplayForbidden(error)) return true;
   const dispatched = modelRequestDispatchState(error);
   if (dispatched === true || dispatched === "unknown") return true;
   const pending: unknown[] = [error];
@@ -258,3 +278,4 @@ function terminal(error: unknown): boolean {
 }
 // One stream-cut resend per call chain across fallbacks. Imported last so the line numbers above stay put.
 import { withStreamCutResendChain } from "./model-stream-cut-resend.js";
+import { MODEL_STREAM_STALLED_ERROR_CODE, modelStreamStalledErrorOf } from "./model-stream-stall.js";

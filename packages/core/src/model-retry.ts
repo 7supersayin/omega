@@ -19,7 +19,7 @@ import { projectModelRequestForProviderToolResultMedia } from "./model-provider-
 import { modelProviderDeclaration } from "./model-provider-declaration.js";
 import { inheritedThroughPlainLayers, retryPhysicalMaps } from "./model-provider-physical-map.js";
 import { isModelStreamInterruptedError, ModelStreamInterruptedError } from "./model-stream-integrity.js";
-import { MODEL_STREAM_STALL_RETRY_STATUS, MODEL_STREAM_STALLED_ERROR_CODE, ModelStreamStalledError, modelStreamStalledErrorOf, notifyModelStreamStallRetry } from "./model-stream-stall.js";
+import { MODEL_STREAM_STALL_RETRY_STATUS, MODEL_STREAM_STALLED_ERROR_CODE, ModelStreamStalledError, isModelStreamStalledError, modelStreamStalledErrorOf, notifyModelStreamStallRetry } from "./model-stream-stall.js";
 import { modelRequestDispatchState } from "./model-provider-http-error.js";
 import { createModelNoSendAttempt, isModelResendVetoed } from "./model-no-send.js";
 import { ownField } from "./own-fields.js"; import { CLIENT_ERROR_MESSAGE_PATTERN, TRANSIENT_MESSAGE_PATTERN } from "./model-error-words.js";
@@ -340,7 +340,7 @@ export function isTransientModelError(err: unknown): boolean {
 
   for (const error of chain) {
     if (isAbortError(error)) return false;
-    if (isTimeoutError(error) || isModelStreamInterruptedError(error)) return true;
+    if (isTimeoutError(error) || isModelStreamInterruptedError(error) || isModelStreamStalledError(error)) return true;
     const status = statusFrom(error);
     if (status !== undefined) return isRetryableStatus(status);
   }
