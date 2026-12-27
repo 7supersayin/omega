@@ -199,6 +199,8 @@ const TIMER_ALLOWLIST: readonly string[] = [
   "stream-event-batcher.ts",
   // Non-animation: the pause between two looks at the table of processes that only take note; it draws nothing.
   "shared-look.ts",
+  // Coalesces the steps of many agents into a few App renders a second. Not an animation, as stream-event-batcher.ts.
+  "work-frames.ts",
   // Non-animation: a key's own frame waits as long as the last one took, so that keys take at most half of the time. With motion off
   // a letter has to be drawn as soon.
   "key-painter.ts",

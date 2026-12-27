@@ -15,6 +15,7 @@ import { Transcript } from "./components/Transcript.js";
 import { FindBar } from "./components/FindBar.js";
 import { FullscreenTranscript } from "./components/FullscreenTranscript.js";
 import { useFullscreenTranscript } from "./use-fullscreen-transcript.js"; import type { WaysDown } from "./scroll-rows.js"; import { rowsOfReport } from "./wheel-step.js";
+import { createWorkFrames } from "./work-frames.js";
 import { StreamingAssistant } from "./components/StreamingAssistant.js";
 import { createLiveStreamStore, type LiveStreamSnapshot, type LiveStreamStore } from "./live-stream-store.js";
 import { TipsBar } from "./components/TipsBar.js";
@@ -2556,7 +2557,11 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       thinking: (thinking) => liveStreamStore.setThinking(thinking),
       statusLabel: (statusLabel) => liveStreamStore.setStatusLabel(statusLabel),
     });
-    const flushStream = streamBatcher.flush;
+    const workFrames = createWorkFrames();
+    const flushStream = (): void => {
+      workFrames.flush();
+      streamBatcher.flush();
+    };
     const statusFrames = createStatusFrames((status) => dispatch({ type: "status", status }));
     let unmounted = false;
     /** The rows of a chat that is opened again come one by one, all in one go: the rows about its work belong between them. */
@@ -2633,6 +2638,11 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         if (tool.state !== "queued" && tool.state !== "running") drawn.delete(tool.id);
         else if (isRow) drawn.add(tool.id);
         if (!isRow) return;
+        // Of an agent: these come from many at the same time, and none of them belongs to a place in Omega's own answer.
+        if (/^(?:society|elastic):/u.test(tool.name)) {
+          workFrames.add(`step ${tool.id}`, () => dispatch({ type: "tool", tool }));
+          return;
+        }
         flushStream();
         dispatch({ type: "tool", tool });
       },
@@ -2713,9 +2723,8 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       },
       onSocietyBoardEvent: team.onEvent,
       onTeamWatch: team.onWatch,
-      onSocietyTree: (tree) => {
-        flushStream();
-        team.onTree(tree);
+      onSocietyTree: (tree) => { team.onTree(tree); workFrames.add("tree", () => {
+        streamBatcher.flush();
         dispatch({ type: "societyTree", tree });
         // W2-04 — fold the execution-event tree into the anchored todo checklist. Only a real
         // decomposition produces a model, so trivial turns never flash a plan line.
@@ -2728,7 +2737,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           }
           setTodoModel(annotateTodoChanges(todo, previous?.background === true ? undefined : previous));
         }
-      },
+      }); },
       isWriting: () => liveInput().trim() !== "" && !refusedMessage.shows(liveInput()),
       onAccessQuestion: (question) => { setWaysShown(false); setAccessQuestion(question); boxAfterTrouble.current(question); },
       onLimitWait: setGoesOnAt,
@@ -2804,6 +2813,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       elic?.onElicitation(undefined);
       questions?.onChange(undefined);
       streamBatcher.dispose();
+      workFrames.dispose();
       statusFrames.dispose();
       cancelBridgedCommands(false);
       preserveDraftOnExit();
