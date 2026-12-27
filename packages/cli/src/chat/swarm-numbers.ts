@@ -60,7 +60,21 @@ export const NOBODY: SwarmNumbers = {
   planPays: false,
 };
 
+/** Counted once for each state of a board, however many places ask for it. */
+const counted = new WeakMap<
+  TeamBoardModel,
+  { readonly version: number; readonly numbers: SwarmNumbers }
+>();
+
 export function numbersOf(board: TeamBoardModel): SwarmNumbers {
+  const known = counted.get(board);
+  if (known !== undefined && known.version === board.version) return known.numbers;
+  const numbers = count(board);
+  counted.set(board, { version: board.version, numbers });
+  return numbers;
+}
+
+function count(board: TeamBoardModel): SwarmNumbers {
   const counts = board.counts();
   const begun = new Set<string>();
   for (const { team, memberId, end, queued } of board.helpers.values())

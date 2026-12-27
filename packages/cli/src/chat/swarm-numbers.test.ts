@@ -200,6 +200,23 @@ describe("the line under an answer", () => {
 });
 
 describe("one count for the screen and for the model", () => {
+  it("goes through the agents once for each state of the team, however often it is asked", () => {
+    const boards = new TeamBoards(() => ({ text: "use 200 agents for this", at: 0 }));
+    boards.messageBegan();
+    for (const { play } of recordedTeam("team5").steps.slice(0, 20))
+      play(
+        cleaned({
+          onSocietyBoardEvent: (event) => boards.event(event),
+          onTeamWatch: (event) => boards.watch(event),
+        }),
+      );
+    const board = boards.message!;
+    const first = numbersOf(board);
+    expect(numbersOf(board)).toBe(first);
+    boards.watch({ kind: "tasks", at: 1, runId: "more", tasks: 7 });
+    expect(numbersOf(board).tasks).toBe(first.tasks + 7);
+  });
+
   it.each<RecordedTeam>(["team5", "teams2b", "way-children", "fixed5", "tree30b"])(
     "%s: both say the same after each report",
     (name) => {

@@ -134,6 +134,8 @@ export function taskTreeOrchestrationSummary(request: ToolApprovalRequest): stri
         ? withTask("Delegate this to a team of agents")
         : `Delegate this to a team of ${goals.length} agents: ${clipAtWord(goals.join("; "), SUMMARY_TASK_CHARS)}`;
     }
+    case "start_background_task":
+      return task === undefined ? "Start an agent in the background" : clipAtWord(task, SUMMARY_TASK_CHARS);
     default:
       return withTask("Do a part of the plan");
   }

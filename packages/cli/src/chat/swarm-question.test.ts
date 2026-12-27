@@ -120,7 +120,7 @@ describe("before many agents start", () => {
       expect(cards[0]!.yes).toMatchObject({
         title: "start 200 agents for this, 32 at the same time",
         because: expect.stringMatching(/^200 agents may cost about \$\d+ to \$\d+$/u) as string,
-        warns: "They read and look things up. Omega writes the files itself",
+        warns: "They read and look things up. Omega writes the files itself.",
         once: "start 200 agents",
         onlySome: "start with 10 first",
       });

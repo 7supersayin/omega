@@ -23,8 +23,8 @@ const part = (name: string) => ({
 });
 
 /** One message with a team of `parts`, `width` at the same time. */
-async function team(message: string, parts: number, width: number, fails = 0) {
-  vi.stubEnv("OMEGA_SOCIETY_FAN_OUT_CONCURRENCY", String(width));
+async function team(message: string, parts: number, width?: number, hasLimit = false) {
+  if (width !== undefined) vi.stubEnv("OMEGA_SOCIETY_FAN_OUT_CONCURRENCY", String(width));
   let now = 0;
   let most = 0;
   let asked = 0;
@@ -35,28 +35,26 @@ async function team(message: string, parts: number, width: number, fails = 0) {
     async respond() {
       now += 1;
       asked += 1;
-      const mine = asked;
       most = Math.max(most, now);
       await new Promise((done) => setTimeout(done, 15));
       during.push(swarm.numbers?.atWork);
       now -= 1;
-      if (mine <= fails) throw new Error("Model provider failed: 400 bad request");
       return "There is a page.";
     },
   });
   const wiring = createDelegateSocietyWiring();
   wiring.attachSocietyStreamSink((event) => swarm.event(event as unknown as SocietyBoardEvent));
   wiring.attachTeamWatchSink((event) => swarm.watch(event));
+  wiring.attachMoneyLimit(() => hasLimit);
+  swarm.hasMoneyLimit = () => wiring.hasMoneyLimit();
   const [tool] = swarm.tellsIn([
     createCooperativeDelegateSocietyTool({ provider, wiring }) as ToolDefinition,
   ]);
   swarm.messageBegan(message);
   const names = Array.from({ length: parts }, (_, index) => `page-${index + 1}`);
-  const result = (await tool!.execute!(
-    { task: "Look at every page of the site", children: names.map(part) } as never,
-    {} as never,
-  )) as JsonObject;
-  return { result, most, asked, during, swarm };
+  const call = { task: "Look at every page of the site", children: names.map(part) } as JsonObject;
+  const result = (await tool!.execute!(call, {} as never)) as JsonObject;
+  return { result, most, asked, during, swarm, call };
 }
 
 it("the result of the tool names the agents that worked, as the model's side counted them", async () => {
@@ -86,6 +84,16 @@ it("all at the same time is said only where it is true", async () => {
     "6 agents worked on this, all at the same time: all done.",
   );
 }, 30_000);
+
+it.each([false, true])(
+  "the question says the width that the team then has (a limit of money: %s)",
+  async (hasLimit) => {
+    const { swarm, call } = await team("use 200 agents for this", 12, undefined, hasLimit);
+    expect(swarm.numbers!.allowedAtOnce).toBe(Math.min(swarm.widthOf(12, call), 12));
+    expect(swarm.numbers!.mostAtOnce).toBe(hasLimit ? 4 : 12);
+  },
+  30_000,
+);
 
 it("a new message begins at nothing, and what a call left behind does not count", async () => {
   const { swarm } = await team("use 6 agents for this", 6, 6);

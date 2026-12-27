@@ -148,10 +148,12 @@ export class SwarmOfChat {
       : { tokens: tokens / agents, usd: usd === undefined ? undefined : usd / agents };
   }
 
-  /** How many of `parts` agents of one team would work at the same time now. */
-  atOnce(parts: number): number {
-    return Math.min(parts, widthForParts(parts, this.hasMoneyLimit()));
-  }
+  /**
+   * How many of `parts` agents of one call would work at the same time now. It has to be the function that the team itself
+   * uses: the question says this number before they start. `args` is the call.
+   */
+  widthOf: (parts: number, args: JsonObject) => number = (parts) =>
+    widthForParts(parts, this.hasMoneyLimit());
 
   /** How many agents this message has once `more` have begun: what is under way counts, or two calls at once count as one. */
   withMore(more: number): number {

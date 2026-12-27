@@ -62,7 +62,7 @@ function isBackgroundTask({ toolName, annotations }: Partial<ToolApprovalRequest
 /** How many agents this call can start, as far as the call itself says it. */
 export function agentsOfCall(
   request: Pick<ToolApprovalRequest, "toolName" | "arguments"> & Partial<ToolApprovalRequest>,
-  widthFor: (parts: number) => number,
+  widthFor: (parts: number, args: JsonObject) => number,
 ): AgentsOfCall | undefined {
   const name = builtInToolCallName(request as ToolApprovalRequest);
   const args = request.arguments;
@@ -73,7 +73,9 @@ export function agentsOfCall(
       length(ownField(args, "parts")),
       length(ownField(args, "roles")),
     );
-    return agents === 0 ? undefined : { agents, isMost: false, atOnce: widthFor(agents) };
+    return agents === 0
+      ? undefined
+      : { agents, isMost: false, atOnce: Math.min(agents, widthFor(agents, args)) };
   }
   if (isBackgroundTask(request)) return { agents: 1, isMost: false, atOnce: undefined };
   if (name === undefined || !TEAM_ON_A_PLAN.has(name)) return undefined;
@@ -206,7 +208,7 @@ export function swarmQuestion(
   swarm: SwarmOfChat | undefined,
 ): SwarmQuestion | undefined {
   if (swarm === undefined) return undefined;
-  const call = agentsOfCall(request, (parts) => swarm.atOnce(parts));
+  const call = agentsOfCall(request, swarm.widthOf);
   if (call === undefined) return undefined;
   const { agents, isMost, atOnce } = call;
   if (isBackgroundTask(request)) return oneByOne(swarm, request);
@@ -289,4 +291,4 @@ export async function askBeforeMany(
 export const saidNo = ({ yes }: SwarmQuestion): string =>
   `Declined: the operator does not want Omega to ${yes.title}. No agent of this call has begun. Do the work yourself, or ask how many agents they want.`;
 
-const ONLY_READ = "They read and look things up. Omega writes the files itself";
+const ONLY_READ = "They read and look things up. Omega writes the files itself.";
