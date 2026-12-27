@@ -1,8 +1,8 @@
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { ensurePrivateOmegaDir } from "../config.js";
 import path from "node:path";
 import { connectHomeDir } from "../../connect/store.js";
-import { maskLinesInPlace, typedJsonLine as jsonLineOf } from "../../connect/masked-lines-in-place.js";
+import { changeLinesInPlace, maskLinesInPlace, typedJsonLine as jsonLineOf } from "../../connect/masked-lines-in-place.js";
 import { holdsKey } from "../typed-keys.js";
 
 /**
@@ -76,20 +76,20 @@ export function parseInputHistoryJsonl(
   return out.slice(-cap);
 }
 
-/** The file without its lines that must not stay; every other line stays as it is, also one that can not be read. */
-function withoutKeyLines(raw: string): string {
-  const lines = raw.split("\n");
-  const kept = lines.filter((line) => !holdsKey(line) && !parseInputHistoryJsonl(line).some(mustNotStay));
-  return kept.length === lines.length ? raw : kept.join("\n");
+/** The lines of an earlier version that must not stay as they are, each with what stays of it. Each line is looked at once: a start waits for it. */
+function linesToChange(lines: readonly string[]): ReadonlyMap<string, string> {
+  return new Map(
+    lines.flatMap((line) => { const left = whatStays(line); return left === undefined ? [] : [[line, left] as const]; }),
+  );
 }
 
-/** Its rights stay. A file that can not be written is read all the same. */
-function writeInPlace(filePath: string, latin1: string): void {
-  try {
-    writeFileSync(filePath, latin1, "latin1");
-  } catch {
-    // the lines with a key are not recalled, and the next start tries again
-  }
+/**
+ * What stays of a line that an earlier version wrote: nothing when a key is in it. It is changed where it stands, and blanks take its
+ * place. So no other line moves, whatever another window writes meanwhile, and none is lost when this process ends
+ * or the disk is full. Undefined for a line that stays as it is.
+ */
+function whatStays(line: string): string | undefined {
+  return holdsKey(line) || parseInputHistoryJsonl(line).some(mustNotStay) ? "" : undefined;
 }
 
 /** The real store: append-only JSONL with amortized compaction back down to the count + byte caps. */
@@ -111,11 +111,11 @@ export function fileTuiInputHistoryStore(
         return [];
       }
       maskLinesInPlace(filePath);
-      // One sign for each byte, so that the other lines stay as they are, whatever is in them.
-      const stored = readFileSync(filePath, "latin1");
-      const kept = withoutKeyLines(stored);
-      if (kept !== stored) writeInPlace(filePath, kept);
-      const raw = Buffer.from(kept, "latin1").toString("utf8");
+      const lines = readFileSync(filePath, "utf8").split("\n");
+      const changed = linesToChange(lines);
+      if (changed.size > 0) changeLinesInPlace(filePath, (line) => changed.get(line));
+      // A file that can not be written is read all the same, and the next start tries again.
+      const raw = lines.map((line) => changed.get(line) ?? line).join("\n");
       lineCount = raw.split("\n").filter((l) => l.trim().length > 0).length;
       byteCount = Buffer.byteLength(raw, "utf8");
       return parseInputHistoryJsonl(raw, cap, maxEntryBytes);
@@ -151,30 +151,29 @@ export function fileTuiInputHistoryStore(
         if (masked === undefined) return;
         maskLinesInPlace(filePath); // more keys can be known than at the start
         const record = `${masked}\n`;
-        appendFileSync(filePath, record, { mode: 0o600 });
+        appendToFile(filePath, record, `${typedJsonLine({ text: line })}\n`, 0o600);
         last = line;
         lineCount += 1;
         byteCount += Buffer.byteLength(record, "utf8");
         if (lineCount > cap + COMPACT_SLACK || byteCount > maxFileBytes) {
           // Compact to the newest entries that fit BOTH caps (count and bytes). Timestamps of
           // compacted entries are dropped — only the recallable text matters to ↑/⌃R.
-          const entries = readEntries();
           const keptNewestFirst: string[] = [];
           let keptBytes = 0;
-          for (let i = entries.length - 1; i >= 0; i -= 1) {
-            const masked = typedJsonLine({ text: entries[i] });
-            if (masked === undefined) return;
-            const compactLine = `${masked}\n`;
-            const size = Buffer.byteLength(compactLine, "utf8");
-            if (keptNewestFirst.length >= cap || keptBytes + size > maxFileBytes) {
-              break;
+          const isShorter = shortenFile(filePath, (lines, isTwice) => {
+            for (const text of newestFirst(lines, isTwice, cap, maxEntryBytes)) {
+              const compact = typedJsonLine({ text });
+              if (compact === undefined) return undefined;
+              const size = Buffer.byteLength(compact, "utf8") + 1;
+              if (keptBytes + size > maxFileBytes) break;
+              keptNewestFirst.push(`${compact}\n`);
+              keptBytes += size;
             }
-            keptNewestFirst.push(compactLine);
-            keptBytes += size;
-          }
-          writeFileSync(filePath, keptNewestFirst.reverse().join(""), { mode: 0o600 });
-          lineCount = keptNewestFirst.length;
-          byteCount = keptBytes;
+            return keptNewestFirst.reverse().join("");
+          });
+          // Not now, somebody has the file open: the next start tries again, or this chat some lines later.
+          lineCount = isShorter ? keptNewestFirst.length : cap;
+          byteCount = isShorter ? keptBytes : 0;
         }
       } catch {
         // fail-soft: in-session history keeps working; only durability is lost
@@ -206,6 +205,7 @@ export function memoryTuiInputHistoryStore(
 
 import { regExpTest } from "../../own-fields.js"; // last, so the documented line numbers above stay
 import { SERVER_VALUES } from "../hidden-keys.js";
+import { appendToFile, shortenFile } from "../../connect/replaced-file.js";
 import { withoutServerPasswords } from "../address-password.js";
 
 /** `/mcp add` with a value for the server, which is often a key that looks like none. */
@@ -215,3 +215,17 @@ const mustNotStay = (line: string): boolean => holdsKey(line) || givesAServerVal
 /** A typed line as it is stored: of a server's address without its password. */
 const typedJsonLine = (entry: { readonly at?: string; readonly text: string | undefined }): string | undefined =>
   jsonLineOf({ ...entry, text: withoutServerPasswords(entry.text ?? "") });
+
+/** The entries of a file as they are recalled: without the lines that must not stay. */
+function entriesIn(raw: string, cap: number, maxEntryBytes: number): readonly string[] {
+  const lines = raw.split("\n");
+  const changed = linesToChange(lines);
+  return parseInputHistoryJsonl(lines.map((line) => changed.get(line) ?? line).join("\n"), cap, maxEntryBytes);
+}
+
+/** What stays of a file that is shortened. Where lines stand twice, because a window ended in the middle of it, each one counts once. */
+function newestFirst(raw: string, isTwice: boolean, cap: number, maxEntryBytes: number): readonly string[] {
+  const all = entriesIn(raw, isTwice ? Number.POSITIVE_INFINITY : cap, maxEntryBytes);
+  const newest = [...all].reverse();
+  return isTwice ? [...new Set(newest)].slice(0, cap) : newest;
+}
