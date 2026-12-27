@@ -250,8 +250,8 @@ export function waitsForYes(
   const named = all.filter((name) => !isIts(name));
   return named.length === all.length ? { named } : { named, memory: OTHERS_MEMORY };
 }
-const OTHERS_MEMORY =
-  "Its .omega/memory.json is not known to be yours. Chats use only facts that Omega knows you saved.";
+export const OTHERS_MEMORY =
+  "Its memory is not known to be yours. Chats use only facts that Omega knows you saved.";
 
 /** Whether the `.omega` of this folder is Omega's own home, as in the home folder: Omega uses that with every answer, and the folder brings nothing with it. */
 export function holdsOmegaHome(directory: string, env: NodeJS.ProcessEnv | undefined): boolean {

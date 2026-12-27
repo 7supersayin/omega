@@ -5,6 +5,7 @@ import { APPROVAL_HIDDEN_TEXT_WARNING, hasHiddenApprovalText } from "../../termi
 import { wrapWords } from "./approval-card-text.js";
 import type { WithTheme } from "../types.js";
 import type { DirectoryTrustDecision, DirectoryTrustResolution, TrustCeremonyModel } from "../../directory-trust.js";
+import { OTHERS_MEMORY } from "../../trust-answer-kept.js";
 import { trustResolutionAllowsRelaxations } from "../../directory-trust.js";
 import { directoryTrustPreview } from "../../directory-trust-preview.js";
 import {
@@ -210,6 +211,7 @@ const TRUST_NARROW: Readonly<Record<string, string>> = {
   [TRUST_KEY_HELD]: "Let go, then press Enter once",
   [TRUST_SAYS["pasted-words"]("")]: "part of a paste: press Enter again",
   [TRUST_SETTINGS_CHANGED]: "The folder has changed: read again",
+  [OTHERS_MEMORY]: "Its memory may not be yours.",
 };
 const wholeIn = (words: string | undefined, width: number | undefined): string | undefined =>
   words !== undefined && width !== undefined && words.length > width ? (TRUST_NARROW[words] ?? words) : words;
@@ -678,8 +680,8 @@ export function TrustPrompt({ theme, ceremony, columns, rows, onDecide, onStrayI
           <Box ref={room.part(3)}>{shortRows.reason > 0 && reasonText !== "" ? <Text color={roles.waits}>{cardLine(reasonText, inner)}</Text> : null}</Box>
           <Box ref={room.part(4)}>{hidden ? <Text color={roles.waits}>{startInRows(warning, inner, shortRows.warning)}</Text> : null}</Box>
           <Box ref={room.part(5)}>{shortRows.risk > 0 ? <Text color={roles.text}>{startInRows(risk, inner, shortRows.risk)}</Text> : null}</Box>
-          <Box ref={room.part(9)}>{shortRows.starts > 0 && starts !== "" ? <Text color={roles.waits}>{startInRows(starts, inner, shortRows.starts)}</Text> : null}</Box>
-          <Box ref={room.part(10)}>{shortRows.brings > 0 && brings !== "" ? <Text color={roles.muted}>{cardLine(brings, inner)}</Text> : null}</Box>
+          <Box ref={room.part(9)}>{shortRows.starts > 0 && starts !== "" ? <Text color={roles.waits}>{startInRows(shortRows.starts === 1 ? (wholeIn(starts, inner) ?? starts) : starts, inner, shortRows.starts)}</Text> : null}</Box>
+          <Box ref={room.part(10)}>{shortRows.brings > 0 && brings !== "" ? <Text color={roles.muted}>{cardLine(wholeIn(brings, inner) ?? brings, inner)}</Text> : null}</Box>
           {choices}
           <Box ref={room.part(6)}>{shortRows.remember > 0 && rememberText !== "" ? <Text color={roles.muted} wrap="truncate-end">{rememberText}</Text> : null}</Box>
           <Box ref={room.part(8)}>{notice !== undefined && shortRows.notice > 0 ? <Text color={noticeColor} wrap="truncate-end">{shortNotice}</Text> : null}</Box>
@@ -698,9 +700,9 @@ export function TrustPrompt({ theme, ceremony, columns, rows, onDecide, onStrayI
           {hidden ? <Text color={roles.waits}>{startInRows(warning, inner, warningRows)}</Text> : null}
           {nowText !== "" ? <Text color={roles.muted}>{startInRows(nowText, inner, nowRows)}</Text> : null}
           <Text color={roles.text}>{reach === "unread" ? risk : startInRows(risk, inner, riskRows)}</Text>
-          {starts !== "" ? <Text color={roles.waits}>{startInRows(starts, inner, startsRows)}</Text> : null}
+          {starts !== "" ? <Text color={roles.waits}>{startInRows(startsRows === 1 ? (wholeIn(starts, inner) ?? starts) : starts, inner, startsRows)}</Text> : null}
           {reasonText !== "" ? <Text color={roles.waits}>{wrapOutside(reason ?? DOES_NOT_FIT, across)}</Text> : null}
-          {brings !== "" && bringsRows > 0 && !isOpen ? <Text color={roles.muted}>{startInRows(brings, inner, bringsRows)}</Text> : null}
+          {brings !== "" && bringsRows > 0 && !isOpen ? <Text color={roles.muted}>{startInRows(bringsRows === 1 ? (wholeIn(brings, inner) ?? brings) : brings, inner, bringsRows)}</Text> : null}
           {/* The first screen could not know whether this row is needed, so it stays free: nothing moves when the folder has been read. */}
           {begun !== undefined && [starts, reasonText, brings].every((text) => text === "") ? <Text> </Text> : null}
           {listLines(listRows).map((line, index) => (

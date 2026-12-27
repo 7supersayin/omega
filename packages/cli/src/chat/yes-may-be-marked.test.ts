@@ -194,7 +194,7 @@ describe("whether Yes may be marked before the person chose", () => {
 
 describe("a memory that omega memory put made in the folder", () => {
   const names = [".omega/memory.json", ".omega/memory.json.key"];
-  const SAID = "Its .omega/memory.json is not known to be yours. Chats use only facts that Omega knows you saved.";
+  const SAID = "Its memory is not known to be yours. Chats use only facts that Omega knows you saved.";
   const made = () =>
     computer({ [names[0]!]: '{"omegaMemoryEncrypted":1}', [names[1]!]: "ab".repeat(32) });
   const track = (project: string, ...files: readonly string[]): void => {
