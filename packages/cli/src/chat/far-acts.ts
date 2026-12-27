@@ -166,6 +166,8 @@ const LIST: readonly FarCommand[] = [
     act: "publishes",
   },
   // Version control whose commits or pushes go to a server. git push is rated by the line itself.
+  { program: "git", words: "send-email", act: "sends" },
+  { program: "git-send-email", words: "", act: "sends" },
   { program: "svn", words: "commit|ci|import|lock|unlock", act: "changes" },
   {
     program: "svn",
@@ -1043,7 +1045,7 @@ function firstWord(args: readonly string[]): string {
 
 /** Options without a value: the word behind one is no value of it. */
 const FLAGS =
-  /^(?:--(?:provenance|allow-dirty|no-verify|no-git-checks|force|workspaces|recursive|server-side|prune|json|all|now|yes|locked|quiet|silent|verbose|prod|prebuilt|install|atomic|wait)|-[yrq]|-ws)$/u;
+  /^(?:--(?:provenance|allow-dirty|no-verify|no-git-checks|no-pager|paginate|bare|no-optional-locks|force|workspaces|recursive|server-side|prune|json|all|now|yes|locked|quiet|silent|verbose|prod|prebuilt|install|atomic|wait)|-[yrq]|-ws)$/u;
 
 /** One `--dry-run`, which nothing takes back, and which is no text in quotes and no value of another option. */
 function isDryRun(args: readonly string[], line: string): boolean {

@@ -74,7 +74,8 @@ interface Line {
 const MOST_PLACES = 32;
 const LONGEST_LOOK_MS = 5_000;
 const TOO_MANY = "this works in more folders than Omega can look at";
-const CHANGES_SOMETHING = /\bgit\b[^;&|\n]*\s(?:add|stage|commit|tag|config)\b/;
+const CHANGES_SOMETHING =
+  /\bgit\b[^;&|\n]*\s(?:add|stage|commit|tag|config|(?:am|cherry-pick|commit-tree|merge|pull|rebase|revert)\b[^;&|\n]*\s(?:-S|--gpg-sign))/;
 interface Found {
   readonly says: Set<string>;
   /** Until when git is asked, in milliseconds of `performance.now()`: a person waits for all places of a line together. */
@@ -268,10 +269,11 @@ function readCommand(
     found.isBelow = true;
   }
   if (regExpTest(ONLY_SPEAKS, words[0]?.text ?? "")) return;
+  const effectivePlaces = placesAfterEnv(words, raws, places, line);
   const nested = words.findIndex((word) => regExpTest(/^-[a-z]*c$/, word?.text ?? ""));
   if (nested > 0 && words.slice(0, nested).some((word) => isShell(word))) {
     const inside = words[nested + 1]?.text;
-    if (inside !== undefined) readLine(inside, top, places, found, depth + 1);
+    if (inside !== undefined) readLine(inside, top, effectivePlaces, found, depth + 1);
     return;
   }
   // Behind `env`, `timeout 5`, `then` or `xargs` it is git all the same.
@@ -281,11 +283,62 @@ function readCommand(
   // `… | xargs git add`: the files come from the command before.
   const isFed = words.slice(0, from).some((word) => word?.text === "xargs");
   const own = [...words.slice(from), ...(isFed ? [undefined] : [])];
-  const all = isElsewhere ? [undefined] : [...places.known, ...(places.isLost ? [undefined] : [])];
+  const all = isElsewhere
+    ? [undefined]
+    : [...effectivePlaces.known, ...(effectivePlaces.isLost ? [undefined] : [])];
   for (const dir of all) {
     line.hasTooMany ||= performance.now() > found.until;
     if (!line.hasTooMany) readGit(own, raws.slice(from), line, top, dir, found);
   }
+}
+
+const IS_ENV = /^(?:.*\/)?env$/;
+/** Follow `env -C <dir>` / `env --chdir=<dir>` / `env --chdir <dir>` before the wrapped command. */
+function placesAfterEnv(words: Words, raws: readonly string[], start: Places, line: Line): Places {
+  const envAt = words.findIndex((word) => word !== undefined && regExpTest(IS_ENV, word.text));
+  if (envAt < 0) return start;
+  let current = start;
+  for (let i = envAt + 1; i < words.length; i += 1) {
+    const word = words[i];
+    const text = word?.text;
+    if (text === undefined) continue;
+    if (text === "--") break;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(text)) continue;
+    if (!text.startsWith("-")) break;
+    const chdirEq = regExpExec(/^--chdir=(.*)$/, text);
+    if (chdirEq !== null) {
+      const target = chdirEq[1]!;
+      const rawArg = regExpReplace(raws[i] ?? "", /^--chdir=/, "");
+      const next = placesOf(gitWord(target), rawArg, current.known, line);
+      current =
+        next === undefined
+          ? { known: current.known, isLost: true }
+          : { known: next, isLost: current.isLost };
+      continue;
+    }
+    if (text === "--chdir" || /^-[a-zA-Z0]*C$/.test(text)) {
+      i += 1;
+      const next = placesOf(words[i], raws[i] ?? "", current.known, line);
+      current =
+        next === undefined
+          ? { known: current.known, isLost: true }
+          : { known: next, isLost: current.isLost };
+      continue;
+    }
+    const shortC = regExpExec(/^-[a-zA-Z0]*C(.+)$/, text);
+    if (shortC !== null) {
+      const target = shortC[1]!;
+      const rawArg = regExpReplace(raws[i] ?? "", /^-[a-zA-Z0]*C/, "");
+      const next = placesOf(gitWord(target), rawArg, current.known, line);
+      current =
+        next === undefined
+          ? { known: current.known, isLost: true }
+          : { known: next, isLost: current.isLost };
+      continue;
+    }
+    if (/^(?:-[uS]|--(?:unset|split-string|argv0))$/.test(text)) i += 1;
+  }
+  return current;
 }
 
 /** One git command that starts in `dir`; undefined where nobody can say which folder that is. */
@@ -310,12 +363,15 @@ function readGit(
   }
   const verb = words[at]?.text;
   if (verb === undefined) return;
-  for (const target of targets ?? [undefined])
+  for (const target of targets ?? [undefined]) {
+    line.hasTooMany ||= performance.now() > found.until;
+    if (line.hasTooMany) break;
     readAt(words, verb, at, target === undefined ? undefined : (real(target) ?? target), {
       top,
       makesOne: regExpTest(MAKES_REPOSITORY, line.text),
       found,
     });
+  }
 }
 
 /** The same command for one place; undefined where nobody can say which one that is. */
@@ -433,6 +489,10 @@ function startsPrograms(
   repository: string | undefined,
 ): string[] {
   if (repository === undefined || !/^(?:add|stage|commit|tag)$/.test(verb)) return [];
+  if (verb === "tag") {
+    const act = gitActOf(words, { root: repository, cwd: repository, paths: [], names: [] });
+    if (act !== undefined && act.name === undefined) return [];
+  }
   const store = storeOf(repository);
   if (store === undefined || leadsToAnotherComputer(store, repository)) return [];
   const settings = settingsOf(repository);

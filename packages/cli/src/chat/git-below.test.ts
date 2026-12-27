@@ -288,6 +288,11 @@ describe("git in a folder below the open one", () => {
       "cd code/shop && git config -f .git/config core.editor x",
       "git config -f code/shop/.git/config core.editor x",
       "git config --file=code/shop/.git/config core.editor x",
+      "env -C code/shop git config core.editor x",
+      "env --chdir=code/shop git config user.name Bob",
+      "env --chdir code/shop git config core.hooksPath hooks",
+      "env -iC code/shop git commit --amend -m x",
+      "env -C code/shop bash -c 'git config user.name Bob'",
       "cd code/shop && GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=Bob git commit -am x",
     ])
       expect((await said(line)).says, line).not.toBe("runs");
@@ -332,7 +337,9 @@ describe("git in a folder below the open one", () => {
       for (const name of few)
         for (const inner of few) mkdirSync(path.join(home, name, inner), { recursive: true });
       const line = `for d in ${few.join(" ")}; do ${"cd $d; ".repeat(deep)}git add -A; done`;
+      const started = performance.now();
       expect(look(line)).toEqual([TOO_MANY]);
+      expect(performance.now() - started).toBeLessThan(5_000);
       expect(looks).toBe(0);
     });
     it("asks above the cap, and not where nothing is changed", { timeout: 60_000 }, async () => {
@@ -424,9 +431,26 @@ describe("git in a folder below the open one", () => {
       for (const line of [COMMIT, "cd code/shop && git tag v1", "cd code/shop && git add -A"])
         expect(await says(line), line).toBe("runs");
     });
-    it("asks where a branch may bring such settings", { timeout: 30_000 }, async () => {
+    it("asks where a branch may bring such settings, without asking on plain git tag list", {
+      timeout: 30_000,
+    }, async () => {
       git("config", "includeIf.onbranch:n.path", "../sign.conf");
       expect(await says(COMMIT)).toContain("starts a program");
+      expect(await says("cd code/shop && git tag v1")).toContain("starts a program");
+      expect(await says("cd code/shop && git tag")).toBe("runs");
+      expect(await says("cd code/shop && git tag -l")).toBe("runs");
+      expect(await says("cd code/shop && git tag --list")).toBe("runs");
+      expect(await says("git -C code/shop tag")).toBe("runs");
+    });
+    it("asks as a far act for git send-email in a repository below", {
+      timeout: 30_000,
+    }, async () => {
+      for (const line of [
+        "cd code/shop && git send-email --to=dev@example.com HEAD~1",
+        "git -C code/shop send-email --to=dev@example.com 0001.patch",
+        "git --no-pager -C code/shop send-email --to=dev@example.com 0001.patch",
+      ])
+        expect((await said(line)).says, line).toBe("asks");
     });
   });
   it("is as before where nobody can answer", { timeout: 30_000 }, async () => {
