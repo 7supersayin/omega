@@ -2,9 +2,19 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { JsonObject, JsonValue } from "@omega/core";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatCompletionFileCheck } from "../completion-contract-surface.js";
 import { fileCheckLines } from "./file-check-lines.js";
+
+const disk = vi.hoisted(() => ({ looks: 0 }));
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  const statSync = ((...args: Parameters<typeof fs.statSync>) => {
+    disk.looks += 1;
+    return fs.statSync(...args);
+  }) as typeof fs.statSync;
+  return { ...fs, statSync, default: { ...fs, statSync } };
+});
 
 let home: string;
 beforeEach(() => {
@@ -77,12 +87,23 @@ describe("what the chat says of the files that an answer names", () => {
     ).toEqual([]);
   });
 
-  it("does not take long for a turn with very long commands", () => {
-    const words = Array.from({ length: 20_000 }, (_, i) => `word${i}`).join(" ");
-    const calls = Array.from({ length: 200 }, () => shell(`cd shop && echo ${words}`));
-    const began = performance.now();
-    expect(lines(["src/new.js", "src/other.js"], calls)).toHaveLength(1);
-    expect(performance.now() - began).toBeLessThan(400);
+  it("looks at the disk only so often, however long the commands are, and warns behind that", () => {
+    const words = (name: string): string =>
+      Array.from({ length: 20_000 }, (_, i) => `${name}${i}`).join(" ");
+    const calls = Array.from({ length: 200 }, (_, i) =>
+      shell(`cd shop && echo ${words(`c${i}x`)}`),
+    );
+    disk.looks = 0;
+    expect(lines(["src/new.js", "src/other.js"], calls)).toEqual([
+      "File check could not complete: src/new.js, src/other.js",
+    ]);
+    expect(disk.looks).toBeGreaterThan(0);
+    // A few for the names themselves, and at most 200 below the folders that the calls name.
+    expect(disk.looks).toBeLessThanOrEqual(210);
+    // What stands behind the first 500 words is not read any more: then nobody knows, and the warning stays.
+    expect(
+      lines(["src/price.js"], [shell(`echo ${words("w")} && cat shop/src/price.js`)]),
+    ).toHaveLength(1);
   });
 
   it("stands a call whose arguments nobody kept", () => {
