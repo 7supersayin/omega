@@ -67,9 +67,20 @@ interface Line {
   readonly holds: Map<string, readonly string[]>;
   /** Every folder that it has been in: `cd -` and `popd` go back to one of them. */
   readonly seen: Set<string>;
+  /** It may be in so many folders that nobody looks at them all. */
+  hasTooMany: boolean;
 }
+/** Each `cd` in a loop multiplies the folders; no line of an ordinary day comes near this. */
+const MOST_PLACES = 32;
+const LONGEST_LOOK_MS = 5_000;
+const TOO_MANY = "this works in more folders than Omega can look at";
+const CHANGES_SOMETHING = /\bgit\b[^;&|\n]*\s(?:add|stage|commit|tag|config)\b/;
 interface Found {
   readonly says: Set<string>;
+  /** Until when git is asked, in milliseconds of `performance.now()`: a person waits for all places of a line together. */
+  readonly until: number;
+  /** Told of each repository that git is asked about. */
+  readonly onLook: () => void;
   /** Whether a file, by its way from the top of its repository, holds secrets. */
   readonly holds: (file: string) => boolean;
   /** One of them works in another repository, or in one that nobody can tell from here. */
@@ -92,17 +103,24 @@ export function gitBelow(
   root: string,
   cwd: string,
   holds: (file: string) => boolean,
+  onLook: () => void = () => undefined,
 ): readonly string[] {
   const top = real(root);
   const start = real(cwd);
   if (top === undefined || start === undefined) return [];
-  const found: Found = { says: new Set(), holds, isBelow: false };
+  const found: Found = {
+    says: new Set(),
+    holds,
+    until: performance.now() + LONGEST_LOOK_MS,
+    onLook,
+    isBelow: false,
+  };
   const places = { known: [start], isLost: false };
   const shell = argv[0]?.split(/[\\/]/).at(-1) ?? "";
   if (argv.length === 3 && regExpTest(SHELL, shell) && /^-l?c$/.test(argv[1]!))
     readLine(argv[2]!, top, places, found, 0);
   else {
-    const line = { text: "", holds: new Map(), seen: new Set<string>() };
+    const line = { text: "", holds: new Map(), seen: new Set<string>(), hasTooMany: false };
     readCommand(argv.map(gitWord), argv, line, top, places, found, 0);
   }
   return found.isBelow ? [...found.says] : [];
@@ -118,25 +136,32 @@ function readLine(line: string, top: string, start: Places, found: Found, depth:
     return;
   }
   let places = start;
-  const all: Line = { text: line, holds: new Map(), seen: new Set(start.known) };
+  const all: Line = { text: line, holds: new Map(), seen: new Set(start.known), hasTooMany: false };
   for (const step of steps) {
+    // Omega looks no further, so the person has to: such a line never runs because nobody looked.
+    all.hasTooMany ||= performance.now() > found.until;
+    if (all.hasTooMany) break;
     const isOne = step.commands.length === 1 && !step.odd && step.before !== "||";
     for (const { words, places: spans } of step.commands) {
       const raws = spans.map(([from, to]) => line.slice(from, to));
       noteVariables(words, raws, all);
       const moved = placesAfter(words, raws, places, all);
       // In brackets, behind a pipe or a `||` the line may be back, or never have gone.
-      if (moved !== undefined) places = isOne ? moved : bothOf(places, moved);
+      if (moved !== undefined) places = isOne ? moved : bothOf(places, moved, all);
       else readCommand(words, raws, all, top, places, found, depth);
       for (const place of places.known) all.seen.add(place);
     }
   }
+  if (!all.hasTooMany || !regExpTest(CHANGES_SOMETHING, line)) return;
+  found.says.add(TOO_MANY);
+  found.isBelow = true;
 }
 
 /** `D=code/shop` and `for d in a b`: what the variable may hold from then on. */
 function noteVariables(words: Words, raws: readonly string[], line: Line): void {
   const note = (name: string, values: readonly (string | undefined)[]): void => {
     const known = values.filter((value) => value !== undefined);
+    line.hasTooMany ||= known.length > MOST_PLACES;
     // One value that nobody knows, and the name says nothing any more.
     if (known.length < values.length) line.holds.delete(name);
     else line.holds.set(name, [...new Set([...(line.holds.get(name) ?? []), ...known])]);
@@ -181,20 +206,26 @@ function placesOf(
   else if (name !== undefined) texts = line.holds.get(name)?.map((value) => `${value}${rest}`);
   if (texts === undefined || texts.some((text) => /[$`*?[]/.test(text))) return undefined;
   // Behind a link `cd ..` goes back to where the link lies, and git looks from where it leads.
-  const all = dirs.flatMap((dir) =>
-    texts.flatMap((text) => {
+  const all = new Set<string>();
+  for (const dir of dirs)
+    for (const text of texts) {
+      if (all.size > MOST_PLACES) break;
       const place = path.resolve(dir, text);
-      return [place, real(place) ?? place];
-    }),
-  );
-  return [...new Set(all)];
+      all.add(place).add(real(place) ?? place);
+    }
+  return atMost(all, line);
 }
 const repositoryAt = (dir: string): string | undefined => repositoryOf(path.parse(dir).root, dir);
 
-const bothOf = (one: Places, other: Places): Places => ({
-  known: [...new Set([...one.known, ...other.known])],
+const bothOf = (one: Places, other: Places, line: Line): Places => ({
+  known: atMost(new Set([...one.known, ...other.known]), line),
   isLost: one.isLost || other.isLost,
 });
+/** `known`, or none and a word about it in `line` when there are too many. */
+function atMost(known: ReadonlySet<string>, line: Line): readonly string[] {
+  line.hasTooMany ||= known.size > MOST_PLACES;
+  return line.hasTooMany ? [] : [...known];
+}
 /** Where the line is after `cd X`, whatever stands in front of it, such as `if`. Undefined for a command that goes nowhere. */
 function placesAfter(
   words: Words,
@@ -208,7 +239,7 @@ function placesAfter(
   const verb = words[at]!.text;
   const [to, ...more] = words.slice(at + 1);
   if (verb === "popd" || (more.length === 0 && to?.text === "-"))
-    return { known: [...line.seen], isLost };
+    return { known: atMost(line.seen, line), isLost };
   if (words.length === at + 1) return verb === "cd" ? { known: [homedir()], isLost } : undefined;
   const isPlain = more.length === 0 && to?.text.startsWith("-") !== true;
   const next = isPlain ? placesOf(to, raws[at + 1] ?? "", known, line) : undefined;
@@ -251,7 +282,10 @@ function readCommand(
   const isFed = words.slice(0, from).some((word) => word?.text === "xargs");
   const own = [...words.slice(from), ...(isFed ? [undefined] : [])];
   const all = isElsewhere ? [undefined] : [...places.known, ...(places.isLost ? [undefined] : [])];
-  for (const dir of all) readGit(own, raws.slice(from), line, top, dir, found);
+  for (const dir of all) {
+    line.hasTooMany ||= performance.now() > found.until;
+    if (!line.hasTooMany) readGit(own, raws.slice(from), line, top, dir, found);
+  }
 }
 
 /** One git command that starts in `dir`; undefined where nobody can say which folder that is. */
@@ -300,11 +334,15 @@ function readAt(
   if (repository === top) return;
   // In a folder without a repository git fails, but for the settings of all projects. One that is not there yet may bring one.
   const isEmpty = place !== undefined && repository === undefined && real(place) !== undefined;
-  if (isEmpty && !makesOne && !isForAll(words.map((word) => word?.text ?? ""))) return;
+  const texts = words.map((word) => word?.text ?? "");
+  // `git config -f shop/.git/config …` needs no repository either.
+  const namesFile = verb === "config" && texts.some((text) => /^(?:-f|--fi)/.test(text));
+  if (isEmpty && !makesOne && !namesFile && !isForAll(texts)) return;
   // A word that only the shell knows: for `git add` it may be every file.
   const unknown = verb === "add" || verb === "stage" ? "." : "x";
   const own = words.map((word) => word ?? gitWord(unknown));
   const where = { repository, place, top, holds: found.holds };
+  if (repository !== undefined && /^(?:add|stage|commit|tag)$/.test(verb)) found.onLook();
   const said = [
     ...saysOf(verb, own, at, where),
     ...takesSecrets(verb, own, at, where),

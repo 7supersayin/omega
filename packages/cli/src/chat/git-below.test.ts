@@ -286,6 +286,8 @@ describe("git in a folder below the open one", () => {
       "mkdir new && cd new && git init && git config core.pager x",
       "cp -r code/shop copy && cd copy && git commit --amend -m x",
       "cd code/shop && git config -f .git/config core.editor x",
+      "git config -f code/shop/.git/config core.editor x",
+      "git config --file=code/shop/.git/config core.editor x",
       "cd code/shop && GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=Bob git commit -am x",
     ])
       expect((await said(line)).says, line).not.toBe("runs");
@@ -301,6 +303,49 @@ describe("git in a folder below the open one", () => {
         gitBelow(["bash", "-lc", line], home, home, (file) => file.endsWith(".env")),
         line,
       ).toEqual([]);
+  });
+  describe("a line that may be in very many folders", () => {
+    const many = Array.from({ length: 40 }, (_, n) => `r${n}`);
+    const few = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let looks = 0;
+    const look = (line: string): readonly string[] => {
+      looks = 0;
+      const holds = (file: string): boolean => file.endsWith(".env");
+      return gitBelow(["bash", "-lc", line], home, home, holds, () => (looks += 1));
+    };
+    const TOO_MANY = "this works in more folders than Omega can look at";
+    beforeEach(() => {
+      for (const name of [...many, ...few])
+        execFileSync("git", ["init", "-q", name], { cwd: home });
+    });
+    it("looks at each of a few, once for each command", { timeout: 60_000 }, () => {
+      expect(look(`for d in ${many.slice(0, 10).join(" ")}; do git -C $d add -A; done`)).toEqual(
+        [],
+      );
+      expect(looks).toBe(10);
+      writeFileSync(path.join(home, "r3", "prod.env"), "KEY=x\n");
+      expect(look(`for d in ${many.slice(0, 10).join(" ")}; do git -C $d add -A; done`)).toEqual([
+        "this takes prod.env into git",
+      ]);
+    });
+    it.each([3, 6, 8, 20])("stops at %i cd in a loop, and asks", { timeout: 60_000 }, (deep) => {
+      for (const name of few)
+        for (const inner of few) mkdirSync(path.join(home, name, inner), { recursive: true });
+      const line = `for d in ${few.join(" ")}; do ${"cd $d; ".repeat(deep)}git add -A; done`;
+      expect(look(line)).toEqual([TOO_MANY]);
+      expect(looks).toBe(0);
+    });
+    it("asks above the cap, and not where nothing is changed", { timeout: 60_000 }, async () => {
+      const loop = (what: string): string =>
+        `for d in ${many.join(" ")}; do git -C $d ${what}; done`;
+      expect(look(loop("add -A"))).toEqual([TOO_MANY]);
+      expect(looks).toBe(0);
+      expect(look(loop("status"))).toEqual([]);
+      expect(await said(loop("add -A"))).toEqual({
+        says: "asks",
+        why: expect.stringContaining(TOO_MANY),
+      });
+    });
   });
   it("has nothing to say about a long message", () => {
     const line = "cd code/shop && git commit -am \"$(cat <<'EOF'\nlong message --amend\nEOF\n)\"";
