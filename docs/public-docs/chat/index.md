@@ -225,7 +225,7 @@ When a team runs, these parts work:
 
   For a request about Omega itself, a plan with reviewable work and no review step gets a reviewer node that checks safety, test evidence and unsupported completion claims. Any other request runs the planner's nodes, or a generic tree if it returns none. Each node the chat adds is labelled `added by Omega: <why>`.
 - **Members of a delegated team.** When the model calls `delegate_to_society`, members run with read-only tools, ask each other with `ask_member` (as the fixed team's members do), and run each wave in bounded parallel (4 at a time by default, `OMEGA_SOCIETY_FAN_OUT_CONCURRENCY` to change it). They run no peer review rounds, and a member's result also goes over the mesh to a member of another team whose part has not started. An unexplained planner chain becomes fallback lanes (`planSubstituted`, `chain-without-reason`) unless `requireChainReason: false`.
-- **What you see.** The full-screen interface shows the plan as a checklist whose marks come from task-tree receipts, not from what the model says, plus one row about the team; [`/team`](background-tasks.md#see-who-does-what-team) shows who does what and what they say to each other.
+- **What you see.** The full-screen interface shows the plan as a checklist whose marks come from task-tree receipts, not from what the model says, plus one row below the message box for each swarm and each agent; [`/team`](background-tasks.md#see-who-does-what-team) shows who does what and what they say to each other.
 
 Every slash command and turn in `--json` mode prints a record stamped with its protocol, such as `omega-chat-task-tree-run/v0`, so what the team did can be read back afterwards.
 

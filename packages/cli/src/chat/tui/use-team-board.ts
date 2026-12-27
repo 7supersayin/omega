@@ -9,6 +9,7 @@ import type { TeamWatchEvent } from "../../society/member-watch.js";
 import { ownField } from "../../own-fields.js";
 import type { TuiSocietyControl } from "./society-control.js";
 import { SOCIETY_TREE_THROTTLE_MS } from "./society-tree-throttle.js";
+import { groupOf, type JobPage } from "./agent-groups.js";
 import { TeamBoards } from "./team-boards.js";
 import type { TeamWord } from "./team-command.js";
 import type { TeamLogPlace } from "./team-log.js";
@@ -25,6 +26,9 @@ import type { TeamInRun } from "./run-state.js";
 import { openedView, type TeamEffect } from "./team-keys.js";
 import type { TeamBoardModel, TeamCard, TeamHelper } from "./team-rows.js";
 import type { TuiApprovalRequest, TuiMessage, TuiStatus } from "./types.js";
+
+/** For the events of agents the whole chat is drawn at most this often. */
+const DRAWN_MS = 1_000;
 
 /** What `/team` says before a team exists. */
 export const NO_TEAM_YET = [
@@ -102,9 +106,12 @@ export interface TeamBoardHandle {
   readonly view: { current: TeamView };
   /** The newest message has a team: Ctrl+O opens it, and otherwise the steps. */
   readonly ownsKey: boolean;
+  /** Called for each event of an agent, before anything is drawn for it. */
+  readonly heard: { current: () => void };
   /** What the rows above the input say of that team while Omega works. */
   readonly inRun: TeamInRun | undefined;
-  readonly openBoard: () => void;
+  /** `at`: the team or the agent of a row below the message box; without it the newest team. */
+  readonly openBoard: (at?: JobPage) => void;
   /** `/team` with a word about the team that is there. */
   readonly typed: (word: TeamWord | undefined) => void;
   readonly closeBoard: () => void;
@@ -143,6 +150,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
   /** The board went away for a question in the chat and comes back after it. */
   const comesBack = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const heard = useRef<() => void>(() => undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
 
   const handle = useMemo(() => {
@@ -154,12 +162,15 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
       }),
       latest.current.place,
     );
-    /** Many events come at once; the screen is drawn at most about eight times a second. */
+    /** Many events come at once: the chat is drawn again for them once a second, and soon when it was still for a while. The rows below the box have a clock of their own. */
+    let drawnAt = Number.NEGATIVE_INFINITY;
     const redraw = (): void => {
+      heard.current();
       timer.current ??= setTimeout(() => {
         timer.current = undefined;
+        drawnAt = Date.now();
         bump();
-      }, SOCIETY_TREE_THROTTLE_MS);
+      }, Math.max(SOCIETY_TREE_THROTTLE_MS, drawnAt + DRAWN_MS - Date.now()));
     };
     let isOpen = false;
     /** The board that was opened while its file was still read. */
@@ -252,7 +263,22 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
       hide();
       openBoard();
     };
-    const openBoard = (): void => {
+    const openBoard = (at?: JobPage): void => {
+      const wanted = at === undefined || "task" in at ? undefined : at;
+      const named = wanted === undefined ? undefined : boards.boards.find(({ startedAt }) => startedAt === wanted.board);
+      if (wanted !== undefined && named !== undefined) {
+        show(named);
+        const { reader: _reader, from: _from, input: _input, ...rest } = view.current;
+        const { agent } = wanted;
+        const chosen = agent ?? groupOf(boards, wanted)?.id;
+        view.current = {
+          ...rest,
+          half: "team",
+          ...(chosen === undefined ? {} : { chosen }),
+          ...(agent === undefined ? {} : { reader: { kind: "helper" as const, id: agent } }),
+        };
+        return;
+      }
       boards.restore(readOn);
       const board = boards.toOpen;
       if (board !== undefined) {
@@ -495,6 +521,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
   );
   return {
     ...handle,
+    heard,
     open,
     board: open ? shown.current : boards.inRow,
     ownsKey: board !== undefined,
