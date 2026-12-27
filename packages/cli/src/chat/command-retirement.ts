@@ -22,7 +22,7 @@ export const CHAT_RETIRED_COMMANDS: Readonly<Record<string, string>> = {
   "/fewer-permission-prompts": "/approve <command> stops the prompt for that command; /mode auto-edit stops it for file edits",
   "/tui": "/message-box, in the chat: the message box stays at the bottom, or your terminal scrolls",
   "/focus": "the focus view needs the full-screen layout: omega chat --fullscreen; /verbose sets how much detail replies show",
-  "/scroll-speed": "in the full-screen chat, \"scrollSpeed\" in ~/.omega/tui-preferences.json: 1 to 10 rows for a step of the wheel, from the next start on; without the full screen your terminal decides",
+  "/scroll-speed": "in the full-screen chat: 1 to 10 rows for a step of the wheel; anywhere else your terminal decides",
   "/experimental": "there are no feature flags to switch in chat; /config shows the settings",
   "/enable": "there are no feature flags to switch in chat; /config shows the settings",
   "/disable": "there are no feature flags to switch in chat; /config shows the settings",

@@ -446,7 +446,7 @@ Omega's own git calls start only the filters, hooks and other programs your glob
 | `hardwareCursor` | boolean | `true` | Keep the terminal's cursor at the composer's insertion point so Japanese, Chinese, Korean and other IME candidate windows follow the caret; `/ime on\|off` controls it independently, and `/access on` also enables it |
 | `backgrounds` | map of terminal to `light` or `dark` | none | The background measured for each terminal program, used when a later start gets no answer from the terminal and no `COLORFGBG` |
 | `vim`, `verbose` | boolean | `false` | Vim keys in the composer (with no `vim` saved, the chat config's `terminalPreferences` decides); full tool output and thinking |
-| `scrollSpeed` | whole number from 1 to 10 | `1`; `3` on Windows, in Windows Terminal (WSL too) and in VS Code, but `1` over SSH | Rows that the full-screen chat moves for one report of the wheel or of two fingers. Written by hand; it counts from the next start on |
+| `scrollSpeed` | whole number from 1 to 10 | `1`; `3` on Windows, in Windows Terminal (WSL too), VS Code, Konsole, xterm, urxvt and st, and on a Linux computer without a touchpad also in GNOME Terminal and others built on VTE, in foot, kitty and WezTerm; `1` over SSH | Rows that the full-screen chat moves for one report of the wheel or of two fingers. `/scroll-speed` changes it at once; `null` is the usual again |
 
 Set `OMEGA_HOME` and the chat keeps `config.json`, `notify-settings.json`, `tui-preferences.json` and `tui-keymap.json` in that directory instead of `~/.omega`. With `OMEGA_PROFILE=<name>` set to a profile other than `default`, they move to `profiles/<name>/` under it.
 
@@ -488,7 +488,7 @@ The config keys are `ChatConfig`, `ChatTerminalPreferencesConfig` and `ChatBrows
 | The full-screen chat shows the first three warnings at startup; `omega doctor` lists all of them. |
 | `/keymap set` refuses a reserved chord, or one another action holds, and names its use and two free ones. |
 | A corrupt `tui-preferences.json` reads as the defaults, except that automatic folds are off. `/compact --auto status` names the file, and `/compact --auto on` or `off` replaces it with that one setting. A corrupt `notify-settings.json` is set aside under a `.corrupt-<time>` name, and the defaults apply. |
-| `/color`, `/focus`, `/scroll-speed`, `/tui` and `/profile` are not offered in any menu. Typed, each prints one line naming what to use instead, such as `/color → /theme sets the colours`, and changes nothing, in either mode. In the full-screen terminal, ⇥ on `/profile` fills in `/profiles`. |
+| `/color`, `/focus`, `/tui` and `/profile` are not offered in any menu, and `/scroll-speed` only in the full-screen terminal, where it opens a list. Typed anywhere else, each prints one line naming what to use instead, such as `/color → /theme sets the colours`, and changes nothing, in either mode. In the full-screen terminal, ⇥ on `/profile` fills in `/profiles`. |
 
 The docs tests check the first three and the last one.
 

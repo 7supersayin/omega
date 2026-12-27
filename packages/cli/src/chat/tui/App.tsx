@@ -14,7 +14,7 @@ import { TuiCrashBoundary } from "./components/TuiCrashBoundary.js";
 import { Transcript } from "./components/Transcript.js";
 import { FindBar } from "./components/FindBar.js";
 import { FullscreenTranscript } from "./components/FullscreenTranscript.js";
-import { useFullscreenTranscript } from "./use-fullscreen-transcript.js"; import type { WaysDown } from "./scroll-rows.js"; import { usualRows } from "./wheel-step.js"; import { onlyWheelsHere } from "./pointing-devices.js";
+import { useFullscreenTranscript } from "./use-fullscreen-transcript.js"; import type { WaysDown } from "./scroll-rows.js"; import { stepsInWords, usualRows } from "./wheel-step.js"; import { ScrollSpeedList, type ScrollSpeedChoice } from "./components/ScrollSpeedList.js"; import { onlyWheelsHere } from "./pointing-devices.js";
 import { StreamingAssistant } from "./components/StreamingAssistant.js";
 import { createLiveStreamStore, type LiveStreamSnapshot, type LiveStreamStore } from "./live-stream-store.js";
 import { TipsBar } from "./components/TipsBar.js";
@@ -761,9 +761,12 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       : memoryTuiPreferencesStore();
   }
   const preferencesRef = useRef<TuiPreferences | undefined>(undefined);
-  const usualWheelRef = useRef<number | undefined>(undefined);
-  /** The rows that one report of the wheel moves the chat: what the person has set, else what is usual in this terminal. */
-  const rowsOfReport = (): number => preferencesRef.current?.scrollSpeed ?? (usualWheelRef.current ??= usualRows(env ?? process.env, process.platform, onlyWheelsHere));
+  const usualWheelRef = useRef<number | undefined>(undefined), wasAtEndRef = useRef(true);
+  const usualWheel = (): number => (usualWheelRef.current ??= usualRows(env ?? process.env, process.platform, onlyWheelsHere));
+  /** The speed that has the mark in the list of `/scroll-speed`, so that the wheel can be tried there. */
+  const triedSpeedRef = useRef<ScrollSpeedChoice | undefined>(undefined);
+  /** The rows that one report of the wheel moves the chat: what the person tries or has set, else what is usual in this terminal. */
+  const rowsOfReport = (): number => { const wanted = triedSpeedRef.current ?? preferencesRef.current?.scrollSpeed ?? "usual"; return wanted === "usual" ? usualWheel() : wanted; };
   if (preferencesRef.current === undefined) {
     preferencesRef.current = preferencesStoreRef.current.load();
   }
@@ -1698,7 +1701,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     readonly hadConversation: boolean;
   } | undefined>(undefined);
   // Session resume picker (SE1).
-  const [sessionPickerOpen, setSessionPickerOpen] = useState(false); const [permissionsOpen, setPermissionsOpen] = useState(false); const [speedOpen, setSpeedOpen] = useState(false); const [effortOpen, setEffortOpen] = useState(false); const [memoryShown, setMemoryShown] = useState<{ readonly rules: readonly Rule[]; readonly facts: readonly string[]; readonly files: readonly InstructionFile[] } | undefined>(undefined); const [things, setThings] = useState<Things | undefined>(undefined); const thingsAsTextRef = useRef(false); const memoryAsTextRef = useRef(false); const [oldRules, setOldRules] = useState<readonly OldRule[]>([]); const [oldRulesShown, setOldRulesShown] = useState(false); const openPermissions = (): void => setPermissionsOpen(true);
+  const [sessionPickerOpen, setSessionPickerOpen] = useState(false); const [permissionsOpen, setPermissionsOpen] = useState(false); const [speedOpen, setSpeedOpen] = useState(false); const [scrollSpeedOpen, setScrollSpeedOpen] = useState(false); const [effortOpen, setEffortOpen] = useState(false); const [memoryShown, setMemoryShown] = useState<{ readonly rules: readonly Rule[]; readonly facts: readonly string[]; readonly files: readonly InstructionFile[] } | undefined>(undefined); const [things, setThings] = useState<Things | undefined>(undefined); const thingsAsTextRef = useRef(false); const memoryAsTextRef = useRef(false); const [oldRules, setOldRules] = useState<readonly OldRule[]>([]); const [oldRulesShown, setOldRulesShown] = useState(false); const openPermissions = (): void => setPermissionsOpen(true);
   const [sessions, setSessions] = useState<readonly ChatSessionSummary[]>([]);
   const [otherFolderChats, setOtherFolderChats] = useState<readonly OtherFolderChat[]>([]); const [notLookedInto, setNotLookedInto] = useState<string>();
   // One browse surface for the resources that used to each require a different command.
@@ -3198,11 +3201,11 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
 
   // Every overlay that owns the keyboard, other than an approval card. A card that takes over from any
   // of them opens behind the arrival barrier below, so this one list keeps the two in step.
-  const coversChat = editorAsked || keyQuestion.question !== undefined || asksToDelete || memoryShown !== undefined || things !== undefined || forgetAsked !== undefined || oldRulesShown || rewindPoints !== undefined || diffShown !== undefined || (guideShown && slashQuestion === undefined) || state.showModelPicker || state.showCommandPalette || sessionPickerOpen || permissionsOpen || speedOpen || effortOpen || resourceManagerOpen || processPanelOpen || authOverlayOpen || signInCard.view !== undefined || ownService !== undefined || pendingLogoutConfirm !== undefined || undoQuestion !== undefined || termsCard !== undefined || accessCardOpen || apiKeyOverlayOpen || providerKeyPrompt !== undefined || mcpSecretEnvVar !== undefined || mcpToolsChecklist !== undefined || elicitation !== undefined || pagerOpen || stepsRequested !== undefined || quickHelpOpen || team.open || (trustCeremonyOpen && trustCeremony !== undefined) || configurator !== undefined || creditsOverlay !== undefined || gatewayModelPicker !== undefined || toolsExplorer !== undefined || insufficientCredits !== undefined || migrateOverlay !== undefined || subscribeOverlay !== undefined || accountsOpen;
+  const coversChat = editorAsked || keyQuestion.question !== undefined || asksToDelete || memoryShown !== undefined || things !== undefined || forgetAsked !== undefined || oldRulesShown || rewindPoints !== undefined || diffShown !== undefined || (guideShown && slashQuestion === undefined) || state.showModelPicker || state.showCommandPalette || sessionPickerOpen || permissionsOpen || speedOpen || scrollSpeedOpen || effortOpen || resourceManagerOpen || processPanelOpen || authOverlayOpen || signInCard.view !== undefined || ownService !== undefined || pendingLogoutConfirm !== undefined || undoQuestion !== undefined || termsCard !== undefined || accessCardOpen || apiKeyOverlayOpen || providerKeyPrompt !== undefined || mcpSecretEnvVar !== undefined || mcpToolsChecklist !== undefined || elicitation !== undefined || pagerOpen || stepsRequested !== undefined || quickHelpOpen || team.open || (trustCeremonyOpen && trustCeremony !== undefined) || configurator !== undefined || creditsOverlay !== undefined || gatewayModelPicker !== undefined || toolsExplorer !== undefined || insufficientCredits !== undefined || migrateOverlay !== undefined || subscribeOverlay !== undefined || accountsOpen;
   const otherOverlayActive = coversChat || bottomPage !== undefined;
   const overlayActive = otherOverlayActive || activeApproval !== undefined;
   overlayActiveRef.current = overlayActive;
-  const listOpen = editorAsked || memoryShown !== undefined || things !== undefined || forgetAsked !== undefined || oldRulesShown || rewindPoints !== undefined || diffShown !== undefined || pagerOpen || stepsRequested !== undefined || quickHelpOpen || state.showModelPicker || state.showCommandPalette || sessionPickerOpen || permissionsOpen || speedOpen || effortOpen || resourceManagerOpen || processPanelOpen || bottomPage !== undefined || gatewayModelPicker !== undefined || toolsExplorer !== undefined || configurator !== undefined || accountsOpen;
+  const listOpen = editorAsked || memoryShown !== undefined || things !== undefined || forgetAsked !== undefined || oldRulesShown || rewindPoints !== undefined || diffShown !== undefined || pagerOpen || stepsRequested !== undefined || quickHelpOpen || state.showModelPicker || state.showCommandPalette || sessionPickerOpen || permissionsOpen || speedOpen || scrollSpeedOpen || effortOpen || resourceManagerOpen || processPanelOpen || bottomPage !== undefined || gatewayModelPicker !== undefined || toolsExplorer !== undefined || configurator !== undefined || accountsOpen;
   useOverTheChat(listOpen && activeApproval === undefined);
   const lastQuestion = useMemo(() => questionAbove(state.messages, pageColumns(insideMargins(cols))), [state.messages, cols]);
   const underList = useQuestionUnderList({
@@ -3397,7 +3400,15 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const isFolderAsked = trustCeremonyOpen && trustCeremony !== undefined && !cardIsDrawn && termsCard === undefined && !state.showCommandPalette
     && !authOverlayOpen && !apiKeyOverlayOpen && ownService === undefined && mcpSecretEnvVar === undefined;
   // While Omega asks, the chat above the card can still be read and marked. The mouse never reaches the card.
-  const chatHasMouse = fullscreen && (approvalShown || !overlayActive || findIsOpen) && (env ?? process.env).OMEGA_TUI_FULLSCREEN_MOUSE !== "0";
+  /** The list of `/scroll-speed`. Whoever turned the wheel in it to try one stands where they stood before. */
+  const openScrollSpeed = (): void => { wasAtEndRef.current = fsTranscript.atEnd(); triedSpeedRef.current = undefined; setScrollSpeedOpen(true); };
+  const closeScrollSpeed = (): void => { triedSpeedRef.current = undefined; setScrollSpeedOpen(false); if (wasAtEndRef.current) fsTranscript.toLatest(); };
+  const setScrollSpeed = (choice: ScrollSpeedChoice, where = ""): void => {
+    const set = choice === "usual" ? undefined : choice;
+    const saveOk = persistPreference({ scrollSpeed: set ?? null });
+    dispatch({ type: "system", text: `The chat now moves ${stepsInWords(set, usualWheel())}${savedSuffix(saveOk)}.${where}` });
+  };
+  const chatHasMouse = fullscreen && (approvalShown || !overlayActive || findIsOpen || scrollSpeedOpen) && (env ?? process.env).OMEGA_TUI_FULLSCREEN_MOUSE !== "0";
   // Something else owned the keyboard when the card took over, and the keys on their way were aimed at THAT
   // (↓↓⏎ in a picker would otherwise walk the card to a grant), so the card waits longer before it takes keys.
   const cardAfterBoard = useCardAfterBoard(team.open || findIsOpen, activeApproval?.id), approvalOverOtherOverlay = approvalShown && (otherOverlayActive || cardAfterBoard);
@@ -5555,6 +5566,15 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         setAtBottom(next);
         const saveOk = persistPreference({ messageBox: next ? "bottom" : "end" });
         dispatch({ type: "system", text: `${say} now${savedSuffix(saveOk)}. /message-box switches back.` });
+      },
+      scrollSpeed: (speed) => {
+        const set = preferencesRef.current?.scrollSpeed ?? undefined;
+        if (speed === undefined && fullscreen) { openScrollSpeed(); return; }
+        dispatch({ type: "localEcho", text: line });
+        // Where the terminal scrolls the chat no report comes here.
+        const where = fullscreen ? "" : " Here your terminal scrolls the chat, at its own speed: this counts while the message box stays at the bottom, /message-box.";
+        if (speed === undefined || speed === "status") dispatch({ type: "system", text: `${stepsInWords(set, usualWheel())}. /scroll-speed 1 to 10 changes it.${where}` });
+        else setScrollSpeed(speed, where);
       },
       find: (words) => {
         if (!fullscreen) {
@@ -7979,6 +7999,12 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           onLevel={(level) => { setEffortOpen(false); submitWizardCommand(`/effort ${level}`); }}
           onText={(text, isPaste) => { setEffortOpen(false); takeForMessage(text, isPaste); }}
           onCancel={() => setEffortOpen(false)} />
+      ) : scrollSpeedOpen ? (
+        <ScrollSpeedList theme={theme} set={preferencesRef.current?.scrollSpeed ?? undefined} usual={usualWheel()} canTry={chatHasMouse} room={Math.floor(rows / 3)}
+          onMark={(choice) => { triedSpeedRef.current = choice; }}
+          onChoose={(choice) => { closeScrollSpeed(); setScrollSpeed(choice); }}
+          onText={(text, isPaste) => { closeScrollSpeed(); takeForMessage(text, isPaste); }}
+          onCancel={closeScrollSpeed} />
       ) : speedOpen && state.status.speed !== undefined ? (
         <SpeedPicker theme={theme} speed={state.status.speed}
           onSpeed={(fast) => { setSpeedOpen(false); submitWizardCommand(`/fast ${fast ? "on" : "off"}`); }}

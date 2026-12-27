@@ -6,6 +6,7 @@
  * Everything else (the ~250 backend slash commands) is routed to the controller, which bridges them to
  * the real `slashRegistry` (next step). Keeping this resolver pure makes it fully unit-testable.
  */
+import { scrollSpeedIn } from "./wheel-step.js";
 import { ownField } from "../../own-fields.js";
 import type { ChatWorkflowRouteOverride } from "../workflow-route-override.js";
 import { parseBrowserCommandIntent } from "./browser-command-intent.js";
@@ -46,6 +47,8 @@ export type TuiSlashAction =
   | { readonly kind: "steps"; readonly args: string }
   | { readonly kind: "focus"; readonly mode: TuiSwitchCommandMode }
   | { readonly kind: "messageBox"; readonly mode: TuiSwitchCommandMode }
+  /** Without `speed` the list opens; "status" only says it. */
+  | { readonly kind: "scrollSpeed"; readonly speed?: number | "usual" | "status" }
   | { readonly kind: "editor"; readonly name: string }
   /** "Search this chat" of the menu, also `/find` and `/search`. `text`: the whole line, for the list that the backend makes. */
   | { readonly kind: "find"; readonly words: string; readonly text: string }
@@ -156,6 +159,7 @@ export const TUI_NATIVE_COMMANDS: readonly TuiSlashCommandInfo[] = [
   { name: "/steps", summary: "see all steps of this chat and what they printed", usage: "/steps [failed|<number>|<words to find>]", acceptsArgs: true },
   { name: "/focus", summary: "keep the latest answer, failures, and edited files in view — /focus on|off|status", usage: "/focus [on|off|status]", acceptsArgs: true },
   { name: "/message-box", summary: "keep the message box at the bottom while the chat scrolls, or let the terminal scroll — on|off", usage: "/message-box [on|off|status]", acceptsArgs: true },
+  { name: "/scroll-speed", summary: "how far the chat moves for a step of the wheel — 1 to 10 rows", usage: "/scroll-speed [1-10|usual|status]", acceptsArgs: true },
   { name: "/editor", summary: "choose where your code opens when you click on a file", usage: "/editor [cursor|vscode|zed|vim|none]", acceptsArgs: true },
   { name: "/resume", summary: "pick up a past conversation" },
   { name: "/continue", summary: "resume cancelled work, or pick a past conversation" },
@@ -276,6 +280,7 @@ const REMOTE_LOCAL_UI_COMMANDS = new Set([
   "/steps",
   "/focus",
   "/message-box",
+  "/scroll-speed",
   "/editor",
   "/copy",
   "/raw"
@@ -530,6 +535,7 @@ const TUI_ARGUMENT_HINTS: Readonly<Record<string, string>> = {
   "/steps": "/steps [failed|<number>|<words to find>]",
   "/focus": "/focus [on|off|status]",
   "/message-box": "/message-box [on|off|status]",
+  "/scroll-speed": "/scroll-speed [1-10|usual|status]",
   "/editor": "/editor [cursor|vscode|zed|vim|none]",
   "/access": "/access [on|off|status]",
   "/ime": "/ime [on|off|status]",
@@ -863,6 +869,14 @@ function resolveBuiltinTuiSlash(line: string): TuiSlashAction {
       const mode = parseSwitchArgument(trimmed);
       return mode !== undefined ? { kind: "messageBox", mode } : usageAction("/message-box", trimmed);
     }
+    case "/scroll-speed": {
+      if (hasReceiptFlag(trimmed)) return { kind: "passthrough", text: trimmed };
+      const words = slashArgWords(trimmed);
+      const word = words[0]?.toLowerCase();
+      if (word === undefined) return { kind: "scrollSpeed" };
+      const speed = word === "usual" || word === "status" ? word : /^\d{1,2}$/u.test(word) ? scrollSpeedIn(Number(word)) : undefined;
+      return speed === undefined || words.length > 1 ? usageAction("/scroll-speed", trimmed) : { kind: "scrollSpeed", speed };
+    }
     case "/editor":
       return { kind: "editor", name: slashArgTail(trimmed).toLowerCase() };
     // NOTE: the bare `/society` is a REAL backend command (form/optimize/schedule-plan receipts) and is
@@ -1155,6 +1169,8 @@ export interface TuiSubmitHandlers {
   readonly steps?: (args: string) => void;
   /** `/message-box [on|off|status]`: the message box stays at the bottom while the chat scrolls. */
   readonly messageBox?: (mode: TuiSwitchCommandMode) => void;
+  /** `/scroll-speed [1-10|usual|status]`: how far the chat goes for a step of the wheel. */
+  readonly scrollSpeed?: (speed: number | "usual" | "status" | undefined) => void;
   /** `/editor [<name>]`: where code opens. */
   readonly editor?: (name: string) => void;
   /** Opens the search in the chat, with these words in it. False: it is not here, and the backend lists the messages. */
@@ -1316,6 +1332,7 @@ export function routeChatSubmit(line: string, handlers: TuiSubmitHandlers): TuiS
     case "steps": handlers.steps?.(action.args); return "steps";
     case "focus": handlers.focus?.(action.mode); return "focus";
     case "messageBox": handlers.messageBox?.(action.mode); return "messageBox";
+    case "scrollSpeed": handlers.scrollSpeed?.(action.speed); return "scrollSpeed";
     case "editor": handlers.editor?.(action.name); return "editor";
     case "find":
       if (handlers.find?.(action.words) === true) return "find";

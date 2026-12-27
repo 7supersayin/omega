@@ -20,7 +20,6 @@ const AUDIT_DEAD_ENDS = [
   "/disable",
   "/stickers",
   "/passes",
-  "/scroll-speed",
   "/claude-api",
   "/desktop",
   "/fewer-permission-prompts",

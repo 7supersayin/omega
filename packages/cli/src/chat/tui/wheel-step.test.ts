@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sanitizeTuiPreferences } from "./preferences.js";
+import { resolveTuiSlash } from "./slash.js";
 import { scrollSpeedIn, usualRows, WheelRows } from "./wheel-step.js";
 
 describe("the rows for a report of the wheel", () => {
@@ -81,10 +82,33 @@ describe("the rows for a report of the wheel", () => {
 
   it("can be set by the person, from 1 to 10", () => {
     expect(sanitizeTuiPreferences({ scrollSpeed: 5 }).scrollSpeed).toBe(5);
-    for (const wrong of [0, 11, 2.5, "3", null, -1, Number.NaN]) {
+    expect(sanitizeTuiPreferences({ scrollSpeed: null }), "what is usual again").toEqual({
+      scrollSpeed: null,
+    });
+    for (const wrong of [0, 11, 2.5, "3", -1, Number.NaN]) {
       expect(scrollSpeedIn(wrong)).toBeUndefined();
       expect(sanitizeTuiPreferences({ scrollSpeed: wrong })).toEqual({});
     }
+  });
+});
+
+it("the command takes a number from 1 to 10, and what it does not know changes nothing", () => {
+  expect(resolveTuiSlash("/scroll-speed")).toEqual({ kind: "scrollSpeed" });
+  for (const [typed, speed] of [
+    ["7", 7],
+    ["10", 10],
+    ["Usual", "usual"],
+    ["status", "status"],
+  ] as const)
+    expect(resolveTuiSlash(`/scroll-speed ${typed}`)).toEqual({ kind: "scrollSpeed", speed });
+  for (const wrong of ["0", "11", "3.5", "-1", "fast", "3 4", "1e1"])
+    expect(resolveTuiSlash(`/scroll-speed ${wrong}`), wrong).toMatchObject({
+      kind: "usage",
+      command: "/scroll-speed",
+    });
+  expect(resolveTuiSlash("/scroll-speed --json")).toEqual({
+    kind: "passthrough",
+    text: "/scroll-speed --json",
   });
 });
 

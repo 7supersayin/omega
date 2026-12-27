@@ -1338,6 +1338,84 @@ describe("--fullscreen settled transcript (F35)", () => {
     }, 30_000);
   });
 
+  describe("/scroll-speed", () => {
+    const POINTS = Array.from({ length: 90 }, (_, i) => `- point ${i}`).join("\n");
+    const mouse = (button: number, col: number, row: number): string => `${ESC}[<${button};${col};${row}M`;
+    const text = (harness: Harness): string => screen(harness.terminal).join("\n");
+    const below = (harness: Harness): number => Number(/(\d+) lines? below/u.exec(text(harness))?.[1] ?? 0);
+    async function command(harness: Harness, line: string): Promise<void> {
+      harness.stdin.type(line);
+      await vi.waitFor(() => expect(text(harness)).toContain(line));
+      harness.stdin.type(ESC);
+      await pause(120);
+      harness.stdin.type("\r");
+    }
+    const chat = async (): Promise<Harness> => {
+      const harness = await mountFullscreen(100, 44, []);
+      harness.handlers().onMessage({ id: "a1", role: "assistant", text: POINTS });
+      await vi.waitFor(() => expect(text(harness)).toContain("point 89"));
+      return harness;
+    };
+    const oneReport = async (harness: Harness): Promise<number> => {
+      const was = below(harness);
+      harness.stdin.type(mouse(64, 10, 5));
+      await vi.waitFor(() => expect(below(harness)).toBeGreaterThan(was));
+      return below(harness) - was;
+    };
+
+    it("opens a list in which the wheel can be tried, and what is chosen counts at once", async () => {
+      const harness = await chat();
+      const usual = usualRows({}, process.platform, onlyWheelsHere);
+      await command(harness, "/scroll-speed");
+      await vi.waitFor(() => expect(text(harness)).toContain("Turn the wheel"));
+      expect(text(harness)).toContain(`Now ${usual} row${usual === 1 ? "" : "s"} for a step of the wheel: the usual for this terminal.`);
+      await pause(300); // a list takes keys only after it could be read
+      harness.stdin.type(mouse(64, 10, 5));
+      await vi.waitFor(() => expect(below(harness)).toBeGreaterThan(0));
+      expect(await oneReport(harness)).toBe(usual);
+      for (let rows = usual; rows < 6; rows += 1) { harness.stdin.type(`${ESC}[B`); await pause(30); }
+      await vi.waitFor(() => expect(text(harness)).toContain("❯ 6 rows"));
+      expect(await oneReport(harness), "the marked one").toBe(6);
+      harness.stdin.type("\r");
+      await vi.waitFor(() => expect(text(harness)).toContain("The chat now moves 6 rows for a step of the wheel: you set it"));
+      expect(text(harness), "where one was before").toContain("point 89");
+      harness.stdin.type(mouse(64, 10, 5));
+      await vi.waitFor(() => expect(below(harness)).toBeGreaterThan(0));
+      expect(await oneReport(harness)).toBe(6);
+      harness.stdin.type(END);
+      await command(harness, "/scroll-speed usual");
+      await vi.waitFor(() => expect(text(harness)).toContain("the usual for this terminal"));
+      harness.stdin.type(mouse(64, 10, 5));
+      await vi.waitFor(() => expect(below(harness)).toBeGreaterThan(0));
+      expect(await oneReport(harness)).toBe(usual);
+    }, 30_000);
+
+    it("Esc leaves everything as it was, and no report of the wheel becomes text", async () => {
+      const harness = await chat();
+      await command(harness, "/scroll-speed");
+      await vi.waitFor(() => expect(text(harness)).toContain("Turn the wheel"));
+      await pause(300);
+      harness.stdin.type(`${ESC}[B`);
+      harness.stdin.type(mouse(64, 10, 5));
+      await vi.waitFor(() => expect(below(harness)).toBeGreaterThan(0));
+      harness.stdin.type(ESC);
+      await vi.waitFor(() => expect(text(harness)).not.toContain("Turn the wheel"));
+      await vi.waitFor(() => expect(text(harness)).toContain("point 89"));
+      harness.stdin.type(mouse(64, 10, 5));
+      await vi.waitFor(() => expect(below(harness)).toBeGreaterThan(0));
+      expect(await oneReport(harness)).toBe(usualRows({}, process.platform, onlyWheelsHere));
+      expect(text(harness)).not.toMatch(/\[<|64;10|now moves/u);
+    }, 30_000);
+
+    it("says where it counts when the terminal scrolls the chat", async () => {
+      const harness = await mountFullscreen(100, 40, undefined, undefined, false);
+      await command(harness, "/scroll-speed 4");
+      await vi.waitFor(() => expect(text(harness).replace(/\s+/gu, " ")).toContain("The chat now moves 4 rows for a step of the wheel: you set it. Here your terminal scrolls the chat"));
+      await command(harness, "/scroll-speed 40");
+      await vi.waitFor(() => expect(text(harness)).toContain("/scroll-speed [1-10|usual|status]"));
+    }, 20_000);
+  });
+
   describe("/message-box", () => {
     /** Everything the first screen holds, scrollback included. */
     const printed = (harness: Harness): string => {

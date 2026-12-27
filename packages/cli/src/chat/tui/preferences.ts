@@ -60,7 +60,7 @@ export interface TuiPreferences {
   /** `/message-box`: `bottom` keeps it there while the chat scrolls above it (absent: message-box.ts decides). */
   readonly messageBox?: "bottom" | "end";
   /** Rows that the full-screen chat moves for one report of the wheel, 1 to 10 (absent: wheel-step.ts decides). */
-  readonly scrollSpeed?: number;
+  readonly scrollSpeed?: number | null;
   /** The version of the last start, for what is new since then (whats-new.ts). */
   readonly startedVersion?: string;
   /** `/focus` answer-first transcript projection. */
@@ -117,7 +117,7 @@ export function sanitizeTuiPreferences(raw: unknown): TuiPreferences {
   }
   const input = raw as Record<string, unknown>;
   const out: {
-    theme?: string; skin?: string; indicator?: string; vim?: boolean; verbose?: boolean; stepsOpen?: boolean; stepsClosedSaid?: boolean; ownMarkingSaid?: boolean; editor?: string; listOpened?: number; scrollSpeed?: number; startedVersion?: string; focus?: boolean; messageBox?: "bottom" | "end"; motion?: string; progressGrouping?: boolean; tips?: boolean;
+    theme?: string; skin?: string; indicator?: string; vim?: boolean; verbose?: boolean; stepsOpen?: boolean; stepsClosedSaid?: boolean; ownMarkingSaid?: boolean; editor?: string; listOpened?: number; scrollSpeed?: number | null; startedVersion?: string; focus?: boolean; messageBox?: "bottom" | "end"; motion?: string; progressGrouping?: boolean; tips?: boolean;
     hardwareCursor?: boolean; backgrounds?: Record<string, "light" | "dark">;
   } = {};
   if (typeof input.theme === "string" && TUI_THEME_NAMES.includes(input.theme.toLowerCase())) {
@@ -153,7 +153,8 @@ export function sanitizeTuiPreferences(raw: unknown): TuiPreferences {
   if (input.messageBox === "bottom" || input.messageBox === "end") {
     out.messageBox = input.messageBox;
   }
-  const scrollSpeed = scrollSpeedIn(input.scrollSpeed);
+  // A save adds to the file, so what a person takes back is written as nothing.
+  const scrollSpeed = input.scrollSpeed === null ? null : scrollSpeedIn(input.scrollSpeed);
   if (scrollSpeed !== undefined) {
     out.scrollSpeed = scrollSpeed;
   }

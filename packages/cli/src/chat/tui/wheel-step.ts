@@ -9,6 +9,16 @@ const ROWS_OF_A_NOTCH = 3;
 /** The slowest and the quickest that a person can set. */
 const SPEEDS = { least: 1, most: 10 } as const;
 
+/** Every speed there is, the slowest first. */
+export const SCROLL_SPEEDS: readonly number[] = Array.from(
+  { length: SPEEDS.most - SPEEDS.least + 1 },
+  (_, at) => SPEEDS.least + at,
+);
+
+/** `3 rows for a step of the wheel: you set it`. */
+export const stepsInWords = (set: number | undefined, usual: number): string =>
+  `${set ?? usual} row${(set ?? usual) === 1 ? "" : "s"} for a step of the wheel: ${set === undefined ? "the usual for this terminal" : "you set it"}`;
+
 /** What stands in the settings as the speed, or nothing when it is no such number. */
 export function scrollSpeedIn(value: unknown): number | undefined {
   return typeof value === "number" &&
