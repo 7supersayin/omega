@@ -196,6 +196,10 @@ describe("the line under an answer", () => {
 
   it("stands under no answer of a message without agents", () => {
     expect(trueLine("I used 200 agents.", undefined)).toBeUndefined();
+    // Three were started, and one of them has begun.
+    const begins = { ...NUMBERS, agents: 1, atWork: 1, tasks: 3, done: 0, toCome: 2 };
+    expect(trueLine("Three agents work on it.", begins)).toBeUndefined();
+    expect(trueLine("Four agents work on it.", begins)).toBeDefined();
   });
 });
 

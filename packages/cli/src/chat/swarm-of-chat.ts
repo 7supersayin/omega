@@ -302,9 +302,11 @@ const ONLY_ASKED =
 /** What stands under `answer` when it names more agents than worked on this message. */
 export function trueLine(answer: string, numbers: SwarmNumbers | undefined): string | undefined {
   if (numbers === undefined) return undefined;
+  // Who has not begun yet comes too, as long as the message goes on.
+  const some = numbers.agents + numbers.toCome;
   const said = answer.replace(/^\s*(```|~~~)[\s\S]*?^\s*\1/gmu, "");
   const isUntrue = said.split(/(?<=[.!?])\s|\n/u).some((sentence) => {
-    if (!agentsNamedIn(sentence).some((count) => count > numbers.agents)) return false;
+    if (!agentsNamedIn(sentence).some((count) => count > some)) return false;
     return HAVE_WORKED.test(sentence) && !ONLY_ASKED.test(sentence.replace(/\bbudget\b.*/iu, ""));
   });
   return isUntrue ? `What really ran: ${swarmTold(numbers)}` : undefined;
