@@ -54,7 +54,7 @@ test("on a model endpoint the bot runs the chat agent and keeps one conversation
   const users = (body) => body.messages
     .filter((message) => message.role === "user")
     .map((message) => typeof message.content === "string"
-      ? message.content.replace(/\n\n<system-reminder>[\s\S]*<\/system-reminder>$/u, "")
+      ? message.content.replace(/\n\n<system-reminder>[\s\S]*<\/system-reminder>$/u, "").replace(/^What you did for the earlier messages of this chat [\s\S]*?\n\n/u, "")
       : message.content)
     .filter((content) => typeof content === "string" && !/^\s*<system-reminder>[\s\S]*<\/system-reminder>\s*$/u.test(content));
   const second = bot.modelRequests.find((body) => users(body).at(-1) === "what is my name?");
@@ -92,13 +92,13 @@ test("two members of one group get separate conversations, kept across a restart
   const users = (body) => body.messages
     .filter((message) => message.role === "user")
     .map((message) => typeof message.content === "string"
-      ? message.content.replace(/\n\n<system-reminder>[\s\S]*<\/system-reminder>$/u, "")
+      ? message.content.replace(/\n\n<system-reminder>[\s\S]*<\/system-reminder>$/u, "").replace(/^What you did for the earlier messages of this chat [\s\S]*?\n\n/u, "")
       : message.content)
     .filter((content) => typeof content === "string" && !/^\s*<system-reminder>[\s\S]*<\/system-reminder>\s*$/u.test(content));
   const ana = [...modelRequests, ...restartedRequests].filter((body) => /Ana|what is my name|hello in private/.test(users(body).join("\n")));
   const bo = [...modelRequests, ...restartedRequests].filter((body) => /Bo|and what is mine/.test(users(body).join("\n")));
   assert.ok(ana.length > 0 && bo.length > 0);
-  for (const body of ana) assert.doesNotMatch(JSON.stringify(body.messages), /my name is Bo|and what is mine/);
+  for (const body of ana) assert.doesNotMatch(JSON.stringify(body.messages), /my name is Bo|and what is mine|- remember: ok/);
   for (const body of bo) assert.doesNotMatch(JSON.stringify(body.messages), /my name is Ana|what is my name|hello in private/);
   assert.deepEqual(users(bo.find((body) => users(body).at(-1) === "and what is mine?")), ["my name is Bo", "and what is mine?"]);
   // Bo's turn saved a fact to project memory; it is stored, under Bo's own project, and no Ana request recalls it.
