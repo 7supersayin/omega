@@ -176,7 +176,7 @@ describe("model stream-idle guard", () => {
         })
       ] as const;
       for (const makeProvider of factories) {
-        for (const [baseUrl, expected] of [["http://127.0.0.1:1234/v1", 300_000], ["https://api.openai.com/v1", 60_000]] as const) {
+        for (const [baseUrl, expected] of [["http://127.0.0.1:1234/v1", 300_000], ["https://api.openai.com/v1", 540_000]] as const) {
           const pending = drain(makeProvider(baseUrl));
           await vi.advanceTimersByTimeAsync(0);
           await vi.advanceTimersByTimeAsync(expected);

@@ -325,7 +325,7 @@
     },
     "OMEGA_MODEL_FIRST_BYTE_TIMEOUT_MS": {
       "group": "Model endpoints",
-      "description": "The first-byte limit of a streaming model call, in milliseconds, when the provider's `firstByteTimeoutMs` option is absent. Default 60000. The call is aborted when no byte of the answer body has arrived that long after the request went out, sent once more (unless the provider runs a tool in the call) with the status line `Model stream stalled; retrying (1/1)…`, and a second stall fails it with `MODEL_STREAM_STALLED`. 0 turns the limit off (`packages/core/src/model-stream-stall.ts`). A chat on a local server sets none of its own: unset, it waits while the server answers questions, up to an hour of silence (`packages/cli/src/connect/local-server-patience.ts`)."
+      "description": "The first-byte limit of a streaming model call, in milliseconds, when the provider's `firstByteTimeoutMs` option is absent. Default 540000. The call is aborted when no byte of the answer body has arrived that long after the request went out, sent once more (unless the provider runs a tool in the call) with the status line `Model stream stalled; retrying (1/1)…`, and a second stall fails it with `MODEL_STREAM_STALLED`. 0 turns the limit off (`packages/core/src/model-stream-stall.ts`). A chat on a local server sets none of its own: unset, it waits while the server answers questions, up to an hour of silence (`packages/cli/src/connect/local-server-patience.ts`)."
     },
     "OMEGA_MODEL_STREAM_IDLE_TIMEOUT_MS": {
       "group": "Model endpoints",

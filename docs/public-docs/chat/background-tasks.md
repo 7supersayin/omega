@@ -566,7 +566,7 @@ The protected paths and the network rule: `packages/cli/src/society/share-tools-
 
 The run's other bounds: an elastic node gets 6 members by default and at most 8, runs 3 at a time by default and at most 6, and a delegated team recurses at most 4 levels deep.
 
-Team members ask each other. The fixed team (`/route society`, `/task-tree run --route society`, team replies) and a `delegate_to_society` delegation run with core's `askMember: true`: up to 2 asks per member per subtask, with up to 60 seconds to wait for each reply, or less if the subtask's time runs out first.
+Team members ask each other. The fixed team (`/route society`, `/task-tree run --route society`, team replies) and a `delegate_to_society` delegation run with core's `askMember: true`: up to 2 asks per member per subtask, with up to 60 seconds to wait for each reply, or less if the subtask's time runs out first. A member of these teams may work for 20 minutes, and an elastic team for 20 minutes in all.
 
 The read-only member runner offers the ask as the `ask_member` tool, in line mode as in the full-screen terminal; a member that cannot ask is told why in one line. These teams run no peer review rounds (`maxPeerRounds: 0`). Elastic crew members do not ask each other, and are told so.
 

@@ -733,7 +733,7 @@ export interface SocietyChatTurnResult {
 
 /** The member time limit, merged into the `SocietyChatTurnInput` declared above (declared here so the cited lines keep their numbers). */
 export interface SocietyChatTurnInput {
-  /** How long one member may work, in milliseconds (`runSociety`'s `perSubtaskMs`). Default 60 s, chat's own. */
+  /** How long one member may work, in milliseconds (`runSociety`'s `perSubtaskMs`). Default 20 minutes, chat's own. */
   readonly perSubtaskMs?: number;
 }
 

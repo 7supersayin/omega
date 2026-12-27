@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ChatCompletionsCompatibleProvider,
   createRetryingModelProvider,
-  DEFAULT_MODEL_FIRST_BYTE_TIMEOUT_MS,
+  HOSTED_MODEL_FIRST_BYTE_TIMEOUT_MS,
   InMemoryOmegaDurableTaskJournalStore,
   ModelStreamStalledError,
   OMEGA_RUN_IN_PROGRESS_ERROR_CODE,
@@ -92,8 +92,8 @@ describe("runtime resilience polish: duplicate-run typed error & Chat Completion
     expect((dupError as OmegaRunInProgressError).runId).toBe("dup-run-42");
   });
 
-  it("defaults firstByteTimeoutMs to 60s and aborts + retries a silent Chat Completions endpoint well before 3 minutes", async () => {
-    expect(DEFAULT_MODEL_FIRST_BYTE_TIMEOUT_MS).toBe(60_000);
+  it("lets a model think for minutes before its first byte, and aborts + retries a silent Chat Completions endpoint at firstByteTimeoutMs", async () => {
+    expect(HOSTED_MODEL_FIRST_BYTE_TIMEOUT_MS).toBe(540_000);
     let attempts = 0;
     const hangingThenGoodFetch: typeof fetch = async (_input, init) => {
       attempts += 1;

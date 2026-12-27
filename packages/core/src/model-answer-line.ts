@@ -20,6 +20,8 @@ export interface AnswerLine {
   /** Something came: a byte of the answer, or an event of a provider that shows no bytes. */
   aliveAt?: number;
   wordAt?: number;
+  /** The answer itself has begun: a text or a call, and not only thoughts. */
+  hasBegun?: boolean;
   /** The call has a limit of its own for a whole answer, or a person switched that off. */
   isTimed?: boolean;
 }
@@ -102,9 +104,18 @@ const OWN_EVENTS: ReadonlySet<unknown> = new Set([
   "model.stream.retracted",
 ]);
 
+const BEGINS_THE_ANSWER: ReadonlySet<unknown> = new Set([
+  "model.stream.delta",
+  "model.stream.tool_call_delta",
+  "model.stream.tool_call",
+  "model.stream.handoff",
+]);
+
 /** Writes down that `event` came. */
 export function noteEvent(line: AnswerLine, event: unknown, isWord = isWordOfAnswer(event)): void {
   if (isWord || !OWN_EVENTS.has(own(event, "kind"))) note(line, isWord);
+  if (isWord && BEGINS_THE_ANSWER.has(own(event, "kind")))
+    for (let at: AnswerLine | undefined = line; at !== undefined; at = at.outer) at.hasBegun = true;
 }
 
 /** Whether there is more of the answer with `event`: text, a thought, a piece of a tool call. */

@@ -350,7 +350,7 @@ export async function runSociety(task: SocietyTask, opts: SocietyRunOptions, emi
       enabled: true,
       survivalPressure: { enabled: true, ...(Number.isFinite(seats) ? { carryingCapacity: seats } : {}), selection: { atRiskBelow: 0.4, cullAtRisk: true } },
     },
-    // Chat-appropriate backstop: a stalled subtask fails in 60s, not the 180s global default.
+    // A model may think for minutes before it says anything, so a member has as long as an agent of the chat, not the 180s global default.
     termination: { perSubtaskMs: opts.perSubtaskMs ?? memberCopiesSubtaskMs(opts) ?? SOCIETY_SUBTASK_MS, ...societyNodeTermination(seats), ...societyNodeClock(opts) },
     // Nothing in the CLI resumes a society run, so each node keeps its work queue in memory: no file under
     // .omega/societies to write, lock or prune per subtask, and none left behind when a run fails.
@@ -805,7 +805,7 @@ function societyPlanFailureReason(root: NodeResult, rootFailure: string | undefi
 /** The member time limit, merged into the `SocietyRunOptions` declared above (declared here so the lines above do not move). */
 export interface SocietyRunOptions {
   /**
-   * How long one member may work before it fails, in milliseconds. Default 60 s, chat's backstop for a stalled member;
+   * How long one member may work before it fails, in milliseconds. Default 20 minutes, chat's backstop for a stalled member;
    * `omega society run` passes `--member-timeout`, else its `--max-seconds`, so a long run's members get its time.
    */
   readonly perSubtaskMs?: number;
@@ -839,7 +839,7 @@ function unfinishedOf(log: SocietyPlanLog, root: NodeResult): { readonly unfinis
 import { createSocietyPlanLog, societyPlanningFailure, type SocietyPlanLog, type SocietyUnfinishedPart } from "./unfinished-parts.js";
 
 /** How long one part of a chat's society may take, unless the caller or its members' copies say otherwise. */
-const SOCIETY_SUBTASK_MS = 60_000;
+const SOCIETY_SUBTASK_MS = 20 * 60_000;
 
 /** Tells the screen that a team is being put together, with what its way allows: an elastic team's members cannot ask each other. */
 export function teamForming(elastic: boolean, memberCopies = false): Extract<TeamWatchEvent, { readonly kind: "forming" }> {
