@@ -206,6 +206,19 @@ describe("helpers at the same time in the full-screen chat", () => {
     expect(provider.refused).toBeLessThan(60);
   }, 120_000);
 
+  it("ends all of them with one stop, those at work and those in line", async () => {
+    const provider = new Counting(() => files(60), 5);
+    const chat = await screen(provider);
+    chat.controller.submit(ASK);
+    await vi.waitFor(() => expect(provider.helpers).toBeGreaterThan(5), { timeout: 30_000 });
+    await chat.controller.interrupt();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const then = provider.helpers + provider.refused;
+    expect(then).toBeLessThan(60);
+    await new Promise((resolve) => setTimeout(resolve, 5_000));
+    expect(provider.helpers + provider.refused).toBe(then);
+  }, 120_000);
+
   it("keeps few at work once a limit was set in the open chat", async () => {
     const provider = new Counting(() => files(12));
     const chat = await screen(provider);

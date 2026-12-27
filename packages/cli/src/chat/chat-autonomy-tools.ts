@@ -312,7 +312,7 @@ export function createChatAutonomyTools(options: CreateChatAutonomyToolsOptions)
       ...(signal !== undefined ? { signal } : {}),
       ...(toolCallBudget !== undefined ? { toolCallBudget } : {}),
       ...(input.maxMembers !== undefined ? { maxMembers: input.maxMembers } : {}),
-      ...(input.maxConcurrent !== undefined ? { maxConcurrent: options.hasMoneyLimit?.() === true ? Math.min(input.maxConcurrent, AT_ONCE_UNDER_A_LIMIT) : input.maxConcurrent } : {}),
+      ...(input.maxConcurrent !== undefined ? { maxConcurrent: underALimit(input.maxConcurrent, options.hasMoneyLimit?.() === true) } : {}),
       ...(brain !== undefined ? { brain } : {}),
       ...(sessionId !== undefined ? { sessionId } : {}),
       ...(verifyNode !== undefined ? { verifyNode } : {}),
@@ -550,4 +550,4 @@ export interface CreateChatAutonomyToolsOptions {
   /** Whether this chat has a limit of money, read for each team: then few of its agents work at the same time. */
   readonly hasMoneyLimit?: () => boolean;
 }
-import { AT_ONCE_UNDER_A_LIMIT } from "../society/how-many-at-once.js";
+import { underALimit } from "../society/how-many-at-once.js";

@@ -1,5 +1,11 @@
 import { expect, it } from "vitest";
-import { atOnceSet, howManyAtOnce, MOST_AT_ONCE, usuallyAtOnce } from "./how-many-at-once.js";
+import {
+  atOnceSet,
+  howManyAtOnce,
+  MOST_AT_ONCE,
+  underALimit,
+  usuallyAtOnce,
+} from "./how-many-at-once.js";
 
 const SET = "OMEGA_SOCIETY_FAN_OUT_CONCURRENCY";
 
@@ -25,6 +31,9 @@ it("keeps few at work under a limit of money, whatever is asked for", () => {
   });
   expect(howManyAtOnce({ parts: 200, asked: 200, hasMoneyLimit: true }, {}).atOnce).toBe(4);
   expect(howManyAtOnce({ parts: 200, asked: 2, hasMoneyLimit: true }, {}).atOnce).toBe(2);
+  expect([underALimit(200, true), underALimit(2, true), underALimit(200, false)]).toEqual([
+    4, 2, 200,
+  ]);
 });
 
 it("asks a model on this computer for a few answers at a time, and for more when the person wants it", () => {
