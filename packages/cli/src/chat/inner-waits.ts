@@ -8,6 +8,7 @@ import {
   carryModelProviderDefaults,
   linkWrappedProviderForDetection,
   type ModelProvider,
+  type ModelRetryInfo,
   type ModelRetryOptions,
 } from "@omega/core";
 import { readWithin } from "./model-call-account.js";
@@ -15,9 +16,38 @@ import { readWithin } from "./model-call-account.js";
 type WaitCallbacks = Required<Pick<ModelRetryOptions, "onRetry" | "onRetryResume">>;
 const innerWaits = new AsyncLocalStorage<WaitCallbacks>();
 
+/** The refusal whose wait begins now: the retry layer tells it and waits in the same breath. */
+let told: ModelRetryInfo | undefined;
+type HoldsBack = (error: unknown) => Promise<void> | undefined;
+const holdsBack = new AsyncLocalStorage<HoldsBack>();
+
+/** Runs a step of a call whose next try, after a refusal inside the provider, goes out when `again` says so. */
+export const holdingBack = <T>(again: HoldsBack, step: () => T): T => holdsBack.run(again, step);
+
+/** The wait between two tries of a retry inside a provider: so long, or until {@link holdingBack} lets it go. */
+export function waitBetweenTries(ms: number): Promise<void> {
+  const refusal = told;
+  told = undefined;
+  const again = refusal === undefined ? undefined : holdsBack.getStore()?.(refusal.error);
+  if (again !== undefined) return again;
+  const signal = refusal?.request.signal;
+  return new Promise((resolve) => {
+    const timer = setTimeout(over, ms);
+    function over(): void {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", over);
+      resolve();
+    }
+    signal?.addEventListener("abort", over, { once: true });
+  });
+}
+
 /** For the retry inside: tells its waits to the chat or command whose call it is. */
 export const tellChatOfWaits: WaitCallbacks = {
-  onRetry: (info) => innerWaits.getStore()?.onRetry(info),
+  onRetry: (info) => {
+    told = info;
+    innerWaits.getStore()?.onRetry(info);
+  },
   onRetryResume: (info) => innerWaits.getStore()?.onRetryResume(info),
 };
 

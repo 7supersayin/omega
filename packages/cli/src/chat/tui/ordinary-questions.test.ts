@@ -127,6 +127,7 @@ it(`starts no agent for ${QUESTIONS.length} ordinary questions, also about agent
   }
   const own = asked.filter((one) => one.by === "omega-chat");
   expect(own).toHaveLength(QUESTIONS.length);
-  for (const one of own) expect(one.tools).not.toMatch(/delegate_to_society|run_task_tree|start_background_task/u);
+  for (const one of own)
+    expect(one.tools).not.toMatch(/delegate_to_society|run_task_tree|start_background_task/u);
   expect(asked.filter((one) => /society|elastic|planner|worker/u.test(one.by))).toEqual([]);
 }, 300_000);

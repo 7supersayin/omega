@@ -20,8 +20,11 @@ export const AGENTS_WRITE = false as boolean;
 
 /** What the agents of a team may do, for the model: in the description of the tool and in the facts about agents. */
 export const THEY_READ =
-  "They read files, search the folder and the web, compare and answer; they change no files and run no commands, so what " +
-  "has to be written you write yourself from their answers. ";
+  "They read files, search the folder and the web, compare and answer" +
+  (AGENTS_WRITE
+    ? ". A part that names `files` writes them: all at the same time, no file in two parts, and the person says yes once to " +
+      "all files at the end; then you connect the parts, run the tests and repair. "
+    : "; they change no files and run no commands, so what has to be written you write yourself from their answers. ");
 
 const isObject = (value: unknown): value is JsonObject =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -37,13 +40,16 @@ const PART_FIELDS: Readonly<Record<string, string>> = {
   role: "Leave it out: an agent that looks and reads (`explore`).",
   independent: "Leave it out.",
   scope: "Leave it out.",
-  dependsOn: "The ids of the parts whose answers this one needs. Without it the part begins at once.",
+  dependsOn:
+    "The ids of the parts whose answers this one needs. Without it the part begins at once.",
   successCriterion:
     'Leave it out, or the word "exactly" and the words in quotes that must stand in the answer.',
 };
 
 /** The schema of the call with parts that need nothing but their goal, and with the number of agents at the same time. */
-export function schemaOfParts(schema: ToolDefinition["inputSchema"]): ToolDefinition["inputSchema"] {
+export function schemaOfParts(
+  schema: ToolDefinition["inputSchema"],
+): ToolDefinition["inputSchema"] {
   const properties = ownField(schema, "properties");
   const children = isObject(properties) ? ownField(properties, "children") : undefined;
   const items = isObject(children) ? ownField(children, "items") : undefined;
@@ -80,7 +86,7 @@ export function schemaOfParts(schema: ToolDefinition["inputSchema"]): ToolDefini
         type: "integer",
         minimum: 1,
         description:
-          "How many agents work at the same time. The number the person named (200 for \"use 200 agents\"); without one leave it out.",
+          'How many agents work at the same time. The number the person named (200 for "use 200 agents"); without one leave it out.',
       },
     },
   };

@@ -9,25 +9,37 @@ it("gives every named part its place, 32 of many, and as many as were asked for"
   expect(howManyAtOnce({ parts: 200, asked: 200 }, {})).toEqual({ atOnce: 200, why: "all" });
   expect(howManyAtOnce({ parts: 500, asked: 200 }, {})).toEqual({ atOnce: 200, why: "asked" });
   expect(howManyAtOnce({ parts: 50, asked: 3 }, {})).toEqual({ atOnce: 3, why: "asked" });
-  expect(howManyAtOnce({ parts: 9_000, asked: 9_000 }, {})).toEqual({ atOnce: MOST_AT_ONCE, why: "asked" });
+  expect(howManyAtOnce({ parts: 9_000, asked: 9_000 }, {})).toEqual({
+    atOnce: MOST_AT_ONCE,
+    why: "asked",
+  });
   expect(howManyAtOnce({}, {})).toEqual({ atOnce: 32, why: "usual" });
   for (const no of [Number.NaN, Number.POSITIVE_INFINITY, undefined])
     expect(howManyAtOnce({ parts: 200, asked: no }, {}).atOnce).toBe(32);
 });
 
 it("keeps few at work under a limit of money, whatever is asked for", () => {
-  expect(howManyAtOnce({ parts: 200, hasMoneyLimit: true }, {})).toEqual({ atOnce: 4, why: "money" });
+  expect(howManyAtOnce({ parts: 200, hasMoneyLimit: true }, {})).toEqual({
+    atOnce: 4,
+    why: "money",
+  });
   expect(howManyAtOnce({ parts: 200, asked: 200, hasMoneyLimit: true }, {}).atOnce).toBe(4);
   expect(howManyAtOnce({ parts: 200, asked: 2, hasMoneyLimit: true }, {}).atOnce).toBe(2);
 });
 
 it("asks a model on this computer for a few answers at a time, and for more when the person wants it", () => {
-  expect(howManyAtOnce({ parts: 200, isOnThisComputer: true }, {})).toEqual({ atOnce: 4, why: "computer" });
+  expect(howManyAtOnce({ parts: 200, isOnThisComputer: true }, {})).toEqual({
+    atOnce: 4,
+    why: "computer",
+  });
   expect(howManyAtOnce({ parts: 200, asked: 20, isOnThisComputer: true }, {}).atOnce).toBe(20);
 });
 
 it("holds to a width that was set before the chat, and refuses one that is none", () => {
-  expect(howManyAtOnce({ parts: 200, asked: 200 }, { [SET]: "2" })).toEqual({ atOnce: 2, why: "set" });
+  expect(howManyAtOnce({ parts: 200, asked: 200 }, { [SET]: "2" })).toEqual({
+    atOnce: 2,
+    why: "set",
+  });
   expect(howManyAtOnce({ parts: 200, hasMoneyLimit: true }, { [SET]: "200" }).atOnce).toBe(200);
   for (const no of ["0", "-1", "1.5", "wide"])
     expect(() => atOnceSet({ [SET]: no }), no).toThrow(/must be an integer between 1 and 1000/u);

@@ -3,7 +3,10 @@
  * that Omega names itself, and the team of a step of a plan. The number of agents has no limit here; those beyond the
  * width begin as places get free, and `provider-pace.ts` slows all of them down when the provider asks for it.
  */
-import { OMEGA_FAN_OUT_DEFAULT_CONCURRENCY, OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV } from "@omega/core";
+import {
+  OMEGA_FAN_OUT_DEFAULT_CONCURRENCY,
+  OMEGA_SOCIETY_FAN_OUT_CONCURRENCY_ENV,
+} from "@omega/core";
 
 /** Without a wish of the person. */
 export const USUAL_AT_ONCE = 32;

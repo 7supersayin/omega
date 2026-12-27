@@ -51,12 +51,15 @@ it("fills in what a short part leaves out, and leaves a whole part as it is", ()
     },
   ]);
   expect(askedAtOnce({ atOnce: 200 })).toBe(200);
-  for (const no of [undefined, 0, "200", Number.NaN]) expect(askedAtOnce({ atOnce: no })).toBeUndefined();
+  for (const no of [undefined, 0, "200", Number.NaN])
+    expect(askedAtOnce({ atOnce: no })).toBeUndefined();
 });
 
 it("takes a goal in words into the part instead of sending the whole plan back", () => {
   const [part] = childrenOf(
-    withWholeParts({ children: [{ goal: "Look at the cars", successCriterion: "a thorough look" }] }),
+    withWholeParts({
+      children: [{ goal: "Look at the cars", successCriterion: "a thorough look" }],
+    }),
   );
   expect(part).toMatchObject({
     goal: "Look at the cars\nIt is done when: a thorough look",
@@ -91,7 +94,9 @@ it("makes a writer of a part that names its files, and starts none while agents 
   });
   const provider = functionModel({ id: "fixture", respond: () => "Done." });
   const tool = createCooperativeDelegateSocietyTool({ provider });
-  expect(await tool.execute!({ children } as unknown as JsonObject, {} as ToolExecutionContext)).toEqual({
+  expect(
+    await tool.execute!({ children } as unknown as JsonObject, {} as ToolExecutionContext),
+  ).toEqual({
     ok: false,
     error: expect.stringMatching(/^Nothing was started\. 1 of the 2 parts name files to write/u),
   });
@@ -119,10 +124,17 @@ it("runs 200 parts that say nothing but their goal, tells each what it is for, a
   const wiring = createDelegateSocietyWiring();
   wiring.attachMemberBinding({
     runtime: {
-      run: async (_agent, input) => ({
-        content: String((await provider.generate({ messages: [{ role: "user", content: input.input }] } as never)).content),
-        toolResults: [],
-      }) as never,
+      run: async (_agent, input) =>
+        ({
+          content: String(
+            (
+              await provider.generate({
+                messages: [{ role: "user", content: input.input }],
+              } as never)
+            ).content,
+          ),
+          toolResults: [],
+        }) as never,
     },
     baseAgent: { id: "omega-chat", name: "Omega", instructions: "", model: "fixture" } as never,
     tools: [],
@@ -154,7 +166,11 @@ it("keeps in a long list what did not go well", () => {
     subtaskId: `p${i}`,
     status: i === 60 ? "failed" : "succeeded",
   }));
-  const long = { ok: true, completedMemberResults: members, admission: { admittedChildCount: 100, admittedChildIds: members.map((one) => one.subtaskId) } };
+  const long = {
+    ok: true,
+    completedMemberResults: members,
+    admission: { admittedChildCount: 100, admittedChildIds: members.map((one) => one.subtaskId) },
+  };
   expect(withoutGoodLists(long)).toEqual({
     ok: true,
     completedMemberResults: [{ subtaskId: "p60", status: "failed" }],
@@ -166,7 +182,9 @@ it("keeps in a long list what did not go well", () => {
 
 it("names only parts that have answered, and says what they are for only when the call does", () => {
   const input = withWholeParts({ children: [{ goal: "Look at A" }, { goal: "Look at B" }] });
-  expect(answersByPart(input, new Map([["part-2", "B is well."]]))).toBe("[Part 2: Look at B]\nB is well.");
+  expect(answersByPart(input, new Map([["part-2", "B is well."]]))).toBe(
+    "[Part 2: Look at B]\nB is well.",
+  );
   expect(answersByPart(input, new Map())).toBeUndefined();
   expect(answersByPart({ task: "x" }, new Map([["a", "b"]]))).toBeUndefined();
   expect(whatItIsFor({ children: [{ goal: "Look at A" }, { goal: "Look at B" }] })).toBeUndefined();

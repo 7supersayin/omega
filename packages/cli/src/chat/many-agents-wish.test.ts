@@ -1,6 +1,11 @@
 import { expect, it } from "vitest";
 import type { Message } from "@omega/core";
-import { asksAPlanForMany, insteadOfAPlan, wantsManyAgents, willBeHandedBack } from "./many-agents-wish.js";
+import {
+  asksAPlanForMany,
+  insteadOfAPlan,
+  wantsManyAgents,
+  willBeHandedBack,
+} from "./many-agents-wish.js";
 
 const MANY = [
   "use 200s of aghent to create fast",
@@ -42,7 +47,10 @@ it("lets the gate pass a call only when the tool then hands it back", () => {
   expect(willBeHandedBack("call-1", { task: "Build it" })).toBe(false);
   expect(willBeHandedBack("call-1", call)).toBe(true);
   // Nobody was asked about it, so it starts nothing, also when one was handed back before in this message.
-  const before = { role: "tool", content: "Nothing was started. A plan has 2 to 8 steps" } as Message;
+  const before = {
+    role: "tool",
+    content: "Nothing was started. A plan has 2 to 8 steps",
+  } as Message;
   const messages = [{ role: "user", content: "go" } as Message, before];
   expect(insteadOfAPlan(call, { toolCallId: "call-1", messages })).toMatch(/^Nothing was started/u);
   // The same words once more: the person is asked, and the plan runs.

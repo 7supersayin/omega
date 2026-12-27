@@ -178,7 +178,9 @@ describe("helpers at the same time in the full-screen chat", () => {
     expect(provider.most).toBe(11);
     provider.most = 0;
     chat.controller.raiseLimit!(50);
-    await vi.waitFor(() => expect(chat.said.join("\n")).toContain("up to $50.00"), { timeout: 20_000 });
+    await vi.waitFor(() => expect(chat.said.join("\n")).toContain("up to $50.00"), {
+      timeout: 20_000,
+    });
     await chat.say(`${ASK}, once more`);
     expect(provider.helpers).toBe(24);
     expect(provider.most).toBe(4);

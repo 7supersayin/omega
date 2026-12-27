@@ -18,6 +18,8 @@ import {
   type ModelRetryOptions,
   type ModelStreamEvent,
 } from "@omega/core";
+import { holdingBack } from "../chat/inner-waits.js";
+import { readWithin } from "../chat/model-call-account.js";
 import { isPlanUsedUp } from "../chat/retry-policy.js";
 import { isSpentAccount } from "../providers/quota-failover.js";
 import { MOST_AT_ONCE, USUAL_AT_ONCE } from "./how-many-at-once.js";
@@ -63,7 +65,9 @@ export interface ProviderPace {
 export function asksForLess(error: unknown): boolean {
   const status = modelErrorHttpStatus(error);
   if (status === 429) return !isPlanUsedUp(error) && !isSpentAccount(error);
-  return status === 529 || (status === 503 && /overload|capacity|busy|too many/iu.test(String(error)));
+  return (
+    status === 529 || (status === 503 && /overload|capacity|busy|too many/iu.test(String(error)))
+  );
 }
 
 /** The wait that the provider named. */
@@ -163,7 +167,7 @@ export function createProviderPace(now: () => number = Date.now): ProviderPace {
     const answers = (): void => {
       if (isAnswered || isOver) return;
       isAnswered = true;
-      takesCalls();
+      isTaken(began, mine);
       move();
     };
     const over = (error?: unknown): void => {
@@ -174,9 +178,15 @@ export function createProviderPace(now: () => number = Date.now): ProviderPace {
         const place = sent.lastIndexOf(began);
         if (place >= 0) sent.splice(place, 1);
         // An overload is no count: 529 says nothing about a minute.
-        refused(began, askedMs(error), modelErrorHttpStatus(error) === 429 ? mine : undefined, goesAhead);
-      } else if (error === undefined) wasAnswered(began, mine);
-      else if (goesAhead && ahead === "asks") ahead = "next"; // it was ended or broke off, and says nothing about the rate
+        refused(
+          began,
+          askedMs(error),
+          modelErrorHttpStatus(error) === 429 ? mine : undefined,
+          goesAhead,
+        );
+      } else if (error === undefined) {
+        if (!isAnswered) isTaken(began, mine);
+      } else if (goesAhead && ahead === "asks") ahead = "next"; // it was ended or broke off, and says nothing about the rate
       asking -= 1;
       overAt = now();
       move();
@@ -228,11 +238,17 @@ export function createProviderPace(now: () => number = Date.now): ProviderPace {
     line.clear();
     for (const tell of waited) tell(lastError);
   };
-  const wasAnswered = (began: number, among: number): void => {
+  /** The provider answers a call, or begins to: long answers need not end before more can ask. */
+  const isTaken = (began: number, among: number): void => {
     takesCalls();
-    if (among >= taken.atOnce || now() - taken.at >= MINUTE_MS) taken = { atOnce: among, at: now() };
+    if (among >= taken.atOnce || now() - taken.at >= MINUTE_MS)
+      taken = { atOnce: among, at: now() };
     if (began <= refusedAt) return;
-    if (inAMinute !== undefined && lastMinute().length >= inAMinute && now() - raisedAt >= MINUTE_MS) {
+    if (
+      inAMinute !== undefined &&
+      lastMinute().length >= inAMinute &&
+      now() - raisedAt >= MINUTE_MS
+    ) {
       // A whole minute was full and nobody was refused.
       inAMinute += more;
       tried = more;
@@ -330,33 +346,54 @@ export function withProviderPace(
       if (told) tell.onRetryResume?.({ attempt: 1, request });
     }
   };
+  /**
+   * Most providers of a chat send a refused request again themselves, and nothing above them hears of it. Such a try gives
+   * its place back like any other, and goes out again when its turn has come.
+   */
+  const trying = async (request: ModelRequest) => {
+    let place = await placeFor(request);
+    const again = (error: unknown): Promise<void> | undefined => {
+      if (!asksForLess(error)) return undefined;
+      place.over(error);
+      return inLineFor(request).then((next) => {
+        place = next;
+      });
+    };
+    return {
+      step: <T>(step: () => T): T => holdingBack(again, step),
+      answers: () => place.answers(),
+      over: (error?: unknown) => place.over(error),
+    };
+  };
   const { generate, stream } = provider;
   provider.generate = async (request) => {
     if (!counts()) return await generate.call(provider, request);
-    const place = await placeFor(request);
+    const call = await trying(request);
     try {
-      const answer = await generate.call(provider, request);
-      place.over();
+      const answer = await call.step(() => generate.call(provider, request));
+      call.over();
       return answer;
     } catch (error) {
-      place.over(error ?? new Error("The call failed."));
+      call.over(error ?? new Error("The call failed."));
       throw error;
     }
   };
   if (stream === undefined) return provider;
   const inLine = async function* (request: ModelRequest): AsyncIterable<ModelStreamEvent> {
-    const place = await placeFor(request);
+    const call = await trying(request);
     try {
-      for await (const event of stream.call(provider, request)) {
-        if (event.kind !== "model.stream.completed") place.answers();
+      for await (const event of readWithin(call.step, () => stream.call(provider, request))) {
+        // Whoever has the whole answer reads no further.
+        if (event.kind === "model.stream.completed") call.over();
+        else if (event.kind !== "model.stream.retracted") call.answers();
         yield event;
       }
-      place.over();
+      call.over();
     } catch (error) {
-      place.over(error ?? new Error("The call failed."));
+      call.over(error ?? new Error("The call failed."));
       throw error;
     } finally {
-      place.over(new Error("Nobody read on.")); // counts only when nothing above did
+      call.over(new Error("Nobody read on.")); // counts only when nothing above did
     }
   };
   provider.stream = (request) => (counts() ? inLine(request) : stream.call(provider, request));

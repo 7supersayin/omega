@@ -16,15 +16,25 @@ const OTHER_AGENTS = String.raw`(?:agent(?:en|es|i|ów)|helfern?|агент\p{L}
 const MANY = String.raw`(?:(?:as\s+many|dozens?|hundreds?|thousands?|lots|tons|loads|countless|unlimited|(?:twen|thir|for|fif|six|seven|eigh|nine)ty)\b|(?:\d[\d.,]*)s?\b)`;
 /** Between the number and the agents: "200 parallel agents", "hundreds of independent agents". */
 const FEW_WORDS = String.raw`(?:\s+(?:of|more|parallel|independent|separate|different|small|ai|your|these|those|own)){0,3}`;
-const COUNTED = new RegExp(String.raw`(?<![\p{L}\d])(${MANY})${FEW_WORDS}\s+${AGENTS}(?![\p{L}\d])`, "giu");
-const COUNTED_ELSEWHERE = new RegExp(String.raw`(\d[\d.,]*)\s*(?:\p{L}+\s+|[个個]\s*)?${OTHER_AGENTS}|${OTHER_AGENTS}(?:を|를)?\s*(\d[\d.,]*)`, "giu");
+const COUNTED = new RegExp(
+  String.raw`(?<![\p{L}\d])(${MANY})${FEW_WORDS}\s+${AGENTS}(?![\p{L}\d])`,
+  "giu",
+);
+const COUNTED_ELSEWHERE = new RegExp(
+  String.raw`(\d[\d.,]*)\s*(?:\p{L}+\s+|[个個]\s*)?${OTHER_AGENTS}|${OTHER_AGENTS}(?:を|를)?\s*(\d[\d.,]*)`,
+  "giu",
+);
 /** A swarm is many by itself. */
-const SWARM = /\b(?:use|launch|start|spawn|spin\s+up|send|with|as|via|in)\s+(?:an?\s+|the\s+|your\s+|as\s+(?:many|big|large)\s+(?:an?\s+)?)?(?:\w+\s+)?swar[mn]s?\b|\bswarm\s+(?:this|it|on)\b/iu;
+const SWARM =
+  /\b(?:use|launch|start|spawn|spin\s+up|send|with|as|via|in)\s+(?:an?\s+|the\s+|your\s+|as\s+(?:many|big|large)\s+(?:an?\s+)?)?(?:\w+\s+)?swar[mn]s?\b|\bswarm\s+(?:this|it|on)\b/iu;
 /** Then it is a plan that is wanted. */
-const PLAN = /\btask[- ]?trees?\b|\brun_task_tree\b|\bplan\b|\bstep\s+by\s+step\b|\bone\s+after\s+the\s+other\b/iu;
+const PLAN =
+  /\btask[- ]?trees?\b|\brun_task_tree\b|\bplan\b|\bstep\s+by\s+step\b|\bone\s+after\s+the\s+other\b/iu;
 
 const isMany = (number: string): boolean => {
-  const digits = /^\d/u.test(number) ? Number(number.replace(/[.,](?=\d{3})/gu, "").replace(/[^\d.].*$/u, "")) : undefined;
+  const digits = /^\d/u.test(number)
+    ? Number(number.replace(/[.,](?=\d{3})/gu, "").replace(/[^\d.].*$/u, ""))
+    : undefined;
   return digits === undefined || digits > STEPS_OF_A_PLAN;
 };
 
