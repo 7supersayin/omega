@@ -1624,24 +1624,31 @@ function helperReader(
           row: [{ text: UNMARKED }, saidIn(screen.view), { text: line }],
         });
   });
-  // Under the list the last lines of the chosen step.
+  // Under the list the last lines of the chosen step; keep the preview band fixed in height so the list never jumps.
+  const tailLimit =
+    height < 14 || !life.some(({ step }) => step !== undefined)
+      ? 0
+      : Math.max(3, Math.floor(height / 4));
   const open = chosen === undefined ? undefined : life[chosen]?.step;
   const tail =
-    open?.output === undefined
+    open?.output === undefined || tailLimit === 0
       ? []
       : wrap(stepOutput(open.output).trimEnd(), width - 2)
           .filter((line) => line !== "")
-          .slice(-Math.max(3, Math.floor(height / 4)));
+          .slice(-tailLimit);
   const below: Row[] =
-    open === undefined || tail.length === 0 || height < 14
+    tailLimit === 0
       ? []
-      : [
-          [{ text: lineAcross(width), tone: "line" }],
-          softRow(
-            `of the chosen step, ${fit(`${open.words.did} ${open.words.subject}`, width - 40)}, its last lines:`,
-          ),
-          ...tail.map((line): Row => [saidIn(screen.view), { text: line }]),
-        ];
+      : open !== undefined && tail.length > 0
+        ? [
+            [{ text: lineAcross(width), tone: "line" }],
+            softRow(
+              `of the chosen step, ${fit(`${open.words.did} ${open.words.subject}`, width - 40)}, its last lines:`,
+            ),
+            ...tail.map((line): Row => [saidIn(screen.view), { text: line }]),
+            ...Array.from({ length: Math.max(0, tailLimit - tail.length) }, (): Row => []),
+          ]
+        : Array.from({ length: tailLimit + 2 }, (): Row => []);
   const room = Math.max(1, height - 3 - head.length - acts.length - below.length);
   const last = rows.reduce(
     (found, { index }, place) => (index === chosen ? place : found),
@@ -2161,16 +2168,27 @@ function helperPage(
     : [];
   const chosen = isPeek || at === undefined ? undefined : Math.min(at, life.length - 1);
   const lines = lifeLines(screen, helper, life, columns, chosen);
+  // Keep preview band height constant whenever the helper has steps so moving the mark or ticking never shifts the list.
+  const tailLimit =
+    isPeek || height < 14 || !life.some(({ step }) => step !== undefined)
+      ? 0
+      : Math.max(3, Math.floor(height / 4));
   const open = chosen === undefined ? undefined : life[chosen]?.step;
   const tail =
-    open?.output === undefined || height < 14
+    open?.output === undefined || tailLimit === 0
       ? []
       : wrap(stepOutput(open.output).trimEnd(), width)
           .filter((line) => line !== "")
-          .slice(-Math.max(3, Math.floor(height / 4)));
-  const below: readonly Laid[] = tail.map((text, index) => ({
-    row: lay([{ at: 0, text: index === 0 ? "It gave" : "", tone: "soft" }, { at: OPEN_KIND, text, tone: "soft" }], room),
-  }));
+          .slice(-tailLimit);
+  const below: readonly Laid[] =
+    tailLimit === 0
+      ? []
+      : [
+          ...tail.map((text, index) => ({
+            row: lay([{ at: 0, text: index === 0 ? "It gave" : "", tone: "soft" }, { at: OPEN_KIND, text, tone: "soft" }], room),
+          })),
+          ...Array.from({ length: Math.max(0, tailLimit - tail.length) }, () => AIR),
+        ];
   const head: Laid = { row: helperRow(board, helper, now, columns, { isOpened: helper.end !== undefined }), look: { kind: "head" } };
   const fixed = 1 + air.length + facts.length + silence.length + below.length + (acts.length === 0 ? 0 : acts.length + 1);
   const space = Math.max(1, height - fixed);
@@ -2197,7 +2215,7 @@ function helperPage(
 }
 
 /** What a step gave, as the chat shows it: never the envelope that a tool puts round it. */
-function stepOutput(output: string): string {
+export function stepOutput(output: string): string {
   return plainOutput(toolCardBody(output).text);
 }
 

@@ -3050,18 +3050,77 @@ describe("the row in the chat", () => {
       timestamp: new Date(START + 2_500).toISOString(),
       kind: "agent.task.progress",
       nodeId: "root",
-      metadata: { memberId: "m1", subtaskId: "p1", text: "{"partial":true}" },
+      metadata: { memberId: "m1", subtaskId: "p1", text: '{"partial":true}' },
     });
     expect(helper!.activity?.text).toBe("Checking collision bounds for vehicles");
     // Starting a real step clears live progress activity.
     made.to.onTeamWatch({
       kind: "step",
       at: START + 3_000,
-      of: { runId: "prog-1", memberId: "m1", partId: "p1" },
+      of: { runId: "prog-1", memberId: "m1", partId: "p1", task: "Build physics module" },
       id: "s1",
       words: { doing: "reading", did: "read", subject: "game.js" },
     });
     expect(helper!.activity).toBeUndefined();
+  });
+
+  it("keeps the step list row positions still when moving between steps with and without output", () => {
+    const made = team(START);
+    made.to.onSocietyBoardEvent({
+      protocol: "omega-society-tree-event/v0",
+      runId: "jump-1",
+      sequence: 1,
+      timestamp: new Date(START + 1_000).toISOString(),
+      kind: "agent.task.delegated",
+      nodeId: "root",
+      metadata: { memberId: "m1", subtaskId: "p1", objective: "Inspect module" },
+    });
+    const of = { runId: "jump-1", memberId: "m1", partId: "p1", task: "Inspect module" } as const;
+    made.to.onTeamWatch({
+      kind: "step",
+      at: START + 2_000,
+      of,
+      id: "s1",
+      words: { doing: "reading", did: "read", subject: "src/a.ts" },
+    });
+    made.to.onTeamWatch({
+      kind: "step-end",
+      at: START + 2_500,
+      of,
+      id: "s1",
+      words: { doing: "reading", did: "read", subject: "src/a.ts" },
+      ok: true,
+      output: "alpha\nbeta\ngamma\ndelta",
+    });
+    made.to.onTeamWatch({
+      kind: "step",
+      at: START + 3_000,
+      of,
+      id: "s2",
+      words: { doing: "writing", did: "wrote", subject: "src/b.ts" },
+    });
+    const [helper] = [...made.board().current()];
+    const onStep = (at: number) =>
+      linesOf({
+        board: made.board(),
+        now: START + 4_000,
+        columns: 120,
+        rows: 34,
+        controls: true,
+        others: 0,
+        view: { ...FIRST_VIEW, chosen: helper!.id, reader: { kind: "helper", id: helper!.id, at } },
+      });
+    const onWithOutput = onStep(0);
+    const onWithoutOutput = onStep(1);
+    expect(onWithOutput.findIndex((line) => line.includes("src/a.ts"))).toBe(
+      onWithoutOutput.findIndex((line) => line.includes("src/a.ts")),
+    );
+    expect(onWithOutput.findIndex((line) => line.includes("src/b.ts"))).toBe(
+      onWithoutOutput.findIndex((line) => line.includes("src/b.ts")),
+    );
+    expect(onWithOutput.findIndex((line) => line.includes("Write to it"))).toBe(
+      onWithoutOutput.findIndex((line) => line.includes("Write to it")),
+    );
   });
 
   it("names the one helper there is, says when the team is being put together, and has only numbers for many", () => {
