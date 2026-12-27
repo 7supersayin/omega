@@ -8,7 +8,7 @@
       "packages/cli/src/chat/session-lifecycle-surface.ts:260-264": [{ "text": "? buildWorkflowCockpitSummary(workflowReceipt)", "sha": "79e51db3f092" }],
       "packages/cli/src/chat/session-store-v2.ts:1-15": [{ "text": "/**", "sha": "2c8924f9c1f6" }],
       "packages/cli/src/chat/session-store-v2.ts:11-14": [{ "text": "* Fix-pass durability conventions: atomic 0600 tmp+rename writes; corrupt files quarantined to", "sha": "b39a2349075f" }],
-      "packages/cli/src/chat/session-store-v2.ts:837-859": [{ "text": "private async writeJsonAtomic(filePath: string, value: unknown, space = 2): Promise<string> {", "sha": "e585392c285c" }],
+      "packages/cli/src/chat/session-store-v2.ts:843-868": [{ "text": "private async writeRecordFile(filePath: string, record: DurableRunRecord): Promise<KeptRecord & { readonly revision?: string }> {", "sha": "7a6f5872600d" }],
       "packages/cli/src/chat/slash-command-composition.ts:1963-2230": [{ "text": "compact: async (requestedArgs, ctx) => {", "sha": "d5d17dc1dc99" }],
       "packages/cli/src/chat/tui/App.tsx:1146-1163": [{ "text": "/**", "sha": "b18ae83e8a7c" }],
       "packages/cli/src/chat/tui/App.tsx:1180-1185": [{ "text": "const clearComposerDraft = (): void => {", "sha": "a141261e7e76" }],

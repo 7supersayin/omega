@@ -221,6 +221,45 @@ function rememberingRedactor(memo: RedactionMemo, values: readonly string[]): (t
 }
 
 /**
+ * {@link stringifyRedacted} for one document that is spelled out part by part. The parts are the whole only as long as no string and
+ * no name holds a private key (`holdsPrivateKey`): pieces of its body are looked for in the whole text, so that is given to
+ * {@link stringifyRedacted} then.
+ */
+export function maskingByParts(
+  values: readonly string[],
+  memo: RedactionMemo,
+): {
+  readonly text: (value: unknown, space?: number) => string | undefined;
+  readonly name: (name: string) => string;
+  readonly holdsPrivateKey: () => boolean;
+} {
+  assertHeldSecretAdmission();
+  const redact = rememberingRedactor(memo, values);
+  let holdsKey = false;
+  const look = (text: string): void => {
+    holdsKey ||= text.includes(PRIVATE_KEY_MARK);
+  };
+  return {
+    text: (value, space) =>
+      JSON.stringify(
+        value,
+        (key, item: unknown) => {
+          look(key);
+          if (typeof item !== "string") return item;
+          look(item);
+          return redact(item);
+        },
+        space,
+      ) as string | undefined,
+    name(name) {
+      look(name);
+      return JSON.stringify(name);
+    },
+    holdsPrivateKey: () => holdsKey,
+  };
+}
+
+/**
  * {@link stringifyRedacted} keeps its per-string pass, then
  * sweeps the final JSON once for every window of any private-key body that appeared in ANY original string or member
  * name, so a key's body echoed in another field, an array item or a member name of a session record, chat memory or brain
@@ -280,6 +319,7 @@ function holdsAnyWindow(text: string, windows: ReadonlySet<string>): boolean {
 
 /** A PEM private-key block's BEGIN and END lines (the grammar of core's block rule). */
 const PRIVATE_KEY_BEGIN = /-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----/g;
+const PRIVATE_KEY_MARK = "PRIVATE KEY-----";
 const PRIVATE_KEY_END = /-----END (?:[A-Z ]+ )?PRIVATE KEY-----/g;
 /** A run of this many characters of a key body is masked wherever it appears (core's KEY_BODY_WINDOW). */
 const KEY_BODY_WINDOW = 8;
@@ -294,7 +334,7 @@ const KEY_BODY_MAX_CHARS = 16_384;
  */
 function privateKeyBodyRanges(text: string): Array<readonly [number, number]> {
   const ranges: Array<readonly [number, number]> = [];
-  if (!text.includes("PRIVATE KEY-----")) return ranges;
+  if (!text.includes(PRIVATE_KEY_MARK)) return ranges;
   const begins: Array<readonly [number, number]> = [];
   PRIVATE_KEY_BEGIN.lastIndex = 0;
   for (let begin = regExpExec(PRIVATE_KEY_BEGIN, text); begin !== null; begin = regExpExec(PRIVATE_KEY_BEGIN, text)) {

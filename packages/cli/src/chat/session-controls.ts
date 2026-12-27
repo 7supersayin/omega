@@ -35,7 +35,7 @@ import { chatStyle, sectionRule } from "./theme.js";
 import { noteDeletedElsewhere, noteOlderWindow, noteTurnsFromAnotherWindow } from "./shared-session.js";
 import { isChatPlanContextMessage } from "./plan-file.js";
 import { isSteerIntoRunningTurn } from "./steer-delivery.js";
-import { mergeTranscript, withRowsWrittenOver, type TranscriptSync } from "./transcript-merge.js";
+import { mergeTranscript, withRowsWrittenOver, type TranscriptSync } from "./transcript-merge.js"; import { rowTexts } from "./kept-record.js";
 import { chatSessionFirstMessage, chatSessionLastMessage, chatSessionWasCutOff } from "./session-first-message.js";
 import { liveChatSessionRef, resolveLiveChatSessionRecordId } from "./session-switch.js";
 import { noteChatFields, noteChatNotMade, noteChatNotSaved, noteChatRead, noteChatSaved, refuseGonePlace, savedUnder, saveAsNewRecord } from "./session-saves.js";
@@ -2483,7 +2483,7 @@ export async function goOnFromSavedChat(store: DurableRunStore, startRecordId: s
     if (chatAtWorkElsewhere(sessionId, env) !== undefined || deletedAtOf(record) !== saves.deletedAt || rowsPutBack(record, saves) !== undefined) return false;
     const here = open.history.filter((message) => message !== asked);
     const read = restoreTranscript(record), next = withKeptSteps(store, record, read);
-    const disk = savedRows(record).map((row) => JSON.stringify(row));
+    const disk = rowTexts(savedRows(record));
     const isTheirs = here.some((message) => isFromFiles(message) || isLeftThere(message));
     // A window that was killed left its last steps in files only.
     const isFurther = isTheirs && stepsFromFiles(next) > stepsFromFiles(here);
@@ -2515,7 +2515,7 @@ const opensOwnTurn = (message: Message): boolean =>
 
 /** What this window knows of the record from here on: its own messages, and where each of them is saved. */
 function remember(saves: TranscriptSaves, record: DurableRunRecord, own: readonly OwnRow[], at: readonly (number | undefined)[], asked?: boolean): void {
-  saves.sync = { mine: own.map(({ text }) => text), at, disk: savedRows(record).map((row) => JSON.stringify(row)), ...(asked !== undefined ? { asked } : {}) };
+  saves.sync = { mine: own.map(({ text }) => text), at, disk: rowTexts(savedRows(record)), ...(asked !== undefined ? { asked } : {}) };
   saves.messages = own.map(({ message }) => message);
   saves.syncedAt = record.updatedAt; saves.made = recordAsMade(record);
   saves.deletedAt = deletedAtOf(record);
@@ -2637,7 +2637,7 @@ async function storeTranscript(
       rows = [...savedRows(current)];
     } else if (sync !== undefined) {
       let disk = savedRows(current);
-      let diskRows = disk.map((row) => JSON.stringify(row));
+      let diskRows = rowTexts(disk);
       const whole = rowsPutBack(current, saves);
       if (whole !== undefined) {
         wasWrittenOver = whole.length > diskRows.length;
@@ -2683,7 +2683,7 @@ async function storeTranscript(
 function rowsPutBack(record: DurableRunRecord, saves: TranscriptSaves): string[] | undefined {
   const older = olderVersionSavedAt(record);
   if (saves.sync === undefined || saves.syncedAt === undefined || older === undefined || older <= saves.syncedAt) return undefined;
-  const disk = savedRows(record).map((row) => JSON.stringify(row));
+  const disk = rowTexts(savedRows(record));
   // `/delete` leaves its time in the record. One this window knows has nothing to do with the rows it holds now.
   const deletedAt = deletedAtOf(record);
   const rows = withRowsWrittenOver(saves.sync.disk, disk, {
