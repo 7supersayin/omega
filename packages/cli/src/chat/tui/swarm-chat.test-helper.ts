@@ -50,7 +50,7 @@ export interface Reply {
   readonly gate?: string;
 }
 
-const textOf = ({ messages }: ModelRequest): string =>
+export const textOf = ({ messages }: ModelRequest): string =>
   messages
     .map(({ content }) => (typeof content === "string" ? content : JSON.stringify(content)))
     .join("\n");
@@ -67,7 +67,7 @@ class ScriptedModel implements ModelProvider {
 
   constructor(
     private readonly replies: Reply[],
-    private readonly member: (request: ModelRequest, goal: string) => ModelResponse | undefined,
+    private readonly member: (request: ModelRequest, goal: string) => MemberReply | undefined,
   ) {}
 
   release(names: readonly string[]): void {
@@ -103,7 +103,11 @@ class ScriptedModel implements ModelProvider {
       this.agents.push(request);
       const goal = /Assigned society subtask:\n([^\n]+)/u.exec(textOf(request))?.[1] ?? "?";
       const made = this.member(request, goal);
-      if (made !== undefined) return made;
+      if (made !== undefined) {
+        const { after, ...response } = made;
+        if (after !== undefined) await this.gate(after, request.signal);
+        return response;
+      }
       await this.gate(goal, request.signal);
       return { content: `${goal}: read src/a.js, nothing is wrong there.` };
     }
@@ -131,6 +135,9 @@ class ScriptedModel implements ModelProvider {
   }
 }
 
+/** What an agent answers, once the gate `after` is open. */
+export type MemberReply = ModelResponse & { readonly after?: string };
+
 export interface SwarmChat {
   readonly controller: ChatTuiController;
   readonly model: ScriptedModel;
@@ -157,7 +164,7 @@ export async function openSwarmChat(options: {
   readonly args?: readonly string[];
   readonly env?: Readonly<Record<string, string>>;
   /** What an agent answers; undefined: it waits at the gate of its part and then reports. */
-  readonly member?: (request: ModelRequest, goal: string) => ModelResponse | undefined;
+  readonly member?: (request: ModelRequest, goal: string) => MemberReply | undefined;
   readonly files?: Readonly<Record<string, string>>;
   /** What happens to a card; undefined: it stays open, but the one about beginning is answered with yes. */
   readonly onCard?: (card: TuiApprovalRequest) => "once" | "session" | "deny" | undefined;

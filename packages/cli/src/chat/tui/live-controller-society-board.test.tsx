@@ -215,7 +215,7 @@ describe("the team board holds every helper, on every route", () => {
       mode: "direct",
       prompt: `Call delegate_to_society for this: ${COMPARE}`,
       call: { name: "delegate_to_society", arguments: { task: COMPARE } },
-      controlled: false,
+      controlled: true,
     },
     {
       // Parts of one role go to one member, and the first begins with the first thing the board hears of the run.
@@ -223,7 +223,7 @@ describe("the team board holds every helper, on every route", () => {
       mode: "direct",
       prompt: `Call delegate_to_society for this: ${COMPARE}`,
       call: { name: "delegate_to_society", arguments: { task: COMPARE, children: FIVE_PARTS } },
-      controlled: false,
+      controlled: true,
     },
     {
       route: "a task tree's society nodes",
@@ -262,7 +262,7 @@ describe("the team board holds every helper, on every route", () => {
       const text = screen.rows.map((row) => row.map((piece) => piece.text).join("")).join("\n");
       expect(text).toContain(`${shown} done`);
       expect(/\b1 (?:to come|not begun)\b/u.test(text)).toBe(left === 1);
-      // Only the fixed society takes the board's controls; on the other routes they say so.
+      // The fixed society and a swarm that the model starts take the board's controls; on the other routes they say so.
       expect(controls).toEqual([controlled]);
     },
     60_000,

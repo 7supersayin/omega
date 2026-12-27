@@ -3680,7 +3680,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // split that was already a shipped bug for `onSocietyTree`. The hooks FAIL OPEN (see
   // `society-lane-tree`), so attaching them cannot change whether a delegation succeeds.
   const societyLaneTree = createSocietyLaneTree();
-  let activeSocietyControl: SocietyTreeControl | undefined;
+  let activeSocietyControl: SocietyTreeControl | undefined; const swarmControls = new SwarmControls();
   let foregroundSocietyEpoch: number | undefined;
   // The turn identity lanes are stamped with. Mutable + read lazily per hook call because `/resume`
   // switches the session under a run that is still going.
@@ -5039,7 +5039,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
           lastTaskTreeSocietyTreeMs = now;
           h.onSocietyTree?.(tree);
         };
-        const delegateSocietyWiring = createDelegateSocietyWiring();
+        const delegateSocietyWiring = createDelegateSocietyWiring(swarmControls);
         delegateSocietyWiring.attachSocietyTreeSink(emitTaskTreeSocietyTree, () => Date.now() - lastTaskTreeSocietyTreeMs >= 120);
         // Society Watch's board for the societies a model turn starts through a tool (delegate_to_society, run_task_tree).
         const emitToolSocietyStreamEvent = (event: SocietyTreeStreamEvent): void => {
@@ -15274,26 +15274,13 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     canSteerNow: () => modelTurnActive,
   };
 
-  // Each verb says whether a live society run took it: only the fixed route binds a control, and only while it runs.
-  const withSocietyControl = (act: (control: SocietyTreeControl) => boolean | void): boolean =>
-    activeSocietyControl !== undefined && act(activeSocietyControl) !== false;
-  const societyControlSurface: TuiSocietyControl = {
-    available: () => activeSocietyControl !== undefined,
-    pause: (taskId) => withSocietyControl((control) => control.pause(taskId, "paused from Society Watch")),
-    resume: (taskId) => withSocietyControl((control) => control.resume(taskId, "resumed from Society Watch")),
-    stop: (taskId) => withSocietyControl((control) => control.stop(taskId, "stopped from Society Watch")),
-    hold: () => withSocietyControl((control) => control.hold("held from Society Watch")),
-    release: () => withSocietyControl((control) => control.release("released from Society Watch")),
-    steer: (taskId, note) => activeSocietyControl?.steer(taskId, note) ?? Promise.resolve({ status: "unavailable" }),
-  };
-
   // W1-03 — expose the turn queue on the controller instance so the App renders/drains the SAME
   // queue `/queue` manages (`tuiTurnQueueOf` narrows it back out; the interface stays unchanged).
   // W3-02 — `elicitation` is attached the same way (`tuiElicitationOf` narrows it back out): the App
   // registers its form surface + resolves answers; the MCP client seam calls `requestElicitation`.
   const { answer, cancel, onChange, pending } = slashQuestions;
   return Object.assign(controller, { turnQueue, goalLoop, setMcpServerEnabled, elicitation: elicitationController,
-    slashQuestions: { answer, cancel, onChange, pending }, societyControl: societyControlSurface, teamLog, ...steerController });
+    slashQuestions: { answer, cancel, onChange, pending }, societyControl: swarmControls.forScreen(() => activeSocietyControl), teamLog, ...steerController });
 }
 
 // SOC-S2: the per-member token line of a society recap. Imported at the end so the lines the docs cite keep their numbers.
@@ -15442,3 +15429,4 @@ export { gitCheckIgnoredPaths } from "./controller-parts.js";
 import { appendTaskTreeReceiptsByResultIdentity, type TuiProviderOperationDeadlinePolicy, resolveTuiProviderOperationDeadlinePolicy, type DefaultSocietyRouting, OMEGA_BENCH_SOCIETY_ENV, resolveDefaultSocietyRouting, shouldUseTuiRetryWindow, redactedOAuthAccountBinding, resolveBoundOpenAiAuthRoute, formatStartupFailureCard, formatTuiStartupTimeout, type StartupFailureCard, TUI_MCP_WAIT_NOTICE_AFTER_MS, sayWhenMcpWaitIsLong, modelUnavailable, argsAsked, withAsked, startAsked } from "./controller-parts-start.js";
 export { appendTaskTreeReceiptsByResultIdentity, type TuiProviderOperationDeadlinePolicy, resolveTuiProviderOperationDeadlinePolicy, OMEGA_BENCH_SOCIETY_ENV, shouldUseTuiRetryWindow } from "./controller-parts-start.js";
 import { SwarmsInLine } from "../swarms-in-line.js";
+import { SwarmControls } from "../swarm-controls.js";

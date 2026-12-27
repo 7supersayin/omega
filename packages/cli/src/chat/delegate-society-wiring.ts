@@ -203,10 +203,10 @@ export interface ChatDelegateSocietyWiring {
   memberToolResultSink(): ((event: SocietyMemberToolEvent) => void) | undefined;
   teamWatchSink(): TeamWatch | undefined;
   signal(): AbortSignal | undefined;
-  taskTreeHooks(): SocietyLaneTreeHooks | undefined;
+  taskTreeHooks(): SocietyLaneTreeHooks | undefined; readonly controls: SwarmControls;
 }
 
-export function createDelegateSocietyWiring(): ChatDelegateSocietyWiring {
+export function createDelegateSocietyWiring(controls = new SwarmControls()): ChatDelegateSocietyWiring {
   let binding: DelegateSocietyMemberBinding | (() => DelegateSocietyMemberBinding | undefined) | undefined;
   let treeSink: ((tree: SocietyTree) => void) | undefined;
   let treeDue: (() => boolean) | undefined;
@@ -233,7 +233,7 @@ export function createDelegateSocietyWiring(): ChatDelegateSocietyWiring {
     memberToolResultSink: () => toolResultSink,
     teamWatchSink: () => teamWatchSink,
     signal: () => signal?.(),
-    taskTreeHooks: () => taskTreeHooks?.(),
+    taskTreeHooks: () => taskTreeHooks?.(), controls,
   };
 }
 
@@ -472,7 +472,7 @@ export function createCooperativeDelegateSocietyTool(
       const termination = timeForParts(options.termination, Math.max(Math.ceil(parts / width), longestWait(input)));
       const helperLimitMs = termination?.perSubtaskMs, teamLimitMs = termination?.maxWallClockMs;
       const tellParts = partsTeller(watch, input); const teamOver = announceTeam(watch, { kind: "forming", at: Date.now(), talk: true, ...(helperLimitMs !== undefined ? { helperLimitMs } : {}), ...(teamLimitMs !== undefined ? { teamLimitMs } : {}) });
-      const starts = createTeamStarts();
+      const starts = createTeamStarts(); const hands = wiring?.controls.begin();
       const binding = wiring?.memberBinding(); const level = delegationLevel.getStore() ?? 0;
       const helpers: CreateToolCapableSocietyMemberRunnerOptions | undefined = binding === undefined
         ? undefined
@@ -504,7 +504,7 @@ export function createCooperativeDelegateSocietyTool(
       // cannot change whether a delegation succeeds — only whether the TUI can describe its lanes.
       const laneHooks = wiring?.taskTreeHooks();
       const engineTool = buildEngineTool(options, {
-        maxConcurrentSubtasks: width, ...(termination !== undefined ? { termination } : {}),
+        maxConcurrentSubtasks: width, ...(hands !== undefined ? { control: hands.control } : {}), ...(termination !== undefined ? { termination } : {}),
         // Parts take turns where one helper could be in the way of another. Nobody is while every helper only reads.
         ...(helpers === undefined || helpersOnlyRead(helpers) ? { [MEMBERS_ONLY_READ]: true } : {}),
         ...(runner !== undefined ? { workerExecutor: runner } : {}),
@@ -530,7 +530,7 @@ export function createCooperativeDelegateSocietyTool(
           : {}),
       });
       // A member of this society that may nest (the binding's `nestingDepth`) starts its own delegation one level down.
-      const result = await delegationLevel.run(level + 1, async () => nestedDelegationRun(binding, level, width, () => withSocietyModelRetry(() => engineTool.execute(input, context)))).finally(teamOver);
+      const result = await delegationLevel.run(level + 1, async () => nestedDelegationRun(binding, level, width, () => withSocietyModelRetry(() => engineTool.execute(input, context)))).finally(() => { hands?.over(); teamOver(); });
       bridge?.finish(result);
       return fitTeamResult(result, roomForTeamAnswer(options.provider), async (whole) => savedAnswer(context, whole));
     },
@@ -595,3 +595,4 @@ import { withSocietyModelRetry } from "../society/society-model-retry.js";
 import { STARTS_AGENTS } from "./tool-surface.js";
 import { createTeamStarts } from "../society/team-starts.js";
 import { announceTeam, tellTasks, type TeamWatch } from "../society/member-watch.js";
+import { SwarmControls } from "./swarm-controls.js";
