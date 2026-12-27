@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatCommand } from "../chat-command.js";
 import { createLiveTuiController } from "./tui/live-controller.js";
 import type { ChatTuiController, TuiEventHandlers } from "./tui/types.js";
-import { changedNothing, writtenFilesFromToolResults } from "./written-files.js";
+import { changedNothing, mayHaveWritten, writtenFilesFromToolResults } from "./written-files.js";
 
 const LONG = "a line of the file as it was before\n".repeat(200);
 
@@ -129,15 +129,19 @@ describe("the files a turn reports as written", () => {
     60_000,
   );
 
-  it("say that nothing was changed when the person declined the command, in the full screen", async () => {
-    const arguments_ = { command: "echo new > edit.txt" };
+  it.each([false, true])("say that nothing was changed when the person declined the command, in the full screen, read before: %s", async (readsFirst) => {
+    const read = { id: "c0", name: "shell", arguments: { command: "cat edit.txt" } };
+    const change = { id: "c1", name: "shell", arguments: { command: "echo new > edit.txt" } };
     const provider: ModelProvider = {
       id: "fixture",
       supports: ["text"],
       generate: async ({ messages }) =>
-        messages.some(({ role }) => role === "tool")
+        messages.filter(({ role }) => role === "tool").length > (readsFirst ? 1 : 0)
           ? { content: "Put this in:\n```js\nnew\n```\nThat is all." }
-          : { content: "", toolCalls: [{ id: "c1", name: "shell", arguments: arguments_ }] },
+          : {
+              content: "",
+              toolCalls: [readsFirst && !messages.some(({ role }) => role === "tool") ? read : change],
+            },
     };
     const text = await screen(undefined, provider, "That is all.", "deny");
     await controller?.shutdown?.();
@@ -353,4 +357,16 @@ describe("the files a turn reports as written", () => {
       true,
     );
   });
+});
+
+it("a command that only looks or checks leaves the files alone, any other one may have changed them", () => {
+  const may = (command: string, ok = true): boolean =>
+    mayHaveWritten({ id: "c", name: "shell", ok, content: { exitCode: 0 } }, () => false, [
+      { id: "c", arguments: { command } },
+    ]);
+  for (const command of ["cat a.js", "ls -la", "grep -n x a.js | head", "git diff", "cd shop && cat src/a.js", "npm test", "cd shop && npm test 2>&1 | tail -5"])
+    expect(may(command), command).toBe(false);
+  for (const command of ["sed -i s/a/b/ a.js", "echo x > a.js", "cat a.js > b.js", "node build.mjs", "cat a.js && rm a.js"])
+    expect(may(command), command).toBe(true);
+  expect(mayHaveWritten({ id: "c", name: "shell", ok: true, content: {} }, () => false)).toBe(true);
 });

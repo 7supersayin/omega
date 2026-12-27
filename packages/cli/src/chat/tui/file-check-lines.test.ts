@@ -65,6 +65,26 @@ describe("what the chat says of the files that an answer names", () => {
     ]);
   });
 
+  it("stands a call whose arguments nobody kept", () => {
+    const check = chatCompletionFileCheck(
+      {
+        metadata: {
+          completionContract: {
+            missingOutputs: [],
+            missingClaimedFiles: [],
+            uncheckedPaths: ["src/new.js"],
+          },
+        },
+        toolResults: [],
+      },
+      home,
+    );
+    const results = [{ id: "c", name: "shell", ok: true, content: { exitCode: 0 } }];
+    expect(fileCheckLines(check!, home, { calls: [{ id: "c" }], results })).toEqual([
+      "File check could not complete: src/new.js",
+    ]);
+  });
+
   it.each([
     "ls shop/src/new.js 2>/dev/null || true",
     "cd shop && test ! -f src/new.js",

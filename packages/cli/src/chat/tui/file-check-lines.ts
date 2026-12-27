@@ -39,7 +39,10 @@ export function fileCheckLines(
   const worked = new Set(turn.results.filter(wentThrough).map(({ id }) => id));
   const named = turn.calls
     .filter(({ id }) => id !== undefined && worked.has(id))
-    .flatMap((call) => NAMES_A_FILE.map((key) => ownField(call.arguments, key)))
+    .flatMap((call) => {
+      const given = ownField(call, "arguments");
+      return hasFields(given) ? NAMES_A_FILE.map((key) => ownField(given, key) as unknown) : [];
+    })
     .flatMap((text) => (typeof text === "string" ? text.split(AROUND_A_PATH) : []))
     .concat(check.written)
     .map(slashed);
@@ -69,6 +72,8 @@ export function fileCheckLines(
 }
 
 const slashed = (file: string): string => file.replaceAll("\\", "/");
+
+const hasFields = (value: unknown): value is object => value !== null && typeof value === "object";
 
 function wentThrough(result: ToolResult): boolean {
   if (!result.ok) return false;

@@ -3,6 +3,7 @@ import path from "node:path";
 import type { ToolResult } from "@omega/core";
 import { ownField } from "../own-fields.js";
 import { didNotRun } from "./card-facts.js";
+import { commandWords } from "./tui/command-words.js";
 import { extractChangedFilesFromToolResults, MUTATING_TOOL_NAMES } from "./verify-tree.js";
 
 /** A file's change time can be a clock tick behind `Date.now()`. */
@@ -32,12 +33,21 @@ export function changedNothing(result: ToolResult): boolean {
   return verification === undefined || ownField(verification, "status") !== "mismatch";
 }
 
-/** Whether nobody can say if this call changed a file: a command, or a tool that does not call itself a reading one. */
-export const mayHaveWritten = (
+/**
+ * Whether nobody can say if this call changed a file: a command that is not known to leave the files alone, or a tool that
+ * does not call itself a reading one. `calls` are those of the turn, for the words of the command.
+ */
+export function mayHaveWritten(
   result: ToolResult,
   onlyReads: (tool: string) => boolean,
-): boolean =>
-  !MUTATING_TOOL_NAMES.has(result.name) && !onlyReads(result.name) && !didNotRun(result);
+  calls: readonly { readonly id?: string; readonly arguments?: unknown }[] = [],
+): boolean {
+  if (MUTATING_TOOL_NAMES.has(result.name) || onlyReads(result.name) || didNotRun(result)) return false;
+  if (result.name !== "shell") return true;
+  const call = calls.find(({ id }) => id === result.id);
+  const command = ownField(fields(call && ownField(call, "arguments")) ?? {}, "command");
+  return typeof command !== "string" || commandWords(command).effect === "canChange";
+}
 
 /**
  * The workspace-relative files that this turn's tools wrote, for text that shows them as done.
