@@ -152,22 +152,18 @@ describe("swarms beside the chat", () => {
     await chat.until(() => work(SECOND));
   }, 60_000);
 
-  it("gives a refused call back at once, so the model can name other parts", async () => {
-    const unclear = swarmCall("call-1", "make it fast", ["read a", "read b"]);
-    const children = (unclear.arguments["children"] as { successCriterion: string }[]).map(
-      (part) => ({ ...part, successCriterion: "it is good" }),
-    );
+  it("gives a refused call back at once, so the model can go on without it", async () => {
+    const greeting = { ...CHECKOUT, arguments: { task: "hello" } };
     chat = await openSwarmChat({
-      replies: [
-        { calls: [{ ...unclear, arguments: { ...unclear.arguments, children } }] },
-        { text: "I name them again." },
-      ],
+      replies: [{ calls: [greeting] }, { text: "I answer it myself." }],
     });
     chat.send(ASK);
     await chat.until(
-      () => chat!.answers().includes("I name them again.") && chat!.status.busy === false,
+      () => chat!.answers().includes("I answer it myself.") && chat!.status.busy === false,
     );
-    expect(textOf(chat.model.chat[1]!)).toContain("uncheckable-criterion");
+    const heard = textOf(chat.model.chat[1]!);
+    expect(heard).toContain("This is a conversational turn");
+    expect(heard).not.toContain('"started":true');
     await new Promise((resolve) => setTimeout(resolve, 2_600));
     expect(chat.model.chat).toHaveLength(2);
   }, 60_000);
