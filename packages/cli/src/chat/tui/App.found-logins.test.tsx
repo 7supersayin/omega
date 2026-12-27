@@ -69,13 +69,13 @@ describe("sign-ins of other tools in a new chat, with the real look at the machi
     try {
       // The `claude` program is on the PATH. Nobody may be signed in to it: that is looked at when its line is chosen.
       const program = await start();
-      expect(program.lastFrame() ?? "").toMatch(/Use a login found on this computer: Claude Code\s*$/m);
+      expect(program.lastFrame() ?? "").toMatch(/❯ Claude Code login +found on this computer/u);
       program.unmount();
 
       mkdirSync(path.join(home, ".codex"));
       writeFileSync(path.join(home, ".codex", "auth.json"), "{}");
       const found = await start();
-      expect(found.lastFrame() ?? "").toContain("Use a login found on this computer: Codex, Claude Code");
+      expect(found.lastFrame() ?? "").toMatch(/❯ Codex login +found on this computer[^]*Claude Code login +found on this computer/u);
       found.unmount();
 
       writeFileSync(
@@ -90,10 +90,10 @@ describe("sign-ins of other tools in a new chat, with the real look at the machi
       mkdirSync(path.join(home, ".config", "github-copilot"), { recursive: true });
       writeFileSync(path.join(home, ".config", "github-copilot", "apps.json"), "{}");
       const allowed = await start();
-      expect(allowed.lastFrame() ?? "").toMatch(/Use a login found on this computer: GitHub Copilot\s*$/m);
+      expect(allowed.lastFrame() ?? "").toMatch(/❯ GitHub Copilot login +found on this computer/u);
       expect(loginReuse).not.toHaveBeenCalled();
       await waysReadable();
-      allowed.stdin.write("3");
+      allowed.stdin.write("\r"); // it is marked
       await vi.waitFor(() => expect(loginReuse).toHaveBeenCalledWith(["github-copilot"]));
       allowed.unmount();
     } finally {

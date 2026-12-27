@@ -2,6 +2,7 @@
  * The text of a change is opened to be read. What fits the window stands there at once. When nothing more is left to show,
  * the mark stands where the card had put it at the beginning, and the choices still count only after a moment.
  */
+
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
@@ -9,9 +10,10 @@ import { noAnswerBefore, ownPromptTime } from "../prompt-ready.test-helper.js";
 import { defaultTuiTheme } from "../theme.js";
 import type { TuiApprovalDecision, TuiApprovalRequest } from "../types.js";
 import { ApprovalOverlay } from "./ApprovalOverlay.js";
+import { cardRows } from "./card-rows.test-helper.js";
 import { approvalCardRowBudget } from "./approval-card-layout.js";
 import { layoutDetailRows } from "./approval-card-text.js";
-import { QUESTION_COLUMNS } from "./approval-question.js";
+import { cardWidth } from "./approval-question.js";
 
 vi.setConfig({ testTimeout: 60_000 });
 const { render, cleanup } = createTrackedInkRenderer();
@@ -95,12 +97,13 @@ async function show(request: TuiApprovalRequest, columns = 80, rows = 24) {
   const view = render(element(columns, rows));
   await pause(20);
   vi.advanceTimersByTime(4_000);
-  const plain = (frame: string | undefined): string[] =>
-    (frame ?? "").replace(ANSI, "").split("\n");
+  let shownIn = columns;
+  const plain = (frame: string | undefined): string[] => cardRows(frame, shownIn);
   const inOneLine = (frame: string | undefined): string =>
     plain(frame).join(" ").replace(/\s+/gu, " ");
   return {
     rows: () => plain(view.lastFrame()),
+    height: () => (view.lastFrame() ?? "").split("\n").length,
     frame: () => inOneLine(view.lastFrame()),
     /** Everything that was drawn so far. */
     frames: () => view.frames.map(inOneLine),
@@ -112,6 +115,7 @@ async function show(request: TuiApprovalRequest, columns = 80, rows = 24) {
       await pause(then);
     },
     resize: async (wide: number, high: number): Promise<void> => {
+      shownIn = wide;
       view.rerender(element(wide, high));
       await pause(20);
     },
@@ -203,7 +207,7 @@ describe.each(Object.entries(KINDS))("%s", (_name, { request, mark, answer, wait
       expect(opened.length).toBeLessThan(frames.length);
       for (const frame of opened) {
         expect(frame).not.toContain("The first");
-        expect(frame).toMatch(/^ ?Omega wants to (?:change src\/a\.ts|write src\/new\.ts) /u);
+        expect(frame).toMatch(/^ *(?:◆ +)?Omega wants to (?:change src\/a\.ts|write src\/new\.ts) /u);
       }
     },
   );
@@ -339,7 +343,7 @@ it("as long as the line stands there that shows more, the mark stays on it", asy
 describe("what fits the window stands there at once", () => {
   /** The rows of the text in the frame. */
   const textIn = (card: Shown): string[] =>
-    card.rows().filter((row) => /^ *(?:@@|[+]?added|before|behind)/u.test(row));
+    card.rows().filter((row) => /^ *(?:\d+ +)?(?:src\/\S+ {2}\+\d+ −\d+$|[+]?added|before|behind)/u.test(row));
 
   it.each([
     [80, 24],
@@ -351,11 +355,7 @@ describe("what fits the window stands there at once", () => {
     let inPages = 0;
     for (let fresh = budget - 14; fresh <= budget - 9; fresh += 1) {
       const detail = edited(1, fresh);
-      const total = layoutDetailRows(
-        detail,
-        Math.min(QUESTION_COLUMNS, columns - 2) - 2,
-        true,
-      ).length;
+      const all = layoutDetailRows(detail, cardWidth(columns), true).length;
       const card = await show(asked(detail), columns, rows);
       if (card.frame().includes("Show ")) {
         await byItsLine(card);
@@ -363,15 +363,15 @@ describe("what fits the window stands there at once", () => {
           await readOn(card);
           const around = card.rows().filter((row) => row.trim() !== "").length;
           expect(
-            around - textIn(card).length + total,
+            around - textIn(card).length + all,
             `${fresh} new lines, turned a page for nothing`,
           ).toBeGreaterThan(budget);
           inPages += 1;
         } else {
-          expect(textIn(card)).toHaveLength(total);
+          expect(textIn(card)).toHaveLength(all);
           atOnce += 1;
         }
-        expect(card.rows().length).toBeLessThanOrEqual(budget);
+        expect(card.height()).toBeLessThanOrEqual(budget);
         expect(card.frame()).toMatch(/❯ Yes No Yes, /u);
       }
       expect(card.decided()).toEqual([]);
@@ -382,9 +382,10 @@ describe("what fits the window stands there at once", () => {
     expect(inPages).toBeGreaterThan(0);
   });
 
-  /** The closed card says "The first 13", and the opened text has room for all of it. */
+  /** The closed card says "The first 12", and the opened text has room for all of it. */
   const SIXTEEN = asked(["@@ new file · 16 lines @@", ...numbered(16, "+added ")].join("\n"), {
-    command: "write src/new.ts",
+    // So long that "New file, 16 lines" has no room behind it.
+    command: "write src/of/the/shop/all-new-values.ts",
   });
   it.each([
     ["its own line", byItsLine],
@@ -398,7 +399,7 @@ describe("what fits the window stands there at once", () => {
         ["2", DIGIT_ALONE, "session"],
       ] as const) {
         const card = await show(SIXTEEN);
-        expect(card.frame()).toContain("The first 13:");
+        expect(card.frame()).toContain("The first 12:");
         await open(card);
         expect(card.frame()).toContain("added 16");
         expect(card.frame()).not.toContain("Show ");
@@ -467,7 +468,7 @@ describe("what fits the window stands there at once", () => {
           expect(card.decided()).toEqual([]);
           expect(textIn(card), at).toHaveLength(all);
           expect(card.frame()).not.toContain("Show more");
-          expect(card.rows().length).toBeLessThanOrEqual(approvalCardRowBudget(rows));
+          expect(card.height()).toBeLessThanOrEqual(approvalCardRowBudget(rows));
           // A 1 says what it does while it waits to be alone.
           await card.press("1", 3_100, 100);
           expect(card.decided()).toEqual([]);

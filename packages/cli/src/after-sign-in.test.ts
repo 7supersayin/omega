@@ -63,7 +63,12 @@ describe("the question after a sign-in", () => {
   });
 
   /** Asks for process 7 among these: `pid parent group front command`. */
-  const isTyped = (...rows: readonly string[]): boolean => {
+  const isTyped = (...rows: readonly string[]): boolean => isTypedFrom({}, ...rows);
+  /** The same with the file that a process runs from. */
+  const isTypedFrom = (
+    files: Readonly<Record<number, string>>,
+    ...rows: readonly string[]
+  ): boolean => {
     const processes = rows.map((row) => {
       const [pid, parent, group, front, ...command] = row.split(" ");
       return {
@@ -78,7 +83,7 @@ describe("the question after a sign-in", () => {
       const row = processes.find((one) => one.pid === pid);
       if (row === undefined) throw new Error("no such process");
       return row;
-    });
+    }, (pid) => files[pid]);
   };
 
   it("is for a command that somebody typed at the prompt of a shell", () => {
@@ -101,6 +106,41 @@ describe("the question after a sign-in", () => {
       "omega-launcher",
     ])
       expect(isTyped("7 5 5 5 omega", `5 3 5 5 ${leader}`, "3 1 3 5 -zsh"), leader).toBe(true);
+  });
+
+  it("is for one that was typed through Volta, a runner of packages or a company's own omega", () => {
+    const typed = ["7 5 5 5 omega", "3 1 3 5 -zsh"] as const;
+    for (const [leader, file] of [
+      ["omega login openai", "volta-shim"],
+      ["omega setup", "omega"], // compiled
+      ["npx @future-agi/omega setup", "volta-shim"],
+      ["npx -y @future-agi/omega@latest setup", "volta-shim"],
+      ["volta run omega login", "volta"],
+      ["bunx @future-agi/omega login", "bun"],
+      ["bun x @future-agi/omega login", "bun"],
+      ["node /usr/local/bin/pnpm dlx @future-agi/omega login", "node"],
+      ["pnpm dlx @future-agi/omega login", "pnpm"],
+      ["/bin/sh /opt/tools/omega login", "dash"],
+      ["python3 /opt/tools/omega login", "python3.12"],
+    ] as const)
+      expect(isTypedFrom({ 5: file }, typed[0], `5 3 5 5 ${leader}`, typed[1]), leader).toBe(true);
+    // An Omega that waits for another one, a line of a shell, and runners of something else.
+    for (const [leader, file] of [
+      ["omega", "node"],
+      ["omega login", "node"],
+      ["bash -c omega login; next", "bash"],
+      ["bash -c /usr/bin/omega login; next", "bash"],
+      ["/bin/sh /opt/tools/setup-omega", "dash"],
+      ["/bin/sh /opt/omega/setup.sh", "dash"],
+      ["bunx create-shop omega", "bun"],
+      ["node /usr/local/bin/pnpm run omega", "node"],
+      ["npx create-shop", "volta-shim"],
+      ["volta run make omega", "volta"],
+    ] as const)
+      expect(isTypedFrom({ 5: file }, typed[0], `5 3 5 5 ${leader}`, typed[1]), leader).toBe(false);
+    // A script that calls it through Volta still has a program of its own in front.
+    expect(isTypedFrom({ 5: "bash", 6: "volta-shim" }, "7 6 5 5 omega", "6 5 5 5 omega login", "5 3 5 5 bash setup.sh", "3 1 3 5 -zsh")).toBe(false);
+    expect(isTypedFrom({ 6: "volta-shim" }, "7 6 6 6 omega", "6 5 6 6 omega login", "5 3 5 6 bash setup.sh", "3 1 3 6 -zsh")).toBe(false);
   });
 
   it("is not for a command that another program runs", () => {

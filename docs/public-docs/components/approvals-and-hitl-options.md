@@ -116,7 +116,7 @@ The agent has three tools: `read_file` is `readOnly`, `save_note` has the policy
 
 <details><summary>Source</summary>
 
-The runtime uses the tool-policy reason before the host reason and refuses an approval-required call when no handler is configured (`packages/core/src/runtime.ts:10961-11098`). On a handler error it checks cancellation, invokes and awaits `onToolApprovalPending` if provided, then rethrows the original error if that processing completes (`packages/core/src/runtime.ts:7691-7778`). `approvalRiskThreshold` defaults to `"high"` (`packages/core/src/runtime.ts:2460`). The scheduler treats approval-flagged calls as serial. Above `toolConcurrency` 1 it reads `approvalRequired` for a call that could otherwise run beside others, and the gate takes a reason from that answer instead of reading the callback again; after no reason, the gate reads the callback again (`packages/core/src/runtime.ts:9183-9200`, `packages/core/src/runtime.ts:10981`).
+The runtime uses the tool-policy reason before the host reason and refuses an approval-required call when no handler is configured (`packages/core/src/runtime.ts:11032-11169`). On a handler error it checks cancellation, invokes and awaits `onToolApprovalPending` if provided, then rethrows the original error if that processing completes (`packages/core/src/runtime.ts:7755-7842`). `approvalRiskThreshold` defaults to `"high"` (`packages/core/src/runtime.ts:2461`). The scheduler treats approval-flagged calls as serial. Above `toolConcurrency` 1 it reads `approvalRequired` for a call that could otherwise run beside others, and the gate takes a reason from that answer instead of reading the callback again; after no reason, the gate reads the callback again (`packages/core/src/runtime.ts:9247-9264`, `packages/core/src/runtime.ts:11052`).
 
 </details>
 
@@ -215,7 +215,7 @@ Here the refund is `medium` risk with an `on-risk` policy, so it reaches the han
 
 <details><summary>Source</summary>
 
-The runtime builds the request from the call and the tool (`packages/core/src/runtime.ts:11003-11011`), and the `tool.approval.requested` event records the argument keys, not their values (`packages/core/src/runtime.ts:11913-11923`).
+The runtime builds the request from the call and the tool (`packages/core/src/runtime.ts:11074-11082`), and the `tool.approval.requested` event records the argument keys, not their values (`packages/core/src/runtime.ts:11971-11981`).
 
 </details>
 
@@ -242,7 +242,7 @@ What the handler returns:
 
 <details><summary>Source</summary>
 
-`packages/core/src/types.ts:2191-2197`, `packages/core/src/approval-arguments.ts:55-97`, `packages/core/src/runtime.ts:7782-7819`.
+`packages/core/src/types.ts:2191-2197`, `packages/core/src/approval-arguments.ts:55-97`, `packages/core/src/runtime.ts:7846-7883`.
 
 </details>
 
@@ -250,7 +250,7 @@ What the handler returns:
 
 <details><summary>Source</summary>
 
-`packages/core/src/types.ts:2167-2176`, `packages/core/src/runtime.ts:11042-11058`, `packages/core/src/models.ts:2774-2784`.
+`packages/core/src/types.ts:2167-2176`, `packages/core/src/runtime.ts:11113-11129`, `packages/core/src/models.ts:2774-2784`.
 
 </details>
 
@@ -281,7 +281,7 @@ export const reviewer: ToolApprovalHandler = (request) => {
 
 `approved` is required: `true` runs the call; `false` refuses it unless a nonempty `response` or a structured `result` answers it as the reviewer without running the tool; the model then reads `{ approval: "responded", respondedBy: "reviewer", result }` for a `result`. `reason`, `reviewerId` and `metadata` are optional, and are recorded on the `tool.approval.resolved` trace event. `arguments` approves the call with other arguments; [Edit a call before it runs](approvals-and-hitl.md#edit-a-call-before-it-runs) shows it. A refused call's result is `ok: false` with `content: { approval: "rejected", reason }` and `metadata.approval`, which carries the reviewer and the metadata. Without a `reason`, the model reads `Tool approval was rejected.`
 
-Two `metadata` keys add who refused the call to what the model reads, so it does not mistake a policy refusal for a person's:
+Two `metadata` keys add who or what refused the call to what the model reads, so it does not mistake a policy refusal for a person's:
 
 | `metadata` | The model reads |
 | --- | --- |
@@ -289,12 +289,13 @@ Two `metadata` keys add who refused the call to what the model reads, so it does
 | `declineCause: "interrupted"` or `"timed_out"` | `"refusedBy":"no_answer","promptShown":true` |
 | `posture: "sandbox-policy"` | `"refusedBy":"sandbox_policy","promptShown":false` |
 | `posture: "plan"` | `"refusedBy":"plan_mode","promptShown":false` |
+| `posture: "system-limit"` | `"refusedBy":"system_limit","promptShown":false`. For a call that this system cannot run at all: the model is not told to leave the action alone, so say in `reason` how to go on |
 
 A reviewer `response` or `result` requires `approved: false` and no `arguments`, and a decision cannot carry both. A field counts only when the decision, or its class or base object, holds it. One only `Object.prototype` holds is not part of the decision. So a call that needs no approval, or one approved without `arguments`, runs with the model's arguments whatever `Object.prototype.arguments` holds, and an edit approved without a `reason` reaches the model without one. On the MCP tool server, a `tools/call` with no `arguments` of its own runs with none.
 
 <details><summary>Source</summary>
 
-The runtime keeps `approved`, `reason`, `reviewerId`, `metadata` and an approval's `arguments`, and nothing else (`packages/core/src/approval-arguments.ts:54-78`, `packages/core/src/runtime.ts:11113-11115`). A refusal's result and the attribution are built in `packages/core/src/runtime.ts:11949-11995`.
+The runtime keeps `approved`, `reason`, `reviewerId`, `metadata` and an approval's `arguments`, and nothing else (`packages/core/src/approval-arguments.ts:54-78`, `packages/core/src/runtime.ts:11184-11186`). A refusal's result and the attribution are built in `packages/core/src/runtime.ts:12007-12053`.
 
 </details>
 
@@ -605,7 +606,7 @@ A permission-guarded tool (`createPermissionGuardedTool`) checks its grant insid
 
 <details><summary>Source</summary>
 
-A grant records its scope and the request's arguments (`packages/core/src/permissions.ts:1059-1063`), and coverage compares them (`packages/core/src/permissions.ts:1916-1923`) with the request's arguments and the reviewer's edit (`packages/core/src/permissions.ts:1517-1524`); a grant without a scope covers any arguments, and one with an unknown scope is exact (`packages/core/src/permissions.ts:1198-1203`). The controller answers a covered call with the grant's edited arguments (`packages/core/src/permissions.ts:784`), and `decide` refuses an edit it cannot honour (`packages/core/src/permissions.ts:1205-1225`). The guard fails closed on a call that does not carry a grant's edited arguments (`packages/core/src/permissions.ts:892-902`). The CLI flags are read in `packages/cli/src/permissions-command.ts:325-390`.
+A grant records its scope and the request's arguments (`packages/core/src/permissions.ts:1059-1063`), and coverage compares them (`packages/core/src/permissions.ts:1903-1910`) with the request's arguments and the reviewer's edit (`packages/core/src/permissions.ts:1504-1511`); a grant without a scope covers any arguments, and one with an unknown scope is exact (`packages/core/src/permissions.ts:1198-1203`). The controller answers a covered call with the grant's edited arguments (`packages/core/src/permissions.ts:784`), and `decide` refuses an edit it cannot honour (`packages/core/src/permissions.ts:1205-1225`). The guard fails closed on a call that does not carry a grant's edited arguments (`packages/core/src/permissions.ts:892-902`). The CLI flags are read in `packages/cli/src/permissions-command.ts:341-406`.
 
 </details>
 

@@ -17,6 +17,8 @@ export interface MigrateWizardOverlayProps extends WithTheme {
   readonly onApply?: () => void;
   readonly onRollback?: () => void;
   readonly onClose?: () => void;
+  /** Text is the begin of a message and goes there; the caller closes the page. */
+  readonly onText?: ((text: string, isPaste: boolean) => void) | undefined;
 }
 
 /** The most rows that are listed. */
@@ -26,7 +28,7 @@ const LISTED = 10;
  * `/migrate`: what another program left here that Omega can use, where each piece goes, and the ways on. Nothing is written before a line
  * is chosen, and a key that came before the screen could be read chooses none.
  */
-export function MigrateWizardOverlay({ theme, plan, statusMessage, lastBackupId, columns, onDryRun, onApply, onRollback, onClose }: MigrateWizardOverlayProps) {
+export function MigrateWizardOverlay({ theme, plan, statusMessage, lastBackupId, columns, onDryRun, onApply, onRollback, onClose, onText }: MigrateWizardOverlayProps) {
   const clock = usePromptClock("migrate");
   const found = plan.selectedSources.length > 0;
   const labels = [...new Set(plan.rows.map(({ sourceLabel }) => sourceLabel))];
@@ -66,6 +68,7 @@ export function MigrateWizardOverlay({ theme, plan, statusMessage, lastBackupId,
         return "stays";
       }}
       onBack={() => onClose?.()}
+      onText={onText}
     >
       {rows.length > 0 ? (
         <Box marginTop={1} flexDirection="column">

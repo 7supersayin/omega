@@ -44,6 +44,7 @@ import { bridgeReplayCheckpointId, isBridgeWorkflow } from "@omega/studio-adapte
 import type { StudioDeploymentStop } from "./deployment-stop.js";
 import { copyRuntimeIdentity, revisionOwner, type RuntimeIdentity } from "./store/revision-ownership.js";
 import type { ServeAuthUser } from "./receipts/auth-user.js";
+import { metadataWithCaller, signedInOf } from "./receipts/run-caller.js";
 import type { StudioAskHandleBinding } from "./runs/ask-handle-scope.js";
 import { revisionOverlapEnabled } from "./store/revision-work.js";
 
@@ -464,7 +465,7 @@ function completionStore(ctx: StudioExecutionContext, owner: StudioRunOwner): Wo
 async function executeRun(
   ctx: StudioExecutionContext, request: StudioRunRequest, owner: StudioRunOwner, execute: Execute, events: JsonObject[], queued?: StudioExecutionHooks["queued"]
 ): Promise<WorkflowRunRecord> {
-  const requestMetadata = Object.hasOwn(request, "metadata") ? request.metadata : undefined;
+  const requestMetadata = metadataWithCaller(Object.hasOwn(request, "metadata") ? request.metadata : undefined, toolCallerOf(ctx));
   const metadata = publishedRequestMetadata(requestMetadata);
   const published = metadata === undefined ? {} : { metadata };
   const input: AgentWorkflowRunInput = {
@@ -496,6 +497,10 @@ async function executeFork(
   const seed = { steps: from.previousSteps, checkpoints: from.previousCheckpoints };
   // A fork or replay answers nothing: it never carries the answers its parent's resume recorded.
   input = resumeApprovalInput(withoutLangGraphAnswers(input));
+  if (signedInOf(ctx) !== undefined) {
+    const metadata = metadataWithCaller(input.metadata, toolCallerOf(ctx));
+    input = metadata === undefined ? input : { ...input, metadata };
+  }
   const pause = breakpoints === undefined ? {} : { breakpoints: { ...breakpoints } };
   // Core's resume() skips `before` breakpoint checks on the initial resumed frontier (Continue must advance past a pause
   // there), so a fork/replay whose `before` breakpoint targets a node in `from.checkpoint.nextNodeIds` pauses first. A
@@ -514,6 +519,11 @@ async function executeFork(
     throw error;
   }
   return (completionStore(ctx, owner) ?? ctx.runs).save(recordToSave({ workflow: ctx.fixture.workflow, input, run, streamEvents: events, createdAt: run.startedAt }));
+}
+
+/** The caller a new run's tools are told of. A bridge entry's graph has its own verified user (receipts/auth-user.ts), an Omega Agents session none. */
+function toolCallerOf(ctx: StudioExecutionContext): ReturnType<typeof signedInOf> {
+  return isBridgeWorkflow(ctx.fixture.workflow) || isOmegaAgentWorkflow(ctx.fixture.workflow) ? null : signedInOf(ctx);
 }
 
 function withoutLangGraphAnswers(input: AgentWorkflowRunInput): AgentWorkflowRunInput {

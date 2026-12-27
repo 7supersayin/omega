@@ -790,6 +790,23 @@ describe("over another window", () => {
     }
   });
 
+  it("two keys in turn without a rest are refused, and the reason says that a rest is missing", () => {
+    const card = over(0);
+    const DOWN = "\u001b[B";
+    for (let ms = 0; ms < 6_000; ms += 600) {
+      card.press((ms / 600) % 2 === 0 ? DOWN : "\r");
+      expect(card.heard.at(-1)).toMatchObject({ kind: "unused", why: ms < QUESTION_OVER_WINDOW_MS ? "new" : "pause" });
+      card.wait(600);
+    }
+    card.wait(400);
+    card.press(DOWN);
+    expect(card.heard.at(-1)).toMatchObject({ kind: "move" });
+    card.wait(600);
+    card.press("\r");
+    card.wait(1_000);
+    expect(card.heard.at(-1)).toEqual({ kind: "enter" });
+  });
+
   it("the same key pressed again and again is a new try each time, and Esc never waits longer", () => {
     const card = over(0);
     for (let ms = 0; ms < QUESTION_OVER_WINDOW_MS + 1_500 && card.heard.every(({ kind }) => kind === "unused"); ms += 750) {

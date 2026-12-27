@@ -6,6 +6,7 @@ import { splitPickerChunk } from "../picker-input.js";
 import { defaultTuiTheme } from "../theme.js";
 import { PASTE_STALE_MS } from "../terminal-input-guard.js";
 import type { ChatSessionSummary } from "../../session-controls.js";
+import { rowsInFrame } from "./list-frame.test-helper.js";
 
 const NOW = Date.parse("2026-06-23T12:00:00Z");
 const sessions: readonly ChatSessionSummary[] = [
@@ -78,7 +79,7 @@ describe("SessionPicker (render + keys)", () => {
     const frame = lastFrame() ?? "";
     expect(frame).toContain("Open a saved chat");
     expect(frame).toContain("this chat · 12 messages");
-    expect(frame).toContain("yesterday · 1 message\n");
+    expect(frame).toMatch(/yesterday · 1 message *\n/u);
     expect(frame).not.toContain("7b1e04aa"); // an id stands only where two rows would read alike
   });
 
@@ -131,7 +132,7 @@ describe("SessionPicker (render + keys)", () => {
       <SessionPicker theme={defaultTuiTheme} sessions={many} now={NOW} onResume={() => {}} onCancel={() => {}} />
     );
     const frame = lastFrame() ?? "";
-    expect(frame).toContain("20 of 35. Type to search.");
+    expect(frame).toMatch(/Open a saved chat +1 to 20 of 35/u);
     expect((frame.match(/sess\d{2}xx/g) ?? []).length).toBe(20);
   });
 
@@ -171,6 +172,40 @@ describe("SessionPicker (render + keys)", () => {
       expect(frame).not.toContain("Nothing found");
       expect(frame).toContain("yesterday");
     });
+  });
+});
+
+describe("SessionPicker, the end of a search", () => {
+  it("Esc and Ctrl+U end the search first, and only the next Esc closes the list", async () => {
+    const onCancel = vi.fn();
+    const { stdin, lastFrame } = render(
+      <SessionPicker theme={defaultTuiTheme} sessions={sessions} now={NOW} onResume={() => {}} onCancel={onCancel} />
+    );
+    for (const end of ["\u001b", "\u0015"]) {
+      stdin.write("zz");
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain('Nothing found for "zz".'));
+      stdin.write(end);
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("yesterday"));
+      expect(onCancel).not.toHaveBeenCalled();
+    }
+    stdin.write("\u001b");
+    await vi.waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe("SessionPicker, words that were said in a chat", () => {
+  it("finds the chat by them, shows the words without the signs of Markdown, and Enter opens it", async () => {
+    const onResume = vi.fn();
+    const searchInside = vi.fn(async (words: string) => new Map(words === "parsnip" ? [["7b1e04aa90", "**The** `parsnip` cart asks for every price."]] : []));
+    const { stdin, lastFrame } = render(
+      <SessionPicker theme={defaultTuiTheme} sessions={sessions} now={NOW} columns={140} onResume={onResume} onCancel={() => {}} searchInside={searchInside} />
+    );
+    stdin.write("parsnip");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Looking through what was said"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Search: parsnip▏ {2,}1 found/u));
+    expect(lastFrame() ?? "").toContain("The parsnip cart asks for every price.");
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onResume).toHaveBeenCalledWith("7b1e04aa90"));
   });
 });
 
@@ -279,15 +314,15 @@ describe("resume picker rows say what each session was about (TUI-B04 X31)", () 
     { id: "chat-0ca2beef-0000", turns: 1, createdAt: "2026-10-24T10:09:00Z", updatedAt: "2026-10-24T10:09:40Z", current: false, firstMessage: "launch planning for the beta" },
     { id: "chat-3e9f0123-0000", turns: 2, createdAt: "2026-10-24T10:07:00Z", updatedAt: "2026-10-24T10:08:00Z", current: false, firstMessage: "first question about the retry policy" }
   ];
-  const rowLines = (frame: string): string[] => frame.split("\n").filter((line) => /\d+ messages?/.test(line));
+  const rowLines = (frame: string): string[] => rowsInFrame(frame).filter((line) => /\d+ messages?/.test(line));
 
   it("a row says what the chat was about, and dim beside it when and how long; an empty start is not listed", () => {
     const { lastFrame } = render(<SessionPicker theme={defaultTuiTheme} sessions={audit} now={AT} columns={80} onResume={() => {}} onCancel={() => {}} />);
     const frame = lastFrame() ?? "";
     const rows = rowLines(frame);
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toMatch(/^ {2}❯ launch planning for the beta\s+just now · 1 message$/);
-    expect(rows[1]).toMatch(/^ {4}first question about the retry policy {2}2m ago · 2 messages$/);
+    expect(rows[0]).toMatch(/^❯ launch planning for the beta\s+just now · 1 message$/);
+    expect(rows[1]).toMatch(/^first question about the retry policy {2}2m ago · 2 messages$/);
     expect(frame).not.toContain("chat-47e");
     expect(frame).not.toContain("0 messages");
     expect(frame).not.toContain("this chat");
@@ -362,9 +397,9 @@ describe("resume picker rows say what each session was about (TUI-B04 X31)", () 
       { id: "chat-titled01", turns: 2, createdAt: "2026-10-24T08:00:00Z", current: false, title: "Payments", firstMessage: "the payments test fails", lastMessage: "write the release notes" }
     ];
     const wide = rowLines(render(<SessionPicker theme={defaultTuiTheme} sessions={evening} now={AT} columns={110} onResume={() => {}} onCancel={() => {}} />).lastFrame() ?? "");
-    expect(wide[0]).toMatch(/^ {2}❯ create me a game like gta, last: now please make a page wit…\s+10m ago · 3 messages$/);
-    expect(wide[1]).toMatch(/^ {4}fix the login\s+1h ago · 2 messages$/);
-    expect(wide[2]).toMatch(/^ {4}Payments, last: write the release notes\s+2h ago · 2 messages$/);
+    expect(wide[0]).toMatch(/^❯ create me a game like gta, last: now please make a page wit[\w ]*…\s+10m ago · 3 messages$/);
+    expect(wide[1]).toMatch(/^fix the login\s+1h ago · 2 messages$/);
+    expect(wide[2]).toMatch(/^Payments, last: write the release notes\s+2h ago · 2 messages$/);
     // In a narrow window the row says what the row "Last chat" at the start says.
     const narrow = render(<SessionPicker theme={defaultTuiTheme} sessions={evening} now={AT} columns={40} onResume={() => {}} onCancel={() => {}} />).lastFrame() ?? "";
     expect(narrow).toMatch(/❯ now please make a/);
@@ -373,13 +408,66 @@ describe("resume picker rows say what each session was about (TUI-B04 X31)", () 
     await vi.waitFor(() => expect(lastFrame()).toContain("1 found"));
   });
 
+  const about = (id: string, firstMessage: string, more: Partial<ChatSessionSummary> = {}): ChatSessionSummary =>
+    ({ id, turns: 1, createdAt: "2026-10-24T10:00:00Z", current: false, firstMessage, ...more });
+
+  it("finds the words of a search in any order, and Esc shows all chats again before it closes the list", async () => {
+    const onCancel = vi.fn();
+    const chats = [about("chat-a0000001", "fix the login page"), about("chat-b0000001", "write the login tests")];
+    const { stdin, lastFrame } = render(<SessionPicker theme={defaultTuiTheme} sessions={chats} now={AT} columns={110} onResume={() => {}} onCancel={onCancel} />);
+    expect(lastFrame()).toContain("Type to search");
+    stdin.write("page fix");
+    await vi.waitFor(() => expect(lastFrame()).toMatch(/Search: page fix▏ {2,}1 found/u));
+    stdin.write("\u001b");
+    await vi.waitFor(() => expect(lastFrame()).toContain("write the login tests"));
+    expect(onCancel).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    stdin.write("\u001b");
+    await vi.waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
+  });
+
+  it("shows the chats in which something was said below those that are called so, and Enter opens one", async () => {
+    const onResume = vi.fn();
+    const searchInside = vi.fn(async (words: string) => new Map(words === "giraffe" ? [["chat-b0000001", "...a small shop: src/cart.js adds up prices, and the giraffe helper checks it."], ["chat-a0000001", "a giraffe"]] : []));
+    const chats = [about("chat-a0000001", "draw a giraffe"), about("chat-b0000001", "what is in tax.js?"), about("chat-c0000001", "fix the login")];
+    const { stdin, lastFrame, frames } = render(<SessionPicker theme={defaultTuiTheme} sessions={chats} now={AT} columns={110} searchInside={searchInside} onResume={onResume} onCancel={() => {}} />);
+    stdin.write("giraffe");
+    await vi.waitFor(() => expect(frames.join("\n")).toMatch(/Search: giraffe▏ {2,}1 found, still looking/u));
+    await vi.waitFor(() => expect(lastFrame()).toMatch(/Search: giraffe▏ {2,}2 found/u));
+    const rows = rowLines(lastFrame() ?? "");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatch(/^ *❯ draw a giraffe\s/u);
+    expect(rows[1]).toContain("what is in tax.js?, in it: …the giraffe helper checks it.");
+    expect(searchInside).toHaveBeenCalledTimes(1);
+    stdin.write("\u001b[B");
+    await vi.waitFor(() => expect(rowLines(lastFrame() ?? "")[1]).toMatch(/^ *❯/u));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onResume).toHaveBeenCalledWith("chat-b0000001"));
+  });
+
+  it("says that it still looks before it says that no chat has the words", async () => {
+    let answer: (found: ReadonlyMap<string, string>) => void = () => {};
+    const { stdin, lastFrame } = render(<SessionPicker theme={defaultTuiTheme} sessions={[about("chat-a0000001", "fix the login")]} now={AT} columns={110} searchInside={() => new Promise((resolve) => { answer = resolve; })} onResume={() => {}} onCancel={() => {}} />);
+    stdin.write("zebra");
+    await vi.waitFor(() => expect(lastFrame()).toContain("Looking through what was said …"));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    answer(new Map());
+    await vi.waitFor(() => expect(lastFrame()).toContain('Nothing found for "zebra". Try other words, or press Esc to see all again.'));
+  });
+
+  it("tells a chat and its copy apart without their ids", () => {
+    const chats = [about("chat-a0000001", "fix the login"), about("fork-chat-a0000001-77", "fix the login"), about("fork-chat-a0000001-88", "fix the login", { current: true })];
+    const rows = rowLines(render(<SessionPicker theme={defaultTuiTheme} sessions={chats} now={AT} columns={110} onResume={() => {}} onCancel={() => {}} />).lastFrame() ?? "");
+    expect(rows.map((row) => row.trim().split(/\s{2,}/u).at(-1))).toEqual(["10m ago · 1 message", "10m ago · copy · 1 message", "this chat · copy · 1 message"]);
+  });
+
   it("typing filters on the first message text", async () => {
     const onResume = vi.fn();
     const { stdin, lastFrame } = render(<SessionPicker theme={defaultTuiTheme} sessions={audit} now={AT} onResume={onResume} onCancel={() => {}} />);
     for (const ch of "retry") stdin.write(ch);
     await vi.waitFor(() => {
       const frame = lastFrame() ?? "";
-      expect(frame).toContain("Search: retry · 1 found");
+      expect(frame).toMatch(/Search: retry▏ +1 found/u);
       expect(frame).toContain("first question about the retry policy");
       expect(frame).not.toContain("launch planning");
     });
@@ -392,7 +480,7 @@ describe("resume picker rows say what each session was about (TUI-B04 X31)", () 
     stdin.write("launch");
     await vi.waitFor(() => {
       const frame = lastFrame() ?? "";
-      expect(frame).toContain("Search: launch · 1 found");
+      expect(frame).toMatch(/Search: launch▏ +1 found/u);
       expect(frame).toContain("launch planning for the beta");
       expect(frame).not.toContain("retry policy");
     });
@@ -404,7 +492,7 @@ describe("resume picker rows say what each session was about (TUI-B04 X31)", () 
     stdin.write(`${ESC}[200~retry policy${ESC}[201~`);
     await vi.waitFor(() => {
       const frame = lastFrame() ?? "";
-      expect(frame).toContain("Search: retry policy · 1 found");
+      expect(frame).toMatch(/Search: retry policy▏ +1 found/u);
       expect(frame).toContain("first question about the retry policy");
     });
     expect(lastFrame() ?? "").not.toContain("200~");
@@ -415,15 +503,15 @@ describe("resume picker rows say what each session was about (TUI-B04 X31)", () 
     const { stdin, lastFrame } = render(<SessionPicker theme={defaultTuiTheme} sessions={audit} now={AT} onResume={() => {}} onCancel={() => {}} />);
     stdin.write("c");
     stdin.write("3");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Search: c3 · 0 found"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Search: c3▏ +0 found/u));
   });
 
   it("backspaces delivered as one chunk erase that many characters", async () => {
     const { stdin, lastFrame } = render(<SessionPicker theme={defaultTuiTheme} sessions={audit} now={AT} onResume={() => {}} onCancel={() => {}} />);
     for (const ch of "chat-3e9f") stdin.write(ch);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Search: chat-3e9f · 1 found"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Search: chat-3e9f▏ +1 found/u));
     stdin.write("\u007f\u007f\u007f");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Search: chat-3 · 1 found"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Search: chat-3▏ +1 found/u));
   });
 
   it("a digit typed alone still quick-picks while the filter is empty", async () => {
@@ -521,7 +609,7 @@ describe("keys written back to back act on the state the keys before them produc
   it("text and a backspace delivered in one chunk erase as keys", async () => {
     const { stdin, lastFrame } = render(<SessionPicker theme={defaultTuiTheme} sessions={audit} now={AT} onResume={() => {}} onCancel={() => {}} />);
     stdin.write("retrz\u007fy");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Search: retry · 1 found"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Search: retry▏ +1 found/u));
   });
 
   it("a digit and Enter in one chunk quick-pick once, and nothing after the pick runs", async () => {
@@ -537,7 +625,7 @@ describe("keys written back to back act on the state the keys before them produc
     const onResume = vi.fn();
     const { stdin, lastFrame } = render(<SessionPicker theme={defaultTuiTheme} sessions={audit} now={AT} onResume={onResume} onCancel={() => {}} />);
     stdin.write(`${ESC}[200~retry\rpolicy${ESC}[201~`);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Search: retry policy · 1 found"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Search: retry policy▏ +1 found/u));
     await settle();
     expect(onResume).not.toHaveBeenCalled();
   });
@@ -549,7 +637,7 @@ describe("keys written back to back act on the state the keys before them produc
     stdin.write("retry");
     stdin.write("\r");
     stdin.write(`${ESC}[201~`);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Search: retry · 1 found"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Search: retry▏ +1 found/u));
     await settle();
     expect(onResume).not.toHaveBeenCalled();
     // After the paste, Enter is Enter again.

@@ -21,6 +21,22 @@ describe("what the full-screen chat leaves in the shell", () => {
   it("is the last question and the last answer as it was drawn", () => {
     expect(lastWords(messages, "", drawn)).toBe("❯ the last question\n\n  drawn a3\n\n");
   });
+  it("names why the last message has no answer, or was cut off", () => {
+    const failure = { id: "f1", role: "system", text: "Message failed: no connection." } as const;
+    expect(lastWords([messages[0]!, failure], "", drawn)).toBe(
+      "❯ the first question\n\n  drawn f1\n\n",
+    );
+    expect(lastWords([messages[0]!, failure], "", () => undefined)).toBe(
+      "❯ the first question\n\nMessage failed: no connection.\n\n",
+    );
+    expect(lastWords([...messages, failure], "", drawn)).toBe(
+      "❯ the last question\n\n  drawn a3\n\n  drawn f1\n\n",
+    );
+    // An earlier one that a later answer has made good is no news.
+    expect(lastWords([messages[0]!, failure, messages[1]!], "", drawn)).toBe(
+      "❯ the first question\n\n  drawn a1\n\n",
+    );
+  });
   it("is what was written so far when somebody leaves in the middle, and nothing in an empty chat", () => {
     expect(lastWords(messages.slice(0, 3), "half", drawn)).toBe(
       "❯ the last question\n\n  drawn running\n\n",

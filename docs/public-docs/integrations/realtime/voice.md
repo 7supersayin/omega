@@ -29,7 +29,7 @@ Give an agent a voice: a speech provider turns the caller's audio into text and 
 
 <details><summary>Source</summary>
 
-The provider interface is `packages/core/src/speech.ts:127-146` and the OpenAI-compatible provider `packages/core/src/speech.ts:218-340`. The voice turns are `packages/core/src/speech.ts:800-843` and `packages/core/src/speech.ts:856-1022`, and the governor is `packages/core/src/realtime-latency-governor.ts:292-296`. `createVertexTtsProvider` returns an `AudioPort` (`packages/core/src/vertex-tts.ts:43`).
+The provider interface is `packages/core/src/speech.ts:133-152` and the OpenAI-compatible provider `packages/core/src/speech.ts:230-381`. The voice turns are `packages/core/src/speech.ts:853-897` and `packages/core/src/speech.ts:910-1079`, and the governor is `packages/core/src/realtime-latency-governor.ts:292-296`. `createVertexTtsProvider` returns an `AudioPort` (`packages/core/src/vertex-tts.ts:43`).
 
 </details>
 
@@ -69,7 +69,7 @@ A voice turn takes the recorded audio as bytes or a `Blob`, or, streamed, as an 
 ## Minimal example
 
 > [!WARNING]
-> **OpenAI's speech models stop on 2027-01-06.** Speech from OpenAI's API then fails: [what to use instead](#how-it-behaves-under-failure).
+> **OpenAI's speech models stop on 2027-01-06.** From then on Omega speaks through OpenAI's Realtime API: [what is different](../../components/runtime-and-context-options.md#speech-from-openai-after-2027-01-06).
 
 One turn with OpenAI's audio API for both speech steps, so one key covers the whole turn:
 
@@ -200,7 +200,7 @@ export async function main(baseUrl = "http://127.0.0.1:8080", audio = new Uint8A
 
 <details><summary>Source</summary>
 
-The turn's events carry the id at `packages/core/src/speech.ts:867-870`, and the session snapshot at `packages/core/src/speech.ts:464-466`. A run calls only `transcribe` (`packages/core/src/runtime.ts:10118-10150`). The CLI's check is `packages/cli/src/serve-speech-provider.ts:89-97`.
+The turn's events carry the id at `packages/core/src/speech.ts:921-924`, and the session snapshot at `packages/core/src/speech.ts:505-507`. A run calls only `transcribe` (`packages/core/src/runtime.ts:10189-10221`). The CLI's check is `packages/cli/src/serve-speech-provider.ts:92-100`.
 
 </details>
 
@@ -273,7 +273,7 @@ Sentence synthesis can interleave with live text, without an output-stage check 
 
 <details><summary>Source</summary>
 
-`packages/core/src/speech.ts:856-1022`, and the buffered provider at `packages/core/src/speech.ts:342-397`. The segment events are mapped at `packages/core/src/voice-turn-sentences.ts:188-204`.
+`packages/core/src/speech.ts:910-1079`, and the buffered provider at `packages/core/src/speech.ts:383-438`. The segment events are mapped at `packages/core/src/voice-turn-sentences.ts:195-212`.
 
 </details>
 
@@ -420,7 +420,7 @@ The key variable, `OMEGA_SPEECH_API_KEY` unless `--speech-api-key-env` names ano
 
 <details><summary>Source</summary>
 
-`packages/cli/src/speech-provider-command.ts:29-83`, and the credential gate at `packages/cli/src/serve-speech-provider.ts:98-108`.
+`packages/cli/src/speech-provider-command.ts:29-90`, and the credential gate at `packages/cli/src/serve-speech-provider.ts:101-111`.
 
 </details>
 
@@ -549,7 +549,7 @@ export async function main(audio: Uint8Array, clock: () => number = Date.now) {
 
 <details><summary>Source</summary>
 
-`runOmegaVoiceTurn` is `packages/core/src/speech.ts:800-843`: the abort checks and stage timings (`packages/core/src/speech.ts:808-827`), and the verdict and trace event (`packages/core/src/speech.ts:830`, `packages/core/src/speech.ts:757-791`).
+`runOmegaVoiceTurn` is `packages/core/src/speech.ts:853-897`: the abort checks and stage timings (`packages/core/src/speech.ts:861-880`), and the verdict and trace event (`packages/core/src/speech.ts:883`, `packages/core/src/speech.ts:810-844`).
 
 </details>
 
@@ -598,7 +598,7 @@ The [streaming example](#stream-a-voice-turn) sets `audioStream` and `run`; its 
 
 <details><summary>Source</summary>
 
-The options are `packages/core/src/speech.ts:615-636`, and their defaults are at `packages/core/src/speech.ts:1024-1031` (`synthesisSegmentation`) and `packages/core/src/speech.ts:863-866` (`synthesisConcurrency`). The turn runs the model and cuts its text at `packages/core/src/voice-turn-sentences.ts:95-154`; an abort of either signal aborts the synthesis (`packages/core/src/voice-turn-sentences.ts:65-72`), and leaving the loop aborts it too (`packages/core/src/voice-turn-sentences.ts:178-185`). Segments synthesize in order at `packages/core/src/speech-segment-synthesis.ts:56-176`. The segmenter and its defaults are `packages/core/src/speech-text-segmenter.ts:11-43`, and the joined audio is `packages/core/src/speech-wav.ts:124-136`. The live test `packages/core/src/speech-streaming.docker.test.ts` times both modes against a speaches server, with a scripted model and with gemini-3.5-flash.
+The options are `packages/core/src/speech.ts:656-677`, and their defaults are at `packages/core/src/speech.ts:1081-1088` (`synthesisSegmentation`) and `packages/core/src/speech.ts:917-920` (`synthesisConcurrency`). The turn runs the model and cuts its text at `packages/core/src/voice-turn-sentences.ts:97-156`; an abort of either signal aborts the synthesis (`packages/core/src/voice-turn-sentences.ts:67-74`), and leaving the loop aborts it too (`packages/core/src/voice-turn-sentences.ts:185-192`). Segments synthesize in order at `packages/core/src/speech-segment-synthesis.ts:59-181`. The segmenter and its defaults are `packages/core/src/speech-text-segmenter.ts:11-43`, and the joined audio is `packages/core/src/speech-wav.ts:124-136`. The live test `packages/core/src/speech-streaming.docker.test.ts` times both modes against a speaches server, with a scripted model and with gemini-3.5-flash.
 
 </details>
 
@@ -670,7 +670,7 @@ llm in two parts  DEGRADE total 900 ms, llm 900 > 800, switch to openai:gpt-6-lu
 
 <details><summary>Source</summary>
 
-`packages/core/src/realtime-latency-governor.ts:175-257`: the positive budget (`packages/core/src/realtime-latency-governor.ts:178-184`), the summed samples (`packages/core/src/realtime-latency-governor.ts:189-198`), the first offender in stage order (`packages/core/src/realtime-latency-governor.ts:205-219`) and the verdict (`packages/core/src/realtime-latency-governor.ts:222-235`). `runOmegaVoiceTurn` creates the governor after its three steps (`packages/core/src/speech.ts:830`, `packages/core/src/speech.ts:765`).
+`packages/core/src/realtime-latency-governor.ts:175-257`: the positive budget (`packages/core/src/realtime-latency-governor.ts:178-184`), the summed samples (`packages/core/src/realtime-latency-governor.ts:189-198`), the first offender in stage order (`packages/core/src/realtime-latency-governor.ts:205-219`) and the verdict (`packages/core/src/realtime-latency-governor.ts:222-235`). `runOmegaVoiceTurn` creates the governor after its three steps (`packages/core/src/speech.ts:883`, `packages/core/src/speech.ts:818`).
 
 </details>
 
@@ -740,7 +740,7 @@ export async function main(chunks: readonly Uint8Array[]) {
 
 <details><summary>Source</summary>
 
-The buffered provider's `utterance` option is `packages/core/src/speech.ts:167-173` and `packages/core/src/speech.ts:1177-1193`. The cutter is `packages/core/src/speech-utterance-buffer.ts:130-222`, with its defaults at `packages/core/src/speech-utterance-buffer.ts:144-148` and the dropped silence at `packages/core/src/speech-utterance-buffer.ts:186-205`. The buffer is `packages/core/src/speech-utterance-buffer.ts:243-284` and the stream cutter `packages/core/src/speech-utterance-buffer.ts:287-299`. The runtime's plan is `packages/core/src/speech-audio-parts.ts:74-157`.
+The buffered provider's `utterance` option is `packages/core/src/speech.ts:173-179` and `packages/core/src/speech.ts:1234-1250`. The cutter is `packages/core/src/speech-utterance-buffer.ts:130-222`, with its defaults at `packages/core/src/speech-utterance-buffer.ts:144-148` and the dropped silence at `packages/core/src/speech-utterance-buffer.ts:186-205`. The buffer is `packages/core/src/speech-utterance-buffer.ts:243-284` and the stream cutter `packages/core/src/speech-utterance-buffer.ts:287-299`. The runtime's plan is `packages/core/src/speech-audio-parts.ts:74-157`.
 
 </details>
 
@@ -806,7 +806,7 @@ export async function main(chunks: AsyncIterable<Uint8Array>) {
 
 <details><summary>Source</summary>
 
-The buffered provider is `packages/core/src/speech.ts:342-397`, and the session is `packages/core/src/speech.ts:399-548`: the outside signal (`packages/core/src/speech.ts:413-429`), `abort` (`packages/core/src/speech.ts:451-462`), and the missing `transcribeStream` (`packages/core/src/speech.ts:493-498`).
+The buffered provider is `packages/core/src/speech.ts:383-438`, and the session is `packages/core/src/speech.ts:440-589`: the outside signal (`packages/core/src/speech.ts:454-470`), `abort` (`packages/core/src/speech.ts:492-503`), and the missing `transcribeStream` (`packages/core/src/speech.ts:534-539`).
 
 </details>
 
@@ -882,7 +882,7 @@ heard: this is Ana Ruiz | about my refund | = this is Ana Ruiz about my refund
 
 <details><summary>Source</summary>
 
-The input (`packages/core/src/speech.ts:85-88`) and the buffered wrapper's use of it (`packages/core/src/speech.ts:362-395`, `packages/core/src/speech.ts:1223-1248`); the OpenAI-compatible request (`packages/core/src/speech.ts:237-254`); the signal in a streamed turn (`packages/core/src/speech.ts:858-874`) and in a session (`packages/core/src/speech.ts:534-541`).
+The input (`packages/core/src/speech.ts:91-94`) and the buffered wrapper's use of it (`packages/core/src/speech.ts:403-436`, `packages/core/src/speech.ts:1280-1305`); the OpenAI-compatible request (`packages/core/src/speech.ts:276-293`); the signal in a streamed turn (`packages/core/src/speech.ts:912-928`) and in a session (`packages/core/src/speech.ts:575-582`).
 
 </details>
 
@@ -890,8 +890,8 @@ The input (`packages/core/src/speech.ts:85-88`) and the buffered wrapper's use o
 
 | Failure | What happens |
 | --- | --- |
-| The audio API answers an error | The provider throws `Speech provider <id> transcribe failed: <status> <body>`, or `synthesize failed`; the turn rejects. When OpenAI's own API refuses one of its speech models that stop on 2027-01-06, the error also says so and names what to use instead |
-| OpenAI's own API is asked for speech from 2027-01-06 | OpenAI no longer serves `gpt-4o-mini-tts` (the default `speechModel`), `tts-1` and `tts-1-hd` there, so a turn that speaks through `https://api.openai.com/v1` fails at synthesis. OpenAI's replacement works only on its Realtime API, which Omega's speech providers do not use ([OpenAI's deprecations page](https://developers.openai.com/api/docs/deprecations), read 2026-12-23). Set `baseUrl` and `speechModel` to another OpenAI-compatible server, such as a local [speaches](speaches.md) server, or use [Google Cloud](google-speech.md), which Omega has tested only against fixture responses. Speech-to-text goes on after that day |
+| The audio API answers an error | The provider throws `Speech provider <id> transcribe failed: <status> <body>`, or `synthesize failed`; the turn rejects. When OpenAI's own API refuses one of its speech models that stop on 2027-01-06, the error also says so and names the ways on |
+| OpenAI's own API has ended a speech model | From 2027-01-06 the provider speaks through OpenAI's Realtime API instead ([what is different](../../components/runtime-and-context-options.md#speech-from-openai-after-2027-01-06)). It throws when you ask that API for a format, a voice or a speed that it does not have, and when it breaks off before the whole text is spoken |
 | OpenAI's own API is asked for `whisper-1` from 2027-02-26 | OpenAI no longer serves it there, so a turn that names `whisper-1` for `https://api.openai.com/v1` fails at transcription. Remove the name: without one Omega asks OpenAI for `gpt-transcribe`, and sends `whisper-1` only when that is refused. Other servers keep their `whisper-1` |
 | `run` throws | `runOmegaVoiceTurn` rejects with that error, and no speech is synthesized |
 | The same in a streamed turn | `voice.turn.failed` with the message, then the iterator throws |

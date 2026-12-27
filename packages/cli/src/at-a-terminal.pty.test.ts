@@ -133,8 +133,7 @@ describe("omega setup at a terminal", () => {
       const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
       const setup = start(["setup"], { OPENAI_BASE_URL: address });
       await setup.until("Connect a model");
-      await setup.type("\u001b[B");
-      await setup.type("\r");
+      for (const keys of ["\u001b[B", "\u001b[B", "\u001b[B", "\r"]) await setup.type(keys);
       await setup.until("Paste your API key");
       await setup.type(["sk", "proj", "MADEUP0123456789madeup0123456789"].join("-"));
       await setup.type("\r");
@@ -186,8 +185,10 @@ describe("omega setup at a terminal", () => {
       const address = `127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
       for (const model of ["qwen3", "gpt-6.3-astra"]) {
         const setup = start(["setup"], {}, own);
+        await setup.until("Something else");
+        for (const keys of [...Array<string>(6).fill("\u001b[B"), "\r"]) await setup.type(keys);
         await setup.until("Another service with its own address");
-        for (const keys of ["\u001b[B", "\u001b[B", "\r"]) await setup.type(keys);
+        await setup.type("\r");
         await setup.until("The address of the service");
         await setup.type(address);
         await setup.type("\r");
@@ -336,9 +337,9 @@ describe("a key that is pasted at a question which shows its answer", () => {
 
   it("the address of a service hides it at once", async () => {
     const setup = start(["setup"]);
+    await setup.until("Something else");
+    for (const keys of [...Array<string>(6).fill("\u001b[B"), "\r"]) await setup.type(keys);
     await setup.until("Another service with its own address");
-    await setup.type("\u001b[B");
-    await setup.type("\u001b[B");
     await setup.type("\r");
     await setup.until("The address of the service");
     await setup.type(unknown.slice(0, 9));

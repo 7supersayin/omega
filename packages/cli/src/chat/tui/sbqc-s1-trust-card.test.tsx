@@ -64,7 +64,8 @@ describe("the trust card names what each key does", () => {
     );
     await sleep(50);
     expect(flat(lastFrame())).toContain("❯ Not now, allow nothing more");
-    expect(flat(lastFrame())).toContain(KEYS_LINE);
+    // The first moment of the question takes no key, and says so.
+    await vi.waitFor(() => expect(flat(lastFrame())).toContain(KEYS_LINE), { timeout: 5_000 });
     unmount();
   });
 
@@ -98,7 +99,8 @@ describe("the trust card names what each key does", () => {
     );
     await sleep(50);
     expect(flat(lastFrame())).toContain("❯ Not now, allow nothing more");
-    expect(flat(lastFrame())).toContain(KEYS_LINE);
+    // The first moment of the question takes no key, and says so.
+    await vi.waitFor(() => expect(flat(lastFrame())).toContain(KEYS_LINE), { timeout: 5_000 });
     for (const line of (lastFrame() ?? "").split("\n")) expect(line.length).toBeLessThanOrEqual(56);
     unmount();
   });
@@ -143,7 +145,8 @@ describe("the footer row under the launch card", () => {
       />,
     );
     await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/do you trust the folder/i));
-    const frame = lastFrame() ?? "";
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(KEYS_LINE), { timeout: 3_000 });
+    const frame = (lastFrame() ?? "").replace(/[│╰╯─▀]/gu, " ");
     const [, footer = ""] = frame.split(KEYS_LINE);
     expect(frame.split(KEYS_LINE)).toHaveLength(2);
     expect(footer.trim()).toBe("");

@@ -102,7 +102,7 @@ omega hub add cafe-chat-page
 
 ### Run it with no key
 
-`run` runs your copy (`./<id>`, or `add --dir`), the checkout's entry, or `hub:<publisher>/<name>` from a built checkout, or `--from github:<owner>/<repo>@<sha-or-tag>` (with runner preloads, e.g. `github:future-agi/omega@<release>`) from an installed CLI. It strips live keys (`keys`, `*_API_KEY`, `*_TOKEN`, cloud credentials) and blocks non-loopback network access to prevent accidents, not as a sandbox ([Limits](#limits)). A scripted model plays the agent:
+`run` runs your copy (`./<id>`, or `add --dir`), the checkout's entry, or `hub:<publisher>/<name>` from a built checkout, or `--from github:<owner>/<repo>@<sha-or-tag>` (with runner preloads, e.g. `github:future-agi/omega@<release>`) from an installed CLI. It strips live keys (`keys`, `*_API_KEY`, `*_TOKEN`, cloud credentials) and blocks non-loopback network access, but is no sandbox ([Limits](#limits)). A scripted model plays the agent:
 
 <!-- verified-by: examples/docs/how-to/tools/hub/hub.test.ts -->
 ```bash
@@ -111,7 +111,7 @@ omega hub run cafe-chat-page
 
 ### Run it with your key
 
-`--live` takes one of the models the manifest lists. It prints each key's name as `set` or `missing`, then runs with at most `maxCalls` model calls. The readiness check prints variable names and set/missing status:
+`--live` takes one of the models the manifest lists. It prints each key's name as `set` or `missing`, then runs with at most `maxCalls` model calls:
 
 <!-- verified-by: examples/docs/how-to/tools/hub/hub.live.test.ts -->
 ```bash
@@ -189,10 +189,10 @@ CI runs `omega hub check` on every entry. It needs an Omega checkout; the Hub it
 | Rule | What it checks |
 | --- | --- |
 | R1-R2 | The manifest's shape, and that its `id` is its folder name |
-| R3-R4 | The files: sizes, no links, no `node_modules`, no `.env` with values, a `package.json` with `"type": "module"` that asks only for Omega's packages, by published names such as `"@omega/core": "npm:@future-agi/omega-core@^1"`, scripts only by the names `build`, `dev`, `format`, `lint`, `start`, `test` and `typecheck`, no `bin`, no lock files or package manager settings, and `.env.example` naming every key |
+| R3-R4 | The files: sizes, no links, no `node_modules`, no `.env` with values, a `package.json` with `"type": "module"` that asks only for Omega's packages, by published names such as `"@omega/core": "npm:@future-agi/omega-core@^1"`, scripts only by the names `build`, `dev`, `format`, `lint`, `start`, `test` and `typecheck`, no `bin`, no lock files or package manager settings, and `.env.example` naming every key. Of names that begin with a dot only `.env.example` and `.gitignore`. In a new version one `package.json`, other `.json` and `.yaml` files in a folder, and no settings as code at the top, such as `vitest.config.ts`. A warning for code that no file names, and for texts agents read by themselves, such as `AGENTS.md` |
 | R5-R6 | The entry imports only `node:*` built-ins and Omega workspace packages (the packages under `packages/*`); every key a model needs is documented; no file matches its credential-value patterns |
 | R7-R8 | Wording (no claims of adoption or guarantees, no exclamation marks) and the README's five sections |
-| R9-R13 | The recording, remixes, `source`, dates and the license |
+| R9-R13 | The recording, remixes, dates and the license. A `source` folder keeps the rules of the entry folder; only texts that are not code may be larger, 1 MiB each and 2 MiB in all |
 | R14 | The keyless test passes under the repository's sign-in guard and network guard, within 180 seconds |
 | R15 | A fresh keyless run prints what `demo.cast` recorded |
 | P1-P5 | In a pull request: one community entry, opened by its author, and only maintainers set `featured`, `hidden` or a maintainer author |
@@ -202,10 +202,10 @@ CI runs `omega hub check` on every entry. It needs an Omega checkout; the Hub it
 > [!WARNING]
 > **Limits.**
 > - Hub entries import Omega packages. `omega hub run` needs a built checkout for local copies and `hub:<publisher>/<name>`, or an installed CLI with `--from github:...` (with runner preloads); `omega hub add` prints the lines that start a copy with plain `node`.
-> - `--from github:...` fetches public tarballs without credentials up to 256 MiB compressed and streams tar filtering on the fly (up to 64 MiB extracted across `hub/**`, manifest `source` folders, and runner preloads).
+> - `--from github:...` fetches public tarballs without credentials, up to 256 MiB compressed and 64 MiB extracted.
 > - CI runs the keyless path only. A `models.live` model is called only when someone runs `omega hub check <id> --live <model> --stamp`, which records the date.
 > - A registry install trusts the registry that served it: versions are not signed, and maintainer review is not a code audit.
-> - Entry code runs with your permissions. `run` asks before it runs a community entry, and `add` does not run code, but neither is a sandbox.
+> - Entry code runs with your permissions. `run` asks before it runs an entry that is not Omega's own, and `add` does not run code, but neither is a sandbox. Omega's own are those that `add` took from Omega's repository or an Official publisher. What changes in such a folder later runs without the question.
 
 ## If something goes wrong
 

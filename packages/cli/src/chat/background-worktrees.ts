@@ -505,7 +505,7 @@ function worktreeBucket(): string {
  * `..` segments, strictly inside the worktree area. A path read back from a session record can say
  * anything, so it must pass this before git runs in it or a removal reaches it.
  */
-function isBackgroundWorktreePath(candidate: string): boolean {
+export function isBackgroundWorktreePath(candidate: string): boolean {
   return path.isAbsolute(candidate) && path.resolve(candidate) === candidate && isStrictlyInside(worktreeBucket(), candidate);
 }
 
@@ -528,7 +528,7 @@ function hashPath(value: string): string {
 }
 
 function truncate(value: string, maxChars: number): string {
-  return value.length <= maxChars ? value : `${value.slice(0, maxChars)}\n... truncated ...`;
+  return value.length <= maxChars ? value : cutBeforeKey(value, maxChars, "\n... truncated ...");
 }
 
 function errorSummary(error: unknown): string {
@@ -540,3 +540,9 @@ function errorSummary(error: unknown): string {
 
 // Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
 import { GitProgramRefusal } from "./git-programs.js";
+
+/** Whether an agent can get a copy of this folder: git keeps it, and it has a commit to begin from. */
+export async function canCopyFolder(workspaceRoot: string): Promise<boolean> {
+  return (await gitOutput(workspaceRoot, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])) !== undefined;
+}
+import { cutBeforeKey } from "./shown-secrets.js";

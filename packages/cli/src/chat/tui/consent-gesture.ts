@@ -1,4 +1,5 @@
 import { answerInWords, questionKey, saysNo, saysStop } from "../answer-words.js";
+import { QUESTION_NEW_MS } from "./question-times.js";
 import { KEY_ALONE_MS, msSince, TYPING_PAUSE_MS } from "./typing-pause.js";
 
 /**
@@ -23,8 +24,7 @@ import { KEY_ALONE_MS, msSince, TYPING_PAUSE_MS } from "./typing-pause.js";
  *     question, which says how it is given all the same. That is over {@link WRITING_OVER_MS} after the last text.
  */
 
-/** Nobody can have aimed a key at a question that has stood for less than this (ms). */
-export const QUESTION_NEW_MS = 300;
+export { QUESTION_NEW_MS };
 /** The same for a question that came up over another window of Omega. A digit picks a row there, and must not answer here. */
 export const QUESTION_OVER_WINDOW_MS = 1_500;
 /** The key that answered one question answers the next one only when that has stood this long (ms): nobody reads faster. */
@@ -65,7 +65,7 @@ export interface ConsentKey {
 }
 
 /** Why a key was not used. The question says it in words. */
-export type KeyNotUsed = "new" | "stop" | "arrow" | "side" | "typing" | "held" | "text" | "alt" | "pasted";
+export type KeyNotUsed = "new" | "pause" | "stop" | "arrow" | "side" | "typing" | "held" | "text" | "alt" | "pasted";
 
 /** What a key means at a question. */
 export type QuestionInput =
@@ -171,7 +171,8 @@ export class KeyParts {
     else yield* this.ofText(input, key.meta === true);
   }
 
-  private isPasting(): boolean {
+  /** Between the marks of a paste. */
+  isPasting(): boolean {
     if (this.pastingAt !== undefined && msSince(this.pastingAt) > PASTE_STALE_MS) this.pastingAt = undefined;
     return this.pastingAt !== undefined;
   }
@@ -300,7 +301,8 @@ export class QuestionKeys {
       if (begun !== undefined) return this.toMessage(begun + part.text);
     }
     const again = this.meantHere(part);
-    if (!again && (this.host.shownMs() < this.host.newForMs() || this.stillAtWindow(part) || this.answeredAnother(part))) return this.tooEarly(part);
+    const isNew = this.host.shownMs() < this.host.newForMs();
+    if (!again && (isNew || this.stillAtWindow(part) || this.answeredAnother(part))) return this.tooEarly(part, !isNew && this.stillAtWindow(part) ? "pause" : "new");
     this.forWindow = undefined;
     if (part.kind === "esc") {
       this.stopWaiting();
@@ -566,7 +568,8 @@ export class QuestionKeys {
     this.tell({ kind: "unused", key, why: "stop" });
   }
 
-  private tooEarly(part: Part): void {
+  /** `pause`: the question has stood for long enough, and only the keys that follow each other so quickly are in the way. */
+  private tooEarly(part: Part, why: "new" | "pause"): void {
     if (part.kind === "erase") {
       this.wroteHere(); // who corrects the message still writes it
       return this.tell({ kind: "erase" });
@@ -581,7 +584,7 @@ export class QuestionKeys {
       const before = this.early !== undefined && msSince(this.early.at) < KEY_ALONE_MS ? this.early.text : "";
       this.early = { key: part.key, text: before + waited + part.text, at: Date.now() };
     }
-    this.tell({ kind: "unused", key: pressedKeyOf(part) ?? (part.kind === "esc" ? "Esc" : ""), why: "new" });
+    this.tell({ kind: "unused", key: pressedKeyOf(part) ?? (part.kind === "esc" ? "Esc" : ""), why });
   }
 
   private stillTyping(part: Part): void {

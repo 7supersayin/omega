@@ -30,14 +30,14 @@ const STATUS: TuiStatus = {
   busy: false,
   statusLabel: "ready",
 };
-const AGAIN = "your message was not sent yet: press Enter again";
+const AGAIN = "Not sent yet. Enter sends it.";
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function chatWithCard(draft: string) {
   const resolveApproval = vi.fn(async () => undefined);
   const controller = createScriptedController({ resolveApproval });
   const { lastFrame, stdin } = render(
-    <ChatApp controller={controller} initialStatus={STATUS} columns={110} rows={40} />,
+    <ChatApp controller={controller} initialStatus={STATUS} columns={100} rows={40} />,
   );
   const frame = () => lastFrame() ?? "";
   const shows = (text: string) => vi.waitFor(() => expect(frame()).toContain(text));

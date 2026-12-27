@@ -92,3 +92,8 @@ export function toolResultModelError(result: ToolResult): string | undefined {
 export function modelBoundToolError(result: ToolResult): string | undefined {
   return toolResultModelError(result) ?? result.error;
 }
+
+/** @internal Remember the error text the model read of `kept`, a kept result that was saved and read back. */
+export function restoreToolResultModelError(kept: ToolResult, screened: string): void {
+  if (kept.error !== undefined) modelBoundErrors.set(kept, { raised: kept.error, screened });
+}

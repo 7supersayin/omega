@@ -155,7 +155,7 @@ export type VendorApiKeyVerification =
   | { readonly status: "verified"; readonly httpStatus: number; readonly url: string }
   /** `sentence`: what to say in place of "copy the whole key", where the key can be right and only too new. */
   | { readonly status: "rejected"; readonly httpStatus: number; readonly reason?: string; readonly url: string; readonly sentence?: string }
-  | { readonly status: "offline"; readonly reason: string; readonly url?: string }
+  | { readonly status: "offline"; readonly reason: string; readonly url?: string; /** No answer came at all: no network, or too late. */ readonly isUnreachable?: true }
   | { readonly status: "unsupported"; readonly reason: string; readonly note?: string };
 
 /** Verification endpoint for a vendor's API key (OpenRouter uses /api/v1/key, {@link ACCOUNT_KEY_CHECKS} an account address; others use their models endpoint). */
@@ -298,7 +298,7 @@ async function askForVendorApiKey(
     const why = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")
       ? `timed out after ${LIVE_CHECK_TIMEOUT_MS / 1000} s`
       : "network unreachable";
-    return { status: "offline", reason: why, url: endpoint.url };
+    return { status: "offline", reason: why, url: endpoint.url, isUnreachable: true };
   }
   if (response.status >= 200 && response.status < 300) {
     await response.body?.cancel().catch(() => undefined);

@@ -14,6 +14,7 @@ const held = vi.hoisted(() => ({
   sameLine: true,
   looking: true,
   pages: true,
+  newFiles: false,
 }));
 vi.mock("./held-kinds.js", () => ({ HELD: held }));
 vi.mock("./shell-confinement-posture.js", async () => ({
@@ -108,7 +109,7 @@ const search = (query: string) => cardOf("web_search", { query });
 /** For each kind: two calls, of which the first yes covers the second while the kind is on. */
 const COVERED: Readonly<
   Record<
-    Exclude<Kind, "looking">,
+    Exclude<Kind, "looking" | "newFiles">,
     readonly [() => ReturnType<typeof cardOf>, () => ReturnType<typeof cardOf>]
   >
 > = {
@@ -436,7 +437,11 @@ describe("the switch of each kind of yes", () => {
         "stdbuf -oL tee b.txt",
       ]) {
         answers = new SessionToolApprovals();
-        expect(JSON.stringify(await asks(line)), line).toContain("this writes a file");
+        const card = await asks(line);
+        // `(cp a b)` is told in a sentence, as `cp a b` is.
+        expect(card?.title ?? card?.because ?? card?.always, line).toMatch(
+          /^(?:this writes a file|copy notes\.txt to )/u,
+        );
       }
       for (const line of [
         "(npm test)",
@@ -529,10 +534,13 @@ describe("the switch of each kind of yes", () => {
     it("the first card for one offers the same as the plain command", async () => {
       const plain = await asks("cp notes.txt b.txt");
       answers = new SessionToolApprovals();
-      expect(await asks("(cp notes.txt b.txt)")).toMatchObject({
-        because: plain!.because,
-        again: plain!.again,
-      });
+      const bracketed = await asks("(cp notes.txt b.txt)");
+      expect(plain!.again).toBeDefined();
+      expect([bracketed?.title, bracketed?.because, bracketed?.again]).toEqual([
+        plain!.title,
+        plain!.because,
+        plain!.again,
+      ]);
     });
 
     it("other forms in front ask each time", async () => {

@@ -399,6 +399,11 @@ const SLASH_DISCOVERY_GUIDANCE_BY_TOKEN: Readonly<Record<string, SlashDiscoveryG
   "/copy-context": { examples: ["/copy-context --json"], safeNext: ["/handoff --json", "/sessions --json"] },
 };
 
+/** The commands that a word is another word for: `limit` for `/budget`. */
+export function commandsForWord(word: string): readonly string[] {
+  return Object.keys(SLASH_DISCOVERY_KEYWORDS_BY_TOKEN).filter((token) => SLASH_DISCOVERY_KEYWORDS_BY_TOKEN[token]!.includes(word));
+}
+
 const SLASH_DISCOVERY_KEYWORDS_BY_TOKEN: Readonly<Record<string, readonly string[]>> = {
   "/connect": ["connector", "connectors", "integration", "integrations", "messaging", "whatsapp", "slack"],
   "/connections": ["connector", "connectors", "integration", "integrations", "messaging", "whatsapp", "slack"],
@@ -418,6 +423,7 @@ const SLASH_DISCOVERY_KEYWORDS_BY_TOKEN: Readonly<Record<string, readonly string
   "/memory": ["remember", "memory", "memories", "learn", "convention", "preference", "bitemporal", "quarantine", "supersede", "portable", "gdpr", "digest"],
   "/rewind": ["time travel", "checkpoint", "checkpoints", "restore", "rollback", "undo turn", "revert conversation"],
   "/fork": ["branch", "branch session", "split conversation", "clone chat", "what if"],
+  "/budget": ["limit", "limits", "cost limit", "spending limit", "spend", "spending", "money", "dollars", "cap", "max cost"],
   "/tokens": ["budget", "token inspector", "context window", "context usage", "cost", "how many tokens"],
   "/context": ["context window", "lease", "context lease", "attached files", "prompt size"],
   "/hooks": ["hook", "hooks", "guardrail", "guardrails", "lifecycle", "pre-tool", "post-tool", "automation"],

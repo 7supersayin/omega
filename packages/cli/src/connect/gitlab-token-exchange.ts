@@ -26,7 +26,7 @@ interface DirectAccessResponse {
 const DIRECT_TOKEN_REFRESH_LEEWAY_MS = 60_000;
 
 function directAccessUrl(instanceUrl: string): string {
-  return `${instanceUrl.replace(/\/+$/u, "")}/api/v4/ai/third_party_agents/direct_access`;
+  return `${withoutTrailingSlashes(instanceUrl)}/api/v4/ai/third_party_agents/direct_access`;
 }
 
 async function parseDirectAccess(response: Response): Promise<DirectAccessResponse | undefined> {
@@ -147,3 +147,6 @@ export function createGitLabOAuthFetch(options: GitLabOAuthFetchOptions): typeof
   }) as typeof fetch;
 }
 import { tokenRequestFetch } from "./token-request-fetch.js";
+
+// Imported last (hoisted) so the lines above keep their numbers.
+import { withoutTrailingSlashes } from "../edge-runs.js";

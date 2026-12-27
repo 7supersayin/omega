@@ -46,6 +46,49 @@ describe("context files on a real workspace", () => {
     expect(JSON.parse(formatWorkspaceMap(filtered, true)).map.protocol).toBe("omega-chat-workspace-map/v0");
   });
 
+  it("starts a map too long to show with the top level, cold and from the inventory", async () => {
+    const { root, sandbox } = workspace();
+    mkdirSync(path.join(root, "api-reports"));
+    for (let i = 0; i < 260; i += 1) writeFileSync(path.join(root, "api-reports", `report-${String(i).padStart(3, "0")}.md`), "x\n");
+    mkdirSync(path.join(root, "packages", "core"), { recursive: true });
+    writeFileSync(path.join(root, "packages", "core", "index.ts"), "export const core = 1;\n");
+    writeFileSync(path.join(root, "package.json"), "{}\n");
+    writeFileSync(path.join(root, "package-lock.json"), "{}\n");
+    const topLevel = ["README.md", "api-reports", "package-lock.json", "package.json", "packages", "src"];
+    try {
+      // Cold first: the inventory is still being built.
+      const cold = await buildWorkspaceMap(sandbox, undefined, { waitForInventory: false, topLevelFirst: true });
+      const ready = await buildWorkspaceMap(sandbox, undefined, { topLevelFirst: true });
+      for (const map of [cold, ready]) {
+        expect([...map.entries.slice(0, topLevel.length)].sort()).toEqual([...topLevel].sort());
+        expect(new Set(map.entries).size).toBe(map.entries.length);
+        const shown = formatWorkspaceMap(map, false, undefined, true);
+        for (const entry of topLevel) expect(shown.split("\n")).toContain(`    ${entry}`);
+        expect(shown.split("\n").filter((line) => line.trimStart().startsWith("/ls <dir>"))).toHaveLength(1);
+        // --json keeps every repair link.
+        expect(JSON.parse(formatWorkspaceMap(map, true, undefined, true)).map.repairLinks.map((link: { id: string }) => link.id)).toContain("map:repair-omissions");
+      }
+      expect(formatWorkspaceMap(cold, false, undefined, true)).toContain("(background scan; run /map again in a moment)");
+      // Without the option, as for a script, the order and the lines are the earlier ones.
+      const plain = await buildWorkspaceMap(sandbox);
+      expect(plain.entries).not.toContain("packages");
+      const script = formatWorkspaceMap(cold, false);
+      expect(script).toContain("(background scan) \u00b7");
+      expect(script.match(/\/ls <dir> {2,}/gu)).toHaveLength(2);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves a map that fits as it was", async () => {
+    const { root, sandbox } = workspace();
+    try {
+      expect((await buildWorkspaceMap(sandbox, undefined, { topLevelFirst: true })).entries).toEqual((await buildWorkspaceMap(sandbox)).entries);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("pins files, reports a missing path, injects pinned content into the turn, and drops pins", async () => {
     const { sandbox } = workspace();
     const pins: ChatPinnedContext[] = [];

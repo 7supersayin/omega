@@ -1,3 +1,4 @@
+import type { InMemoryTraceSink, RunOutput, TraceEvent } from "@omega/core";
 import { describe, expect, it } from "vitest";
 import { ChatSlashRegistry } from "../chat-slash-registry.js";
 import { createWhySlashCommand } from "./why-surface.js";
@@ -57,6 +58,37 @@ function whySurface(workflowReceipt?: ChatWorkflowTurnReceipt) {
 }
 
 describe("why chat surface", () => {
+  it("on a terminal names the recalled record the answer was made from when all score the same", async () => {
+    const createdAt = "2026-06-19T12:00:00.000Z";
+    const record = (id: string, content: string) => ({ id, content, scope: "workspace", kind: "semantic", tags: [], createdAt, updatedAt: createdAt, metadata: {} });
+    const recalled = (memoryBlockId: string, score: number): TraceEvent => ({
+      id: `event-${memoryBlockId}`, traceId: "trace-1", runId: "run-1", kind: "memory.recalled", timestamp: createdAt, data: { memoryBlockId, scope: "workspace", score }
+    });
+    const why = async (used: string, unrelated: string, isTTY: boolean) => {
+      const out = capture();
+      const output = {
+        id: "run-1", traceId: "trace-1", threadId: "thread-1", agentId: "agent-1", content: "We call it the pager.", createdAt, metadata: {},
+        memoriesRecalled: [record(unrelated, "the staging database is reset every Sunday night"), record(used, "our team calls on-call \"the pager\"")]
+      } as unknown as RunOutput;
+      const events = [recalled(unrelated, 1), recalled(used, 0.95)];
+      const registry = new ChatSlashRegistry<void>().register(createWhySlashCommand<void>({
+        io: { stdout: { ...out.stdout, isTTY } }, json: false,
+        getLastRunOutput: () => output,
+        getLastTraceSink: () => ({ events }) as unknown as InMemoryTraceSink,
+        buildHealthRef: async () => ({ protocol: "omega-chat-health/v0", healthId: "health-1" }),
+        now: () => new Date(createdAt)
+      }));
+      await registry.dispatch("/why --json", undefined);
+      const { attribution, proposal } = parseJsonOutput(out) as { attribution: { candidates: { score: number }[] }; proposal: { op: { memoryBlockId: string } } };
+      expect(attribution.candidates.map((candidate) => candidate.score)).toEqual([1, 1]);
+      return proposal.op.memoryBlockId;
+    };
+    // Either record can have either id, so the order of the ids cannot decide it.
+    expect([await why("mem-1", "mem-2", true), await why("mem-2", "mem-1", true)]).toEqual(["mem-1", "mem-2"]);
+    // A script gets the order by id, as before, whichever record was used.
+    expect(await why("mem-1", "mem-2", false)).toBe(await why("mem-2", "mem-1", false));
+  });
+
   it("rejects unexpected /why args as typed JSON without reading trace or health state", async () => {
     const surface = whySurface();
 

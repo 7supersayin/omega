@@ -30,7 +30,7 @@ async function menu(stdin: { write(s: string): void }, lastFrame: () => string |
   stdin.write("/login");
   await vi.waitFor(() => expect(lastFrame() ?? "").toContain("/login"));
   await tick(); await new Promise((r) => setTimeout(r, 80));
-  if (/(?:· esc(?: dismiss)?|Esc back)\s*$/mu.test(lastFrame() ?? "")) stdin.write(String.fromCharCode(27));
+  if (/(?:· esc(?: dismiss)?|Esc back)[\s─…╯│]*$/mu.test(lastFrame() ?? "")) stdin.write(String.fromCharCode(27));
   await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(/esc dismiss|Enter (?:chooses|sends)/iu));
   await new Promise((r) => setTimeout(r, COMPOSER_ALT_ENTER_MS + 10)); stdin.write("\r");
   await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Connect a model")); await tick();
@@ -41,15 +41,15 @@ function controller(extra: Partial<ChatTuiController> = {}): ChatTuiController {
 
 describe("TUI2 adaptation: supported auth surface", () => {
   it("with and without a login that was found, every way in is offered, and a found one by its own line", () => {
-    expect(connectMethods().map((m) => m.method)).toEqual(["oauth", "apikey", "own-address", "gateway"]);
-    expect(connectMethods([{ vendor: "github-copilot", source: "file" }]).map((m) => m.method)).toEqual(["oauth", "apikey", "reuse-github-copilot", "own-address", "gateway"]);
+    expect(connectMethods().map((m) => m.method)).toEqual(["oauth-openai", "oauth-anthropic", "oauth-github-copilot", "apikey", "gateway", "free", "oauth"]);
+    expect(connectMethods([{ vendor: "github-copilot", source: "file" }]).map((m) => m.method)).toEqual(["reuse-github-copilot", "oauth-openai", "oauth-anthropic", "oauth-github-copilot", "apikey", "gateway", "free", "oauth"]);
   });
   it("a detected Codex store does not claim a newly detected editor login", async () => {
     const { stdin, lastFrame } = mount(controller()); await menu(stdin, lastFrame);
-    expect(lastFrame() ?? "").toMatch(/Use a login found on this computer: Codex\s*$/m);
-    expect(lastFrame() ?? "").not.toContain("Copilot");
+    expect(lastFrame() ?? "").toMatch(/❯ Codex login +found on this computer/u);
+    expect(lastFrame() ?? "").not.toContain("Copilot login");
   });
-  for (const choice of ["2", "3", "4", "5"]) it(`demo refuses menu choice ${choice} before calling anything or opening key entry`, async () => {
+  for (const choice of ["1", "2", "4", "5"]) it(`demo refuses menu choice ${choice} before calling anything or opening key entry`, async () => {
     const demo = createDemoTuiController({ schedule: (fn) => fn() });
     const calls: string[] = [];
     const wrapped: ChatTuiController = { ...demo,
@@ -64,7 +64,7 @@ describe("TUI2 adaptation: supported auth surface", () => {
   });
   it("API-key refusal shows the controller reason", async () => {
     const { stdin, lastFrame } = mount(controller({ loginApiKey: async () => ({ ok: false, reason: "synthetic provider refused this key" }) }));
-    await menu(stdin, lastFrame); stdin.write("2");
+    await menu(stdin, lastFrame); stdin.write("4");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain(FIELD_HINT)); await tick();
     stdin.write("synthetic-example-value"); await tick(); stdin.write("\r");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Which company is this key from?")); await new Promise((r) => setTimeout(r, 60)); stdin.write("\r");

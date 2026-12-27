@@ -21,11 +21,15 @@ export interface StartSafetyInput {
   readonly trusted: boolean;
   /** The host's own line about its sandbox, when there is one (`chatSessionSandboxStartLine`). */
   readonly sandboxLine?: string | undefined;
-  /** The folder is no project, so nobody was asked about it (`placeWithoutProject`). */
-  readonly place?: "home" | "other" | undefined;
+  /** Why nobody was asked about the folder (`startWithoutQuestion`). */
+  readonly place?: "home" | "other" | "left" | undefined;
   /** Instruction files that wait for the person's trust, in discovery order, and what lets them in. */
   readonly withheldFiles?: readonly string[];
   readonly trustFix: string;
+  /** The person chose this level in their last chat here, and nothing else asks for it. */
+  readonly asLastTime?: boolean;
+  /** They chose "rarely asks" there, which is never kept. */
+  readonly wasFullAccess?: boolean;
 }
 
 /** `who`: under a header that names Omega the line begins with "It". */
@@ -36,18 +40,23 @@ export function startSafetyLine(input: StartSafetyInput, who: "Omega" | "It" = "
   const sentence = MODE_SENTENCE[input.mode](asks);
   // Said in place of the question that did not come. Every other level says what it does. A header names the folder itself.
   const isUnasked = !input.trusted && input.mode === "default" && input.place !== undefined;
+  const withheld = input.withheldFiles ?? [];
   const sentences = [
-    !isUnasked ? `${who} ${sentence}`
-      : who === "It" ? "It asks before it does more than read here." : `${PLACE_IN_WORDS[input.place!]}: Omega asks before it does more than read.`,
+    input.asLastTime === true ? `As last time, ${who === "It" ? "it" : who} ${sentence}`
+      : !isUnasked ? `${who} ${sentence}`
+      : who === "It" || input.place === "left" ? `${who} asks before it does more than read here.` : `${PLACE_IN_WORDS[input.place!]}: Omega asks before it does more than read.`,
+    // Below, the sentence about the files says it.
+    ...(isUnasked && input.place === "left" && withheld.length === 0 ? [`${input.trustFix} changes that.`] : []),
     ...(input.mode !== "plan" && leavesFolder.some((clause) => line.includes(clause))
       ? ["Commands can also change files outside this folder."]
       : []),
-    ...withheldSentence(input.withheldFiles ?? [], input.trustFix),
+    ...(input.wasFullAccess === true ? ["“Rarely asks” held for your last chat only."] : []),
+    ...withheldSentence(withheld, input.trustFix),
   ];
   return sentences.join(" ");
 }
 
-const PLACE_IN_WORDS = { home: "You are in your home folder", other: "This is no project folder" } as const;
+const PLACE_IN_WORDS = { home: "You are in your home folder", other: "This is no project folder", left: "" } as const;
 
 const MODE_SENTENCE: Readonly<Record<ChatPermissionMode, (asks: string) => string>> = {
   // The same words in every folder: in a trusted one its tests, builds and scripts can run, and write there, without a question.

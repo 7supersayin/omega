@@ -77,7 +77,7 @@ import { runTitle } from "../input/composer-shape.js";
 import { startedPass, startedStep } from "../node-panel/node-record.js";
 import { NodeActionsScope } from "../presets/NodeActions.js";
 import { assistantConfig, assistantModel } from "../presets/assistant-words.js";
-import { useModelChoice } from "../presets/useModelChoice.js";
+import { useModelChoice } from "../presets/useModelChoice.js"; import { CHECKING, NOT_SENT_YET, nextRunOf, useFirstRead, useNextRun } from "../presets/next-run.js";
 import { usePresets } from "../presets/usePresets.js";
 import { isGraphRoute, parseRoute, routeHash, type GraphRoute, type PanelTab } from "../router/routes.js";
 import { relativeTime } from "../home/home-model.js";
@@ -364,7 +364,7 @@ export function EntryView({ route, entryId, navigate, theme, onThreadChange, onE
   // would only answer 404 to those reads too, before its own read says it is gone.
   const readRunId = run.model !== undefined && run.model.runId === route.runId ? runId : undefined; const inspectedRunRef = useRef<string | undefined>(undefined); useEffect(() => { if (readRunId !== undefined && run.model !== undefined && inspectedRunRef.current !== `${readRunId}:${route.step ?? ""}`) { inspectedRunRef.current = `${readRunId}:${route.step ?? ""}`; trackEntryRunInspected(readRunId, route.step, run.model.status); } }, [readRunId, route.step, run.model]); const prevMapOpenRef = useRef<boolean | undefined>(undefined); useEffect(() => { trackEntryMapToggle(prevMapOpenRef.current, mapOpen); prevMapOpenRef.current = mapOpen; }, [mapOpen]);
   const presets = usePresets(entryId);
-  const modelChoice = useModelChoice(entryId);
+  const modelChoice = useModelChoice(entryId), nextRun = useNextRun(entryId, presets, modelChoice), firstRead = useFirstRead(entryId);
   // Run settings offer a reasoning effort only where every model the run's agents run on takes one: the assistant's, the chosen one, else
   // the agents' own.
   const reasoning = sendsReasoningEffort(undefined,
@@ -536,7 +536,9 @@ export function EntryView({ route, entryId, navigate, theme, onThreadChange, onE
   });
   // Whether the next run, sent as it stands, starts fresh: the rule it is sent by (run-target.ts).
   const startsFresh = (input: unknown) => startsFreshRun(input, runTarget(""), startOptions());
-  const send = (input: Json, after?: string | null): Promise<boolean> | void => {
+  // A message in a chat that keeps a model of its own runs on that one when none is sent (the batch belongs to no chat).
+  const nextTurn = stateless || threadId === undefined ? nextRun : nextRunOf(presets, modelChoice, project.threads[threadId]?.model);
+  const sendNow = (input: Json, after?: string | null): Promise<boolean> | void => {
     const name = runTitle(input, label ?? entryId, new Date());
     const target = runTarget(name);
     // A message continues the branch the story shows (StoryColumn), not the conversation's newest reply.
@@ -566,6 +568,25 @@ export function EntryView({ route, entryId, navigate, theme, onThreadChange, onE
     // The server's limit may have changed while the model sheet was open.
     const afterGate = (go: boolean) => { if (!go || !fits()) return false; start(); return true; };
     return modelGate.beforeSend({ id: entryId, label: label ?? entryId }).then(afterGate, () => afterGate(true));
+  };
+  // Before that, a person whose choice is not their own yet chooses (presets/choose-again.ts): then it goes out with what the page shows after it,
+  // or stays where it was written when another conversation is shown by then.
+  // Nor does it go out before the page knows what a choice made here comes to: when it is another model that runs, that stands here first.
+  const sender = useRef({ sendNow, entryId, threadId, nextRun: nextTurn }); sender.current = { sendNow, entryId, threadId, nextRun: nextTurn };
+  const send = (input: Json, after?: string | null): Promise<boolean> | void => {
+    if (firstRead.waits()) return Promise.resolve(false);
+    const chosen = modelGate.chooseAgain?.({ id: entryId, label: label ?? entryId });
+    if (chosen === undefined && !nextTurn.unread) return sendNow(input, after);
+    const here = () => sender.current.entryId === entryId && sender.current.threadId === threadId;
+    const then = async (): Promise<boolean> => {
+      if (here() && sender.current.nextRun.unread) {
+        setSizeProblem(undefined);
+        const goes = await firstRead.read(() => sender.current.nextRun);
+        if (here() && !goes) { setSizeProblem(NOT_SENT_YET); return false; }
+      }
+      return here() && await sender.current.sendNow(input, after) !== false;
+    };
+    return chosen === undefined ? then() : chosen.then((go) => go && then());
   };
   const cancel = (id: string) => {
     if (id === route.runId) run.cancel(); else void connection.call((api) => api.cancel(id)).catch(() => undefined);
@@ -791,7 +812,7 @@ export function EntryView({ route, entryId, navigate, theme, onThreadChange, onE
   const workspace = useWorkspaceActions({
     appendOnly: entry.state === "ready" && entry.value.kind === "omega-agent",
     entryId, agent, graph: doc, readOnly: !runsHere, loadProblem, canOpenRecord: true, openDrawer, runAgain: runTurnAgain,
-    canListConversations: cannotRun === undefined,
+    canListConversations: cannotRun === undefined, nextRun,
     newConversation: cannotRun === undefined ? newConversation : undefined, runOptions, setRunOptions, stateless, setStateless, threadId,
     canSeedFromThreadState: seedable,
     reasoning,
@@ -804,7 +825,7 @@ export function EntryView({ route, entryId, navigate, theme, onThreadChange, onE
   const recordedRunId = runId !== undefined && model?.runId === runId && ended ? runId : undefined;
   // What the next turn is sent with, when it differs: the run settings, and the agent's setting when one is chosen (rule 11).
   const runNote = [runOptionsNote(runOptions, seedable, reasoning, cannotRun === undefined), presets.chosen === null ? undefined : `Next run uses ${presets.chosen.name} (v${presets.version ?? presets.chosen.activeVersion})`,
-    modelChoice.chosen === undefined || assistantModel(presets.chosen, presets.version) !== undefined ? undefined : `model: ${modelChoice.chosen}`]
+    modelChoice.chosen === undefined || assistantModel(presets.chosen, presets.version) !== undefined ? undefined : `model: ${modelChoice.chosen}`, nextTurn.instead, firstRead.checking ? CHECKING : undefined]
     .filter((part) => part !== undefined).join(" · ") || undefined;
 
   // The step view takes the turns' place in the left column (§6.3), the composer under it; the map stays on the right.
@@ -936,7 +957,7 @@ export function EntryView({ route, entryId, navigate, theme, onThreadChange, onE
             loadProblem={loadProblem}
             onSend={send} onCancel={cancel} onStopAndUndo={undoOffered ? stopAndUndo : undefined} onContinue={askContinue} onContinueBreakpoint={continueBreakpoint} continuingRuns={continuingIds} isContinuing={(id) => continuingIds.has(id) || run.isContinuing?.(id) === true} canContinue={canContinue} onShowRun={(id) => showRun(id, threadId)} onReadTurn={onReadTurn}
             onSelectNode={(id, nodeId, at) => atRun(id, nodeId, at)} onWhy={(id, nodeId) => atRun(id, nodeId, { step: undefined })} onRunChanged={run.refresh}
-            onWhere={placeWhere} onReady={setStoryReady} onMapSend={onMapSend} onUnchanged={setUnchangedRun} onOriginal={setOriginalRunId} onBarRun={setBarRunId} sendSecondary={selection?.kind === "fork" || editorView !== undefined} canOpenRecord stepper={stepper} stateless={stateless}
+            onWhere={placeWhere} onReady={setStoryReady} onMapSend={onMapSend} onAsk={(id) => navigate({ ...route, ask: id }, { replace: true })} onUnchanged={setUnchangedRun} onOriginal={setOriginalRunId} onBarRun={setBarRunId} sendSecondary={selection?.kind === "fork" || editorView !== undefined} canOpenRecord stepper={stepper} stateless={stateless}
             runNote={runNote} earlierMessages={chatAgent && !stateless && lastRunId !== undefined} messageAgent={chatAgent} startsFresh={startsFresh} composerExtra={cannotRun === undefined ? <><AssistantChoice entryId={entryId} entryName={agent} /><ProjectChoice value={runProjectOf(runOptions) ?? ""} onChange={(name) => setRunOptions(withProject(runOptions, name))} />{recordedRunId !== undefined && <LazyRunProjectLink runId={recordedRunId} label="Recorded in" />}</> : undefined} turnActions={[...workspace.actions, ...(runsHere ? [editStateTurnAction({
               model, lastRunId: project.threads[model?.view?.threadId ?? ""]?.lastRunId,
               threadIdle: threadIdle(project.threads[model?.view?.threadId ?? ""]?.lastRunStatus),

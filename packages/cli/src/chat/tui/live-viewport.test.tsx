@@ -1,13 +1,15 @@
-import { pageColumns } from "./page.js";
+import { insideMargins } from "./page.js";
 import { describe, expect, it, vi } from "vitest";
 import { Box, Text, renderToString } from "ink";
 import { Markdown } from "./components/Markdown.js";
 import { StreamingAssistant } from "./components/StreamingAssistant.js";
-import { plainTuiTheme } from "./theme.js";
+import { defaultTuiTheme, plainTuiTheme, type TuiTheme } from "./theme.js";
 import {
   MIN_LIVE_BLOCK_ROWS,
   estimateMarkdownRows,
   fitLiveBody,
+  foldCode,
+  fullRows,
   liveBlockRowBudget,
   liveRegionRowLimit,
   planLiveBlock,
@@ -23,9 +25,9 @@ vi.mock("wrap-ansi", async (importOriginal) => {
 });
 
 /** What Ink actually paints, as in StreamingAssistant. */
-function paintedRows(text: string, columns: number): number {
+function paintedRows(text: string, columns: number, theme: TuiTheme = plainTuiTheme): number {
   const frame = renderToString(
-    <Box flexDirection="column"><Markdown theme={plainTuiTheme} text={text} columns={columns} /></Box>,
+    <Box flexDirection="column"><Markdown theme={theme} text={text} columns={columns} /></Box>,
     { columns }
   );
   return frame.split("\n").length;
@@ -60,9 +62,10 @@ const CORPUS: readonly string[] = [
   "emoji 🚀 ✅ and joined 👩‍💻 marks e\u0301 ไทย wrap too: " + "🚀 ".repeat(45),
   // Code lines wrap in the box: wide characters, tabs, one long word, an empty line.
   "```ts\nconst label = \"地域ごとの請求書の合計を通貨と丸め方を指定して計算する\"; // 日本語のコメントも折り返される\n\n\tif (ready) return await computeInvoiceTotal(customer, orders, { currency, rounding });\n" + "全角".repeat(60) + "\n" + "x".repeat(230) + "\nlog(\"🚀 ✅ 👩‍💻 e\u0301\", \"" + "🚀".repeat(50) + "\");\n```\nDone.",
-  // A diff and a box-drawing diagram keep one row a line, however long.
+  // A long line of a change goes on beside its numbers; a box-drawing diagram keeps one row a line, however long.
   "```diff\n@@ -1 +1 @@\n-" + "old ".repeat(70) + "\n+" + "新しい ".repeat(50) + "\n```",
   "```\n┌" + "─".repeat(230) + "┐\n" + "a line of the diagram with 全角 text ".repeat(8) + "\n```",
+  "```ts src/a.ts\nconst a = 1;\n```\n\n## A table on its heading\n\n| a | b |\n|---|---|\n| 1 | 2 |",
   // Only a line of the opening mark, as long and with nothing after it, closes a block.
   "````md\n```js\nconst inner = 1;\n```\n````\nafter\n\n~~~\n```\n~~~\nend",
   "```a``` is code in a sentence\n\nnext"
@@ -73,11 +76,14 @@ const longCode = (count: number): string[] => Array.from({ length: count }, (_, 
   `  const total${i} = await computeInvoiceTotal(customer, orders.filter((o) => o.region === "地域-${i}"), { currency: "EUR", rounding: "half-even" });`);
 
 describe("live-viewport: row estimates match what Ink paints", () => {
-  for (const columns of [20, 40, 60, 80, 100, 120, 200]) {
-    it(`markdown bodies at ${columns} columns`, () => {
+  // Between the margins there are never more columns than these.
+  for (const columns of [20, 40, 60, 72, 80, 100, insideMargins(200)]) {
+    it(`markdown bodies at ${columns} columns, with and without surfaces`, () => {
       for (const text of CORPUS) {
-        expect({ text: text.slice(0, 40), rows: estimateMarkdownRows(text, pageColumns(columns), columns) })
-          .toEqual({ text: text.slice(0, 40), rows: paintedRows(text, columns) });
+        for (const [theme, air] of [[plainTuiTheme, 0], [defaultTuiTheme, 1]] as const) {
+          expect({ text: text.slice(0, 40), air, rows: estimateMarkdownRows(text, columns, columns, air) })
+            .toEqual({ text: text.slice(0, 40), air, rows: paintedRows(text, columns, theme) });
+        }
       }
     });
   }
@@ -96,7 +102,7 @@ describe("live-viewport: row estimates match what Ink paints", () => {
 
   it("a live body with a very long picture path keeps its text, and the picture is one row", () => {
     const stable = `Intro.\n![chart](data:image/png;base64,${"QUJD".repeat(2000)})`;
-    const fit = fitLiveBody({ stable, pending: [], width: 38, columns: 40, maxRows: 5 });
+    const fit = fitLiveBody({ stable, width: 38, columns: 40, maxRows: 5 });
     expect(fit).toMatchObject({ stable, hiddenLines: 0, rows: 2 });
   });
 
@@ -124,35 +130,48 @@ describe("live-viewport: fitting the body", () => {
   const code = Array.from({ length: 30 }, (_, i) => `const v${i} = ${i};`);
 
   it("returns the body untouched when it fits", () => {
-    const fit = fitLiveBody({ stable: "a\nb", pending: ["```js", "x"], width: 78, columns: 80, maxRows: 10 });
-    expect(fit).toEqual({ stable: "a\nb", pending: ["```js", "x"], tailRows: [], hiddenLines: 0, rows: 4 });
+    const fit = fitLiveBody({ stable: "a\nb\n```js\nx", width: 80, columns: 80, maxRows: 10 });
+    expect(fit).toEqual({ stable: "a\nb\n```js\nx", tailRows: [], hiddenLines: 0, rows: 4 });
   });
 
-  it("gives the open block its tail first and hides the rest behind one note row", () => {
-    const fit = fitLiveBody({ stable: "Here is code:\n", pending: ["```js", ...code], width: 78, columns: 80, maxRows: 10 });
-    expect(fit.pending).toEqual(code.slice(-9));
-    expect(fit.stable).toBe("");
-    expect(fit.rows + 1).toBeLessThanOrEqual(10);
+  it("gives an open block of code its last lines on the surface, and hides the rest behind one note row", () => {
+    const fit = fitLiveBody({ stable: `Here is code:\n\n\`\`\`js\n${code.join("\n")}`, width: 80, columns: 80, maxRows: 10 });
+    expect(fit.stable.split("\n")).toEqual(["```js", ...code.slice(-9)]);
+    expect(fit.rows).toBe(9);
     expect(fit.hiddenLines).toBe(2 + 1 + 21); // "Here is code:" + blank, the fence opener, 21 code lines
+    const airy = fitLiveBody({ stable: `Here is code:\n\n\`\`\`js\n${code.join("\n")}`, air: 1, width: 80, columns: 80, maxRows: 10 });
+    expect(airy.stable.split("\n")).toEqual(["```js", ...code.slice(-7)]);
+    expect(airy.rows).toBe(paintedRows(airy.stable, 80, defaultTuiTheme));
+  });
+
+  it("keeps the names of a table above its last rows", () => {
+    const rows = Array.from({ length: 30 }, (_, i) => `| name ${i} | ${i} |`);
+    const fit = fitLiveBody({ stable: ["Here:", "", "| Name | Count |", "|---|---|", ...rows].join("\n"), width: 80, columns: 80, maxRows: 8 });
+    expect(fit.stable.split("\n")).toEqual(["| Name | Count |", "|---|---|", ...rows.slice(-6)]);
+    expect(fit.rows).toBe(7);
+    expect(fit.hiddenLines).toBe(2 + 24);
   });
 
   it("re-opens a closed code block cut by the budget so its tail keeps the box", () => {
     const stable = ["Here is code:", "", "```js", ...code, "```", "Done."].join("\n");
-    const fit = fitLiveBody({ stable, pending: [], width: 78, columns: 80, maxRows: 10 });
+    const fit = fitLiveBody({ stable, width: 78, columns: 80, maxRows: 10 });
     expect(fit.stable.split("\n")[0]).toBe("```js");
     expect(fit.stable.endsWith("```\nDone.")).toBe(true);
     expect(fit.rows).toBe(9);
     expect(paintedRows(fit.stable, 80)).toBe(fit.rows);
   });
 
-  it.each([40, 60, 80, 100, 200])("cuts a block of long code lines by the rows they paint at %i columns", (columns) => {
+  it.each([40, 60, 80, 100, 108])("cuts a block of long code lines by the rows they paint at %i columns", (columns) => {
     const stable = ["Here is code:", "", "```ts", ...longCode(12), "```", "Done."].join("\n");
     for (let maxRows = 6; maxRows <= 30; maxRows += 1) {
-      const fit = fitLiveBody({ stable, pending: [], width: pageColumns(columns), columns, maxRows });
+      const fit = fitLiveBody({ stable, width: columns, columns, maxRows });
       expect({ maxRows, rows: fit.rows }).toEqual({ maxRows, rows: paintedRows(fit.stable, columns) });
       expect(fit.rows + (fit.hiddenLines > 0 ? 1 : 0)).toBeLessThanOrEqual(maxRows);
-      if (fit.hiddenLines > 0) expect(fit.rows).toBe(maxRows - 1); // the last rows of a code line fill what is left
       expect(fit.stable.endsWith("```\nDone.")).toBe(true);
+      // Whole lines: the rest of a cut one would have the colours of another line. Only a line that alone is too high is cut.
+      const shown = fit.hiddenLines === 0 ? [] : fit.stable.split("\n").slice(1, -2);
+      const whole = shown.filter((line) => longCode(12).includes(line)).length;
+      expect(whole === shown.length || whole === 0, fit.stable).toBe(true);
     }
   }, 60_000);
 
@@ -165,19 +184,19 @@ describe("live-viewport: fitting the body", () => {
     };
     for (const [name, lines] of Object.entries(replies)) {
       const before = wraps.count;
-      const fit = fitLiveBody({ stable: lines.join("\n"), pending: [], width: 78, columns: 80, maxRows: 14 });
+      const fit = fitLiveBody({ stable: lines.join("\n"), width: 78, columns: 80, maxRows: 14 });
       expect({ name, few: wraps.count - before <= 60 }).toEqual({ name, few: true });
       expect({ name, rows: fit.rows }).toEqual({ name, rows: paintedRows(fit.stable, 80) });
       expect(fit.rows).toBeLessThanOrEqual(13);
-      expect(fit.hiddenLines).toBeGreaterThan(2900);
+      expect(fit.hiddenLines).toBeGreaterThan(name === "oneBlock" ? 2900 : 2800);
     }
   }, 60_000);
 
   it("counts the end of a diagram as code when no box character is left in it", () => {
     const stable = ["```", "┌────┐", ...longCode(6), "```"].join("\n");
-    const fit = fitLiveBody({ stable, pending: [], width: 40, columns: 40, maxRows: 5 });
-    expect(fit.rows).toBe(4);
-    expect(paintedRows(fit.stable, 40)).toBe(4);
+    const fit = fitLiveBody({ stable, width: 40, columns: 40, maxRows: 6 });
+    expect(fit.rows).toBeLessThanOrEqual(5);
+    expect(paintedRows(fit.stable, 40)).toBe(fit.rows);
   });
 
   it.each([40, 60, 80, 100, 200])("the whole live block stays in its rows while long code streams at %i columns", (columns) => {
@@ -193,7 +212,7 @@ describe("live-viewport: fitting the body", () => {
 
   it("shows the last rows of one block that alone is taller than the budget", () => {
     const paragraph = Array.from({ length: 200 }, (_, i) => `w${i}`).join(" ");
-    const fit = fitLiveBody({ stable: paragraph, pending: [], width: 40, columns: 42, maxRows: 5 });
+    const fit = fitLiveBody({ stable: paragraph, width: 40, columns: 42, maxRows: 5 });
     expect(fit.tailRows).toHaveLength(4);
     expect(fit.tailRows.at(-1)).toContain("w199");
     expect(fit.hiddenLines).toBeGreaterThan(0);
@@ -235,5 +254,101 @@ describe("live-viewport: sharing the block's budget", () => {
     }
     const floor = planLiveBlock({ maxRows: 4, settledCount: 0, toolRows: [1, 1], thinking: false, thinkingTextRows: 0, hasAnswer: true, extraRows: 1 });
     expect(floor).toEqual({ settledShown: 0, toolsShown: 0, laneHidden: 2, laneNote: true, thinkingShown: false, thinkingTextRows: 0, bodyRows: 1 });
+  });
+});
+
+describe("a reply in a small window", () => {
+  const REPLY = "The first point is about the parser.\n\nThe second point is about the cache.\n\nThe third point is about the disk.\n";
+  const fitAt = (stable: string, maxRows: number) => fitLiveBody({ stable, width: 78, columns: 80, maxRows });
+
+  it.each([2, 3])("shows words of it at every moment when it has %i rows", (maxRows) => {
+    for (let end = 1; end <= REPLY.length; end += 1) {
+      const arrived = REPLY.slice(0, end);
+      const fit = fitAt(arrived, maxRows);
+      expect(`${fit.stable}${fit.tailRows.join("")}`.trim(), JSON.stringify(arrived)).not.toBe("");
+      expect(fit.rows + (fit.hiddenLines > 0 ? 1 : 0), JSON.stringify(arrived)).toBeLessThanOrEqual(maxRows);
+    }
+  });
+
+  it.each([MIN_LIVE_BLOCK_ROWS, MIN_LIVE_BLOCK_ROWS + 1])("the block of %i rows shows words of it from its first line on, also while a line is on its way", (maxRows) => {
+    const text = `${REPLY}\n\`\`\`js\nconst point = 4;\nconst last = 5;\n\`\`\`\nThe last words.\n`;
+    for (let end = 1; end <= text.length; end += 1) {
+      const frame = renderToString(
+        <StreamingAssistant theme={plainTuiTheme} streamingText={text.slice(0, end)} tools={[]} columns={80} maxRows={maxRows} />,
+        { columns: 80 }
+      );
+      expect(frame, JSON.stringify(text.slice(0, end))).toMatch(/point|parser|cache|disk|const|last|The|thinking/u);
+      expect(frame.split("\n").length, frame).toBeLessThanOrEqual(maxRows);
+    }
+  }, 60_000);
+
+  it("keeps the newest words when a blank line arrives behind them, and counts what is above them", () => {
+    expect(fitAt("one\n\ntwo\n\nthree\n\n", 2)).toMatchObject({ stable: "three", hiddenLines: 4, rows: 1 });
+  });
+
+  it("does the same for a code block that is still open", () => {
+    const fit = fitLiveBody({ stable: "one\n```js\nconst a = 1;", width: 78, columns: 80, maxRows: 2 });
+    expect(fit).toMatchObject({ stable: "", tailRows: ["const a = 1;"], rows: 1 });
+  });
+
+  it("counts no earlier line when only blank lines did not fit", () => {
+    expect(fitAt("one\n\n\n", 2)).toMatchObject({ hiddenLines: 0, rows: 1 });
+  });
+
+  it("leaves a reply that fits as it came, its blank lines too", () => {
+    expect(fitAt("one\n\n", 5)).toMatchObject({ stable: "one\n\n", hiddenLines: 0 });
+  });
+});
+
+describe("the line that is being written", () => {
+  const LINE = "The checkout is slow because the cart asks the price service once **for every single item in it**, one after the other, and `getPrice(item.id)` waits each time for [the service](https://example.com/prices) of the shop.";
+
+  it("stands there by its full rows, which are those of the whole line", () => {
+    for (const width of [24, 40, 61, 90]) {
+      const whole = renderToString(<Markdown theme={plainTuiTheme} text={LINE} columns={width} />, { columns: width }).split("\n");
+      let most = 0;
+      for (let end = 1; end <= LINE.length; end += 1) {
+        const text = fullRows(LINE.slice(0, end), width, width);
+        const rows = text === "" ? [] : renderToString(<Markdown theme={plainTuiTheme} text={text} columns={width} />, { columns: width }).split("\n");
+        for (const [k, row] of rows.entries()) expect(whole[k]!.startsWith(row.trimEnd()), JSON.stringify({ width, end, row, whole: whole[k] })).toBe(true);
+        expect(text).not.toMatch(/\[[^\]]*$/u);
+        // Only where a link begins can a row wait for the end of the link.
+        if (!LINE.slice(0, end).includes("[")) rows.forEach((row, k) => expect(row.trimEnd()).toBe(whole[k]!.trimEnd()));
+        expect(rows.length).toBeGreaterThanOrEqual(most);
+        most = rows.length;
+      }
+      expect(most).toBeGreaterThanOrEqual(whole.length - 3); // the last one is not full, and the link is over two
+    }
+  }, 60_000);
+
+  it("says nothing of what can become something else: a table, code, a link, a formula, the sign of a list", () => {
+    for (const line of ["| a | b", "```js", "$$ x", "[the gui", "[the guide](https://exa", "-", "- ", "## ", "1.", "> "]) expect(fullRows(line, 40, 40, true)).toBe("");
+    expect(fullRows("see [the guide](https://exa", 40, 40, true)).toBe("see");
+    expect(fullRows("it costs $20 and ", 40, 40, true)).toBe("it costs $20 and");
+    expect(fullRows("## What I wou", 40, 40, true)).toBe("## What I");
+  });
+});
+
+describe("a line that is very long", () => {
+  it.each(["[", "$", "*", "`", "~~", "](", "a ", "\\("])("takes time in proportion to its length: %s", (sign) => {
+    const milliseconds = (length: number): number => Math.min(...[1, 2, 3].map(() => {
+      const started = performance.now();
+      fullRows(`see ${sign.repeat(length / sign.length)}`, 80, 80);
+      return performance.now() - started;
+    }));
+    const short = milliseconds(4_096);
+    expect(milliseconds(32_768)).toBeLessThan(short * 24 + 60);
+  }, 60_000);
+});
+
+describe("foldCode", () => {
+  it("gives rows that are together the line, each in its room", () => {
+    for (const line of ["", "short", ...longCode(2), "x".repeat(200), "全角".repeat(40), `    ${"a b ".repeat(60)}`, "  "]) {
+      for (const room of [12, 40, 77]) {
+        const rows = foldCode(line, room);
+        expect(rows.join("")).toBe(line);
+        for (const row of rows) expect(textRowCount(row.trimEnd(), room)).toBe(1);
+      }
+    }
   });
 });

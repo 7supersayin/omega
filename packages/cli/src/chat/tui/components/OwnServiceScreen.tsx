@@ -20,8 +20,9 @@ import {
 import { filterChunkText, usePickerInput } from "../picker-input.js";
 import type { WithTheme } from "../types.js";
 import { msSince } from "../typing-pause.js";
+import { NO_KEY_HAS_SPACES, TypedKeyText } from "../typed-key-text.js";
 import { secretInputText } from "./ApiKeyOverlay.js";
-import { ChoiceHint } from "./choice-hint.js";
+import { FieldRow, KeyCard, Said, useIsLow } from "./surface/index.js";
 
 /** Pieces of one paste come within this time (ms). */
 const SAME_PASTE_MS = 1_000;
@@ -70,6 +71,11 @@ export function OwnServiceScreen({
   const [step, setStep, liveStep] = useLiveState<Step>(unlisted === undefined ? "address" : "model");
   const [address, setAddress, liveAddress] = useLiveState("");
   const [key, setKey, liveKey] = useLiveState("");
+  const typedKey = useRef(new TypedKeyText()).current;
+  const emptyKey = (): void => {
+    setKey("");
+    typedKey.begin();
+  };
   const [model, setModel, liveModel] = useLiveState("");
   const [said, setSaid] = useLiveState<string | undefined>(unlisted?.refused === undefined ? undefined : `It does not have ${unlisted.refused}.`);
   const [answer, setAnswer] = useLiveState<UnlistedAnswer | undefined>(unlisted?.answer);
@@ -123,7 +129,7 @@ export function OwnServiceScreen({
     );
     if (round.current !== mine) return;
     if (saved.ok) {
-      setKey("");
+      emptyKey();
       onConnected(saved.id, saved.model);
       return;
     }
@@ -149,7 +155,7 @@ export function OwnServiceScreen({
       setStep("model");
       return;
     }
-    if (answer.kind === "key" && answer.isRefused) setKey("");
+    if (answer.kind === "key" && answer.isRefused) emptyKey();
     setSaid(answer.why);
     setStep(answer.kind);
   };
@@ -182,8 +188,10 @@ export function OwnServiceScreen({
           setSaid(read.ok ? undefined : read.why);
           if (read.ok) setStep("key");
         } else if (now === "key") {
-          setSaid(undefined);
-          void ask();
+          const hasSpaces = typedKey.hasSpaces;
+          setSaid(hasSpaces ? NO_KEY_HAS_SPACES : undefined);
+          if (hasSpaces) emptyKey();
+          else void ask();
         } else if (unlisted !== undefined && liveModel().trim() !== "") {
           onConnected(unlisted.id, liveModel().trim());
           return "closed";
@@ -200,10 +208,12 @@ export function OwnServiceScreen({
             : ([liveModel(), setModel] as const);
       if (pressed.backspace || pressed.delete) {
         set(Array.from(value).slice(0, -1).join(""));
+        if (now === "key") typedKey.back(liveKey() === "");
         return undefined;
       }
       if (pressed.ctrl && ch === "u") {
-        set("");
+        if (now === "key") emptyKey();
+        else set("");
         return undefined;
       }
       if (pressed.ctrl || pressed.meta || pressed.tab) return undefined;
@@ -217,6 +227,7 @@ export function OwnServiceScreen({
           return "drop";
         }
       }
+      if (now === "key") typedKey.add(ch);
       const text = now === "key" ? secretInputText(ch) : filterChunkText(ch)?.trim();
       if (text === undefined || text === "") return undefined;
       setSaid(undefined);
@@ -249,7 +260,7 @@ export function OwnServiceScreen({
       set(value + text);
       return undefined;
     },
-    { enterComesAlone: step === "key" },
+    { enterComesAlone: step === "key", onPasteEnd: () => typedKey.pasteEnds(liveKey()) },
   );
 
   const read = readAddress(address);
@@ -273,26 +284,20 @@ export function OwnServiceScreen({
         ? model
         : "•".repeat(Math.min(key.length, MASKED_MAX));
   const isField = step === "address" || step === "key" || step === "model";
-  const width = Math.max(8, Math.min((columns ?? stdout?.columns ?? 80) - 2, 100));
+  const isLow = useIsLow(undefined);
   return (
-    <Box flexDirection="column" marginTop={1} paddingX={1} width={width + 2}>
-      <Text color={theme.text} bold>
-        {unlisted === undefined ? "Another service with its own address" : "Which model does this server have?"}
-      </Text>
-      <Box marginTop={1} flexDirection="column">
-        <Text color={theme.text}>{question}</Text>
-        {isField ? (
-          <Text wrap="truncate-start">
-            <Text color={theme.accentBright}>{"❯ "}</Text>
-            <Text color={theme.text}>{shown}</Text>
-            <Text color={theme.accentBright}>▏</Text>
-          </Text>
-        ) : null}
-      </Box>
-      {said === undefined ? null : <Text color={theme.warn}>{said}</Text>}
-      <Box marginTop={1}>
-        <ChoiceHint theme={theme} text={isField ? "Enter goes on · Esc back" : "Esc back"} />
-      </Box>
+    <Box marginTop={1}>
+      <KeyCard
+        theme={theme}
+        columns={columns ?? stdout?.columns}
+        title={unlisted === undefined ? "Another service with its own address" : "Which model does this server have?"}
+        hints={[isField ? "Enter goes on · Esc back" : "Esc back"]}
+      >
+        <Said theme={theme} words={question} />
+        {said === undefined ? null : <Said theme={theme} words={said} tone="waits" />}
+        {isLow ? null : <Text> </Text>}
+        {isField ? <FieldRow theme={theme} shown={shown} /> : <Text> </Text>}
+      </KeyCard>
     </Box>
   );
 }

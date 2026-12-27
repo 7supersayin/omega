@@ -5,11 +5,13 @@
  * that this person has instead of Omega's own default, which every start asks for (`startModel`); a newer default of Omega ends that.
  */
 import { modelsForKey } from "../connect/model-list-refresh.js";
-import type { ConnectCredential, ConnectVendor } from "../connect/store.js";
+import { isConnectVendor, type ConnectCredential, type ConnectVendor } from "../connect/store.js";
 import { VENDOR_PROFILES } from "../connect/vendor-metadata.js";
 import { asksOwnServer } from "./config.js";
 import { rememberInsteadOfDefault } from "./default-model-notice.js";
-import { usualCostsLess } from "./other-models.js";
+import { modelSaid } from "./model-name.js";
+import { isOmegaDefaultModel } from "./old-default-models.js";
+import { shareOfUsual, usualCostsLess } from "./other-models.js";
 import { isAllowed } from "./start-default-model.js";
 import { bestModel, newestFor } from "./tui/model-order.js";
 
@@ -58,11 +60,13 @@ export function priceOfNewest(
   newest: string | undefined,
   env: NodeJS.ProcessEnv,
   listed = lastList?.vendor === vendor ? lastList.models : undefined,
+  /** How it is said; without it as a whole line. */
+  says: typeof usualCostsLess = usualCostsLess,
 ): string | undefined {
   const usual = VENDOR_PROFILES[vendor].defaultModel;
   if (newest === undefined || asksOwnServer(vendor, env)) return undefined;
   if (listed?.includes(usual) !== true || newestFor(listed, usual) !== newest) return undefined;
-  return usualCostsLess(vendor, newest, usual, env);
+  return says(vendor, newest, usual, env);
 }
 
 let untilTheScreen: string | undefined;
@@ -72,6 +76,30 @@ export function lineForTheScreen(): string | undefined {
   const line = untilTheScreen;
   untilTheScreen = undefined;
   return line;
+}
+
+/**
+ * What a first start says about the model that Omega took from the `listed` ones: who answers, what costs less, how to change it. The names
+ * are the ones that the row at the bottom has.
+ */
+export function firstModelWords(vendor: ConnectVendor, env: NodeJS.ProcessEnv, listed?: readonly string[]): (model: string) => string {
+  const less = (at: ConnectVendor, newest: string, usual: string): string | undefined => {
+    const share = shareOfUsual(at, newest, usual, env);
+    return share === undefined ? undefined : `${modelSaid(usual)} costs ${share}; `;
+  };
+  return (model) => `${modelSaid(model)} answers. ${listed === undefined ? "" : (priceOfNewest(vendor, model, env, listed, less) ?? "")}/model changes it.`;
+}
+
+/**
+ * Remembers the model that a first start took by itself, as {@link beginWithNewest} does, and gives back what the settings then name:
+ * Omega's default of that company, which they leave out. Another service has no default of Omega's, so there it is the model itself.
+ */
+export function keepTakenModel(vendor: string, model: string, env: NodeJS.ProcessEnv): string {
+  if (!isConnectVendor(vendor) || isOmegaDefaultModel(vendor, model) || asksOwnServer(vendor, env)) return model;
+  const { modelEnv, defaultModel } = VENDOR_PROFILES[vendor];
+  if ((env[modelEnv]?.trim() ?? "") !== "" || defaultModel.includes("/")) return model;
+  rememberInsteadOfDefault(vendor, defaultModel, model, env);
+  return defaultModel;
 }
 
 /** Undefined when a variable names the model, the company gives no list in time, or the rules of the organization do not allow that model. */

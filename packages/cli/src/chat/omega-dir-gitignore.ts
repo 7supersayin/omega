@@ -16,6 +16,7 @@
 import { constants, chmodSync, closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { cameWithUntrustedFolder } from "../project-data-gate.js";
+import { mayClose } from "./omega-dir.js";
 
 export const OMEGA_DIR_NAME = ".omega";
 
@@ -95,12 +96,12 @@ function repairLegacyOmegaDirGitignore(file: string): boolean {
 /** Ensure `<omegaDir>/.gitignore` exists (creating the directory), or repair a known generated legacy file. */
 export function ensureOmegaDirGitignore(omegaDir: string): boolean {
   try {
-    mkdirSync(omegaDir, { recursive: true, mode: 0o700 });
+    const made = mkdirSync(omegaDir, { recursive: true, mode: 0o700 });
     // A repo can commit `.omega` as a symlink to anywhere; this runs before the trust prompt is answered,
     // so never write through one — only into a real directory.
     if (!lstatSync(omegaDir).isDirectory()) return false;
     // Transcripts, memory and brain files live here: owner-only, including a directory an older build made 0755.
-    try { chmodSync(omegaDir, 0o700); } catch { /* not ours, or no POSIX modes: still write the ignore file */ }
+    try { if (mayClose(omegaDir, made)) chmodSync(omegaDir, 0o700); } catch { /* still write the ignore file */ }
     const file = path.join(omegaDir, ".gitignore");
     try {
       writeFileSync(file, OMEGA_DIR_GITIGNORE_CONTENT, { flag: "wx", mode: 0o600 });

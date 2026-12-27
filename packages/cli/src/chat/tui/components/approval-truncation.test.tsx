@@ -11,12 +11,14 @@
  * - The line-mode card (`renderConfirmGate`) prints the whole command, every byte, so it hides nothing and shows no
  *   notice (the control that holds that).
  */
+import { withoutFrame } from "./card-frame.test-helper.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { keyAlone, noAnswerBefore, promptTakesEnter } from "../prompt-ready.test-helper.js";
 import { render } from "ink-testing-library";
 import { ApprovalOverlay } from "./ApprovalOverlay.js";
 import { approvalCardRowBudget } from "./approval-card-layout.js";
 import { wrapWords } from "./approval-card-text.js";
+import { cardWidth } from "./approval-question.js";
 import { defaultTuiTheme } from "../theme.js";
 import { renderConfirmGate } from "../../approval-gate.js";
 import type { TuiApprovalRequest } from "../types.js";
@@ -25,8 +27,8 @@ const ESC = "\u001b";
 const CTRL_O = "\u000f";
 const COLUMNS = 100;
 const ROWS = 40;
-/** The text of a card is this wide: one cell in front of the card, one behind it, and two for the text to stand in. */
-const TEXT_COLUMNS = COLUMNS - 4;
+/** The text of a card is this wide. */
+const TEXT_COLUMNS = cardWidth(COLUMNS);
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 beforeEach(noAnswerBefore);
 
@@ -45,16 +47,19 @@ function commandOf(bytes: number): string {
 
 /** The frame's text rows, colour codes taken off. */
 const rowsOf = (frame: string): string[] =>
-  frame.split(new RegExp(`${ESC}\\[[0-9;]*m`, "g")).join("").split("\n").map((row) => row.trim());
+  withoutFrame(frame.split(new RegExp(`${ESC}\\[[0-9;]*m`, "g")).join("")).split("\n").map((row) => row.trim());
 /** Phrases read across the card's wrapped rows. */
 const folded = (frame: string): string => rowsOf(frame).join(" ").replace(/\s+/gu, " ").trim();
 
-/** The rows of the text itself: what stands between the first empty row and the next one. */
+/** The rows of the text itself: the block that stands directly above the choices. */
 function textRowsOf(frame: string): string[] {
-  const all = rowsOf(frame);
-  const rows = all.slice(all.findIndex((row) => row !== "")); // without the empty row above the question
-  const from = rows.indexOf("") + 1;
-  return rows.slice(from, rows.indexOf("", from));
+  const blocks: string[][] = [[]];
+  for (const row of rowsOf(frame)) {
+    if (row === "") blocks.push([]);
+    else blocks.at(-1)!.push(row);
+  }
+  const some = blocks.filter(({ length }) => length > 0);
+  return some[some.findIndex((rows) => rows.some((row) => /^(?:❯ )?No$/u.test(row))) - 1] ?? [];
 }
 
 const request = (command: string): TuiApprovalRequest => ({

@@ -7,6 +7,14 @@ const epilogues = new WeakMap<object, (save: TuiExitSave) => string>();
 /** What became of the conversation: it is in the session store, writing it failed or did not end in time, or it has no turn yet. */
 export type TuiExitSave = "saved" | "failed" | "no-turn";
 
+/** The lines about the session, as the renderer writes them before the last save has ended. */
+export const SAVE_DID_NOT_FINISH =
+  "Not saved: writing did not finish, so your last message may be missing.\n";
+export const NO_SESSION_STORE =
+  "Not saved: Omega could not write to its folder of saved chats.\n";
+/** With the line below it that says what the command leaves out (`goesOnHere`). */
+const SESSION_LINE = /^(?:Saved\. |Not saved: ).*\n(?:(?:Add|Keep) .*\n)?/mu;
+
 export function registerTuiExitEpilogue(controller: object, read: (save: TuiExitSave) => string): () => void {
   epilogues.set(controller, read);
   return () => {
@@ -28,6 +36,20 @@ export function readTuiExitEpilogue(controller: object, save: TuiExitSave = "sav
   return epilogues.get(controller)?.(save) ?? "";
 }
 
+/** For what takes long: the three texts of one exit are read in one go, and it is asked for once. */
+export function askedOnceAtExit<T>(ask: () => T): () => T {
+  let kept: { readonly value: T } | undefined;
+  return () => {
+    if (kept === undefined) {
+      kept = { value: ask() };
+      queueMicrotask(() => {
+        kept = undefined;
+      });
+    }
+    return kept.value;
+  };
+}
+
 /**
  * Print the exit text once it is known whether the conversation was saved. The texts are read while the renderer still
  * runs (`read`), the terminal is given back, and only then does the last write end (`print`). `flush` is for a process
@@ -36,12 +58,16 @@ export function readTuiExitEpilogue(controller: object, save: TuiExitSave = "sav
 export function createTuiExitText(
   controller: object & Pick<ChatTuiController, "savedOnExit">,
   write: (text: string) => void,
+  /** The line about the session as it is once the last save has ended; undefined when nothing more is known. */
+  sessionLine: (save: TuiExitSave) => string | undefined = () => undefined,
 ): { readonly read: () => void; readonly print: () => void; readonly flush: () => void } {
   let texts: Readonly<Record<TuiExitSave, string>> | undefined;
   let known: TuiExitSave = "failed";
   let words = "";
   const show = (save: TuiExitSave): void => {
-    const text = words + (texts?.[save] ?? "");
+    const line = sessionLine(save);
+    const read = texts?.[save] ?? "";
+    const text = words + (line === undefined ? read : read.replace(SESSION_LINE, () => line));
     words = "";
     texts = undefined;
     if (text.length > 0) write(text);
@@ -66,8 +92,12 @@ export function createTuiExitText(
   };
 }
 
-/** Leaving is what these ask for, so one that still waits is not missed. */
-const LEAVES = /^\/(?:exit|quit)\b/iu;
+/**
+ * Whether this line asks for nothing but to leave: `/exit` by any of its names (slash.ts), and the two words alone. One that still waits when
+ * the chat ends is not missed.
+ */
+export const asksToLeave = (line: string): boolean =>
+  line === ":q" || /^(?:\/(?:exit|quit|q)(?:\s.*)?|exit|quit)$/isu.test(line);
 
 /**
  * Commands that still wait when the chat ends. They are not saved with the session, because one can carry a key, so the
@@ -83,14 +113,14 @@ export function waitingCommandsNotRun(
       (item) =>
         queue.commandOf(item.id) !== undefined &&
         !queue.isChoice(item.id) &&
-        !LEAVES.test(item.input),
+        !asksToLeave(item.input),
     ).length;
   return notSent(count, count === 1 ? "command was not run" : "commands were not run");
 }
 
 /** The same for the first screen, which ends before there is a session: its waiting messages are not saved either. */
 export function waitingInputNotSent(texts: readonly string[]): readonly string[] {
-  const waiting = texts.filter((text) => !LEAVES.test(text));
+  const waiting = texts.filter((text) => !asksToLeave(text));
   const commands = waiting.filter((text) => /^[/!]/u.test(text)).length;
   if (commands === waiting.length)
     return notSent(commands, commands === 1 ? "command was not run" : "commands were not run");

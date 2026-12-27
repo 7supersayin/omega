@@ -7,7 +7,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import type { JsonObject, PermissionGrantRecord, PermissionRequestRecord } from "@omega/core";
-import { FilePermissionStore } from "@omega/core";
 import { approvalKey } from "./chat/approval-rules.js";
 import { resolveDirectoryKey } from "./chat/directory-trust.js";
 import { OMEGA_PROFILE_ENV } from "./connect/store.js";
@@ -21,6 +20,12 @@ const PROTOCOL = "omega-permission-yes/v1";
 /** The field of a grant's metadata that holds the signature: the folder's and the grant's, each 64 hex. */
 const FIELD = "omegaGivenIn";
 const SIGNED = /^([0-9a-f]{64})([0-9a-f]{64})$/u;
+/**
+ * What the grant's half says: that the Omega home noted the grant as well, until it is used or revoked
+ * (`own-permission-grants.ts`), or, from a version that noted none, only whose yes it is.
+ */
+const NOTED = "noted grant";
+const NOT_NOTED = "grant";
 
 const hmac = (key: Buffer, ...parts: readonly string[]): string =>
   createHmac("sha256", key)
@@ -48,10 +53,8 @@ function covered(grant: PermissionGrantRecord): string {
   ]);
 }
 
-function signature(key: Buffer, folder: string, grant: PermissionGrantRecord): string {
-  const signedFolder = hmac(key, "folder", resolveDirectoryKey(folder));
-  return `${signedFolder}${hmac(key, "grant", signedFolder, covered(grant))}`;
-}
+const folderHalf = (key: Buffer, folder: string): string =>
+  hmac(key, "folder", resolveDirectoryKey(folder));
 
 const baseHome = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
   ...env,
@@ -60,6 +63,28 @@ const baseHome = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => ({
 
 const same = (one: string, other: string): boolean =>
   one.length === other.length && timingSafeEqual(Buffer.from(one), Buffer.from(other));
+
+/** What `key` signed in `grant`. Undefined when it did not, or when the grant was changed since. */
+function signatureOf(
+  grant: PermissionGrantRecord,
+  key: Buffer | undefined,
+): { readonly folder: string; readonly noted: boolean } | undefined {
+  const metadata: JsonObject = ownField(grant, "metadata") ?? {};
+  const value = Object.hasOwn(metadata, FIELD) ? metadata[FIELD] : undefined;
+  const [, folder, rest] = (typeof value === "string" && SIGNED.exec(value)) || [];
+  if (key === undefined || folder === undefined || rest === undefined) return undefined;
+  const says = (what: string): boolean => same(rest, hmac(key, what, folder, covered(grant)));
+  const noted = says(NOTED);
+  return noted || says(NOT_NOTED) ? { folder, noted } : undefined;
+}
+
+/** This computer signed `grant` and noted it in the Omega home that gave it, which can be another copy of this one. */
+export function permissionYesWasNoted(
+  grant: PermissionGrantRecord,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return signatureOf(grant, approvalKey(baseHome(env)))?.noted === true;
+}
 
 /**
  * Whose the store at `storePath` is: the folder an approval in it is signed for, and those whose signature counts here. A worktree and its checkout share one
@@ -87,14 +112,10 @@ export function permissionYesIn(
   let key: Buffer | undefined;
   return (grant) => {
     key ??= approvalKey(baseHome(env)); // the first approval makes it, also while a run waits
-    const metadata: JsonObject = ownField(grant, "metadata") ?? {};
-    const value = Object.hasOwn(metadata, FIELD) ? metadata[FIELD] : undefined;
-    const [signed, folder, rest] = (typeof value === "string" && SIGNED.exec(value)) || [];
-    if (key === undefined || signed === undefined || folder === undefined || rest === undefined)
-      return unsigned;
-    if (!same(rest, hmac(key, "grant", folder, covered(grant)))) return unsigned;
     const madeWith = key;
-    const isHere = folders.some((one) => same(signed, signature(madeWith, one, grant)));
+    const yes = signatureOf(grant, madeWith);
+    if (madeWith === undefined || yes === undefined) return unsigned;
+    const isHere = folders.some((one) => same(yes.folder, folderHalf(madeWith, one)));
     return isHere ? "here" : "elsewhere";
   };
 }
@@ -131,29 +152,20 @@ export function approvalReaches(
 }
 
 /**
- * The store at `storePath` for a person's decision: it signs each grant for the folder of that store before it is written, so that a run that waits never
- * reads it unsigned. `isSigned` says whether that worked; the decision is saved either way.
+ * Signs a grant that a person gives with the store at `storePath`, for the folder of that store. The Omega home has to
+ * hold its note already (`OwnPermissionStore`), and it is signed before it is written, so that a run that waits never
+ * reads it unsigned.
  */
-export function signingStore(
+export function permissionYesSigner(
   storePath: string,
   env: NodeJS.ProcessEnv = process.env,
-): { readonly store: FilePermissionStore; readonly isSigned: () => boolean } {
-  const store = new FilePermissionStore(storePath);
-  const write = store.createGrant.bind(store);
-  let signed = true;
-  store.createGrant = async (grant) => {
-    let made: string;
-    try {
-      const key = approvalKey(baseHome(env), "make")!;
-      // As the file will hold it: that is what a run reads.
-      const saved = JSON.parse(JSON.stringify(grant)) as PermissionGrantRecord;
-      made = signature(key, ownerOf(storePath, env).signFor, saved);
-    } catch {
-      signed = false;
-      return await write(grant);
-    }
-    const metadata: JsonObject = ownField(grant, "metadata") ?? {};
-    return await write({ ...grant, metadata: { ...metadata, [FIELD]: made } });
+): (grant: PermissionGrantRecord) => PermissionGrantRecord {
+  return (grant) => {
+    const key = approvalKey(baseHome(env), "make")!;
+    const folder = folderHalf(key, ownerOf(storePath, env).signFor);
+    // As the file will hold it: that is what a run reads.
+    const saved = JSON.parse(JSON.stringify(grant)) as PermissionGrantRecord;
+    const made = `${folder}${hmac(key, NOTED, folder, covered(saved))}`;
+    return { ...grant, metadata: { ...(ownField(grant, "metadata") ?? {}), [FIELD]: made } };
   };
-  return { store, isSigned: () => signed };
 }

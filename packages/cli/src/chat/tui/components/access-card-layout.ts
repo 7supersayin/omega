@@ -13,6 +13,7 @@ export interface AccessCardInput {
   readonly short: string;
   /** The marked one. */
   readonly at: number;
+  /** Empty when there is none. */
   readonly title: string;
   /** The keys, or what the card has to say. */
   readonly footer: string;
@@ -52,7 +53,10 @@ export function planAccessCard(input: AccessCardInput): AccessCardPlan {
   const everything = texts.map((_, index) => index);
   const room =
     rows === undefined ? Number.POSITIVE_INFINITY : Math.max(1, rows - BELOW - (draft ? 1 : 0));
-  const needed = [title, ...texts, footer].reduce((sum, text) => sum + height(text), 0);
+  const needed = [...(title === "" ? [] : [title]), ...texts, footer].reduce(
+    (sum, text) => sum + height(text),
+    0,
+  );
   const long = texts[at] ?? "";
   if (needed <= room)
     return {

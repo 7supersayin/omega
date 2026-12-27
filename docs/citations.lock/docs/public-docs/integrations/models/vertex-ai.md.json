@@ -24,7 +24,7 @@
       "packages/core/src/vertex-gemini-stream.ts:758-776": [{ "text": "return undefined;", "sha": "e04d4ccb33b5" }],
       "packages/core/src/vertex-gemini-stream.ts:867-872": [{ "text": "case \"none\":", "sha": "60b67fe74be4" }],
       "packages/core/src/vertex-gemini-stream.ts:876-878": [{ "text": "default:", "sha": "5b7943bc1031" }],
-      "packages/core/src/vertex-gemini-stream.ts:891-900": [{ "text": "return toolWireNameMaps(`vertex-gemini:${providerId}`, tools, geminiToolAliasRules, commit);", "sha": "78179baebb99" }],
+      "packages/core/src/vertex-gemini-stream.ts:891-900": [{ "text": "return toolWireNameMaps(`vertex-gemini:${providerId}`, tools, geminiToolAliasRules, commit);", "sha": "9ed21e902e9c" }],
       "packages/core/src/vertex-gemini-stream.ts:96-267": [{ "text": "interface VertexGeminiStreamingProviderRouteOptions {", "sha": "30226827a25b" }]
     }
   }

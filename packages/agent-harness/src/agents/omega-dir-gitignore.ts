@@ -78,7 +78,10 @@ export async function ensureAgentsOmegaDirGitignore(omegaDir: string): Promise<b
     await mkdir(omegaDir, { recursive: true, mode: 0o700 });
     const directory = await lstat(omegaDir);
     if (!directory.isDirectory() || directory.isSymbolicLink()) return false;
-    try { await chmod(omegaDir, 0o700); } catch { /* best effort on non-POSIX filesystems */ }
+    // The `.omega` of another user's project keeps its rights, also when this runs as root.
+    if (directory.uid === process.getuid?.()) {
+      try { await chmod(omegaDir, 0o700); } catch { /* best effort on non-POSIX filesystems */ }
+    }
     const file = path.join(omegaDir, ".gitignore");
     const handle = await open(file, "wx", 0o600).catch(() => undefined);
     if (handle !== undefined) {

@@ -37,7 +37,7 @@ export const GATED_SITES: readonly GatedSite[] = [
   { file: "chat-command.ts", baseLine: 925, call: "trustAllowsFileInstructions: directoryTrustAllowsRelaxations({ workspaceRoot, env: io.env ?? process.env })", gates: "line-mode system prompt: repo instruction files (AGENTS.md, CLAUDE.md and the rest)" },
   { file: "chat-command.ts", baseLine: 954, call: "chatApprovalPosture(() => operatorState.permissionMode, directoryTrustAutoApprovalGate({ workspaceRoot, env: io.env ?? process.env }))", gates: "line-mode delegated member and orchestration approval posture" },
   { file: "chat-command.ts", baseLine: 988, call: "trustAllowsFileInstructions: directoryTrustAllowsRelaxations({ workspaceRoot, env: io.env ?? process.env })", gates: "line-mode /instructions reload: repo instruction files" },
-  { file: "chat/unattended-trust-gate.ts", baseLine: 211, call: "return directoryTrustAllowsRelaxations(input)", gates: "the reduced-trust session notice (chat-command.ts:597, tui/live-controller.ts:5483) and whether a piped run stops at its first command" },
+  { file: "chat/unattended-trust-gate.ts", baseLine: 211, call: "if (directoryTrustAllowsRelaxations(input)) return \"\"", gates: "the reduced-trust session notice (chat-command.ts:597, tui/live-controller.ts:5483) and whether a piped run stops at its first command" },
   { file: "chat/background-runtime.ts", baseLine: 613, call: "trustAllowsAutoApprovals: directoryTrustAutoApprovalGate({", gates: "background-lane approval gate: carried /approve prefixes and saved rules" },
   { file: "chat/learned-skills-loader.ts", baseLine: 103, call: "directoryTrustAllowsRelaxations({ workspaceRoot: root, env })", gates: "stored learned skills, runbooks and signed skills loaded into the chat" },
   { file: "chat/workspace-subagents.ts", baseLine: 48, call: "directoryTrustAllowsRelaxations({ workspaceRoot, env: io.env ?? process.env })", gates: ".omega/agents/*.json workspace subagents admitted (their spec text is a subagent system prompt)" },
@@ -66,7 +66,7 @@ export const GATED_SITES: readonly GatedSite[] = [
 ];
 
 /** BASE rows whose call text was replaced, keyed `file:baseLine`, with what reads trust there in this tree. */
-export const REPLACED_SITES: Readonly<Record<string, string>> = {
+export const REPLACED_SITES: Readonly<Record<string, string>> = { "web-command.ts:413": "approvalRequired: askedFirstRequirement(the folder, webReducedTrustApprovalRequirement(the same gate, env)) keeps the predicate gate and adds what the person asked to be asked about",
   "chat/chat-forge-wiring.ts:78": "chatForgeDirectoryPosture returns directoryTrustAllowsRelaxations(input) ? \"trusted\" : \"reduced\"",
   "chat/tui/App.tsx:673": "the launch card marks no yes unless the folder brings only files to read: trustCardOpensOn({ card: \"launch\" }) reads no trust state",
   "chat-command.ts:925": "readProjectInstructions passes trustAllowsFileInstructions: instructionTrust = directoryTrustAllowsRelaxations(...); instructionTrustChanged() compares it on every input line, at each turn and in /instructions",

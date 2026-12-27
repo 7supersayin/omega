@@ -91,10 +91,10 @@ it("shows the steps and the rows below the answers of a chat that was opened aga
   }
   h.onMessage({ id: "a-final-1", role: "assistant", text: "The cart works." });
   h.onStatus({ busy: false, statusLabel: "ready" });
-  await vi.waitFor(() => expect(first.screen()).toMatch(/The cart works\.\n\n?\s*✓.*tests pass/u));
+  await vi.waitFor(() => expect(first.screen()).toMatch(/The cart works\.\n\n\s*Ran 2 commands · tests pass/u));
   // Only this message has steps, and still the list opens and not one step.
   await first.press(DOWN, ENTER);
-  await vi.waitFor(() => expect(first.screen()).toMatch(/All steps {3}2.*\n[^]*› +2 .*npm test/u));
+  await vi.waitFor(() => expect(first.screen()).toMatch(/All steps +2.*\n[^]*❯ +2 .*npm test/u));
   await first.press(ESC, ESC);
   first.close();
   await vi.waitFor(() => expect(existsSync(folder) && readdirSync(folder)).toHaveLength(2));
@@ -113,14 +113,52 @@ it("shows the steps and the rows below the answers of a chat that was opened aga
   await vi.waitFor(() => expect(again.screen()).toContain("One note after them."));
   const rows = again.screen();
   expect(rows).toMatch(
-    /The cart works\.\n\n?\s*✓.*tests pass[^]*thanks[^]*You are welcome\.[^]*One note/u,
+    /The cart works\.\n\n\s*Ran 2 commands · tests pass[^]*thanks[^]*You are welcome\.[^]*One note/u,
   );
   await again.press(DOWN, ENTER);
-  await vi.waitFor(() => expect(again.screen()).toMatch(/All steps {3}2.*\n[^]*› +2 .*npm test/u));
+  await vi.waitFor(() => expect(again.screen()).toMatch(/All steps +2.*\n[^]*❯ +2 .*npm test/u));
   await again.press(UP, ENTER);
   await vi.waitFor(() =>
-    expect(again.screen()).toMatch(/Step 1 · ran.*\n[^]*cart\.ts\n\s*basket\.ts/u),
+    expect(again.screen()).toMatch(/Step 1 · ran.*\n[^]*cart\.ts[ │]*\n[ │]*basket\.ts/u),
   );
+});
+
+it("shows the step that ran when the only message of the chat has no answer", async () => {
+  home = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-steps-open-")));
+  const folder = path.join(home, "tool-output", "chat-three");
+  bindLiveChatSession({}, { sessionId: "chat-three", recordId: "record-three" });
+  const first = open(folder);
+  await vi.waitFor(() => expect(first.handlers()).toBeDefined());
+  const h = first.handlers();
+  h.onStatus({ busy: true, statusLabel: "thinking" });
+  h.onTool({ id: "c1", name: "shell", state: "running", detail: "ls src" });
+  h.onTool({
+    id: "c1",
+    name: "shell",
+    state: "ok",
+    detail: "ls src",
+    output: "cart.ts",
+    summary: "",
+  });
+  await vi.waitFor(() => expect(first.screen()).toMatch(/Ran +ls src/u));
+  first.close();
+  await vi.waitFor(() => expect(existsSync(folder) && readdirSync(folder)).not.toBe(false));
+
+  const again = open(folder);
+  await vi.waitFor(() => expect(again.handlers()).toBeDefined());
+  for (const row of [
+    { id: "resumed-1", role: "user", text: "repair the cart" },
+    {
+      id: "resumed-2-end",
+      role: "system",
+      text: "The chat ended here after 1 step, before the answer.",
+    },
+    { id: "sys-note", role: "system", text: "One note after them." },
+  ] satisfies readonly TuiMessage[])
+    again.handlers().onMessage(row);
+  await vi.waitFor(() => expect(again.screen()).toContain("One note after them."));
+  await again.press(DOWN, ENTER);
+  await vi.waitFor(() => expect(again.screen()).toMatch(/All steps +1.*\n[^]*ls src/u));
 });
 
 it("keeps nothing of a chat that could not be saved itself", async () => {
@@ -139,4 +177,53 @@ it("keeps nothing of a chat that could not be saved itself", async () => {
   chat.close();
   await new Promise((resolve) => setTimeout(resolve, 400));
   expect(existsSync(path.join(home, "tool-output"))).toBe(false);
+});
+
+it("shows a long pasted message short when its chat is opened again, with the row about its work", async () => {
+  home = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-paste-again-")));
+  const folder = path.join(home, "tool-output", "chat-three");
+  const pasted = [
+    ...Array.from({ length: 299 }, (_, at) => `log row ${at + 1}`),
+    "Why does it stop?",
+  ].join("\n");
+  bindLiveChatSession({}, { sessionId: "chat-three", recordId: "record-three" });
+  const first = open(folder, { number: 1, text: pasted });
+  await vi.waitFor(() => expect(first.handlers()).toBeDefined());
+  const h = first.handlers();
+  h.onStatus({ busy: true, statusLabel: "thinking" });
+  h.onTool({ id: "c0", name: "shell", state: "running", detail: "ls src" });
+  h.onTool({
+    id: "c0",
+    name: "shell",
+    state: "ok",
+    detail: "ls src",
+    output: "cart.ts",
+    summary: "exit 0",
+  });
+  h.onTool({ id: "c1", name: "shell", state: "running", detail: "npm test" });
+  h.onTool({
+    id: "c1",
+    name: "shell",
+    state: "ok",
+    detail: "npm test",
+    output: "Tests  3 passed (3)",
+    summary: "exit 0",
+  });
+  h.onMessage({ id: "a-final-1", role: "assistant", text: "The disk was full." });
+  h.onStatus({ busy: false, statusLabel: "ready" });
+  await vi.waitFor(() =>
+    expect(first.screen()).toMatch(/The disk was full\.\n\s*Ran 2 commands.*tests pass/u),
+  );
+  first.close();
+  await vi.waitFor(() => expect(existsSync(folder) && readdirSync(folder)).toHaveLength(2));
+
+  const again = open(folder, { number: 1, text: pasted });
+  await vi.waitFor(() => expect(again.handlers()).toBeDefined());
+  again.handlers().onMessage({ id: "resumed-1", role: "user", text: pasted });
+  again.handlers().onMessage({ id: "resumed-2", role: "assistant", text: "The disk was full." });
+  await vi.waitFor(() => expect(again.screen()).toContain("The disk was full."));
+  expect(again.screen()).toMatch(
+    /log row 1\s*\n\s*log row 2\s*\n\s*\[297 more lines — sent in full\]\s*\n\s*Why does it stop\?[^]*The disk was full\.\n\s*Ran 2 commands.*tests pass/u,
+  );
+  expect(again.screen()).not.toContain("log row 150");
 });

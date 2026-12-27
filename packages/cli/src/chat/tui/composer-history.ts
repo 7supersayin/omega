@@ -9,7 +9,7 @@
  *
  * A snapshot carries `{value, cursor}` so a restore parks the caret where it was. Because a paste
  * collapses into ONE keystroke (W1-13), it is recorded — and therefore undone/redone — as a single
- * atomic step: `⌃⇧Z` removes the whole `[pasted N lines — sent in full]` token, never char-by-char.
+ * atomic step: `⌃⇧Z` removes the whole `[N pasted lines]` token, never char-by-char.
  */
 
 import type { CollapsedPaste } from "./paste-collapse.js";

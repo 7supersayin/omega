@@ -1,3 +1,4 @@
+import { withoutFrame } from "./card-frame.test-helper.js";
 import { Terminal } from "@xterm/headless";
 import { cleanup, render } from "ink-testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -35,16 +36,16 @@ function lastPlan(plans: { mock: { results: readonly { type: string; value?: unk
   expect(result?.type).toBe("return");
   return result!.value as questions.QuestionPlan;
 }
-const plain = (frame: string) => frame.split(new RegExp(`${String.fromCodePoint(27)}\\[[0-9;]*m`, "g")).join("");
+const plain = (frame: string) => withoutFrame(frame.split(new RegExp(`${String.fromCodePoint(27)}\\[[0-9;]*m`, "g")).join(""));
 /** The rows that the first line of the choices says are not here, or none when there is no such line. */
 const saidHidden = (frame: string): number => Number(/Show the rest first, (\d+) more lines?/u.exec(frame)?.[1] ?? 0);
 /** A yes stands on the card, marked or not. */
-const hasYes = (frame: string): boolean => /^\s*(?:❯ )?Yes\b/mu.test(frame);
+const hasYes = (frame: string): boolean => /^\s*(?:You +)?(?:❯ )?Yes\b/mu.test(frame);
 
 // The protected ruling-226 fixture is deliberately independent of planner-derived expectations: in a window of 100 columns
-// a row holds 96 cells, so its 4,100 bytes are fourteen words, 41 rows of sixteen, and a last one: 43 rows, two of them on the question.
+// a row holds 84 cells, so its 4,100 bytes are rows of fourteen words, and a last one: 49 rows, two of them on the question.
 describe("approval preview restores the protected notice slot", () => {
-  it("AS11-R226: two source rows plus the line that counts the other 41 in the place of every yes, not three source rows", async () => {
+  it("AS11-R226: two source rows plus the line that counts the other 47 in the place of every yes, not three source rows", async () => {
     const command = commandOf(4_100);
     const plans = vi.spyOn(questions, "planQuestion");
     const onDecide = vi.fn();
@@ -55,17 +56,17 @@ describe("approval preview restores the protected notice slot", () => {
       const plan = lastPlan(plans);
       const frame = plain(view.lastFrame() ?? "");
       expect(Buffer.byteLength(command, "utf8")).toBe(4_100);
-      expect(plan.hiddenRows).toBe(41);
+      expect(plan.hiddenRows).toBe(47);
       const source = frame.split("\n").filter((row) => /w\d{4}/u.test(row)).map((row) => row.trim());
       expect(source).toHaveLength(2);
       expect(plan.body.map((row) => row.text.trim())).toEqual(source);
       expect(command.startsWith(source.join(" "))).toBe(true);
-      expect(frame).toContain("w0029");
-      expect(frame).not.toContain("w0030");
-      expect(frame.split("\n").filter((row) => row.trim() === "Show the rest first, 41 more lines")).toHaveLength(1);
+      expect(frame).toContain("w0025");
+      expect(frame).not.toContain("w0026");
+      expect(frame.split("\n").filter((row) => row.replace(/^ *(?:You +)?/u, "").trimEnd() === "Show the rest first, 47 more lines")).toHaveLength(1);
       expect(hasYes(frame)).toBe(false);
       expect(plan.fits).toBe(true);
-      expect(frame.split("\n").length).toBeLessThanOrEqual(38);
+      expect((view.lastFrame() ?? "").split("\n").length).toBeLessThanOrEqual(38);
       expect(onDecide).not.toHaveBeenCalled();
     } finally { view.unmount(); }
   });
@@ -91,7 +92,7 @@ describe("approval preview restores the protected notice slot", () => {
         expect(frame.includes("Show the rest first")).toBe(count > HAS_ROOM);
         expect(hasYes(frame)).toBe(count <= HAS_ROOM);
         expect(plan.fits).toBe(true);
-        expect(frame.split("\n").length).toBeLessThanOrEqual(38);
+        expect((view.lastFrame() ?? "").split("\n").length).toBeLessThanOrEqual(38);
       } finally { view.unmount(); }
     });
   }
@@ -116,16 +117,16 @@ describe("approval preview restores the protected notice slot", () => {
           const line = terminal.buffer.active.getLine(terminal.buffer.active.baseY + y)?.translateToString() ?? "";
           if (line.includes(glyph)) physical.push(line);
         }
-        // A row holds 98 cells, so a line of a hundred takes three rows: sixty in all, two of them here.
+        // A row holds 108 cells, so a line of a hundred takes two rows: forty in all, two of them here.
         expect(plan.body).toHaveLength(2);
         expect(physical).toHaveLength(2);
         const occurrences = (text: string) => text.split(glyph).length - 1;
         expect(occurrences(physical.join(""))).toBe(occurrences(plan.body.map((row) => row.text).join("")));
         expect(occurrences(physical.join(""))).toBeGreaterThan(0);
-        expect(plan.hiddenRows).toBe(58);
-        expect(saidHidden(plain(frame))).toBe(58);
+        expect(plan.hiddenRows).toBe(38);
+        expect(saidHidden(plain(frame))).toBe(38);
         expect(plan.fits).toBe(true);
-        expect(frame.split("\n").length).toBeLessThanOrEqual(38);
+        expect((view.lastFrame() ?? "").split("\n").length).toBeLessThanOrEqual(38);
       } finally { terminal.dispose(); view.unmount(); }
     });
   }

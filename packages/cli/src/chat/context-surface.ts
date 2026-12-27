@@ -1344,11 +1344,14 @@ async function runMapCommand(input: ContextSlashCommandsInput, line: string): Pr
     writeOut(input.io, formatContextArgumentError(parsed));
     return;
   }
+  // A script's stdout keeps the order and the lines it had in 1.9.0.
+  const onTerminal = isChatOutputTty(input.io);
   const map = await buildWorkspaceMap(input.sandbox, parsed.query, {
     waitForInventory: false,
+    topLevelFirst: onTerminal,
     refresh: slashToken(line).toLowerCase() === "/map-refresh"
   });
-  writeOut(input.io, formatWorkspaceMap(map, parsed.json, contextWorkflow(input)));
+  writeOut(input.io, formatWorkspaceMap(map, parsed.json, contextWorkflow(input), onTerminal));
 }
 
 async function loadPromptIntoTurn<Ctx extends ContextTurnContext>(
@@ -1607,3 +1610,4 @@ async function readContextMemoryBlocks(
   }
 }
 import type { ChatMemoryBlockSendSetting } from "./memory-block-send.js";
+import { isChatOutputTty } from "./terminal-io.js";

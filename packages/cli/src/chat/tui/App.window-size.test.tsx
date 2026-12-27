@@ -248,11 +248,11 @@ const CARDS: Readonly<Record<string, Card>> = {
     },
   },
   "the question of /undo": {
-    head: "3 files of your last message",
+    head: "Take back 3 files",
     end: "install did stays",
     open: async () => {
       const plan = {
-        question: "3 files of your last message: 2 changed, 1 new. Take back?",
+        question: "Take back 3 files of your last message: 2 changed, 1 new?",
         notes: ["what npm install did stays"],
         asks: true,
         takes: true,
@@ -359,6 +359,35 @@ it("leaves at most one more old top above the window while it is being drawn nar
   expect(times(window.everything(), head)).toBeLessThan(before + 2);
   for (let line = 1; line <= OLDER; line += 1)
     expect(times(window.everything(), `older line ${line}.`)).toBe(1);
+}, 30_000);
+
+it("a question that has room before and after is answered with the first key, also when the window became smaller as soon as it came", async () => {
+  const answers: string[] = [];
+  const { window, keys, handlers } = await chat(
+    {},
+    { resolveApproval: (id: string, decision: string) => answers.push(`${id}: ${decision}`) },
+  );
+  window.resize(110, 36);
+  await pause(300);
+  handlers.onApproval({
+    id: "steps",
+    command: Array.from({ length: 8 }, (_, row) => `echo step ${row + 1} of the work`).join("\n"),
+    risk: "medium",
+    factor: "shell",
+    allowedDecisions: ["deny", "once"],
+    fromLocalGate: true,
+  });
+  await vi.waitFor(() => expect(window.screen()).toContain("step 8 of the work"), {
+    timeout: 8_000,
+    interval: 5,
+  });
+  window.resize(110, 16);
+  await pause(900);
+  expect(window.screen()).toContain("step 8 of the work");
+  expect(window.screen()).not.toContain("Show the");
+  keys.press("1");
+  await pause(900);
+  expect(answers).toEqual(["steps: once"]);
 }, 30_000);
 
 describe("a yes right after the window changed its size", () => {

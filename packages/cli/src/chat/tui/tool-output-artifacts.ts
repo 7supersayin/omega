@@ -12,14 +12,15 @@ import {
   readdirSync,
   renameSync,
   rmSync,
+  statfsSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { DurableRunStore, JsonValue, Message } from "@omega/core";
-import { isDeletedSince, restAfterWrite } from "../save-pace.js";
-import { regExpTest } from "../../own-fields.js";
+import { isDeletedSince, restAfterWrite } from "../save-pace.js"; import { CUT_OFF } from "../turn-work.js";
+import { ownField, regExpTest } from "../../own-fields.js";
 import type { TuiMessage, TuiToolCard, TuiToolState } from "./types.js";
 import type { OutputFile } from "./whole-output.js";
 
@@ -172,24 +173,47 @@ export function openToolOutputFile(
   const written = writeToolOutputFile(outputRoot, sessionId, toolId, first);
   if (written === undefined) return undefined;
   onWritten(first.length);
+  let chars = first.length;
   let fd: number | undefined;
+  const end = (): void => {
+    if (fd !== undefined) closeSync(fd);
+    fd = undefined;
+  };
   return {
     ...written,
     append: (text) => {
       try {
         fd ??= openSync(written.outputPath, constants.O_WRONLY | constants.O_APPEND);
         writeSync(fd, text);
+        chars += text.length;
         onWritten(text.length);
         return true;
       } catch {
         return false;
       }
     },
-    end: () => {
-      if (fd !== undefined) closeSync(fd);
-      fd = undefined;
+    end,
+    remove: () => {
+      end();
+      rmSync(written.outputPath, { force: true });
+      onWritten(-chars);
     },
   };
+}
+
+/** What stays free beside a long output: the chat itself has to be saved on the same disk. */
+const KEPT_FREE_BYTES = 4 * 1024 * 1024;
+
+/** Whether the disk that holds `folder` has room for so many characters, and for the chat beside them. */
+export function hasRoomFor(folder: string, chars: number): boolean {
+  let at = path.resolve(folder);
+  while (!existsSync(at) && at !== path.dirname(at)) at = path.dirname(at);
+  try {
+    const { bavail, bsize } = statfsSync(at);
+    return bavail * bsize > 4 * chars + KEPT_FREE_BYTES;
+  } catch {
+    return true; // The disk does not say.
+  }
 }
 
 /** A saved body of this many bytes or more is read a window at a time, never whole for the screen. */
@@ -482,6 +506,40 @@ export function outputsWithoutCard(
   }
   return { found, others: byCall.size };
 }
+/**
+ * The cards for a turn that another window works on. Its steps stand in files at once, while the saved chat names them from time to time,
+ * so for this turn the steps are taken and not the saved `cards`.
+ */
+export function cardsOfRunningTurn(steps: readonly Message[], cards: readonly TuiMessage[]): TuiMessage[] {
+  const calls = steps.flatMap((row) => row.toolCalls ?? []);
+  const results = new Map(steps.flatMap(({ toolCallId, content }) => (toolCallId === undefined ? [] : [[toolCallId, String(content)] as const])));
+  const own = new Set(calls.map(({ id }) => safeSegment(id)));
+  const isOfIt = ({ id }: TuiMessage): boolean => own.has(id.slice("tool-output-".length, -UUID_CHARS));
+  const shown = calls.map((call): TuiMessage => {
+    const result = results.get(call.id);
+    const about = [call.arguments["path"], call.arguments["command"], ...Object.values(call.arguments)].find((value): value is string => typeof value === "string") ?? "";
+    // What has no result yet stands in the file as a step that was broken off.
+    const now = result === undefined || result.includes(CUT_OFF) ? undefined : printedOf(result);
+    const tool: TuiToolCard = { name: call.name, detail: about.slice(0, 200), ...(now === undefined ? { state: "running" } : { state: now.isFailed ? "failed" : "ok", output: now.text }) };
+    return { id: `elsewhere-${call.id}`, role: "tool", text: about.slice(0, 200), tool };
+  });
+  return [...cards.filter((card) => !isOfIt(card)), ...shown];
+}
+
+/** What a step gave back, out of the row that the model reads. */
+function printedOf(result: string): { readonly text: string; readonly isFailed: boolean } {
+  try {
+    const read: unknown = JSON.parse(result);
+    const of = (from: unknown, name: string): unknown => ownField(from, name);
+    const output = of(read, "output"), inside = typeof output === "object" && output !== null ? output : read;
+    const said = [of(inside, "stdout"), of(inside, "stderr"), output, of(read, "error")].filter((text): text is string => typeof text === "string" && text.trim() !== "");
+    const exitCode = of(inside, "exitCode");
+    return { text: said.length > 0 ? said.map((text) => text.trimEnd()).join("\n") : result, isFailed: of(read, "ok") === false || (typeof exitCode === "number" && exitCode !== 0) };
+  } catch {
+    return { text: result, isFailed: false }; // shortened, or a text as it is
+  }
+}
+
 /** The sentence under the cards of a chat whose process ended: these outputs cannot be opened from here. */
 export const outputsNotListed = (others: number, directory: string): TuiMessage => ({
   id: "outputs-not-listed",

@@ -28,7 +28,7 @@ import { filterMcpServersByManagedPolicy, loadManagedSettings } from "./managed-
 import {
   classifyMcpFailure,
   mcpFailureCatalogHintFor,
-  mcpPlaceholderEnvKeys,
+  mcpPlaceholderEnvKeys, mcpOwnEnvKeys,
   mcpPlaceholderSource,
   type McpFailureHintSurface,
   type McpFailureKind
@@ -922,7 +922,7 @@ async function bridgeChatMcpServer(
         name: server.name,
         ...(server.command !== undefined ? { command: server.command } : {}),
         ...(serverUrl !== undefined ? { url: serverUrl } : {}),
-        placeholderEnvKeys: mcpPlaceholderEnvKeys(server.env),
+        placeholderEnvKeys: mcpPlaceholderEnvKeys(server.env), ownEnvKeys: mcpOwnEnvKeys(server.env),
         ...(server.authTokenEnv !== undefined ? { authTokenEnv: server.authTokenEnv } : {}), headerNames: Object.keys(server.headers ?? {})
       },
       raw,

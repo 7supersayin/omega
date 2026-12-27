@@ -1712,6 +1712,11 @@ export interface OmegaRunTaskTreeResult {
   readonly spend: OmegaRunTaskTreeSpend;
   readonly failureReason?: string;
   readonly failureCode?: string;
+  /** The limit that ended the run, `time` in milliseconds. Absent when no limit did, and from a server that does not name it. */
+  readonly failureLimit?: {
+    readonly dimension: "tokens" | "usd" | "time" | "model_calls" | "tool_calls" | "turns" | "output_limit_repeated";
+    readonly limit: number;
+  };
   readonly finalMessage?: { readonly text: string; readonly reasoning?: string };
   readonly organActivation?: OmegaRunTaskTreeOrganActivationReceipt;
   readonly modelRoutingReceipt?: OmegaManagedModelRoutingReceipt;

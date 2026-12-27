@@ -1,3 +1,4 @@
+import { messageBoxAt } from "./message-box.test-helper.js";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -15,7 +16,7 @@ afterEach(cleanup);
 const STATUS = { model: "stand-in", branch: "main", statusLabel: "ready" } as unknown as Parameters<typeof ChatApp>[0]["initialStatus"];
 const SAFETY: TuiMessage = { id: "start-safety-1", role: "system", text: "It asks before it changes anything." };
 const EARLIER: ChatSessionSummary = { id: "chat-1", turns: 3, current: false, createdAt: "2026-12-01T00:00:00.000Z", firstMessage: "What does this project do?" };
-const ROW = "Last chat: What does this project do · /resume";
+const ROW = "Last chat: What does this project do? · /resume";
 
 function chat(
   props: Partial<Parameters<typeof ChatApp>[0]> = {},
@@ -43,7 +44,7 @@ function chat(
       controller={controller}
       initialStatus={STATUS}
       columns={100}
-      rows={40}
+      rows={24}
       workspaceRoot={home}
       env={{ OMEGA_HOME: home, HOME: home }}
       version="1.14.2"
@@ -56,11 +57,12 @@ function chat(
     controller,
     stdin: ui.stdin,
     say: (message: TuiMessage) => handlers!.onMessage(message),
-    rows: () => (ui.lastFrame() ?? "").split("\n").map((row) => row.trimEnd()),
+    rows: () => (ui.lastFrame() ?? "").split("\n").map((row) => row.trim()),
   };
 }
-const box = (rows: readonly string[]): number => rows.findIndex((row) => row.startsWith("❯"));
+const box = (rows: readonly string[]): number => messageBoxAt(rows);
 
+// In a window below 30 rows the last chat is one row; App.last-chats-card.test.tsx has the card.
 describe("a new chat in a folder with an earlier one", () => {
   it("names it in one row above the message box, which does not move, until the first message", async () => {
     const { rows, say } = chat();
@@ -70,7 +72,7 @@ describe("a new chat in a folder with an earlier one", () => {
     await vi.waitFor(() => expect(rows()).toContain(ROW));
     expect(box(rows())).toBe(at);
     say({ id: "u-1", role: "user", text: "hello" });
-    await vi.waitFor(() => expect(rows()).toContain("❯ hello"));
+    await vi.waitFor(() => expect(rows().join("\n")).toMatch(/^ *(?:│ )?(?:You +)?hello *│?$/mu));
     expect(rows()).not.toContain(ROW);
   });
 
@@ -111,7 +113,7 @@ describe("a new chat in a folder with an earlier one", () => {
     await vi.waitFor(() => expect(rows()).toContain(OPEN));
     stdin.write("\r");
     await wait(100);
-    expect(rows()).toContain("❯ now please make a quiz page");
+    expect(rows().join("\n")).toMatch(/^ *(?:│ )?(?:You +)?now please make a quiz page *│?$/mu);
     expect(rows()).not.toContain(LEFT);
     expect(opened).toEqual(["/resume chat-1"]);
     expect(resumeInterrupted).not.toHaveBeenCalled();
@@ -150,7 +152,7 @@ describe("a new chat in a folder with an earlier one", () => {
     stdin.write("\r");
     await vi.waitFor(() => expect(rows()).toContain(OPEN));
     say({ id: "u-2", role: "user", text: "something else" });
-    await vi.waitFor(() => expect(rows()).toContain("❯ something else"));
+    await vi.waitFor(() => expect(rows().join("\n")).toMatch(/^ *(?:│ )?(?:You +)?something else *│?$/mu));
     expect(rows()).not.toContain(OPEN);
     await wait(1_300);
     stdin.write("\r");
@@ -174,7 +176,7 @@ describe("a new chat in a folder with an earlier one", () => {
     await wait(1_300);
     stdin.write("\r");
     await vi.waitFor(() => expect(opened).toEqual(["/resume chat-1"]));
-    await vi.waitFor(() => expect(rows()).toContain("❯ now please make a quiz page"));
+    await vi.waitFor(() => expect(rows().join("\n")).toMatch(/^ *(?:│ )?(?:You +)?now please make a quiz page *│?$/mu));
     await wait(1_500);
     expect(rows()).not.toContain(OPEN);
     stdin.write("\r");
@@ -222,7 +224,7 @@ describe("a new chat in a folder with an earlier one", () => {
   it("tells a new person how to leave instead, in the empty box, and nobody else", async () => {
     const first = chat({}, { isNew: true });
     await vi.waitFor(() =>
-      expect(first.rows().join("\n")).toContain("What should we do? · /exit leaves"),
+      expect(first.rows().join("\n")).toContain("What should we do? · /exit quits"),
     );
     expect(first.controller.listSessions).not.toHaveBeenCalled();
     const later = chat();

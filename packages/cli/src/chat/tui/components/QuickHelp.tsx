@@ -1,7 +1,13 @@
 import { ChoiceHint, PAGE_HINT } from "./choice-hint.js";
-import { Box, Text, useInput } from "ink";
+import { Box, Text, useInput, useStdout } from "ink";
 import { useRef } from "react";
+import { cellWidth } from "../../cell-width.js";
+import { isLowWindow } from "../page.js";
+import { rolesOf } from "../theme.js";
 import type { WithTheme } from "../types.js";
+import { ListCard, listCardRows } from "./surface/ListCard.js";
+import { MarkedRow } from "./surface/MarkedRow.js";
+import { Row } from "./surface/Row.js";
 import { sanitizeStrayPromptText } from "../terminal-input.js";
 import { keyBindingGlyph } from "../keybindings.js";
 import type { TuiKeymap, TuiKeymapAction } from "../keymap.js";
@@ -223,6 +229,9 @@ export interface QuickHelpProps extends WithTheme {
  */
 export const QUICK_HELP_TYPE_THROUGH_MS = 1_000;
 
+/** The empty row above, the two rows at the bottom and the one that Ink keeps free. */
+const ROWS_AROUND = 4;
+
 interface QuickHelpKey {
   readonly escape?: boolean;
   readonly return?: boolean;
@@ -273,6 +282,7 @@ export function QuickHelp({ theme, mode, history, commands, columns, highValueNa
     ...(highValueNames !== undefined ? { highValueNames } : {}),
     ...(keymap !== undefined ? { keymap } : {}),
   });
+  const { stdout } = useStdout();
   const openedAtRef = useRef(Date.now());
   useInput((input, key) => {
     const action = quickHelpKeyAction(input, key, Date.now() - openedAtRef.current);
@@ -280,48 +290,44 @@ export function QuickHelp({ theme, mode, history, commands, columns, highValueNa
     if (action.kind === "type") { onType?.(action.text); }
   });
 
-  const width = columns !== undefined ? Math.max(20, Math.min(columns, 88)) : undefined;
-  const keyWidth = Math.min(Math.max(...sheet.keys.map((row) => row.keys.length), 6), 12);
-  const nameWidth = sheet.commands.length > 0
-    ? Math.min(Math.max(...sheet.commands.map((command) => command.name.length), 6), 16)
-    : 0;
+  const keyWidth = Math.max(...sheet.keys.map((row) => cellWidth(row.keys)), 6);
+  const nameWidth = Math.max(...sheet.commands.map((command) => cellWidth(command.name)), keyWidth);
+  const isLow = isLowWindow(stdout?.rows);
+  // The keys come first: where both have no room, the commands stand only in `/`.
+  const taken = sheet.keys.length + (sheet.note === undefined ? 0 : 1) + listCardRows(theme, stdout?.rows) + ROWS_AROUND;
+  const hasCommands = sheet.commands.length > 0 && taken + sheet.commands.length + (isLow ? 1 : 2) <= (stdout?.rows ?? Number.POSITIVE_INFINITY);
 
   return (
-    <Box flexDirection="column" paddingX={2} marginTop={1} {...(width !== undefined ? { width } : {})}>
-      <Text color={theme.text} bold>
-        Keys
-      </Text>
-
-      <Box marginTop={1} flexDirection="column">
+    <Box flexDirection="column" marginTop={1}>
+      <ListCard theme={theme} columns={columns ?? stdout?.columns ?? 80} rows={stdout?.rows} title="Keys" foot={<ChoiceHint theme={theme} text={PAGE_HINT} />}>
         {sheet.keys.map((row) => (
-          <Text key={row.keys} color={theme.text} wrap="truncate-end">
-            <Text color={theme.muted}>{row.keys.padEnd(keyWidth)}</Text>
-            {`  ${row.label}`}
-          </Text>
+          <MarkedRow
+            key={row.keys}
+            theme={theme}
+            isMarked={false}
+            words={row.keys}
+            more={row.label}
+            moreAt={nameWidth + 3}
+          />
         ))}
-      </Box>
-
-      {sheet.note !== undefined ? (
-        <Box marginTop={1}>
-          <Text color={theme.muted}>{sheet.note}</Text>
-        </Box>
-      ) : null}
-
-      {sheet.commands.length > 0 ? (
-        <Box marginTop={1} flexDirection="column">
-          <Text color={theme.text} bold>You have not used these yet</Text>
-          {sheet.commands.map((command) => (
-            <Text key={command.name} color={theme.text} wrap="truncate-end">
-              {command.name.padEnd(nameWidth)}
-              <Text color={theme.muted}>{`  ${command.summary}`}</Text>
-            </Text>
-          ))}
-        </Box>
-      ) : null}
-
-      <Box marginTop={1}>
-        <ChoiceHint theme={theme} text={PAGE_HINT} />
-      </Box>
+        {sheet.note === undefined ? null : <Text color={rolesOf(theme).muted}>{sheet.note}</Text>}
+        {hasCommands ? (
+          <>
+            {isLow ? null : <Text> </Text>}
+            <Row theme={theme} pieces={[{ at: 0, words: "You have not used these yet", tone: "ice", bold: true }]} />
+            {sheet.commands.map((command) => (
+              <MarkedRow
+                key={command.name}
+                theme={theme}
+                isMarked={false}
+                words={command.name}
+                more={command.summary}
+                moreAt={nameWidth + 3}
+              />
+            ))}
+          </>
+        ) : null}
+      </ListCard>
     </Box>
   );
 }

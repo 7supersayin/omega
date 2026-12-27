@@ -3,11 +3,29 @@ import { homedir } from "node:os";
 import path from "node:path";
 import {
   builtInToolIdentity,
+  isPathInsideRoot,
   type JsonObject,
   type RuntimeMiddleware,
   type ToolDefinition,
 } from "@omega/core";
 import { ownField } from "../own-fields.js";
+import { nameOnScreen } from "./terminal-text-sanitizer.js";
+
+const FROM_HOME = /^~(?=$|[\\/])/u;
+
+/** A place that a person typed, as a shell reads it: `~/notes.md` lies in their home folder, whatever the project holds. */
+export function typedPlace(written: string): string {
+  const home = homedir();
+  return home !== "" && FROM_HOME.test(written) ? path.join(home, written.slice(1)) : written;
+}
+
+/** The other way round, for a sentence about a whole path: the home folder of the person is `~`. */
+export function shownPlace(file: string): string {
+  const home = homedir();
+  return nameOnScreen(
+    home !== "" && isPathInsideRoot(home, file) ? path.join("~", path.relative(home, file)) : file,
+  );
+}
 
 /** The arguments of Omega's own tools that name a file or folder. */
 const PLACES = ["path", "from", "to"] as const;
@@ -45,7 +63,7 @@ function withHomePaths(args: unknown, workspaceRoot: string): JsonObject | undef
   if (args === null || typeof args !== "object" || Array.isArray(args)) return undefined;
   const places = PLACES.flatMap((name) => {
     const written = ownField(args as JsonObject, name);
-    if (typeof written !== "string" || !/^~(?=$|[\\/])/u.test(written)) return [];
+    if (typeof written !== "string" || !FROM_HOME.test(written)) return [];
     return [[name, path.join(homedir(), written.slice(1))] as const];
   });
   // A project can really have a folder of that name; then it is meant, as in every version before.

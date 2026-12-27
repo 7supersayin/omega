@@ -15,6 +15,7 @@ import { addRunTurns, CHAT_EDITS, CHAT_SCOPE, chatEditKey, chatInputScope, hasCh
 import { priorChat, type ChatPrior } from "../threads/thread-messages.js";
 import { studioLineage } from "../lineage/lineage-store.js";
 import { studioReceiptActor } from "../receipts/receipt-actor.js";
+import { metadataWithCaller, requestForCaller } from "../receipts/run-caller.js";
 import { startStudioExecution, type StudioExecution } from "../run-execution.js";
 import type { StudioRouteContext, StudioServerState } from "../routes/route.js";
 import { threadIdOf } from "../routes/threads.js";
@@ -33,7 +34,7 @@ import { childCheckpoints, childrenIn, finishedChildrenIn } from "../threads/sub
 import { storedChildrenIn, type StoredLevel } from "../threads/stored-subgraphs.js";
 import { updateBridgeThreadState } from "./bridge-thread-state.js";
 import { HIDDEN, holdsHidden } from "./hidden-parts.js";
-import { hidesAny, isKeptName, withKeptHidden } from "./kept-hidden.js";
+import { channelBefore, hidesAny, isKeptName, withKeptHidden } from "./kept-hidden.js";
 
 export async function updateThreadState(context: StudioRouteContext): Promise<void> {
   const { req, state } = context;
@@ -68,7 +69,10 @@ export async function updateThreadState(context: StudioRouteContext): Promise<vo
     if (external && request.checkpointId !== undefined) {
       await withoutReadDecision(context, thread.id, request.checkpointId, "Updating the state from this checkpoint");
     }
-    const write = await planStateWrite(state, runIds.at(-1)!, request, runIds, undefined, graphChangeActor(req));
+    const found = await planStateWrite(state, runIds.at(-1)!, request, runIds, undefined, graphChangeActor(req));
+    const { caller, request: input } = await requestForCaller(context, thread.id, found.planned.core.input, { isStored: true });
+    const metadata = metadataWithCaller(input.metadata, caller);
+    const write = { ...found, planned: { ...found.planned, core: { ...found.planned.core, input: metadata === undefined ? input : { ...input, metadata } } } };
     const prior = write.prior ?? (hasChatTurns(write.planned.core.checkpoint.state)
       ? await priorChat(state, write.planned.threadId, write.runId) : undefined);
     const started = await startStateWrite(state, write, context, { pauseAtStart: true, onLinked: release });
@@ -223,9 +227,7 @@ function statePatch(
   const shared = objectAt(held, "state"), output = objectAt(objectAt(held, "nodes"), asNode);
   for (const [key, value] of entries) {
     if (Object.hasOwn(channels, key)) {
-      // What a reducer adds, or the app's own takes, stood nowhere before. The one for messages puts each over the one with its id.
-      const reducer = ownField((channels as Readonly<Record<string, { readonly reducer?: unknown }>>)[key]!, "reducer");
-      const before = reducer === "last" || reducer === "merge" || reducer === "messages" ? ownField(shared, key) : undefined;
+      const before = channelBefore(shared, key, ownField((channels as Readonly<Record<string, { readonly reducer?: unknown }>>)[key]!, "reducer"));
       updates.push({ channel: key, update: hidden ? withKeptHidden(key, value, before, secrets) : value });
     } else if (!hidden || !isKeptName(key, value, output, secrets)) {
       nodes.push({ nodeId: asNode, op: "add", path: `/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`, value: hidden ? withKeptHidden(key, value, ownField(output, key), secrets) : value });

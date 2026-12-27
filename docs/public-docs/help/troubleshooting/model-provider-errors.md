@@ -136,7 +136,7 @@ Model provider anthropic:claude-sonnet-4-6 failed: 400 {"type":"error","error":{
 
 <details><summary>Source</summary>
 
-Without a `contextManager` the runtime neither bounds nor compacts the transcript (`packages/core/src/runtime.ts:2055-2070`); with one, `assemble` chooses each request's messages (`packages/core/src/runtime.ts:5066-5073`).
+Without a `contextManager` the runtime neither bounds nor compacts the transcript (`packages/core/src/runtime.ts:2056-2071`); with one, `assemble` chooses each request's messages (`packages/core/src/runtime.ts:5071-5078`).
 
 </details>
 
@@ -175,7 +175,7 @@ export async function main(model = "openai:gpt-6-luna") {
 ```
 
 <!-- annotations -->
-1. Six retries instead of three, and a `Retry-After` of up to 2 minutes is waited out instead of 1. The options change the default; they keep its rule, so a spent quota is still not resent and a `502`, `503`, `504` or `529` still is. Wrapping the provider in `createRetryingModelProvider` instead replaces that rule with yours ([Retry failed model calls](../../how-to/models/retry-failed-model-calls.md)).
+1. Six retries instead of three, and a `Retry-After` of up to 2 minutes is waited out instead of 1. The options keep the default's rule: a spent quota is not resent, and a `502`, `503`, `504` or `529` is. `rateLimitBackoff` [waits longer](../../how-to/models/retry-failed-model-calls-options.md#wait-for-a-rate-limit-to-pass). Wrapping the provider in `createRetryingModelProvider` instead replaces that rule with yours ([Retry failed model calls](../../how-to/models/retry-failed-model-calls.md)).
 
 **Related:** [Retry failed model calls](../../how-to/models/retry-failed-model-calls.md)
 
@@ -198,7 +198,7 @@ Model provider openai:gpt-6-luna failed: 429 {"error":{"message":"You exceeded y
 
 **Fix.** Add credit or raise the limit in the vendor's billing settings. The default retry already leaves a spent quota alone; keep `insufficient_quota` out of any retry check of your own. To stop a run before it spends too much, set a [spend budget](../../production/cost-and-budgets.md).
 
-An account sign-in, such as ChatGPT, answers `usage_limit_reached` when the plan's limit is used up. Credit does not help there: wait until it resets, or use another provider. `omega chat` asks again only when the limit resets within a minute, or for as long as `--retry-window <seconds>` says.
+An account sign-in, such as ChatGPT, answers `usage_limit_reached` when the plan's limit is used up. Credit does not help there: use another provider, or wait. The chat [says how long, and can go on by itself](../../chat/while-omega-works.md#when-a-plan-is-used-up).
 
 **Related:** [Cost and budgets](../../production/cost-and-budgets.md)
 

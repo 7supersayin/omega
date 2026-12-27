@@ -14,6 +14,7 @@ import { StudioSseWriter } from "../stream/sse-writer.js";
 import { runInThreadScope } from "../threads/run-views.js";
 import { studioThreadScope, threadScopeCovers } from "../threads/thread-stamp.js";
 import { studioChangeHub, type StudioChangeSubscription } from "./change-hub.js";
+import { followedBy } from "./shared-project.js";
 
 /** Changes this close together go out as one write. */
 const COALESCE_MS = 20;
@@ -69,19 +70,27 @@ export async function serveChangeStream(context: StudioRouteContext): Promise<vo
   send([...framesOf(snapshot), ...early.filter((delta) => delta.seq > snapshot.seq).flatMap(framesOf)], replayed);
 }
 
-/** Project each frame at emission, including queued changes; removal ids may only name records this stream sent. */
+/**
+ * Project each frame at emission, including queued changes; removal ids may only name records this stream sent. On a run store URL
+ * the threads and links are in its database: the hub holds them as of its last look, which the frame came from.
+ */
 function scopedChangeFrames(state: StudioRouteContext["state"], scope: Readonly<Record<string, string>> | undefined) {
   const seenRuns = new Set<string>(), seenThreads = new Set<string>(), seenInterrupts = new Set<string>();
-  const threadAllowed = (id: string | null) => threadScopeCovers(id === null ? undefined : state.devStore.threads.get(id)?.metadata, scope);
-  const runAllowed = (id: string) => runInThreadScope(state, id, scope);
+  if (scope !== undefined) studioChangeHub(state); // It is there, and with it the project it follows.
+  const shared = scope === undefined ? undefined : followedBy(state);
+  const metadataOf = (id: string) => shared === undefined ? state.devStore.threads.get(id)?.metadata : shared.metadata(id);
+  const threadAllowed = (id: string | null) => threadScopeCovers(id === null ? undefined : metadataOf(id), scope);
+  const runAllowed = (id: string) => shared === undefined ? runInThreadScope(state, id, scope) : threadAllowed(shared.threadOf(id) ?? null);
   const removed = (ids: readonly string[], seen: Set<string>) => ids.filter(id => seen.delete(id));
   return (frame: StudioChangeFrame): StudioChangeFrame[] => {
     if (scope === undefined) return [frame];
     const runs = frame.runs.filter(run => runAllowed(run.id) && threadAllowed(run.threadId));
     const threads = frame.threads.filter(thread => threadAllowed(thread.id)).map(thread => {
       const runs = thread.runs.filter(run => runAllowed(run.id)).map(run => {
-        const { parentRunId, relation, ...rest } = run;
-        return parentRunId === undefined || !runAllowed(parentRunId) ? rest : { ...rest, parentRunId, ...(relation === undefined ? {} : { relation }) };
+        const { parentRunId, relation, chat, ...rest } = run;
+        // A place in the chat names the run whose reply it follows.
+        const placed = chat === undefined || (chat.after !== null && !runAllowed(chat.after)) ? rest : { ...rest, chat };
+        return parentRunId === undefined || !runAllowed(parentRunId) ? placed : { ...placed, parentRunId, ...(relation === undefined ? {} : { relation }) };
       });
       const last = runs.at(-1);
       return { ...thread, runs, runCount: runs.length, lastRunId: last?.id ?? null, lastRunStatus: last?.status ?? null, status: studioShownThread(runs).status };

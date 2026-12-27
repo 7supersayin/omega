@@ -1,4 +1,4 @@
-import { Box, Text, useStdout } from "ink";
+import { Box, useStdout } from "ink";
 import type { WithTheme } from "../types.js";
 import type { TuiSlashCommandInfo } from "../slash.js";
 import { searchCommands } from "../command-search.js";
@@ -6,8 +6,11 @@ import { slashDiscoveryHasCommandCenter } from "../slash-discovery.js";
 import { slashMenuOffers, slashMenuOrder, slashMenuText } from "../slash-menu-words.js";
 import { useLiveState } from "../live-state.js";
 import { filterChunkText, usePickerInput } from "../picker-input.js";
-import { ChoiceHint } from "./choice-hint.js";
-import { MenuLine, menuNameWidth, plainName, slashMenuInnerWidth, slashMenuWindow } from "./SlashMenu.js";
+import { CHOICE_HINT } from "./choice-hint.js";
+import { hitsIn, nothingFound } from "./found-words.js";
+import { MenuFrame } from "./menu-frame.js";
+import { hasSentenceBelow, MenuLine, menuNameWidth, placeInList, SentenceBelow, slashMenuInnerWidth, slashMenuWindow } from "./SlashMenu.js";
+import { MarkedRow } from "./surface/MarkedRow.js";
 
 /** The most lines of the list, however tall the window is. */
 const PALETTE_MAX_RESULTS = 10;
@@ -37,7 +40,9 @@ export function CommandPalette({ theme, commands, onSelect, onCancel, columns, r
   const [sel, setSel, liveSel] = useLiveState(0);
   const { results, clamped } = paletteRows(commands, query, sel);
   const width = slashMenuInnerWidth(columns);
-  const { start, count } = slashMenuWindow(results.length, clamped, paletteRowsIn(rows ?? stdout?.rows));
+  const isBelow = hasSentenceBelow(width);
+  const most = Math.max(1, Math.min(paletteRowsIn(rows ?? stdout?.rows) - (isBelow ? 1 : 0), commands.length));
+  const { start, count } = slashMenuWindow(results.length, clamped, most);
 
   usePickerInput((input, key, pasted) => {
     const { results, clamped } = paletteRows(commands, liveQuery(), liveSel());
@@ -50,7 +55,9 @@ export function CommandPalette({ theme, commands, onSelect, onCancel, columns, r
       return;
     }
     // Ctrl-C closes like Esc (Ink reports it as `c` + ctrl; exitOnCtrlC is off app-wide).
+    if (key.escape && liveQuery() !== "") { search(""); return; } // as in every list: Esc ends the search first
     if (key.escape || (key.ctrl && input === "c")) { onCancel(); return "closed"; }
+    if (key.ctrl && input === "u") { search(""); return; }
     if (key.return) {
       const selected = results[clamped];
       if (selected === undefined) return;
@@ -64,21 +71,27 @@ export function CommandPalette({ theme, commands, onSelect, onCancel, columns, r
     if (text !== undefined) search(liveQuery() + text);
   }, { breaksAreText: () => true }); // lines pasted without paste markers are a search, never a command to run
 
-  const nameWidth = menuNameWidth(results.map(({ name }) => plainName(name)), width);
+  const nameWidth = menuNameWidth(results.map(({ name }) => name), width);
   return (
-    <Box flexDirection="column" paddingX={2} marginTop={1} {...(columns !== undefined ? { width: columns } : {})}>
-      <Text color={query === "" ? theme.muted : theme.text} wrap="truncate-start">
-        {query === "" ? "Type to search the commands" : `${query}▍`}
-      </Text>
-      <Box flexDirection="column" marginTop={1}>
-        {results.length === 0 ? <Text color={theme.muted}>{"Nothing found."}</Text> : null}
+    <Box flexDirection="column" marginTop={1}>
+      <MenuFrame
+        theme={theme}
+        columns={columns}
+        rows={rows}
+        title="Commands"
+        typed={query}
+        count={placeInList(start, count, results.length, query !== "")}
+        hint={results.length === 0 ? " " : CHOICE_HINT}
+        isSearched
+      >
+        {results.length === 0 ? <MarkedRow theme={theme} isMarked={false} words={nothingFound(query, width)} /> : null}
         {results.slice(start, start + count).map((command, offset) => (
-          <MenuLine key={command.name} theme={theme} isMarked={start + offset === clamped} name={plainName(command.name)} nameWidth={nameWidth} words={slashMenuText(command)} width={width} />
+          <MenuLine key={command.name} theme={theme} isMarked={start + offset === clamped} name={command.name} nameWidth={nameWidth} words={isBelow ? "" : slashMenuText(command)} width={width} hits={hitsIn(command.name, query)} />
         ))}
-      </Box>
-      <Box marginTop={1}>
-        <ChoiceHint theme={theme} {...(results.length === 0 ? { text: "Esc back" } : {})} />
-      </Box>
+        {/* The list keeps its height while it is searched. */}
+        <Box height={Math.max(0, most - Math.max(1, count))} flexShrink={0} />
+        {isBelow ? <SentenceBelow theme={theme} words={results[clamped] === undefined ? undefined : slashMenuText(results[clamped])} /> : null}
+      </MenuFrame>
     </Box>
   );
 }

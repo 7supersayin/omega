@@ -12,9 +12,8 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createBesideChat, notRunningLine, readBeside, withStoppedLines } from "./beside-chat.js";
+import { createBesideChat, notRunningLine, readBeside } from "./beside-chat.js";
 import { JobsForModel } from "./jobs-for-model.js";
-import type { TuiMessage } from "./types.js";
 
 const folders: string[] = [];
 afterEach(() => {
@@ -47,27 +46,14 @@ const job = (
   startedAt: `2026-12-26T08:00:0${jobId.at(-1)}.000Z`,
   ...more,
 });
-/** A window with one chat; `jobs` are its commands, `turns` the messages of the person so far. */
-function window(
-  folder: string,
-  jobs: Job[],
-  turns: { count: number } = { count: 1 },
-  told = new Set<string>(),
-) {
+/** A window with one chat; `jobs` are its commands. */
+function window(folder: string, jobs: Job[], told = new Set<string>()) {
   return createBesideChat({
     folder: () => folder,
     jobs: () => jobs as never,
-    turns: () => turns.count,
     isTold: (id) => told.has(id),
   });
 }
-const said = (role: "user" | "assistant", text: string): TuiMessage => ({ id: text, role, text });
-const COUNT = (live: number, summarized = 0) => ({
-  live,
-  summarized,
-  summaries: summarized > 0 ? 1 : 0,
-  uncountedSummaries: 0,
-});
 
 describe("what ran beside a chat", () => {
   it("is told in one line when it ended with the window", () => {
@@ -106,49 +92,22 @@ describe("what ran beside a chat", () => {
     expect(notRunningLine(readBeside(folder))).toBe("npm start is not running any more.");
   });
 
-  it("brings the line about a stopped command back to where it stood, and does not say it twice", () => {
+  it("does not say once more that a command ended that the person has stopped", () => {
     const folder = newFolder(),
-      turns = { count: 2 },
       jobs = [job("job_1")];
-    const chat = window(folder, jobs, turns);
+    const chat = window(folder, jobs);
     chat.keep();
     jobs[0]!.state = "killed";
     chat.stopped("job_1", "✓ stopped npm start");
-    turns.count = 3;
     chat.keep(true);
-    const kept = readBeside(folder);
-    expect(notRunningLine(kept)).toBeUndefined();
-    const messages = [
-      said("user", "1"),
-      said("assistant", "a"),
-      said("user", "2"),
-      said("assistant", "It will remain running."),
-      said("user", "3"),
-      said("assistant", "c"),
-    ];
-    expect(withStoppedLines(messages, COUNT(3), kept).map(({ text }) => text)).toEqual([
-      "1",
-      "a",
-      "2",
-      "It will remain running.",
-      "✓ stopped npm start",
-      "3",
-      "c",
-    ]);
-    expect(
-      withStoppedLines(messages.slice(0, 4), COUNT(2), kept)
-        .map(({ text }) => text)
-        .at(-1),
-    ).toBe("✓ stopped npm start");
-    // The first two messages are folded: the line went with them. With one folded it stands behind the other.
-    expect(withStoppedLines(messages.slice(4), COUNT(1, 2), kept)).toHaveLength(2);
-    expect(withStoppedLines(messages.slice(2), COUNT(2, 1), kept).map(({ text }) => text)).toEqual([
-      "2",
-      "It will remain running.",
-      "✓ stopped npm start",
-      "3",
-      "c",
-    ]);
+    expect(readBeside(folder)).toMatchObject([{ line: "✓ stopped npm start" }]);
+    expect(notRunningLine(readBeside(folder))).toBeUndefined();
+  });
+
+  it("names a command as the row at the bottom does", () => {
+    const folder = newFolder();
+    window(folder, [job("job_1", "while true; do npm run poll; sleep 5; done")]).keep(true);
+    expect(notRunningLine(readBeside(folder))).toBe("npm run poll is not running any more.");
   });
 
   it("is kept for this person only, and a file that somebody else wrote does no harm", () => {

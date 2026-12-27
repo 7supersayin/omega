@@ -121,6 +121,11 @@ export interface ApprovalPaintRow {
   readonly sourceFragments?: readonly K1PaintFragment[];
   readonly text: string;
   readonly tone: ApprovalDetailRow["tone"] | "main" | "label" | "muted" | "warning";
+  readonly number?: number;
+  readonly digits?: number;
+  readonly goesOn?: true;
+  readonly changed?: Span;
+  readonly counts?: { readonly added: number; readonly removed: number };
 }
 
 export interface ApprovalCardChrome {
@@ -195,8 +200,8 @@ const SCRIPT_CARD_HEAD_ROWS = 9;
  */
 export function planApprovalCard(input: ApprovalCardPlanInput): ApprovalCardPlan {
   const panelWidth = Math.max(1, Math.floor(input.columns || 1));
-  const inner = Math.max(1, panelWidth - 6);
-  const bodyWidth = Math.max(1, inner - 1);
+  const inner = cardWordsWidth(panelWidth);
+  const bodyWidth = inner;
   const budget = approvalCardRowBudget(input.rows);
   const cardKind = approvalCardKind(input.takeover === true ? undefined : input.request.kind, input.request.allowedDecisions);
   const isEdit = cardKind === "file_edit";
@@ -256,7 +261,7 @@ export function planApprovalCard(input: ApprovalCardPlanInput): ApprovalCardPlan
     ...value.pillGroups.map((group) => group.map((i) => value.pills[i]!).join("")),
     value.gloss, value.footer, value.tip
   ].filter((text) => text !== undefined);
-  const chromeHeight = (value: ApprovalCardChrome): number => 2 + 3 * value.margin
+  const chromeHeight = (value: ApprovalCardChrome): number => airOfQuestion(true, input.rows) + 3 * value.margin
     + chromeTexts(value).reduce((sum, text) => sum + wrappedRows(text, inner), 0);
   const bodyHeight = (value: readonly ApprovalPaintRow[]): number => value.reduce(
     (sum, row) => sum + wrappedRows(row.text || " ", bodyWidth), 0);
@@ -366,5 +371,8 @@ export function planApprovalCard(input: ApprovalCardPlanInput): ApprovalCardPlan
 }
 
 import type { QuestionPlan } from "./approval-question.js";
+import type { Span } from "./changed-words.js";
+import { airOfQuestion } from "./surface/QuestionCard.js";
+import { cardWordsWidth } from "./surface/card-words.js";
 import { compactScriptDetail, scriptCardToggleRow } from "./approval-script-compact.js";
 import { planSmallCard } from "./approval-card-small.js";

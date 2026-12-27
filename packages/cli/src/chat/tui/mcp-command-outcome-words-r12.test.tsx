@@ -20,14 +20,15 @@ vi.mock("../reusable-login.js", async (importOriginal) => ({
 }));
 
 const rendered = vi.hoisted(() => ({ receipts: [] as string[] }));
-vi.mock("./components/ReceiptBlock.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./components/ReceiptBlock.js")>();
+vi.mock("./components/SystemNotice.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./components/SystemNotice.js")>();
   const { createElement } = await import("react");
+  const { screenNotice } = await import("./plain-screen.js");
   return {
     ...actual,
-    ReceiptBlock: (props: Parameters<typeof actual.ReceiptBlock>[0]) => {
-      rendered.receipts.push(props.text);
-      return createElement(actual.ReceiptBlock, props);
+    SystemNotice: (props: Parameters<typeof actual.SystemNotice>[0]) => {
+      rendered.receipts.push(props.message.text, screenNotice(props.message, false));
+      return createElement(actual.SystemNotice, props);
     },
   };
 });
@@ -105,9 +106,11 @@ async function submitCommand(view: { stdin: { write: (text: string) => void }; l
   const { COMPOSER_ALT_ENTER_MS } = await import("./terminal-input.js");
   view.stdin.write(command);
   await vi.waitFor(() => expect((view.lastFrame() ?? "").includes(command), `${id}: draft visible`).toBe(true));
-  await new Promise<void>((resolve) => setImmediate(resolve));
+  // Esc is for the menu, which paints a frame after the text; the Enter waits until it is gone (on a busy machine the two are Alt+Enter).
+  const menu = /(?:· esc(?: dismiss)?|Esc back)[\s─…╯│]*$/mu;
+  await vi.waitFor(() => expect(menu.test(view.lastFrame() ?? ""), `${id}: menu painted`).toBe(true));
   view.stdin.write(String.fromCharCode(27));
-  await vi.waitFor(() => expect(!/run command/i.test(view.lastFrame() ?? ""), `${id}: menu dismissed`).toBe(true));
+  await vi.waitFor(() => expect(!menu.test(view.lastFrame() ?? ""), `${id}: menu dismissed`).toBe(true));
   await new Promise((resolve) => setTimeout(resolve, COMPOSER_ALT_ENTER_MS + 10));
   view.stdin.write("\r");
 }

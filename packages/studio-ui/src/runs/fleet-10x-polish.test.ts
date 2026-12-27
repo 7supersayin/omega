@@ -20,11 +20,10 @@ describe("Fleet 10x Studio polish regressions", () => {
     expect(DEPLOY_TSX).toMatch(/<div className="deploy-actions">[\s\S]*?Keep it running/);
   });
 
-  it("renders DS v0.2.5 semantic status indicator dots on Studio Runs rows without altering row copy", () => {
-    expect(RUNS_CSS).toContain('.runs-row-meta .preset-row-detail[data-status="succeeded"]::before');
-    expect(RUNS_CSS).toContain("var(--ds-status-success-fg)");
-    expect(RUNS_CSS).toContain("var(--ds-status-warning-fg)");
-    expect(RUNS_CSS).toContain("var(--ds-status-danger-fg)");
-    expect(RUNS_CSS).toContain("var(--ds-status-info-fg)");
+  it("gives the word that says how a run stands its colour, and no sign of its own", () => {
+    expect(RUNS_CSS).toContain('[data-status="succeeded"] > .runs-state { color: var(--success); }');
+    expect(RUNS_CSS).toContain('[data-status="failed"] > .runs-state { color: var(--error); }');
+    expect(RUNS_CSS).toMatch(/data-status="waiting"[^{]*> \.runs-state \{ color: var\(--warning\); \}/);
+    expect(RUNS_CSS).not.toMatch(/data-status[^{]*::before/);
   });
 });

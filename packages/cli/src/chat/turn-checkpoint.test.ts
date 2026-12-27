@@ -65,6 +65,20 @@ describe("turn checkpoint", () => {
     }
   });
 
+  it("keeps what a model said over and over only once, when its answer was stopped for that", async () => {
+    const { store, record } = await createSession("session-repeats");
+    const line = "And then the baker opened the door again.";
+    const kept = async (error: string): Promise<number> => {
+      const history: Message[] = [];
+      const assistantContent = `A story.\n${`${line}\n`.repeat(400)}`;
+      await checkpointFailedTurn({ history, sessionStore: store, sessionRecordId: record.id, userContent: "a story", assistantContent, error: new Error(error), toolCalls: [], toolResults: [] });
+      return JSON.stringify(history).split(line).length - 1;
+    };
+    // In the text of the row and in its record.
+    expect(await kept("The model kept repeating itself, so I stopped it.")).toBe(2);
+    expect(await kept("provider disconnected")).toBeGreaterThan(400);
+  });
+
   it("persists a bounded failure card and its tool evidence for resume", async () => {
     const { store, record } = await createSession("session-failed");
     const history: Message[] = [];
@@ -103,6 +117,24 @@ describe("turn checkpoint", () => {
     const loaded = await loadSessionTranscript(store, "session-failed");
     expect(loaded.ok).toBe(true);
     if (loaded.ok) expect(chatFailedTurnOf(loaded.history[1]!)).toEqual(failure);
+  });
+
+  it("keeps all of a long answer that broke off, in the chat a person opens again", async () => {
+    const { store, record } = await createSession("session-failed-long");
+    const answer = Array.from({ length: 2_000 }, (_, n) => `line ${n} \u6f22\u5b57`).join("\n");
+    await checkpointFailedTurn({
+      history: [],
+      sessionStore: store,
+      sessionRecordId: record.id,
+      userContent: "write a list",
+      assistantContent: `${answer}\u001b[2J`,
+      error: new Error("socket hang up"),
+    });
+    const loaded = await loadSessionTranscript(store, "session-failed-long");
+    if (!loaded.ok) throw new Error("not loaded");
+    expect(loaded.history[1]?.content).toBe(`Turn failed: socket hang up\n\nPartial answer:\n${answer}`);
+    // The record beside it stays as small as an earlier version reads it.
+    expect(chatFailedTurnOf(loaded.history[1]!)?.partialText).toHaveLength(4_000);
   });
 
   it("redacts terminal controls and caps provider-controlled failure evidence", async () => {

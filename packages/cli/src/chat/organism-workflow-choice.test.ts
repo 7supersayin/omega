@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   decideOrganismWorkflowChoice,
   OMEGA_CHAT_ORGANISM_AUTO_ENV,
@@ -7,6 +7,7 @@ import {
   READ_ONLY_REPOSITORY_INVENTORY_DIRECT_REASON,
   workflowChoiceSummary,
 } from "./organism-workflow-choice.js";
+import { explicitOrganismRequestKind } from "./organism-workflow-choice/explicit-request.js";
 
 // The pre-2026-09-23 contract: complexity signals alone route to organism. It is now opt-in
 // (OMEGA_CHAT_ORGANISM_AUTO=1), so the signal-routing cases below pass `autoRoute: true`.
@@ -609,5 +610,35 @@ describe("organism workflow choice", () => {
 
     expect(choice.route).toBe("direct");
     expect(choice.suggestedTool).toBeUndefined();
+  });
+});
+
+describe("a message that names none of it", () => {
+  it("goes through no pattern: it holds no key up", () => {
+    const looks = vi.spyOn(RegExp.prototype, "exec");
+    try {
+      expect(explicitOrganismRequestKind("why is the checkout slow? please look at the cart first")).toBeUndefined();
+      expect(looks.mock.calls.length).toBeLessThanOrEqual(1);
+    } finally {
+      looks.mockRestore();
+    }
+  });
+
+  it.each([
+    ["use the full omega for this", "task_tree"],
+    ["use the organism workflow", "task_tree"],
+    ["use the task tree", "task_tree"],
+    ["use task distribution for this", "task_tree"],
+    ["use task distirbution for this", "task_tree"],
+    ["use sub-agents for this", "task_tree"],
+    ["run this in background lanes", "task_tree"],
+    ["do it in three lanes", "task_tree"],
+    ["use the 3 based breadkdown", "task_tree"],
+    ["split the review across agents", "task_tree"],
+    ["use the team", "team"],
+    ["run it through the society", "team"],
+    ["run it through the elastic socity", "team"],
+  ])("still finds: %s", (text, kind) => {
+    expect(explicitOrganismRequestKind(text)).toBe(kind);
   });
 });

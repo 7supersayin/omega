@@ -1,3 +1,4 @@
+import { modelOnScreen } from "./StatusBar.js";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 // Ink emits colour only when chalk detects a colour terminal, and chalk reads FORCE_COLOR once at
@@ -9,8 +10,8 @@ const savedForceColor = vi.hoisted(() => {
 });
 
 import { render } from "ink-testing-library";
-import { DESIGNER_TUI_THEMES } from "../themes.js";
-import { StatusBar, cacheExpiryWarning, resolveStatusBarSurface, fmtTokens, fmtCost, permissionModeChipLabel, shortWorkspacePath, workspaceStatusLabel } from "./StatusBar.js";
+import { NOTHING_RUNS } from "../bottom-rows.js";
+import { StatusBar, cacheExpiryWarning, fmtTokens, fmtCost, permissionModeChipLabel, shortWorkspacePath, workspaceStatusLabel } from "./StatusBar.js";
 import { defaultTuiTheme } from "../theme.js";
 import { TUI_SPINNER_FRAMES } from "../theme.js";
 import type { TuiStatus } from "../types.js";
@@ -83,7 +84,7 @@ describe("StatusBar — two rows, always there", () => {
     const frame = plain(lastFrame() ?? "");
     expect(frame).toContain("Opus 4.8");
     expect(frame).not.toContain("claude-opus-4-8");
-    expect(frame.split("\n")).toEqual(["  asks first · 58% context left", "  Opus 4.8"]);
+    expect(frame.split("\n")).toEqual([expect.stringMatching(/^ *asks first +58% of context left {2}━{20}$/u), expect.stringMatching(/^ +Opus 4\.8$/u)]);
     // No bar chars, no sandbox chip, no idle "ready".
     expect(frame).not.toContain("█");
     expect(frame).not.toContain("░");
@@ -102,7 +103,7 @@ describe("StatusBar — two rows, always there", () => {
       />
     );
     const frame = plain(lastFrame() ?? "");
-    expect(frame).toContain("58% context left");
+    expect(frame).toContain("58% of context left");
     expect(frame).not.toContain("█");
     expect(frame).not.toContain("░");
   });
@@ -136,7 +137,7 @@ describe("StatusBar — two rows, always there", () => {
     expect(frame).not.toContain("interrupted");
     expect(frame).toContain("Opus 4.8");
     const signedOut = plain(render(<StatusBar theme={defaultTuiTheme} status={baseStatus({ statusLabel: "signed out — /login to reconnect" })} columns={120} />).lastFrame() ?? "");
-    expect(signedOut).toContain("signed out — /login to reconnect · Opus 4.8");
+    expect(signedOut).toMatch(/signed out — \/login to reconnect {2,}Opus 4\.8/u);
   });
 
   it("never appends @providerId to the model — provider plumbing lives in /overview", () => {
@@ -185,7 +186,11 @@ describe("StatusBar — two rows, always there", () => {
     expect(frame).not.toContain("tok");
     const used = (more: Partial<TuiStatus>): string => plain(render(<StatusBar theme={defaultTuiTheme} status={{ ...priced, ...more }} columns={120} />).lastFrame() ?? "");
     expect(used({ usedTokens: 90_000, usedUsd: 0.42 })).toContain("Opus 4.8 · $0.42");
+    expect(used({ usedTokens: 90_000, usedUsd: undefined, contextUsed: 9_000, contextMax: 200_000 })).toContain("Opus 4.8 · 90k tokens in all");
     expect(used({ usedTokens: 90_000, usedUsd: undefined })).toContain("Opus 4.8 · 90k tokens");
+    expect(used({ usedTokens: 90_000, usedUsd: 0.42, voiceNotCounted: true })).toContain("$0.42, voice not counted");
+    // One model had no price: what is known stays there.
+    expect(used({ usedTokens: 90_000, usedUsd: 0.17, usedUsdIsPart: true })).toContain("Opus 4.8 · at least $0.17");
     // Model is never gated — present on a narrow terminal too.
     const narrow = plain(render(<StatusBar theme={defaultTuiTheme} status={priced} columns={40} />).lastFrame() ?? "");
     expect(narrow).toContain("Opus 4.8");
@@ -226,7 +231,7 @@ describe("StatusBar — two rows, always there", () => {
       const frame = plain(render(
         <StatusBar theme={defaultTuiTheme} status={baseStatus({ mode })} columns={120} />
       ).lastFrame() ?? "");
-      expect(frame.split("\n")[0]).toBe(`  ${words}`);
+      expect(frame.split("\n")[0]).toMatch(new RegExp(`^ *${words}$`, "u"));
       expect(frame).not.toContain("auto-edit");
       expect(frame).toContain("Opus 4.8");
     }
@@ -254,32 +259,40 @@ describe("StatusBar — the numbers", () => {
     ).lastFrame() ?? "");
 
   it("says how much context is left, always in these words, and the figures with /verbose", () => {
-    expect(row({ contextUsed: 0, contextMax: 100_000 })).toContain("100% context left");
-    expect(row({ contextUsed: 69_000, contextMax: 100_000 })).toContain("31% context left");
-    expect(row({ contextUsed: 82_000, contextMax: 100_000 }, true)).toContain("18% context left (18k of 100k)");
-    expect(row({ contextUsed: 130_000, contextMax: 100_000 })).toContain("0% context left");
+    expect(row({ contextUsed: 0, contextMax: 100_000 })).toContain("100% of context left");
+    expect(row({ contextUsed: 69_000, contextMax: 100_000 })).toContain("31% of context left");
+    expect(row({ contextUsed: 82_000, contextMax: 100_000 }, true)).toContain("18% of context left (18k of 100k)");
+    expect(row({ contextUsed: 130_000, contextMax: 100_000 })).toContain("0% of context left");
   });
 
   it("makes up no number: nothing is used before the first message, and an unknown window is unknown", () => {
     const parts = { system: 9_000, pins: 0, history: 0, toolSchemas: 9_000, estimated: true };
-    expect(row({ contextUsed: 18_000, contextMax: 200_000, contextSegments: parts })).toContain("100% context left");
-    expect(row({ contextUsed: 28_000, contextMax: 200_000, contextSegments: { ...parts, history: 10_000 } })).toContain("~95% context left");
+    expect(row({ contextUsed: 18_000, contextMax: 200_000, contextSegments: parts })).toContain("100% of context left");
+    expect(row({ contextUsed: 28_000, contextMax: 200_000, contextSegments: { ...parts, history: 10_000 } })).toContain("~95% of context left");
     expect(row({ contextUsed: 18_000, contextMax: 16_000, contextSegments: parts })).toContain("context not counted yet");
     expect(row({ contextUsed: 18_000, contextMax: 128_000, contextSegments: { ...parts, windowKnown: false } })).not.toMatch(/context|used/u);
-    expect(row({ contextUsed: 28_000, contextMax: 128_000, contextSegments: { ...parts, history: 4, request: { tokens: 8_100, isCounted: false }, windowKnown: false } })).toContain("~8k tokens of context used");
-    expect(row({ contextUsed: 28_000, contextMax: 128_000, contextSegments: { ...parts, history: 4, request: { tokens: 8_300, isCounted: true }, windowKnown: false } })).toContain("· 8k tokens of context used");
+    expect(row({ contextUsed: 28_000, contextMax: 128_000, contextSegments: { ...parts, history: 4, request: { tokens: 8_100, isCounted: false }, windowKnown: false } })).toContain("~8k of context used");
+    expect(row({ contextUsed: 28_000, contextMax: 128_000, contextSegments: { ...parts, history: 4, request: { tokens: 8_300, isCounted: true }, windowKnown: false } })).toMatch(/ {2,}8k of context used/u);
     expect(row({ contextUsed: 18_000, contextMax: 128_000, contextSegments: { ...parts, request: { tokens: 8_000, isCounted: false }, windowKnown: false } })).not.toMatch(/context|used/u);
-    expect(row({ contextUsed: 28_000, contextMax: 128_000, contextSegments: { ...parts, estimated: false, history: 12_000, windowKnown: false } })).toContain("28k tokens of context used");
+    expect(row({ contextUsed: 28_000, contextMax: 128_000, contextSegments: { ...parts, estimated: false, history: 12_000, windowKnown: false } })).toContain("28k of context used");
     // The first half second, before anything is read.
     expect(row({})).not.toContain("context");
   });
 
   it("names the credit always, and first in the row when little is left", () => {
     const gateway = (balanceUsd: number) => ({ gateway: { authenticated: true, userName: "Ada", balanceUsd, sessionSpendUsd: 0.25 } });
-    expect(row(gateway(12.5))).toContain("· $12.50 credit left");
-    expect(row(gateway(12.5), true)).toContain("· $12.50 credit left");
-    expect(row(gateway(0.4)).split("\n")[1]).toMatch(/^ {2}\$0\.40 credit left · /u);
-    expect(row(gateway(0))).toContain("$0.00 credit left");
+    expect(row(gateway(12.5))).toContain("· gateway credit $12.50");
+    expect(row(gateway(12.5), true)).toContain("· gateway credit $12.50");
+    expect(row(gateway(0.4)).split("\n")[1]).toMatch(/^ +gateway credit \$0\.40 {2,}/u);
+    expect(row(gateway(0))).toContain("gateway credit $0.00");
+  });
+
+  it("says that there is no model once, and never the name of the stand-in", () => {
+    const signedOut = row({ keylessFallback: true, statusLabel: "signed out — /login to reconnect" });
+    expect(signedOut).toContain("no model yet");
+    expect(signedOut).not.toContain("signed out");
+    expect(modelOnScreen({ model: "echo" })).toBe("none yet");
+    expect(modelOnScreen({ model: "openai/gpt-6.2-sol" })).toBe("GPT 6.2 Sol");
   });
 
   it("leaves the cache and what the next message re-sends to /verbose", () => {
@@ -288,14 +301,14 @@ describe("StatusBar — the numbers", () => {
       cacheWriteTtl: "5m", cacheWriteTracking: true, lastRequestAtMs: 1,
     } as Partial<TuiStatus>;
     expect(row(status)).not.toMatch(/cache|hit|drop|re-send|ctx|12k/u);
-    expect(row(status, true)).toMatch(/re-send ~12k uncached tokens.*cache 236kr\/0w · 73% hit · ⚠ drop/u);
+    expect(row(status, true)).toMatch(/next turn (?:re-sends|will re-send) ~12k .*cache 236kr\/0w · 73% hit · ⚠ drop/u);
   });
 
   it("keeps what the person switched on", () => {
     const frame = row({ mode: "full-access", effort: "high", effortLevels: ["low", "medium", "high"], fast: { label: "fast mode", on: true, tradeoff: "" } });
     expect(frame).toContain("rarely asks");
     expect(frame).toContain("high");
-    expect(frame).toContain("» fast");
+    expect(frame).toContain("fast");
   });
 });
 
@@ -310,9 +323,9 @@ describe("StatusBar — workspace identity", () => {
       />
     ).lastFrame() ?? "");
     expect(shortWorkspacePath(`${home}/projects/omega`, home)).toBe("~/projects/omega");
-    expect(frame).toContain("  omega, feature/login · Opus 4.8");
+    expect(frame).toMatch(/ {2}omega, feature\/login +Opus 4\.8/u);
     const whole = plain(render(<StatusBar theme={defaultTuiTheme} details status={baseStatus({ workspacePath: `${home}/projects/omega`, branch: "feature/login" })} columns={120} />).lastFrame() ?? "");
-    expect(whole).toContain("  ~/projects/omega, feature/login · Opus 4.8");
+    expect(whole).toMatch(/ {2}~\/projects\/omega, feature\/login +Opus 4\.8/u);
     expect(frame).toContain("Opus 4.8");
   });
 
@@ -328,12 +341,12 @@ describe("StatusBar — workspace identity", () => {
     const status = baseStatus({ workspacePath: "/tmp/omega-run/machine-0b1sb7/work", branch: "main" });
     const settle = { text: "✓ done in 2s", outcome: "done" } as const;
     const name = plain(render(<StatusBar theme={defaultTuiTheme} status={status} columns={48} settle={settle} />).lastFrame() ?? "");
-    expect(name).toContain("  work, main · Opus 4.8");
-    const narrow = plain(render(<StatusBar theme={defaultTuiTheme} status={status} columns={15} settle={settle} />).lastFrame() ?? "");
+    expect(name).toMatch(/ {2}work, main +Opus 4\.8/u);
+    const narrow = plain(render(<StatusBar theme={defaultTuiTheme} status={status} columns={13} settle={settle} />).lastFrame() ?? "");
     expect(narrow).not.toContain("work");
     expect(narrow).toContain("Opus 4.8");
     const wide = plain(render(<StatusBar theme={defaultTuiTheme} status={status} columns={120} settle={settle} />).lastFrame() ?? "");
-    expect(wide).toContain("  work, main · ");
+    expect(wide).toMatch(/ {2}work, main +/u);
     // The chat says above it how the answer ended.
     expect(wide).not.toContain("done in");
   });
@@ -396,7 +409,7 @@ describe("context figure labelling with /verbose (WOW-4)", () => {
         })}
       />
     );
-    expect(plain(estimated.lastFrame() ?? "")).toContain("~60% context left");
+    expect(plain(estimated.lastFrame() ?? "")).toContain("~60% of context left");
 
     const confirmed = render(
       <StatusBar
@@ -410,7 +423,7 @@ describe("context figure labelling with /verbose (WOW-4)", () => {
         })}
       />
     );
-    expect(plain(confirmed.lastFrame() ?? "")).toContain("58% context left");
+    expect(plain(confirmed.lastFrame() ?? "")).toContain("58% of context left");
     expect(plain(confirmed.lastFrame() ?? "")).not.toContain("~58%");
   });
 
@@ -424,7 +437,7 @@ describe("context figure labelling with /verbose (WOW-4)", () => {
       />
     );
     const frame = plain(lastFrame() ?? "");
-    expect(frame).toContain("58% context left");
+    expect(frame).toContain("58% of context left");
   });
 
   it("BUG-014: hides ctx% when running in keylessFallback ('no model yet') mode", () => {
@@ -459,28 +472,23 @@ describe("StatusBar — /statusline off (OMEGA-QA-020)", () => {
     expect(lastFrame()).toContain("echo");
   });
 
-  it("renders NOTHING when the flag is off — the receipt and the footer agree", () => {
-    const { lastFrame } = render(<StatusBar theme={defaultTuiTheme} status={{ ...base, statusline: false }} columns={80} />);
-    expect((lastFrame() ?? "").trim()).toBe("");
-  });
+  /** The words of a row, whatever stands between them. */
+  const told = (row: string): string => row.trim().replace(/^● /u, "").replace(/ [━─]+$/u, "").replace(/ {2,}/gu, " · ").trim();
 
-  it("keeps the full-access danger tag visible when the flag is off — and nothing else", () => {
-    const { lastFrame } = render(
-      <StatusBar theme={defaultTuiTheme} status={{ ...base, statusline: false, mode: "full-access" }} columns={80} />
-    );
-    const frame = plain(lastFrame() ?? "");
-    expect(frame).toContain("rarely asks");
-    expect(frame).not.toContain("echo");
-    expect(frame).not.toContain("ctx");
-  });
-
-  it("hides every other permission mode with the rest of the HUD", () => {
-    for (const mode of ["default", "auto-edit", "plan"] as const) {
-      const { lastFrame } = render(
-        <StatusBar theme={defaultTuiTheme} status={{ ...base, statusline: false, mode }} columns={80} />
-      );
-      expect((lastFrame() ?? "").trim()).toBe("");
+  it("keeps the first row whole when the flag is off: the level, what runs and the context have no switch", () => {
+    for (const [mode, words] of [["default", "asks first"], ["auto-edit", "edits without asking"], ["plan", "only plans"], ["full-access", "rarely asks"]] as const) {
+      const running = { ...NOTHING_RUNS, works: [{ label: "npm run dev", since: Date.now() - 65_000 }] };
+      const { lastFrame } = render(<StatusBar theme={defaultTuiTheme} status={{ ...base, statusline: false, mode }} columns={80} running={running} />);
+      expect(told(plain(lastFrame() ?? "").split("\n")[0]!)).toBe(`${words} · npm run dev, 1m · 90% of context left`);
     }
+  });
+
+  it("shortens the second row when the flag is off: the folder, the branch and the model stay, and a warning", () => {
+    const status = { ...base, mode: "default", workspacePath: "/work/shop", branch: "main", usedUsd: 1.84, effort: "high", effortLevels: ["low", "high"] };
+    const row = (more: object): string => told(plain(render(<StatusBar theme={defaultTuiTheme} status={{ ...status, ...more }} columns={100} />).lastFrame() ?? "").split("\n")[1]!);
+    expect(row({})).toBe("shop, main · echo · effort high · $1.84");
+    expect(row({ statusline: false })).toBe("shop, main · echo");
+    expect(row({ statusline: false, gateway: { authenticated: true, balanceUsd: 0.4 } })).toBe("gateway credit $0.40 · shop, main · echo");
   });
 });
 
@@ -542,15 +550,15 @@ describe("StatusBar — how the last busy period ended", () => {
       expect(frame.split("\n")).toHaveLength(2);
       if (columns === 80) {
         expect(frame).toContain("rarely asks");
-        expect(frame).toContain("28% context left");
-        expect(frame.indexOf("28% context left")).toBeLessThan(frame.indexOf("✗ failed") === -1 ? Number.POSITIVE_INFINITY : frame.indexOf("✗ failed"));
+        expect(frame).toContain("28% of context left");
+        expect(frame.indexOf("28% of context left")).toBeLessThan(frame.indexOf("✗ failed") === -1 ? Number.POSITIVE_INFINITY : frame.indexOf("✗ failed"));
       }
       expect(frame).toContain("Opus 4.8");
     }
     const wide = plain(render(
       <StatusBar details theme={defaultTuiTheme} status={status} columns={200} settle={{ text: "✗ failed after 4s — the provider is overloaded", outcome: "failed" }} />
     ).lastFrame() ?? "");
-    expect(wide.trimEnd().endsWith("✗ failed after 4s — the provider is overloaded")).toBe(true);
+    expect(wide.split("\n")[1]).toContain("✗ failed after 4s — the provider is overloaded");
   });
 
   it("never covers a more useful idle label, and never shows while busy", () => {
@@ -566,69 +574,9 @@ describe("StatusBar — how the last busy period ended", () => {
   });
 });
 
-describe("StatusBar — light-theme background canvas on dark terminals", () => {
-  it("paints an explicit light ANSI background behind footer and key hints for paper-light and solarized-light", () => {
-    const darkSurface = resolveStatusBarSurface(defaultTuiTheme);
-    expect(darkSurface.isLightTheme).toBe(false);
-    expect(darkSurface.backgroundColor).toBeUndefined();
-    expect(darkSurface.footerTextColor).toBe(defaultTuiTheme.muted);
-
-    // Dark theme emits no explicit ANSI background color escape sequence.
-    const darkRaw = render(
-      <StatusBar
-        theme={defaultTuiTheme}
-        status={baseStatus({ model: "gpt-4o-mini", contextUsed: 12_000, contextMax: 100_000 })}
-        columns={100}
-      />
-    ).lastFrame() ?? "";
-    expect(darkRaw).not.toContain(`${ESC}[48;`);
-
-    const expectedBgSgr: Record<"paper-light" | "solarized-light", string> = {
-      "paper-light": `${ESC}[48;2;241;240;236m`,
-      "solarized-light": `${ESC}[48;2;238;232;213m`
-    };
-
-    for (const themeId of ["paper-light", "solarized-light"] as const) {
-      const lightTheme = DESIGNER_TUI_THEMES[themeId];
-      const surface = resolveStatusBarSurface(lightTheme);
-      expect(surface.isLightTheme).toBe(true);
-      expect(surface.backgroundColor).toBe(lightTheme.surface);
-      expect(surface.footerTextColor).toBe(lightTheme.text);
-
-      const mainRaw = render(
-        <StatusBar
-          theme={lightTheme}
-          status={baseStatus({ model: "gpt-4o-mini", contextUsed: 72_000, contextMax: 100_000 })}
-          columns={100}
-        />
-      ).lastFrame() ?? "";
-      expect(plain(mainRaw)).toContain("gpt-4o-mini");
-      expect(plain(mainRaw)).toContain("28% context left");
-      // Explicit 24-bit light surface background SGR is painted behind footer segments.
-      expect(mainRaw).toContain(expectedBgSgr[themeId]);
-
-      const keysRaw = render(
-        <StatusBar
-          theme={lightTheme}
-          status={baseStatus()}
-          columns={100}
-          keys="Enter confirm · Esc cancel"
-        />
-      ).lastFrame() ?? "";
-      expect(plain(keysRaw)).toContain("Enter confirm · Esc cancel");
-      expect(keysRaw).toContain(expectedBgSgr[themeId]);
-    }
-  });
-
-  it("shows cache effectiveness with /verbose when the provider reports cache usage", () => {
-    const frame = plain(render(
-      <StatusBar
-        theme={defaultTuiTheme}
-        details
-        status={baseStatus({ cacheReadInputTokens: 1_500, cacheWriteInputTokens: 500, cacheHitRate: 0.75 })}
-        columns={120}
-      />
-    ).lastFrame() ?? "");
-    expect(frame).toContain("cache 1.5kr/500w · 75% hit");
+describe("the name of a model in the bottom line", () => {
+  it("says whose free model it is", () => {
+    expect(modelOnScreen({ model: "openrouter/free" })).toBe("OpenRouter free");
+    expect(modelOnScreen({ model: "openai/gpt-6-luna" })).toBe("GPT 6 Luna");
   });
 });

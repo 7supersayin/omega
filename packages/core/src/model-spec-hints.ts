@@ -8,11 +8,15 @@ import { OMEGA_PUBLISHED_DOCS_URL } from "./published-names.js";
 export const OLLAMA_DEFAULT_BASE_URL = "http://localhost:11434";
 
 /**
- * Reads `OLLAMA_HOST` the way Ollama's own client does: the scheme defaults to http and the port to 11434
- * (https defaults to 443), and `0.0.0.0`, which is how the server is told to listen, means this machine.
- * `0.0.0.0`, `localhost`, `host:port` and full URLs all work; a path is kept.
+ * Reads `OLLAMA_HOST` the way Ollama's own client does (`Host` and `ConnectableHost` in its envconfig/config.go): the scheme
+ * defaults to http and the port to 11434 (https defaults to 443), a port that is none counts as not given, and no host,
+ * `0.0.0.0` or `[::]`, which is how the server is told to listen, means this machine. `:11500`, `::1`, `localhost`, `host:port`
+ * and full URLs all work, also in quotes; a path is kept. One thing is Omega's own: `http://` without a port means 11434 here,
+ * where Ollama takes 80.
  */
-export function ollamaHostUrl(host: string): string {
+export function ollamaHostUrl(written: string): string {
+  const host = withWholePlace(written.trim().replace(/^["']+|["']+$/g, "").trim());
+  if (host === "ollama.com") return "https://ollama.com";
   const hasScheme = /^https?:\/\//i.test(host);
   let url: URL;
   try {
@@ -22,8 +26,20 @@ export function ollamaHostUrl(host: string): string {
   }
   const explicitPort = /^(?:https?:\/\/)?(?:\[[^\]]*\]|[^/:]*):\d+/i.test(host);
   if (url.hostname === "0.0.0.0") url.hostname = "127.0.0.1";
+  if (url.hostname === "[::]") url.hostname = "[::1]";
   if (!explicitPort && !(hasScheme && url.protocol === "https:")) url.port = "11434";
   return url.toString().replace(/\/+$/, "");
+}
+
+/** `host` with a place that a URL can hold. One that begins with `/`, has a name and a password, or anything else in it, stays as it is written. */
+function withWholePlace(host: string): string {
+  if (/[@?#\\\s]|^(?:https?:\/\/)?\//i.test(host)) return host;
+  const [, scheme = "", place = "", rest = ""] = /^(https?:\/\/)?([^/]*)([^]*)$/i.exec(host) ?? [];
+  // One colon is that of the port. An address of IPv6 has more, and stands in brackets when a port follows.
+  const [, before, port] = /^(\[[^\]]*\]|[^:[\]]*):([^:]*)$/.exec(place) ?? [];
+  const name = before ?? (place.includes(":") && !place.startsWith("[") ? `[${place}]` : place);
+  const isPort = port !== undefined && /^\d{1,5}$/.test(port) && Number(port) <= 65_535;
+  return `${scheme}${name === "" ? "127.0.0.1" : name}${isPort ? `:${port}` : ""}${rest}`;
 }
 
 /**

@@ -18,7 +18,7 @@
 import { linkCheck, placeFinder, replaceEach } from "./forward-match.js";
 import { lineColours } from "./chat/line-colours.js";
 import { BOLD_OPEN } from "./chat/tui/inline-marks.js";
-import { parseTableAt, renderTableLines, visibleInlineText, osc8Link } from "./chat/tui/markdown-format.js";
+import { parseTableAt, printedTableLines, visibleInlineText, osc8Link } from "./chat/tui/markdown-format.js";
 import { fileOfAddress, withFiles, type FindFile } from "./chat/tui/answer-files.js";
 import { parseBlockMathAt, withPlainFormulas } from "./chat/tui/math-format.js";
 
@@ -231,7 +231,7 @@ export function renderMarkdown(text: string, opts?: RenderOptions): string {
       const table = laidOut ? parseTableAt(lines, i) : null;
       if (table !== null) {
         // The chat prints an answer two cells in.
-        for (const { segments } of renderTableLines(table, width - 2).lines) {
+        for (const { segments } of printedTableLines(table, width - 2)) {
           out.push(segments.map(({ text: cell, kind }, column) => {
             const part = column === segments.length - 1 ? cell.trimEnd() : cell;
             if (kind === "border") return paint(color, SGR.gray, part);

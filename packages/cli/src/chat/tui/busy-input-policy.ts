@@ -73,14 +73,6 @@ export function formatSteerEmptyNotice(): string {
 }
 
 /**
- * What ⌃S is advertised as doing right now. Every surface that names the key renders THIS, so the
- * composer footer and the queue preview panel cannot promise different things about one keystroke.
- */
-export function busyComposerSteerVerb(modelTurnSteerable: boolean): string {
-  return modelTurnSteerable ? "⌃S steer now" : "⌃S queue now";
-}
-
-/**
  * Commands that REPLACE or rewrite the session under the composer — `/new`, `/clear`, a resume
  * (typed, picker or Ctrl-X), `/rewind`, `/delete confirm`, `/undo`, `/redo`. What they do while
  * something is running, decided once.
@@ -112,6 +104,12 @@ export function formatSessionMutationRefusedReceipt(command: string, runningLabe
     ? `Omega is still starting. Type ${command} again in a moment.`
     : `Omega is still working. Press Esc to stop it, then type ${command} again.`;
 }
+
+/** The same in the list of saved chats, for one that a person wants to delete there. */
+export const chatStaysWhileBusy = (runningLabel?: string): string =>
+  runningLabel?.trim() === STARTUP_STATUS_LABEL
+    ? "Not deleted yet: Omega is still starting. Try it again in a moment."
+    : "Not deleted: Omega is still working. Let it end or stop it first.";
 
 const COMPACT_READ_ONLY_FLAGS: ReadonlySet<string> = new Set(["--dry-run", "--preview", "--plan", "--auto"]);
 

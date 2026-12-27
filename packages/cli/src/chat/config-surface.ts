@@ -36,7 +36,7 @@ import { CHAT_CONFINED_DELETE_PROGRAMS, CHAT_HOME_SECRET_DIRS, CHAT_SHELL_KERNEL
 import { normalizeChatEffortMode } from "./operator-effort.js";
 import { applyExplicitEffortPosture, applyFastModePosture, readEffortPosture, writeEffortPosture } from "./operator-effort-posture.js";
 import { applyChatEffortSelection, applyChatFastSelection } from "./operator-effort-selection.js";
-import type { ChatEffortRoute } from "./model-effort-profile.js";
+import { hasEffortLevels, type ChatEffortRoute } from "./model-effort-profile.js"; import { settingsForPerson } from "./plain-answers.js";
 import {
   projectChatConfigPath,
   readChatConfigScopes,
@@ -73,6 +73,8 @@ const PERMISSIONS_STORE_DEFAULT = ".omega/tool-permissions.json";
 export interface ConfigSafetySlashCommandInput {
   readonly io: ChatCommandIo;
   readonly json: boolean;
+  /** Whether a person reads the answer; a script and `/verbose` get every row. */
+  readonly person?: () => boolean;
   readonly buildConfigStatus: () => ChatConfigStatusInput;
   readonly buildPermissionsStatus: () => ChatPermissionsStatusInput;
   readonly operatorState?: ChatOperatorState;
@@ -146,6 +148,10 @@ export function createConfigSafetySlashCommands<Ctx>(
       if (name === "/debug-config") {
         // W3-09 — forensics view: every layer + winner per key, plus the receipted change history.
         writeOut(input.io, renderDebugConfigForensics(input, parsed.json));
+        return;
+      }
+      if (!parsed.json && input.person?.() === true) {
+        writeOut(input.io, settingsForPerson(input.buildConfigStatus(), name, hasEffortLevels(input.getEffortRoute?.())));
         return;
       }
       writeOut(input.io, formatConfigStatus({
@@ -728,18 +734,18 @@ function applyConfigAssignment(
       return { ok: true, applied: { thinking: parsed, fastMode: state.fastMode, effort: state.effort } };
     }
     case "personality":
-      state.personality = lower === "default" ? "default" : value.slice(0, 120);
+      state.personality = lower === "default" ? "default" : cutBeforeKey(value, 120, "");
       return { ok: true, applied: { personality: state.personality } };
     case "style":
     case "output-style":
       // The output style is its own setting (it used to overwrite the personality).
-      state.outputStyle = lower === "default" ? "default" : value.slice(0, 120);
+      state.outputStyle = lower === "default" ? "default" : cutBeforeKey(value, 120, "");
       return { ok: true, applied: { outputStyle: state.outputStyle } };
     case "title":
-      state.title = /^(clear|reset|none|untitled)$/iu.test(value) ? undefined : value.slice(0, 120);
+      state.title = /^(clear|reset|none|untitled)$/iu.test(value) ? undefined : beginningWithoutSecrets(value, 120);
       return { ok: true, applied: { title: state.title ?? "untitled" } };
     case "goal":
-      state.goal = /^(clear|reset|none|off|cancel)$/iu.test(value) ? undefined : value.slice(0, 500);
+      state.goal = /^(clear|reset|none|off|cancel)$/iu.test(value) ? undefined : cutBeforeKey(value, 500, "") || undefined;
       return { ok: true, applied: { goal: state.goal ?? "none" } };
     case "locale": {
       const locale = normalizeChatLocale(value);
@@ -1376,4 +1382,4 @@ function shellArg(value: string): string {
 
 // The report's own `network`, never one `Object.prototype` holds. Imports are hoisted; this one sits here so the change
 // leaves every earlier line where it was.
-import { ownField } from "../own-fields.js";
+import { ownField } from "../own-fields.js"; import { beginningWithoutSecrets, cutBeforeKey } from "./shown-secrets.js";

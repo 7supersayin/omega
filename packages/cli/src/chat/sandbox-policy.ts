@@ -134,12 +134,14 @@ export function resolveChatShellConfinement(
  * What a person is told at the start when a word for the confinement of the shell names no mode: one in the managed settings
  * ({@link managedSettingsNotice}), or `OMEGA_SHELL_CONFINEMENT` where it decides the mode and neither the managed settings nor
  * `chosen` (a flag, a permission profile) do. Undefined when all is understood. One line, whatever the value holds.
+ * `saysManaged` is false where the start of a chat has named the managed settings itself (managed-launch-policy.ts).
  */
 export function unknownShellConfinementNotice(
   env: Record<string, string | undefined> = process.env,
-  chosen?: SandboxShellConfinementMode
+  chosen?: SandboxShellConfinementMode,
+  saysManaged = true
 ): string | undefined {
-  const managed = managedSettingsNotice(env as NodeJS.ProcessEnv);
+  const managed = saysManaged ? managedSettingsNotice(env as NodeJS.ProcessEnv) : undefined;
   const word = env[CHAT_SHELL_CONFINEMENT_ENV_VAR]?.trim() ?? "";
   if (word === "" || ["auto", "required", "off"].includes(word.toLowerCase())) return managed;
   if (chosen !== undefined || loadManagedSettings(env as NodeJS.ProcessEnv).settings.sandbox?.confineShell !== undefined) return managed;

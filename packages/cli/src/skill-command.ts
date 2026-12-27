@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { collectSkillInventory, renderSkillInventory } from "./skill-inventory.js";
+import { chatSkillNotes } from "./chat-skill-notes.js";
 import { writeSkillLock } from "./chat/skill-files.js";
 import {
   createEd25519SkillVerifier,
@@ -83,12 +84,14 @@ const HELP = [
 ].join("\n");
 
 /** `omega skill list` — the honest inventory over every source a skill can come from. */
-async function skillList(args: readonly string[], out: Pick<NodeJS.WriteStream, "write">): Promise<number> {
+async function skillList(args: readonly string[], io: SkillCommandIo, out: Pick<NodeJS.WriteStream, "write">, err: Pick<NodeJS.WriteStream, "write">): Promise<number> {
   const valueAfter = (flag: string): string | undefined => {
     const index = args.indexOf(flag);
     return index >= 0 && index + 1 < args.length ? args[index + 1] : undefined;
   };
+  const cwd = io.cwd ?? process.cwd();
   const inventory = await collectSkillInventory({
+    cwd,
     ...(valueAfter("--capability-pack-store") !== undefined
       ? { capabilityPackStore: valueAfter("--capability-pack-store")! }
       : {}),
@@ -99,9 +102,10 @@ async function skillList(args: readonly string[], out: Pick<NodeJS.WriteStream, 
   });
   if (hasFlag(args, "--json")) {
     out.write(`${JSON.stringify({ count: inventory.skills.length, ...inventory }, null, 2)}\n`);
-    return 0;
+  } else {
+    out.write(`${renderSkillInventory(inventory)}\n`);
   }
-  out.write(`${renderSkillInventory(inventory)}\n`);
+  for (const line of await chatSkillNotes(cwd, io.env ?? process.env)) err.write(`omega skill list: ${line}\n`);
   return 0;
 }
 
@@ -136,7 +140,7 @@ export async function skillCommand(
   }
 
   if (sub === "list" || sub === "ls") {
-    return await skillList(args.slice(1), out);
+    return await skillList(args.slice(1), io, out, err);
   }
 
   if (sub === "lock") {

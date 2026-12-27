@@ -1,7 +1,8 @@
 import type { ChatSlashCommand } from "../chat-slash-registry.js";
 import type { ChatFeedbackItem, ChatOperatorState } from "./operator-state.js";
 import type { ChatCommandIo } from "./types.js";
-import { truncateText, writeOut } from "./utils.js";
+import { cutBeforeKey } from "./shown-secrets.js"; import { writeOut } from "./utils.js";
+import { writtenDown } from "./written-down.js";
 import {
   buildWorkflowCockpitSummary,
   formatWorkflowCockpitSummary,
@@ -56,6 +57,8 @@ export interface BugSlashCommandInput {
   readonly getTurns: () => number;
   readonly getHistoryMessages: () => number;
   readonly getLastWorkflowReceipt?: () => ChatWorkflowTurnReceipt | undefined;
+  /** A person reads the answer: plain words and the page to send it on. A script and `/verbose` get the rows of the receipt. */
+  readonly forPerson?: boolean;
 }
 
 export function createBugSlashCommand<Ctx>(input: BugSlashCommandInput): ChatSlashCommand<Ctx> {
@@ -68,7 +71,7 @@ export function createBugSlashCommand<Ctx>(input: BugSlashCommandInput): ChatSla
     run: (line) => {
       const parsed = parseBugArgs(line);
       const receipt = buildBugReceipt(input, parsed.summary);
-      writeOut(input.io, formatBugReceipt(receipt, input.json || parsed.json));
+      writeOut(input.io, formatBugReceipt(receipt, input.json || parsed.json, input.forPerson));
     }
   };
 }
@@ -114,26 +117,32 @@ export function buildBugReceipt(input: BugSlashCommandInput, summary: string): C
   };
 }
 
-export function formatBugReceipt(receipt: ChatBugReceipt, json: boolean): string {
+export function formatBugReceipt(receipt: ChatBugReceipt, json: boolean, forPerson = false): string {
   if (json) {
     return `${JSON.stringify({ bug: receipt })}\n`;
   }
-  const summary = receipt.report.summary ?? "missing";
-  return [
-    "",
-    "  bug report:",
-    `    status       : ${receipt.status}`,
-    `    id           : ${receipt.report.id ?? "not-recorded"}`,
-    `    summary      : ${summary}`,
-    `    session      : ${receipt.session.id} | project=${receipt.session.project}`,
-    `    runtime      : ${receipt.runtime.model} / ${receipt.runtime.provider} | turns=${receipt.runtime.turns} | history=${receipt.runtime.historyMessages}`,
-    "    boundary     : local only | no external send | no secret reads | no model turn",
-    `    inspect      : ${receipt.commands.inspect.join(" | ")}`,
-    `    issue        : ${receipt.commands.issueTracker}`,
-    ...(receipt.workflow !== undefined ? [`    workflow     : ${formatWorkflowCockpitSummary(receipt.workflow)}`] : []),
-    `    next         : ${receipt.next.join(" | ")}`,
-    ""
-  ].join("\n");
+  const { summary } = receipt.report;
+  if (!forPerson) {
+    return [
+      "",
+      "  bug report:",
+      `    status       : ${receipt.status}`,
+      `    id           : ${receipt.report.id ?? "not-recorded"}`,
+      `    summary      : ${summary ?? "missing"}`,
+      `    session      : ${receipt.session.id} | project=${receipt.session.project}`,
+      `    runtime      : ${receipt.runtime.model} / ${receipt.runtime.provider} | turns=${receipt.runtime.turns} | history=${receipt.runtime.historyMessages}`,
+      "    boundary     : local only | no external send | no secret reads | no model turn",
+      `    inspect      : ${receipt.commands.inspect.join(" | ")}`,
+      `    issue        : ${receipt.commands.issueTracker}`,
+      ...(receipt.workflow !== undefined ? [`    workflow     : ${formatWorkflowCockpitSummary(receipt.workflow)}`] : []),
+      `    next         : ${receipt.next.join(" | ")}`,
+      ""
+    ].join("\n");
+  }
+  const lines = summary === undefined
+    ? ["What went wrong? Type it behind the command, for example: /bug the list jumps when I scroll"]
+    : writtenDown("bug_report.yml", summary);
+  return `\n${lines.map((line) => `  ${line}\n`).join("")}`;
 }
 
 function bugWorkflowCockpit(input: Pick<BugSlashCommandInput, "getLastWorkflowReceipt">): {
@@ -146,7 +155,7 @@ function bugWorkflowCockpit(input: Pick<BugSlashCommandInput, "getLastWorkflowRe
 function recordBugFeedback(operator: ChatOperatorState, summary: string): ChatFeedbackItem {
   const item: ChatFeedbackItem = {
     id: `fb-${operator.feedbackItems.length + 1}`,
-    text: `bug: ${truncateText(summary, 480)}`,
+    text: `bug: ${cutBeforeKey(summary, 480)}`,
     createdAt: new Date().toISOString()
   };
   operator.feedbackItems.push(item);

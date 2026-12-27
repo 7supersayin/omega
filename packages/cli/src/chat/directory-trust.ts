@@ -575,13 +575,13 @@ export function recordDirectoryTrustDecision(input: RecordDirectoryTrustInput): 
   return withFileLock(`${file}.lock`, () => appendTrustReceipt(input, env));
 }
 
-/** The store directory: created 0700. One an older build created wider (0755) loses its group/other
+/** The store directory: created 0700. One of Omega's own that an older build created wider (0755) loses its group/other
  *  bits; the owner's own bits are left alone, so an operator who made it read-only keeps it that way. */
 function ensureTrustStoreDir(dir: string): void {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const made = mkdirSync(dir, { recursive: true, mode: 0o700 });
   try {
     const mode = statSync(dir).mode & 0o777;
-    if ((mode & 0o077) !== 0) chmodSync(dir, mode & 0o700);
+    if ((mode & 0o077) !== 0 && mayClose(dir, made)) chmodSync(dir, mode & 0o700);
   } catch {
     // best-effort: not ours to change (a shared home); the files inside stay 0600 either way
   }
@@ -1122,7 +1122,7 @@ function brokenLogForgetRefusal(now: DirectoryTrustResolution): string {
 // P-POLL B2 close-out (R57-1): the key check above calls the RegExp method own-fields.ts captured at load.
 import { regExpTest } from "../own-fields.js";
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
-import { flushFolderOf, replaceFileOnDiskSync } from "../replace-file.js";
+import { flushFolderOf, replaceFileOnDiskSync } from "../replace-file.js"; import { mayClose } from "./omega-dir.js";
 import { NO_GIT_PROGRAMS } from "./git-programs.js";
 import { repositoryOnDisk } from "./repository-on-disk.js";
 
@@ -1154,12 +1154,12 @@ export function sealOfThisComputer(text: string, env: NodeJS.ProcessEnv = proces
   return key === undefined ? undefined : createHmac("sha256", key).update(text).digest("hex");
 }
 
-let coversLater = false;
-/** Set at the start of a run that can put no question to anybody (a pipe, `--json`, a prompt as an argument, CI): its yes to a folder covers what came later too. */
-export function letYesCoverWhatCameLater(is: boolean): void {
+let coversLater: boolean | "asks as answered" = false;
+/** Set at the start of a run that can put no question to anybody (a pipe, `--json`, a prompt as an argument, CI): its yes to a folder covers what came later too. "asks as answered": "ask me before each change" still holds there. */
+export function letYesCoverWhatCameLater(is: boolean | "asks as answered"): void {
   coversLater = is;
 }
-export const yesCoversWhatCameLater = (): boolean => coversLater;
+export const yesCoversWhatCameLater = (): boolean => coversLater !== false; export const asksAsAnswered = (): boolean => coversLater === "asks as answered";
 
 let guardsInForce: ((workspaceRoot: string, env: NodeJS.ProcessEnv) => boolean) | undefined;
 /** Set by what runs a folder's guards (lifecycle-hooks.ts): while one that the person knows is missing, every step asks as in a folder without a yes. */

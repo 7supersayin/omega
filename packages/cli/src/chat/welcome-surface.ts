@@ -83,8 +83,27 @@ export function chatWelcome(
   if (options.oneShot === true) {
     return ["", brand, ""].join("\n");
   }
-  if (options.person === "returning") {
-    return ["", `${brand}${s.muted(` · ${shortPath}`)}`, ""].join("\n");
+  if (options.person !== undefined) {
+    // One row, as in the full chat: who it is, with which model, in which folder.
+    const place = [shortPath, ...(branch === undefined ? [] : [nameOnScreen(branch)])].join(", ");
+    const first = `${s.bold(s.accent("◆ Omega"))}${s.muted(" · ")}${modelChip}${s.muted(` · ${place}`)}`;
+    const next = (...parts: readonly (readonly [command: string, words: string])[]): string =>
+      `  ${parts.map(([command, words]) => `${s.accent(command)}${s.muted(` ${words}`)}`).join(s.muted(" · "))}`;
+    if (options.person === "returning") return ["", first, next(["/help", "shows what you can do here"], ["/exit", "leaves"]), ""].join("\n");
+    const files = readWorkspaceCensus(workspace);
+    const [asks, examples] = isDocumentWorkspace(files)
+      ? ["What do you want done?", firstTaskLines(files)]
+      : ["Write what you want done, for example:", ["explain this project", "fix a bug, or build something new"]];
+    return [
+      "",
+      first,
+      "",
+      `  ${s.bold(asks)}`,
+      ...examples.map((line) => `    ${line}`),
+      "",
+      next(...(setupConfigured ? [] : [["/getstarted", "chooses a model and sets up"] as const]), ["/help", "shows what you can do here"], ["/exit", "leaves"]),
+      "",
+    ].join("\n");
   }
 
   // At most 4 next actions (first-screen budget ≤10 content lines, one lead action). /tour stays

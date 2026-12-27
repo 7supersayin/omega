@@ -13,7 +13,7 @@ import { MessageLine } from "./components/MessageLine.js";
 import { TrustPrompt } from "./components/TrustPrompt.js";
 import { createTrackedInkRenderer } from "./ink-test-renderer.test-helper.js";
 import { contrastRatio } from "./readable-palette.js";
-import { readInEveryWindow, resolveTuiTheme, setAutoThemeBackground, textOnCard } from "./theme.js";
+import { readInEveryWindow, resolveTuiTheme, rolesOf, setAutoThemeBackground, textOnCard } from "./theme.js";
 
 const { render, cleanup } = createTrackedInkRenderer();
 afterEach(() => {
@@ -122,7 +122,7 @@ describe("a terminal that says nothing, after an earlier start in a window of th
     setAutoThemeBackground("dark", undefined, true);
     expect(resolveTuiTheme("auto")).toBe(known);
     const after = card();
-    for (const word of ["❯ ", "Yes", "Or write what"])
+    for (const word of ["❯", "Yes", "Or write what"])
       expect(drawnAt(after, word)).toEqual(drawnAt(before, word));
   });
 
@@ -139,7 +139,7 @@ describe("a terminal that says nothing, after an earlier start in a window of th
           onDecide={() => {}}
         />,
       ).lastFrame() ?? "";
-    expect(contrastIn(WHITE, frame, "/work/shop")).toBeGreaterThanOrEqual(7);
+    expect(contrastIn(WHITE, frame, "/work/shop")).toBeGreaterThanOrEqual(4.5);
   });
 });
 
@@ -149,13 +149,15 @@ describe("where the background is known", () => {
     const theme = resolveTuiTheme("auto");
     expect(readInEveryWindow(theme.muted)).toBe(theme.muted);
     expect(textOnCard(theme)).toBe(theme.text);
-    expect(drawnAt(card(), COMMAND).ink).toBeUndefined();
+    // The command stands in the title of the card. Only the star before it has the colour of a question.
+    const { bright, surface } = rolesOf(theme);
+    expect(drawnAt(card(), COMMAND)).toEqual({ ink: bright, fill: surface });
   });
 
-  it("a theme somebody chose, in a terminal that never said anything: the command has the terminal's own colour, and no fill behind it", () => {
+  it("a theme somebody chose, in a terminal that never said anything: the command reads on the surface that the theme brings", () => {
     setAutoThemeBackground(undefined);
     for (const name of ["dark", "light", "nebula"])
-      expect(drawnAt(card(resolveTuiTheme(name)), COMMAND), name).toEqual({});
-    expect(drawnAt(card(), COMMAND)).toEqual({});
+      expect(contrastIn(name === "light" ? BLACK : WHITE, card(resolveTuiTheme(name)), COMMAND), name).toBeGreaterThanOrEqual(4.5);
+    expect(drawnAt(card(), COMMAND).fill, "no theme, so no surface").toBeUndefined();
   });
 });

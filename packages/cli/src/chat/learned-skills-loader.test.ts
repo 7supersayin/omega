@@ -131,7 +131,7 @@ describe("SW-TOOLS-11: a later omega chat (line mode) loads what process 1 admit
     expect(results[0]).toContain(`applied (review ${admitted.applied[0]} by support-lead)`);
     expect(results[1]).toContain(RUNBOOK_BODY);
     expect(results.join("\n")).not.toContain("PENDING BODY");
-    expect(session.text).toContain(`Stored skills: 2 loaded for load_skill (release-notes, ${RUNBOOK_NAME}).`);
+    expect(session.notes).toContain(`Stored skills: 2 loaded for load_skill (release-notes, ${RUNBOOK_NAME}).`);
     expect(session.text).toContain(`LOADED: {"name":"release-notes"`);
   }, 120_000);
 
@@ -151,7 +151,7 @@ describe("SW-TOOLS-11: a later omega chat (line mode) loads what process 1 admit
     expect(first!.system).not.toContain("# Learned skills");
     expect(first!.system).not.toContain(SKILL_BODY);
     expect(first!.tools).not.toContain(LOAD_SKILL_TOOL_NAME);
-    expect(session.text).toContain("Stored skills: none loaded. this directory runs reduced");
+    expect(session.notes).toContain("Stored skills: none loaded. this directory runs reduced");
   }, 120_000);
 });
 

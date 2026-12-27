@@ -26,6 +26,7 @@ import { JsonValue } from '@omega/studio-protocol';
 import type { JsonValue as JsonValue_2 } from '@omega/core';
 import { MemoryStore } from '@omega/core';
 import { normalizeStudioOrigin } from '@omega/studio-protocol';
+import { OmegaOperationAuthorization } from '@omega/core';
 import { OmegaWorkflowLike } from '@omega/core';
 import { OmegaWorkflowResumeOptions } from '@omega/core';
 import { OmegaWorkflowRunOptions } from '@omega/core';
@@ -88,6 +89,7 @@ import type { StudioProviderStatus } from '@omega/studio-protocol';
 import { StudioReceipt } from '@omega/studio-protocol';
 import { StudioReceiptAction } from '@omega/studio-protocol';
 import { StudioReceiptList } from '@omega/studio-protocol';
+import type { StudioReceiptSegmentStart } from '@omega/studio-protocol';
 import { StudioReceiptVerification } from '@omega/studio-protocol';
 import { StudioReloadMode } from '@omega/studio-protocol';
 import { StudioRunCancellationReason } from '@omega/studio-protocol';
@@ -275,6 +277,25 @@ interface Bootstrap {
     readonly observerSha256: string;
     // (undocumented)
     readonly operatorIdentity: CarrierIdentity;
+}
+
+// @public
+interface CallerPast {
+    // (undocumented)
+    readonly most: number;
+    readonly named: number;
+    readonly others: number;
+    // (undocumented)
+    readonly starts: number;
+}
+
+// @public (undocumented)
+interface CallerRow extends CallerPast {
+    // (undocumented)
+    readonly caller: string;
+    readonly isSettled: boolean;
+    // (undocumented)
+    readonly since: string;
 }
 
 // @public
@@ -512,6 +533,9 @@ export function formatParseReason(format: ParseFormat, reason: string, spot?: Pa
 export const HELD_SCOPE = "@omega/";
 
 // @public
+export function holdServeRunCaller(caller: ServeRunCaller): string;
+
+// @public
 export function holdStudioScheduleStart(store: object, idempotencyKey: string, schedule: StudioRunStarterSchedule): () => void;
 
 // @public
@@ -662,6 +686,65 @@ export class ModuleScopeError extends Error {
     readonly name = "ModuleScopeError";
 }
 
+// @public (undocumented)
+interface NameMark {
+    readonly hasMemory: boolean;
+    readonly isVouched: boolean;
+    readonly oldestAt: string | null;
+    // (undocumented)
+    readonly salt: string;
+    readonly writtenAt: string;
+}
+
+// @public
+interface NameOfOther {
+    // (undocumented)
+    readonly hash: string;
+    // (undocumented)
+    readonly starts: number;
+}
+
+// @public (undocumented)
+interface NameTable {
+    // (undocumented)
+    callers(): Promise<readonly CallerRow[]>;
+    clear(): Promise<void>;
+    hash(kind: NameUseKind, name: string): Promise<string>;
+    kept(): Promise<readonly NameUse[]>;
+    mark(): Promise<NameMark | undefined>;
+    namesOf(caller: string): Promise<readonly NameOfOther[]>;
+    noteSession(name: string): Promise<void>;
+    noteSettled(caller: string): Promise<void>;
+    // (undocumented)
+    noteVouched(): Promise<void>;
+    // (undocumented)
+    pastOf(caller: string): Promise<CallerRow>;
+    sharedSessions(): Promise<number>;
+    storedRuns(): Promise<readonly StoredRunNames[]>;
+    // (undocumented)
+    usesOf(kind: NameUseKind, name: string): Promise<readonly UseOfName[]>;
+    write(uses: readonly NameUse[], mark: Omit<NameMark, "isVouched" | "salt">, salt?: string): Promise<void>;
+}
+
+// @public
+interface NameUse {
+    // (undocumented)
+    readonly caller: string;
+    // (undocumented)
+    readonly firstAt: string;
+    // (undocumented)
+    readonly kind: NameUseKind;
+    // (undocumented)
+    readonly lastAt: string;
+    // (undocumented)
+    readonly name: string;
+    // (undocumented)
+    readonly starts: number;
+}
+
+// @public
+type NameUseKind = "user" | "own" | "workspace" | "session" | "start" | "settled";
+
 // @public
 export const NO_ENTRIES_MESSAGE: string;
 
@@ -756,6 +839,39 @@ interface PostgresClient {
 interface PostgresContentBarrier {
     // (undocumented)
     current?: () => Promise<void>;
+}
+
+// @public (undocumented)
+class PostgresNameTable implements NameTable {
+    constructor(pool: PostgresPool);
+    // (undocumented)
+    callers(): Promise<readonly CallerRow[]>;
+    // (undocumented)
+    clear(): Promise<void>;
+    // (undocumented)
+    hash(kind: NameUseKind, name: string): Promise<string>;
+    // (undocumented)
+    kept(): Promise<readonly NameUse[]>;
+    // (undocumented)
+    mark(): Promise<NameMark | undefined>;
+    // (undocumented)
+    namesOf(caller: string): Promise<readonly NameOfOther[]>;
+    // (undocumented)
+    noteSession(name: string): Promise<void>;
+    // (undocumented)
+    noteSettled(caller: string): Promise<void>;
+    // (undocumented)
+    noteVouched(): Promise<void>;
+    // (undocumented)
+    pastOf(caller: string): Promise<CallerRow>;
+    // (undocumented)
+    sharedSessions(): Promise<number>;
+    // (undocumented)
+    storedRuns(): Promise<readonly StoredRunNames[]>;
+    // (undocumented)
+    usesOf(kind: NameUseKind, name: string): Promise<readonly UseOfName[]>;
+    // (undocumented)
+    write(uses: readonly NameUse[], mark: Omit<NameMark, "isVouched" | "salt">, given?: string): Promise<void>;
 }
 
 // @public
@@ -980,6 +1096,8 @@ class PostgresStudioCronStore implements StudioCronStoreLike {
 // @public
 class PostgresStudioForkStore implements StudioForkRecords {
     constructor(pool: PostgresPool);
+    // (undocumented)
+    readonly copiesTakeInput = true;
     // (undocumented)
     copyThread(copy: StudioThreadCopy): Promise<void>;
     // (undocumented)
@@ -1318,6 +1436,8 @@ class PostgresStudioRunStore implements StudioRunStore, StudioRunRecords {
     // (undocumented)
     readonly lineage: PostgresStudioRunLineageStore;
     // (undocumented)
+    readonly names: PostgresNameTable;
+    // (undocumented)
     readonly notices: PostgresStudioRunNoticeStore;
     readonly policies: PostgresStudioRunPolicyStore;
     readonly retention: PostgresStudioRunRetention;
@@ -1478,6 +1598,9 @@ export function releaseRevisionBarrier(db: SqliteConnection, given: {
     readonly deploymentId: string;
     readonly switchId: string;
 }): boolean;
+
+// @public
+export function releaseServeRunCaller(key: string): void;
 
 // @public
 export function resolveProjectDependency(manifestFile: string, name: string): string | undefined;
@@ -1980,6 +2103,16 @@ export interface ServeAuthUser {
 export type ServeAuthUserRefusal = "identity_invalid" | "identity_reserved" | "permissions_invalid" | "display_invalid" | "too_large";
 
 // @public
+export interface ServeRunCaller {
+    readonly actsForUsers?: boolean | undefined;
+    readonly attributes?: unknown;
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly kind: "user" | "dispatch";
+}
+
+// @public
 export function settleAdmissionTicket(db: SqliteConnection, given: AdmissionTicketKey & {
     readonly accepted: boolean;
 }): boolean;
@@ -2078,6 +2211,38 @@ interface StoredInterruptEvent {
 }
 
 // @public
+export function storedNameNotices(location: string): Promise<readonly string[]>;
+
+// @public (undocumented)
+interface StoredRunNames {
+    // (undocumented)
+    readonly at: string;
+    readonly caller?: string | undefined;
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly sessionId?: string | undefined;
+    // (undocumented)
+    readonly threadId: string | null;
+    // (undocumented)
+    readonly userId?: string | undefined;
+    // (undocumented)
+    readonly workspaceId?: string | undefined;
+}
+
+// @public
+interface StoredStart {
+    // (undocumented)
+    readonly at: string;
+    // (undocumented)
+    readonly caller: string;
+    // (undocumented)
+    readonly runId: string | null;
+    // (undocumented)
+    readonly threadId: string | null;
+}
+
+// @public
 export const STUDIO_ANY_CALLBACK_ORIGIN = "*";
 
 // @public
@@ -2150,6 +2315,14 @@ interface StudioAnnotationQueueStore {
 }
 
 // @public (undocumented)
+interface StudioAskedRunEvidence {
+    // (undocumented)
+    readonly events: StudioLoggedEvent[];
+    // (undocumented)
+    readonly run: StudioAskedRunRecord;
+}
+
+// @public (undocumented)
 interface StudioAskedRunRecord extends StudioAskedRunStart {
     readonly parentId: string;
 }
@@ -2186,6 +2359,7 @@ interface StudioAskedRunStore {
     } | undefined>;
     // (undocumented)
     record(parentId: string, owner: string, update: StudioAskedRunUpdate): Promise<boolean>;
+    under(parentId: string): Promise<StudioAskedRunEvidence[]>;
 }
 
 // @public (undocumented)
@@ -2225,6 +2399,23 @@ interface StudioAttemptCallsOption {
     readonly studioOutputTruncationBytes?: number;
     readonly studioServerAuthUser?: ServeAuthUser;
     readonly studioSessionRevision?: number;
+}
+
+// @public (undocumented)
+class StudioAuditFile {
+    // (undocumented)
+    close(): void;
+    deliver(row: SealedAuditRow, receipt: StudioReceipt): boolean;
+    endIsWhereLeft(next: StudioReceiptPlace): boolean;
+    ensureHeadSchema(): boolean;
+    head(strict?: boolean): StudioReceiptHead | null;
+    insert(input: SealedAuditRow): {
+        entryId: string;
+    };
+    static open(location: string, storeSuffix?: string): Promise<StudioAuditFile>;
+    rows(id?: string): StudioReceiptRow[];
+    starts(): readonly StoredStart[];
+    withWriter<T>(write: () => T): T;
 }
 
 // @public
@@ -2523,9 +2714,11 @@ export interface StudioDevControl {
         readonly sessionKeys?: boolean;
     }): Promise<void>;
     bridgeLifecycle?(action: "stop" | "allow"): Promise<number>;
+    changing?(): boolean;
     readonly hostEpoch?: string;
     // (undocumented)
     info(): StudioWorkerInfo;
+    letRunsFinish?(): number | undefined;
     onProject(listener: (project: StudioProject) => void): () => void;
     onRunStarted(listener: (start: StudioRemoteRunStarted) => void): () => void;
     onSecretValues(listener: (values: readonly string[], exactValues?: readonly string[]) => void): () => void;
@@ -2578,9 +2771,11 @@ export class StudioDevStore {
     readonly index: StudioRunIndex;
     // (undocumented)
     readonly lineageRecords: StudioRunLineageRecords;
+    get localNames(): NameTable;
     // (undocumented)
     readonly location: string;
     migrate(): void;
+    get names(): NameTable;
     readonly notices: StudioRunNotices;
     // (undocumented)
     static open(options: StudioDevStoreOptions): Promise<StudioDevStore>;
@@ -2630,6 +2825,7 @@ export interface StudioDevStoreOptions {
         readonly graphs?: StudioRunGraphRecords;
         readonly lineage?: StudioRunLineageRecords;
         readonly forks?: StudioForkRecords;
+        readonly names?: NameTable;
         readonly revisionLedger?: RevisionLedger & {
             close?(): Promise<void>;
         };
@@ -2725,6 +2921,7 @@ interface StudioForkRecord {
 
 // @public
 interface StudioForkRecords {
+    readonly copiesTakeInput?: true;
     copyThread(copy: StudioThreadCopy): Promise<void>;
     recordFork(record: StudioForkRecord): Promise<void>;
 }
@@ -3232,6 +3429,14 @@ interface StudioReceiptFilter {
     readonly threadId?: string;
 }
 
+// @public
+interface StudioReceiptHead {
+    // (undocumented)
+    readonly height: number;
+    // (undocumented)
+    readonly lastHash: string | null;
+}
+
 // @public (undocumented)
 class StudioReceiptLog {
     append(draft: StudioReceiptDraft, once?: boolean | "id", recovery?: "evolving-stop", reviewedInput?: JsonValue): Promise<StudioReceipt>;
@@ -3247,10 +3452,32 @@ class StudioReceiptLog {
     list(filter?: StudioReceiptFilter, covers?: (receipt: StudioReceipt) => boolean): Promise<StudioReceiptList>;
     static open(file: string, clock: () => Date, storeSuffix?: string, withholdNotes?: boolean): Promise<StudioReceiptLog>;
     sealDeletion(draft: StudioReceiptDraft): string;
+    starts(): ReturnType<StudioAuditFile["starts"]>;
     verify(): Promise<StudioReceiptVerification>;
     withAuditWriter<T>(write: () => T): T;
     withWriter: <T>(write: () => T) => T;
 }
+
+// @public
+interface StudioReceiptPlace {
+    // (undocumented)
+    readonly opens: StudioReceiptSegmentStart | null;
+    // (undocumented)
+    readonly previousHash: string | null;
+    // (undocumented)
+    readonly segment: number;
+    // (undocumented)
+    readonly seq: number;
+}
+
+// @public
+type StudioReceiptRow = {
+    readonly entryId: string;
+    readonly authorization: OmegaOperationAuthorization;
+} | {
+    readonly entryId: string;
+    readonly unreadable: string;
+};
 
 export { StudioReloadMode }
 
@@ -4044,6 +4271,10 @@ export interface StudioServerOptions {
     readonly serveTokenSource?: StudioUiServeTokenSource;
     readonly sessionKeys?: StudioSessionKeys;
     readonly sharedMasks?: StudioSharedMasks;
+    readonly signIn?: {
+        readonly actsForUsers?: false;
+        readonly onNotice?: (line: string) => void;
+    };
     readonly societyApprovers?: readonly string[];
     // (undocumented)
     readonly startStopped?: boolean;
@@ -4189,12 +4420,15 @@ interface StudioStoredRunPolicy extends StudioRunPolicy, StudioRunStreamOptions 
     // (undocumented)
     readonly runId: string;
     readonly seedFromThreadState?: true;
+    readonly signedIn?: {
+        readonly kind: "user" | "dispatch";
+        readonly id: string;
+    };
     readonly startAfter?: string;
     readonly startedBy?: StudioRunStarter;
     // (undocumented)
     readonly stoppedBy?: RunRecordControl;
     readonly supersededBy?: string;
-    // (undocumented)
     readonly threadStateError?: {
         readonly code: string;
         readonly message: string;
@@ -4280,6 +4514,7 @@ interface StudioThreadCopyRun {
     readonly core?: WorkflowRunCreate;
     // (undocumented)
     readonly from: string;
+    readonly input?: AgentWorkflowRunInput;
     // (undocumented)
     readonly to: string;
     readonly toolReviewForms?: readonly string[];
@@ -4475,6 +4710,7 @@ export class StudioWorkerHost implements StudioDevControl {
         readonly sessionKeys?: boolean;
     }): Promise<void>;
     bridgeLifecycle(action: "stop" | "allow"): Promise<number>;
+    changing(): boolean;
     close(): Promise<void>;
     // (undocumented)
     readonly hostEpoch: `${string}-${string}-${string}-${string}-${string}`;
@@ -4482,6 +4718,7 @@ export class StudioWorkerHost implements StudioDevControl {
     get inFlight(): number;
     // (undocumented)
     info(): StudioWorkerInfo;
+    letRunsFinish(): number | undefined;
     moduleStore(): WorkflowRunStore | undefined;
     // (undocumented)
     onProject(listener: (project: StudioProject) => void): () => void;
@@ -4496,6 +4733,7 @@ export class StudioWorkerHost implements StudioDevControl {
     reload(files: readonly string[]): Promise<void>;
     // (undocumented)
     get reloadMode(): StudioReloadMode;
+    settled(): Promise<void>;
     societyControl(request: StudioSocietyControlCall): Promise<StudioSocietyControlOutcome>;
     static start(options: StudioWorkerHostOptions): Promise<StudioWorkerHost>;
     steerRun(request: {
@@ -4505,6 +4743,7 @@ export class StudioWorkerHost implements StudioDevControl {
     }): Promise<RunSteerOutcome>;
     // (undocumented)
     subscribe(listener: (record: StudioDevEventRecord) => void): () => void;
+    takesSaves(): boolean;
     // (undocumented)
     tracing(): "on" | "off";
 }
@@ -4523,6 +4762,7 @@ export interface StudioWorkerHostOptions {
         readonly port: number;
         readonly wait: boolean;
     };
+    readonly readyWaitMs?: number;
     // (undocumented)
     readonly reload?: StudioReloadMode;
     readonly root: string;
@@ -4681,6 +4921,16 @@ export function threadScopeCovers(metadata: JsonObject | undefined, scope: Reado
 
 // @public
 type Transact = (text: string, values?: readonly unknown[]) => Promise<PostgresRows>;
+
+// @public (undocumented)
+interface UseOfName {
+    // (undocumented)
+    readonly caller: string;
+    // (undocumented)
+    readonly firstAt: string;
+    // (undocumented)
+    readonly starts: number;
+}
 
 // @public
 export function userModuleUrl(reference: string, cwd: string): string;

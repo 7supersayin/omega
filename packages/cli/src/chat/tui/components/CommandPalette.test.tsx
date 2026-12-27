@@ -4,6 +4,7 @@ import { CommandPalette } from "./CommandPalette.js";
 import { defaultTuiTheme } from "../theme.js";
 import { allSlashCommandEntries, type TuiSlashCommandInfo } from "../slash.js";
 import { SLASH_MENU_FIRST, slashMenuOffers } from "../slash-menu-words.js";
+import { rowsInFrame } from "./list-frame.test-helper.js";
 
 const CMDS: TuiSlashCommandInfo[] = [
   {
@@ -27,20 +28,17 @@ beforeAll(async () => {
 }, 60_000);
 
 describe("CommandPalette", () => {
-  it("is a line to type in, two columns and one hint; Enter gives back the marked command", async () => {
+  it("is a title, two columns and one hint; Enter gives back the marked command", async () => {
     const onSelect = vi.fn();
     const { lastFrame, stdin } = render(<CommandPalette theme={defaultTuiTheme} commands={CMDS} onSelect={onSelect} onCancel={() => {}} columns={80} />);
-    expect((lastFrame() ?? "").split("\n").map((line) => line.trimEnd())).toEqual([
-      "",
-      "  Type to search the commands",
-      "",
-      "  ❯ review  Code-review a diff",
-      "    forge   Agent builds its own tools",
-      "",
-      "  Enter chooses · Esc back",
+    expect(rowsInFrame(lastFrame()).slice(1)).toEqual([
+      "Commands",
+      "❯ /review   Code-review a diff",
+      "/forge    Agent builds its own tools",
+      "Up and Down choose · Enter chooses · Type to search · Esc back",
     ]);
     stdin.write("\x1B[B");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ forge"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ /forge"));
     stdin.write("\r");
     await vi.waitFor(() => expect(onSelect).toHaveBeenCalledWith(CMDS[1]));
   });
@@ -48,14 +46,14 @@ describe("CommandPalette", () => {
   it("says when nothing is found", async () => {
     const { lastFrame, stdin } = render(<CommandPalette theme={defaultTuiTheme} commands={CMDS} onSelect={() => {}} onCancel={() => {}} columns={80} />);
     stdin.write("qqqqq");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Nothing found."));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain('Nothing found for "qqqqq".'));
     expect(lastFrame() ?? "").not.toContain("Enter chooses");
   });
 
   it("opens in the order of the menu of /, with one plain sentence a row", async () => {
     const commands = await allSlashCommandEntries();
     const frame = render(<CommandPalette theme={defaultTuiTheme} commands={commands} onSelect={() => {}} onCancel={() => {}} columns={100} rows={40} />).lastFrame() ?? "";
-    const rows = [...frame.matchAll(/^ {2}[❯ ] ([\w-]+) {2,}(.*?) *$/gmu)];
+    const rows = [...frame.matchAll(/^ *(?:❯ )?\/([\w-]+) {2,}(.*?) *$/gmu)];
     expect(rows.map((row) => `/${row[1]}`)).toEqual(SLASH_MENU_FIRST.slice(0, 10));
     expect(rows[0]?.[2]).toBe("Choose the AI model");
   });
@@ -71,7 +69,7 @@ describe("CommandPalette", () => {
         <CommandPalette theme={defaultTuiTheme} commands={wordy} onSelect={() => {}} onCancel={() => {}} columns={columns} />
       ).lastFrame() ?? "";
       const lines = frame.split("\n");
-      const rowLines = lines.filter((line) => /^ {2}[❯ ] (actions|activity|ask)-x\b/u.test(line));
+      const rowLines = lines.filter((line) => /^ *(?:❯ )?\/(actions|activity|ask)-x\b/u.test(line));
       // One line per command — a wrapped row would produce a second, gutter-less fragment.
       expect(rowLines.length, `columns=${columns}`).toBe(3);
       // No orphaned continuation: the tail words of the long summaries never appear alone on a line.
@@ -85,16 +83,16 @@ describe("CommandPalette", () => {
   // TUI-B09 (X19; audit p22-palette, PWR-06). The real command list, as the App passes it: at 60x20 the palette
   // was 21 lines and its search line scrolled off the top; Basics held 54 commands; "perm" listed /bug, /color
   // and /effort after the one name match.
-  it("fits the terminal: at most rows - 2 lines, search line first, at 60x20 and 80x24", async () => {
+  it("fits the terminal: at most rows - 2 lines, its title and its keys among them, at 60x20 and 80x24", async () => {
     const commands = await allSlashCommandEntries();
     for (const [columns, rows] of [[60, 20], [80, 24], [100, 30], [60, 12]] as const) {
       const frame = render(
         <CommandPalette theme={defaultTuiTheme} commands={commands} onSelect={() => {}} onCancel={() => {}} columns={columns} rows={rows} />
       ).lastFrame() ?? "";
-      const lines = frame.split("\n");
-      expect(lines.length, `${columns}x${rows}:\n${frame}`).toBeLessThanOrEqual(rows - 2);
-      expect(lines[1], `${columns}x${rows}`).toContain("Type to search the commands");
-      expect(lines.at(-1), `${columns}x${rows}`).toContain("Esc back");
+      expect(frame.split("\n").length, `${columns}x${rows}:\n${frame}`).toBeLessThanOrEqual(rows - 2);
+      const lines = rowsInFrame(frame);
+      expect(lines[1], `${columns}x${rows}`).toMatch(/^Commands +1 to \d+ of \d+$/u);
+      expect(lines.at(-1), `${columns}x${rows}`).toMatch(/Type to search · Esc back$/u);
     }
   });
 
@@ -103,13 +101,13 @@ describe("CommandPalette", () => {
     const { lastFrame, stdin } = render(
       <CommandPalette theme={defaultTuiTheme} commands={commands} onSelect={() => {}} onCancel={() => {}} columns={60} rows={12} />
     );
-    const first = (lastFrame() ?? "").split("\n").filter((line) => /^ {2}[❯ ] \w/u.test(line));
+    const first = (lastFrame() ?? "").split("\n").filter((line) => /^ *(?:❯ )?\/\w/u.test(line));
     expect(first.length).toBeLessThan(10);
     for (let i = 0; i < 2 * first.length; i += 1) stdin.write("\x1B[B");
     await vi.waitFor(() => {
-      const rowsNow = (lastFrame() ?? "").split("\n").filter((line) => /^ {2}[❯ ] \w/u.test(line));
+      const rowsNow = (lastFrame() ?? "").split("\n").filter((line) => /^ *(?:❯ )?\/\w/u.test(line));
       expect(rowsNow).toHaveLength(first.length);
-      expect(rowsNow.filter((line) => line.startsWith("  ❯ "))).toHaveLength(1);
+      expect(rowsNow.filter((line) => line.trim().startsWith("❯ "))).toHaveLength(1);
       expect(rowsNow).not.toContain(first[0]);
     });
   });
@@ -121,7 +119,7 @@ describe("CommandPalette", () => {
     const { lastFrame, stdin } = render(
       <CommandPalette theme={defaultTuiTheme} commands={commands} onSelect={onSelect} onCancel={() => {}} columns={100} rows={40} />
     );
-    const marked = () => /^ {2}❯ ([\w-]+)/mu.exec(lastFrame() ?? "")?.[1];
+    const marked = () => /^ *❯ \/([\w-]+)/mu.exec(lastFrame() ?? "")?.[1];
     const seen = [marked()];
     for (let press = 1; press < count; press += 1) {
       stdin.write("\x1B[B");
@@ -129,9 +127,9 @@ describe("CommandPalette", () => {
       seen.push(marked());
     }
     expect(new Set(seen).size).toBe(count);
-    const rowsOnScreen = (lastFrame() ?? "").split("\n").filter((line) => /^ {2}[❯ ] \w/u.test(line));
+    const rowsOnScreen = (lastFrame() ?? "").split("\n").filter((line) => /^ *(?:❯ )?\/\w/u.test(line));
     expect(rowsOnScreen).toHaveLength(10);
-    expect(rowsOnScreen.at(-1)).toMatch(/^ {2}❯ /u);
+    expect(rowsOnScreen.at(-1)).toMatch(/^ *❯ /u);
     stdin.write("\x1B[B");
     stdin.write("\r");
     await vi.waitFor(() => expect(onSelect).toHaveBeenCalledTimes(1));
@@ -145,9 +143,9 @@ describe("CommandPalette", () => {
     const { lastFrame, stdin } = render(
       <CommandPalette theme={defaultTuiTheme} commands={commands} onSelect={() => {}} onCancel={() => {}} columns={100} rows={40} />
     );
-    const selectedName = () => /^ {2}❯ ([\w-]+)/mu.exec(lastFrame() ?? "")?.[1];
+    const selectedName = () => /^ *❯ \/([\w-]+)/mu.exec(lastFrame() ?? "")?.[1];
     stdin.write("se");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("  se▍"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Search: se▏"));
     const seen = [selectedName()];
     for (let press = 1; press <= 13; press += 1) {
       stdin.write("\x1B[B");
@@ -163,9 +161,9 @@ describe("CommandPalette", () => {
       <CommandPalette theme={defaultTuiTheme} commands={commands} onSelect={() => {}} onCancel={() => {}} columns={100} rows={40} />
     );
     stdin.write("perm");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("  perm▍"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Search: perm▏"));
     const names = (lastFrame() ?? "").split("\n")
-      .map((line) => /^ {2}[❯ ] ([\w-]+)/u.exec(line)?.[1])
+      .map((line) => /^ *(?:❯ )?\/([\w-]+)/u.exec(line)?.[1])
       .filter((name): name is string => name !== undefined);
     expect(names.slice(0, 3)).toEqual(["permissions", "permission-profile", "mode"]);
     expect(names).not.toContain("experimental");
@@ -184,9 +182,9 @@ describe("DX8-CORE-06 palette paste", () => {
       if (mode === "combined") stdin.write("\x1b[200~model\x1b[201~");
       else { stdin.write("\x1b[200~"); stdin.write("model"); stdin.write("\x1b[201~"); }
       await vi.waitFor(() => {
-        expect(lastFrame() ?? "").toContain("  model▍");
+        expect(lastFrame() ?? "").toContain("Search: model▏");
         expect(lastFrame() ?? "").not.toMatch(/20[01]~/);
-        expect(lastFrame() ?? "").toContain("❯ model");
+        expect(lastFrame() ?? "").toContain("❯ /model");
       });
       expect(onSelect).not.toHaveBeenCalled();
       expect(onCancel).not.toHaveBeenCalled();
@@ -199,8 +197,11 @@ describe("DX8-CORE-06 palette paste", () => {
     const { stdin, lastFrame, unmount } = render(<CommandPalette theme={defaultTuiTheme} commands={[{ name: "/model", summary: "select a model" }]} onSelect={onSelect} onCancel={onCancel} />);
     try {
       stdin.write("\x1b[200~"); stdin.write("model"); stdin.write("\r"); stdin.write("\u0003"); stdin.write("\x1b[201~");
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("  model▍"));
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Search: model▏"));
       expect(onSelect).not.toHaveBeenCalled(); expect(onCancel).not.toHaveBeenCalled();
+      stdin.write("\x1b"); // ends the search, as in every list
+      await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("Search: "));
+      expect(onCancel).not.toHaveBeenCalled();
       stdin.write("\x1b");
       await vi.waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
     } finally { unmount(); }

@@ -60,7 +60,7 @@ describe("the session list of a remote chat", () => {
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write(keys);
     if (keys.startsWith("/")) {
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`❯ ${keys.slice(1)}`));
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`❯ ${keys} `));
       await new Promise((resolve) => setTimeout(resolve, COMPOSER_ALT_ENTER_MS + 10));
       stdin.write("\r");
     }

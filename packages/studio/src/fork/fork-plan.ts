@@ -21,18 +21,21 @@ import {
 import {
   isJsonObject, STUDIO_EXPERIMENT_METADATA_KEY, STUDIO_GRAPH_CHANGE_WARNING, STUDIO_NOT_REWOUND, StudioProtocolError, studioPresetRunOf, type StudioBreakpoints, type StudioForkPlan, type StudioForkRequest, type StudioRunView
 } from "@omega/studio-protocol";
-import { BRIDGE_ENTRY_KIND } from "@omega/studio-adapter-bridge";
+import { BRIDGE_ENTRY_KIND, bridgeReplayCheckpointId, type BridgeThreadHistoryApp } from "@omega/studio-adapter-bridge";
 import type { IncomingMessage } from "node:http";
 import { runRow } from "../runs/run-row.js";
 import { assertLiveBreakpoints } from "../breakpoints/live-breakpoints.js";
 import { ownField } from "../own-fields.js";
 import { computeRunDrift } from "../drift/compare.js";
 import { studioForkSettings } from "./fork-settings.js";
+import { holdsHidden } from "./hidden-parts.js";
+import { forkPatchWithKeptHidden } from "./kept-fork-patch.js";
 import { studioPresetReadable, type StudioPresetDecision } from "../presets/decision.js";
 import { planBridgeFork } from "./bridge-fork-plan.js";
 import { resolveSubgraphFork } from "./subgraph-checkpoints.js";
 import type { StudioExecutionContext } from "../run-execution.js";
 import type { StudioServerState } from "../routes/route.js";
+import { bridgeValuesAt } from "../threads/bridge-native-state.js";
 import { readPlanningRunView } from "../threads/run-views.js";
 
 /** A planned fork or replay, ready to start: the core plan, its public form, and where the new run goes. */
@@ -59,6 +62,20 @@ const GRAPH_CHANGE_ACCEPTED_KEY = "graphChangeAccepted";
 
 const STATUS: Partial<Record<WorkflowForkError["code"], number>> = { checkpoint_not_forkable: 409 };
 
+/** The patch with what came back hidden put back: a graph in a process of its own holds its values there, and is asked for them. */
+async function patchAsHeld(
+  state: StudioServerState, parent: StudioRunView, checkpointId: string, patch: NonNullable<StudioForkRequest["patch"]>, bridge: boolean, execution: StudioExecutionContext
+): Promise<NonNullable<StudioForkRequest["patch"]>> {
+  const { secrets } = state, at = parent.checkpoints.find((item) => item.id === checkpointId);
+  if (!bridge) {
+    const channels = ownField(execution.fixture.workflow, "state")?.channels;
+    return forkPatchWithKeptHidden(patch, at?.state, (channel) => channels === undefined ? undefined : ownField(ownField(channels, channel) ?? {}, "reducer"), secrets);
+  }
+  if (!holdsHidden(patch) || secrets === undefined || at === undefined || parent.threadId === null || parent.threadId === undefined) return patch;
+  const values = await bridgeValuesAt(execution.fixture.app as BridgeThreadHistoryApp | undefined, parent.threadId, bridgeReplayCheckpointId(at, parent.entryId!, parent.threadId));
+  return forkPatchWithKeptHidden(patch, values === undefined ? undefined : { values }, undefined, secrets);
+}
+
 /** One direct child of the run to fork instead of the run itself: the parent node, the map item, and the parent checkpoint that recorded it. */
 export interface StudioChildForkTarget {
   readonly nodeId: string;
@@ -75,7 +92,9 @@ export interface StudioChildForkTarget {
  */
 export async function planStudioFork(
   state: StudioServerState, runId: string, request: StudioForkRequest, child?: StudioChildForkTarget, scope?: Readonly<Record<string, string>>,
-  by: "studio_page" | "studio_token" = "studio_token", decisions?: readonly StudioPresetDecision[]
+  by: "studio_page" | "studio_token" = "studio_token", decisions?: readonly StudioPresetDecision[],
+  /** The patch is as a caller sent it: what Studio showed them hidden stands for the value there (kept-fork-patch.ts). */
+  asSent = false
 ): Promise<StudioPlannedFork> {
   const parent = await readPlanningRunView(state, runId);
   const entryId = parent.entryId;
@@ -123,15 +142,17 @@ export async function planStudioFork(
   const subgraph = request.checkpointNs === undefined ? undefined : await resolveSubgraphFork(state, parent, entryId, bridge, request.checkpointId, request.checkpointNs);
   const allowGraphChange = ownField(request, "allowGraphChange") === true;
   const allowUnfingerprinted = ownField(request, "allowUnfingerprintedCheckpoint") === true;
+  const patch = !asSent || request.patch === undefined ? request.patch : await patchAsHeld(state, parent, request.checkpointId, request.patch, bridge, execution);
   let core: WorkflowForkPlan;
   try {
     const forkRequest = {
       source: { workflow: ranOn, input, steps: parent.steps, checkpoints: parent.checkpoints as readonly AgentWorkflowCheckpoint[] },
-      workflow: execution.fixture.workflow, checkpointId: request.checkpointId, ...(allowGraphChange ? { allowGraphChange: true } : {}), ...(request.patch === undefined ? {} : { patch: request.patch }),
+      workflow: execution.fixture.workflow, checkpointId: request.checkpointId, ...(allowGraphChange ? { allowGraphChange: true } : {}), ...(patch === undefined ? {} : { patch }),
       ...(child === undefined ? {} : { child: childAddress(child) })
     };
     // A fork below a direct child reads the deeper checkpoints from the child checkpoint store.
-    core = bridge ? planBridgeFork(parent, input, subgraph === undefined ? request : { ...request, checkpointId: subgraph.rootCheckpointId },
+    const edited = patch === undefined ? request : { ...request, patch };
+    core = bridge ? planBridgeFork(parent, input, subgraph === undefined ? edited : { ...edited, checkpointId: subgraph.rootCheckpointId },
       state.entries.get(entryId)?.body?.workflow?.metadata?.bridgeStateEditContinue === "idle-root-sdk-v1", subgraph?.fork)
       : child?.child === undefined ? planWorkflowFork(forkRequest)
         : await planWorkflowForkAsync({ ...forkRequest, childCheckpoints: state.devStore.childCheckpoints });

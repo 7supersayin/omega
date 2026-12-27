@@ -80,6 +80,8 @@ Common envelope properties attached to events: `omega_version`, `os`, `arch`, `n
 | `tui_unhandled_rejection` | `error_name`, `error_message`, `stack_trace`, `error_fingerprint`, `surface`, `start` |
 | `cli_startup_failed` | `stage`, `error_name`, `error_category`, `crash_fingerprint` |
 
+`decision` is `granted` or `denied` when a person was asked and answered, `auto_approved` when a call ran without a question, for example by an answer saved earlier, and `policy_denied` when Omega refused it or got no answer that the question allows. `approvals_asked`, `approvals_granted` and `approvals_denied` count the questions of a turn and a person's answers.
+
 `command_name`, `tool_name` and `tool_names` hold only commands and tools that ship with Omega, `provider` and `backend` only providers that ship with it, and `model` only a public model id. A name of your own is left out. `ttft_ms` is the time from the first request for a message to the first piece of the reply: text, thinking or a tool call. When that request failed and was sent again, the time counts from the try that was answered. It is left out when a message ends without an answer.
 
 ## Crash reports and non-blocking delivery

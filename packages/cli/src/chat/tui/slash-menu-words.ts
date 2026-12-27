@@ -20,7 +20,10 @@ export const SLASH_MENU_TABS = [
   { id: "settings", label: "Settings" },
 ] as const;
 
-type SlashMenuTabId = (typeof SLASH_MENU_TABS)[number]["id"];
+export type SlashMenuTabId = (typeof SLASH_MENU_TABS)[number]["id"];
+
+/** The tabs as `/` shows them, All first. */
+export const SLASH_MENU_ALL_TABS = [{ id: "all", label: "All" }, ...SLASH_MENU_TABS] as const;
 
 /** Where a command stands: under a tab, or only in All: at its end (`rare`) or by name (`own`). */
 export type SlashMenuPlace = SlashMenuTabId | "rare" | "own";
@@ -72,6 +75,7 @@ export const SLASH_MENU_WORDS: Readonly<
     "/delete": "delete the text of this chat",
     "/handoff": "pack this chat for another person or for later",
     "/cost": "what this chat has cost so far",
+    "/budget": "set how much this chat may cost",
     "/usage": "tokens, cost and turns so far",
     "/status": "model, level, folder and cost of this chat",
     "/queue": "messages that wait for the current answer",
@@ -144,13 +148,14 @@ export const SLASH_MENU_WORDS: Readonly<
     "/logout": "sign out and delete a saved key",
     "/provider": "add or list AI providers",
     "/effort": "how hard the model thinks",
-    "/fast": "answer faster, where the model can",
+    "/fast": "standard or fast answers, for every model",
     "/mode": "choose what Omega may do without asking",
     "/permissions": "what Omega may do, and what you allowed",
     "/approve": "allow a command for this chat",
     "/settings": "show the settings in use",
     "/theme": "change the colors",
     "/message-box": "message box at the bottom: on or off",
+    "/editor": "where your code opens",
     "/keys": "keyboard shortcuts",
     "/keymap": "change the keyboard shortcuts",
     "/vim": "vim keys in the input line",
@@ -158,7 +163,7 @@ export const SLASH_MENU_WORDS: Readonly<
     "/verbose": "show more or less detail",
     "/focus": "show only the last answer and what failed",
     "/motion": "animations on, fewer or off",
-    "/statusline": "a shorter status line",
+    "/statusline": "a shorter last row",
     "/output-style": "the style of the answers",
     "/personality": "the tone of the answers",
     "/privacy": "what Omega keeps on this computer",

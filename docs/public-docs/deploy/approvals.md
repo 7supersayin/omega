@@ -19,7 +19,7 @@ The approvals routes are a view over the run's interrupts. The [interrupts route
 | Field | Type | What it holds |
 | --- | --- | --- |
 | `schema` | `"omega.approval/v1"` | The record's version. |
-| `id` | string | The approval's id: the interrupt id serve gives it. Use it in `/studio/v1/approvals/{id}`. |
+| `id` | string | The approval's id: the interrupt id serve gives it. Use it in `/studio/v1/approvals/{id}`. When another approval of the same run is decided first, an open approval gets a new id; the earlier id still decides it. |
 | `runId` | string | The run that waits. |
 | `threadId` | string, optional | The chat thread the run belongs to. |
 | `kind` | `tool`, `interrupt`, `orchestration-script` or `studio-decision` | What paused (see the terms above). |
@@ -31,7 +31,7 @@ The approvals routes are a view over the run's interrupts. The [interrupts route
 | `allowed` | list of decisions | The decisions this approval takes (see [Decisions](#decisions)). |
 | `onDeny` | `stop_run`, `continue` or `branch`, optional | What a deny does to the run; present when `allowed` has `deny` (see [What a deny does](#what-a-deny-does)). |
 | `whoMayDecide` | object | `roles` (`["runs:update"]`), `approvers` when the step names them, and `channel` for a channel prompt (see [Who may decide](#who-may-decide)). |
-| `status` | `pending`, `resolved`, `withdrawn` or `expired` | `withdrawn`: the run ended or moved on before anyone decided. `expired`: still pending in the store, past `times.expiresAt` when read. |
+| `status` | `pending`, `resolved`, `withdrawn` or `expired` | `withdrawn`: the run ended or moved on before anyone decided, or the open approval has a new id. `expired`: still pending in the store, past `times.expiresAt` when read. |
 | `times` | object | `requestedAt`; `expiresAt` when the step has a deadline; `decidedAt` once decided. ISO 8601 times. |
 | `resolution` | object, optional | How it was decided: `decision`, `reason` (on every deny), `edits` (for `edit`), `response` (for `respond`), `answer` (for `answer`), `actor` and `receiptId`. |
 | `resolution.actor` | object | Who decided: `kind` (`user`, `operator`, `agent` or `system`), `display`, and an opaque `id`. |

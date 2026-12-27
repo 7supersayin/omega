@@ -564,7 +564,7 @@ export function createToolCapableSocietyMemberRunner(
         const steers = input.context.takeSteers?.((context?.turn ?? 0) + 2).map(saidToMember), stop = options.toolCallBudget === undefined ? undefined : noProgressStop(noProgress, context?.call, result, undefined, context?.runId), question = noProgressQuestion(noProgress);
         return stop === undefined ? (question.length === 0 ? steers : [...(steers ?? []), ...question]) : { ...stop, messages: [...(steers ?? []), ...stop.messages] };
       },
-    })), input.signal);
+    })), input.signal, () => options.onAsks?.(input.subtaskId));
     tellResult(options.watch, watched, contentToText(run.content));
     return contentToText(run.content);
   };
@@ -717,5 +717,7 @@ export interface CreateToolCapableElasticMemberRunnerOptions {
 }
 export interface CreateToolCapableSocietyMemberRunnerOptions {
   readonly watch?: TeamWatch;
+  /** Called with a member's part when that member asks its model. */
+  readonly onAsks?: (subtaskId: string) => void;
 }
 import { asHelper, memberStepHooks, tellResult, type MemberStepHooks, type TeamWatch } from "./member-watch.js";

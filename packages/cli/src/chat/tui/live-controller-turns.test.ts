@@ -771,6 +771,7 @@ describe("live TUI controller (real runtime turn)", () => {
       status: "unresolved",
       reason: "candidate resolution pending",
     });
+    // The write failed before the model was asked, so the chat stays as the last whole turn left it.
     expect(await controller.loadSessionTranscript!(sessionId)).toEqual(coherentTranscript);
     const persisted = (await sessionStore.list()).find(
       (record) => record.metadata?.chatSessionId === sessionId,
@@ -1963,8 +1964,10 @@ describe("live TUI controller (real runtime turn)", () => {
     await controller.start(c.handlers);
     const failure = c.messages.find((message) => message.text.includes("TUI-STARTUP-001"));
     expect(failure, "the startup failure message exists").toBeDefined();
-    expect(failure!.text).toContain("openrouter");
+    expect(failure!.text).toContain("✗ OpenRouter is not connected yet.");
     expect(failure!.text).toContain("/login");
+    expect(failure!.text).toContain("OPENROUTER_API_KEY");
+    expect(controller.waitsForService?.(), "the ways to connect open by themselves").toBe(true);
     // Printed ONCE, short: no second copy, no setup-guidance / live-terminal-UX receipt dump.
     expect(c.messages).toHaveLength(1);
     expect(failure!.text.split("\n").length).toBeLessThanOrEqual(6);

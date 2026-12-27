@@ -200,6 +200,29 @@ describe("isExpectedCliUserError", () => {
     });
   });
 
+  it("classifies a project auth setting that cannot be loaded as a setup mistake", () => {
+    const message = "Invalid project auth configuration";
+    expect(isExpectedCliUserError(new Error(message), "serve")).toBe(true);
+    for (const other of [new TypeError(message), new Error(`Worker died: ${message}`), new Error(`${message}: x`)]) {
+      expect(isExpectedCliUserError(other, "serve")).toBe(false);
+    }
+  });
+
+  it("classifies Studio's refusal of the person's own Node options as a setup mistake, and of Omega's as a crash", () => {
+    const refusal = (source: string, code = "STARTUP_PRELOAD_FORBIDDEN", kind = "StudioBoundaryRefusal", error = new Error("refused")) =>
+      Object.assign(error, { name: error instanceof TypeError ? "TypeError" : kind, kind, code, source });
+    for (const source of ["process.NODE_OPTIONS", "process.execArgv"]) {
+      expect(isExpectedCliUserError(refusal(source), "dev"), source).toBe(true);
+    }
+    for (const source of ["effective.NODE_OPTIONS", "supplied.NODE_OPTIONS", "options.execArgv", ""]) {
+      expect(isExpectedCliUserError(refusal(source), "dev"), source).toBe(false);
+    }
+    const own = "process.NODE_OPTIONS";
+    expect(isExpectedCliUserError(refusal(own, "WORKER_FAILED"), "dev")).toBe(false);
+    expect(isExpectedCliUserError(refusal(own, undefined, "Other"), "dev")).toBe(false);
+    expect(isExpectedCliUserError(refusal(own, undefined, undefined, new TypeError("x")), "dev")).toBe(false);
+  });
+
   it("keeps an invalid agent spec in a server's run record as a crash that names the server", async () => {
     const agent = {
       id: "demo",

@@ -1,4 +1,4 @@
-import { Box, Text, useInput, useStdin, type Key } from "ink";
+import { Box, Text, useInput, useStdin, useStdout, type Key } from "ink";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLiveState } from "../live-state.js"; import { useShownAt } from "../use-shown-at.js";
 import type { WithTheme } from "../types.js";
@@ -12,8 +12,17 @@ import { CONSENT_SHORTCUT_ARM_MS, consentShortcutsArmed } from "../consent-gestu
 import { asConsentKey, isPasteText, mayStillBeHeld, terminalQuietBefore, wasPressedAgain } from "../terminal-input-guard.js";
 import { ALONE_MS, enterBehind, isEnterRun, keyRuns, type EnterRun } from "../held-key.js";
 import { TYPING_PAUSE_MS } from "../typing-pause.js";
-import { CHOICE_HINT, markOf } from "./choice-hint.js";
-import { PickList } from "./PickList.js";
+import { CHOICE_HINT, ChoiceHint } from "./choice-hint.js";
+import { TWO_ROWS_FROM } from "../bottom-rows.js";
+import { airRows, insideFrame, ListFrame, ListNote, ListRow } from "./ListFrame.js";
+import { PickList, searchRows, type PickRow } from "./PickList.js";
+import { mayBeKey } from "../open-field.js";
+import { accountName } from "../../ended-access.js";
+import { CONNECT_TITLE, connectMethods, foundBy, methodOfDigit, OTHER_METHODS, type AuthMethodEntry, type LocalServer } from "../connect-rows.js";
+import { NO_KEY_TITLE, NO_KEY_YET, WAYS_WITHOUT_KEY, type WayWithoutKey } from "../../ways-without-key.js";
+import { insideMargins } from "../page.js";
+import { rolesOf } from "../theme.js";
+import { KeyCard, MarkedRow, Said } from "./surface/index.js";
 
 // The menu and import guidance share a non-UI rule; retain the existing public import path.
 export {
@@ -31,6 +40,11 @@ export {
   type OAuthProviderMethod,
   type ProviderSignInMethod
 } from "../auth-menu-offers.js";
+
+/** The empty row above the card, its frame, title and hint. */
+const CARD_ROWS = 5;
+/** The cells that a wrapped line can lose at its end. */
+const WORD_AT_THE_END = 7;
 
 interface AuthKey {
   readonly upArrow?: boolean;
@@ -56,76 +70,7 @@ export type AuthOverlayAction =
   | { readonly kind: "refuse" }
   | { readonly kind: "noop" };
 
-/** One way to connect, as a line. */
-export interface AuthMethodEntry {
-  readonly method: AuthMethod;
-  readonly label: string;
-  /** Beside it: what has to be there first. */
-  readonly hint?: string;
-}
-
-/** A model server that runs on this computer now. */
-export interface LocalServer {
-  readonly vendor: string;
-  readonly label: string;
-}
-
-/** A program whose login can be used, as people call it, and what the login is. */
-const FOUND_WORDS: Readonly<Record<ReusableLoginVendor, readonly [name: string, login: string]>> = {
-  codex: ["Codex", "your ChatGPT plan"],
-  "claude-code": ["Claude Code", "your Claude plan"],
-  "github-copilot": ["GitHub Copilot", "from your editor"],
-};
-
-const withoutPlace = (label: string): string => label.replace(/ \(local\)$/u, "");
-
-/** The ways that can work on this computer: found logins and model servers only when they are there, by name. */
-export function connectMethods(
-  found: readonly ReusableLoginEntry[] = [],
-  servers: readonly LocalServer[] = [],
-): readonly AuthMethodEntry[] {
-  const logins = found.filter((entry) => authMenuOffers({ reuse: entry.vendor }));
-  const namesOf = (names: readonly string[]): string => names.join(", ");
-  return [
-    { method: "oauth", label: "Sign in with ChatGPT, Claude or another account" },
-    { method: "apikey", label: "Paste an API key" },
-    ...(logins.length > 0
-      ? [{
-          method: logins.length === 1 ? vendorToReuseMethod(logins[0]!.vendor) : ("reuse" as const),
-          label: `Use a login found on this computer: ${namesOf(logins.map((entry) => FOUND_WORDS[entry.vendor][0]))}`,
-        }]
-      : []),
-    ...(servers.length > 0
-      ? [{
-          method: `local:${servers.length === 1 ? servers[0]!.vendor : ""}` as const,
-          label: `Use a model on this computer: ${namesOf(servers.map((server) => withoutPlace(server.label)))}`,
-        }]
-      : []),
-    { method: "own-address", label: OWN_ADDRESS },
-    { method: "gateway", label: "Future AGI gateway" },
-  ];
-}
-
-/** The plans that most people have stand first, the others follow by name. */
-const PLANS_FIRST: readonly AuthMethod[] = ["oauth-openai", "oauth-anthropic", "claude-code", "oauth-google", "oauth-github-copilot"];
-const PLAN_WORDS: Partial<Record<AuthMethod, { readonly label?: string; readonly hint?: string }>> = {
-  "oauth-anthropic": { label: "Claude Pro / Max" },
-  "claude-code": { label: "Claude Pro / Max, through Claude Code", hint: "needs the claude program on this computer" },
-  "oauth-azure": { hint: "run az login first" },
-  "oauth-vertex": { hint: "run gcloud auth application-default login first" },
-};
-
-/** The plans to sign in with, and the page where Anthropic makes keys, which opens in the browser too. */
-export const PLAN_METHODS: readonly AuthMethodEntry[] = [
-  ...OAUTH_PROVIDER_MENU_ENTRIES.map((entry): AuthMethodEntry => ({ method: entry.method, label: entry.label, ...PLAN_WORDS[entry.method] }))
-    .sort((one, other) => rankOf(one.method) - rankOf(other.method) || one.label.localeCompare(other.label, "en")),
-  { method: "browser-anthropic", label: "Anthropic Console", hint: "makes an API key in the browser, to paste here" },
-];
-
-function rankOf(method: AuthMethod): number {
-  const at = PLANS_FIRST.indexOf(method);
-  return at < 0 ? PLANS_FIRST.length : at;
-}
+export { connectMethods, PLAN_METHODS, type AuthMethodEntry, type LocalServer } from "../connect-rows.js";
 
 /** Pure key dispatch — exported so the keystroke matrix is testable without mounting Ink. */
 export function authOverlayAction(
@@ -146,8 +91,8 @@ export function authOverlayAction(
   // One digit key, never the start of a longer read: "3 bugs to fix" typed ahead is text.
   const digit = /^[1-9]$/.test(ch) ? Number(ch) : 0;
   if (!typed && digit >= 1 && digit <= count) {
-    const m = methods[digit - 1];
-    if (m !== undefined) { return { kind: "choose", method: m.method }; }
+    const m = methodOfDigit(methods, digit);
+    if (m !== undefined) { return { kind: "choose", method: m }; }
   }
   if (key.return) {
     // Typing disarms Enter, exactly as it does on the onboarding chooser: the keystroke that ends a
@@ -164,6 +109,13 @@ export function authOverlayAction(
   return { kind: "noop" };
 }
 
+/** The keys of these cards; the short form is {@link CHOICE_HINT}. */
+const CHOOSE: readonly string[] = ["Up and Down choose", CHOICE_HINT];
+
+/** The keys of the card while it stands there by itself. */
+const CARD_HINT = "Enter chooses · or paste a key now · Esc: write first, connect later";
+/** The same where the window is too narrow for all of it. */
+const NARROW_CARD_HINT = "Enter chooses · or paste a key now · Esc: later";
 /** A word of 16 or more characters. */
 const MAY_HOLD_A_KEY = /\S{16,}/u;
 
@@ -212,14 +164,17 @@ function PickedMethod({ take }: { readonly take: () => void }) {
   return null;
 }
 
-type MenuStep = "main" | "plans" | "logins" | "servers";
+type MenuStep = "main" | "others" | "free" | "program";
 
 /** What the last line says behind an Enter that has not chosen yet. */
 const ONE_MOMENT = "One moment ...";
 const WAIT_A_SECOND = "Wait a second, then press Enter once.";
 const LET_GO = "Let go for a second, then press Enter once.";
 
-/** The ways to connect a model. A plan, one of several found logins and one of several servers are chosen from a list of their own. */
+/**
+ * The ways to connect a model, on one card. When it opened by itself, letters are the person's message; opened with `/login` they search
+ * all ways. A key that is pasted here goes straight to the hidden field.
+ */
 function AuthMenu({
   theme,
   onChoose,
@@ -232,14 +187,19 @@ function AuthMenu({
   openedItself = false,
   typedBefore = false,
   boxHolds,
-  startAt = "oauth",
+  startAt: askedStart,
   columns,
   terminalRows,
 }: AuthOverlayProps) {
-  const startsAtPlan = PLAN_METHODS.some((entry) => entry.method === startAt);
-  const startMark = startsAtPlan ? "oauth" : startAt;
-  const [step, setStep] = useState<MenuStep>(startsAtPlan ? "plans" : "main");
+  const { stdout } = useStdout();
+  const methods = connectMethods(detectedReusables, localServers);
+  const startAt = askedStart ?? methods[0]!.method;
+  const startsAtOther = !methods.some((entry) => entry.method === startAt) && OTHER_METHODS.some((entry) => entry.method === startAt);
+  const startsAtFree = startAt.startsWith("free:");
+  const startMark = startsAtOther ? "oauth" : startsAtFree ? "free" : startAt;
+  const [step, setStep] = useState<MenuStep>(startsAtOther ? "others" : startsAtFree ? "free" : "main");
   const [marked, setMarked] = useState<AuthMethod>(startMark);
+  const [programId, setProgramId] = useState<string | undefined>(undefined);
   const [typed, setTypedState] = useState(typedBefore);
   const [refused, setRefused] = useState(false);
   const [isSent, setSent] = useState(false);
@@ -284,11 +244,10 @@ function AuthMenu({
     const text = stopWaiting();
     if (text.length === 1) { strayRef.current?.(text); }
   }, []);
-  const methods = connectMethods(detectedReusables, localServers);
   /** A line that comes or goes above the marked one does not move the mark. */
   const indexOf = (method: AuthMethod): number => Math.max(0, methods.findIndex((entry) => entry.method === method));
   const act = useRef<(action: AuthOverlayAction) => void>(() => undefined);
-  useInput((ch, key) => { handleKey.current(ch, key); }, { isActive: step === "main" });
+  useInput((ch, key) => { handleKey.current(ch, key); }, { isActive: step === "main" && openedItself });
   /** The digit or Enter was not alone (`more`), or nothing followed it for {@link TYPING_PAUSE_MS}. */
   const settle = useRef<(more: boolean) => void>(() => undefined);
   settle.current = (more) => {
@@ -296,9 +255,9 @@ function AuthMenu({
     const text = stopWaiting();
     if (choice === undefined) { return; }
     setTooEarly(undefined);
-    const mayBeKey = text.length > 1 && !/\s/u.test(text) && choice.kind === "choose" && choice.method === "apikey";
-    if (mayBeKey) { onKeyText?.(text.slice(1)); }
-    if (mayBeKey || (!more && text.length <= 1)) { act.current(choice); }
+    const isKey = text.length > 1 && !/\s/u.test(text) && ((choice.kind === "choose" && choice.method === "apikey") || mayBeKey(text.slice(1)));
+    if (isKey) { onKeyText?.(text.slice(1)); act.current({ kind: "choose", method: "apikey" }); }
+    else if (!more && text.length <= 1) { act.current(choice); }
     else if (text.length > 0) { act.current({ kind: "stray", text }); }
     else { setTyped(true); }
   };
@@ -393,7 +352,7 @@ function AuthMenu({
   };
   act.current = (action) => {
     if (action.kind === "choose") {
-      const list = action.method === "oauth" ? "plans" : action.method === "reuse" ? "logins" : action.method === "local:" ? "servers" : undefined;
+      const list = action.method === "oauth" ? "others" : action.method === "free" ? "free" : undefined;
       if (list !== undefined) {
         markedRef.current = action.method;
         setMarked(action.method);
@@ -414,7 +373,12 @@ function AuthMenu({
     } else if (action.kind === "cancel") {
       onCancel?.();
     } else if (action.kind === "stray") {
-      // The message box shows its text. A word this long may be a key, so it does not go there.
+      // The message box shows its text, so a key does not go there: it is for the hidden field, which opens with it.
+      if (!/\s/u.test(action.text.trim()) && mayBeKey(action.text)) {
+        onKeyText?.(action.text.trim());
+        act.current({ kind: "choose", method: "apikey" });
+        return;
+      }
       if (regExpTest(MAY_HOLD_A_KEY, action.text)) { setLeftOut(true); return; }
       setTyped(true);
       setSent(false);
@@ -430,53 +394,108 @@ function AuthMenu({
       } else setRefused(true);
     }
   };
-  const width = Math.max(8, Math.min((columns ?? 80) - 2, 100));
-
-  if (step !== "main") {
-    const entries: readonly AuthMethodEntry[] = step === "plans"
-      ? PLAN_METHODS
-      : step === "logins"
-        ? detectedReusables.map((entry) => ({ method: vendorToReuseMethod(entry.vendor), label: FOUND_WORDS[entry.vendor][0], hint: FOUND_WORDS[entry.vendor][1] }))
-        : localServers.map((server) => ({ method: `local:${server.vendor}` as const, label: withoutPlace(server.label) }));
+  const program = step !== "program" ? undefined : WAYS_WITHOUT_KEY.find(({ id }) => id === programId);
+  if (program !== undefined) {
     return (
       <PickList
-        key={step}
+        key="program"
         theme={theme}
-        title={step === "plans" ? "Which account do you have?" : step === "logins" ? "Which login?" : "Which one?"}
-        rows={entries.map((entry) => ({ id: entry.method, words: entry.label, ...(entry.hint !== undefined ? { more: entry.hint } : {}) }))}
+        afterEnter
+        title={`${program.name} runs a model on this computer`}
+        note={`Install it. In a terminal: ${program.command}`}
+        rows={[{ id: "page", words: `Open ${program.page}` }, { id: "runs", words: `${program.name} runs now: use it` }]}
         {...(terminalRows !== undefined ? { terminalRows } : {})}
         {...(columns !== undefined ? { columns } : {})}
-        startAt={startAt}
-        onPick={(id) => { onChoose(id as AuthMethod); return "closed"; }}
+        onPick={(id) => {
+          if (id === "page") { defaultOpenBrowser(program.page); return undefined; }
+          onChoose(`free:${program.id}`);
+          return "closed";
+        }}
+        onBack={() => setStep("free")}
+      />
+    );
+  }
+  if (step === "free") {
+    return (
+      <PickList
+        key="free"
+        theme={theme}
+        afterEnter
+        title={NO_KEY_TITLE}
+        rows={WAYS_WITHOUT_KEY.map(({ id, name, says }) => ({ id, words: name, more: says }))}
+        {...(terminalRows !== undefined ? { terminalRows } : {})}
+        {...(columns !== undefined ? { columns } : {})}
+        startAt={startAt.slice("free:".length)}
+        onPick={(id) => {
+          if (WAYS_WITHOUT_KEY.find((way) => way.id === id)?.command === undefined) onChoose(`free:${id}`);
+          else { setProgramId(id); setStep("program"); }
+          return "closed";
+        }}
         onBack={() => setStep("main")}
       />
     );
   }
+  const rowOf = (entry: AuthMethodEntry): PickRow => ({ id: entry.method, words: entry.label, found: foundBy(entry), ...(entry.hint !== undefined ? { more: entry.hint } : {}) });
+  /** A key is known by its first letters; it goes to the hidden field, and so does what follows it. */
+  const takeKey = (text: string): void => {
+    onKeyText?.(text);
+    if (!keyFieldRef.current) { keyFieldRef.current = true; onChoose("apikey"); }
+  };
+  if (step === "others" || !openedItself) {
+    const isAll = step === "main";
+    return (
+      <PickList
+        key={step}
+        theme={theme}
+        afterEnter
+        title={isAll ? CONNECT_TITLE : "Something else"}
+        {...(isAll ? { note: "Type a name to find one, or paste a key now.", digits: (digit: number) => methodOfDigit(methods, digit) } : {})}
+        rows={(isAll ? methods : OTHER_METHODS).map(rowOf)}
+        {...(isAll ? { search: (typed: string) => [methods, OTHER_METHODS].flatMap((some) => searchRows(some.map(rowOf), typed)) } : {})}
+        nothingFound={"Not in the list. \"Another service with its own address\" takes any other one."}
+        {...(terminalRows !== undefined ? { terminalRows } : {})}
+        {...(columns !== undefined ? { columns } : {})}
+        startAt={isAll ? marked : startAt}
+        onKey={takeKey}
+        onPick={(id) => {
+          act.current({ kind: "choose", method: id as AuthMethod });
+          return "closed";
+        }}
+        onBack={() => (isAll ? onCancel?.() : setStep("main"))}
+      />
+    );
+  }
   const at = indexOf(marked);
+  const wordsWidth = Math.max(...methods.map(({ label }) => label.length));
+  // A low window has the rows around the marked one, and above all of them the bottom row.
+  const height = terminalRows ?? stdout?.rows ?? Number.POSITIVE_INFINITY;
+  const says = leftOut
+    ? "There may be a key in that, so it was not kept. Paste only the key, or choose \"API key\" first."
+    : typed
+      ? refused
+        ? "You were typing, so Enter chose nothing. Press Down or Up, then Enter."
+        : onSend === undefined ? "What you type goes into your message." : "What you type is your message. Enter sends it."
+      : isSent ? "Your message goes out after this." : undefined;
+  const saysRows = Math.ceil((says?.length ?? 0) / (insideFrame(columns ?? stdout?.columns ?? 80) - WORD_AT_THE_END));
+  const room = height - CARD_ROWS - (height < TWO_ROWS_FROM ? 2 : 3) - airRows(terminalRows ?? stdout?.rows) - saysRows;
+  const count = methods.length <= room ? methods.length : Math.max(1, room - 1);
+  const start = Math.min(Math.max(0, at - Math.floor(count / 2)), methods.length - count);
+  const hidden = methods.length - count;
   return (
-    <Box flexDirection="column" marginTop={1} paddingX={1} width={width + 2}>
-      <Text bold color={theme.text}>{"Connect a model"}</Text>
-      <Box flexDirection="column" marginTop={1}>
-        {methods.map((entry, index) => (
-          <Text key={entry.method} wrap="truncate-end">
-            <Text color={theme.accentBright}>{markOf(index === at)}</Text>
-            <Text color={theme.text} bold={index === at}>{entry.label}</Text>
-          </Text>
-        ))}
-      </Box>
-      {leftOut ? (
-        <Text color={theme.warn} wrap="wrap">{"That may be a key, so it was not kept. Choose \"Paste an API key\" first."}</Text>
-      ) : typed ? (
-        <Text color={refused ? theme.warn : theme.muted} wrap="wrap">{refused
-          ? "You were typing, so Enter chose nothing. Press Down or Up, then Enter."
-          : onSend === undefined ? "What you type goes into your message." : "What you type is your message. Enter sends it."}</Text>
-      ) : isSent ? (
-        <Text color={theme.muted} wrap="wrap">{"Your message goes out after this."}</Text>
-      ) : null}
-      <Box marginTop={1}>
-        <Text color={tooEarly === undefined ? theme.dim : theme.warn} wrap="truncate-end">{tooEarly ?? CHOICE_HINT}</Text>
-      </Box>
-    </Box>
+    <ListFrame
+      theme={theme}
+      title={CONNECT_TITLE}
+      columns={columns}
+      rows={terminalRows}
+      head={methods.length < room ? <ListNote theme={theme}>One of these is enough.</ListNote> : undefined}
+      foot={tooEarly === undefined
+        ? <ChoiceHint theme={theme} text={insideFrame(columns ?? stdout?.columns ?? 80) < CARD_HINT.length ? NARROW_CARD_HINT : CARD_HINT} />
+        : <Text color={rolesOf(theme).waits} wrap="truncate-end">{tooEarly}</Text>}
+    >
+      {methods.slice(start, start + count).map((entry) => <ListRow key={entry.method} theme={theme} isMarked={entry === methods[at]} words={entry.label.padEnd(wordsWidth)} more={entry.hint} />)}
+      {hidden > 0 ? <Said theme={theme} words={`${hidden} more`} tone="dim" /> : null}
+      {says === undefined ? null : <Said theme={theme} words={says} tone={leftOut || (typed && refused) ? "waits" : "muted"} />}
+    </ListFrame>
   );
 }
 
@@ -512,13 +531,15 @@ export interface SubscriptionTermsCardProps extends WithTheme {
   readonly vendor?: string;
   readonly onAccept: () => void;
   readonly onDecline: () => void;
+  readonly columns?: number | undefined;
+  readonly rows?: number | undefined;
 }
 
 /**
  * Subscription/OAuth terms card asked inside the TUI before opening the browser or device flow.
  * Shows ONLY the selected vendor's own terms notice. One answer per card.
  */
-export function SubscriptionTermsCard({ theme, notice, vendor, onAccept, onDecline }: SubscriptionTermsCardProps) {
+export function SubscriptionTermsCard({ theme, notice, vendor, onAccept, onDecline, columns, rows }: SubscriptionTermsCardProps) {
   const answered = useRef(false);
   const shownAtRef = useRef(Date.now());
   /** Why the last key did not answer. */
@@ -535,21 +556,24 @@ export function SubscriptionTermsCard({ theme, notice, vendor, onAccept, onDecli
     else if (action === "decline") { answered.current = true; onDecline(); }
   });
   const vendorLabel =
-    vendor !== undefined ? (CONNECT_OAUTH_PROVIDERS[vendor as ConnectVendor]?.label ?? vendor) : undefined;
+    vendor === undefined
+      ? undefined
+      : vendor === "azure" ? "Azure" : ["openai", "anthropic"].includes(vendor) ? accountName(vendor) : (CONNECT_OAUTH_PROVIDERS[vendor as ConnectVendor]?.label ?? vendor);
+  // The terms are read whole in any window: in a low one the empty rows go first, then the title, and then the keys stand behind the second answer. The two answers, the keys, and the row
+  // below the card with one that Ink leaves free always stand there.
+  const room = insideMargins(columns ?? 80);
+  const spare = (rows ?? 40) - Math.ceil((notice.length * 1.1) / room) - 5;
+  const hasTitle = spare >= 1, hasKeyRow = spare >= 0;
   return (
-    <Box flexDirection="column" marginTop={1} paddingX={1}>
-      <Text bold color={theme.text}>{vendorLabel !== undefined ? `Before you sign in: ${vendorLabel}` : "Before you sign in"}</Text>
-      <Box marginTop={1}>
-        <Text color={theme.text}>{notice}</Text>
-      </Box>
-      <Box marginTop={1} flexDirection="column">
+    <Box marginTop={spare >= 2 ? 1 : 0}>
+      <KeyCard theme={theme} columns={columns} rows={rows} tone="waits" title={!hasTitle ? undefined : vendorLabel !== undefined ? `Before you sign in: ${vendorLabel}` : "Before you sign in"} hints={hasKeyRow ? CHOOSE : []} short={[CHOICE_HINT]} said={tooEarly}>
+        <Said theme={theme} words={notice} />
+        {spare >= 3 ? <Text> </Text> : null}
         {["Yes, go on", "No, go back"].map((words, index) => (
-          <Text key={words} color={theme.text} bold={onYes === (index === 0)}>{`${markOf(onYes === (index === 0))}${words}`}</Text>
+          <MarkedRow key={words} theme={theme} words={words} isMarked={onYes === (index === 0)} {...(hasKeyRow || index === 0 ? {} : { right: tooEarly ?? CHOICE_HINT })} />
         ))}
-      </Box>
-      <Box marginTop={1}>
-        <Text color={tooEarly === undefined ? theme.dim : theme.warn}>{tooEarly ?? CHOICE_HINT}</Text>
-      </Box>
+      </KeyCard>
     </Box>
   );
 }
+import { defaultOpenBrowser } from "../../../open-browser.js";

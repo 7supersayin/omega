@@ -6,6 +6,7 @@ import { Box } from "ink";
 import { cleanup, render } from "ink-testing-library";
 import { afterEach, expect, it, vi } from "vitest";
 import { ChatApp } from "./App.js";
+import { rowsInFrame } from "./components/list-frame.test-helper.js";
 import { filesOfChat, lookForFilesIn } from "./answer-files.js";
 import { createMockTuiController } from "./mock-controller.js";
 import { defaultTuiTheme } from "./theme.js";
@@ -78,7 +79,7 @@ it.skipIf(process.platform === "win32")("lists the files of the chat under Down"
     </Box>,
   );
   // eslint-disable-next-line no-control-regex
-  const screen = (): string => (view.lastFrame() ?? "").replace(/\u001b\[[0-9;]*m/gu, "");
+  const screen = (): string => rowsInFrame((view.lastFrame() ?? "").replace(/\u001b\[[0-9;]*m/gu, "")).join("\n");
   const press = async (...keys: string[]): Promise<void> => {
     for (const key of keys) {
       view.stdin.write(key);
@@ -104,49 +105,57 @@ it.skipIf(process.platform === "win32")("lists the files of the chat under Down"
   await press(ESC, DOWN);
   await vi.waitFor(() =>
     expect(screen()).toMatch(
-      /❯ How to open report\.csv\n {4}All steps of this chat\n {4}Files of this chat\n/u,
+      /❯ How to open report\.csv\n *All steps of this chat\n *The whole chat, to read\n *Files of this chat\n/u,
     ),
   );
   // What the last answer is about stands first. Here it cannot open, and the page of the file says why.
   await press(ENTER);
   await vi.waitFor(() =>
-    expect(screen()).toMatch(/report\.csv\n {2}Omega runs on another computer, over SSH/u),
+    expect(screen()).toMatch(/report\.csv\n\s*Omega runs on another computer, over SSH/u),
   );
   expect(screen()).toMatch(/there\.\n\s*❯ Copy the path\n/u);
   await press(ESC);
   await vi.waitFor(() => expect(screen()).toContain("❯ How to open report.csv"));
-  await press(DOWN, DOWN, ENTER);
+  await press(DOWN, DOWN, DOWN, ENTER);
   await vi.waitFor(() =>
     expect(screen()).toMatch(
-      /Files of this chat\n {2}❯ cart\.js · changed, \+11 −11\n {4}report\.csv · named in an answer\n {4}run\.sh · named in an answer\n/u,
+      /Files of this chat\n\s*❯ cart\.js · changed, \+11 −11\n *report\.csv · named in an answer\n *run\.sh · named in an answer\n/u,
     ),
   );
-  // The lines stand on the page as far as they have room, with their numbers in the file; the rest is one Enter away.
+  // The first Enter looks into it, at the first line that Omega changed; the second one shows what one can do.
+  const enter = async (): Promise<void> => {
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    await press(ENTER);
+  };
   await press(ENTER);
-  await vi.waitFor(() => expect(screen()).toMatch(/ 7 +-line 7\n +7 {2}\+new line 7\n/u));
-  expect(screen()).toMatch(/❯ Show all changed lines, \+11 −11\n {4}Copy the path\n/u);
-  expect(screen()).not.toContain("+new line 49");
-  await press(ENTER);
+  await vi.waitFor(() => expect(screen()).toMatch(/^ *7 {2}new line 7 *\n *8 {2}line 8 *\n/mu));
+  await enter();
+  await vi.waitFor(() =>
+    expect(screen()).toMatch(
+      /over SSH[^❯]*❯ Copy the path {2}\S+cart\.js *\n *Ask about this.*\n *Show all changed lines, \+11 −11 *\n/u,
+    ),
+  );
+  await press(DOWN, DOWN);
+  await enter();
   await vi.waitFor(() => expect(screen()).toMatch(/Down shows \d+ more rows? · Esc back/u));
   expect(screen()).not.toContain("@@");
   await press(...Array.from({ length: 12 }, () => DOWN));
   await vi.waitFor(() => expect(screen()).toContain("+new line 49"));
   await press(ESC);
-  await vi.waitFor(() => expect(screen()).toContain("❯ Show all changed lines"));
+  await vi.waitFor(() => expect(screen()).toMatch(/^ *7 {2}new line 7 *\n/mu));
+  // A look runs nothing, so a script can be looked into.
   await press(ESC, DOWN, DOWN, ENTER);
-  await vi.waitFor(() => expect(screen()).toContain("A file of this kind can run something"));
+  await vi.waitFor(() => expect(screen()).toMatch(/run\.sh {3}1 line[^]*\n *1 {2}ls *\n/u));
   await press(ESC);
   // Back in the list the mark stands where it was.
   await vi.waitFor(() =>
-    expect(screen()).toMatch(/ {4}report\.csv · named in an answer\n {2}❯ run\.sh · named/u),
+    expect(screen()).toMatch(/^ *report\.csv · named in an answer\n *❯ run\.sh · named/mu),
   );
   await press(UP, ENTER);
-  await vi.waitFor(() =>
-    expect(screen()).toMatch(
-      /report\.csv · named in an answer\n\s+\/.*report\.csv\n[^❯]*over SSH[^❯]*❯ Copy the path/u,
-    ),
-  );
-  await press(ENTER);
+  await vi.waitFor(() => expect(screen()).toMatch(/report\.csv {3}1 line[^]*\n *1 {2}name,price *\n/u));
+  await enter();
+  await vi.waitFor(() => expect(screen()).toMatch(/over SSH[^❯]*❯ Copy the path/u));
+  await enter();
   await vi.waitFor(() => expect(copied).toEqual([path.join(shop!, "report.csv")]));
   await vi.waitFor(() => expect(screen()).toContain("Copied."));
 });
@@ -183,7 +192,7 @@ it.skipIf(process.platform === "win32")(
           fileChoices={() => [{ text: "Open the file", run: () => {} }]}
         />,
       );
-      expect(view.lastFrame()).toMatch(/…[a-z/-]*name\/prices\.csv\n/u);
+      expect(rowsInFrame(view.lastFrame()).join("\n")).toMatch(/…[a-z/-]*name\/prices\.csv\n/u);
       view.unmount();
     }
   },

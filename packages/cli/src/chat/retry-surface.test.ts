@@ -22,6 +22,24 @@ describe("retry slash command", () => {
     expect(h.output()).toContain("policy  no automatic replay; /retry appends a new attempt and leaves prior transcript intact");
   });
 
+  it("tells a person that the new attempt can change files, and keeps the text of 1.9.0 for a script", async () => {
+    const card = async (isTty: boolean): Promise<string> => {
+      const output: string[] = [];
+      const command = createRetrySlashCommand<RetrySlashContext>({
+        io: { isTty, stdout: { write: (value: string) => { output.push(value); return true; } } },
+        json: false,
+        getHistory: () => [{ role: "user", content: "write notes.txt" }, { role: "assistant", content: "done" }]
+      });
+      await command.run("/retry", { pendingTurnInput: undefined });
+      return output.join("");
+    };
+
+    const shown = await card(true);
+    expect(shown).toBe("\n  Asking again: write notes.txt\n"); // the rest stands in `/retry --json`
+    expect(shown).not.toContain("no workspace writes");
+    expect(await card(false)).toContain("    safety  no shell | no network | no workspace writes | no secret reads\n");
+  });
+
   it("replaces only the latest assistant turn when requested", async () => {
     const history: Message[] = [
       { role: "user", content: "first request" },

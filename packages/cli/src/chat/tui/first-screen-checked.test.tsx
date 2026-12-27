@@ -89,6 +89,7 @@ beforeEach(() => {
   seen.clear = clear;
 });
 afterEach(() => {
+  rmSync(path.join(omegaHome, "composer-drafts"), { recursive: true, force: true }); // each start is the first one here
   seen.app = undefined;
   seen.aboveScreen.length = 0;
   exit.mockClear();
@@ -272,7 +273,8 @@ describe("the first screen while the checks run", () => {
       });
       await type(...words);
       go();
-      await vi.waitFor(() => expect(exit).toHaveBeenCalledExactlyOnceWith(2));
+      // With words in the box it waits for the code that knows what a key is.
+      await vi.waitFor(() => expect(exit).toHaveBeenCalledExactlyOnceWith(2), { timeout: 5_000 });
       expect(clear).toHaveBeenCalledTimes(words.length === 0 ? 1 : 0);
       expect(firstScreen()).toBeUndefined();
       expect(seen.app).toBeUndefined();
@@ -288,7 +290,7 @@ describe("the first screen while the checks run", () => {
     expect(exit).not.toHaveBeenCalled();
     expect(lastFrame()).toContain("Ctrl+C again leaves");
     await type("\u0003");
-    expect(exit).toHaveBeenCalledWith(0);
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0), { timeout: 5_000 });
     unmount();
   });
 });

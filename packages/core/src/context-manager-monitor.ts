@@ -84,7 +84,7 @@ export interface MonitorState {
    * or undefined when no repetition has been detected.
    */
   readonly repeatedToolKey?: string | undefined;
-  /** How many consecutive times the same tool+args pair has been called in a row. */
+  /** How many times in a row the same tool+args pair has been called and brought nothing new. */
   readonly repeatCount: number;
   /**
    * Number of turns since CoreMemory was last updated (i.e. the agent made visible progress
@@ -182,7 +182,7 @@ export interface MonitorThresholds {
  */
 export interface ContextDecision {
   readonly action: ContextAction;
-  readonly reason: string;
+  /** On "escalate": the stuck or the stall rule fired (3), so the run made no progress. Absent when rot or low confidence ends it. */ readonly noProgress?: true; readonly reason: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -456,7 +456,7 @@ export function decideContextAction(
         ? `Tool '${repeatedToolKey}' repeated ${repeatCount} times`
         : `No CoreMemory progress for ${turnsSinceCoreProgress} turns`;
       return {
-        action: "escalate",
+        action: "escalate", noProgress: true,
         reason: `${stuckReason}; fresh-start cap exhausted (${freshStartsUsed}/${maxFreshStarts}) — escalating to human/parent to avoid infinite loop.`
       };
     }

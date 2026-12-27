@@ -1810,6 +1810,15 @@ interface ModelProviderSpendBinding {
 }
 
 // @public
+interface ModelRateLimitBackoffOptions {
+    readonly random?: () => number;
+    readonly totalMs: number | ((refusal: {
+        readonly error: unknown;
+        readonly request: ModelRequest;
+    }) => number);
+}
+
+// @public
 interface ModelReasoningBlock {
     readonly redacted?: boolean;
     readonly text: string;
@@ -1941,6 +1950,11 @@ interface ModelRetryInfo {
     readonly connectionClass?: ModelConnectionClass;
 }
 
+// @public
+interface ModelRetryInfo {
+    readonly rateLimitPause?: true;
+}
+
 // @public (undocumented)
 interface ModelRetryOptions {
     readonly baseDelayMs?: number;
@@ -1973,6 +1987,11 @@ interface ModelRetryOptions {
 // @public
 interface ModelRetryOptions {
     readonly connectionBackoff?: ModelConnectionBackoffOptions;
+}
+
+// @public
+interface ModelRetryOptions {
+    readonly rateLimitBackoff?: ModelRateLimitBackoffOptions | undefined;
 }
 
 // @public

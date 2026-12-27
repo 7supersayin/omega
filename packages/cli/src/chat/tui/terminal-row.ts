@@ -68,8 +68,15 @@ function textOf(node: TextNodeLike): string {
   return node.nodeValue ?? (node.childNodes ?? []).map(textOf).join("");
 }
 
-/** The rows that stay after a run (run-status.ts): a click on them opens the steps. */
-export function isClosingRow(text: string | undefined): boolean {
+/** The rows that stay after a run (run-status.ts): a click on them opens the steps. `rows`: the chat, where no sign is drawn in front of them. */
+export function isClosingRow(
+  text: string | undefined,
+  rows: readonly { readonly id: string; readonly text: string }[] = [],
+): boolean {
+  // Names of files in the row are links, and their addresses are part of the drawn text.
+  const drawn = text?.replace(/\u001b\]8;[^\u0007\u001b]*(?:\u0007|\u001b\\)/gu, "").trim();
+  if (drawn !== undefined && drawn !== "" && rows.some((row) => row.id.startsWith("run-closed-") && row.text.replace(/^[✓✗■–] /u, "").split("\n").some((line) => line.trim() === drawn)))
+    return true;
   return (
     text !== undefined &&
     (/^[✓✗!■–] /u.test(text) || /Ctrl\+O all steps|\/steps all steps/u.test(text))

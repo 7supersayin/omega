@@ -71,9 +71,11 @@ const HEAVY_SUBGRAPHS: ReadonlyArray<readonly [string, readonly string[]]> = [
  * measured load count). This ceiling is that figure less the three heavy workspace packages' own non-test source files
  * (studio 344, agent-harness 123, bench 90: 557), rounded to 2,400. Measured since then: 2,390 files, and 2,407 with
  * 17 small modules that were split out of files of core and the CLI. Core is loaded whole, so its number of files grows
- * with each split and its weight does not; the time of the start is guarded by a case of its own below.
+ * with each split and its weight does not; the time of the start is guarded by a case of its own below. 2,452 with the
+ * marker that each start leaves for the updater (session-marker.ts) and the paths of the copies beside npm's
+ * (update/ready-copy.ts), two small modules that load nothing heavy.
  */
-const MAX_HELP_FILES = 2_450;
+const MAX_HELP_FILES = 2_460;
 
 /** The preload: registers a resolve hook (in-thread registerHooks when Node has it, else the off-thread register). */
 const PRELOAD = `import { appendFileSync } from "node:fs";
@@ -199,12 +201,27 @@ describe("omega --help and a family's --help load none of the heavy subgraphs", 
     expectNoHeavySubgraph(["--help"]);
   }, TIMEOUT_MS);
 
+  it("omega login --help knows how a chat starts anew and loads nothing of Studio", () => {
+    const { run, edges } = recorded(["login", "--help"]);
+    expect(run.status, run.stderr).toBe(0);
+    expect(edges.some((edge) => edge.url.endsWith("/chat/become-command.js"))).toBe(true);
+    const studio = HEAVY_SUBGRAPHS.find(([name]) => name === "studio/dev")![1];
+    const found = offenders(edges, studio);
+    expect(found, found.slice(0, 3).map((url) => chainOf(edges, url)).join("\n")).toEqual([]);
+  }, TIMEOUT_MS);
+
   it(`omega --help loads at most ${MAX_HELP_FILES} files`, () => {
     const { run, edges } = recorded(["--help"]);
     expect(run.status, run.stderr).toBe(0);
     const count = loadedFiles(edges).size;
     console.info(`startup-module-graph: omega --help loaded ${count} distinct files (ceiling ${MAX_HELP_FILES})`);
     expect(count,`omega --help loaded ${count} distinct files`).toBeLessThanOrEqual(MAX_HELP_FILES);
+  }, TIMEOUT_MS);
+
+  it.each(["--help", "help", "version"])("omega %s loads nothing that only a command needs", (word) => {
+    const { run, edges } = recorded([word]);
+    expect(run.status, run.stderr).toBe(0);
+    expect(offenders(edges, ONLY_FOR_A_COMMAND).map((url) => chainOf(edges, url)), `omega ${word}`).toEqual([]);
   }, TIMEOUT_MS);
 
   it("omega runs --help loads no chat/TUI, studio/dev, bench or harness module", () => {
@@ -220,6 +237,16 @@ describe("omega --help and a family's --help load none of the heavy subgraphs", 
     expect(run.stdout).toBe(bare.stdout);
   }, TIMEOUT_MS);
 });
+
+/** Modules cli-main.js imports in the branch that runs them. */
+const ONLY_FOR_A_COMMAND = [
+  "/packages/sandbox-hosted-provider/",
+  "/node_modules/@omega/sandbox-hosted-provider/",
+  "/packages/cli/dist/sandbox-command.js",
+  "/packages/cli/dist/init-command.js",
+  "/packages/cli/dist/personal-service.js",
+  "/packages/cli/dist/delegated-work-receipt-command.js"
+];
 
 /** The chat's MCP client, and the connector, `omega mcp` and sign-in modules behind it. */
 const MCP_CLIENT = ["/packages/cli/dist/chat/mcp-bridge.js", "/packages/cli/dist/chat/connectors.js", "/packages/cli/dist/mcp-command.js", "/packages/cli/dist/auth-command.js"];

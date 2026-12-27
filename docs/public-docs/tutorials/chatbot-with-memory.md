@@ -205,7 +205,7 @@ Recall picks stored turns that share words with the new message. A question such
 
 <details><summary>Source</summary>
 
-Recall is skipped unless the policy is enabled with a scope, and searches with the run's `sessionId`, `userId` and `topK` (`packages/core/src/contexts.ts:181-254`). The recalled block joins the instructions in the system prompt (`packages/core/src/runtime.ts:11211`). Automatic user and assistant writes, when enabled, use the run's `automaticWriteScope`, which resolves to `session` unless the memory policy names a `writeScope` or lists `scopes` that select `user` or `agent` (and the run carries the matching id), with `ownerId` set from `userId` (`packages/core/src/runtime.ts:10224-10237`, `packages/core/src/runtime.ts:12423-12435`). A `session` record requires the same `sessionId` and owner; an omitted owner matches only owner-less records (`packages/memory/src/stores/memory.ts:12245-12255`).
+Recall is skipped unless the policy is enabled with a scope, and searches with the run's `sessionId`, `userId` and `topK` (`packages/core/src/contexts.ts:181-254`). The recalled block joins the instructions in the system prompt (`packages/core/src/runtime.ts:11282`). Automatic user and assistant writes, when enabled, use the run's `automaticWriteScope`, which resolves to `session` unless the memory policy names a `writeScope` or lists `scopes` that select `user` or `agent` (and the run carries the matching id), with `ownerId` set from `userId` (`packages/core/src/runtime.ts:10295-10308`, `packages/core/src/runtime.ts:12481-12493`). A `session` record requires the same `sessionId` and owner; an omitted owner matches only owner-less records (`packages/memory/src/stores/memory.ts:12245-12255`).
 
 </details>
 
@@ -302,7 +302,7 @@ The test checks what each model call was sent. Maya's Friday system prompt holds
 
 <details><summary>Source</summary>
 
-A tool's `context.remember` screens the record through the run's `memoryWriteGate`, applies its conflict policy when configured, and writes to the run's store (`packages/core/src/runtime.ts:8236-8293`, `packages/core/src/runtime.ts:10512-10531`). The screen is on by default (`packages/core/src/runtime-memory-write-screen.ts:24-35`). The `user` scope requires the query's owner to match the record's (`packages/memory/src/stores/memory.ts:12226-12227`), and recall sets the query's owner from the run's `userId` (`packages/core/src/contexts.ts:249`).
+A tool's `context.remember` screens the record through the run's `memoryWriteGate`, applies its conflict policy when configured, and writes to the run's store (`packages/core/src/runtime.ts:8300-8357`, `packages/core/src/runtime.ts:10583-10602`). The screen is on by default (`packages/core/src/runtime-memory-write-screen.ts:24-35`). The `user` scope requires the query's owner to match the record's (`packages/memory/src/stores/memory.ts:12226-12227`), and recall sets the query's owner from the run's `userId` (`packages/core/src/contexts.ts:249`).
 
 </details>
 
@@ -377,7 +377,7 @@ The tool returned the stored copy, so the model was shown the markers, and told 
 
 <details><summary>Source</summary>
 
-The gate's defaults: detected secrets block, detected secrets and personal data are redacted, poison is only recorded (`packages/memory/src/guards/gate.ts:245-252`). A detector that throws becomes a `detector-error` finding (`packages/memory/src/guards/gate.ts:119-139`), which blocks by default but is not redacted, since only secret and personal-data findings are (`packages/memory/src/guards/gate.ts:254-270`). The phone detector matches a `+`, then 8 to 15 digits (`packages/memory/src/guards/secret-scan.ts:626-627`). Automatic writes and `context.remember` screen the record through `memoryWriteGate`, on by default, before calling the store's `put` (`packages/core/src/runtime.ts:9771-9828`, `packages/core/src/runtime.ts:8236-8293`). Step 3 turns that screen off and wraps the store, so its own gate screens both paths.
+The gate's defaults: detected secrets block, detected secrets and personal data are redacted, poison is only recorded (`packages/memory/src/guards/gate.ts:245-252`). A detector that throws becomes a `detector-error` finding (`packages/memory/src/guards/gate.ts:119-139`), which blocks by default but is not redacted, since only secret and personal-data findings are (`packages/memory/src/guards/gate.ts:254-270`). The phone detector matches a `+`, then 8 to 15 digits (`packages/memory/src/guards/secret-scan.ts:652-653`). Automatic writes and `context.remember` screen the record through `memoryWriteGate`, on by default, before calling the store's `put` (`packages/core/src/runtime.ts:9835-9892`, `packages/core/src/runtime.ts:8300-8357`). Step 3 turns that screen off and wraps the store, so its own gate screens both paths.
 
 </details>
 
@@ -521,7 +521,7 @@ The test checks the receipts, and what each model call was sent: Maya's system p
 
 <details><summary>Source</summary>
 
-The erasure: `packages/memory/src/memory-deletion.ts:125-218`. On a store with a data key, a live record that holds the erased text keeps the receipt at `verified: false` when it has the erased record's owner, has no owner and is in the erased record's workspace or session, has no readable place, or has metadata that links it to the erased record or to another record of that owner; a record of another owner with no such link is not compared: `packages/memory/src/memory-deletion.ts:194`, `packages/memory/src/memory-deletion.ts:721-738`, `packages/memory/src/stores/memory-audit-erasure-copy.ts:1096-1101`. `auditContentResidual` is true when the store cannot scrub its operation log (`packages/memory/src/memory-deletion.ts:169-177`), and only a store with `redactMemoryOperations` can (`packages/memory/src/stores/memory.ts:2112-2114`). Without an `identity`, `list` filters by scope only in a `"single-org"` store (`packages/memory/src/stores/memory.ts:3550-3560`).
+The erasure: `packages/memory/src/memory-deletion.ts:125-218`. On a store with a data key, a live record that holds the erased text keeps the receipt at `verified: false` when it has the erased record's owner, has no owner and is in the erased record's workspace or session, has no readable place, or has metadata that links it to the erased record or to another record of that owner; a record of another owner with no such link is not compared: `packages/memory/src/memory-deletion.ts:194`, `packages/memory/src/memory-deletion.ts:726-743`, `packages/memory/src/stores/memory-audit-erasure-copy.ts:1096-1101`. `auditContentResidual` is true when the store cannot scrub its operation log (`packages/memory/src/memory-deletion.ts:169-177`), and only a store with `redactMemoryOperations` can (`packages/memory/src/stores/memory.ts:2112-2114`). Without an `identity`, `list` filters by scope only in a `"single-org"` store (`packages/memory/src/stores/memory.ts:3550-3560`).
 
 </details>
 

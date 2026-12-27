@@ -63,6 +63,13 @@ export function formatTurnDuration(ms: number): string {
  * AND single-agent). Tool/agent segments appear only when non-zero and are singular/plural-correct;
  * the `/verbose` receipt hint is always the tail segment.
  */
+/** Count the same settled tool cards used by the live activity tracker and turn footer. */
+export function settledToolCount(settledResults: number, memberResults: number): number {
+  const settled = Number.isFinite(settledResults) ? Math.max(0, Math.floor(settledResults)) : 0;
+  const members = Number.isFinite(memberResults) ? Math.max(0, Math.floor(memberResults)) : 0;
+  return settled + members;
+}
+
 export function formatWorkedSeparator(
   metrics: WorkedTurnMetrics,
   options?: WorkedSeparatorOptions,

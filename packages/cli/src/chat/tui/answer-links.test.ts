@@ -95,6 +95,30 @@ describe("answer links", () => {
     expect(spawn).not.toHaveBeenCalled();
   });
 
+  it("gives every editor the line in its own words: another form opens a new, empty file", async () => {
+    const link = { label: "app.ts:42", filePath: "/repo/app.ts", line: 42 };
+    const suspendTerminal = (run: () => { status?: number | null }) => run();
+    const wordsOf = async (editorCommand: string): Promise<readonly string[]> => {
+      const opened = await openAnswerLink(link, {
+        editorCommand,
+        spawn: () => ({ status: 0 }),
+        spawnDetached: async () => ({ ok: true }),
+        suspendTerminal,
+      });
+      return opened.ok ? opened.args : [];
+    };
+    for (const [command, args] of [
+      ["nano", ["+42", "/repo/app.ts"]],
+      ["emacs -nw", ["-nw", "+42", "/repo/app.ts"]],
+      ["hx", ["/repo/app.ts:42"]],
+      ["cursor --wait", ["-g", "/repo/app.ts:42"]],
+      ["idea", ["--line", "42", "/repo/app.ts"]],
+      ["open", ["/repo/app.ts"]],
+      ["subl", ["/repo/app.ts:42"]],
+    ] as const)
+      expect([command, await wordsOf(command)]).toEqual([command, args]);
+  });
+
   it("does not send a web URL to an editor", async () => {
     const spawn = vi.fn(() => ({ status: 0 }));
     expect(await openAnswerLink({ label: "docs", href: "https://example.com" }, { spawn })).toEqual(

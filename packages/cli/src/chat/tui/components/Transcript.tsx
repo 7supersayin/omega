@@ -1,8 +1,9 @@
 import { Box, Static } from "ink";
-import { memo, type ReactNode } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import type { TuiMessage, WithTheme } from "../types.js";
 import { drawsNothing } from "../plain-screen.js";
-import { MessageLine } from "./MessageLine.js";
+import { omegaBegins } from "../who-speaks.js";
+import { hasNoRow, MessageLine } from "./MessageLine.js";
 
 export interface TranscriptProps extends WithTheme {
   readonly messages: readonly TuiMessage[];
@@ -18,6 +19,8 @@ export interface TranscriptProps extends WithTheme {
   readonly progressGrouping?: boolean;
   /** `/access on`: who speaks is said in words. */
   readonly saysWho?: boolean;
+  /** The window has few rows. */
+  readonly isLow?: boolean;
 }
 
 /** Sentinel so an optional header rides through the same `<Static>` stream as the messages. */
@@ -30,15 +33,17 @@ const HEADER_SENTINEL: TuiMessage = { id: "__transcript_header__", role: "system
  * region below (streaming · composer · status) stays pinned to the bottom of the viewport — the same
  * approach the leading terminal agents use, without an alternate-screen viewport to manage.
  */
-export const Transcript = memo(function Transcript({ theme, messages, columns, header, outputMax, resetKey, plain = false, progressGrouping = true, saysWho = false }: TranscriptProps) {
+export const Transcript = memo(function Transcript({ theme, messages, columns, header, outputMax, resetKey, plain = false, progressGrouping = true, saysWho = false, isLow = false }: TranscriptProps) {
+  const begins = useMemo(() => omegaBegins(messages, (message) => outputMax !== undefined || !hasNoRow(message)), [messages, outputMax === undefined]);
   const items = header !== undefined ? [HEADER_SENTINEL, ...messages] : [...messages];
   // The first row that is drawn, right behind the header.
   const second = header === undefined ? undefined : messages.find((message) => outputMax !== undefined || !drawsNothing(message));
+  const isUnderAnswer = (index: number): boolean => items[index - 1]?.role === "assistant";
   return (
     // Static uses an independently measured layout tree. Bind its width before measuring indents,
     // list markers and card padding, or terminal soft wraps invalidate Ink's emitted line count.
     <Static key={resetKey} items={items} {...(columns !== undefined ? { style: { width: columns } } : {})}>
-      {(message) =>
+      {(message, index) =>
         message.id === HEADER_SENTINEL.id ? (
           <Box key={message.id} flexDirection="column">{header}</Box>
         ) : (
@@ -51,7 +56,10 @@ export const Transcript = memo(function Transcript({ theme, messages, columns, h
             {...(plain ? { plain: true } : {})}
             {...(!progressGrouping ? { progressGrouping: false } : {})}
             {...(saysWho ? { saysWho: true } : {})}
+            {...(isLow ? { isLow: true } : {})}
+            {...(begins.has(message) ? { beginsOmega: true } : {})}
             {...(message === second ? { underHeader: true } : {})}
+            {...(isUnderAnswer(index) ? { underAnswer: true } : {})}
           />
         )
       }

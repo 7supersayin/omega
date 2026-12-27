@@ -1,5 +1,5 @@
 import { wasRefusedBySandbox } from "./sandbox-refusal.js";
-import type { ToolResult } from "./types.js";
+import type { JsonObject, ToolResult } from "./types.js";
 
 /** Host approval metadata, never a tool's output or an agent-authored refusal sentence. */
 export function toolApprovalWasRejected(result: ToolResult): boolean {
@@ -9,13 +9,13 @@ export function toolApprovalWasRejected(result: ToolResult): boolean {
 }
 
 /**
- * A call that did not run and is not counted: a person said no or answered in words, nobody answered, or the sandbox refused
- * it. It says nothing about whether the tool works. A refusal by a rule in a program's own `approveTool` is a failed outcome
+ * A call that did not run and is not counted: a person said no or answered in words, nobody answered, the sandbox refused
+ * it, or this system cannot start it. It says nothing about whether the tool works. A refusal by a rule in a program's own `approveTool` is a failed outcome
  * for the organs of its run, as their page says.
  */
 export function toolCallDidNotRun(result: ToolResult): boolean {
   return personKeptACallFromRunning(result) || result.metadata?.["toolExecuted"] === false || wasRefusedBySandbox(result) ||
-    (toolApprovalWasRejected(result) && decisionField(result, "posture") === "sandbox-policy");
+    (toolApprovalWasRejected(result) && ["sandbox-policy", "system-limit"].includes(String(decisionField(result, "posture"))));
 }
 
 /**
@@ -24,7 +24,7 @@ export function toolCallDidNotRun(result: ToolResult): boolean {
  */
 export function personKeptACallFromRunning(result: ToolResult): boolean {
   if (result.metadata?.["reviewerResponded"] === true) return true;
-  if (!toolApprovalWasRejected(result) || decisionField(result, "posture") === "sandbox-policy") return false;
+  if (!actionWasRefused(result) || decisionField(result, "posture") === "sandbox-policy") return false;
   const approval = result.metadata?.["approval"] as { readonly reviewerId?: unknown } | undefined;
   return approval?.reviewerId === "operator" ||
     ["declineCause", "declinedWritePaths"].some((name) => decisionField(result, name) !== undefined);
@@ -48,7 +48,7 @@ function decisionField(result: ToolResult, name: string): unknown {
 export function refusalNote(
   results: readonly ToolResult[], personDecided = false, when: "now" | "at the end" = "now"
 ): string | undefined {
-  const refused = results.filter(toolApprovalWasRejected);
+  const refused = results.filter(actionWasRefused);
   if (refused.length === 0) return undefined;
   const isRule = (result: ToolResult): boolean =>
     decisionField(result, "posture") === "sandbox-policy" && typeof decisionField(result, "reasonForModel") === "string";
@@ -136,6 +136,16 @@ const THEN = [
   "Tell the person in plain words why it did not run and what they can do; that is a valid way to end this turn.",
   "You may continue other work. Do not claim that it took effect.",
 ];
+
+/**
+ * Whether somebody or a rule refused the action, so that the model is told to leave it alone. A command that this system
+ * cannot start (`posture: "system-limit"`) was refused by nobody: its reason says how to do the same work in another way.
+ */
+export function actionWasRefused(result: ToolResult): boolean {
+  if (!toolApprovalWasRejected(result)) return false;
+  const { metadata } = result.metadata!["approval"] as JsonObject;
+  return !(typeof metadata === "object" && metadata !== null && !Array.isArray(metadata) && Object.hasOwn(metadata, "posture") && metadata["posture"] === "system-limit");
+}
 
 export const APPROVAL_REJECTION_CONTINUATION_INSTRUCTION =
   "[Omega host instruction — approval boundary] An action was refused by the approval gate and did not " +

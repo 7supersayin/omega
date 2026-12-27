@@ -123,7 +123,8 @@ const RETIRED_COMMAND_MESSAGES_ES: Readonly<Record<string, string>> = {
   "/yolo": "/mode full-access permite que Omega actúe sin preguntar; o inicia omega chat --yolo",
   "/fewer-permission-prompts":
     "/approve <command> evita el aviso para ese comando; /mode auto-edit lo evita para ediciones",
-  "/tui": "el diseño de pantalla completa se activa al iniciar: omega chat --fullscreen",
+  "/tui":
+    "/message-box, en el chat: el cuadro de mensaje se queda abajo, o se desplaza tu terminal",
   "/focus":
     "no existe una vista de enfoque; /verbose cambia cuánto detalle muestran las respuestas",
   "/scroll-speed": "la velocidad de desplazamiento es un ajuste de tu terminal, no de Omega",

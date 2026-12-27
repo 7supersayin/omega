@@ -4,15 +4,22 @@
  * PURE consumer: its only inputs are a normalized `RunningProcess[]` (from `process-registry`) + the theme;
  * it imports NOTHING from the engine or the live runtime, so it is fully render-testable in isolation.
  *
- * Management (kill/cancel) is the integrator's job: `onCancel` is declared and a hint row surfaces it, but
- * this component never invokes it — the live controller wires the real interrupt to the selected row.
+ * Enter opens what can be done with the marked one, and "Stop it" there calls `onCancel`: the live controller does the rest.
  */
-import { Box, Text, useInput } from "ink";
-import { usePasteForMessage } from "../picker-input.js";
+import { Text } from "ink";
+import { useState } from "react";
+import { usePickerInput } from "../picker-input.js";
 import type { WithTheme } from "../types.js";
+import { partHiddenFirst } from "../../terminal-text-sanitizer.js";
 import { processStatusGlyph, summarizeProcesses, type ProcessStatus, type RunningProcess } from "../../process-registry.js";
 import { formatHostResourceUsage, type HostResourceUsage } from "../../process-resource-usage.js";
 import { parseMouseEvent } from "../mouse.js";
+import { rolesOf } from "../theme.js";
+import { ChoiceHint, PAGE_HINT } from "./choice-hint.js";
+import { ChoiceScreen } from "./ChoiceScreen.js";
+import { ListFrame } from "./ListFrame.js";
+import { MarkedRow } from "./surface/MarkedRow.js";
+import type { Tone } from "./surface/Words.js";
 
 /** What a key means while the panel is on screen. */
 export type ProcessPanelKeyAction =
@@ -21,7 +28,6 @@ export type ProcessPanelKeyAction =
   /** Follow the selected background lane without affecting the foreground turn. */
   | { readonly kind: "followSelected" }
   /** W2-05 — act on the SELECTED row only (scheduled → cancel, task → cancel, shell → kill its tree). */
-  | { readonly kind: "cancelSelected" }
   | { readonly kind: "noop" };
 
 interface ProcessPanelKey {
@@ -50,24 +56,17 @@ export function processPanelKeyAction(input: string, key: ProcessPanelKey): Proc
   if (key.upArrow === true) { return { kind: "move", delta: -1 }; }
   if (key.downArrow === true) { return { kind: "move", delta: 1 }; }
   if (key.return === true) { return { kind: "followSelected" }; }
-  if (key.ctrl !== true && key.meta !== true && (input === "k" || input === "c")) {
-    return { kind: "cancelSelected" };
-  }
   return { kind: "noop" };
 }
 
 // W2-05 — the glyph comes from the registry (stale ⇒ ↻ resumable, never the failure ✗).
 const statusGlyph = processStatusGlyph;
 
-function statusColor(theme: WithTheme["theme"], status: ProcessStatus): string {
-  return status === "done"
-    ? theme.success
-    : status === "failed"
-      ? theme.danger
-      : status === "stale"
-        ? theme.warn // W2-05 — resumable + attention-worthy, NOT an error
-        : theme.accent;
-}
+const TONES: ReadonlyMap<ProcessStatus, Tone> = new Map<ProcessStatus, Tone>([
+  ["done", "good"],
+  ["failed", "bad"],
+  ["stale", "waits"], // W2-05 — resumable + attention-worthy, NOT an error
+]);
 
 /** A short, fixed-width kind tag so rows align (`[task ] [agent] [shell] …`). */
 function kindTag(kind: RunningProcess["kind"]): string {
@@ -92,24 +91,19 @@ function ProcessRow({
   proc,
   selected
 }: WithTheme & { readonly proc: RunningProcess; readonly selected: boolean }) {
-  // S2: ONE outer `truncate-end` Text wrapping the colored segments (like SessionPicker / ModelPickerRow) — a
-  // long label/detail then CLIPS at the row width instead of wrapping the fixed-width prefix columns onto a
-  // second line and breaking the column alignment.
+  const inOneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();
   return (
-    <Box flexDirection="column">
-      <Text wrap="truncate-end">
-        <Text color={selected ? theme.accentBright : theme.dim}>{selected ? "▸ " : "  "}</Text>
-        <Text color={statusColor(theme, proc.status)}>{`${statusGlyph(proc.status)} `}</Text>
-        <Text color={theme.muted}>{`[${kindTag(proc.kind)}] `}</Text>
-        <Text color={selected ? theme.accentBright : theme.text} bold={selected} inverse={selected}>
-          {proc.label.replace(/\s+/gu, " ").trim()}
-        </Text>
-        {proc.detail !== undefined ? <Text color={theme.dim}>{`  · ${proc.detail.replace(/\s+/gu, " ").trim()}`}</Text> : null}
-      </Text>
+    <>
+      <MarkedRow
+        theme={theme}
+        isMarked={selected}
+        words={[{ text: `${statusGlyph(proc.status)} `, tone: TONES.get(proc.status) ?? "omega" }, { text: `[${kindTag(proc.kind)}] `, tone: "muted" }, partHiddenFirst(inOneLine(proc.label))]}
+        {...(proc.detail === undefined ? {} : { more: inOneLine(proc.detail) })}
+      />
       {selected && proc.output !== undefined && proc.output.trim().length > 0 ? (
-        <Text color={theme.dim} wrap="truncate-end">{`    ↳ ${proc.output.replace(/\s+/gu, " ").trim()}`}</Text>
+        <Text color={rolesOf(theme).dim} wrap="truncate-end">{`  ${inOneLine(proc.output)}`}</Text>
       ) : null}
-    </Box>
+    </>
   );
 }
 
@@ -120,13 +114,15 @@ export interface ProcessPanelProps extends WithTheme {
   /** Highlight the selected row (the controller drives selection + the kill on it). */
   readonly selectedId?: string;
   /** Cancel/kill callback — surfaced in the hint row; the integrator invokes it from the live controller. */
-  readonly onCancel?: (id: string) => void;
+  readonly onCancel?: (id: string | undefined) => void;
   /**
    * The panel's keys, delivered only while the panel is MOUNTED. The handler used to live in App behind
    * `isActive: processPanelOpen`, independent of which overlay actually rendered — so with a session
    * picker on top, a `k` typed into its filter also killed a process.
    */
   readonly onKey?: (action: Exclude<ProcessPanelKeyAction, { readonly kind: "noop" }>) => void;
+  /** Text is the begin of a message and goes there; the caller closes the page. */
+  readonly onText?: ((text: string, isPaste: boolean) => void) | undefined;
 }
 
 /**
@@ -134,44 +130,67 @@ export interface ProcessPanelProps extends WithTheme {
  * fixed-width kind tag, the label, and an optional detail. Empty list → a single muted line. The kill hint
  * appears only when `onCancel` is wired (the integrator owns the actual interrupt).
  */
-export function ProcessPanel({ theme, processes, resources, selectedId, onCancel, onKey }: ProcessPanelProps) {
+export function ProcessPanel({ theme, processes, resources, selectedId, onCancel, onKey, onText }: ProcessPanelProps) {
   const summary = summarizeProcesses(processes);
-  const isPaste = usePasteForMessage();
-  useInput((input, key) => {
-    if (isPaste(input)) return;
+  // Enter opens what can be done with the marked one. No letter stops anything: it would be the begin of a message.
+  const [openId, setOpenId] = useState<string | undefined>(undefined);
+  const open = onKey === undefined || onCancel === undefined ? undefined : processes.find(({ id }) => id === openId);
+  usePickerInput((input, key, pasted) => {
+    if (pasted) return "for-message";
     const action = processPanelKeyAction(input, key);
+    if (action.kind === "followSelected") {
+      if (processes.some(({ id }) => id === selectedId)) setOpenId(selectedId);
+      else onCancel?.(selectedId); // it is over by now, or none is marked: the chat says so
+      return "drop"; // an Enter in the same read came before the lines were on the screen
+    }
     if (action.kind !== "noop") { onKey?.(action); }
-  }, { isActive: onKey !== undefined });
+    return action.kind === "close" ? "closed" : undefined;
+  }, { isActive: onKey !== undefined && open === undefined, onText });
+  if (open !== undefined) {
+    const isOver = open.status === "done" || open.status === "failed";
+    return (
+      <ChoiceScreen<"follow" | "keep" | "stop">
+        key={open.id}
+        theme={theme}
+        title={open.label}
+        digits={false}
+        lines={[
+          ...(open.kind === "background-task" ? [{ value: "follow" as const, words: "See what it does" }] : []),
+          { value: "keep", words: isOver ? "Close" : "Let it run" },
+          ...(isOver ? [] : [{ value: "stop" as const, words: "Stop it" }]),
+        ]}
+        onChoose={(chosen) => {
+          setOpenId(undefined);
+          if (chosen === "follow") onKey?.({ kind: "followSelected" });
+          else if (chosen === "stop") onCancel?.(open.id);
+        }}
+        onBack={() => setOpenId(undefined)}
+        onText={onText}
+      />
+    );
+  }
 
   return (
-    // S27: a bordered overlay to match its peers (SessionPicker / ModelPicker render in the same App ternary,
-    // both bordered). S29-rule: `◇ processes` not `▌ processes` — the `▌` gutter is reserved for speakers.
-    <Box flexDirection="column" borderStyle="round" borderColor={theme.glow} backgroundColor={theme.panel} paddingX={1}>
-      <Box>
-        <Text color={theme.accent} bold>{"◇ running work"}</Text>
-        <Text color={theme.dim}>{`  ${summary.running} active · ${summary.total} total`}</Text>
-      </Box>
-      {resources !== undefined ? (
-        <Text color={theme.dim}>{formatHostResourceUsage(resources)}</Text>
-      ) : null}
-      <Box flexDirection="column" marginTop={1}>
-        {processes.length === 0 ? (
-          <Text color={theme.muted}>{"nothing running right now"}</Text>
-        ) : (
-          processes.map((proc) => (
-            <ProcessRow key={proc.id} theme={theme} proc={proc} selected={proc.id === selectedId} />
-          ))
-        )}
-      </Box>
-      {processes.length > 0 && onCancel !== undefined ? (
-        <Box marginTop={1}>
-          <Text color={theme.dim}>{"↑/↓ select · enter follow · k cancel · esc close"}</Text>
-        </Box>
-      ) : onKey !== undefined ? (
-        <Box marginTop={1}>
-          <Text color={theme.dim}>{"esc close"}</Text>
-        </Box>
-      ) : null}
-    </Box>
+    <ListFrame
+      theme={theme}
+      title="Running work"
+      note={`${summary.running} active · ${summary.total} total`}
+      head={resources === undefined ? undefined : <Text color={rolesOf(theme).muted} wrap="truncate-end">{formatHostResourceUsage(resources)}</Text>}
+      foot={
+        processes.length > 0 && onCancel !== undefined ? (
+          <ChoiceHint theme={theme} />
+        ) : onKey !== undefined ? (
+          <ChoiceHint theme={theme} text={PAGE_HINT} />
+        ) : undefined
+      }
+    >
+      {processes.length === 0 ? (
+        <Text color={rolesOf(theme).muted}>Nothing runs right now.</Text>
+      ) : (
+        processes.map((proc) => (
+          <ProcessRow key={proc.id} theme={theme} proc={proc} selected={proc.id === selectedId} />
+        ))
+      )}
+    </ListFrame>
   );
 }

@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CONSENT_SHORTCUT_ARM_MS } from "../consent-gesture.js";
 import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
-import { defaultTuiTheme } from "../theme.js";
+import { Text } from "ink";
+import { defaultTuiTheme, plainTuiTheme } from "../theme.js";
 import { PickList, searchRows, type PickListProps, type PickRow } from "./PickList.js";
+import { rowsInFrame } from "./list-frame.test-helper.js";
+import { ListFrame, ListRow } from "./ListFrame.js";
 
 const { render, cleanup } = createTrackedInkRenderer();
 afterEach(cleanup);
@@ -40,20 +44,43 @@ function list(props: Partial<PickListProps> = {}) {
   };
 }
 const marked = (frame: string): string =>
-  frame
-    .split("\n")
+  rowsInFrame(frame)
     .find((line) => line.includes("❯"))
     ?.replace("❯", "")
     .trim() ?? "";
 
 describe("PickList", () => {
-  it("has a title, its lines and one hint, without a frame", () => {
+  it("has a title, its lines and one hint", () => {
     const { frame } = list();
     expect(frame()).toContain("Which one?");
     expect(marked(frame())).toBe("Apple");
     expect(frame()).toContain("Enter chooses · Esc back");
-    expect(frame()).not.toMatch(/[│╭╰]/u);
+    expect(rowsInFrame(frame()).slice(1)).toEqual(["Which one?", "❯ Apple", "Banana", "Cherry", "Up and Down choose · Enter chooses · Esc back"]);
     expect(frame()).not.toMatch(/\b1\./u);
+  });
+
+  it("behind the Enter that opened it, an Enter takes nothing until the list has stood for a moment", async () => {
+    const { stdin, frame, onPick } = list({ afterEnter: true });
+    stdin.write("\r");
+    await vi.waitFor(() => expect(frame()).toContain("this had only just opened"));
+    expect(onPick).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, CONSENT_SHORTCUT_ARM_MS + 50));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onPick).toHaveBeenCalledWith("apple", ""));
+  });
+
+  it("behind that Enter an arrow or a letter shows that the next one is meant for the list", async () => {
+    for (const [key, id, typed] of [
+      [DOWN, "banana", ""],
+      ["ch", "cherry", "ch"],
+    ] as const) {
+      const { stdin, frame, onPick, unmount } = list({ afterEnter: true });
+      stdin.write(key);
+      await vi.waitFor(() => expect(marked(frame()).toLowerCase()).toBe(id));
+      stdin.write("\r");
+      await vi.waitFor(() => expect(onPick).toHaveBeenCalledWith(id, typed));
+      unmount();
+    }
   });
 
   it("Up and Down move, from the first line to the last one and back, and Enter takes the marked line", async () => {
@@ -139,6 +166,20 @@ describe("PickList", () => {
     expect(frame().split("\n").length).toBeLessThanOrEqual(18);
   });
 
+  it.each([
+    [12, 3, 3],
+    [12, 4, 2],
+    [24, 9, 9],
+    [24, 13, 13],
+    [24, 14, 12],
+  ])("in %s rows, %s lines: %s of them are on the screen", (terminalRows, all, seen) => {
+    const rows = Array.from({ length: all }, (_, i) => ({ id: `${i}`, words: `Line ${i}.` }));
+    const { frame } = list({ rows, terminalRows });
+    expect(frame().match(/Line \d/gu)).toHaveLength(seen);
+    expect(/ \d+ more/u.test(frame())).toBe(seen < all);
+    expect(frame().split("\n").length).toBeLessThanOrEqual(terminalRows - (terminalRows < 16 ? 4 : 6));
+  });
+
   it("says how many more it has and that typing finds one, wherever the mark stands, and not while something is typed", async () => {
     const rows = Array.from({ length: 60 }, (_, i) => ({ id: `${i}`, words: `Line ${i}.` }));
     const { stdin, frame } = list({ rows, terminalRows: 24 });
@@ -199,5 +240,21 @@ describe("searchRows", () => {
     expect(searchRows(rows, "gpt").map(({ id }) => id)).toEqual(["2", "1"]);
     expect(searchRows(rows, "router gpt").map(({ id }) => id)).toEqual(["1"]);
     expect(searchRows(rows, "  ")).toBe(rows);
+  });
+});
+
+describe("a line with samples of colours beside its words", () => {
+  it("leaves both sides of the frame, and stands under the words of the others", () => {
+    const { lastFrame } = render(
+      <ListFrame theme={plainTuiTheme} title="Colours" columns={60} rows={24} foot={<Text>Esc back</Text>}>
+        <ListRow theme={plainTuiTheme} isMarked={false} words="ice" more={<Text>███ silver</Text>} />
+        <ListRow theme={plainTuiTheme} isMarked words="plain" more={<Text>no colours</Text>} />
+        <ListRow theme={plainTuiTheme} isMarked={false} words="words only" />
+      </ListFrame>,
+    );
+    const rows = (lastFrame() ?? "").split("\n").filter((row) => /ice|no colours|words only/u.test(row));
+    expect(rows.map((row) => row.trimStart()[0])).toEqual(["│", "❯", "│"]);
+    expect(rows.map((row) => row.trimEnd().at(-1))).toEqual(["│", "│", "│"]);
+    expect(new Set([rows[0]!.indexOf("ice"), rows[1]!.indexOf("plain"), rows[2]!.indexOf("words only")]).size).toBe(1);
   });
 });

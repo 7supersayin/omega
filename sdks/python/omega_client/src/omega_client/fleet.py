@@ -84,12 +84,14 @@ _END = object()
 
 
 class FleetError(Exception):
-    """Typed error raised by FleetClient / AsyncFleetClient with secret redaction."""
+    """Typed error raised by FleetClient / AsyncFleetClient with secret redaction.
 
-    # The run the error is about, when it had been started.
-    _run_id: Optional[str] = None
-    # No connection to the server: nothing was sent, so nothing was started.
-    _never_sent = False
+    ``run_id`` names the run the error is about, when it had been started: the run may go on, so wait for this id
+    instead of starting it again.
+    """
+
+    # A start that got no answer although at least one of its requests may have reached the server.
+    _unanswered = False
 
     def __init__(
         self,
@@ -99,6 +101,7 @@ class FleetError(Exception):
         details: Optional[Dict[str, Any]] = None,
         *,
         path: Optional[str] = None,
+        run_id: Optional[str] = None,
     ) -> None:
         super().__init__(message)
         self.status = status
@@ -106,6 +109,7 @@ class FleetError(Exception):
         self.message = message
         self.details = details
         self.path = path
+        self.run_id = run_id
 
 
 class FleetAuthError(FleetError):
@@ -145,21 +149,29 @@ def _is_fallback_error(err: FleetError) -> bool:
 def _about_run(error: FleetError, run_id: Optional[str], more: str = "") -> FleetError:
     """The same error, about this run, and with more words when there is something to do."""
     message = f"{error.message.rstrip('.')}.{more}" if more else error.message
-    about = type(error)(error.status, error.code, message, error.details, path=error.path)
-    about._run_id = run_id
-    return about
+    return type(error)(error.status, error.code, message, error.details, path=error.path, run_id=run_id)
+
+
+def _never_sent(err: Exception) -> bool:
+    """No connection to the server: nothing was sent, so nothing was started."""
+    reason = getattr(err, "reason", err)
+    return isinstance(reason, (ConnectionRefusedError, socket.gaierror)) or type(reason).__module__ == "ssl"
+
+
+def _timed_out(err: Exception) -> bool:
+    return isinstance(getattr(err, "reason", err), TimeoutError)
 
 
 _STARTS_AGAIN = " Calling again starts the work a second time, unless both calls have the same idempotency_key."
 
 
-def _read_it(run_id: str, started: bool = True) -> str:
+def _wait_for(run_id: str, started: bool = True) -> str:
     """``started``: the call that failed started the run, so the same call would start another one."""
-    return f"read it with get_run({run_id!r}).{_STARTS_AGAIN if started else ''}"
+    return f"wait for it with wait_for_run({run_id!r}).{_STARTS_AGAIN if started else ''}"
 
 
 def _may_go_on(run_id: str, started: bool = True) -> str:
-    return f" The run may still go on: {_read_it(run_id, started)}"
+    return f" The run may still go on: {_wait_for(run_id, started)}"
 
 
 def _error_class_for_status(status: Optional[int]) -> type[FleetError]:
@@ -1695,6 +1707,7 @@ class FleetEventStream:
                         surface = nxt
                         continue
                 if not catching_up and err.status not in _RETRYABLE_STATUSES:
+                    err.run_id = self._run_id
                     raise
                 failure = err
             except (OSError, URLError, HTTPException) as err:
@@ -1756,7 +1769,7 @@ class FleetEventStream:
             # The missed events of a run that is over are fetched at once; every other new attempt waits longer.
             if over is None or catching_up:
                 attempt += 1
-                self._closing.wait(self._reconnect_delay * attempt)
+                self._closing.wait(self._reconnect_delay * 2 ** (attempt - 1))
             text.reconnected()
 
     def _status(self, surface: str) -> Tuple[Optional[FleetRun], bool]:
@@ -2145,7 +2158,8 @@ class _RunWait:
                 None,
                 "timeout",
                 f"Timed out waiting for run {self._run_id} to settle (status={run.status}). The run goes on: "
-                f"{_read_it(self._run_id)} Set timeout to wait longer.",
+                f"{_wait_for(self._run_id)} Set timeout to wait longer.",
+                run_id=self._run_id,
             )
         interval = self._interval
         if interval is None:
@@ -2165,7 +2179,7 @@ class FleetClient:
     """Synchronous HTTP/SSE client for Omega Fleet (Console, Workspace, Studio).
 
     ``timeout`` is the time limit of one request in seconds (45 when left out). When you set it, it is also how long
-    ``invoke`` waits for a run; left out, it waits 10 minutes.
+    ``invoke`` and ``wait_for_run`` wait for a run; left out, they wait 10 minutes.
     """
 
     def __init__(
@@ -2397,13 +2411,27 @@ class FleetClient:
         """Start a run of the agent and return it once it settles (terminal status or waiting_approval).
 
         Waits 10 minutes, or as long as your own ``timeout`` says. When the time is up the run goes on: the error
-        names it, for ``get_run``. A second call starts the work again, unless both have the same ``idempotency_key``.
+        carries its ``run_id`` for ``wait_for_run``. A second call starts the work again, unless both have the same ``idempotency_key``.
         """
         run, wait_for = self._begin(
             agent, input, title=title, metadata=metadata, wait=wait, async_run=async_run, idempotency_key=idempotency_key,
             timeout=timeout, poll_interval=poll_interval, surface=surface, model_id=model_id, mode=mode,
         )
         return run if wait_for is None else self._follow(wait_for, run)
+
+    def wait_for_run(
+        self,
+        run_id: str,
+        *,
+        agent: Optional[str] = None,
+        timeout: Optional[float] = None,
+        poll_interval: Optional[float] = None,
+        surface: Optional[str] = None,
+    ) -> FleetRun:
+        """Wait for a run that was already started, by its id, and return it once it settles."""
+        rid = _require_non_empty(run_id, "run_id")
+        wait_for = _RunWait(self, rid, agent=agent, surface=surface, timeout=timeout, poll_interval=poll_interval)
+        return self._follow(wait_for, wait_for.read())
 
     @staticmethod
     def _follow(wait_for: "_RunWait", run: FleetRun) -> FleetRun:
@@ -2453,7 +2481,7 @@ class FleetClient:
                 start=start if should_wait else None,
             )
         except FleetError as err:
-            ended, lost = err, err._run_id if err.code == "network_error" and not start.cancelled else None
+            ended, lost = err, err.run_id if err.code == "network_error" and not start.cancelled else None
             if lost is None or time.monotonic() - started >= self._wait_limit(timeout):
                 raise
         else:
@@ -2843,6 +2871,13 @@ class FleetClient:
         start: Optional[_Start] = None,
     ) -> Tuple[FleetRun, str]:
         """Start a run. With ``start`` the caller waits for the run, and Studio answers with it when it stops."""
+        # The client's own key lets the server know a start that it asks for again because the answer got lost. The agent routes of
+        # a Console keep such a key only as long as the server runs, so a start there is not asked for again.
+        own_key = str(uuid.uuid4()) if _resolve_idempotency_key(idempotency_key) is None else None
+
+        def key(surf: str) -> Dict[str, Any]:
+            return {"idempotency_key": own_key or idempotency_key, "starts": "once" if own_key and surf == "os" else "again" if own_key else "keyed"}
+
         def call(surf: str) -> Tuple[FleetRun, str]:
             if surf == "os":
                 body: Dict[str, Any] = {"input": input_data}
@@ -2852,7 +2887,7 @@ class FleetClient:
                     body["metadata"] = dict(metadata)
                 if model_id is not None:
                     body["modelId"] = model_id
-                res = self._request_json("POST", f"/os/agents/{quote(agent_id, safe='')}/runs", body=body, idempotency_key=idempotency_key)
+                res = self._request_json("POST", f"/os/agents/{quote(agent_id, safe='')}/runs", body=body, **key(surf))
                 return _run_from_reply(res, ("run", "conversation", "data"), surface="os", fallback_agent=agent_id), "os"
             if surf == "workspace":
                 ws_body: Dict[str, Any] = {
@@ -2868,7 +2903,7 @@ class FleetClient:
                     ws_body["metadata"] = dict(metadata)
                 if model_id is not None:
                     ws_body["modelId"] = model_id
-                res = self._request_json("POST", "/workspace/conversations", body=ws_body, idempotency_key=idempotency_key)
+                res = self._request_json("POST", "/workspace/conversations", body=ws_body, **key(surf))
                 return _run_from_reply(res, ("conversation", "run", "data"), surface="workspace", fallback_agent=agent_id), "workspace"
             # With an early head Studio names the run at once and still answers with it when it stops, so a caller that may
             # start runs and not read them gets its answer, and a run that outlasts the request can be read by its id.
@@ -2876,14 +2911,14 @@ class FleetClient:
             st_body: Dict[str, Any] = {"entry": agent_id, "input": input_data}
             if metadata is not None:
                 st_body["metadata"] = dict(metadata)
-            res = self._request_json("POST", "/studio/v1/runs", body=st_body, headers=st_headers, idempotency_key=idempotency_key, start=start)
+            res = self._request_json("POST", "/studio/v1/runs", body=st_body, headers=st_headers, start=start, **key(surf))
             return _run_from_reply(res, ("run", "data"), surface="studio", fallback_agent=agent_id), "studio"
 
         try:
             return self._try_surfaces(self._resolve_surface_order(surface, "os"), call)
         except FleetError as err:
             # No answer came: the server may have started the run all the same.
-            if err.code != "network_error" or err._run_id is not None or err._never_sent or (start is not None and start.run_id is not None):
+            if not err._unanswered:
                 raise
             raise _about_run(err, None, f" The run may have been started: look with runs({agent_id!r}).{_STARTS_AGAIN}") from None
 
@@ -2966,7 +3001,8 @@ class FleetClient:
                 return fn(surf)
             except FleetError as err:
                 last_err = err
-                if idx < len(surfaces) - 1 and _is_fallback_error(err):
+                # Work that may be done already is not asked for a second time, on another route.
+                if idx < len(surfaces) - 1 and _is_fallback_error(err) and not err._unanswered:
                     continue
                 raise
         assert last_err is not None
@@ -3050,19 +3086,25 @@ class FleetClient:
         extra_secrets: Sequence[str] = (),
         max_retries: Optional[int] = None,
         start: Optional[_Start] = None,
+        starts: Optional[str] = None,
     ) -> Any:
+        """``starts``: the request starts a run, with the caller's key ("keyed") or with one of the client's own, which is sent
+        once or "again" when the answer got lost."""
         resolved_key = _resolve_idempotency_key(idempotency_key)
         req_headers = dict(headers or {})
         if resolved_key is not None:
             req_headers["idempotency-key"] = resolved_key
 
-        can_retry = method in ("GET", "HEAD") or resolved_key is not None
+        can_retry = method in ("GET", "HEAD") or (resolved_key is not None and starts in (None, "keyed"))
+        lost_retries = self.max_retries if starts == "again" else 0
         if not can_retry:
             max_retries = 0
         elif max_retries is None:
             max_retries = self.max_retries
 
         attempt = 0
+        # A request without an answer may have reached the server.
+        sent = False
         while True:
             try:
                 response = self._open_raw(
@@ -3082,7 +3124,7 @@ class FleetClient:
                 try:
                     parsed = json.loads(raw_bytes.decode("utf-8"))
                 except ValueError:
-                    if start is not None and start.run_id is not None:
+                    if (start is not None and start.run_id is not None) or (starts and raw_bytes.strip()):
                         raise HTTPException("the answer broke off") from None
                     return {"text": raw_bytes.decode("utf-8", errors="replace")} if raw_bytes.strip() else {}
                 if start is not None and _start_failure_status(parsed) is not None:
@@ -3090,7 +3132,9 @@ class FleetClient:
                 return parsed
             except FleetError as err:
                 if start is not None:
-                    err._run_id = start.run_id
+                    err.run_id = start.run_id
+                # A gateway that gave up on the start says nothing about the server behind it.
+                err._unanswered = method != "GET" and err.run_id is None and (sent or (starts is not None and err.status in (502, 504)))
                 if attempt < max_retries and err.status in _RETRYABLE_STATUSES:
                     delay = self._retry_delay(attempt, getattr(err, "_retry_after", None))
                     attempt += 1
@@ -3098,7 +3142,10 @@ class FleetClient:
                     continue
                 raise
             except (OSError, URLError, HTTPException) as err:
-                if attempt < max_retries and (start is None or not start.cancelled):
+                sent = sent or not _never_sent(err)
+                # The caller's own time is up after a timeout, and a run that has a name is waited for by it.
+                lost = attempt < lost_retries and not _timed_out(err) and (start is None or start.run_id is None)
+                if (attempt < max_retries or lost) and (start is None or not start.cancelled):
                     delay = self._retry_delay(attempt, None)
                     attempt += 1
                     time.sleep(delay)
@@ -3106,6 +3153,8 @@ class FleetClient:
                 error = self._wrap_transport_error(err, path, extra_secrets)
                 if start is not None and start.run_id is not None:
                     error = _about_run(error, start.run_id, _may_go_on(start.run_id))
+                else:
+                    error._unanswered = method != "GET" and sent
                 raise error from None
 
     def _retry_delay(self, attempt: int, retry_after: Optional[str]) -> float:
@@ -3149,10 +3198,7 @@ class FleetClient:
     def _wrap_transport_error(self, err: Exception, path: str, extra_secrets: Sequence[str] = ()) -> FleetError:
         secrets = self._secrets(extra_secrets)
         msg = _mask_text(f"Network request to {path} failed: {err}", secrets)
-        error = FleetError(None, "network_error", msg, path=path)
-        reason = getattr(err, "reason", err)
-        error._never_sent = isinstance(reason, (ConnectionRefusedError, socket.gaierror)) or type(reason).__module__ == "ssl"
-        return error
+        return FleetError(None, "network_error", msg, path=path)
 
 
 # ── Asynchronous AsyncFleetClient ──────────────────────────────────────────────
@@ -3290,6 +3336,20 @@ class AsyncFleetClient:
             start.cancel()
             raise
         return run if wait_for is None else await self._follow(wait_for, run)
+
+    async def wait_for_run(
+        self,
+        run_id: str,
+        *,
+        agent: Optional[str] = None,
+        timeout: Optional[float] = None,
+        poll_interval: Optional[float] = None,
+        surface: Optional[str] = None,
+    ) -> FleetRun:
+        """Wait for a run that was already started, by its id, and return it once it settles."""
+        rid = _require_non_empty(run_id, "run_id")
+        wait_for = _RunWait(self._sync, rid, agent=agent, surface=surface, timeout=timeout, poll_interval=poll_interval)
+        return await self._follow(wait_for, await asyncio.to_thread(wait_for.read))
 
     @staticmethod
     async def _follow(wait_for: _RunWait, run: FleetRun) -> FleetRun:

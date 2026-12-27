@@ -4,7 +4,7 @@
  * request and no answer, and whoever hears it cannot break either.
  */
 import type { ModelProvider, ModelRequest, ModelStreamEvent } from "@omega/core";
-import { helperOfRequest, type TeamWatch } from "./member-watch.js";
+import { helperOfRequest, type TeamWatch, type WatchedHelper } from "./member-watch.js";
 
 /** The row of a helper counts its silence from half a minute on, so it need not know every piece. */
 const TELL_WORDS_EVERY_MS = 5_000;
@@ -19,10 +19,15 @@ const WORDS: ReadonlySet<ModelStreamEvent["kind"]> = new Set([
 type Tell = (is: "sent" | "answers" | "over") => void;
 
 /** `provider`, whose calls for a helper are told to `watch`. It must be a wrapper of the chat's own: its calls are replaced. */
-export function tellWhereItIs(provider: ModelProvider, watch: TeamWatch): void {
+export function tellWhereItIs(
+  provider: ModelProvider,
+  watch: TeamWatch,
+  whose: (request: ModelRequest) => WatchedHelper | undefined = (request) =>
+    helperOfRequest(request.agent.id),
+): void {
   const { generate, stream } = provider;
   provider.generate = async (request) => {
-    const tell = tellOf(request, watch);
+    const tell = tellOf(whose(request), watch);
     if (tell === undefined) return await generate.call(provider, request);
     tell("sent");
     try {
@@ -33,15 +38,14 @@ export function tellWhereItIs(provider: ModelProvider, watch: TeamWatch): void {
   };
   if (stream === undefined) return;
   provider.stream = (request) => {
-    const tell = tellOf(request, watch);
+    const tell = tellOf(whose(request), watch);
     const events = (): AsyncIterable<ModelStreamEvent> => stream.call(provider, request);
     return tell === undefined ? events() : listened(events, tell);
   };
 }
 
 /** Undefined for a request of the chat itself, which has a line of its own on the screen. */
-function tellOf(request: ModelRequest, watch: TeamWatch): Tell | undefined {
-  const of = helperOfRequest(request.agent.id);
+function tellOf(of: WatchedHelper | undefined, watch: TeamWatch): Tell | undefined {
   if (of === undefined) return undefined;
   return (is) => {
     try {

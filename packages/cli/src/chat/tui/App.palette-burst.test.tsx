@@ -37,7 +37,7 @@ describe("the command palette, with keys that arrive in one read", () => {
     const view = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} />);
     await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("What should we do?"));
     view.stdin.write("\x10"); // Ctrl-P
-    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("search the commands"));
+    await vi.waitFor(() => expect(view.lastFrame() ?? "").toMatch(/Commands +1 to \d+ of \d+/u));
     return view;
   }
 
@@ -51,8 +51,8 @@ describe("the command palette, with keys that arrive in one read", () => {
     stdin.write(keys);
     await vi.waitFor(() => {
       const frame = lastFrame() ?? "";
-      expect(frame).toContain("❯ /review ");
-      expect(frame).not.toContain("search the commands");
+      expect(frame).toMatch(/❯ \/review |^[ │]*\/review/mu); // still marked in the list, or in the box already
+      expect(frame).not.toContain("Search: ");
     });
   });
 
@@ -75,7 +75,7 @@ describe("the command palette, with keys that arrive in one read", () => {
     async (keys) => {
       const { stdin, lastFrame } = await openPalette();
       stdin.write("clear");
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ clear"));
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ /clear"));
       stdin.write(keys);
       await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("Enter chooses"));
       await new Promise((resolve) => setTimeout(resolve, 50));
@@ -86,7 +86,7 @@ describe("the command palette, with keys that arrive in one read", () => {
   it("Enter does nothing when the typed text matches no command", async () => {
     const { stdin, lastFrame } = await openPalette();
     stdin.write("zzqqzz\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Nothing found."));
-    expect(lastFrame() ?? "").toContain("  zzqqzz▍");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain('Nothing found for "zzqqzz".'));
+    expect(lastFrame() ?? "").toContain("Search: zzqqzz▏");
   });
 });

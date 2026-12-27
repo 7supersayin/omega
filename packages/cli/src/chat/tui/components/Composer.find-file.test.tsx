@@ -8,7 +8,7 @@ import { Composer } from "./Composer.js";
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function chat(findPaths: (query: string) => Promise<FoundPaths>) {
+function chat(findPaths: (query: string) => Promise<FoundPaths>, columns?: number) {
   const sent: string[] = [];
   function Harness() {
     const [value, setValue] = useState("");
@@ -24,6 +24,7 @@ function chat(findPaths: (query: string) => Promise<FoundPaths>) {
         listPathEntries={async (dir) => (dir === "." ? [{ name: "src", kind: "directory" }] : [])}
         findPaths={findPaths}
         placeholder="type here"
+        {...(columns === undefined ? {} : { columns })}
       />
     );
   }
@@ -106,21 +107,53 @@ describe("@ and the letters of a file", () => {
     await vi.waitFor(() => expect(sent).toEqual(["ask @maria"]));
   });
 
-  it("says below the line when there is no such file, or when not everything was searched", async () => {
-    const { stdin, frame } = chat(async (query) => ({
-      entries: [],
-      complete: true,
-      all: query !== "far",
+  it("says below the line why nothing is there, in a small window with fewer words", async () => {
+    for (const columns of [100, 60]) {
+      const { stdin, frame } = chat(
+        async (query) => ({
+          ...all(),
+          nothing: [`Nothing found for “${query}”. ${"x".repeat(40)}.`, "Nothing found."],
+        }),
+        columns,
+      );
+      stdin.write("ask @maria");
+      await vi.waitFor(() => expect(frame()).toContain("Nothing found"));
+      expect(frame().includes("Nothing found for “maria”. xx")).toBe(columns === 100);
+      expect(frame().includes("Nothing found.")).toBe(columns === 60);
+      stdin.write(" now");
+      await vi.waitFor(() => expect(frame()).not.toContain("Nothing found"));
+    }
+  });
+
+  it("the reason stays beside its row while the answer for the next letter is on its way", async () => {
+    const { stdin, frame } = chat((query) =>
+      query === "sal"
+        ? Promise.resolve({
+            ...all(),
+            entries: [{ ...file("dist/sales.js"), isLast: true, why: "left out by git" }],
+          })
+        : new Promise(() => undefined),
+    );
+    stdin.write("@sal");
+    await vi.waitFor(() => expect(frame()).toContain("Left out by git"));
+    stdin.write("e");
+    await vi.waitFor(() => expect(frame()).toContain("@sale"));
+    expect(frame()).toMatch(/@dist\/sales\.js +Left out by git/u);
+  });
+
+  it("says why a file stands there, and when more fit than are listed", async () => {
+    const { stdin, frame } = chat(async () => ({
+      ...all(),
+      isCut: true,
+      entries: [
+        { ...file("out/sales.png"), changedAt: 1, why: "picture, made 3 min ago" },
+        file("docs/sales.md"),
+        { ...file("dist/sales.js"), isLast: true, why: "left out by git" },
+      ],
     }));
-    stdin.write("ask @maria");
-    await vi.waitFor(() =>
-      expect(frame()).toContain("no file to attach for @maria · it is sent as you typed it"),
-    );
-    stdin.write(" now");
-    await vi.waitFor(() => expect(frame()).not.toContain("no file to attach"));
-    stdin.write(" @far");
-    await vi.waitFor(() =>
-      expect(frame()).toContain("nothing found for @far, but not every folder was searched"),
-    );
+    stdin.write("@sales");
+    await vi.waitFor(() => expect(frame()).toContain("Picture, made 3 min ago"));
+    expect(frame()).toMatch(/@dist\/sales\.js +Left out by git/u);
+    expect(frame()).toContain("more than 3 fit");
   });
 });

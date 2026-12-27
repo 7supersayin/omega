@@ -48,37 +48,54 @@ export function idUnderOwnName(
   return listedModelId(providerId, rest) === undefined ? `${providerId}/${rest}` : undefined;
 }
 
+/**
+ * The id that a typed `<providerId>/<rest>` or `<providerId>:<rest>` asks that provider for: `rest`. Only the provider's own
+ * name in front goes, so `groq/openai/gpt-oss-120b` is Groq's `openai/gpt-oss-120b`. The name stays where it is a part of the
+ * id: one {@link wholeModelId} knows, and one no list has at a provider that lists others under its own name
+ * (`nvidia/<a new model>`). Typed twice, the second one is a part of the id.
+ */
+export function modelIdAfterProvider(
+  providerId: string,
+  rest: string,
+  registry?: KnownModelIds,
+): string {
+  const own = `${providerId.toLowerCase()}/`;
+  if (rest.toLowerCase().startsWith(own)) {
+    const again = rest.slice(own.length);
+    if (providerId === "openrouter" && again.includes("/")) return again;
+    return listedModelId(providerId, rest, registry) ?? rest;
+  }
+  const whole = wholeModelId(providerId, rest, registry);
+  if (whole !== undefined) return whole;
+  const newId =
+    !rest.includes("/") &&
+    listedModelId(providerId, rest, registry) === undefined &&
+    idLists(providerId, registry).some((ids) => ids.some((id) => id.toLowerCase().startsWith(own)));
+  return newId ? `${providerId}/${rest}` : rest;
+}
+
 /** `ref` with the id to send. A ref that names an endpoint (`openrouter/api/<model>`) already holds it. */
 export function withWholeModelId(ref: ModelRef, registry: KnownModelIds): ModelRef {
-  const whole =
-    ref.endpointId === undefined ? wholeModelId(ref.providerId, ref.modelId, registry) : undefined;
-  return whole === undefined ? ref : { ...ref, modelId: whole };
+  if (ref.endpointId !== undefined) return ref;
+  const modelId = modelIdAfterProvider(ref.providerId, ref.modelId, registry);
+  return modelId === ref.modelId ? ref : { ...ref, modelId };
 }
 
 /**
  * The model id a name typed for `backend` means, where the backend is already chosen (`--backend`, line mode's `/model`)
  * and the name repeats it: `openrouter:openrouter/free`, `openrouter/openrouter/free` and `openrouter/free` are all
- * `openrouter/free`. `undefined` when the name does not repeat the backend, or what follows is not known to be an id of
- * that provider: the name is then sent as typed.
+ * `openrouter/free`, and `poe/claude-sonnet-5.5` is Poe's `claude-sonnet-5.5` ({@link modelIdAfterProvider}). `undefined`
+ * when the name does not repeat the backend: the name is then sent as typed.
  */
 export function modelIdTypedForBackend(
   backend: string | undefined,
   typed: string,
 ): string | undefined {
   const vendor = vendorForBackend(backend);
-  const parts = /^([A-Za-z0-9._-]+)([:/])(\S.*)$/u.exec(typed.trim());
-  if (vendor === undefined || parts === null || vendorForBackend(parts[1]) !== vendor)
-    return undefined;
-  const rest = parts[3]!;
-  if (parts[2] === ":") {
-    const inner = modelIdTypedForBackend(vendor, rest);
-    return inner ?? (vendor === "openrouter" && rest.includes("/") ? rest : undefined);
-  }
-  const whole = wholeModelId(vendor, rest);
-  if (whole !== undefined) return whole;
-  if (vendor === "openrouter") return rest;
-  // `nvidia/nvidia/<model>`: only an id the provider lists under its own name, so nothing else changes.
-  return rest.toLowerCase().startsWith(`${vendor}/`) ? listedModelId(vendor, rest) : undefined;
+  const parts = /^([A-Za-z0-9._-]+)[:/](\S.*)$/u.exec(typed.trim());
+  return vendor === undefined || parts === null || vendorForBackend(parts[1]) !== vendor
+    ? undefined
+    : modelIdAfterProvider(vendor, parts[2]!);
 }
 
 /** The id as the provider's lists spell it: the registry, the bundled list, or the refreshed one. */
@@ -88,13 +105,18 @@ export function listedModelId(
   registry?: KnownModelIds,
 ): string | undefined {
   const wanted = id.toLowerCase();
-  for (const ids of [
-    registry?.listModelIds(providerId, { includeDeprecated: true }) ?? [],
-    bundledCatalogForVendor(providerId)?.models ?? [],
-    catalogModelIdsForVendor(providerId),
-  ]) {
+  for (const ids of idLists(providerId, registry)) {
     const found = ids.find((candidate) => candidate.toLowerCase() === wanted);
     if (found !== undefined) return found;
   }
   return undefined;
 }
+
+const idLists = (
+  providerId: string,
+  registry: KnownModelIds | undefined,
+): readonly (readonly string[])[] => [
+  registry?.listModelIds(providerId, { includeDeprecated: true }) ?? [],
+  bundledCatalogForVendor(providerId)?.models ?? [],
+  catalogModelIdsForVendor(providerId),
+];

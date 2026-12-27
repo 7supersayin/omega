@@ -382,7 +382,8 @@ function createOpenApiTool(
     .filter((value): value is string => Boolean(value))
     .join("\n\n");
   const operationPolicy = context.classifyOperation?.(info);
-  const risk = operationPolicy?.risk ?? riskForOperation(operation, method);
+  const policyRisk = operationPolicy?.risk;
+  const risk = policyRisk ?? riskForOperation(operation, method);
   const annotations: ToolAnnotations = {
     title: stringValue(operation.summary) ?? name,
     readOnly: method === "get" || method === "head" || method === "options",
@@ -392,7 +393,7 @@ function createOpenApiTool(
     risk,
     dataClasses: operationPolicy?.dataClasses ? [...operationPolicy.dataClasses] : ["external-api"],
     auth: authRequirements(context, operation),
-    approval: operationPolicy?.approval ?? approvalForRisk(risk, info.method, apiPath),
+    approval: operationPolicy?.approval ?? approvalForRisk(risk, info.method, apiPath, riskWordsNote(policyRisk ?? statedRisk(operation), undefined)),
     provenance: {
       kind: "openapi",
       source: context.title,
@@ -422,8 +423,8 @@ function createOpenApiTool(
 
   return defineTool({
     name,
-    description,
-	inputSchema: inputSchema(parameters, requestBody),
+    description: redactSecretValuesInText(description),
+	inputSchema: withoutSecretsOfServer(inputSchema(parameters, requestBody)),
 	annotations,
 	async execute(input, executionContext) {
 		const request = buildRequest(context, apiPath, method, operation, parameters, requestBody, input, executionContext);
@@ -2063,16 +2064,16 @@ function normalizePaginationPolicy(policy: OpenApiPaginationPolicy | undefined):
 }
 
 function riskForOperation(operation: JsonObject, method: HttpMethod): ToolRiskLevel {
-  return maxRisk(riskForMethod(method), riskValue(operation["x-omega-risk"]) ?? riskValue(operation["x-risk"]));
+  return maxRisk(riskForMethod(method), riskValue(statedRisk(operation)));
 }
 
-function approvalForRisk(risk: ToolRiskLevel, method: string, apiPath: string): NonNullable<ToolAnnotations["approval"]> {
+function approvalForRisk(risk: ToolRiskLevel, method: string, apiPath: string, note: string): NonNullable<ToolAnnotations["approval"]> {
   const read = method === "GET" || method === "HEAD" || method === "OPTIONS";
   return {
     // A write asks on every call: at the runtime's default threshold (`high`) an `on-risk` policy
     // let POST, PUT and PATCH (`medium`) run unasked.
     mode: !read ? "always" : risk === "low" ? "never" : "on-risk",
-    reason: `Imported ${method} ${apiPath} from OpenAPI.`
+    reason: `Imported ${method} ${apiPath} from OpenAPI.${note}`
   };
 }
 
@@ -2116,8 +2117,11 @@ function stringValue(value: JsonValue | undefined): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+/** The risk as the document writes it. */
+const statedRisk = (operation: JsonObject): JsonValue | undefined => operation["x-omega-risk"] || operation["x-risk"];
+
 function riskValue(value: JsonValue | undefined): ToolRiskLevel | undefined {
-  return value === "low" || value === "medium" || value === "high" || value === "critical" ? value : undefined;
+  return value ? toolRiskLevel(value) ?? "critical" : undefined; // a word that is no level counts as the riskiest one
 }
 
 function maxRisk(left: ToolRiskLevel, right: ToolRiskLevel | undefined): ToolRiskLevel {
@@ -2127,18 +2131,7 @@ function maxRisk(left: ToolRiskLevel, right: ToolRiskLevel | undefined): ToolRis
   return riskRank(right) > riskRank(left) ? right : left;
 }
 
-function riskRank(risk: ToolRiskLevel): number {
-  switch (risk) {
-    case "low":
-      return 1;
-    case "medium":
-      return 2;
-    case "high":
-      return 3;
-    case "critical":
-      return 4;
-  }
-}
+import { riskRank, riskWordsNote, toolRiskLevel } from "./tool-risk-level.js"; // imported here (hoisted): the lines above keep their numbers
 
 function positiveInteger(value: number | undefined): number | undefined {
   return value !== undefined && Number.isInteger(value) && value > 0 ? value : undefined;
@@ -2225,3 +2218,5 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 import { staysPublic } from "./public-url-guard.js";
+import { withoutSecretsOfServer } from "./runtime-tool-result-screen.js";
+import { redactSecretValuesInText } from "./secret-redaction.js";

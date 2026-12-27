@@ -1,8 +1,10 @@
+import { createContext } from "react";
 import { DEFAULT_SKIN_MARK, DEFAULT_SKIN_WORDMARK, resolveSkin } from "./skin.js";
 import { launchMotionOverride, type MotionLevel } from "./motion.js";
 import type { StarLook, StarSize } from "./start-star.js";
 import { detectColorCapability, measuredGround } from "./theme.js";
 import type { ColourDepth } from "./readable-palette.js";
+import { isLowWindow } from "./page.js";
 import { cellWidth } from "../cell-width.js";
 
 /**
@@ -106,7 +108,9 @@ export function startMoves(
 
 const STAR_ROWS: Readonly<Record<StarSize, number>> = { large: 21, small: 13 };
 /** Rows that the start needs below the star: the hint of a first start, the line, the box, and what may be done. */
-const ROWS_BELOW = 8;
+const rowsBelow = (rows: number): number => (isLowWindow(rows) ? 8 : 10); // the box has two empty rows more in a high window
+/** Rows that a menu over the message box needs: only with so much room below it the star stays there until the first message. */
+export const ROWS_OF_A_MENU = 12;
 /** Columns between the star and the words. */
 export const STAR_GAP = 3;
 
@@ -115,10 +119,44 @@ export const STAR_GAP = 3;
  * row out of it with every picture.
  */
 export const hasRoomBelow = (size: StarSize, rows: number, more: number): boolean =>
-  rows > STAR_ROWS[size] + ROWS_BELOW + more;
+  rows > STAR_ROWS[size] + rowsBelow(rows) + more;
 
-/** The large star only where something new stands beside it; under 60 columns or 21 rows, where the chat takes a row less, there is none. */
-export function starSize(show: StartShow, columns: number, rows: number): StarSize | undefined {
+/** A window with room for the whole start: the large star, the facts and the last chats beside it, and a question below them. */
+export const hasStartPage = (columns: number, rows: number): boolean =>
+  columns >= 150 && rows >= 40;
+
+/**
+ * So many rows stay empty above the start in the full-screen chat. It comes from the window alone, so the first screen, the question about
+ * the folder, the list of models and the chat all have the start in the same place.
+ */
+export function rowsAboveStart(size: StarSize | undefined, columns: number, rows: number): number {
+  if (size !== undefined && hasStartPage(columns, rows)) return Math.min(11, rows - 39); // a question of 18 rows has room below the star
+  return isLowWindow(rows) ? 0 : 1; // as every chat
+}
+
+/** Rows for the start in the full-screen chat, down to what stands over the message box. */
+export const rowsOfStart = (size: StarSize | undefined, columns: number, rows: number): number =>
+  rows - rowsAboveStart(size, columns, rows) - rowsBelow(rows);
+
+/** So many rows the list of commands gives away, so that the whole star stays above it. */
+export const RowsForStar = createContext(0);
+export const rowsForStar = (rows: number): number => Math.min(2, Math.max(0, 52 - rows));
+
+/** Whether a question or a list has room below the star, so that both stay. */
+export const cardFitsBelow = (size: StarSize, columns: number, rows: number): boolean =>
+  rows - rowsAboveStart(size, columns, rows) - STAR_ROWS[size] >= 18;
+
+/**
+ * The large star only where something new stands beside it, or where the window has room for the whole start; under 60 columns or 21 rows,
+ * where the chat takes a row less, there is none.
+ */
+export function starSize(
+  show: StartShow,
+  columns: number,
+  rows: number,
+  isOwnScreen = false,
+): StarSize | undefined {
+  if (isOwnScreen && hasStartPage(columns, rows)) return "large";
   if (show === "arrives" && columns >= 100 && hasRoomBelow("large", rows, 0)) return "large";
-  return columns >= 60 && rows >= STAR_ROWS.small + ROWS_BELOW ? "small" : undefined;
+  return columns >= 60 && rows >= STAR_ROWS.small + rowsBelow(rows) ? "small" : undefined;
 }

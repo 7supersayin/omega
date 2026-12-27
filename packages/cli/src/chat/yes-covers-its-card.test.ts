@@ -207,3 +207,27 @@ it("keeps the yes to a script file for this chat only: nobody sees when the file
   const { card, keepRules } = ask("./run.sh");
   expect([card.again, keepRules]).toEqual([expect.any(String), undefined]);
 });
+
+describe("a yes that also holds after the file has changed", () => {
+  it.each([
+    ["./run.sh", 'don\'t ask again for "./run.sh", also after it changes, '],
+    ["node src/a.js", 'don\'t ask again for "node src/a.js", also after it changes, '],
+  ])("says so where it is given: %s", (line, words) => {
+    const { card } = ask(line);
+    expect(card.alsoAfter).toBe("also after it changes");
+    expect(card.again?.startsWith(words)).toBe(true);
+    expect(card.note).toContain("also after the file has changed");
+  });
+
+  it("says it once for two files", () => {
+    expect(ask("node src/a.js && ./run.sh").card.alsoAfter).toBe("also after a file changes");
+  });
+
+  it("says nothing of it where the script is looked at each time", () => {
+    put("package.json", packageWith({ test: "vitest run" }));
+    const { card } = ask("npm test");
+    expect(card.brief).toBe('"npm test"');
+    expect(card.alsoAfter).toBeUndefined();
+    expect(card.again).not.toContain("changes");
+  });
+});

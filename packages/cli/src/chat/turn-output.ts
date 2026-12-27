@@ -1,5 +1,5 @@
 import type { ClthFusionTelemetry, JsonObject, MemoryRecord, RunOutput } from "@omega/core";
-import type { ChatCompletionFileCheck } from "./completion-contract-surface.js";
+import type { ChatCompletionFileCheck } from "./completion-contract-surface.js"; import type { mergeNotCompleteRecord } from "./background-merge-receipt.js";
 import { outputTruncationNotice } from "../output-truncation.js";
 import { fileFinder, type FindFile } from "./tui/answer-files.js";
 import { renderAssistant, renderCostCard, renderWeaveCard } from "../chat-render.js";
@@ -175,7 +175,7 @@ export interface RenderSuccessfulTurnOutputInput {
   readonly fusion?: ClthFusionTelemetry;
   /** Set when remote TrajectDB turn span ingest failed after retries. */
   readonly trajectDbWarning?: string;
-  readonly memoryWarning?: string;
+  readonly memoryWarning?: string; /** A `/merge-task` of this turn that left files of the task out. */ readonly mergeNotComplete?: ReturnType<typeof mergeNotCompleteRecord>;
   readonly sessionWarning?: string;
 }
 
@@ -266,6 +266,14 @@ export function renderFailedTurnOutput(input: RenderFailedTurnOutputInput): void
   ].join("\n")); if (script) writeTurnFailureBesideOutput(input.io, input, refusedModel);
 }
 
+/** For the chat without the full screen, which has no box to put anything into: what happened, what is safe, and what to write. */
+export function plainTroubleText(sentence: string, hasSteps: boolean, columns: number): string {
+  const next = hasSteps
+    ? 'What was done so far is kept. Write "go on" to go on from there.'
+    : "Your message is kept: /retry sends it again.";
+  return ["", ...wrapReceiptLine(`  ${sentence} ${next}`, columns), "", ""].join("\n");
+}
+
 function boundedFailureDetail(message: string): string {
   const detail = truncateText(oneLine(message), 180);
   return detail.length > 0 ? detail : "provider returned an empty error";
@@ -340,7 +348,7 @@ export function renderSuccessfulTurnOutput(input: RenderSuccessfulTurnOutputInpu
       input: input.line,
       ...(input.initiator !== undefined ? { initiator: input.initiator } : {}),
       events: input.events,
-      content: input.content,
+      content: input.content, ...(input.run.noProgress !== undefined ? { noProgress: input.run.noProgress } : {}),
       ...(input.completionFileCheck !== undefined ? { completionFileCheck: input.completionFileCheck } : {}),
       ...(input.run.outputTruncation !== undefined ? { outputTruncation: input.run.outputTruncation } : {}),
       ...(input.run.verifyGate !== undefined ? { verifyGate: input.run.verifyGate } : {}),
@@ -363,7 +371,7 @@ export function renderSuccessfulTurnOutput(input: RenderSuccessfulTurnOutputInpu
       ...(memoriesMasked !== undefined && memoriesMasked.length > 0 ? { memoriesMasked } : {}),
       ...(input.fusion !== undefined ? { fusion: input.fusion } : {}),
       ...(input.trajectDbWarning !== undefined ? { trajectDbWarning: input.trajectDbWarning } : {}),
-      ...(effectiveMemoryWarning !== undefined ? { memoryWarning: effectiveMemoryWarning } : {}),
+      ...(effectiveMemoryWarning !== undefined ? { memoryWarning: effectiveMemoryWarning } : {}), ...(input.mergeNotComplete !== undefined ? { mergeNotComplete: input.mergeNotComplete } : {}),
       ...(effectiveSessionWarning !== undefined ? { sessionWarning: effectiveSessionWarning } : {})
     };
     writeOut(input.io, `${JSON.stringify(record)}\n`);
@@ -378,7 +386,7 @@ export function renderSuccessfulTurnOutput(input: RenderSuccessfulTurnOutputInpu
   const truncationNotice = outputTruncationNotice(input.run);
   if (truncationNotice) writeOut(input.io, `\n${truncationNotice}\n`);
   if (afterEdit !== undefined && input.io.oneShot === true) writeBesideAnswer(input.io, `  ${sanitizeExternalTerminalText(formatCommandsAfterEdit(afterEdit))}\n`);
-  if (stoppedInACircle(input.run.id)) writeBesideAnswer(input.io, `  ${STOPPED_IN_A_CIRCLE}${input.io.oneShot === true ? "" : ` ${GO_ON}`}\n`);
+  const circle = notFinished(input.run); if (circle !== undefined) writeBesideAnswer(input.io, `  ${circle}${input.io.oneShot === true ? "" : ` ${GO_ON}`}\n`);
   if (failedTest !== undefined) writeBesideAnswer(input.io, `  ${failedTestLine(failedTest)}\n`);
   if (input.run.stopReason === "turn_limit") writeBesideAnswer(input.io, "  stopped: the turn used every round --max-turns allows; raise --max-turns to give it more\n");
   if (input.refused !== undefined && input.refused.length > 0) writeOut(input.io, reducedRunRefusalLine(input.refused));
@@ -571,7 +579,7 @@ function renderCost(input: RenderSuccessfulTurnOutputInput): void {
   }
   const cardColor = input.io.color ?? (input.isTty && process.env.NO_COLOR === undefined);
   // A person asks for the numbers with /cost; a script gets them after every answer.
-  if (!scriptWithoutUsage(input, usage) && !speaksToPerson(input.io, input.verbose)) writeOut(
+  if (!scriptWithoutUsage(input, usage) && !speaksToPerson(input.io, input.verbose) && input.io.answerOnly !== true) writeOut(
     input.io,
     `  ${renderCostCard(usage, {
       color: cardColor,
@@ -597,23 +605,15 @@ function scriptWithoutUsage(input: RenderSuccessfulTurnOutputInput, usage: { rea
   return script && input.run.usage === undefined && !usage.inputTokens && !usage.outputTokens;
 }
 
-/** 1.9.0 saved in a memory file that is held or only read now, so it never printed these. */
-const NOT_SAVED_NEW = /: the memory file is (?:held|only read)$/u;
-
-/** The "not saved" line of a turn. In a script, stdout keeps what 1.9.0 printed there, and what is new goes to stderr. */
+/** The "not saved" line of a turn: a warning, so a script finds it on stderr. */
 function writeNotSaved(io: ChatCommandIo, warning: string | undefined): void {
-  if (warning === undefined) return;
-  if (io.oneShot !== true && isInteractiveChatIo(io)) return writeOut(io, `  ${warning}\n`);
-  const parts = warning.split("; ");
-  const before = parts.filter((part) => !NOT_SAVED_NEW.test(part));
-  const added = parts.filter((part) => NOT_SAVED_NEW.test(part));
-  if (before.length > 0) writeOut(io, `  ${before.join("; ")}\n`);
-  if (added.length > 0) writeBesideAnswer(io, `  ${added.join("; ")}\n`);
+  if (warning !== undefined) writeBesideAnswer(io, `  ${warning}\n`);
 }
 
 /** Why memory writes failed, the reason a person can act on first. */
 const WRITE_REASONS = [
   "its folder is not writable",
+  "the memory file is held until you trust the folder",
   "the memory file is held",
   "the memory file is only read",
   "the project is busy",
@@ -634,7 +634,9 @@ function memoryWriteReason(error: string): WriteReason {
   if (system !== undefined)
     return /^(?:EBUSY|EAGAIN|ELOCKED)$/u.test(system) ? "the project is busy" : "write failed";
   if (/memory file is held|nothing is saved in it|nothing in it was changed/u.test(error))
-    return "the memory file is held";
+    return /until the folder is trusted|trust the folder/u.test(error)
+      ? "the memory file is held until you trust the folder"
+      : "the memory file is held";
   if (error.includes("memory file is read-only")) return "the memory file is only read";
   return /lock|lease|busy/i.test(error) ? "the project is busy" : "write failed";
 }
@@ -646,6 +648,6 @@ import { waitInWords } from "./asked-wait.js";
 import { accountFailureLines } from "./auth-error-hint.js";
 import { copilotRefusalIn190 } from "../connect/copilot-token-exchange.js";
 import { failedTestLine } from "./interactive-verification.js";
-import { GO_ON, STOPPED_IN_A_CIRCLE, stoppedInACircle } from "./last-answer.js";
+import { GO_ON, notFinished } from "./last-answer.js";
 import { isSameAnswer, refusedAnswerLine, type RefusedAnswer } from "./refused-answer.js";
 import { failedTestOfTurn } from "./tui/turn-progress-guard.js";

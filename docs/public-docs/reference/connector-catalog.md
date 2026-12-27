@@ -29,7 +29,7 @@ The catalog lists a server only when its publisher is one of these:
 - **MCP reference:** a maintained server of the MCP project (`github.com/modelcontextprotocol/servers`), such as `fetch` and `filesystem`.
 - **Future AGI.**
 
-It does not list community packages or reference servers that upstream archived. Earlier recipes that started such a server were withdrawn; the last table below lists them with the reason. To use such a server, review it yourself and add it as your own entry with `omega mcp add` ([Add a server the catalog does not list](#add-a-server-the-catalog-does-not-list)). The first-run wizard has stopped offering the withdrawn recipes, and `addConnector` with a withdrawn id adds nothing and returns why, with that command (`withdrawnConnectorNote`, `packages/cli/src/chat/connectors.ts:281-290`).
+It does not list community packages or reference servers that upstream archived. Earlier recipes that started such a server were withdrawn; the last table below lists them with the reason. To use such a server, review it yourself and add it as your own entry with `omega mcp add` ([Add a server the catalog does not list](#add-a-server-the-catalog-does-not-list)). The first-run wizard has stopped offering the withdrawn recipes, and `addConnector` with a withdrawn id adds nothing and returns why, with that command (`withdrawnConnectorNote`, `packages/cli/src/chat/connectors.ts:286-295`).
 
 A recipe is also withdrawn when the CLI has no way to sign in to its server. The CLI signs in to a remote server in one of two ways: an OAuth sign-in with a client you register with the vendor, or one bearer token it reads from your environment. The shared catalog can record several ways into one server. A recipe reads them all and uses the first the CLI can complete, preferring the kind it was written for.
 
@@ -49,7 +49,7 @@ The header of `packages/core/src/mcp-registry-catalog.generated.ts` lists every 
 
 ## Add a connector
 
-- **In the full-screen terminal:** the first-run wizard (`/getstarted`) has a connectors step. Space adds the highlighted connector (`packages/cli/src/chat/tui/components/OnboardingWizard.tsx:217-229`, `packages/cli/src/chat/tui/App.tsx:6273-6276`).
+- **In the full-screen terminal:** the first-run wizard (`/getstarted`) has a connectors step. Space adds the highlighted connector (`packages/cli/src/chat/tui/components/OnboardingWizard.tsx:217-229`, `packages/cli/src/chat/tui/App.tsx:6859-6862`).
 - **From a shell:** `omega mcp add` with the connector's id and its command writes the same entry to the same user-scope config file. Both end in the same writer (`addConnector`, `packages/cli/src/chat/connectors.ts:192-203`, calls `addMcpServer`, `packages/cli/src/mcp-command.ts:832-835`; `omega mcp add`, `packages/cli/src/mcp-command.ts:199-277`). For Web Fetch:
 
 <!-- verified-by: packages/cli/src/chat/connectors.test.ts -->

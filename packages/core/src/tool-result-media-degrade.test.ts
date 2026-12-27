@@ -17,6 +17,7 @@ import {
   type ModelStreamEvent
 } from "./index.js";
 import { ModelProviderHttpError } from "./model-provider-http-error.js";
+import { refusesToolResultMedia } from "./model-provider-media.js";
 import type { ModelLimits } from "./model-registry/capabilities.js";
 import { withOneKeyGatewayEvidence, type OneKeyGatewayEvidence } from "./one-key-gateway-evidence.js";
 import { ModelStreamInterruptedError } from "./model-stream-integrity.js";
@@ -113,7 +114,7 @@ function degraded(): Array<Record<string, unknown>> {
 }
 
 describe("a provider that refuses media inside a tool_result", () => {
-  it.each([400, 402, 413, 415])("(a) a typed %i: the turn is sent once more without the image and the run completes", async (status) => {
+  it.each([400, 402, 413, 415, 422])("(a) a typed %i: the turn is sent once more without the image and the run completes", async (status) => {
     const provider = new RefusingProvider(
       (accepted) => accepted === 0 ? readPixel() : finished(),
       (request) => carriesToolImage(request) ? status : undefined
@@ -129,6 +130,58 @@ describe("a provider that refuses media inside a tool_result", () => {
     // The retry keeps the conversation shape: same tool-result id, nothing dropped.
     expect(toolMessages(provider.requests[2]!).map((message) => message.toolCallId)).toEqual(toolMessages(provider.requests[1]!).map((message) => message.toolCallId));
     expect(degraded()).toEqual([expect.objectContaining({ status, replaced: 1 })]);
+  });
+
+  it.each([
+    [404, "No endpoints found that support image input"],
+    [500, "image input is not supported - hint: if this is unexpected, you may need to provide the mmproj"],
+    [500, "this model is missing data required for image input"],
+    [501, "this is not a multimodal model"]
+  ])("(a) a %i that says it takes no images: the same", async (status, message) => {
+    const provider = new RefusingProvider(
+      (accepted) => accepted === 0 ? readPixel() : finished(),
+      (request) => carriesToolImage(request) ? { status, message } : undefined
+    );
+    const output = await runtimeFor(provider, { modelRetry: false }).run(agent, { input: "Read pixel.png." });
+    expect(output.content).toBe("Finished.");
+    expect(carriesToolImage(provider.requests.at(-1)!)).toBe(false);
+    expect(degraded()).toEqual([expect.objectContaining({ status, replaced: 1 })]);
+  });
+
+  it.each([
+    [404, "The model llama-3.2-90b-vision-instruct does not exist"],
+    // Names of models, a page of a proxy, and words about another image: the picture is not at fault.
+    [404, "The model `gemini-3-flash-image` does not exist or your plan does not support it"],
+    [404, "gpt-image-1 is not found"],
+    [500, "The server had an error"],
+    [500, "failed to pull image ghcr.io/acme/server:latest"],
+    [500, "Internal error on input: make the image smaller"],
+    // These pass, and the picture would be gone for good. "Support" is a desk here, or a word of the question.
+    [500, "An error occurred while processing your image. Please retry, or contact support if it persists."],
+    [500, "Internal error while decoding the image. Write to support@example.com"],
+    [500, "Internal error on input: does this image support dark mode?"],
+    [502, "<!DOCTYPE html><html><style>.a{background-image:url(/cdn-cgi/images/b.png)}</style>This image is not supported</html>"],
+    [500, "<html><body>image input is not supported</body></html>"],
+    [503, "gemini-3-pro-image is overloaded"],
+    // The server behind it was still at work: that one may be paid already.
+    [524, "A timeout occurred, image input is not supported"],
+    [429, "Too many images, slow down"]
+  ])("(b) a %i about something else is not a media refusal: no degrade, the run fails as before", async (status, message) => {
+    const provider = new RefusingProvider(
+      (accepted) => accepted === 0 ? readPixel() : finished(),
+      (request) => carriesToolImage(request) ? { status, message } : undefined
+    );
+    await expect(runtimeFor(provider, { modelRetry: false }).run(agent, { input: "Read pixel.png." })).rejects.toThrow(new RegExp(String(status)));
+    expect(degraded()).toEqual([]);
+  });
+
+  it("(b) the name of a model says nothing of images, wherever it stands in the error text", () => {
+    const refuses = (model: string, message: string): boolean =>
+      refusesToolResultMedia(500, new Error(`Model provider ${model} failed: 500 {"error":{"message":"${message}"}}`));
+    expect(refuses("gemini-3.1-flash-image", "The server does not support this many requests")).toBe(false);
+    expect(refuses("acme/image", "This tier is not supported")).toBe(false);
+    expect(refuses("gemini-3.1-flash-image", "image input is not supported")).toBe(true);
+    expect(refuses("tiny", "image input is not supported")).toBe(true);
   });
 
   it("(b) a 401 is not a media refusal: no degrade, the run fails as before", async () => {

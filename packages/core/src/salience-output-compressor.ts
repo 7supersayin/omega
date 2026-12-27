@@ -101,13 +101,26 @@ export function collapseTerminalProgressAndRepeats(
   text: string,
   options: SalienceCompressionOptions = {}
 ): CollapsedStreamResult {
+  return runAtOnce(collapsingTerminalProgressAndRepeats(text, options));
+}
+
+/** {@link collapseTerminalProgressAndRepeats} for `runInSteps`. */
+export function* collapsingTerminalProgressAndRepeats(
+  text: string,
+  options: SalienceCompressionOptions = {}
+): Steps<CollapsedStreamResult> {
   if (!text.includes("\n")) return { text, progressFramesCollapsed: 0, repetitiveLinesCollapsed: 0 };
   const minRepeatRun = Math.max(3, Math.floor(options.minRepeatRun ?? 5));
   const lines = text.replace(/\r\n/gu, "\n").split("\n");
   const out: string[] = [];
   let progressFramesCollapsed = 0;
   let repetitiveLinesCollapsed = 0;
+  let next = 0;
   for (let i = 0; i < lines.length; ) {
+    if (i >= next) {
+      yield;
+      next = i + SHORT_LINES_A_STEP;
+    }
     const line = lines[i]!;
     let j = i + 1;
     while (j < lines.length && line.length > 0 && lines[j] === line) j += 1;
@@ -163,6 +176,8 @@ export function extractSalientDiagnosticHunks(
   return runAtOnce(extractingSalientHunks(fullText, omittedStart, omittedEnd, options));
 }
 
+/** After how many lines of a text that is only compared line by line it may pause. */
+const SHORT_LINES_A_STEP = 50_000;
 /** After how many lines the search may pause. */
 const LINES_A_STEP = 2_000;
 

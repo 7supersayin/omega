@@ -273,7 +273,7 @@ describe("the full-screen chat's trust card", () => {
       ["sleep", 0.5],
     ] as const;
     const tiny = await run([["resize", 40, 4], ...keys]);
-    expect(tiny.screen.join("\n")).toContain("Window too small to trust");
+    expect(tiny.screen.join("\n")).toContain("Too small: enlarge it");
     expect(tiny.screen.join("\n")).toContain("\u276f Not now");
     const holds = await run([["resize", 40, 12], ...keys]);
     expect(holds.screen.join("\n")).toContain("\u276f Yes");

@@ -27,7 +27,11 @@ describe.skipIf(!landlock.ok)("a confined command that cannot start", () => {
     await put("no-first-line", "echo ran\n", 0o755);
     await put("lost-program", "#!/no/such/program\necho ran\n", 0o755);
     await put("works", '#!/bin/sh\necho "$1" >&2\nexit 7\n', 0o755);
+    await put("not-for-me", "#!/bin/sh\necho ran\n", 0o610);
     await mkdir(path.join(root, "folder"));
+    await mkdir(path.join(root, "closed"));
+    await put("closed/tool", "#!/bin/sh\necho ran\n", 0o755);
+    await chmod(path.join(root, "closed"), 0o000);
     await mkdir(path.join(root, "bin"));
     await put("bin/broken-tool", "#!/no/such/program\necho ran\n", 0o755);
     sandbox = new LocalSandbox({
@@ -39,12 +43,15 @@ describe.skipIf(!landlock.ok)("a confined command that cannot start", () => {
   });
   afterAll(async () => {
     await sandbox.dispose();
+    await chmod(path.join(root, "closed"), 0o700);
     await rm(root, { recursive: true, force: true });
   });
 
   it.each([
     ["source", ["env.sh"], 127, '"source" is a command of the shell itself, not a program.'],
     ["cd", ["folder"], 127, '"cd" is a command of the shell itself, not a program.'],
+    ["if", ["true"], 127, '"if" is a command of the shell itself, not a program.'],
+    ["[[", ["a", "]]"], 127, '"[[" is a command of the shell itself, not a program.'],
     ["no-such-tool", ["--x"], 127, 'there is no program named "no-such-tool" on the PATH.'],
     ["npm run", ["build"], 127, 'there is no program named "npm run" on the PATH.'],
     ["./no-such-file.sh", [], 127, 'no file "./no-such-file.sh" can be found.'],
@@ -67,6 +74,19 @@ describe.skipIf(!landlock.ok)("a confined command that cannot start", () => {
     expect(withUnixSocketsBlockedNote(result).stderr).toBe(result.stderr);
   });
 
+  // Root may open and start everything.
+  it.skipIf(process.getuid?.() === 0).each([
+    ["./closed/tool", 'this user may not open "./closed/tool" or a folder on the way to it.'],
+    ["./not-for-me", '"./not-for-me" is a program, but this user may not start it there:'],
+  ])("%s: the reason is the rights of this user", async (command, said) => {
+    const result = await sandbox.run({ command, args: [] });
+    expect(result.stderr.startsWith(`omega: nothing ran, because ${said}`), result.stderr).toBe(
+      true,
+    );
+    expect([result.exitCode, result.stderr.trimEnd().split("\n").length]).toEqual([126, 1]);
+    expect(withUnixSocketsBlockedNote(result).stderr).toBe(result.stderr);
+  });
+
   it("leaves a command that starts alone: its words, its arguments and its exit code", async () => {
     const result = await sandbox.run({ command: "./works", args: ["omega: said by the program"] });
     expect(result).toMatchObject({
@@ -85,6 +105,6 @@ describe.skipIf(!landlock.ok)("a confined command that cannot start", () => {
     const args = built.args.map((arg) => (arg === JSON.stringify([root]) ? "{not json" : arg));
     const result = spawnSync(built.command, args, { encoding: "utf8" });
     expect(result.stderr).toMatch(/^omega-landlock: nothing ran: JSONDecodeError: [^\n]+\n$/u);
-    expect([result.status === 0, result.stdout]).toEqual([false, ""]);
+    expect([result.status, result.stdout]).toEqual([126, ""]);
   });
 });

@@ -10,6 +10,8 @@ export interface SubscribeCardOverlayProps extends WithTheme {
   readonly columns?: number;
   readonly onRefresh?: () => void;
   readonly onClose?: () => void;
+  /** Text is the begin of a message and goes there; the caller closes the page. */
+  readonly onText?: ((text: string, isPaste: boolean) => void) | undefined;
 }
 
 const widthOf = (texts: readonly string[]): number => Math.max(...texts.map((text) => cellWidth(text)));
@@ -17,7 +19,7 @@ const NAMES = widthOf(FUTURE_AGI_PLANS.map(({ name }) => name));
 const PRICES = widthOf(FUTURE_AGI_PLANS.map(({ priceLabel }) => priceLabel));
 
 /** `/subscribe`: the plans with their prices, the one in use, and where it is changed. */
-export function SubscribeCardOverlay({ theme, data, columns, onRefresh, onClose }: SubscribeCardOverlayProps) {
+export function SubscribeCardOverlay({ theme, data, columns, onRefresh, onClose, onText }: SubscribeCardOverlayProps) {
   const active = normalizeFutureAgiPlanId(data.activePlan);
   const { modelMarkupPct, vcpuPerHourUsd, pausedIdleUsd } = CANONICAL_COMPUTE_PRICING;
   return (
@@ -41,6 +43,7 @@ export function SubscribeCardOverlay({ theme, data, columns, onRefresh, onClose 
         return "stays";
       }}
       onBack={() => onClose?.()}
+      onText={onText}
     >
       <Box flexDirection="column" marginTop={1}>
         {FUTURE_AGI_PLANS.map((plan) => {

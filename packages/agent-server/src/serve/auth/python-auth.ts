@@ -340,7 +340,7 @@ async function launchWorker(launch: () => Promise<Launched>, options: { readonly
     // Only a literal true allows (the front reads `allow` by truthiness); a refusal is 403 or 404 with a reason. An allow no handler gave stays the implicit allow (no creator grant, crons.ts).
     if (allow === true) {
       return decision.implicit === true && !Object.hasOwn(decision, "metadata") && !Object.hasOwn(decision, "filter") ? SERVE_IMPLICIT_ALLOW : { allow: true, ...(Object.hasOwn(decision, "metadata") ? { metadata: decision.metadata } : {}),
-        ...(Object.hasOwn(decision, "filter") ? { filter: decision.filter } : {}) } as ServeAuthDecision;
+        ...(Object.hasOwn(decision, "filter") ? { filter: decision.filter } : {}), ...(Object.hasOwn(decision, "actsForUsers") ? { actsForUsers: decision.actsForUsers } : {}) } as ServeAuthDecision;
     }
     if (allow === false && (status === 403 || status === 404) && typeof reason === "string") return { allow: false, status, reason };
     throw unavailable();

@@ -48,43 +48,46 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-it("stands beside the words with the second picture, while the chat's code still loads, and the message box does not move", async () => {
-  writeFileSync(
-    path.join(home, ".omega", "tui-preferences.json"),
-    JSON.stringify({ startedVersion: cliVersion() }),
-  );
-  const env = {
-    HOME: home,
-    OMEGA_HOME: path.join(home, ".omega"),
-    PATH: process.env["PATH"],
-    TERM: "xterm-kitty",
-    COLORTERM: "truecolor",
-    LANG: "en_US.UTF-8",
-    OMEGA_NO_UPDATE_CHECK: "1",
-    OMEGA_TELEMETRY: "0",
-  };
-  void tryRunFastChatTui(["--workspace", home], {
-    env,
-    stdinIsTty: true,
-    markOwnsProcess: () => {},
-    startUpdateNotice: () => {},
-  });
-  await vi.waitFor(() => expect(seen.screen).toBeDefined());
-  const ui = renderToTest(seen.screen as ReactElement);
-  seen.frame = () => ui.lastFrame() ?? "";
-  const rows = (frame: string | undefined): readonly string[] => (frame ?? "").split("\n");
-  const box = (frame: string | undefined): number =>
-    rows(frame)
-      .map((row) => row.includes("What should we do?"))
-      .lastIndexOf(true);
-  expect(ui.frames[0]).toContain("What should we do?");
-  expect(ui.frames[0]).not.toMatch(STAR);
-  await vi.waitFor(
-    () => expect(rows(ui.lastFrame()).filter((row) => STAR.test(row)).length).toBeGreaterThan(8),
-    { timeout: 5_000 },
-  );
-  expect(box(ui.lastFrame())).toBe(box(ui.frames[0]));
-  // Loading holds everything up: it begins when the star is out.
-  await vi.waitFor(() => expect(seen.atLoad).toMatch(STAR), { timeout: 5_000 });
-  ui.unmount();
-});
+it.each(["end", "bottom"])(
+  "stands beside the words with the second picture, while the chat's code still loads, and the message box does not move (%s)",
+  async (messageBox) => {
+    writeFileSync(
+      path.join(home, ".omega", "tui-preferences.json"),
+      JSON.stringify({ startedVersion: cliVersion(), messageBox }),
+    );
+    const env = {
+      HOME: home,
+      OMEGA_HOME: path.join(home, ".omega"),
+      PATH: process.env["PATH"],
+      TERM: "xterm-kitty",
+      COLORTERM: "truecolor",
+      LANG: "en_US.UTF-8",
+      OMEGA_NO_UPDATE_CHECK: "1",
+      OMEGA_TELEMETRY: "0",
+    };
+    void tryRunFastChatTui(["--workspace", home], {
+      env,
+      stdinIsTty: true,
+      markOwnsProcess: () => {},
+      startUpdateNotice: () => {},
+    });
+    await vi.waitFor(() => expect(seen.screen).toBeDefined());
+    const ui = renderToTest(seen.screen as ReactElement);
+    seen.frame = () => ui.lastFrame() ?? "";
+    const rows = (frame: string | undefined): readonly string[] => (frame ?? "").split("\n");
+    const box = (frame: string | undefined): number =>
+      rows(frame)
+        .map((row) => row.includes("What should we do?"))
+        .lastIndexOf(true);
+    expect(ui.frames[0]).toContain("What should we do?");
+    expect(ui.frames[0]).not.toMatch(STAR);
+    await vi.waitFor(
+      () => expect(rows(ui.lastFrame()).filter((row) => STAR.test(row)).length).toBeGreaterThan(8),
+      { timeout: 5_000 },
+    );
+    expect(box(ui.lastFrame())).toBe(box(ui.frames[0]));
+    // Loading holds everything up: it begins when the star is out.
+    await vi.waitFor(() => expect(seen.atLoad).toMatch(STAR), { timeout: 5_000 });
+    ui.unmount();
+  },
+);

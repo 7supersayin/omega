@@ -102,7 +102,7 @@ for (const store of stores) {
       probe.faultHits = 0;
       probe.privateAtWrite = [];
       root = fs.mkdtempSync(path.join(tmpdir(), "omega-mcp-sw-"));
-      home = path.join(root, "home");
+      home = path.join(root, ".omega");
       fs.mkdirSync(home, { mode: 0o700 });
       env = { OMEGA_HOME: home };
       needle = ["fixture", randomUUID(), randomUUID()].join("-");

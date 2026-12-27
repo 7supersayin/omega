@@ -259,7 +259,9 @@ describe("the team board holds every helper, on every route", () => {
       expect(board.formingAt).toBeLessThanOrEqual(helpers[0]!.handedAt);
       const shown = [...board.current()].length;
       const screen = drawTeam({ board, view: { ...FIRST_VIEW, chosen: "omega" }, columns: 110, rows: 34, now: Date.now(), controls: false });
-      expect(screen.rows.map((row) => row.map((piece) => piece.text).join("")).join("\n")).toContain(left === 0 ? `${shown} done` : `${shown} of ${shown + left} done`);
+      const text = screen.rows.map((row) => row.map((piece) => piece.text).join("")).join("\n");
+      expect(text).toContain(`${shown} done`);
+      expect(/\b1 (?:to come|not begun)\b/u.test(text)).toBe(left === 1);
       // Only the fixed society takes the board's controls; on the other routes they say so.
       expect(controls).toEqual([controlled]);
     },

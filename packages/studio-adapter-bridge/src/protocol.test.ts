@@ -151,6 +151,14 @@ describe("frames", () => {
     // Native node names are kept verbatim (any bounded printable text), with no count cap.
     const wide = Array.from({ length: 65 }, (_, index) => `fetch data ${index}`);
     expect(parseFrame("checkpoint", { checkpointId: "sdk-4", next: [...wide, "__start__"] })).toEqual({ kind: "checkpoint", checkpointId: "sdk-4", next: [...wide, "__start__"] });
+    // Where the messages of its state end: how many, and the newest one's id. Never a message.
+    const messages = { count: 3, newest: "run--019f-0" };
+    expect(parseFrame("checkpoint", { checkpointId: "sdk-5", next: ["tools"], messages })).toEqual({ kind: "checkpoint", checkpointId: "sdk-5", next: ["tools"], messages });
+    expect(parseFrame("checkpoint", { checkpointId: "sdk-6", next: ["desk"], messages: { ...messages, edit: false } })).toMatchObject({ messages: { ...messages, edit: false } });
+    for (const bad of [{ ...messages, edit: true }, { ...messages, edit: null }, null, [], "3", {}, { count: 3 }, { newest: "m1" }, { count: 0, newest: "m1" }, { count: 1.5, newest: "m1" }, { count: "3", newest: "m1" }, { count: 3, newest: "" },
+      { count: 3, newest: 7 }, { count: 3, newest: "a\nb" }, { count: 3, newest: "x".repeat(201) }, { count: 3, newest: "m1", content: "hello" }]) {
+      expect(() => parseFrame("checkpoint", { checkpointId: "x", next: [], messages: bad }), JSON.stringify(bad)).toThrow("where its messages end");
+    }
     const inherited = Object.assign(Object.create({ checkpointId: "sdk-3", next: [] }) as object, {});
     for (const bad of [{}, { checkpointId: "", next: [] }, { checkpointId: 7, next: [] }, { checkpointId: "x", next: "tools" },
       { checkpointId: "x", next: [7] }, { checkpointId: "x".repeat(201), next: [] }, { checkpointId: "x", next: [""] },

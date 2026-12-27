@@ -58,13 +58,13 @@ function recordingController(): { readonly controller: ChatTuiController; readon
 describe("↑ recalls a collapsed paste as its token (flow-paste-big-log, f0027)", () => {
   it("↑ after sending a big paste brings back the short token, and sending it again still carries the full payload", async () => {
     const { controller, submitted } = recordingController();
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} rows={30} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} rows={30} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write("why does this fail: ");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("why does this fail:"));
     const paste = Array.from({ length: 20 }, (_, i) => `FAIL t${String(i).padStart(3, "0")} got -1 MARK_${i}`).join("\n");
     stdin.write(paste);
-    await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("why does this fail: [pasted 20 lines — sent in full]"));
+    await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("why does this fail: [20 pasted lines]"));
     await pause(COMPOSER_ALT_ENTER_MS + 20);
     stdin.write("\r");
     await vi.waitFor(() => expect(submitted).toHaveLength(1));
@@ -73,7 +73,7 @@ describe("↑ recalls a collapsed paste as its token (flow-paste-big-log, f0027)
 
     stdin.write(UP);
     // Measured on the sweep build: ↑ filled the composer with all the raw lines of the paste.
-    await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("why does this fail: [pasted 20 lines — sent in full]"));
+    await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("why does this fail: [20 pasted lines]"));
     expect(messageBoxText(lastFrame() ?? "")).not.toContain("MARK_7");
 
     await pause(COMPOSER_ALT_ENTER_MS + 20);
@@ -92,7 +92,7 @@ describe("idle Ctrl-C with a draft (flow-idle-exit-with-draft, flow-exit-habits,
     const stop = vi.fn();
     const originalStop = controller.stop.bind(controller);
     controller.stop = () => { stop(); originalStop(); };
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} rows={30} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} rows={30} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write(DRAFT);
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe(DRAFT));
@@ -115,7 +115,7 @@ describe("idle Ctrl-C with a draft (flow-idle-exit-with-draft, flow-exit-habits,
 
   it.each([["kitty", CTRL_SHIFT_Z], ["modifyOtherKeys", "\u001b[27;6;90~"]])("⌃⇧Z (%s) also brings the cleared draft back", async (_name, chord) => {
     const { controller } = recordingController();
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} rows={30} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} rows={30} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write(DRAFT);
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe(DRAFT));
@@ -130,7 +130,7 @@ describe("idle Ctrl-C with a draft (flow-idle-exit-with-draft, flow-exit-habits,
     const stop = vi.fn();
     const originalStop = controller.stop.bind(controller);
     controller.stop = () => { stop(); originalStop(); };
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} rows={30} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} rows={30} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write(CTRL_C);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Ctrl+C again leaves"));
@@ -152,7 +152,7 @@ describe("idle Ctrl-C with a draft (flow-idle-exit-with-draft, flow-exit-habits,
         resolveApproval() {}
       };
       const { lastFrame, stdin } = render(
-        <ChatApp controller={controller} initialStatus={STATUS} columns={110} rows={30}
+        <ChatApp controller={controller} initialStatus={STATUS} columns={100} rows={30}
           workspaceRoot={home} env={{ OMEGA_HOME: path.join(home, "omega-home") } as NodeJS.ProcessEnv} />
       );
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
@@ -188,7 +188,7 @@ describe("⌥, / ⌥. on an Option-as-Meta terminal (flow-effort-permission-keys
 
   it("ESC+'.' steps effort up and ESC+',' steps it down; neither types into the composer", async () => {
     const { controller, dispatched } = effortController();
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} rows={30} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} rows={30} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     // What iTerm2 / Terminal.app / xterm with Option-as-Meta write for ⌥. — one ESC-prefixed chunk.
     stdin.write("\u001b.");
@@ -202,7 +202,7 @@ describe("⌥, / ⌥. on an Option-as-Meta terminal (flow-effort-permission-keys
 
   it("a plain '.' is still text", async () => {
     const { controller, dispatched } = effortController();
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} rows={30} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} rows={30} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write("v1.2");
     await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("v1.2"));
@@ -226,12 +226,15 @@ describe("/keys shows the active keymap (flow-keymap-rebind f0000, flow-keymap-c
     let saved: Readonly<Record<string, string>> = {};
     const keymapStore = { load: () => saved, save: (next: Readonly<Record<string, string>>) => { saved = next; } };
     const { lastFrame, stdin } = render(
-      <ChatApp controller={controller} initialStatus={STATUS} columns={110} rows={60} keymapStore={keymapStore} />
+      <ChatApp controller={controller} initialStatus={STATUS} columns={100} rows={60} keymapStore={keymapStore} />
     );
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await runSlash(stdin, lastFrame, "/keymap set palette ctrl+n");
     await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/keymap: palette → ctrl\+n/u));
     await runSlash(stdin, lastFrame, "/keys");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Ctrl\+N\s+search the commands/u));
+    expect(lastFrame() ?? "").not.toContain("Ctrl+P");
+    await runSlash(stdin, lastFrame, "/keys all");
     await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/⌃N\s+command palette/u));
     expect(lastFrame() ?? "").not.toMatch(/⌃P\s+command palette/u);
     expect(lastFrame() ?? "").toMatch(/⌃T\s+transcript pager/u);
@@ -242,15 +245,15 @@ describe("/keys shows the active keymap (flow-keymap-rebind f0000, flow-keymap-c
   it.each(accepted)("every key it accepts for the palette opens it and nothing else: %s", async (chord) => {
     const { controller } = recordingController();
     const { lastFrame, stdin } = render(
-      <ChatApp controller={controller} initialStatus={STATUS} columns={110} rows={60} keymapStore={{ load: () => ({ palette: chord }), save: () => {} }} />
+      <ChatApp controller={controller} initialStatus={STATUS} columns={100} rows={60} keymapStore={{ load: () => ({ palette: chord }), save: () => {} }} />
     );
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await pause(150);
     const letter = chord.at(-1)!;
     stdin.write(chord.startsWith("ctrl+") ? String.fromCharCode(letter.charCodeAt(0) & 31) : `\u001b${letter}`);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Type to search the commands"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Commands +1 to \d+ of \d+/u));
     stdin.write("\u001b");
-    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("Type to search the commands"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(/Commands +1 to \d+ of \d+/u));
     expect(messageBoxText(lastFrame() ?? "")).toBe("");
   });
 
@@ -258,7 +261,7 @@ describe("/keys shows the active keymap (flow-keymap-rebind f0000, flow-keymap-c
     const { controller } = recordingController();
     const save = vi.fn();
     const { lastFrame, stdin } = render(
-      <ChatApp controller={controller} initialStatus={STATUS} columns={110} rows={60} keymapStore={{ load: () => ({}), save }} />
+      <ChatApp controller={controller} initialStatus={STATUS} columns={100} rows={60} keymapStore={{ load: () => ({}), save }} />
     );
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await runSlash(stdin, lastFrame, "/keymap set palette ctrl+d");
@@ -281,7 +284,7 @@ describe("/paste puts the clipboard in the next prompt (flow-mz-context-pin, f00
     const { controller, submitted } = recordingController();
     const readClipboard = vi.fn(() => ({ kind: "text" as const, text: "Sure — here is a short answer to: summarize the auth flow" }));
     const { lastFrame, stdin } = render(
-      <ChatApp controller={controller} initialStatus={STATUS} columns={110} rows={30} readClipboard={readClipboard} />
+      <ChatApp controller={controller} initialStatus={STATUS} columns={100} rows={30} readClipboard={readClipboard} />
     );
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await submitLine(stdin, lastFrame, "/paste");
@@ -298,12 +301,12 @@ describe("/paste puts the clipboard in the next prompt (flow-mz-context-pin, f00
     const { controller, submitted } = recordingController();
     const big = Array.from({ length: 12 }, (_, i) => `row ${i} CLIP_${i}`).join("\n");
     const { lastFrame, stdin } = render(
-      <ChatApp controller={controller} initialStatus={STATUS} columns={110} rows={30}
+      <ChatApp controller={controller} initialStatus={STATUS} columns={100} rows={30}
         readClipboard={() => Promise.resolve({ kind: "text" as const, text: big })} />
     );
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await submitLine(stdin, lastFrame, "/paste");
-    await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("[pasted 12 lines — sent in full]"));
+    await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("[12 pasted lines]"));
     await pause(COMPOSER_ALT_ENTER_MS + 20);
     stdin.write("\r");
     await vi.waitFor(() => expect(submitted).toEqual([big]));
@@ -312,7 +315,7 @@ describe("/paste puts the clipboard in the next prompt (flow-mz-context-pin, f00
   it("an empty clipboard says so and leaves the composer alone", async () => {
     const { controller } = recordingController();
     const { lastFrame, stdin } = render(
-      <ChatApp controller={controller} initialStatus={STATUS} columns={110} rows={30} readClipboard={() => ({ kind: "empty" as const })} />
+      <ChatApp controller={controller} initialStatus={STATUS} columns={100} rows={30} readClipboard={() => ({ kind: "empty" as const })} />
     );
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await submitLine(stdin, lastFrame, "/paste");
@@ -336,7 +339,7 @@ describe("enhanced keyboard reporting lifecycle and Kitty/modifyOtherKeys end-to
     Object.defineProperty(process.stdout, "fd", { value: undefined, configurable: true });
     try {
       const { controller } = recordingController();
-      const view = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} rows={30} />);
+      const view = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} rows={30} />);
       await vi.waitFor(() => expect(written.join("")).toContain(KEYBOARD_ENHANCE_ENABLE));
       expect(written.join("")).toContain("\x1b[?2004h");
       view.unmount();
@@ -368,7 +371,7 @@ describe("enhanced keyboard reporting lifecycle and Kitty/modifyOtherKeys end-to
     let modeCycles = 0;
     controller.cyclePermissionMode = () => { modeCycles += 1; return "auto-edit"; };
 
-    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={110} rows={30} />);
+    const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} rows={30} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
 
     stdin.write("first");

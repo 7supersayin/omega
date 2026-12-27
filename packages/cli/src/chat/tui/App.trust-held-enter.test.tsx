@@ -102,6 +102,9 @@ async function openCard(waiting: readonly string[]) {
 
 const settled = (): Promise<void> => sleep(TRUST_ENTER_HOLD_MS + TRUST_ENTER_REPEAT_MS + 300);
 
+/** In the message box, below the name; the card names the same words as "Your message". */
+const inTheBox = (words: string): RegExp => new RegExp(`You (?:│ )?${words.replace(/[/.?]/gu, "\\$&")}`, "u");
+
 describe("Enter held on the trust card while waiting messages come back to the composer", () => {
   it.each([
     { refused: "/mode full-access", answer: "trust" },
@@ -112,11 +115,11 @@ describe("Enter held on the trust card while waiting messages come back to the c
     async ({ refused, answer }) => {
       const app = await openCard([refused, "first question", "second question"]);
       await app.answerHoldingEnter(answer);
-      const box = "❯ first question second question";
-      await vi.waitFor(() => expect(app.screen()).toContain(box), { timeout: 30_000 });
+      const box = inTheBox("first question second question");
+      await vi.waitFor(() => expect(app.screen()).toMatch(box), { timeout: 30_000 });
       await settled();
       expect(app.sent()).toEqual([]);
-      expect(app.screen()).toContain(box);
+      expect(app.screen()).toMatch(box);
 
       app.release();
       await settled();
@@ -140,11 +143,11 @@ describe("Enter held on the trust card while waiting messages come back to the c
     async ({ waiting, box }) => {
       const app = await openCard(waiting);
       await app.answerHoldingEnter("trust");
-      const shown = `❯ ${box.join(" ")}`;
-      await vi.waitFor(() => expect(app.screen()).toContain(shown), { timeout: 30_000 });
+      const shown = inTheBox(box.join(" "));
+      await vi.waitFor(() => expect(app.screen()).toMatch(shown), { timeout: 30_000 });
       await settled();
       expect(app.sent()).toEqual([]);
-      expect(app.screen()).toContain(shown);
+      expect(app.screen()).toMatch(shown);
     },
     90_000,
   );
@@ -152,7 +155,7 @@ describe("Enter held on the trust card while waiting messages come back to the c
   it("ends when the person edits the text that came back", async () => {
     const app = await openCard(["/mode full-access", "first question"]);
     await app.answerHoldingEnter("trust");
-    await vi.waitFor(() => expect(app.screen()).toContain("❯ first question"), {
+    await vi.waitFor(() => expect(app.screen()).toMatch(/You (?:│ )?first question/u), {
       timeout: 30_000,
     });
     app.release();

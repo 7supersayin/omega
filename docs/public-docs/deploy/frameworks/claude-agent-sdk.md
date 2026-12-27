@@ -162,7 +162,7 @@ exported options object. Two separate project changes are disclosed:
 <details>
 <summary>Source</summary>
 
-Declaration fields and authoritative selection: `packages/bridge-runtime-node/src/registry.mjs:103-177`. Supported option values and explicit export selection: `packages/bridge-runtime-node/src/adapters/claude-agent-sdk.ts:25-83`.
+Declaration fields and authoritative selection: `packages/bridge-runtime-node/src/registry.mjs:108-188`. Supported option values and explicit export selection: `packages/bridge-runtime-node/src/adapters/claude-agent-sdk.ts:25-83`.
 
 </details>
 

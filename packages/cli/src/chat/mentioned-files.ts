@@ -52,12 +52,14 @@ export function mentionedFile(
   path: string,
   bytes: Uint8Array,
   before: readonly MentionedFile[],
+  byBytes?: true,
 ): MentionedFile {
   const file = { path, kind: attachmentKind(path) ?? "file", bytes: bytes.byteLength };
   const notSent = limitReached(file.bytes, before);
   if (notSent !== undefined) return { ...file, notSent };
   try {
-    return { ...file, part: attachmentPartOf(bytes, path) };
+    const part = attachmentPartOf(bytes, path, byBytes);
+    return { ...file, kind: part.type, part };
   } catch (error) {
     return { ...file, notSent: reasonOf(error) };
   }
@@ -94,10 +96,12 @@ export async function attachedFiles(
     try {
       if (ref.kind === "file") bytes = (await stat(attachmentOnDisk(ref.value))).size;
       const notSent = limitReached(bytes, files);
+      const part = notSent === undefined ? await loadAttachmentPart(ref, options) : undefined;
       files.push(
-        notSent === undefined
-          ? { ...file, bytes, part: await loadAttachmentPart(ref, options) }
-          : { ...file, bytes, notSent },
+        // A picture called .pdf is a picture, for the model as for the words about it.
+        part !== undefined
+          ? { ...file, kind: part.type, bytes, part }
+          : { ...file, bytes, ...(notSent === undefined ? {} : { notSent }) },
       );
     } catch (error) {
       if (options.signal?.aborted === true) throw error;

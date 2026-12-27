@@ -14,7 +14,8 @@ import path from "node:path";
 import { unifiedDiff } from "@omega/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FileOfChat } from "./answer-files.js";
-import { chatFiles } from "./file-changes.js";
+import { lookForFilesIn } from "./answer-files.js";
+import { changedInMessage, chatFiles } from "./file-changes.js";
 import { changedFiles, diffRows } from "./diff-rows.js";
 import { annotateDiffLines } from "./markdown-format.js";
 import { createRunTally, type RunTally } from "./run-status.js";
@@ -103,6 +104,29 @@ describe.skipIf(process.platform === "win32")("the files of a chat", () => {
     expect(rows("src/cart.js")).toEqual(["1 +top 1", "2 +top two", "30 -line 30", "32 +LINE 30"]);
     // What a later step changed back is no change.
     expect(words()).toEqual(["src/cart.js · changed, +3 −1"]);
+  });
+
+  it("gives a message its own changes: the lines of a few files, and only the counts of many", () => {
+    lookForFilesIn({ folders: () => [shop], env: {} });
+    const inMessage = (withLines = 3) =>
+      changedInMessage(tally.files, tally.files.all[0]!.steps.at(-1)!.row.run, withLines, tally.steps.output);
+    lay("src/cart.js", numbered(1, 5));
+    write("src/cart.js", numbered(1, 5).replace("line 2\n", "line two\n"));
+    write("src/cart.js", readFileSync(at("src/cart.js"), "utf8").replace("line 4\n", "line four\n"));
+    write("notes.md", "one\n");
+    const both = inMessage()!;
+    expect(both).toMatchObject([
+      { name: "src/cart.js", added: 2, removed: 2, hasNumbers: true },
+      { name: "notes.md", added: 1, removed: 0 },
+    ]);
+    expect(both[0]!.diff).toContain("+line four");
+    expect(inMessage(1)!.map(({ diff }) => diff)).toEqual([undefined, undefined]);
+    // The next message counts only what it did itself.
+    tally.status({ busy: false, statusLabel: "" });
+    tally.asked("once more");
+    tally.status({ busy: true, statusLabel: "thinking" });
+    write("src/cart.js", `top\n${readFileSync(at("src/cart.js"), "utf8")}`);
+    expect(inMessage()).toMatchObject([{ name: "src/cart.js", added: 1, removed: 0 }]);
   });
 
   it("leaves out what was taken back and what is gone", () => {

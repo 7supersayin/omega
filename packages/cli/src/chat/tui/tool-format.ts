@@ -9,6 +9,7 @@
  * chat tool-runtime + MCP-bridged `server_tool` names). Any UNMAPPED name still cleans up via
  * `titleizeToolName` (de-underscore + Title Case) — never bare `snake_case`.
  */
+import { partHiddenFirst } from "../terminal-text-sanitizer.js";
 
 /** Canonical runtime tool name → human label. Aliases collapse to the same verb (Read/Write/Edit/…). */
 const TOOL_DISPLAY_NAMES: Readonly<Record<string, string>> = {
@@ -149,21 +150,13 @@ function scalarFieldSummary(obj: Record<string, unknown>): string {
   return parts.join(" ");
 }
 
-function asString(v: unknown): string | undefined {
+export function asString(v: unknown): string | undefined {
   return typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined;
 }
 
-function cap(s: string, max: number): string {
+export function cap(s: string, max: number): string {
   const one = s.replace(/\s+/g, " ").trim();
   return one.length > max ? `${one.slice(0, max - 1)}…` : one;
-}
-
-/** The last folders and the name of a path, as many as fit: `…/notes/todo.txt`. */
-function endOfPath(file: string, max: number): string {
-  const one = file.replace(/\s+/g, " ").trim();
-  if (one.length <= max) return one;
-  const from = one.slice(-(max - 1)).search(/[\\/]/);
-  return `…${one.slice(one.length - (max - 1) + Math.max(0, from))}`;
 }
 
 export function salientToolDetail(args: unknown, max = 60): string {
@@ -172,7 +165,7 @@ export function salientToolDetail(args: unknown, max = 60): string {
     const serialized = parseSerializedArgs(args);
     if (serialized !== undefined) return salientToolDetail(serialized, max);
     const leading = leadingSerializedValue(args);
-    return cap(leading ?? args, max);
+    return cap(leading ?? partHiddenFirst(args), max);
   }
   if (typeof args !== "object") return cap(String(args), max);
 
@@ -189,54 +182,6 @@ export function salientToolDetail(args: unknown, max = 60): string {
   }
   // Unrecognized shape → its scalar fields, never braces and quoted keys.
   return Array.isArray(args) ? "" : cap(scalarFieldSummary(obj), max);
-}
-
-/**
- * Tool-call-aware detail for the live card header. `find_files` and `glob` need both the
- * pattern and search root to distinguish calls such as `{name:"*.ts", path:"."}` and
- * `{name:"*.tsx", path:"."}`; the generic priority intentionally picks only one field.
- *
- * Keep this exception local to those two tools. Every other tool retains
- * `salientToolDetail`'s established command/query/url/pattern/path priority. Find-shaped
- * calls also never fall back to a raw JSON object in the terminal.
- */
-export function salientToolCallDetail(toolName: string, args: unknown, max = 60): string {
-  const normalizedName = toolName.trim().toLowerCase();
-  if (normalizedName === "file_write" || normalizedName === "edit_file") {
-    // The row says which file was changed, so a long path gives up its beginning and not the name.
-    const file = typeof args === "object" && args !== null ? asString((args as Record<string, unknown>).path) : undefined;
-    if (file !== undefined) return endOfPath(file, max);
-  }
-  if (normalizedName !== "find_files" && normalizedName !== "glob") {
-    return salientToolDetail(args, max);
-  }
-
-  let findArgs = args;
-  if (typeof args === "string") {
-    try {
-      findArgs = JSON.parse(args) as unknown;
-    } catch {
-      // A non-JSON string is already a human-readable glob.
-      return cap(args, max);
-    }
-  }
-  if (typeof findArgs !== "object" || findArgs === null || Array.isArray(findArgs)) return "";
-
-  const obj = findArgs as Record<string, unknown>;
-  const pattern = asString(obj.name) ?? asString(obj.pattern) ?? asString(obj.glob);
-  const root = asString(obj.path) ?? asString(obj.root);
-  if (pattern !== undefined && root !== undefined) return cap(`${pattern} in ${root}`, max);
-  return cap(pattern ?? root ?? "", max);
-}
-
-/**
- * A delegated member's objective as its card target: the first non-empty line, capped. The objective
- * is the member's whole prompt (parent task context, planning notes, capability lists); measured in
- * the real TUI, a failed member card printed all of it as the card title.
- */
-export function memberObjectiveDetail(objective: string, max = 80): string {
-  const first = objective.split("\n").find((line) => line.trim().length > 0) ?? "";
-  return cap(first, max);
 }
 
 /** Title-case a raw snake/kebab tool name as a safe fallback: `custom_thing` → `Custom Thing`. */

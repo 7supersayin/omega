@@ -11,6 +11,8 @@ type Token = { readonly word: string } | { readonly sign: string };
 const LONGEST_LINE = 4_000;
 const LONGEST_FORM = 16_000;
 const MOST_VALUES = 64;
+/** Brackets in brackets. A line of them alone would end in an error. */
+const DEEPEST = 100;
 /** Names that mean something to a shell, or to the programs it starts: a loop over one of them changes more than the loop. */
 const HAS_A_MEANING =
   /path|ifs|env|argv|prompt|opts|options|shell|home|pwd|pager|editor|browser|preload|^(?:ld|dyld|git|bash|perl|python|ruby|node|npm|lc|less|grep|ls|zsh|posix)_|^ps\d|^(?:aliases|builtins|commands|functions|history|modules|parameters|reswords|signals|status|widgets|pipestatus|lang|term|random|seconds|reply|_)$/iu;
@@ -80,6 +82,7 @@ class Reader {
   /** What such a part prints goes through a pipe into the next command. */
   isPiped = false;
   private at = 0;
+  private depth = 0;
   /** The variables of the loops around the place that is read. */
   private readonly names: string[] = [];
 
@@ -125,6 +128,13 @@ class Reader {
 
   /** Commands up to one of `ends`, a closing bracket or the end of the line. */
   private list(ends: readonly string[]): string | undefined {
+    this.depth += 1;
+    const form = this.depth > DEEPEST ? undefined : this.listHere(ends);
+    this.depth -= 1;
+    return form;
+  }
+
+  private listHere(ends: readonly string[]): string | undefined {
     let form = "";
     let before = ";";
     for (;;) {
@@ -172,7 +182,10 @@ class Reader {
       this.parts += 1;
       return inside;
     }
-    if (this.takes("!")) return this.command();
+    if (this.takes("!")) {
+      while (this.takes("!"));
+      return this.command();
+    }
     if (this.takes("{")) {
       const inside = this.list(["}"]);
       this.parts += 1;

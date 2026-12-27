@@ -368,7 +368,7 @@ keyed: [owner-dana by content-key]
 
 <details><summary>Source</summary>
 
-`packages/memory/src/guards/contradiction.ts:36-65`, `packages/memory/src/guards/contradiction.ts:67-78`, `packages/memory/src/guards/contradiction.ts:112-186`, `packages/memory/src/guards/types.ts:104-117`.
+`packages/memory/src/guards/contradiction.ts:36-65`, `packages/memory/src/guards/contradiction.ts:67-78`, `packages/memory/src/guards/contradiction.ts:112-192`, `packages/memory/src/guards/types.ts:104-117`.
 
 </details>
 
@@ -615,7 +615,7 @@ six versions, maxClusterSize 5, reviewerId: memory.write.admitted
 
 <details><summary>Source</summary>
 
-`packages/memory/src/types.ts:31-69`, `packages/core/src/types.ts:1206-1218`, `packages/core/src/runtime.ts:12074-12180`, `packages/memory/src/stores/memory.ts:12900-13002`. The three write sites: `packages/core/src/runtime.ts:3851-3872`, `packages/core/src/runtime.ts:8217-8249`, `packages/core/src/runtime.ts:9779-9797`.
+`packages/memory/src/types.ts:31-69`, `packages/core/src/types.ts:1206-1218`, `packages/core/src/runtime.ts:12132-12238`, `packages/memory/src/stores/memory.ts:12900-13002`. The three write sites: `packages/core/src/runtime.ts:3852-3873`, `packages/core/src/runtime.ts:8281-8313`, `packages/core/src/runtime.ts:9843-9861`.
 
 </details>
 
@@ -945,7 +945,7 @@ A quarantined record's importance should be at most `MEMORY_QUARANTINE_MAX_IMPOR
 
 <details><summary>Source</summary>
 
-`packages/memory/src/guards/gate.ts:119-139`, `packages/core/src/harness-os/runtime/guarded-memory.ts:42-47`, `packages/core/src/runtime.ts:11762-11779`.
+`packages/memory/src/guards/gate.ts:119-139`, `packages/core/src/harness-os/runtime/guarded-memory.ts:42-47`, `packages/core/src/runtime.ts:11833-11850`.
 
 </details>
 
@@ -984,7 +984,7 @@ Neither is stored. `conversationFactScreenCounts(receipt.rawRecords)` returns th
 
 <details><summary>Source</summary>
 
-`packages/memory/src/ingest/pipeline.ts:1387-1443`, `packages/memory/src/stores/memory-store-write-gate.ts:509-596`, `packages/memory/src/ingest/types.ts:308-314`, `packages/core/src/runtime.ts:9034`, `packages/core/src/runtime.ts:9060`.
+`packages/memory/src/ingest/pipeline.ts:1387-1443`, `packages/memory/src/stores/memory-store-write-gate.ts:509-596`, `packages/memory/src/ingest/types.ts:308-314`, `packages/core/src/runtime.ts:9098`, `packages/core/src/runtime.ts:9124`.
 
 </details>
 

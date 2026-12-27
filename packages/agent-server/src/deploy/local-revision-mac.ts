@@ -13,7 +13,7 @@
 // deployed again (fail closed).
 //
 // The key: `local-deploy.key` in the Omega home (`$OMEGA_HOME`, else `~/.omega`, the home store.key uses), 32 random bytes as base64,
-// made on first use with O_EXCL at mode 0600 inside a 0700 directory: an existing home directory this user owns that group or others
+// made on first use with O_EXCL at mode 0600 inside a 0700 directory: an existing `.omega` home this user owns that group or others
 // can read or enter is made 0700 when the key is made or read (refused when that fails). A key file that is a symlink, not a regular
 // file, not owned by this user, or readable or writable by group or others is refused, and so is a home directory that is not this
 // user's or that group or others can write: every revision is then unproven, and new revisions are written without a MAC. So is a key
@@ -85,19 +85,19 @@ export const ownedByMe = (uid: number): boolean => typeof process.getuid !== "fu
 
 /**
  * The key file's directory: refused when it is a symlink, not this user's, or writable by group or others (they could swap the key, or
- * plant one before it is made, so it is never quietly made private). Otherwise it is made 0700 when group or others can read or enter
+ * plant one before it is made, so it is never quietly made private). Otherwise a `.omega` is made 0700 when group or others can read or enter
  * it, as the key's own words promise ("0600 inside a 0700 directory"): mkdirSync's mode applies only to a directory it makes, so an
  * existing Omega home can be 0755. The chmod goes through a descriptor opened without following a link and checked to be the directory
  * lstat saw; when it cannot be done the key is refused. On Windows nothing here is checked: no file or directory permission (ACL) check
  * is done there at all.
  */
 export function checkDirectory(directory: string, file: string, refused = (reason: string): Error => new LocalDeployKeyRefused(file, reason),
-  privateMode: "tighten" | "require" | "allow-readable" = "tighten"): void {
+  privateMode: "tighten" | "require" | "allow-readable" | "leave" = homeRights(directory)): void {
   if (process.platform === "win32") return;
   let stat;
   try { stat = lstatSync(directory); } catch { throw refused("its directory cannot be read"); }
   if (stat.isSymbolicLink() || !stat.isDirectory()) throw refused("its directory is not a directory");
-  if (!ownedByMe(stat.uid)) throw refused("its directory is not owned by this user");
+  if (privateMode === "leave") return; if (!ownedByMe(stat.uid)) throw refused("its directory is not owned by this user");
   if ((stat.mode & 0o002) !== 0) throw refused(`its directory is writable by other users; run chmod 700 ${quoted(directory)}`);
   const groupWritable = (stat.mode & 0o020) !== 0;
   if (groupWritable && privateMode === "require") {
@@ -455,4 +455,9 @@ export function revisionSecretsProven(options: { readonly projectRoot: string; r
 /** A folder or file in a command to copy, for sh: as it is when it is plain, else whole in quotes. Nothing here is said on Windows. */
 export function quoted(name: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(name) ? name : `'${name.replaceAll("'", "'\\''")}'`;
+}
+
+/** A home that is not a `.omega` folder may serve others too: Omega leaves its rights alone, and the files in it are checked by themselves. */
+export function homeRights(home: string): "tighten" | "leave" {
+  try { return realpathSync(home).split(path.sep).includes(".omega") ? "tighten" : "leave"; } catch { return "tighten"; }
 }

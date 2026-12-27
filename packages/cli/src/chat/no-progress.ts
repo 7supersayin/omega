@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { canonicalJson, type Message } from "@omega/core";
+import { canonicalJson, type Message, type RunNoProgress } from "@omega/core";
 import { ownField, regExpReplace, regExpTest } from "../own-fields.js";
 import { REQUIRED_OMEGA_STATUS_ORGANS } from "./status-organ-catalog.js";
 
@@ -404,7 +404,12 @@ export function noProgressStop(
   tookMs?: number,
   runId?: string,
 ):
-  | { readonly action: "finalize"; readonly reason: string; readonly messages: Message[] }
+  | {
+      readonly action: "finalize";
+      readonly reason: "no_progress";
+      readonly messages: Message[];
+      readonly noProgress?: RunNoProgress;
+    }
   | undefined {
   if (runId !== undefined && watchOf(runId) !== watch) {
     watches.set(runId, new WeakRef(watch));
@@ -413,7 +418,10 @@ export function noProgressStop(
   const wasStopped = watch.stopped();
   if (!watch.record(call, result, tookMs)) return undefined;
   const messages = wasStopped ? [] : [noProgressInstruction(watch.inARow(), watch.foundNothing())];
-  return { action: "finalize", reason: "no_progress", messages };
+  const stop = { action: "finalize", reason: "no_progress", messages } as const;
+  if (!watch.foundNothing()) return stop; // which step came again, core says better
+  const message = `The run was stopped before it finished: its last ${watch.inARow()} steps found nothing.`;
+  return { ...stop, noProgress: { message } };
 }
 
 /**
@@ -434,7 +442,3 @@ export function noProgressQuestion(watch: NoProgressWatch): Message[] {
   ];
 }
 
-/** The row in the chat; `run-status.ts` reads its number. */
-export function noProgressReceipt(count: number): string {
-  return `The last ${count} steps brought nothing new, so the message stopped with partial work. Type /continue to go on.`;
-}

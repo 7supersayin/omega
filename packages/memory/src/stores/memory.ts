@@ -3211,42 +3211,42 @@ export class FileMemoryStore implements MemoryConnector, MemoryPortableStateImpo
     given: Omit<MemoryRecord, "id" | "createdAt" | "updatedAt">,
     opts?: FileMemoryStoreWriteOptions
   ): Promise<MemoryRecord> {
-    const record = memoryCallerRecord(given, this.tenancy); opts = memoryActorOptions(opts, "put"); await this.load(); // multi-tenant: a record naming no orgId is refused before the file is read; S4c round 3: then the actor's ids
-    let saved = createMemoryRecord(record, this.options);
-    const shouldDeduplicate =
-      (opts !== undefined && ownField(opts, "deduplicate") === true)
-      || (this.options !== undefined && ownField(this.options, "deduplicateOnPut") === true);
-    let deduplicated: MemoryRecord | undefined;
-    await this.flush(() => {
-      if (shouldDeduplicate) {
-        const existing = findNormalizedDuplicateRecord(this.records.values(), saved);
-        if (existing !== undefined) {
-          const joined = mergeDuplicateMemoryRecord(existing, saved), merged = joined !== existing && !dreamMayChange("update", existing, joined, this.records) ? existing : joined;
-          if (merged !== existing) {
-            this.records.set(merged.id, merged);
-            this.recordOperation("record.update", {
-              ...ownActorOption(opts),
-              memoryId: merged.id, loggedOrg: memoryLoggedOrg(merged),
-              before: memoryRecordToJson(existing),
-              after: memoryRecordToJson(merged)
-            });
-          }
-          deduplicated = merged;
-          return;
-        }
-      }
-      saved = withSourceTimeEnvelope(saved, this.options); if (ownDataTrue(this.options, "ingestSeq")) saved = withIngestSeq(saved, ++this.nextIngestSeq);
-      if (!dreamMayChange("add", undefined, saved, this.records)) throw dreamSourceChanged(); this.records.set(saved.id, saved); const automatic = !this.automaticRecordLogText && isAutomaticMemoryRecord(saved);
-      this.recordOperation("record.put", {
-        ...ownActorOption(opts), // the options' own actor: an inherited one never names the writer
-        memoryId: saved.id, loggedOrg: memoryLoggedOrg(saved),
-        after: automatic ? automaticRecordLogImage(memoryRecordToJson(saved)) : memoryRecordToJson(saved)
-      }); if (automatic && this.automaticRecordLimit !== undefined) this.automaticWrite = saved; // the same write removes the oldest past the limit (automatic-records.ts)
-    }, opts);
-    const result = deduplicated ?? saved;
+    const [prepared] = await this.preparePuts([given], opts); // the steps before the write (preparePuts), then the one inside it (applyPut): a batch takes the same two (putFileMemoryRecords)
+    await this.flush(() => this.applyPut(prepared!), prepared!.opts);
     boundedIndexByStore.delete(this);
-    return result;
+    return prepared!.deduplicated ?? prepared!.saved;
   }
+  /** A put's step inside the write, for one record `preparePuts` made: merge it into a duplicate, or add it with its source-time envelope, ingest sequence and log entry. A batch runs it for each record in order, in one write. */
+  private applyPut(put: FileMemoryPreparedPut): void { const { opts, shouldDeduplicate } = put; let { saved } = put;
+    if (shouldDeduplicate) {
+      const existing = findNormalizedDuplicateRecord(this.records.values(), saved);
+      if (existing !== undefined) {
+        const joined = mergeDuplicateMemoryRecord(existing, saved), merged = joined !== existing && !dreamMayChange("update", existing, joined, this.records) ? existing : joined;
+        if (merged !== existing) {
+          this.records.set(merged.id, merged);
+          this.recordOperation("record.update", {
+            ...ownActorOption(opts),
+            memoryId: merged.id, loggedOrg: memoryLoggedOrg(merged),
+            before: memoryRecordToJson(existing),
+            after: memoryRecordToJson(merged)
+          });
+        }
+        put.deduplicated = merged;
+        return;
+      }
+    }
+    saved = withSourceTimeEnvelope(saved, this.options); if (ownDataTrue(this.options, "ingestSeq")) saved = withIngestSeq(saved, ++this.nextIngestSeq); put.saved = saved;
+    if (!dreamMayChange("add", undefined, saved, this.records)) throw dreamSourceChanged(); this.records.set(saved.id, saved); const automatic = !this.automaticRecordLogText && isAutomaticMemoryRecord(saved);
+    this.recordOperation("record.put", {
+      ...ownActorOption(opts), // the options' own actor: an inherited one never names the writer
+      memoryId: saved.id, loggedOrg: memoryLoggedOrg(saved),
+      after: automatic ? automaticRecordLogImage(memoryRecordToJson(saved)) : memoryRecordToJson(saved)
+    }); if (automatic && this.automaticRecordLimit !== undefined) this.automaticWrite = saved; // the same write removes the oldest past the limit (automatic-records.ts)
+  }
+  /** A put's steps before the write, for each record: the tenant gate, the actor's ids, the store's write screen, a new id and times. A record that is refused throws here, before anything is written. */
+  private async preparePuts(given: readonly Omit<MemoryRecord, "id" | "createdAt" | "updatedAt">[], opts: FileMemoryStoreWriteOptions | undefined): Promise<FileMemoryPreparedPut[]> {
+    const records = given.map((record) => memoryCallerRecord(record, this.tenancy)); opts = memoryActorOptions(opts, "put"); await this.load(); const minted = records.map((record) => createMemoryRecord(record, this.options)); // multi-tenant: a record naming no orgId is refused before the file is read; S4c round 3: then the actor's ids
+    const shouldDeduplicate = (opts !== undefined && ownField(opts, "deduplicate") === true) || (this.options !== undefined && ownField(this.options, "deduplicateOnPut") === true); return minted.map((saved) => ({ saved, opts, shouldDeduplicate })); }
 
   async [MEMORY_APPLY_DREAM_ROLLBACK_SYMBOL](patch: DreamRollbackStorePatch): Promise<{ readonly skippedRecordIds: readonly string[] }> {
     checkDreamRollbackIds(patch);
@@ -10775,7 +10775,7 @@ export function planMemoryRecallSearch(text: string): Pick<MemoryQuery, "text" |
   }
 
   const candidates = uniqueStrings([
-    ...Array.from(text.matchAll(/[A-Za-z0-9]+(?:[-_.:][A-Za-z0-9]+)+/g), (match) => match[0]),
+    ...separatedRecallTokens(text),
     ...Array.from(text.matchAll(/\b[A-Za-z0-9]{16,}\b/g), (match) => match[0])
   ]).filter(isOpaqueMemoryIdentifier);
 
@@ -11000,7 +11000,7 @@ function scoreAndOrderBaseMemoryRecords(
   // Keyword-leg stemming: the query, the record sets, the corpus statistics and the tie-break below all read the
   // same alphabet, so they cannot disagree about what a term is. `exact` is a literal lookup and never stems.
   const stemKeywords = (retrieval.mode ?? "keyword") !== "exact" && keywordStemOn(retrieval);
-  const tokens = tokenize(query.text, stemKeywords), searchTokens = createMemorySearchTokens(); // this search's token memo (`lexical/search-tokens.ts`)
+  const tokens = tokenize(query.text, stemKeywords), searchTokens = memorySearchTokensSlot ?? createMemorySearchTokens(); // this search's token memo (`lexical/search-tokens.ts`); one per store search when its passes share it
   const queryForms = stemKeywords ? keywordQueryForms(query.text, queryMorphologyOn(query), searchTokens.stem) : undefined;
   // Explicit variant opt-in also works with strategy:"off"; no strategy/weight defaults change.
   const clock = query.now === undefined ? undefined : { now: query.now };
@@ -14058,12 +14058,12 @@ function scoreHybridMemoryRecord(
   forms?: ReadonlyMap<string, readonly string[]>, memo: MemorySearchTokens = createMemorySearchTokens()
 ): MemoryRecordScore {
   const { matched: matchedTokens, stemOnly, variantOnly } = splitKeywordMatches(record, tokens, forms, memo);
-  const recordTags = record.tags.flatMap((tag) => Array.from(tokenize(tag, forms !== undefined)));
+  const recordTags = record.tags.flatMap((tag) => Array.from(forms !== undefined ? memo.stems(tag) : memo.words(tag))); // tokenize(tag, stem), through the memo
   const tagOverlap = Array.from(tokens).filter((token) => recordTags.includes(token)).length;
   const normalizedRecordEntities = memoryRecordEntities(record).map(normalizeMemoryEntity);
   const matchedEntities = uniqueStrings(queryEntities.filter((entity) => normalizedRecordEntities.includes(entity)));
-  const exactPhrase = normalizedSearchText(queryTextFromTokens(queryText === undefined ? tokens : lexicalTokens(queryText)));
-  const exactPhraseMatch = exactPhrase.length > 0 && normalizedSearchText(record.content).includes(exactPhrase);
+  const exactPhrase = queryText === undefined ? normalizedSearchText(queryTextFromTokens(tokens)) : memo.derived("exactPhrase", queryText, hybridExactPhrase);
+  const exactPhraseMatch = exactPhrase.length > 0 && sharedPassContentValue(memo, "phrase", record.content, normalizedSearchText).includes(exactPhrase);
   const importance = memoryImportanceScore(record);
   const recency = memoryRecencyScore(record);
   const usageDecayRaw = memoryUsageDecayWeight(policy) === 0 ? 0 : memoryUsageDecayRaw(record);
@@ -15816,7 +15816,7 @@ function aggregateExpansionSearch(
   };
   // Collect from the original pass's admitted records and keep recap rows out of both ranked lists.
   const deferredSummary: DeferredSessionSummary = { append: undefined };
-  const first = pass(query.text, deferredSummary, deferredTurnNeighbours), second = pass(expansionText, false, deferredTurnNeighbours !== undefined ? false : undefined, { strategy: { value: "aggregate", enumerable: true, writable: true, configurable: true } });
+  const [first, second] = withSharedMemorySearchTokens(() => [pass(query.text, deferredSummary, deferredTurnNeighbours), pass(expansionText, false, deferredTurnNeighbours !== undefined ? false : undefined, { strategy: { value: "aggregate", enumerable: true, writable: true, configurable: true } })] as const); // both passes, one token memo
   // The fusion re-ranks both passes, so a reserved preference slot is taken out and placed again in the fused list.
   // Each pass and the place hook read the recommendation cue from the caller's question (`query.text`), not from the
   // frame-stripped text, so a recall question ("did you suggest") gets no slot when the stripped text carries a cue word.
@@ -18534,3 +18534,70 @@ async function releaseReapClaim(claim: string): Promise<void> {
 const removeEmptyDispatchLease = (lock: string, domain: string | undefined, held: string): Promise<boolean | undefined> =>
   removeEmptyLease(held, held === lock ? 10_000 : UNNAMED_REAP_CLAIM_MS, (claim) => takeMemoryDispatchLease(memoryDispatchOwner(domain), claim), (claim) => reapDeadMemoryDispatchOwner(lock, domain, claim), releaseReapClaim);
 import { parseJsonOfFile } from "../json-fault.js";
+
+// ---- several records in one write of the file (a document's chunks) ----
+// Declared last so the lines above keep their numbers (docs cite them).
+import { registerMemoryPutMany } from "./memory-put-many.js";
+
+/** A record `FileMemoryStore.preparePuts` made for a put: the record, the options as the write reads them, whether it may merge into a duplicate, and the record it merged into when it did. */
+interface FileMemoryPreparedPut { saved: MemoryRecord; readonly opts: FileMemoryStoreWriteOptions | undefined; readonly shouldDeduplicate: boolean; deduplicated?: MemoryRecord }
+
+/**
+ * `put` for several records in one write: each record takes exactly the steps of one `put` (`preparePuts` before the write,
+ * then `applyPut` inside it, in the given order, so a record finds a duplicate among the ones before it), and the document is
+ * merged, sealed and written once instead of once per record. Every record is screened before anything is written, so a record
+ * that is refused, or a write that fails, leaves the file as it was. Resolves to what `put` returns for each record, in order.
+ */
+async function putFileMemoryRecords(store: FileMemoryStore, given: readonly Omit<MemoryRecord, "id" | "createdAt" | "updatedAt">[], opts?: FileMemoryStoreWriteOptions): Promise<MemoryRecord[]> {
+  if (given.length === 0) return [];
+  const prepared = await store["preparePuts"](given, opts);
+  await store["flush"](() => { for (const put of prepared) store["applyPut"](put); }, prepared[0]!.opts);
+  boundedIndexByStore.delete(store);
+  return prepared.map((put) => put.deduplicated ?? put.saved);
+}
+
+// Only the store's own `put` has the batch (memory-put-many.ts). Not on a store with an automatic-record limit: a write removes
+// the oldest automatic records past it around the one automatic record that write holds (automatic-records.ts), so such a store
+// keeps writing one record at a time. A document's chunks are never automatic records: their metadata holds the ingest fields.
+registerMemoryPutMany(FileMemoryStore.prototype.put, (store) => (store as FileMemoryStore)["automaticRecordLimit"] !== undefined ? undefined
+  : (records) => putFileMemoryRecords(store as FileMemoryStore, records));
+
+// Declared last so the lines above keep their numbers (docs cite them).
+/**
+ * The token memo every scoring pass of one store search reads (`lexical/search-tokens.ts`), while that search's passes
+ * share one; otherwise undefined and each pass makes its own. Set only around synchronous passes, never across an await,
+ * so no other search, store or tenant can read it.
+ */
+let memorySearchTokensSlot: MemorySearchTokens | undefined;
+
+/**
+ * Runs `passes` with one token memo shared by every scoring pass inside it, then restores the slot (also on a throw).
+ * The aggregate expansion's two passes read the same records, so the second reuses the keyword-leg tokens, tag tokens
+ * and normalized content the first built. It still builds its own query-variant BM25 index and extracts entities.
+ */
+function withSharedMemorySearchTokens<T>(passes: () => T): T {
+  const previous = memorySearchTokensSlot;
+  memorySearchTokensSlot = createMemorySearchTokens();
+  try {
+    return passes();
+  } finally {
+    memorySearchTokensSlot = previous;
+  }
+}
+
+/** The hybrid leg's exact phrase for a query text: a query-only value, so a pass builds it once, not once per record. */
+function hybridExactPhrase(queryText: string): string {
+  return normalizedSearchText(queryTextFromTokens(lexicalTokens(queryText)));
+}
+
+/**
+ * A value derived from one record's content. One pass reads each record's content once, so the memo keeps the value
+ * only while several passes share it (`withSharedMemorySearchTokens`), where the next pass reads it again.
+ */
+function sharedPassContentValue<T>(memo: MemorySearchTokens, name: string, content: string, derive: (text: string) => T): T {
+  return memo === memorySearchTokensSlot ? memo.derived(name, content, derive) : derive(content);
+}
+
+// ---- the joined tokens of a recall query (planMemoryRecallSearch) ----
+// Declared last so the lines above keep their numbers (docs cite them).
+import { separatedRecallTokens } from "./memory-recall-tokens.js";

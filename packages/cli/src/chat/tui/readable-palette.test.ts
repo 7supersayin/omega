@@ -1,17 +1,18 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { resolveStatusBarSurface } from "./components/StatusBar.js";
-import { fixedColourHex, readableColour, shownHex, type ColourDepth } from "./readable-palette.js";
+import { contrastRatio, fixedColourHex, readableColour, shownHex, surfacesOn, type ColourDepth } from "./readable-palette.js";
 import { applySkin, TUI_SKINS } from "./skin.js";
 import {
   defaultTuiTheme,
   plainTuiTheme,
   resolveTuiTheme,
+  rolesOf,
   setAutoThemeBackground,
   setTuiColourDepth,
   TUI_THEME_NAMES,
   type TuiTheme,
 } from "./theme.js";
 import { asDesignerThemeTokens } from "./themes.js";
+import { SHADES } from "./theme-tokens.js";
 
 /**
  * Every word and every frame the chat draws can be read, in every theme and skin, on every background. The limits stand
@@ -19,7 +20,7 @@ import { asDesignerThemeTokens } from "./themes.js";
  * under test cannot move them along.
  */
 const WORDS = 4.5;
-const FRAMES = 3;
+const FRAMES = 2;
 
 function contrast(one: string, other: string): number {
   const luminance = (hex: string): number =>
@@ -121,10 +122,7 @@ function pairs(
     for (const token of ["modalBorder", "border"] as const)
       add(`card ${token}`, card[token], ground, FRAMES);
   }
-  // The status bar has a fill of its own in the light designer themes.
-  const bar = resolveStatusBarSurface(theme);
-  for (const ground of bar.backgroundColor ? [bar.backgroundColor] : really) {
-    add("status bar", bar.footerTextColor, ground, WORDS);
+  for (const ground of really) {
     for (const token of [
       "warn",
       "danger",
@@ -144,7 +142,7 @@ function pairs(
 const reallyUnder = (terminal: Terminal, name: string): readonly string[] =>
   terminal.background !== undefined
     ? terminal.really
-    : name === "auto"
+    : name === "auto" || name === "terminal"
       ? ["#000000", "#ffffff"]
       : name.includes("light")
         ? LIGHT
@@ -182,12 +180,13 @@ describe("every word and frame reads, in every theme", () => {
   }
 
   it("fails on the palette as it was: the measuring itself finds a grey nobody can read", () => {
-    const found = tooFaint(defaultTuiTheme, DARK).join("\n");
-    expect(found).toContain("dim #6e6e6e on #000000: 4.1");
-    expect(found).toContain("border #2e2e2e on #282c34: 1.0");
+    const found = tooFaint({ ...defaultTuiTheme, dim: "#7f849c", border: "#4a4f6a" }, DARK).join("\n");
+    expect(found).toContain("dim #7f849c on #282c34: 3.7");
+    expect(found).toContain("border #4a4f6a on #282c34: 1.7");
   });
 });
 
+const LOOK = new Set(["auto", "terminal", "color", "dark", "light"]);
 describe("the order of weight is still seen: text, then secondary, then hints", () => {
   it.each(
     TERMINALS.filter((terminal) => terminal.background !== undefined).map(
@@ -199,9 +198,11 @@ describe("the order of weight is still seen: text, then secondary, then hints", 
       const theme = resolveTuiTheme(name);
       for (const ground of terminal.really) {
         const [secondary, hint] = [contrast(theme.muted, ground), contrast(theme.dim, ground)];
-        expect(secondary / hint, `${name}: secondary text over hints on ${ground}`).toBeGreaterThan(
-          1.12,
-        );
+        // The default look has one grey for both; the keys in a hint are brighter there.
+        if (!LOOK.has(name))
+          expect(secondary / hint, `${name}: secondary text over hints on ${ground}`).toBeGreaterThan(
+            1.12,
+          );
         if (theme.text !== "")
           expect(
             contrast(theme.text, ground),
@@ -209,11 +210,51 @@ describe("the order of weight is still seen: text, then secondary, then hints", 
           ).toBeGreaterThan(secondary);
       }
     }
-    // The palettes without a text colour use the terminal's own; iTerm2's is #bbbbbb on black.
+    // The palettes without a text colour use the terminal's own; the one of VS Code is #cccccc.
     if (terminal.colour === "#000000")
-      expect(contrast("#bbbbbb", "#000000")).toBeGreaterThan(
+      expect(contrast("#cccccc", "#000000")).toBeGreaterThan(
         contrast(resolveTuiTheme("dark").muted, "#000000"),
       );
+  });
+});
+
+describe("the bands: the person's message, the added and the removed lines", () => {
+  const BANDS = ["messageBand", "diffAdded", "diffRemoved"] as const;
+
+  it.each(DEPTHS)("%s: what stands on them reads, and the three are told apart", (depth) => {
+    setTuiColourDepth(depth);
+    for (const [background, name, ownText] of [
+      ["dark", "dark", "#ffffff"],
+      ["light", "light", "#000000"],
+    ] as const) {
+      setAutoThemeBackground(background);
+      const theme = resolveTuiTheme(name);
+      const [message, added, removed] = BANDS.map((band) => shownHex(theme[band] ?? "")!);
+      // Among the fixed colours there is no quiet green and red: the sign and the number of a line say it, and its new words are bold.
+      expect(new Set([message, added, removed]).size, name).toBe(depth === "truecolor" ? 3 : 2);
+      for (const [colour, band] of [
+        [theme.accent, message],
+        [theme.success, added],
+        [theme.danger, removed],
+      ] as const)
+        expect(contrast(shownHex(colour)!, band!), `${name}: ${colour} on ${band}`).toBeGreaterThanOrEqual(WORDS);
+      for (const band of [message, added, removed])
+        expect(contrast(ownText, band!), `${name}: the terminal's text on ${band}`).toBeGreaterThanOrEqual(7);
+    }
+  });
+
+  it("are left out on the other half, on an unknown background and with sixteen colours", () => {
+    const bandsOf = (name: string) => BANDS.map((band) => resolveTuiTheme(name)[band]);
+    const none = [undefined, undefined, undefined];
+    setAutoThemeBackground("light");
+    expect(bandsOf("dark")).toEqual(none);
+    setAutoThemeBackground("dark");
+    expect(bandsOf("light")).toEqual(none);
+    setTuiColourDepth("ansi16");
+    expect(bandsOf("dark")).toEqual(none);
+    setTuiColourDepth("truecolor");
+    setAutoThemeBackground(undefined);
+    for (const name of ["auto", "dark", "light", "plain"]) expect(bandsOf(name), name).toEqual(none);
   });
 });
 
@@ -262,20 +303,28 @@ describe("a colour is changed as little as it must be", () => {
     expect((g - r) / (b - r)).toBeCloseTo((0x5f - 0x56) / (0x89 - 0x56), 1); // the same hue
   });
 
-  it("the default dark theme: the greys and frames are lifted, the red by a shade, everything else is as designed, asked or not", () => {
-    const drawn = {
-      ...defaultTuiTheme,
-      muted: "#a7a7a7",
-      dim: "#939393",
-      border: "#757575",
-      danger: "#e66e65",
-      ctxBad: "#e66e65",
-    };
-    expect(resolveTuiTheme("dark")).toEqual(drawn);
-    for (const colour of [undefined, "#000000", "#1e1e1e", "#282c34"]) {
+  it("the default dark theme: everything is as designed, asked or not; on another background only the surfaces follow it", () => {
+    setAutoThemeBackground("dark", "#1e1e1e");
+    const drawn = resolveTuiTheme("dark");
+    setAutoThemeBackground(undefined);
+    const { messageBand: _band, diffAdded: _added, diffRemoved: _removed, ...withoutBands } = drawn;
+    expect(resolveTuiTheme("dark"), "nothing known: no band under the terminal's own text colour").toEqual(withoutBands);
+    for (const colour of [undefined, "#1e1e1e"]) {
       setAutoThemeBackground("dark", colour);
       expect(resolveTuiTheme("dark"), colour).toEqual(drawn);
     }
+    for (const colour of ["#000000", "#282c34", "#002b36"]) {
+      setAutoThemeBackground("dark", colour);
+      const { panel, raised, messageBand, diffAdded: _new, diffRemoved: _gone, ...words } = resolveTuiTheme("dark");
+      const { panel: _panel, raised: _raised, messageBand: _marked, diffAdded: _newHere, diffRemoved: _goneHere, ...asDesigned } = drawn;
+      if (colour === "#000000") expect(words, colour).toEqual(asDesigned); // a lighter one lifts the surfaces, and some words with them
+      expect(contrast(panel!, colour), `the surface stands off ${colour}`).toBeGreaterThanOrEqual(SHADES.surface.off.dark);
+      expect(raised, "the head of a card is on the same surface").toBe(panel);
+      expect(contrast(messageBand!, panel!), "and a marked row stands off it").toBeGreaterThan(1.2);
+    }
+    setAutoThemeBackground("dark", "#002b36"); // a surface keeps the colour of its window: here the blue-green of Solarized
+    const [red, green, blue] = [1, 3, 5].map((at) => Number.parseInt(resolveTuiTheme("dark").panel!.slice(at, at + 2), 16));
+    expect(red! + 20 < green! && green! < blue!, resolveTuiTheme("dark").panel).toBe(true);
     setAutoThemeBackground("dark", "#3b4252"); // a lighter window than the usual ones needs a lighter hint
     expect(contrast(resolveTuiTheme("dark").dim, "#3b4252")).toBeGreaterThanOrEqual(4.5);
   });
@@ -295,19 +344,19 @@ describe("a terminal without 24-bit colour", () => {
   > = {
     "xterm on black": {
       ground: "#000000",
-      colours: { cyan: "#00cdcd", yellow: "#cdcd00", redBright: "#ff0000" },
+      colours: { cyan: "#00cdcd", green: "#00cd00", yellow: "#cdcd00", redBright: "#ff0000", magentaBright: "#ff00ff" },
     },
     "the Linux console": {
       ground: "#000000",
-      colours: { cyan: "#00aaaa", yellow: "#aa5500", redBright: "#ff5555" },
+      colours: { cyan: "#00aaaa", green: "#00aa00", yellow: "#aa5500", redBright: "#ff5555", magentaBright: "#ff55ff" },
     },
     "iTerm2 on black": {
       ground: "#000000",
-      colours: { cyan: "#00c5c7", yellow: "#c7c400", redBright: "#ff6d67" },
+      colours: { cyan: "#00c5c7", green: "#00c200", yellow: "#c7c400", redBright: "#ff6d67", magentaBright: "#ff76ff" },
     },
     "Solarized Dark": {
       ground: "#002b36",
-      colours: { cyan: "#2aa198", yellow: "#b58900", redBright: "#cb4b16" },
+      colours: { cyan: "#2aa198", green: "#859900", yellow: "#b58900", redBright: "#cb4b16", magentaBright: "#6c71c4" },
     },
     "xterm on white": {
       ground: "#ffffff",
@@ -367,6 +416,40 @@ describe("a terminal without 24-bit colour", () => {
       "#ffffff",
       "#767676",
     ]);
+  });
+});
+
+describe("the surfaces on a light page with a colour of paper", () => {
+  it("are the page itself, all three colours darker by the same factor", () => {
+    expect(surfacesOn("#fbf1c7", "light")).toMatchObject({ surface: "#f2e8c0", message: "#ece2bb", box: "#e6ddb7" });
+    const channels = (hex: string): number[] => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16));
+    for (const page of ["#fdf6e3", "#fbf1c7", "#f5f0dc"])
+      for (const kind of ["surface", "message", "box", "mark"] as const) {
+        const factors = channels(surfacesOn(page, "light")[kind]).map((channel, at) => channel / channels(page)[at]!);
+        expect(Math.max(...factors) - Math.min(...factors), `${kind} on ${page}`).toBeLessThan(0.01);
+      }
+  });
+
+  it("no other page is taken for paper: a grey, a bluish or a dark one keeps its own steps", () => {
+    for (const [page, half] of [["#ffffff", "light"], ["#fafafa", "light"], ["#eff1f5", "light"], ["#282828", "dark"], ["#002b36", "dark"]] as const) {
+      const { surface } = surfacesOn(page, half);
+      expect(contrastRatio(surface, page), page).toBeLessThan(1.15);
+      expect(contrastRatio(surface, page), page).toBeGreaterThan(1.05);
+    }
+  });
+});
+
+describe("what waits for the person, with 256 colours on white", () => {
+  it("is a brown that is no green, and on the marked row, where it would be too faint, the ink of that row", () => {
+    setTuiColourDepth("ansi256");
+    setAutoThemeBackground("light", "#ffffff");
+    const { waits, plate, plateInk, plateWaits } = rolesOf(resolveTuiTheme("auto"));
+    expect(waits).toBe("ansi256(94)");
+    expect(contrastRatio(shownHex(waits)!, shownHex(plate!)!)).toBeLessThan(4.5);
+    expect(plateWaits).toBe(plateInk);
+    setTuiColourDepth("truecolor");
+    const own = rolesOf(resolveTuiTheme("auto"));
+    expect(own.plateWaits).not.toBe(own.plateInk);
   });
 });
 

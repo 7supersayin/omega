@@ -1,7 +1,9 @@
 import { slashToken, type ChatSlashCommand } from "../chat-slash-registry.js";
+import { laidOutLine, printableName } from "../consent-text.js";
 import { shownName, sidesOf } from "./edit-history-recorder.js";
-import { describeEditStep, stepEditHistory } from "./edit-history-step.js";
-import { UNDO_LEFT, UNDO_PLAN_CHANGED, isSameUndoPlan, notesOnCommands, onOneLine, planUndo, type UndoPlan } from "./undo-plan.js";
+import { describeEditStep, type EditStep, stepEditHistory } from "./edit-history-step.js";
+import type { PassedMessages } from "./passed-messages.js";
+import { UNDO_LEFT, UNDO_PLAN_CHANGED, isSameUndoPlan, notesOnCommands, notesOnPassed, onOneLine, planUndo, type UndoPlan } from "./undo-plan.js";
 import { forceHint, keptCopyNote } from "./edit-undo-copy.js";
 import { CHAT_EMPTY_STATE_RECEIPTS } from "./empty-state-next-steps.js";
 import type { ChatCommandIo, ChatEditDelta, ChatEditReply } from "./types.js";
@@ -22,11 +24,13 @@ export interface EditHistorySlashCommandsInput {
   readonly getLastWorkflowReceipt?: () => ChatWorkflowTurnReceipt | undefined;
   /** The newest message of the person. */
   readonly getLastMessage?: () => ChatEditReply | undefined;
+  /** All of them, and what the person was told of. */
+  readonly passedMessages?: PassedMessages;
   /**
    * Shows a question to the person at the terminal and gives back the line they send, or undefined when none comes. With
    * it, /undo and /redo go by whole messages. Absent for a script, which gets one change at a time and the same receipts as before.
    */
-  readonly ask?: (question: string) => Promise<string | undefined>;
+  readonly ask?: (question: string) => Promise<string | undefined>; /** What /undo took back, or /redo brought back. */ readonly onStep?: (command: "undo" | "redo", step: EditStep) => void;
   /**
    * Re-applies the workspace state a `/rewind --files|--both` restore overwrote or deleted.
    * Used by `/redo` when the edit redo stack is empty.
@@ -114,7 +118,7 @@ async function undoMessage(
   ask: NonNullable<EditHistorySlashCommandsInput["ask"]>,
   force: boolean
 ): Promise<string> {
-  const planNow = (): UndoPlan | undefined => planUndo(input, { workspaceRoot: input.workspaceRoot, lastMessage: input.getLastMessage?.(), tellsLast: true });
+  const planNow = (): UndoPlan | undefined => planUndo(input, { workspaceRoot: input.workspaceRoot, ...messagesOf(input) });
   const plan = force ? undefined : planNow();
   let anyway = force;
   if (plan?.asks === true) {
@@ -127,6 +131,12 @@ async function undoMessage(
     if (!isSameUndoPlan(plan, planNow())) return `\n  ${UNDO_PLAN_CHANGED}\n`;
   }
   return messageReceipt("undo", input, anyway, plan?.asks === true) ?? formatEditHistoryNothingReceipt("undo", false);
+}
+
+/** The newest message, and those that the person was not told of yet. */
+function messagesOf({ getLastMessage, passedMessages }: EditHistorySlashCommandsInput): Pick<Parameters<typeof planUndo>[1], "lastMessage" | "replies"> {
+  const lastMessage = getLastMessage?.();
+  return { lastMessage, replies: passedMessages?.untold ?? (lastMessage === undefined ? [] : [lastMessage]) };
 }
 
 function undoQuestionOnLine({ question, notes, takes, anyway }: UndoPlan): string {
@@ -143,7 +153,10 @@ function undoQuestionOnLine({ question, notes, takes, anyway }: UndoPlan): strin
 function messageReceipt(command: EditHistoryCommandName, input: EditHistorySlashCommandsInput, force: boolean, asked = false): string | undefined {
   const step = stepEditHistory(command, input, { workspaceRoot: input.workspaceRoot, wholeReply: true, force });
   if (step === undefined) return undefined;
-  return `\n  ${onOneLine([describeEditStep(command, step, asked), ...(command === "undo" && !asked ? notesOnCommands(step) : [])].join(" · "))}\n`;
+  const notes = command === "undo" && !asked ? [...notesOnPassed(step.reply, messagesOf(input)), ...notesOnCommands(step)] : [];
+  if (step.written.length + step.removed.length > 0) input.passedMessages?.[command === "undo" ? "tellFrom" : "tellAgainBehind"](step.reply?.nth ?? 0);
+  input.onStep?.(command, step);
+  return `\n  ${onOneLine([describeEditStep(command, step, asked), ...notes].join(" · "))}\n`;
 }
 
 /** Takes one change back, or brings it back, and says so. Undefined when there is none. */
@@ -156,6 +169,7 @@ function stepReceipt(
   const edit = (command === "undo" ? input.undoStack : input.redoStack).at(-1);
   const step = stepEditHistory(command, input, { workspaceRoot: input.workspaceRoot, wholeReply: false, force: parsed.force });
   if (edit === undefined || step === undefined) return undefined;
+  input.onStep?.(command, step);
   const left = step.left[0];
   if (left !== undefined) {
     const why = `${left.why}, so nothing was changed${left.force ? `. ${forceHint(command, !left.gone)}` : ""}`;
@@ -229,20 +243,20 @@ function formatEditHistorySuccessReceipt(
     })}\n`;
   }
   const done = files.length > 1
-    ? files.map((file) => `${file.action === "deleted" ? "removed" : file.action === "restored" ? "restored" : "wrote"} ${file.path}`).join(", ")
+    ? files.map((file) => `${file.action === "deleted" ? "removed" : file.action === "restored" ? "restored" : "wrote"} ${printableName(file.path)}`).join(", ")
     : undefined;
   const message = command === "undo"
     ? done !== undefined
       ? `\n  \u21a9 undid edit \u2014 ${done}. /redo to re-apply.\n`
       : action === "deleted"
-      ? `\n  \u21a9 undid edit \u2014 removed ${path} (the edit had created it). /redo to re-apply.\n`
-      : `\n  \u21a9 undid edit \u2014 restored ${path} to its previous content. /redo to re-apply.\n`
+      ? `\n  \u21a9 undid edit \u2014 removed ${printableName(path)} (the edit had created it). /redo to re-apply.\n`
+      : `\n  \u21a9 undid edit \u2014 restored ${printableName(path)} to its previous content. /redo to re-apply.\n`
     : done !== undefined
       ? `\n  \u21aa redid edit \u2014 ${done}\n`
       : action === "deleted"
-      ? `\n  \u21aa redid edit \u2014 removed ${path} again\n`
-      : `\n  \u21aa redid edit \u2014 re-applied the change to ${path}\n`;
-  const kept = copies.length === 0 ? "" : `  ${keptCopyNote(copies)}\n`;
+      ? `\n  \u21aa redid edit \u2014 removed ${printableName(path)} again\n`
+      : `\n  \u21aa redid edit \u2014 re-applied the change to ${printableName(path)}\n`;
+  const kept = copies.length === 0 ? "" : `  ${laidOutLine(keptCopyNote(copies))}\n`;
   if (workflow === undefined) {
     return message + kept;
   }
@@ -263,14 +277,14 @@ function formatEditHistoryFailedReceipt(
   if (workflow === undefined) {
     return json
       ? `${JSON.stringify({ [command]: "failed", path, error })}\n`
-      : `\n  \u26a0 could not ${command} ${path}: ${error}\n`;
+      : `\n  \u26a0 could not ${command} ${printableName(path)}: ${laidOutLine(error)}\n`;
   }
   if (json) {
     return `${JSON.stringify({ [command]: { status: "failed", path, error, workflow } })}\n`;
   }
   return [
     "",
-    `  \u26a0 could not ${command} ${path}: ${error}`,
+    `  \u26a0 could not ${command} ${printableName(path)}: ${laidOutLine(error)}`,
     `  Workflow: ${formatWorkflowCockpitSummary(workflow)}`,
     ""
   ].join("\n");

@@ -32,7 +32,9 @@ omega init --sandbox none
 omega first-run status
 ```
 
-`--sandbox none` is an explicit opt-in: tools run on the Termux host without filesystem or network isolation. Use it only for projects and prompts you trust; it is not a workaround for running untrusted code.
+`--sandbox none` is an explicit opt-in: tools run on the Termux host without filesystem or network isolation. Use it only for projects and prompts you trust; it is not a workaround for running untrusted code. `omega first-run status` says so in one line.
+
+In a project that already has a `local` or `docker` sandbox, `omega first-run status` exits 1 in Termux and names the change: replace `"sandbox"` in `omega.agent.json` with `{ "mode": "none" }`. `omega init` is no way there: it refuses a folder that holds a project, and with `--force` it replaces the files.
 
 ## Check that it works
 

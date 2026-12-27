@@ -1,9 +1,11 @@
 import { useEffect, useRef } from "react";
-import { useStdin } from "ink";
+import { useStdin, useStdout } from "ink";
 import { askedBackground } from "./background-question.js";
 import { keyRuns } from "./held-key.js";
+import { createKeyPainter } from "./key-painter.js";
 import { createTerminalInputGuard, installTerminalInputGuard, type GuardableEmitter, type TerminalInputGuard, type TerminalInputGuardOptions } from "./terminal-input-guard.js";
 import { createPasteHold, type PasteHold } from "./terminal-input.js";
+import type { ChatForWheel } from "./wheel-by-keys.js";
 
 /** The paste that is on its way in each terminal. The chat takes over from the first screen in the middle of one. */
 const pastes = new WeakMap<object, PasteHold>();
@@ -23,10 +25,16 @@ export interface TerminalInputGuardHookOptions {
   readonly onListenerError?: (error: unknown) => void;
   /** An SGR mouse report; return true to consume it (see TerminalInputGuardOptions.onMouse). */
   readonly onMouse?: (event: string) => boolean;
+  /** The chat that a wheel scrolls also where it arrives as arrow keys (wheel-by-keys.ts). */
+  readonly chatForWheel?: ChatForWheel;
   /** See {@link TerminalInputGuardOptions.onCopy}. */
   readonly onCopy?: () => boolean;
   /** See {@link TerminalInputGuardOptions.onKey}. */
   readonly onKey?: () => void;
+  /** See {@link TerminalInputGuardOptions.onEsc}. */
+  readonly onEsc?: () => boolean;
+  /** See {@link TerminalInputGuardOptions.onOwnMessage}. */
+  readonly onOwnMessage?: (direction: "up" | "down") => boolean;
   /** See {@link TerminalInputGuardOptions.find}; read when the guard is installed. */
   readonly find?: NonNullable<TerminalInputGuardOptions["find"]>;
   /** Would Alt+`ch` act right now? False splits a merged ESC + `ch` into Esc then `ch` (rule 6). */
@@ -52,6 +60,7 @@ export interface TerminalInputGuardHandle {
  */
 export function useTerminalInputGuard(options: TerminalInputGuardHookOptions): TerminalInputGuardHandle {
   const { internal_eventEmitter: emitter } = useStdin();
+  const { paintPending } = useStdout();
   const isActive = options.isActive !== false;
   const latest = useRef(options);
   latest.current = options;
@@ -65,6 +74,7 @@ export function useTerminalInputGuard(options: TerminalInputGuardHookOptions): T
     const replies = askedBackground()?.replies; // it goes on from screen to screen: an answer can come while they change
     const paste = pastes.get(emitter) ?? createPasteHold();
     pastes.set(emitter, paste);
+    const painter = createKeyPainter(paintPending);
     const guard = createTerminalInputGuard({
       ...(replies !== undefined ? { replies } : {}),
       paste,
@@ -72,9 +82,17 @@ export function useTerminalInputGuard(options: TerminalInputGuardHookOptions): T
       ...(latest.current.firstCtrlCAt !== undefined ? { firstCtrlCAt: latest.current.firstCtrlCAt } : {}),
       onExit: () => latest.current.onExit(),
       onArmed: () => latest.current.onArmed?.(),
-      onMouse: (event) => latest.current.onMouse?.(event) === true,
+      onMouse: (event) => {
+        const isTaken = latest.current.onMouse?.(event) === true;
+        // A wheel turned fast sends a hundred reports a second, and a frame of the full screen has many new rows. A line to
+        // another computer may not carry that: there the wheel keeps the pace of the other frames.
+        if (isTaken && process.env.SSH_CONNECTION === undefined && process.env.SSH_TTY === undefined) painter.keyCame();
+        return isTaken;
+      },
       onCopy: () => latest.current.onCopy?.() === true,
       onKey: () => latest.current.onKey?.(),
+      onEsc: () => latest.current.onEsc?.() === true,
+      onOwnMessage: (direction) => latest.current.onOwnMessage?.(direction) === true,
       metaChordIsLive: (ch) => latest.current.metaChordIsLive?.(ch) ?? true,
       takesText: () => latest.current.takesText?.() === true,
       ...(latest.current.find !== undefined ? { find: latest.current.find } : {}),
@@ -86,11 +104,15 @@ export function useTerminalInputGuard(options: TerminalInputGuardHookOptions): T
       } catch {
         // The reporter must never become the next failure on the input path.
       }
-    }, () => latest.current.onEnterDropped?.(), (isSlow) => latest.current.onSlowPaste?.(isSlow));
+    }, () => latest.current.onEnterDropped?.(), (isSlow) => latest.current.onSlowPaste?.(isSlow), {
+      isHere: () => latest.current.chatForWheel?.isHere() === true,
+      scroll: (rows) => latest.current.chatForWheel?.scroll(rows),
+    }, painter.keyCame);
     return () => {
       if (installed.current === guard) { installed.current = undefined; }
       uninstall();
+      painter.stop();
     };
-  }, [emitter, isActive]);
+  }, [emitter, isActive, paintPending]);
   return handle.current;
 }

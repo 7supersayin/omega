@@ -27,6 +27,7 @@ import {
   isProjectProviderConfirmed,
   keepProvidersOfEarlierRelease,
   projectProviderEntry,
+  projectProviderRefusal,
   projectProviderUnconfirmed,
 } from "./project-provider-boundary.js";
 
@@ -47,7 +48,7 @@ export function overlayProviderRefusal(
   }
   const entry = projectProviderEntry(provider.id, provider, registry, env);
   const why =
-    entry.conflict ??
+    projectProviderRefusal(entry) ??
     (isProjectProviderConfirmed(registry.projectRoot, entry, env)
       ? undefined
       : projectProviderUnconfirmed(entry));

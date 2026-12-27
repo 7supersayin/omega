@@ -101,6 +101,17 @@ function ownSessionRoot(source: SessionImportSource, home: string): string | und
   return path.basename(given) === sessions && path.basename(path.dirname(given)) === tool ? given : undefined;
 }
 
+/** Whether the source keeps any session file here. It reads names only. */
+export function hasForeignSessionFiles(
+  source: SessionImportSource,
+  options: { readonly home: string; readonly homeExplicit?: boolean; readonly env?: NodeJS.ProcessEnv; readonly fs?: ScanFs }
+): boolean {
+  return listJsonlFiles(options.fs ?? nodeScanFs(), foreignSessionRoot(source, options), foreignSessionDepth(source)).length > 0;
+}
+
+/** How many folders below its root a tool keeps its session files. */
+const foreignSessionDepth = (source: SessionImportSource): number => (source === "claude-code" ? 2 : 5);
+
 /** Read every session file the source keeps. Never throws and never writes. */
 export function scanForeignSessions(
   source: SessionImportSource,
@@ -114,7 +125,7 @@ export function scanForeignSessions(
   if (!fs.isDirectory(root)) {
     return { source, root, found: false, sessions: [], skippedFiles: [] };
   }
-  const files = listJsonlFiles(fs, root, source === "claude-code" ? 2 : 5);
+  const files = listJsonlFiles(fs, root, foreignSessionDepth(source));
   const sessions: ForeignSession[] = [];
   const skippedFiles: { file: string; reason: string }[] = [];
   const seen = new Set<string>();
@@ -247,7 +258,7 @@ function finishParse(
   const kept = newest.map((message) => ({
     role: message.role,
     content: tooLong(message)
-      ? `${message.content.slice(0, SESSION_IMPORT_MAX_MESSAGE_CHARS)}\n[truncated on import]`
+      ? cutBeforeKey(message.content, SESSION_IMPORT_MAX_MESSAGE_CHARS, "\n[truncated on import]")
       : message.content
   }));
   const firstUser = messages.find((message) => message.role === "user")?.content ?? "";
@@ -532,7 +543,7 @@ function nonEmpty(value: string | undefined): string | undefined {
 
 function oneLine(text: string, max: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+  return shortWithoutSecrets(flat, max);
 }
 
 /**
@@ -559,3 +570,6 @@ function userKey(options: SessionImportOptions): string | undefined {
   return typeof user === "string" && user.length > 0 ? user : undefined;
 }
 import { ANY_SESSION, goOnCommand, onNextLine } from "./go-on-command.js";
+
+// Imported last (imports are hoisted) so the line numbers above, which the docs cite, keep their place.
+import { cutBeforeKey, shortWithoutSecrets } from "./shown-secrets.js";

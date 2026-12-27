@@ -1,18 +1,19 @@
 import { execFileSync } from "../../own-programs.js";
+import { CURSOR_AS_IT_WAS } from "./hardware-cursor.js";
+import { enterScreen, leaveScreen } from "./own-ground.js";
 import { MARKING_DISABLE, MARKING_ENABLE, MOUSE_DISABLE, MOUSE_ENABLE } from "./mouse.js";
 import {
   disableKeyboardEnhance,
   enableKeyboardEnhance,
+  stopWhenWritten,
   writeTtyControlSequence,
   type TtyControlStream,
 } from "./terminal-input.js";
 
 const BRACKETED_PASTE_ENABLE = "\x1b[?2004h";
 const BRACKETED_PASTE_DISABLE = "\x1b[?2004l";
-const ALT_SCREEN_ENABLE = "\x1b[?1049h";
-const ALT_SCREEN_DISABLE = "\x1b[?1049l";
-// Ink hides the cursor for as long as the chat runs.
-const CURSOR_SHOW = "\x1b[?25h";
+// Ink hides the cursor for as long as the chat runs, and in the message box it is a thin bar.
+const CURSOR_SHOW = `${CURSOR_AS_IT_WAS}\x1b[?25h`;
 const CURSOR_HIDE = "\x1b[?25l";
 
 export interface TuiSuspendProcess {
@@ -123,7 +124,12 @@ export function suspendTuiToShell(options: SuspendTuiToShellOptions): boolean {
   ) {
     return false;
   }
+  options.holdFrames(true);
+  // A stopped process writes nothing more: the terminal has to have the last frame first.
+  return stopWhenWritten(stdout, () => giveToShell(options, stdout));
+}
 
+function giveToShell(options: SuspendTuiToShellOptions, stdout: TtyControlStream): boolean {
   const signalProcess = options.process ?? process;
   let resumed = false;
   let fallback: ReturnType<typeof setTimeout> | undefined;
@@ -133,7 +139,7 @@ export function suspendTuiToShell(options: SuspendTuiToShellOptions): boolean {
     if (resumed) return;
     resumed = true;
     if (options.fullscreen === true) {
-      writeTtyControlSequence(stdout, ALT_SCREEN_ENABLE);
+      writeTtyControlSequence(stdout, enterScreen());
     }
     writeTtyControlSequence(stdout, CURSOR_HIDE);
     writeTtyControlSequence(stdout, BRACKETED_PASTE_ENABLE);
@@ -149,13 +155,13 @@ export function suspendTuiToShell(options: SuspendTuiToShellOptions): boolean {
   try {
     options.holdFrames(true);
     options.setRawMode(false);
-    disableKeyboardEnhance(stdout);
+    disableKeyboardEnhance(stdout, true);
     writeTtyControlSequence(stdout, BRACKETED_PASTE_DISABLE);
     if (options.mouseEnabled === true) {
       writeTtyControlSequence(stdout, options.marking === true ? MARKING_DISABLE : MOUSE_DISABLE);
     }
     if (options.fullscreen === true) {
-      writeTtyControlSequence(stdout, ALT_SCREEN_DISABLE);
+      writeTtyControlSequence(stdout, leaveScreen());
     }
     writeTtyControlSequence(stdout, CURSOR_SHOW);
     // Ahead of Ink's own SIGCONT listener, which paints: the chat must be back on its own screen first, or

@@ -122,12 +122,17 @@ export interface StudioProjectManifest {
   readonly http?: JsonObject;
   /** Trusted native omega serve authentication module and named export. */
   readonly auth?: {
-    readonly path: string;
+    readonly path?: string;
     /**
      * Opt-in per-user store namespaces. `"principal"` confines every store and memories operation to the verified
      * user's `attributes.storeNamespacePrefix`. Namespaces stay absolute; this is isolation, not a namespace rewrite.
      */
     readonly storeScope?: "principal";
+    /**
+     * `false`: a caller who signed in may start runs only under names the sign-in returned for that caller, unless an auth handler
+     * lets this one caller act for users. Left out: also under names this store shows that the caller used before.
+     */
+    readonly actsForUsers?: false;
   };
   /** Server-wide thread deletion TTL in minutes; omitted ttlMinutes disables cleanup. */
   readonly threads?: { readonly ttlMinutes?: number; readonly sweepMinutes: number };
@@ -164,13 +169,17 @@ export function parseStudioProjectManifest(value: unknown): StudioProjectManifes
   let auth: StudioProjectManifest["auth"];
   if (Object.hasOwn(value, "auth")) {
     const declaration = value.auth;
-    const scoped = isJsonObject(declaration) && Object.hasOwn(declaration, "storeScope");
-    if (!isJsonObject(declaration) || Reflect.ownKeys(declaration).length !== (scoped ? 2 : 1) || !Object.hasOwn(declaration, "path") ||
-        typeof declaration.path !== "string" || authPathExec(declaration.path) === null ||
-        (scoped && declaration.storeScope !== "principal")) {
+    const has = (key: string): boolean => isJsonObject(declaration) && Object.hasOwn(declaration, key);
+    const [named, scoped, says] = [has("path"), has("storeScope"), has("actsForUsers")];
+    if (!isJsonObject(declaration) || Reflect.ownKeys(declaration).length !== [named, scoped, says].filter(Boolean).length || !(named || says) ||
+        (named && (typeof declaration.path !== "string" || authPathExec(declaration.path) === null)) ||
+        (scoped && (!named || declaration.storeScope !== "principal")) || (says && declaration.actsForUsers !== false)) {
       throw manifestError("$.auth", "Invalid project auth configuration");
     }
-    auth = { path: declaration.path, ...(scoped ? { storeScope: "principal" as const } : {}) };
+    auth = {
+      ...(named ? { path: declaration.path as string } : {}), ...(scoped ? { storeScope: "principal" as const } : {}),
+      ...(says ? { actsForUsers: false as const } : {})
+    };
   }
   let threads: StudioProjectManifest["threads"];
   if (Object.hasOwn(value, "threads")) {

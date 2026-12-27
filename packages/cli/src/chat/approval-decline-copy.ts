@@ -71,10 +71,13 @@ const SCRIPT_FILE_CHANGE =
   "In a script, start `omega chat` with `--dangerously-allow-all-tools`: every tool call then runs without a question, file writes and deletes too. Deny rules still hold.";
 const SCRIPT_TOO_LARGE =
   "In a script, pass the text in a file, or use `--dangerously-allow-all-tools`, which approves every tool call: this command is too large to be checked.";
+/** For a line that asks only because it changes what a program's name starts or which settings it loads. */
+export const SCRIPT_STARTED_NAME =
+  "To run it in a script, put the line in a file of the project and run that (`sh ./build.sh`), or, for a `PATH` line, write the program's path (`./bin/git status`): the line changes which file a program's name starts, or which settings a program loads.";
 /** For a call nobody could be asked about, when a saved answer covers it but the folder is not trusted. */
 export const SAVED_ANSWER_NEEDS_TRUST =
   "Saved answers need a trusted folder: run `omega permissions trust-directory trusted` in it once, at a terminal, then run this again.";
-const SCRIPT_LINES = [SCRIPT_POWERSHELL, SCRIPT_PROTECTED_PATH, SCRIPT_FILE_CHANGE, SCRIPT_TOO_LARGE, SAVED_ANSWER_NEEDS_TRUST];
+const SCRIPT_LINES = [SCRIPT_POWERSHELL, SCRIPT_PROTECTED_PATH, SCRIPT_FILE_CHANGE, SCRIPT_TOO_LARGE, SCRIPT_STARTED_NAME, SAVED_ANSWER_NEEDS_TRUST];
 
 /**
  * A refusal without its lines for a script, and those lines. The model reads them in the tool result, and a person at a

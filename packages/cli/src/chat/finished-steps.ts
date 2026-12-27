@@ -5,13 +5,18 @@
  * (core/context-dropped-digest.ts) and takes them off. A turn that only read leaves nothing.
  */
 import {
+  endOfStep,
+  exitCodeOfStep,
   type JsonObject,
   type JsonValue,
   type Message,
+  reservedBuiltInToolNameReason,
   screenToolResultSecrets,
 } from "@omega/core";
 import { heldSecretValuesNow, stringifyRedacted } from "../connect/known-secret-values.js";
+import { endOfLine } from "../exit-code-of-line.js";
 import { ownField, regExpTest } from "../own-fields.js";
+import { saidBy } from "./command-said.js";
 import { DID_BEFORE, omegaWrote } from "./request-lines.js";
 
 /** Core reads this key (context-dropped-digest.ts); finished-steps.test.ts holds the two spellings together. */
@@ -141,120 +146,19 @@ function answerOf(rows: readonly Message[], at: number, id: string): string | un
   return undefined;
 }
 
-/*
- * How a step ended, by its whole answer: the rule by which core reads a stored one (context-dropped-digest.ts and
- * runtime-tool-guidance.ts there), which is no public name of it. finished-steps.test.ts holds the two together.
- */
-
-/** Behind such an error nobody knows whether the call was done: it ran out of time, was cut off or lost its connection. */
-const MAY_BE_DONE =
-  /\btimed out\b|\bdue to timeout\b|\b(?:request|gateway|connection|socket) time-?out\b|\btimeout (?:of \S+ )?exceeded\b|\bsocket hang up\b|\b(?:ECONNRESET|EPIPE|ETIMEDOUT)\b|\bfetch failed\b|\boperation was aborted\b|\bnobody knows how far it came\b|(?:^|: )terminated$|\b(?:HTTP|status)(?: code)?:? 50[24]\b|^MCP (?:(?:HTTP |WebSocket )?request (?:was cancelled|failed(?! with status 4|:))|WebSocket connection |stdio (?:server|response|client closed))/i;
-const NOT_REACHED = /\b(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN)\b/;
-/** Reads like a failure, but may be about one ("Error report sent"), or words it as no rule knows. */
-const MAY_HAVE_FAILED = /^\s*(?:(?:error|exception)\s+[a-z]|could(?: not|n.t)\b|can.t\b)/i;
-const BEGINS_AS_ERROR =
-  /^(?:error\b|exception\b|traceback\b|validation error\b|invalid (?:argument|input|parameter|request|payload|json)\b|bad request\b|not found\b|unauthorized\b|forbidden\b|http\s+[45]\d\d\b|status(?:\s+code)?[:\s]+[45]\d\d\b|failed to\b|cannot\b|unable to\b|tool (?:call )?failed\b)/i;
+/** Core's rule; it goes by the whole answer. */
+export { endOfStep };
 
 type Fields = Readonly<Record<string, unknown>>;
-const isFields = (value: unknown): value is Fields =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-const isText = (value: unknown): value is string => typeof value === "string";
-
-/** An answer can hold an object that refuses to become a text: `{"toString":1}`. */
-function asText(value: unknown): string {
-  try {
-    return String(value);
-  } catch {
-    return "";
-  }
-}
 
 /** The object an answer is, or holds as JSON. */
-function fieldsIn(content: unknown): Fields | undefined {
-  if (isFields(content)) return content;
-  if (!isText(content) || !regExpTest(/^\s*\{[^]*\}\s*$/, content)) return undefined;
+function fieldsIn(content: string): Fields | undefined {
+  if (!regExpTest(/^\s*\{[^]*\}\s*$/, content)) return undefined;
   try {
-    const parsed: unknown = JSON.parse(content);
-    return isFields(parsed) ? parsed : undefined;
+    return JSON.parse(content) as Fields;
   } catch {
     return undefined;
   }
-}
-
-/** The text of a list of content parts, or of an MCP result that holds one. */
-function textOfParts(content: unknown): string {
-  const parts = isFields(content) ? ownField(content, "content") : content;
-  if (!Array.isArray(parts)) return "";
-  return parts
-    .map((part) => (isFields(part) ? ownField(part, "text") : undefined))
-    .map((text) => (isText(text) ? text : ""))
-    .join("\n");
-}
-
-function looksLikeError(content: unknown): boolean {
-  const said = fieldsIn(content);
-  if (said === undefined) return isText(content) && regExpTest(BEGINS_AS_ERROR, content.trim());
-  const [exitCode, error] = [ownField(said, "exitCode"), ownField(said, "error")];
-  return (
-    ownField(said, "ok") === false ||
-    ownField(said, "success") === false ||
-    ownField(said, "isError") === true ||
-    ownField(said, "timedOut") === true ||
-    (typeof exitCode === "number" && exitCode !== 0) ||
-    (isText(error) && error.trim() !== "") ||
-    (isFields(error) && Object.keys(error).length > 0) ||
-    statusesIn(said).some(
-      (status) => Number.isInteger(status) && Number(status) >= 400 && Number(status) <= 599,
-    )
-  );
-}
-const statusesIn = (said: Fields): readonly unknown[] =>
-  ["status", "statusCode", "status_code"].map((key) => ownField(said, key));
-
-/** Whether an answer names a failure in a field that some services use for it. It may be of a part only: check first. */
-function saysFailure(said: Fields): boolean {
-  const [errors, exception] = [ownField(said, "errors"), ownField(said, "exception")];
-  return (
-    ["status", "state", "result", "outcome"].some((key) =>
-      regExpTest(/^(?:error|failed|failure)$/i, asText(ownField(said, key))),
-    ) ||
-    (Array.isArray(errors) && errors.length > 0) ||
-    (isFields(errors) && Object.keys(errors).length > 0) ||
-    (isText(exception) && exception !== "")
-  );
-}
-
-/** "none": it was not done. "unknown": nobody can know. A shortened answer can read otherwise, so whoever shortens one asks before. */
-export function endOfStep(answer: Message["content"]): "done" | "unknown" | "none" {
-  let content: unknown = answer;
-  try {
-    if (isText(answer)) content = JSON.parse(answer);
-  } catch {
-    // plain text
-  }
-  if (isFields(content) && ownField(content, "approval") === "edited")
-    content = ownField(content, "result");
-  // Refused, or a repeat that the runtime answered without making the call.
-  if (
-    isFields(content) &&
-    (ownField(content, "approval") === "rejected" || ownField(content, "repeated") === true)
-  )
-    return "none";
-  // An MCP result, and one with media, says how it ended in its text parts.
-  const parts = textOfParts(content);
-  const said: Fields = { ...fieldsIn(content), ...fieldsIn(parts) };
-  if (ownField(said, "timedOut") === true) return "unknown";
-  const told = ownField(said, "error");
-  const answers = [content, parts].filter(isText).filter((text) => fieldsIn(text) === undefined);
-  const errors = [isFields(told) ? ownField(told, "message") : told].filter(isText);
-  const mayHaveFailed = answers.some((text) => regExpTest(MAY_HAVE_FAILED, text));
-  if (!looksLikeError(content) && !looksLikeError(parts))
-    return saysFailure(said) || mayHaveFailed ? "unknown" : "done";
-  const isOpen =
-    [...errors, ...answers].some(
-      (text) => regExpTest(MAY_BE_DONE, text) && !regExpTest(NOT_REACHED, text),
-    ) || statusesIn(said).some((status) => [502, 504].includes(Number(asText(status))));
-  return isOpen || mayHaveFailed ? "unknown" : "none";
 }
 
 /** Masked whole before any cut: a secret without its start is not recognised any more. */
@@ -426,93 +330,301 @@ export function restoredFinishedSteps(
 }
 
 /*
- * That something was done at all. The conversation has the answer "I ran it, the test passes" and no trace of the call, and a model that
- * is told to claim nothing without evidence took its own true report back. So the next requests say which tools ran for the messages
- * before and how they ended: names only, no command, no file and no result.
+ * What was done at all. The conversation has the answer "I ran it, the test passes" and no trace of the call, and a model that is told to
+ * claim nothing without evidence took its own true report back. So the next requests say which tools ran for the messages before, on
+ * which files and with which command, and how that ended. It stands with the row of the answer in the saved chat, so a chat that is
+ * opened again has it too. No result and nothing that was written is in it.
  */
+
+/** One kind of step of a message: the same tool with the same end. */
+interface Did {
+  readonly tool: string;
+  readonly end: string;
+  readonly times: number;
+  /** The newest files, or what the newest commands were to do. Short and masked. */
+  readonly about: readonly string[];
+  /** So many others are not named. */
+  readonly others: number;
+}
+
+/** What was done for one message, the newest last, and how many older kinds of steps are not kept. */
+interface DoneFor {
+  readonly steps: readonly Did[];
+  readonly older: number;
+}
 
 /** So many messages and so many tools of one message are told, the newest ones. */
 const MOST_TOLD = 10;
 const MOST_TOOLS_TOLD = 8;
+const MOST_NAMES_TOLD = 3;
+const MOST_NAME_CHARS = 80;
+/** A summary stands for many messages. */
+const MOST_MESSAGES_KEPT = 200;
 /** They look for a tool or keep the model's own list: nothing that a person was told of. */
 const NOT_TOLD = new Set(["tool_search", "todo_write", "update_plan"]);
 /** What one of them could not write, another one can have written. */
 const WRITES = new Set([
   ...["write", "edit", "file_write", "edit_file", "file_edit", "multi_edit", "apply_patch"],
 ]);
-
-/** By the row of the answer, a line for each message that it stands for. Only in memory: it is in no saved chat and in no trace. */
-const didBy = new WeakMap<Message, readonly string[]>();
+/** Omega's own tools, beside the reserved names: their answer says whether it was done. */
+const OWN = new Set([
+  ...WRITES,
+  ...["file_read", "read_file", "file_list", "file_move", "view_image", "extract_pdf"],
+  ...["extract_spreadsheet", "file_search", "find_files", "grep", "workspace_search"],
+  ...["workspace_snapshot", "shell_output", "shell_kill", "code_interpreter"],
+  ...["create_visualization"],
+  ...["web_search", "wide_research", "recall", "remember", "forget", "session_search"],
+  ...["schedule_task", "search_connectors", "forge_tool", "improve_tool"],
+  ...["start_background_task", "inspect_background_tasks", "continue_background_task"],
+  ...["request_background_merge", "plan_task_tree", "inspect_task_tree", "task_tree_receipts"],
+  ...["submit_candidate_resolution", "submit_unresolved_candidate_resolution"],
+  ...["component_status", "framework_status", "harness_status", "memory_status"],
+  ...["organism_status", "realtime_status", "safety_status", "society_status"],
+  ...["tooling_status", "workflow_status"],
+]);
+const isOwn = (tool: string): boolean =>
+  OWN.has(tool) || reservedBuiltInToolNameReason(tool) !== undefined;
+/** Fields in which a service says that it did it. */
+const SAYS_DONE = ["ok", "success", "sent", "delivered", "done", "created", "saved", "completed"];
+/** Words of a service for what it only took in: `{"success":true,"status":"queued"}`. */
+const NOT_YET =
+  /^(?:accepted|draft|in[ _-]?progress|pending|processing|queued|running|scheduled)$/iu;
+/** By the row of the answer, or of a summary, what was done for each message that it stands for. The saved chat has it as a field of the row. */
+const didBy = new WeakMap<Message, readonly DoneFor[]>();
 
 function didAsWell(from: Message, to: Message): Message {
-  const lines = didBy.get(from);
-  if (lines !== undefined) didBy.set(to, lines);
+  const done = didBy.get(from);
+  if (done !== undefined) didBy.set(to, done);
   return to;
 }
 
 const NOT_SEEN = "not known how it ended";
-/** The first line of what a command gave back, where the model reads it as a text and not as fields (`--no-tui`). */
-const EXIT_LINE = /^exitCode=(-?\d+)( timedOut=true)?(?:\n|$)/u;
+/** `npm run dev &`: the shell gives back 0 as soon as it runs. */
+const STARTED = `started, ${NOT_SEEN}`;
+/** A connector's tool gave an answer in its own words. Whether they mean that it was done, nobody can say here. */
+const ANSWERED = "answered";
+const OWN_REPEAT = "omega-runtime-tool-repeat-guard/v0";
 
-/** The same as a field of an answer that was cut, so that it is no whole JSON. A quote in what was printed has a backslash before it. */
-const EXIT_FIELD = /[{,]\s*"exitCode"\s*:\s*(-?\d+)\s*(?=[,}])/u;
-const TIMED_OUT_FIELD = /[{,]\s*"timedOut"\s*:\s*true\b/u;
+/** `2>&1`, `> out.txt`: where a command writes, not what it does. */
+const OUTPUT_GOES = /(?:\b\d|&)?>>?[ \t]*(?:&\d|[^\s;|&<>()]+)/gu;
+const withoutOutput = (command: string): string => command.replace(OUTPUT_GOES, "").trim();
 
-/** The exit code of a command; undefined when it ran out of time, still runs, or does not say. */
-function exitCodeIn(answer: string, said: Fields | undefined): number | undefined {
-  if (said !== undefined) {
-    const code = ownField(said, "exitCode");
-    return typeof code === "number" && ownField(said, "timedOut") !== true ? code : undefined;
-  }
-  const isCutFields = regExpTest(/^\s*\{/u, answer);
-  const [, code, isTimedOut] = (isCutFields ? EXIT_FIELD : EXIT_LINE).exec(answer) ?? [];
-  if (code === undefined || isTimedOut !== undefined) return undefined;
-  return isCutFields && regExpTest(TIMED_OUT_FIELD, answer) ? undefined : Number(code);
+/** Whether the exit code of `line` speaks for all of it: one command, or each one ran only because the one in front went well. */
+const speaksForAll = (line: string): boolean =>
+  !regExpTest(/[;|\n`]|\$\(|(?<!&)&(?!&)|(?:^|\s)!\s/u, withoutOutput(line));
+
+/** Whether the last command of `line` runs on behind the shell. */
+const goesOn = (line: string): boolean => regExpTest(/(?<![&\\])&[\s)}"']*$/u, withoutOutput(line));
+
+const isText = (value: unknown): value is string => typeof value === "string";
+
+/** What the exit code of `command` says, in the words of the record. The words `ok` and `failed` are for what is known. */
+function commandInWords(command: string, code: number, said: Fields | undefined): string {
+  const [stdout, stderr] = ["stdout", "stderr"].map((name) =>
+    said === undefined ? undefined : ownField(said, name),
+  );
+  const isKnown = isText(stdout) && isText(stderr);
+  const end = endOfLine(command, code, isKnown ? saidBy(stdout, stderr) : undefined);
+  if (end === "found nothing") return "ok (its last search found nothing)";
+  if (end === "is different") return "ok (its last comparison found a difference)";
+  return end === "is not so" || end === "well" ? "ok" : `ended with exit code ${code}`;
 }
 
-function endInWords(answer: string | undefined, isCommand: boolean): string | undefined {
+/** `line`: the command of the call with its words, undefined for another tool. */
+function endInWords(
+  tool: string,
+  answer: string | undefined,
+  line: string | undefined,
+): string | undefined {
   if (answer === undefined) return NOT_SEEN;
   const said = fieldsIn(answer);
-  if (said !== undefined && ownField(said, "repeated") === true) return undefined; // answered without making the call
+  const isRepeat = said !== undefined && ownField(said, "repeated") === true;
+  if (isRepeat && ownField(said!, "protocol") === OWN_REPEAT) return undefined; // answered without making the call
   if (said !== undefined && ownField(said, "approval") === "rejected") return "refused, not run";
   const end = endOfStep(answer);
-  if (!isCommand) return end === "done" ? "ok" : end === "none" ? "failed" : NOT_SEEN;
+  if (line === undefined) {
+    if (end !== "done") return end === "none" ? "failed" : NOT_SEEN;
+    if (isOwn(tool)) return "ok";
+    const isYet = ["status", "state"].some((name) =>
+      regExpTest(NOT_YET, String(said === undefined ? "" : ownField(said, name))),
+    );
+    const saysDone = said !== undefined && SAYS_DONE.some((name) => ownField(said, name) === true);
+    return saysDone && !isYet ? "ok" : ANSWERED;
+  }
   // What a command prints can read as anything: only its exit code says that it went well.
-  const code = exitCodeIn(answer, said);
-  if (code !== undefined && code !== 0) return `ended with exit code ${code}`;
-  return end === "none" ? "failed" : code === 0 ? "ok" : NOT_SEEN;
+  const code = exitCodeOfStep(answer);
+  if (code === undefined || (code === 0 && end === "none"))
+    return end === "none" ? "failed" : NOT_SEEN;
+  if (code === 0 && goesOn(line)) return STARTED;
+  if (code !== 0) return commandInWords(line, code, said);
+  // `npm test | tail` ends with 0 when the tests fail.
+  return speaksForAll(line) ? "ok" : "ended with exit code 0";
+}
+
+const SHELLS = new Set(["bash", "shell", "terminal_exec"]);
+
+/** The command of a call as one line, or undefined. Another tool can call its own kind of work `command`: there an exit code tells. */
+function lineIn(
+  tool: string,
+  given: JsonObject | undefined,
+  answer: string | undefined,
+): string | undefined {
+  const command = given === undefined ? undefined : ownField(given, "command");
+  if (command === undefined) return undefined;
+  if (!SHELLS.has(tool) && (answer === undefined || exitCodeOfStep(answer) === undefined))
+    return undefined;
+  const words = ownField(given!, "args");
+  return [command, ...(Array.isArray(words) ? words : [])].map(String).join(" ");
 }
 
 /** What a call was about, to tell a second try from another call; undefined for a command, which can fail for any reason. */
-function subjectOf(given: JsonObject | undefined): string | undefined {
-  if (given === undefined || ownField(given, "command") !== undefined) return undefined;
+function subjectOf(given: JsonObject | undefined, isCommand: boolean): string | undefined {
+  if (given === undefined || isCommand) return undefined;
   const file = ownField(given, "path") ?? ownField(given, "file_path");
   return JSON.stringify(file ?? given);
 }
 
+/** Programs whose next word is a command of theirs. Behind any other one a word can be anything, also a password. */
+const HAS_COMMANDS = new Set([
+  ...["npm", "pnpm", "yarn", "pip", "poetry", "uv", "bundle", "cargo", "go", "dotnet", "mvn"],
+  ...["gradle", "make", "git", "gh", "docker", "podman", "kubectl", "helm", "terraform", "brew"],
+  ...["apt", "systemctl"],
+]);
+/** Programs whose next word is a file or a package, when it looks like one. */
+const RUNS_A_FILE = new Set([
+  ...["node", "deno", "bun", "npx", "tsc", "python", "python3", "pytest", "ruby"],
+]);
+const PLAIN_WORD = /^[A-Za-z0-9_][A-Za-z0-9_./:+-]{0,39}$/u;
+const IS_PLACE_OR_PACKAGE = /[./-]|^(?:run|test|install)$/u;
+/** In front of the program: a variable for it alone, a program that only starts the next one, or a word of the shell. */
+const IN_FRONT = /^(?:[A-Za-z_]\w*=.*|sudo|env|time|nohup|if|elif|then|else|while|until|do)$/u;
+
+/** Stands where something is not told. */
+const LEFT_OUT = "…";
+/** Not an `&` inside a word: behind it can be the rest of an address or of a value. */
+const BETWEEN = /(&&|\|\||[;|\n]|&(?=\s|$))/u;
+/** `NAME=value` alone. What stands in the value is told nowhere. */
+const SETS_A_VALUE = /^[A-Za-z_]\w*\+?=/u;
+/** How a program is written. In any other word a piece behind a slash can be a part of a value: `$env:NAME=ab/cd`. */
+const PROGRAM_OR_ITS_PLACE = /^(?:[A-Za-z]:)?[\w./+~-]+$/u;
+/** They do nothing that a name would help with. */
+const SAYS_NOTHING = new Set(["", "cd", "fi", "done", "esac"]);
+
+/** The program of one command, and the next word of those above; LEFT_OUT when it cannot be told, "" when there is nothing to tell. */
+function programIn(part: string): string {
+  const isTold = (word: string): boolean => regExpTest(PLAIN_WORD, word) && !word.includes("://");
+  const all = part.trim().split(/\s+/u);
+  let front = 0;
+  while (front + 1 < all.length && regExpTest(IN_FRONT, all[front]!)) {
+    if (regExpTest(/["'`$\\(]/u, all[front]!)) return LEFT_OUT;
+    front += 1;
+  }
+  const words = all.slice(front);
+  const [word = ""] = words;
+  if (word === "" || regExpTest(SETS_A_VALUE, word)) return "";
+  if (!regExpTest(PROGRAM_OR_ITS_PLACE, word)) return LEFT_OUT;
+  const program = word.split("/").at(-1)!;
+  if (SAYS_NOTHING.has(program)) return "";
+  if (!isTold(program)) return LEFT_OUT;
+  const isRun = words[1] === "run" && regExpTest(/^(?:npm|pnpm|yarn|bun)$/u, program);
+  const next = HAS_COMMANDS.has(program)
+    ? words.slice(1, isRun ? 3 : 2)
+    : RUNS_A_FILE.has(program)
+      ? words
+          .slice(1, isRun ? 3 : 2)
+          .filter((word) => isRun || regExpTest(IS_PLACE_OR_PACKAGE, word))
+      : [];
+  return [program, ...next.filter(isTold)].join(" ");
+}
+
 /**
- * `row`, with the names of the tools that `steps` called and how each ended. A failed try is left out when the same was done well after
- * it: the same tool, or another one that writes, with the same file. A command that failed always stays.
+ * What a command was to do: its programs, with the signs between them as they were, and `…` for what is not told. Nobody can say here
+ * where a text in quotes ends, so a line with quotes, variables or brackets is told by its first program, and not at all when such a
+ * text stands in front of that.
+ */
+export function commandInShort(command: string): string {
+  const line = withoutOutput(command);
+  if (regExpTest(/["'`$\\<>(){}]/u, line)) {
+    const first = programIn(line);
+    if (first === "" || first === LEFT_OUT) return "";
+    return regExpTest(BETWEEN, line) ? `${first} ${LEFT_OUT}` : first;
+  }
+  const pieces = line.split(BETWEEN);
+  const told: { readonly name: string; readonly sign: string }[] = [];
+  let sign = "";
+  for (let at = 0; at < pieces.length; at += 2) {
+    // An `&` stays, also when nothing is told of what stands between it and the next command.
+    if (at > 0 && sign !== "&") sign = pieces[at - 1]!;
+    const name = programIn(pieces[at]!);
+    if (name === "" || (name === LEFT_OUT && told.at(-1)?.name === LEFT_OUT)) continue;
+    told.push({ name, sign });
+    sign = "";
+  }
+  if (told.every(({ name }) => name === LEFT_OUT)) return "";
+  // The last one is what the exit code is of.
+  if (told.length > MOST_NAMES_TOLD)
+    told.splice(MOST_NAMES_TOLD - 1, told.length - MOST_NAMES_TOLD, { name: LEFT_OUT, sign: "&&" });
+  return told
+    .map(({ name, sign }, at) => {
+      if (at === 0) return name;
+      return name === LEFT_OUT
+        ? ` ${name}`
+        : `${sign === ";" || sign === "\n" ? ";" : ` ${sign}`} ${name}`;
+    })
+    .join("")
+    .concat(sign === "&" ? " &" : "");
+}
+
+/** In quotes, which the name itself cannot end: it can be somebody else's words. */
+const nameOf = (file: string, held: readonly string[]): string =>
+  `"${ends(masked(file, held).replace(/[\p{Cc}\p{Zl}\p{Zp}"`]+/gu, " "), MOST_NAME_CHARS - 4)}"`;
+
+/** What a step was about in a few words, or "": the file, or what the command was to do. */
+function aboutOf(
+  given: JsonObject | undefined,
+  held: readonly string[] | undefined,
+  isCommand: boolean,
+): string {
+  if (given === undefined || held === undefined) return "";
+  const command = isCommand ? ownField(given, "command") : undefined;
+  const file = ownField(given, "path") ?? ownField(given, "file_path");
+  if (typeof command === "string") {
+    const short = commandInShort(masked(command, held)); // masked whole: of a cut key the rest would be told
+    return short === "" ? "" : `\`${ends(short, MOST_NAME_CHARS - 4)}\``;
+  }
+  return typeof file === "string" && file.trim() !== "" ? nameOf(file, held) : "";
+}
+
+/**
+ * `row`, with the tools that `steps` called and how each ended. A failed try is left out when the same was done well after it: the same
+ * tool, or another one that writes, with the same file. A command that failed always stays.
  */
 export function withWhatItDid(row: Message, steps: readonly Message[]): Message {
-  const ends: {
+  const ended: {
     readonly tool: string;
     readonly end: string;
     readonly subject: string | undefined;
+    readonly given: JsonObject | undefined;
+    readonly isCommand: boolean;
   }[] = [];
   steps.forEach((step, at) => {
     for (const { id, name, arguments: given } of step.role === "assistant"
       ? (step.toolCalls ?? [])
       : []) {
-      const isCommand = given !== undefined && ownField(given, "command") !== undefined;
-      const end = NOT_TOLD.has(name) ? undefined : endInWords(answerOf(steps, at, id), isCommand);
-      if (end !== undefined) ends.push({ tool: name, end, subject: subjectOf(given) });
+      if (NOT_TOLD.has(name)) continue;
+      const answer = answerOf(steps, at, id);
+      const line = lineIn(name, given, answer);
+      const end = endInWords(name, answer, line);
+      const isCommand = line !== undefined;
+      if (end !== undefined)
+        ended.push({ tool: name, end, subject: subjectOf(given, isCommand), given, isCommand });
     }
   });
-  const isMadeGood = ({ tool, end, subject }: (typeof ends)[number], at: number): boolean =>
+  if (ended.length === 0) return row;
+  const isMadeGood = ({ tool, end, subject }: (typeof ended)[number], at: number): boolean =>
     end !== "ok" &&
     subject !== undefined &&
-    ends
+    ended
       .slice(at + 1)
       .some(
         (next) =>
@@ -520,56 +632,157 @@ export function withWhatItDid(row: Message, steps: readonly Message[]): Message 
           next.subject === subject &&
           (next.tool === tool || (WRITES.has(tool) && WRITES.has(next.tool))),
       );
-  const times = new Map<string, number>();
-  for (const { tool, end } of ends.filter((one, at) => !isMadeGood(one, at))) {
-    const text = `${tool}: ${end}`;
-    times.set(text, (times.get(text) ?? 0) + 1);
+  const held = heldNow();
+  // The kind that came last stands last: "ok" behind "exit code 1" says that the second try went well.
+  const kinds = new Map<string, { tool: string; end: string; times: number; names: string[] }>();
+  for (const { tool, end, given, isCommand } of ended.filter((one, at) => !isMadeGood(one, at))) {
+    const key = JSON.stringify([tool, end]);
+    const kind = kinds.get(key) ?? { tool, end, times: 0, names: [] };
+    const name = aboutOf(given, held, isCommand);
+    kinds.delete(key);
+    kinds.set(key, {
+      ...kind,
+      times: kind.times + 1,
+      names: name === "" ? kind.names : [...kind.names.filter((known) => known !== name), name],
+    });
   }
-  if (times.size === 0) return row;
-  const told = [...times].map(([text, count]) => (count === 1 ? text : `${text} (${count} times)`));
-  const left = told.length - MOST_TOOLS_TOLD;
+  const all = [...kinds.values()].map(
+    ({ names, ...kind }): Did => ({
+      ...kind,
+      about: names.slice(-MOST_NAMES_TOLD),
+      others: Math.max(0, names.length - MOST_NAMES_TOLD),
+    }),
+  );
   didBy.set(row, [
-    `- ${told.slice(-MOST_TOOLS_TOLD).join(", ")}${left > 0 ? `, and ${left} more` : ""}`,
+    { steps: all.slice(-MOST_TOOLS_TOLD), older: Math.max(0, all.length - MOST_TOOLS_TOLD) },
   ]);
   return row;
 }
 
 /** The row that takes the place of `rows` (`/compact`) has what they did. */
 export function didInTheirPlace(row: Message, rows: readonly Message[]): Message {
-  const lines = rows.flatMap((one) => didBy.get(one) ?? []);
-  if (lines.length > 0) didBy.set(row, lines);
+  const done = rows.flatMap((one) => didBy.get(one) ?? []);
+  if (done.length > 0) didBy.set(row, done.slice(-MOST_MESSAGES_KEPT));
   return row;
 }
 
+const TAKEN_BACK = { undo: "taken back by the person", redo: "put in again by the person" };
+
 /**
- * A chat that this window left and opens again (`/resume`) has its rows from the file, which says nothing of what was done. `before` are
- * the rows it had when it was saved last: what they did goes on to the same ones in `now`.
+ * `/undo` took changes of `files` back, or `/redo` brought them back: the newest message for which something was done says so. Whether
+ * one does: then the chat is to be saved, because it can be closed now.
  */
-export function didTheSame(before: readonly Message[], now: readonly Message[]): void {
-  const wordsOf = ({ role, content }: Message): string => JSON.stringify([role, content]);
-  const known = new Map<string, (readonly string[])[]>();
-  for (const row of before) {
-    const lines = didBy.get(row);
-    if (lines !== undefined) known.set(wordsOf(row), [...(known.get(wordsOf(row)) ?? []), lines]);
-  }
-  if (known.size === 0) return;
-  for (const row of now) {
-    const lines = known.get(wordsOf(row))?.shift();
-    if (lines !== undefined) didBy.set(row, lines);
-  }
+export function noteTakenBack(
+  history: readonly Message[],
+  command: "undo" | "redo",
+  files: readonly string[],
+): boolean {
+  const row = [...history].reverse().find((one) => didBy.has(one));
+  const last = row === undefined ? undefined : didBy.get(row)!.at(-1);
+  if (row === undefined || last === undefined || files.length === 0) return false;
+  const held = heldNow();
+  const names = held === undefined ? [] : files.map((file) => nameOf(file, held));
+  const step: Did = {
+    tool: `/${command}`,
+    end: TAKEN_BACK[command],
+    times: 1,
+    about: names.slice(0, MOST_NAMES_TOLD),
+    others: Math.max(0, names.length - MOST_NAMES_TOLD),
+  };
+  const steps = [...last.steps, step];
+  const left = Math.max(0, steps.length - MOST_TOOLS_TOLD);
+  didBy.set(row, [
+    ...didBy.get(row)!.slice(0, -1),
+    { steps: steps.slice(left), older: last.older + left },
+  ]);
+  return true;
+}
+
+/** After `/forget`: the name of a file, and a command, can hold the forgotten fact. That something was done, and how it ended, holds none. */
+export function withoutNamesOfSteps(row: Message): Message {
+  const done = didBy.get(row);
+  if (done === undefined) return row;
+  const plain = (did: Did): Did => ({ ...did, about: [], others: 0 });
+  didBy.set(
+    row,
+    done.map((one) => ({ ...one, steps: one.steps.map(plain) })),
+  );
+  return row;
+}
+
+/** As a saved chat keeps it. */
+export const savedWhatItDid = (row: Message): JsonValue | undefined =>
+  didBy.get(row) as unknown as JsonValue | undefined;
+
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const isShortLine = (value: unknown, most: number): value is string =>
+  typeof value === "string" &&
+  value.length > 0 &&
+  value.length <= most &&
+  !regExpTest(/[\p{Cc}\p{Zl}\p{Zp}]/u, value);
+const TOOL_NAME = /^[\w./:-]{1,128}$/u;
+const KNOWN_END =
+  /^(?:ok(?: \(its last (?:search found nothing|comparison found a difference)\))?|answered|failed|refused, not run|(?:started, )?not known how it ended|ended with exit code -?\d{1,10}|(?:taken back|put in again) by the person)$/u;
+/** A name as `aboutOf` writes it: the name of a file in quotes, or programs. */
+const KNOWN_NAME = /^(?:"[^"`]+"|`[\w./:+ ;|&…-]+`)$/u;
+const listIn = (value: unknown, most: number): readonly unknown[] =>
+  Array.isArray(value) ? value.slice(-most) : [];
+
+/** Reads it back. A file of the project can be written by others: only what Omega can have written itself is taken. */
+export function withSavedDeeds(row: Message, value: unknown): Message {
+  const field = (from: unknown, name: string): unknown =>
+    from !== null && typeof from === "object" && !Array.isArray(from)
+      ? ownField(from as Record<string, unknown>, name)
+      : undefined;
+  const done = listIn(value, MOST_MESSAGES_KEPT).flatMap((one): DoneFor[] => {
+    const steps = listIn(field(one, "steps"), MOST_TOOLS_TOLD).flatMap((did): Did[] => {
+      const [tool, end, times] = [field(did, "tool"), field(did, "end"), field(did, "times")];
+      const about = listIn(field(did, "about"), MOST_NAMES_TOLD);
+      const others = field(did, "others");
+      if (
+        typeof tool !== "string" ||
+        !regExpTest(TOOL_NAME, tool) ||
+        typeof end !== "string" ||
+        !regExpTest(KNOWN_END, end)
+      )
+        return [];
+      if (!isCount(times) || times === 0 || !isCount(others)) return [];
+      const names = about.filter(
+        (name): name is string =>
+          isShortLine(name, MOST_NAME_CHARS) && regExpTest(KNOWN_NAME, name),
+      );
+      return names.length === about.length ? [{ tool, end, times, about: names, others }] : [];
+    });
+    const older = field(one, "older");
+    return steps.length === 0 ? [] : [{ steps, older: isCount(older) ? older : 0 }];
+  });
+  if (done.length > 0) didBy.set(row, done);
+  return row;
+}
+
+function lineOf({ steps, older }: DoneFor): string {
+  const told = steps.map(({ tool, end, times, about, others }) => {
+    const what = `${about.length === 0 ? "" : ` ${about.join(", ")}`}${others > 0 ? ` and ${others} more` : ""}`;
+    const isOften = times > Math.max(1, about.length + others);
+    return `${tool}${what}: ${end}${isOften ? ` (${times} times)` : ""}`;
+  });
+  return `- ${told.join(", ")}${older > 0 ? `, and ${older} more` : ""}`;
 }
 
 /** What a request says of the earlier messages of its chat, with an empty line behind it; "" when nothing was done for them. */
 export function didBefore(history: readonly Message[]): string {
-  const lines = history.flatMap((row) => didBy.get(row) ?? []);
-  if (lines.length === 0) return "";
-  const left = lines.length - MOST_TOLD;
-  const rows = omegaWrote(
-    [
-      DID_BEFORE,
-      ...(left > 0 ? [`- (tools ran for ${left} older message${left === 1 ? "" : "s"}, too)`] : []),
-      ...lines.slice(-MOST_TOLD),
-    ].join("\n"),
-  );
+  const done = history.flatMap((row) => didBy.get(row) ?? []);
+  if (done.length === 0) return "";
+  const left = done.length - MOST_TOLD;
+  // A name comes from outside: from the person, a repository or a mail. So a row with one is not marked as Omega's own words.
+  const rowOf = (one: DoneFor): string =>
+    one.steps.every(({ about }) => about.length === 0) ? omegaWrote(lineOf(one)) : lineOf(one);
+  const older = `- (tools ran for ${left} older message${left === 1 ? "" : "s"}, too)`;
+  const rows = [
+    DID_BEFORE,
+    ...(left > 0 ? [omegaWrote(older)] : []),
+    ...done.slice(-MOST_TOLD).map(rowOf),
+  ].join("\n");
   return `${rows}\n\n`;
 }

@@ -2,13 +2,24 @@
 // (all of them when it is absent or not a number) are replayed, then `studio.replayed`, then every new event
 // as it happens; the stream stays open. A server whose code runs in-process (no worker) replays nothing and
 // sends nothing more, but answers the same way.
+//
+// `POST /studio/v1/dev/reload/wait`: after a save, the runs that are going may finish. It moves the restart of omega dev's worker, and
+// nothing of the project or its records, so it leaves no receipt.
 
 import type { JsonValue } from "@omega/core";
-import type { StudioDevEvent, StudioStreamReplayed } from "@omega/studio-protocol";
+import { StudioProtocolError, type StudioDevEvent, type StudioStreamReplayed } from "@omega/studio-protocol";
 import type { StudioRoute } from "../routes/route.js";
 import { StudioSseWriter } from "../stream/sse-writer.js";
 
 export const devRoutes: readonly StudioRoute[] = [
+  {
+    method: "POST", path: "/studio/v1/dev/reload/wait", group: "api", operationId: "letRunsFinish",
+    handle: ({ reply, state }) => {
+      const runs = state.identity.mode === "dev" ? state.dev?.letRunsFinish?.() : undefined;
+      if (runs === undefined) throw new StudioProtocolError("invalid_request", "No run is about to be stopped for changed code.", 409);
+      reply.json(200, { runs });
+    }
+  },
   {
     method: "GET", path: "/studio/v1/dev/stream", group: "api", operationId: "streamDev",
     handle: ({ req, reply, state }) => {

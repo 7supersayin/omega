@@ -240,7 +240,7 @@ function membersOf(tree: SocietyTree): SocietyRunMember[] {
  * `omega society run`, on arguments society-command.ts has already checked against {@link SOCIETY_RUN_FLAGS}.
  */
 export async function runSocietyRunSubcommand(args: readonly string[], io: SocietyRunIo): Promise<number> {
-  const { stdout: out, stderr: err } = io;
+  const { stdout: out } = io; let { stderr: err } = io;
   const goalRead = await societyRunGoal(args); if (!goalRead.ok) return usage(err, goalRead.message); const goal = goalRead.goal; // --goal <text>, or --goal-file <path> for a goal too long for one argument
   if (goal === undefined || goal.trim() === "") return usage(err, "--goal <text> (or --goal-file <path>) is required");
   const route = (valueAfter(args, "--route") ?? "fixed") as SocietyRunRoute;
@@ -304,15 +304,17 @@ export async function runSocietyRunSubcommand(args: readonly string[], io: Socie
   const capped = cap.tokens !== undefined ? (await import("./chat/previous-default-model.js")).wrapEachDefault(model.provider, (each) => withMaxOutputTokens(each, cap.tokens!)) : model.provider;
   const provider = budget?.wrap(capped) ?? capped;
 
+  const screen = json || copies.memberCopies !== undefined ? undefined : await screenAtTerminal(io, goal, route, { maxAgents, maxSeconds, limitSeconds, memberTimeout, tokenBudget, costBudgetUsd });
+  if (screen !== undefined) err = screen.stderr;
   let rootRollup: string | undefined;
   const onEvent = (event: SocietyEvent): void => {
     if (event.kind === "rollup") rootRollup = event.summary; // the root's rollup is the last one
-    if (json) return;
+    if (json || screen !== undefined) return;
     if (event.kind === "agent.start") err.write(`  [society] ${event.label} started${event.task !== undefined ? `: ${cutForDisplay(maskForDisplay(event.task).replace(/\s+/gu, " "), 100)}` : ""}\n`);
     if (event.kind === "agent.end") err.write(`  [society] ${event.agentId} ${event.ok ? "finished" : `failed: ${maskForDisplay(societyRunFailureReason(event.summary))}`}\n`);
   };
 
-  const startedAt = Date.now();
+  const startedAt = Date.now(), files = route === "elastic" || copies.memberCopies !== undefined ? undefined : await import("./society/no-tools-route.js"), given = await files?.goalWithItsFiles(goal, path.resolve(io.workspaceRoot ?? process.cwd())); for (const line of files === undefined || given === undefined ? [] : files.filesNotice(route, given)) screen === undefined ? err.write(`society run: ${maskForDisplay(line)}\n`) : screen.note(maskForDisplay(line));
   const interruptController = new AbortController();
   let interrupted = false;
   const onSigint = (): void => {
@@ -322,10 +324,10 @@ export async function runSocietyRunSubcommand(args: readonly string[], io: Socie
   process.on("SIGINT", onSigint);
   let ran: RouteOutcome; let live = EMPTY_SOCIETY_TREE; const used = { inputTokens: 0, outputTokens: 0 }; const cards: MemberCopiesWatch = {}; // what Ctrl-C keeps: the tree so far and the usage
   try {
-    ran = await countingEverything(() => runRoute(route, goal, provider, { io, ...societyRunMemberTimeout(memberTimeout ?? (copies.memberCopies !== undefined && maxSeconds === undefined && !canAnswerCards(io) ? UNATTENDED_MEMBER_SECONDS : undefined), maxSeconds), onUsage: (usage) => { used.inputTokens += usage.inputTokens ?? 0; used.outputTokens += usage.outputTokens ?? 0; }, maxAgents, ...(maxDepth !== undefined ? { maxDepth } : {}), maxWallClockMs: limitSeconds * 1000, budget, env: io.env, sandboxMode: sandboxArg, dockerImage, signal: interruptController.signal, ...(copies.width !== undefined ? { maxConcurrent: copies.width } : {}), ...(explicitDockerImage !== undefined ? { explicitDockerImage } : {}), ...(copies.memberCopies !== undefined ? { memberCopies: { ...copies.memberCopies, io, signal: interruptController.signal, watch: cards, ...(copiesDirectory?.directory !== undefined ? { copiesDirectory: copiesDirectory.directory } : {}) } } : {}) }, (event) => { live = foldSocietyEvent(live, event); onEvent(event); }));
-  } catch (error) { if (!interrupted && json) return societyRunFailed(out, err, { route, goal, model: model.provider.id, usage: used }, error); if (!interrupted) throw error; ran = interruptedSocietyRun(live, { ...used }); } finally { // fixed and tree throw on Ctrl-C: report the finished members' work, exit 130
+    ran = await countingEverything(() => runRoute(route, given?.goal ?? goal, files === undefined || given === undefined ? (screen?.provider(provider) ?? provider) : files.withFilesInEachCall(screen?.provider(provider) ?? provider, given), { io, ...(screen !== undefined ? { screen } : {}), ...societyRunMemberTimeout(memberTimeout ?? (copies.memberCopies !== undefined && maxSeconds === undefined && !canAnswerCards(io) ? UNATTENDED_MEMBER_SECONDS : undefined), maxSeconds), onUsage: (usage) => { used.inputTokens += usage.inputTokens ?? 0; used.outputTokens += usage.outputTokens ?? 0; }, maxAgents, ...(maxDepth !== undefined ? { maxDepth } : {}), maxWallClockMs: limitSeconds * 1000, budget, env: io.env, sandboxMode: sandboxArg, dockerImage, signal: interruptController.signal, ...(copies.width !== undefined ? { maxConcurrent: copies.width } : {}), ...(explicitDockerImage !== undefined ? { explicitDockerImage } : {}), ...(copies.memberCopies !== undefined ? { memberCopies: { ...copies.memberCopies, io, signal: interruptController.signal, watch: cards, ...(copiesDirectory?.directory !== undefined ? { copiesDirectory: copiesDirectory.directory } : {}) } } : {}) }, (event) => { live = foldSocietyEvent(live, event); onEvent(event); }));
+  } catch (error) { if (!interrupted) screen?.end({ interrupted, delivered: false })(); if (!interrupted && json) return societyRunFailed(out, err, { route, goal, model: model.provider.id, usage: used }, error); if (!interrupted) throw error; ran = interruptedSocietyRun(live, { ...used }); } finally { // fixed and tree throw on Ctrl-C: report the finished members' work, exit 130
     process.off("SIGINT", onSigint); cards.close?.();
-  } const askable = canAnswerCards(io), copiesDelivered = !askable || ran.partsMissing === undefined || withMemberCopiesOutcome({ ...ran, deliverable: true }, cards, interrupted).deliverable; ran = askable ? withMemberCopiesOutcome(ran, cards, interrupted) : withUnattendedMemberCopies(ran, cards);
+  } const askable = canAnswerCards(io), copiesDelivered = !askable || ran.partsMissing === undefined || withMemberCopiesOutcome({ ...ran, deliverable: true }, cards, interrupted).deliverable; ran = askable ? withMemberCopiesOutcome(ran, cards, interrupted) : withUnattendedMemberCopies(ran, cards); if (files !== undefined && given?.missing !== undefined && !interrupted) ran = files.withoutItsFiles(ran, route, given.missing);
   const elapsedMs = Date.now() - startedAt;
   // A spent budget stopped the run, whatever the runner made of the calls it refused.
   const budgetStop = budget?.stopped();
@@ -366,7 +368,8 @@ export async function runSocietyRunSubcommand(args: readonly string[], io: Socie
     usage: { inputTokens: outcome.usage.inputTokens, outputTokens: outcome.usage.outputTokens },
     terminatedBy: stoppedBy ?? null, ...(outcome.unfinished !== undefined ? { unfinished: outcome.unfinished } : {}), ...(budgetStop !== undefined && budget?.inFlightAtStop() !== undefined ? { inFlightAtStop: budget.inFlightAtStop()! } : {}), ...(ran.memberCopies !== undefined ? { memberCopies: societyRunMemberCopiesReport(ran.memberCopies) } : {}), ...(outcome.plan !== undefined ? { plan: outcome.plan } : {})
   };
-  out.write(json ? `${JSON.stringify(report, null, 2)}\n` : formatSocietyRun(report));
+  const sayHowItWent = screen?.end({ interrupted, delivered: report.deliverable, why: stoppedBy ?? outcome.partsMissing }), isBelow = sayHowItWent !== undefined && (out as Partial<NodeJS.WriteStream>).isTTY === true;
+  out.write(json ? `${JSON.stringify(report, null, 2)}\n` : isBelow ? await formatSocietyRunBelowRows(report, out as Partial<NodeJS.WriteStream>, io.env) : formatSocietyRun(report)); sayHowItWent?.(isBelow ? out : undefined);
   if (interrupted) return 130;
   if (budgetStop !== undefined) return SOCIETY_RUN_BUDGET_EXIT;
   // The run ended by itself with an answer that leaves parts of the goal out, or that was made without a plan: something was delivered, so it is no failure.
@@ -495,13 +498,13 @@ async function runRoute(
   route: SocietyRunRoute,
   goal: string,
   provider: ModelProvider,
-  { maxAgents, maxDepth, maxConcurrent, maxWallClockMs, budget, env, sandboxMode = "auto", dockerImage = "python:3.12-slim", explicitDockerImage, memberCopies, signal, onUsage, io, perSubtaskMs }: RouteLimits,
+  { maxAgents, maxDepth, maxConcurrent, maxWallClockMs, budget, env, sandboxMode = "auto", dockerImage = "python:3.12-slim", explicitDockerImage, memberCopies, signal, onUsage, io, perSubtaskMs, screen }: RouteLimits,
   onEvent: (event: SocietyEvent) => void
 ): Promise<RouteOutcome> {
   const blocked = budget !== undefined ? { getWorkBlockReason: budget.blockReason } : {}; const treeAgents = maxAgents !== undefined || maxDepth !== undefined ? { budget: { ...(maxAgents !== undefined ? { maxAgents } : {}), ...(maxDepth !== undefined ? { maxDepth } : {}) } } : {}; const width = { ...(maxConcurrent !== undefined ? { maxConcurrentSubtasks: maxConcurrent } : {}), ...(perSubtaskMs !== undefined ? { perSubtaskMs } : {}) }; const copying = memberCopies !== undefined ? await societyRunMemberCopiesOptions(memberCopies, provider, maxWallClockMs) : {}; // --member-copies: tool-capable members in their own copies, one card at the end
   if (route === "fixed") {
     const { runSocietyChatTurn } = await import("./society/society-turn.js");
-    const result = await runSocietyChatTurn({ text: goal, provider, onEvent, maxWallClockMs, ...blocked, ...(onUsage !== undefined ? { spend: { add: onUsage, blockReason: () => undefined } } : {}),
+    const result = await runSocietyChatTurn({ text: goal, provider, onEvent, ...(screen !== undefined ? { onStreamEvent: screen.onStreamEvent } : {}), maxWallClockMs, ...blocked, ...(onUsage !== undefined ? { spend: { add: onUsage, blockReason: () => undefined } } : {}),
       ...(signal !== undefined ? { signal } : {}), ...treeAgents, ...width, ...copying });
     const deadline = result.execution?.["outcome"] === "deadline";
     return { text: result.text, tree: result.tree, usage: result.usage, deliverable: result.deliverable !== false,
@@ -511,8 +514,8 @@ async function runRoute(
     const { runElasticSocietyChatTurn } = await import("./society/elastic-turn.js");
     // As omega chat's elastic route: the decomposition sets the members, at most --max-agents of them, and at most
     // --max-concurrent-subtasks run at once; a spent budget starts no further member.
-    const atOnce = maxConcurrent ?? societyRunConcurrency(maxAgents, env); const memberRunner = io !== undefined ? societyRunElasticMemberRunner(io, provider) : undefined; const goalNeedsWorkspace = io !== undefined && (await import("./society/member-output-check.js")).societyGoalNeedsWorkspace(goal, path.resolve(io.workspaceRoot ?? process.cwd())); // members read and search the workspace, as chat's; only on a goal that needs it is a member's "no access" read as unable
-    const result = await runElasticSocietyChatTurn({ text: goal, provider, onEvent, minimumIndependentMembers: 1, splitByParts: true, goalNeedsWorkspace, ...(budget !== undefined ? { spend: { blockReason: () => budget.blockReason()?.replace(/^stopped at the /u, "") } } : {}), ...(memberRunner !== undefined ? { memberRunner } : {}),
+    const atOnce = maxConcurrent ?? societyRunConcurrency(maxAgents, env); const told = screen === undefined ? undefined : (await import("./society/elastic-stream-events.js")).elasticStreamEvents(screen.onStreamEvent); const memberRunner = io !== undefined ? societyRunElasticMemberRunner(io, provider, screen, told?.runId) : undefined; const goalNeedsWorkspace = io !== undefined && (await import("./society/member-output-check.js")).societyGoalNeedsWorkspace(goal, path.resolve(io.workspaceRoot ?? process.cwd())); // members read and search the workspace, as chat's; only on a goal that needs it is a member's "no access" read as unable
+    const result = await runElasticSocietyChatTurn({ text: goal, provider, onEvent: told === undefined ? onEvent : (event) => { told(event); onEvent(event); }, ...(told !== undefined ? { onTasks: (tasks: number) => screen?.onTasks(told.runId, tasks) } : {}), minimumIndependentMembers: 1, splitByParts: true, goalNeedsWorkspace, ...(budget !== undefined ? { spend: { blockReason: () => budget.blockReason()?.replace(/^stopped at the /u, "") } } : {}), ...(memberRunner !== undefined ? { memberRunner } : {}),
       deadlineMs: maxWallClockMs, ...(signal !== undefined ? { signal } : {}), ...(maxAgents !== undefined ? { maxMembers: maxAgents } : {}), ...(atOnce !== undefined ? { maxConcurrent: atOnce } : {}) });
     return { text: result.text, tree: result.tree, usage: result.usage, deliverable: result.deliverable !== false, ...(result.unfinished !== undefined ? { unfinished: result.unfinished } : {}), ...(result.partsMissing !== undefined ? { partsMissing: result.partsMissing } : {}), ...(result.elasticPlan !== undefined ? { plan: societyRunPlan(result.elasticPlan), parts: result.elasticPlan.parts ?? [] } : {}) };
   }
@@ -548,7 +551,7 @@ async function runRoute(
       }
       return verdict;
     };
-    const result = await runSociety({ text: goal }, { provider: counted, verifyNode, maxWallClockMs, ...blocked,
+    const result = await runSociety({ text: goal }, { provider: counted, verifyNode, ...(screen !== undefined ? { onStreamEvent: screen.onStreamEvent } : {}), maxWallClockMs, ...blocked,
       ...(signal !== undefined ? { signal } : {}), ...treeAgents, ...width, ...copying }, onEvent);
     let verification: SocietyRunVerificationReport | undefined;
     const finalBlock = result.text.split("\n---\n").reverse().map(extractRunnableBlock).find((b) => b !== undefined);
@@ -931,7 +934,7 @@ interface RouteLimits {
  * The elastic members of a run: omega chat's tool-capable elastic runner, reading and searching the workspace. Its
  * tool runtime is loaded when the first member starts, so a run that starts none never loads it.
  */
-function societyRunElasticMemberRunner(io: SocietyRunIo, provider: ModelProvider): ElasticMemberRunner {
+function societyRunElasticMemberRunner(io: SocietyRunIo, provider: ModelProvider, screen?: SocietyRunScreen, runId?: string): ElasticMemberRunner {
   let runner: Promise<ElasticMemberRunner> | undefined;
   return async (member) => {
     runner ??= import("./society/member-copies-runtime.js").then(({ createSocietyRunElasticMembers }) => {
@@ -939,8 +942,9 @@ function societyRunElasticMemberRunner(io: SocietyRunIo, provider: ModelProvider
       return createSocietyRunElasticMembers({
         provider,
         workspaceRoot: path.resolve(io.workspaceRoot ?? process.cwd()),
-        io: { stdout: io.stderr as NonNullable<ChatCommandIo["stdout"]>, env: io.env, isTty, ...(io.confirm !== undefined ? { confirm: io.confirm } : {}) },
+        io: { stdout: (screen?.stderr ?? io.stderr) as NonNullable<ChatCommandIo["stdout"]>, env: io.env, isTty, ...(io.confirm !== undefined ? { confirm: io.confirm } : {}) },
         isTty,
+        ...(screen !== undefined ? { watch: screen.watch, whileAsking: screen.whileAsking } : {}), ...(runId !== undefined ? { runId } : {}),
       });
     });
     return await (await runner)(member);
@@ -1126,3 +1130,43 @@ function withoutSavedRetryOff(config: ChatConfig): ChatConfig {
 import { signInRuleRefusal } from "./sign-in-policy.js";
 import { sayProviderPause } from "./chat/inner-waits.js";
 import { countingEverything } from "./society/person-wait.js"; // last, so the lines above keep their numbers
+
+interface RouteLimits {
+  /** At a terminal: the rows of the agents, which change in place. */
+  readonly screen?: SocietyRunScreen;
+}
+
+/** The rows of the agents, where stderr is a terminal that a person looks at; undefined in a pipe, a log and CI, which get the lines they always had. */
+async function screenAtTerminal(io: SocietyRunIo, goal: string, route: SocietyRunRoute, set: {
+  readonly maxAgents: number | undefined; readonly maxSeconds: number | undefined; readonly limitSeconds: number;
+  readonly memberTimeout: number | undefined; readonly tokenBudget: number | undefined; readonly costBudgetUsd: number | undefined;
+}): Promise<SocietyRunScreen | undefined> {
+  const stream = io.stderr as ScreenStream;
+  if (stream.isTTY !== true) return undefined;
+  const [{ isLiveTerminal, openRunScreen }, { DEFAULT_MAX_AGENTS, teamForming }, { DEFAULT_MAX_MEMBERS }] = await Promise.all([
+    import("./society-run-screen.js"), import("./society/run-society.js"), import("./society/elastic-turn.js")
+  ]);
+  if (!isLiveTerminal(stream, io.env)) return undefined;
+  const agents = set.maxAgents ?? (route === "elastic" ? DEFAULT_MAX_MEMBERS : DEFAULT_MAX_AGENTS);
+  const memberMs = societyRunMemberTimeout(set.memberTimeout, set.maxSeconds).perSubtaskMs ?? teamForming(route === "elastic").helperLimitMs;
+  return openRunScreen(stream, io.env, goal, route, {
+    endsAfterMs: set.limitSeconds * 1000,
+    ...(Number.isFinite(agents) ? { agents } : {}),
+    ...(set.maxSeconds !== undefined ? { ms: set.maxSeconds * 1000 } : {}),
+    ...(set.costBudgetUsd !== undefined ? { usd: set.costBudgetUsd } : {}),
+    ...(set.tokenBudget !== undefined ? { tokens: set.tokenBudget } : {}),
+    ...(memberMs !== undefined && route !== "elastic" ? { memberMs } : {}),
+  });
+}
+
+/** The report below the rows of the agents: only what they do not say, and the result. */
+async function formatSocietyRunBelowRows(report: SocietyRunReport, { columns = 80 }: Partial<NodeJS.WriteStream>, env: NodeJS.ProcessEnv): Promise<string> {
+  const lines = formatSocietyRun(report).split("\n");
+  const said = /^ {2}(?:Verified|Hint|In flight|Plan) {2,}: /u;
+  const result = lines.indexOf("Result:");
+  const news = lines.slice(0, result).filter((line) => said.test(line));
+  const { answerAtTerminal } = await import("./society-run-answer.js");
+  return ["", ...(news.length > 0 ? [...news, ""] : []), answerAtTerminal(lines.slice(result + 1).join("\n"), columns, env.NO_COLOR === undefined || env.NO_COLOR === "")].join("\n");
+}
+
+import type { ScreenStream, SocietyRunScreen } from "./society-run-screen.js";

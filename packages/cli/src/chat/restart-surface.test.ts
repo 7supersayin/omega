@@ -122,9 +122,15 @@ describe("/restart", () => {
 
   it("carries the mode, the effort and the counted money", async () => {
     const { request } = await restart({
-      getSettings: () => ({ ...NOW, mode: "plan", effort: "high", spentUsd: 0.25 }),
+      getSettings: () => ({
+        ...NOW,
+        mode: "plan",
+        effort: "high",
+        spentUsd: 0.25,
+        uncountedCalls: 1,
+      }),
     });
-    expect(request?.carried).toEqual({ mode: "plan", spentUsd: 0.25 });
+    expect(request?.carried).toEqual({ mode: "plan", spentUsd: 0.25, uncountedCalls: 1 });
     expect(request?.args).toContain("--effort");
   });
 
@@ -205,7 +211,14 @@ describe("/restart", () => {
     );
     const gone = await restart({ entry: () => "/nowhere/omega-launch.cjs" });
     expect(gone.text).toContain("Close this chat and run omega again.");
-    for (const { request } of [script, pipe, unsaved, gone]) expect(request).toBeUndefined();
+    const unheld = await restart({
+      limitNote: () => "This chat has a cost limit, and m cannot be held to it.",
+    });
+    expect(unheld.text).toBe(
+      "  Not restarted: the chat could not start again. This chat has a cost limit, and m cannot be held to it. Choose another model with /model, then /restart again.\n",
+    );
+    for (const { request } of [script, pipe, unsaved, gone, unheld])
+      expect(request).toBeUndefined();
     // Nothing was said yet, so nothing can be lost.
     const empty = await restart({
       getHistory: () => [],

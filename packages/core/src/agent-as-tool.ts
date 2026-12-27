@@ -7,7 +7,7 @@ import { restrictingField } from "./declared-field.js";
 import { DELEGATE_SOCIETY_MAX_DEPTH } from "./delegate-society-tool.js";
 import { OMEGA_UNPINNED_MEMBER_MODEL_METADATA_KEY } from "./managed-member-model-scope.js";
 import { runAgent, type DefineAgentOptions, type OmegaAgent, type OmegaApp, type OmegaAppRunOptions, type RunAgentOptions } from "./framework.js";
-import type { RuntimePendingToolTurn } from "./runtime.js";
+import type { RuntimePendingToolTurn, RuntimeTurnCommittedHandler } from "./runtime.js";
 import { carryRuntimeGateOptions } from "./runtime-gate-options.js";
 import { OMEGA_NESTED_MODEL_PROVIDER_METADATA_KEY, OMEGA_SPEND_LEDGER_ID_METADATA_KEY } from "./spend-budget.js";
 import { promiseWithAbort } from "./streaming-abort.js";
@@ -122,9 +122,9 @@ export type CreateAgentToolOptions<TInput extends JsonObject = JsonObject, TOutp
    * How the delegate keeps context and waits. Default `"thread"`.
    * - `"thread"`: one history per parent thread (the caller's org, workspace, user and session ids) and tool name.
    *   Each delegation starts with that thread's earlier delegations as history: their mapped inputs and the child's
-   *   answers, the last 16, never the child's tool turns. Each delegation still runs in its own child session, so a
-   *   child journal never replays one delegation's tool results into the next. A child approval wait suspends
-   *   durably (below).
+   *   answers, the last 16, never the child's tool turns. Each delegation still runs in its own child session. A
+   *   child journal in `options` has one `runId` for all of them: the first run of a later delegation reads the
+   *   records an earlier one's first run left for the same calls. A child approval wait suspends durably (below).
    * - `"invocation"`: each delegation starts a fresh child session with no earlier delegations. A child approval
    *   wait still suspends durably and resumes the same delegation.
    * - `"stateless"`: a fresh child session, no earlier delegations and no suspension: a child approval wait is a
@@ -136,8 +136,8 @@ export type CreateAgentToolOptions<TInput extends JsonObject = JsonObject, TOutp
    * checkpoints its own pending turn through `onToolApprovalPending` and rethrows the child's error. Resuming the
    * parent with that `pendingToolTurn` re-runs this call with the state, and the child resumes its own pending turn
    * without a new model dispatch, asking its `approveTool` again for the decision. It works after a restart from the
-   * journal store and the parent checkpoint alone. A parent run without a journal, or a direct `execute`, keeps the
-   * failed call. Without a journal of its own, a resumed child runs its pending turn's other calls again.
+   * journal store and the parent checkpoint alone. A parent run without a journal keeps the failed call, unless it
+   * is itself a child or an asked agent, whose own wait holds this one; a direct `execute` keeps it too. A call that finished before the wait is not run again: the child's model reads its earlier result.
    *
    * Thread history lives in this tool's process memory (at most 256 threads); a restart starts each thread over.
    * For a registered-app target, thread history from a second delegation on takes precedence over the app's
@@ -229,7 +229,7 @@ export function createAgentTool<TInput extends JsonObject = JsonObject, TOutput 
         if (ancestry.length >= DELEGATE_SOCIETY_MAX_DEPTH || ancestry.some((ancestor) =>
           ancestor.owner === target.owner && ancestor.agentId === target.agentId)) throw new Error(FAILURE);
         // A call resumed from its delegate's suspension continues the child's pending turn; a bad state fails closed.
-        const resumed = memoryMode === "stateless" ? undefined : delegateResumeState(ownField(context, "suspended"));
+        const resumed = memoryMode === "stateless" ? undefined : delegateResumeState(ownField(context, "suspended"), context);
         const suspends = memoryMode !== "stateless" && Object.hasOwn(context, SUSPENSION_JOURNALED) &&
           (context as unknown as Record<symbol, unknown>)[SUSPENSION_JOURNALED] === true;
         const work = async (): Promise<TOutput> => {
@@ -264,10 +264,10 @@ export function createAgentTool<TInput extends JsonObject = JsonObject, TOutput 
             ...(subagentModel !== undefined ? {
               model: subagentModel.effective, subagentModelPolicy: { mode: "fixed" }, subagentModelId: subagentModel.effective
             } satisfies Pick<OmegaAppRunOptions, "model" | "subagentModelPolicy" | "subagentModelId"> : {}),
-            ...(suspends ? { onToolApprovalPending: (turn, runContext) => {
-              pendingTurn = { index: turn.index, messages: turn.messages };
+            ...(suspends ? { onToolApprovalPending: helperCallHook<RuntimeTurnCommittedHandler>((turn, runContext) => {
+              pendingTurn = turn;
               pendingSessionId = runContext.sessionId;
-            } } satisfies Pick<OmegaAppRunOptions, "onToolApprovalPending"> : {}),
+            }, context) } satisfies Pick<OmegaAppRunOptions, "onToolApprovalPending"> : {}),
             ...(resumed !== undefined ? { pendingToolTurn: resumed.turn } : {})
           };
           let output: RunOutput;
@@ -292,7 +292,7 @@ export function createAgentTool<TInput extends JsonObject = JsonObject, TOutput 
             if (turn === undefined || childSessionId === undefined || signal?.aborted === true) throw error;
             raised = new ToolSuspension({
               protocol: DELEGATE_SUSPENSION_PROTOCOL, sessionId: childSessionId,
-              pendingToolTurn: JSON.parse(JSON.stringify(turn)) as JsonObject
+              pendingToolTurn: JSON.parse(JSON.stringify({ index: turn.index, messages: turn.messages })) as JsonObject, ...pausedCalls(turn)
             }, error instanceof Error ? error : new Error(FAILURE));
             throw raised;
           }
@@ -326,7 +326,7 @@ export function createAgentTool<TInput extends JsonObject = JsonObject, TOutput 
       }
     }
   };
-  return memoryMode === "stateless" ? tool : suspendableTool(tool);
+  return memoryMode === "stateless" ? tool : helperTool(suspendableTool(tool));
 }
 
 function validateRequiredOptions<TInput extends JsonObject, TOutput extends JsonValue>(
@@ -396,7 +396,7 @@ function rememberDelegation(threads: Map<string, Message[]>, threadId: string, i
 }
 
 /** The state a delegate's ToolSuspension journaled, checked before it resumes anything. */
-function delegateResumeState(value: unknown): { readonly sessionId: string; readonly turn: RuntimePendingToolTurn } | undefined {
+function delegateResumeState(value: unknown, context: object): { readonly sessionId: string; readonly turn: RuntimePendingToolTurn } | undefined {
   if (value === undefined) return undefined;
   const state = value !== null && typeof value === "object" ? value as JsonObject : undefined;
   const turn = state?.pendingToolTurn;
@@ -407,7 +407,8 @@ function delegateResumeState(value: unknown): { readonly sessionId: string; read
       typeof index !== "number" || !Number.isSafeInteger(index) || index < 0 || !Array.isArray(messages) || messages.length === 0) {
     throw new Error(FAILURE);
   }
-  return { sessionId, turn: { index, messages: messages as unknown as Message[] } };
+  // The first run of a delegation names no session (the id is made for it), a resumed one names it.
+  return { sessionId, turn: resumeTurnCalls({ index, messages: messages as unknown as Message[] }, ownField(state, "calls"), true, context) };
 }
 
 /** No restriction is silently omitted; the caller masks every descriptor/schema exception. */
@@ -504,4 +505,13 @@ function nestedStreamHook(context: ToolExecutionContext): Pick<OmegaAppRunOption
   return {
     onModelStreamEvent: (event, ctx) => forward(event, { segment, turn: ctx.turn, model: ctx.model, ...(ctx.ns !== undefined && ctx.ns.length > 0 ? { ns: ctx.ns } : {}) })
   };
+}
+
+// Declared last so the line numbers above stay put.
+import { helperCallHook, helperTool, resumeTurnCalls, savedTurnCalls } from "./paused-turn-calls.js";
+
+/** What the calls of the child's pending turn did, saved beside it: a resumed child does no finished call again. */
+function pausedCalls(turn: RuntimePendingToolTurn): { readonly calls?: JsonObject[] } {
+  const calls = savedTurnCalls(turn);
+  return calls === undefined ? {} : { calls };
 }

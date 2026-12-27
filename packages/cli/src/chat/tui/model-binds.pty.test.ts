@@ -231,11 +231,11 @@ async function submitSlash(session: TerminalSession, line: string): Promise<void
   await session.send(ENTER);
 }
 
-/** The marked line of the open list, when the list is drawn whole on `screen`: its title, its hint and one `❯`. */
+/** The marked line of the open list, without the side of its frame, when the list is drawn whole on `screen`: its title, its hint and one `❯`. */
 function markedLine(screen: string): string | undefined {
   const lines = screen.split("\n").filter((line) => /^ *❯ /u.test(line));
-  const whole = ["Choose a model", "Enter chooses · Esc back"].every((part) => screen.includes(part));
-  return whole && lines.length === 1 ? lines[0]!.replace("❯", "").trim() : undefined;
+  const whole = screen.includes("Choose a model") && /Enter chooses · .*Esc back/u.test(screen);
+  return whole && lines.length === 1 ? lines[0]!.replace(/^ *❯ *| *│? *$/gu, "") : undefined;
 }
 
 /**
@@ -264,7 +264,7 @@ describe.skipIf(process.platform === "win32")("the model you pick binds, in a re
       const found = await findInList(session, "Together AI");
       expect(markedLine(found)).toMatch(/^Together AI +needs a key/u);
       await session.send(ENTER);
-      const asked = await session.until("Paste your Together AI key");
+      const asked = await session.until("A key of Together AI");
       expect(asked).not.toContain("not configured");
       expect(asked).not.toContain("TUI-PROVIDER-001");
 
@@ -272,12 +272,10 @@ describe.skipIf(process.platform === "win32")("the model you pick binds, in a re
       const key = ["tg", "pty", "0000", "test"].join("");
       await session.type(key);
       await session.send(ENTER);
-      await session.until("Together AI is connected. Choose a model:", 60_000);
-      await new Promise((resolve) => setTimeout(resolve, 1_500));
-      await session.send(ENTER);
-      const switched = await session.until("✓ model → ", 30_000);
-      expect(switched).toContain("✓ together API key saved.");
-      expect(switched).toMatch(/✓ model → \S+/u);
+      // No model was in use, so the marked one of Together AI is taken without another list.
+      const switched = await session.until(" answers. ", 60_000);
+      expect(switched).toContain("✓ Together AI API key saved.");
+      expect(switched).not.toContain("is connected. Choose a model");
       expect(switched).not.toContain(key);
       expect(switched).not.toContain("Echo:");
       const stored = JSON.parse(readFileSync(path.join(machine.omegaHome, "connect.json"), "utf8")) as Record<string, unknown>;
@@ -285,7 +283,7 @@ describe.skipIf(process.platform === "win32")("the model you pick binds, in a re
 
       // p21: the typed form for another provider with no key asks for that provider's key; Esc changes nothing.
       await submitSlash(session, "/model openai gpt-4o");
-      await session.until("Paste your OpenAI key to use gpt-4o");
+      await session.until("A key of OpenAI, for gpt-4o");
       await session.send(ESC);
       await session.until("no key saved — the model is unchanged.");
     } finally {
@@ -306,7 +304,7 @@ describe.skipIf(process.platform === "win32")("the model you pick binds, in a re
       await session.type(LOCAL_MODEL);
       await session.untilScreen((shown) => markedLine(shown)?.startsWith(LOCAL_MODEL) === true, "that model marked");
       await session.send(ENTER);
-      const bound = await session.until(`✓ model → ${LOCAL_MODEL}`, 60_000);
+      const bound = await session.until(`✓ ${LOCAL_MODEL} answers`, 60_000);
       expect(bound).not.toContain("is not configured");
 
       await session.type("hello there");
@@ -324,11 +322,11 @@ describe.skipIf(process.platform === "win32")("the model you pick binds, in a re
     const machine = freshMachine();
     const setup = new TerminalSession(machine, ["setup"], 100, 30);
     try {
-      const ways = await setup.until("Use a model on this computer: Ollama", 240_000);
+      const ways = await setup.until("Ollama", 240_000);
       expect(ways).not.toContain("connect.json");
       expect(ways).not.toContain("Configure which?");
-      await setup.send(DOWN + DOWN);
-      await setup.send(ENTER);
+      await setup.send("", 1_500); // an Enter in the first moment of a list chooses nothing
+      await setup.send(ENTER); // what runs on this computer stands first
       const saved = await setup.until(`Saved: \`omega chat\` now uses ollama/${LOCAL_MODEL}.`, 60_000);
       expect(saved).toContain(`ollama is running at http://${ollamaHost} (1 model installed).`);
       expect(saved).not.toContain("Nothing stored");
@@ -361,13 +359,13 @@ describe.skipIf(process.platform === "win32")("the model you pick binds, in a re
     const session = await chatAtComposer(machine, cols, rows);
     try {
       await submitSlash(session, "/model ollama");
-      await session.until(`✓ model → ${LOCAL_MODEL}`, 60_000);
+      await session.until(`✓ ${LOCAL_MODEL} answers`, 60_000);
       expect(seen).toContain("GET /api/tags");
       await submitSlash(session, "/model together");
-      await session.until("Paste your Together AI key");
+      await session.until("A key of Together AI");
       // The screen once the field is drawn whole (the hint is its last row), not after a fixed pause.
-      const field = await session.untilScreen((screen) => screen.includes("Paste your Together AI key") && flat(screen).includes("Esc back"), "the whole key field on screen");
-      expect(field).toContain("it stays hidden");
+      const field = await session.untilScreen((screen) => screen.includes("A key of Together AI") && flat(screen).includes("Esc back"), "the whole key field on screen");
+      expect(field).toContain("It stays hidden");
       expect(flat(field)).toContain("Enter saves · Esc back");
       await session.send(ESC);
       await session.until("no key saved — the model is unchanged.");
@@ -426,9 +424,9 @@ describe.skipIf(process.platform === "win32")("the list of models fits the termi
     try {
       await submitSlash(session, "/model");
       let screen = await session.untilScreen((shown) => markedLine(shown) !== undefined, "the list of models drawn whole");
-      const last = "Connect another account or service";
+      const last = "Connect another account or service"; // the last one of these; the line for the speed below it is reached with Down only
       const lines = [markedLine(screen)!];
-      expect(lines[0]).toContain("in use");
+      expect(lines[0]).toMatch(/ now$/u);
       while (lines.at(-1) !== last && lines.length < 300) {
         expect(screen).toContain(last);
         screen = await moveInList(session, DOWN, lines.at(-1)!);

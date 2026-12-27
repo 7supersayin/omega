@@ -2,7 +2,7 @@
 import { createRetryingModelProvider, type ModelProvider, type ModelRequest } from "@omega/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clientModelTotalTimeoutMs } from "../model-total-timeout.js";
-import { heldRequestWait, noteHeldRequests } from "./held-request.js";
+import { noteFailedTry, noteHeldRequests, unansweredRequest } from "./held-request.js";
 import { isTransientChatError } from "./retry-policy.js";
 
 const request = { agent: { id: "chat" }, messages: [], tools: [] } as unknown as ModelRequest;
@@ -24,11 +24,12 @@ const EMPTY = { kind: "model.stream.raw", raw: { choices: [{ delta: { content: "
 
 describe("a request that its provider holds", () => {
   beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"] });
   });
   const open: (() => Promise<void>)[] = [];
   afterEach(async () => {
     for (const stop of open.splice(0)) await stop();
+    expect(unansweredRequest()).toBeUndefined();
     vi.useRealTimers();
   });
 
@@ -38,13 +39,17 @@ describe("a request that its provider holds", () => {
     const noted = noteHeldRequests(createRetryingModelProvider(provider), () => isShown);
     const events = noted.stream!(request)[Symbol.asyncIterator]();
     void events.next();
-    open.push(async () => {
+    const stop = async (): Promise<void> => {
       come(EMPTY);
       await vi.advanceTimersByTimeAsync(0);
       await events.return?.();
-      expect(heldRequestWait()).toBeUndefined();
-    });
+    };
+    open.push(stop);
     return {
+      stop: async () => {
+        open.splice(open.indexOf(stop), 1);
+        await stop();
+      },
       after: async (ms: number, event?: object) => {
         await vi.advanceTimersByTimeAsync(ms);
         if (event !== undefined) {
@@ -53,30 +58,129 @@ describe("a request that its provider holds", () => {
           void events.next();
           await vi.advanceTimersByTimeAsync(0);
         }
-        return heldRequestWait();
+        return unansweredRequest();
       },
     };
   };
 
-  it("is told after 30 seconds, with its time, until a word comes", async () => {
+  const silent = (since: number) => ({ text: "the model has not answered yet", since, kind: "silent" });
+  const held = (since: number) => ({ ...silent(since), kind: "held" });
+
+  it("is told from its first moment on, until a word comes", async () => {
+    const began = Date.now();
     const { after } = asking();
-    expect(await after(15_000, EMPTY)).toBeUndefined();
-    expect(await after(20_000, EMPTY)).toBe("no word from the provider for 35s");
-    expect(await after(35_000, EMPTY)).toBe("no word from the provider for 1m 10s");
+    expect(await after(1_000)).toEqual(silent(began));
+    expect(await after(59_000)).toEqual(silent(began));
+    expect(
+      await after(1_000, { kind: "model.stream.delta", content: "Hello" }),
+    ).toBeUndefined();
+    expect(await after(60_000)).toBeUndefined();
+  });
+
+  it("is held while signs of life come, and silent when there was one at the beginning or they have ended", async () => {
+    const began = Date.now();
+    const { after } = asking();
+    expect(await after(2_000, EMPTY)).toEqual(silent(began));
+    expect(await after(18_000, EMPTY)).toEqual(held(began));
+    expect(await after(60_000)).toEqual(held(began));
+    expect(await after(1_000)).toEqual(silent(began));
+  });
+
+  it("thinks from the moment the service says so, until it writes; a service that shows its thoughts is no exception", async () => {
+    const raw = (event: object) => ({ kind: "model.stream.raw", raw: event });
+    for (const begins of [
+      raw({ type: "response.output_item.added", output_index: 0, item: { type: "reasoning" } }),
+      raw({ type: "content_block_start", index: 0, content_block: { type: "thinking" } }),
+    ]) {
+      const began = Date.now();
+      const thinking = { text: "thinking", since: began, kind: "held" };
+      const { after, stop } = asking();
+      expect(await after(2_000, raw({ type: "response.created" }))).toEqual(silent(began));
+      expect(await after(1_000, begins)).toEqual(thinking);
+      expect(await after(50_000)).toEqual(thinking);
+      expect(
+        await after(1_000, { kind: "model.stream.reasoning", content: "Let me see" }),
+      ).toEqual(thinking);
+      expect(await after(1_000, { kind: "model.stream.delta", content: "Yes" })).toBeUndefined();
+      await stop();
+    }
+  });
+
+  const THINKS = {
+    kind: "model.stream.raw",
+    raw: { type: "content_block_start", index: 0, content_block: { type: "thinking" } },
+  };
+
+  it("a thought after which nothing comes for a minute is a silence, counted from the last sign", async () => {
+    const began = Date.now();
+    const { after } = asking();
+    expect(await after(3_000, THINKS)).toMatchObject({ text: "thinking", kind: "held" });
+    expect(await after(50_000, EMPTY)).toMatchObject({ text: "thinking", kind: "held" });
+    expect(await after(60_000)).toMatchObject({ text: "thinking", kind: "held" });
+    const dead = { text: "nothing more comes from the model", since: began + 53_000, kind: "silent" };
+    expect(await after(1_000)).toEqual(dead);
+    expect(await after(1_000, EMPTY)).toMatchObject({ text: "thinking", kind: "held" });
+  });
+
+  it("names a service that cannot be reached, until something comes from it", async () => {
+    const began = Date.now();
+    const { after } = asking();
+    noteFailedTry("network error", 500);
+    const failed = { text: "the model cannot be reached, trying again", since: began, kind: "failed" };
+    expect(await after(9_000)).toEqual(failed);
+    noteFailedTry("rate limited", 500);
+    expect(await after(1_000)).toEqual(silent(began));
+    noteFailedTry("timed out", 500);
+    expect((await after(1_000))?.text).toBe("the model did not answer in time, trying again");
+    expect(await after(1_000, EMPTY)).toEqual(held(began));
+  });
+
+  it("a long pause before the next try is told with its time", async () => {
+    const { after } = asking();
+    noteFailedTry("server error", 30_000);
+    expect((await after(1_000))?.text).toBe("the model has an error of its own, trying again in 29s");
+    expect((await after(29_000))?.text).toBe("the model has an error of its own, trying again");
+  });
+
+  it("what came before a try failed does not count for the next one", async () => {
+    const began = Date.now();
+    const { after } = asking();
+    expect(await after(3_000, THINKS)).toMatchObject({ text: "thinking" });
+    noteFailedTry("network error", 500);
+    expect((await after(1_000))?.text).toBe("the model cannot be reached, trying again");
+    noteFailedTry("rate limited", 500);
+    expect(await after(9_000)).toEqual(silent(began));
+  });
+
+  it("of several requests the newest one counts: an older one can be a helper's", async () => {
+    asking();
+    await vi.advanceTimersByTimeAsync(40_000);
+    const began = Date.now();
+    const { after } = asking();
+    expect(await after(6_000)).toEqual(silent(began));
     expect(await after(1_000, { kind: "model.stream.delta", content: "Hello" })).toBeUndefined();
-    expect(await after(30_000, EMPTY)).toBeUndefined();
   });
 
-  it("is not told of a provider that sends nothing, or one sign at the beginning", async () => {
+  it("a thought that can be seen is a word", async () => {
     const { after } = asking();
-    expect(await after(2_000, EMPTY)).toBeUndefined();
-    expect(await after(38_000)).toBeUndefined();
+    expect(
+      await after(9_000, { kind: "model.stream.reasoning", content: "Let me see" }),
+    ).toBeUndefined();
   });
 
-  it("is not told when the signs of life have ended", async () => {
-    const { after } = asking();
-    expect(await after(30_000, EMPTY)).toBeDefined();
-    expect(await after(61_000)).toBeUndefined();
+  it("has the name that a person knows", async () => {
+    const { provider, come } = told();
+    const noted = noteHeldRequests(
+      { ...provider } as ModelProvider,
+      () => true,
+      () => "openai",
+    );
+    const events = noted.stream!(request)[Symbol.asyncIterator]();
+    void events.next();
+    expect(unansweredRequest()?.text).toBe("OpenAI has not answered yet");
+    come(EMPTY);
+    await vi.advanceTimersByTimeAsync(0);
+    await events.return?.();
   });
 
   it("is not told of a request that nobody waits for", async () => {

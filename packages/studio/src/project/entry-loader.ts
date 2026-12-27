@@ -20,7 +20,7 @@ import { entryLoadError, importLoadError } from "./module-errors.js";
 import type { StudioEntryBody, StudioProject, StudioProjectEntry } from "./types.js";
 import { projectEntryUi, withEntryUi } from "../ui/project-ui.js";
 import { importUserModule } from "../module-scope.js";
-import { refusePublicHelperInWorker } from "../boundary/private-runtime-bridge.js";
+import { refusePublicHelperInWorker } from "../boundary/private-runtime-bridge.js"; import { followProjectKeyFile } from "../keys/vertex-key-file.js";
 
 export interface StudioProjectLoadOptions {
   /** The environment manifest env is applied to (default `process.env`). */
@@ -67,7 +67,7 @@ export async function loadStudioProject(source: StudioProjectSource, options: St
     try { environment.apply(readConfinedManifestEnv(declaration.env, source.root), `Entry "${declaration.id}"`); }
     catch (error) { envErrors.set(declaration.id, entryLoadError(error, { id: declaration.id, module: declaration.module, root: source.root })); }
   }
-  await options.beforeImport?.(environment.secretValues());
+  if (options.env === undefined) followProjectKeyFile(environment.appliedValues()); await options.beforeImport?.(environment.secretValues());
   const entries: StudioProjectEntry[] = [];
   const modules = new Map<string, Readonly<Record<string, unknown>>>();
   const importModule = options.importModule ?? nativeImport;

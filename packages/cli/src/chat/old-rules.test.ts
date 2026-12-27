@@ -1,12 +1,13 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { InMemoryMemoryStore } from "@omega/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { rememberVerifiedUserFact, userFactContents } from "./memory-operator.js";
 import { findOldRules, makeRulesOf } from "./old-rules.js";
+import { leaveOut } from "./omega-dir.js";
 import { followedLine } from "./remember-said.js";
-import { chatRules, MOST_RULES, saveRule } from "./rules.js";
+import { chatRules, MOST_RULES, rulesFolder, saveRule } from "./rules.js";
 import type { Said } from "./sort-said.js";
 
 const made: string[] = [];
@@ -54,6 +55,14 @@ async function project() {
 }
 
 describe("facts from before there were rules", () => {
+  it("are not looked for while the rules belong to another account", async () => {
+    const { rules, memory, scope, sort, asked } = await project();
+    leaveOut(rulesFolder(rules.place.env));
+    expect(await findOldRules(memory, scope, rules, sort)).toEqual([]);
+    expect(asked).toEqual([]);
+    expect(existsSync(rulesFolder(rules.place.env))).toBe(false);
+  });
+
   it("finds the rules among them, once, and changes nothing by looking", async () => {
     const { rules, memory, scope, sort, asked, facts } = await project();
     const found = await findOldRules(memory, scope, rules, sort);

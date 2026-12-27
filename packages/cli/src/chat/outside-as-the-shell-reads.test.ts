@@ -348,6 +348,7 @@ describe("who is asked", () => {
     // Without isolation, as on Windows: a line that only reads runs in a trusted folder.
     const sandbox = new LocalSandbox(chatSandboxPolicy(opened));
     Object.defineProperty(sandbox, "describeConfinement", {
+      configurable: true,
       value: () => ({ shell: { writeConfinement: "unenforced" } }),
     });
     const approve = makeChatApproveTool(

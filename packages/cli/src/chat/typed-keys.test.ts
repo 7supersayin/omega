@@ -1,31 +1,43 @@
 /** Which words in a message are keys, and how a key is written down. Every key here is made up when the test runs. */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { maskKnownSecretValues } from "../environment-variable-name.js";
+import { withHiddenKeys } from "./hidden-keys.js";
 import { askAboutKeys, isAskedAbout, SentKeys } from "./key-question.js";
+import { KEY_STARTS, NAMED_KEYS } from "../secret-key-starts.js";
 import { everydayLines } from "./typed-keys-everyday.test-helper.js";
-import { holdsKey, keysIn, restOfMessage, SHORT_KEYS, withShortKeys } from "./typed-keys.js";
+import {
+  holdsKey,
+  keepPastedKeys,
+  keysIn,
+  restOfMessage,
+  SHORT_KEYS,
+  withShortKeys,
+} from "./typed-keys.js";
 
 const mixed = (length: number): string => "aB3dE5gH7jK9".repeat(12).slice(0, length - 4) + "9f2c";
 const hex = (length: number): string => "0a1b2c3d4e5f".repeat(12).slice(0, length - 4) + "9f2c";
+/** What a terminal copies along: empty lines, and blanks to the end of each. */
+const BLANKS = ` \t${" ".repeat(80)}\n`;
 const ANTHROPIC = `sk-ant-${"api03-"}${mixed(80)}`;
 const KEYS: readonly (readonly [key: string, short: string])[] = [
-  [ANTHROPIC, "sk-ant-…9f2c"],
-  [`sk-${mixed(48)}`, "sk-…9f2c"],
-  [`sk-proj-${mixed(60)}`, "sk-proj-…9f2c"],
-  [`sk-or-${"v1-"}${hex(64)}`, "sk-or-…9f2c"],
-  [`AIza${mixed(35)}`, "AIza…9f2c"],
-  [`gsk_${mixed(52)}`, "gsk_…9f2c"],
-  [`xai-${mixed(80)}`, "xai-…9f2c"],
-  [`pplx-${mixed(48)}`, "pplx-…9f2c"],
-  [`nvapi-${mixed(64)}`, "nvapi-…9f2c"],
-  [`csk-${hex(48)}`, "csk-…9f2c"],
-  [`hf_${mixed(34)}`, "hf_…9f2c"],
-  [`ghp_${mixed(36)}`, "ghp_…9f2c"],
-  [`github_pat_${mixed(82)}`, "github_pat_…9f2c"],
-  [`glpat-${mixed(20)}`, "glpat-…9f2c"],
-  [`npm_${mixed(36)}`, "npm_…9f2c"],
-  [`AKIA${"A1B2C3D4E5F6"}9F2C`, "AKIA…9F2C"],
-  [`sk_${"live_"}${mixed(24)}`, "sk_…9f2c"],
-  [`xoxb-${"1234567890-"}${mixed(24)}`, "xoxb-…9f2c"],
+  [ANTHROPIC, "sk-••••9f2c"],
+  [`sk-${mixed(48)}`, "sk-••••9f2c"],
+  [`sk-proj-${mixed(60)}`, "sk-••••9f2c"],
+  [`sk-or-${"v1-"}${hex(64)}`, "sk-••••9f2c"],
+  [`AIza${mixed(35)}`, "AIz••••9f2c"],
+  [`gsk_${mixed(52)}`, "gsk••••9f2c"],
+  [`xai-${mixed(80)}`, "xai••••9f2c"],
+  [`pplx-${mixed(48)}`, "ppl••••9f2c"],
+  [`nvapi-${mixed(64)}`, "nva••••9f2c"],
+  [`csk-${hex(48)}`, "csk••••9f2c"],
+  [`hf_${mixed(34)}`, "hf_••••9f2c"],
+  [`ghp_${mixed(36)}`, "ghp••••9f2c"],
+  [`github_pat_${mixed(82)}`, "git••••9f2c"],
+  [`glpat-${mixed(20)}`, "glp••••9f2c"],
+  [`npm_${mixed(36)}`, "npm••••9f2c"],
+  [`AKIA${"A1B2C3D4E5F6"}9F2C`, "AKI••••9F2C"],
+  [`sk_${"live_"}${mixed(24)}`, "sk_••••9f2c"],
+  [`xoxb-${"1234567890-"}${mixed(24)}`, "xox••••9f2c"],
 ];
 
 describe("a key in a message", () => {
@@ -50,6 +62,50 @@ describe("a key in a message", () => {
     expect(`use ${short}, please`.replace(SHORT_KEYS, "[key]")).toBe("use [key], please");
   });
 
+  it.each(KEYS)(
+    "is found and written short straight behind a word, which stays: %#",
+    (key, short) => {
+      // Beside `9f2c` some of them are too regular to be a key there.
+      const made = key.replace("aB3dE5gH7jK9aB3dE5gH", "aB3dEFgH7jK9sT4uVW2x");
+      for (const word of ["look at the shop", "my key is", "page 2", "MY_KEY"]) {
+        const text = `${word}${made} please`;
+        expect(holdsKey(text)).toBe(true);
+        expect(keysIn(text)).toEqual([made]);
+        expect(withShortKeys(text)).toBe(`${word}${short} please`);
+        expect(restOfMessage(text)).toBe(`${word} please`);
+      }
+    },
+  );
+
+  it.each([
+    "first and…then the shop",
+    "see …/shop/cart",
+    "wait…what is this",
+    "a long…line of words",
+  ])("is not seen in ordinary words: %s", (words) =>
+    expect(words.replace(SHORT_KEYS, "[key]")).toBe(words),
+  );
+  it.each(["sk-ant-…9f2c", "gsk_…9f2c", "AIza…9f2c", "github_pat_…9f2c"])(
+    "is known by the longer short form of an earlier version: %s",
+    (short) =>
+      expect(`use ${short}, please`.replace(SHORT_KEYS, "[key]")).toBe("use [key], please"),
+  );
+
+  describe("while a key of the same kind is saved", () => {
+    afterEach(() => vi.unstubAllEnvs());
+    it.each(KEYS)("is shown with its beginning, never as [redacted]: %#", (key, short) => {
+      vi.stubEnv("OPENAI_API_KEY", key);
+      const other = `${key.slice(0, -8)}Zz8Yy7Xx`;
+      for (const pasted of [key, other]) {
+        const box = `use ${withHiddenKeys(pasted)} now`;
+        expect(box).toBe(`use ${short.slice(0, 3)}•••••• now`);
+        expect(maskKnownSecretValues(box)).toBe(box);
+        const printed = `use ${withShortKeys(pasted)} now`;
+        expect(maskKnownSecretValues(printed)).toBe(printed);
+      }
+    });
+  });
+
   it("is written short once more without a change", () => {
     const short = withShortKeys(`use ${ANTHROPIC}`);
     expect(withShortKeys(short)).toBe(short);
@@ -59,8 +115,24 @@ describe("a key in a message", () => {
     const other = `ghp_${mixed(36)}`;
     const text = `${ANTHROPIC} and ${other} and ${ANTHROPIC}`;
     expect(keysIn(text)).toEqual([ANTHROPIC, other]);
-    expect(withShortKeys(text)).toBe("sk-ant-…9f2c and ghp_…9f2c and sk-ant-…9f2c");
+    expect(withShortKeys(text)).toBe("sk-••••9f2c and ghp••••9f2c and sk-••••9f2c");
   });
+});
+
+it("the short form of every maker's key is known again, and of a value that only its name shows", () => {
+  const starts = [
+    ...new Set(
+      [...KEY_STARTS, ...NAMED_KEYS].map(({ start }) => (/^\w/u.test(start) ? start : "sk-")),
+    ),
+  ];
+  expect(starts.length).toBeGreaterThan(90);
+  const lines = [...starts, "acme_", "x", "9"].map((start) => `password=${start}${mixed(40)}`);
+  for (const line of lines) {
+    keepPastedKeys(line);
+    const short = withShortKeys(line);
+    expect(short, line).toMatch(/^password=\S{2,3}••••9f2c$/u);
+    expect(short.replace(SHORT_KEYS, "[key]"), line).toBe("password=[key]");
+  }
 });
 
 describe("everyday lines", () => {
@@ -161,16 +233,32 @@ describe("what stays in the box when the key signs in", () => {
     (before) => expect(restOfMessage(`${before}${ANTHROPIC}`)).toBe(""),
   );
   it("is the message with the short form", () => {
+    expect(restOfMessage(`${BLANKS.repeat(40)}export A_KEY = ${ANTHROPIC};${BLANKS.repeat(40)}`)).toBe("");
+    expect(restOfMessage(`${BLANKS.repeat(40)}${ANTHROPIC}\n x`)).toContain("x");
     expect(restOfMessage(`my key is ${ANTHROPIC}, now fix the test`)).toBe(
-      "my key is sk-ant-…9f2c, now fix the test",
+      "my key is sk-••••9f2c, now fix the test",
     );
+  });
+
+  it.each([
+    [`fix the test\n${ANTHROPIC}`, "fix the test"],
+    [`${ANTHROPIC}\nfix the test`, "fix the test"],
+    [`fix the test\n  ${ANTHROPIC}  \nand the shop`, "fix the test\nand the shop"],
+    [`why does it fail?\nPORT=1\nAPI=${ANTHROPIC}`, "why does it fail?\nPORT=1\nAPI=sk-••••9f2c"],
+    [`look at the cart${ANTHROPIC}`, "look at the cart"],
+    [`look at the cart ${ANTHROPIC}  `, "look at the cart"],
+    [`look at the cart ${ANTHROPIC}\nand the shop`, "look at the cart\nand the shop"],
+    [`use ${ANTHROPIC} for the shop`, "use sk-••••9f2c for the shop"],
+  ])("is the message without a key that was only put there: %#", (text, rest) => {
+    keepPastedKeys(ANTHROPIC);
+    expect(restOfMessage(text)).toBe(rest);
   });
 
   it("a value whose name says that it is secret is one, whoever made it", () => {
     const value = `wJalr/${mixed(36)}`;
     const line = `aws_secret_access_key=${value}`;
     expect(keysIn(`${line} is new`)).toEqual([value]);
-    expect(withShortKeys(line)).toBe("aws_secret_access_key=wJal…9f2c");
+    expect(withShortKeys(line)).toBe("aws_secret_access_key=wJa••••9f2c");
     expect(holdsKey(withShortKeys(line))).toBe(false);
     expect(restOfMessage(line)).toBe("");
     const asked = askAboutKeys(new SentKeys().newIn(line), {

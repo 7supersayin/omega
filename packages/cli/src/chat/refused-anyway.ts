@@ -21,6 +21,7 @@ import {
   CHAT_FORBIDDEN_PATHS,
   CHAT_READ_ONLY_NAMES,
 } from "./sandbox-policy.js";
+import { heldShell } from "./shell-confinement-posture.js";
 
 // Calls that the sandbox refuses whatever anybody answers. The gate says so and asks nothing: a yes that does nothing is
 // worse than no question. What is not certain here is asked about as before.
@@ -688,8 +689,8 @@ export function commandsAreApart(
 ): boolean {
   if (system.platform !== "linux" || !(sandbox instanceof LocalSandbox)) return false;
   try {
-    const { shell } = sandbox.describeConfinement();
-    if (shell.writeConfinement !== "enforced") return false;
+    const shell = heldShell(sandbox);
+    if (shell?.writeConfinement !== "enforced") return false;
     // In a mount namespace a command has its own list of processes, too.
     if (shell.mountNamespace?.enforced === true) return true;
   } catch {
@@ -722,8 +723,8 @@ const DEVICE = /^\/(?:dev|proc|sys)(?:\/|$)/u;
 function heldFolders(sandbox: LocalSandbox): readonly string[] | undefined {
   if (!(sandbox instanceof LocalSandbox)) return undefined;
   try {
-    const { shell } = sandbox.describeConfinement();
-    return shell.writeConfinement === "enforced" && shell.writableRoots.length > 0
+    const shell = heldShell(sandbox);
+    return shell?.writeConfinement === "enforced" && shell.writableRoots.length > 0
       ? shell.writableRoots.flatMap((root) => [path.resolve(root), realFolder(root)])
       : undefined;
   } catch {

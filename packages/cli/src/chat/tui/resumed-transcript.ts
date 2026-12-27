@@ -17,8 +17,10 @@
 import type { Message } from "@omega/core";
 import { COMPACT_SUMMARY_HEADER, readableCompactSummary } from "../auto-compaction.js"; import { isChatPlanContextMessage } from "../plan-file.js"; import { sanitizeExternalTerminalText } from "../terminal-text-sanitizer.js";
 import { providerFailureWords } from "../auth-error-hint.js";
-import { chatFailedTurnOf } from "../session-controls.js"; import { withoutTeamResults } from "../team-results.js"; import { endOfTurn, withoutWorkList } from "../turn-work-done.js"; import { turnWorkOf } from "../turn-work.js"; import { turnToGoOn } from "../../chat-steering.js"; import { typedWords } from "../steer-delivery.js";
+import { chatFailedTurnOf } from "../session-controls.js"; import { withoutTeamResults } from "../team-results.js"; import { endOfTurn, withoutWorkList } from "../turn-work-done.js"; import { turnWorkOf } from "../turn-work.js"; import { lastWithoutAnswer, turnToGoOn, unansweredMessage } from "../../chat-steering.js"; import { typedWords } from "../steer-delivery.js";
+import { plainNumber } from "./team-words.js";
 import type { TuiMessage } from "./types.js";
+import { filesOnScreen } from "../image-input.js";
 
 const STEERING_HEADER_EXACT = new Set([
   "[tool convergence guard]",
@@ -78,7 +80,7 @@ export const isPaintedMessage = (message: Message): boolean =>
  * labelled with the turns it folded (`rowTurns[index]`, from `transcriptRowTurns`). A fenced summary shows its decoded
  * text under one short label; `compactionSummary.text` keeps the stored text. It is not a user turn.
  */
-export function resumedConversationMessages(messages: readonly Message[], rowTurns?: readonly ResumedSummarySpan[]): TuiMessage[] {
+export function resumedConversationMessages(messages: readonly Message[], rowTurns?: readonly ResumedSummarySpan[], isAtWork = false, isOpenElsewhere = false): TuiMessage[] {
   const out: TuiMessage[] = [];
   const goesOnAt = turnToGoOn(messages)?.at;
   messages.forEach((message, index) => {
@@ -96,7 +98,7 @@ export function resumedConversationMessages(messages: readonly Message[], rowTur
     }
     if (message.role === "user" && isRuntimeSteeringText(message.content)) return;
     const failedTurn = chatFailedTurnOf(message);
-    const end = message.role === "assistant" && failedTurn === undefined ? endOfTurn(withoutTeamResults(message.content), index === goesOnAt, turnWorkOf(message)?.steps) : undefined;
+    const end = message.role === "assistant" && failedTurn === undefined ? endOfTurn(withoutTeamResults(message.content), index === goesOnAt, turnWorkOf(message)?.steps, isAtWork && index === goesOnAt) : undefined;
     if (end !== undefined) {
       // How the turn ended is a notice, not something that Omega said.
       if (end.said !== "") out.push({ id, role: "assistant", text: end.said });
@@ -106,10 +108,40 @@ export function resumedConversationMessages(messages: readonly Message[], rowTur
     const words = failedTurn === undefined ? undefined : providerFailureWords(failedTurn);
     const row = message.role === "assistant" ? withoutWorkList(withoutTeamResults(message.content), index === goesOnAt) : typedWords(message.content);
     const steered = message.role === "user" && row !== message.content;
-    const text = words === undefined ? row : row.replace(failedTurn!.error, () => words);
-    out.push({ id, role: message.role, text, ...(steered ? { steered: true as const } : {}), ...(failedTurn !== undefined ? { failedTurn } : {}) });
+    const text = message.role === "user" ? filesOnScreen(row) /* the names of its files, not the mark for the model */ : words === undefined ? row : row.replace(failedTurn!.error, () => words);
+    const at = message.role === "user" && message.createdAt !== undefined ? Date.parse(message.createdAt) : Number.NaN;
+    out.push({ id, role: message.role, text, ...(Number.isNaN(at) ? {} : { at }), ...(steered ? { steered: true as const } : {}), ...(failedTurn !== undefined ? { failedTurn } : {}) });
   });
+  // Another window that has the chat open can still be waiting for the answer.
+  if (!isOpenElsewhere && lastWithoutAnswer(messages) !== undefined)
+    out.push({ id: `resumed-${messages.length - 1}-end`, role: "system", text: `No answer came to this message. ${unansweredMessage(messages) === undefined ? "Send it again with its files: the chat does not keep them." : "/continue asks it again."}` });
   return out;
+}
+
+/** A message of the person with more rows or letters than this comes back short: it was pasted, and would push the answer off the screen. */
+const LONG_MESSAGE_ROWS = 20;
+const LONG_MESSAGE_LETTERS = 3_000;
+const ROW_LETTERS = 200;
+
+/**
+ * A long message of the person as the screen shows it when its chat is opened again: how it begins, how much there is, and how it ends, for
+ * whoever pastes first types the question behind it. Only for the screen: Ctrl+T and /copy read the saved chat.
+ */
+export function shortOnScreen(message: TuiMessage): TuiMessage {
+  const text = message.text.trimEnd();
+  const rows = text.split("\n");
+  if (message.role !== "user" || (rows.length <= LONG_MESSAGE_ROWS && text.length <= LONG_MESSAGE_LETTERS)) return message;
+  const left = (count: number, what: string): string => `[${plainNumber(count)} more ${what} — sent in full]`;
+  if (rows.length <= 3) {
+    const letters = Array.from(text);
+    const [begin, end] = [letters.slice(0, ROW_LETTERS).join(""), letters.slice(-ROW_LETTERS).join("")];
+    return { ...message, text: [begin, left(letters.length - 2 * ROW_LETTERS, "letters"), end].join("\n") };
+  }
+  const short = (row: string): string => {
+    const letters = Array.from(row.slice(0, 2 * ROW_LETTERS + 1));
+    return letters.length <= ROW_LETTERS ? row : `${letters.slice(0, ROW_LETTERS - 1).join("")}…`;
+  };
+  return { ...message, text: [...rows.slice(0, 2).map(short), left(rows.length - 3, "lines"), short(rows.at(-1)!)].join("\n") };
 }
 
 /**

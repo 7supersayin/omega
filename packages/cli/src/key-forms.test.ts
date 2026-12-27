@@ -16,7 +16,7 @@ import { keysIn } from "./chat/typed-keys.js";
 import { unknownVendorMessage } from "./connect/vendor-argument.js";
 import { CONNECT_VENDORS } from "./connect/vendor-metadata.js";
 import { runDeployPreflight, scrubDeployCliText } from "./deploy-preflight.js";
-import { KEY_STARTS, type KeyStart, NAMED_KEYS } from "./secret-key-starts.js";
+import { KEY_BEHIND_A_WORD, KEY_STARTS, type KeyStart, NAMED_KEYS } from "./secret-key-starts.js";
 
 /** The members of `[A-Za-z0-9_-]`. */
 function members(text: string): string {
@@ -112,6 +112,16 @@ function made({ start, pattern }: KeyStart): string {
   throw new Error(`no text fits ${pattern}`);
 }
 
+/** Where the pattern of the row allows much more than its maker makes, and behind a word only that is a key. */
+const AS_IT_IS_MADE: Readonly<Record<string, () => string>> = {
+  "sk-or-": () => `sk-or-${"v1"}-${written("[0-9a-f]{64}")}`,
+  "sk-lf-": () =>
+    `sk-lf-${written("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")}`,
+  "AQ.": () => `AQ.Ab${written("[A-Za-z0-9_-]{47}[A-Za-z0-9]")}`,
+  "sk-": () => `sk-${written("[A-Za-z0-9]{48}")}`,
+  xox: () => `xoxb-${written("[0-9]{12}-[0-9]{12}-[A-Za-z0-9]{24}")}`,
+};
+
 const ROWS = [...KEY_STARTS, ...NAMED_KEYS].map((row) => [row.start, row] as const);
 const ROUNDS = 12;
 const shows = (key: string, text: string): boolean =>
@@ -144,6 +154,35 @@ describe.each(ROWS)("a key that begins with %s", (_start, row) => {
       expect(mayBeKey(key)).toBe(true);
     }
   });
+
+  it.runIf(row.pattern.startsWith("\\b") && row.unsure !== true && row.glued !== false)(
+    "is hidden and known straight behind a word as well, which stays",
+    () => {
+      const behind = new RegExp(KEY_BEHIND_A_WORD);
+      for (let round = 0; round < ROUNDS; round += 1) {
+        const key = Array.from(
+          { length: 200 },
+          () => AS_IT_IS_MADE[row.start]?.() ?? made(row),
+        ).find((one) => behind.test(`shop${one} `));
+        if (key === undefined) throw new Error(`none of 200 keys of ${row.start} is known there`);
+        const text = `look at the shop${key} and tell me`;
+        const masks = [
+          redactSecretsInText,
+          redactSensitiveText,
+          redactApprovalVisibleText,
+          withoutShownSecrets,
+          scrubDeployCliText,
+          withHiddenKeys,
+        ];
+        for (const mask of masks) {
+          expect(shows(key, mask(text)), mask.name).toBe(false);
+          expect(mask(text).startsWith("look at the shop"), mask.name).toBe(true);
+          expect(mask(text).endsWith(" and tell me"), mask.name).toBe(true);
+        }
+        expect(keysIn(text)).toEqual([key]);
+      }
+    },
+  );
 
   it.runIf(row.unsure !== true)("is not taken along to a server", () => {
     for (let round = 0; round < 2; round += 1) {

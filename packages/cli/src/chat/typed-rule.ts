@@ -123,7 +123,7 @@ export function judgeTyped(said: string, typed: string | undefined): Judged {
 export const sameLetters = (one: string, other: string): boolean => letters(one) === letters(other);
 
 /** In place of a pasted text stands a word, so that what was typed around it is no whole sentence of its own: "don't <pasted> use tabs". */
-const PASTED = " [pasted] ";
+export const PASTED = " [pasted] ";
 /** Shorter pieces hold no rule, such as a name that was pasted into a sentence. */
 export const SHORTEST_PASTE = 4;
 /** So long is a line that is told again as one of an earlier paste. */

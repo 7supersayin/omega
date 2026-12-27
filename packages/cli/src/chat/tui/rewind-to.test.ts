@@ -16,7 +16,9 @@ import { createLiveTuiController } from "./live-controller.js";
 import type { TuiApprovalRequest, TuiEventHandlers, TuiMessage, TuiStatus } from "./types.js";
 
 /** What the model does for a message that names no file, once. */
-const model: { next?: string | undefined } = {};
+const model: { next?: string | undefined; asked: readonly string[] } = { asked: [] };
+/** How the person answers a card, and how many they have seen. */
+const cards: { answer: "once" | "session"; seen: number } = { answer: "once", seen: 0 };
 
 /** Writes the file that the message names: "write a.js: text". */
 class Model implements ModelProvider {
@@ -24,9 +26,10 @@ class Model implements ModelProvider {
   readonly supports = ["text"] as const;
   private respond(request: ModelRequest): ModelResponse {
     const asked = request.messages.map(({ role }) => role).lastIndexOf("user");
-    const said = String(request.messages[asked]?.content);
+    model.asked = request.messages.map(({ content }) => String(content));
+    const said = String(request.messages[asked]?.content).split("\n\n").at(-1)!; // behind what Omega says of the steps before
     const isWritten = request.messages.slice(asked + 1).some(({ role }) => role === "tool");
-    const order = /write (\S+): (\w+)/u.exec(/(?:^|\n\n)go on/u.test(said) ? (model.next ?? "") : said);
+    const order = /write (\S+): (\w+)/u.exec(/^go on/u.test(said) ? (model.next ?? "") : said);
     if (order !== null && !isWritten)
       return {
         content: "",
@@ -61,6 +64,7 @@ beforeEach(() => {
   vi.stubEnv("HOME", parent);
   vi.stubEnv("OMEGA_HOME", parent);
   vi.stubEnv("OMEGA_BRAIN_DIR", path.join(parent, "brain"));
+  Object.assign(cards, { answer: "once", seen: 0 });
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -72,10 +76,18 @@ const file = (name: string): string | undefined =>
     ? readFileSync(path.join(workspace, name), "utf8")
     : undefined;
 
-async function open() {
+async function open(args: readonly string[] = []) {
   const live = createLiveTuiController({
     io: { provider: new Model(), memory: new InMemoryMemoryStore(), workspace },
-    args: ["--model", "fixture", "--no-society-auto", "--no-learning", "--max-retries", "0"],
+    args: [
+      "--model",
+      "fixture",
+      "--no-society-auto",
+      "--no-learning",
+      "--max-retries",
+      "0",
+      ...args,
+    ],
     workspaceRoot: workspace,
   });
   let settled = 0;
@@ -92,7 +104,10 @@ async function open() {
     onStatus: (next: Partial<TuiStatus>) => {
       if (next.busy === false && next.settledTurn === true) settled += 1;
     },
-    onApproval: (request: TuiApprovalRequest) => live.resolveApproval(request.id, "once"),
+    onApproval: (request: TuiApprovalRequest) => {
+      cards.seen += 1;
+      live.resolveApproval(request.id, cards.answer);
+    },
     onModelOptions: () => {},
     onSocietyTree: () => {},
     onExit: () => {},
@@ -167,6 +182,70 @@ it("goes back to a message with the files, and leaves the longer chat among the 
     expect((await chat.live.rewindTo!(first, chat.live.rewindFiles!(first))).ok).toBe(true);
     expect(file("a.js")).toBe("zero\n");
     expect(chat.live.rewindPoints!()).toEqual([]);
+  } finally {
+    await chat.live.stop();
+  }
+}, 90_000);
+
+it("the last message goes out of the same chat: the yes holds, the files stay, and the model gets nothing of it", async () => {
+  const chat = await open();
+  try {
+    cards.answer = "session";
+    await chat.send("write a.js: one");
+    await chat.send("write b.js: walrus");
+    expect(cards.seen).toBe(1);
+    const before = chat.sessionId();
+    const last = chat.live.rewindPoints!()!.at(-1)!;
+    expect(await chat.live.takeLastOut!({ ...last, text: "another" })).toMatchObject({ ok: false });
+    expect(chat.live.rewindPoints!()).toHaveLength(2);
+
+    const out = await chat.live.takeLastOut!(last); // at once: the answer may not be saved yet
+    expect(out).toMatchObject({ ok: true, note: expect.stringContaining('"write b.js: walrus"') });
+    expect(chat.sessionId()).toBe(before);
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    // On the disk the old one stands until the new one takes its place: a chat that is killed now has lost nothing.
+    expect(await chat.saved(before)).toEqual(["write a.js: one", "write b.js: walrus"]);
+    expect((await chat.live.listSessions!()).map(({ id }) => id)).toEqual([before]);
+    expect([file("a.js"), file("b.js")]).toEqual(["one\n", "walrus\n"]);
+
+    await chat.send("write b.js: three");
+    expect([cards.seen, file("b.js")]).toEqual([1, "three\n"]);
+    expect(model.asked.join("\n")).toContain("write a.js: one");
+    expect(model.asked.join("\n")).not.toContain("walrus");
+    await vi.waitFor(async () =>
+      expect(await chat.saved(before)).toEqual(["write a.js: one", "write b.js: three"]),
+    );
+
+    // It comes back with its answer, in the same chat, and what came in its place goes out.
+    expect(chat.live.replacedMessages!()).toEqual(["write b.js: walrus"]);
+    expect((await chat.live.bringBack!(0)).ok).toBe(true);
+    expect(chat.sessionId()).toBe(before);
+    expect(await chat.saved(before)).toEqual(["write a.js: one", "write b.js: walrus"]);
+    expect(file("b.js")).toBe("three\n");
+    expect(chat.live.replacedMessages!()).toEqual(["write b.js: three"]);
+    await chat.command("/new");
+    await vi.waitFor(() => expect(chat.live.replacedMessages!()).toEqual([]));
+  } finally {
+    await chat.live.stop();
+  }
+}, 90_000);
+
+it("the message that went out for another one is there again after the chat was closed and opened", async () => {
+  const first = await open();
+  await first.send("write a.js: one");
+  await first.send("write b.js: walrus");
+  const id = first.sessionId();
+  await first.live.takeLastOut!(first.live.rewindPoints!()!.at(-1)!);
+  await first.send("write b.js: three");
+  await first.live.stop();
+
+  const chat = await open(["--session", id]);
+  try {
+    expect(await chat.saved(id)).toEqual(["write a.js: one", "write b.js: three"]);
+    await vi.waitFor(() => expect(chat.live.replacedMessages!()).toEqual(["write b.js: walrus"]));
+    expect((await chat.live.bringBack!(0)).ok).toBe(true);
+    expect(await chat.saved(id)).toEqual(["write a.js: one", "write b.js: walrus"]);
+    expect(chat.live.replacedMessages!()).toEqual(["write b.js: three"]);
   } finally {
     await chat.live.stop();
   }

@@ -1,3 +1,4 @@
+import { messageBoxAt } from "./message-box.test-helper.js";
 /** A list that a person opens for a moment stands over the last rows of the chat: the input line keeps its place, and no row is lost or doubled. */
 import { EventEmitter } from "node:events";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
@@ -70,14 +71,15 @@ class Window extends EventEmitter {
   }
   screen = (): string[] => this.rowsFrom(this.terminal.buffer.active.baseY, this.rows);
   everything = (): string => this.rowsFrom(0, this.terminal.buffer.active.length).join("\n");
-  /** The row of the input line, counted from the lower edge: it is what the eye and the hand rest on. */
-  input = (): number => {
+  /** Where the message box is, by its first row: the mark stands directly below the frame, and in a list below its title. */
+  private box(): number {
     const screen = this.screen();
-    return screen.length - screen.map((row) => row.startsWith("❯ ")).lastIndexOf(true);
-  };
+    return messageBoxAt(screen);
+  }
+  /** The row of the input line, counted from the lower edge: it is what the eye and the hand rest on. */
+  input = (): number => this.screen().length - this.box();
   shows = (text: string): boolean => this.screen().some((row) => row.includes(text));
-  /** The message box is there: the line above it. */
-  hasBox = (): boolean => this.screen().some((row) => /^─{20,}$/u.test(row));
+  hasBox = (): boolean => this.box() >= 0;
 }
 
 class Keys extends EventEmitter {
@@ -192,7 +194,7 @@ describe("a list over the chat", { timeout: 40_000 }, () => {
     const place = window.input();
     const before = window.screen();
     await press("/");
-    await until(() => window.shows("❯ model"));
+    await until(() => window.shows("❯ /model"));
     expect(window.input()).toBe(place);
     for (const key of ["m", "o", BACKSPACE, BACKSPACE]) {
       await press(key);
@@ -223,7 +225,7 @@ describe("a list over the chat", { timeout: 40_000 }, () => {
     await press("/");
     await say("b1", lines("b", 3));
     await say("c1", lines("c", 30));
-    expect(window.shows("❯ model")).toBe(true);
+    expect(window.shows("❯ /model")).toBe(true);
     expect(window.input()).toBe(place);
     await press(BACKSPACE);
     expect(window.input()).toBe(place);
@@ -254,6 +256,40 @@ describe("a list over the chat", { timeout: 40_000 }, () => {
     once("b", 25);
   });
 
+  it.each([0, 6, 15])(
+    "the question that Omega works on stays on the screen over a running answer of %i rows, and nothing above the list moves",
+    async (count) => {
+      const { window, press, once, older, handlers, until } = await chat(100, 24);
+      const place = window.input();
+      handlers.onMessage({ id: "u1", role: "user", text: "Why is the checkout slow?" });
+      handlers.onStatus({ busy: true, statusLabel: "thinking" });
+      if (count > 0) handlers.onStreamDelta(`${lines("b", count)}\n`);
+      const asked = () => window.screen().filter((row) => row.includes("Why is the checkout slow?")).length;
+      await until(() => asked() === 1 && (count === 0 || window.shows(`b${count}.`)));
+      for (const key of ["/theme", ENTER]) await press(key);
+      await until(() => !window.hasBox());
+      await pause(300);
+      expect(asked(), window.screen().join("\n")).toBe(1);
+      const above = () => window.screen().slice(0, window.screen().findIndex((row) => row.includes("Why is the checkout slow?")));
+      const [before, more] = [above(), Array.from({ length: 10 }, (_, i) => `- b${count + i + 1}.`).join("\n")];
+      handlers.onStreamDelta(`${more}\n`);
+      await pause(500);
+      expect(asked()).toBe(1);
+      if (count > 0) expect(above()).toEqual(before);
+      await press(ESC);
+      await until(() => window.hasBox());
+      handlers.onMessage({ id: "a-final-1", role: "assistant", text: lines("b", count + 10) });
+      handlers.onStreamEnd();
+      handlers.onStatus({ busy: false, statusLabel: "ready" });
+      // Longer than the window, so its beginning stands there only once the whole answer is printed.
+      await until(() => window.everything().includes(" b1.") && window.shows(`b${count + 10}.`));
+      expect(window.input()).toBe(place);
+      once("b", count + 10);
+      expect(window.everything().split("Why is the checkout slow?")).toHaveLength(2);
+      older();
+    },
+  );
+
   it.each([
     ["narrower and lower", 75, 18],
     ["only lower", 100, 18],
@@ -263,7 +299,7 @@ describe("a list over the chat", { timeout: 40_000 }, () => {
     await press("/");
     window.resize(columns, rows);
     await pause(700);
-    await until(() => window.shows("❯ model"));
+    await until(() => window.shows("❯ /model"));
     await press(BACKSPACE);
     await until(() => window.shows("a45."));
     once("a", 45);
@@ -312,7 +348,7 @@ describe("a list over the chat", { timeout: 40_000 }, () => {
   });
 
   it.each([
-    ["the / list", "/", "❯ model"],
+    ["the / list", "/", "❯ /model"],
     ["the list of steps", CTRL_O, "All steps"],
   ])(
     "a question that comes while %s is open finds the chat whole above it, and so does its end",
@@ -332,7 +368,7 @@ describe("a list over the chat", { timeout: 40_000 }, () => {
       await until(() => window.shows("npm run migrate"));
       await pause(300);
       // The chat above the card is what the person decides on: its last row stands right there.
-      const rows = window.screen().filter((row) => row.trim() !== "" && !/^[▌●]/u.test(row));
+      const rows = window.screen().filter((row) => row.trim() !== "" && !/^ *[▌●╭┌▄]/u.test(row));
       const card = rows.findIndex((row) => row.includes("Omega wants to run npm run migrate"));
       expect(card).toBeGreaterThan(0);
       expect(rows.slice(0, card).at(-1)).toContain("a45.");

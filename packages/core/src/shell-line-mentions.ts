@@ -734,8 +734,9 @@ function gitReads(args: readonly string[]): boolean {
 const CHANGERS =
   /^(?:chattr|chgrp|chown|dd|ed|ex|install|ln|mkdir|mkfifo|mv|patch|rm|rmdir|setfacl|shred|split|tee|truncate|unlink|unzip)$/;
 /** The same behind `xargs`, for the names a command prints. */
+// Only from the first `xargs` of a part on: what a later one hands on stands behind that one, too.
 export const CHANGES_NAMES =
-  /\bxargs\b[^|;&\n]*\b(?:chgrp|chown|ln|mv|rm|rmdir|sed\s+-\w*i|shred|tee|truncate|unlink)\b/;
+  /\bxargs\b(?<=(?:^|[|;&\n])(?:(?!\bxargs\b)[^|;&\n])*xargs)[^|;&\n]*\b(?:chgrp|chown|ln|mv|rm|rmdir|sed\s+-\w*i|shred|tee|truncate|unlink)\b/;
 const GIT_CHANGES =
   /^(?:add|am|apply|checkout|cherry-pick|clean|commit|fetch|filter-branch|gc|init|merge|mv|prune|pull|push|read-tree|rebase|repack|reset|restore|revert|rm|switch|update-index|update-ref)$/;
 
@@ -864,7 +865,15 @@ const LEAVES_OUT: ReadonlyMap<string, SearchOptions> = new Map([
 ]);
 /** The same for programs of which only the form in one word is known, `--exclude=P`: it opens nothing. */
 const LEAVES_OUT_IN_ONE_WORD = /^(?:ack|ag|black|cloc|eslint|fd|fdfind|flake8|mypy|pytest|ruff|scc|vitest)$/;
-const EXCLUDE_IN_ONE_WORD = /^--(?:exclude|exclude-dir|ignore|ignore-dir|ignore-pattern)=/;
+/**
+ * For any other program `--exclude=P` in one word leaves P out when all words of the command are plain: only code takes such a word apart
+ * (`nice awk '{…}' --exclude=P`), and code needs a sign or a blank that is not here. A program that starts another one is not believed either.
+ */
+const PLAIN_WORD = /^[\w@%+=:,./~*?[\]-]*$/;
+const STARTS_ANOTHER =
+  /^(?:busybox|chroot|chrt|doas|env|find|flock|[gmn]?awk|ionice|nice|nohup|nsenter|parallel|runuser|script|setpriv|setsid|ssh|stdbuf|strace|su|sudo|taskset|time|timeout|toybox|unshare|watch|xargs|(?:ba|da|a|k|mk|z|c|tc|fi|po)?sh)$/;
+const EXCLUDE_IN_ONE_WORD = /^--(?:exclude|exclude-dir|ignore|ignore-dir|ignore-pattern)=(?!@)/;
+const EXCLUDE_ALONE = /^--(?:exclude|exclude-dir|ignore|ignore-dir|ignore-pattern)$/;
 const EXCLUDE = /^--exclude(?:-dir)?$/;
 /** The other ways to write that option, for one program each. */
 const EXCLUDES: ReadonlyMap<string, RegExp> = new Map([
@@ -883,8 +892,8 @@ const AGENTS =
   /^(?:aider|amp|claude|claude-code|codex|copilot|crush|cursor-agent|droid|gemini|gemini-cli|goose|omega|opencode|qwen|qwen-code)(?:@[\w.-]+)?(?:\.(?:cmd|exe))?$/;
 
 /**
- * Reads the words of a command that no shell takes apart. Only the programs listed here are believed when a word is to be left
- * out: `awk 1 --exclude P` prints P, `tar -cf --exclude P` puts it into an archive of that name, and some systems read it in
+ * Reads the words of a command that no shell takes apart. Only the programs listed here are believed when a path to leave out is a
+ * word of its own: `awk 1 --exclude P` prints P, `tar -cf --exclude P` puts it into an archive of that name, and some systems read it in
  * `grep x . --exclude P`, since they take no option after a file. `named`: the places {@link exclusionOperands} finds, for `find`
  * and `zip`, which have ways of their own to leave a path out.
  */
@@ -894,11 +903,13 @@ export function plainWords(words: readonly (string | undefined)[], named: (index
   const options = LEAVES_OUT.get(name);
   const leftOut = new Set<number>();
   const detached = new Set<number>();
-  if (options !== undefined || regExpTest(LEAVES_OUT_IN_ONE_WORD, name))
-    words.forEach((word, index) => {
-      if (regExpTest(EXCLUDE_IN_ONE_WORD, word ?? "")) leftOut.add(index);
-      else if (options !== undefined && regExpTest(EXCLUDE, words[index - 1] ?? "")) detached.add(index);
-    });
+  // Code in the command can take such a word apart: `python3 -c CODE --exclude=P`.
+  const code = codeWords(words, program, name);
+  const believed = options !== undefined || regExpTest(LEAVES_OUT_IN_ONE_WORD, name) || (code.size === 0 && areAllPlain(words));
+  words.forEach((word, index) => {
+    if (believed && regExpTest(EXCLUDE_IN_ONE_WORD, word ?? "")) leftOut.add(index);
+    else if (regExpTest(EXCLUDE_ALONE, words[index - 1] ?? "")) detached.add(index);
+  });
   // `env TAR_OPTIONS=-f tar …` puts options before the words that are read here.
   const given = words.slice(0, program).some((word) => word === undefined || word.includes("=") || PACKAGE_RUNNER.test(word));
   if (options !== undefined && !given) excludedByOption(words, program + 1, name, options, leftOut);
@@ -912,11 +923,21 @@ export function plainWords(words: readonly (string | undefined)[], named: (index
   if (name === "zip") excludedByZip(words, program + 1, named, leftOut);
   if (name === "git") excludedByGit(words, program + 1, leftOut);
   return {
-    code: codeWords(words, program, name),
+    code,
     leftOut,
     detached,
     agent: regExpTest(AGENTS, name.split(/[\\/]/).at(-1)!),
   };
+}
+
+/** Whether no word holds code or starts another program. An interpreter may stand in front, with its script behind it. */
+function areAllPlain(words: readonly (string | undefined)[]): boolean {
+  return words.every((word, index) => {
+    if (word === undefined || !regExpTest(PLAIN_WORD, word)) return false;
+    const name = word.split("/").at(-1)!;
+    if (regExpTest(STARTS_ANOTHER, name)) return false;
+    return !regExpTest(INTERPRETER, name) || (index === 0 && words[1]?.startsWith("-") === false);
+  });
 }
 
 /** `--exclude P` where the program reads options: nothing but options it is known to have stands before it. */

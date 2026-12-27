@@ -31,14 +31,15 @@ export function useBottomRunning({
 } {
   const { boards } = team;
   const atWork = boards.boards.filter((board) => board.exists && board.endedAt === undefined);
-  const helpers = atWork.reduce((sum, board) => sum + openHelpers(board), 0);
+  const open = new Map(atWork.map((board) => [board, openHelpers(board)]));
+  const helpers = [...open.values()].reduce((sum, count) => sum + count, 0);
   const helper =
     helpers !== 1
       ? undefined
       : atWork.flatMap((board) => [...board.current()]).find(({ end }) => end === undefined)?.name;
   // A team that is being put together, or that waits for its next helper, runs too.
   const teams = atWork
-    .filter((board) => board.over === undefined && openHelpers(board) === 0)
+    .filter((board) => board.over === undefined && open.get(board) === 0)
     .map((board) => board.startedAt)
     .join();
   const running = useMemo(
@@ -61,6 +62,8 @@ export function useBottomRunning({
 
 /** A sign-in that waits, as the row says it at a moment. */
 export function signInWords(view: PendingLoginView, escCancels: boolean): (now: number) => string {
+  if (view.flow === "browser") return () => "waiting for you in the browser"; // for how long stands above the message box
+  if (view.flow !== "key") return () => "waiting for you"; // the card says where, and for how long
   // Without the key that stops it: Esc does.
   return (now) =>
     formatPendingLoginStatus(view, Math.max(now, view.startedAtMs), escCancels).replace(

@@ -53,7 +53,7 @@ import {
   type TraceEvent,
   teeWithDefaultTraceEgress
 } from "@omega/core";
-import { openMind } from "./project-memory-store.js"; import { directoryTrustAutoApprovalGate, letYesCoverWhatCameLater } from "./chat/directory-trust.js"; import { forgeCallsByName, reducedRunStopFor } from "./chat/reduced-run-stop.js"; import { omegaToolCallEnv } from "./chat/tool-call-ancestry.js";
+import { openMind } from "./project-memory-store.js"; import { directoryTrustAutoApprovalGate, letYesCoverWhatCameLater } from "./chat/directory-trust.js"; import { askedFirstNotice, askedFirstRequirement, askedFirstStop, ownToolReads } from "./chat/asked-first.js"; import { forgeCallsByName, reducedRunStopFor } from "./chat/reduced-run-stop.js"; import { omegaToolCallEnv } from "./chat/tool-call-ancestry.js";
 import {
   firstApprovalRequirement, RE_DECIDE_WITH_OMEGA_CHAT, reducedForgeApprovalRequirement, reducedNetworkApprovalRequirement, reducedTrustSessionNotice,
   unattendedReducedTrustDecision, type ForgeToolMembership
@@ -235,7 +235,7 @@ export function codeWorkerMetacognitionJudge(agent: AgentSpec): AgentSpec {
 }
 
 export async function runCodeWorkerChatRuntime(input: RunCodeWorkerChatRuntimeInput): Promise<RunCodeWorkerChatRuntimeResult> {
-  letYesCoverWhatCameLater(true); // this worker has nobody to ask, and it runs no hook
+  letYesCoverWhatCameLater("asks as answered"); // this worker has nobody to ask, and it runs no hook
   const officialGraderAuthority = terminalBenchOfficialGraderAuthority(input);
   const runtimeLimits = resolveCodeWorkerChatRuntimeLimits(input);
   const hostReleaseLimits = resolveCodeWorkerChatRuntimeLimits({ args: input.args, env: process.env });
@@ -273,7 +273,7 @@ async function runDefaultCodeWorkerChatRuntime(
   input: RunCodeWorkerChatRuntimeInput,
   runtimeLimits: CodeWorkerChatRuntimeLimits
 ): Promise<RunCodeWorkerChatRuntimeResult> {
-  const trace = new InMemoryTraceSink();
+  const trace = new InMemoryTraceSink(); process.stderr.write(companysChecksLine("omega code-worker", input.env ?? process.env));
   const partialToolResults: ToolResult[] = [];
   // DEFAULT-OFF embodiment: undefined unless --embodiment is in args.
   const profile = buildEmbodimentProfile(input.args);
@@ -563,7 +563,7 @@ async function runDefaultCodeWorkerChatRuntime(
       // In a REDUCED directory (trust read per call) `terminal.exec`, which reaches the network, and the forge's tools go to a handler that stops the run there and names the way out. Nobody here can ask.
       approvalRequired: firstApprovalRequirement(codeWorkerReducedApprovalRequirement(input, toolForgeEngine), forgeApprovalRequired),
       approveTool: codeWorkerReducedApproveTool(input, toolForgeEngine, forgedToolApprover),
-      ...(spendBudget !== undefined ? { spendBudget } : {}),
+      ...(spendBudget !== undefined ? { spendBudget } : {}), middleware: [companysRules({ surface: "omega code-worker", root: input.sandboxRoot, env: input.env ?? process.env, sandbox: new LocalSandbox(codeWorkerChatSandboxPolicy(input)), ask: "goes on" })],
       ...organWiring
     },
     organProfileId: codeWorkerChatOrganProfileId(organWiring), approvalMode: "deny", // the handler above only refuses
@@ -661,7 +661,7 @@ async function runAlphaParityCodeWorkerChatRuntime(
   // Transport retries are part of the shared provider boundary, not a second agent/controller run.
   // Keep strict parity on the same resilience path as the normal code worker while preserving one
   // canonical controller, one trace, and one parity receipt.
-  const trace = new InMemoryTraceSink();
+  const trace = new InMemoryTraceSink(); process.stderr.write(companysChecksLine("omega code-worker", input.env ?? process.env));
   const transportPolicy = codeWorkerTransportRetryPolicy(input);
   const provider = codeWorkerModelProvider(input, trace, transportPolicy);
   const partialToolResults: ToolResult[] = [];
@@ -703,7 +703,7 @@ async function runAlphaParityCodeWorkerChatRuntime(
   });
   const governance = {
     ...builtGovernance,
-    approvalRequired: reducedNetworkApprovalRequirement(codeWorkerTrustGate),
+    approvalRequired: askedFirstRequirement({ workspaceRoot: input.sandboxRoot, env: input.env ?? process.env }, reducedNetworkApprovalRequirement(codeWorkerTrustGate), ownToolReads),
     approveTool: async (request: ToolApprovalRequest, context?: unknown): Promise<ToolApprovalDecision> => {
       const withheld = unattendedReducedTrustDecision({
         request,
@@ -756,7 +756,7 @@ async function runAlphaParityCodeWorkerChatRuntime(
         : { maxTurns: effectiveRuntimeLimits.maxTurns! }),
       toolConcurrency: profile.toolConcurrency,
       sandboxFactory: input.sandboxFactory ?? (() => new LocalSandbox(codeWorkerChatSandboxPolicy(input))),
-      approvalRiskThreshold: "high",
+      approvalRiskThreshold: "high", middleware: [companysRules({ surface: "omega code-worker", root: input.sandboxRoot, env: input.env ?? process.env, sandbox: new LocalSandbox(codeWorkerChatSandboxPolicy(input)), ask: "goes on" })],
       ...governance,
       ...runtimeOrgans
     },
@@ -1744,8 +1744,8 @@ function codeWorkerForgeOn(organOn: boolean, input: Pick<RunCodeWorkerChatRuntim
 }
 
 /** The one line `omega code-worker` prints when it starts in a REDUCED directory. */
-function codeWorkerReducedNotice(input: Pick<RunCodeWorkerChatRuntimeInput, "sandboxRoot">, forgeOrganOn: boolean): string {
-  return reducedTrustSessionNotice({
+function codeWorkerReducedNotice(input: Pick<RunCodeWorkerChatRuntimeInput, "sandboxRoot" | "env">, forgeOrganOn: boolean): string {
+  return askedFirstNotice("omega code-worker", { workspaceRoot: input.sandboxRoot, env: input.env ?? process.env }) ?? reducedTrustSessionNotice({
     surface: "omega code-worker",
     directory: input.sandboxRoot,
     outcome: "stop",
@@ -1763,7 +1763,7 @@ function codeWorkerReducedApprovalRequirement(
   forge: ForgeToolMembership | undefined
 ): ReturnType<typeof firstApprovalRequirement> {
   const trust = directoryTrustAutoApprovalGate({ workspaceRoot: input.sandboxRoot, env: input.env ?? process.env });
-  return firstApprovalRequirement(reducedNetworkApprovalRequirement(trust), reducedForgeApprovalRequirement(trust, forge));
+  return askedFirstRequirement({ workspaceRoot: input.sandboxRoot, env: input.env ?? process.env }, firstApprovalRequirement(reducedNetworkApprovalRequirement(trust), reducedForgeApprovalRequirement(trust, forge)), ownToolReads);
 }
 
 /**
@@ -1780,7 +1780,7 @@ function codeWorkerReducedApproveTool(
   const trust = directoryTrustAutoApprovalGate({ workspaceRoot: input.sandboxRoot, env: input.env ?? process.env });
   const isForgeCall = forgeCallsByName(forge);
   return async (request, context) => {
-    const stop = reducedRunStopFor(request, {
+    const stop = askedFirstStop(request, { workspaceRoot: input.sandboxRoot, env: input.env ?? process.env }, CODE_WORKER_NOBODY_CAN_ANSWER) ?? reducedRunStopFor(request, {
       trustAllowsAutoApprovals: trust,
       directory: input.sandboxRoot,
       why: CODE_WORKER_NOBODY_CAN_ANSWER,
@@ -1804,10 +1804,10 @@ const CODE_WORKER_NOBODY_CAN_ANSWER = "omega code-worker has no way to ask";
 function codeWorkerReducedRunStop(
   request: ToolApprovalRequest,
   withheld: ToolApprovalDecision | undefined,
-  input: Pick<RunCodeWorkerChatRuntimeInput, "sandboxRoot">
+  input: Pick<RunCodeWorkerChatRuntimeInput, "sandboxRoot" | "env">
 ): ToolApprovalDecision | undefined {
   const stop = withheld !== undefined && !withheld.approved
-    ? reducedRunStopFor(request, { trustAllowsAutoApprovals: () => false, directory: input.sandboxRoot, why: CODE_WORKER_NOBODY_CAN_ANSWER })
+    ? askedFirstStop(request, { workspaceRoot: input.sandboxRoot, env: input.env ?? process.env }, CODE_WORKER_NOBODY_CAN_ANSWER) ?? reducedRunStopFor(request, { trustAllowsAutoApprovals: () => false, directory: input.sandboxRoot, why: CODE_WORKER_NOBODY_CAN_ANSWER })
     : undefined;
   if (stop !== undefined) throw stop;
   return withheld;
@@ -1833,7 +1833,7 @@ function operatorCommandApprovalPolicy(fromProfile: typeof DEFAULT_CODE_WORKER_C
 
 import { builtInToolCallName as codeWorkerBuiltInToolCallName, terminalExecArgumentsNeedShell as codeWorkerTerminalExecNeedsShell } from "@omega/core";
 import { SHELL_LIKE_TOOL_NAMES as CODE_WORKER_SHELL_TOOLS, SHELL_LINE_ESCALATIONS as CODE_WORKER_SHELL_LINE_ESCALATIONS, terminalCommandEscalation } from "./chat/approval-gate.js";
-import { commandLineFromArgs as codeWorkerCommandLineFromArgs } from "./chat/utils.js";
+import { commandLineFromArgs as codeWorkerCommandLineFromArgs } from "./chat/utils.js"; import { companysChecksLine, companysRules } from "./chat/company-rules.js";
 
 function codeWorkerCommandEscalation(request: ToolApprovalRequest) {
   const builtIn = codeWorkerBuiltInToolCallName(request) ?? "";

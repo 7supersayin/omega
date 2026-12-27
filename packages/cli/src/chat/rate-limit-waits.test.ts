@@ -232,11 +232,8 @@ describe("the other model calls of the command", () => {
   });
 
   it("do so for a provider with a retry of its own, unless the user gave a number", () => {
-    const waits = (maxRetries?: number): boolean =>
-      Symbol.for("omega.model-retry.rate-limit-backoff") in
-      Object(modelRetryOption(maxRetries, {}).retry);
-    expect(waits()).toBe(true);
-    expect(waits(5)).toBe(false);
+    expect(modelRetryOption(undefined, {}).retry).toHaveProperty("rateLimitBackoff");
+    expect(modelRetryOption(5, {}).retry).not.toHaveProperty("rateLimitBackoff");
     expect(modelRetryOption(undefined, { OMEGA_MODEL_RETRY: "off" })).toEqual({});
   });
 });

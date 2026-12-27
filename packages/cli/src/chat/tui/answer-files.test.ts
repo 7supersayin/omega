@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { renderInline } from "../../chat-render.js";
 import { answerLinks } from "./answer-links.js";
 import {
-  addressOfFile,
+  addressesOfFile,
   fileFinder,
   fileOfAddress,
   howToOpen,
@@ -91,7 +91,7 @@ describe("a look", () => {
     const other = put(path.join(lane, "src", "b.ts"));
     expect(open("~/report.csv")).toBe(urlOf(report));
     expect(open(report)).toBe(urlOf(report));
-    expect(open("src/a.ts:12")).toBe(urlOf(source));
+    expect(open("src/a.ts:12"), "iTerm2 takes the line").toBe(`${urlOf(source)}#12`);
     expect(open("./src/a.ts")).toBe(urlOf(source));
     expect(open("src/b.ts", { folders: () => [shop, lane] })).toBe(urlOf(other));
     symlinkSync(source, path.join(shop, "latest.ts"));
@@ -307,7 +307,8 @@ describe("what stands on the screen", () => {
       createElement(Markdown, { theme: plainTuiTheme, text, files: fileFinder(places) }),
       { columns: 100 },
     );
-    for (const link of [a, b, c, d, e, f, g]) expect(drawn).toContain(link);
+    for (const link of [a!.replace("\u0007", "#12\u0007"), b, c, d, e, f, g])
+      expect(drawn).toContain(link);
     expect(drawn).toContain("src/a.ts:12\u001b]8;;\u0007");
     expect(drawn).not.toMatch(/Download|sandbox/u);
     expect(drawn).not.toContain("none.ts\u001b");
@@ -359,6 +360,6 @@ describe("what stands on the screen", () => {
       [urlOf(notes), notes],
     ]);
     expect(answerLinks("notes.md", shop, [], home, {})[0]).not.toHaveProperty("href");
-    expect(addressOfFile(script, places)).toBe(urlOf(path.join(shop, "bin")));
+    expect(addressesOfFile(script, places).href).toBe(urlOf(path.join(shop, "bin")));
   });
 });

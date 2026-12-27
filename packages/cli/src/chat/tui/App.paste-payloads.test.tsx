@@ -31,7 +31,7 @@ const CTRL_R = "\x12";
 const CTRL_U = "\x15";
 const CTRL_Y = "\x19";
 const UNDO = "\x1b[122;6u";
-const TOKEN = "[pasted 30 lines — sent in full]";
+const TOKEN = "[30 pasted lines]";
 const WORDS = "why does this fail: ";
 const log = (name: string): string =>
   Array.from({ length: 30 }, (_, i) => `${name} line ${i}`).join("\n");
@@ -63,9 +63,9 @@ async function open(props: Partial<Parameters<typeof ChatApp>[0]> = {}) {
     currentSessionId: () => "session",
   };
   const view = render(
-    <ChatApp controller={controller} initialStatus={STATUS} columns={110} {...props} />,
+    <ChatApp controller={controller} initialStatus={STATUS} columns={100} {...props} />,
   );
-  await vi.waitFor(() => expect(view.lastFrame() ?? "").toMatch(/What should we do\?|sent in full/u));
+  await vi.waitFor(() => expect(view.lastFrame() ?? "").toMatch(/What should we do\?|pasted (?:lines|letters)/u));
   const box = (): string => messageBoxText(view.lastFrame() ?? "");
   const press = async (...keys: readonly string[]): Promise<void> => {
     for (const key of keys) {
@@ -127,7 +127,7 @@ describe("a line sends the pastes that were put into it", () => {
     await chat.send(WORDS, A);
     await chat.press(UP, " and ");
     await chat.paste(B);
-    expect(chat.box()).toBe(`${WORDS}${TOKEN} and [pasted 30 lines #2 — sent in full]`);
+    expect(chat.box()).toBe(`${WORDS}${TOKEN} and [30 pasted lines #2]`);
     await chat.press("\r");
     expect(chat.sent.at(-1)).toBe(`${WORDS}${A} and ${B}`);
     await chat.press(UP, UP, CTRL_U, WORDS);
@@ -151,7 +151,7 @@ describe("a line sends the pastes that were put into it", () => {
     await chat.press(CTRL_U);
     await chat.paste(B);
     await chat.press(" then ", CTRL_Y);
-    expect(chat.box()).toBe(`${TOKEN} then [pasted 30 lines #2 — sent in full]`);
+    expect(chat.box()).toBe(`${TOKEN} then [30 pasted lines #2]`);
     await chat.press("\r");
     expect(chat.sent.at(-1)).toBe(`${B} then ${A}`);
     await chat.paste(A);
@@ -202,7 +202,7 @@ describe("a big paste that starts with a slash", { timeout: 30_000 }, () => {
   const openWithCommands = async () => {
     const chat = await open();
     await chat.press("/mod");
-    await vi.waitFor(() => expect(chat.lastFrame()).toContain("❯ model"), { timeout: 20_000 });
+    await vi.waitFor(() => expect(chat.lastFrame()).toContain("❯ /model"), { timeout: 20_000 });
     await chat.press(CTRL_U);
     return chat;
   };
@@ -210,7 +210,7 @@ describe("a big paste that starts with a slash", { timeout: 30_000 }, () => {
   it("runs the command it names, with all of its text", async () => {
     const chat = await openWithCommands();
     await chat.paste(`/remember ${NOTE}`);
-    expect(chat.box()).toBe(`/remember [pasted ${NOTE.length} chars — sent in full]`);
+    expect(chat.box()).toBe(`/remember [${NOTE.length.toLocaleString("en-US")} pasted letters]`);
     await chat.press("\r");
     await vi.waitFor(() => expect(chat.ran).toEqual([`/remember ${NOTE}`]));
     expect(chat.sent).toEqual([]);
@@ -236,7 +236,7 @@ describe("a big paste that starts with a slash", { timeout: 30_000 }, () => {
     const chat = await openWithCommands();
     const path = `/usr/lib/node is where it fails: ${NOTE}`;
     await chat.paste(path);
-    expect(chat.box()).toBe(`[pasted ${path.length} chars — sent in full]`);
+    expect(chat.box()).toBe(`[${path.length.toLocaleString("en-US")} pasted letters]`);
     await chat.press("\r");
     expect(chat.sent).toEqual([path]);
     expect(chat.ran).toEqual([]);

@@ -1,4 +1,6 @@
 /**
+ * Why a call does not run: it cannot work, or the host program forbids it (at the end).
+ *
  * A call that cannot work whatever anybody answers. A yes that does nothing is worse than no question, so such a call is not
  * asked about: it ends with the tool's own error at once. A host's gate says so with the posture below, and a tool of Omega's
  * own can say it by the arguments alone.
@@ -63,3 +65,52 @@ export function refusedByArguments(
     return undefined; // What cannot be said for certain is asked about.
   }
 }
+
+/** Later: the host reads its rules with the first call, so that a command which runs no tool does not wait for them. */
+type Refusal = string | undefined | Promise<string | undefined>;
+
+/**
+ * What the host program forbids for every tool call of this process, such as a company's `tools.deny`. The cli sets it (tool-rules-in-force.ts there).
+ *
+ * Whatever runs a tool ends in `ToolRegistry.execute`: a chat, a helper, a served agent, the step of a workflow, a tool that calls another one. A rule that
+ * is asked there has no way round it, and a surface that is built later cannot forget it.
+ *
+ * It lies on globalThis, because a project can bring a copy of this package of its own.
+ */
+interface HostToolRules {
+  /** Why this call may not run; undefined when nothing forbids it. `root`: the folder that a path in it starts from. */
+  refusesCall?: (toolName: string, input: unknown, root?: string) => Refusal;
+  /** Why a page that was asked for at `from` may not lead to `to`. */
+  refusesRedirect?: (to: string, from: string) => Refusal;
+  /** What it keeps from everything that runs in a sandbox at `root`. Asked when the sandbox is made, and by each search. */
+  keepsFrom?: (root: string) => KeptFiles | undefined;
+}
+
+/** Files that nothing in a sandbox may read, as `forbiddenPaths` and `forbiddenNames` of its policy have them. */
+export interface KeptFiles {
+  readonly paths: readonly string[];
+  readonly names: readonly string[];
+  /** Whether this file, a whole path, is one of them; also by a pattern that the two lists cannot say. */
+  readonly keeps: (file: string) => boolean;
+}
+
+const host = ((globalThis as Record<symbol, unknown>)[Symbol.for("omega.tools.host-rules")] ??=
+  {}) as HostToolRules;
+
+export const refusedByHost = (toolName: string, input: unknown, root?: string): Refusal =>
+  host.refusesCall?.(toolName, input, root);
+
+export const redirectRefusedByHost = (to: string, from: string): Refusal =>
+  host.refusesRedirect?.(to, from);
+
+export const keptByHost = (root: string): KeptFiles | undefined => host.keepsFrom?.(root);
+
+/** Before a page is asked for at all. Not only the tools for pages read one. */
+export async function assertHostAllowsPage(url: string): Promise<void> {
+  const refusal = await redirectRefusedByHost(url, url);
+  if (refusal !== undefined) throw new Error(refusal);
+}
+
+/** The same for a page that a browser or another service read: that shows only where it ended. */
+export const refusedEnd = (ended: string, asked: string): Refusal =>
+  ended === asked ? undefined : redirectRefusedByHost(ended, asked);

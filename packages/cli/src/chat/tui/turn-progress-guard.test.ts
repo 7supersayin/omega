@@ -404,6 +404,29 @@ describe("one check for a change (interactive chat)", () => {
   });
 });
 
+describe("what the task says about tests", () => {
+  const instructionFor = (task: string): string => {
+    const guard = createImplementationProgressGuard(task);
+    guard.observe({ name: "file_write", ok: true });
+    guard.observe({ name: "terminal_exec", ok: true, detail: "pnpm test" });
+    return guard.completionContinuation("The parser is fixed.")!.modelInstruction;
+  };
+
+  it.each([
+    "Fix the parser bug in src/parser.js without changing the tests",
+    "Fix the parser bug in src/parser.js and add a regression test; do not modify existing tests",
+    "Fix the parser bug in src/parser.js",
+  ])("comes before the audit's own wish for tests, and no test the task asks for is forbidden: %s", (task) => {
+    const instruction = instructionFor(task);
+    expect(instruction).toContain(task);
+    expect(instruction).toContain("Leave every test it tells you not to change as it is");
+    expect(instruction).toContain("A new test it asks for is still required.");
+    expect(instruction).toContain("production/test edits the original task allows");
+    expect(instruction).toContain("Every row needs a focused regression");
+    expect(instruction).not.toMatch(/do not (?:add|modify) (?:any )?tests/iu);
+  });
+});
+
 describe("red→green evidence (interactive chat)", () => {
   const chat = (task: string = RED_GREEN_TASK) => createImplementationProgressGuard(task, { completionAudit: "proportional" });
 

@@ -25,11 +25,12 @@ import {
   BRIDGE_ENTRY_KIND, BRIDGE_MAX_VARIABLES, BRIDGE_PASSED_VARIABLES, allowBridgeStarts, bridgeDataRoot, bridgeDeployDeclaredEnv, bridgeEnvPassthrough, bridgeHostConfiguration, bridgeLoadError, stopAllBridgeProcesses, bridgeVariableProblem,
   BRIDGE_PROXY_VARIABLES, bridgeProxyUserinfoSecrets, BRIDGE_ENV_PASSTHROUGH_VARIABLE, projectChildEnvironment, startBridge, type BridgeEntryValue, type BridgeProcess, type BridgeSource, type BridgeStart
 } from "@omega/studio-adapter-bridge";
-import { modelProviders } from "../project/model-providers.js";
+import { modelProviders } from "../project/model-providers.js"; import { followProjectKeyFile } from "../keys/vertex-key-file.js";
 import { modelObjectHint } from "../project/entry-model-hint.js";
 import { STUDIO_ENTRY_KINDS, recognisedEntryKind, studioEntryKind, type StudioEntryKind } from "../project/entry-kinds.js";
 import { isAgentAddress, readConfinedManifestEnv, StudioEnvironment } from "../project/env.js";
 import { jsonEntryModule } from "../project/init-capabilities.js";
+import { javaScriptAgentsLine } from "../project/javascript-agents.js";
 import { isJavaScriptBridge, isNodeDiscoveryBridge, isOwnNodeRuntime, isPythonDiscoveryBridge, pythonBridgeRuntimeVariableProblem } from "../project/foreign-sources.js";
 import { StudioSecretValues, StudioStreamRedactor } from "../http/redaction.js";
 import type { StudioEntryDeclarationSource, StudioProjectSource } from "../project/manifest.js";
@@ -120,6 +121,11 @@ export interface ProtectedProjectLoader {
 type Companion =
   | { readonly ok: true; readonly module: ModuleNamespace }
   | { readonly ok: false; readonly error: (entryId: string) => StudioEntryLoadError };
+
+/** The JavaScript agents of a project load at the same time as its Python ones, and hold those up for no longer than this, counted from the start. */
+const BESIDE_MS = 15_000;
+/** For the JavaScript part of such a project: when its time is over, and the Python part, whose agents keep an id that both have. */
+interface Beside { readonly until: number; readonly python: Promise<void> }
 
 interface FactoryGuard {
   module: ModuleNamespace;
@@ -279,7 +285,7 @@ function loaderOver(capability: BootstrapCapability, boot: BootEnvironment): Pro
       catch (error: unknown) { envErrors.set(declaration.id, entryLoadError(error, { id: declaration.id, module: declaration.module, root: source.root })); }
     }
     // The variables as they stand before any project code can write to them, and before this session's keys are sent again.
-    followSessionModelKeys(manifestEnv);
+    followSessionModelKeys(manifestEnv); followProjectKeyFile(environment.appliedValues(), String(lifecycle.view().generationId) !== "1");
     // The values the PROJECT supplied (manifest env, entry env, langgraph.json env and its env file), captured before any bridge
     // runs: a value the loader later copies from this process's environment for a bridge (requiredEnv/optionalEnv) is staged
     // too, but it is the server's, and under an operator limit it reaches a child only through the operator's list.
@@ -457,12 +463,16 @@ function loaderOver(capability: BootstrapCapability, boot: BootEnvironment): Pro
      * name only: @omega/studio-adapter-bridge process.ts), waits for it to answer, and reads describe. Each described entry
      * becomes an entry; one the process could not load keeps its own load error, as a module entry does. A process that
      * does not start, exits or breaks the protocol is ONE load error, listed under the bridge's id. Nothing is imported
-     * into this worker: the agent's code runs in that process only. An id another entry already has refuses the bridge.
+     * into this worker: the agent's code runs in that process only. An id another entry already has refuses the bridge; of a project with
+     * Python and JavaScript agents (`beside`: this is the JavaScript part) it leaves out that agent, and the others open.
      */
-    async function loadBridge(bridge: BridgeSource, used: ReadonlySet<string>): Promise<readonly StudioProjectEntry[]> {
-      const failedBridge = (loadError: StudioEntryLoadError): StudioProjectEntry => ({
-        id: used.has(bridge.id) ? `${bridge.id}-process` : bridge.id, kind: BRIDGE_ENTRY_KIND, label: bridge.id,
-        source: { module: bridge.module, export: null }, loadError
+    async function loadBridge(bridge: BridgeSource, used: ReadonlySet<string>, beside?: Beside): Promise<readonly StudioProjectEntry[]> {
+      const failedBridge = (said: StudioEntryLoadError): StudioProjectEntry => ({
+        id: used.has(bridge.id) ? `${bridge.id}-process` : bridge.id, kind: BRIDGE_ENTRY_KIND, label: bridge.id, source: { module: bridge.module, export: null },
+        loadError: beside === undefined || Date.now() < beside.until ? said : {
+          code: "module_failed", message: `The JavaScript agents did not finish loading in ${String(BESIDE_MS / 1000)} seconds.`,
+          hint: "One of their files waits for something while it loads. Let it do that in a function instead."
+        }
       });
       const kind: StudioEntryKind | undefined = studioEntryKind(BRIDGE_ENTRY_KIND);
       if (kind === undefined) return [failedBridge({ code: "unsupported_kind", message: `${bridge.module}: this omega dev does not start agent processes.`, hint: null })];
@@ -653,6 +663,7 @@ function loaderOver(capability: BootstrapCapability, boot: BootEnvironment): Pro
           source: withSecrets(command, variables), root: source.root, dataRoot: bridgeDataRoot(source.root, BOOT_DATA_ROOT_ENVIRONMENT), environment: handed, relayEnvironment: BOOT_LAUNCH_ENVIRONMENT,
           hostConfiguration: HOST_CONFIGURATION,
           ...(debug === undefined ? {} : { debug }),
+          ...(beside === undefined ? {} : { timeoutMs: Math.max(1, beside.until - Date.now()) }),
           output: (text, pipe = "stdout") => write(output[pipe].push(text)),
           outputClosed: () => { write(output.stdout.flush()); write(output.stderr.flush()); }
         }).then((result) => {
@@ -832,8 +843,9 @@ function loaderOver(capability: BootstrapCapability, boot: BootEnvironment): Pro
         const name = entry.requiredEnv[0];
         return name === undefined || error.hint === null ? error : { ...error, hint: `${error.hint.replace(/\.$/u, "")}: ${stepFor(name)}` };
       };
+      if (beside !== undefined) await after(beside.python);
       const clash: BridgeEntryValue | undefined = started.values.find((value: BridgeEntryValue): boolean => used.has(value.entry.id));
-      if (clash !== undefined) {
+      if (clash !== undefined && beside === undefined) {
         started.process.stop();
         return [failedBridge({
           code: "invalid_entry", message: `${bridge.module}: its process describes entry "${clash.entry.id}", which omega.studio.json already declares.`,
@@ -841,6 +853,10 @@ function loaderOver(capability: BootstrapCapability, boot: BootEnvironment): Pro
         })];
       }
       return started.values.map((value: BridgeEntryValue): StudioProjectEntry => {
+        if (used.has(value.entry.id)) return {
+          id: `${value.entry.id.slice(0, 59)}-node`, kind: BRIDGE_ENTRY_KIND, label: value.entry.label, source: { module: bridge.module, export: value.entry.id },
+          loadError: { code: "invalid_entry", message: `${value.entry.id} is in this project twice, in Python and in JavaScript. The Python one keeps the id.`, hint: "Rename the file or the export of one of them and save." }
+        };
         const shown = {
           id: value.entry.id, kind: BRIDGE_ENTRY_KIND, label: value.entry.label,
           source: { module: bridge.module, export: value.entry.id },
@@ -879,10 +895,24 @@ function loaderOver(capability: BootstrapCapability, boot: BootEnvironment): Pro
     // Agents in a process of their own (omega-bridge/1), after every declared entry: the async describe step that a
     // kind's synchronous load cannot take (loadBridge, above).
     const taken: Set<string> = new Set<string>(entries.map((entry: StudioProjectEntry): string => entry.id));
-    for (const bridge of source.bridges ?? []) {
-      const described: readonly StudioProjectEntry[] = await loadBridge(bridge, taken);
+    const add = (described: readonly StudioProjectEntry[]): void => {
       lifecycle.assertLive(ticket, LOAD_STATES);
       for (const entry of described) { taken.add(entry.id); entries.push(entry); }
+    };
+    const bridges: readonly BridgeSource[] = source.bridges ?? [];
+    // Python agents come first, with the JavaScript ones that package.json names beside them (discoverBridges): both load at the same time, and
+    // the list keeps the order.
+    const javascript: BridgeSource | undefined = bridges.slice(1).find(isNodeDiscoveryBridge);
+    const first: Promise<void> = (async (): Promise<void> => {
+      for (const bridge of bridges) if (bridge !== javascript) add(await loadBridge(bridge, taken));
+    })();
+    const second = javascript === undefined ? undefined : loadBridge(javascript, taken, { until: Date.now() + BESIDE_MS, python: first.catch(() => undefined) });
+    second?.catch(() => undefined); // It is awaited below; what stops the Python part comes first.
+    await first;
+    if (second !== undefined) add(await second);
+    else if (bridges.some(isPythonDiscoveryBridge) && String(lifecycle.view().generationId) === "1") {
+      const line = javaScriptAgentsLine(source.root);
+      if (line !== undefined) process.stderr.write(line);
     }
     const project: StudioProject = {
       name: source.name, root: source.root, source: source.source, entries, secretValues: environment.secretValues(),

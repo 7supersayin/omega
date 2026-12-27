@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { mayClose } from "./chat/omega-dir.js";
 
 export const DEFAULT_GATEWAY_URL = "https://gateway.futureagi.com";
 export const GATEWAY_AUTH_FILENAME = "auth.json";
@@ -106,7 +107,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * Persist Future AGI Gateway credentials atomically to `~/.omega/auth.json` with strict `0600`
- * permissions (and `0700` parent directory). Never prints or logs the token.
+ * permissions (and a `0700` parent directory when that is Omega's own). Never prints or logs the token.
  */
 export function saveGatewayAuth(
   auth: Omit<StoredGatewayAuth, "version" | "savedAt" | "gatewayUrl"> & {
@@ -117,9 +118,9 @@ export function saveGatewayAuth(
 ): string {
   const filePath = resolveGatewayAuthPath(env);
   const dir = path.dirname(filePath);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const made = mkdirSync(dir, { recursive: true, mode: 0o700 });
   try {
-    chmodSync(dir, 0o700);
+    if (mayClose(dir, made)) chmodSync(dir, 0o700);
   } catch {
     // Best-effort on non-POSIX filesystems.
   }

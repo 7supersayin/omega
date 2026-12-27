@@ -2,12 +2,14 @@
  * A command that has room in the window stands on its question whole, and the yes with it. Only what has no room is behind
  * "Show the rest first", and then no yes stands there.
  */
+
 import { cleanup, render } from "ink-testing-library";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { keyAlone, noAnswerBefore, promptTakesEnter } from "../prompt-ready.test-helper.js";
 import { defaultTuiTheme } from "../theme.js";
 import type { TuiApprovalDecision, TuiApprovalRequest } from "../types.js";
 import { ApprovalOverlay } from "./ApprovalOverlay.js";
+import { cardText } from "./card-rows.test-helper.js";
 
 beforeEach(noAnswerBefore);
 afterEach(cleanup);
@@ -43,8 +45,9 @@ async function cardOf(
     />,
   );
   await wait(50);
-  const frame = (): string => view.lastFrame() ?? "";
-  return { answers, frame, press: (keys: string) => view.stdin.write(keys) };
+  const drawn = (): string => view.lastFrame() ?? "";
+  const frame = (): string => cardText(view.lastFrame(), columns);
+  return { answers, drawn, frame, press: (keys: string) => view.stdin.write(keys) };
 }
 
 const HAS_YES = /^ *(?:❯ )?Yes *$/mu;
@@ -64,7 +67,7 @@ describe("a command that has room stands there whole, with its yes", () => {
     for (const line of linesOf(count)) expect(card.frame()).toContain(line);
     expect(card.frame()).toMatch(HAS_YES);
     expect(card.frame()).not.toMatch(/Show the (?:rest|whole)/u);
-    expect(height(card.frame())).toBeLessThanOrEqual(rows - 2);
+    expect(height(card.drawn())).toBeLessThanOrEqual(rows - 2);
   });
 
   it("one line more than there is room for has no yes, and says how many are left", async () => {
@@ -73,7 +76,7 @@ describe("a command that has room stands there whole, with its yes", () => {
     expect(card.frame()).not.toMatch(HAS_YES);
     const shown = linesOf(count).filter((line) => card.frame().includes(line)).length;
     expect(card.frame()).toContain(`Show the rest first, ${count - shown} more lines`);
-    expect(height(card.frame())).toBeLessThanOrEqual(22);
+    expect(height(card.drawn())).toBeLessThanOrEqual(22);
   });
 
   it("a line longer than the window counts by the rows that it takes", async () => {
@@ -119,12 +122,12 @@ describe("a command that has room stands there whole, with its yes", () => {
     const seven = await cardOf(lines(7), 80, 24);
     expect(seven.frame()).toMatch(HAS_YES);
     for (let at = 1; at <= 7; at += 1) expect(seven.frame()).toContain(`end0${at}`);
-    expect(height(seven.frame())).toBeLessThanOrEqual(22);
+    expect(height(seven.drawn())).toBeLessThanOrEqual(22);
     cleanup();
     const eight = await cardOf(lines(8), 80, 24);
     expect(eight.frame()).not.toMatch(HAS_YES);
     expect(eight.frame()).toContain("Show the rest first, ");
-    expect(height(eight.frame())).toBeLessThanOrEqual(22);
+    expect(height(eight.drawn())).toBeLessThanOrEqual(22);
   });
 
   it("signs that nobody sees are still shown before a yes, however short the command is", async () => {
@@ -145,7 +148,7 @@ describe("a command that has room stands there whole, with its yes", () => {
       // What the card says to the key has two rows, in the place of the empty ones.
       expect(card.frame()).toMatch(/Enter|once/u);
       for (const line of lines) expect(card.frame()).toContain(line);
-      expect(height(card.frame())).toBeLessThanOrEqual(22);
+      expect(height(card.drawn())).toBeLessThanOrEqual(22);
       await keyAlone();
       await wait(1_100);
       card.press("\r");

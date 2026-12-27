@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { render } from "ink-testing-library";
+import { MessageLine } from "./MessageLine.js";
 import { StreamingAssistant } from "./StreamingAssistant.js";
 import { defaultTuiTheme } from "../theme.js";
 import type { TuiTool } from "../types.js";
@@ -81,11 +82,12 @@ describe("StreamingAssistant (Ink)", () => {
     unmount();
   });
 
-  it("shows the first partial line immediately before its newline arrives", () => {
+  it("shows the first row at once by whole words, before it is full", () => {
     const { lastFrame, unmount } = render(
       <StreamingAssistant theme={defaultTuiTheme} streamingText="Starting the analysis" tools={[]} />
     );
-    expect(lastFrame() ?? "").toContain("Starting the analysis");
+    expect(lastFrame() ?? "").toContain("Starting the");
+    expect(lastFrame() ?? "").not.toContain("analysis"); // the word can still grow
     unmount();
   });
 
@@ -231,22 +233,23 @@ describe("StreamingAssistant JSON hold + fence hold (no dumps, no flicker)", () 
     const frame = lastFrame() ?? "";
     expect(frame).toContain("Here is the fix:");
     expect(frame).not.toContain("```");
-    expect(frame).toMatch(/Here is the fix:\n\nconst x = 1\n/u); // as in the finished answer
+    expect(frame).toMatch(/Here is the fix:\n\n *▄+\n +const x = 1 *\n *▀+$/u); // as in the finished answer, and no row for a line that has not begun
     unmount();
   });
 
-  it("holds an open table instead of painting flickering pipe-paragraphs", () => {
-    const { lastFrame, unmount } = render(
-      <StreamingAssistant
-        theme={defaultTuiTheme}
-        streamingText={"Results:\n| Name | Role |\n|------|------|\n| Ada  | eng  |\n"}
-        tools={[]}
-      />
-    );
-    const frame = lastFrame() ?? "";
-    expect(frame).toContain("Results:");
-    expect(frame).not.toContain("Ada");
-    unmount();
+  it("shows an open table by its whole rows, and never a row of bars", () => {
+    const text = "Results:\n| Name | Role |\n|------|------|\n| Ada  | eng  |\n| Bob  | ops  |\n";
+    const frames = Array.from({ length: text.length }, (_, k) => {
+      const { lastFrame, unmount } = render(<StreamingAssistant theme={defaultTuiTheme} streamingText={text.slice(0, k + 1)} tools={[]} activityLine />);
+      const frame = lastFrame() ?? "";
+      unmount();
+      return frame;
+    });
+    for (const frame of frames) expect(frame).not.toMatch(/[|]|--/u);
+    expect(frames[text.indexOf("| Ada") - 1]).toContain("Name   Role");
+    expect(frames[text.indexOf("| Bob") - 1]).toContain("Ada    eng");
+    expect(frames[text.indexOf("| Bob") + 5]).not.toContain("Bob");
+    expect(frames.at(-1)).toContain("Bob    ops");
   });
 });
 
@@ -269,7 +272,7 @@ describe("StreamingAssistant live row budget (F16)", () => {
     expect(height(frame)).toBeLessThanOrEqual(12);
     expect(frame).toContain("const v29 = 29 * 2;"); // the arriving line stays in view
     expect(frame).not.toContain("const v0 = 0 * 2;");
-    expect(frame).toMatch(/^\d+ earlier lines · the whole answer stands here at the end/mu);
+    expect(frame).toMatch(/^ *\d+ earlier lines · the whole answer stands here at the end/mu);
     unmount();
   });
 
@@ -284,7 +287,7 @@ describe("StreamingAssistant live row budget (F16)", () => {
       <StreamingAssistant theme={defaultTuiTheme} streamingText={text} tools={[]} columns={COLUMNS} maxRows={12} fullscreen />
     );
     const frame = fullscreen.lastFrame() ?? "";
-    expect(frame).toMatch(/^\d+ earlier lines · the whole answer stands here at the end/mu);
+    expect(frame).toMatch(/^ *\d+ earlier lines · the whole answer stands here at the end/mu);
     fullscreen.unmount();
   });
 
@@ -328,14 +331,16 @@ describe("StreamingAssistant live row budget (F16)", () => {
     unmount();
   });
 
-  it("a first line still streaming without a newline shows its tail", () => {
+  it("a first line still streaming without a newline shows its last full rows", () => {
     const text = `${Array.from({ length: 300 }, (_, i) => `w${i}`).join(" ")} TAIL_NEEDLE`;
     const { lastFrame, unmount } = render(
       <StreamingAssistant theme={defaultTuiTheme} streamingText={text} tools={[]} columns={COLUMNS} maxRows={8} />
     );
     const frame = lastFrame() ?? "";
     expect(height(frame)).toBeLessThanOrEqual(8);
-    expect(frame).toContain("TAIL_NEEDLE");
+    expect(frame).toMatch(/earlier lines/u);
+    expect(frame).toContain("w250");
+    expect(frame).not.toContain("TAIL_NEEDLE"); // its row is not full yet
     unmount();
   });
 
@@ -389,20 +394,94 @@ describe("StreamingAssistant beside the live activity line", () => {
     const { lastFrame, unmount } = render(
       <StreamingAssistant theme={defaultTuiTheme} streamingText="" thinking={{ text: "**Planning the migration**", streaming: true }} tools={[]} />
     );
-    expect(lastFrame() ?? "").toMatch(/thinking…\n\*\*Planning the migration\*\*/u);
+    expect(lastFrame() ?? "").toMatch(/thinking…\n *\*\*Planning the migration\*\*/u);
     unmount();
   });
 });
 
-import { openBlockRows } from "./StreamingAssistant.js";
+describe("the answer while it is written", () => {
+  const ANSWER = [
+    "The checkout is slow because the cart asks the price service once **for every single item in it, one after the other**, and waits for `getPrice(item.id)` each time. See [the guide](https://example.com/guide/with/a/long/name) for the other way.",
+    "",
+    "## What I would do",
+    "",
+    "1. Ask for all prices in one request, which the service of the shop can do since the last version of it, as the notes about it say.",
+    "2. Keep the tax table in memory.",
+    "",
+    "> Prices are without tax. The tax of the country is added at the end, never for each item, and it is rounded only once.",
+    "",
+    "| Where | Time |",
+    "|---|---|",
+    "| cart.js | 1,840 ms |",
+    "",
+    "```js",
+    "const prices = await getPrices(items.map((item) => item.id), { currency: \"EUR\", rounding: \"half-even\", retries: 3 });",
+    "",
+    "export { prices };",
+    "```",
+    "",
+    "Shall I make it?",
+  ].join("\n");
+  // eslint-disable-next-line no-control-regex
+  const plainRows = (frame: string | undefined): string[] => (frame ?? "").replace(/\u001b\]8;;[^\u0007]*\u0007/gu, "").split("\n").map((row) => row.trimEnd());
+  const shown = (text: string, columns: number): readonly string[] => {
+    const { lastFrame, unmount } = render(<StreamingAssistant theme={defaultTuiTheme} streamingText={text} tools={[]} columns={columns} activityLine />);
+    const rows = plainRows(lastFrame());
+    unmount();
+    while (rows.at(-1) === "") rows.pop();
+    return rows;
+  };
 
-describe("code while it is written", () => {
-  it("shows its lines without the row of marks and language, one empty row behind the text", () => {
-    expect(openBlockRows("Run this:", "```bash\nnpm test\n")).toEqual(["", "npm test", ""]);
-    expect(openBlockRows("Run this:\n", "```bash\nnpm test")).toEqual(["", "npm test"]);
-    expect(openBlockRows("", "~~~\nnpm test")).toEqual(["npm test"]);
-    expect(openBlockRows("Run this:", "```bash")).toEqual([""]);
-    expect(openBlockRows("Run this:", "")).toEqual([]);
-    expect(openBlockRows("", "| a table |\n| of two rows |")).toEqual(["| a table |", "| of two rows |"]);
+  it.each([60, 90])("a row that stands there never changes and never goes away, at %i columns", (columns) => {
+    const whole = shown(`${ANSWER}\n`, columns);
+    let most = 0;
+    for (let end = 1; end <= ANSWER.length; end += 1) {
+      const rows = shown(ANSWER.slice(0, end), columns);
+      // The first row of all grows by whole words, and the head of a table waits for its first row of numbers.
+      rows.forEach((row, k) => {
+        if (k === rows.length - 1 && /^ *▀+$/u.test(row)) return; // a block of code that is not finished ends here
+        if (rows.length <= 2 || /^ *Where +Time$/u.test(row)) expect(whole[k]?.replace(/ +/gu, " ")).toContain(row.trim().replace(/ +/gu, " "));
+        else expect({ end, k, row }).toEqual({ end, k, row: whole[k] });
+      });
+      expect(rows.length).toBeGreaterThanOrEqual(most);
+      most = rows.length;
+    }
+  }, 120_000);
+
+  it("a block of code takes no row back when it ends, and none for a line that has not begun", () => {
+    const code = "Run this:\n\n```bash\nnpm test\n\nnpm start\n";
+    const heightOf = (text: string): number => {
+      const { lastFrame, unmount } = render(<StreamingAssistant theme={defaultTuiTheme} streamingText={text} tools={[]} columns={90} activityLine />);
+      const height = (lastFrame() ?? "").split("\n").length;
+      unmount();
+      return height;
+    };
+    let most = 0;
+    for (let end = 1; end <= code.length + 4; end += 1) {
+      const height = heightOf(`${code}\`\`\`\n`.slice(0, end));
+      expect(height).toBeGreaterThanOrEqual(most);
+      most = height;
+    }
+    expect(heightOf(`${code}\`\`\`\n`)).toBe(heightOf(code));
+  });
+
+  it("is at the end what the finished answer is, also above", () => {
+    const finished = render(<MessageLine theme={defaultTuiTheme} message={{ id: "a", role: "assistant", text: ANSWER }} columns={90} fullscreen />);
+    const rows = plainRows(finished.lastFrame());
+    finished.unmount();
+    expect(shown(`${ANSWER}\n`, 90)).toEqual(rows);
+  });
+
+  it("brings a paragraph row by row, long before it ends", () => {
+    const half = ANSWER.slice(0, 160);
+    const rows = shown(half, 60);
+    expect(rows.length).toBeGreaterThan(2);
+    expect(rows.join(" ")).toContain("for every single item");
+    expect(rows.join(" ")).not.toContain("*");
+  });
+
+  it("waits with a formula of its own rows until it is whole", () => {
+    expect(shown("In short:\n\n$$\na^2 +\n", 60).join("")).not.toMatch(/\$|\^/u);
+    expect(shown("In short:\n\n$$\na^2 + b\n$$\n", 60).join("")).toContain("a² + b");
   });
 });

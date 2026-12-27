@@ -1,4 +1,4 @@
-import { localServerNote } from "../connect/vendor-argument.js";
+import { localServerNote } from "../connect/local-servers.js";
 import { chatProviderBackendChoices } from "./provider-catalog-data.js";
 
 /**
@@ -15,8 +15,8 @@ export function chatHelpText(): string {
     "omega chat [--backend <backend>] [--model <model>] [--session <id> | --continue[=title]]",
     "           [--image <path>]... [--attach <path>]...",
     "           [--workspace <dir>] [--project <id>] [--memory-store <path>] [--session-store <path>] [--plugin-dir <dir>]",
-    "           [--no-learning | --learning on|off] [--json] [--tui | --no-tui | --classic] [--fullscreen]",
-    "omega chat [options] \"<prompt>\"   run one turn and exit; with --json, print its JSON record",
+    "           [--no-learning | --learning on|off] [--json] [--tui | --no-tui | --classic] [--fullscreen | --no-fullscreen]",
+    "omega chat [options] \"<prompt>\"   open the chat with it; -p, --json or a script: one turn, then exit",
     "omega chat send --session <id> [--json] \"<prompt>\"   submit to a running local TUI and get an ack",
     "",
     "An agent chat in the terminal with file, shell and search tools.",
@@ -47,7 +47,7 @@ export function chatHelpText(): string {
     ...helpOption("--image <path>", "Attach a local PNG, JPEG, GIF or WebP image; repeat for multiple images."),
     ...helpOption("--attach <path>", "Attach a local text or document file; repeat to preserve command-line order. Text files are included directly."),
     ...helpOption("--session <id>", "Session id; reuse one to resume its transcript and memory (default: new)."),
-    ...helpOption("--continue[=title]", "Last-active session, or a title match; at a terminal, else a \"<prompt>\"."),
+    ...helpOption("-p, --prompt <text>", "One turn, then exit. For the answer alone on stdout, use omega run."), ...helpOption("--continue[=title]", "Last-active session, or a title match; at a terminal, else a \"<prompt>\"."),
     ...helpOption("--workspace <dir>", "Sandbox root for the file, shell and search tools (default: cwd)."),
     ...helpOption("--worktree <name>", "Start in the git worktree <repo>/.omega/worktrees/<name> (made on first use)."),
     ...helpOption("--from <ref>", "With --worktree, start from a local or remote git ref; missing remote branches are fetched."),
@@ -105,7 +105,7 @@ export function chatHelpText(): string {
     ...helpOption("--tui", "Force the full-screen chat UI (default at a terminal); sends a prompt there."),
     ...helpOption("--no-auto-compact", "Disable automatic transcript summaries for this chat; /compact still works."),
     ...helpOption("--no-tui, --classic", "Use the plain line-mode chat instead of the TUI."),
-    ...helpOption("--fullscreen", "Run the TUI in the terminal's alternate screen (contained app layout)."),
+    ...helpOption("--fullscreen, --no-fullscreen", "Message box at the bottom (default), or the terminal scrolls."),
     ...helpOption("--no-sleep-inhibitor", "Let the machine sleep during a long turn. Default: an interactive terminal keeps it awake (OMEGA_NO_SLEEP_INHIBITOR=1 does the same)."),
     ...helpOption("--solo", "Use an isolated brain directory, <workspace>/.omega/brain-solo, and never touch the shared machine one."),
     ...helpOption("--society-auto, --no-society-auto", "Turn on or off parallel-member routing, where an engagement gate decides when a turn fans out. Default: off (OMEGA_SOCIETY_AUTO=1|0)."),
@@ -138,7 +138,7 @@ export function chatHelpText(): string {
 export const CHAT_HELP_MAX_LINE = 100;
 
 /** The approved help line budget, shared by unit and PTY help checks. It grew from 85 when every accepted flag got its line (121: `--user`). */
-export const CHAT_HELP_MAX_LINES = 164; // 164: the chat asks once before it uses a key that is only in the environment (+1). 163: the model-choice text names a provider that is signed in or has a saved key (+1). 162: `--session-messaging` (+1) and `--plugin-dir <dir>` (+2). 159: SSH remote-host setup (+2). 157: `--allow-metered-failover` (+2). 155: `--timeout <dur>` and `--initiator <id>` (+3). 152: `--from <ref>` and `--shared` (two lines each) and `--branch <name>` on top of 147. 147: `--retry-window <seconds>` (+3) together with `omega chat send`, `--image` and `--attach` (+5) on main's 139 lines. 145: `omega chat send`, the `--image`/`--attach` usage line and the `--image`, `--attach` options (+4) on top of `--atif-path`, `--effort`, `--context-window` and `--max-output-tokens`. 137: `--worktree <name>` (+1). 124: `--orchestration-scripts, --no-orchestration-scripts` (+1) and `--verify-gate on|off` (+1) on top of 122 (`--user` + `--no-memory-blocks`)
+export const CHAT_HELP_MAX_LINES = 165; // 165: `-p, --prompt <text>` (+1). 164: the chat asks once before it uses a key that is only in the environment (+1). 163: the model-choice text names a provider that is signed in or has a saved key (+1). 162: `--session-messaging` (+1) and `--plugin-dir <dir>` (+2). 159: SSH remote-host setup (+2). 157: `--allow-metered-failover` (+2). 155: `--timeout <dur>` and `--initiator <id>` (+3). 152: `--from <ref>` and `--shared` (two lines each) and `--branch <name>` on top of 147. 147: `--retry-window <seconds>` (+3) together with `omega chat send`, `--image` and `--attach` (+5) on main's 139 lines. 145: `omega chat send`, the `--image`/`--attach` usage line and the `--image`, `--attach` options (+4) on top of `--atif-path`, `--effort`, `--context-window` and `--max-output-tokens`. 137: `--worktree <name>` (+1). 124: `--orchestration-scripts, --no-orchestration-scripts` (+1) and `--verify-gate on|off` (+1) on top of 122 (`--user` + `--no-memory-blocks`)
 
 /** Option text starts in this column; a longer flag keeps its text on the same line, two spaces after it. */
 const CHAT_HELP_OPTION_INDENT = " ".repeat(23);

@@ -16,6 +16,7 @@ import { splitStreamForRender } from "../stream-format.js";
 import { reasoningStatusPhrase } from "../reasoning-status.js";
 import { isConversationalTurn, societyFanOutPlan } from "../../../society/engagement-gate.js";
 import { SLASH_ARG_COMMANDS, slashArgChoices } from "../slash-args.js";
+import { TOKENS } from "../theme-tokens.js";
 
 describe("story: slash honesty — /yolo /sandbox /ask never fake a capability", () => {
   it("/yolo and /sandbox stay backend receipts (no TUI overlay that could weaken)", () => {
@@ -63,8 +64,8 @@ describe("story: /keys tells the truth about approvals", () => {
 });
 
 describe("story: the ways to connect are a plan, a key, a service or the gateway — no e-mail code or password is faked", () => {
-  it("offers a plan first, then a key, a service with its own address and the gateway", () => {
-    expect(connectMethods().map((m) => m.method)).toEqual(["oauth", "apikey", "own-address", "gateway"]);
+  it("offers three plans first, then a key, the gateway, a way without a key, and everything else behind the last row", () => {
+    expect(connectMethods().map((m) => m.method)).toEqual(["oauth-openai", "oauth-anthropic", "oauth-github-copilot", "apikey", "gateway", "free", "oauth"]);
     expect([...connectMethods(), ...PLAN_METHODS].some((m) => /email|password|otp|magic/i.test(`${m.label} ${m.hint ?? ""}`))).toBe(false);
   });
 });
@@ -110,18 +111,15 @@ describe("story: society floor stays conversational; fan-out is for real work", 
   });
 });
 
-describe("story: color/theme — default is NEUTRAL; forge keeps the copper; no green/teal anywhere", () => {
-  it("pins the fortress palettes so teal/ops-green cannot drift back into the default", () => {
-    // THE DEFAULT MOVED (2f7fd399). The console was rewritten to a greyscale ramp with a single
-    // blue accent, which left the TUI as the only surface still carrying a hue — while the default
-    // theme's own comment claimed it was "aligned with /app + /console". The copper was not
-    // deleted: it is `/theme forge`, pinned below, so this story still owns it.
+describe("story: color/theme — the default is Night; forge keeps the copper", () => {
+  it("pins the palettes: blue for what can be chosen, green for what went well", () => {
+    // The default is Night. The copper is `/theme forge`, pinned below, so this story still owns it.
     // X02: the brand is the terminal's own foreground in every palette (a fixed #ececec was
     // invisible on a light terminal); the hues live in the accents.
     expect(defaultTuiTheme.brand).toBe(TERMINAL_DEFAULT_FOREGROUND);
-    expect(defaultTuiTheme.accent.toLowerCase()).toBe("#4d9dff");
-    expect(defaultTuiTheme.success.toLowerCase()).toBe(defaultTuiTheme.accent.toLowerCase());
-    expect(defaultTuiTheme.panel?.toLowerCase()).toBe("#171717");
+    expect(defaultTuiTheme.accent).toBe(TOKENS.blue.dark);
+    expect(defaultTuiTheme.success).toBe(TOKENS.green.dark);
+    expect(defaultTuiTheme.panel).toBe(TOKENS.surface.dark);
     // The copper palette under its own name: copper glow, ember mark, forge canvas.
     expect(forgeTuiTheme.glow.toLowerCase()).toBe("#d4a06a");
     expect(forgeTuiTheme.highlight.toLowerCase()).toBe("#c4844a");

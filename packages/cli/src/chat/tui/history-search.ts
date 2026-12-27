@@ -1,9 +1,8 @@
 /**
- * I7 — reverse history search (Ctrl-R), readline-style. Pure state + action helpers; the Composer
- * owns the tiny bit of React state and renders the `(reverse-i-search)` row. Matching is a simple
- * case-insensitive substring scan from the NEWEST entry backward; pressing Ctrl-R again steps to
- * the next-older match. Enter loads the match into the composer (it does NOT submit — the user can
- * still edit); Esc / Ctrl-G / Ctrl-C cancel back to the untouched draft.
+ * I7 — the search in the earlier messages (Ctrl-R). Pure state + action helpers; the Composer owns the tiny bit of React
+ * state, and `components/HistoryMenu.tsx` draws the list above the message box. As in every list, typing searches at once and
+ * Down goes on; the newest message stands first, and Ctrl-R again goes to the next older one too. Enter puts the message into
+ * the box (it is NOT sent — the person can still change it); Esc / Ctrl-G / Ctrl-C leave the draft as it was.
  */
 
 export interface HistorySearchState {
@@ -13,24 +12,31 @@ export interface HistorySearchState {
   readonly skip: number;
 }
 
-/** The newest-first `skip`-th history entry containing `query` (case-insensitive), if any. */
-export function historySearchMatch(history: readonly string[], state: HistorySearchState): string | undefined {
-  const index = historySearchIndex(history, state);
-  return index === undefined ? undefined : history[index];
+/** An entry with a paste in it: two of them can read the same and hold other pastes. */
+const HOLDS_PASTE = /\[(?:pasted |\d[\d,]* pasted )/iu;
+
+/**
+ * The places in `history` of the messages that hold every typed word, newest first. A message that was sent again stands there
+ * once, as its newest.
+ */
+export function historySearchPlaces(history: readonly string[], query: string): readonly number[] {
+  const words = query.toLowerCase().split(/\s+/u).filter(Boolean);
+  const seen = new Set<string>();
+  const places: number[] = [];
+  for (let at = history.length - 1; at >= 0; at -= 1) {
+    const entry = history[at]!;
+    const low = entry.toLowerCase();
+    if (!words.every((word) => low.includes(word)) || seen.has(entry)) continue;
+    if (!HOLDS_PASTE.test(entry)) seen.add(entry);
+    places.push(at);
+  }
+  return places;
 }
 
-/** The position of {@link historySearchMatch} in `history`: two entries can read the same and hold other pastes. */
-function historySearchIndex(history: readonly string[], state: HistorySearchState): number | undefined {
-  const needle = state.query.toLowerCase();
-  let remaining = state.skip;
-  for (let i = history.length - 1; i >= 0; i -= 1) {
-    const entry = history[i]!;
-    if (needle.length === 0 || entry.toLowerCase().includes(needle)) {
-      if (remaining === 0) return i;
-      remaining -= 1;
-    }
-  }
-  return undefined;
+/** The newest-first `skip`-th history entry that holds the words of `query`, if any. */
+export function historySearchMatch(history: readonly string[], state: HistorySearchState): string | undefined {
+  const index = historySearchPlaces(history, state.query)[state.skip];
+  return index === undefined ? undefined : history[index];
 }
 
 export type HistorySearchAction =
@@ -55,13 +61,13 @@ interface SearchKey {
 }
 
 /**
- * Folds one keypress over an ACTIVE search. Semantics (readline `reverse-search-history`):
- *  - printable chars extend the query (match restarts at the newest entry)
- *  - Ctrl-R steps to the next-older match (clamped: stepping past the last match keeps it)
- *  - Backspace shrinks the query
- *  - Enter accepts the current match (or the raw query when nothing matches, so typed text isn't lost)
+ * Folds one keypress over an ACTIVE search:
+ *  - printable chars extend the query (the mark goes back to the newest entry)
+ *  - Down and Ctrl-R go to the next older one, Up to the next newer one; they stop at the ends
+ *  - Backspace shrinks the query, Ctrl-U clears it
+ *  - Enter accepts the marked one (or the raw query when nothing matches, so typed text isn't lost)
  *  - Esc / Ctrl-G / Ctrl-C cancels
- *  - arrows / Tab accept the current match and hand the key back to normal editing
+ *  - Left / Right / Tab accept the marked one too, for the hands that know them from a shell
  */
 export function historySearchAction(
   state: HistorySearchState,
@@ -72,13 +78,19 @@ export function historySearchAction(
   if (key.escape || (key.ctrl && (input === "g" || input === "c"))) {
     return { kind: "cancel" };
   }
-  if (key.ctrl && input === "r") {
+  if (key.downArrow || (key.ctrl && input === "r")) {
     const next = { query: state.query, skip: state.skip + 1 };
     // Clamp: only advance when an older match actually exists.
     return historySearchMatch(history, next) !== undefined ? { kind: "update", state: next } : { kind: "none" };
   }
-  if (key.return || key.tab || key.upArrow || key.downArrow || key.leftArrow || key.rightArrow) {
-    const index = historySearchIndex(history, state);
+  if (key.upArrow) {
+    return state.skip === 0 ? { kind: "none" } : { kind: "update", state: { query: state.query, skip: state.skip - 1 } };
+  }
+  if (key.ctrl && input === "u") {
+    return { kind: "update", state: { query: "", skip: 0 } };
+  }
+  if (key.return || key.tab || key.leftArrow || key.rightArrow) {
+    const index = historySearchPlaces(history, state.query)[state.skip];
     return index === undefined ? { kind: "accept", value: state.query } : { kind: "accept", value: history[index]!, index };
   }
   if (key.backspace || key.delete) {
@@ -89,11 +101,4 @@ export function historySearchAction(
     return { kind: "update", state: { query: state.query + input, skip: 0 } };
   }
   return { kind: "none" };
-}
-
-/** The muted status row rendered while searching, e.g. `(reverse-i-search)`fix`: fix the tests`. */
-export function historySearchHint(history: readonly string[], state: HistorySearchState): string {
-  const match = historySearchMatch(history, state);
-  const shown = match === undefined ? "no match" : match.replace(/\n/g, "⏎");
-  return `(reverse-i-search)\`${state.query}\`: ${shown}`;
 }

@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  classifyMcpFailure,
-  mcpFailureCatalogHintFor,
-  mcpPlaceholderEnvKeys
-} from "./mcp-failure-hints.js";
+import { classifyMcpFailure, mcpFailureCatalogHintFor, mcpPlaceholderEnvKeys, mcpOwnEnvKeys } from "./mcp-failure-hints.js";
 
 const stdio = (name: string, extra: Partial<Parameters<typeof classifyMcpFailure>[0]> = {}) => ({
   name,
@@ -90,6 +86,19 @@ describe("classifyMcpFailure — the note IS the fix", () => {
     );
   });
 
+  it("needs-oauth: Slack's own server lets no new program in, and that is not the person's fault", () => {
+    const at = (url: string) => classifyMcpFailure({ name: "chat", url, placeholderEnvKeys: [] }, "MCP HTTP request failed with status 401", {}).headline;
+    expect(at("https://mcp.slack.com/mcp")).toContain("lets in only programs that Slack knows, and Omega is not one of them yet. That is no mistake of yours.");
+    expect(at("https://mcp.linear.app/mcp")).toContain("omega mcp login chat");
+  });
+
+  it("spawn-missing: says what brings the program that a server's page starts it with", () => {
+    const hint = classifyMcpFailure({ name: "time", command: "uvx", placeholderEnvKeys: [] }, "spawn uvx ENOENT", {});
+    expect(hint.headline).toContain("it comes with uv (https://docs.astral.sh/uv): install that, then /mcp reconnect time");
+    const odd = classifyMcpFailure({ name: "x", command: "constructor", placeholderEnvKeys: [] }, "spawn constructor ENOENT", {});
+    expect(odd.headline).toContain("· install it, then");
+  });
+
   it("spawn-missing beats needs-key: the binary must exist before any key matters", () => {
     const hint = classifyMcpFailure(
       { name: "gh", command: "gh-mcp", placeholderEnvKeys: ["GITHUB_TOKEN"] },
@@ -118,8 +127,31 @@ describe("classifyMcpFailure — the note IS the fix", () => {
     );
     expect(hint.kind).toBe("needs-key");
     expect(hint.headline).toContain("rejected its credential");
-    expect(hint.headline).toContain("/mcp key NOTION_TOKEN");
+    // The shell's value goes before a saved one, so /mcp key could not put it right.
+    expect(hint.headline).toContain("NOTION_TOKEN may be wrong or expired · it comes from your shell");
+    expect(hint.headline).not.toContain("/mcp key");
     expect(hint.note).not.toContain("tok-value");
+  });
+
+  it("rejected credential: a key in the server's own settings goes before all others and is changed there", () => {
+    const env = { NOTION_TOKEN: "made-up", SHOP: "${SHOP}", EMPTY: "" };
+    expect(mcpOwnEnvKeys(env)).toEqual(["NOTION_TOKEN"]);
+    const own = { name: "notion", command: "npx", placeholderEnvKeys: [], ownEnvKeys: mcpOwnEnvKeys(env) };
+    for (const surface of ["interactive", "line"] as const) {
+      const refused = classifyMcpFailure(own, "MCP HTTP 401: Unauthorized", { NOTION_TOKEN: "another" }, mcpFailureCatalogHintFor("notion"), undefined, surface);
+      expect(refused.headline).toContain("NOTION_TOKEN may be wrong or expired · it stands in this server's own settings.");
+      expect(refused.headline).toContain("omega mcp remove notion");
+      expect(refused.headline).not.toMatch(/\/mcp key|from your shell/);
+    }
+    const stopped = classifyMcpFailure(own, "MCP stdio server exited with code 1 signal null", {}, mcpFailureCatalogHintFor("notion"));
+    expect(stopped.headline).not.toContain("needs its key");
+  });
+
+  it("rejected credential: a key that was saved here is updated with /mcp key", () => {
+    const hint = classifyMcpFailure(stdio("notion", { placeholderEnvKeys: ["NOTION_TOKEN"] }), "MCP HTTP 401: Unauthorized", {}, undefined, new Set(["NOTION_TOKEN"]));
+    expect(hint.kind).toBe("needs-key");
+    expect(hint.headline).toContain("/mcp key NOTION_TOKEN");
+    expect(hint.headline).not.toContain("your shell");
   });
 
   it("rejected credential without a known var falls back to reconnect guidance", () => {

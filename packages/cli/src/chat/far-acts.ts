@@ -47,10 +47,10 @@ const PUT_OR_DELETE = /(?:^| )(?:-X|--method)[= ]?(?:DELETE|PUT)(?: |$)/iu;
 const SQL = /(?:^|[\s;"'`(])(?:drop|truncate)\s/iu;
 /** Rows are changed or deleted in a database whose host has a full name or an address. */
 const SQL_ELSEWHERE =
-  /^(?=[\s\S]*(?:(?:^|[\s"';&])(?:-h ?|--host[= ]|host=|PGHOST=|MYSQL_HOST=)|:\/\/(?:[^\s"'/]*@)?(?![^\s"'/]*@))["']?(?!localhost|127\.|0\.0\.0\.0|host\.docker\.)[\w-]+(?:\.[\w-]+)+)(?=[\s\S]*(?:^|[\s;"'`(])(?:delete\s+from|update\s+\S+\s+set)\s)/iu;
+  /^(?=[\s\S]*(?:(?:^|[\s"';&])(?:-h ?|--host[= ]|host=|PGHOST=|MYSQL_HOST=)|:\/\/(?:[^\s"'/]*@)?(?![^\s"'/]*@))["']?(?!(?:localhost|127\.[\d.]+|0\.0\.0\.0|host\.docker\.internal)(?![\w.-]))[\w-]+(?:\.[\w-]+)+)(?=[\s\S]*(?:^|[\s;"'`(])(?:delete\s+from|update\s+\S+\s+set)\s)/iu;
 /** Another Docker than the one of this computer: its option stands before the command, its variable anywhere in the line. */
 const DOCKER_ELSEWHERE =
-  /^(?:-\S+ (?:[^-\s]\S* )?)*?(?:(?:--context[= ]|-c )["']?(?!default\b|desktop-|colima|orbstack|rancher-)[\w-]|(?:-H ?|--host[= ])["']?(?:ssh|tcp|https?):\/\/(?!localhost|127\.))(?!.*\bcompose (?:ps|logs|config|images|ls|top|events|port|version)\b)|(?:^|[\s;&])DOCKER_(?:HOST=["']?(?:ssh|tcp|https?):\/\/(?!localhost|127\.)|CONTEXT=["']?(?!default\b|desktop-|colima|orbstack|rancher-)[\w-])/u;
+  /^(?:-\S+ (?:[^-\s]\S* )?)*?(?:(?:--context[= ]|-c )["']?(?!default\b|desktop-|colima|orbstack|rancher-)[\w-]|(?:-H ?|--host[= ])["']?(?:ssh|tcp|https?):\/\/(?!(?:localhost|127\.[\d.]+)(?![\w.-])))(?!.*\bcompose (?:ps|logs|config|images|ls|top|events|port|version)\b)|(?:^|[\s;&])DOCKER_(?:HOST=["']?(?:ssh|tcp|https?):\/\/(?!(?:localhost|127\.[\d.]+)(?![\w.-]))|CONTEXT=["']?(?!default\b|desktop-|colima|orbstack|rancher-)[\w-])/u;
 /** `store:folder` of rclone. One letter in front of a slash is a drive of Windows. */
 const STORE = /^["']?(?![a-z]:[\\/])[\w.+@:,=-]*[\w)]:(?!\/\/)/iu;
 const BUCKET = /^["']?(?:s3|gs|az|b2|oss|cos|r2):\/\//iu;
@@ -67,7 +67,7 @@ const ANSIBLE_MODULE = new RegExp(
   "u",
 );
 const ALL_ROWS_ELSEWHERE =
-  /^(?=[\s\S]*(?:(?:^|[\s"';&])(?:-h ?|--host[= ]|host=|PGHOST=|MYSQL_HOST=)|:\/\/(?:[^\s"'/]*@)?(?![^\s"'/]*@))["']?(?!localhost|127\.|0\.0\.0\.0|host\.docker\.)[\w-])(?=[\s\S]*(?:^|[\s;"'`(])delete\s+from\s+[\w."]+\s*(?:[;'"]|$))/iu;
+  /^(?=[\s\S]*(?:(?:^|[\s"';&])(?:-h ?|--host[= ]|host=|PGHOST=|MYSQL_HOST=)|:\/\/(?:[^\s"'/]*@)?(?![^\s"'/]*@))["']?(?!(?:localhost|127\.[\d.]+|0\.0\.0\.0|host\.docker\.internal)(?![\w.-]))[\w-])(?=[\s\S]*(?:^|[\s;"'`(])delete\s+from\s+[\w."]+\s*(?:[;'"]|$))/iu;
 const TO_SOMEBODY = /@|(?:^| )(?:-t|-s|--subject|--to)(?:[= ]|$)/u;
 const DOCKER_READS =
   "ps|images|logs|inspect|info|version|stats|top|port|diff|events|search|history|context";

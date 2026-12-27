@@ -222,6 +222,8 @@ export interface ChatStartupActionableFailure {
   readonly summary: string;
   /** Concrete next steps, each `label` + `text`. Every one is runnable in this product. */
   readonly fixes: readonly { readonly label: string; readonly text: string }[];
+  /** Nothing is wrong but that no service is connected: what a chat says that can ask for one itself, above the ways to connect. */
+  readonly toConnect?: { readonly what: string; readonly next: string };
 }
 
 export type ChatStartupRuntimeResolution =
@@ -350,7 +352,7 @@ export function buildChatStartupActionableFailure(input: {
   const emptyVariable = / is not configured; set ([A-Za-z_]\w*)\.$/u.exec(detail)?.[1];
   if (emptyVariable !== undefined) return { summary: detail.slice(0, -1), fixes: [{ label: "next", text: `set ${emptyVariable} in this shell, then start omega chat again` }] };
   const nameless = MISSING_MODEL_DETAIL.test(detail) ? /^provider (\S+)/u.exec(detail)?.[1] : undefined; // it was asked and named none
-  if (/^provider \S+ is not in use: /u.test(detail)) return { summary: detail, fixes: [...(nameless !== undefined ? [{ label: "next", text: `omega chat --backend ${nameless} --model <name>   (a model that ${nameless} has)` }] : []), ...(/\/trust\b/u.test(detail) ? [{ label: "next", text: withProjectProfile(CONFIRM_PROVIDER_FIX, profile) }] : []), { label: detail.includes("/trust") || nameless !== undefined ? "list" : "next", text: "omega providers list" }] };
+  const [, why, question, command] = /^(provider \S+ is not in use: .+?)\. Only if (.+?): "(omega providers add [^"]+)"\.?$/u.exec(detail) ?? []; if (command !== undefined) return { summary: why!, fixes: [{ label: "next", text: "omega providers list" }, { label: "or", text: `only if ${question}:` }, { label: "", text: withProjectProfile(command, profile) }] }; if (/^provider \S+ is not in use: /u.test(detail)) return { summary: detail, fixes: [...(nameless !== undefined ? [{ label: "next", text: `omega chat --backend ${nameless} --model <name>   (a model that ${nameless} has)` }] : []), ...(/\/trust\b/u.test(detail) ? [{ label: "next", text: withProjectProfile(CONFIRM_PROVIDER_FIX, profile) }] : []), { label: detail.includes("/trust") || nameless !== undefined ? "list" : "next", text: "omega providers list" }] };
   // `--model auto` under a list of allowed providers that leaves none of those set up: the detail has the list and both ways out.
   const noneAllowed = /^(--model auto did not start: .+?)\. Nothing was sent\. To go on, (.+)$/u.exec(detail);
   if (noneAllowed !== null) return { summary: noneAllowed[1]!, fixes: [{ label: "next", text: noneAllowed[2]! }] };
@@ -371,7 +373,9 @@ export function buildChatStartupActionableFailure(input: {
       fixes: named !== undefined ? [{ label: "next", text: `start again with --backend ${named.backend} --model ${wordToCopy(named.model, "MODEL")}` }] : [
         { label: "next", text: `start again with --model <vendor>:${wordToCopy(model, "MODEL")}   (for example --model openai:gpt-6-luna)` },
         { label: "or", text: `--backend <vendor> --model ${wordToCopy(model, "MODEL")}` }
-      ]
+      ],
+      toConnect: named !== undefined ? { what: `${makerOf(named.backend)} is not connected yet, and ${named.model} runs there.`, next: "Connect it here, or later with /login." }
+        : { what: `Omega does not know which service has the model ${model}.`, next: `Connect one here, or later with /login.\n   Or start with its name in front of the model: --model openai:${wordToCopy(model, "MODEL")}` },
     };
   }
   if (isUnknownModelResolutionMessage(detail)) {
@@ -434,7 +438,10 @@ export function buildChatStartupActionableFailure(input: {
     summary: problem.length > 0
       ? `${input.backend} could not start — ${problem}`
       : `${input.backend} could not start — no usable credential was resolved`,
-    fixes
+    fixes,
+    ...(entry?.credential === "omega-connect" && /^(?:no_credential: )?No \S+ credential found\./u.test(detail)
+      ? { toConnect: { what: `${makerOf(entry.backend)} is not connected yet.`, next: `Connect it here, or later with /login.${entry.apiKeyEnv === undefined ? "" : ` Omega also takes a key from ${entry.apiKeyEnv}.`}` } }
+      : {})
   };
 }
 
@@ -883,3 +890,6 @@ import { SEND_IT_YOURSELF } from "../connect/saved-key-address.js";
 import { goneProvider, goneProviderOfModel, type GoneProvider } from "../gone-provider.js";
 import { wordToCopy } from "../copy-line.js";
 import { KEYLESS_FALLBACK_SCRIPT_NOTICE, withoutModel } from "./backend-resolution.js"; import type { UnlistedService } from "./unlisted-service.js"; import { ciEnvironment } from "./directory-trust-line-card.js"; // appended so no line above moves
+
+/** `OpenAI`: the name of a service without the note in brackets. */
+const makerOf = (backend: string): string => (chatProviderCatalogEntryForBackend(backend)?.label ?? backend).replace(/ \(.*\)$/u, "");

@@ -130,14 +130,14 @@ export function gatewayStoreRootInside(workspaceRoot: string, env: NodeJS.Proces
   return outside ? undefined : root;
 }
 
-/** Creates one sender's directory and every directory from `<home>/gateway` down as 0700, tightening any that is looser. */
+/** Creates one sender's directory and every directory from `<home>/gateway` down as 0700, tightening any looser one that is Omega's (mayClose). */
 export function ensureGatewaySenderDir(dir: string, home: string): void {
   const root = path.join(home, "gateway");
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const made = mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (process.platform === "win32") return;
   let current = dir;
   for (;;) {
-    chmodSync(current, 0o700);
+    if (current !== root || mayClose(root, made)) chmodSync(current, 0o700);
     if (current === root || path.dirname(current) === current) break;
     current = path.dirname(current);
   }
@@ -161,3 +161,6 @@ export function chatReplyForFailedTurn(reply: string): { readonly chat: string; 
   const hasDetails = lines.some((line) => line.startsWith("details: ") && line.slice("details: ".length).trim().length > 0);
   return { chat: hasDetails ? `${headline} ${TERMINAL_NOTE}` : headline, log: reply };
 }
+
+// Imports are hoisted; this one sits last so the lines above keep the numbers the docs cite.
+import { mayClose } from "../chat/omega-dir.js";

@@ -1,3 +1,4 @@
+import type { OutputEnds } from "./tui/whole-output.js";
 import path from "node:path";
 import { keptWithTyped } from "./kept-files.js";
 import {
@@ -17,13 +18,16 @@ import type { QuickShellNoResult } from "./tui/quick-shell-cancel.js";
 import type { TypedFolder } from "./typed-folder.js";
 import { shellTerminationLabel } from "./tui/tool-result-summary.js";
 import { createChatActivityIndicator } from "./activity-indicator.js"; import { allSaid, readGitWork, type GitWorkOnCard } from "./git-work-card.js";
-import { writeOut } from "./utils.js"; import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
+import { writeOut } from "./utils.js"; import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js"; import { withoutPasted } from "./hidden-keys.js";
 import { attachmentKind, attachmentOnDisk } from "./image-input.js"; import { MENTIONED_FILE_READ_BYTES, mentionedFile, type MentionedFile } from "./mentioned-files.js";
+import { maskEchoedValue } from "../environment-variable-name.js";
 import {
   buildK1Display, createK1Identity, k1OriginalRedactions,
   type K1ByteDomain, type K1FieldInput, type K1Part, type K1Requirement, type K1Section
 } from "./decision-surface-envelope.js";
 import { sandboxScopeFromSandbox } from "./approval-gate.js";
+import { givenText } from "./start-and-end.js";
+import { pastedPictureIsGone } from "./pasted-picture.js";
 import { openFolder } from "./looking-commands.js";
 import { kindsOfLine, nameOfFolder, whyAlwaysAsked, whyAsked } from "./yes-kinds.js";
 import { UNFINISHED_LINE_FACTOR, unfinishedLine, unfinishedLineRefusal, yesToUnfinishedLine } from "./unfinished-line.js";
@@ -55,6 +59,9 @@ export interface EditorSelectionMention {
   readonly error?: string;
 }
 
+/** For a line of the person on the full screen: it says that it runs, and Esc ends it, so no clock has to. The longest that a timer takes. */
+export const UNTIL_IT_ENDS_MS = 2_147_483_647;
+
 export interface QuickShellInput {
   readonly command: string;
   readonly sandbox: LocalSandbox;
@@ -81,7 +88,15 @@ export interface QuickShellInput {
   /** Where the line runs: `cd src` alone moves it for the next ones. Without it every line runs in the open folder. */
   readonly folder?: TypedFolder;
   /** Called with what the line printed once it has run to its end. The sentence it returns is said under it. */
-  readonly onPrinted?: (line: string, printed: string) => string | undefined;
+  readonly onPrinted?: (line: string, printed: string, ends?: OutputEnds, cwd?: string) => string | undefined;
+  /** The ends of an output that is too long to be written whole; undefined for a short one. */
+  readonly endsOf?: (printed: { readonly stdout: string; readonly stderr: string }, line: string, cwd: string) => Promise<OutputEnds | undefined>;
+  /** Called when the process is about to run: what had to be asked is answered. */
+  readonly onStart?: () => void;
+  /** Called with what it prints, as it comes. */
+  readonly onText?: (text: string) => void;
+  /** The limit for this line, where the person can stop it. Without it the sandbox ends the line after its 30 seconds. A shorter one of a policy holds. */
+  readonly timeoutMs?: number;
 }
 
 export async function resolveFileMentions(
@@ -91,6 +106,8 @@ export async function resolveFileMentions(
     readonly editorSelection?: EditorSelectionMention;
     /** The caller sends {@link ResolveFileMentionsResult.files} along. Without it they are read like any other file. */
     readonly files?: true;
+    /** In the chat a long file goes with its start and its end, and a picture with a wrong ending goes too. A script gets what it always got. */
+    readonly forPerson?: true;
   } = {}
 ): Promise<ResolveFileMentionsResult> {
   const mentions = [...prompt.matchAll(MENTION)]
@@ -151,15 +168,32 @@ export async function resolveFileMentions(
       continue;
     }
     const { path: relPath, range } = parseLineRange(rel);
+    const gone = options.forPerson === true ? pastedPictureIsGone(relPath) : undefined;
+    if (gone !== undefined) {
+      notices.push(`  \u21b3 ${gone}`);
+      continue;
+    }
     if (options.files === true && attachmentKind(relPath) !== undefined) {
       try {
-        files.push(mentionedFile(relPath, await sandbox.readFileBytes(attachmentOnDisk(relPath), MENTIONED_FILE_READ_BYTES), files));
+        files.push(mentionedFile(relPath, await sandbox.readFileBytes(attachmentOnDisk(relPath), MENTIONED_FILE_READ_BYTES), files, options.forPerson));
       } catch (error) {
         notices.push(`  \u21b3 could not include ${relPath}: ${errorDetail(error)}`);
       }
       continue;
     }
+    const kept = filesKeptFrom(sandbox.root), named = path.resolve(sandbox.root, relPath);
+    const closedBy = kept?.closedTo === undefined ? (kept?.keeps(named) === true ? "company" : undefined) : kept.closedTo(named);
+    if (closedBy !== undefined) {
+      notices.push(`  \u21b3 could not include ${relPath}: ${closedBy === "company" ? "your company's settings do" : "your permission profile does"} not let Omega read it`);
+      continue;
+    }
     try {
+      if (options.forPerson === true && range === undefined) {
+        const { text, cut } = await givenText(sandbox, relPath);
+        blocks.push(`<file path="${relPath}"${cut === undefined ? "" : ` shown="${cut.shown}"`}>\n${text}\n</file>`);
+        notices.push(`  \u21b3 ${cut === undefined ? `included ${relPath} (${text.length} B)` : `${relPath} ${cut.said}`}`);
+        continue;
+      }
       const raw = await sandbox.readFile(relPath);
       const lines = raw.split("\n");
       if (range !== undefined) {
@@ -350,9 +384,7 @@ export async function handleQuickShell(input: QuickShellInput): Promise<void> {
     return;
   }
   if (cmd === "help") {
-    if (!json) {
-      writeQuickShellHelp(input.io);
-    }
+    writeQuickShellHelp(input.io, json);
     return;
   }
   // F32 — the line runs the way the model's `terminal_exec` runs it: a plain word list is split with
@@ -366,6 +398,12 @@ export async function handleQuickShell(input: QuickShellInput): Promise<void> {
   } catch (error) {
     input.onNoResult?.("refused");
     writeQuickShellBlocked(input.io, cmd, error instanceof Error ? error.message : String(error), json);
+    return;
+  }
+  const forbidden = await refusedByCompany("shell", { command: cmd, cwd: input.folder?.now ?? "." }, input.sandbox.root); // whoever types it
+  if (forbidden !== undefined) {
+    input.onNoResult?.("refused");
+    writeQuickShellBlocked(input.io, cmd, forbidden, json);
     return;
   }
   const program = spawn.argv[0];
@@ -462,36 +500,44 @@ export async function handleQuickShell(input: QuickShellInput): Promise<void> {
   const activity = createChatActivityIndicator({
     io: input.io,
     enabled: !json && input.isTty === true,
-    label: `running ${cmd}`,
+    label: `running ${withoutPasted(cmd, "••••••")}`,
     hint: "sandboxed"
   });
   activity.start();
   const keptBefore = keptWithTyped(line, input.io.env);
   try {
+    input.onStart?.();
+    const { onText } = input, startedAt = Date.now();
     const result = await input.sandbox.run({
       command: program,
       args,
       cwd,
+      ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
+      ...(onText === undefined ? {} : { onStdoutChunk: (chunk: string) => onText(chunk), onStderrChunk: (chunk: string) => onText(chunk) }),
       ...(input.signal !== undefined ? { signal: input.signal } : {})
     });
     activity.stop(); const keptFiles = keptWithTyped(line, input.io.env) ?? keptBefore;
     if (json) {
+      writeBesideReceipt(input.io, outputBesideReceipt(cmd, result));
       writeOut(input.io, `${JSON.stringify({ bash: cmd, exitCode: result.exitCode, timedOut: result.timedOut, ...(result.signal !== undefined ? { signal: result.signal } : {}), ...(result.cancelled === true ? { cancelled: true } : {}) })}\n`);
       return;
     }
-    writeOut(input.io, `\n  \u250c\u2500 !${cwd === "." ? "" : ` ${cwd}`} $ ${cmd}\n`);
-    const out = sanitizeExternalTerminalText(result.stdout ?? "").replace(/\n$/, "");
-    const err = sanitizeExternalTerminalText(result.stderr ?? "").replace(/\n$/, "");
+    const ends = await input.endsOf?.({ stdout: result.stdout ?? "", stderr: result.stderr ?? "" }, line, cwd);
+    writeOut(input.io, `\n  \u250c\u2500 !${cwd === "." ? "" : ` ${cwd}`} $ ${withoutPasted(cmd, "••••••")}\n`);
+    const shown = (text: string | undefined): string => withoutPasted(sanitizeExternalTerminalText(text ?? "").replace(/\n$/, ""), "••••••");
+    const out = ends === undefined ? shown(result.stdout) : withoutPasted([...ends.top, ends.gap, ...ends.end].join("\n"), "••••••");
+    const err = ends === undefined ? shown(result.stderr) : "";
     if (out.length > 0) {
       writeOut(input.io, `  \u2502 ${out.split("\n").join("\n  \u2502 ")}\n`);
     }
     if (err.length > 0) {
       writeOut(input.io, `  \u2502 ${err.split("\n").join("\n  \u2502 ")}\n`);
     }
-    const ended = shellTerminationLabel(result);
+    const ended = result.timedOut === true ? `Omega ended it after ${Math.round((Date.now() - startedAt) / 1_000)} s` : shellTerminationLabel(result);
     const termination = ended === undefined ? "" : ` (${ended})`;
     writeOut(input.io, `  \u2502 \u21b3 exit ${result.exitCode}${termination}\n  \u2514\u2500\n`);
-    const goesAlong = input.onPrinted?.(line, [out, err, `exit ${result.exitCode}${termination}`].filter((part) => part !== "").join("\n"));
+    const goesAlong = input.onPrinted?.(line, [out, err, `exit ${result.exitCode}${termination}`].filter((part) => part !== "").join("\n"), ends, cwd);
+    if (ends !== undefined) await new Promise((resolve) => setImmediate(resolve)); // the keys come first, then the chat draws it
     if (goesAlong !== undefined) writeOut(input.io, `  ${goesAlong}\n`);
     const nextRuns = spawn.shell ? folder?.afterCd(cmd) : undefined;
     if (nextRuns !== undefined) writeOut(input.io, `  ${nextRuns}\n`);
@@ -500,22 +546,54 @@ export async function handleQuickShell(input: QuickShellInput): Promise<void> {
     activity.stop();
     if (!json && keptBefore !== undefined) writeOut(input.io, `\n  ${keptBefore}\n`);
     const detail = error instanceof Error ? error.message : String(error);
+    // Stopped while the sandbox got ready or looked at the files afterwards. Whether the command had begun is not known here.
+    // "Stop it" on the row of a command ends the run by a signal of its own.
+    const isStopped = input.signal?.aborted === true || (error instanceof Error && error.name === "AbortError");
+    if (isStopped && !detail.startsWith("Sandbox ")) {
+      writeOut(input.io, json ? `${JSON.stringify({ bash: cmd, cancelled: true })}\n` : `\n  \u250c\u2500 !${cwd === "." ? "" : ` ${cwd}`} $ ${cmd}\n  \u2502 \u21b3 stopped\n  \u2514\u2500\n`);
+      return;
+    }
     // The sandbox's own refusals begin with its name; anything else is a run that broke off.
     input.onNoResult?.(detail.startsWith("Sandbox ") ? "refused" : "command failed");
     writeQuickShellBlocked(input.io, cmd, detail, json);
   }
 }
 
+/** The most characters of each stream shown beside a JSON receipt: the end, where a failure gives its reason. */
+const RECEIPT_OUTPUT_CHARS = 4_000;
+
+/** What the command printed, as the person's own lines beside its JSON receipt; "" when it printed nothing. */
+function outputBesideReceipt(cmd: string, result: { readonly stdout?: string; readonly stderr?: string }): string {
+  const lines = [result.stdout, result.stderr].flatMap((stream) => {
+    const text = maskEchoedValue((stream ?? "").replace(/\n$/, ""));
+    if (text.length === 0) return [];
+    const shown = text.length > RECEIPT_OUTPUT_CHARS
+      ? `... (the last ${RECEIPT_OUTPUT_CHARS} of ${text.length} characters)\n${text.slice(-RECEIPT_OUTPUT_CHARS)}`
+      : text;
+    return shown.split("\n").map((line) => `  \u2502 ${line}\n`);
+  });
+  return lines.length === 0 ? "" : `  ! $ ${maskEchoedValue(cmd)}\n${lines.join("")}`;
+}
+
+/**
+ * Text for a person in a JSON session. It goes to stderr, so stdout keeps one record a line for the script that reads
+ * it. In the full-screen chat, where both would be the terminal, it is part of the command's output on screen.
+ */
+function writeBesideReceipt(io: ChatCommandIo, text: string): void {
+  if (io.personTyped === true) writeOut(io, text);
+  else if (text.length > 0) (io.stderr ?? process.stderr).write(text);
+}
+
 function writeQuickShellBlocked(io: ChatCommandIo, cmd: string, detail: string, json: boolean): void {
   if (json) {
     writeOut(io, `${JSON.stringify({ bash: cmd, blocked: detail.slice(0, 200) })}\n`);
   } else {
-    writeOut(io, `\n  \u26a0 ${noCommandRunsHere(detail, io.env)?.join("\n    ") ?? detail}\n`);
+    writeOut(io, `\n  \u26a0 ${noCommandRunsHere(detail, io.env)?.join("\n    ") ?? refusedOwnGitLine(detail) ?? detail}\n`);
   }
 }
 
-function writeQuickShellHelp(io: ChatCommandIo): void {
-  writeOut(
+function writeQuickShellHelp(io: ChatCommandIo, json = false): void {
+  (json ? writeBesideReceipt : writeOut)(
     io,
     "\n  !<command> runs a shell command line in the sandbox. Pipes, &&, ||, ;, redirects, globs and $VARS work.\n" +
       "  e.g.  !ls -la  .  !git status  .  !npm test 2>&1 | tail\n  What it printed goes to the model with your next message; a line that names a file with keys stays with you.\n  To look at something without that, use another terminal, or /new before the next message.\n" +
@@ -675,4 +753,4 @@ export function shellCommandTypedInChatNotice(text: string): string | undefined 
   const chatForm = `${CHAT_FORM_OF_SHELL_COMMAND[command]}${mcpVerb === undefined ? "" : ` ${mcpVerb}${mcpVerb === "list" ? "" : " …"}`}`;
   return `that is a command for your shell — here, type ${chatForm}`;
 }
-import { noCommandRunsHere } from "./sandbox-policy.js";
+import { refusedOwnGitLine } from "./own-folder-refusal.js"; import { noCommandRunsHere } from "./sandbox-policy.js"; import { filesKeptFrom } from "./managed-settings.js"; import { refusedByCompany } from "./tool-rules-in-force.js";

@@ -154,6 +154,19 @@ function* textsIn(value: unknown): Generator<string> {
     for (const one of Object.values(value)) yield* textsIn(one);
 }
 
+/** What Omega remembers can have come from anywhere. A search that found nothing brings no text at all, and most chats begin with one. */
+function foundNothing(result: unknown): boolean {
+  if (typeof result !== "object" || result === null) return false;
+  const [found, memories] = [ownField(result, "found"), ownField(result, "memories")];
+  return (
+    ownField(result, "ok") === true &&
+    found === 0 &&
+    Array.isArray(memories) &&
+    memories.length === 0 &&
+    Object.keys(result).every((key) => key === "ok" || key === "found" || key === "memories")
+  );
+}
+
 /** Whether what `call` brought was written in the open folder `root`. */
 export function isOfTheFolder(
   { name, arguments: given }: Pick<ToolCall, "name" | "arguments">,
@@ -161,6 +174,7 @@ export function isOfTheFolder(
   result?: unknown,
 ): boolean {
   if (regExpTest(SAYS_WHAT_IT_DID, name)) return true;
+  if (name === "recall") return foundNothing(result);
   const line = regExpTest(RUNS, name) ? lineOf(given) : undefined;
   if (line === undefined && !regExpTest(READS, name) && !regExpTest(CHANGES, name)) return false;
   if (line !== undefined && !isOwnLine(fromTheFolder(line, root))) return false;

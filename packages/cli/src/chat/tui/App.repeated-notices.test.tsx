@@ -67,7 +67,7 @@ describe("every message that cannot run gets its own reply", () => {
       args: ["--backend", "vertex"],
       workspaceRoot: root,
     });
-    const send = await sendEach(controller, ["same", "same", "other"], "Not sent —");
+    const send = await sendEach(controller, ["same", "same", "other"], "Not sent   ");
     await vi.waitFor(() => expect(controller!.hasStartupFailure?.()).toBe(true), {
       timeout: 20_000,
     });

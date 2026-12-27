@@ -6,7 +6,7 @@ import { formatWorkspaceLaunchRefusal, launchFlagValue, workspaceLaunchFlagProbl
 import { CHAT_USER_FLAGS, chatUserIdLaunchRefusal, formatChatRefusal, type ChatRefusal } from "../chat/chat-user-id.js";
 import { CHAT_INITIATOR_FLAGS, chatInitiatorLaunchRefusal } from "../chat/run-initiator.js";
 import { CHAT_TUI_HARNESS_VALUE_FLAGS, chatHarnessFlagsAllowed, chatLaunchFlagRedirect, chatLaunchFlagTakesValue } from "./launch-flag-redirects.js";
-import { EMPTY_PROMPT, hasEmptyChatPromptArgument, noMessage, splitAtPromptText } from "./launch-args.js";
+import { chatPromptArgument, EMPTY_PROMPT, hasEmptyChatPromptArgument, noMessage, splitAtPromptText } from "./launch-args.js";
 import { loadWithProductionReact } from "../chat/tui/react-production-load.js";
 
 export function shouldRouteToChatTui(
@@ -33,6 +33,12 @@ export function shouldRouteToChatTui(
     io.provider === undefined &&
     stdinIsTty
   );
+}
+
+/** Whether this start opens a screen: not for one message (`-p`, or a prompt), but for a prompt that `--tui` sends in the chat. */
+export function chatScreenOpens(args: readonly string[], io: ChatCommandIo, stdinIsTty?: boolean): boolean {
+  if (!shouldRouteToChatTui(args, io, stdinIsTty) || splitAtPromptText(args).flags.includes("-p")) return false;
+  return hasFlag(args, "--tui") || chatPromptArgument(args) === undefined;
 }
 
 /**
@@ -78,7 +84,7 @@ const ORCHESTRATION_TOGGLE_FLAGS: readonly string[] = ["--orchestration-scripts"
 
 /** Boolean flags the chat launch accepts; `chat/help-text.test.ts` checks each is in `omega chat --help`. */
 export const CHAT_TUI_BOOL_FLAGS: readonly string[] = [
-  "--tui", "--classic", "--no-tui", "--json", "--events", "--demo", "--fullscreen", "--continue", "--shared",
+  "--tui", "--classic", "--no-tui", "--json", "--events", "--demo", "--fullscreen", "--no-fullscreen", "--continue", "--shared",
   "--onboarding", "--getstarted", "--no-onboarding", "--local", "--in-process",
   "--no-auto-compact", "--no-learning", "--no-memory-blocks", "--no-learned-skills", "--rsi", "--forge-tools", "--forge-tools-in-process", "--no-forge-tools", "--forge-governed", "--no-forge-governed",
   ...ORCHESTRATION_TOGGLE_FLAGS,

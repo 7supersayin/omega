@@ -361,8 +361,8 @@ describe("the question before /undo", () => {
     );
     const second = plan()!;
     expect(second).toEqual({
-      question: "2 files of your last message: 1 changed, 1 deleted. Take back?",
-      notes: ["what cp did stays"],
+      question: "Take back 2 files of your last message: 1 changed, 1 deleted?",
+      notes: ["c.txt, b.txt", "what cp did stays"],
       asks: true,
       takes: true,
       anyway: undefined,
@@ -371,11 +371,11 @@ describe("the question before /undo", () => {
     expect(undo(false, second)).toContain("nothing was taken back. Send /undo again");
     expect(existsSync(at("c.txt"))).toBe(false);
     const now = plan()!;
-    expect(now).toMatchObject({ question: "c.txt of your last message: deleted. Take back?", anyway: "also b.txt (a copy is kept)" });
+    expect(now).toMatchObject({ question: "Bring back c.txt, which your last message deleted?", anyway: "also b.txt (a copy is kept)" });
     expect(undo(true, now)).toContain("undid 2 file changes");
     expect(read("b.txt").toString()).toBe("b\n");
     expect(plan()).toMatchObject({
-      question: '2 files of your earlier message "turn 1: change the files": 1 changed, 1 new. Take back?',
+      question: 'Take back 2 files of your earlier message "turn 1: change the files": 1 changed, 1 new?',
       asks: true,
     });
     undo(false, plan());
@@ -385,9 +385,79 @@ describe("the question before /undo", () => {
     expect(read("a.txt").toString()).toBe("one\n");
   }, 90_000);
 
+  it("names a newer message whose command it passes over, once, and is marked on no then", async () => {
+    const { plan, undo, read, at } = await chat(
+      { "letter.txt": "dear\n" },
+      [
+        [write("first.txt", "1\n")],
+        [write("second.txt", "2\n")],
+        [["shell", { command: "mv letter.txt roof.txt" }]],
+        [],
+      ],
+      FULL_ACCESS,
+    );
+    const asked = plan()!;
+    expect(asked).toMatchObject({ asks: true, takes: true, passesOver: true });
+    expect(asked.question).toBe('Remove second.txt, which your earlier message "turn 2: change the files" made?');
+    expect(asked.notes).toEqual(['your message "turn 3: change the files": what mv did stays']);
+    // A no tells nothing off.
+    expect(plan()).toEqual(asked);
+    expect(undo(false, asked)).toContain("undid 1 file change");
+    expect([existsSync(at("second.txt")), read("roof.txt").toString()]).toEqual([false, "dear\n"]);
+    const next = plan()!;
+    expect(next.question).toContain("Remove first.txt, which your earlier message");
+    expect([next.notes, next.passesOver]).toEqual([[], undefined]);
+  }, 120_000);
+
+  it("names it again after /redo", async () => {
+    const { plan, undo, redo } = await chat(
+      { "letter.txt": "dear\n" },
+      [[write("first.txt", "1\n")], [["shell", { command: "mv letter.txt roof.txt" }]]],
+      FULL_ACCESS,
+    );
+    const asked = plan()!;
+    expect(asked).toMatchObject({ passesOver: true, notes: ["your last message: what mv did stays"] });
+    expect(undo(false, asked)).toContain("undid 1 file change");
+    expect(redo()).toContain("first.txt");
+    expect(plan()).toEqual(asked);
+  }, 120_000);
+
+  it("names it until an /undo took something back", async () => {
+    const { plan, undo, put } = await chat(
+      { "letter.txt": "dear\n" },
+      [[write("first.txt", "1\n")], [["shell", { command: "mv letter.txt roof.txt" }]]],
+      FULL_ACCESS,
+    );
+    put("first.txt", "mine\n");
+    expect(undo()).toContain("couldn't undo first.txt");
+    expect(plan()!.notes).toContain("your last message: what mv did stays");
+    expect(undo(true)).toContain("undid 1 file change");
+    expect(plan()).toBeUndefined();
+  }, 120_000);
+
+  it("says it in the receipt when --force leaves the question out", async () => {
+    const { undo } = await chat(
+      { "letter.txt": "dear\n" },
+      [[write("first.txt", "1\n")], [["shell", { command: "mv letter.txt roof.txt" }]]],
+      FULL_ACCESS,
+    );
+    expect(undo(true)).toContain("your last message: what mv did stays");
+  }, 120_000);
+
+  it("names the message that changed files with a command when it is not the last one", async () => {
+    const { undo, plan } = await chat(
+      { "a.txt": "a\n" },
+      [[write("first.txt", "1\n")], [["shell", { command: "echo b >> a.txt" }]], []],
+      FULL_ACCESS,
+    );
+    expect(plan()).toBeUndefined();
+    expect(undo()).toContain('Nothing was taken back: your message "turn 2: change the files" changed a.txt with a command');
+    expect(plan()).toMatchObject({ notes: [] });
+  }, 120_000);
+
   it("is not asked for one file of the last message", async () => {
     const { plan, undo, at } = await chat({}, [[write("made.txt", "one\n")]], FULL_ACCESS);
-    expect(plan()).toMatchObject({ asks: false, question: "made.txt of your last message: new. Take back?" });
+    expect(plan()).toMatchObject({ asks: false, question: "Remove made.txt, which your last message made?" });
     expect(undo()).toBe("↩ undid 1 file change: removed made.txt · /redo to reapply");
     expect(existsSync(at("made.txt"))).toBe(false);
   }, 60_000);
@@ -437,7 +507,7 @@ describe("/undo when the file of the last turn is already as before it", () => {
     expect([read("a.txt").toString(), read("b.txt").toString()]).toEqual(["a0\n", "b1\n"]);
     expect(undo()).toContain("undid 1 file change");
     expect(read("b.txt").toString()).toBe("b0\n");
-    expect(undo()).toContain("othing to undo");
+    expect(undo()).toContain("Nothing to undo");
   }, 120_000);
 });
 

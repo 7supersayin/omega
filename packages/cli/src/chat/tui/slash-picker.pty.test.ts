@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Terminal } from "@xterm/headless";
 import { afterAll, describe, expect, it } from "vitest";
+import { messageBoxAt } from "./message-box.test-helper.js";
 
 /**
  * The slash-command picker in the real `omega chat`, from this source tree (tsx), in a real pseudo-terminal
@@ -73,8 +74,16 @@ interface Capture {
   readonly raw: Buffer;
 }
 
-function drive(cols: number, rows: number, steps: readonly Step[]): Capture {
+/** `messageBox: "end"`: the terminal itself keeps the chat, so all of it can be read afterwards. The other form leaves the terminal with its screen. */
+function drive(
+  cols: number,
+  rows: number,
+  steps: readonly Step[],
+  messageBox: "bottom" | "end" = "bottom",
+): Capture {
   const { env, work } = freshMachine();
+  mkdirSync(env.OMEGA_HOME!, { recursive: true });
+  writeFileSync(path.join(env.OMEGA_HOME!, "tui-preferences.json"), JSON.stringify({ messageBox }));
   const spec = {
     argv: [
       process.execPath,
@@ -136,20 +145,25 @@ const keys = (...pressed: readonly string[]): Step[] => pressed.map((key): Step 
 
 describe("slash picker in a real terminal (real PTY, scripted offline model)", () => {
   it("keys typed faster than the screen repaints still run the command they name", async () => {
-    const capture = drive(80, 24, [
-      // One write: `/mot`, Tab completes /motion, `red` narrows its value list to `reduced`, Enter runs it.
-      ["send", "/mot\tred\r"],
-      ["wait", "motion → reduced", 40],
-      ["quiet", 1.0, 10],
-      // One write per key, no pause: the same through Tab, ending on `off`.
-      ...keys("/", "m", "o", "t", "\t", "o", "f", "f", "\r"),
-      ["wait", "motion → off", 40],
-      ["quiet", 1.0, 10],
-      // A letter match: `/mdl` is /model by its letters, and Enter runs it (the model picker opens).
-      ...keys("/", "m", "d", "l", "\r"),
-      ["wait", "Choose a model", 40],
-      ["quiet", 1.0, 10],
-    ]);
+    const capture = drive(
+      80,
+      24,
+      [
+        // One write: `/mot`, Tab completes /motion, `red` narrows its value list to `reduced`, Enter runs it.
+        ["send", "/mot\tred\r"],
+        ["wait", "motion → reduced", 40],
+        ["quiet", 1.0, 10],
+        // One write per key, no pause: the same through Tab, ending on `off`.
+        ...keys("/", "m", "o", "t", "\t", "o", "f", "f", "\r"),
+        ["wait", "motion → off", 40],
+        ["quiet", 1.0, 10],
+        // A letter match: `/mdl` is /model by its letters, and Enter runs it (the model picker opens).
+        ...keys("/", "m", "d", "l", "\r"),
+        ["wait", "Choose a model", 40],
+        ["quiet", 1.0, 10],
+      ],
+      "end",
+    );
     const screen = await screenAt(capture, 80, 24);
     expect(capture.failedWait, screen.viewport.join("\n")).toBeNull();
     expect(capture.ok).toBe(true);
@@ -161,7 +175,7 @@ describe("slash picker in a real terminal (real PTY, scripted offline model)", (
     expect(text).not.toMatch(/Unknown command|isn't a command/u);
   }, 300_000);
 
-  it("the composer stays on the same row while the list narrows, turns into a value list, and hits a typo", async () => {
+  it("the composer and the title of the list stay on their rows while the list narrows, turns into a value list, and hits a typo", async () => {
     const settle: Step = ["quiet", 0.8, 10];
     const capture = drive(80, 24, [
       ["send", "/"],
@@ -188,18 +202,18 @@ describe("slash picker in a real terminal (real PTY, scripted offline model)", (
     ]);
     expect(capture.failedWait).toBeNull();
     const rows: number[] = [];
+    const titles: number[] = [];
     for (const mark of capture.marks) {
       const { viewport } = await screenAt(capture, 80, 24, mark);
-      // The line that is typed into: the list above it is as high as it has lines, and the box never moves.
-      const prompt =
-        viewport
-          .map((line, index) => (/^❯ /u.test(line) ? index : -1))
-          .filter((index) => index >= 0)
-          .pop() ?? -1;
+      // The line that is typed into: the list above it keeps its height, so neither the box nor the chat above the list moves.
+      const prompt = messageBoxAt(viewport);
       expect(prompt, viewport.join("\n")).toBeGreaterThan(0);
       rows.push(prompt);
+      titles.push(viewport.findIndex((line) => /^ *┌ (?:All|Commands|\/motion) /u.test(line)));
       for (const line of viewport) expect([...line].length).toBeLessThanOrEqual(80);
     }
     expect(new Set(rows).size, `composer rows per keystroke: ${rows.join(",")}`).toBe(1);
+    expect(titles[0]).toBeGreaterThanOrEqual(0);
+    expect(new Set(titles).size, `title rows per keystroke: ${titles.join(",")}`).toBe(1);
   }, 300_000);
 });

@@ -2,7 +2,7 @@ import { approvalFollowUpsOf } from "./approval-follow-up.js";
 import { replayedReasoningChars, withoutChatCompletionsReasoning } from "./chat-completions-reasoning.js";
 import { viewCommandOutput } from "./command-output-view.js";
 import { estimateContextTokens, estimateMessageTokens, estimatePromptOverheadTokens } from "./context-budget.js";
-import { answeredCall, describeToolAction, droppedActionsDigest, workedThrough } from "./context-dropped-digest.js";
+import { answeredCall, beginningOf, describeToolAction, droppedActionsDigest, recordedResult, workedThrough } from "./context-dropped-digest.js";
 import { carriesFinishedCalls, onlyReads } from "./context-dropped-digest.js";
 import { contextOverflowRejection } from "./context-overflow-rejection.js";
 import { ModelProviderHttpError } from "./model-provider-http-error.js";
@@ -503,8 +503,8 @@ export class ContextOverflowGuard {
     const reserve = (tokens: number): number =>
       Math.min(limits?.outputTokens?.value ?? MAX_OUTPUT_RESERVE_TOKENS, MAX_OUTPUT_RESERVE_TOKENS, Math.floor(tokens / 4));
     const windows: ContextWindow[] = [];
-    const input = limits?.inputTokens?.value;
-    const context = limits?.contextTokens?.value;
+    const input = declaredWindow(limits?.inputTokens);
+    const context = declaredWindow(limits?.contextTokens);
     if (usableWindow(input)) windows.push({ tokens: input, budget: input, source: "inputTokens" });
     else if (usableWindow(context)) windows.push({ tokens: context, budget: context - reserve(context), source: "contextTokens" });
     const learned = this.learned.get(providerId);
@@ -593,12 +593,15 @@ export class ContextOverflowGuard {
     const sum = (of: readonly number[], most = Infinity): number => of.reduce((total, index) => total + Math.min(sizes[index]!, most), 0);
     // The steps before it keep a third of the room, as after any other cut.
     const room = ((budget - untouched + sum(results)) * 2) / 3;
-    if (room < results.length * MIN_SHORT_RESULT_TOKENS) return none;
     const read = results.filter((index) => onlyReads(whole[index]!));
     const done = results.filter((index) => !onlyReads(whole[index]!));
-    const forRead = Math.min(sum(read), room - sum(done, MIN_RECEIPT_TOKENS));
+    // Of many mails in one step it is enough to know how each ended. Without that the run would end here, with all of them sent.
+    const beside = room - done.length * MIN_END_TOKENS;
+    if (beside < read.length * MIN_SHORT_RESULT_TOKENS) return none;
+    const isTight = room < results.length * MIN_SHORT_RESULT_TOKENS;
+    const forRead = Math.min(sum(read), isTight ? beside : room - sum(done, MIN_RECEIPT_TOKENS));
     const groups: readonly (readonly [readonly number[], number])[] =
-      forRead < read.length * MIN_SHORT_RESULT_TOKENS ? [[results, room]] : [[done, room - forRead], [read, forRead]];
+      forRead < read.length * MIN_SHORT_RESULT_TOKENS && !isTight ? [[results, room]] : [[done, room - forRead], [read, forRead]];
     const cut = new Map<number, Message>();
     for (const [group, ofGroup] of groups) {
       let left = ofGroup;
@@ -800,6 +803,10 @@ const NAMES_TOKENS = 600;
 const MIN_RECEIPT_TOKENS = 250;
 /** Less than this of a result is not worth sending: then the request goes as it is. */
 const MIN_SHORT_RESULT_TOKENS = 100;
+/** Of a call that did something so much always finds room: how it ended. */
+const MIN_END_TOKENS = 30;
+/** The most characters of such an answer. Fewer stand there when these need more room. */
+const BEGINNING = 60;
 /** The most provider tokens per estimated token the guard believes (about one character per token). */
 const MAX_TOKEN_FACTOR = 4;
 /** A smaller number is not a context window the guard can budget in. */
@@ -890,9 +897,23 @@ function resultText(message: Message): string | undefined {
   return texts.includes(undefined) ? undefined : texts.join("\n");
 }
 
+/**
+ * How the call ended, where there is no room for more. A tool can say "permission denied" or "status: failed" without a field that Omega
+ * knows. So the line never says that all went well: it gives the beginning of the answer, and the model reads it there.
+ */
+function onlyItsEnd(message: Message, length: number, tokens: number): Message {
+  const { outcome } = recordedResult(message.content, message.name);
+  if (outcome !== "ok") return { ...message, content: `[${outcome}] The answer, ${length} characters, is left out here.` };
+  for (let most = BEGINNING; ; most -= 15) {
+    const short = { ...message, content: `[ran] ${beginningOf(message.content, most)} (${length} characters, the rest is left out)` };
+    if (most <= 15 || estimateMessageTokens(short) <= tokens) return short;
+  }
+}
+
 /** `message` with the beginning and the end of its result, in about `tokens`; undefined when that is hardly shorter. */
 function shortResult(message: Message, tokens: number): Message | undefined {
   const text = resultText(message) ?? "";
+  if (tokens < MIN_SHORT_RESULT_TOKENS && !onlyReads(message)) return onlyItsEnd(message, text.length, Math.max(tokens, MIN_END_TOKENS));
   const said = (left: number): string =>
     `\n[${left} characters are left out here, the whole is too long for the model's context window${onlyReads(message) ? ": read it in smaller parts before you go on or say that all is done." : ". The call ran: do not run it again to see them."}]\n`;
   const view = viewCommandOutput(text, (text.length * tokens) / estimateMessageTokens(message) - said(text.length).length);
@@ -953,3 +974,9 @@ export function markStableMessage(messages: Message[], stable: Message): void {
   const at = messages.indexOf(stable);
   if (at >= 0) messages[at] = { ...stable, metadata: { ...(stable.metadata ?? {}), [OMEGA_STABLE_CACHE_BREAKPOINT_KEY]: true } };
 }
+
+/** A window that ships with Omega may be older than the model's own, so it trims nothing: such a route waits for the provider's refusal. */
+function declaredWindow(limit: LimitValue | undefined): number | undefined {
+  return limit?.source === "inferred" ? undefined : limit?.value;
+}
+import type { LimitValue } from "./model-registry/capabilities.js";

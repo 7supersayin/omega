@@ -18,6 +18,7 @@ import { assertRunPresetCurrent } from "../presets/incarnation.js";
 import { studioPresetOptions } from "../presets/options.js";
 import { usageOf } from "../calls/model-calls.js";
 import { decodePathSegment, parseJsonBody, readBody } from "../http/body.js";
+import { ratesForCall } from "../prices/price-book.js";
 import type { StudioEntryBody } from "../project/types.js";
 import type { StudioRoute, StudioRouteContext } from "../routes/route.js";
 import { runIdOf } from "../routes/runs.js";
@@ -203,7 +204,7 @@ async function tryCall(context: StudioRouteContext): Promise<void> {
       : new StudioProtocolError("call_try_failed", `${model} answered with an error: ${answer.message}`, 502, { model });
   }
   const usage = usageOf(answer.usage ?? undefined);
-  const price = state.calls.prices.priceOf(model);
+  const price = ratesForCall(state.calls.prices.priceOf(model), { inputTokens: usage?.inputTokens ?? undefined });
   // A model that runs on this machine bills no provider: the try costs $0 unless you set a price for it (that wins).
   const costUsd = studioCallCostUsd(usage, price) ?? (price === undefined && answer.runsHere === true ? 0 : null);
   const result: StudioCallTryResult = {

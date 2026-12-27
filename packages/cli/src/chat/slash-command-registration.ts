@@ -2,10 +2,8 @@ import type {
   ChatSlashCommand,
   ChatSlashRegistry
 } from "../chat-slash-registry.js";
-import {
-  createProjectInitSlashCommand,
-  type ProjectInitSlashCommandInput
-} from "./project-init-surface.js";
+import { createProjectInitSlashCommand } from "./project-init-command.js";
+import type { ProjectInitSlashCommandInput } from "./project-init-surface.js";
 import {
   createBuildAgentSlashCommand,
   type BuildAgentSlashCommandInput
@@ -87,21 +85,9 @@ import {
   createSetupSlashCommand,
   type ChatSetupSlashCommandInput
 } from "./setup-surface.js";
-import {
-  createWorkflowGuideSlashCommand,
-  createWorkflowsSlashCommand,
-  type WorkflowGuideSlashCommandInput
-} from "./workflow-guide-surface.js";
-import {
-  createComponentRoutesSlashCommand,
-  createM1BlockersSlashCommand,
-  createM1ProgressSlashCommand,
-  createM1ReleaseNotesSlashCommand,
-  createM1ReleaseSlashCommand,
-  createReadinessSlashCommand,
-  createTodosSlashCommand,
-  type ReadinessSlashCommandInput
-} from "./readiness-surface.js";
+import type { WorkflowGuideSlashCommandInput } from "./workflow-guide-surface.js";
+import { readinessCommandsLater, workflowGuideCommandLater, workflowsCommandLater } from "./commands-later.js";
+import type { ReadinessSlashCommandInput } from "./readiness-surface.js";
 import type { ChatCapabilitySlashCommands } from "./capability-surface.js";
 import type { ChatHealthSlashCommands } from "./health-surface.js";
 
@@ -242,6 +228,7 @@ export function createBuiltinSlashCommands<Ctx>(
     createHelpSlashCommand<Ctx>({
       io: input.help.io,
       json: input.help.json,
+      ...(input.help.person !== undefined ? { person: input.help.person } : {}),
       ...(input.help.getLastWorkflowReceipt !== undefined ? { getLastWorkflowReceipt: input.help.getLastWorkflowReceipt } : {}),
       ...(input.help.getSurfaceCommands !== undefined ? { getSurfaceCommands: input.help.getSurfaceCommands } : {}),
       getPalette: () => registry.palette()
@@ -302,15 +289,9 @@ export function createBuiltinSlashCommands<Ctx>(
     input.capability.skills,
     ...input.configSafety,
     createSetupSlashCommand<Ctx>(input.setup),
-    createM1ReleaseSlashCommand<Ctx>(readinessInput),
-    createM1ReleaseNotesSlashCommand<Ctx>(readinessInput),
-    createComponentRoutesSlashCommand<Ctx>(readinessInput),
-    createM1ProgressSlashCommand<Ctx>(readinessInput),
-    createTodosSlashCommand<Ctx>(readinessInput),
-    createM1BlockersSlashCommand<Ctx>(readinessInput),
-    createReadinessSlashCommand<Ctx>(readinessInput),
-    createWorkflowsSlashCommand<Ctx>(input.workflowGuide),
-    createWorkflowGuideSlashCommand<Ctx>(input.workflowGuide),
+    ...readinessCommandsLater<Ctx>(readinessInput),
+    workflowsCommandLater<Ctx>(input.workflowGuide),
+    workflowGuideCommandLater<Ctx>(input.workflowGuide),
     ...input.context,
     ...input.localWorkflow,
     ...input.promptWorkflow,

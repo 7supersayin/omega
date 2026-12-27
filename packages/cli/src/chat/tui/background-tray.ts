@@ -15,10 +15,11 @@
  *   - every row says how to stop it, when it can be stopped: `/ps` opens the process panel, where
  *     ↑↓ pick a row and `k` stops it.
  */
+import { beforePartHiddenNote } from "../terminal-text-sanitizer.js";
 import { COMMAND_OF_A_STEP, type RunningProcess } from "../process-registry.js";
 import type { LaneAttention } from "../lane-attention.js";
 import { runningName } from "./command-words.js";
-import { formatActivityElapsed, plainLine } from "./live-activity.js";
+import { formatActivityElapsed, plainLine } from "./live-activity.js"; import { redactApprovalVisibleText } from "../sensitive-text-redaction.js";
 
 /** How long a finished row stays on screen. */
 export const TRAY_LINGER_MS = 8_000;
@@ -37,6 +38,8 @@ export interface TrayEntry {
   readonly kind: TrayKind;
   readonly label: string;
   readonly detail?: string;
+  /** The whole line of a command, with its keys masked: whoever stops it reads what it is. `label` is its short name. */
+  readonly line?: string;
   /** When the work started (epoch ms). */
   readonly since: number;
   readonly status: TrayStatus;
@@ -47,6 +50,8 @@ export interface TrayEntry {
   readonly noResult?: string;
   /** A `!` line of the person. The chat shows what it printed or that it was stopped, so it leaves no ✓ here. */
   readonly ownLine?: true;
+  /** A `!` line that the chat waits for: it can be let go. */
+  readonly holdsChat?: true;
   /** Background-lane attention; activity/shell/MCP rows leave this absent. */
   readonly attention?: LaneAttention;
 }
@@ -101,11 +106,14 @@ export function trayEntriesFromProcesses(
         id: `shell:${p.id}`,
         kind: "shell",
         label: runningName(p.label),
+        line: plainLine(redactApprovalVisibleText(p.label)),
         ...(p.output !== undefined && p.output.trim().length > 0 ? { detail: p.output } : {}),
         since: startedAt(p.startedAt, now),
+        ...(p.endedAt !== undefined && p.status !== "running" ? { endedAt: startedAt(p.endedAt, now) } : {}),
         status: p.stopped === true ? "stale" : p.status,
         ...(p.noResult !== undefined ? { noResult: p.noResult } : {}),
         ...(p.detail?.startsWith("! shell") === true ? { ownLine: true } : {}),
+        ...(p.holdsChat === true ? { holdsChat: true } : {}),
       });
     } else if (p.kind === "mcp" && p.status === "running" && MCP_CONNECTING.test(p.detail ?? "")) {
       out.push({
@@ -123,7 +131,7 @@ export function trayEntriesFromProcesses(
 /** Without what the answer itself waits for: the rows above the input name that command. `commands` are those that run now. */
 export function besideTheAnswer(entries: readonly TrayEntry[], commands: readonly string[]): readonly TrayEntry[] {
   const words = (text: string): string => text.replace(/["'\\]/gu, "").replace(/\s+/gu, " ").replace(/…$/u, "").trim();
-  const waited = commands.map(words).filter((command) => command !== "");
+  const waited = commands.map((command) => words(beforePartHiddenNote(command) ?? command)).filter((command) => command !== "");
   return entries.filter(({ id, kind, label }) => {
     if (kind !== "shell") return true;
     if (id.startsWith("shell:tool-")) return false;
@@ -240,7 +248,9 @@ function sameTray(a: readonly TrayEntry[], b: readonly TrayEntry[]): boolean {
       e.endedAt === o.endedAt &&
       e.label === o.label &&
       e.detail === o.detail &&
+      e.line === o.line &&
       e.reason === o.reason &&
+      e.holdsChat === o.holdsChat &&
       e.attention?.state === o.attention?.state
     );
   });

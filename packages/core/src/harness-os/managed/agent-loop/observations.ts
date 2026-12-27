@@ -513,6 +513,8 @@ function boundData(data: JsonObject, maxBytes: number, kind: TraceEventKind): { 
     if (key === "admissionRefusal" && admissionRefusal !== undefined) {
       // This bounded, validated identity is semantic data, not the omitted error body.
       summary[key] = admissionRefusal;
+    } else if (key === "failureLimit" && kind === "run.failed" && data.protocol === "omega-managed-terminal-failure/v1") {
+      summary[key] = value!; // two short fields that a host acts on
     } else if (value === null || typeof value === "number" || typeof value === "boolean" || (typeof value === "string" && value.length <= 120)) {
       summary[key] = value;
     } else {

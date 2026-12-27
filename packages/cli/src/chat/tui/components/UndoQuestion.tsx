@@ -2,10 +2,14 @@ import { Box, Text } from "ink";
 import { useRef, useState } from "react";
 import { answerInWords, mayBecomeAnswer } from "../../answer-words.js";
 import type { UndoPlan } from "../../undo-plan.js";
-import { readInEveryWindow } from "../theme.js";
+import { rolesOf } from "../theme.js";
 import type { WithTheme } from "../types.js";
 import { keyArrivedNotice, keyNotUsedNotice } from "./approval-keys.js";
-import { ChoiceHint, markOf } from "./choice-hint.js";
+import { wrapWords } from "./approval-card-text.js";
+import { cardWordsWidth } from "./surface/card-words.js";
+import { choiceIndent, ChoiceRow } from "./surface/ChoiceRow.js";
+import { HintRow } from "./surface/index.js";
+import { Answers, QuestionCard } from "./surface/QuestionCard.js";
 import { useQuestionKeys } from "./use-question-keys.js";
 import { usePaintAtOnce } from "./use-shown-ms.js";
 
@@ -20,6 +24,9 @@ export interface UndoQuestionProps extends WithTheme {
   readonly onStrayInput: (text: string) => void;
   /** What stands in the message box. */
   readonly draft: () => string;
+  /** Of the window; without them the terminal is asked. */
+  readonly columns?: number;
+  readonly rows?: number;
 }
 
 const HINT = "Enter chooses · Esc no";
@@ -38,14 +45,25 @@ const choicesOf = ({ takes, anyway }: UndoPlan): readonly (readonly [Choice, str
 
 /**
  * The question before /undo: what it takes back, what stays as it is, and the choices below each other. "Yes" is marked,
- * because /redo brings the files back; files that changed since are only taken by a choice of the person. Its keys follow
+ * because /redo brings the files back; files that changed since are only taken by a choice of the person. "No" is marked when
+ * it passes over a newer message whose commands did something: the person may have meant that one. Its keys follow
  * the rules of every question (consent-gesture.ts). Only a message that begins here closes it at once: nothing is lost by
  * that, and the box has the text.
  */
-export function UndoQuestion({ theme, plan, onAnswer, onStrayInput, draft }: UndoQuestionProps) {
+export function UndoQuestion({
+  theme,
+  plan,
+  columns = 80,
+  rows,
+  onAnswer,
+  onStrayInput,
+  draft,
+}: UndoQuestionProps) {
   const choices = choicesOf(plan);
   const yes: Choice = plan.takes ? "take" : "anyway";
-  const [mark, setMark] = useState<Choice>(plan.takes ? "take" : "leave");
+  const [mark, setMark] = useState<Choice>(
+    plan.takes && plan.passesOver !== true ? "take" : "leave",
+  );
   /** A ref too, because two keys can come before the next render. */
   const markRef = useRef(mark);
   const [line, setLine] = useState("");
@@ -143,36 +161,37 @@ export function UndoQuestion({ theme, plan, onAnswer, onStrayInput, draft }: Und
     ...(line.trim().length > 0 ? [`${line.trim()}  Enter: ${said ?? "no answer"}`] : []),
     ...(notice === undefined ? [] : [notice]),
   ];
-  // There is no fill behind the question, so what has to be read takes the colour that reads in every window.
-  const plainText = readInEveryWindow(theme.text);
+  const roles = rolesOf(theme);
+  const wide = cardWordsWidth(columns);
   return (
-    <Box flexDirection="column" marginY={1}>
-      <Text bold color={plainText}>
-        {plan.question}
-      </Text>
-      {plan.notes.map((note) => (
-        <Text key={note} color={theme.muted}>
-          {note}
-        </Text>
-      ))}
-      {choices.map(([choice, text]) => (
-        <Box key={choice}>
-          <Box flexShrink={0}>
-            <Text color={choice === marked ? theme.accent : theme.muted}>
-              {markOf(choice === marked)}
-            </Text>
-          </Box>
-          <Text color={choice === marked ? plainText : theme.muted} bold={choice === marked}>
-            {text}
+    <Box flexDirection="column" marginTop={1}>
+      <QuestionCard theme={theme} columns={columns} rows={rows} head={wrapWords(plan.question, wide)}>
+        {plan.notes.map((note) => (
+          <Text key={note} color={roles.text}>
+            {wrapWords(note, wide).join("\n")}
           </Text>
+        ))}
+        <Box flexDirection="column" marginTop={plan.notes.length > 0 || !roles.hasSurfaces ? 1 : 0}>
+          <Answers theme={theme}>
+          {choices.map(([choice, text]) => (
+            <ChoiceRow
+              key={choice}
+              theme={theme}
+              rows={wrapWords(text, wide - choiceIndent(columns))}
+              isMarked={choice === marked}
+            />
+          ))}
+          </Answers>
         </Box>
-      ))}
-      {foot.length === 0 ? <ChoiceHint theme={theme} text={HINT} /> : null}
-      {foot.map((text) => (
-        <Text key={text} color={theme.muted}>
-          {text}
-        </Text>
-      ))}
+        <Box flexDirection="column" marginTop={1}>
+          {foot.length === 0 ? <HintRow theme={theme} hints={[HINT]} /> : null}
+          {foot.map((text) => (
+            <Text key={text} color={roles.waits}>
+              {text}
+            </Text>
+          ))}
+        </Box>
+      </QuestionCard>
     </Box>
   );
 }

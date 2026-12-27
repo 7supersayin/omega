@@ -16,6 +16,7 @@ import type { DeployArgs, DeployCommandIo } from "./deploy-command.js";
 import { parseEnvFile } from "./deploy-command.js";
 import { DeployConfirmationRequired, requireDeployConfirmation } from "./deploy-confirmation.js";
 import { DeployEnvPullUsageError, pullEnv } from "./deploy-env-pull.js";
+import { refuseMaskedValues } from "./deploy-masked-value.js";
 import { managementFailure, managementName, openManagementSession, type DeploymentClientFactory } from "./deploy-list.js";
 import { ownField, setOwn } from "./own-fields.js";
 import { callWithEnvironmentSecrets, localCommand, location, printUndoRollback, recordedSecretNames, omittableKeptSecrets, withSecretsInvocation, type UndoInverse, notFoundLine } from "./deploy-local-management.js";
@@ -402,6 +403,7 @@ async function rerunNotice(parsed: DeployArgs, secrets: () => Record<string, str
 
 /** `omega deploy env set|unset --local-docker --yes`: a new revision with the change and values for its required secrets. */
 async function localEnvChange(parsed: DeployArgs, io: DeployCommandIo, output: DeployOutputRedactor, verb: "set" | "unset", secrets: () => Record<string, string>): Promise<number> {
+  refuseMaskedValues(ownField(parsed, "env") ?? {});
   // A pasted confirmation whose NAME=<value> placeholder was not filled in would go live with the text "<value>": refused first (exit 2).
   const unfilled = verb === "set" ? Object.entries(ownField(parsed, "env") ?? {}).find(([, value]) => value === VALUE_PLACEHOLDER)?.[0] : undefined;
   if (unfilled !== undefined) {
@@ -657,6 +659,7 @@ function changeOf(parsed: DeployArgs, verb: "set" | "unset"): DeploymentEnvChang
   const file = ownField(parsed, "envFile");
   if (file !== undefined) Object.assign(set, readSettingsFile(file));
   Object.assign(set, ownField(parsed, "env") ?? {});
+  refuseMaskedValues(set);
   return { ...(Object.keys(set).length === 0 ? {} : { set }), ...(secrets.length === 0 ? {} : { secretRefs: { add: secrets } }) };
 }
 

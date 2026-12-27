@@ -10,6 +10,7 @@ import path from "node:path";
 import { checkMemoryDurability, FileMemoryStore, type MemoryRecord } from "@omega/core";
 import { ownField } from "../own-fields.js";
 import { resolveDirectoryKey, resolveGitRoot } from "./directory-trust.js";
+import { isLeftOut } from "./omega-dir.js";
 import { profileHome } from "./profiles.js";
 import { holdPlaces, placesNamed } from "./rule-places.js";
 import { ASKED_ABOUT_THERE, RULES_HEADER } from "./rules-text.js";
@@ -59,7 +60,12 @@ export type SavedRule =
 export function rulesFolder(env: NodeJS.ProcessEnv): string {
   return path.join(profileHome(env), "rules");
 }
+/** Throws when the rules belong to another account: none is used, none is added to them, and the chat says that it cannot read them. */
 function rulesFile(env: NodeJS.ProcessEnv): string {
+  if (isLeftOut(rulesFolder(env)))
+    throw new Error(
+      "the saved rules belong to another user of this computer, so Omega does not use them. When it starts, it names the command that makes them yours.",
+    );
   return path.join(rulesFolder(env), "rules.json");
 }
 

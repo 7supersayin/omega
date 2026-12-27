@@ -20,12 +20,10 @@ it.each(IDS)("%s stands as %s", (id, shown) => {
   expect(savedChatLineForScripts(id)).toBe(
     `session saved — resume: omega chat --continue (or --session ${shown})\n`,
   );
-  expect(savedChatLine(id)).toBe('Saved. "omega chat --continue" goes on here.\n');
+  expect(savedChatLine(id)).toBe("Saved. To go on with this chat: omega -c\n");
   // While another chat is open in the folder, the newest one can be that one.
   expect(savedChatLine(id, true)).toBe(
-    shown.startsWith('"')
-      ? `Saved. This goes on here: omega chat --session ${shown}\n`
-      : `Saved. "omega chat --session ${shown}" goes on here.\n`,
+    `Saved. To go on with this chat: omega chat --session ${shown}\n`,
   );
   const kept = {
     id: "bg-1",

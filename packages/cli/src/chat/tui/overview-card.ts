@@ -1,3 +1,4 @@
+import { withVoiceNote } from "../voice-words.js";
 import type { ChatWorkflowRouteOverride } from "../workflow-route-override.js";
 import { contextLeft } from "../context-left.js";
 import { BILL_SETTLES_FRAGMENT, INTERNAL_RATE_SUFFIX } from "../../spend-labels.js";
@@ -35,7 +36,7 @@ export function renderTuiOverviewCard(input: TuiOverviewCardInput): string {
     ...(status.mode !== undefined && status.mode.length > 0 ? [status.mode] : []),
     ...(status.effort !== undefined && status.effort.length > 0 ? [`effort ${status.effort}`] : []),
     ...(status.costPriced
-      ? [`${fmtCost(status.costUsd)} this session${managedMeter ? ` ${INTERNAL_RATE_SUFFIX}` : ""}`]
+      ? [`${withVoiceNote(`${fmtCost(status.costUsd)} this session`, status)}${managedMeter ? ` ${INTERNAL_RATE_SUFFIX}` : ""}`]
       : []),
   ];
   return [

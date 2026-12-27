@@ -878,7 +878,7 @@ export async function removeWorkspaceContainers(
   if (listed.exitCode !== 0 || listed.timedOut || listed.spawnFailed) {
     throw new Error("Unable to enumerate containers for workspace cleanup.");
   }
-  const ids = parseFullContainerIdList(listed.stdout);
+  const ids = parseFullContainerIdList(listed.stdout); if (ids.length === 0) return; // the query is empty: that is the proof
   for (const id of ids) {
     const inspection = await inspectWorkspaceContainer(binaryPath, cliEnv, id);
     if (inspection === "absent") continue;

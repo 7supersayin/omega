@@ -141,7 +141,7 @@ async function buildFixture(options: {
 }
 
 describe("background runtime — orphaned worktree sweep wiring (W2-00)", () => {
-  it("startup sweep deletes only unreferenced old checkouts and prints the receipt line", async () => {
+  it("startup sweep deletes only unreferenced old checkouts and prints the receipt line on stderr", async () => {
     const held = "/tmp/omega-chat-worktrees/bucket/other-session/bg-77";
     const orphan = "/tmp/omega-chat-worktrees/bucket/dead-session/bg-1";
     const fresh = "/tmp/omega-chat-worktrees/bucket/live-session/bg-2";
@@ -179,7 +179,7 @@ describe("background runtime — orphaned worktree sweep wiring (W2-00)", () => 
       candidates: () => [{ path: "/tmp/omega-chat-worktrees/b/s/bg-9", mtimeMs: now - 1 * HOUR }]
     });
     expect(fixture.removed).toEqual([]);
-    expect(fixture.out.text()).not.toContain("swept");
+    expect(fixture.out.text() + fixture.err.text()).not.toContain("swept");
   });
 
   it("sweeps again when a background lane settles", async () => {
@@ -214,5 +214,6 @@ describe("background runtime — orphaned worktree sweep wiring (W2-00)", () => 
     const fixture = await buildFixture({ candidates: () => [], listCandidatesThrows: true });
     expect(fixture.runtime.tasks).toEqual([]);
     expect(fixture.err.text()).toContain("worktree sweep skipped: sweep boom");
+    expect(fixture.out.text()).toBe("");
   });
 });

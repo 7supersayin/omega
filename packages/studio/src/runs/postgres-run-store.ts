@@ -15,8 +15,10 @@ import { postgresAskedRuns, type StudioAskedRunStore } from "./asked-run-store.j
 import { revisionOverlapEnabled } from "../store/revision-work.js";
 import { barrierPool, openPostgresPool, postgresAdmin, postgresSchemaName, type PostgresContentBarrier, type PostgresPool } from "./postgres-connection.js";
 import { PostgresStudioCronStore, type PostgresStudioCronOptions } from "./postgres-crons.js";
+import { PostgresNameTable } from "../names/name-table.js";
 import { PostgresStudioChatStarts } from "./postgres-run-chat-starts.js";
 import { PostgresStudioInterruptStore } from "./postgres-interrupts.js";
+import { changesAreIn } from "./postgres-changes.js";
 import { PostgresStudioRunDeletion } from "./postgres-run-delete.js";
 import { PostgresStudioRunEventStore } from "./postgres-run-events.js";
 import { PostgresStudioRunPolicyStore } from "./postgres-run-policies.js";
@@ -72,6 +74,7 @@ export class PostgresStudioRunStore implements StudioRunStore, StudioRunRecords 
   readonly graphs: PostgresStudioRunGraphStore;
   readonly lineage: PostgresStudioRunLineageStore;
   readonly forks: PostgresStudioForkStore;
+  readonly names: PostgresNameTable;
   readonly interrupts: PostgresStudioInterruptStore;
   readonly deletion: PostgresStudioRunDeletion;
   /** Each run's policy, written with the run's start and read by every server (postgres-run-policies.ts). */
@@ -100,6 +103,7 @@ export class PostgresStudioRunStore implements StudioRunStore, StudioRunRecords 
     this.askedRuns = postgresAskedRuns(pool);
     this.events = new PostgresStudioRunEventStore(pool);
     this.threads = new PostgresStudioThreadsStore(pool);
+    changesAreIn(this.threads, pool);
     this.idempotency = new PostgresStudioIdempotencyKeys(pool, clock);
     this.writeKeys = new PostgresStudioWriteKeyStore(pool);
     this.runProjects = new PostgresStudioRunProjectMap(pool);
@@ -107,6 +111,7 @@ export class PostgresStudioRunStore implements StudioRunStore, StudioRunRecords 
     this.graphs = new PostgresStudioRunGraphStore(pool);
     this.lineage = new PostgresStudioRunLineageStore(pool);
     this.forks = new PostgresStudioForkStore(pool);
+    this.names = new PostgresNameTable(pool);
     this.interrupts = new PostgresStudioInterruptStore(pool);
     this.deletion = new PostgresStudioRunDeletion(pool);
     this.policies = new PostgresStudioRunPolicyStore(pool, options.runEvents?.held);

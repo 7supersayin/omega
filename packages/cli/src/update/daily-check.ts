@@ -20,10 +20,11 @@ import {
 import { checkBundleUpdate, type BundleUpdateSeams } from "./bundle-update.js";
 import { installOwnerVerdict } from "./install-owner.js";
 import { readInstallerReleaseSource } from "./installer-release-source.js";
-import { withSkipped } from "./package-manager-update.js";
+import { withKnown } from "./package-manager-update.js";
 import { resolveReleaseSource } from "./release-source.js";
 import {
   DEFAULT_INTERVAL_MS,
+  isSkippedVersion,
   persistUpdateCheckState,
   readUpdateCheckState,
   updateCheckDue,
@@ -101,10 +102,10 @@ export async function runDailyCheck(input: {
       latestVersion: result.remoteVersion,
       updateAvailable: result.plan.kind === "update-available",
     };
-    const kept = withSkipped(checked, env);
+    const kept = withKnown(checked, env);
     // The version the person went back from is not news.
     const updateAvailable =
-      checked.updateAvailable && kept.skippedVersion !== checked.latestVersion;
+      checked.updateAvailable && !isSkippedVersion(readUpdateCheckState(env), checked.latestVersion);
     persistUpdateCheckState({ ...kept, updateAvailable }, env);
   });
 }

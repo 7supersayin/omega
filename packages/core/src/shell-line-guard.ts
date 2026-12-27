@@ -122,6 +122,8 @@ export interface ShellLineReadingPolicy extends ShellLineGuardPolicy {
   readonly mayStart?: (absolutePath: string) => Promise<boolean>;
   /** A person is asked about git commands. Then a repository that the line or its surroundings name for git (`GIT_DIR`) counts as `protectedGitDirectory` too. */
   readonly asksAboutGit?: boolean;
+  /** The words of a direct argv that Omega's own search tools gave as text to look for: they open no file. */
+  readonly searchText?: ReadonlySet<number>;
   /** What a value that is not known counts as, so that `$X tool` is told as `tool`. Omitted: it stays unknown, and `$X tool` starts a program that is not known. */
   readonly unknownAs?: UnknownAs;
   /** Variables that {@link env} leaves out although they have a value. */
@@ -211,6 +213,11 @@ const MAX_LOOP_BINDINGS = 2048;
 const MAX_READING_COST = 6_000_000;
 /** What a command, a word of a program and a sign of a line cost in the second reading of a line, and in the scripts it gives to a shell. Both stop at half of that. */
 const SECOND_READING_COST = { command: 2_000, word: 3, sign: 10 };
+/**
+ * Words of the programs that other programs of the line start (`xargs`, `find -exec`). Each is told with all that stands behind it, so `xargs xargs …`
+ * tells the rest of the line again and again. A line that Linux starts has room for a tenth of this, or for fourteen hundred programs in one another.
+ */
+const MAX_WORDS_STARTED = 1_000_000;
 /** Reading a word again that stays the same around a loop. */
 const KNOWN_WORD_COST = 4;
 
@@ -435,6 +442,7 @@ async function walkWhole(walk: ShellLineWalk, argv: readonly string[], policy: S
       walk.isPlainShell = (shell === "zsh" || readsLikeTheLexer(shell)) && argv.slice(1, scan.command).every((word) => PLAIN_OPTIONS.test(word));
       // A `#` starts no comment in an interactive zsh, nor in a shell that is told so.
       walk.hasComments = walk.isPlainShell && !/\b(?:emulate|setopt|shopt|unsetopt)\b/.test(text);
+      if (policy.elsewhere === true) await walk.besideScript(argv, scan.command);
       await walk.line(text, argv.slice(scan.command + 1));
       if (isPowerShell(shell) && !walk.isDenied()) await walk.nestedText([powerShellAsShellLine(text).line], undefined, "a nested shell runs a command line", true);
       const unmentioned = zshDivergence === undefined ? argv.map((word, index) => (index === scan.command ? walk.unmentionedText(text) : word)) : argv;
@@ -460,6 +468,8 @@ class ShellLineWalk implements ShellProgramHost {
   private depth = 0;
   /** What was spent on reading so far. */
   readingCost = 0;
+  /** See {@link MAX_WORDS_STARTED}. */
+  private wordsStarted = 0;
   /** Shared by all walks of a line. */
   search: ShellSearch = { signs: 0 };
   private readonly literalFields = new WeakMap<ShellWord, readonly ShellFieldInfo[]>();
@@ -589,6 +599,14 @@ class ShellLineWalk implements ShellProgramHost {
 
   async start(): Promise<void> {
     await this.paths.start(this.policy.cwd, this.policy.cwdOnHost);
+  }
+
+  mayFollow(words: number): boolean {
+    this.wordsStarted += words;
+    if (this.wordsStarted <= MAX_WORDS_STARTED) return true;
+    this.unread ??= TOO_LONG_TO_CHECK; // so somebody is asked with full access too, and where nobody can be asked it does not run
+    this.notFollowed = true;
+    return false;
   }
 
   program(words: readonly (string | undefined)[], wrapped: boolean, fields?: readonly ShellFieldInfo[]): void {
@@ -811,6 +829,20 @@ class ShellLineWalk implements ShellProgramHost {
     const value = (name: string): string | undefined => Object.entries(this.policy.env).find(([key, given]) => key.toUpperCase() === name && given)?.[1];
     const home = rest === undefined ? undefined : value("HOME") ?? value("USERPROFILE");
     return home === undefined ? field : literalShellField(`${home}${rest}`);
+  }
+
+  /**
+   * The words beside the script of a shell that is started directly. Each may be a path, as in a shell line; a longer text is none, nor is what
+   * Omega's own search looks for. What the script does with an argument is judged with the script, so a path that may be read is not asked
+   * about here.
+   */
+  async besideScript(argv: readonly string[], script: number): Promise<void> {
+    await this.paths.apart(argv.filter((_word, index) => index !== script), async () => {
+      for (const [index, word] of argv.entries()) {
+        if (index !== script && this.policy.searchText?.has(index) !== true) await this.plainWord(literalShellField(word), { patterns: "no", reads: true, inside: isLongerText(word) ? "none" : "all" }, false);
+      }
+    });
+    this.paths.leaveCommand();
   }
 
   /** The path that was found, unless this command may read it. */
@@ -1141,7 +1173,7 @@ class ShellLineWalk implements ShellProgramHost {
     if (!changes && reads.size === 0) for (const [index, field] of fields.entries()) if (mentions.get(index) === undefined && !passed.has(index)) await this.checkCode(field);
     for (const [index, mention] of mentions) {
       const text = fields[index]!.literal ?? "";
-      if ((mention === "asks" || mention === "names") && !passed.has(index) && /\s/.test(text)) for (const part of text.split(/\s+/)) await this.checkPath(literalShellField(part), { mention, inText: messages.has(index) });
+      if ((mention === "asks" || mention === "names") && !passed.has(index) && /\s/.test(text)) for (const part of new Set(text.split(/\s+/))) await this.checkPath(literalShellField(part), { mention, inText: messages.has(index) });
     }
     // `printf` and `echo -e` print more names than words: a sign such as `\n`, or a `%s`, ends one and begins the next.
     if (words.slice(0, 3).some((word) => PRINTS.test(word ?? ""))) for (const [index, { literal = "" }] of fields.entries()) {
@@ -1416,9 +1448,9 @@ class ShellLineWalk implements ShellProgramHost {
   private followPipes(tokens: readonly ShellToken[]): void {
     const readers = tokens.flatMap((token, index) => {
       if (token.kind !== "op" || !/^\|&?$/.test(token.op)) return [];
-      const rest = tokens.slice(index + 1);
-      const end = rest.findIndex((next) => next.kind === "op");
-      return [rest.slice(0, end < 0 ? undefined : end).map((next) => (next.kind === "word" ? plainText(next) : undefined))];
+      let end = index + 1;
+      while (end < tokens.length && tokens[end]!.kind !== "op") end += 1;
+      return [tokens.slice(index + 1, end).map((next) => (next.kind === "word" ? plainText(next) : undefined))];
     });
     this.piped ||= readers.some((words) => !showsItsInput(words));
     const written = tokens.flatMap((token) => (token.kind === "redirect" && token.op.includes(">") ? [token.target === undefined ? undefined : plainText(token.target)] : []));
@@ -1633,7 +1665,7 @@ function withBlanks(text: string, spans: readonly (readonly [number, number])[])
   for (const [start, end] of [...spans].sort((a, b) => a[0] - b[0])) {
     if (end <= at) continue;
     const from = Math.max(start, at);
-    pieces.push(text.slice(at, from), text.slice(from, end).replace(/[^\n]/g, " "));
+    pieces.push(text.slice(at, from), text.slice(from, end).split("\n").map((line) => " ".repeat(line.length)).join("\n"));
     at = end;
   }
   return pieces.join("") + text.slice(at);

@@ -245,7 +245,7 @@ export async function verifiablyDeleteMemory(
   const redactAuditContent = options.redactAuditContent ?? true;
   const connector = isMemoryConnector(store) ? store : undefined;
   const checkHiddenLinks = await prepareTenantErasureCheck(store, recordId);
-  const target = (await store.list()).find((record) => record.id === recordId); const tombstoned = canListTombstones(store) ? (await store.listTombstones({ allTenants: true })).some((t) => t.id === recordId) : undefined; const singleOrg = target !== undefined && await erasureStoreSingleOrg(store); /* v3.1: the one single-organization gate, over the live and parked records and the log (a tenant view is not single-org) */ const copy = connector !== undefined ? await captureErasureCopyScope(store, recordId) : undefined; /* the erased record's tenant and scope, before the erase */ const parkedTarget = target === undefined && tombstoned === true ? await verifyParkedRecords(store, new Set([recordId])) : undefined; /* v3.4 bar2-C2: the parked target's own copy, read in-store before the erase for the tag-text check */ // a parked (evicted) copy is erased with the live one
+  const listedBefore = await store.list(), target = listedBefore.find((record) => record.id === recordId); const parkedBefore = canListTombstones(store) ? await store.listTombstones({ allTenants: true }) : undefined, tombstoned = parkedBefore?.some((t) => t.id === recordId); const singleOrg = target !== undefined && await erasureStoreSingleOrg(store); /* v3.1: the one single-organization gate, over the live and parked records and the log (a tenant view is not single-org) */ const copy = connector !== undefined ? await captureErasureCopyScope(store, recordId) : undefined; /* the erased record's tenant and scope, before the erase */ const parkedTarget = target === undefined && tombstoned === true ? await verifyParkedRecords(store, new Set([recordId])) : undefined; /* v3.4 bar2-C2: the parked target's own copy, read in-store before the erase for the tag-text check */ // a parked (evicted) copy is erased with the live one
 
   // Identify links referencing the record (connector only).
   const referencingLinkIds: string[] = [];
@@ -271,8 +271,8 @@ export async function verifiablyDeleteMemory(
     danglingLinkIds.push(...referencingLinkIds);
   }
 
-  // Delete the record, redacting the delete-op audit content unless told otherwise.
-  const viewMark = tenantViewDeleteMark(); const deleted = await store.delete(recordId, { redactContent: redactAuditContent }); erasureViewRefusal(store, tenantViewDeletedSince(recordId, viewMark)); await eraseOwnScopeDerivedFacts(store, target, redactAuditContent, connector !== undefined, singleOrg); // P1-10: facts derived from the erased record, its own tenant and scope only
+  // Delete the record, redacting the delete-op audit content unless told otherwise. The summaries dreams made of it go first: when this stops halfway, the record is there to be erased again.
+  const summaryErasure = { erased: target ?? parkedTarget?.[0], kept: options.keepSummaryIds ?? [], redactContent: redactAuditContent, cascadeLinks, parked: () => parkedRecordsOf(store) }; const ofIt = target === undefined && erasureViewOrg(store) !== undefined ? [] : [recordId]; /* a tenant view cannot tell whose an unknown id is */ const parkedRecords = (parkedBefore?.length ?? 0) > 0 ? await parkedRecordsOf(store) : []; const first = await eraseSummariesOf(store, ofIt, summaryErasure, { live: listedBefore, parked: parkedRecords }), summaries = [...first.gone]; const viewMark = tenantViewDeleteMark(); const deleted = await store.delete(recordId, { redactContent: redactAuditContent }); erasureViewRefusal(store, tenantViewDeletedSince(recordId, viewMark)); const facts = await eraseOwnScopeDerivedFacts(store, target, redactAuditContent, connector !== undefined, singleOrg); const ofFacts = await eraseSummariesOf(store, [...ofIt, ...facts.erased], summaryErasure, { live: facts.listed ?? await store.list(), parked: parkedRecords.filter((one) => !first.gone.includes(one)) }); summaries.push(...ofFacts.gone); /* those of the facts, and one that a dream wrote in between: from here on none can be */ // P1-10: facts derived from the erased record, its own tenant and scope only
   // prune persisted session-digest records referencing the erased turn so quoted text is gone on disk/store.
   const digestPrune = deleted || target !== undefined
     ? await pruneSessionDigestsForErasedRecord(store, recordId, {
@@ -293,7 +293,7 @@ export async function verifiablyDeleteMemory(
   if (!redactAuditContent) {
     auditContentResidual = true;
   } else if (supportsMemoryOperationRedaction(store)) {
-    auditEntriesRedacted = (await store.redactMemoryOperations(recordId, { includeLinks: connector !== undefined })) + digestPrune.auditEntriesRedacted;
+    const equalOnes = connector !== undefined && target !== undefined ? equalOnesTakenOut(target, await connector.listOperations()) : []; auditEntriesRedacted = (await store.redactMemoryOperations(recordId, { includeLinks: connector !== undefined })) + digestPrune.auditEntriesRedacted; for (const equal of equalOnes) auditEntriesRedacted += await store.redactMemoryOperations(equal, { includeLinks: true });
   } else {
     auditContentResidual = true;
   }
@@ -326,12 +326,17 @@ export async function verifiablyDeleteMemory(
   const remoteFailureDetails: string[] = [];
   if (remoteMirrors.length > 0) {
     const targetTenantId =
-      target?.orgId ?? target?.workspaceId ?? target?.ownerId ?? target?.agentId;
+      target === undefined
+        ? undefined
+        : (ownField(target, "orgId") ??
+          ownField(target, "workspaceId") ??
+          ownField(target, "ownerId") ??
+          ownField(target, "agentId"));
     const targetContentSample =
       target !== undefined ? contentString(target.content) : undefined;
     const hadEpisodeMeta =
       target?.metadata !== undefined && Object.prototype.hasOwnProperty.call(target.metadata, "trajectEpisode");
-    for (const mirror of remoteMirrors) {
+    for (const mirror of remoteMirrors) { const left = await mirrorSummariesLeft(mirror, summaries); if (left !== undefined) { remoteResidual = true; remoteFailureDetails.push(left); }
       try {
         const res = await mirror.eraseAndVerify({
           recordId,
@@ -354,7 +359,7 @@ export async function verifiablyDeleteMemory(
     }
   }
 
-  const verified = recordGone && tombstoneGone && referencesGone && !auditContentResidual && !physicalResidual && !tagCopy && !factHeld && !remoteResidual;
+  const verified = recordGone && tombstoneGone && referencesGone && !auditContentResidual && !physicalResidual && !tagCopy && !factHeld && !remoteResidual && !ofFacts.left;
 
   const provenance = target !== undefined ? receiptProvenance(readMemoryProvenance(target), await receiptIdPseudonym(store, target)) : undefined; const erased = target !== undefined ? await erasedContentDigest(store, target.content) : undefined; const erasedDigest = erased?.digest; const digestUnresolved = erased?.unresolved === true;
   return markTenantRefusal(hidden, {
@@ -368,10 +373,10 @@ export async function verifiablyDeleteMemory(
     cascadedLinkIds,
     danglingLinkIds,
     auditEntriesRedacted, auditContentResidual, ...(tombstoned === undefined || (!tombstoned && !supportsMemoryTombstones(store)) ? {} : { tombstonesErased: tombstoned && tombstoneGone ? 1 : 0 }), // a tenant view names the field only for a tombstone it owns, so a refused receipt looks like an unknown id's
-    ...(hidden?.auditVerificationReason !== undefined ? { auditVerificationReason: hidden.auditVerificationReason } : digestUnresolved ? { auditVerificationReason: MEMORY_ERASED_DIGEST_UNRESOLVED_REASON } : opLogResidual ? { auditVerificationReason: MEMORY_ERASED_AUDIT_RESIDUAL_REASON } : tagCopy ? { auditVerificationReason: MEMORY_ERASED_TAG_COPY_REASON } : factHeld ? { auditVerificationReason: MEMORY_ERASED_DERIVED_FACT_REASON } : heldTextResidual ? { auditVerificationReason: keyedCopy ?? MEMORY_ERASED_AUDIT_RESIDUAL_REASON } : {}),
+    ...(hidden?.auditVerificationReason !== undefined ? { auditVerificationReason: hidden.auditVerificationReason } : digestUnresolved ? { auditVerificationReason: MEMORY_ERASED_DIGEST_UNRESOLVED_REASON } : ofFacts.left ? { auditVerificationReason: MEMORY_ERASED_SUMMARY_LEFT_REASON } : opLogResidual ? { auditVerificationReason: MEMORY_ERASED_AUDIT_RESIDUAL_REASON } : tagCopy ? { auditVerificationReason: MEMORY_ERASED_TAG_COPY_REASON } : factHeld ? { auditVerificationReason: MEMORY_ERASED_DERIVED_FACT_REASON } : heldTextResidual ? { auditVerificationReason: keyedCopy ?? MEMORY_ERASED_AUDIT_RESIDUAL_REASON } : {}),
     physicalResidual, ...(damaged.count > 0 && damaged.reason !== undefined ? { physicalResidualReason: damaged.reason, physicalResidualReasons: [...(damaged.reasons ?? [damaged.reason])] } : {}),
     ...(digestPrune.refreshed > 0 ? { sessionDigestsRefreshed: digestPrune.refreshed } : {}),
-    ...(digestPrune.removed > 0 ? { sessionDigestsRemoved: digestPrune.removed } : {}),
+    ...(digestPrune.removed > 0 ? { sessionDigestsRemoved: digestPrune.removed } : {}), ...(summaries.length > 0 ? { summariesErased: summaries.length } : {}),
     ...(remoteResidual ? { remoteResidual: true, remoteResidualDetail: remoteFailureDetails.join("; ") } : {}),
     verified: verified && !digestUnresolved,
     ...(options.reason !== undefined ? { reason: options.reason } : {}),
@@ -397,7 +402,7 @@ export function memoryDeletionReceiptToJson(receipt: MemoryDeletionReceipt): Jso
     ...(receipt.auditVerificationReason !== undefined ? { auditVerificationReason: receipt.auditVerificationReason } : {}),
     physicalResidual: receipt.physicalResidual, ...(receipt.physicalResidualReason !== undefined ? { physicalResidualReason: receipt.physicalResidualReason } : {}), ...(receipt.physicalResidualReasons !== undefined ? { physicalResidualReasons: [...receipt.physicalResidualReasons] } : {}), ...(receipt.tombstonesErased !== undefined ? { tombstonesErased: receipt.tombstonesErased } : {}),
     ...(receipt.sessionDigestsRefreshed !== undefined ? { sessionDigestsRefreshed: receipt.sessionDigestsRefreshed } : {}),
-    ...(receipt.sessionDigestsRemoved !== undefined ? { sessionDigestsRemoved: receipt.sessionDigestsRemoved } : {}),
+    ...(receipt.sessionDigestsRemoved !== undefined ? { sessionDigestsRemoved: receipt.sessionDigestsRemoved } : {}), ...(ownField(receipt, "summariesErased") !== undefined ? { summariesErased: ownField(receipt, "summariesErased")! } : {}),
     ...(receipt.remoteResidual === true ? { remoteResidual: true } : {}),
     ...(receipt.remoteResidualDetail !== undefined ? { remoteResidualDetail: receipt.remoteResidualDetail } : {}),
     verified: receipt.verified,
@@ -409,7 +414,7 @@ export function memoryDeletionReceiptToJson(receipt: MemoryDeletionReceipt): Jso
 /** One-line human summary for CLI/audit display. */
 export function summarizeMemoryDeletionReceipt(receipt: MemoryDeletionReceipt): string {
   if (!receipt.found && receipt.verified && !receipt.auditContentResidual && !receipt.physicalResidual) {
-    return `memory ${receipt.recordId} not found (already absent) — verified erased`;
+    return [`memory ${receipt.recordId} not found (already absent) — verified erased`, ...summariesErasedWords(receipt)].join(" · ");
   }
   // A tenant view that may not delete the id (unknown, another tenant's, or shared) prints one line for all three, so
   // the text says nothing about whether the id exists elsewhere. The receipt still reports verified: false.
@@ -421,7 +426,7 @@ export function summarizeMemoryDeletionReceipt(receipt: MemoryDeletionReceipt): 
   const parts = [
     `memory ${receipt.recordId} ${receipt.deleted ? "erased" : "NOT erased"}`,
     ...(receipt.contentSha256 !== undefined ? [`sha256=${receipt.contentSha256.slice(0, 12)}…`] : []),
-    `links cascaded=${receipt.cascadedLinkIds.length}`
+    `links cascaded=${receipt.cascadedLinkIds.length}`, ...summariesErasedWords(receipt)
   ];
   if (receipt.danglingLinkIds.length > 0) parts.push(`DANGLING=${receipt.danglingLinkIds.length}`);
   parts.push(`audit redacted=${receipt.auditEntriesRedacted}`);
@@ -599,12 +604,12 @@ function ownScopeDerivedFacts(erased: MemoryRecord, records: readonly MemoryReco
 }
 
 /** Erase, with the same audit redaction as the erased record, every conversation fact {@link ownScopeDerivedFacts} selects. */
-async function eraseOwnScopeDerivedFacts(store: MemoryStore, target: MemoryRecord | undefined, redactContent: boolean, includeLinks: boolean, liveSingleOrg = false): Promise<void> {
-  if (target === undefined) return; const listed = await store.list(); // v3.1: a record that carries an organization makes the rule stricter
+async function eraseOwnScopeDerivedFacts(store: MemoryStore, target: MemoryRecord | undefined, redactContent: boolean, includeLinks: boolean, liveSingleOrg = false): Promise<{ readonly erased: readonly string[]; readonly listed?: readonly MemoryRecord[] }> { const erased: string[] = [];
+  if (target === undefined) return { erased }; const listed = await store.list(); // v3.1: a record that carries an organization makes the rule stricter
   for (const fact of ownScopeDerivedFacts(target, listed, liveSingleOrg && !erasureDataCarriesOrg(listed))) {
-    await store.delete(fact.id, { redactContent });
+    await store.delete(fact.id, { redactContent }); erased.push(fact.id);
     if (redactContent && supportsMemoryOperationRedaction(store)) await store.redactMemoryOperations(fact.id, { includeLinks });
-  }
+  } return { erased, ...(erased.length === 0 ? { listed } : {}) };
 }
 
 // ---- v3 F3: the receipt carries no free string of the erased record's provenance ----
@@ -841,7 +846,7 @@ export async function verifiablyDeleteMemories(
   if (ids.length > 0 && connector !== undefined) for (const record of await store.list()) if (requested.has(record.id)) before.set(record.id, record);
   const receipts = new Map<string, MemorySetDeletionReceipt>();
   const copyHeldInSet = new Map<string, ErasureCopyScope | undefined>(); // id -> its erased place, captured before its erase
-  for (const recordId of ids) {
+  for (const recordId of ids.length < 2 ? ids : new DreamSummaries(before.size > 0 ? before.values() : await store.list()).first(ids)) {
     const target = before.get(recordId), content = target === undefined ? undefined : contentString(target.content);
     if (content !== undefined && ids.some((other) => other !== recordId && !receipts.has(other) && before.has(other) && contentString(before.get(other)!.content) === content)) copyHeldInSet.set(recordId, await captureErasureCopyScope(store, recordId));
     receipts.set(recordId, await verifiablyDeleteMemory(store, recordId, options));
@@ -986,4 +991,44 @@ export async function recheckMemoryDeletionReceipt(store: MemoryStore, receipt: 
 /** How many remote mirrors an erase in `store` also asks. @internal */
 export function remoteMemoryMirrorCount(store: MemoryStore): number {
   return collectRemoteMirrors(store).length;
+}
+
+// ---- the summaries that dreams made of an erased record go with it ----
+import { DreamSummaries, equalOnesTakenOut, eraseSummariesOf } from "./dream-summaries.js";
+
+export interface VerifiableDeleteOptions {
+  /** Ids of summaries that stay although a dream made them of the record. Each other summary of it is erased with it. While one stays, the receipt reads `verified: false`. */
+  readonly keepSummaryIds?: readonly string[];
+}
+
+export interface MemoryDeletionReceipt {
+  /** Number of summaries erased with the record because a dream had made them of it, of a conversation fact erased with it, or of such a summary (present when > 0). */
+  readonly summariesErased?: number;
+}
+
+/** The value-free reason a receipt gives when a summary that a dream made of the erased record is still stored. */
+const MEMORY_ERASED_SUMMARY_LEFT_REASON = "Erasure is incomplete: a summary that a dream made of the erased record is still stored.";
+
+/** The parked records that `store` lists, with their content: a restore would bring one back. */
+async function parkedRecordsOf(store: MemoryStore): Promise<readonly MemoryRecord[]> {
+  if (!canListTombstones(store)) return [];
+  const ids = new Set((await store.listTombstones({ allTenants: true })).map(({ id }) => id));
+  return ids.size === 0 ? [] : (await verifyParkedRecords(store, ids)) ?? [];
+}
+
+function summariesErasedWords(receipt: MemoryDeletionReceipt): string[] {
+  const count = ownField(receipt, "summariesErased") ?? 0;
+  return count === 0 ? [] : [`${count} ${count === 1 ? "summary" : "summaries"} made of it erased`];
+}
+
+/** Erases the copies of `summaries` on `mirror`, and names each one that is not verified there: its id erases it again. */
+async function mirrorSummariesLeft(mirror: RemoteMemoryMirror, summaries: readonly MemoryRecord[]): Promise<string | undefined> {
+  const left: string[] = [];
+  for (const summary of summaries) {
+    const tenantId = ownField(summary, "orgId") ?? ownField(summary, "workspaceId") ?? ownField(summary, "ownerId") ?? ownField(summary, "agentId");
+    const input = { recordId: summary.id, ...(tenantId !== undefined ? { tenantId } : {}), contentSample: contentString(summary.content) };
+    const answer = await mirror.eraseAndVerify({ ...input, hadEpisodeMeta: Object.hasOwn(summary.metadata ?? {}, "trajectEpisode") }).catch(() => undefined);
+    if (answer?.verified !== true) left.push(summary.id);
+  }
+  return left.length === 0 ? undefined : `${mirror.label}: unverified remote erasure of the summaries made of it (${left.join(", ")})`;
 }

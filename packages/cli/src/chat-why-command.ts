@@ -63,6 +63,8 @@ export interface WhyCommandContext {
    * When absent, `attributeRun` defaults to a fixed epoch string for tests.
    */
   readonly attributedAt?: string;
+  /** Put the recalled record the answer was made from first when several score the same. A script keeps the order by id. */
+  readonly rankTiesByAnswer?: boolean;
 }
 
 export interface WhyCommandHealthRef {
@@ -182,7 +184,8 @@ export function renderRollbackProposalCard(proposal: OmegaRollbackProposal): str
 export function runWhyAttribution(
   output: RunOutput,
   traceSink: InMemoryTraceSink,
-  attributedAt?: string
+  attributedAt?: string,
+  rankTiesByAnswer = false
 ): { attribution: OmegaCausalAttribution; proposal: OmegaRollbackProposal | undefined } {
   const events = traceSink.events;
 
@@ -193,6 +196,7 @@ export function runWhyAttribution(
     skillAdapterUses: extractSkillAdapterUsesFromTrace(events),
     routeDecisions: extractRouteDecisionsFromTrace(events),
     traceEvents: events,
+    rankTiesByAnswer,
   });
 
   let proposal: OmegaRollbackProposal | undefined;
@@ -242,7 +246,8 @@ export async function handleWhyCommand(ctx: WhyCommandContext): Promise<void> {
   const { attribution, proposal } = runWhyAttribution(
     ctx.lastRunOutput,
     ctx.traceSink,
-    ctx.attributedAt
+    ctx.attributedAt,
+    ctx.rankTiesByAnswer
   );
 
   if (ctx.json === true) {

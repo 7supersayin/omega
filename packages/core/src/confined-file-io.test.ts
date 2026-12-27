@@ -3,6 +3,7 @@
  * progress cannot carry the file out of the root.
  */
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -53,6 +54,43 @@ describe("replaceFileInside", () => {
     // Pinned by descriptor (Linux), the rename lands in the directory that was checked.
     if (process.platform === "linux")
       expect(await readFile(path.join(root, "moved", "f"), "utf8")).toBe("NEW");
+  });
+
+  it("names the file it was asked to write when the folder takes no new file", async () => {
+    const target = path.join(root, "README.md");
+    await chmod(root, 0o555);
+    const error: unknown = await replaceFileInside(root, target, (handle) => handle.writeFile("NEW")).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    await chmod(root, 0o755);
+    expect(error).toMatchObject({
+      code: "EACCES",
+      path: target,
+      message: `EACCES: permission denied, open '${target}'`,
+    });
+    expect((error as Error).stack).not.toMatch(/\.omega-|\/proc\/self\/fd/u);
+  });
+
+  it("names the file it was asked to write when the last step fails, once", async () => {
+    const target = path.join(root, "README.md");
+    const error: unknown = await replaceFileInside(root, target, async (handle) => {
+      await handle.writeFile("NEW");
+      await mkdir(target);
+    }).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(error).toMatchObject({ syscall: "rename", path: target, dest: target });
+    expect((error as Error).message).toMatch(/^[A-Z]+: [^']*, rename '[^']*'$/u);
+    expect((error as Error).message).toContain(target);
+  });
+
+  it("keeps the error of the bytes' own source as it was thrown", async () => {
+    const own = new TypeError("no more bytes");
+    await expect(
+      replaceFileInside(root, path.join(root, "f"), () => Promise.reject(own)),
+    ).rejects.toBe(own);
   });
 
   it("refuses a target or a read that resolves out of the root", async () => {

@@ -5,7 +5,7 @@ import path from "node:path";
 import { InMemoryMemoryStore } from "@omega/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createLiveTuiController } from "./live-controller.js";
-import type { TuiEventHandlers, TuiStatus } from "./types.js";
+import type { TuiAccessQuestion, TuiEventHandlers, TuiStatus } from "./types.js";
 
 let home: string;
 const open: { shutdown?: () => Promise<unknown>; stop: () => void }[] = [];
@@ -31,6 +31,16 @@ const answered = (): Response => {
     `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }], usage })}\n\n`;
   return new Response(
     `${chunk({ role: "assistant", content: "Here it is." }, null)}${chunk({}, "stop")}data: [DONE]\n\n`,
+    { headers: { "content-type": "text/event-stream" } },
+  );
+};
+/** One step: the files of the folder. */
+const listsFiles = (): Response => {
+  const call = { index: 0, id: "call_1", type: "function", function: { name: "file_list", arguments: "{}" } };
+  const chunk = (delta: object, finish_reason: string | null) =>
+    `data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+  return new Response(
+    `${chunk({ role: "assistant", tool_calls: [call] }, null)}${chunk({}, "tool_calls")}data: [DONE]\n\n`,
     { headers: { "content-type": "text/event-stream" } },
   );
 };
@@ -95,9 +105,14 @@ async function chat(
   const returned: string[] = [];
   const statuses: TuiStatus[] = [];
   let hasQuestion = false;
+  let isAsked = false;
+  const questions: TuiAccessQuestion[] = [];
+  /** Every form of the row about a trouble: what it is drawn from, and how many keys it names. */
+  const troubles: { readonly drawn: string; readonly keys: number }[] = [];
   const handlers: TuiEventHandlers = {
-    onMessage: ({ text, verboseOnly }) => {
+    onMessage: ({ id, text, verboseOnly, failed, trouble }) => {
       if (verboseOnly !== true) messages.push(text);
+      if (trouble !== undefined) troubles.push({ drawn: JSON.stringify([id, text, failed]), keys: trouble.keys.length });
     },
     onStreamDelta: () => {},
     onStreamEnd: () => {},
@@ -107,7 +122,11 @@ async function chat(
     onApproval: (request) => live.resolveApproval(request.id, "deny"),
     onModelOptions: () => {},
     onAccessQuestion: (question) => {
-      if (question !== undefined) hasQuestion = true;
+      if (question !== undefined) {
+        hasQuestion = true;
+        questions.push(question);
+      }
+      isAsked = question !== undefined;
     },
     ...(hasBox ? { onTextReturned: (text) => returned.push(text) } : {}),
     onExit: () => {},
@@ -115,7 +134,12 @@ async function chat(
   await live.start(handlers);
   live.setWorkflowMode?.("direct");
   const settled = (): number => statuses.filter((status) => status.settledTurn === true).length;
-  return { live, asked, messages, returned, settled, hasQuestion: () => hasQuestion };
+  /** "Not now" on the question how to go on, once it is there. */
+  const notNow = async (): Promise<void> => {
+    await vi.waitFor(() => expect(isAsked).toBe(true), wait);
+    live.dismissAccessQuestion?.();
+  };
+  return { live, asked, messages, returned, settled, notNow, questions, troubles, hasQuestion: () => hasQuestion };
 }
 const wait = { timeout: 30_000 };
 const BACK = "Your message is back in the box.";
@@ -168,16 +192,16 @@ describe("a message that failed", () => {
 
   it("three in a row come back once each, and an answer in between gives nothing back", async () => {
     let answer: () => Response = noNetwork;
-    const { live, returned, settled } = await chat(() => answer());
+    const { live, returned, settled, notNow } = await chat(() => answer());
     for (const [at, text] of ["message one", "message two", "message three"].entries()) {
       live.submit(text);
+      await notNow();
       await vi.waitFor(() => expect(returned).toHaveLength(at + 1), wait);
-      await vi.waitFor(() => expect(settled()).toBe(at + 1), wait);
     }
     expect(returned).toEqual(["message one", "message two", "message three"]);
     answer = answered;
     live.submit("message four");
-    await vi.waitFor(() => expect(settled()).toBe(4), wait);
+    await vi.waitFor(() => expect(settled()).toBe(1), wait); // a message that waits behind the question is not over
     expect(returned).toHaveLength(3);
   }, 90_000);
 
@@ -198,17 +222,63 @@ describe("a message that failed", () => {
   }, 90_000);
 
   it("of a command the command comes back, not the text it made", async () => {
-    const { live, returned, settled } = await chat(noNetwork);
+    const { live, returned, notNow } = await chat(noNetwork);
     live.submit("message one");
+    await notNow();
     await vi.waitFor(() => expect(returned).toEqual(["message one"]), wait);
-    await vi.waitFor(() => expect(settled()).toBe(1), wait);
     live.dispatchSlash?.("/retry");
+    await notNow();
     await vi.waitFor(() => expect(returned).toEqual(["message one", "/retry"]), wait);
-    await vi.waitFor(() => expect(settled()).toBeGreaterThan(1), wait);
     live.submit("message one"); // the same words, typed this time
+    await notNow();
     await vi.waitFor(
       () => expect(returned).toEqual(["message one", "/retry", "message one"]),
       wait,
     );
+  }, 90_000);
+});
+
+describe("a job that broke off after a step", () => {
+  const trouble = refuses(502, "server_error", "Bad gateway");
+  const noCredit = refuses(402, "402", "Insufficient credits. Add more using https://openrouter.ai/settings/credits");
+
+  it.each([
+    [trouble, "Wait and go on", "OpenRouter has trouble right now (error 502). What was done so far is kept.", true],
+    [noCredit, "I added credit: go on", "https://openrouter.ai/settings/credits and go on. What was done so far is kept.", undefined],
+  ] as const)(
+    "goes on from there with one key, and nothing is asked or done a second time",
+    async (fails, words, says, byItself) => {
+      const answers = [listsFiles, fails, fails, answered];
+      const { live, asked, messages, returned, questions } = await chat(() => (answers.shift() ?? answered)());
+      live.submit("which files are here");
+      await vi.waitFor(() => expect(questions).toHaveLength(1), wait);
+      expect(questions[0]!.choices[0]).toMatchObject({ kind: "again", label: words, ...(byItself === true ? { byItself } : {}) });
+      expect(messages.join("\n")).toContain(says);
+      expect(messages.join("\n")).not.toContain("Message failed.");
+      live.repeatAfterAccessQuestion?.();
+      await vi.waitFor(() => expect(questions).toHaveLength(2), wait);
+      expect(questions[1]!.choices[0]).not.toHaveProperty("byItself"); // by itself it waits once
+      live.repeatAfterAccessQuestion?.();
+      await vi.waitFor(() => expect(asked).toHaveLength(4), wait);
+      const last = JSON.stringify(JSON.parse(asked.at(-1)!));
+      expect(last.match(/which files are here/gu)?.length).toBeGreaterThanOrEqual(1);
+      expect(last).toContain("file_list");
+      expect(returned).toEqual([]);
+    },
+    90_000,
+  );
+
+  it("draws one row for the same trouble again, and changes nothing in it when it is over", async () => {
+    const answers = [trouble, trouble, answered];
+    const { live, asked, questions, troubles } = await chat(() => (answers.shift() ?? answered)());
+    live.submit("hello");
+    await vi.waitFor(() => expect(questions).toHaveLength(1), wait);
+    live.repeatAfterAccessQuestion?.();
+    await vi.waitFor(() => expect(questions).toHaveLength(2), wait);
+    expect(questions[1]!.tries).toBe(2);
+    live.repeatAfterAccessQuestion?.();
+    await vi.waitFor(() => expect(asked).toHaveLength(3), wait);
+    expect(new Set(troubles.map(({ drawn }) => drawn)).size).toBe(1);
+    expect(troubles.map(({ keys }) => keys > 0)).toEqual([true, false, true, false]);
   }, 90_000);
 });

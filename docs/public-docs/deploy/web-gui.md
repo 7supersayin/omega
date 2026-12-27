@@ -1,7 +1,7 @@
 # Run the local web GUI
 <!-- page: type=how-to status=ready backed-by=examples/docs/deploy/web-gui/serve.test.ts applies-to=cli,web -->
 
-Chat with Omega's built-in agent from a browser on your own machine with `npx @future-agi/omega web`, on the offline echo model or on a model endpoint you choose. This is a local console, not a hosted service.
+Chat with Omega's built-in agent from a browser on your own machine with `omega web`, on the offline echo model or on a model endpoint you choose. This is a local console, not a hosted service.
 
 ## When to use
 
@@ -18,13 +18,13 @@ Chat with Omega's built-in agent from a browser on your own machine with `npx @f
 ## When not to use
 
 - **Anyone else can reach the port.** The console's only login is the one-time address it prints ([Security](#security)); serve your own endpoint ([Embed an agent in a Node server](embed-in-a-node-server.md)).
-- **You work in a terminal.** Use `npx @future-agi/omega chat` ([Quickstart](../get-started/quickstart.md)).
+- **You work in a terminal.** Use `omega chat` ([Quickstart](../get-started/quickstart.md)).
 
 ## Before you start
 
-- Node.js 22.18+ and npm.
+- Node.js 22.18+ and Omega ([Installation](../get-started/installation.md)). In an unknown folder, start `omega`, not `npx`: npm can run files from it before Omega starts.
 - A directory the agent may change: its file and shell tools act there.
-- For real answers, an OpenAI-compatible endpoint (vLLM, Ollama, LM Studio or a LiteLLM proxy), or a vendor credential saved with `npx @future-agi/omega login`.
+- For real answers, an OpenAI-compatible endpoint (vLLM, Ollama, LM Studio or a LiteLLM proxy), or a vendor credential saved with `omega login`.
 
 ## Steps
 
@@ -34,7 +34,7 @@ Chat with Omega's built-in agent from a browser on your own machine with `npx @f
 <!-- verified-by: examples/docs/deploy/web-gui/serve.test.ts -->
 ```bash
 mkdir -p scratch
-npx @future-agi/omega web --workspace scratch
+omega web --workspace scratch
 ```
 
 ```text title="Example output (your port will differ)"
@@ -51,10 +51,10 @@ A reload, a second tab or a restarted browser shows the same conversation, as lo
 <!-- verified-by: examples/docs/deploy/web-gui/serve.test.ts -->
 ```bash
 export OMEGA_MODEL_BASE_URL=http://127.0.0.1:8000/v1 OMEGA_MODEL=my-model
-npx @future-agi/omega web --backend gateway --port 8919 --workspace scratch
+omega web --backend gateway --port 8919 --workspace scratch
 ```
 
-`--backend gateway` sends each turn to the Chat Completions endpoint at `OMEGA_MODEL_BASE_URL`, as the model `OMEGA_MODEL`, with `OMEGA_MODEL_API_KEY` as a bearer token when you set it. Without `OMEGA_MODEL_BASE_URL` the command exits 1 before it opens a port. For a vendor, save its key once with `npx @future-agi/omega login`, then pass `--backend openai` or another vendor name.
+`--backend gateway` sends each turn to the Chat Completions endpoint at `OMEGA_MODEL_BASE_URL`, as the model `OMEGA_MODEL`, with `OMEGA_MODEL_API_KEY` as a bearer token when you set it. Without `OMEGA_MODEL_BASE_URL` the command exits 1 before it opens a port. For a vendor, save its key once with `omega login`, then pass `--backend openai` or another vendor name.
 
 ### Send a turn from a script
 
@@ -76,7 +76,7 @@ Press Ctrl-C or send `SIGTERM`: running turns get 5 seconds, then callers get an
 
 <details><summary>Source</summary>
 
-The backends: `packages/cli/src/web-command.ts:172-207`. The bind address, workspace and port defaults: `packages/cli/src/web-command.ts:405`, `packages/cli/src/web-command.ts:416`, `packages/cli/src/web-command.ts:652`. The chat route and its per-session history: `packages/cli/src/web-command.ts:669-740`. The signal handlers: `packages/cli/src/web-command.ts:1938-1954`.
+The backends: `packages/cli/src/web-command.ts:172-207`. The bind address, workspace and port defaults: `packages/cli/src/web-command.ts:405`, `packages/cli/src/web-command.ts:416`, `packages/cli/src/web-command.ts:652`. The chat route and its per-session history: `packages/cli/src/web-command.ts:669-740`. The signal handlers: `packages/cli/src/web-command.ts:1939-1955`.
 
 </details>
 
@@ -99,7 +99,7 @@ model calls: 2, model name sent: my-model
 SIGTERM -> exit code 0
 ```
 
-The second answer counts two questions, so the model was shown the first turn. The request from another website is refused before any model call.
+The request from another website is refused before any model call.
 
 ## Security
 
@@ -114,7 +114,7 @@ The session stops other programs and users on the same machine; whoever can read
 
 <details><summary>Source</summary>
 
-`packages/cli/src/web-command.ts:358-397` and `packages/cli/src/web-command.ts:514-529`. The refusal without `--allow-remote` and the warning with it: `packages/cli/src/web-command.ts:1871-1879`, `packages/cli/src/web-command.ts:1880-1885`. `--spec`: `packages/cli/src/web-command.ts:142-158`, `packages/cli/src/web-command.ts:1841-1855`. `--backend vertex`: `packages/cli/src/web-agent-spec.ts:37-46`.
+`packages/cli/src/web-command.ts:358-397` and `packages/cli/src/web-command.ts:514-529`. The refusal without `--allow-remote` and the warning with it: `packages/cli/src/web-command.ts:1872-1880`, `packages/cli/src/web-command.ts:1881-1886`. `--spec`: `packages/cli/src/web-command.ts:142-158`, `packages/cli/src/web-command.ts:1842-1856`. `--backend vertex`: `packages/cli/src/web-agent-spec.ts:37-46`.
 
 </details>
 
@@ -141,8 +141,6 @@ The session stops other programs and users on the same machine; whoever can read
 
 **The model: `--backend` and `OMEGA_CHAT_LIVE`.** With no `--backend`, the GUI serves `echo`, unless `OMEGA_CHAT_LIVE` holds any non-empty value, which selects `gateway`.
 
-An explicit `--backend` takes precedence.
-
 `gateway` refuses to start without `OMEGA_MODEL_BASE_URL`, printing `The gateway backend needs an OpenAI-compatible endpoint`.
 
 A vendor backend with no stored or environment credential also exits 1 before it binds; it does not fall back to `echo`.
@@ -167,7 +165,7 @@ The `--backend=<name>` spelling is refused too: write `--backend <name>`.
 
 <details><summary>Source</summary>
 
-`packages/cli/src/web-command.ts:172-207`, `packages/cli/src/web-agent-spec.ts:37-46` and `packages/cli/src/web-command.ts:1763-1952`. A `--backend` name no command knows exits 2: `packages/cli/src/backend-provider.ts:54-58`.
+`packages/cli/src/web-command.ts:172-207`, `packages/cli/src/web-agent-spec.ts:37-46` and `packages/cli/src/web-command.ts:1764-1953`. A `--backend` name no command knows exits 2: `packages/cli/src/backend-provider.ts:54-58`.
 
 </details>
 
@@ -246,7 +244,7 @@ curl -s -H "x-omega-web-session: $session" http://127.0.0.1:8919/api/eval -H 'co
 
 <details><summary>Source</summary>
 
-The embedder the CLI installs before it runs any command other than `omega agents`: `packages/cli/src/cli-main.ts:839-853`, `packages/cli/src/cli-main.ts:1279-1280`.
+The embedder the CLI installs before it runs any command other than `omega agents`: `packages/cli/src/cli-main.ts:839-853`, `packages/cli/src/cli-main.ts:1282-1283`.
 
 </details>
 

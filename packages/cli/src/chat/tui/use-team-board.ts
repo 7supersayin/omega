@@ -28,8 +28,8 @@ import type { TuiApprovalRequest, TuiMessage, TuiStatus } from "./types.js";
 
 /** What `/team` says before a team exists. */
 export const NO_TEAM_YET = [
-  "No team in this chat yet. In a team several helpers work at the same time; that uses more of your plan.",
-  "Ask in your own words, for example: use a team to look for mistakes in src, one helper for each file",
+  "No team in this chat yet. In a team several agents work at the same time; that uses more of your plan.",
+  "Ask in your own words, for example: use a team to look for mistakes in src, one agent for each file",
 ].join("\n");
 /** For a chat of a version that did not keep its teams. */
 export const TEAMS_NOT_KEPT =
@@ -37,12 +37,12 @@ export const TEAMS_NOT_KEPT =
 
 /** What `/team help` says. */
 export const TEAM_HELP = [
-  "On the team board you see who of your helpers does what. /team opens it, /team stop ends them and asks first.",
+  "On the team board you see who of your agents does what. /team opens it, /team stop ends them and asks first.",
   "For a new team ask in your own words, or put the job behind it, like /team look for mistakes in src",
 ].join("\n");
 const BOARD_IS_CLOSED =
-  "The board is closed, the helpers go on. /team opens it, /team stop ends them.";
-const NOBODY_WORKS = "No helper works now.";
+  "The board is closed, the agents go on. /team opens it, /team stop ends them.";
+const NOBODY_WORKS = "No agent works now.";
 
 /** What `/team <job>` asks Omega for. */
 export function teamRequest(job: string): string {
@@ -52,7 +52,7 @@ export function teamRequest(job: string): string {
 /** For a chat that was opened again and has no team in its folder: whether there was one is not known. */
 export const NO_TEAM_KEPT = [
   "No team is kept in this chat. Teams are kept from this version on; of an older one only what came out stands above.",
-  "For a new team ask in your own words, for example: use a team to look for mistakes in src, one helper for each file",
+  "For a new team ask in your own words, for example: use a team to look for mistakes in src, one agent for each file",
 ].join("\n");
 /** Rows of a chat that was opened again have such ids. */
 const FROM_BEFORE = /^(?:resumed-|tool-output-)/u;
@@ -90,8 +90,9 @@ export interface TeamBoardSeams {
 
 /** After something on top of the chat has closed, Esc does nothing in the chat for this long, and each Esc begins it again. */
 const ESC_QUIET_MS = 1_000;
-/** The Esc that stops counts from this long after the question stands there. */
+/** The Esc that stops counts from this long after the question stands there, and no longer than that: a later one asks anew. */
 const STOP_READ_MS = 600;
+const STOP_ASKED_MS = 6_000;
 
 export interface TeamBoardHandle {
   readonly boards: TeamBoards;
@@ -124,6 +125,8 @@ export interface TeamBoardHandle {
   readonly holdsEsc: (at: number) => boolean;
   /** Whether that question stands there. */
   readonly stopAsked: () => boolean;
+  /** The answer of the message stands in the chat; that the message is over is told a moment later. */
+  readonly hasAnswered: () => boolean;
   /** Another key was pressed: they go on. */
   readonly dropStop: () => void;
   readonly quietEsc: () => void;
@@ -216,8 +219,13 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
     let quietUntil = 0;
     /** The question whether all helpers of one team stop. */
     let stopAsked: { readonly board: TeamBoardModel; readonly at: number } | undefined;
-    const stopAskedAt = (): number | undefined =>
-      stopAsked !== undefined && stopAsked.board === boards.message ? stopAsked.at : undefined;
+    const stopAskedAt = (now = Date.now()): number | undefined =>
+      stopAsked !== undefined &&
+      stopAsked.board === boards.message &&
+      now - stopAsked.at < STOP_ASKED_MS &&
+      openHelpers(stopAsked.board, "of the message") > 0
+        ? stopAsked.at
+        : undefined;
     /** The teams that work now: that of the message first, then the newest. */
     const atWork = (): readonly TeamBoardModel[] =>
       [
@@ -302,14 +310,17 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
           quietUntil = at + ESC_QUIET_MS;
           return true;
         }
-        const asked = stopAskedAt();
+        const asked = stopAskedAt(at);
         if (working > 0 && asked !== undefined && at - asked < STOP_READ_MS) return true;
         const asks = working > 0 && asked === undefined;
         stopAsked = asks && board !== undefined ? { board, at } : undefined;
+        // The question goes by itself when nobody answers it.
+        if (asks) setTimeout(bump, STOP_ASKED_MS + 50).unref?.();
         bump();
         return asks;
       },
       stopAsked: (): boolean => stopAskedAt() !== undefined,
+      hasAnswered: (): boolean => busy && answer !== undefined,
       dropStop: (): void => {
         if (stopAsked === undefined) return;
         stopAsked = undefined;
@@ -405,8 +416,11 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
         redraw();
       },
       onMessage: (message: TuiMessage): void => {
-        if (message.role === "assistant" && message.id.startsWith("a-final-"))
+        if (message.role === "assistant" && message.id.startsWith("a-final-")) {
           answer = message.text;
+          // The rows of the team go in the same picture in which the answer comes.
+          bump();
+        }
         if (message.id.startsWith("interrupt-")) stopped = true;
       },
       onStatus: (status: Partial<TuiStatus>): void => {
@@ -573,7 +587,7 @@ export function whoAsks(team: TeamBoardHandle, card: TuiApprovalRequest): string
     const helper = [...board.helpers.values()].find((one) => one.needs?.id === card.id);
     if (helper === undefined) continue;
     const all = board.counts().all;
-    return all > 1 ? `${helper.name}, one of your ${all} helpers` : `${helper.name}, your helper`;
+    return all > 1 ? `${helper.name}, one of your ${all} agents` : `${helper.name}, your agent`;
   }
   return undefined;
 }

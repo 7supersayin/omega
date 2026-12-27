@@ -48,8 +48,8 @@ export interface FleetClientOptions {
   /** Custom fetch implementation (defaults to globalThis.fetch). */
   readonly fetch?: typeof fetch;
   /**
-   * Timeout of one request in milliseconds. Default: 45_000. When you set it, it is also how long `invoke`
-   * waits for a run; left out, it waits 10 minutes.
+   * Timeout of one request in milliseconds. Default: 45_000. When you set it, it is also how long `invoke` and
+   * `waitForRun` wait for a run; left out, they wait 10 minutes.
    */
   readonly timeoutMs?: number;
   /** Maximum bounded retries for idempotent reads and keyed writes on 429/502/503/504/network failures. Default: 2. */
@@ -63,7 +63,7 @@ export interface FleetClientOptions {
 /** Per-request options supported across FleetClient methods. */
 export interface FleetRequestOptions {
   readonly signal?: AbortSignal;
-  /** Timeout of the request in milliseconds. For `invoke` it is how long it waits for the run (default: 10 minutes). */
+  /** Timeout of the request in milliseconds. For `invoke` and `waitForRun` it is how long they wait for the run (default: 10 minutes). */
   readonly timeoutMs?: number;
   readonly maxRetries?: number;
   /** Pass a string key or `true` to auto-generate a UUID Idempotency-Key header. */
@@ -170,8 +170,8 @@ export interface FleetInvokeOptions extends FleetRequestOptions {
   readonly pollIntervalMs?: number;
 }
 
-/** How `invoke` waits for the run it started. */
-interface RunWaitOptions extends FleetRequestOptions {
+/** Options for FleetClient.waitForRun(). */
+export interface FleetWaitOptions extends FleetRequestOptions {
   readonly surface?: FleetSurface;
   /** Poll interval in milliseconds. Default: 150, and 1_000 after the first 45 seconds. */
   readonly pollIntervalMs?: number;
@@ -190,7 +190,7 @@ export interface FleetStreamOptions extends FleetRequestOptions {
   readonly lastEventId?: string;
   /** Max reconnect attempts in a row that bring nothing new, after the connection ended before the run did. Default: 5. */
   readonly maxReconnects?: number;
-  /** Delay before the first reconnect in milliseconds; each further attempt waits that much longer. Default: 250. */
+  /** Delay before the first reconnect in milliseconds; each further attempt waits twice as long. Default: 250. */
   readonly reconnectDelayMs?: number;
 }
 
@@ -575,13 +575,15 @@ export class FleetClientError extends Error {
   readonly code: FleetClientErrorCode;
   readonly details?: Record<string, unknown>;
   readonly path?: string;
+  /** The run the error is about, when it had been started: the run may go on, so wait for this id instead of starting it again. */
+  readonly runId?: string;
 
   constructor(
     status: number | null,
     code: FleetClientErrorCode,
     message: string,
     details?: Record<string, unknown>,
-    extra: { readonly path?: string; readonly cause?: unknown } = {}
+    extra: { readonly path?: string; readonly cause?: unknown; readonly runId?: string } = {}
   ) {
     super(message, extra.cause !== undefined ? { cause: extra.cause } : undefined);
     this.name = "FleetClientError";
@@ -589,11 +591,12 @@ export class FleetClientError extends Error {
     this.code = code;
     if (details !== undefined) this.details = details;
     if (extra.path !== undefined) this.path = extra.path;
+    if (extra.runId !== undefined) this.runId = extra.runId;
   }
 }
 
-/** The run that an error is about, when it had been started. */
-const startedRuns = new WeakMap<FleetClientError, string>();
+/** Starts that got no answer although at least one of their requests may have reached the server. */
+const unanswered = new WeakSet<FleetClientError>();
 
 /** Type guard for FleetClientError, optionally narrowing by error code. */
 export function isFleetClientError(value: unknown, code?: FleetClientErrorCode): value is FleetClientError {
@@ -665,8 +668,12 @@ interface InternalRequestInit {
   readonly idempotencyKey?: string | boolean;
   readonly extraSecrets?: readonly string[];
   readonly omitAuth?: boolean;
-  /** Starts a run on Studio and waits for it: the head of the answer names the run, and the body comes when it stops. */
+  /** Starts a run: an answer that breaks off is an error, never an empty run. */
   readonly startsRun?: boolean;
+  /** Starts a run on Studio and waits for it: the head of the answer names the run, and the body comes when it stops. */
+  readonly answersWithRun?: boolean;
+  /** The key is the client's own: sent once, and again only when the answer got lost and the server keeps keys (`true`). */
+  readonly repeatLost?: boolean;
 }
 
 interface ParsedSseFrame {
@@ -1160,15 +1167,15 @@ export class FleetClient {
   /**
    * Invoke a Fleet agent.
    * - Defaults to sync/wait mode (`wait: true`), returning once the run settles (terminal status or waiting_approval).
-   * - Waits 10 minutes, or as long as your own `timeoutMs` says. When the time is up the run goes on: the error names
-   *   it, for `getRun`. A second call starts the work again, unless both calls have the same `idempotencyKey`.
+   * - Waits 10 minutes, or as long as your own `timeoutMs` says. When the time is up the run goes on: the error carries
+   *   its `runId` for `waitForRun`. A second call starts the work again, unless both calls have the same `idempotencyKey`.
    * - Pass `{ async: true }` or `{ wait: false }` to dispatch and return the run handle immediately.
    */
   async invoke(agent: string, input: string | Record<string, unknown>, options: FleetInvokeOptions = {}): Promise<FleetRun> {
     const agentId = requireNonEmpty(agent, "agent");
     const shouldWait = options.async === true ? false : options.wait !== false;
     // Everything the caller set for the call goes with its later requests too, but for the key of the start.
-    const waiting: RunWaitOptions = {
+    const waiting: FleetWaitOptions = {
       ...optField("signal", options.signal),
       ...optField("headers", options.headers),
       ...optField("maxRetries", options.maxRetries),
@@ -1181,7 +1188,7 @@ export class FleetClient {
       dispatched = await this.dispatchRun(agentId, input, options, !shouldWait);
     } catch (err) {
       // Studio named the run, and that one request ended before the run did: the rest of the wait reads the run.
-      const lost = err instanceof FleetClientError && (err.code === "timeout" || err.code === "network_error") ? startedRuns.get(err) : undefined;
+      const lost = err instanceof FleetClientError && (err.code === "timeout" || err.code === "network_error") ? err.runId : undefined;
       if (lost === undefined || Date.now() - startedAt >= this.waitMs(options)) throw err;
       const timeoutMs = Math.max(1_000, Math.min(DEFAULT_TIMEOUT_MS, startedAt + this.waitMs(options) - Date.now()));
       const first = await this.getRun(lost, undefined, { ...reqOpts(waiting), surface: "studio", timeoutMs }).catch((next: unknown) => {
@@ -1199,6 +1206,14 @@ export class FleetClient {
   }
 
   /**
+   * Wait for a run that was already started, by its id, and return it once it settles (terminal status or
+   * waiting_approval). Waits 10 minutes, or as long as your own `timeoutMs` says.
+   */
+  async waitForRun(runId: string, agent?: string, options: FleetWaitOptions = {}): Promise<FleetRun> {
+    return this.pollRun(requireNonEmpty(runId, "runId"), agent, options);
+  }
+
+  /**
    * Stream live SSE events from a Fleet agent run (`AsyncIterable<FleetStreamEvent>`).
    * Supports `AbortSignal` cancellation and `Last-Event-ID` resumption.
    *
@@ -1207,7 +1222,7 @@ export class FleetClient {
    * `message_complete` event, and text that it sends again is known by its words and left out. The stream ends when the
    * server says that the run waits for an approval. When the run is over and no closing event comes, the
    * last event is its `status`. When new attempts bring nothing new, or the rest of the text cannot be read, the error
-   * names the run. Aborting ends the stream, not the run.
+   * carries the `runId`. Aborting ends the stream, not the run.
    */
   stream(agent: string, input: string | Record<string, unknown>, options: FleetStreamOptions = {}): FleetStream {
     const agentId = requireNonEmpty(agent, "agent");
@@ -1278,7 +1293,7 @@ export class FleetClient {
           }
 
           if (response !== undefined && isRedirectResponse(response)) {
-            throw new FleetClientError(response.status, "redirect_refused", "The server redirected the stream request; redirects are not followed.", undefined, { path: streamPath });
+            throw new FleetClientError(response.status, "redirect_refused", "The server redirected the stream request; redirects are not followed.", undefined, { path: streamPath, runId });
           }
 
           if (response !== undefined && !response.ok) {
@@ -1291,7 +1306,7 @@ export class FleetClient {
                 continue;
               }
             }
-            if (!catchingUp && !RETRYABLE_STATUSES.has(response.status)) throw failure;
+            if (!catchingUp && !RETRYABLE_STATUSES.has(response.status)) throw aboutRun(failure, runId);
           } else if (response !== undefined) {
             connected = true;
             const reader = response.body?.getReader();
@@ -1379,7 +1394,7 @@ export class FleetClient {
           // The missed events of a run that is over are fetched at once; every other new attempt waits longer.
           if (over === undefined || catchingUp) {
             attempt += 1;
-            await abortableSleep(reconnectDelayMs * attempt, controller.signal);
+            await abortableSleep(reconnectDelayMs * 2 ** (attempt - 1), controller.signal);
           }
           text.reconnected();
         }
@@ -1692,6 +1707,11 @@ export class FleetClient {
     preferAsync: boolean
   ): Promise<{ readonly run: FleetRun; readonly surface: "os" | "workspace" | "studio" }> {
     const order = this.resolveSurfaceOrder(options.surface, "os");
+    const given = resolveIdempotencyKey(options.idempotencyKey);
+    // The client's own key lets the server know a start that it asks for again because the answer got lost. The agent routes of
+    // a Console keep such a key only as long as the server runs, so a start there is not asked for again.
+    const ownKey = generateUuid();
+    const key = (surface: FleetSurface) => ({ ...reqOpts(options), idempotencyKey: given ?? ownKey, startsRun: true, ...(given === undefined ? { repeatLost: surface !== "os" } : {}) });
     const start = this.trySurfaces(order, async (surface) => {
       if (surface === "os") {
         const body: Record<string, unknown> = {
@@ -1700,7 +1720,7 @@ export class FleetClient {
           ...(options.metadata !== undefined ? { metadata: options.metadata } : {}),
           ...(options.modelId !== undefined ? { modelId: options.modelId } : {})
         };
-        const res = await this.requestJson({ method: "POST", path: `/os/agents/${seg(agentId)}/runs`, body, ...reqOpts(options) });
+        const res = await this.requestJson({ method: "POST", path: `/os/agents/${seg(agentId)}/runs`, body, ...key("os") });
         return { run: runFromReply(res, ["run", "conversation", "data"], "os", agentId), surface: "os" as const };
       }
       if (surface === "workspace") {
@@ -1713,7 +1733,7 @@ export class FleetClient {
           ...(options.metadata !== undefined ? { metadata: options.metadata } : {}),
           ...(options.modelId !== undefined ? { modelId: options.modelId } : {})
         };
-        const res = await this.requestJson({ method: "POST", path: "/workspace/conversations", body, ...reqOpts(options) });
+        const res = await this.requestJson({ method: "POST", path: "/workspace/conversations", body, ...key("workspace") });
         return { run: runFromReply(res, ["conversation", "run", "data"], "workspace", agentId), surface: "workspace" as const };
       }
       const given = sanitizeHeaders(options.headers);
@@ -1725,18 +1745,17 @@ export class FleetClient {
         input,
         ...(options.metadata !== undefined ? { metadata: options.metadata } : {})
       };
-      const res = await this.requestJson({ method: "POST", path: "/studio/v1/runs", body, ...reqOpts(options), headers: studioHeaders, startsRun: !preferAsync });
+      const res = await this.requestJson({ method: "POST", path: "/studio/v1/runs", body, ...key("studio"), headers: studioHeaders, answersWithRun: !preferAsync });
       return { run: runFromReply(res, ["run", "data"], "studio", agentId), surface: "studio" as const };
     });
     return start.catch((err: unknown) => {
       // No answer came: the server may have started the run all the same.
-      const unanswered = err instanceof FleetClientError && (err.code === "timeout" || err.code === "network_error") && !startedRuns.has(err) && !neverSent(err.cause);
-      throw unanswered ? withWords(err, ` The run may have been started: look with runs(${JSON.stringify(agentId)}). ${STARTS_AGAIN}`) : err;
+      throw err instanceof FleetClientError && unanswered.has(err) ? withWords(err, ` The run may have been started: look with runs(${JSON.stringify(agentId)}). ${STARTS_AGAIN}`) : err;
     });
   }
 
   /** A run that was already over when it was started: that reply has no messages, so they are read once. */
-  private async withAnswer(run: FleetRun, agent: string | undefined, options: RunWaitOptions): Promise<FleetRun> {
+  private async withAnswer(run: FleetRun, agent: string | undefined, options: FleetWaitOptions): Promise<FleetRun> {
     const studio = Object.hasOwn(options, "surface") && options.surface === "studio";
     if (studio || run.id === "" || run.output !== undefined || run.messages !== undefined) return run;
     try {
@@ -1772,7 +1791,7 @@ export class FleetClient {
   private lostRun(runId: string, started: boolean, attempts: number, failure: FleetClientError | undefined): FleetClientError {
     const lost = failure ?? new FleetClientError(null, "stream_error", `The events of run ${runId} ended before the run did.`);
     const tried = attempts === 0 ? "" : ` ${attempts} new ${attempts === 1 ? "attempt" : "attempts"} brought nothing new.`;
-    return aboutRun(lost, runId, `${tried} The run may still go on: ${readIt(runId, started)}`);
+    return aboutRun(lost, runId, `${tried} The run may still go on: ${waitFor(runId, started)}`);
   }
 
   /** How long the caller waits for a run: the timeout of the call, else the client's own, else 10 minutes. */
@@ -1783,7 +1802,7 @@ export class FleetClient {
   private async pollRun(
     runId: string,
     agent: string | undefined,
-    options: RunWaitOptions,
+    options: FleetWaitOptions,
     started?: FleetRun,
     startedAt = Date.now()
   ): Promise<FleetRun> {
@@ -1799,14 +1818,16 @@ export class FleetClient {
           throw new FleetClientError(
             null,
             "timeout",
-            `Timed out waiting for run ${runId} to settle (last status: ${latest.status}). The run goes on: ${readIt(runId, true)} Set timeoutMs to wait longer.`
+            `Timed out waiting for run ${runId} to settle (last status: ${latest.status}). The run goes on: ${waitFor(runId, true)} Set timeoutMs to wait longer.`,
+            undefined,
+            { runId }
           );
         }
         const intervalMs = Date.now() - startedAt < DEFAULT_TIMEOUT_MS ? DEFAULT_POLL_INTERVAL_MS : LATER_POLL_INTERVAL_MS;
         await abortableSleep(Math.min(positiveFinite(options.pollIntervalMs, intervalMs, "pollIntervalMs"), remaining), options.signal);
       }
       if (options.signal?.aborted) {
-        throw new FleetClientError(null, "aborted", "Fleet invoke wait was aborted.");
+        throw new FleetClientError(null, "aborted", "The wait for the run was aborted.", undefined, { runId });
       }
       const requestMs = Math.max(1_000, deadlineMs - Date.now());
       try {
@@ -1818,7 +1839,7 @@ export class FleetClient {
         if (Object.hasOwn(latest, "surface")) surface = latest.surface;
       } catch (err) {
         if (!(err instanceof FleetClientError)) throw err;
-        throw aboutRun(err, runId, err.code === "timeout" || err.code === "network_error" ? ` The run may still go on: ${readIt(runId, true)}` : "");
+        throw aboutRun(err, runId, err.code === "timeout" || err.code === "network_error" ? ` The run may still go on: ${waitFor(runId, true)}` : "");
       }
     }
     return latest;
@@ -2222,7 +2243,8 @@ export class FleetClient {
       } catch (err) {
         lastError = err;
         const hasMore = i < surfaces.length - 1;
-        if (hasMore && isFallbackError(err)) {
+        // Work that may be done already is not asked for a second time, on another route.
+        if (hasMore && isFallbackError(err) && !(err instanceof FleetClientError && unanswered.has(err))) {
           continue;
         }
         throw err;
@@ -2270,12 +2292,15 @@ export class FleetClient {
       }
     }
 
-    const canRetry = init.method === "GET" || init.method === "HEAD" || idempotencyKey !== undefined;
-    const maxRetries = canRetry ? nonNegativeInteger(init.maxRetries, this.maxRetries, "maxRetries") : 0;
+    const mostRetries = nonNegativeInteger(init.maxRetries, this.maxRetries, "maxRetries");
+    const canRetry = init.method === "GET" || init.method === "HEAD" || (idempotencyKey !== undefined && init.repeatLost === undefined);
+    const maxRetries = canRetry ? mostRetries : 0;
     const timeoutMs = positiveFinite(init.timeoutMs, this.timeoutMs, "timeoutMs");
     const targetUrl = this.buildUrl(init.path, init.query);
     /** The run this request started, once the server named it. */
     let runId: string | undefined;
+    /** A request without an answer may have reached the server. */
+    let sent = false;
 
     for (let attempt = 0; ; attempt += 1) {
       if (init.signal?.aborted) {
@@ -2305,12 +2330,12 @@ export class FleetClient {
           );
         }
 
-        if (init.startsRun === true) runId = startedRunId(response.headers) ?? runId;
+        if (init.answersWithRun === true) runId = startedRunId(response.headers) ?? runId;
         // The answer to a start can break off while its run goes on: that is an error, never an empty run.
         const text = await (init.startsRun === true ? response.text() : safeReadText(response));
         if (runId !== undefined && !isJson(text)) throw new Error("the answer broke off");
         // A start that failed after its head was sent has the status of the failure in its body.
-        const status = (init.startsRun === true ? startFailureStatus(text) : undefined) ?? response.status;
+        const status = (init.answersWithRun === true ? startFailureStatus(text) : undefined) ?? response.status;
         if (response.ok && status === response.status) {
           if (text.trim().length === 0) return {};
           try {
@@ -2329,7 +2354,10 @@ export class FleetClient {
         }
 
         const refused = this.buildHttpError(status, text, init.path, extraSecrets);
-        throw runId === undefined ? refused : aboutRun(refused, runId);
+        if (runId !== undefined) throw aboutRun(refused, runId);
+        // A gateway that gave up on the start says nothing about the server behind it.
+        if (init.method !== "GET" && (sent || (init.startsRun === true && (status === 502 || status === 504)))) unanswered.add(refused);
+        throw refused;
       } catch (err) {
         clearTimeout(timer);
         init.signal?.removeEventListener("abort", onOuterAbort);
@@ -2339,7 +2367,10 @@ export class FleetClient {
           throw new FleetClientError(null, "aborted", "Request was aborted.", undefined, { path: init.path, cause: err, ...optField("runId", runId) });
         }
         const timedOut = attemptController.signal.aborted;
-        if (attempt < maxRetries) {
+        sent ||= !neverSent(err);
+        // The caller's own time is up after a timeout, and a run that has a name is waited for by it.
+        const lost = init.repeatLost === true && !timedOut && runId === undefined && attempt < mostRetries;
+        if (attempt < maxRetries || lost) {
           const delayMs = retryDelayMs(attempt, this.retryBaseDelayMs, null);
           await abortableSleep(delayMs, init.signal);
           continue;
@@ -2347,7 +2378,9 @@ export class FleetClient {
         const failure = timedOut
           ? new FleetClientError(null, "timeout", `Request to ${init.path} timed out after ${timeoutMs}ms.`, undefined, { path: init.path, cause: err })
           : this.wrapTransportError(err, init.path, extraSecrets);
-        throw runId === undefined ? failure : aboutRun(failure, runId, ` The run may still go on: ${readIt(runId, true)}`);
+        if (runId !== undefined) throw aboutRun(failure, runId, ` The run may still go on: ${waitFor(runId, true)}`);
+        if (init.method !== "GET" && sent) unanswered.add(failure);
+        throw failure;
       } finally {
         clearTimeout(timer);
         init.signal?.removeEventListener("abort", onOuterAbort);
@@ -2521,24 +2554,23 @@ function startFailureStatus(text: string): number | undefined {
 
 /** The same error, about this run, and with more words when there is something to do. */
 function aboutRun(error: FleetClientError, runId: string, more = ""): FleetClientError {
-  const about = withWords(error, more);
-  startedRuns.set(about, runId);
-  return about;
+  return withWords(error, more, runId);
 }
 
-function withWords(error: FleetClientError, more: string): FleetClientError {
+function withWords(error: FleetClientError, more: string, runId?: string): FleetClientError {
   const message = more === "" ? error.message : `${error.message.replace(/\.$/u, "")}.${more}`;
   return new FleetClientError(error.status, error.code, message, error.details, {
     ...optField("path", error.path),
-    ...optField("cause", error.cause)
+    ...optField("cause", error.cause),
+    ...optField("runId", runId)
   });
 }
 
 const STARTS_AGAIN = "Calling again starts the work a second time, unless both calls have the same idempotencyKey.";
 
 /** `started`: the call that failed started the run, so the same call would start another one. */
-function readIt(runId: string, started: boolean): string {
-  return `read it with getRun(${JSON.stringify(runId)}).${started ? ` ${STARTS_AGAIN}` : ""}`;
+function waitFor(runId: string, started: boolean): string {
+  return `wait for it with waitForRun(${JSON.stringify(runId)}).${started ? ` ${STARTS_AGAIN}` : ""}`;
 }
 
 /** No connection to the server: nothing was sent, so nothing was started. */

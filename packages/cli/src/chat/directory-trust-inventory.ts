@@ -16,6 +16,8 @@
  *   - hooks: Omega reads no hook settings from a folder (no loader exists), so the group is empty and says why.
  *   - approval settings: the project's saved approval rules (`loadApprovalRules`, approval-rules.ts) with whether
  *     they verify under this machine's key, and the keys of the project chat config that ask to loosen a user floor.
+ *     The project's `permissionMode` and `permission-profiles.json` (`projectPermissionSettings`) are in it, too: when
+ *     the folder has one of them, the group comes before the others, so a short list still shows it.
  *   - tools: workspace agents (`loadWorkspaceSubagents`), repository slash commands (`discoverExtensionCommands`),
  *     saved workflows (`loadSavedWorkflows`), forged tools (`readChatForgedToolNames`) and the scheduled-task store
  *     (`resolveScheduledTaskStorePath`). The agent and workflow loaders read nothing in a folder that runs reduced, so
@@ -40,6 +42,7 @@ import { listWithheldProjectSkillFiles } from "./skill-files.js";
 import { discoverExtensionCommands } from "../chat-slash-registry.js";
 import { readChatForgedToolNames, resolveChatForgedToolStorePath } from "./chat-forge-wiring.js";
 import { directoryTrustAllowsRelaxations } from "./directory-trust.js";
+import { projectPermissionSettings, type ProjectPermissionSettings } from "./directory-trust-permissions.js";
 import { loadSavedWorkflows } from "./saved-workflows.js";
 import { resolveScheduledTaskStorePath } from "./scheduler-store.js";
 import { loadWorkspaceSubagents } from "./workspace-subagents.js";
@@ -56,17 +59,24 @@ export interface DirectoryTrustInventoryGroup {
   readonly note?: string;
   /** Every item is shown, whatever their number and length: an address left out of a trust question was not asked about. */
   readonly full?: true;
+  /** The group names what trusting the folder changes for approvals: a narrow card wraps it instead of cutting it. */
+  readonly wrapped?: true;
 }
 
 export interface DirectoryTrustInventory {
   /** The directory the inventory was read from, as given (resolved). */
   readonly directory: string;
-  /** The project's models.json when there is one, then every other kind, in this order: instructions, skills, MCP servers, hooks, approval settings, tools. */
+  /**
+   * The project's models.json when there is one, then every other kind, in this order: instructions, skills, MCP servers,
+   * hooks, approval settings, tools. Approval settings come before instructions when the folder sets a permission mode or profiles.
+   */
   readonly groups: readonly DirectoryTrustInventoryGroup[];
   /** Items over every group. */
   readonly total: number;
   /** The providers the models group lists: what a `trusted` answer to this list confirms. Absent when there are none. */
   readonly providers?: readonly ProjectProviderEntry[];
+  /** The approval settings without the ones that the folder's files set: what `withPermissionSettings` adds those to. */
+  readonly otherApprovals?: DirectoryTrustInventoryGroup;
 }
 
 /** Items a line shows per group before it says how many more there are. */
@@ -98,7 +108,7 @@ function inspectProjectHooksForTrustInventory(workspaceRoot: string): { readonly
     if (resolvedHooks !== resolvedRoot && !resolvedHooks.startsWith(`${resolvedRoot}${path.sep}`)) {
       return { items: [".omega/hooks.json (outside workspace)"], note: "workspace .omega/hooks.json resolves outside this folder (refused)" };
     }
-    const raw = readJsonFileSync(resolvedHooks);
+    const raw = readPlainJsonSync(resolvedHooks, QUESTION_FILE_BYTES);
     const parsed = parseLifecycleHooksConfig(raw);
     if (!parsed.ok && (parsed.hooksByEvent === undefined || (parsed.totalHooks ?? 0) === 0)) {
       return {
@@ -159,7 +169,7 @@ export async function buildDirectoryTrustInventory(input: {
   const workspaceRoot = path.resolve(input.workspaceRoot);
 
   const instructions = safely(() => discoverInstructionFiles(workspaceRoot), [] as string[]);
-  const projectConfig = safely(() => pickChatConfig(readJsonFileSafely(projectChatConfigPath(workspaceRoot))), {} as ChatConfig);
+  const projectConfig = safely(() => pickChatConfig(readJsonFileSafely(projectChatConfigPath(workspaceRoot), QUESTION_FILE_BYTES)), {} as ChatConfig);
   const configFile = relativeTo(workspaceRoot, projectChatConfigPath(workspaceRoot));
   if ((projectConfig.setup?.projectInstructions ?? "").trim().length > 0) instructions.push(`${configFile} setup.projectInstructions`);
 
@@ -167,47 +177,70 @@ export async function buildDirectoryTrustInventory(input: {
 
   const mcpServers = (projectConfig.mcpServers ?? []).map((server) => server.name);
 
+  const permission = safely(() => projectPermissionSettings(workspaceRoot, env), undefined);
   const approvalSettings: string[] = [];
   let approvalNote: string | undefined;
   const rulesFile = approvalRulesPath(workspaceRoot);
-  if (safely(() => existsSync(rulesFile), false)) {
+  if (safely(() => existsSync(rulesFile), false) && isReadHere(rulesFile)) {
     const snapshot = safely(() => loadApprovalRules(workspaceRoot, env), { rules: [], chainOk: false });
     const count = snapshot.rules.length + (snapshot.askedAgain?.rules.length ?? 0);
     approvalSettings.push(`${relativeTo(workspaceRoot, rulesFile)} (${count} ${count === 1 ? "rule" : "rules"}${count > snapshot.rules.length ? " saved before 1.10" : ""})`);
-    approvalNote = snapshot.chainOk
+    const rulesNote = snapshot.chainOk
       ? earlierRulesNote(snapshot) ?? "the saved rules verify on this machine"
       : "the saved rules fail verification on this machine, so they approve nothing";
+    approvalNote = [approvalNote, rulesNote].filter((part) => part !== undefined).join("; ");
   }
   const relaxing = relaxingChatConfigKeys(projectConfig);
   if (relaxing.length > 0) {
     for (const key of relaxing) approvalSettings.push(`${configFile} ${key}`);
-    approvalNote = [approvalNote, "your user config sets the floor for those chat config keys"].filter((part) => part !== undefined).join("; ");
+    const floored = permission !== undefined ? relaxing.join(" and ") : "those chat config keys";
+    approvalNote = [approvalNote, `your user config sets the floor for ${floored}`].filter((part) => part !== undefined).join("; ");
   }
 
   const tools: string[] = [];
   const agentsRead = safely(() => directoryTrustAllowsRelaxations({ workspaceRoot, env }), false);
-  for (const agent of safely(() => loadWorkspaceSubagents(workspaceRoot, { env }), [])) tools.push(`agent ${agent.id}`);
-  for (const command of safely(() => discoverExtensionCommands(workspaceRoot, new Set<string>()).accepted, [])) tools.push(`command ${command.name}`);
+  for (const agent of safely(() => loadWorkspaceSubagents(workspaceRoot, { env, readFile: readHere }), [])) tools.push(`agent ${agent.id}`);
+  for (const command of safely(() => discoverExtensionCommands(workspaceRoot, new Set<string>(), { readFile: readHere }).accepted, [])) tools.push(`command ${command.name}`);
   for (const workflow of safely(() => loadSavedWorkflows(workspaceRoot, () => false, { env }).accepted, [])) {
     if (workflow.scope === "workspace") tools.push(`workflow ${workflow.command}`);
   }
-  for (const name of safely(() => readChatForgedToolNames(resolveChatForgedToolStorePath([], workspaceRoot).path), [])) tools.push(`forged tool ${name}`);
+  const forged = resolveChatForgedToolStorePath([], workspaceRoot).path;
+  for (const name of isReadHere(forged) ? safely(() => readChatForgedToolNames(forged), []) : []) tools.push(`forged tool ${name}`);
   const schedules = resolveScheduledTaskStorePath(workspaceRoot);
   if (safely(() => existsSync(schedules), false)) tools.push(`scheduled tasks (${relativeTo(workspaceRoot, schedules)})`);
 
   const hooksInventory = inspectProjectHooksForTrustInventory(workspaceRoot);
 
   const providers = input.providers ?? safely(() => projectProviderEntries(workspaceRoot, env), [] as readonly ProjectProviderEntry[]);
+  const approvals = group("approvalSettings", "approval settings", approvalSettings, approvalNote);
   const groups: DirectoryTrustInventoryGroup[] = [
     ...safely(() => projectModelsGroup(workspaceRoot, env, agentsRead, providers), []),
     group("instructions", "instruction files", instructions),
     group("skills", "skills", skills),
     group("mcpServers", "MCP servers", mcpServers, mcpServers.length > 0 ? TRUST_INVENTORY_MCP_NOTE : undefined),
     group("hooks", "hooks", hooksInventory.items, hooksInventory.note),
-    group("approvalSettings", "approval settings", approvalSettings, approvalNote),
     group("tools", "agents, commands and tools", tools, agentsRead ? undefined : TRUST_INVENTORY_REDUCED_TOOLS_NOTE)
   ];
-  return { directory: workspaceRoot, groups, total: groups.reduce((sum, entry) => sum + entry.items.length, 0), ...(providers.length > 0 ? { providers } : {}) };
+  return withPermissionSettings({ directory: workspaceRoot, groups, total: 0, ...(providers.length > 0 ? { providers } : {}), otherApprovals: approvals }, permission);
+}
+
+/**
+ * `inventory` with `permission` as what the folder's files set: its approval settings name each of them whole, and come
+ * before the instruction files. A question that stays open while the files change lists the new ones by this.
+ */
+export function withPermissionSettings(inventory: DirectoryTrustInventory, permission: ProjectPermissionSettings | undefined): DirectoryTrustInventory {
+  const others = inventory.otherApprovals;
+  if (others === undefined) return inventory;
+  const groups = inventory.groups.filter((entry) => entry.kind !== "approvalSettings");
+  const approvals: DirectoryTrustInventoryGroup = permission === undefined ? others : {
+    ...others,
+    items: [...permission.items.map(printableText), ...others.items],
+    note: [permission.note, others.note].filter((part) => part !== undefined).join("; "),
+    wrapped: true,
+    full: true
+  };
+  groups.splice(groups.findIndex((entry) => entry.kind === (permission === undefined ? "tools" : "instructions")), 0, approvals);
+  return { ...inventory, groups, total: groups.reduce((sum, entry) => sum + entry.items.length, 0) };
 }
 
 /** The note on the models group: what trusting the folder does with the providers it lists. */
@@ -236,6 +269,10 @@ function projectModelsGroup(workspaceRoot: string, env: NodeJS.ProcessEnv, trust
 function group(kind: DirectoryTrustInventoryKind, label: string, items: readonly string[], note?: string): DirectoryTrustInventoryGroup {
   return { kind, label, items: items.map(sanitizeInventoryName).filter((item) => item.length > 0), ...(note !== undefined ? { note } : {}) };
 }
+
+/** What a question reads of a file: one too large for it is named and left out ({@link filesNotRead}). */
+const readHere = (file: string): string => readPlainTextSync(file, QUESTION_FILE_BYTES);
+const isReadHere = (file: string): boolean => whyNotRead(file, QUESTION_FILE_BYTES) === undefined;
 
 function safely<T>(read: () => T, fallback: T): T {
   try {
@@ -364,4 +401,4 @@ function earlierRulesNote({ rules, askedAgain }: ApprovalRulesSnapshot): string 
 import { maskForDisplay } from "../display-cut.js";
 
 // Imported last (hoisted) so the lines above keep their numbers.
-import { readJsonFileSync } from "../json-file.js";
+import { readPlainJsonSync, readPlainTextSync, whyNotRead } from "../plain-file.js"; import { QUESTION_FILE_BYTES } from "./directory-trust-unread.js";

@@ -263,13 +263,13 @@ describe("AddToQueue: what the result says", () => {
 
 describe("the queue fields are styled", () => {
   const css = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8");
-  it("the review form's and the picker's controls have a border, surface and radius", () => {
+  it("the review form's and the picker's controls stand on a field's surface", () => {
     for (const [file, selector] of [["./review.css", ".review-form .field"], ["./add-to-queue.css", ".add-to-queue .field"], ["./add-to-queue.css", ".add-to-queue .filter"]] as const) {
       const text = css(file);
       const rule = new RegExp(`${selector.replace(/\./g, "\\.")}[^{]*\\{([^}]*)\\}`).exec(text);
       expect(rule, selector).not.toBeNull();
       expect(rule![1]).toMatch(/border:\s*1px solid var\(--border-strong\)/);
-      expect(rule![1]).toMatch(/background:\s*var\(--surface\)/);
+      expect(rule![1]).toMatch(/background:\s*var\(--surface-2\)/);
     }
   });
   it("the queue name rule is in plain words, not a pattern", () => {

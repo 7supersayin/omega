@@ -75,7 +75,7 @@ describe("human screens speak in user terms and /history shows plain text (S5)",
     expect(commands, commands).not.toMatch(wordPattern(ROUTE_WORDS));
     expect(commands).not.toContain("elastic|auto|direct");
     const routeLines = commands.split("\n").filter((line) => /last turn|workflow/i.test(line));
-    expect(routeLines.length, commands).toBeGreaterThanOrEqual(2);
+    expect(routeLines.length, commands).toBeGreaterThanOrEqual(1); // of /context alone
     for (const line of routeLines) expect(line, line).not.toMatch(wordPattern(MODE_WORDS));
   }, 60_000);
 

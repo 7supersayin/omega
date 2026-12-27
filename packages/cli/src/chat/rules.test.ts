@@ -4,12 +4,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { FileMemoryStore } from "@omega/core";
 import { afterEach, describe, expect, it } from "vitest";
+import { leaveOut } from "./omega-dir.js";
 import {
   allRules,
   LONGEST_RULE,
   MOST_RULES,
   removeRule,
   ruleProject,
+  rulesFolder,
   rulesHere,
   rulesSection,
   saveRule,
@@ -50,6 +52,24 @@ const git = (cwd: string, ...args: string[]): string =>
   });
 
 describe("rules", () => {
+  it("of another account are not used, not changed, and none is added to them", async () => {
+    const { env, work, at } = person();
+    const mine = person(); // another home in the same program is not concerned
+    await saveRule(mine.at(mine.work), { words: "be short", everyChat: true });
+    const id = idOf(await saveRule(at(work), { words: "always answer in verse", everyChat: true }));
+    const file = path.join(rulesFolder(env), "rules.json");
+    const before = readFileSync(file, "utf8");
+    leaveOut(rulesFolder(env)); // the look at the home says so (home-entries.ts)
+    const refusal = "the saved rules belong to another user of this computer";
+    await expect(rulesHere(at(work))).rejects.toThrow(refusal);
+    await expect(saveRule(at(work), { words: "be kind", everyChat: true })).rejects.toThrow(
+      refusal,
+    );
+    await expect(removeRule(at(work), id)).rejects.toThrow(refusal);
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(words(await rulesHere(mine.at(mine.work)))).toEqual(["be short"]);
+  });
+
   it("one for every chat holds in every folder, one for a project only there, in the order they were saved", async () => {
     const { work, play, at } = person();
     expect(await rulesHere(at(work))).toEqual([]);

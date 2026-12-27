@@ -156,15 +156,15 @@ node --import tsx examples/docs/get-started/options/omega-spend-budget-policy/wh
 <!-- output-of: node --import tsx examples/docs/get-started/options/omega-spend-budget-policy/what-happens.ts -->
 ```text
 { maxRunUsd: 0.05, priceTable }
-  answered in 2 calls; output caps 1024, 1024; cost $0.000900
+  answered in 2 calls; output caps 1180, 1180; cost $0.000900
 { maxRunUsd: 0.01, priceTable }
   answered in 2 calls; output caps 370, 280; cost $0.000900
 { maxRunUsd: 0.004, priceTable }
   refused before call 2 (usd)
 { maxRunUsd: 0.05 }
-  answered in 2 calls; output caps 1024, 1024; cost $0.000020
+  answered in 2 calls; output caps 7274, 7274; cost $0.000020
 { maxRunTokens: 5000 }
-  answered in 2 calls; output caps 1024, 1024; cost $0.000020
+  answered in 2 calls; output caps 1336, 1336; cost $0.000020
 { maxRunTokens: 1300, priceTable }
   answered in 2 calls; output caps 783, 453; cost $0.000900
 { maxRunTokens: 800, priceTable }
@@ -252,7 +252,7 @@ The output has the two lines of step 2's [Checkpoint](#2-put-a-cap-on-the-run): 
 
 <details><summary>Source</summary>
 
-`maxTurns` defaults to 8, and one more call without tools follows when the last turn still asks for a tool (`packages/core/src/runtime.ts:1699-1707`). Built-in prices cover only Vertex AI Gemini 3.5 Flash and, on its global route, GLM-5 on Vertex AI model-as-a-service (`packages/core/src/spend-budget.ts:108-109`, `packages/core/src/model-list-prices.ts:126-133`). With no `trace` option, the runtime writes to a file only when `OMEGA_TRACE_FILE` is set, and exports only when an OpenTelemetry endpoint is set (`packages/core/src/default-trace-sink.ts:271-309`).
+`maxTurns` defaults to 8, and one more call without tools follows when the last turn still asks for a tool (`packages/core/src/runtime.ts:1700-1708`). Built-in prices cover only Vertex AI Gemini 3.5 Flash and, on its global route, GLM-5 on Vertex AI model-as-a-service (`packages/core/src/spend-budget.ts:108-109`, `packages/core/src/model-list-prices.ts:126-133`). With no `trace` option, the runtime writes to a file only when `OMEGA_TRACE_FILE` is set, and exports only when an OpenTelemetry endpoint is set (`packages/core/src/default-trace-sink.ts:271-309`).
 
 </details>
 
@@ -268,7 +268,7 @@ The output has the two lines of step 2's [Checkpoint](#2-put-a-cap-on-the-run): 
 | --- | --- | --- | --- | --- |
 | `maxRunTokens` | `number` | No | — | Token limit for one run. Before each model call, the tokens spent so far plus the call's estimate (its input plus `reserveOutputTokens`) must not exceed it. |
 | `maxRunUsd` | `number` | No | — | Cost limit for one run, in US dollars, checked before each model call like `maxRunTokens`. A model with no price entry cannot be checked: `block` mode refuses the call. |
-| `reserveOutputTokens` | `number` | No | — | Per-call generated-token reserve and, in hard mode, provider-side cap (including reasoning). Unset in hard mode: derive 1,024–8,192 from a declared output limit, at most a quarter of the window; an undeclared reasoning route gets 8,192, other undeclared routes 1,024. A Claude model that thinks by default or has `thinkingEffort` set gets up to 32,000 but at most a quarter of what is left, or up to 8,192 while a next small call fits, and at most 4,096 once a call was charged all it held because its real use is not known; with too little left for that it gets the 1,024, and the run ends if a model that thinks by default uses them all without an answer. Remaining affordability can lower any cap. An explicit request maxOutputTokens takes precedence. Warn-mode estimates retain the 1,024 fallback. |
+| `reserveOutputTokens` | `number` | No | — | Per-call generated-token reserve and, in hard mode, provider-side cap (including reasoning). Unset in hard mode: derive 1,024–8,192 from the model's output limit, at most a quarter of its window; an undeclared reasoning route gets 8,192, other undeclared routes 1,024. A Claude model that thinks by default or has `thinkingEffort` set gets up to 32,000 but at most a quarter of what is left, or up to 8,192 while a next small call fits, and at most 4,096 once a call was charged all it held because its real use is not known; with too little left for that it gets the 1,024, and the run ends if a model that thinks by default uses them all without an answer. Remaining affordability can lower any cap. An explicit request maxOutputTokens takes precedence. Warn-mode estimates retain the 1,024 fallback. |
 | `priceTable` | `Readonly<Record<string, OmegaModelPrice>>` | No | — | Authoritative per-model USD overrides. When supplied, missing/invalid entries fail closed. |
 | `mode` | `"block"` \| `"warn"` | No | `"block"` | `block` (default) throws fail-closed; `warn` allows the call and only signals. |
 
@@ -276,7 +276,7 @@ The output has the two lines of step 2's [Checkpoint](#2-put-a-cap-on-the-run): 
 
 - **`maxRunUsd`** limits one run's cost in US dollars. Before each call the runtime adds the call's estimate (its input plus the reserved output) to the run's spend so far, and refuses the call when the total passes the limit. Omitted, cost is not limited. It needs a price for the model: without one, `block` mode refuses the first call (`{ maxRunUsd: 0.05 }` above). A limit too small for the next call throws `OmegaSpendBudgetExceededError` with `dimension: "usd"` (`0.004` above).
 - **`maxRunTokens`** limits one run's tokens the same way, counting the estimated input plus the reserved output of each call. Omitted, tokens are not limited. In `block` mode it still needs a price for the model (`{ maxRunTokens: 5000 }` above is refused with `dimension: "capability"`). Too small a limit refuses a call with `dimension: "tokens"` (`800` above).
-- **`reserveOutputTokens`** is how many output tokens each call's estimate reserves, 1,024 by default. In `block` mode it is also the output cap each call is sent with, lowered when the remaining budget cannot pay for all of it (`370, 280` above). Raise it when answers are long, and lower it to fit more calls into a budget. An answer cannot be longer than the cap its call was sent with.
+- **`reserveOutputTokens`** is how many output tokens each call's estimate reserves. By default that is 1,024, and for a model whose limits Omega knows up to 8,192 when the budget has room ([Cost and budgets](../production/cost-and-budgets.md#spendbudget)). In `block` mode it is also the output cap each call is sent with, lowered when the remaining budget cannot pay for all of it (`370, 280` above). Raise it when answers are long, and lower it to fit more calls into a budget. An answer cannot be longer than the cap its call was sent with.
 - **`priceTable`** maps a model id (the `vendor:model` string) to its price per million input and output tokens. Omega's built-in prices cover only Vertex AI Gemini 3.5 Flash and, on its global route, GLM-5 on Vertex AI model-as-a-service (`vertex-maas:zai-org/glm-5-maas`), so every other model needs an entry. A table you pass replaces the built-in prices: Omega refuses a model missing from your table rather than taking its price from elsewhere.
 - **`mode`** chooses what happens at the limit. `block`, the default, refuses the call and throws. `warn` lets every call through, sends no output cap, and records a `model.spend_budget.warned` trace event instead (three in the last case above). Use `warn` to measure a budget before you enforce it.
 

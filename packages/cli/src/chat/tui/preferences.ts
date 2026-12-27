@@ -1,4 +1,5 @@
 import { existsSync, writeFileSync } from "node:fs";
+import { isEditorChoice, type EDITORS, type NO_EDITOR } from "./editor-links.js";
 import { versionIn } from "../../cli-version.js";
 import { ensurePrivateOmegaDir } from "../config.js";
 import path from "node:path";
@@ -49,11 +50,13 @@ export interface TuiPreferences {
   readonly stepsOpen?: boolean;
   /** The one line about the closed steps was said (run-words.ts, `stepsClosedNotice`). */
   readonly stepsClosedSaid?: boolean;
-  /** The one line about files that open with a click was said (run-words.ts, `clickNotice`). */
-  readonly clickSaid?: boolean;
+  /** `/editor`: the editor that a file opens in, one of {@link EDITORS} by its id, or {@link NO_EDITOR}. */
+  readonly editor?: string;
+  /** Whoever marked with the mouse for the first time was told how the terminal itself marks (run-words.ts, `ownMarkingWord`). */
+  readonly ownMarkingSaid?: boolean;
   /** How often the list under the message was opened, up to the number after which nothing explains it any more. */
   readonly listOpened?: number;
-  /** `/message-box`: `bottom` keeps it there while the chat scrolls above it (absent: the terminal scrolls). */
+  /** `/message-box`: `bottom` keeps it there while the chat scrolls above it (absent: message-box.ts decides). */
   readonly messageBox?: "bottom" | "end";
   /** The version of the last start, for what is new since then (whats-new.ts). */
   readonly startedVersion?: string;
@@ -111,7 +114,7 @@ export function sanitizeTuiPreferences(raw: unknown): TuiPreferences {
   }
   const input = raw as Record<string, unknown>;
   const out: {
-    theme?: string; skin?: string; indicator?: string; vim?: boolean; verbose?: boolean; stepsOpen?: boolean; stepsClosedSaid?: boolean; clickSaid?: boolean; listOpened?: number; startedVersion?: string; focus?: boolean; messageBox?: "bottom" | "end"; motion?: string; progressGrouping?: boolean; tips?: boolean;
+    theme?: string; skin?: string; indicator?: string; vim?: boolean; verbose?: boolean; stepsOpen?: boolean; stepsClosedSaid?: boolean; ownMarkingSaid?: boolean; editor?: string; listOpened?: number; startedVersion?: string; focus?: boolean; messageBox?: "bottom" | "end"; motion?: string; progressGrouping?: boolean; tips?: boolean;
     hardwareCursor?: boolean; backgrounds?: Record<string, "light" | "dark">;
   } = {};
   if (typeof input.theme === "string" && TUI_THEME_NAMES.includes(input.theme.toLowerCase())) {
@@ -135,8 +138,11 @@ export function sanitizeTuiPreferences(raw: unknown): TuiPreferences {
   if (typeof input.stepsClosedSaid === "boolean") {
     out.stepsClosedSaid = input.stepsClosedSaid;
   }
-  if (typeof input.clickSaid === "boolean") {
-    out.clickSaid = input.clickSaid;
+  if (typeof input.editor === "string" && isEditorChoice(input.editor)) {
+    out.editor = input.editor;
+  }
+  if (typeof input.ownMarkingSaid === "boolean") {
+    out.ownMarkingSaid = input.ownMarkingSaid;
   }
   if (typeof input.listOpened === "number" && Number.isInteger(input.listOpened) && input.listOpened > 0) {
     out.listOpened = Math.min(input.listOpened, LIST_KNOWN_AFTER);
@@ -268,6 +274,8 @@ export interface SeededTuiAppearance {
   readonly verbose: boolean;
   /** Whether `/focus` keeps the answer-first projection across launches (absent means off). */
   readonly focus?: boolean;
+  /** What was chosen with `/message-box`; absent when nobody has chosen. */
+  readonly messageBox?: "bottom" | "end";
   /** W2-12 — the saved animation motion level (default full). */
   readonly motionLevel: MotionLevel;
   readonly progressGrouping: boolean;
@@ -313,6 +321,7 @@ export function seedTuiAppearance(
     vimEnabled: (sane.vim ?? options.configVim?.()) === true,
     verbose: sane.stepsOpen === true,
     ...(sane.focus === true ? { focus: true } : {}),
+    ...(sane.messageBox !== undefined ? { messageBox: sane.messageBox } : {}),
     motionLevel: sane.motion !== undefined ? resolveMotionLevel(sane.motion) : DEFAULT_MOTION_LEVEL,
     progressGrouping: sane.progressGrouping !== false,
     tips: sane.tips === true,

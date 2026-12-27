@@ -34,6 +34,7 @@ import { isA2aRestPath } from "./mounts/a2a-rest.js";
 import { receiptActor } from "./mounts/studio.js";
 import { admitServeAuthUser, serveAuthUsers } from "./auth-user.js";
 import { ASK_PRINCIPAL_HEADER, serveAskPrincipal, serveAskPrincipals } from "./ask-principal.js";
+import { admitRunCaller } from "./auth/run-caller.js";
 import { LANGGRAPH_ADMISSIONS, langgraphAdmission, langgraphCredential, langgraphDetail, langgraphSubject } from "./mounts/langgraph/mount.js";
 import { matchLangGraphRoute } from "./mounts/langgraph/translate.js";
 import { ensureLangGraphRequestId } from "./mounts/langgraph/request-id.js";
@@ -1032,7 +1033,10 @@ async function handle(
     if (!scopeIdempotencyKey()) return;
     // Built here, after authentication, authorization and key scoping, from the principal alone: a bridge run's verified user.
     if (access === "token" && mount.name === "studio") admitServeAuthUser(req, principal, options.authUserEmail === true);
-    if (access === "token" && principal !== undefined) serveAskPrincipals.set(req, serveAskPrincipal(principal, dispatch?.scope));
+    if (access === "token" && principal !== undefined) {
+      serveAskPrincipals.set(req, serveAskPrincipal(principal, dispatch?.scope));
+      admitRunCaller(req, res, principal);
+    }
     const status = dispatch?.consume(); // Last front-admission step, before invoking any mount or middleware.
     if (status) { dispatchError(status); return; }
     const admission = Object.hasOwn(options, "admission") ? options.admission : undefined;

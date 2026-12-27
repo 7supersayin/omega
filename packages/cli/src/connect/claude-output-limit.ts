@@ -33,7 +33,7 @@ function mostOutputTokens(model: string): number | undefined {
   return told.get(model) ?? (listed === undefined ? undefined : Number(listed[0]));
 }
 
-export interface ClaudeOutputLimit {
+export interface OutputLimit {
   /** The number Omega goes by: the person's, or what the model writes at most when that is less. */
   readonly tokens: number;
   /** Set when the person's number was more than that. */
@@ -44,7 +44,7 @@ export interface ClaudeOutputLimit {
 export function claudeOutputLimit(
   model: string,
   env: Readonly<Record<string, string | undefined>>,
-): ClaudeOutputLimit | undefined {
+): OutputLimit | undefined {
   const option = chatOption ?? Number(env.OMEGA_MAX_OUTPUT_TOKENS?.trim() || Number.NaN);
   const inFile = (): number | undefined => findOverlayModel(model, "anthropic")?.maxOutputTokens;
   const set = Number.isSafeInteger(option) && option > 0 ? option : inFile();

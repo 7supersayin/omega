@@ -221,3 +221,17 @@ export function rewoundLine(message: string, files: RewindFiles | undefined): st
     "The longer chat is still there: /resume shows it.",
   ].join("\n");
 }
+
+/** What the chat says when a message takes the place of the last one. */
+export const inPlaceOfLine = (message: string): string =>
+  `"${firstWords(message)}" and its answer are out of the chat now. /rewind brings them back.`;
+
+/** And when that one came back. */
+export const broughtBackLine = ({
+  back,
+  out,
+}: {
+  readonly back: string;
+  readonly out: string;
+}): string =>
+  `"${firstWords(back)}" is back in the chat, with its answer.${out === "" ? "" : ` "${firstWords(out)}" is out of it; /rewind brings that back.`}`;

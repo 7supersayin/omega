@@ -3,6 +3,7 @@
  * more, so what a hand does on the way there is no answer to them. And what a yes covers is read before it is given: the
  * digits of the wider ones only move the mark.
  */
+
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTrackedInkRenderer } from "../ink-test-renderer.test-helper.js";
@@ -10,6 +11,7 @@ import { noAnswerBefore, ownPromptTime } from "../prompt-ready.test-helper.js";
 import { defaultTuiTheme } from "../theme.js";
 import type { TuiApprovalDecision, TuiApprovalRequest } from "../types.js";
 import { ApprovalOverlay } from "./ApprovalOverlay.js";
+import { cardText } from "./card-rows.test-helper.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 const { render, cleanup } = createTrackedInkRenderer();
@@ -60,6 +62,12 @@ const CHANGE: TuiApprovalRequest = {
   allowedDecisions: ["deny", "once"],
 };
 
+/** The same with so many lines that two pages of the opened text follow behind the closed card. */
+const LONG_CHANGE: TuiApprovalRequest = {
+  ...CHANGE,
+  detail: ["@@ new file · 20 lines @@", ...Array.from({ length: 20 }, (_, line) => `+step ${line + 1}`)].join("\n"),
+};
+
 interface Kind {
   readonly request: TuiApprovalRequest;
   readonly mark: "Yes" | "No";
@@ -78,14 +86,14 @@ const KINDS: Readonly<Record<string, Kind>> = {
     andBack: [DOWN, UP],
   },
   "a file that programs load by themselves, which opens on Yes": {
-    request: { ...CHANGE, yes: { ...CHANGE.yes, loadedAlone: true } },
+    request: { ...LONG_CHANGE, yes: { ...CHANGE.yes, loadedAlone: true } },
     mark: "Yes",
     answer: "once",
     wait: 3_000,
     andBack: [DOWN, UP],
   },
   "any other change, which opens on Yes": {
-    request: CHANGE,
+    request: LONG_CHANGE,
     mark: "Yes",
     answer: "once",
     wait: 3_000,
@@ -109,7 +117,8 @@ async function show(request: TuiApprovalRequest, height = LOW) {
   await pause(20);
   vi.advanceTimersByTime(2_000);
   return {
-    frame: () => (view.lastFrame() ?? "").replace(ANSI, "").replace(/\s+/gu, " "),
+    last: /step \d+$/u.exec(request.detail ?? request.command)?.[0] ?? "",
+    frame: () => cardText(view.lastFrame(), 80).replace(/\s+/gu, " "),
     decided: () => onDecide.mock.calls.map(([decision]) => decision as TuiApprovalDecision),
     /** `after`: the time since the key before, or since what stands there came. */
     press: async (key: string, after = 0, then = 20): Promise<void> => {
@@ -122,20 +131,23 @@ async function show(request: TuiApprovalRequest, height = LOW) {
 }
 type Shown = Awaited<ReturnType<typeof show>>;
 
-/** The first page of the opened text, with the line marked that shows more. */
+/** The first page of the opened text, with the line marked that shows more. The text of a change goes on where the closed card ended. */
 async function firstPage(request: TuiApprovalRequest): Promise<Shown> {
   const card = await show(request);
+  const stood = card.frame().match(/step \d+/gu)!;
   await card.press("1", 0, DIGIT_ALONE);
   expect(card.decided()).toEqual([]);
   expect(card.frame()).toContain("❯ Show");
-  expect(card.frame()).toContain("step 1 ");
-  expect(card.frame()).not.toContain("step 14");
+  // What the card says to the digit takes the row of its last line.
+  const first = card.frame().match(/step \d+/gu)![0]!;
+  expect(request.kind === "file_edit" ? stood.slice(-2) : ["step 1"]).toContain(first);
+  expect(card.frame()).not.toContain(card.last);
   return card;
 }
 
 /** The last lines stand there with all choices, and `mark` is the marked one. */
 function expectChoices(card: Shown, mark: "Yes" | "No"): void {
-  expect(card.frame()).toContain("step 14");
+  expect(card.frame()).toContain(card.last);
   expect(card.frame()).toContain(mark === "Yes" ? "❯ Yes No" : "Yes ❯ No");
   expect(card.frame()).not.toContain("Show");
 }

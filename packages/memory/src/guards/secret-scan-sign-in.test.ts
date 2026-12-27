@@ -71,3 +71,22 @@ describe("sign-ins that git and curl write", () => {
     expect(masked(text)).toBe(text);
   });
 });
+
+it("masks every sign-in of a text", () => {
+  const address = (scheme: string, sign: string): string =>
+    `${scheme}://me:${sign}Wq7horse@a.example/x`;
+  for (const between of ["&", ",", ";", "|", "?next="])
+    for (const [first, second] of [
+      ["", ""],
+      ["'", ""],
+      ["", "'"],
+      ['"', '"'],
+    ] as const) {
+      const text = `x=${address("https", first)}${between}${address("postgres", second)} z`;
+      expect(masked(text), text).not.toContain("horse");
+      expect(masked(text)).toMatch(/^x=.* z$/u);
+    }
+  const from = performance.now();
+  scanSecretsAndPii("a://b:cdefgh@i&".repeat(20_000));
+  expect(performance.now() - from).toBeLessThan(5_000);
+});

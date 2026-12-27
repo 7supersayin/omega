@@ -1,5 +1,4 @@
 import type { DurableRunStore } from "@omega/core";
-import type { ChatSlashCommand } from "../chat-slash-registry.js";
 import {
   formatControlReceipt
 } from "./operator-state.js";
@@ -174,21 +173,9 @@ interface ChatRealtimeInspectionBridge {
   readonly commandExecution: false;
 }
 
-export function createRealtimeSlashCommand<Ctx>(
-  input: RealtimeSlashCommandInput
-): ChatSlashCommand<Ctx> {
-  return {
-    name: "/realtime",
-    summary: "realtime receipt inspection; --server selects an endpoint, live network only with explicit --live or --probe",
-    acceptsArgs: true,
-    source: "builtin",
-    run: async (line) => {
-      await runRealtimeCommand(input, line);
-    }
-  };
-}
+export { createRealtimeSlashCommand } from "./realtime-command.js";
 
-async function runRealtimeCommand(input: RealtimeSlashCommandInput, line: string): Promise<void> {
+export async function runRealtimeCommand(input: RealtimeSlashCommandInput, line: string): Promise<void> {
   const commandArgs = parseRealtimeSlashArgs(line);
   const realtimeJson = input.json || commandArgs.includes("--json");
   const subcommand = commandArgs[0]?.toLowerCase();

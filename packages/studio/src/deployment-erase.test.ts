@@ -13,6 +13,7 @@ import type { AgentWorkflow } from "@omega/core";
 import { BRIDGE_POSTGRES_ADMIN_PATH_VARIABLE, BRIDGE_POSTGRES_CHILD_FILE_VARIABLE, BRIDGE_POSTGRES_KEY_PATH_VARIABLE, startBridgeProcess, BRIDGE_POSTGRES_PYTHON_VARIABLE, bridgeDataRoot, bridgeProcessDataDir, provisionBridgePostgres } from "@omega/studio-adapter-bridge";
 import { StudioClient, type StudioReceiptList } from "@omega/studio-protocol";
 import { startStudioServer, type StudioServerHandle } from "./server.js";
+import { openStudioNames } from "./names/names.js";
 import { StudioDevStore } from "./store/dev-store.js";
 import type { StudioProject } from "./project/types.js";
 
@@ -139,6 +140,15 @@ describe("data erase without a bridge database (the single-URI and SQLite case i
     expect((await fixture.client.send<{ stopped: unknown }>("GET", "/studio/v1/deployment/stop")).stopped).not.toBeNull();
   });
 
+  it("ERASE-FORGETS-WHOM-RUNS-WERE-FOR: the names its callers used go too, and the store stays checked", async () => {
+    const fixture = await start();
+    const names = await openStudioNames({ devStore: fixture.devStore, actsForUsers: false, starts: async () => [], memory: async () => [] });
+    await names.noteSession("tuesday");
+    expect(await fixture.devStore.names.kept()).toHaveLength(1);
+    expect((await erase(fixture)).status).toBe(200);
+    expect(await fixture.devStore.names.kept()).toEqual([]);
+    expect(await fixture.devStore.names.mark()).toBeDefined();
+  });
   it("ERASE-ROUTE-UNKNOWN-DEPLOYMENT-IS-404-AND-ERASES-NOTHING: another deployment's id reveals nothing and deletes nothing", async () => {
     const fixture = await start();
     const thread = await fixture.client.createThread({ entryId: "echo" });

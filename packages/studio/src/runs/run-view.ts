@@ -7,7 +7,7 @@ import {
   workflowRunBreakpointPause, type AgentWorkflow, type AgentWorkflowCheckpoint, type AgentWorkflowStepResult, type JsonObject, type WorkflowRunRecord, type WorkflowRunStore
 } from "@omega/core";
 import {
-  parseStudioCheckpoint, publishedRequestMetadata, publicRunMetadata, runFromRecord, studioRunStopReason, StudioProtocolError, type StudioRun, type StudioRunListItem, type StudioRunStatus, type StudioRunSummary
+  parseStudioCheckpoint, publishedRequestMetadata, publicRunMetadata, runFromRecord, studioRunStopReason, StudioProtocolError, type StudioChatPosition, type StudioRun, type StudioRunListItem, type StudioRunStatus, type StudioRunSummary
 } from "@omega/studio-protocol";
 import { lightRun, listedRuns, readRun, runRow, runRowSync, type StudioListedRun, type StudioRunRead, type StudioRunRow } from "./run-row.js";
 import { isBridgeWorkflow } from "@omega/studio-adapter-bridge";
@@ -18,7 +18,7 @@ import { withIndexedCheckpoints } from "./completed-checkpoints.js";
 import { withRecordedEvents } from "./recorded-events.js";
 import type { StudioRunIndex, StudioRunIndexEntry } from "./run-index.js";
 import type { StudioRunEventStore, StudioRunIndexStore } from "./run-store.js";
-import { shortOf, shortRecord, shortRecords, type ShortRecord } from "./short-records.js";
+import { chatPlaceOf, shortOf, shortRecord, shortRecords, type ShortRecord } from "./short-records.js";
 
 export interface StudioRunReadContext {
   readonly runs: WorkflowRunStore;
@@ -169,7 +169,7 @@ function listingOf(entry: StudioRunRow | undefined, record: WorkflowRunRecord | 
 
 /** Inspects only the selected source, synchronously with its summary; no full run projection or additional read. */
 export type StudioRunSummaryObserver = (
-  summary: StudioRunSummary, workflow: AgentWorkflow, checkpoint: AgentWorkflowCheckpoint | undefined, traceId: string
+  summary: StudioRunSummary, workflow: AgentWorkflow, checkpoint: AgentWorkflowCheckpoint | undefined, traceId: string, chat: StudioChatPosition | undefined
 ) => void;
 
 /** Every run this Studio knows, newest first: indexed, core-only and legacy runs, one row per run id. */
@@ -180,18 +180,21 @@ export async function listStudioRuns(
   const records = await shortRecords(ctx.runs);
   const legacy = ctx.legacy === undefined ? [] : (await ctx.legacy.list()).map(shortOf);
   const byId = new Map<string, StudioRunSummary>();
-  const add = (summary: StudioRunSummary, workflow: AgentWorkflow, newest: AgentWorkflowCheckpoint | undefined, traceId: string) => {
+  const add = (summary: StudioRunSummary, workflow: AgentWorkflow, newest: AgentWorkflowCheckpoint | undefined, traceId: string, chat: StudioChatPosition | undefined) => {
     byId.set(summary.id, summary);
-    observe?.(summary, workflow, newest, traceId);
+    observe?.(summary, workflow, newest, traceId, chat);
   };
+  // A run's place in its chat is in its record. One without a record, which works or has yet to start, has it in its row: only an agent's own runs do.
+  const placeOf = async (entry: StudioListedRun): Promise<StudioChatPosition | undefined> =>
+    observe === undefined || runAgentIdentity(entry.workflow) === undefined ? undefined : chatPlaceOf((await lightRun(ctx.index, entry.id))?.input.input);
   const recordById = new Map(records.map((record) => [record.id, record]));
   for (const entry of await listedRuns(ctx.index)) {
     const record = recordById.get(entry.id);
-    if (record !== undefined && !await indexLeadsShort(ctx.runs, entry, record)) add(shortSummary(record), record.workflow, record.newest, record.traceId);
-    else add(entrySummary(entry), entry.workflow, entry.checkpoints.at(-1), entry.traceId);
+    if (record !== undefined && !await indexLeadsShort(ctx.runs, entry, record)) add(shortSummary(record), record.workflow, record.newest, record.traceId, record.chat);
+    else add(entrySummary(entry), entry.workflow, entry.checkpoints.at(-1), entry.traceId, record === undefined ? await placeOf(entry) : record.chat);
   }
-  for (const record of records) if (!byId.has(record.id)) add(shortSummary(record), record.workflow, record.newest, record.traceId);
-  for (const record of legacy) if (!byId.has(record.id)) add({ ...shortSummary(record), origin: "legacy" }, record.workflow, record.newest, record.traceId);
+  for (const record of records) if (!byId.has(record.id)) add(shortSummary(record), record.workflow, record.newest, record.traceId, record.chat);
+  for (const record of legacy) if (!byId.has(record.id)) add({ ...shortSummary(record), origin: "legacy" }, record.workflow, record.newest, record.traceId, record.chat);
   return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
 }
 
@@ -213,10 +216,10 @@ export async function listNamedStudioRuns(
     summaries.push(listing.summary);
     if (observe === undefined) continue;
     const led = entry !== undefined && (record === undefined || indexLeads(entry, record)) ? entry : undefined;
-    const { workflow } = led ?? record ?? old!;
+    const { workflow, input } = led ?? record ?? old!;
     const checkpoint = led === undefined ? (record ?? old!).run.checkpoints.at(-1)
       : isBridgeWorkflow(workflow) ? (await ctx.index.get(id))?.checkpoints.at(-1) : undefined;
-    observe(listing.summary, workflow, checkpoint, listing.traceId);
+    observe(listing.summary, workflow, checkpoint, listing.traceId, chatPlaceOf(input.input));
   }
   return summaries;
 }

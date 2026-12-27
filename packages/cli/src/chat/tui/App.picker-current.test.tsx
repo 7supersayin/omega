@@ -48,7 +48,7 @@ async function submitSlashLine(stdin: { write: (s: string) => void }, lastFrame:
   // With no panel on screen nothing owns the key, and an idle Esc clears the draft like any other
   // (flow-slash-discovery), so it is pressed only over a panel. The panel paints a frame after the text.
   await new Promise((resolve) => setTimeout(resolve, 60));
-  if (/(?:· esc(?: dismiss)?|Esc back)\s*$/mu.test(lastFrame() ?? "")) {
+  if (/(?:· esc(?: dismiss)?\s*$|Esc back)/mu.test(lastFrame() ?? "")) {
     stdin.write(String.fromCharCode(27)); // Esc dismisses the slash menu
   }
   await vi.waitFor(() => {
@@ -94,9 +94,9 @@ describe("/model opens on the model in use; Enter keeps it (F31)", () => {
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
       await submitSlashLine(stdin, lastFrame, "/model");
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Choose a model"));
-      expect(highlighted(lastFrame() ?? "")).toMatch(/claude-sonnet-4-6 .*in use/u);
+      expect(highlighted(lastFrame() ?? "")).toMatch(/Sonnet 4\.6 .*now/u);
       stdin.write("\r"); // Enter meaning "keep it"
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("model unchanged — kept claude-sonnet-4-6"));
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Sonnet 4.6 goes on answering."));
       expect(controller.switchModel).not.toHaveBeenCalled();
       expect(lastFrame() ?? "").not.toContain("✓ model →");
       expect(lastFrame() ?? "").not.toContain("saved for this project");
@@ -119,10 +119,10 @@ describe("/model opens on the model in use; Enter keeps it (F31)", () => {
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await submitSlashLine(stdin, lastFrame, "/model");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Choose a model"));
-    expect(highlighted(lastFrame() ?? "")).toContain("gpt-4.1");
+    expect(highlighted(lastFrame() ?? "")).toContain("GPT 4.1");
     expect(lastFrame() ?? "").not.toContain("Anthropic"); // no key, so it is no line of its own
     stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("model unchanged — kept gpt-4.1"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("GPT 4.1 goes on answering."));
     expect(controller.switchModel).not.toHaveBeenCalled();
   });
 
@@ -153,7 +153,7 @@ describe("/model opens on the model in use; Enter keeps it (F31)", () => {
     stdin.write("\x1b[A"); // from the first line to the last one
     await vi.waitFor(() => expect(highlighted(lastFrame() ?? "")).toContain("Connect another account or service"));
     stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Paste an API key"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("more accounts, your own server"));
     await new Promise((r) => setTimeout(r, 60));
     stdin.write(String.fromCharCode(27));
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Choose a model"));
@@ -185,10 +185,10 @@ describe("/model opens on the model in use; Enter keeps it (F31)", () => {
     await submitSlashLine(stdin, lastFrame, "/model");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Choose a model"));
     stdin.write("claude-opus-4-8");
-    await vi.waitFor(() => expect(highlighted(lastFrame() ?? "")).toContain("claude-opus-4-8"));
+    await vi.waitFor(() => expect(highlighted(lastFrame() ?? "")).toContain("Opus 4.8"));
     stdin.write("\r");
     await vi.waitFor(() => expect(controller.switchModel).toHaveBeenCalledWith("anthropic", "claude-opus-4-8"));
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("✓ model → claude-opus-4-8"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("✓ Opus 4.8 answers"));
   });
 });
 
@@ -211,8 +211,10 @@ describe("the App tells the controller which display settings it uses, so /statu
       await submitSlashLine(stdin, lastFrame, "/theme");
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain("The screen shows each one while you look."));
       await new Promise((r) => setTimeout(r, 60));
+      stdin.write("\x1b[B"); // the look on the terminal's own background comes first
+      await vi.waitFor(() => expect(highlighted(lastFrame() ?? "")).toMatch(/\bterminal\b/u));
       stdin.write("\x1b[B"); // preview the next theme ("light")
-      await vi.waitFor(() => expect(highlighted(lastFrame() ?? "")).toContain("light"));
+      await vi.waitFor(() => expect(highlighted(lastFrame() ?? "")).toMatch(/^\W*light\b/u));
       stdin.write("\r"); // keep it
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain("✓ theme → light"));
       await vi.waitFor(() => expect(controller.synced.at(-1)?.theme).toBe("light"));

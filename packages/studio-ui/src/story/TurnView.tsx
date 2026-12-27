@@ -23,6 +23,7 @@ import { refusedLineId, refusedProps } from "../interrupts/decision-refused.js";
 import { useConnection } from "../connection/ConnectionProvider.js";
 import { refusedReason } from "../connection/caller-may.js";
 import { RefusedNote } from "../connection/RefusedNote.js";
+import { UnsentBeforeAll } from "../interrupts/UnsentChanges.js";
 import { WaitingLine } from "../interrupts/WaitingLine.js";
 import { declaredAttempts } from "../node-panel/node-record.js";
 import { answerShape, answerText, type AnswerShape } from "../render/answer-shape.js";
@@ -42,7 +43,7 @@ import { TurnAsks, turnAsked } from "./TurnAsks.js";
 import { directTurnSteers, TurnSteers } from "./TurnSteers.js";
 import { TurnMenu } from "./TurnMenu.js";
 import { exportName, runningTurnActions, turnActionsFor, type TurnAction } from "./turn-actions.js";
-import { isOpenDecision, type StoryPrimary } from "./primary.js";
+import { isOpenDecision, shownDecisions, type StoryPrimary } from "./primary.js";
 import type { Turn, TurnVersion } from "./turn-model.js";
 import { runSettingLabel } from "../presets/assistant-words.js";
 import { VersionsSwitcher } from "./VersionsSwitcher.js";
@@ -235,7 +236,8 @@ export function TurnView(props: TurnViewProps): ReactElement {
           {/* The turn the map shows carries a shape as well as aria-current, as the Chat rail's open run does (OpenRunMark). */}
           {selected && <span className="turn-picked" data-testid="turn-picked" aria-hidden="true">▸</span>}
           {who !== undefined && <span className="turn-who">{who}</span>}
-          <span className="quiet">{who !== undefined ? " · " : ""}Turn {turn.number}{view === undefined ? "" : ` · ${ago(view.createdAt)}`}</span>
+          {/* When it was sent is on hover: no time stands beside a message. */}
+          <span className="quiet" title={view === undefined ? undefined : ago(view.createdAt)}>{who !== undefined ? " · " : ""}Turn {turn.number}</span>
           {props.repeatOf !== undefined && <span className="quiet turn-repeat" data-testid="turn-repeat"> · Repeated from Turn {props.repeatOf}</span>}
           {turn.versions.length > 1 && <VersionsSwitcher turn={turn} version={version} onPick={props.onPickVersion} />}
         </p>
@@ -258,7 +260,7 @@ export function TurnView(props: TurnViewProps): ReactElement {
       )}
       {level !== "raw" && turnAsked(view) && <TurnAsks runId={version.runId} view={view} agent={agent} running={running} changed={`${status}:${view.updatedAt}`} />}
       {level !== "raw" && <TurnSteers steers={directTurnSteers(view)} />}
-      <Decisions decisions={decisions} view={view} title={title} onDecided={props.onDecided} canOpenRecord={props.canOpenRecord} status={status}
+      <Decisions decisions={shownDecisions(record, [props.activeDecision])} view={view} title={title} onDecided={props.onDecided} canOpenRecord={props.canOpenRecord} status={status}
         active={props.activeDecision} onChoose={props.onChooseDecision} onSelectNode={(nodeId) => props.onSelectNode(version.runId, nodeId)}
         following={props.following} blockedFile={props.blockedFile} graph={graph} />
       {failed !== undefined && view !== undefined && (
@@ -368,7 +370,7 @@ function Decisions({ decisions, view, title, onDecided, onSelectNode, canOpenRec
       ))}
       <div className="decisions-send" onKeyDown={stopHeldKey}>
         <WaitingLine open={shown.filter(isOpenDecision)} nameOf={(item) => decisionTitle(item, title(item.nodeId))} />
-        {batch.length > 1 && <ApproveAll batch={batch} onDecided={onDecided} card={shown.some((item) => isOpenDecision(item) && item.id === active) ? active : undefined} />}
+        {batch.length > 1 && <ApproveAll batch={batch} nameOf={(item) => decisionTitle(item, title(item.nodeId))} onDecided={onDecided} card={shown.some((item) => isOpenDecision(item) && item.id === active) ? active : undefined} />}
       </div>
     </>
   );
@@ -379,7 +381,7 @@ function Decisions({ decisions, view, title, onDecided, onSelectNode, canOpenRec
  * list refuses running resumes nothing: it is in the one refused look and sends nothing, pointing at the refusal line of the open
  * decision this turn shows as a card (`card`), else at a line of its own beside it.
  */
-function ApproveAll({ batch, onDecided, card }: { readonly batch: readonly StudioInterrupt[]; readonly onDecided: () => void; readonly card: string | undefined }): ReactElement {
+function ApproveAll({ batch, nameOf, onDecided, card }: { readonly batch: readonly StudioInterrupt[]; readonly nameOf: (item: StudioInterrupt) => string; readonly onDecided: () => void; readonly card: string | undefined }): ReactElement {
   const all = useDecideAll();
   const { connection } = useConnection();
   const reason = refusedReason(connection.info, "run");
@@ -394,6 +396,7 @@ function ApproveAll({ batch, onDecided, card }: { readonly batch: readonly Studi
           {refusal !== null && ownLine !== undefined && <>{" "}<span id={ownLine} data-testid="decision-refused"><RefusedNote reason={refusal.reason} /></span></>}
         </p>
       )}
+      {all.asking && !all.busy && refusal === null && <UnsentBeforeAll items={batch} nameOf={nameOf} keep={all.keepDeciding} approve={() => all.approveAll(batch, onDecided, true)} />}
       {all.problem !== undefined && <p className="problem" role="alert" data-testid="decision-all-error">{all.problem}</p>}
     </>
   );

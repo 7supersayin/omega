@@ -1,5 +1,6 @@
 import { sumCallUsage, type ModelCallRecord } from "./model-call-account.js";
 import { priceChatTurn, type ModelCallsCost } from "./turn-cost.js";
+import { ownField } from "../own-fields.js";
 
 /**
  * The price of `calls`, each on the provider, model and route that served it, as `--max-budget-usd` prices them. Calls
@@ -14,6 +15,7 @@ export function priceModelCalls(calls: readonly ModelCallRecord[]): ModelCallsCo
       call.route?.providerId,
       call.route?.endpointId,
       call.route?.accountId,
+      ownField(call, "endpoint"),
     ]);
     const group = routes.get(key);
     if (group === undefined) routes.set(key, [call]);
@@ -24,11 +26,13 @@ export function priceModelCalls(calls: readonly ModelCallRecord[]): ModelCallsCo
   let unpricedReason: string | undefined;
   for (const group of routes.values()) {
     const { providerId, model, route } = group[0]!;
+    const endpoint = ownField(group[0]!, "endpoint");
     const cost = priceChatTurn({
       providerId,
       model,
       usage: sumCallUsage(group),
       ...(route !== undefined ? { route } : {}),
+      ...(endpoint !== undefined ? { endpoint } : {}),
     });
     if (cost?.usd !== undefined) usd = (usd ?? 0) + cost.usd;
     if (cost?.cacheSavingsUsd !== undefined)

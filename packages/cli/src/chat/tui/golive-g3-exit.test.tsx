@@ -103,7 +103,7 @@ describe("G3 CT-01 terminal-byte exit journeys", () => {
     expect(bytes).toContain("\x1b[?1049h");
     const restored = bytes.slice(bytes.indexOf("\x1b[?1049l"));
     expect(restored).not.toContain("\x1b[3J");
-    expect(restored.match(/Saved\. "omega chat --continue" goes on here\./gu)).toHaveLength(1);
+    expect(restored.match(/Saved\. To go on with this chat: omega -c/gu)).toHaveLength(1);
     // The last question and answer stay in the shell, once, above the closing line.
     expect(restored).toMatch(/❯ saved fixture turn[^]*saved fixture answer[^]*Saved\. /u);
     expect(restored.match(/saved fixture answer/g)).toHaveLength(1);

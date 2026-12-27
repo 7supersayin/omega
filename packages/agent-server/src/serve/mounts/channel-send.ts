@@ -1,6 +1,6 @@
 import { fileNotSentNotice, sendWithRetry, SEND_RETRY_FINAL_MAX_ATTEMPTS, withNotSentNotice, type FileNotSent, type OutboundFile, type SendResult } from "@omega/gateway";
 import { maskKnownCredentialValues } from "@omega/core";
-import { channelFilename, openFence, ownField, withheldSummary } from "./channel-files.js";
+import { channelFilename, contentParts, openFence, ownField, STOP_LINE, stopLine, textOf, withheldSummary, withLines } from "./channel-files.js";
 import { replyCarryKey, replyPreviewKey, replyProgressKey, withoutRefusedAttachment, type ChannelInbox, type ChannelInboxItem } from "./channel-inbox.js";
 
 /**
@@ -712,3 +712,27 @@ export async function deliverIncomplete(options: {
 export const replyChunks = (reply: string, split: (text: string) => string[]): string[] => reply === "" ? [] : split(reply);
 /** What a denied approval is told: the uniform approve/deny wording beside {@link CHANNEL_REJECTED}, which stays exported. */
 export const CHANNEL_DENIED = "Denied; the run did not continue.";
+
+/** The steps whose text is their own. The others (input, decision, output) hand text on. */
+const TEXT_STEPS: ReadonlySet<unknown> = new Set(["agent", "tool", "workflow", "map"]);
+/**
+ * What a chat gets of a run: its output. An agent entry, a team and most workflows put only the text of their last agent there, so
+ * the reason that agent was stopped stands on its step alone. When the output is or holds the text of a stopped agent, the line
+ * that says so goes under it, unless another step holds that text too: a later one, or one that says more.
+ */
+export function runReply(run: unknown): unknown {
+  const output = ownField(run, "output"), steps = ownElements(ownField(run, "steps"));
+  const parts = typeof output === "string" ? [{ type: "text", text: output }] : contentParts(output) ?? (Array.isArray(output) && output.length === 0 ? [] : undefined);
+  if (parts === undefined || steps === undefined || ownField(run, "status") !== "succeeded") return output;
+  const reply = textOf(parts);
+  const sources = steps.filter(step => TEXT_STEPS.has(ownField(step, "kind"))).flatMap(step => {
+    const result = ownField(step, "output"), content = ownField(result, "content") ?? result, list = contentParts(content);
+    const text = typeof content === "string" ? content : list !== undefined ? textOf(list) : Array.isArray(content) && content.length === 0 ? "" : undefined;
+    // A blank text is no part of a reply that says something, and a step with no text at all wrote none of it.
+    if (text === undefined || !(text.trim() === "" ? reply.trim() === "" : reply.includes(text))) return [];
+    return [{ text, stopped: stopLine(result) !== undefined }];
+  });
+  const told = sources.some((source, index) => source.stopped &&
+    !sources.some((other, place) => other.text.includes(source.text) && (place > index || other.text !== source.text)));
+  return told ? withLines(parts, [STOP_LINE]) : output;
+}

@@ -118,6 +118,13 @@ export function checkWindowsPrerequisites(
   return { ...base, status: "warn", measured: why, fixHint: shell.fixHint };
 }
 
+/** On Windows: which version a new start runs, and why when an update cannot go beside npm's own copy (update/use-file.ts). */
+export function checkWindowsStart(note: string | undefined): DoctorCheckResult | undefined {
+  if (note === undefined) return undefined; // no row, as above
+  const expected = "the newest version that is ready on this computer";
+  return { id: "windows-start", group: "core", label: "version that starts", expected, status: "ok", measured: note };
+}
+
 /** A JSON file read result, injected by the command so the check stays pure. */
 export interface DoctorJsonFile {
   readonly exists: boolean;
@@ -381,6 +388,8 @@ export interface DoctorContext {
   readonly nodeVersion: string;
   /** Runtime platform; omitted by older callers/tests, which means non-Windows. */
   readonly platform?: NodeJS.Platform;
+  /** What a new start runs, on Windows. */
+  readonly startNote?: string | undefined;
   readonly configuredVendors: readonly string[];
   /** Vendors whose API-key env var is set (the fallback `omega auth status` reports). */
   readonly envFallbackVendors?: readonly string[];
@@ -413,6 +422,7 @@ export function runDoctorChecks(ctx: DoctorContext): readonly DoctorCheckResult[
   return [
     checkNodeVersion(ctx.nodeVersion),
     checkWindowsPrerequisites(ctx.platform, ctx.commandOnPath, ctx.shell),
+    checkWindowsStart(ctx.startNote),
     checkUpdateCache(ctx.updateCacheFile, ctx.now),
     checkCredentials(
       ctx.configuredVendors,

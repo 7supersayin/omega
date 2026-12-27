@@ -1,13 +1,19 @@
-import { Box, Text } from "ink";
+import { Box } from "ink";
 import { useRef, useState } from "react";
 import type { KeyAnswer, KeyQuestionText } from "../../key-question.js";
+import { rolesOf } from "../theme.js";
 import type { WithTheme } from "../types.js";
-import { markOf } from "./choice-hint.js";
+import { wrapWords } from "./approval-card-text.js";
+import { cardWordsWidth } from "./surface/card-words.js";
+import { choiceIndent, ChoiceRow } from "./surface/ChoiceRow.js";
+import { Answers, QuestionCard } from "./surface/QuestionCard.js";
 import { useQuestionKeys } from "./use-question-keys.js";
 import { usePaintAtOnce } from "./use-shown-ms.js";
 
 export interface KeyQuestionProps extends WithTheme {
   readonly asked: KeyQuestionText;
+  /** Of the window. */
+  readonly columns?: number;
   readonly onAnswer: (answer: KeyAnswer) => void;
   /** Typed text is no answer. It stands in the message box, apart from the message that is asked about. */
   readonly onStrayInput: (text: string) => void;
@@ -18,6 +24,7 @@ export interface KeyQuestionProps extends WithTheme {
 export function KeyQuestion({
   theme,
   asked,
+  columns = 80,
   onAnswer,
   onStrayInput,
   onStrayErase,
@@ -63,16 +70,27 @@ export function KeyQuestion({
     },
   });
   usePaintAtOnce(String(marked));
+  const wide = cardWordsWidth(columns);
   return (
-    <Box flexDirection="column" paddingX={1}>
-      <Text color={theme.text}>{asked.question}</Text>
-      <Box flexDirection="column" marginTop={1}>
-        {asked.choices.map(({ answer: what, words }, index) => (
-          <Text key={what} color={index === marked ? theme.accentBright : theme.text}>
-            {`${markOf(index === marked)}${words}`}
-          </Text>
-        ))}
-      </Box>
+    <Box flexDirection="column" marginTop={1}>
+      <QuestionCard
+        theme={theme}
+        columns={columns}
+        head={asked.question.split("\n").flatMap((line) => wrapWords(line, wide))}
+      >
+        <Box flexDirection="column" marginTop={rolesOf(theme).hasSurfaces ? 0 : 1}>
+          <Answers theme={theme}>
+          {asked.choices.map(({ answer: what, words }, index) => (
+            <ChoiceRow
+              key={what}
+              theme={theme}
+              rows={wrapWords(words, wide - choiceIndent(columns))}
+              isMarked={index === marked}
+            />
+          ))}
+          </Answers>
+        </Box>
+      </QuestionCard>
     </Box>
   );
 }

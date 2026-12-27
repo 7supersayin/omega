@@ -169,7 +169,8 @@ describe("D12 — use case: plausible command names route to the real command", 
     expect(resolveTuiSlash("/backend codex")).toEqual({ kind: "modelPicker", query: "codex" });
   });
   it("/eff is the short form of /effort", () => {
-    expect(resolveTuiSlash("/eff")).toEqual({ kind: "passthrough", text: "/effort" });
+    expect(resolveTuiSlash("/eff")).toEqual(resolveTuiSlash("/effort"));
+    expect(resolveTuiSlash("/eff high")).toEqual(resolveTuiSlash("/effort high"));
     expect(resolveTuiSlash("/eff high")).toEqual({ kind: "passthrough", text: "/effort high" });
   });
   it("/evidence routes to the real /release evidence path", () => {

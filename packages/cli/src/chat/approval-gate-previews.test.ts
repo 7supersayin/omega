@@ -139,15 +139,15 @@ describe("F3 — task-tree orchestration approvals", () => {
     expect(approved.approved).toBe(true);
   });
 
-  it("says in plain words that helpers would work on it, and a yes for the chat holds until the chat ends", async () => {
+  it("says in plain words that agents would work on it, and a yes for the chat holds until the chat ends", async () => {
     const annotations: ToolAnnotations = {
       title: "Delegate to a society",
       readOnly: false,
       risk: "high",
       provenance: { kind: "local", source: DELEGATE_SOCIETY_TOOL_PROVENANCE_SOURCE }
     };
-    const roles = ["designer", "builder", "checker"];
-    const call = (): ToolApprovalRequest => request("delegate_to_society", { task: "audit the auth module", roles }, annotations);
+    const children = ["designer", "builder", "checker"].map((id) => ({ id, goal: `the part of the ${id}` }));
+    const call = (): ToolApprovalRequest => request("delegate_to_society", { children }, annotations);
     const sessionToolApprovals = new SessionToolApprovals();
     const cards: ChatConfirmRequest[] = [];
     // The tools of a chat are made anew when its model changes; the answers of the chat stay.
@@ -165,12 +165,13 @@ describe("F3 — task-tree orchestration approvals", () => {
     );
     expect((await newTools()(call())).approved).toBe(true);
     expect(cards.map((card) => card.yes)).toEqual([{
-      title: "let 3 helpers work on this",
+      title: "let 3 agents work on this",
       about: "task",
-      because: "helpers cost more than Omega alone",
-      again: "don't ask again about helpers until you close Omega",
-      brief: "helpers",
-      note: "What a helper wants to change or run is still a question of its own."
+      because: "agents cost more than Omega alone",
+      inBothChats: true,
+      again: "don't ask again about agents until you close Omega",
+      brief: "agents on my messages",
+      note: "What an agent wants to change or run is still a question of its own."
     }]);
     expect((await newTools()(call())).approved).toBe(true);
     expect(cards).toHaveLength(1);
@@ -215,7 +216,7 @@ describe("F3 — task-tree orchestration approvals", () => {
     const { approve, prompts } = gate();
     const family: Array<[string, Record<string, unknown>, string]> = [
       ["drive_task_tree", { latest: true, nodeId: "impl" }, "Go on with the next parts of the plan: impl"],
-      ["advance_task_tree", { latest: true }, "Start helpers for the next parts of the plan"],
+      ["advance_task_tree", { latest: true }, "Start agents for the next parts of the plan"],
       ["dispatch_task_tree", { task: "audit the auth module" }, "Plan this as a task tree and start its background lanes: audit the auth module"]
     ];
     for (const [name, args] of family) {
@@ -608,8 +609,8 @@ describe("a call of a browser tool, or of a tool that is not Omega's, is asked a
   it("a field that is called like a secret keeps a short text to itself, and shows a long one whole", async () => {
     const says = async (value: string) =>
       (await cardFor("browser_fill_form", { fields: [{ label: "token of thanks", type: "text", value }] }, ACTS)).yes?.shows;
-    expect(await says("abcdefghijkl")).toBe("token of thanks: not shown, it can be a secret (12 characters)");
-    expect(await says("x".repeat(100))).toBe("token of thanks: not shown, it can be a secret (100 characters)");
+    expect(await says("abcdefghijkl")).toBe("token of thanks is not shown, it can be a secret (12 characters)");
+    expect(await says("x".repeat(100))).toBe("token of thanks is not shown, it can be a secret (100 characters)");
     expect(await says("x".repeat(101))).toBe(`token of thanks: ${"x".repeat(101)}`);
   });
 
@@ -638,7 +639,7 @@ describe("a call of a browser tool, or of a tool that is not Omega's, is asked a
     const madeUp = ["k", "one", "two", "3"].join("-");
     const card = await cardFor("mcp__notion__create_page", { title: "Plan", api_key: madeUp, max_tokens: 100 }, NOTION);
     expect(card.yes?.title).toBe("use create_page of notion");
-    expect(card.yes?.shows).toBe(`title: Plan\napi_key: not shown, it can be a secret (${madeUp.length} characters)\nmax_tokens: 100`);
+    expect(card.yes?.shows).toBe(`title: Plan\napi_key is not shown, it can be a secret (${madeUp.length} characters)\nmax_tokens: 100`);
     expect(JSON.stringify(card.yes)).not.toContain(madeUp);
   });
 

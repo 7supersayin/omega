@@ -104,6 +104,7 @@ phone number still in the store file: false
 | `verifyAttempts` | `number` | No | `5` | How many times to re-read the store before reporting that the record is still there (default 5). An eventually consistent store (a serverless vector index) can list a deleted record for a few seconds. A store that is consistent passes on the first read and never waits. |
 | `verifyRetryDelayMs` | `number` | No | — | Wait between those re-reads, in milliseconds (default 1500). |
 | `remoteMirrors` | `RemoteMemoryMirror[]` | No | — | Optional explicit remote memory mirrors to erase & verify alongside any registered mirrors. |
+| `keepSummaryIds` | `string[]` | No | — | Ids of summaries that stay although a dream made them of the record. Each other summary of it is erased with it. While one stays, the receipt reads `verified: false`. |
 
 <!-- /fields -->
 
@@ -113,6 +114,7 @@ phone number still in the store file: false
 - **`reason`** and **`requestedBy`** are copied onto the report as they are, for your audit trail: why the record was erased and who asked. Omitted, the report has no such field. They are not written to the store.
 - **`now`** is the clock that stamps the report's `deletedAt`, as an ISO-8601 string. It defaults to the wall clock. Pass one in tests, or to stamp the time a request was received rather than the time it was processed.
 - **`remoteMirrors`** lists explicit remote memory mirrors to erase and verify alongside any mirrors registered on the store; when absent, only registered mirrors run.
+- **`keepSummaryIds`** names summaries that dreams made of the record and that must stay. The report's `verified` is `false` while one of them is stored, because it can still hold words of the record. Absent, every summary made of the record is erased with it (see `summariesErased` below).
 
 <!-- include: examples/docs/memory/erasure-and-retention/options/verifiable-delete-options/cascade-links.ts#L2-L33 -->
 ```ts
@@ -511,7 +513,7 @@ chat-may deleted: true
 
 1. It reads the record, to hash its content and read its provenance stamp.
 2. It removes every link that names the record (see `cascadeLinks`).
-3. It deletes the record with `redactContent: true`, so the delete entry of the operation log holds a SHA-256 digest instead of the record.
+3. It erases the summaries and lessons that dreams made of the record (see `summariesErased`), then deletes the record with `redactContent: true`, so the delete entry of the operation log holds a SHA-256 digest instead of the record.
 4. It scrubs earlier record snapshots and, on raw connectors, referencing-link audit snapshots with `redactMemoryOperations`.
 5. It re-reads records, links and connector audit content. `verified` requires their removal with no unverifiable audit content or reported physical residue. It checks:
    - the erased record's own id: records, links and operation-log entries under that id, and the store file;
@@ -528,6 +530,7 @@ The erasure report answers what happened:
 | `contentSha256` | HMAC-SHA256 of the erased content under a subkey of the store's data key, present when `found` and the store has a data key (absent without one) |
 | `scope`, `provenance` | When `found`: the erased record's scope and a content-free provenance: the protocol, a `source` only when it is one of the write sources, a `writtenAt` only when it is a timestamp the engine reads as a date, written in the canonical ISO-8601 form of `toISOString` (for example `2026-02-03T04:05:06.007Z`), a `gateStatus` only when it is `admitted` or `ungated`, and, on a store with a data key, a pseudonym in place of each of `writerAgentId`, `sessionId` and `reviewId`, with no `note` and no other free string. The pseudonym is the lower-case hex HMAC-SHA256 of the field name and the id under an erasure subkey of the store's data key, bound to the erased record's own organization (its `orgId`, not the caller's) when it has one (an `orgId` that is absent, `null` or empty is no organization, and such a record gets the value of a record with none): a dictionary of guesses does not recover the id from it, a holder of the key can confirm a guess, and so can a caller who can put and erase a record in that same organization (for a record with no organization, a caller who can put one with none), but a caller in another organization cannot select or confirm it; one id in one field gives one value across the receipts of one organization in that store, and in every store that shares that data key (a store keeps no salt of its own). A store with no data key (the in-memory store, `SqliteMemoryStore`, and a `FileMemoryStore` with `encryption: false`) drops the three fields from the receipt. The receipt carries no tag information: no tag text and no tag count. `verified` is `false`, with a value-free `auditVerificationReason`, while a string tag, or a string inside an object or array tag, of another record in the erased record's own scope by ids holds the erased text or names its id; the in-memory, file and SQLite stores refuse a tag that is not a string at write |
 | `cascadedLinkIds`, `danglingLinkIds` | Links removed, and links left in place |
+| `summariesErased` | Present when more than 0: how many summaries and lessons that dreams (`omega memory dream run`, `/dream`, `DreamingEngine`) made of the record were erased with it, with the links that name them. One made of such a summary, or of a conversation fact erased with the record, counts too. The other memories a summary was made of stay, so a later dream can make a new one without the erased record. A parked one goes too. While one is still stored (you named it in `keepSummaryIds`, or the store did not erase it), the receipt reads `verified: false` |
 | `auditEntriesRedacted` | Operation-log entries scrubbed |
 | `auditContentResidual` | `true` when the operation log still holds the content |
 | `verified` | `true` only when no record with the erased id is left, no link refers to it, no operation-log entry under that id holds residue, no physical residue is reported in the store file, and nothing in the caller's own scope by ids that names the erased id or holds its text was left unscrubbed (see [The verify fails closed](#the-verify-fails-closed)). It does not check the body of another record, the consolidation files, or other files (see below) |
@@ -540,7 +543,7 @@ The check that sets `verified` fails closed: a residual it reads and cannot show
 
 `verified` does not cover copies of the text held elsewhere. These are separate and are erased separately:
 
-- A consolidation summary (a merge or abstraction) that quotes the erased text is its own live record with its own id. Find it (for example, by searching the owner's records for the text or for metadata that names the erased id) and erase it with its own `verifiablyDeleteMemory` call.
+- A consolidation summary (a merge or abstraction) that no dream made and that quotes the erased text is its own live record with its own id. Find it (for example, by searching the owner's records for the text or for metadata that names the erased id) and erase it with its own `verifiablyDeleteMemory` call.
 - Consolidation receipt and rollback-apply files (`FileMemoryConsolidationReceiptStore`, `FileMemoryConsolidationRollbackApplyStore`) are not read by `verifiablyDeleteMemory`. Remove or rewrite the receipts that name the erased record.
 - A copy of the text in another record's operation-log entry that does not name the erased id is not found by the check. An entry that names the erased id and sits in the caller's own scope by ids is counted (see [The verify fails closed](#the-verify-fails-closed)). An entry of a record with a known different organization is neither counted nor written, and a tenant view counts the entries of its own scope by ids in the same way.
 
@@ -726,7 +729,7 @@ Their options are on [Consolidation and snapshots](consolidation-and-snapshots.m
 
 <details><summary>Source</summary>
 
-`packages/memory/src/memory-deletion.ts:129-205`, `packages/memory/src/mgmt/retention.ts:56-62`, `packages/memory/src/mgmt/retention.ts:69-71`, `packages/memory/src/mgmt/retention.ts:111-122`, `packages/memory/src/mgmt/types.ts:49-75`. On a store with a data key, a live record that holds the erased text keeps the receipt at `verified: false` when it has the erased record's owner, has no owner and is in the erased record's workspace or session, has no readable place, or has metadata that links it to the erased record or to another record of that owner; a record of another owner with no such link is not compared: `packages/memory/src/memory-deletion.ts:194`, `packages/memory/src/memory-deletion.ts:721-738`, `packages/memory/src/stores/memory-audit-erasure-copy.ts:1096-1101`.
+`packages/memory/src/memory-deletion.ts:129-205`, `packages/memory/src/mgmt/retention.ts:56-62`, `packages/memory/src/mgmt/retention.ts:69-71`, `packages/memory/src/mgmt/retention.ts:111-122`, `packages/memory/src/mgmt/types.ts:49-75`. On a store with a data key, a live record that holds the erased text keeps the receipt at `verified: false` when it has the erased record's owner, has no owner and is in the erased record's workspace or session, has no readable place, or has metadata that links it to the erased record or to another record of that owner; a record of another owner with no such link is not compared: `packages/memory/src/memory-deletion.ts:194`, `packages/memory/src/memory-deletion.ts:726-743`, `packages/memory/src/stores/memory-audit-erasure-copy.ts:1096-1101`.
 
 </details>
 

@@ -66,11 +66,22 @@ describe("a cost limit for a model without a price", () => {
 
   it("names no price where none would count", () => {
     expect(refused(at("ollama", "qwen3:8b"), "qwen3:8b").why).toEqual({
-      sentence: "Nobody bills qwen3:8b by the token here, so a cost limit has nothing to count.",
+      sentence:
+        "Omega does not see that qwen3:8b runs on this computer, so a cost limit cannot hold.",
     });
     // A provider at an address of the person's own does not say its name.
     expect(refused(undefined).why.priceCommand).toContain(
       "omega models edit house-1 --provider PROVIDER ",
+    );
+    // One that the person added under a name says it: the command works as it stands.
+    const added = checkHardBudgetRoutePricing({
+      budgetUsd: 5,
+      providerId: "made-up",
+      model: "made-up",
+      endpoint: "mybox",
+    });
+    expect(added.ok ? undefined : added.why.priceCommand).toContain(
+      "omega models edit made-up --provider mybox ",
     );
   });
 

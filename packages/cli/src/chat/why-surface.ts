@@ -5,6 +5,7 @@ import {
   whyCommand,
   type WhyCommandHealthRef
 } from "../chat-why-command.js";
+import { isChatOutputTty } from "./terminal-io.js";
 import type { ChatCommandIo } from "./types.js";
 import { writeOut } from "./utils.js";
 import { buildWorkflowCockpitSummary } from "./workflow-cockpit-summary.js";
@@ -45,6 +46,8 @@ export function createWhySlashCommand<Ctx>(
         json: parsed.json,
         health: await input.buildHealthRef(),
         attributedAt: input.now().toISOString(),
+        // A script's stdout keeps the order it had in 1.9.0.
+        rankTiesByAnswer: isChatOutputTty(input.io),
         ...(workflowReceipt !== undefined ? { workflow: buildWorkflowCockpitSummary(workflowReceipt) } : {})
       });
     }

@@ -34,7 +34,7 @@ export function importLoadError(error: unknown, entry: { readonly id: string; re
         return {
           code: "module_failed",
           message: `Entry "${entry.id}": ${entry.module} imports ${shown}, which does not exist; its TypeScript source ${sourceShown} does. omega dev runs TypeScript with Node's type stripping, which does not map a ${path.extname(file)} import to the ${path.extname(source)} file.`,
-          hint: `Import ${sourceShown} instead of ${shown} (TypeScript allows it with "allowImportingTsExtensions" and "noEmit" or "rewriteRelativeImportExtensions"), then restart omega dev.`
+          hint: `Import ${sourceShown} instead of ${shown} (TypeScript allows it with "allowImportingTsExtensions" and "noEmit" or "rewriteRelativeImportExtensions"), then save the file or restart omega dev.`
         };
       }
       return {

@@ -90,7 +90,7 @@ describe("AuthOverlay (render + keystrokes)", () => {
   it("does not quick-pick a digit delivered inside a bracketed paste", async () => {
     const onChoose = vi.fn();
     const onStrayInput = vi.fn();
-    const { stdin } = render(<AuthOverlay theme={defaultTuiTheme} onChoose={onChoose} onStrayInput={onStrayInput} />);
+    const { stdin } = render(<AuthOverlay theme={defaultTuiTheme} onChoose={onChoose} onStrayInput={onStrayInput} openedItself />);
     stdin.write("[200~"); stdin.write("2"); stdin.write("[201~");
     await vi.waitFor(() => expect(onStrayInput).toHaveBeenCalledWith("2"));
     expect(onChoose).not.toHaveBeenCalled();
@@ -99,7 +99,7 @@ describe("AuthOverlay (render + keystrokes)", () => {
   it("does not quick-pick when the pasted digit and closing marker share a chunk", async () => {
     const onChoose = vi.fn();
     const onStrayInput = vi.fn();
-    const { stdin } = render(<AuthOverlay theme={defaultTuiTheme} onChoose={onChoose} onStrayInput={onStrayInput} />);
+    const { stdin } = render(<AuthOverlay theme={defaultTuiTheme} onChoose={onChoose} onStrayInput={onStrayInput} openedItself />);
     stdin.write("[200~"); stdin.write("2[201~");
     await vi.waitFor(() => expect(onStrayInput).toHaveBeenCalledWith("2"));
     expect(onChoose).not.toHaveBeenCalled();
@@ -115,9 +115,9 @@ describe("AuthOverlay (render + keystrokes)", () => {
   it("a digit past the offered rows is kept as typing instead of choosing a hidden action", async () => {
     const onChoose = vi.fn();
     const onStrayInput = vi.fn();
-    const { stdin } = render(<AuthOverlay theme={defaultTuiTheme} onChoose={onChoose} onStrayInput={onStrayInput} />);
-    stdin.write("7");
-    await vi.waitFor(() => expect(onStrayInput).toHaveBeenCalledWith("7"));
+    const { stdin } = render(<AuthOverlay theme={defaultTuiTheme} onChoose={onChoose} onStrayInput={onStrayInput} openedItself />);
+    stdin.write("9");
+    await vi.waitFor(() => expect(onStrayInput).toHaveBeenCalledWith("9"));
     expect(onChoose).not.toHaveBeenCalled();
   });
 });
@@ -126,7 +126,7 @@ describe("AuthOverlay typing barrier is visible", () => {
   it("after stray typing, Enter chooses nothing and the menu says why", async () => {
     const onChoose = vi.fn();
     const onStrayInput = vi.fn();
-    const { stdin, lastFrame } = render(<AuthOverlay theme={defaultTuiTheme} onChoose={onChoose} onStrayInput={onStrayInput} />);
+    const { stdin, lastFrame } = render(<AuthOverlay theme={defaultTuiTheme} onChoose={onChoose} onStrayInput={onStrayInput} openedItself />);
     stdin.write("hi");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What you type goes into your message."));
     stdin.write("\r");
@@ -184,7 +184,7 @@ describe("SubscriptionTermsCard (X03: the terms are asked inside the TUI)", () =
     expect(frame).toContain("Before you sign in: Google Gemini / AI Ultra");
     expect(frame).toContain(NOTICE);
     expect(frame).not.toMatch(/connect\.json|OMEGA_HOME/u);
-    expect(frame).toContain("❯ Yes, go on No, go back Enter chooses · Esc back");
+    expect(frame).toContain("❯ Yes, go on No, go back Up and Down choose · Enter chooses · Esc back");
   });
 
   it("answers once: y calls onAccept, a later n is ignored", async () => {
@@ -248,7 +248,7 @@ describe("a login menu that opened by itself", () => {
     const menu = await openBehindMessage();
     await pause(1_300);
     menu.stdin.write("\r");
-    await vi.waitFor(() => expect(menu.lastFrame()).toContain("Which account do you have?"), 2_000);
+    await vi.waitFor(() => expect(menu.onChoose).toHaveBeenCalledTimes(1), 2_000);
   });
 
   it.each([
@@ -264,7 +264,7 @@ describe("a login menu that opened by itself", () => {
     await pause(1_100);
     expect(menu.lastFrame()).toContain("Connect a model");
     menu.stdin.write("\r");
-    await vi.waitFor(() => expect(menu.lastFrame()).toContain("Which account do you have?"), 2_000);
+    await vi.waitFor(() => expect(menu.onChoose).toHaveBeenCalledTimes(1), 2_000);
   }, 15_000);
 
   it("an Enter that comes too early chooses nothing and says so, a second one right behind it neither, and the next one counts", async () => {
@@ -278,7 +278,7 @@ describe("a login menu that opened by itself", () => {
     expect(menu.lastFrame()).toContain("Connect a model");
     menu.stdin.write("\r");
     await vi.waitFor(() => expect(menu.lastFrame()).toContain("One moment ..."));
-    await vi.waitFor(() => expect(menu.lastFrame()).toContain("Which account do you have?"), 2_000);
+    await vi.waitFor(() => expect(menu.onChoose).toHaveBeenCalledTimes(1), 2_000);
   }, 15_000);
 
   it.each([
@@ -299,7 +299,7 @@ describe("a login menu that opened by itself", () => {
     expect(menu.lastFrame()).toContain("Connect a model");
     expect(menu.lastFrame()).toContain("Your message goes out after this.");
     menu.stdin.write("\r");
-    await vi.waitFor(() => expect(menu.lastFrame()).toContain("Which account do you have?"), 2_000);
+    await vi.waitFor(() => expect(menu.onChoose).toHaveBeenCalledTimes(1), 2_000);
   }, 15_000);
 
   it("a command that went out as the menu came is no message that waits, and Enter chooses", async () => {
@@ -309,7 +309,7 @@ describe("a login menu that opened by itself", () => {
     expect(menu.lastFrame()).not.toContain("Your message goes out");
     await pause(1_300);
     menu.stdin.write("\r");
-    await vi.waitFor(() => expect(menu.lastFrame()).toContain("Which account do you have?"), 2_000);
+    await vi.waitFor(() => expect(menu.onChoose).toHaveBeenCalledTimes(1), 2_000);
   });
 
   it("text that is still in the message box keeps Enter for the message, also when it looks like a key by now", async () => {
@@ -334,7 +334,7 @@ describe("a login menu that opened by itself", () => {
     expect(menu.onChoose).not.toHaveBeenCalled();
   });
 
-  it.each([["3", "own-address"]])("takes %j once it has been on screen for a moment", async (key, method) => {
+  it.each([["1", "oauth-openai"], ["4", "apikey"]])("takes %j once it has been on screen for a moment", async (key, method) => {
     const menu = open({ openedItself: true });
     await pause(CONSENT_SHORTCUT_ARM_MS + 200); // the clock starts when the first frame is drawn
     menu.stdin.write(key);
@@ -393,12 +393,15 @@ describe("a login menu that opened by itself", () => {
   });
 
   it.each([
-    ["a marked paste", ["2", "\u001b[200~sk-fake-0123456789\u001b[201~"]],
-    ["a paste without marks", ["2", "sk-fake-0123456789"]],
-    ["one character at a time", ["2", ..."sk-fake-0123456789"]],
-    ["pieces, some after the field was chosen", ["2", "sk-fake-", "wait", "0123456789"]],
-  ])("a key right behind the digit of its row goes to the key field only: %s", async (_name, reads) => {
-    const menu = open({ openedItself: true });
+    ["a marked paste", ["4", "\u001b[200~sk-fake-0123456789\u001b[201~"]],
+    ["a paste without marks", ["4", "sk-fake-0123456789"]],
+    ["one character at a time", ["4", ..."sk-fake-0123456789"]],
+    ["pieces, some after the field was chosen", ["4", "sk-fake-", "wait", "0123456789"]],
+    ["behind the digit of another row", ["3", "sk-fake-0123456789"]],
+    ["without a digit", ["sk-fake-0123456789"]],
+    ["without a digit, in a menu that was asked for", ["sk-fake-0123456789"], true],
+  ])("a key on the card goes to the key field only: %s", async (_name, reads, asked = false) => {
+    const menu = open(asked ? {} : { openedItself: true });
     await pause(CONSENT_SHORTCUT_ARM_MS + 200);
     for (const read of reads) {
       if (read === "wait") { await pause(TYPING_PAUSE_MS + 100); continue; }
@@ -412,12 +415,10 @@ describe("a login menu that opened by itself", () => {
   });
 
   it.each([
-    ["with a space before it", ["2", "\u001b[200~Bearer sk-fake-0123456789\u001b[201~"], false],
-    ["behind the digit of another row", ["3", "sk-fake-0123456789"], false],
-    ["without a digit", ["sk-fake-0123456789"], false],
-    ["without a digit, in a menu that was asked for", ["sk-fake-0123456789"], true],
-  ])("a long word pasted at the menu is not handed to the message box: %s", async (_name, reads, asked) => {
-    const menu = open(asked ? {} : { openedItself: true });
+    ["behind a digit", ["4", "\u001b[200~Bearer sk-fake-0123456789\u001b[201~"]],
+    ["in a sentence", ["my key is sk-fake-0123456789"]],
+  ])("words with a key in them are not handed to the message box: %s", async (_name, reads) => {
+    const menu = open({ openedItself: true });
     await pause(CONSENT_SHORTCUT_ARM_MS + 200);
     for (const read of reads) { menu.stdin.write(read); await pause(20); }
     await vi.waitFor(() => expect(menu.lastFrame()).toContain("so it was not kept"));
@@ -442,7 +443,7 @@ describe("a login menu that opened by itself", () => {
     await pause(CONSENT_SHORTCUT_ARM_MS + 200);
     menu.stdin.write("\u001b[B");
     menu.stdin.write("\r");
-    await vi.waitFor(() => expect(menu.onChoose).toHaveBeenCalledWith("apikey"), { timeout: TYPING_PAUSE_MS / 2 });
+    await vi.waitFor(() => expect(menu.onChoose).toHaveBeenCalledWith("oauth-anthropic"), { timeout: TYPING_PAUSE_MS / 2 });
   });
 
   it("keeps a digit that waits when the menu goes away", async () => {
@@ -454,5 +455,19 @@ describe("a login menu that opened by itself", () => {
     await pause(TYPING_PAUSE_MS + 100);
     expect(menu.onChoose).not.toHaveBeenCalled();
     expect(menu.onStrayInput.mock.calls).toEqual([["3"]]);
+  });
+});
+
+describe("the terms in a low window", () => {
+  it.each([[80, 24], [60, 20], [40, 14], [40, 12]])("stand there whole at %i by %i, with both answers and the keys", (columns, rows) => {
+    const notice = "Sign in with ChatGPT uses your ChatGPT subscription through OpenAI's OAuth flow. Usage is subject to OpenAI's ChatGPT subscription terms and plan rate limits, and may be region gated. The API-key path offers metered billing and standard API data terms.";
+    const { lastFrame } = render(<SubscriptionTermsCard theme={defaultTuiTheme} vendor="openai" notice={notice} columns={columns} rows={rows} onAccept={() => {}} onDecline={() => {}} />);
+    const frame = lastFrame() ?? "";
+    // One row stands below the card, and one stays free.
+    expect(frame.split("\n").length).toBeLessThanOrEqual(rows - 2);
+    expect(frame.replace(/\s+/gu, " ")).toContain(notice);
+    expect(frame).toContain("❯ Yes, go on");
+    expect(frame).toContain("No, go back");
+    expect(frame).toContain("Enter chooses · Esc back");
   });
 });

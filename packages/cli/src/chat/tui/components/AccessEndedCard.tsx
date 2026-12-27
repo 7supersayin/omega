@@ -2,21 +2,31 @@ import { CHOICE_HINT, markOf } from "./choice-hint.js";
 import { Box, Text, useStdout } from "ink";
 import { useEffect, useRef, useState } from "react";
 import { type AccessChoice, choiceWords } from "../../ended-access.js";
+import { HAPPENS_ALONE } from "../../limit-wait.js";
 import { ENTER_KEY } from "../consent-gesture.js";
 import { useLiveState } from "../live-state.js";
 import type { WithTheme } from "../types.js";
 import { planAccessCard, TOO_SMALL_TO_CHOOSE } from "./access-card-layout.js";
 import { approvalTypedRow } from "./approval-card-text.js";
+import { wordsToShow } from "../open-field.js";
 import { keyNotUsedNotice } from "./approval-keys.js";
 import { useQuestionKeys } from "./use-question-keys.js";
 import { usePaintAtOnce } from "./use-shown-ms.js";
 
 export interface AccessEndedCardProps extends WithTheme {
-  /** The last one is "Not now". The mark opens on it, or on the first model when the provider refused its default. */
+  /**
+   * The mark opens on the last one, "Not now" or "Choose another model", or on the first model when the provider refused its
+   * default. Esc is "Not now", also where that has no row.
+   */
   readonly choices: readonly AccessChoice[];
+  readonly title?: string;
   /** How many messages wait for the choice. */
   readonly waits: number;
   readonly onChoose: (choice: AccessChoice) => void;
+  /** The marked choice happens at its time also when nobody chooses, until a key is pressed here. */
+  readonly happensAlone?: boolean;
+  /** A key was pressed: from now on nothing happens by itself. */
+  readonly onTouched?: () => void;
   /** What the person was typing when the card came: it belongs to the message box. */
   readonly onStrayInput: (text: string) => void;
   /** Backspace in the message box. */
@@ -38,11 +48,27 @@ const READ_FIRST = "read the marked one, then press ⏎";
 const KEYS = CHOICE_HINT;
 
 const isInstead = (choice: AccessChoice | undefined): boolean =>
-  choice?.kind === "go-on" && choice.insteadOfDefault === true;
+  choice?.kind === "go-on" &&
+  (choice.insteadOfDefault === true || choice.insteadOfEnded === "no dearer");
+
+/** A field for a key, or the ways to connect: nothing is read by somebody else or paid before the person has gone on there. */
+const opensWaysIn = (choice: AccessChoice | undefined): boolean =>
+  choice?.kind === "connect" || (choice?.kind === "sign-in" && !choice.account);
 
 /** What the card marks itself: with it nobody else reads the message, and nobody else pays. */
 const isMarkedByCard = (choice: AccessChoice | undefined): boolean =>
-  choice?.kind === "again" || isInstead(choice);
+  opensWaysIn(choice) ||
+  (choice?.kind === "take-up" && choice.atOnce !== true) ||
+  choice?.kind === "again" ||
+  (choice?.kind === "wait" && choice.marked === true) ||
+  (choice?.kind === "sign-in" && choice.isNext === true) ||
+  isInstead(choice);
+
+/** An Enter that was meant for a message must not take it. */
+const opensSomething = (choice: AccessChoice | undefined): boolean =>
+  isMarkedByCard(choice) || choice?.kind === "choose-model";
+
+const NOT_NOW: AccessChoice = { kind: "not-now", label: "Not now" };
 
 /**
  * The ways on after a sign-in, a key or a plan ended. It comes while the person may be typing, or stands there before the
@@ -55,7 +81,10 @@ const isMarkedByCard = (choice: AccessChoice | undefined): boolean =>
 export function AccessEndedCard({
   theme,
   choices,
+  title = TITLE,
   waits,
+  happensAlone = false,
+  onTouched,
   onChoose,
   onStrayInput,
   onStrayErase,
@@ -78,13 +107,18 @@ export function AccessEndedCard({
     setNotice(text);
     return false;
   };
-  const choose = (row: number): boolean => {
-    const choice = choices[row];
+  const answer = (choice: AccessChoice | undefined): boolean => {
     if (choice === undefined) return false;
+    if (choice.kind === "open") {
+      defaultOpenBrowser(choice.url);
+      setAt(Math.max(0, choices.findIndex(({ kind }) => kind === "again")));
+      return say("The page opens in your browser. Press Enter here when you are done.");
+    }
     clock.answered();
     onChoose(choice);
     return true;
   };
+  const choose = (row: number): boolean => answer(choices[row]);
   const waiting = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const waitByItself = useRef(() => {});
   waitByItself.current = () => void choose(0);
@@ -99,13 +133,18 @@ export function AccessEndedCard({
     plan.whole || row === choices.length - 1 || (!plan.cut && row === shown && onScreen() === says);
   const take = (row: number): boolean =>
     wasRead(row) ? choose(row) : say(plan.cut ? TOO_SMALL_TO_CHOOSE : READ_FIRST);
+  /** A number can be the answer to a question that the model had just put, and here it would spend money. */
+  const costsMoney = choices.some(
+    (choice) => choice.kind === "raise" || (choice.kind === "take-up" && choice.atOnce === true),
+  );
   const { keys, clock } = useQuestionKeys({
     prompt: choices.map(({ label }) => label).join("\n"),
-    isKey: (key) => /^\d$/u.test(key),
+    isKey: (key) => !costsMoney && /^\d$/u.test(key),
     draft,
     onStrayInput,
     onStrayErase,
     onInput: (input, withEnter) => {
+      if (happensAlone) onTouched?.();
       if (waiting.current !== undefined) {
         clearTimeout(waiting.current); // somebody is there
         waiting.current = undefined;
@@ -134,11 +173,11 @@ export function AccessEndedCard({
           return say(keyNotUsedNotice(ENTER_KEY, "typing", KEYS));
         case "enter":
           // The card itself put the mark there: behind a message this Enter was meant for the message.
-          if (!moved.current && isMarkedByCard(choices[readAt()]) && draft().trim().length > 0)
+          if (!moved.current && opensSomething(choices[readAt()]) && draft().trim().length > 0)
             return say(keyNotUsedNotice(ENTER_KEY, "typing", KEYS));
           return take(readAt());
         case "esc":
-          return choose(choices.length - 1);
+          return answer(choices.find(({ kind }) => kind === "not-now") ?? NOT_NOW);
         case "move":
           moved.current = true;
           setAt((row) => Math.min(Math.max(0, row + input.delta), choices.length - 1));
@@ -150,7 +189,8 @@ export function AccessEndedCard({
       }
     },
   });
-  const shown = pressed !== undefined && choices[Number(pressed) - 1] !== undefined ? Number(pressed) - 1 : at;
+  const shown =
+    pressed !== undefined && choices[Number(pressed) - 1] !== undefined ? Number(pressed) - 1 : at;
   const width = columns ?? stdout?.columns ?? 80;
   const drawn = (index: number, words: string): string => `${markOf(index === shown)}${words}`;
   const texts = choices.map((choice, index) => drawn(index, choiceWords(choice, waits)));
@@ -158,15 +198,17 @@ export function AccessEndedCard({
   const keysLine =
     waitsByItself && !isTouched
       ? `${KEYS} · after ${Math.round(waitsAfterMs / 1000)} s it waits by itself`
-      : KEYS;
+      : happensAlone
+        ? `${HAPPENS_ALONE} ${KEYS}`
+        : KEYS;
   const footer = typed
-    ? `${approvalTypedRow(line, Math.max(8, width - 40))}  Enter: kept for your message`
+    ? `${approvalTypedRow(`${wordsToShow(line) ?? "••••••"}${/\s$/u.test(line) ? " " : ""}`, Math.max(8, width - 40))}  Enter: kept for your message`
     : (notice ?? keysLine);
   const plan = planAccessCard({
     texts,
     short: drawn(shown, choices[shown]?.label ?? ""),
     at: shown,
-    title: TITLE,
+    title,
     footer,
     says: footer !== keysLine,
     columns: width,
@@ -179,9 +221,9 @@ export function AccessEndedCard({
   const small = plan.whole ? "wrap" : "truncate-end";
   return (
     <Box flexDirection="column" paddingX={1}>
-      {plan.title ? (
+      {plan.title && title !== "" ? (
         <Text key={`title ${small}`} color={theme.text} bold wrap={small}>
-          {TITLE}
+          {title}
         </Text>
       ) : null}
       {plan.shown.map((index) => (
@@ -208,3 +250,4 @@ export function AccessEndedCard({
     </Box>
   );
 }
+import { defaultOpenBrowser } from "../../../open-browser.js"; // last, so no line above moves

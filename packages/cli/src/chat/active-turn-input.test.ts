@@ -76,6 +76,20 @@ describe("active turn input routing", () => {
     });
   });
 
+  it("lets a person change the cost limit at once, and a script after the message", () => {
+    const known = [...records, record("/budget", "command-only")];
+    const now = { immediateInspectCommands: true, budgetAtOnce: true };
+    expect(resolveActiveTurnInputLine("/budget 2", known, now)).toEqual({
+      disposition: "consume",
+      interrupt: false,
+      immediateCommand: true,
+      token: "/budget",
+      turnEffect: "command-only"
+    });
+    for (const options of [{ immediateInspectCommands: true }, { budgetAtOnce: true }])
+      expect(resolveActiveTurnInputLine("/budget 2", known, options)).toMatchObject({ afterTurnCommand: true });
+  });
+
   it("keeps model-backed slash inputs and plain text queued as future turns", () => {
     expect(resolveActiveTurnInputLine("/code fix parser", records)).toMatchObject({
       disposition: "queue",

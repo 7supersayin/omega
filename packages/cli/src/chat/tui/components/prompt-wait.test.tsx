@@ -167,7 +167,7 @@ const KINDS: readonly Kind[] = [
         onClose={() => undefined}
       />
     ),
-    ask: ["d"],
+    ask: [ENTER, DOWN, ENTER, UP], // the arrow says that a later Enter is not the one that asked, held down
     grant: [ENTER],
     form: true,
   },
@@ -204,7 +204,7 @@ async function mount(kind: Kind, held?: string) {
   view.rerender(<Host>{kind.card(granted)}</Host>);
   await settle();
   // A card that fails to draw grants nothing either, and would pass most of these tests.
-  expect(view.lastFrame()).toMatch(/[╭╔]|Enter chooses · Esc back|Omega wants to/u);
+  expect(view.lastFrame()).toMatch(/Enter chooses · Esc back|Omega wants to|Do you trust the folder/u);
   for (const key of kind.ask ?? []) {
     view.stdin.write(key);
     await settle();
@@ -671,8 +671,8 @@ async function yesesAfterMessage(card: number, ...keys: readonly (readonly [at: 
     view.stdin.write(key);
     await rest();
     yeses.push(granted.mock.calls.length);
-    // One that does not count says nothing either.
-    if (key === ENTER && yeses.at(-1) === 0) expect(view.lastFrame()).toBe(first);
+    // One that does not count says what to do.
+    if (key === ENTER && yeses.at(-1) === 0) expect(view.lastFrame()).toContain("Wait a moment, then press Enter once.");
   }
   return yeses;
 }
@@ -681,7 +681,7 @@ async function yesesAfterMessage(card: number, ...keys: readonly (readonly [at: 
 describe("an Enter behind the one that sent the message, on the yes that the card has marked itself", () => {
   // Somebody who sees nothing happen presses it once more. Who looks at the screen stops within 0.7 s of seeing the card.
   it.each([100, 1_500].flatMap((card) => [NEW_MS, 700, SEEN_MS - 1].map((after) => [after, card])))(
-    "is no yes %i ms after a card that came %i ms after it, says nothing, and the next one is",
+    "is no yes %i ms after a card that came %i ms after it, says so, and the next one is",
     async (after, card) => {
       expect(
         await yesesAfterMessage(card, [card + after, ENTER], [card + SEEN_MS + 600, ENTER]),
@@ -726,7 +726,7 @@ describe("an Enter behind the one that sent the message, on the yes that the car
     );
     await settle();
     /** In 30 columns the name of the file has no room behind these words. */
-    const isNarrow = (): boolean => /^ *Omega wants to change *$/mu.test(view.lastFrame() ?? "");
+    const isNarrow = (): boolean => /^ *(?:[│◆] )?Omega wants to change *│?$/mu.test(view.lastFrame() ?? "");
     expect(isNarrow()).toBe(false);
     vi.advanceTimersByTime(SEEN_MS - 100);
     Object.defineProperty(view.stdout, "columns", { value: 30, configurable: true });
@@ -734,7 +734,7 @@ describe("an Enter behind the one that sent the message, on the yes that the car
     // Until it is drawn, however long that takes. The clock of the card stands still meanwhile.
     for (let turn = 0; turn < 500 && !isNarrow(); turn += 1)
       await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(isNarrow()).toBe(true);
+    expect(isNarrow(), view.lastFrame()).toBe(true);
     vi.advanceTimersByTime(200);
     view.stdin.write(ENTER);
     await rest();

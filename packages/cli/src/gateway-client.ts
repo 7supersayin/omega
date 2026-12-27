@@ -5,6 +5,7 @@ import {
   type GatewayMonthlyQuota
 } from "./gateway-auth-store.js";
 import { FUTURE_AGI_TOPUP_URL } from "./auth/plans.js";
+import { savedGatewayLoginRefusal } from "./gateway-rules.js";
 
 export interface GatewayDeviceStartResponse {
   readonly deviceCode: string;
@@ -107,6 +108,27 @@ export interface GatewayClientOptions {
   readonly gatewayUrl: string;
   readonly accessToken?: string;
   readonly fetchImpl?: typeof fetch;
+}
+
+/** A request with the saved login, which the company's rules may forbid. */
+export interface SavedLoginOptions extends GatewayClientOptions {
+  /** The environment of the command or the chat. It names the organization, also that of `omega chat --org`. */
+  readonly env: NodeJS.ProcessEnv;
+}
+
+/** The managed settings do not permit the login: nothing was sent. The message says so to the person. */
+export class GatewayLoginForbiddenError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GatewayLoginForbiddenError";
+  }
+}
+
+/** The headers of every request but those of a login and a logout. */
+function savedLoginHeaders({ accessToken, env }: SavedLoginOptions): Record<string, string> {
+  const refusal = accessToken ? savedGatewayLoginRefusal(env) : undefined;
+  if (refusal !== undefined) throw new GatewayLoginForbiddenError(refusal);
+  return authHeaders(accessToken);
 }
 
 function authHeaders(accessToken?: string): Record<string, string> {
@@ -637,11 +659,11 @@ export async function logoutGatewaySession(
 }
 
 export async function fetchGatewayCredits(
-  options: GatewayClientOptions
+  options: SavedLoginOptions
 ): Promise<GatewayCreditsResponse> {
   const fetchFn = tokenRequestFetch(options.fetchImpl ?? fetch);
   const base = normalizeGatewayUrl(options.gatewayUrl);
-  const headers = authHeaders(options.accessToken);
+  const headers = savedLoginHeaders(options);
 
   // 1. Hosted/session gateway billing route: GET /v1/billing/credits
   const billingRes = await fetchFn(`${base}/v1/billing/credits`, { method: "GET", headers });
@@ -734,14 +756,14 @@ function catalogTools(rows: unknown): GatewayCatalogTool[] {
 }
 
 export async function fetchGatewayModels(
-  options: GatewayClientOptions & { readonly query?: string }
+  options: SavedLoginOptions & { readonly query?: string }
 ): Promise<readonly GatewayCatalogModel[]> {
   const fetchFn = tokenRequestFetch(options.fetchImpl ?? fetch);
   const base = normalizeGatewayUrl(options.gatewayUrl);
   const qs = options.query ? `?q=${encodeURIComponent(options.query)}` : "";
   const res = await fetchFn(`${base}/v1/models${qs}`, {
     method: "GET",
-    headers: authHeaders(options.accessToken)
+    headers: savedLoginHeaders(options)
   });
   if (!res.ok) {
     throw new Error(`Gateway models query failed (HTTP ${res.status}).`);
@@ -751,21 +773,22 @@ export async function fetchGatewayModels(
 }
 
 export async function searchGatewayTools(
-  options: GatewayClientOptions & { readonly query?: string; readonly limit?: number }
+  options: SavedLoginOptions & { readonly query?: string; readonly limit?: number }
 ): Promise<{ readonly total: number; readonly matched: number; readonly tools: readonly GatewayCatalogTool[] }> {
   const fetchFn = tokenRequestFetch(options.fetchImpl ?? fetch);
   const base = normalizeGatewayUrl(options.gatewayUrl);
   const query = options.query?.trim() ?? "";
   const limit = options.limit ?? 30;
+  const auth = savedLoginHeaders(options);
   const res = query
     ? await fetchFn(`${base}/v1/tools/search`, {
         method: "POST",
-        headers: { "content-type": "application/json", ...authHeaders(options.accessToken) },
+        headers: { "content-type": "application/json", ...auth },
         body: JSON.stringify({ query, limit })
       })
     : await fetchFn(`${base}/v1/tools?limit=${limit}`, {
         method: "GET",
-        headers: authHeaders(options.accessToken)
+        headers: auth
       });
   if (!res.ok) {
     throw new Error(`Gateway tools query failed (HTTP ${res.status}).`);

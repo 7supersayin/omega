@@ -16,27 +16,28 @@
 .event-stream .events-detail { flex-basis: 100%; white-space: pre-wrap; overflow: visible; text-overflow: clip; }
 .event-stream .events-row-json { display: block; }
 .events-options { display: flex; align-items: center; gap: 12px; padding: 4px 16px; flex-wrap: wrap; }
-.events-said { font-size: 12px; }
+.events-said { font-size: 13px; }
 /* An earlier turn read raw: its copy buttons and stream options show on hover or keyboard focus, as its action row does
    (STUDIO-10X §6.4 item 7), so a story read raw stays inside the density budget (calm rule 14). */
 .turn[data-at-rest="false"] .raw-copy, .turn[data-at-rest="false"] .events-options-toggle { opacity: 0; }
 .turn[data-at-rest="false"]:hover .raw-copy, .turn[data-at-rest="false"]:focus-within .raw-copy,
 .turn[data-at-rest="false"]:hover .events-options-toggle, .turn[data-at-rest="false"]:focus-within .events-options-toggle { opacity: 1; }
 .events-row-json { display: block; }
-.events-json { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.events-json { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 .events-head { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
 .events-head .panel-title { margin: 0; }
 .events-modes { display: flex; gap: 4px; flex-wrap: wrap; }
 .events-mode {
-  height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-2);
-  font-size: 12px; cursor: pointer;
+  height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 0; background: var(--surface-2); color: var(--text-2);
+  font-size: 13px; cursor: pointer;
 }
-.events-mode[aria-pressed="true"] { background: var(--primary-soft); border-color: var(--primary); color: var(--text); }
+.events-mode[aria-pressed="true"] { background: var(--primary-soft); color: var(--bright); }
 .events-filter { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); margin-left: auto; }
+.events-head input[type="search"] { height: 32px; min-width: 0; padding: 0 8px; border: 1px solid var(--border); border-radius: 0; background: var(--surface-2); color: inherit; }
 .events-list { margin: 0; padding: 0; list-style: none; overflow: auto; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .events-row {
   display: grid; grid-template-columns: 48px 88px minmax(80px, 160px) minmax(140px, 240px) minmax(60px, 120px) minmax(0, 1fr);
-  gap: 8px; padding: 2px 16px; border-bottom: 1px solid var(--surface-2);
+  gap: 8px; padding: 2px 16px; border-bottom: 1px solid var(--border);
 }
 .events-seq, .events-mode-tag, .events-ns { color: var(--muted); }
 .events-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -45,3 +46,9 @@
 .events-empty { padding: 12px 16px; margin: 0; }
 .events-empty .text-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .event-stream:focus-visible, .events-drawer:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+/* On a phone the modes, Parent only and Find take most of 42%, and no event was left in view: the drawer is higher there. */
+@media (max-width: 599px) {
+  .events-drawer { height: 66%; }
+  .events-head { gap: 8px 12px; }
+  .events-filter { margin-left: 0; }
+}

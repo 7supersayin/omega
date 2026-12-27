@@ -9,7 +9,7 @@ Your process must speak `omega-bridge/1`. Follow [Deploy an agent written in any
 
 Implementation references were reviewed at commit `9593e18091bf97a0082d857dbf7bbb3595d4e6d7`; the recorded Go execution below uses its separately named commit.
 
-- `packages/studio-protocol/src/manifest.ts:430-483`: The image supplements the required bridge command.
+- `packages/studio-protocol/src/manifest.ts:439-492`: The image supplements the required bridge command.
 - `packages/agent-server/src/deploy/container-dockerfile.ts:18-48`: Omega composes the image with its runtime and project.
 
 </details>
@@ -78,7 +78,7 @@ The project sits at `/srv/omega/app` in the composed image; an executable instal
 
 <details><summary>Source</summary>
 
-- `packages/studio-protocol/src/manifest.ts:189`; `packages/studio-protocol/src/manifest.ts:430-483`: Required entries, image syntax and bridge fields.
+- `packages/studio-protocol/src/manifest.ts:198`; `packages/studio-protocol/src/manifest.ts:439-492`: Required entries, image syntax and bridge fields.
 - `packages/studio-adapter-bridge/src/process.ts:124-127`; `packages/studio-adapter-bridge/src/process.ts:231-289`; `packages/studio-adapter-bridge/src/process.ts:854-867`: Argument limits, environment construction, project-relative working directory and launch.
 - `packages/agent-server/src/deploy/dockerfile.ts:13-87`; `packages/agent-server/src/deploy/image-build.ts:247-258`: Image paths and bridge runtime contract.
 - `packages/studio-adapter-bridge/fixtures/container-go/smoke.mjs:43-45`: Fixture executable path.
@@ -168,7 +168,7 @@ These are bounded source behaviors, not a compatibility matrix for all images.
 
 <details><summary>Source</summary>
 
-- `packages/studio-protocol/src/manifest.ts:442-462`: Image and command validation.
+- `packages/studio-protocol/src/manifest.ts:451-471`: Image and command validation.
 - `packages/agent-server/src/deploy/container-dockerfile.ts:7-48`: Composition refusals and runtime checks.
 - `packages/studio-adapter-bridge/fixtures/container-go/main.go:51-61`: Fixture-specific non-root refusal.
 

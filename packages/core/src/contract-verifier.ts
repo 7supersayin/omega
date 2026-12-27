@@ -24,7 +24,7 @@ import path from "node:path";
 import { collapseTerminalProgressAndRepeats } from "./salience-output-compressor.js";
 import { ownField } from "./own-fields.js";
 import { withBuiltInToolIdentity } from "./built-in-tool-identity.js";
-import { maskModelRequestForProvider } from "./provider-secret-mask.js";
+import { markRunOutputCap, withoutRefusedRunCap } from "./model-chain-output-cap.js"; import { maskModelRequestForProvider } from "./provider-secret-mask.js";
 import type {
   AgentSpec,
   JsonObject,
@@ -66,7 +66,7 @@ export interface ContractVerificationRequest {
   readonly approveShellProbe?: (call: ToolCall) => Promise<ToolApprovalDecision>;
   /** Maximum tool-use turns allowed for the clean-context verifier. Default 4. */
   readonly maxTurns?: number;
-  /** Per-call maxOutputTokens cap for the verifier. Default 16,384. */
+  /** Per-call maxOutputTokens cap for the verifier. Default 16,384. Left out for a provider that declares it takes no cap. */
   readonly maxOutputTokens?: number;
   /** Overall wall-clock timeout in ms for one verification pass. Default 45,000. */
   readonly timeoutMs?: number;
@@ -528,7 +528,7 @@ export async function runExecutableContractVerification(
         });
       }
       modelCalls += 1;
-      const response = await request.provider.generate(maskModelRequestForProvider({
+      const response = await request.provider.generate(maskModelRequestForProvider(withoutRefusedRunCap(request.provider, markRunOutputCap({
         agent: agentSpec,
         messages,
         // Keep tool schemas constant across turns 0..maxTurns-1 for KV cache; drop tools only on synthesis fallback.
@@ -537,7 +537,7 @@ export async function runExecutableContractVerification(
         promptCache: { key: verifierCacheKey },
         maxOutputTokens,
         signal: controller.signal
-      }));
+      }))));
 
       const rawToolCalls = response.toolCalls ?? [];
       const contentText = typeof response.content === "string"

@@ -6,20 +6,23 @@
 import { regExpExec } from "../own-fields.js";
 
 const CARRIED_ENV = "OMEGA_CHAT_CARRIED";
-const CARRIED_VALUE = /^(default|auto-edit|plan)?(?::(\d{1,12}(?:\.\d{1,20})?))?$/u;
+const CARRIED_VALUE = /^(default|auto-edit|plan)?(?::(\d{1,12}(?:\.\d{1,20})?)(?::(\d{1,9}))?)?$/u;
 
 export interface CarriedSettings {
   /** Absent when the start flags and settings already say it. */
   readonly mode?: "default" | "auto-edit" | "plan";
   /** US dollars the hard spend cap had counted; absent without a cap. */
   readonly spentUsd?: number;
+  /** Calls that are not in it, because nobody knows their price. */
+  readonly uncountedCalls?: number;
 }
 
 function read(value: string | undefined): CarriedSettings {
-  const [, mode, spent] = (value === undefined ? null : regExpExec(CARRIED_VALUE, value)) ?? [];
+  const [, mode, spent, uncounted] = (value === undefined ? null : regExpExec(CARRIED_VALUE, value)) ?? [];
   return {
     ...(mode !== undefined ? { mode: mode as "default" | "auto-edit" | "plan" } : {}),
     ...(spent !== undefined ? { spentUsd: Number(spent) } : {}),
+    ...(uncounted !== undefined ? { uncountedCalls: Number(uncounted) } : {}),
   };
 }
 
@@ -40,7 +43,8 @@ export function withCarriedSettings(
   settings: CarriedSettings | undefined,
 ): NodeJS.ProcessEnv {
   if (settings?.mode === undefined && settings?.spentUsd === undefined) return env;
-  const { mode, spentUsd } = settings;
+  const { mode, spentUsd, uncountedCalls = 0 } = settings;
   const spent = spentUsd === undefined ? "" : `:${(Math.ceil(spentUsd * 1e9) / 1e9).toFixed(9)}`;
-  return { ...env, [CARRIED_ENV]: `${mode ?? ""}${spent}` };
+  const uncounted = spentUsd === undefined || uncountedCalls === 0 ? "" : `:${uncountedCalls}`;
+  return { ...env, [CARRIED_ENV]: `${mode ?? ""}${spent}${uncounted}` };
 }

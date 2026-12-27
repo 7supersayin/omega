@@ -1,6 +1,8 @@
 import type { ModelProvider } from "@omega/core";
 import { defaultModelForVendor } from "../connect/backend.js";
 import type { ConnectVendor } from "../connect/store.js";
+import { VENDOR_PROFILES } from "../connect/vendor-metadata.js";
+import { costsMore } from "./durable-turn.js";
 import { isAuthError, isModelUnavailableError, withoutQuotedText } from "./auth-error-hint.js";
 import { goOnCommand } from "./go-on-command.js";
 import { asksOwnServer } from "./config.js";
@@ -50,7 +52,21 @@ export interface RefusedModelAdvice {
   readonly again: string;
   /** A model that works there, when there is one to name. */
   readonly next?: { readonly backend: string; readonly model: string };
+  /** The provider that has ended the model: the full screen asks how to go on (refused-default.ts). */
+  readonly ended?: ConnectVendor;
+  /**
+   * The same in the full screen, whose `/model` reads a provider's name in front: without one, a model called `openai/…` would move the
+   * chat to OpenAI. Line mode stays at the provider and reads such a name as a part of the model at most of them.
+   */
+  readonly inScreen?: string;
 }
+
+/**
+ * A provider that says it has ended the model, and not only that it knows none of that name. Google writes "no longer available to new
+ * users" of a model that it still serves to those who used it before.
+ */
+const ENDED =
+  /\b(?:deprecated|decommissioned|retired|discontinued|shut down|no longer (?:available|supported)(?! (?:to|for) new\b))\b/iu;
 
 /**
  * What to say when the provider answered that the model does not exist or that this account may not use it, and undefined
@@ -78,20 +94,42 @@ export function refusedModelAdvice(
   const name = own
     ? "Your model server"
     : (entry?.label ?? safeTuiDetailText(asked.provider ?? "The provider", 60));
-  const what = `${name} has no model "${model}", or this account may not use it.`;
   if (entry?.backend === "ollama") {
     const first = firstOllamaModel(asked.model);
     if (first !== undefined) return first;
     const pull = `Download it with \`ollama pull ${wordToCopy(model, "MODEL")}\``;
     return {
-      what,
+      what: `${name} has no model "${model}", or this account may not use it.`,
       inChat: `${pull}, or choose another with /model.`,
       again: `${pull}, or name one that \`ollama list\` shows with --model, then run this command again.`,
     };
   }
   if (entry?.vendor !== undefined && /\bwith a ChatGPT account\b/u.test(said))
     return chatGptAdvice(entry.vendor, model, asked.env);
-  const vendor = entry?.vendor;
+  const vendor =
+    own || entry?.vendor === undefined || VENDOR_PROFILES[entry.vendor].keyless === true
+      ? undefined
+      : entry.vendor;
+  const old = vendor === undefined ? undefined : oldDefaultModel(vendor, asked.model);
+  // Without the model's own name, which can hold one of the words.
+  const words = said.replaceAll(asked.model.trim() || " ", " ");
+  const hasEnded = vendor !== undefined && (old?.ended === true || ENDED.test(words));
+  // The default is the provider's newest model for a chat, so it is a way on from any other model there.
+  // At Azure and GitLab the default only stands for a name that the person's own account decides.
+  const found =
+    vendor === undefined || vendor === "azure" || vendor === "gitlab"
+      ? undefined
+      : allowedDefault(vendor, "apiKey", asked.env);
+  const next = found === asked.model.trim() ? undefined : found;
+  const backend = entry?.backend ?? "";
+  const isNow = old === undefined ? "is" : "is now";
+  const dearer =
+    vendor !== undefined && next !== undefined && costsMore(vendor, next, asked.model.trim())
+      ? ", which costs more"
+      : "";
+  const what = hasEnded
+    ? `${name} has ended the model "${model}".`
+    : `${name} has no model "${model}", or this account may not use it.`;
   if (inPlan !== undefined && entry !== undefined && allowedDefault(entry.vendor!, "apiKey", asked.env) !== undefined) {
     return {
       what: `Your ${name.replace(/ \(.*\)$/u, "")} plan does not include ${model}.`,
@@ -99,6 +137,22 @@ export function refusedModelAdvice(
       again: `Run this command again with --model ${inPlan}, which is on the free plan.`,
       next: { backend: entry.backend, model: inPlan },
     };
+  }
+  if (own && asked.unnamed !== undefined && entry !== undefined) {
+    const names = (modelsOfOwnServer(entry.vendor!, asked.env) ?? []).map((id) => safeTuiDetailText(id, 80));
+    const { modelEnv } = VENDOR_PROFILES[entry.vendor!];
+    const some = someOf(names);
+    return names.length > 0
+      ? {
+          what,
+          inChat: `It has ${some}. Choose one with /model.`,
+          again: `It has ${some}. Run this command again with one of them behind --model, or set ${modelEnv}.`,
+        }
+      : {
+          what,
+          inChat: `Which model does it have? Type /model ${entry.backend} and its name.`,
+          again: `Run this command again with --model and the name of a model that it has, or set ${modelEnv}.`,
+        };
   }
   if (asked.unnamed !== undefined) {
     const { standard } = asked.unnamed;
@@ -113,10 +167,6 @@ export function refusedModelAdvice(
       };
     }
   }
-  const next =
-    !own && vendor !== undefined && oldDefaultModel(vendor, asked.model) !== undefined
-      ? allowedDefault(vendor, "apiKey", asked.env)
-      : undefined;
   return next === undefined
     ? {
         what,
@@ -126,9 +176,11 @@ export function refusedModelAdvice(
       }
     : {
         what,
-        inChat: `Omega's default there is now ${next}: type /model ${next}. \`omega models\` lists others.`,
-        again: `Omega's default there is now ${next}: run this command again with --model ${next}. \`omega models\` lists others.`,
+        inChat: `Omega's default there ${isNow} ${next}${dearer}: type \`/model ${wordToCopy(next, "MODEL")}\`. \`omega models\` lists others.`,
+        inScreen: `Omega's default there ${isNow} ${next}${dearer}: type \`/model ${wordToCopy(backend, "BACKEND")}/${wordToCopy(next, "MODEL")}\`. \`omega models\` lists others.`,
+        again: `Omega's default there ${isNow} ${next}${dearer}: run this command again with \`--backend ${wordToCopy(backend, "BACKEND")} --model ${wordToCopy(next, "MODEL")}\`. \`omega models\` lists others.`,
         ...(entry === undefined ? {} : { next: { backend: entry.backend, model: next } }),
+        ...(hasEnded ? { ended: vendor } : {}),
       };
 }
 
@@ -187,7 +239,7 @@ function chatGptAdvice(
 }
 
 /** Omega's default for `vendor`, unless the managed settings of this machine do not allow it. */
-function allowedDefault(
+export function allowedDefault(
   vendor: ConnectVendor,
   authMode: "apiKey" | "oauth",
   env: NodeJS.ProcessEnv,
@@ -216,3 +268,4 @@ export function withRefusedModel(
 import { rememberedLocalServerProbe } from "../connect/local-server-probe.js"; // last, so no line above moves
 import { isNotInPlan } from "./usage-limit-error.js";
 import { suggestedOllamaModel } from "../connect/ollama-model-suggestion.js";
+import { modelsOfOwnServer, someOf } from "./own-server-model.js";

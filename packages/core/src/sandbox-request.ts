@@ -93,6 +93,12 @@ export function withoutSearchText(command: SandboxRunCommand, argv: readonly str
   return (argv ?? [command.command, ...args]).map((word, index) => (text.has(index - 1) ? "" : word));
 }
 
+/** The places in `[command, ...args]` that are marked by {@link withSearchText}. */
+export function searchTextPlaces(command: SandboxRunCommand): ReadonlySet<number> {
+  const args = ownField(command, "args");
+  return new Set([...((args && searchText.get(args)) ?? [])].map((index) => index + 1));
+}
+
 /**
  * The command request as the caller set it: `command` and each optional field the request holds itself or through its
  * own class or base object, in an object with no prototype, and `env` as its own entries only.

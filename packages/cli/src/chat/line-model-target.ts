@@ -1,5 +1,7 @@
 import type { ModelProvider } from "@omega/core";
 import { isLocalServerVendor } from "../connect/local-server-probe.js";
+import { modelAliasNames } from "../connect/model-aliases.js";
+import type { ConnectVendor } from "../connect/store.js";
 import { vendorForBackend } from "../connect/vendor-metadata.js";
 import { loadGatewayAuth } from "../gateway-auth-store.js";
 import { resolvedModelRefusal } from "../model-policy.js";
@@ -15,7 +17,7 @@ import {
 import { loadManagedSettings } from "./managed-settings.js";
 import { makerCanAnswer, onlyListerLine, otherMakerLine, savedPayer } from "./saved-payer.js";
 import { nameableModelsForVendor } from "./tui/model-catalog.js";
-import { copilotTakes, OWN_MODELS_ONLY } from "./tui/model-query.js";
+import { copilotTakes, OWN_MODELS_ONLY, typedModelAt, wholeList } from "./tui/model-query.js";
 import { resolveTuiProviderRebind } from "./tui/provider-rebind.js";
 import type { TuiModelOption } from "./tui/types.js";
 import type { ChatCommandIo } from "./types.js";
@@ -84,7 +86,8 @@ const catalogModels = (option: TuiModelOption): readonly string[] =>
 /**
  * Which other provider a line-mode `/model <name>` names: `<vendor>/<model>`, `<vendor>:<model>`, a provider's name alone,
  * or a model id that only another configured provider lists. `undefined` keeps the session's own provider and sends the
- * name as typed: an id that provider lists itself (`openai/gpt-oss-120b` on Groq, `openai/gpt-4o` on OpenRouter), an id
+ * name as typed, but for that provider's own name in front (`poe/<model>` on Poe): an id that provider lists itself
+ * (`openai/gpt-oss-120b` on Groq, `openai/gpt-4o` on OpenRouter), an id
  * nobody lists, and every id on a route that may serve it itself: an aggregator, a gateway, a local server, a provider of
  * your own, or a proxy named by OPENAI_BASE_URL or ANTHROPIC_BASE_URL. While the person is signed in to ChatGPT, an OpenAI
  * model is asked with that sign-in, not billed to an API key: `codex`, `gpt` and an id alone always, `openai/<id>` unless
@@ -153,12 +156,13 @@ export function lineModelTarget(
   const ownProvider = own !== undefined && isCustomProvider(own.vendor);
   if (provider !== undefined) {
     // `mistral`, `qwen` and `solar` are ordinary names of local models too: there they never mean the paid service.
-    if (
-      ownProvider ||
-      (active !== undefined && namesModelsFreely(active)) ||
-      provider.vendor === own?.vendor
-    )
-      return undefined;
+    if (ownProvider || (active !== undefined && namesModelsFreely(active))) return undefined;
+    // The provider in use, by one of its names: its default model, unless the name is short for a model (`gemini`) or listed.
+    if (provider.vendor === own?.vendor) {
+      const { vendor, defaultModel } = provider;
+      const names = [...modelAliasNames(vendor as ConnectVendor), ...listed(own)];
+      return names.includes(lower) ? undefined : { vendor, model: defaultModel };
+    }
     if (lower === provider.vendor.toLowerCase())
       return { vendor: provider.vendor, model: provider.defaultModel };
     // `codex`, `gpt` and `claude` are words for a model. A ChatGPT account and a route that serves many makers' models
@@ -173,14 +177,13 @@ export function lineModelTarget(
   }
   const separator = name.search(/[/:]/u);
   const prefix = separator > 0 ? byName(name.slice(0, separator)) : undefined;
+  const idAt = (option: TuiModelOption): string =>
+    typedModelAt(option, name, input.vendorModels?.(option) ?? wholeList(option, env));
   if (prefix !== undefined && separator < name.length - 1 && isCustomProvider(prefix.vendor)) {
-    const ids = listed(prefix);
-    if (ids.includes(lower))
-      return prefix.vendor === own?.vendor ? undefined : { vendor: prefix.vendor, model: name };
-    // On the provider itself only an id it lists loses the name: a gateway's own ids may start with it.
-    return prefix.vendor !== own?.vendor || ids.includes(lower.slice(separator + 1))
-      ? { vendor: prefix.vendor, model: name.slice(separator + 1) }
-      : undefined;
+    const model = idAt(prefix);
+    return prefix.vendor === own?.vendor && model === name
+      ? undefined
+      : { vendor: prefix.vendor, model };
   }
   if (
     active !== undefined &&
@@ -210,8 +213,8 @@ export function lineModelTarget(
           (listed(option).includes(lower) || copilotTakes(option.vendor, lower, own?.vendor)))),
   );
   if (before === undefined && separator > 0 && separator < name.length - 1) {
-    const model = name.slice(separator + 1);
     if (prefix === undefined) return undefined;
+    const model = idAt(prefix);
     // A route that serves many makers lists ids such as openai/...: a new one stays with it unless the maker lists it.
     const makerId = ownIds.some((id) => id.startsWith(lower.slice(0, separator + 1)));
     return makerId && !(prefix.configured && listed(prefix).includes(model.toLowerCase()))

@@ -2,16 +2,23 @@ import { Box, Text, useStdout } from "ink";
 import { memo, useEffect, useState } from "react";
 import { useSignWidths } from "../ink-widths.js";
 import { cutToCells } from "../../cell-width.js";
-import { DESIGNER_TUI_THEMES, type DesignerTuiTheme } from "../themes.js";
 import { DEFAULT_MOTION_LEVEL, subscribeMotion, type MotionLevel } from "../motion.js";
 import { CACHE_TTL_MS, useCacheExpiryClock } from "../cache-expiry-clock.js";
 import { formatChatModelLabel, requestedModelName } from "../../session-model-label.js";
 import type { TuiStatus, WithTheme } from "../types.js";
 import { contextShare } from "../../context-left.js";
-import { modelName } from "../../model-name.js";
+import { insideMargins, marginOf } from "../page.js";
+import { rolesOf } from "../theme.js";
+import { Row } from "./surface/Row.js";
+import { barWords } from "./surface/TrueBar.js";
+import type { Tone, Word } from "./surface/Words.js";
+import { modelName } from "../../model-name.js"; import { withVoiceNote } from "../../voice-words.js";
 import { ownField } from "../../../own-fields.js"; import { nameOnScreen } from "../../terminal-text-sanitizer.js";
 import {
+  BETWEEN,
+  CONTEXT_BAR,
   LIST_BELOW,
+  leftThenRight,
   opensBelow,
   NOTHING_RUNS,
   STAYS,
@@ -20,7 +27,6 @@ import {
   contextPart,
   firstBottomRow,
   fitBottomRow,
-  levelPart,
   levelWords,
   needsSentence,
   type BottomPart,
@@ -28,20 +34,19 @@ import {
   type RunningNow,
 } from "../bottom-rows.js";
 
-/** The effort beside the model, when it is not the ordinary one (`medium`) and the model takes levels. Exported for tests. */
+/** The effort beside the model, when the model takes levels and does not decide it itself. Exported for tests. */
 export function statusEffortTag(status: Pick<TuiStatus, "effort" | "effortLevels" | "effortModelDecides">): string | undefined {
   if (status.effortLevels === undefined || status.effortLevels.length === 0 || status.effortModelDecides === true) return undefined;
   const effort = (status.effort ?? "").trim().toLowerCase();
-  if (effort.length === 0 || effort === "medium" || !status.effortLevels.includes(effort)) return undefined;
-  return effort;
+  return effort.length === 0 || !status.effortLevels.includes(effort) ? undefined : effort;
 }
 
 /**
- * The fast-tier tag: `» fast` while the route's fast tier is on. Words, not colour alone, so it reads under
- * NO_COLOR and in a monochrome skin. Exported for tests.
+ * `fast` while Fast is on, on every model. A word, not colour alone, so it reads under NO_COLOR and in a
+ * monochrome skin. Exported for tests.
  */
-export function statusFastTag(status: Pick<TuiStatus, "fast">): string | undefined {
-  return status.fast?.on === true ? "» fast" : undefined;
+export function statusFastTag(status: Pick<TuiStatus, "fast" | "speed">): string | undefined {
+  return (status.speed ?? status.fast)?.on === true ? "fast" : undefined;
 }
 
 /** Spinner cadence (ms). Fast enough to read as motion, slow enough to spare re-renders. */
@@ -94,14 +99,16 @@ export function cacheExpiryWarning(
  * (it made the model read as a machine id, e.g. `gemini-3.5-flash@vertex`) — it now lives only in
  * `/overview` and `/status`, never in the always-on HUD.
  */
-function modelLabel(model: string): string {
+export function modelLabel(model: string): string {
+  if (model === "openrouter/free") return "OpenRouter free"; // "free" alone would read like a price
   const bare = model.includes("/") ? model.slice(model.indexOf("/") + 1) : model;
   return bare.replace(/^claude[-_]/, "");
 }
 
 /** The name of the model as the second row says it: `Opus 5.6`. */
 export function modelOnScreen(status: Pick<TuiStatus, "model" | "keylessFallback">): string {
-  return status.keylessFallback === true ? "none yet" : modelName(modelLabel(status.model));
+  // Before the first word of the chat's own start, the stand-in without a model stands here.
+  return status.keylessFallback === true || status.model === "echo" ? "none yet" : modelName(modelLabel(status.model));
 }
 
 /** Keep workspace identity readable without letting an absolute home path consume the HUD. */
@@ -130,15 +137,36 @@ export function permissionModeChipLabel(mode: string): string {
 /** Below this balance the credit stands first in its row. */
 const LOW_BALANCE_USD = 1;
 
-/** The colour of the context when little is left; before that it is as quiet as the rest. */
-function contextColor(status: TuiStatus, theme: WithTheme["theme"]): string | undefined {
+/** The part of the context that is left, from 0 to 1; undefined while nobody can say it. */
+function contextLeftShare(status: TuiStatus): number | undefined {
   const now = contextOnScreen(status);
-  const pct = now?.counted === true ? contextShare(now.spent, now.max) : 0;
-  return pct >= 95 ? theme.ctxBad : pct >= 80 ? theme.ctxWarn : undefined;
+  return now?.counted === true ? (100 - contextShare(now.spent, now.max)) / 100 : undefined;
 }
+/** Below this it is said stronger, below the second one in red. */
+const LITTLE_LEFT = 0.25;
+const NEARLY_NOTHING_LEFT = 0.1;
 
-/** The rows begin where the words of the message begin. */
-const INDENT = "  ";
+const TONES: Readonly<Record<Exclude<BottomTone, "context">, Tone>> = {
+  strong: "bright",
+  quiet: "muted",
+  good: "bright",
+  runs: "bright",
+  warn: "waits",
+  danger: "bad",
+};
+/** How long something runs stands behind its name, quieter than the name. */
+const WITH_TIMES = /(, (?:\d+h )?\d+[smh](?: \d+s)?)(?= · |$)/u;
+const quietTimes = (words: string): readonly Word[] =>
+  words.split(WITH_TIMES).map((text, index) => (index % 2 === 0 ? { text } : { text, tone: "muted", bold: false }));
+/** `5 working · npm run dev, 12m`: helpers in the colour of Omega, commands in that of what runs. */
+const runWords = (words: string): readonly Word[] =>
+  words.split(BETWEEN).flatMap((part, index): readonly Word[] => [
+    ...(index === 0 ? [] : [{ text: BETWEEN, tone: "dim", bold: false } as const]),
+    ...(/^\d+ working$/u.test(part) ? [{ text: part, tone: "omega" } as const] : quietTimes(part)),
+  ]);
+
+/** Behind these the model and what it cost stand at the right end of the second row. */
+const AT_THE_LEFT: ReadonlySet<string> = new Set(["sentence", "label", "folder", "branch", "settle"]);
 
 /** Everything that has a clock in the first row is told anew once a second, at every motion level. */
 const CLOCK_TICK_MS = 1000;
@@ -172,9 +200,14 @@ interface SecondRow {
   readonly running: RunningNow;
 }
 
-/** Where the chat works, the model with its effort, how full the chat is and what it cost. */
+/**
+ * Where the chat works, the model with its effort, how full the chat is and what it cost. After `/statusline off` only where it
+ * works, the model, and what the person has to know. The row above it has no switch: nobody may take away what Omega may do,
+ * what runs and how much context is left.
+ */
 function secondBottomRow({ status, details, columns, settle, cacheWarning, running }: SecondRow): readonly BottomPart[] {
   const parts: BottomPart[] = [];
+  const isShort = status.statusline === false;
   const add = (id: string, tone: BottomTone, forms: BottomPart["forms"], bold = false): void => {
     parts.push({ id, tone, forms, bold });
   };
@@ -182,10 +215,12 @@ function secondBottomRow({ status, details, columns, settle, cacheWarning, runni
   const showSettle = details && !status.busy && settle !== undefined && running.helpers + running.works.length === 0 && SETTLE_SHOWN_OVER.has(status.statusLabel ?? "");
   const gateway = status.gateway;
   const low = gateway?.authenticated === true && gateway.balanceUsd !== undefined && gateway.balanceUsd < LOW_BALANCE_USD;
-  const sentence = needsSentence(running, low ? `${fmtCost(gateway.balanceUsd!)} credit left` : undefined);
+  const sentence = needsSentence(running, low ? `gateway credit ${fmtCost(gateway.balanceUsd!)}` : undefined);
   if (sentence !== undefined) parts.push(sentence);
   // What the person has to know before the next message: signed out, no model. How the last one ended stands in the chat.
-  if (!status.busy && !SETTLE_SHOWN_OVER.has(status.statusLabel ?? "") && !SAID_BY_THE_MODEL.has(status.statusLabel ?? ""))
+  // Without a model "no model yet" says it already.
+  const isSaid = status.keylessFallback === true && status.statusLabel?.startsWith("signed out") === true;
+  if (!status.busy && !isSaid && (details || status.statusLabel !== "no backend") /* the row above says that it has not started */ && !SETTLE_SHOWN_OVER.has(status.statusLabel ?? "") && !SAID_BY_THE_MODEL.has(status.statusLabel ?? ""))
     add("label", "quiet", [[status.statusLabel, 75]]);
   const { folder, branch } = workspaceStatusLabel(status, details);
   if (folder !== undefined) add("folder", "quiet", [[folder, 50]]);
@@ -201,16 +236,20 @@ function secondBottomRow({ status, details, columns, settle, cacheWarning, runni
     const short = cutToCells(compact, room);
     add("model", "strong", [[model, 58], [short, STAYS]]);
     const effort = statusEffortTag(status);
-    if (effort !== undefined) add("effort", "quiet", [[`${effort} effort`, 30]]);
+    if (effort !== undefined && !isShort) add("effort", "quiet", [[`effort ${effort}`, 30]]);
     const fast = statusFastTag(status);
-    if (fast !== undefined) add("fast", "quiet", [[fast, 32]]);
+    if (fast !== undefined && !isShort) add("fast", "quiet", [[fast, 32]]);
   }
-  if (cacheWarning !== undefined) add("resend", "warn", [[cacheWarning, 45]], true);
+  if (isShort) return parts;
+  if (cacheWarning !== undefined) add("resend", "warn", [[cacheWarning, 5], [`⚠ next turn re-sends ~${fmtTokens(status.contextUsed ?? 0)} tokens`, 45]], true);
   // The money of the chat, its helpers included; where the price of the model is not known, what it used.
-  if (status.usedUsd !== undefined) add("money", "quiet", [[fmtCost(status.usedUsd), 40]]);
+  if (status.usedUsd !== undefined) {
+    const sum = `${status.usedUsdIsPart === true ? "at least " : ""}${fmtCost(status.usedUsd)}`;
+    add("money", "quiet", status.voiceNotCounted === true ? [[withVoiceNote(sum, status), 39], [`${sum} + voice`, 40]] : [[sum, 40]]);
+  }
   else if ((status.usedTokens ?? 0) > 0 && status.keylessFallback !== true) add("money", "quiet", [[`${fmtTokens(status.usedTokens!)} tokens in all`, 5], [`${fmtTokens(status.usedTokens!)} tokens`, 40]]);
   if (gateway !== undefined) {
-    if (gateway.authenticated && gateway.balanceUsd !== undefined && !low) add("credit", "quiet", [[`${fmtCost(gateway.balanceUsd)} credit left`, 36]]);
+    if (gateway.authenticated && gateway.balanceUsd !== undefined && !low) add("credit", "quiet", [[`gateway credit ${fmtCost(gateway.balanceUsd)}`, 36]]);
     const who = gateway.userName || gateway.userEmail;
     if (gateway.authenticated) add("account", "quiet", [[`● ${gateway.orgName ? `${who || "Account"} · ${gateway.orgName}` : who || "Gateway"}`, 12]]);
     else add("account", "warn", [["○ Guest · /login", 26]]);
@@ -226,7 +265,7 @@ function secondBottomRow({ status, details, columns, settle, cacheWarning, runni
   }
   if (showSettle)
     add("settle", settle!.outcome === "failed" ? "danger" : "quiet", [...(settle!.details === undefined ? [] : [[settle!.details, 14] as const]), [settle!.text, 15]]);
-  return parts;
+  return parts.map((part) => (AT_THE_LEFT.has(part.id) ? part : { ...part, right: true }));
 }
 
 export interface StatusBarProps extends WithTheme {
@@ -235,7 +274,7 @@ export interface StatusBarProps extends WithTheme {
   /** The height of the window; a low one gets one row. */
   readonly rows?: number;
   /** The keys of a card that owns the keyboard: they stand in place of the second row. */
-  readonly keys?: string; /** What the next key does, for a moment: it stands in place of the second row, so that nothing moves. */ readonly said?: string | undefined;
+  readonly keys?: string;
   readonly details?: boolean;
   /** Down opens the list behind the rows now, and the person may not know it yet. */
   readonly more?: boolean;
@@ -247,6 +286,8 @@ export interface StatusBarProps extends WithTheme {
   readonly running?: RunningNow;
   /** A sign-in that waits, in words. */
   readonly signIn?: ((now: number) => string) | undefined;
+  /** When the chat goes on by itself, while it waits for a used-up plan. */
+  readonly goesOnAt?: number | undefined;
   /** Called once a second while something runs, so that the owner looks again at what runs. */
   readonly onTick?: (now: number) => void;
   readonly frames?: readonly string[];
@@ -266,13 +307,14 @@ export const StatusBar = memo(function StatusBar({
   columns,
   rows,
   motion = DEFAULT_MOTION_LEVEL,
-  keys, said,
+  keys,
   settle,
   details = false,
   more = false,
   opens,
   running = NOTHING_RUNS,
   signIn,
+  goesOnAt,
   onTick,
 }: StatusBarProps) {
   useSignWidths();
@@ -280,64 +322,59 @@ export const StatusBar = memo(function StatusBar({
   const effectiveColumns = stdout?.isTTY && (stdout.columns ?? 0) > 0 ? Math.min(columns, stdout.columns) : columns;
   const width = Math.max(1, Math.floor(effectiveColumns || 1));
   const statusWidth = stdout?.isTTY === true && stdout.columns === effectiveColumns ? ("100%" as const) : width;
-  const { backgroundColor: lightBg, footerTextColor } = resolveStatusBarSurface(theme);
-  const bgProps = lightBg !== undefined ? { backgroundColor: lightBg } : {};
   const cacheClockMs = useCacheExpiryClock(status);
   const cacheWarning = details ? cacheExpiryWarning(status, cacheClockMs) : undefined;
   const now = useClock(running.works.length > 0 || running.ended !== undefined || signIn !== undefined, motion, onTick);
 
-  const colorOf = (tone: BottomTone): string => {
-    switch (tone) {
-      case "warn":
-        return theme.warn;
-      case "danger":
-        return theme.danger;
-      case "strong":
-        return theme.text;
-      case "context":
-        return contextColor(status, theme) ?? footerTextColor;
-      case "quiet":
-        return footerTextColor;
-    }
-  };
+  const room = insideMargins(width);
+  const context = contextOnScreen(status);
+  const left = contextLeftShare(status);
+  const isLittle = left !== undefined && left < LITTLE_LEFT;
+  const contextTone: Tone = left !== undefined && left < NEARLY_NOTHING_LEFT ? "bad" : "muted";
   const row = (parts: readonly BottomPart[]) => (
-    <Box width={statusWidth}>
-      <Text wrap="truncate-end" {...bgProps}>
-        {INDENT}
-        {fitBottomRow(parts, width - INDENT.length).map(({ id, tone, bold, before, text }) => (
-          <Text key={id} {...bgProps}>
-            {before === "" ? null : <Text color={footerTextColor} {...bgProps}>{before}</Text>}
-            <Text color={colorOf(tone)} bold={bold} {...bgProps}>{text}</Text>
-          </Text>
-        ))}
-      </Text>
-    </Box>
+    <Row
+      theme={theme}
+      columns={width}
+      pieces={[
+        {
+          at: 0,
+          words: fitBottomRow(leftThenRight(parts), room).flatMap(({ id, tone, bold, before, text }): readonly Word[] => {
+            const words: readonly Word[] =
+              id === "bar"
+                ? barWords({ theme, share: left ?? 0, cells: text.length, tone: contextTone })
+                : id === "running"
+                  ? runWords(text)
+                  : [{ text }];
+            const toneNow = tone === "context" ? contextTone : TONES[tone];
+            return [
+              { text: before, tone: "dim" },
+              ...words.map((word) => ({ tone: toneNow, bold: bold || (tone === "context" && isLittle), ...word })),
+            ];
+          }),
+        },
+      ]}
+    />
   );
 
-  // `/statusline off` hides the rows. The one exception is the level at which nearly nothing asks: it is no information but a danger, and with it
-  // hidden nothing on the screen would say that every action is approved.
-  if (status.statusline === false)
-    return status.mode === "full-access" || status.temporaryPermissionMode !== undefined ? row([levelPart(status)]) : said === undefined ? null : row(saidRow(said));
-
   const low = rows !== undefined && rows < TWO_ROWS_FROM;
-  const context = contextOnScreen(status);
   const first = firstBottomRow({
     ...status,
     // The second row says it in a sentence when it is there.
     running: low || keys !== undefined ? running : { ...running, needsYou: 0 },
     context: context === undefined ? undefined : contextPart(context, details),
     signIn: signIn?.(now),
+    goesOnAt,
     now,
-  });
+  }).concat(left === undefined ? [] : [CONTEXT_BAR]);
   // A card that owns the keyboard shows its own keys here, in place of the model and the chat.
   if (keys !== undefined)
     return (
       <Box flexDirection="column" width={statusWidth}>
         {low ? null : row(status.mode === undefined ? [{ id: "level", tone: "quiet", forms: [["nothing runs before you answer", STAYS]] }] : first)}
-        <Text wrap="wrap" color={footerTextColor} {...bgProps}>{keys}</Text>
+        <Box marginLeft={marginOf(width)} width={room}><Text wrap="wrap" color={rolesOf(theme).muted}>{keys}</Text></Box>
       </Box>
     );
-  const second = said !== undefined ? saidRow(said) : secondBottomRow({ status, details, columns: width - INDENT.length, settle, cacheWarning, running: low ? { ...running, needsYou: 0 } : running });
+  const second = secondBottomRow({ status, details, columns: room, settle, cacheWarning, running: low ? { ...running, needsYou: 0 } : running });
   const listBelow = opens !== undefined ? [opensBelow(opens)] : more ? [LIST_BELOW] : [];
   // In one row the model and the chat give way before anything of the first row but its long words.
   if (low)
@@ -366,35 +403,3 @@ export interface StatusBarSettle {
 /** The name of the model in the same row says it. */
 const SAID_BY_THE_MODEL: ReadonlySet<string> = new Set(["model switched", "setup complete", "offline echo — /login"]);
 const SETTLE_SHOWN_OVER: ReadonlySet<string> = new Set(["", "ready", "model switched", "interrupted", "failed", "error", "refused", "declined", "cancelled", "command failed"]);
-
-/**
- * Resolves whether the active theme is a light theme that requires an explicit light surface
- * background canvas behind the footer and key hints so dark text stays readable on dark terminals.
- */
-export function resolveStatusBarSurface(theme: WithTheme["theme"]): {
-  readonly isLightTheme: boolean;
-  readonly backgroundColor: string | undefined;
-  readonly footerTextColor: string;
-} {
-  const maybeDesigner = theme as Partial<DesignerTuiTheme>;
-  if (maybeDesigner.appearance === "light") {
-    return {
-      isLightTheme: true,
-      backgroundColor: Object.hasOwn(maybeDesigner, "surface") ? (maybeDesigner.surface ?? theme.panel) : theme.panel,
-      footerTextColor: theme.text
-    };
-  }
-  const designerTheme = Object.values(DESIGNER_TUI_THEMES).find(
-    (candidate) => candidate.text === theme.text && candidate.muted === theme.muted
-  );
-  const isLightTheme = designerTheme?.appearance === "light";
-  return {
-    isLightTheme,
-    backgroundColor: isLightTheme ? designerTheme?.surface : undefined,
-    footerTextColor: isLightTheme ? theme.text : theme.muted
-  };
-}
-
-function saidRow(said: string): readonly BottomPart[] {
-  return [{ id: "said", tone: "quiet", forms: [[said, STAYS]] }];
-}

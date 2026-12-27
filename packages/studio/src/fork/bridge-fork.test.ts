@@ -27,7 +27,9 @@ const checkpointFrame = (checkpointId: string, next: string[]): WireFrame => ["c
 async function setup(options: { capable?: boolean; refusal?: "thread_busy" | "checkpoint_replay_unsupported";
   waiting?: boolean; staticBreakpoint?: "before" | "after"; threeCheckpoints?: boolean;
   holdReplay?: boolean; holdReplayAdmission?: boolean; stateEdit?: boolean; stateEditContinue?: boolean; forkProofTimeout?: boolean; endEditedStream?: boolean; metadata?: JsonObject;
-  schemaless?: boolean; taskStatus?: boolean; bridgeGraphNodes?: readonly string[] } = {}) {
+  schemaless?: boolean; taskStatus?: boolean; bridgeGraphNodes?: readonly string[];
+  /** What the graph holds at its first checkpoint (undefined: it cannot be read), in a project with these secret values. */
+  holds?: JsonObject | undefined; secrets?: string[] } = {}) {
   const root = mkdtempSync(path.join(tmpdir(), "studio-bridge-fork-"));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
   const sent: Array<{ route: string; body: JsonObject }> = [];
@@ -56,6 +58,11 @@ async function setup(options: { capable?: boolean; refusal?: "thread_busy" | "ch
   const transport = new BridgeClient({ port: 1, token: "fixture-only" }, async (url, init) => {
     const route = new URL(url).pathname;
     const body = JSON.parse(String(init.body)) as JsonObject;
+    if (route.endsWith("/history")) {
+      return options.holds === undefined ? Response.json({ error: "checkpoint_history_failed" }, { status: 500 })
+        : Response.json({ entryId: "graph", threadId: decodeURIComponent(route.split("/").at(-2)!), checkpoints: [
+          { checkpoint_id: "native-first", parent_checkpoint_id: null, checkpoint_ns: "", next: ["last"], values: options.holds }] });
+    }
     sent.push({ route, body });
     if (options.taskStatus === true) {
       const attempt = sent.length;
@@ -113,7 +120,7 @@ async function setup(options: { capable?: boolean; refusal?: "thread_busy" | "ch
   ];
   const devStore = await StudioDevStore.open({ location: path.join(root, "studio.sqlite") });
   cleanups.push(() => devStore.close());
-  const server = await startStudioServer({ project: { name: "bridge-fork-fixture", root, source: "manifest", secretValues: [], entries }, devStore });
+  const server = await startStudioServer({ project: { name: "bridge-fork-fixture", root, source: "manifest", secretValues: options.secrets ?? [], entries }, devStore });
   cleanups.push(() => server.close());
   const client = new StudioClient({ baseUrl: server.url, token: server.token });
   const thread = await client.createThread({ entryId: "graph" });
@@ -254,6 +261,23 @@ describe("bridge checkpoint forks over /studio/v1", () => {
     }
     expect((await client.previewFork(parent.id, { checkpointId, patch: { nodes: [], state: [] } })).plan.kind).toBe("replay");
     expect(sent).toHaveLength(1);
+  });
+
+  it("a state-edited fork gives each entry of a list its own hidden value, or is refused before anything is sent", async () => {
+    const secrets = ["mail-51c0-for-tests", "pay-9e2b-for-tests"], word = "[redacted]";
+    const creds = ["mail", "pay"].map((name, at) => ({ name, key: secrets[at]! })), shown = creds.map(({ name }) => ({ name, key: word }));
+    const { client, sent, parent, checkpoint } = await setup({ stateEditContinue: true, holds: { creds }, secrets });
+    const request = (update: JsonObject[]) => ({ checkpointId: checkpoint.id, patch: { state: [{ channel: "creds", update }] }, asNode: "first" });
+    for (const update of [[shown[1]!], [{ ...shown[0]!, name: "pay" }, shown[1]!], [{ name: "map", key: word }]]) {
+      const refusal = { status: 422, message: expect.stringMatching(/^Entry "(?:pay|map)": creds\.0\.key holds \[redacted\], and it is not clear which value it stands for\. Type the value to use\.$/u) };
+      await expect(client.previewFork(parent.id, request(update))).rejects.toMatchObject(refusal);
+      await expect(client.fork(parent.id, request(update))).rejects.toMatchObject(refusal);
+    }
+    expect(sent).toHaveLength(1);
+    await client.fork(parent.id, request([shown[1]!, shown[0]!]));
+    expect(sent[1]!.body).toMatchObject({ resume: { __omega_command__: { update: { creds: [creds[1], creds[0]] } } } });
+    const unread = await setup({ stateEditContinue: true, secrets });
+    await expect(unread.client.fork(unread.parent.id, { ...request(shown), checkpointId: unread.checkpoint.id })).rejects.toMatchObject({ status: 422 });
   });
 
   it("R8544-STATE-EDIT-FORK: a state-edited fork updates at the native checkpoint id and continues in one runs request", async () => {

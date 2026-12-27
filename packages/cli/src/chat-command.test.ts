@@ -1331,9 +1331,10 @@ describe("chatCommand (X9 MCP/tool extension seam)", () => {
       JSON.stringify({ mcpServers: [{ name: "demo", command: "irrelevant-in-test" }] }),
       "utf8"
     );
-    const out = capture();
+    const out = capture(), notices = capture();
     await chatCommand([], {
       stdout: out.stdout,
+      stderr: notices.stdout,
       isTty: false,
       env: { OMEGA_HOME: home } as NodeJS.ProcessEnv,
       workspace,
@@ -1343,8 +1344,9 @@ describe("chatCommand (X9 MCP/tool extension seam)", () => {
       mcpClientFactory: () => fakeClient(),
       stdin: scriptedLines(["hi", "/exit"])
     });
-    // The startup banner reports the bridged, name-prefixed, gated MCP tool.
-    expect(out.text()).toMatch(/\+ 1 tool from MCP server 'demo' \(gated\)/);
+    // The start reports the bridged, name-prefixed, gated MCP tool; to a script on stderr.
+    expect(notices.text()).toMatch(/\+ 1 tool from MCP server 'demo' \(gated\)/);
+    expect(out.text()).not.toContain("MCP server");
   });
 
   it("closes every bridged MCP client when the session ends (a stdio child must not outlive /exit)", async () => {
@@ -1381,9 +1383,10 @@ describe("chatCommand (X9 MCP/tool extension seam)", () => {
       JSON.stringify({ mcpServers: [{ name: "broken", command: "x" }] }),
       "utf8"
     );
-    const out = capture();
+    const out = capture(), notices = capture();
     const code = await chatCommand([], {
       stdout: out.stdout,
+      stderr: notices.stdout,
       isTty: false,
       env: { OMEGA_HOME: home } as NodeJS.ProcessEnv,
       workspace,
@@ -1401,7 +1404,7 @@ describe("chatCommand (X9 MCP/tool extension seam)", () => {
       stdin: scriptedLines(["hi", "/exit"])
     });
     expect(code).toBe(0); // chat still ran
-    expect(out.text()).toMatch(/MCP server 'broken' unavailable: connection refused/);
+    expect(notices.text()).toMatch(/MCP server 'broken' unavailable: connection refused/);
     expect(out.text()).toContain('reply to "hi"'); // the turn proceeded normally (fixture reply)
   });
 
@@ -1445,11 +1448,11 @@ describe("chatCommand (X9 MCP/tool extension seam)", () => {
     await toolsStartedPromise;
     expect(out.text()).toContain("starting omega chat");
     expect(out.text()).toContain("loading chat tools");
-    expect(out.text()).not.toContain("▌ omega");
+    expect(out.text()).not.toContain("◆ Omega");
 
     releaseTools();
     await expect(run).resolves.toBe(0);
-    expect(out.text()).toContain("▌ omega");
+    expect(out.text()).toContain("◆ Omega");
     expect(out.text()).toContain("session startup-activity ended (0 turns).");
 
     const jsonOut = capture();
@@ -1494,9 +1497,11 @@ describe("chatCommand (X9 MCP/tool extension seam)", () => {
       "utf8"
     );
     const out = capture();
+    const warned = capture(); // a script reads warnings on stderr
     let bridgeAttempted = false;
     const code = await chatCommand([], {
       stdout: out.stdout,
+      stderr: warned.stdout,
       isTty: false,
       env: { OMEGA_HOME: home } as NodeJS.ProcessEnv, // isolated user scope: no user-config MCP servers
       workspace,
@@ -1511,9 +1516,10 @@ describe("chatCommand (X9 MCP/tool extension seam)", () => {
     });
     expect(code).toBe(0); // chat still ran despite the dropped server
     // The project-declared server was dropped with the safety-floor warning…
-    expect(out.text()).toContain("⚠ config warning");
-    expect(out.text()).toMatch(/1 MCP server\(s\); ignored for safety/);
-    expect(out.text()).toContain("Add them to ~/.omega/config.json to trust them.");
+    expect(out.text()).not.toContain("config warning");
+    expect(warned.text()).toContain("⚠ config warning");
+    expect(warned.text()).toMatch(/1 MCP server\(s\); ignored for safety/);
+    expect(warned.text()).toContain("Add them to ~/.omega/config.json to trust them.");
     // …its tool was never bridged and its client was never even constructed.
     expect(out.text()).not.toMatch(/tool from MCP server 'demo'/);
     expect(bridgeAttempted).toBe(false);
@@ -5847,7 +5853,7 @@ describe("chatCommand (X7 /init + command palette)", () => {
       sessionStore: new InMemoryDurableRunStore(),
       stdin: scriptedLines(["hello", "/compact", "/exit"])
     });
-    expect(out.text()).toMatch(/Nothing to compact yet/);
+    expect(out.text()).toMatch(/Nothing to sum up yet/);
   });
 
   it("/tools lists the governed capability surface with risk + access mode, not a model turn", async () => {
@@ -11319,8 +11325,8 @@ describe("chatCommand (X7 /init + command palette)", () => {
       expect(text).toContain("raw: rawMode=on");
       expect(text).toContain("verbose: rawMode=on");
       expect(text).toContain("verboseMode=on");
-      expect(text).toContain("fixture-capture has no fast tier and takes no effort setting, so fast mode changes nothing on it");
-    expect(text).toContain("fixture-capture takes no reasoning-effort setting. medium is kept for reasoning models.");
+      expect(text).toContain("Fast is on. fixture-capture has one speed only, so nothing changes on it.");
+    expect(text).toContain("fixture-capture has no effort levels, so there is nothing to choose. medium counts again on a model that has them.");
     expect(text).toContain("title: title=Roadmap Sync");
     expect(text).toContain("theme: theme=plain");
     expect(text).toContain("statusline: statusline=off");
@@ -11564,8 +11570,7 @@ describe("chatCommand (X7 /init + command palette)", () => {
     const text = out.text();
     // W1-12: /fork switches INTO child-session (receipted), /delete clears the forked transcript,
     // and /resume genuinely switches back to the original session — new turns save there.
-    expect(text).toContain("⑂ forked into child-session and switched · lineage recorded (from x-session-controls @ turn 1)");
-    expect(text).toContain("Forked 1 turn");
+    expect(text).toContain('This chat goes on here as "child-session", with the message so far. The other one stays as it is.');
     // OMEGA-QA-045 — the receipt names the record and the message count it removed, instead of the
     // bare "Session transcript cleared" that could not be checked.
     expect(text).toContain("Deleted the stored transcript of session");
@@ -11723,7 +11728,7 @@ describe("chatCommand (X7 /init + command palette)", () => {
     });
     expect(titledCode).toBe(0);
     expect(titled.text()).not.toContain("session cont-");
-    expect(titledErr.text()).toBe('omega chat: --continue=<title> was left out: only the full screen reads this form. Write --continue "<title>".\n');
+    expect(titledErr.text().split("\n")[0]).toBe('omega chat: --continue=<title> was left out: only the full screen reads this form. Write --continue "<title>".'); // old checkouts on this machine may be named after it
 
     // --continue "<title or part of one>" → that session, as before, and the output says so. No turn runs.
     const word = async (args: readonly string[], sessionStore: unknown = store) => {
@@ -13331,7 +13336,7 @@ describe("chatCommand /plan surface", () => {
       stdin: scriptedLines(["/plan", "/exit"])
     });
 
-    expect(out.text()).toContain("Command not run: /plan missing plan goal.");
+    expect(out.text()).toContain("Command not run: /plan needs a goal.");
     expect(out.text()).toContain("Search: /help plan");
     expect(provider.userInputs).toEqual([]);
   });
@@ -14298,6 +14303,21 @@ describe("chatCommand (X3 @file mentions)", () => {
     expect(out.text()).toContain("↳ included data.txt");
   });
 
+  it("writes out a mark in the name of an @file that would turn the reading direction", async () => {
+    writeFileSync(path.join(workspace, "data\u202etxt"), "text\n", "utf8");
+    const out = capture();
+    await chatCommand(["--model", "fixture-capture", "--session", "x3-name"], {
+      stdout: out.stdout,
+      isTty: false,
+      provider: new InputCapturingProvider(),
+      workspace,
+      memory: new InMemoryMemoryStore(),
+      sessionStore: new InMemoryDurableRunStore(),
+      stdin: scriptedLines(["summarize @data\u202etxt please", "/exit"])
+    });
+    expect(out.text()).toContain("↳ included data\\u202etxt");
+  });
+
   it("ANTI-LEAK: @.env is refused inline (never read), the turn still proceeds", async () => {
     writeFileSync(path.join(workspace, ".env"), "API_KEY=topsecretvalue\n", "utf8");
     const provider = new InputCapturingProvider();
@@ -14535,9 +14555,9 @@ describe("chatCommand (Phase 1A interactive loop)", () => {
     expect(code).toBe(0);
     const transcript = out.text();
     // Restrained premium welcome with the first-run nudge (the old 40-line dump is gone)
-    expect(transcript).toContain("▌ omega");
-    expect(transcript).toContain("What do you want to build?");
-    expect(transcript).toContain("first time here?");
+    expect(transcript).toContain("◆ Omega");
+    expect(transcript).toContain("Write what you want done, for example:");
+    expect(transcript).toContain("/getstarted chooses a model and sets up");
     expect(transcript).not.toContain("First-run command center:");
     expect(transcript).not.toContain("First-run guide:");
     // A model answers, so nothing is left to set up: one line about safety, and /setup only when somebody asks.
@@ -14578,9 +14598,9 @@ describe("chatCommand (Phase 1A interactive loop)", () => {
       expect(code).toBe(0);
       const transcript = out.text();
       // Configured start: same restrained welcome, WITHOUT the first-run nudge
-      expect(transcript).toContain("▌ omega");
-      expect(transcript).toContain("What do you want to build?");
-      expect(transcript).not.toContain("first time here?");
+      expect(transcript).toContain("◆ Omega");
+      expect(transcript).toContain("Write what you want done, for example:");
+      expect(transcript).not.toContain("/getstarted");
       expect(transcript).not.toContain("First-run command center:");
       expect(transcript).not.toContain("Setup next: type 1 or /instructions to load project instructions, then /onboarding for setup; type 0 or /now for live status.");
       expect(transcript).not.toContain("omega-chat-setup-required-guidance/v0");
@@ -14606,7 +14626,7 @@ describe("chatCommand (Phase 1A interactive loop)", () => {
 
     expect(code).toBe(0);
     const transcript = out.text();
-    expect(transcript).toContain("What do you want to build?");
+    expect(transcript).toContain("Write what you want done, for example:");
     // Typing a home-shortcut word still dispatches even though the welcome no longer prints the grid
     expect(transcript).toContain("shortcut handoff -> /copy-context --json");
     const copyLine = transcript.split("\n").find((line) => line.includes("\"copy\"") && line.includes("omega-chat-copy/v0"));
@@ -14808,6 +14828,8 @@ describe("chatCommand (Phase 1A interactive loop)", () => {
     // Legibility overhaul: live TTY ordinary turns print NO "status: turn=…" telemetry line — the
     // waiting/thinking states are only visible in the transient spinner frames.
     expect(text).not.toContain("status: turn=1");
+    // A line that was there before the chat could read it is named like every other one of the person.
+    expect(text.replace(/\u001b\[[0-9;]*m/gu, "")).toContain("\n  You  hello\n");
     expect(waitingFrameAt).toBeGreaterThanOrEqual(0);
     expect(thinkingFrameAt).toBeGreaterThan(waitingFrameAt);
     expect(clearAt).toBeGreaterThan(thinkingFrameAt);

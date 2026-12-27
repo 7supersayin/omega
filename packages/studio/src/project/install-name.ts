@@ -27,6 +27,6 @@ export function installName(pkg: string): string | undefined {
 export function installHint(pkg: string, checkout = ""): string {
   const name = installName(pkg);
   return name === undefined
-    ? `Omega does not publish ${pkg}, and a package that npm has under this name is not Omega's. Correct the import, then restart omega dev.`
-    : `Install it (for example \`pnpm add ${name}\` or \`npm install ${name}\`)${checkout}, then restart omega dev.`;
+    ? `Omega does not publish ${pkg}, and a package that npm has under this name is not Omega's. Correct the import, then save the file or restart omega dev.`
+    : `Install it (for example \`pnpm add ${name}\` or \`npm install ${name}\`)${checkout}, then save the file again or restart omega dev.`;
 }

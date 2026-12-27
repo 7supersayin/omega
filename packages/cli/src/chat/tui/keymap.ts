@@ -35,7 +35,7 @@ export const TUI_KEYMAP_ACTIONS: readonly { readonly action: TuiKeymapAction; re
   { action: "palette", label: "open the command palette", defaultKey: "ctrl+p" },
   { action: "sessions", label: "switch session (resume picker)", defaultKey: "ctrl+x" },
   { action: "editor", label: "edit draft in $EDITOR", defaultKey: "ctrl+g" },
-  { action: "history-search", label: "reverse history search", defaultKey: "ctrl+r" },
+  { action: "history-search", label: "search your earlier messages", defaultKey: "ctrl+r" },
   { action: "clipboard-paste", label: "paste clipboard (text/image)", defaultKey: "ctrl+v" },
   { action: "effort-down", label: "lower reasoning effort", defaultKey: "ctrl+," },
   { action: "effort-up", label: "raise reasoning effort", defaultKey: "ctrl+." },
@@ -213,7 +213,7 @@ export function fileTuiKeymapStore(filePath = tuiKeymapFilePath()): TuiKeymapSto
     save: (overrides) => {
       try {
         mkdirSync(path.dirname(filePath), { recursive: true });
-        writeFileSync(filePath, `${JSON.stringify(overrides, null, 2)}\n`);
+        writeFileSync(filePath, `${JSON.stringify(overrides, null, 2)}\n`, { mode: 0o600 });
       } catch {
         // Fail-soft: the session keeps the live keymap; only persistence is lost.
       }
@@ -293,7 +293,7 @@ import { readJsonFileSync } from "../../json-file.js";
 /** Chords that do something else as well, or that most terminals send as another key: `/keymap set` refuses them, except for `action`. A file that has one keeps it. */
 const USED_CHORDS: ReadonlyMap<string, { readonly does: string; readonly action?: TuiKeymapAction }> = new Map(Object.entries({
   "ctrl+d": { does: "leaves the chat" },
-  "ctrl+f": { does: "finds words in the chat, with the message box at the bottom" },
+  "ctrl+f": { does: "finds words in the chat" },
   "ctrl+l": { does: "opens a collapsed paste" },
   "ctrl+j": { does: "inserts a newline", action: "newline" },
   "ctrl+h": { does: "most terminals send it as Backspace" },

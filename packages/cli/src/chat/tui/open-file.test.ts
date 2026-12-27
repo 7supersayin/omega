@@ -10,8 +10,10 @@ import {
   type FileChoiceSeams,
   fileChoices,
   hasScreen,
+  showWords,
   withoutScreen,
 } from "./open-file.js";
+import { EDITORS } from "./editor-links.js";
 import { FileWork } from "./run-state.js";
 
 const MAC = { TERM_PROGRAM: "iTerm.app" };
@@ -60,7 +62,7 @@ describe("the choices for a file", () => {
         copied.push(text);
         return "clipboard";
       },
-      say: (text) => said.push(text),
+      say: ([words]) => said.push(words!),
       start: async (command, args) => {
         started.push([command, ...args].join(" "));
         return { opened: true };
@@ -72,24 +74,25 @@ describe("the choices for a file", () => {
       choices.find((choice) => choice.text === text)!.run();
       await new Promise((resolve) => setTimeout(resolve, 0));
     };
-    return { texts: choices.map(({ text }) => text), choose, started, said, copied };
+    const firsts = choices.filter(({ isFirst }) => isFirst).map(({ text }) => text);
+    return { texts: choices.map(({ text }) => text), firsts, choose, started, said, copied };
   };
 
   it("opens it, or shows it in its folder", async () => {
     const one = play(REPORT);
-    expect(one.texts).toEqual(["Open the file", "Show in folder", "Copy the path"]);
-    await one.choose("Open the file");
-    await one.choose("Show in folder");
+    expect(one.texts).toEqual(["Open it", "Show in Finder", "Copy the path"]);
+    await one.choose("Open it");
+    await one.choose("Show in Finder");
     expect(one.started).toEqual([`open ${REPORT.path}`, `open -R ${REPORT.path}`]);
-    expect(one.said).toEqual(["Opened report.csv."]);
+    expect(one.said).toEqual(["Opened report.csv"]);
   });
 
   it("what a person wants to see opens with the first line, and a page only when it opens as it lies there", async () => {
     const page = { name: "index.html", path: "/work/shop/index.html", showsItself: true };
     const first = play({ ...page, isToLookAt: true });
-    expect(first.texts).toEqual(["Open it", "Show in folder", "Copy the path"]);
+    expect(first.texts).toEqual(["Open it", "Show in Finder", "Copy the path"]);
     await first.choose("Open it");
-    expect([first.started, first.said]).toEqual([[`open ${page.path}`], ["Opened index.html."]]);
+    expect([first.started, first.said]).toEqual([[`open ${page.path}`], ["Opened index.html"]]);
     // It leads out of the folder now, to a file that would open by itself.
     const swapped = play(
       { ...page, isToLookAt: true },
@@ -98,10 +101,10 @@ describe("the choices for a file", () => {
     await swapped.choose("Open it");
     expect([swapped.started, swapped.said]).toEqual([
       [],
-      ["index.html is another file now, so Omega did not open it."],
+      ["index.html is another file now, so Omega did not open it"],
     ]);
     const built = play({ ...page, isToLookAt: true }, { opensAsItIs: () => false });
-    expect(built.texts[0]).toBe("Open the file");
+    expect([built.texts[0], built.firsts]).toEqual(["Open it", []]);
   });
 
   it("without a screen it says why, and gives the path as it works for the person", async () => {
@@ -124,7 +127,73 @@ describe("the choices for a file", () => {
 
   it("shows a script only in its folder", () => {
     expect(play({ ...REPORT, name: "run.sh", showsItself: false }).texts).toEqual([
+      "Show in Finder",
+      "Copy the path",
+    ]);
+  });
+
+  it("names the program that shows it where it lies, as the person knows it", () => {
+    expect([showWords("darwin"), showWords("win32"), showWords("linux")]).toEqual([
+      "Show in Finder",
+      "Show in Explorer",
       "Show in folder",
+    ]);
+  });
+
+  it("text opens first in the editor that is known, at the line that the answer named", async () => {
+    const code = {
+      name: "src/cart.ts",
+      path: "/work/shop/src/cart.ts",
+      line: 1180,
+      showsItself: true,
+      isToEdit: true,
+    };
+    const known = play(code, { editor: "cursor", programOf: () => undefined });
+    expect(known.texts).toEqual([
+      "Open in Cursor, line 1,180",
+      "Open with its usual program",
+      "Show in Finder",
+      "Copy the path",
+    ]);
+    await known.choose("Open in Cursor, line 1,180");
+    expect(known.started).toEqual(["open cursor://file/work/shop/src/cart.ts:1180"]);
+    expect(known.said).toEqual(["Opened src/cart.ts, line 1,180, in Cursor. /editor changes it"]);
+  });
+
+  it("without a known editor opening it asks for one, only where there is one to choose", async () => {
+    const code = {
+      name: "run.sh",
+      path: "/work/shop/run.sh",
+      line: 3,
+      showsItself: false,
+      isToEdit: true,
+    };
+    const asked: unknown[] = [];
+    const askThenOpen = (file: FileOfChat) => void asked.push([file.name, file.line]);
+    const here = { askThenOpen, editorsHere: () => EDITORS.slice(0, 1) };
+    const first = play(code, here);
+    expect(first.texts).toEqual(["Open it", "Show in Finder", "Copy the path"]);
+    await first.choose("Open it");
+    expect([asked, first.started]).toEqual([[["run.sh", 3]], []]);
+    for (const none of [
+      { ...here, editorsHere: () => [] },
+      { ...here, editor: "none" },
+    ])
+      expect(play(code, none).texts).toEqual(["Show in Finder", "Copy the path"]);
+  });
+
+  it("offers an editor that needs this window only where the chat can give it away, over SSH too", () => {
+    const code = {
+      name: "a.js",
+      path: "/work/shop/a.js",
+      line: 4,
+      showsItself: false,
+      isToEdit: true,
+    };
+    const env = { ...MAC, SSH_TTY: "/dev/ttys001", EDITOR: "vim" };
+    expect(play(code, { env }).texts).toEqual(["Copy the path"]);
+    expect(play(code, { env, inThisWindow: (run) => run() }).texts).toEqual([
+      "Open in vim, line 4",
       "Copy the path",
     ]);
   });
@@ -133,25 +202,42 @@ describe("the choices for a file", () => {
     const far = play(REPORT, { env: { ...MAC, SSH_TTY: "/dev/ttys001" } });
     expect(far.texts).toEqual(["Copy the path"]);
     await far.choose("Copy the path");
-    expect([far.copied, far.said, far.started]).toEqual([[REPORT.path], ["Copied."], []]);
+    expect([far.copied, far.said, far.started]).toEqual([[REPORT.path], ["Copied"], []]);
+    // The terminal is only asked for it there, and nobody hears whether it did it.
+    const asked = play(REPORT, { env: { ...MAC, SSH_TTY: "x" }, copy: () => "osc52" });
+    await asked.choose("Copy the path");
+    expect(asked.said).toEqual(["Copied, if your terminal allows it"]);
   });
 
   it("looks once more: a file that is gone, or a program now, is not opened", async () => {
     const gone = play(REPORT, { now: () => undefined });
-    await gone.choose("Open the file");
-    expect([gone.started, gone.said]).toEqual([[], ["report.csv is not there any more."]]);
+    await gone.choose("Open it");
+    expect([gone.started, gone.said]).toEqual([[], ["report.csv is not there any more"]]);
     const other = play(REPORT, { now: (file) => ({ ...file, showsItself: false }) });
-    await other.choose("Open the file");
+    await other.choose("Open it");
     expect(other.started).toEqual([]);
-    expect(other.said).toEqual(["report.csv is another file now, so Omega did not open it."]);
+    expect(other.said).toEqual(["report.csv is another file now, so Omega did not open it"]);
   });
 
   it("says so when there is no program for it", async () => {
     const none = play(REPORT, { start: async () => ({ opened: false, errorCode: "ENOENT" }) });
-    await none.choose("Open the file");
+    await none.choose("Open it");
     expect(none.said).toEqual([`Omega found no program that opens ${REPORT.path}`]);
   });
 });
+
+it.skipIf(process.platform === "win32")(
+  "the files of a chat keep the line that the answer named",
+  () => {
+    const shop = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-chat-line-")));
+    writeFileSync(path.join(shop, "old.ts"), "x\n");
+    const places = { folders: () => [shop], home: shop, env: MAC };
+    const [file] = filesOfChat([{ role: "assistant", text: "`old.ts:12` is it" }], places).files;
+    expect([file?.name, file?.line]).toEqual(["old.ts", 12]);
+    expect(fileNow(file!, places)?.line).toBe(12);
+    rmSync(shop, { recursive: true, force: true });
+  },
+);
 
 describe.skipIf(process.platform === "win32")("the files of a chat", () => {
   let shop: string;

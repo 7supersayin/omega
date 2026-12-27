@@ -15,7 +15,7 @@ import {
 } from "./chat/managed-settings.js";
 import { vendorAtAddress, VENDOR_PROFILES } from "./connect/vendor-metadata.js";
 import { modelCommand } from "./model-command.js";
-import { modelRefusal, providerRefusal } from "./model-policy.js";
+import { companyKeyRefusal, modelRefusal } from "./model-policy.js";
 import { withOwnKey } from "./sign-in-policy.js";
 
 const PROXY = "https://models.acme.example/v1";
@@ -236,17 +236,47 @@ it("a provider of the person's own goes by its own address, also under the name 
   expect(modelRefusal(environment(), MODEL, "friendli")).toContain("would go to Future AGI");
 });
 
+it("a provider of the person's own without an address goes to Anthropic, so Anthropic's rules hold", async () => {
+  mkdirSync(path.join(home, "omega"), { recursive: true });
+  const own = {
+    id: "mine",
+    label: "Mine",
+    kind: "anthropic",
+    apiKeyEnv: "MINE_KEY",
+    defaultModel: "claude-haiku-5-5",
+    models: ["claude-haiku-5-5"],
+  };
+  writeFileSync(path.join(home, "omega", "providers.json"), JSON.stringify({ providers: [own] }));
+  const start = async (): Promise<string | undefined> => {
+    const args = ["--backend", "mine", "--model", "claude-haiku-5-5"];
+    const resolved = await resolveBackendProvider(args, environment({ MINE_KEY: "test-key" }));
+    return resolved.ok ? undefined : resolved.message;
+  };
+  expect(await start()).toBeUndefined();
+  rules({ models: { denylist: ["anthropic:*"] } });
+  expect(await start()).toContain('the rules for "anthropic" hold');
+});
+
 it("a check of a key asks about the server that the key goes to", () => {
   const futureAgi = "https://gateway.futureagi.com/v1";
   rules({ auth: { allowedProviders: ["openai", "corp"] } });
-  expect(providerRefusal(environment(), "corp", PROXY)).toBeUndefined();
-  expect(providerRefusal(environment(), "corp", futureAgi)).toContain("would go to Future AGI");
-  expect(providerRefusal(environment({ OPENAI_BASE_URL: futureAgi }), "openai")).toContain(
+  for (const added of [false, true]) {
+    expect(companyKeyRefusal(environment(), "corp", { address: PROXY, added })).toBeUndefined();
+    expect(companyKeyRefusal(environment(), "corp", { address: futureAgi, added })).toContain(
+      "would go to Future AGI",
+    );
+  }
+  expect(companyKeyRefusal(environment({ OPENAI_BASE_URL: futureAgi }), "openai")).toContain(
     "would go to Future AGI",
   );
-  expect(providerRefusal(environment(), "groq")).toContain('Provider "groq" is not permitted');
+  expect(companyKeyRefusal(environment(), "groq")).toContain('Provider "groq" is not permitted');
   rules({ auth: { allowedProviders: ["future-agi"] } });
-  expect(providerRefusal(environment(), "corp", futureAgi)).toBeUndefined();
+  for (const added of [false, true])
+    expect(companyKeyRefusal(environment(), "corp", { address: futureAgi, added })).toBeUndefined();
+  rules({ auth: { forceOrgId: "org_a" } }); // no such command takes --org
+  expect(companyKeyRefusal(environment(), "openai")).toBe(
+    'Blocked by managed settings: Managed policy requires organization "org_a" (set OMEGA_ORG_ID).',
+  );
 });
 
 describe("Future AGI", () => {

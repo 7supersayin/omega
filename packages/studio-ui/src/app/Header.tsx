@@ -1,4 +1,4 @@
-// The header (STUDIO-10X §6.2): the Studio mark (Home), the project and its framework ("support-desk · Omega"),
+// The header (STUDIO-10X §6.2): "Omega Studio" (Home; its star alone where the words have no room), the project and its framework ("support-desk · Omega"),
 // where you are (agent, conversation), and on the right only what applies now: quiet status words, "N waiting for
 // you" when something waits, a view's own control (the Story / Map toggle below 1280 px, put in `slot` by the
 // workspace), and the theme (system, light, dark). Inside an agent the project's name is words, not a link: the
@@ -37,6 +37,8 @@ export interface HeaderProps {
   readonly live: boolean;
   readonly theme: ThemeChoice;
   readonly onTheme: () => void;
+  /** The page shown ("home", "runs", "projects", an agent's "graph"): the place's own word stands out. */
+  readonly place?: string | undefined;
   /** Opens the in-product Help, quickstart orientation and keyboard shortcuts sheet. */
   readonly onHelp?: () => void;
   /** Quiet words in the status position (the worker reloading). */
@@ -55,7 +57,7 @@ function useHeaderInfo(): StudioInfo | undefined {
   return useOptionalConnection()?.connection.info;
 }
 
-export function Header({ project, entry, thread, turn, run, waiting, live, theme, onTheme, onHelp, status, inert = false, slot }: HeaderProps): ReactElement {
+export function Header({ project, entry, thread, turn, run, waiting, live, theme, onTheme, place, onHelp, status, inert = false, slot }: HeaderProps): ReactElement {
   const info = useHeaderInfo();
   const server = info !== undefined && Object.hasOwn(info, "server") ? info.server : undefined;
   const stamp = server !== undefined && Object.hasOwn(server, "name") && server.name === "omega serve"
@@ -108,7 +110,7 @@ export function Header({ project, entry, thread, turn, run, waiting, live, theme
       )}
       <div className="header-side">
         {status}
-        {live && <ProjectsLinks home={entry !== undefined} />}
+        {live && <ProjectsLinks home={entry !== undefined} place={place} />}
         {waiting > 0 && <WaitingBadge />}
         <span className="header-slot" ref={slot} data-testid="header-slot" />
         <CallerChip />

@@ -28,7 +28,7 @@ import {
   rememberVerifiedUserFact,
   userScopedQuery,
   type MemoryProjectScope
-} from "./memory-operator.js";
+} from "./memory-operator.js"; import { forgottenSummariesLines } from "../dream-summaries.js";
 import type { ChatSlashCommand } from "../chat-slash-registry.js";
 import type {
   ChatAuditView,
@@ -37,6 +37,7 @@ import type {
   ChatMemoryRecordView
 } from "./types.js";
 import { chatOutputColumns } from "./terminal-io.js"; import { memoryFileProblem, memoryFileRefusal } from "../memory-file-problem.js";
+import { createForgottenRecords, forgetRun, type ForgottenRecords } from "./forgotten-records.js";
 import { type ChatStyle, chatStyle, resolveChatColor, sectionRule } from "./theme.js";
 import { namedUserRecordsLine } from "./chat-user-memory.js"; import { oneLine, truncateText, writeOut } from "./utils.js"; import { memoryRankingPhrase } from "../memory-ranking-words.js";
 import {
@@ -78,6 +79,8 @@ const RECORD_SOURCE_METADATA_KEYS = [
 ] as const;
 
 export interface MemoryTransparencySlashCommandInput {
+  /** What `/forget undo` puts back; the chat shares it with the agent's `forget`. */
+  readonly forgottenRecords?: ForgottenRecords;
   readonly memory: MemoryStore;
   readonly projectId: string;
   readonly sessionId: string;
@@ -163,14 +166,18 @@ interface ParsedTransparencyCommand {
 }
 
 interface ForgetSessionState {
-  lastSnapshots: MemoryRecord[];
+  readonly forgotten: ForgottenRecords;
   pendingQuery: string | undefined;
+  /** The facts that were shown for it: only these go. */
+  pendingIds?: ReadonlySet<string> | undefined;
+  /** They were only close to the words: `--yes` does not take them. */
+  isPendingClose?: boolean;
 }
 
 export function createMemoryTransparencySlashCommand<Ctx>(
   input: MemoryTransparencySlashCommandInput
 ): ChatSlashCommand<Ctx> {
-  const forgetState: ForgetSessionState = { lastSnapshots: [], pendingQuery: undefined };
+  const forgetState: ForgetSessionState = { forgotten: input.forgottenRecords ?? createForgottenRecords(), pendingQuery: undefined };
   return {
     name: "/memory",
     aliases: ["/memories", "/learned", "/audit", "/rollback", "/remember", "/recall", "/forget"],
@@ -494,14 +501,14 @@ async function handleForget(
   if (amongRules !== undefined) writeOut(ctx.io, `\n${amongRules.line.replace(/^/gmu, "  ")}\n`);
   if (amongRules?.isDone === true) return;
   if (lower === "undo") {
-    if (forgetState.lastSnapshots.length === 0) {
+    if (forgetState.forgotten.get().length === 0) {
       writeOut(ctx.io, ctx.json
         ? formatMemoryTransparencyReceipt("forget", input, ctx, { action: "undo", ok: false, restored: [], reason: "nothing_to_undo" }, false)
         : "\n  Nothing to undo from /forget.\n");
       return;
     }
-    const { restored, failed } = await restoreForgottenRecords(ctx.memory, forgetState.lastSnapshots, scope);
-    forgetState.lastSnapshots = forgetState.lastSnapshots.filter(({ id }) => failed.some((one) => one.id === id)); // what is back is not put back twice
+    const { restored, failed } = await restoreForgottenRecords(ctx.memory, forgetState.forgotten.get(), scope);
+    forgetState.forgotten.keep(forgetState.forgotten.get().filter(({ id }) => failed.some((one) => one.id === id))); // what is back is not put back twice
     writeOut(ctx.io, ctx.json
       ? formatMemoryTransparencyReceipt("forget", input, ctx, { action: "undo", ok: failed.length === 0, restored, failed }, restored.length > 0)
       : `\n  Restored ${restored.length} forgotten fact${restored.length === 1 ? "" : "s"}:\n${restored.map((r) => `    • ${r.content}`).join("\n")}\n${failed.map((one) => `  Not put back: ${one.content}. Why: ${one.reason}.\n`).join("")}`);
@@ -516,6 +523,7 @@ async function handleForget(
   }
   let effectiveQuery = query;
   let confirmed = yes;
+  let ids = yes && forgetState.pendingQuery === query && forgetState.isPendingClose !== true ? forgetState.pendingIds : undefined; // the list of these words was shown
   if (lower === "confirm") {
     if (forgetState.pendingQuery === undefined) {
       writeOut(ctx.io, ctx.json
@@ -524,10 +532,14 @@ async function handleForget(
       return;
     }
     effectiveQuery = forgetState.pendingQuery;
+    ids = forgetState.pendingIds;
     forgetState.pendingQuery = undefined;
     confirmed = true;
   }
-  if (!confirmed) {
+  const forget = () => forgetUserFactsReport(ctx.memory, effectiveQuery, scope, { ids, brain: ctx.getBrain?.(), ...(ctx.json ? {} : { tell: (line: string) => writeOut(ctx.io, `  ${line}\n`) }) });
+  let report = confirmed ? await forget() : undefined;
+  if (report?.closest !== undefined) report = undefined; // `--yes` erases only what has all the words; the closest ones are shown
+  if (report === undefined) {
     const plan = await planForgetTargets(ctx.memory, effectiveQuery, scope);
     if (plan.all.length === 0) {
       writeOut(ctx.io, formatForgetReceipt({ input, ctx, query: effectiveQuery, erased: [], failed: [], ofNamedUsers: await countForgetMatchesOfNamedUsers(ctx.memory, effectiveQuery, scope), ofChats: await chatsWithWords(ctx.memory, effectiveQuery) }));
@@ -537,8 +549,9 @@ async function handleForget(
       const tag = plan.derived.some((d) => d.id === r.id) ? " [derived]" : "";
       return `    • ${r.content}${tag}`;
     });
+    const shown = plan.direct.length > 0 ? new Set(plan.direct.map(({ id }) => id)) : undefined, isClose = plan.isClose === true;
     if (typeof ctx.io.confirm === "function" && !ctx.json) {
-      writeOut(ctx.io, `\n  /forget preview (${plan.all.length} match${plan.all.length === 1 ? "" : "es"}):\n${previewLines.join("\n")}\n`);
+      writeOut(ctx.io, `\n  ${isClose ? noFactHasAll(yes) : `/forget preview (${plan.all.length} match${plan.all.length === 1 ? "" : "es"}):`}\n${previewLines.join("\n")}\n`);
       const ok = await ctx.io.confirm({
         command: `/forget ${effectiveQuery}`,
         detail: `Erase ${plan.all.length} remembered record${plan.all.length === 1 ? "" : "s"}?`,
@@ -549,33 +562,34 @@ async function handleForget(
         writeOut(ctx.io, "\n  Cancelled; nothing was forgotten.\n");
         return;
       }
-      confirmed = true;
+      ids = shown;
+      report = await forget();
     } else {
       forgetState.pendingQuery = effectiveQuery;
+      forgetState.pendingIds = shown;
+      forgetState.isPendingClose = isClose;
       writeOut(ctx.io, ctx.json
         ? formatMemoryTransparencyReceipt("forget", input, ctx, {
             query: effectiveQuery,
             requiresConfirmation: true,
             count: 0,
             erased: [],
-            preview: plan.all.map((r) => ({ id: r.id, content: r.content, derived: plan.derived.some((d) => d.id === r.id) })),
-            next: `/forget ${effectiveQuery} --yes`
+            preview: plan.all.map((r) => ({ id: r.id, content: r.content, derived: plan.derived.some((d) => d.id === r.id) })), ...(isClose ? { closest: true } : {}),
+            next: isClose ? "/forget confirm" : `/forget ${effectiveQuery} --yes`
           }, false)
-        : `\n  /forget preview — ${plan.all.length} match${plan.all.length === 1 ? "" : "es"} (nothing erased yet):\n${previewLines.join("\n")}\n  Confirm with \`/forget confirm\` or \`/forget ${effectiveQuery} --yes\`, or \`/forget cancel\`.\n`);
+        : isClose ? `\n  ${noFactHasAll(yes)}\n${previewLines.join("\n")}\n  ${closestNext(plan.direct.length)}\n` : `\n  /forget preview — ${plan.all.length} match${plan.all.length === 1 ? "" : "es"} (nothing erased yet):\n${previewLines.join("\n")}\n  Confirm with \`/forget confirm\` or \`/forget ${effectiveQuery} --yes\`, or \`/forget cancel\`.\n`);
       return;
     }
   }
-  const { erased, failed, snapshots, fileLines, leftLines } = await forgetUserFactsReport(ctx.memory, effectiveQuery, scope, { brain: ctx.getBrain?.(), ...(ctx.json ? {} : { tell: (line: string) => writeOut(ctx.io, `  ${line}\n`) }) });
-  if (snapshots !== undefined && snapshots.length > 0) {
-    forgetState.lastSnapshots = [...snapshots];
-  }
+  const { erased, failed, snapshots, fileLines, leftLines, summariesErased } = report;
+  if (snapshots !== undefined && snapshots.length > 0) forgetState.forgotten.keep(snapshots, forgetRun(effectiveQuery)); // typed again, it goes on: one undo for both
   if (erased.length > 0) await ctx.onForgotten?.();
   forgetState.pendingQuery = undefined;
   writeOut(ctx.io, formatForgetReceipt({
     input,
     ctx,
     query: effectiveQuery,
-    erased, ...(fileLines !== undefined ? { fileLines } : {}), ...(leftLines !== undefined ? { leftLines } : {}),
+    erased, ...(fileLines !== undefined ? { fileLines } : {}), ...(leftLines !== undefined ? { leftLines } : {}), ...(summariesErased !== undefined ? { summariesErased } : {}),
     failed,
     ofNamedUsers: await countForgetMatchesOfNamedUsers(ctx.memory, effectiveQuery, scope),
     ofChats: erased.length === 0 && failed.length === 0 ? await chatsWithWords(ctx.memory, effectiveQuery) : 0
@@ -1615,7 +1629,7 @@ function formatForgetReceipt(input: {
   readonly input: string;
   readonly ctx: TransparencyContext;
   readonly query: string;
-  readonly erased: readonly { readonly content: string; readonly proofSha256: string; readonly verified: boolean }[]; readonly fileLines?: readonly string[]; readonly leftLines?: readonly string[];
+  readonly erased: readonly { readonly content: string; readonly proofSha256: string; readonly verified: boolean; readonly isInOthers?: true }[]; readonly fileLines?: readonly string[]; readonly leftLines?: readonly string[]; readonly summariesErased?: number;
   readonly failed: readonly ForgetFailure[];
   /** Matching records that name a user, which a chat without `--user` neither uses nor erases. */
   readonly ofNamedUsers: number;
@@ -1630,7 +1644,7 @@ function formatForgetReceipt(input: {
       ok: input.failed.length === 0,
       query: input.query,
       count: input.erased.length,
-      erased: input.erased, ...(input.fileLines !== undefined ? { backupCopies: input.fileLines } : {}), ...(input.leftLines !== undefined ? { left: input.leftLines } : {}),
+      erased: input.erased, ...(input.fileLines !== undefined ? { backupCopies: input.fileLines } : {}), ...(input.leftLines !== undefined ? { left: input.leftLines } : {}), ...(input.summariesErased !== undefined ? { summariesErased: input.summariesErased } : {}),
       ...(input.failed.length > 0 ? { failed: input.failed.map((item) => ({ id: item.id, content: item.content, reason: item.reason })) } : {}),
       ...(input.ofNamedUsers > 0 ? { matchesOfNamedUsers: input.ofNamedUsers } : {}), ...(input.ofChats > 0 ? { chatsWithTheWords: input.ofChats } : {}),
       ...(workflow !== undefined ? { workflow } : {}),
@@ -1655,11 +1669,11 @@ function formatForgetReceipt(input: {
     `  forgot ${input.erased.length} fact(s):`,
     ...input.erased.map((item) => {
       const proof = item.proofSha256.length > 0 ? ` sha256=${item.proofSha256.slice(0, 12)}…` : "";
-      const verified = item.verified ? " verified" : " unverified";
+      const verified = item.verified ? " verified" : item.isInOthers === true ? " gone; another saved fact has its words, too" : " unverified";
       return `    • ${truncateText(item.content, 120)}${verified}${proof}`;
     }),
     ...(failedLines.length > 0 ? [`  ${input.failed.length} fact(s) could NOT be forgotten:`, ...failedLines] : []),
-    ...[...(input.fileLines ?? []), ...(input.leftLines ?? [])].map((line) => `  ${line}`),
+    ...[...(input.fileLines ?? []), ...(input.leftLines ?? []), ...forgottenSummariesLines(input.summariesErased)].map((line) => `  ${line}`),
     ...namedUsers,
     "  Use /memory to see what remains.",
     ""
@@ -2154,6 +2168,7 @@ function answerWithoutMemory(error: unknown, line: string, input: TransparencyCo
   writeOut(input.io, answer);
 }
 import { chatsWithWords, chatsWithWordsLines } from "./chats-with-words.js";
+import { closestNext, noFactHasAll } from "./named-facts.js";
 import { forgetAmongRules, keepIfRule, listOfRules } from "./remember-said.js";
 import type { ChatRules } from "./rules.js";
 import type { SortSaid } from "./sort-said.js";

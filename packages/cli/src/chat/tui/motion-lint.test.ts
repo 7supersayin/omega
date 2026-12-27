@@ -47,15 +47,23 @@ const TIMER_ALLOWLIST: readonly string[] = [
   // Non-animation: asks a service that does not answer yet once more after a while (ASK_AGAIN_MS), so that its models come by
   // themselves; with motion off too.
   "components/OwnServiceScreen.tsx",
+  // Non-animation: the list of saved chats looks at what was said in them once nobody has typed for a moment (INSIDE_PAUSE_MS), also
+  // with motion off.
+  "components/SessionPicker.tsx",
   // Non-animation: the search over an open question closes by itself when no key comes for a while (closesAfterMs), also with
   // motion off, or the question stays covered.
   "components/FindBar.tsx",
+  // Non-animation: an arrow key waits 25 ms to see whether it is a wheel, which sends several at once (TOGETHER_MS).
+  "wheel-by-keys.ts",
   // Non-animation: the offline slash-command bridge's time-out and "still running" notice
   // (TUI-BRIDGE-003) — a deadline on a boot that can hang, which must fire with motion off.
   "backend-bridge.ts",
   // Non-animation: the chat scrolls on while a mark is held at its edge, and the word that text was copied goes away again.
   // Both must also run with motion off.
   "chat-selection.ts",
+  // Non-animation: a disk that does not answer is given up on, and the page of a file says that it still reads (look/disk.ts,
+  // look/look-page.tsx). Both must come with motion off too.
+  "look/after.ts",
   // Non-animation: one wake-up when the prompt cache expires, so the status bar's cold-cache warning shows on time.
   "cache-expiry-clock.ts",
   // Non-animation: what is typed and not sent is saved a quarter of a second later (SAVE_AFTER_MS), also with motion off.
@@ -63,16 +71,26 @@ const TIMER_ALLOWLIST: readonly string[] = [
   // Non-animation: a paste whose end never comes goes to the message after a pause (PASTE_PAUSE_MS). It must come with
   // motion off too, or the pasted text is lost.
   "components/BottomList.tsx",
+  // Non-animation: a digit chooses its line when nothing follows it for a moment (TYPING_PAUSE_MS). It must do so with motion off too, or
+  // the digits do nothing.
+  "components/PickList.tsx",
   // Non-animation: a paste is over when nothing more of it comes; then it goes to the message box as one text.
-  "components/ChoiceScreen.tsx",
   "picker-input.ts",
+  // Non-animation: a box that is empty for a moment was sent, one that stays empty ends the change of the last message.
+  "change-last.ts",
   "entry.tsx",
   // Non-animation: the last characters of an answer show after a short pause. It must fire with motion off too, or
   // they show only when the next words come.
   "error-safety.ts",
+  // Non-animation: when an Enter counts at the question about the folder. It must be drawn and counted with motion off too.
+  "folder-question-first.tsx",
   // Non-animation: the steps of a chat are written down a quarter of a second later, and old copies are looked for two seconds after the
   // start. Both must go on with motion off too, or the last steps are missing on another day.
   "kept-steps.ts",
+  // Non-animation, both moved out of live-controller.ts: the end of a git question that does not answer, and the sentence
+  // that says what the chat waits for.
+  "controller-parts.ts",
+  "controller-parts-start.ts",
   "live-controller.ts",
   // Non-animation: one event-loop turn between two parts of the app's load, so waiting keys are read and drawn.
   // It must run with motion off too, or typed text shows late.
@@ -109,6 +127,12 @@ const TIMER_ALLOWLIST: readonly string[] = [
   // Non-animation: the rate limit of the words about waiting requests. Forty refused calls are one update, which must also come with
   // motion off, or the screen says nothing about the wait.
   "society-retry-wait.ts",
+  // Non-animation: "Opening ..." is said when a program takes longer than 400 ms to come (SAYS_WAIT_MS), also with motion off.
+  "open-file.ts",
+  // Non-animation: a picture is made small beside the chat, and a disk or a program that does not answer is given up after its time.
+  "small-picture.ts",
+  // Non-animation: how long the chat waits until the terminal has the last frame, before the shell or an editor gets it.
+  "terminal-input.ts",
   // Non-animation: the terminal title's rate limit (one write a second). Its trailing write carries the
   // newest title (a turn that just ended) and must fire with motion off, or the tab keeps a stale title.
   "terminal-title.ts",
@@ -132,6 +156,9 @@ const TIMER_ALLOWLIST: readonly string[] = [
   "components/use-stops.ts",
   // Non-animation: looks for a sign-in finished in another window while the start screen is open, also with motion off.
   "use-found-logins.ts",
+  // Non-animation: looks every two seconds whether another window still works on this chat. It must go on with motion off, or the row
+  // above the box says so after that window has stopped.
+  "use-other-window.ts",
   // Non-animation: looks for a new version, and for a moment in which nobody types, to say so once. Also with motion off.
   "use-update-line.ts",
   // Non-animation: a digit or Enter in the login menu acts when nothing follows it (TYPING_PAUSE_MS), also with motion off.
@@ -140,6 +167,10 @@ const TIMER_ALLOWLIST: readonly string[] = [
   "components/enter-again.tsx",
   // Non-animation: "Esc again clears it" goes away after four seconds, and with it what it promised, also with motion off.
   "esc-again.ts",
+  // Non-animation: "Cleared. Up brings it back." stands in the last row of the box for four seconds, also with motion off.
+  "box-saying.ts",
+  // Non-animation: looks every two seconds whether another window still works on this chat, also with motion off.
+  "use-other-window.ts",
   // Non-animation: the question about a new folder waits two seconds for the list of what the folder brings, also with motion off.
   "use-directory-trust-inventory.ts",
   // Non-animation: how long a saved chat has been opening, in seconds, also with motion off.
@@ -163,6 +194,9 @@ const TIMER_ALLOWLIST: readonly string[] = [
   // motion is off (the same class as useApprovalAutoDeny), or a reduced-motion session would never
   // paint the streamed answer.
   "stream-event-batcher.ts",
+  // Non-animation: a key's own frame waits as long as the last one took, so that keys take at most half of the time. With motion off
+  // a letter has to be drawn as soon.
+  "key-painter.ts",
   // Test-only fixture (never ships): a session store whose transcript writes are deliberately slow.
   "settle-fixture.test-helper.ts",
   // Test-only helpers of the live controller tests (never ship): providers and tools that are deliberately slow.
@@ -174,6 +208,8 @@ const TIMER_ALLOWLIST: readonly string[] = [
   "components/TrustPrompt.tsx",
   // Non-animation: the list of what runs is read again after a command of the answer has ended, also with motion off.
   "use-live-activity.ts",
+  // Non-animation: what the first message needs is made in small pieces, with a pause for keys between them; it draws nothing.
+  "first-message-ready.ts",
 ];
 
 /** The animation components this packet routed through motion.ts — they must stay raw-timer-free forever. */

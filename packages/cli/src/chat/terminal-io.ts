@@ -477,6 +477,14 @@ export function speaksToPerson(io: ChatCommandIo, verbose = false): boolean {
   return !verbose && io.oneShot !== true && isInteractiveChatIo(io);
 }
 
+/**
+ * For one question from the shell (`-p`), asked before anything wraps the output: true where the person reads the answer in the terminal.
+ * They get the answer, as other command lines print it, without the rows about the run. A pipe, a file and `--json` keep every row.
+ */
+export function showsAnswerOnly(io: ChatCommandIo): boolean {
+  return (io.stdout === undefined || io.stdout === process.stdout) && io.isTty !== false && process.stdout.isTTY === true;
+}
+
 export function chatOutputColumns(io: ChatCommandIo): number | undefined {
   if (typeof io.stdout?.columns === "number") {
     return io.stdout.columns;

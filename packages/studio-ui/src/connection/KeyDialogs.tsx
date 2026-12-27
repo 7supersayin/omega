@@ -26,7 +26,7 @@ const STYLE = `.key-offer{width:calc(100% - 32px);max-width:560px;color:var(--te
 .key-refused{box-sizing:border-box;width:min(560px,calc(100% - 32px));margin:8px auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:12px 16px;background:var(--surface);border:1px solid var(--warning-line);border-left:4px solid var(--warning);border-radius:var(--radius-lg);box-shadow:var(--shadow-2)}
 .key-refused p{flex:1 1 240px;margin:0;color:var(--text-2)}
 .key-refused strong{display:block;color:var(--text);font-weight:600}
-.key-kept{position:absolute;z-index:25;top:56px;left:50%;transform:translateX(-50%);width:min(560px,calc(100% - 32px));display:flex;justify-content:center;pointer-events:none}
+.key-kept{position:absolute;z-index:25;top:calc(var(--header) + 8px);left:50%;transform:translateX(-50%);width:min(560px,calc(100% - 32px));display:flex;justify-content:center;pointer-events:none}
 .key-refused~.key-kept{top:auto;bottom:16px}
 .key-kept span{padding:6px 14px;border:1px solid var(--border);border-radius:999px;background:var(--surface);box-shadow:var(--shadow);font-size:13px}`;
 if (typeof document !== "undefined" && "adoptedStyleSheets" in document) {

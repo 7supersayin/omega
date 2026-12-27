@@ -31,6 +31,9 @@ const REFUSAL =
 const settle = (): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, COMPOSER_ALT_ENTER_MS + 30));
 
+/** An Enter right behind the return of a message sends nothing yet: so long until the next one counts. */
+const backForAWhile = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 1_300));
+
 /** A chat whose model the rules refuse while `state.refusal` is set. Each command calls `state.onCommand`. */
 function chat() {
   const state = { refusal: REFUSAL as string | undefined, onCommand: (): void => {} };
@@ -81,6 +84,7 @@ it("keeps a message in the box while the rules do not allow the model, and sends
   expect(sent).toEqual([]);
   expect(frame().split("fix the parser")).toHaveLength(2); // in the box, and not as a message of the chat
   state.refusal = undefined;
+  await backForAWhile();
   await enter();
   await vi.waitFor(() => expect(sent).toEqual(["fix the parser"]));
   state.refusal = REFUSAL;
@@ -130,6 +134,7 @@ it("while the model stays refused the box is free for a command, and a second me
   await shows("first words");
   expect(frame()).toContain("second words");
   state.refusal = undefined;
+  await backForAWhile();
   await enter();
   await vi.waitFor(() => expect(sent).toEqual(["first words\nsecond words"]));
 });
@@ -137,7 +142,7 @@ it("while the model stays refused the box is free for a command, and a second me
 const LINES = Array.from({ length: 12 }, (_, at) => `line ${at + 1} of the paste`).join("\n");
 it.each([
   ["a typed message", "two words", "two words", "two words"],
-  ["a paste", `\u001b[200~${LINES}\u001b[201~`, "sent in full", LINES],
+  ["a paste", `\u001b[200~${LINES}\u001b[201~`, "pasted lines", LINES],
 ])(
   "%s stays in the box however often Enter is pressed, and goes out whole once it may",
   async (_what, input, shown, whole) => {
@@ -148,20 +153,22 @@ it.each([
     for (let press = 1; press <= 4; press += 1) {
       await enter();
       expect(frame(), `after ${press} times Enter`).toContain(shown);
-      expect(frame(), `after ${press} times Enter`).toContain("not sent:");
+      expect(frame(), `after ${press} times Enter`).toMatch(/not sent:|came back just now/u);
     }
     key("\r"); // faster than the screen is drawn
     key("\r");
     await settle();
-    key(" and more");
+    key("and more");
     await shows("and more");
-    expect(frame()).toContain(shown);
+    expect(frame()).not.toContain(shown); // typing takes its place, as the row below the box says
     await enter();
     await shows("not sent:");
+    expect(frame()).toContain(shown); // and now both are there
     expect(sent).toEqual([]);
     state.refusal = undefined;
+    await backForAWhile();
     await enter();
-    await vi.waitFor(() => expect(sent).toEqual([`${whole} and more`]));
+    await vi.waitFor(() => expect(sent).toEqual([`${whole}\nand more`]));
     expect(frame()).not.toContain("not sent:");
   },
 );

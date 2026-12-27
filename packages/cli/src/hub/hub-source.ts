@@ -432,7 +432,9 @@ export function extractHub(tarball: Buffer, into: string, hubDirName = "hub", li
 /** Parse `github:<owner>/<repo>@<ref>`. */
 export function parseGithubFrom(value: string): { owner: string; repo: string; ref: string } | null {
   const match = /^github:([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)@([A-Za-z0-9._/-]+)$/.exec(value);
-  return match ? { owner: match[1] ?? "", repo: match[2] ?? "", ref: match[3] ?? "" } : null;
+  // GitHub has no repository and git no branch or tag with such a name.
+  if (match === null || regExpTest(/^\.\.?$/, match[2] ?? "") || regExpTest(/\.\.|(?:^|\/)\.(?:\/|$)/, match[3] ?? "")) return null;
+  return { owner: match[1] ?? "", repo: match[2] ?? "", ref: match[3] ?? "" };
 }
 
 async function downloadBoundedArchive(response: Response, url: string, destPath: string, maxBytes: number): Promise<void> {
@@ -479,7 +481,7 @@ export async function resolveSource(from: string | undefined, checkout: HubCheck
   }
   const github = parseGithubFrom(from);
   if (!github) throw new Error(`--from takes github:<owner>/<repo>@<sha-or-tag>, not "${from}"`);
-  const url = `https://codeload.github.com/${github.owner}/${github.repo}/tar.gz/${github.ref}`;
+  const url = `https://codeload.github.com/${github.owner}/${github.repo}/tar.gz/${isOmegasVersion(github) ? "refs/tags/" : ""}${github.ref}`;
   let response: Response;
   try {
     response = await fetchImpl(url);
@@ -503,3 +505,22 @@ export async function resolveSource(from: string | undefined, checkout: HubCheck
     if (!succeeded) rmSync(into, { recursive: true, force: true });
   }
 }
+
+/**
+ * Whether the entries of this source are Omega's own and out already: its checkout, or its repository on GitHub at main or
+ * at a release. Any other ref there can be somebody's pull request, and OMEGA_HUB_DIR names any folder.
+ */
+export function isOmegasOwn(source: Pick<HubSource, "hubDir" | "label">): boolean {
+  if (source.label === "checkout") return source.hubDir === "hub";
+  const from = parseGithubFrom(source.label);
+  return from !== null && (isOmegasVersion(from) || (isOmegasRepository(from) && from.ref === "main"));
+}
+
+const isOmegasRepository = (from: { readonly owner: string; readonly repo: string }): boolean => from.owner.toLowerCase() === "future-agi" && from.repo.toLowerCase() === "omega";
+
+/** Whether this names a release of Omega. It is fetched as a tag, because a branch can have the same name. */
+function isOmegasVersion(from: { readonly owner: string; readonly repo: string; readonly ref: string }): boolean {
+  return isOmegasRepository(from) && regExpTest(/^v\d+\.\d+\.\d+$/, from.ref);
+}
+
+import { regExpTest } from "../own-fields.js";

@@ -13,10 +13,10 @@ List supported extensions in `OMEGA_A2A_EXTENSIONS` or the front server's `a2aEx
 
 Source:
 
-- `packages/agent-server/src/serve/front-server.ts:280-282`
+- `packages/agent-server/src/serve/front-server.ts:281-283`
 - `packages/agent-server/src/serve/mounts/a2a-card.ts:285-319`
-- `packages/agent-server/src/serve/mounts/a2a.ts:912-913`
-- `packages/agent-server/src/serve/mounts/a2a.ts:995-1005`
+- `packages/agent-server/src/serve/mounts/a2a.ts:914-915`
+- `packages/agent-server/src/serve/mounts/a2a.ts:997-1007`
 - `packages/agent-server/src/serve/mounts/a2a-rest.ts:93-93`
 - `packages/agent-server/src/serve/origin-policy.ts:24-25`
 
@@ -113,7 +113,7 @@ Source:
 - `packages/browser-tools-provider/src/consequential-action.ts:11-14`
 - `packages/browser-tools-provider/src/consequential-action.ts:86-114`
 - `packages/browser-tools-provider/src/index.ts:10072-10112`
-- `packages/cli/src/agent-platform-tools.ts:261-261`
+- `packages/cli/src/agent-platform-tools.ts:263-263`
 - `packages/agent-harness/src/agents/browser.ts:374-394`
 
 </details>
@@ -270,7 +270,7 @@ Source:
 
 - `packages/cli/src/society-run-command.ts:1-24`
 - `packages/cli/src/society-run-command.ts:46-55`
-- `packages/cli/src/society-run-command.ts:242-377`
+- `packages/cli/src/society-run-command.ts:242-380`
 
 </details>
 
@@ -284,7 +284,7 @@ Source:
 
 - `packages/cli/src/serve-token-command.ts:13-45`
 - `packages/cli/src/serve-token-command.ts:110-144`
-- `packages/cli/src/cli-main.ts:1507`
+- `packages/cli/src/cli-main.ts:1510`
 
 </details>
 
@@ -296,7 +296,7 @@ In the full-screen terminal chat, a local PNG, JPEG, GIF or WebP image you attac
 
 Source:
 
-- `packages/cli/src/agent-platform-tools.ts:331-370`
+- `packages/cli/src/agent-platform-tools.ts:334-375`
 - `packages/cli/src/chat/browser-upload-attachments.ts:206-233`
 - `packages/cli/src/chat/browser-upload-attachments.ts:84-100`
 - `packages/cli/src/chat/browser-upload-attachments.ts:173-199`
@@ -339,7 +339,7 @@ In local and Docker sandboxes, `commandAllowlist` is checked against every progr
 
 Source:
 
-- `packages/core/src/sandbox.ts:7170-7244`
+- `packages/core/src/sandbox.ts:7183-7257`
 
 </details>
 

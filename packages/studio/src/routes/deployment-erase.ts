@@ -11,6 +11,7 @@ import { allowBridgeStarts, bridgeDataRoot, bridgeProcessDataDir, eraseBridgePos
 import { StudioProtocolError, type StudioDeploymentErased, type StudioEraseIncompleteStore } from "@omega/studio-protocol";
 import { bridgeChildEnvironment } from "../boundary/bridge-child-environment.js";
 import { decodePathSegment } from "../http/body.js";
+import { namesOf } from "../names/names.js";
 import { studioReceiptActor } from "../receipts/receipt-actor.js";
 import type { StudioRoute, StudioRouteContext } from "./route.js";
 import { removeThread } from "./threads.js";
@@ -47,6 +48,7 @@ export async function eraseDeploymentData(context: StudioRouteContext): Promise<
       try { await removeThread(state, thread.id, false, undefined, undefined, undefined, false, bridgePostgres === "erased"); threadsDeleted += 1; } catch { threadsKept += 1; }
     }
     if (threadsKept > 0) throw incomplete("threads");
+    await namesOf(state.devStore).clear(); // The names its runs proved go too; the store stays checked.
     return { deploymentId: requested, threadsDeleted, threadsKept, bridgePostgres };
   } finally {
     allowBridgeStarts();

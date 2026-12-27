@@ -229,7 +229,7 @@ describe("omega hub run from a globally installed CLI in an isolated empty direc
       const mockFetch = (async (input: string | URL | Request) => {
         const url =
           typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-        if (url !== "https://codeload.github.com/future-agi/omega/tar.gz/v1.0.1")
+        if (url !== "https://codeload.github.com/future-agi/omega/tar.gz/refs/tags/v1.0.1")
           return new Response("", { status: 404 });
         return new Response(new Uint8Array(tarball), { status: 200 });
       }) as typeof fetch;

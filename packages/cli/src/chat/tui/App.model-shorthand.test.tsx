@@ -41,7 +41,7 @@ async function submitSlashLine(stdin: { write: (s: string) => void }, lastFrame:
   await vi.waitFor(() => expect(lastFrame() ?? "").toContain(line));
   await settleInkInput();
   await new Promise((resolve) => setTimeout(resolve, 60));
-  if (/(?:\u00b7 esc(?: dismiss)?|Esc back)\s*$/mu.test(lastFrame() ?? "")) {
+  if (/(?:\u00b7 esc(?: dismiss)?\s*$|Esc back)/mu.test(lastFrame() ?? "")) {
     stdin.write(String.fromCharCode(27));
   }
   await vi.waitFor(() => {
@@ -83,7 +83,7 @@ describe("full-screen /model <shorthand> switches like line mode", () => {
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await submitSlashLine(stdin, lastFrame, "/model fable");
     await vi.waitFor(() => expect(controller.switchModel).toHaveBeenCalledWith("anthropic", "claude-fable-5-1", "fable"));
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("\u2713 model \u2192 claude-fable-5-1"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("✓ Fable 5.1 answers"));
     expect(controller.switchModel).toHaveBeenCalledTimes(1);
     expect(lastFrame() ?? "").not.toContain("isn't a known model");
     expect(lastFrame() ?? "").not.toContain("Choose a model");
@@ -99,12 +99,12 @@ describe("full-screen /model <shorthand> switches like line mode", () => {
     expect(lastFrame() ?? "").toContain("Fable 5.1");
     // Picker-free switch away to a full id: the HUD drops the suffix.
     await submitSlashLine(stdin, lastFrame, "/model claude-opus-4-8");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("\u2713 model \u2192 claude-opus-4-8"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("✓ Opus 4.8 answers"));
     expect(controller.switchModel).toHaveBeenLastCalledWith("anthropic", "claude-opus-4-8");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Opus 4.8"));
     // `/model fable`: the switch names the id and the HUD the same label as the launch.
     await submitSlashLine(stdin, lastFrame, "/model fable");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("\u2713 model \u2192 claude-fable-5-1"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("✓ Fable 5.1 answers"));
     expect(controller.switchModel).toHaveBeenLastCalledWith("anthropic", "claude-fable-5-1", "fable");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Fable 5.1"));
     expect(lastFrame() ?? "").not.toContain("\u2713 model \u2192 claude-fable-5-1 (from");

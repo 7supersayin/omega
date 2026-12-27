@@ -347,7 +347,16 @@ describe("a run that waits for the answer", () => {
     writeFileSync(file, JSON.stringify(state));
     const refused = await run(mine, { waitMs: 200 });
     expect(refused.approved).toBe(false);
-    const given = await run(mine, { waitMs: 5_000, asked: () => void approve(mine) });
+    // The run queued its own request: the one that came with the file was decided before.
+    const approveIt = (request: string): void =>
+      void permissionsCommand([
+        "approve",
+        request,
+        "--permission-store",
+        storeOf(mine),
+        "--json",
+      ]);
+    const given = await run(mine, { waitMs: 5_000, asked: approveIt });
     expect(given.approved).toBe(true);
     expect(given.arguments).toBeUndefined();
   });

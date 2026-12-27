@@ -27,6 +27,8 @@ export interface StudioWorkerLoadStartup {
   readonly served?: true;
   /** Set by the host for `omega dev` in a person's own terminal, and by nobody else. */
   readonly dev?: true;
+  /** The parent has rules for every tool call: ask it (`hostRule`) before each. */
+  readonly hostRules?: true;
   readonly startup?: StudioWorkerStartup;
 }
 

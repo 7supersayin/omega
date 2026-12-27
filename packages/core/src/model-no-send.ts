@@ -138,7 +138,9 @@ export function trackModelAttemptRequest(init?: RequestInit, input?: string | UR
   attempt.url = url;
   // Mirror the physical wire body/URL to enclosing scopes (e.g. runtime retry around a retrying provider)
   // without leaking single-POST proof counters; once an enclosing scope sees a vetoed body, keep it sticky.
-  const vetoed = carriesProviderSideTools(init?.body) || searchesOnEveryRequest(init?.body, url) || carriesApprovalGrant(init?.body);
+  // Only an enclosing scope asks, and the body is read once for the three questions: it holds the whole conversation.
+  const read = attempt.parent === undefined ? undefined : readBody(init?.body);
+  const vetoed = attempt.parent !== undefined && (carriesProviderSideTools(init?.body, read) || searchesOnEveryRequest(init?.body, url, read) || carriesApprovalGrant(init?.body, read));
   for (let outer = attempt.parent; outer !== undefined; outer = outer.parent) {
     if (outer.body === undefined || vetoed) {
       outer.body = init?.body;
@@ -240,20 +242,24 @@ function passthroughNamesProviderWork(value: unknown, depth = 0): boolean {
   return Object.entries(value).some(([key, entry]) => PROVIDER_SIDE_KEY.test(key) || passthroughNamesProviderWork(entry, depth + 1));
 }
 
+/** What a request body says, when it is JSON text; undefined when it is not. */
+function readBody(body: unknown): { readonly value: unknown } | undefined {
+  if (typeof body !== "string") return undefined;
+  try { return { value: JSON.parse(body) as unknown }; } catch { return undefined; }
+}
+
 /** A request to a model or host that searches the web on every call (`:online`, `sonar`, a search-preview model, Perplexity's API). */
-function searchesOnEveryRequest(body: unknown, url: string | undefined): boolean {
+function searchesOnEveryRequest(body: unknown, url: string | undefined, read = readBody(body)): boolean {
   if (url !== undefined && isAlwaysSearchingHost(url)) return true;
-  if (typeof body !== "string") return false;
-  let model: unknown;
-  try { model = (JSON.parse(body) as { model?: unknown } | null)?.model; } catch { return false; }
+  if (read === undefined) return false;
+  const model = (read.value as { model?: unknown } | null)?.model;
   return typeof model === "string" && isAlwaysSearchingModel(model);
 }
 
 /** A request body whose provider-executed tools cannot be ruled out: not JSON text, or JSON with any such tool. */
-function carriesProviderSideTools(body: unknown): boolean {
-  if (typeof body !== "string") return true;
-  let parsed: unknown;
-  try { parsed = JSON.parse(body); } catch { return true; }
+function carriesProviderSideTools(body: unknown, read = readBody(body)): boolean {
+  if (read === undefined) return true;
+  const parsed = read.value;
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return true;
   const fields = parsed as Record<string, unknown>;
   if (PROVIDER_SIDE_BODY_FIELDS.some((key) => fields[key] !== undefined && fields[key] !== null && !(Array.isArray(fields[key]) && (fields[key] as unknown[]).length === 0))) return true;
@@ -337,10 +343,9 @@ export function trackModelFetch(fetchImpl: typeof fetch): typeof fetch {
  * True when a JSON request body grants a remote MCP approval (an OpenAI Responses `mcp_approval_response` input item):
  * sending it again could run the approved tool again. A body that is not JSON text cannot be ruled out.
  */
-function carriesApprovalGrant(body: unknown): boolean {
-  if (typeof body !== "string") return true;
-  let parsed: unknown;
-  try { parsed = JSON.parse(body); } catch { return true; }
+function carriesApprovalGrant(body: unknown, read = readBody(body)): boolean {
+  if (read === undefined) return true;
+  const parsed = read.value;
   const input = parsed !== null && typeof parsed === "object" ? (parsed as { input?: unknown }).input : undefined;
   return Array.isArray(input) && input.some((item) => item !== null && typeof item === "object" && (item as { type?: unknown }).type === "mcp_approval_response");
 }

@@ -1,11 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { randomBytes, randomInt, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { redactFindings, scanSecretsAndPii } from "@omega/memory";
 import { describe, expect, it } from "vitest";
-import { KEY_STARTS, WRITTEN_SIGN } from "./secret-key-starts.js";
+import { KEY_BEHIND_A_WORD, KEY_STARTS, WRITTEN_SIGN } from "./secret-key-starts.js";
 import {
   redactSecretsInText,
   redactSecretValuesInText,
@@ -20,10 +20,26 @@ const digit = "0123456789";
 const letters = small + capital + digit;
 const web = `${letters}-_`;
 const hex = `${digit}abcdef`;
+/** Bytes as if by chance, and the same ones in every run: a test that is red once is red again. */
+let drawn = 0;
+const randomBytes = (outputLength: number): Buffer => {
+  drawn += 1;
+  return createHash("shake256", { outputLength }).update(`made for this test ${drawn}`).digest();
+};
+let pool: Buffer = Buffer.alloc(0);
+const randomInt = (most: number): number => {
+  if (pool.length < 4) pool = randomBytes(65_536);
+  const value = pool.readUInt32LE() % most;
+  pool = pool.subarray(4);
+  return value;
+};
 const some = (from: string, length: number): string =>
   Array.from({ length }, () => from[randomInt(from.length)]).join("");
 
-/** How each provider writes its keys. The keys are made here, at random, so none stands in this file. */
+const randomUUID = (): string =>
+  `${some(hex, 8)}-${some(hex, 4)}-4${some(hex, 3)}-a${some(hex, 3)}-${some(hex, 12)}`;
+
+/** How each provider writes its keys. The keys are made here, so none stands in this file. */
 const MADE_UP: Readonly<Record<string, () => string>> = {
   "LangSmith, a person's": () => `lsv2_pt_${some(hex, 32)}_${some(hex, 10)}`,
   "LangSmith, a service's": () => `lsv2_sk_${some(hex, 32)}_${some(hex, 10)}`,
@@ -111,7 +127,10 @@ const MADE_UP: Readonly<Record<string, () => string>> = {
   "Bedrock, made by the console": () => `ABSKQmVkcm9ja0FQSUtleS${some(`${letters}+/`, 108)}=`,
   "Bedrock, for some hours": () => `bedrock-api-key-${some(`${letters}+/`, 900)}=`,
   "GitHub, an app's since 2026": () =>
-    `ghs_${some("123456789", 1)}${some(digit, 4)}_${[{ alg: "ES256", typ: "JWT" }, { iss: some(letters, 60) }]
+    `ghs_${some("123456789", 1)}${some(digit, 4)}_${[
+      { alg: "ES256", typ: "JWT" },
+      { iss: some(letters, 60) },
+    ]
       .map((part) => Buffer.from(JSON.stringify(part)).toString("base64url"))
       .concat(some(web, 86))
       .join(".")}`,
@@ -215,6 +234,247 @@ it.each(Object.entries(NAMED))(
   },
 );
 
+/** The forms that a table asks about only where a word begins: in one of them any id could stand behind a word. */
+const ONLY_WHERE_A_WORD_BEGINS = [
+  ...["LangSmith, an older one", "Mem0", "Firecrawl", "ElevenLabs", "1Password", "Resend"],
+  ...[
+    "Google, what renews it",
+    "Google, Gemini's newer one, with other letters",
+    "Notion, an older one",
+  ],
+  ...["Airtable", "Databricks", "Bedrock", "E2B", "Daytona"],
+];
+const BEHIND_A_WORD = Object.entries({
+  ...MADE_UP,
+  // No key that is made has less.
+  ...{
+    "GitHub, a person's": NAMED["github-token"],
+    "GitHub, for some places": () => `github_pat_${some(letters, 22)}_${some(letters, 59)}`,
+  },
+  ...{
+    Stripe: NAMED["stripe-key"],
+    AWS: NAMED["aws-access-key-id"],
+    "Hugging Face": NAMED["huggingface-token"],
+  },
+  ...{
+    Slack: NAMED["slack-token"],
+    Groq: NAMED["groq-key"],
+    xAI: NAMED["xai-key"],
+    "a web token": NAMED["json-web-token"],
+  },
+  ...{ DeepSeek: () => `sk-${some(hex, 32)}`, Moonshot: () => `sk-${some(letters, 48)}` },
+}).filter(([name]) => !ONLY_WHERE_A_WORD_BEGINS.includes(name));
+
+describe("a key straight behind a word", () => {
+  const WORDS = [
+    "here is the code",
+    "I put it inside",
+    "look at the shop",
+    "my new key is",
+    "the token",
+    "MY_KEY",
+    "a_",
+    "add it to the task",
+    "page 2",
+  ];
+
+  // A short one without a digit, or without a capital, reads as a name does: at most 3 in 100 are such.
+  it.each(BEHIND_A_WORD)("%s is hidden, and the word before it stays", (name, make) => {
+    const readers = [
+      redactSecretValuesInText,
+      redactSecretsInText,
+      (text: string) => redactFindings(text, scanSecretsAndPii(text)),
+    ];
+    const left = readers.map(() => 0);
+    for (let round = 0; round < 90; round += 1) {
+      const key = make();
+      // The number of a bot is one with the digit before it.
+      const word = name === "Telegram" ? "the token" : WORDS[round % WORDS.length]!;
+      const text = `${word}${key} please`;
+      for (const [at, read] of readers.entries()) {
+        const hidden = read(text);
+        if (shown(key, hidden)) left[at]! += 1;
+        else expect(hidden.startsWith(word), hidden).toBe(true);
+        expect(hidden.endsWith(" please"), hidden).toBe(true);
+      }
+    }
+    for (const count of left) expect(count).toBeLessThan(13);
+  });
+
+  it("is found in a stored text as well, where a line break or a sign is written with letters", () => {
+    for (let round = 0; round < 50; round += 1) {
+      const key = MADE_UP["Anthropic"]!();
+      const stored = JSON.stringify({
+        text: `look at the shop${key}\nthank you`,
+        next: `the key is${key}`,
+      });
+      const hidden = redactSecretValuesInText(stored);
+      if (!shown(key, hidden))
+        expect(JSON.parse(hidden)).toEqual({
+          text: expect.stringMatching(/^look at the shop\[[^\]]+\]\nthank you$/u),
+          next: expect.stringMatching(/^the key is\[[^\]]+\]$/u),
+        });
+    }
+  });
+
+  const title = (): string =>
+    ["Farm", "Q3", "Review", "Plan", "API", "Rollout", "2024", "v2", "EU", "Notes", "Results", "H1"]
+      .sort(() => randomInt(3) - 1)
+      .join("-");
+  /** With a sign in it, and no beginning of a key by chance. */
+  const id = (): string => `${some(letters, 19)}7-${some(letters, 11)}3_${some(letters, 20)}`;
+  const ORDINARY: readonly (() => string)[] = [
+    ...[
+      "task",
+      "Task",
+      "subtask",
+      "ask",
+      "mask",
+      "flask",
+      "disk",
+      "Disk",
+      "risk",
+      "desk",
+      "helpdesk",
+      "kiosk",
+    ].flatMap((word) => [
+      () => `${word}-${some(hex, 32)}`,
+      () => `${word}-${some(hex, 40)}`,
+      () => `${word}-${some(letters, 36)}`,
+      () => `${word}-ant-${title()}`,
+      () => `${word}-proj-${title()}-${randomUUID()}`,
+      () => `${word}-admin-${id()}`,
+    ]),
+    ...["task_live_", "risk_live_", "disk_live_"].map(
+      (name) => () => `${name}${some(letters, 24)}`,
+    ),
+    () => `psk-${some(hex, 32)}, msk-${some(hex, 32)} and minsk-${some(hex, 32)}.jpg`,
+    () => `configd_${id()} info1_${id()} usb_secret_${id()}`,
+    () => `FAQ.${id()} FAQ.About-our-Plans-in-2024-and-how-to-change-Them-Later-On`,
+    () => `chf_ConvertAmountToOtherCurrencyWithRate2024 vhf_AntennaGainForEveryChannel2024XYZ`,
+    () => `pnpm_${some(small + digit, 36)} usersk-container-1${some(letters, 6)}-MuiTask-Root`,
+    () => `props_eyJ${some(letters, 140)}`,
+    () => `SLOVAKIA2024EUROPEANCUP1 EURASIAPACIFICREGIONSALE2 AUSTRALASIA2024SUMMERTOURX`,
+    () => `see https://example.test/blog/how-to-ask-ant-colony-${title()}-${some(hex, 32)}`,
+    () => `s3://bucket/desk-proj-${title()}-${randomUUID()}/part-1.parquet`,
+    () => `checkout-kiosk-${some(hex, 10)}-${some(small + digit, 5)}`,
+    () => `${some(capital + "234567", 32)} ${randomBytes(48).toString("base64")}`,
+  ];
+  it("leaves a word that ends as a key begins, with an id or a title behind it", () => {
+    for (const make of ORDINARY)
+      for (let round = 0; round < 40; round += 1) {
+        const text = make();
+        expect(redactSecretValuesInText(text)).toBe(text);
+        expect(redactSecretsInText(text)).toBe(text);
+        const found = scanSecretsAndPii(text).filter(({ detector }) =>
+          detector.startsWith("secret"),
+        );
+        expect(redactFindings(text, found)).toBe(text);
+      }
+  });
+
+  it("leaves the address of a page that is a title and an id", () => {
+    const TITLES = [
+      ...[
+        "HelpDesk",
+        "helpDesk",
+        "Helpdesk",
+        "ServiceDesk",
+        "Servicedesk",
+        "FrontDesk",
+        "Frontdesk",
+        "NewsDesk",
+        "Newsdesk",
+        "Sportsdesk",
+      ],
+      ...[
+        "TradingDesk",
+        "StandingDesk",
+        "Bookingdesk",
+        "Webdesk",
+        "hotDesk",
+        "Hotdesk",
+        "Zendesk",
+        "ZenDesk",
+        "Freshdesk",
+        "FreshDesk",
+      ],
+      ...[
+        "Autodesk",
+        "AutoDesk",
+        "CoinDesk",
+        "Coindesk",
+        "Opendesk",
+        "My_Desk",
+        "Desk",
+        "Import-from-Zendesk",
+        "JustAsk",
+        "justAsk",
+      ],
+      ...[
+        "CanIAsk",
+        "Dansk",
+        "Norsk",
+        "Svensk",
+        "Engelsk",
+        "Fransk",
+        "Tysk",
+        "Polsk",
+        "Slovensk",
+        "Finsk",
+        "Russk",
+        "Kursk",
+        "Minsk",
+        "Gdansk",
+      ],
+      ...[
+        "Omsk",
+        "Tomsk",
+        "Murmansk",
+        "Smolensk",
+        "Irkutsk",
+        "Donetsk",
+        "Novosibirsk",
+        "Mollusk",
+        "Fisk",
+        "Kiosk",
+        "Asterisk",
+        "Flask",
+        "Task",
+      ],
+    ];
+    for (const title of TITLES)
+      for (let round = 0; round < 20; round += 1) {
+        const id = some(hex, 32);
+        for (const text of [
+          `https://docs.example.com/shop/${title}-${id}?pvs=4`,
+          `Plan-for-${title}-${id}`,
+          `${title}-${id}.md`,
+        ]) {
+          expect(redactSecretValuesInText(text)).toBe(text);
+          expect(redactSecretsInText(text)).toBe(text);
+        }
+      }
+  });
+
+  it("is in few of the ids that are made at random", () => {
+    const behind = new RegExp(KEY_BEHIND_A_WORD, "g");
+    const ids = Array.from({ length: 50_000 }, () => randomBytes(45).toString("base64url"));
+    // One in 50,000; an id can hold any beginning by chance.
+    expect(ids.filter((one) => one.match(behind) !== null).length).toBeLessThan(10);
+  });
+
+  it("is no place in something encoded", () => {
+    const behind = new RegExp(KEY_BEHIND_A_WORD, "g");
+    for (const encoded of [
+      randomBytes(3_000_000).toString("base64"),
+      randomBytes(3_000_000).toString("base64url"),
+      randomBytes(1_000_000).toString("hex"),
+    ])
+      expect(encoded.match(behind)).toBeNull();
+  });
+});
+
 describe("ordinary text stays as it is", () => {
   const same = (text: string): void => {
     expect(redactSecretValuesInText(text)).toBe(text);
@@ -317,7 +577,18 @@ const OTHER_LISTS = [
 
 it("no other file has a list of how keys begin", () => {
   const root = fileURLToPath(new URL("../../../", import.meta.url));
-  const PIECES = [/\bsk-/u, /gh[a-z[]/u, /\bhf_/u, /AKIA/u, /AIza/u, /gsk_/u, /xai-/u, /glpat-/u, /xox/u, /nvapi-/u];
+  const PIECES = [
+    /\bsk-/u,
+    /gh[a-z[]/u,
+    /\bhf_/u,
+    /AKIA/u,
+    /AIza/u,
+    /gsk_/u,
+    /xai-/u,
+    /glpat-/u,
+    /xox/u,
+    /nvapi-/u,
+  ];
   // Beside the source folders other tests make and remove folders while this one reads.
   const sources = ["packages", "integrations"]
     .flatMap((folder) =>
@@ -348,11 +619,12 @@ it("the Python bridge has the same rows", () => {
   const sdk = fileURLToPath(new URL("../../../sdks/python", import.meta.url));
   const code = `import json, sys
 sys.path.insert(0, sys.argv[1])
-from omega_bridge._secret_text import _KEY_STARTS, _WRITTEN_SIGN
-print(json.dumps([_KEY_STARTS, _WRITTEN_SIGN.pattern]))`;
+from omega_bridge._secret_text import _BEHIND_A_WORD, _KEY_STARTS, _WRITTEN_SIGN
+print(json.dumps([_KEY_STARTS, _WRITTEN_SIGN.pattern, _BEHIND_A_WORD.pattern]))`;
   const read = spawnSync("python3", ["-I", "-B", "-c", code, sdk], { encoding: "utf8" });
   expect(read.status, read.stderr).toBe(0);
-  const [rows, sign] = JSON.parse(read.stdout) as [unknown, string];
+  const [rows, sign, behindAWord] = JSON.parse(read.stdout) as [unknown, string, string];
+  expect(behindAWord).toBe(KEY_BEHIND_A_WORD);
   expect(rows).toEqual(KEY_STARTS.map(({ start, pattern }) => [start, pattern]));
   expect(sign.replaceAll("\\-", "-")).toBe(WRITTEN_SIGN.source.replaceAll("\\/", "/"));
 });
@@ -369,4 +641,12 @@ it("a long text takes no longer than its length, whatever is in it", () => {
   const began = performance.now();
   for (const text of texts) redactSecretValuesInText(text);
   expect(performance.now() - began).toBeLessThan(5_000);
+});
+
+it("neither does one with the beginning of a key straight behind each word", () => {
+  const long = (piece: string): string => piece.repeat(Math.ceil(100_000 / piece.length));
+  const texts = KEY_STARTS.flatMap(({ start }) => [long(`a${start}`), long(`a${start}aA0AA1a `)]);
+  const began = performance.now();
+  for (const text of texts) redactSecretValuesInText(text);
+  expect(performance.now() - began).toBeLessThan(8_000);
 });

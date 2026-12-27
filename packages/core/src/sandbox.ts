@@ -97,7 +97,7 @@ import {
 import { availableParallelism, tmpdir } from "node:os";
 import type { Duplex } from "node:stream";
 import path from "node:path";
-import { isPathInsideRoot } from "./path-containment.js"; import { askDisk, lookupSpelling, openedSpelling, openWorkspaceAt, wayOut } from "./disk-paths.js"; import { withPlainProgramNames } from "./program-names.js";
+import { isPathInsideRoot } from "./path-containment.js"; import { askDisk, lookupSpelling, openedSpelling, openWorkspaceAt, wayOut } from "./disk-paths.js"; import { commandTooLongToStart, TOO_LONG_WITH_ENVIRONMENT } from "./command-length.js"; import { withPlainProgramNames } from "./program-names.js";
 import {
   createOmegaWorkerCommandApproval, formatOmegaShellArgv,
   type OmegaWorkerCommandApproval, type OmegaWorkerCommandApproverContext,
@@ -459,7 +459,7 @@ function withIgnoredPathsReadOnly(
   antiLeak: SandboxAntiLeakPolicy | undefined,
   earlier: readonly string[] = []
 ): { readonly antiLeak: SandboxAntiLeakPolicy | undefined; readonly ignored: readonly string[]; readonly failure?: string } {
-  if (antiLeak === undefined || ownFieldOf(antiLeak, "protectIgnoredPaths") !== true) return { antiLeak, ignored: [] };
+  antiLeak = withFilesOfHost(root, antiLeak); if (antiLeak === undefined || ownFieldOf(antiLeak, "protectIgnoredPaths") !== true) return { antiLeak, ignored: [] };
   const { paths, failure } = gitIgnoredPaths(root);
   const ignored = [...new Set([...earlier, ...paths])];
   return {
@@ -842,11 +842,9 @@ export class LocalSandbox implements Sandbox {
    * do not honour the same boundary, and this report is the only place that says so.
    */
   describeConfinement(): SandboxConfinementReport {
-    const directory = this.tempDirectory.describe().path;
+    const shell = this.shellPlanNow();
+    if (arguments[0] === ONLY_WHAT_HOLDS) return { shell: this.whatHolds(shell) } as SandboxConfinementReport;
     const mount = this.linuxMount();
-    const shell = directory === this.currentTempDirectory
-      ? this.shellConfinementByTempDirectory.get(directory ?? "") ?? this.latestShellPlan ?? this.shellConfinement
-      : this.latestShellPlan ?? this.shellConfinement;
     return describeSandboxConfinement({
       sandboxMode: "local",
       root: this.root,
@@ -856,6 +854,21 @@ export class LocalSandbox implements Sandbox {
       network: describeSandboxNetwork(this.network, this.egressProxy?.url()),
       ...(mount === undefined ? {} : { mountNamespace: mount.report, unixSockets: shell.active && blocksUnixSockets(this.policy, this.network, mount.tools !== undefined) ? "blocked" as const : "open" as const })
     });
+  }
+
+  /** The part of the report's `shell` that needs no look at the disk (`ONLY_WHAT_HOLDS`). */
+  private whatHolds(shell: SandboxShellConfinement): Pick<SandboxConfinementReport["shell"], "writeConfinement" | "writableRoots"> & { readonly mountNamespace?: { readonly enforced: boolean } } {
+    const hasOwnView = process.platform === "linux" && linuxMountGate(ownField(this.policy, "confineShell"), namesProtectedPaths(this.antiLeak)).active;
+    return {
+      writeConfinement: shell.active ? "enforced" : "unenforced", writableRoots: [...shell.writableRoots],
+      ...(hasOwnView ? { mountNamespace: { enforced: probeLinuxMountConfinement().ok } } : {})
+    };
+  }
+
+  /** The rules for what a command writes that count now: those of the latest command, or the first ones. */
+  private shellPlanNow(): SandboxShellConfinement {
+    const directory = this.tempDirectory.describe().path, latest = this.latestShellPlan ?? this.shellConfinement;
+    return directory === this.currentTempDirectory ? this.shellConfinementByTempDirectory.get(directory ?? "") ?? latest : latest;
   }
 
   /**
@@ -6598,7 +6611,7 @@ function runSpawnedCommandImmediate(options: SpawnOptions): Promise<SandboxComma
       resolve({
         exitCode: 1,
         stdout: "",
-        stderr: error instanceof Error ? error.message : String(error),
+        stderr: error instanceof Error ? spawnFailureText(error, options) : String(error),
         timedOut: false,
         timeoutMs: options.timeoutMs
       });
@@ -6984,7 +6997,7 @@ async function assertDockerCommandLineNotDenied(
   let requiresApproval: string | undefined, askedUnread = false;
   const stdin = ownField(command, "stdin");
   const verdict = await guardShellCommandReading([command.command, ...(command.args ?? [])], ownCopy<ShellLineReadingPolicy>({
-    root, elsewhere: true,
+    root, elsewhere: true, searchText: searchTextPlaces(command),
     cwd: containerRoot === undefined ? cwdOnHost : folderInContainer(cwdOnHost, root, containerRoot), cwdOnHost,
     env: Object.assign(childEnvironment(), command.env, containerHome !== undefined ? { HOME: containerHome } : {}),
     denylist,
@@ -7449,9 +7462,9 @@ function commandPathTokenCandidates(command: SandboxRunCommand, skipCopiedText =
   // Only a `-c` line can hold a here-document, and only these shells end it where the lexer does (csh does not).
   const script = skipCopiedText && BASH_READ_SHELLS.has(path.basename(command.command)) ? scanShellInvocation(argv, 1).command : undefined;
   const values = [...argv.map((value, index) => (index === script ? withoutCopiedHeredocBodies(value) : value)), ...Object.values(command.env ?? {})];
-  const candidates = new Map<string, boolean>(); // whether the path was found only inside a longer word
+  const candidates = new Map<string, boolean>(), readWords = [new Set<string>(), new Set<string>()] as const; // whether the path was found only inside a longer word; the words read so far, in other commands and in git's
   for (const value of values) {
-    for (const part of value.split(/[;&|\n]+/)) { const git = readsGitObjects(part.split(/[\s"'`,()[\]{}]+/)); for (const rawToken of part.split(WORD_BREAK)) {
+    for (const part of value.split(/[;&|\n]+/)) { const git = readsGitObjects(part.split(/[\s"'`,()[\]{}]+/)); const read = readWords[git ? 1 : 0]; for (const rawToken of part.split(WORD_BREAK)) { if (read.has(rawToken)) continue; read.add(rawToken);
       const token = normalizeCommandPathToken(rawToken);
       if (token !== undefined) {
         candidates.set(token, false);
@@ -7579,7 +7592,8 @@ function directoryHasExemptDescendant(dirResolved: string, exemptPaths: readonly
 async function fingerprintAntiLeakProtectedPath(
   resolved: string,
   metadataOnlyPaths: readonly string[] = [],
-  exemptPaths: readonly string[] = [], signal?: AbortSignal, followsLinks = true
+  exemptPaths: readonly string[] = [], signal?: AbortSignal, followsLinks = true,
+  walk: AntiLeakContentWalk = new AntiLeakContentWalk()
 ): Promise<string> {
   try {
     signal?.throwIfAborted(); if (isAntiLeakPathExempt(resolved, exemptPaths)) {
@@ -7589,29 +7603,31 @@ async function fingerprintAntiLeakProtectedPath(
       resolved === entry || resolved.startsWith(`${entry}${path.sep}`)
     );
     if (metadataOnly) {
-      return await fingerprintAntiLeakMetadataTree(resolved, exemptPaths, signal);
+      return await walk.run(0, () => fingerprintAntiLeakMetadataTree(resolved, exemptPaths, signal));
     }
-    const info = await stat(resolved);
+    const info = await walk.run(0, () => stat(resolved));
     const hash = createHash("sha256");
     hash.update(info.isDirectory() ? "dir:" : info.isFile() ? "file:" : "other:");
     hash.update(String(info.mode));
     hash.update(":");
     if (info.isDirectory()) {
-      const entries = (await readdir(resolved, { withFileTypes: true })).sort((left, right) =>
+      const entries = (await walk.run(0, () => readdir(resolved, { withFileTypes: true }))).sort((left, right) =>
         left.name.localeCompare(right.name)
-      );
-      for (const entry of entries) {
+      ).filter((entry) => !isAntiLeakPathExempt(path.join(resolved, entry.name), exemptPaths));
+      const children = await walk.each(entries, async (entry) => {
+        if (!followsLinks && entry.isSymbolicLink()) throw new Error("a link");
         const childResolved = path.join(resolved, entry.name);
-        if (isAntiLeakPathExempt(childResolved, exemptPaths)) {
-          continue;
-        }
-        if (!followsLinks && entry.isSymbolicLink()) throw new Error("a link"); hash.update(entry.name);
+        return (entry.isSymbolicLink() ? stateOfFarLink(childResolved) : undefined)
+          ?? await fingerprintAntiLeakProtectedPath(childResolved, metadataOnlyPaths, exemptPaths, signal, followsLinks, walk);
+      });
+      for (const [index, entry] of entries.entries()) {
+        hash.update(entry.name);
         hash.update(":");
-        hash.update((entry.isSymbolicLink() ? stateOfFarLink(childResolved) : undefined) ?? await fingerprintAntiLeakProtectedPath(childResolved, metadataOnlyPaths, exemptPaths, signal, followsLinks));
+        hash.update(children[index]!);
         hash.update("|");
       }
     } else if (info.isFile()) {
-      hash.update(await readFile(resolved, signal === undefined ? undefined : { signal }));
+      await walk.run(info.size, async () => { hash.update(await readFile(resolved, signal === undefined ? undefined : { signal })); });
     } else {
       hash.update(String(info.size));
     }
@@ -7620,7 +7636,7 @@ async function fingerprintAntiLeakProtectedPath(
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       return "missing";
     }
-    throw error;
+    throw walk.abort(error);
   }
 }
 
@@ -7632,16 +7648,6 @@ function stateOfFarLink(resolved: string): string | undefined {
 
 const ANTI_LEAK_METADATA_FINGERPRINT_CONCURRENCY = 64;
 
-interface AntiLeakMetadataFingerprintCandidate {
-  readonly absolute: string;
-  readonly relative: string;
-}
-
-interface AntiLeakMetadataFingerprintEntry {
-  readonly record: string;
-  readonly children: readonly AntiLeakMetadataFingerprintCandidate[];
-}
-
 /**
  * Fingerprint a metadata-only protected tree without following symlinks or reading file bodies.
  *
@@ -7652,8 +7658,12 @@ interface AntiLeakMetadataFingerprintEntry {
  * fast without creating an unbounded promise fan-out.
  */
 async function fingerprintAntiLeakMetadataTree(root: string, exemptPaths: readonly string[] = [], signal?: AbortSignal, onLink?: OnLink): Promise<string> {
-  const records: string[] = [];
-  await inspectAntiLeakMetadataTree({ absolute: root, relative: "." }, records, exemptPaths, signal, onLink);
+  const records = await metadataTreeRecords({ absolute: root, relative: "." }, {
+    isExempt: (absolute) => isAntiLeakPathExempt(absolute, exemptPaths),
+    hasExemptBelow: (absolute) => directoryHasExemptDescendant(absolute, exemptPaths),
+    signal,
+    onLink
+  });
   // Code-unit order is locale-independent and substantially cheaper than Intl collation for the
   // tens of thousands of paths a mature workspace state tree can hold.
   records.sort(compareCodeUnits);
@@ -7666,100 +7676,8 @@ async function fingerprintAntiLeakMetadataTree(root: string, exemptPaths: readon
   return hash.digest("hex");
 }
 
-async function inspectAntiLeakMetadataTree(
-  root: AntiLeakMetadataFingerprintCandidate,
-  records: string[],
-  exemptPaths: readonly string[] = [], signal?: AbortSignal, onLink?: OnLink
-): Promise<void> {
-  const pending: Array<AntiLeakMetadataFingerprintCandidate | undefined> = [root];
-  let cursor = 0;
-  let active = 0;
-  await new Promise<void>((resolve, reject) => {
-    let settled = false;
-    const pump = (): void => {
-      if (settled) return;
-      while (active < ANTI_LEAK_METADATA_FINGERPRINT_CONCURRENCY && cursor < pending.length) {
-        const index = cursor;
-        cursor += 1;
-        const candidate = pending[index];
-        pending[index] = undefined;
-        if (candidate === undefined || isAntiLeakPathExempt(candidate.absolute, exemptPaths)) continue;
-        active += 1;
-        void inspectAntiLeakMetadataEntry(candidate, exemptPaths, signal, onLink).then((entry) => {
-          if (settled) return;
-          records.push(entry.record);
-          // Do not spread a directory's children into push(): a sufficiently wide directory can
-          // exceed V8's argument-count ceiling before the bounded worker pool sees any of them.
-          for (const child of entry.children) pending.push(child);
-        }).catch((error: unknown) => {
-          if (settled) return;
-          settled = true;
-          reject(error);
-        }).finally(() => {
-          active -= 1;
-          if (settled) return;
-          if (active === 0 && cursor >= pending.length) {
-            settled = true;
-            resolve();
-            return;
-          }
-          pump();
-        });
-      }
-    };
-    pump();
-  });
-}
-
 function compareCodeUnits(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
-}
-
-async function inspectAntiLeakMetadataEntry(
-  candidate: AntiLeakMetadataFingerprintCandidate,
-  exemptPaths: readonly string[] = [], signal?: AbortSignal, onLink?: OnLink
-): Promise<AntiLeakMetadataFingerprintEntry> {
-  try {
-    signal?.throwIfAborted(); const info = await lstat(candidate.absolute);
-    const kind = info.isDirectory()
-      ? "dir"
-      : info.isFile()
-        ? "file"
-        : info.isSymbolicLink()
-          ? "symlink"
-          : "other";
-    let linkTarget = "";
-    let children: readonly AntiLeakMetadataFingerprintCandidate[] = [];
-    if (kind === "dir") {
-      const entries = await readdir(candidate.absolute, { withFileTypes: true });
-      children = entries
-        .map((entry) => ({
-          absolute: path.join(candidate.absolute, entry.name),
-          relative: candidate.relative === "." ? entry.name : `${candidate.relative}/${entry.name}`
-        }))
-        .filter((child) => !isAntiLeakPathExempt(child.absolute, exemptPaths));
-    } else if (kind === "symlink") {
-      linkTarget = await readlink(candidate.absolute); onLink?.(candidate.absolute, linkTarget);
-    }
-    const ignoreDirTimestamps = kind === "dir" && directoryHasExemptDescendant(candidate.absolute, exemptPaths);
-    return {
-      record: [
-        candidate.relative,
-        kind,
-        String(info.mode),
-        ignoreDirTimestamps ? "exempt-dir-size" : String(info.size),
-        ignoreDirTimestamps ? "exempt-dir-mtime" : String(info.mtimeMs),
-        ignoreDirTimestamps ? "exempt-dir-ctime" : String(info.ctimeMs),
-        linkTarget
-      ].join("\0"),
-      children
-    };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return { record: `${candidate.relative}\0missing`, children: [] };
-    }
-    throw error;
-  }
 }
 
 async function canonicalizeFromNearestExistingAncestor(resolved: string, mustExist: boolean): Promise<string> {
@@ -7976,7 +7894,7 @@ void executedVerificationAttemptOptionFieldsComplete;
 // PPOLL-SANDBOX: the request, the policy and the host variables are read as their owners hold them (sandbox-request.ts).
 // Imports are hoisted; they sit here so the change leaves every earlier line where it was.
 import { ownCopy, ownField } from "./own-fields.js";
-import { childEnvironment, hostVariable, ownFieldOf, ownOptionCopy, ownRunCommand, withoutSearchText, type EveryField } from "./sandbox-request.js";
+import { childEnvironment, hostVariable, ownFieldOf, ownOptionCopy, ownRunCommand, searchTextPlaces, withoutSearchText, type EveryField } from "./sandbox-request.js";
 import type { FileHandle } from "node:fs/promises";
 
 // Source-root lease parents. Another process that releases its last lease removes the shared parents once they are
@@ -8385,7 +8303,7 @@ async function assertCommandEndedAndSnapshotsUnchanged(
 
 // Declared last (imports are hoisted) so the line numbers cited above stay where they are.
 import { isThere as isGitThere } from "./own-git.js"; import { GitWorkRunner } from "./sandbox-git-work.js"; import { withHiddenSignInNote } from "./sandbox-hidden-sign-ins.js"; import { quotedPathPieces, readsGitObjects, WORD_BREAK } from "./shell-line-paths.js";
-import type { SandboxProtectedSearchPath, SandboxSearchProtection } from "./types.js";
+import type { SandboxProtectedSearchPath, SandboxSearchProtection } from "./types.js"; import { keptByHost } from "./call-cannot-run.js";
 import { createForbiddenNameTest, forbiddenNamesInCommands } from "./forbidden-names.js";
 
 /**
@@ -8393,8 +8311,8 @@ import { createForbiddenNameTest, forbiddenNamesInCommands } from "./forbidden-n
  * prints. Both come from {@link antiLeakPathMatcher} and {@link antiLeakResolvedPathCandidates}, which decide `readFile`.
  */
 async function searchProtectionOf(root: string, searchRoot: string, forbiddenPaths: readonly string[] | undefined, names: readonly string[]): Promise<SandboxSearchProtection | undefined> {
-  const entries = (forbiddenPaths ?? []).filter((entry) => entry);
-  if (entries.length === 0 && names.length === 0) return undefined;
+  const entries = (forbiddenPaths ?? []).filter((entry) => entry), kept = keptByHost(root);
+  if (entries.length === 0 && names.length === 0 && kept === undefined) return undefined;
   const matches = antiLeakPathMatcher(root, entries, names, new PathReads(false)); // files may change while the caller keeps this
   const searchRoots = await antiLeakResolvedPathCandidates(root, searchRoot);
   const excluded = new Map<string, SandboxProtectedSearchPath>();
@@ -8420,7 +8338,19 @@ async function searchProtectionOf(root: string, searchRoot: string, forbiddenPat
       if (forbidden(name) && !excluded.has(name)) excluded.set(name, { name: fromRoot, fromSearch: name, fromRoot });
     }
   }
-  return { excluded: [...excluded.values()], ...(names.length > 0 ? { excludedNames: names } : {}), protectedPathOf: (found) => matches(path.resolve(root, found)) };
+  return { excluded: [...excluded.values()], ...(names.length > 0 ? { excludedNames: names } : {}), protectedPathOf: async (found) => await matches(path.resolve(root, found)) ?? (kept?.keeps(path.resolve(root, found)) === true ? relativeToRoot(root, path.resolve(root, found)) : undefined) };
+}
+
+/** The policy with what the host program keeps from every sandbox (call-cannot-run.ts). A command may change such a file by the way, as a checkout does: only what it names counts. */
+function withFilesOfHost(root: string, antiLeak: SandboxAntiLeakPolicy | undefined): SandboxAntiLeakPolicy | undefined {
+  const kept = keptByHost(root);
+  if (kept === undefined || kept.paths.length + kept.names.length === 0) return antiLeak;
+  return {
+    ...antiLeak,
+    forbiddenPaths: [...(ownFieldOf(antiLeak, "forbiddenPaths") ?? []), ...kept.paths],
+    forbiddenNames: [...(ownFieldOf(antiLeak, "forbiddenNames") ?? []), ...kept.names],
+    commandMutationExemptPaths: [...(ownFieldOf(antiLeak, "commandMutationExemptPaths") ?? []), ...kept.paths]
+  };
 }
 
 /** A search inside a path that may only be read: the engine is not given the path as an argument, which the command check would refuse. */
@@ -8698,8 +8628,9 @@ function refuseReplacedReadableDirectories(checked: Readonly<Record<string, stri
   }
 }
 
-/** A missing bash (Alpine has none) is named, with the next step, after Node's own text. ENOENT also means a missing cwd, which is left as it is. */
-function spawnFailureText(error: Error, options: { readonly command: string; readonly cwd: string }): string {
+/** A missing bash (Alpine has none) and a command that is too long are named, with the next step, after Node's own text. ENOENT also means a missing cwd, which is left as it is. */
+function spawnFailureText(error: Error, options: { readonly command: string; readonly args: readonly string[]; readonly cwd: string }): string {
+  if ((error as NodeJS.ErrnoException).code === (process.platform === "win32" ? "ENAMETOOLONG" : "E2BIG")) return `${error.message}: ${commandTooLongToStart([options.command, ...options.args]) ?? TOO_LONG_WITH_ENVIRONMENT}`;
   const missing = (error as NodeJS.ErrnoException).code === "ENOENT" && options.command === "bash" && process.platform !== "win32" && existsSync(options.cwd);
   return missing ? `${error.message}: bash is not installed, and shell commands need it. Install it with the package manager of this system (Alpine: apk add bash), then try again.` : error.message;
 }
@@ -9258,7 +9189,7 @@ function withReadableFolders(rules: CommandPathRules, forbidden: readonly string
   };
   return { ...rules, mayRead: async (resolved) => (await rules.mayRead?.(resolved)) === true || (await mayStart(resolved)), mayStart };
 }
-import { findChangedIn } from "./changed-files.js";
+import { findChangedIn, metadataTreeRecords } from "./changed-files.js";
 
 /** Whether a command here cannot read the ssh keys and saved sign-ins of the person who started it. */
 function hidesSignIns(policy: LocalSandboxPolicy, antiLeak: SandboxAntiLeakPolicy | undefined, shell: SandboxShellConfinement): boolean {
@@ -9348,3 +9279,138 @@ function openedFilesOf(command: SandboxRunCommand): readonly OpenedFile[] {
 }
 const replacedFileRefusal = (files: readonly string[]): string =>
   `Sandbox command is refused: ${files.join(", ")} is not the file any more that the command was to write; nothing ran.`;
+
+// Declared last so the lines above keep their numbers (docs cite them).
+
+/** File-system calls one content fingerprint keeps in flight, the bound of the metadata walk. */
+const ANTI_LEAK_CONTENT_FINGERPRINT_CONCURRENCY = 64;
+/**
+ * Entries of one directory, other than folders and links, fingerprinted at once. Folders and links go one at a time
+ * and in order, as in the serial walk: walked together, a folder with hundreds of links back to itself opened a
+ * folder per link at every level and ran out of memory before ELOOP.
+ */
+const ANTI_LEAK_CONTENT_FINGERPRINT_CHILDREN = 16;
+/**
+ * File bodies, counted by their size when stat saw them, read and held at once. A larger file is read only when no
+ * other body is in flight, so the bodies held at once never pass this or the largest file, whichever is more (the
+ * walk that read one file at a time held the largest file).
+ */
+const ANTI_LEAK_CONTENT_FINGERPRINT_BYTES_IN_FLIGHT = 16 * 1024 * 1024;
+
+interface AntiLeakContentWalkCall {
+  readonly bytes: number;
+  readonly start: () => void;
+  readonly stop: (error: unknown) => void;
+}
+
+/**
+ * The file-system calls of one {@link fingerprintAntiLeakProtectedPath}. A protected `.git` is fingerprinted from
+ * every file body outside `.git/objects`, before and after each command; awaited one at a time, the stat, readdir
+ * and readFile round trips of a clone with many refs, logs and worktrees took most of a command's time. Here the
+ * files of each directory are fingerprinted up to {@link ANTI_LEAK_CONTENT_FINGERPRINT_CHILDREN} at a time, beside
+ * its folders and links, which are walked one at a time and in order as before. The calls run up to
+ * {@link ANTI_LEAK_CONTENT_FINGERPRINT_CONCURRENCY} at once, the newest first, so the folder walked deepest goes
+ * first. The caller still folds every child in its sorted place, so the digest is byte for byte the serial walk's, and
+ * a folder with links back to itself fails at the ELOOP the serial walk met, after the same calls.
+ *
+ * After the first error nothing new starts and waiting calls are stopped with it; {@link each} waits for every child
+ * it started, so the walk rejects once, with that error, when nothing of it is running.
+ */
+class AntiLeakContentWalk {
+  private failure: { readonly error: unknown } | undefined;
+  private active = 0;
+  private bytes = 0;
+  private readonly waiting: AntiLeakContentWalkCall[] = [];
+
+  /** Runs `call` within the walk's limits; `bytes` is the file body it reads and holds until it settles (0 for none). */
+  run<T>(bytes: number, call: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      if (this.failure !== undefined) {
+        reject(this.failure.error);
+        return;
+      }
+      const start = (): void => {
+        this.active += 1;
+        this.bytes += bytes;
+        const settle = (): void => {
+          this.active -= 1;
+          this.bytes -= bytes;
+          this.pump();
+        };
+        let pending: Promise<T>;
+        try {
+          pending = call();
+        } catch (error) {
+          pending = Promise.reject(error);
+        }
+        void pending.then((value) => { settle(); resolve(value); }, (error: unknown) => {
+          // ENOENT folds as "missing" where the path is fingerprinted; any other error fails the walk before more starts.
+          if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") this.abort(error);
+          settle();
+          reject(error);
+        });
+      };
+      this.waiting.push({ bytes, start, stop: reject });
+      this.pump();
+    });
+  }
+
+  /**
+   * Fingerprints a directory's entries and returns their fingerprints in entry order: folders and links one at a time
+   * and in order, the other entries up to {@link ANTI_LEAK_CONTENT_FINGERPRINT_CHILDREN} at a time beside them. No
+   * entry starts after the first error, and every started one has settled when this returns or throws that error.
+   */
+  async each<E extends { isDirectory(): boolean; isSymbolicLink(): boolean }>(
+    entries: readonly E[],
+    fingerprint: (entry: E) => Promise<string>
+  ): Promise<string[]> {
+    const fingerprints = new Array<string>(entries.length);
+    const folders = { indexes: [] as number[], next: 0 };
+    const others = { indexes: [] as number[], next: 0 };
+    for (const [index, entry] of entries.entries()) {
+      (entry.isDirectory() || entry.isSymbolicLink() ? folders : others).indexes.push(index);
+    }
+    const lane = async (queue: { readonly indexes: readonly number[]; next: number }): Promise<void> => {
+      while (queue.next < queue.indexes.length && this.failure === undefined) {
+        const index = queue.indexes[queue.next]!;
+        queue.next += 1;
+        try {
+          fingerprints[index] = await fingerprint(entries[index]!);
+        } catch (error) {
+          this.abort(error);
+        }
+      }
+    };
+    // Folders and links one at a time and in order, as the serial walk went; the other entries several at once beside them.
+    const width = Math.min(ANTI_LEAK_CONTENT_FINGERPRINT_CHILDREN, others.indexes.length);
+    await Promise.all([lane(folders), ...Array.from({ length: width }, () => lane(others))]);
+    if (this.failure !== undefined) throw this.failure.error;
+    return fingerprints;
+  }
+
+  /** Records the first error and stops every waiting call with it; returns that first error, for the caller to throw. */
+  abort(error: unknown): unknown {
+    if (this.failure === undefined) {
+      this.failure = { error };
+      for (const call of this.waiting.splice(0)) call.stop(error);
+    }
+    return this.failure.error;
+  }
+
+  private pump(): void {
+    while (this.failure === undefined && this.active < ANTI_LEAK_CONTENT_FINGERPRINT_CONCURRENCY && this.waiting.length > 0) {
+      const next = this.waiting[this.waiting.length - 1]!;
+      if (next.bytes > 0 && this.bytes > 0 && this.bytes + next.bytes > ANTI_LEAK_CONTENT_FINGERPRINT_BYTES_IN_FLIGHT) return;
+      this.waiting.pop();
+      next.start();
+    }
+  }
+}
+
+/**
+ * What the chat has to know before it asks about a command: whether the system holds what commands write, in which folders, and
+ * whether they get their own view of the disk on Linux. Asked with this word, `describeConfinement()` says that and no more, and
+ * looks up none of the protected paths, credential stores and sockets that the whole report lists. What a command runs under is
+ * looked up when it starts, never here. A sandbox that describes itself in a way of its own does not know the word and says all.
+ */
+const ONLY_WHAT_HOLDS: unique symbol = Symbol.for("omega.sandbox.only-what-holds");

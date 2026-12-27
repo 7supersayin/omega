@@ -23,15 +23,17 @@ export function approvalRunsLines({ runs, changedFrom }: CardYes): readonly stri
 }
 
 /** What the answer for the chat covers, with all that a person should have read before it, on both questions of the line chat. */
-export const approvalSessionLine = ({ again = "", note, beware = [] }: CardYes): string =>
-  [`yes, and ${again}.`, ...(note === undefined ? [] : [note]), ...beware]
+export const approvalSessionLine = ({ again = "", forMessage, note, beware = [] }: CardYes): string =>
+  [forMessage === true ? "yes, for this message." : `yes, and ${again}.`, ...(note === undefined ? [] : [note]), ...beware]
     .join(" ")
     .replace("With 2 it", "With the yes for this chat it");
 
 /** Why no answer covers it ahead. On a command that the person typed it is simply what the command does. */
-export const approvalAlwaysLine = ({ always = "", warns, typed }: CardYes): string => {
+export const approvalAlwaysLine = ({ always = "", warns, typed, isAnew }: CardYes): string => {
   const why = warns === undefined ? always : `${warns}; ${always}`;
-  return typed === true ? `${why.charAt(0).toUpperCase()}${why.slice(1)}.` : `Always asks: ${why}.`;
+  return typed === true || isAnew === true
+    ? `${why.charAt(0).toUpperCase()}${why.slice(1)}.`
+    : `Always asks: ${why}.`;
 };
 
 /**

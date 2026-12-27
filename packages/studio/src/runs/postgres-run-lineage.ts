@@ -103,6 +103,8 @@ export class PostgresStudioForkStore implements StudioForkRecords {
     else await transaction(this.pool, "record a fork", write);
   }
 
+  readonly copiesTakeInput = true;
+
   copyThread(copy: StudioThreadCopy): Promise<void> {
     return transaction(this.pool, "copy a thread", async (sql) => {
       const { thread } = copy;
@@ -114,7 +116,7 @@ export class PostgresStudioForkStore implements StudioForkRecords {
       const indexed = new Set<string>();
       for (const run of copy.runs) {
         if (run.core !== undefined) await insertCoreRecord(sql, run.core);
-        if (await copyRun(sql, copy, run.from, run.to, run.toolReviewForms)) indexed.add(run.from);
+        if (await copyRun(sql, copy, run)) indexed.add(run.from);
       }
       for (const run of copy.runs) {
         const link = (await sql("SELECT entry_id, created_at FROM studio_run_links WHERE run_id = $1", [run.from])).rows[0];
@@ -142,7 +144,7 @@ async function insertCoreRecord(sql: Transact, create: NonNullable<StudioThreadC
 }
 
 /** One run's rows under its new id, every original run or thread id inside them replaced, no claim and no owner. True when the run has an index row. */
-async function copyRun(sql: Transact, copy: StudioThreadCopy, runId: string, id: string, toolReviewForms?: readonly string[]): Promise<boolean> {
+async function copyRun(sql: Transact, copy: StudioThreadCopy, { from: runId, to: id, toolReviewForms, input }: StudioThreadCopy["runs"][number]): Promise<boolean> {
   const stored = await readRunWithCheckpoints(sql, runId);
   const row = stored === undefined ? undefined : Object.assign(Object.create(null) as Record<string, unknown>, stored.row);
   if (stored !== undefined && row !== undefined) {
@@ -168,7 +170,7 @@ async function copyRun(sql: Transact, copy: StudioThreadCopy, runId: string, id:
       published_metadata_json, start_metadata_json, mask_scope)
       VALUES ($1, $2, $3, NULL, NULL, NULL, $4, $5, $6, $7, $8, $9, $10, $11, NULL, $12, $13, $14, $15, $16, $17, $18, $19) ${returning}`,
     [id, row.workflow_id, status, row.attempt, row.execution_id, row.trace_id, row.created_at, row.started_at, row.updated_at, interruptedAt,
-      lastCheckpointId, row.workflow_json, copy.rewrite(String(row.input_json)), row.breakpoints_json, copy.rewrite(String(row.steps_json)),
+      lastCheckpointId, row.workflow_json, copy.rewrite(input === undefined ? String(row.input_json) : JSON.stringify(input)), row.breakpoints_json, copy.rewrite(String(row.steps_json)),
       checkpointsJson, published,
       // The start metadata is the record thread history reads: a copy keeps it, so a resume's keys stay off earlier checkpoints.
       startMetadata,

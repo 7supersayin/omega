@@ -1,3 +1,4 @@
+import type { JsonObject } from "@omega/core";
 import { describe, expect, it } from "vitest";
 import {
   APPROVAL_PREVIEW_MAX_LINES,
@@ -65,6 +66,55 @@ describe("approval edit previews", () => {
     expect(lines).toHaveLength(APPROVAL_PREVIEW_MAX_LINES);
     expect(lines[0]).toBe("@@ -0,0 +1,200 @@");
     expect(lines.at(-1)).toMatch(/^… \+\d+ more diff lines$/u);
+  });
+
+  describe("a notebook saved on one line", () => {
+    const cell = (source: string): JsonObject => ({ cell_type: "code", execution_count: null, metadata: {}, outputs: [], source: [source] });
+    const notebook = (cells: JsonObject[]): string => JSON.stringify({ cells, metadata: { language_info: { name: "python" } }, nbformat: 4, nbformat_minor: 5 });
+    const note = "! notebook laid out for reading: spaces and line breaks between its values are not shown";
+    const before = notebook([cell("import os\n"), cell("print('one')\n"), cell("print('end')\n")]);
+
+    it("shows the changed cell on an edit and on a write", () => {
+      const edited = editApprovalPreview("a.ipynb", before, { oldString: "print('one')", newString: "print('two')" });
+      const lines = edited.split("\n");
+      expect(lines[0]).toBe(note);
+      expect(lines.filter((line) => /^[-+]/u.test(line))).toEqual([`-    "print('one')\\n"`, `+    "print('two')\\n"`]);
+      expect(Math.max(...lines.map((line) => line.length))).toBeLessThan(100);
+      expect(writeApprovalPreview("a.ipynb", before, before.replace("'one'", "'two'"))).toBe(edited);
+    });
+
+    it("counts the lines a long change leaves out, note included", () => {
+      const after = notebook(Array.from({ length: 30 }, (_, index) => cell(`print(${index})\n`)));
+      const lines = writeApprovalPreview("a.ipynb", before, after).split("\n");
+      expect(lines).toHaveLength(APPROVAL_PREVIEW_MAX_LINES);
+      expect(lines[0]).toBe(note);
+      expect(lines.at(-1)).toMatch(/^… \+\d+ more diff lines$/u);
+    });
+
+    it.each([
+      ["a second source in a cell", `"source":["print('one')\\n"]`, `"source":["hidden()\\n"],"source":["print('two')\\n"]`, "hidden()"],
+      ["a second metadata", `"metadata":{"language_info"`, `"metadata":{"hidden":1},"metadata":{"language_info"`, `"hidden":1`],
+      ["an escaped letter in a key", `"cells"`, `"c\\u0065lls"`, "c\\u0065lls"],
+      ["a number spelled another way", `"nbformat":4`, `"nbformat":4.0`, `"nbformat":4.0`]
+    ])("%s stays in sight", (_name, from, to, seen) => {
+      expect(before).toContain(from);
+      for (const shown of [
+        editApprovalPreview("a.ipynb", before, { oldString: from, newString: to }),
+        writeApprovalPreview("a.ipynb", before, before.replace(from, () => to)),
+        writeApprovalPreview("a.ipynb", before.replace(from, () => to), before)
+      ]) {
+        expect(shown).not.toContain(note);
+        expect(shown).toContain(seen);
+      }
+    });
+
+    it("spaces are the whole change, or the file is no notebook: the plain diff", () => {
+      const spaced = before.replace(`"nbformat":4`, `"nbformat": 4`);
+      expect(writeApprovalPreview("a.ipynb", before, spaced)).toContain(`+${spaced}`);
+      expect(writeApprovalPreview("a.json", before, before.replace("'one'", "'two'"))).not.toContain(note);
+      const tall = `${JSON.stringify(JSON.parse(before), null, 1)}\n`;
+      expect(writeApprovalPreview("a.ipynb", tall, tall.replace("'one'", "'two'"))).not.toContain(note);
+    });
   });
 
   it("an identical write says there is no change", () => {

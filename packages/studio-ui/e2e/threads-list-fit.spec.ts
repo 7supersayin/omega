@@ -47,8 +47,9 @@ describe("the conversation list fits where it opens", () => {
       window.scrollTo(0, document.documentElement.scrollHeight);
       for (const el of document.querySelectorAll<HTMLElement>('[data-testid="entries-home"], .home-page, main')) el.scrollTop = el.scrollHeight;
     });
+    // One click opens it, also the first one of a page, while the list's code still loads.
     await button.click();
-    await page.waitForSelector('[data-testid="thread-row"]');
+    await page.waitForSelector('[data-testid="threads-rail"][data-open="true"] [data-testid="thread-row"]');
     await page.waitForTimeout(500);
   };
   const openList = async (page: Page) => {
@@ -86,14 +87,13 @@ describe("the conversation list fits where it opens", () => {
     await close();
   }, 90_000);
 
-  it("a filtered list says how many of the agent's conversations match, beside the header's total", async () => {
+  it("a filtered list says how many of the agent's chats match, beside the header's total", async () => {
     const { page, close } = await open(1440, 900);
     await showFromHome(page);
     const total = Number.parseInt(await page.locator('[data-testid="rail-count"]').innerText(), 10);
     await page.locator('[data-testid="thread-filter-toggle"]').click();
     await page.locator('[data-testid="thread-status-filter"]').selectOption("waiting");
-    await page.waitForTimeout(600);
-    expect(await page.locator('[data-testid="thread-page-count"]').innerText() === `1 of ${total} conversations match.`, "the count says one conversation matches").toBe(true);
+    await expect.poll(() => page.locator('[data-testid="thread-page-count"]').innerText(), { timeout: 15_000 }).toBe(`1 of ${total} chats match.`);
     await close();
   }, 90_000);
 

@@ -25,6 +25,31 @@ it("passes over a greeting, first and last", () => {
   expect(namesNothing("hello world program, please")).toBe(false);
 });
 
+it("passes over thanks, and over no request that begins with them", () => {
+  for (const said of [
+    "Thank you, that is all for today",
+    "Thank you Omega",
+    "Thanks, looks good",
+    "thanks a lot for your help!",
+    "ok thx, that's it for tonight. bye",
+    "Great job, thank you so much",
+    "vielen Dank!",
+  ])
+    expect(chatSessionLastMessage(asked("sort my price list", said)), said).toBe(
+      "sort my price list",
+    );
+  for (const said of [
+    "Thank you, now make the page blue",
+    "thanks, now help again",
+    "thanks, is it done now?",
+    "thank you card for Anna",
+    "thanks for the help page, make it longer",
+    "that is all wrong",
+    "it looks good now",
+  ])
+    expect(chatSessionLastMessage(asked("sort my price list", said)), said).toBe(said);
+});
+
 describe("what a chat is called by", () => {
   it("is the first and the last thing that was asked", () => {
     const evening = asked("create me a game like gta", "now a website", "now a\n quiz page");
@@ -48,12 +73,14 @@ describe("what a chat is called by", () => {
   });
 
   it("is never the mark that stands for a picture", () => {
-    const picture = attachmentHistoryText("", 1);
+    const picture = attachmentHistoryText("", ["error.png"]);
     expect(chatSessionFirstMessage(asked(picture))).toBeUndefined();
     expect(chatSessionLastMessage(asked(picture))).toBeUndefined();
     expect(chatSessionFirstMessage(asked(picture, "make it blue"))).toBe("make it blue");
     for (const mark of [
-      attachmentHistoryText("what is this", 2, 1),
+      attachmentHistoryText("what is this", ["a.png", "b [1].png"], ["c.pdf"]),
+      attachmentHistoryText("what is this", [], ["c.pdf"]),
+      "what is this\n\n[2 attachments supplied for this turn; attachment data and source references omitted from retained history]\n\n[1 attachment of this message was not sent to the model]",
       imageAttachmentHistoryText("what is this", 1),
     ])
       expect(chatSessionLastMessage(asked(mark))).toBe("what is this");

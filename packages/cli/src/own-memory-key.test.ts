@@ -179,6 +179,7 @@ describe("a memory that came with a folder nobody has trusted", () => {
       await upgradeChatMemoryFile(file, process.env, (line) => lines.push(line));
       expect(lines).toHaveLength(1);
       expect(lines[0]).toContain("came with this project or from another computer");
+      expect(lines[0]!.includes("is not known to be yours")).toBe(!tracked); // what git tracks did come with it
       expect(lines[0]).toContain("omega permissions trust-directory trusted");
 
       trust();
@@ -303,6 +304,25 @@ describe("a memory that came with a folder nobody has trusted", () => {
     },
   );
 
+  it("can be the person's own, started by an Omega of before 1.10: what is said names both and the way out", async () => {
+    const chat = createChatMemoryStore(file);
+    expect(await contents(chat)).toEqual([]);
+    await memoryFromElsewhere(); // an older chat beside this one saves first, and leaves no word of its key in the home
+    const refused = await chat.put(note("new")).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(MemoryFileHeldError);
+    for (const words of [
+      String(refused),
+      foreignMemoryNotice(file, "not-used"),
+      foreignMemoryRefusal(file),
+    ]) {
+      expect(words).toContain("is not known to be yours");
+      expect(words).toContain("or an Omega older than 1.10 that you still use started it");
+      expect(words).toContain("omega permissions trust-directory trusted");
+    }
+    trust();
+    await chat.put(note("new"));
+    expect(await contents(chat)).toEqual([FACT, "new"]);
+  });
   it("is not used when it arrives while a chat is open", async () => {
     const chat = createChatMemoryStore(file);
     expect(await contents(chat)).toEqual([]);

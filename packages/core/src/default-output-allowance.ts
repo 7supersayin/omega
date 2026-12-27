@@ -13,10 +13,36 @@ export function markChosenOutputAllowance(request: ModelRequest): ModelRequest {
   return marked;
 }
 
-/** True when the output limit of this call is a number that somebody chose: no limit, or a default of Omega's, is none. */
+// By value: a cap that was set after the ledger's no longer matches, and counts as chosen.
+const SHIPPED_OUTPUT_CAP = Symbol("omega.shipped-output-cap");
+type ShippedCapRequest = ModelRequest & { readonly [SHIPPED_OUTPUT_CAP]?: number };
+
+/** The mark, as a spread, of a cap that a spend ledger took from a shipped limit, for a second ledger around the same call. */
+export function shippedOutputCapMark(cap: number): object {
+  return { [SHIPPED_OUTPUT_CAP]: cap };
+}
+
+const ASKED_AGAIN_OUTSIDE = Symbol("omega.asked-again-outside");
+
+/** The mark, as a spread, of a call that its spend ledger asks again when the provider refuses it. */
+export const askedAgainOutsideMark: object = { [ASKED_AGAIN_OUTSIDE]: true };
+
+/** True when a ledger around this one asks this call again, so that only one of them does. */
+export function isAskedAgainOutside(request: ModelRequest): boolean {
+  return (request as ModelRequest & { readonly [ASKED_AGAIN_OUTSIDE]?: true })[ASKED_AGAIN_OUTSIDE] === true;
+}
+
+/** True when nobody chose how much this call may write: it has no cap, a ledger's own, or only a default of Omega's. */
+export function hasNoChosenOutputCap(request: ModelRequest): boolean {
+  return request.maxOutputTokens === undefined
+    || (request as ShippedCapRequest)[SHIPPED_OUTPUT_CAP] === request.maxOutputTokens
+    || ((request as DefaultAllowanceRequest)[DEFAULT_MODEL_OUTPUT_ALLOWANCE] === true
+      && (request as ChosenAllowanceRequest)[CHOSEN_OUTPUT_ALLOWANCE] !== true);
+}
+
+/** True when the output limit of this call is a number that somebody chose. */
 export function hasChosenOutputCap(request: ModelRequest): boolean {
-  return request.maxOutputTokens !== undefined && (!isDefaultModelOutputAllowance(request)
-    || (request as ChosenAllowanceRequest)[CHOSEN_OUTPUT_ALLOWANCE] === true);
+  return !hasNoChosenOutputCap(request);
 }
 
 /** Keep an adapter's tighter cap for internal defaults, without overriding an explicit caller cap. */

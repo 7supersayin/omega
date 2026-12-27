@@ -199,6 +199,15 @@ describe("the question of an ordinary start", () => {
     expect(t.ends).toEqual(["left", "interrupted"]);
   });
 
+  it("is out until the closing answer has come, also when the colour is known", () => {
+    const t = terminal();
+    expect(t.question.isOut()).toBe(true);
+    t.come(WHITE);
+    expect(t.question.isOut()).toBe(true);
+    t.come(DA1);
+    expect(t.question.isOut()).toBe(false);
+  });
+
   it("leaves the terminal as it was as soon as all is said, and keeps what was typed for the first screen", () => {
     const t = terminal();
     t.come(`h${WHITE}`);
@@ -234,13 +243,14 @@ describe("the question of an ordinary start", () => {
 });
 
 describe("which theme is drawn by the answer", () => {
-  it("every one, but the default theme on a terminal with sixteen colours keeps the terminal's own text colour", () => {
+  it("every one that somebody chose; the default one only where the window has taken its ground (own-ground.test.ts)", () => {
     const t = terminal();
     expect(answerFor("dark", () => "ansi16")).toBeUndefined(); // nothing said yet
     t.come(WHITE + DA1);
     for (const depth of ["truecolor", "ansi256"] as const)
-      for (const theme of [undefined, "auto", "dark"])
-        expect(answerFor(theme, () => depth)).toMatchObject({ background: "light" });
+      expect(
+        [undefined, "auto", "dark"].map((theme) => answerFor(theme, () => depth)?.background),
+      ).toEqual([undefined, undefined, "light"]);
     expect(answerFor("dark", () => "ansi16")).toMatchObject({ background: "light" });
     expect(answerFor("auto", () => "ansi16")).toBeUndefined();
     expect(answerFor(undefined, () => "ansi16")).toBeUndefined();

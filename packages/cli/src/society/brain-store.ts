@@ -17,8 +17,8 @@
  * CONTRIBUTE GATE (the safety-critical decision): self-assessed chat outcomes may only land as `insight` soft
  * priors; `saveVerified` ground truth is reserved for `executionVerified` results (a tool/test actually passed).
  */
-import { constants, lstatSync } from "node:fs";
-import { mkdir, open } from "node:fs/promises";
+import { constants, lstatSync, mkdirSync } from "node:fs";
+import { open } from "node:fs/promises";
 import {
   BrainMemoryBackend,
   FileForgedToolStore,
@@ -28,7 +28,7 @@ import {
   inputHashOf,
   isEmbeddingSendRefusal,
   lexicalFallbackEmbed,
-  withFileStoreLock,
+  withFileStoreLock as takeStoreLock,
   writeFileAtomicSync,
   type BatchMemoryEmbedder,
   type BrainMemoryState,
@@ -298,7 +298,7 @@ export function createFileBrain(dir: string, shared: boolean, embedder?: BatchMe
     },
 
     async contribute(c: BrainContribution): Promise<BrainWriteResult> {
-      const provenance = ownField(c, "provenance"); if (provenance === undefined || !isBrainProvenanceSource(ownField(provenance, "source"))) return { written: false, reason: "refused: the contribution names no known source" }; await mkdir(dir, { recursive: true }).catch(() => {});
+      const provenance = ownField(c, "provenance"); if (provenance === undefined || !isBrainProvenanceSource(ownField(provenance, "source"))) return { written: false, reason: "refused: the contribution names no known source" };
       let wroteInsight = false; const ranAt = ownField(provenance, "ranAt");
       let wroteVerified = false;
 
@@ -487,3 +487,9 @@ function forgettingInsights(
   };
 }
 import { AT_A_PROVIDER, ON_THIS_COMPUTER } from "../chat/places-of-words.js";
+
+/** The lock makes a missing folder without naming its rights. The brain's is for this user alone, also in a home that others can open. Made without a wait, so saves keep their order. */
+async function withFileStoreLock<T>(file: string, store: string, operation: () => Promise<T>): Promise<T> {
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  return await takeStoreLock(file, store, operation);
+}

@@ -10,5 +10,5 @@ export function contextLeft(used: number, max: number): string {
 
 /** The same from the used share. */
 export function contextLeftOf(usedPercent: number): string {
-  return `${Math.min(100, Math.max(0, 100 - Math.round(usedPercent)))}% context left`;
+  return `${Math.min(100, Math.max(0, 100 - Math.round(usedPercent)))}% of context left`;
 }

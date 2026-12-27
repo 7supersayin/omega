@@ -152,12 +152,14 @@ describe("the lists", () => {
     answers.editsOnCard(folder, standing)();
     answers.pagesOnCard(standing, true)();
     const list = typed("/approve list", chat);
-    expect(list).toContain("3 session approvals");
+    expect(list).toContain("You have allowed 3 things in this chat:");
     expect(list).toContain('"npm test" with plain options, in ');
     expect(list).not.toContain("exactly");
     expect(list).toContain("/approve clear ends them all");
     expect(typed("/approve list --json", chat)).toMatch(/"approvals": ?3/u);
-    expect(typed("/approve clear", chat)).toMatch(/cleared\W+3/u);
+    expect(typed("/approve clear", chat)).toBe(
+      "\n  What you had allowed in this chat no longer counts. Omega asks again.\n",
+    );
   });
 
   const typed = (line: string, chat: ReturnType<typeof createChatOperatorState>): string => {
@@ -331,10 +333,10 @@ describe("the lists", () => {
           'Nothing was taken back: no yes in this chat covers "npm".',
         );
         expect(typed("/approve list", chat)).toContain(
-          "no session command approvals.\n  3 answers are saved for later chats too: /permissions rules",
+          "You have allowed nothing in this chat.\n  3 answers are saved for later chats too: /permissions rules",
         );
-        expect(typed("/approve clear", chat)).toMatch(
-          /approve: .*cleared=0.*\n(?: {2}workflow.*\n)? {2}3 answers are saved for later chats too: \/permissions rules\n$/u,
+        expect(typed("/approve clear", chat)).toBe(
+          "\n  You had answered nothing for this whole chat, so nothing changed.\n  3 answers are saved for later chats too: /permissions rules\n",
         );
         expect(ids()).toEqual([1, 2, 3]);
       });
@@ -399,14 +401,35 @@ describe("the lists", () => {
     });
   });
 
+  it("say what /approve clear took back, also a no, and that full access asks nothing", () => {
+    const chat = createChatOperatorState(undefined);
+    chat.approvedToolCalls = answers;
+    answers.noteNo(["k"], "rm -rf build");
+    expect(typed("/approve clear", chat)).toBe(
+      "\n  What you had said no to in this chat is asked again.\n",
+    );
+    chat.approvedCommandPrefixes.push("git status");
+    answers.noteNo(["k"], "rm -rf build");
+    expect(typed("/approve", chat)).toContain(
+      "You have allowed 1 thing in this chat:\n    - commands that begin with git status (not in a shell, and not for a delete or an install)\n",
+    );
+    expect(typed("/approve clear", chat)).toBe(
+      "\n  What you had allowed in this chat no longer counts. Omega asks again. What you had said no to is asked again, too.\n",
+    );
+    chat.approvedCommandPrefixes.push("git status");
+    chat.permissionMode = "full-access";
+    expect(typed("/approve clear", chat)).toContain("Full access is on, so commands still run");
+    expect(typed("/approve clear", chat)).not.toMatch(/=|workflow/u);
+  });
+
   it("/approve names the command, and /approve clear ends the answer", async () => {
     const chat = createChatOperatorState(undefined);
     chat.approvedToolCalls = answers;
     await run("chmod 777 left-pad");
     expect(copyPermissions(chat).approvedToolCalls.commands).toEqual(["chmod 777 left-pad"]);
     expect(typed("/approve list", chat)).toContain("exactly: chmod 777 left-pad");
-    expect(typed("/approve clear", chat)).toContain("cleared");
-    expect(typed("/approve list", chat)).toContain("no session command approvals");
+    expect(typed("/approve clear", chat)).toContain("no longer counts. Omega asks again.");
+    expect(typed("/approve list", chat)).toContain("You have allowed nothing in this chat.");
     await run("chmod 777 left-pad");
     expect(cards).toHaveLength(2);
   });

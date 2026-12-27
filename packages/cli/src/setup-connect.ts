@@ -2,13 +2,13 @@
  * `omega setup` at a terminal: the ways to connect a model as a list, in the words of the chat. It only asks. What was chosen goes to
  * the same code as an answer that is typed (setup-command.ts), and nothing is saved here. Loaded when the list opens.
  */
-import { incompleteApiKeyReason, pastedApiKey } from "./auth/pasted-api-key.js";
+import { incompleteApiKeyReason, pastedApiKey, spaceInKeyReason } from "./auth/pasted-api-key.js";
 import { API_KEY_VENDOR_CHOICES, vendorOfApiKey } from "./chat/auth-actions.js";
 import { compareNewest } from "./chat/tui/model-order.js";
 import { looksLikeTypedKey } from "./chat/credential-value.js";
 import type { ReusableLoginVendor } from "./chat/reusable-login.js";
 import { oauthProviderMenuEntries } from "./chat/tui/auth-menu-offers.js";
-import type { LocalServerVendor } from "./connect/local-server-probe.js";
+import { isLocalServerVendor, type LocalServerVendor } from "./connect/local-server-probe.js";
 import { mapOpenAIModels, readImportSource } from "./connect/model-registry-import.js";
 import {
   baseUrlCharacterProblem,
@@ -20,8 +20,12 @@ import type { ConnectVendor } from "./connect/store.js";
 import { VENDOR_PROFILES } from "./connect/vendor-metadata.js";
 import { providerIdFromBaseUrl } from "./models-registry-command.js";
 import { regExpReplace, regExpTest } from "./own-fields.js";
+import { connectMethods } from "./chat/tui/connect-rows.js";
+import { reuseMethodToVendor, type AuthMethod } from "./chat/tui/auth-menu-offers.js";
 import type { ListLine, SetupScreens } from "./setup-list.js";
-import { commandSignInRefusal, gatewayLoginForbidden } from "./sign-in-policy.js";
+import { companyKeyRefusal } from "./model-policy.js";
+import { gatewayLoginForbidden } from "./sign-in-policy.js";
+import { NO_KEY_TITLE, WAYS_WITHOUT_KEY, type WayWithoutKey } from "./chat/ways-without-key.js";
 
 /** What was chosen. `acceptsTerms`: the terms of that company stood on the screen, and the answer was yes. */
 export type SetupWay =
@@ -33,7 +37,12 @@ export type SetupWay =
       readonly acceptsTerms: boolean;
     }
   | { readonly kind: "found"; readonly login: ReusableLoginVendor; readonly acceptsTerms: boolean }
-  | { readonly kind: "key"; readonly vendor: ConnectVendor; readonly key: string }
+  | {
+      readonly kind: "key";
+      readonly vendor: ConnectVendor;
+      readonly key: string /** The model for an account without credit. */;
+      readonly model?: string;
+    }
   | { readonly kind: "local"; readonly vendor: LocalServerVendor }
   | { readonly kind: "service"; readonly service: OwnService }
   | { readonly kind: "gateway"; readonly key?: string };
@@ -65,14 +74,17 @@ export interface SetupWaysHost {
   readonly begin?: "plans" | { readonly keyOf: ConnectVendor };
 }
 
-type Way = "plan" | "key" | "found" | "local" | "service" | "gateway";
+type Way =
+  | "free"
+  | "key"
+  | "gateway"
+  | "others"
+  | "service"
+  | `plan:${Plan["vendor"]}`
+  | `found:${ReusableLoginVendor}`
+  | `local:${LocalServerVendor}`;
 type Answer = Exclude<SetupWay, { readonly kind: "leave" }>;
 
-const FOUND_NAMES: Readonly<Record<ReusableLoginVendor, string>> = {
-  codex: "Codex",
-  "claude-code": "Claude Code",
-  "github-copilot": "GitHub Copilot",
-};
 /** The company whose terms hold for a login that was found. */
 const FOUND_COMPANY: Readonly<Record<ReusableLoginVendor, ConnectVendor>> = {
   codex: "openai",
@@ -80,8 +92,9 @@ const FOUND_COMPANY: Readonly<Record<ReusableLoginVendor, ConnectVendor>> = {
   "github-copilot": "github-copilot",
 };
 const TERMS_NAMES: Readonly<Record<ReusableLoginVendor, string>> = {
-  ...FOUND_NAMES,
   codex: "ChatGPT",
+  "claude-code": "Claude Code",
+  "github-copilot": "GitHub Copilot",
 };
 const LOCAL_NAMES: Readonly<Record<LocalServerVendor, string>> = {
   ollama: "Ollama",
@@ -91,34 +104,42 @@ const LOCAL_NAMES: Readonly<Record<LocalServerVendor, string>> = {
 export const SETUP_TITLE = "Connect a model";
 export const OWN_ADDRESS_WORDS = "Another service with its own address";
 
-/** The first list. Only what can work on this computer is in it. */
+/** The plans that most people have. A Claude plan is used through Claude Code here. */
+const FIRST_PLANS: readonly (readonly [vendor: Plan["vendor"], method: AuthMethod])[] = [
+  ["openai", "oauth-openai"],
+  ["claude-code", "oauth-anthropic"],
+  ["github-copilot", "oauth-github-copilot"],
+];
+
+/** The rows of the one card "Connect a model" (chat/tui/connect-rows.ts), in the same words and the same order. */
 export function setupWayLines(
   found: readonly ReusableLoginVendor[],
   local: readonly LocalServerVendor[],
   hasGateway = true,
+  ways: readonly WayWithoutKey[] = WAYS_WITHOUT_KEY,
 ): readonly ListLine<Way>[] {
-  return [
-    { value: "plan", words: "Sign in with ChatGPT, Claude or another account" },
-    { value: "key", words: "Paste an API key" },
-    ...(found.length > 0
-      ? [
-          {
-            value: "found" as const,
-            words: `Use a login found on this computer: ${found.map((login) => FOUND_NAMES[login]).join(", ")}`,
-          },
-        ]
-      : []),
-    ...(local.length > 0
-      ? [
-          {
-            value: "local" as const,
-            words: `Use a model on this computer: ${local.map((vendor) => LOCAL_NAMES[vendor]).join(", ")}`,
-          },
-        ]
-      : []),
-    { value: "service", words: OWN_ADDRESS_WORDS },
-    ...(hasGateway ? [{ value: "gateway" as const, words: "Future AGI gateway" }] : []),
-  ];
+  const rows = connectMethods(
+    found.map((vendor) => ({ vendor, source: "file" as const })),
+    local.map((vendor) => ({ vendor, label: LOCAL_NAMES[vendor] })),
+    ways,
+  ).filter(({ method }) => hasGateway || method !== "gateway");
+  const width = Math.max(...rows.map(({ label }) => label.length)) + 2;
+  return rows.map((row) => ({
+    value: wayOf(row.method),
+    words: `${row.label.padEnd(width)}${row.hint ?? ""}`,
+    alsoCalled: [row.label],
+  }));
+}
+
+/** What a row of the card does here. */
+function wayOf(method: AuthMethod): Way {
+  if (method === "apikey") return "key";
+  if (method === "gateway" || method === "free") return method;
+  if (method.startsWith("local:")) return method as `local:${LocalServerVendor}`;
+  const login = reuseMethodToVendor(method);
+  if (login !== undefined) return `found:${login}`;
+  const plan = FIRST_PLANS.find(([, same]) => same === method);
+  return plan === undefined ? "others" : `plan:${plan[0]}`;
 }
 
 const byName = <T>(lines: readonly ListLine<T>[]): readonly ListLine<T>[] =>
@@ -182,20 +203,52 @@ export async function chooseSetupWay(host: SetupWaysHost): Promise<SetupWay> {
     if (way.kind === "back") return { kind: "leave" };
     if (way.kind === "stopped") return STOPPED;
     marked = lines.findIndex(({ value }) => value === way.value);
-    const answer = await ASK[way.value](host);
+    const answer = await take(way.value, host);
     if (answer !== undefined) return answer;
   }
 }
 
-/** Each gives undefined for one step back. */
-const ASK: Readonly<Record<Way, (host: SetupWaysHost) => Promise<Answer | undefined>>> = {
-  plan,
-  key: pasteKey,
-  found: foundLogin,
-  local: localModel,
-  service: ownService,
-  gateway,
-};
+/** Undefined is one step back. */
+async function take(way: Way, host: SetupWaysHost): Promise<Answer | undefined> {
+  switch (way) {
+    case "free":
+      return await withoutKey(host);
+    case "key":
+      return await pasteKey(host);
+    case "gateway":
+      return await gateway(host);
+    case "service":
+      return await ownService(host);
+    case "others":
+      return await others(host);
+    default: {
+      const [kind, name] = way.split(":") as ["plan" | "found" | "local", string];
+      if (kind === "local") return { kind: "local", vendor: name as LocalServerVendor };
+      if (kind === "found") return await foundLogin(host, name as ReusableLoginVendor);
+      return await signIn(host, planLines(host.env).find(({ value }) => value.vendor === name)!);
+    }
+  }
+}
+
+/** Behind "Something else": a service with its own address, and every account that does not stand on the card. */
+async function others(host: SetupWaysHost): Promise<Answer | undefined> {
+  const lines: readonly ListLine<ListLine<Plan> | "service">[] = [
+    { value: "service", words: OWN_ADDRESS_WORDS },
+    ...planLines(host.env)
+      .filter(({ value }) => !FIRST_PLANS.some(([vendor]) => vendor === value.vendor))
+      .map((line) => ({ ...line, value: line })),
+  ];
+  let marked = 0;
+  for (;;) {
+    const picked = await host.screens.pick("Something else", lines, { filters: true, marked });
+    if (picked.kind === "stopped") return STOPPED;
+    if (picked.kind === "back") return undefined;
+    marked = lines.findIndex(({ value }) => value === picked.value);
+    const answer =
+      picked.value === "service" ? await ownService(host) : await signIn(host, picked.value);
+    if (answer !== undefined) return answer;
+  }
+}
 
 /** Shows the terms of a company once. */
 async function accepts(
@@ -227,47 +280,67 @@ async function plan(host: SetupWaysHost): Promise<Answer | undefined> {
     });
     if (picked.kind === "stopped") return STOPPED;
     if (picked.kind === "back") return undefined;
-    const { vendor, terms } = picked.value;
-    marked = lines.findIndex(({ value }) => value.vendor === vendor);
-    if (vendor === "claude-code") return { kind: "plan", vendor, acceptsTerms: false };
-    const answer = await accepts(host, vendor, lines[marked]!.words, terms);
-    if (answer === "stopped") return STOPPED;
-    if (answer !== "back") return { kind: "plan", vendor, acceptsTerms: answer === "yes" };
+    marked = lines.findIndex(({ value }) => value.vendor === picked.value.vendor);
+    const answer = await signIn(host, lines[marked]!);
+    if (answer !== undefined) return answer;
   }
 }
 
-async function foundLogin(host: SetupWaysHost): Promise<Answer | undefined> {
-  const { found, screens, env } = host;
+/** One account: its terms, once. */
+async function signIn(
+  host: SetupWaysHost,
+  { value: { vendor, terms }, words }: ListLine<Plan>,
+): Promise<Answer | undefined> {
+  if (vendor === "claude-code") return { kind: "plan", vendor, acceptsTerms: false };
+  const answer = await accepts(host, vendor, words, terms);
+  if (answer === "stopped") return STOPPED;
+  return answer === "back" ? undefined : { kind: "plan", vendor, acceptsTerms: answer === "yes" };
+}
+
+async function foundLogin(
+  host: SetupWaysHost,
+  login: ReusableLoginVendor,
+): Promise<Answer | undefined> {
+  if (login === "claude-code") return { kind: "found", login, acceptsTerms: false };
+  const company = FOUND_COMPANY[login];
+  const terms =
+    oauthProviderMenuEntries(host.env).find(({ vendor }) => vendor === company)?.termsNotice ?? "";
+  const answer = await accepts(host, company, TERMS_NAMES[login], terms);
+  if (answer === "stopped") return STOPPED;
+  return answer === "back" ? undefined : { kind: "found", login, acceptsTerms: answer === "yes" };
+}
+
+/** Where a key is made without paying, or a program for this computer. */
+async function withoutKey(host: SetupWaysHost): Promise<Answer | undefined> {
+  const { screens } = host;
+  const lines = WAYS_WITHOUT_KEY.map((value) => ({ value, words: `${value.name}: ${value.says}` }));
+  let marked = 0;
   for (;;) {
-    let login = found[0]!;
-    if (found.length > 1) {
-      const picked = await screens.pick(
-        "Which login?",
-        found.map((value) => ({ value, words: FOUND_NAMES[value] })),
+    const picked = await screens.pick(NO_KEY_TITLE, lines, { marked });
+    if (picked.kind === "stopped") return STOPPED;
+    if (picked.kind === "back") return undefined;
+    const way = picked.value;
+    marked = WAYS_WITHOUT_KEY.indexOf(way);
+    if (isLocalServerVendor(way.vendor)) {
+      const ready = await screens.pick(
+        `${way.name} runs a model on this computer`,
+        [{ value: true, words: `${way.name} runs now: use it` }],
+        {
+          note: `Install it from ${way.page} In another terminal: ${way.command}`,
+        },
       );
-      if (picked.kind === "stopped") return STOPPED;
-      if (picked.kind === "back") return undefined;
-      login = picked.value;
+      if (ready.kind === "stopped") return STOPPED;
+      if (ready.kind === "picked") return { kind: "local", vendor: way.vendor };
+      continue;
     }
-    if (login === "claude-code") return { kind: "found", login, acceptsTerms: false };
-    const company = FOUND_COMPANY[login];
-    const terms =
-      oauthProviderMenuEntries(env).find(({ vendor }) => vendor === company)?.termsNotice ?? "";
-    const answer = await accepts(host, company, TERMS_NAMES[login], terms);
-    if (answer === "stopped") return STOPPED;
-    if (answer !== "back") return { kind: "found", login, acceptsTerms: answer === "yes" };
-    if (found.length === 1) return undefined;
+    const answer = await keyOf(
+      host,
+      way.vendor,
+      `Make a key at ${way.page} and copy it. ${way.says}`,
+    );
+    if (answer?.kind === "key" && way.model !== undefined) return { ...answer, model: way.model };
+    if (answer !== undefined) return answer;
   }
-}
-
-async function localModel({ local, screens }: SetupWaysHost): Promise<Answer | undefined> {
-  if (local.length === 1) return { kind: "local", vendor: local[0]! };
-  const picked = await screens.pick(
-    "Which one?",
-    local.map((value) => ({ value, words: LOCAL_NAMES[value] })),
-  );
-  if (picked.kind === "stopped") return STOPPED;
-  return picked.kind === "back" ? undefined : { kind: "local", vendor: picked.value };
 }
 
 const NO_KEY = "There is no key yet. Paste it, or press Esc to go back.";
@@ -281,7 +354,7 @@ async function pasteKey(host: SetupWaysHost): Promise<Answer | undefined> {
         const key = pastedApiKey(text);
         if (key === "") return NO_KEY;
         const vendor = vendorOfApiKey(key);
-        return vendor === undefined ? undefined : incompleteApiKeyReason(vendor, key);
+        return vendor === undefined ? spaceInKeyReason(key) : incompleteApiKeyReason(vendor, key);
       },
     });
     if (filled.kind === "stopped") return STOPPED;
@@ -298,9 +371,11 @@ async function pasteKey(host: SetupWaysHost): Promise<Answer | undefined> {
 async function keyOf(
   { screens }: SetupWaysHost,
   vendor: ConnectVendor,
+  note?: string,
 ): Promise<Answer | undefined> {
   const filled = await screens.fill(`Paste your key of ${VENDOR_PROFILES[vendor].label}`, {
     hidden: true,
+    ...(note !== undefined ? { note } : {}),
     check: (text) =>
       pastedApiKey(text) === "" ? NO_KEY : incompleteApiKeyReason(vendor, pastedApiKey(text)),
   });
@@ -349,7 +424,7 @@ async function modelsOf(
   key: string,
 ): Promise<Listed> {
   // The key goes to that address, so the rules of an organization are asked first.
-  const refusal = commandSignInRefusal(host.env, id, { address });
+  const refusal = companyKeyRefusal(host.env, id, { address, added: true });
   if (refusal !== undefined) return { why: refusal, asksForKey: false, hasNoList: false };
   const read = await readImportSource(`${address}/models`, {
     ...(host.fetch !== undefined ? { fetch: host.fetch } : {}),
@@ -424,7 +499,11 @@ async function ownService(host: SetupWaysHost): Promise<Answer | undefined> {
       ? "Most services on this computer need none: press Enter."
       : "Press Enter if it needs none.";
     for (;;) {
-      const filled = await screens.fill(`The key for ${name}`, { hidden: true, note: keyNote });
+      const filled = await screens.fill(`The key for ${name}`, {
+        hidden: true,
+        note: keyNote,
+        check: (text) => spaceInKeyReason(pastedApiKey(text)),
+      });
       if (filled.kind === "stopped") return STOPPED;
       if (filled.kind === "back") break;
       const key = pastedApiKey(filled.text);
@@ -488,7 +567,7 @@ async function gateway({ screens }: SetupWaysHost): Promise<Answer | undefined> 
     if (way.value === "browser") return { kind: "gateway" };
     const filled = await screens.fill("Paste your key of the Future AGI gateway", {
       hidden: true,
-      check: (text) => (pastedApiKey(text) === "" ? NO_KEY : undefined),
+      check: (text) => (pastedApiKey(text) === "" ? NO_KEY : spaceInKeyReason(pastedApiKey(text))),
     });
     if (filled.kind === "stopped") return STOPPED;
     if (filled.kind === "filled") return { kind: "gateway", key: pastedApiKey(filled.text) };

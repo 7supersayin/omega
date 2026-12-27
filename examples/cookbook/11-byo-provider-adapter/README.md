@@ -160,7 +160,7 @@ Keep the call ids. The model's call and the tool's result are linked only by `ca
 
 <details><summary>Source</summary>
 
-The request the runtime builds: `packages/core/src/runtime.ts:5337-5366`, with the run's abort signal from `packages/core/src/runtime.ts:5341`.
+The request the runtime builds: `packages/core/src/runtime.ts:5342-5371`, with the run's abort signal from `packages/core/src/runtime.ts:5346`.
 
 </details>
 
@@ -247,7 +247,7 @@ A spend budget is hard by default (`mode: "block"`), and it refuses a call befor
 
 <details><summary>Source</summary>
 
-The adapter, its forwarded declarations and the media projection: `packages/model-provider-adapter/src/index.ts:41-51`, `packages/model-provider-adapter/src/index.ts:91-136`. `block` is the default mode: `packages/core/src/spend-budget.ts:175-177`. The refusals before dispatch: `packages/core/src/spend-budget.ts:790-803`, and the missing price at `packages/core/src/spend-budget.ts:1069`. The estimator: `packages/core/src/spend-budget.ts:275`.
+The adapter, its forwarded declarations and the media projection: `packages/model-provider-adapter/src/index.ts:41-51`, `packages/model-provider-adapter/src/index.ts:91-136`. `block` is the default mode: `packages/core/src/spend-budget.ts:175-177`. The refusals before dispatch: `packages/core/src/spend-budget.ts:790-803`, and the missing price at `packages/core/src/spend-budget.ts:1070`. The estimator: `packages/core/src/spend-budget.ts:275`.
 
 </details>
 

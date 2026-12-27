@@ -1,3 +1,4 @@
+import { withoutFrame } from "./card-frame.test-helper.js";
 import { EventEmitter } from "node:events";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
@@ -147,7 +148,7 @@ const read = (rows: readonly string[]): string =>
   rows
     .map((row) =>
       row
-        .replace(/^[║│]?\s*(?:\u21b3 )?/u, "")
+        .replace(/^\s*[║│]?\s*(?:\u21b3 )?/u, "")
         .replace(/[║│]?\s*$/u, "")
         .replaceAll(" ", ""),
     )
@@ -219,20 +220,21 @@ describe.each(Object.keys(TABLES))("a card on a terminal with %s", (table) => {
           : await screenOf(card(command, columns, rows), columns, rows, table, [CTRL_O]);
       expect(read(opened), `${columns} columns`).toContain(command.replaceAll(" ", ""));
       // No yes stands on the card while rows are left out, or while it holds characters that nobody sees.
-      const offersYes = question.some((row) => /^(?:❯ | {2})Yes/u.test(row));
+      const offersYes = question.some((row) => /^\s*│?\s*(?:❯\s*)?Yes/u.test(row));
       if (more > 0 || codes) expect(offersYes, `${columns} columns: a yes to what was not read`).toBe(false);
       if (more > 0) {
         const body = (screen: readonly string[]) =>
-          screen.slice(screen.findIndex((row) => row.startsWith("   echo")));
+          inside(screen).slice(inside(screen).findIndex((row) => row.startsWith("echo")));
+        const inside = (screen: readonly string[]) => withoutFrame(screen.join("\n")).split("\n").map((row) => row.trim());
         const whole = body(opened);
         expect(body(question).slice(0, 2), "the same first rows").toEqual(whole.slice(0, 2));
         expect(whole.indexOf(""), "rows on the question, and those it counts").toBe(2 + more);
       }
       for (const screen of [question, opened]) {
-        const joined = screen.join("").replace(/[\s║]/gu, "");
+        const joined = screen.join("").replace(/[\s║│╭╮╰╯─]/gu, "");
         expect(/\\u[0-9a-f{]/u.test(joined)).toBe(codes);
         // The card speaks of codes where one stands, and only there: the joiners of an emoji or a word are drawn as they are.
-        expect(screen.join(" ").replace(/\s+/gu, " ").includes(CARD_WARNING)).toBe(codes);
+        expect(withoutFrame(screen.join("\n")).replace(/\s+/gu, " ").includes(CARD_WARNING)).toBe(codes);
       }
     }
   });

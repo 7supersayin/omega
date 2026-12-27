@@ -205,6 +205,23 @@ export function lastRecordedExchange(
   return lastExchanges.get(forkTarget(provider))?.get(agentId);
 }
 
+/**
+ * The same on the provider a chat's registry holds under `providerId`, when that request was part of the conversation
+ * `history` holds: undefined before its first answer, also after /clear, /new and /resume.
+ */
+export function lastExchangeOn(
+  registry: { has(id: string): boolean; get(id: string): ModelProvider },
+  providerId: string | undefined,
+  agentId: string,
+  history: readonly Message[],
+): RecordedExchange | undefined {
+  if (providerId === undefined || !registry.has(providerId)) return undefined;
+  const exchange = lastRecordedExchange(registry.get(providerId), agentId);
+  const sent = exchange?.request.messages ?? [];
+  const asked = history.filter(({ role }) => role === "user");
+  return asked.some((message) => sent.some((each) => holds(each, message))) ? exchange : undefined;
+}
+
 export interface CompactionForkInput {
   /** The registry provider the session's turns went through. */
   readonly dispatchProvider: ModelProvider;

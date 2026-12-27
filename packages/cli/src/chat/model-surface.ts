@@ -22,7 +22,7 @@ import type { ChatCommandIo } from "./types.js";
 import { checkLoadedModelPolicy, loadManagedSettings } from "./managed-settings.js";
 import { canonicalizeModelAlias } from "../connect/model-aliases.js";
 import { vendorForBackend } from "../connect/vendor-metadata.js";
-import { modelIdTypedForBackend } from "../providers/typed-model-id.js";
+import { modelIdTypedForBackend } from "../providers/typed-model-id.js"; import { savedPayer } from "./saved-payer.js";
 import { truncateText, writeOut } from "./utils.js";
 import {
   buildWorkflowCockpitSummary,
@@ -147,6 +147,8 @@ export interface ModelSlashCommandInput {
   };
   readonly catalog?: readonly ChatModelCatalogEntry[];
   readonly getLastWorkflowReceipt?: () => ChatWorkflowTurnReceipt | undefined;
+  /** Why nothing can be sent on the model in use, under the chat's cost limit. */
+  readonly limitNote?: () => string | undefined;
 }
 
 export function createModelSlashCommands<Ctx>(
@@ -229,7 +231,7 @@ export function createModelSlashCommands<Ctx>(
           }), input.json || parsed.json, "model"));
           return;
         }
-        const switched = await input.switchModel(otherRoute !== undefined ? parsed.target : modelIdTypedForBackend(input.getBackend(), parsed.target) ?? parsed.target);
+        const switched = await input.switchModel(otherRoute !== undefined ? parsed.target : idToSend(parsed.target, input.getBackend(), input.io.env ?? process.env));
         if (switched.ok) {
           input.autoModel?.set(false);
           // `/model fable` switches to claude-fable-5-1: the name typed stays beside that id, as at launch.
@@ -297,7 +299,7 @@ function buildModelReceipt(
   const catalog = extra.includeCatalog === true
     ? modelCatalogRows(input.catalog ?? defaultChatModelCatalog(effectiveEnv), backend, effectiveEnv)
     : undefined;
-  const workflow = modelWorkflowCockpit(input), note = extra.result === undefined ? undefined : deprecatedModelNote(vendorForBackend(backend), extra.result.model, effectiveEnv);
+  const workflow = modelWorkflowCockpit(input), note = extra.result === undefined ? undefined : [deprecatedModelNote(vendorForBackend(backend), extra.result.model, effectiveEnv), input.limitNote?.()].filter((line) => line !== undefined).join("\n    ") || undefined;
   const requestedModel = requestedModelName(input.getModel(), input.requestedModel?.get());
   const currentLabel = formatChatModelLabel(input.getModel(), requestedModel);
   return {
@@ -535,22 +537,19 @@ function modelWorkflowCockpit(input: ModelSlashCommandInput): ChatWorkflowCockpi
 function canonicalManagedModelTarget(target: string, backend: string): { readonly model: string; readonly provider?: string } {
   const vendor = vendorForBackend(backend);
   if (vendor === undefined) return backend === "echo" ? { model: target } : { model: target, provider: backend };
-  const named = modelIdTypedForBackend(vendor, target); // the id line mode sends for it
-  if (named !== undefined) return { model: named, provider: vendor };
-  const separator = target.search(/[/:]/u);
-  if (separator > 0 && separator < target.length - 1) {
-    const prefix = target.slice(0, separator);
-    const qualifiedVendor = vendorForBackend(prefix);
-    // A slash in a provider's model id is not a provider qualifier unless it names this
-    // line-mode route. Preserve ids such as openrouter/anthropic/claude for that case.
-    if (qualifiedVendor === vendor) {
-      return {
-        model: canonicalizeModelAlias(vendor, target.slice(separator + 1)),
-        provider: vendor,
-      };
-    }
-  }
-  return { model: canonicalizeModelAlias(vendor, target), provider: vendor };
+  // The id line mode sends for it. A slash in a provider's model id is not a provider qualifier unless it names this
+  // line-mode route: `openrouter/anthropic/claude` is, `anthropic/claude` on OpenRouter is not.
+  return { model: canonicalizeModelAlias(vendor, modelIdTypedForBackend(vendor, target) ?? target), provider: vendor };
+}
+
+/**
+ * The model that `/model <target>` asks the provider in use for, without that provider's own name in front. The server that
+ * OPENAI_BASE_URL or ANTHROPIC_BASE_URL names gets the name as typed: it may have `openai/<model>` itself.
+ */
+function idToSend(target: string, backend: string, env: NodeJS.ProcessEnv): string {
+  const vendor = vendorForBackend(backend);
+  const id = modelIdTypedForBackend(vendor, target);
+  return id === undefined || savedPayer(vendor!, env) === "address" ? target : id;
 }
 
 function parseModelArgs(line: string, globalJson: boolean): { readonly ok: true; readonly target: string | undefined; readonly json: boolean; /** One line instead of the receipt: Omega types it after a question. */ readonly quiet: boolean } | { readonly ok: false; readonly token: string; readonly args: string; readonly json: boolean } {

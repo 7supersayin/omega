@@ -1,3 +1,4 @@
+import { messageBoxNote } from "../message-box.test-helper.js";
 /** A key in the message box is not drawn, whatever is done with it there. The text that is sent holds it. */
 import { useState } from "react";
 import { render } from "ink-testing-library";
@@ -35,21 +36,21 @@ describe("a key in the message box", () => {
   it("is never drawn, in one go, in two pieces and out of the history, and is sent whole", async () => {
     const { stdin, sent, frames, frame } = box(90, [`use ${KEY}`]);
     stdin.write(KEY);
-    await vi.waitFor(() => expect(frame()).toMatch(/^❯ sk-proj-••••••[▍ ]· looks like a key/mu));
+    await vi.waitFor(() => expect(frame()).toMatch(/^ *sk-••••••[▍ ]· looks like a key/mu));
     stdin.write("\r");
     await vi.waitFor(() => expect(sent).toEqual([KEY]));
     stdin.write(`use ${KEY.slice(0, 20)}`);
-    await vi.waitFor(() => expect(frame()).toContain("❯ use sk-proj-••••••"));
+    await vi.waitFor(() => expect(frame()).toContain("use sk-••••••"));
     stdin.write(KEY.slice(20));
     stdin.write(" for the shop");
-    await vi.waitFor(() => expect(frame()).toContain("❯ use sk-proj-•••••• for the shop"));
-    expect(frame().split("\n").at(-1)).toContain("looks like a key");
+    await vi.waitFor(() => expect(frame()).toContain("use sk-•••••• for the shop"));
+    expect(messageBoxNote(frame())).toBe("looks like a key");
     stdin.write("\r");
     await vi.waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]).toBe(`use ${KEY} for the shop`);
     stdin.write("\u001b[A");
     await vi.waitFor(() =>
-      expect(frame()).toMatch(/^❯ use sk-proj-••••••[▍ ]· looks like a key/mu),
+      expect(frame()).toMatch(/^ *use sk-••••••[▍ ]· looks like a key/mu),
     );
     stdin.write("\u001b[D\u001b[D");
     stdin.write("\r");
@@ -60,7 +61,7 @@ describe("a key in the message box", () => {
   it("is named in the row below a narrow box", async () => {
     const { stdin, frame } = box(26);
     stdin.write(KEY);
-    await vi.waitFor(() => expect(frame()).toContain("sk-proj-••••••"));
-    expect(frame().split("\n").at(-1)).toContain("looks like a key");
+    await vi.waitFor(() => expect(frame()).toContain("sk-••••••"));
+    expect(messageBoxNote(frame())).toBe("looks like a key");
   });
 });

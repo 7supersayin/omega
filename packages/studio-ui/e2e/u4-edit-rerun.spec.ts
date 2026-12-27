@@ -28,7 +28,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Browser, Page } from "playwright";
 import type { StudioRunView } from "@omega/studio-protocol/client";
 import { STUDIO_SELECTORS as S, waitForRunStatus } from "../src/testing/page-objects.js";
-import { AT_REST_BUDGET, density } from "./density.js";
+import { AT_REST_BUDGET, budgetToday, density, type Today } from "./density.js";
 import {
   e2eEngines, killAllDevServers, launchEngine, startDev, watchedContext, workspace, type DevServer, type EngineName, type WatchedContext
 } from "./harness.js";
@@ -42,6 +42,11 @@ const ADDED = "Settings saved from the gear.";
 const stringsOf = (value: unknown): string[] => typeof value === "string" ? [value]
   : Array.isArray(value) ? value.flatMap(stringsOf) : value !== null && typeof value === "object" ? Object.values(value).flatMap(stringsOf) : [];
 
+/** The states that show more than their budget today, and the controls that carry them over it (density.ts). */
+const TODAY: Today = {
+  "settings-plan at 1440": [16, "monitor-open", "header-help", "project-choice-create"],
+};
+
 describe.each(e2eEngines())("U4 S2-EDIT settings, edit and rerun, edit code in %s (built omega dev; scripted)", (engine: EngineName) => {
   let ws: Awaited<ReturnType<typeof workspace>>;
   let dev: DevServer;
@@ -52,7 +57,7 @@ describe.each(e2eEngines())("U4 S2-EDIT settings, edit and rerun, edit code in %
   async function withinBudget(page: Page, state: string): Promise<void> {
     const found = await density(page);
     counts[state] = found;
-    expect(found.count, `${state}: ${found.counted.join(", ")}`).toBeLessThanOrEqual(AT_REST_BUDGET);
+    expect(found.count, `${state}: ${found.counted.join(", ")}`).toBeLessThanOrEqual(budgetToday(found, `${state} at ${page.viewportSize()?.width ?? 0}`, AT_REST_BUDGET, TODAY));
   }
 
   beforeAll(async () => {

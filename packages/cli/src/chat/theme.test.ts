@@ -3,6 +3,7 @@ import { lineColours } from "./line-colours.js";
 import { BRAILLE_SPINNER_FRAMES, chatStyle, resolveChatColor, sectionRule } from "./theme.js";
 import { contrastRatio as contrast, fixedColourHex } from "./tui/readable-palette.js";
 import type { ChatCommandIo } from "./types.js";
+import { TOKENS } from "./tui/theme-tokens.js";
 
 /** The colour an SGR code of the line chat shows, `#rrggbb`. */
 function shown(code: string): string {
@@ -13,14 +14,15 @@ function shown(code: string): string {
 
 describe("chat theme", () => {
   it("chatStyle is a no-op when color is off and wraps in ANSI when on", () => {
+    const inColour = (hex: string): string => `\x1b[38;2;${[1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)).join(";")}mx\x1b[0m`;
     const off = chatStyle(false);
     const on = chatStyle(true, { COLORTERM: "truecolor", COLORFGBG: "7;0" });
     expect(off.accent("x")).toBe("x");
     expect(off.bold("x")).toBe("x");
-    expect(on.accent("x")).toBe("\x1b[38;2;212;160;106mx\x1b[0m");
+    expect(on.accent("x")).toBe(inColour(TOKENS.blue.dark));
     expect(on.bold("x")).toBe("\x1b[1mx\x1b[0m");
-    expect(on.muted("x")).toBe("\x1b[38;2;167;167;167mx\x1b[0m");
-    expect(on.dim("x")).toBe("\x1b[38;2;147;147;147mx\x1b[0m");
+    expect(on.muted("x")).toBe(inColour(TOKENS.soft.dark));
+    expect(on.dim("x")).toBe(inColour(TOKENS.dim.dark));
   });
 
   // "Bright black" is the background itself in several terminal schemes, and the faint attribute halves the contrast.
@@ -42,9 +44,12 @@ describe("chat theme", () => {
     }
   });
 
-  it("an answer's hues are a dark terminal's own; on a light one, and on one that does not say, they are hues that read there", () => {
-    expect(lineColours({ COLORFGBG: "7;0" }).answer.green).toBe("\x1b[32m");
-    for (const [env, grounds] of [[{ COLORFGBG: "0;15" }, ["#ffffff"]], [{}, ["#000000", "#ffffff"]]] as const) {
+  it("an answer has the hues of the look on a dark and on a light terminal, and on one that does not say hues that read on both", () => {
+    for (const COLORFGBG of ["7;0", "0;15"]) {
+      const { answer, line } = lineColours({ COLORFGBG });
+      expect([answer.green, answer.brightCyan]).toEqual([line.success, line.accentBright]);
+    }
+    for (const [env, grounds] of [[{ COLORFGBG: "7;0" }, ["#000000"]], [{ COLORFGBG: "0;15" }, ["#ffffff"]], [{}, ["#000000", "#ffffff"]]] as const) {
       for (const COLORTERM of ["truecolor", ""]) {
         for (const code of Object.values(lineColours({ ...env, COLORTERM }).answer)) {
           for (const ground of grounds) expect(contrast(shown(code), ground), `${JSON.stringify(code)} on ${ground}`).toBeGreaterThanOrEqual(4.5);

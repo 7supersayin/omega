@@ -10,14 +10,20 @@ import { MARKING_DISABLE } from "./mouse.js";
 import { KEYBOARD_ENHANCE_DISABLE } from "./terminal-input.js";
 
 /** Everything the full-screen chat switches on, switched off: keys, paste, the mouse, colours, its screen, the cursor. */
-export const TERMINAL_RESTORE = `${MARKING_DISABLE}${KEYBOARD_ENHANCE_DISABLE}\x1b[?2004l\x1b[?7h\x1b[0m\x1b[H\x1b[J\x1b[?1049l\x1b[?25h`;
+export const TERMINAL_RESTORE = `${MARKING_DISABLE}${KEYBOARD_ENHANCE_DISABLE}\x1b[?2004l\x1b[?7h\x1b[0m\x1b[H\x1b[J\x1b[?1049l\x1b[0 q\x1b[?25h`;
 
 const DONE = "done";
 /** Longer words are cut from the front: a shell reads its line byte by byte. */
 const MOST_CHARACTERS = 16_000;
 
-/** `$1`: what switches the terminal back. Lines on stdin: words for `printf %b`, or `done`. It outlives a hang-up. */
-const SCRIPT = `trap '' HUP INT QUIT TERM; words=; while IFS= read -r line; do [ "$line" = ${DONE} ] && exit 0; words=$line; done; { printf '%b' "$1"; printf '%b' "$words"; } > /dev/tty`;
+/** Begins the line for the pictures. Words never begin so: every backslash of theirs is written as a number. */
+const PICTURES = "\\p";
+
+/**
+ * `$1`: what switches the terminal back. Lines on stdin: words for `printf %b`, what gives pictures back (first, on the screen where they stand), or
+ * `done`. It outlives a hang-up. All of it is one print: the shell says "Killed" at the same moment, and that would stand in the middle.
+ */
+const SCRIPT = `trap '' HUP INT QUIT TERM; words=; pictures=; while IFS= read -r line; do case "$line" in '${DONE}') exit 0;; '${PICTURES}'*) pictures="\${line#??}";; *) words=$line;; esac; done; printf '%b%b%b' "$pictures" "$1" "$words" > /dev/tty`;
 
 /** Text for `printf %b`: one line, and nothing in it is an order to the shell. */
 function printfText(text: string): string {
@@ -33,17 +39,20 @@ function printfText(text: string): string {
 export interface TerminalGuard {
   /** What stands in the shell when the chat is gone without a word. The newest counts. */
   readonly keep: (words: string) => void;
+  /** What gives the pictures back that the terminal has now; empty when it has none. The newest counts. */
+  readonly pictures: (back: string) => void;
   /** The chat gives the terminal back itself. */
   readonly end: () => void;
 }
 
-const NONE: TerminalGuard = { keep() {}, end() {} };
+const NONE: TerminalGuard = { keep() {}, pictures() {}, end() {} };
 
 export function guardTerminal(restore: string, start: typeof spawn = spawn): TerminalGuard {
   if (ON_WINDOWS) return NONE;
   let pipe: Writable | undefined;
   try {
-    const child = start("sh", ["-c", SCRIPT, "omega-terminal-guard", printfText(restore)], {
+    // Without Omega's name: whoever ends everything of that name (`pkill -9 -f omega`) needs the guard most.
+    const child = start("sh", ["-c", SCRIPT, "terminal-guard", printfText(restore)], {
       stdio: ["pipe", "ignore", "ignore"],
       env: { PATH: process.env.PATH ?? "" },
     });
@@ -60,6 +69,7 @@ export function guardTerminal(restore: string, start: typeof spawn = spawn): Ter
     return NONE; // no `sh`: as it was before
   }
   let kept = "";
+  let backs = "";
   return {
     keep: (words) => {
       const line = printfText(
@@ -68,6 +78,12 @@ export function guardTerminal(restore: string, start: typeof spawn = spawn): Ter
       if (line === kept) return;
       kept = line;
       pipe?.write(`${line}\n`);
+    },
+    pictures: (back) => {
+      const line = printfText(back);
+      if (line === backs) return;
+      backs = line;
+      pipe?.write(`${PICTURES}${line}\n`);
     },
     end: () => {
       pipe?.end(`${DONE}\n`);
@@ -86,4 +102,13 @@ export function terminalGuard(): TerminalGuard {
 export function setTerminalGuard(guard: TerminalGuard = NONE): void {
   current.end();
   current = guard;
+  guarded = undefined;
+}
+
+let guarded: string | undefined;
+/** Guards the screen that is up, from its first picture on. Each guard is a program of its own, so there is a new one only for another way back. */
+export function guardScreen(restore: string): void {
+  if (restore === guarded) return;
+  setTerminalGuard(guardTerminal(restore));
+  guarded = restore;
 }

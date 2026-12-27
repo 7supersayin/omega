@@ -1,4 +1,5 @@
 /** The name of a file, an address and a sentence stand in one line on a card, so no name puts a "Yes" or a "No" on a row of its own. */
+import { withoutFrame } from "./card-frame.test-helper.js";
 import { cleanup, render } from "ink-testing-library";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { noAnswerBefore } from "../prompt-ready.test-helper.js";
@@ -68,7 +69,7 @@ it.each<[string, Partial<TuiApprovalRequest>]>([
       />,
     );
     await new Promise((resolve) => setTimeout(resolve, 60));
-    const rows = (lastFrame() ?? "").split("\n").map((row) => row.trim());
+    const rows = withoutFrame(lastFrame() ?? "").split("\n").map((row) => row.trim());
     // The real answers, once each.
     expect(
       rows.filter((row) => /^(?:❯ )?No$/u.test(row)),

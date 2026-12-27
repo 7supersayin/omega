@@ -9,7 +9,9 @@ import {
   savedDirectoryTrustDecision,
   type DirectoryTrustDecision
 } from "./directory-trust.js";
+import { permissionSettingsChanged, projectPermissionSettings } from "./directory-trust-permissions.js";
 import { directoryTrustPreview, printableName } from "./directory-trust-preview.js";
+import { openOwnOmegaDir } from "./omega-dir.js";
 import { answerInWords, saysNo, saysStop } from "./answer-words.js";
 import { FOLDER_NOT_SAID, nextStartHere, NOT_TRUSTED_ANY_MORE, startAnswerIsKept, TRUSTED_FROM_NOW_ON, yesForGood } from "./trust-answer-kept.js";
 // How a line is read at a question stands in a file of its own: commands outside the chat ask questions too, and need nothing of this one.
@@ -62,9 +64,12 @@ export const LINE_MODE_TRUST_NO_CHANGE = "Nothing changes for this folder. Your 
 
 /** Ask, apply and report. Resolves with the decision made, or `undefined` when the card was left unanswered. */
 export async function runLineModeTrustCard(input: LineModeTrustCardInput): Promise<DirectoryTrustDecision | undefined> {
+  openOwnOmegaDir(input.workspaceRoot);
   const ceremony = buildTrustCeremony({ workspaceRoot: input.workspaceRoot, ...(input.gitRoot !== undefined ? { gitRoot: input.gitRoot } : {}) });
   const providers = projectProviderEntries(input.workspaceRoot, input.env); // read before the question: the answer covers what it shows
   const review = reviewFolder(input);
+  let permission = projectPermissionSettings(input.workspaceRoot, input.env);
+  const settings = (): string[] => permission !== undefined ? ["  Its files change what chat may do here:", ...permission.items.map((item) => `    ${item}`), `    (${permission.note})`] : [];
   const { why } = startAnswerIsKept(input.workspaceRoot, input.env, input.gitRoot);
   const forGood = yesForGood(input.workspaceRoot, input.env, "[d]");
   const next = nextStartHere(input.workspaceRoot, input.env);
@@ -76,6 +81,7 @@ export async function runLineModeTrustCard(input: LineModeTrustCardInput): Promi
     ...ceremony.threatModel.map((line) => `  - ${line}`),
     ...(providers.length > 0 ? ["  Its .omega/models.json connects to:", ...providers.map((entry) => `    ${printableName(projectProviderLine(entry))}`)] : []),
     ...(review.things.length > 0 ? ["  It starts by itself:", ...review.things.map((thing) => `    ${folderThingInWords(thing)}`)] : []),
+    ...settings(),
     ...[forGood ?? why].flatMap((line) => (line === undefined ? [] : [`  ${line}`])),
     input.atStart === true
       ? `  Enter: not now, nothing more is allowed${next === "asks again" ? ", and the next chat here asks again" : ""}.`
@@ -103,6 +109,12 @@ export async function runLineModeTrustCard(input: LineModeTrustCardInput): Promi
       else if (input.atStart !== true) input.write(`${wrapOutside(directoryTrustUnchangedLine(input, next), terminalColumns())}\n`);
       if (isSent) input.send?.(typed);
       return undefined;
+    }
+    if (decision === "trusted" && permissionSettingsChanged(permission, input.workspaceRoot)) {
+      permission = projectPermissionSettings(input.workspaceRoot, input.env);
+      const now = settings();
+      input.write(wrapOutside(["Not trusted yet: the folder's approval settings changed while the question was open.", ...(now.length > 0 ? now : ["  It has none now."]), ""].join("\n"), terminalColumns()));
+      continue;
     }
     if (why !== undefined && !(forGood !== undefined && decision === "reduced")) {
       // As on the card of the full screen: a yes here is for more than one project, so no word keeps it for good. A no is kept where it ends one that was.

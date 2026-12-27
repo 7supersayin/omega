@@ -1,4 +1,4 @@
-// The transcript (UX spec §4.13): user messages right, the agent's left, centred at most 760 px wide. A
+// The transcript (UX spec §4.13): one column, who speaks beside what is said: your messages on a surface, the agent's answers on the page. A
 // message with branches (an edit) or attempts (a retry) shows "‹ 2 / 2 ›" to move between them; hovering a
 // user message offers Edit (send it again changed: a new branch), an agent message Retry (answer it again: a
 // new attempt; the earlier one stays). What the person wrote is shown as it was typed; a reply is shown with its headings,
@@ -14,7 +14,7 @@
 
 import { Suspense, useEffect, useRef, useState, type ReactElement } from "react"; import { lazyPart } from "../app/lazy-part.js";
 import type { StudioChatAgentMessage, StudioChatMessage, StudioChatNavigation, StudioChatUserMessage, StudioInterrupt, StudioRunStarter } from "@omega/studio-protocol/client";
-import { StartedByLine, startedInGraph, starterNoun } from "../run/StartedBy.js";
+import { StartedByLine, startedInGraph, starterNoun, starterWho } from "../run/StartedBy.js";
 import { runStatusLook } from "../run/status.js";
 import { ReplyInterrupted } from "./ReplyInterrupted.js";
 import { StatusMark } from "../run/StatusMark.js";
@@ -33,7 +33,9 @@ import { isRejectedCall, ToolCallRow } from "./ToolCallRow.js";
 import { useAskedRunsState } from "./useAskedRuns.js";
 import { TurnSteers } from "../story/TurnSteers.js";
 import { chatItems, type GraphRun } from "./graph-runs.js";
+import { NewerLines, StuckMessage } from "./ReadingRows.js";
 import { useCallerRefusal } from "../connection/caller-may.js";
+import { useOptionalConnection } from "../connection/ConnectionProvider.js";
 import { useComposerRefusal } from "../input/composer-refusal.js";
 import { readerLine } from "./viewer-words.js";
 
@@ -54,6 +56,7 @@ export interface TranscriptProps {
   /** Edit and Retry are offered (not while a reply is being written, never read-only). */
   readonly actions: boolean;
   readonly onChoose: (leaf: string) => void;
+  /** Resolves false when the person stopped it before anything went out: the text then stands in its box again. */
   readonly onEdit: (turnId: string, message: string) => unknown;
   readonly onRetry: (runId: string) => unknown;
   /**
@@ -166,10 +169,13 @@ export function Transcript(props: TranscriptProps): ReactElement {
   // instead of being invited to say something; the composer's note says why it sends nothing. An open empty conversation's
   // send only runs, so a caller who may run is invited there: the line follows the composer's own refusal.
   const reader = useComposerRefusal(props.startsConversation ?? true) !== null;
+  // Who wrote a message stands beside it: whoever its run names, else "You" where the server names nobody (omega dev).
+  const nobodyNamed = useOptionalConnection()?.connection.info?.caller === undefined;
   return (
     <div className="chat-scroll" data-testid="chat-transcript" tabIndex={-1} ref={scroller} onScroll={scrolled}
       onWheel={intent} onTouchMove={intent} onPointerDown={intent} onKeyDown={intent}>
       <div className="chat-column" ref={column}>
+        <StuckMessage scroller={scroller} column={column} />
         {loading && <p className="muted" aria-busy="true">Loading the chat…</p>}
         {!loading && items.length === 0 && <p className="chat-empty muted" data-testid="chat-empty">{reader ? readerLine(props.title) : `Say something to ${props.title}.`}</p>}
         <ol className="chat-list" aria-label="Chat" aria-live="polite" ref={list}>
@@ -183,7 +189,7 @@ export function Transcript(props: TranscriptProps): ReactElement {
             const starter = reply?.role === "agent" ? props.startedBy?.get(reply.runId) : undefined;
             const caller = asRun && starter !== undefined && starter.kind !== "person" ? { runId: reply!.runId, starter } : undefined;
             const fromGraph = asRun && (starter === undefined || startedInGraph(starter));
-            return <UserMessage key={`u:${message.turn}`} {...props} message={message} choices={navigation[index]} fromGraph={fromGraph} caller={caller} unseen={asRun && afterMessages(at)} />;
+            return <UserMessage key={`u:${message.turn}`} {...props} message={message} choices={navigation[index]} who={starter !== undefined ? starterWho(starter) : nobodyNamed ? "You" : undefined} fromGraph={fromGraph} caller={caller} unseen={asRun && afterMessages(at)} />;
           })}
         </ol>
         {later !== undefined && (
@@ -193,6 +199,7 @@ export function Transcript(props: TranscriptProps): ReactElement {
           </p>
         )}
         {lastReply !== undefined && lastReply.status !== "running" && <Suspense fallback={null}><ReviewSummary runId={lastReply.runId} /></Suspense>}
+        <NewerLines scroller={scroller} column={column} working={lastReply?.status === "running"} onNewest={() => { touched.current = false; follow.current = "end"; keep(); }} />
         <div ref={end} />
       </div>
     </div>
@@ -219,17 +226,22 @@ function GraphRunRow({ run, onOpen, focus, unseen }: { readonly run: GraphRun; r
   );
 }
 
-function UserMessage({ message, choices, actions, onChoose, onEdit, fromGraph, caller, unseen }: RowProps<StudioChatUserMessage> & {
+function UserMessage({ message, choices, actions, onChoose, onEdit, who, fromGraph, caller, unseen }: RowProps<StudioChatUserMessage> & {
+  readonly who: string | undefined;
   readonly fromGraph: boolean; readonly caller: { readonly runId: string; readonly starter: StudioRunStarter } | undefined; readonly unseen: boolean;
 }): ReactElement {
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(false), [stopped, setStopped] = useState<string>();
+  const edited = (next: string | undefined) => {
+    setEditing(false); setStopped(undefined);
+    if (next !== undefined) void Promise.resolve(onEdit(message.turn, next)).then((sent) => { if (sent === false) { setStopped(next); setEditing(true); } }, () => undefined);
+  };
   // A caller the list refuses a run is not offered Edit or Retry (each sends): off, the reason their title and description: the composer's note (#chat-note) says it once on the screen.
   const refused = useCallerRefusal("run");
   return (
     <li className="chat-message chat-user" data-testid="chat-message" data-role="user" data-turn={message.turn}>
       {editing
-        ? <EditMessage text={message.text} done={(next) => { setEditing(false); if (next !== undefined) onEdit(message.turn, next); }} />
-        : <div className="chat-bubble" data-testid="chat-text">{message.text}</div>}
+        ? <EditMessage text={stopped ?? message.text} done={edited} />
+        : <div className="chat-bubble" data-testid="chat-text" data-who={who}>{message.text}</div>}
       <div className="chat-tools">
         {fromGraph && <span className="chat-from-graph" data-testid="chat-from-graph" title="This turn was started in Graph with one message">Started in Graph</span>}
         {caller !== undefined && <StartedByLine runId={caller.runId} starter={caller.starter} className="chat-from-graph chat-started-by" testId="chat-started-by" />}
@@ -282,7 +294,7 @@ function AgentMessage({
     call.ok === false && call.ask === undefined && !isRejectedCall(call, reviewOf?.(message.runId, call.id)));
   const failedWith = message.status === "failed" && message.preset !== undefined ? message.preset : undefined;
   return (
-    <li className="chat-message chat-agent" data-testid="chat-message" data-role="agent" data-run-id={message.runId} data-status={message.status}
+    <li className="chat-message chat-agent" data-testid="chat-message" data-role="agent" data-run-id={message.runId} data-status={message.status} data-who={title}
       {...(picked ? { "data-picked": "true" } : {})}>
       {calls.length > 0 && (
         <ul className="chat-calls" aria-label={showTools ? "Tool calls" : "Failed tool calls"} data-testid="chat-tool-calls">
@@ -304,6 +316,9 @@ function AgentMessage({
             ? `Output cut at ${message.outputTruncation.limitBytes} bytes (of ${message.outputTruncation.originalBytes})`
             : <>Cut at the model's output limit (provider stop: <code>{message.outputTruncation.providerStopReason}</code>).</>}
         </p>
+      )}
+      {message.noProgress !== undefined && (
+        <p className="muted" role="status" data-testid="chat-no-progress">{message.noProgress} Send “continue” to let it go on, or word the request differently.</p>
       )}
       {!running && <RunReasoningSummary runId={message.runId} changed={message.status} />}
       {(message.status !== "succeeded" || askTurnComplete) && (

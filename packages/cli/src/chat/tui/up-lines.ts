@@ -18,6 +18,24 @@ const isCommand = (line: string): boolean => {
   return COMMAND.test(words) || PLAIN_WORD.test(words);
 };
 
+/**
+ * Whether a command, or a line behind `!`, was typed after the last message. What it printed stands last in the chat then, and it is
+ * that line that Esc twice brings back. `typed` is the last line that was typed in this chat: a few commands, such as `/keys`,
+ * print without a line of their own.
+ */
+export function ranSinceMessage(
+  rows: readonly { readonly role: string; readonly text: string }[],
+  typed = "",
+): boolean {
+  const ran = (line: string): boolean => isCommand(line) || line.trimStart().startsWith("!");
+  if (ran(typed)) return true;
+  for (let at = rows.length - 1; at >= 0; at -= 1) {
+    const { role, text } = rows[at]!;
+    if (role === "user") return ran(text);
+  }
+  return false;
+}
+
 /** `older`: so many lines at the beginning of the history are from earlier chats. */
 export function upLines(history: readonly string[], older: number): UpLines {
   const [before, commands, own]: [number[], number[], number[]] = [[], [], []];

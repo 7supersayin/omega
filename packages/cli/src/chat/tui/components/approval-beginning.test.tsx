@@ -2,6 +2,7 @@
  * A long change in the folder that `/undo` takes back is allowed at once, although only its beginning stands on the card. In
  * return the first line says how long all of it is and how much of it stands here, and every other change is read first.
  */
+import { withoutLineNumber } from "./card-frame.test-helper.js";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeApprovalPreview } from "../../approval-edit-preview.js";
@@ -10,12 +11,13 @@ import { noAnswerBefore, ownPromptTime } from "../prompt-ready.test-helper.js";
 import { defaultTuiTheme } from "../theme.js";
 import type { TuiApprovalDecision, TuiApprovalRequest } from "../types.js";
 import { ApprovalOverlay } from "./ApprovalOverlay.js";
+import { cardRows } from "./card-rows.test-helper.js";
 import { approvalCardRowBudget } from "./approval-card-layout.js";
 import { layoutDetailRows, wrapApprovalPaint } from "./approval-card-text.js";
 import {
   beginningOf,
   planQuestion,
-  QUESTION_COLUMNS,
+  cardWidth,
   type QuestionInput,
   type QuestionPlan,
 } from "./approval-question.js";
@@ -88,11 +90,11 @@ const beginningFor = ({ command, detail }: Change): ReturnType<typeof beginningO
 
 /** The plan of the closed card in a window of this size, as the card asks for it. */
 function plan(change: Change, columns: number, rows: number, foot?: string): QuestionPlan {
-  const width = Math.min(QUESTION_COLUMNS, columns - 2);
+  const width = cardWidth(columns);
   return planQuestion({
     headline: change.headline,
     reasons: [],
-    body: layoutDetailRows(change.detail, width - 2, true),
+    body: layoutDetailRows(change.detail, width, true),
     diff: change.detail,
     more: false,
     choices: CHOICES,
@@ -110,7 +112,16 @@ const said = (headline: string): number =>
   Number(/The first ([\d,]+):/u.exec(headline)?.[1]?.replaceAll(",", ""));
 /** The changed lines that stand there. A line that takes more than one row begins with its sign only once. */
 const drawn = (rows: readonly string[]): string[] => rows.filter((row) => /^[+-]/u.test(row));
-const heightOf = ({ width, headline, body, choices, foot, gap }: QuestionPlan): number => {
+const heightOf = ({
+  width,
+  bodyWidth,
+  choiceWidth,
+  headline,
+  body,
+  choices,
+  foot,
+  gap,
+}: QuestionPlan): number => {
   const rowsIn = (texts: readonly string[], columns: number): number =>
     texts.reduce((sum, text) => sum + wrapApprovalPaint(text || " ", columns).length, 0);
   return (
@@ -118,12 +129,12 @@ const heightOf = ({ width, headline, body, choices, foot, gap }: QuestionPlan): 
     (body.length === 0 ? 0 : gap) +
     rowsIn(
       body.map(({ text }) => text),
-      width - 2,
+      bodyWidth,
     ) +
     gap +
     rowsIn(
       choices.map(({ text }) => text),
-      width - 2,
+      choiceWidth,
     ) +
     (foot === undefined ? 0 : gap + rowsIn([foot], width))
   );
@@ -133,7 +144,8 @@ describe("what stands on the card", () => {
   it.each([
     [80, 24, ["Omega wants to write src/new.ts, 59 lines. The first 13:"]],
     [110, 34, ["Omega wants to write src/new.ts, 59 lines. The first 23:"]],
-    [60, 20, ["Omega wants to write src/new.ts, 59 lines. The first 9:"]],
+    // The margin of the page leaves this title no room in one row.
+    [60, 20, ["Omega wants to write src/new.ts, 59 lines. The first", "8:"]],
     [40, 24, ["Omega wants to write src/new.ts, 59", "lines. The first 11:"]],
     [120, 60, ["Omega wants to write src/new.ts, 59 lines. The first 49:"]],
   ] as const)("of a new file, at %ix%i", (columns, rows, headline) => {
@@ -154,10 +166,14 @@ describe("what stands on the card", () => {
 
   const over = "Omega wants to write over src/a.ts: 59";
   it.each([
-    [80, 24, [`${over} new lines, 120 taken out. The first 11:`]],
+    [80, 24, [`${over} new lines, 120 taken out. The`, "first 11:"]],
     [110, 34, [`${over} new lines, 120 taken out. The first 22:`]],
     [60, 20, [`${over} new lines, 120`, "taken out. The first 7:"]],
-    [40, 24, [over, "new lines, 120 taken out. The first 9:"]],
+    [
+      40,
+      24,
+      ["Omega wants to write over src/a.ts:", "59 new lines, 120 taken out. The", "first 9:"],
+    ],
     [120, 60, [`${over} new lines, 120 taken out. The first 48:`]],
   ] as const)("of a file that is written over, at %ix%i", (columns, rows, headline) => {
     const card = plan(WRITE_OVER, columns, rows);
@@ -171,8 +187,8 @@ describe("what stands on the card", () => {
 
   it.each([
     [80, 22, ["Omega wants to change src/a.ts: 12 new lines, 1 taken out. The first 10:"]],
-    [60, 20, ["Omega wants to change src/a.ts: 12 new lines, 1 taken out.", "The first 7:"]],
-    [40, 22, ["Omega wants to change src/a.ts: 12 new", "lines, 1 taken out. The first 8:"]],
+    [60, 20, ["Omega wants to change src/a.ts: 12 new lines, 1 taken", "out. The first 7:"]],
+    [40, 22, ["Omega wants to change src/a.ts: 12", "new lines, 1 taken out. The first 7:"]],
   ] as const)("of an edit, at %ix%i", (columns, rows, headline) => {
     const card = plan(EDIT, columns, rows);
     expect(card.headline).toEqual(headline);
@@ -349,9 +365,11 @@ async function show(request: TuiApprovalRequest, columns = 60, rows = 20, draft 
   const view = render(element(columns, rows));
   await pause(20);
   vi.advanceTimersByTime(2_000);
-  const rowsNow = (): string[] => (view.lastFrame() ?? "").replace(ANSI, "").split("\n");
+  let shownIn = columns;
+  const rowsNow = (): string[] => cardRows(view.lastFrame(), shownIn);
   return {
     rows: rowsNow,
+    height: () => (view.lastFrame() ?? "").split("\n").length,
     frame: () => rowsNow().join(" ").replace(/\s+/gu, " "),
     decided: () => onDecide.mock.calls.map(([decision]) => decision as TuiApprovalDecision),
     press: async (key: string, after = 0, then = 20): Promise<void> => {
@@ -360,29 +378,31 @@ async function show(request: TuiApprovalRequest, columns = 60, rows = 20, draft 
       await pause(then);
     },
     resize: async (wide: number, high: number): Promise<void> => {
+      shownIn = wide;
       view.rerender(element(wide, high));
       await pause(20);
     },
   };
 }
 type Shown = Awaited<ReturnType<typeof show>>;
-const drawnOn = (card: Shown): string[] => drawn(card.rows().map((row) => row.trimStart()));
+const drawnOn = (card: Shown): string[] => drawn(card.rows().map((row) => withoutLineNumber(row).trimStart()));
 
-/** The whole text is open and some of it was never there: nothing is decided, and the line is marked that shows more. */
-function expectOpened(card: Shown): void {
+/** The whole text is open and some of it was never there: nothing is decided, and the line is marked that shows more. `before`: the lines of the closed card. */
+function expectOpened(card: Shown, before: readonly string[] = []): void {
   expect(card.decided()).toEqual([]);
   expect(card.frame()).toContain("Nothing has run yet");
-  const left = 59 - drawnOn(card).length;
+  const left = 59 - new Set([...before, ...drawnOn(card)]).size;
   expect(card.frame()).toContain(`Yes, also to ${left} lines you have not seen No ❯ Show more`);
 }
 
 describe("the keys", () => {
   it.each([
     [80, 24, 13],
-    [110, 34, 23],
-    [60, 20, 9],
+    // A window with many rows gives some of them to the keys and to the air of the card.
+    [110, 34, 22],
+    [60, 20, 8],
     [40, 24, 11],
-    [120, 60, 49],
+    [120, 60, 48],
   ])("the card draws what was planned, at %ix%i", async (columns, rows, count) => {
     const card = await show(LONG, columns, rows);
     expect(card.frame()).toContain(
@@ -391,7 +411,7 @@ describe("the keys", () => {
     expect(drawnOn(card)).toEqual(numbered(59, "+").slice(0, count));
     expect(card.frame()).toContain(`❯ Yes No Show all 59 lines ${HINT}`);
     expect(card.frame()).not.toMatch(/New file|all edits/u);
-    expect(card.rows().length).toBeLessThanOrEqual(approvalCardRowBudget(rows));
+    expect(card.height()).toBeLessThanOrEqual(approvalCardRowBudget(rows));
   });
 
   // As on a card that holds all of its change.
@@ -440,7 +460,7 @@ describe("the keys", () => {
   // At these heights three lines have room, and with a line of Omega's own below them fewer.
   it.each([
     [80, 10],
-    [60, 10],
+    [64, 10],
     [60, 11],
     [40, 11],
   ])(
@@ -462,8 +482,12 @@ describe("the keys", () => {
   ] as const)("%s, the key of a wider yes, shows the text", async (_name, key, request) => {
     const card = await show(request);
     expect(card.frame()).not.toMatch(/all edits|after I close/u);
+    const before = drawnOn(card);
+    await pause(2_000); // rows count once they have stood there for a while
     await card.press(key, 0, ALONE);
-    expectOpened(card);
+    expectOpened(card, before);
+    // It goes on where the card ended; what the card says to the key can take the row of its last line.
+    expect(before.slice(-2)).toContain(drawnOn(card)[0]);
   });
 
   it("no wider yes stands there before all of it was read, and then every one does", async () => {
@@ -542,7 +566,7 @@ describe("another size of the window", () => {
     for (const [columns, rows, count] of [
       [80, 24, 13],
       [40, 24, 11],
-      [60, 20, 9],
+      [60, 20, 8],
     ] as const) {
       await card.resize(columns, rows);
       expect(said(card.frame())).toBe(count);

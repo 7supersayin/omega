@@ -416,9 +416,10 @@ async function chatSessionRows(storePath: string, out: (text: string) => void, e
   const folder = path.dirname(storePath);
   const sessions = path.join(folder, "chat-sessions.v2");
   if (!existsSync(sessions)) return;
-  const { rows, more } = await readChatSessionRows(path.join(sessions, "records"));
+  const { rows, more, note } = await readChatSessionRows(path.join(folder, "chat-sessions.json"));
+  if (note !== undefined) err(`Some saved chats are not listed: ${printable(note)}\n`);
   if (rows.length === 0) {
-    if (noRuns) chatSessionsHint(storePath, err);
+    if (noRuns && note === undefined) chatSessionsHint(storePath, err);
     return;
   }
   out(`omega chat sessions in ${printable(sessions)}${path.sep} (kept apart from durable runs), newest first:\n`);
@@ -435,10 +436,11 @@ async function chatSessionRows(storePath: string, out: (text: string) => void, e
 }
 
 /** The newest record files by modification time, read and summarized; a file that does not parse as a chat session is skipped. */
-async function readChatSessionRows(records: string): Promise<{ rows: ChatSessionRow[]; more: number }> {
-  let names: string[];
-  try { names = (await readdir(records)).filter((name) => name.endsWith(".json")); }
+async function readChatSessionRows(store: string): Promise<{ rows: ChatSessionRow[]; more: number; note?: string }> {
+  let own: OwnChatFiles;
+  try { own = await (await import("./chat/session-store-v2.js")).ownChatFiles(store); } // loaded here, not for `omega --help`
   catch { return { rows: [], more: 0 }; }
+  const { recordsDir: records, names, note } = own;
   const dated: { name: string; modified: number }[] = [];
   for (const name of names) {
     try { dated.push({ name, modified: (await stat(path.join(records, name))).mtimeMs }); }
@@ -458,10 +460,11 @@ async function readChatSessionRows(records: string): Promise<{ rows: ChatSession
     rows.push({ id, createdAt, updatedAt, turns });
   }
   rows.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
-  return { rows, more: Math.max(0, dated.length - CHAT_SESSION_ROWS) };
+  return { rows, more: Math.max(0, dated.length - CHAT_SESSION_ROWS), ...(note !== undefined ? { note } : {}) };
 }
 
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
+import type { OwnChatFiles } from "./chat/session-store-v2.js";
 
 import { runControlRecord, runControlRefusal, type JsonObject, type RunControlActor, type RunControlRecord } from "@omega/core";
 import { RUN_CONTROL_SELF, runControlSummaryLine } from "./run-control-summary.js";

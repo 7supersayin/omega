@@ -70,7 +70,7 @@ for (const columns of [50, 60, 80]) {
         try {
           bytes.push("shell history\r\n\x1b[?1049hchat frame");
           lifecycle.cleanup();
-          bytes.push('Saved. "omega chat --continue" goes on here.\r\n');
+          bytes.push('Saved. To go on with this chat: omega -c\r\n');
           lifecycle.cleanup();
           const output = bytes.join("");
           expect(output.indexOf("renderer stopped")).toBeGreaterThanOrEqual(0);

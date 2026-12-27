@@ -341,6 +341,7 @@ describe("a team-wide model-call limit (SocietyConfig.maxModelCalls)", () => {
     expect(terminatedByOf(result)).toBe("maxModelCalls:2");
     expect(result.status).toBe("budget_exhausted");
     expect(result.error).toBe("society stopped at its model-call limit: 2 of 2 calls made (maxModelCalls:2)");
+    expect(result.failureLimit).toEqual({ dimension: "model_calls", limit: 2 });
   });
 });
 
@@ -766,6 +767,7 @@ describe("paths the first round left untested", () => {
     expect(result.societyMemberRuns?.map((row) => [row.subtaskId, row.status])).toEqual([["one", "budget_exhausted"]]);
     expect(terminatedByOf(result)).toBe("maxModelCalls:2");
     expect(result.error).toBe("society stopped at its model-call limit: 2 of 2 calls made (maxModelCalls:2)");
+    expect(result.failureLimit).toEqual({ dimension: "model_calls", limit: 2 });
 
     // Directly: a call sent by stream through the provider core was given (the society's meter) is counted, its events
     // pass through as they came, and its usage is summed.

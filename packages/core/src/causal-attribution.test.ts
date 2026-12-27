@@ -169,6 +169,46 @@ describe("attributeRun — memory block cause", () => {
 // Skill/adapter attribution
 // ---------------------------------------------------------------------------
 
+describe("attributeRun — recalled records of equal score", () => {
+  const record = (id: string, content: string) => ({
+    id, content, scope: "workspace" as const, kind: "semantic" as const, tags: [], createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", metadata: {}
+  });
+  /** The order of the two records, which both score 1.00, whichever of the two ids each has. */
+  const orders = (answer: RunOutput["content"], used: string, unrelated: string, rankTiesByAnswer?: boolean) =>
+    [["mem-1", "mem-2"], ["mem-2", "mem-1"]].map(([usedId, otherId]) => {
+      const attribution = attributeRun({
+        output: makeOutput({ content: answer, memoriesRecalled: [record(otherId!, unrelated), record(usedId!, used)] }),
+        memoryReads: [makeMemoryRead({ memoryBlockId: otherId!, retrievalScore: 1 }), makeMemoryRead({ memoryBlockId: usedId!, retrievalScore: 0.9 })],
+        ...(rankTiesByAnswer !== undefined ? { rankTiesByAnswer } : {})
+      });
+      expect(attribution.candidates.map(({ score }) => score)).toEqual([1, 1]);
+      return attribution.candidates.map(({ artifactId }) => (artifactId === usedId ? "used" : "unrelated"));
+    });
+  const first = [["used", "unrelated"], ["used", "unrelated"]];
+
+  it.each([
+    ["a fact", "We call it the pager.", "our team calls on-call the pager", "the staging database is reset every Sunday night"],
+    ["shared filler words", "The deployment uses the blue production endpoint.", "blue endpoint", "the team was with the chairs of the office"],
+    ["text without spaces", "\u5f53\u756a\u306f\u30dd\u30b1\u30d9\u30eb\u3067\u3059", "\u30dd\u30b1\u30d9\u30eb\u306f\u5f53\u756a", "\u6bce\u9031\u65e5\u66dc"],
+  ])("puts the record the answer was made from first with rankTiesByAnswer: %s", (_, answer, used, unrelated) => {
+    expect(orders(answer, used, unrelated, true)).toEqual(first);
+    expect(orders([{ type: "text", text: answer }], used, unrelated, true)).toEqual(first);
+  });
+
+  it("goes by id without it, so an attribution made before stays the same", () => {
+    const [one, other] = orders("We call it the pager.", "our team calls on-call the pager", "the staging database is reset every Sunday night");
+    expect(one).toEqual([...other!].reverse());
+    expect(orders("We call it the pager.", "our team calls on-call the pager", "the staging database is reset every Sunday night", false)).toEqual([one, other]);
+  });
+
+  it("takes a saved output without content or with content that is not text", () => {
+    for (const content of [undefined, null, [null], 7]) {
+      const output = { ...makeOutput(), content, memoriesRecalled: [{ ...record("mem-1", ""), content: 7 }] } as unknown as RunOutput;
+      expect(attributeRun({ output, memoryReads: [makeMemoryRead({ memoryBlockId: "mem-1" })], rankTiesByAnswer: true }).candidates).toHaveLength(1);
+    }
+  });
+});
+
 describe("attributeRun — skill/adapter cause", () => {
   it("ranks an error-result adapter as a high-score candidate with retire ref", () => {
     const output = makeOutput();

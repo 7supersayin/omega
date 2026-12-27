@@ -107,7 +107,7 @@ export type ElasticMemberRunner = (input: ElasticMemberRunnerInput) => Promise<s
 
 const ROOT_ID = "elastic-root";
 /** Membership width default — matches the core elastic engine's own default (8). */
-const DEFAULT_MAX_MEMBERS = 8;
+export const DEFAULT_MAX_MEMBERS = 8;
 /** Redundant whole-task solving is a verification primitive, not unbounded vote amplification. */
 export const MAX_MINIMUM_INDEPENDENT_MEMBERS = 3;
 

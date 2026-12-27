@@ -1,4 +1,4 @@
-import type { ContentPart, Modality, ModelStreamEvent, TraceSink } from "./types.js";
+import type { ContentPart, Modality, ModelStreamEvent, ModelUsage, TraceSink } from "./types.js";
 import { createId } from "./id.js";
 import {
   createRealtimeLatencyGovernor,
@@ -57,7 +57,7 @@ export interface OmegaSpeechSynthesizeInput {
   readonly model?: string;
   /** The voice for this request. When absent, the provider's `voice`. */
   readonly voice?: string;
-  /** The audio format, such as `"mp3"`, `"opus"`, `"aac"`, `"flac"`, `"wav"` or `"pcm"`. The OpenAI-compatible provider uses `"mp3"` when absent. */
+  /** The audio format, such as `"mp3"`, `"opus"`, `"aac"`, `"flac"`, `"wav"` or `"pcm"`. The OpenAI-compatible provider uses `"mp3"` when absent, and `"wav"` when it speaks through OpenAI's Realtime API, which has `"wav"` and `"pcm"` only. */
   readonly format?: string;
   /** The speaking speed, where 1 is normal. When absent, the service's default. */
   readonly speed?: number;
@@ -69,6 +69,12 @@ export interface OmegaSpeechSynthesizeResult {
   readonly audio: Uint8Array;
   readonly format: string;
   readonly contentType: string;
+  /** What the voice said by the service's own account, when that is not the text word for word. Empty when the service did not tell. Absent for services that read a text exactly. */
+  readonly spokenText?: string;
+  /** The tokens of the request, and `costUsd` when Omega knows the price. Absent when the service does not tell. */
+  readonly usage?: ModelUsage;
+  /** The model that spoke. Present with `usage`. */
+  readonly model?: string;
 }
 
 export type OmegaSpeechTranscribeStreamEvent =
@@ -187,8 +193,14 @@ export interface OmegaOpenAISpeechProviderOptions {
    * @default "gpt-transcribe" on OpenAI's own API, else "whisper-1"
    */
   readonly transcribeModel?: string;
-  /** The speech model used when a request names none. OpenAI's own API stops serving the default on 2027-01-06. */
+  /**
+   * The speech model used when a request names none. OpenAI's own API stops serving the default, `tts-1` and `tts-1-hd` on
+   * 2027-01-06. Once it refuses them, the provider speaks there with `gpt-realtime-2.1-mini` instead, through the Realtime API.
+   * Name that model to do so before.
+   */
   readonly speechModel?: string;
+  /** Limits and checks for speaking through OpenAI's Realtime API. */
+  readonly realtime?: OmegaOpenAIRealtimeSpeechOptions;
   /**
    * The voice used when a request names none.
    *
@@ -223,6 +235,33 @@ export function createOmegaOpenAISpeechProvider(options: OmegaOpenAISpeechProvid
   const openAiTranscribes = options.transcribeModel === undefined && isOpenAiHost(baseUrl);
   const speechModel = options.speechModel ?? "gpt-4o-mini-tts";
   const defaultVoice = options.voice ?? "alloy";
+  /** Set once OpenAI's own API has refused a speech model on or after its last day: the next text goes to the Realtime API at once. */
+  let speechModelsEnded = false;
+  /** The way through the Realtime API: for its own models, and for a speech model that has `ended`. */
+  const realtimeRoute = (named: string, ended = speechModelsEnded): RealtimeSpeechRoute | undefined => {
+    const model = named.startsWith("gpt-realtime") ? named : ended && OPENAI_SPEECH_MODELS_ENDING.test(named) ? OPENAI_REALTIME_SPEECH_MODEL : undefined;
+    if (model === undefined || !isOpenAiHost(baseUrl)) return undefined;
+    const apiKey = ownField(options, "apiKey"), { defaultHeaders, realtime = {} } = options;
+    return {
+      id, baseUrl, model, voice: defaultVoice, ownFetch: options.fetch !== undefined, options: realtime,
+      ...(apiKey !== undefined && apiKey !== "" ? { apiKey } : {}), ...(defaultHeaders !== undefined ? { headers: defaultHeaders } : {})
+    };
+  };
+  /** After a refused speech request: the way through the Realtime API when OpenAI has ended the model, an error otherwise. */
+  const afterRefusal = async (model: string, response: Response): Promise<RealtimeSpeechRoute> => {
+    const { status } = response;
+    const reply = await safeText(response);
+    const mayConnect = options.fetch === undefined || options.realtime?.webSocket !== undefined;
+    const ended = [400, 403, 404, 410].includes(status) && new Date().toISOString() >= OPENAI_SPEECH_ENDS;
+    const route = mayConnect && ended ? realtimeRoute(model, true) : undefined;
+    if (route === undefined) throw new Error(`Speech provider ${id} synthesize failed: ${status} ${reply}${openAiSpeechShutdownNote(baseUrl, model, status)}`);
+    speechModelsEnded ||= status !== 400; // a 400 can have another cause, so it counts for this text only
+    return route;
+  };
+  const speakWhole = async (route: RealtimeSpeechRoute, input: OmegaSpeechSynthesizeInput): Promise<OmegaSpeechSynthesizeResult> => {
+    for await (const event of speakThroughRealtime(route, input)) if (event.kind === "speech.synthesis.completed") return event.result;
+    throw new Error(`Speech provider ${id} synthesize ended without the sound.`);
+  };
 
   const headers = (extra: Record<string, string> = {}): Record<string, string> => ({
     ...(options.apiKey ? { authorization: `Bearer ${options.apiKey}` } : {}),
@@ -270,9 +309,12 @@ export function createOmegaOpenAISpeechProvider(options: OmegaOpenAISpeechProvid
 
     async synthesize(input: OmegaSpeechSynthesizeInput): Promise<OmegaSpeechSynthesizeResult> {
       throwIfAborted(input.signal);
+      const model = input.model ?? speechModel;
+      const route = realtimeRoute(model);
+      if (route !== undefined) return speakWhole(route, input);
       const format = input.format ?? "mp3";
       const body: Record<string, unknown> = {
-        model: input.model ?? speechModel,
+        model,
         input: input.text,
         voice: input.voice ?? defaultVoice,
         response_format: format
@@ -285,9 +327,7 @@ export function createOmegaOpenAISpeechProvider(options: OmegaOpenAISpeechProvid
         body: JSON.stringify(body),
         ...(input.signal !== undefined ? { signal: input.signal } : {})
       });
-      if (!response.ok) {
-        throw new Error(`Speech provider ${id} synthesize failed: ${response.status} ${await safeText(response)}${openAiSpeechShutdownNote(baseUrl, input.model ?? speechModel, response.status)}`);
-      }
+      if (!response.ok) return speakWhole(await afterRefusal(model, response), input);
       const buffer = await response.arrayBuffer();
       const contentType = response.headers.get("content-type") ?? FORMAT_CONTENT_TYPES[format] ?? "application/octet-stream";
       return { audio: new Uint8Array(buffer), format, contentType };
@@ -295,9 +335,12 @@ export function createOmegaOpenAISpeechProvider(options: OmegaOpenAISpeechProvid
 
     async *synthesizeStream(input: OmegaSpeechSynthesizeInput): AsyncIterable<OmegaSpeechSynthesizeStreamEvent> {
       throwIfAborted(input.signal);
+      const model = input.model ?? speechModel;
+      const route = realtimeRoute(model);
+      if (route !== undefined) return yield* speakThroughRealtime(route, input);
       const format = input.format ?? "mp3";
       const body: Record<string, unknown> = {
-        model: input.model ?? speechModel,
+        model,
         input: input.text,
         voice: input.voice ?? defaultVoice,
         response_format: format
@@ -310,9 +353,7 @@ export function createOmegaOpenAISpeechProvider(options: OmegaOpenAISpeechProvid
         body: JSON.stringify(body),
         ...(input.signal !== undefined ? { signal: input.signal } : {})
       });
-      if (!response.ok) {
-        throw new Error(`Speech provider ${id} synthesize failed: ${response.status} ${await safeText(response)}${openAiSpeechShutdownNote(baseUrl, input.model ?? speechModel, response.status)}`);
-      }
+      if (!response.ok) return yield* speakThroughRealtime(await afterRefusal(model, response), input);
       const contentType = response.headers.get("content-type") ?? FORMAT_CONTENT_TYPES[format] ?? "application/octet-stream";
       const chunks: Uint8Array[] = [];
       if (response.body === null) {
@@ -651,6 +692,10 @@ export interface OmegaVoiceTurnResult {
   readonly responseAudio: Uint8Array;
   readonly audioFormat: string;
   readonly audioContentType: string;
+  /** What the voice said, when that is not `responseText` word for word ({@link OmegaSpeechSynthesizeResult.spokenText}). */
+  readonly spokenText?: string;
+  /** The tokens of speaking the answer, and `costUsd` when Omega knows the price. Not part of the model's own usage. */
+  readonly speechUsage?: ModelUsage;
   /**
    * Present only when `OmegaVoiceTurnInput.latencySlo` was set, on a {@link runOmegaVoiceTurn} or a
    * {@link streamOmegaVoiceTurn} call.
@@ -729,12 +774,20 @@ export type OmegaVoiceTurnStreamEvent =
       readonly audio: Uint8Array;
       readonly format: string;
       readonly contentType: string;
+      /** What the voice said, when that is not the text word for word ({@link OmegaSpeechSynthesizeResult.spokenText}). */
+      readonly spokenText?: string;
+      /** The tokens of speaking it, and `costUsd` when Omega knows the price. */
+      readonly speechUsage?: ModelUsage;
     }
   | {
       readonly kind: "voice.synthesis.completed";
       readonly audio: Uint8Array;
       readonly format: string;
       readonly contentType: string;
+      /** What the voice said, when that is not the text word for word ({@link OmegaSpeechSynthesizeResult.spokenText}). */
+      readonly spokenText?: string;
+      /** The tokens of speaking it, and `costUsd` when Omega knows the price. */
+      readonly speechUsage?: ModelUsage;
     }
   | {
       readonly kind: "voice.turn.completed";
@@ -834,7 +887,8 @@ export async function runOmegaVoiceTurn(input: OmegaVoiceTurnInput): Promise<Ome
     responseText,
     responseAudio: tts.audio,
     audioFormat: tts.format,
-    audioContentType: tts.contentType
+    audioContentType: tts.contentType,
+    ...speechFacts(tts)
   };
   if (latencyDecision !== undefined) {
     return { ...result, latencyDecision };
@@ -918,7 +972,7 @@ export async function* streamOmegaVoiceTurn(input: OmegaVoiceTurnStreamInput): A
         textOf: (event) => (event.kind === "model.stream.delta" && event.content !== undefined ? modelStreamContentText(event.content) : undefined)
       });
       throwIfAborted(input.signal);
-      yield { kind: "voice.synthesis.completed", audio: spoken.tts.audio, format: spoken.tts.format, contentType: spoken.tts.contentType };
+      yield { kind: "voice.synthesis.completed", audio: spoken.tts.audio, format: spoken.tts.format, contentType: spoken.tts.contentType, ...speechFacts(spoken.tts) };
       const latencyDecision = now !== undefined ? governVoiceTurnLatency(input, ids, samples) : undefined;
       yield {
         kind: "voice.turn.completed",
@@ -928,6 +982,7 @@ export async function* streamOmegaVoiceTurn(input: OmegaVoiceTurnStreamInput): A
           responseAudio: spoken.tts.audio,
           audioFormat: spoken.tts.format,
           audioContentType: spoken.tts.contentType,
+          ...speechFacts(spoken.tts),
           ...(latencyDecision !== undefined ? { latencyDecision } : {})
         }
       };
@@ -1000,7 +1055,8 @@ export async function* streamOmegaVoiceTurn(input: OmegaVoiceTurnStreamInput): A
       kind: "voice.synthesis.completed",
       audio: tts.audio,
       format: tts.format,
-      contentType: tts.contentType
+      contentType: tts.contentType,
+      ...speechFacts(tts)
     };
     const latencyDecision = now !== undefined ? governVoiceTurnLatency(input, ids, samples) : undefined;
     const result: OmegaVoiceTurnResult = {
@@ -1009,6 +1065,7 @@ export async function* streamOmegaVoiceTurn(input: OmegaVoiceTurnStreamInput): A
       responseAudio: tts.audio,
       audioFormat: tts.format,
       audioContentType: tts.contentType,
+      ...speechFacts(tts),
       ...(latencyDecision !== undefined ? { latencyDecision } : {})
     };
     yield { kind: "voice.turn.completed", result };
@@ -1254,13 +1311,16 @@ async function safeText(response: Response): Promise<string> {
     return "<unreadable>";
   }
 }
+import { ownField } from "./own-fields.js";
 import { sameHostFetch } from "./same-host-fetch.js";
+import { OPENAI_REALTIME_SPEECH_MODEL, speakThroughRealtime, speechFacts, type OmegaOpenAIRealtimeSpeechOptions, type RealtimeSpeechRoute } from "./speech-openai-realtime.js";
 
 /** OpenAI's replacement for whisper-1 on this endpoint. It answers with `text` too, and takes `languages[]` for `language`. */
 const OPENAI_TRANSCRIBE_MODEL = "gpt-transcribe";
 
-/** The speech models OpenAI's own API stops serving on 2027-01-06 (https://developers.openai.com/api/docs/deprecations, read 2026-12-23). */
+/** The speech models OpenAI's own API stops serving on that day (https://developers.openai.com/api/docs/deprecations, read 2026-12-24). */
 const OPENAI_SPEECH_MODELS_ENDING = /^(?:tts-1|tts-1-hd|gpt-4o-mini-tts(?:-\d{4}-\d{2}-\d{2})?)$/;
+const OPENAI_SPEECH_ENDS = "2027-01-06";
 
 /**
  * What to add to a refused speech request that OpenAI's own API may have refused because the model is gone. The sentence is
@@ -1268,8 +1328,8 @@ const OPENAI_SPEECH_MODELS_ENDING = /^(?:tts-1|tts-1-hd|gpt-4o-mini-tts(?:-\d{4}
  */
 function openAiSpeechShutdownNote(baseUrl: string, model: string, status: number): string {
   if ((status !== 400 && status !== 404 && status !== 410) || !OPENAI_SPEECH_MODELS_ENDING.test(model) || !isOpenAiHost(baseUrl)) return "";
-  return ` (OpenAI's own API stops serving ${model} on 2027-01-06, and its replacement works only on the Realtime API, which this provider does not use. ` +
-    "To keep speaking, set baseUrl and speechModel to another OpenAI-compatible speech server, or use createOmegaGoogleSpeechProvider.)";
+  return ` (OpenAI's own API stops serving ${model} on ${OPENAI_SPEECH_ENDS}. After that this provider speaks through its Realtime API, with a fetch of your own only when realtime.webSocket is set too; speechModel "${OPENAI_REALTIME_SPEECH_MODEL}" does so now. ` +
+    "createOmegaGoogleSpeechProvider and other OpenAI-compatible speech servers read a text word for word.)";
 }
 
 /** Whether `baseUrl` is OpenAI's own API, regional hosts such as `eu.api.openai.com` included. */

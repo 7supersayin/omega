@@ -19,7 +19,7 @@ import {
   shouldRouteToChatTui,
 } from "../../chat-command/tui-routing.js";
 import { CONNECT_VENDORS, vendorEnvApiKey } from "../../connect/vendor-metadata.js";
-import { readJsonFileSync } from "../../json-file.js";
+import { readPlainJsonSync } from "../../plain-file.js";
 import { customProvidersPath } from "../custom-providers/path.js";
 import { chatProviderCatalogEntryForBackend } from "../provider-catalog-data.js";
 
@@ -154,7 +154,7 @@ export function ownFlagValue(args: readonly string[], flag: string): string | un
 export function readJsonSafe(file: string): Record<string, unknown> | undefined {
   if (!existsSync(file)) return undefined;
   try {
-    const parsed = readJsonFileSync(file);
+    const parsed = readPlainJsonSync(file);
     return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : undefined;
@@ -163,7 +163,7 @@ export function readJsonSafe(file: string): Record<string, unknown> | undefined 
   }
 }
 
-function hasManagedSettingsPresent(env: NodeJS.ProcessEnv): boolean {
+export function hasManagedSettingsPresent(env: NodeJS.ProcessEnv): boolean {
   if (
     Object.hasOwn(env, "OMEGA_MANAGED_SETTINGS_PATH") &&
     (env["OMEGA_MANAGED_SETTINGS_PATH"]?.trim().length ?? 0) > 0
@@ -204,6 +204,7 @@ export const FAST_BOOT_ALLOWED_BOOL_FLAGS: ReadonlySet<string> = new Set([
   "--tui",
   "--demo",
   "--fullscreen",
+  "--no-fullscreen",
   "--plain",
   "--onboarding",
   "--getstarted",

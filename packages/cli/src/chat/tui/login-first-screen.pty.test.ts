@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Terminal } from "@xterm/headless";
 import { afterAll, describe, expect, it } from "vitest";
+import { messageBoxText } from "./message-box.test-helper.js";
 
 /**
  * X03 (FR-01, audit run s11-tour-80): every way to connect a model on the first screen works inside the TUI.
@@ -30,7 +31,8 @@ const DRIVER = path.join(CLI_ROOT, "scripts", "tui-e2e", "screen_pty.py");
 const TSX_LOADER = createRequire(path.join(CLI_ROOT, "package.json")).resolve("tsx");
 const CONSOLE_KEYS_URL = "https://platform.claude.com/settings/keys";
 const WAYS = "Connect a model";
-const PLANS = "Which account do you have?";
+/** Behind the last row of the card. */
+const OTHERS = "Another service with its own address";
 /** The guide with its steps, which nobody asked for on a first start. */
 const GUIDE = /step \d\/6/;
 const EMPTY_BOX = "First connect a model: /login";
@@ -109,15 +111,15 @@ const OPEN_WAYS: readonly Step[] = [
   ["wait", WAYS, 60], ["quiet", 0.8, 15], ["sleep", 1],
 ];
 
-/** `Sign in with ChatGPT, Claude or another account`, then the plan with this name. Two waits. */
+/** `Something else`, then the account with this name. Two waits. */
 const choosePlan = (name: string): readonly Step[] => [
-  ["send", "1"], ["wait", PLANS, 30], ["quiet", 0.8, 15],
+  ["send", "7"], ["wait", OTHERS, 30], ["quiet", 0.8, 15],
   ["send", name], ["wait", `Search: ${name}`, 30], ["sleep", 0.5], ["send", "\r"],
 ];
 
 function drive(machine: Machine, cols: number, rows: number, steps: readonly Step[], prefix: readonly Step[] = OPEN_WAYS): Run {
   const spec = {
-    argv: [process.execPath, "--import", pathToFileURL(TSX_LOADER).href, ENTRY, "chat"],
+    argv: [process.execPath, "--import", pathToFileURL(TSX_LOADER).href, ENTRY, "chat", "--no-fullscreen"], // the terminal keeps the chat, so it can be read afterwards
     cwd: machine.work,
     env: machine.env,
     cols,
@@ -181,20 +183,24 @@ describe.skipIf(process.platform === "win32")("the ways to connect on the first 
     const machine = freshMachine();
     const run = drive(machine, 80, 24, [
       ["mark"],
-      ["send", "\r"], ["wait", PLANS, 30], ["quiet", 0.8, 15],
+      ["send", "7"], ["wait", OTHERS, 30], ["quiet", 0.8, 15],
       ["send", "\u001b"], ["wait", WAYS, 30], ["quiet", 0.8, 15],
-      ["send", "\u001b[B"], ["sleep", 0.5], ["send", "\r"], ["wait", "Enter saves · Esc back", 30], ["quiet", 0.8, 15],
+      ["send", "\u001b[A"], ["sleep", 0.5], ["send", "\u001b[A"], ["sleep", 0.5], ["send", "\u001b[A"], ["sleep", 0.5], ["send", "\r"], ["wait", "Enter saves · Esc back", 30], ["quiet", 0.8, 15],
     ]);
     expect(run.failedWait, plain(run.raw)).toBeNull();
-    const menu = (await screenAt(run.raw, 80, 24, run.marks[2])).viewport.map((row) => row.trim()).filter((row) => row !== "");
+    const menu = (await screenAt(run.raw, 80, 24, run.marks[2])).viewport.map((row) => row.replace(/^ *┌ (.*?) ─+┐ *$/u, "$1").replace(/^ *│|│ *$/gu, "").trim()).filter((row) => row !== "");
     const first = menu.indexOf(WAYS);
-    expect(menu.slice(first, first + 6), menu.join("\n")).toEqual([
+    expect(menu.slice(first, first + 10).map((row) => row.replace(/ {2,}/gu, " ")), menu.join("\n")).toEqual([
       WAYS,
-      "❯ Sign in with ChatGPT, Claude or another account",
-      "Paste an API key",
-      "Another service with its own address",
-      "Future AGI gateway",
-      "Enter chooses · Esc back",
+      "One of these is enough.",
+      "❯ ChatGPT with your plan: Plus, Pro, Business",
+      "Claude with your plan: Pro, Max",
+      "GitHub Copilot with your plan",
+      "API key you pay for what you use",
+      "Future AGI your company's gateway",
+      "I have no key yet start without paying",
+      "Something else more accounts, your own server",
+      "Enter chooses · or paste a key now · Esc: write first, connect later",
     ]);
     expect(menu.join("\n")).not.toContain("found on this computer"); // nothing was
     expect(menu.at(-1)).toContain("no model yet");
@@ -205,12 +211,12 @@ describe.skipIf(process.platform === "win32")("the ways to connect on the first 
     const machine = freshMachine();
     const run = drive(machine, 80, 24, [
       ["wait", WAYS, 60], ["wait", "Your message goes out after this.", 30], ["sleep", 1.5],
-      ["send", "\r"], ["wait", PLANS, 30], ["quiet", 0.8, 15],
+      ["send", "\r"], ["wait", "Before you sign in: ChatGPT", 30], ["quiet", 0.8, 15],
     ], [
       ["wait", "Do you trust the folder", 150], ["quiet", 0.8, 15], ["send", "what is this project?"], ["sleep", 0.5], ["send", "\r"],
     ]);
     expect(run.failedWait, plain(run.raw)).toBeNull();
-    expect((await screenAt(run.raw, 80, 24)).viewport.join("\n")).toContain(PLANS);
+    expect((await screenAt(run.raw, 80, 24)).viewport.join("\n")).toContain("Before you sign in: ChatGPT");
     expect(browserCalls(machine)).toEqual([]);
   }, 300_000);
 
@@ -245,15 +251,14 @@ describe.skipIf(process.platform === "win32")("the ways to connect on the first 
     expect(run.failedWait, plain(run.raw)).toBeNull();
     const { viewport } = await screenAt(run.raw, 80, 24);
     expect(viewport.join("\n")).not.toContain(WAYS);
-    const box = viewport.filter((row) => row.includes("❯")).join("\n");
-    expect(box).toMatch(new RegExp(`❯ ${text}\\s*(?:▍|│|$)`, "u"));
+    expect(messageBoxText(viewport.join("\n"))).toBe(text);
     expect(browserCalls(machine)).toEqual([]);
   }, 300_000);
 
   it("80x24: a digit past the menu is typing, not a hidden sign-in", async () => {
     const machine = freshMachine();
     const run = drive(machine, 80, 24, [
-      ["send", "7"], ["wait", "What you type is your message. Enter sends it.", 30], ["quiet", 0.8, 15],
+      ["send", "9"], ["wait", "What you type is your message. Enter sends it.", 30], ["quiet", 0.8, 15],
       ["send", "\r"], ["wait", "so Enter chose nothing", 30], ["quiet", 0.8, 15]
     ]);
     expect(run.failedWait, plain(run.raw)).toBeNull();
@@ -267,19 +272,19 @@ describe.skipIf(process.platform === "win32")("the ways to connect on the first 
   it("60x24: the lines fit, and the digit past them opens nothing", async () => {
     const machine = freshMachine();
     const run = drive(machine, 60, 24, [
-      ["send", "5"], ["wait", "What you type is your message. Enter sends it.", 30], ["quiet", 0.8, 15]
+      ["send", "8"], ["wait", "What you type is your message. Enter sends it.", 30], ["quiet", 0.8, 15]
     ]);
     expect(run.failedWait, plain(run.raw)).toBeNull();
     const viewport = (await screenAt(run.raw, 60, 24)).viewport;
     for (const row of viewport) expect(row.length).toBeLessThanOrEqual(60);
-    const all = flat(viewport.join("\n"));
-    expect(all).toContain("❯ Sign in with ChatGPT, Claude or another account Paste an API key Another service with its own address Future AGI gateway");
+    const all = flat(viewport.map((row) => row.replace(/^ *│ | *│ *$/gu, "")).join("\n"));
+    expect(all).toContain("❯ ChatGPT with your plan: Plus, Pro, Business Claude with your plan: Pro, Max GitHub Copilot with your plan API key you pay for what you use Future AGI your company's gateway I have no key yet start without paying Something else more accounts, your own server");
     expect(all).not.toContain("Before you sign in");
     expect(browserCalls(machine)).toEqual([]);
     expect(storedTermsAcknowledgment(machine)).toBe(false);
   }, 300_000);
 
-  it("80x24: the Anthropic Console, among the plans, opens its page (stubbed) and then the key field", async () => {
+  it("80x24: the Anthropic Console, behind Something else, opens its page (stubbed) and then the key field", async () => {
     const machine = freshMachine();
     const run = drive(machine, 80, 24, [...choosePlan("Anthropic Console"), ["wait", "Enter saves · Esc back", 30], ["quiet", 0.8, 15]]);
     expect(run.failedWait, plain(run.raw)).toBeNull();
@@ -297,35 +302,34 @@ describe.skipIf(process.platform === "win32")("the ways to connect on the first 
     const run = drive(machine, 80, 24, [
       // From the menu that opened by itself: a plan → OpenRouter → acknowledge the terms.
       ...choosePlan("OpenRouter"), ["wait", "Before you sign in", 30], ["quiet", 0.8, 15],
-      ["send", "y"], ["wait", "waiting for OpenRouter browser login", 60], ["sleep", 2.5], ["mark"],
+      ["send", "y"], ["wait", "sign in to OpenRouter in the browser", 60], ["sleep", 2.5], ["mark"],
       // Esc stops it, and that is all it does: the plans, which stood aside while it waited, are there again.
       // (The wait reads the stream, so it names only the part of the line that fits before the terminal wraps it.)
-      ["send", "\u001b"], ["wait", "OpenRouter browser login cancelled — closed the sign-in listener", 30],
-      ["wait", PLANS, 30], ["sleep", 1.5], ["mark"],
+      ["send", "\u001b"], ["wait", "Stopped. Nothing was changed.", 30],
+      ["wait", "type a name to find one", 30], ["sleep", 1.5], ["mark"],
       // Back to the message box, then /login again: the slot is free (no "already waiting"), and /login cancel stops it.
       ["send", "\u001b"], ["wait", WAYS, 30], ["quiet", 0.8, 15],
       ["send", "\u001b"], ["wait", EMPTY_BOX, 30], ["quiet", 0.8, 15],
       ["send", "/login"], ["sleep", 1], ["send", "\r"], ["wait", WAYS, 30], ["quiet", 0.8, 15],
-      ...choosePlan("OpenRouter"), ["wait", "waiting for OpenRouter browser login", 60], ["sleep", 1.5],
-      ["send", "/login cancel"], ["sleep", 1], ["send", "\r"], ["wait", "OpenRouter browser login cancelled", 30], ["sleep", 1.5], ["mark"],
+      ...choosePlan("OpenRouter"), ["wait", "sign in to OpenRouter in the browser", 60], ["sleep", 1.5],
+      ["send", "/login cancel"], ["sleep", 1], ["send", "\r"], ["wait", "/login to start again.", 30], ["sleep", 1.5], ["mark"],
     ]);
     expect(run.failedWait, plain(run.raw)).toBeNull();
     // marks: one per wait and per mark step, in order (2 for the prefix); the three marks are entries 6, 9 and 17.
     expect(run.marks).toHaveLength(18);
     const [waitingAt, plansBackAt, finalAt] = [run.marks[6], run.marks[9], run.marks[17]];
     const waiting = (await screenAt(run.raw, 80, 24, waitingAt)).viewport.join("\n");
-    expect(waiting).toMatch(/waiting for OpenRouter browser login · 0:0[1-9]/u);
+    expect(waiting).toMatch(/Your turn: sign in to OpenRouter in the browser · [1-9]s · Esc stops/u);
     expect(waiting).not.toMatch(GUIDE);
     const plansBack = (await screenAt(run.raw, 80, 24, plansBackAt)).viewport.join("\n");
     expect(plansBack).toContain("❯ OpenRouter");
-    expect(plansBack).not.toMatch(/waiting for OpenRouter|step \d\/6/);
+    expect(plansBack).not.toMatch(/Your turn|step \d\/6/);
     const final = await screenAt(run.raw, 80, 24, finalAt);
-    expect(final.viewport.join("\n")).not.toContain("waiting for OpenRouter");
+    expect(final.viewport.join("\n")).not.toContain("Your turn");
     const history = flat(final.history.join("\n"));
-    expect(history.split("OpenRouter browser login cancelled").length - 1).toBe(2);
-    expect(history).toContain(
-      "OpenRouter browser login cancelled — closed the sign-in listener; nothing was stored. /login to start again.",
-    );
+    expect(history.split("Stopped. Nothing was changed.").length - 1).toBe(2);
+    expect(history).toContain("Stopped. Nothing was changed. /login to start again.");
+    expect(history).not.toContain("openrouter.ai/auth"); // the link stands under Down
     expect(history).not.toMatch(/already waiting|OAuth login failed/);
     // Two sign-ins, each to OpenRouter with a loopback callback: the first slot was freed by the cancel.
     const calls = browserCalls(machine);

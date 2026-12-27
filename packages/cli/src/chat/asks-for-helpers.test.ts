@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { helpersRequested, taskTreeOrchestrationRequested } from "./approval-orchestration.js";
 
 describe("a message that asks for helpers", () => {
@@ -178,6 +178,16 @@ describe("a message that asks for helpers", () => {
   it("changes nothing about how a message is worked on", () => {
     const route = { routeMode: "direct", source: "classifier" } as const;
     expect(taskTreeOrchestrationRequested({ route, text: "please use five agents" })).toBe(false);
+  });
+
+  it("a message without a word for helpers goes through no pattern: it holds no key up", () => {
+    const looks = vi.spyOn(RegExp.prototype, "exec");
+    try {
+      expect(helpersRequested("why is the checkout slow? please look at the cart first")).toBe(false);
+      expect(looks.mock.calls.length).toBeLessThanOrEqual(1);
+    } finally {
+      looks.mockRestore();
+    }
   });
 
   it("is read within a moment, whatever stands in the message", () => {

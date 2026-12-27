@@ -14,7 +14,7 @@
  * — never clobbers newer v2 state) and crash-safe (receipt LAST); the legacy file is never touched.
  */
 import { createHash } from "node:crypto";
-import { chmod, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdirSync, statSync } from "node:fs"; import { chmod, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -33,11 +33,12 @@ import {
   type JsonObject,
   type Message
 } from "@omega/core";
-import { ensureOmegaDirGitignoreFor } from "./omega-dir-gitignore.js";
+import { ensureOmegaDirGitignoreFor } from "./omega-dir-gitignore.js"; import { mayClose } from "./omega-dir.js";
+import { chatSessionStoreV2Root } from "./session-store-root.js";
 import { chatSessionFirstMessage, chatSessionLastMessage, chatSessionWasCutOff } from "./session-first-message.js";
 import { countTranscriptTurns, validCompactedTurns } from "./transcript-turns.js";
 import { assertHeldSecretAdmission, createRedactionMemo, knownSecretValues, maskingAhead, sameSecretValues, stringifyRedacted } from "../connect/known-secret-values.js";
-import { ownField } from "../own-fields.js"; import { removeStepsLeft } from "./running-steps.js"; import { emptyRecordOf, erasedChatAt } from "./erased-chats.js";
+import { ownField } from "../own-fields.js"; import { removeStepsLeft } from "./running-steps.js"; import { emptyRecordOf, erasedChatAt, noteNotesTaken, notesTaken, type NotesTaken } from "./erased-chats.js";
 
 export const CHAT_SESSION_INDEX_PROTOCOL = "omega-chat-session-index/v1" as const;
 export const CHAT_SESSION_SEARCH_INDEX_PROTOCOL = "omega-chat-session-search-index/v3" as const;
@@ -123,11 +124,7 @@ export interface ChatSessionStoreV2Options {
   readonly notify?: (line: string) => void;
 }
 
-/** The v2 root directory (`<store minus .json>.v2`) derived from the configured legacy store path. */
-export function chatSessionStoreV2Root(storePath: string): string {
-  const resolved = path.resolve(storePath);
-  return resolved.endsWith(".json") ? `${resolved.slice(0, -".json".length)}.v2` : `${resolved}.v2`;
-}
+export { chatSessionStoreV2Root };
 
 /** Deterministic record-id → file name mapping (collision-proofed with a hash suffix when sanitized). */
 export function chatSessionRecordFileName(id: string): string {
@@ -181,12 +178,75 @@ export async function refuseLinkedChatSessionStore(root: string): Promise<void> 
       if (isMissingFileError(error)) return false;
       throw error;
     });
-    if (!linked || (dir !== outputs && !cameWithUntrustedFolder(dir, process.env, true)) || ([legacy, `${legacy}.json`].includes(dir) && !leadsOutOfRepository(dir))) continue;
+    if (!linked || (dir !== outputs && !([legacy, `${legacy}.json`].includes(dir) ? isLinkOfProject(dir) : cameWithUntrustedFolder(dir, process.env, true)))) continue;
     // The folder by its name in `.omega` only: an error message reaches crash reports, a local path never should.
     const name = path.relative(path.dirname(root), dir);
     throw dir === outputs
       ? new LinkedChatSessionStoreError(`chat session store folder ${name} is a symbolic link; refusing to use it. Remove the link to start a fresh store.`)
       : linkedByProject(name);
+  }
+}
+
+/** A link out of the repository that git tracks, in a folder nobody has trusted: what is behind it is not this project's. */
+const isLinkOfProject = (file: string): boolean =>
+  cameWithUntrustedFolder(file, process.env, true) && leadsOutOfRepository(file);
+
+/** The names of the record files in `recordsDir`; `others` are such links. A person's own link to a saved chat is followed, as in 1.9.0. */
+async function recordFileNames(recordsDir: string): Promise<{ readonly own: string[]; readonly others: string[] }> {
+  const files = await readdir(recordsDir, { withFileTypes: true }).catch((error: unknown) => {
+    if (isMissingFileError(error)) return [];
+    throw error;
+  });
+  const own: string[] = [], others: string[] = [];
+  for (const file of files) {
+    if (!file.name.endsWith(".json")) continue;
+    (file.isSymbolicLink() && isLinkOfProject(path.join(recordsDir, file.name)) ? others : own).push(file.name);
+  }
+  return { own, others };
+}
+
+/** What a look at the saved chats of a folder may read, without opening the store. */
+export interface OwnChatFiles {
+  readonly recordsDir: string;
+  /** The record files, those behind a link that came with the project left out. */
+  readonly names: readonly string[];
+  /** The single file an earlier release kept the chats in; absent when it is such a link. */
+  readonly legacy?: string;
+  /** Set when a link keeps chats out: which one, and both ways on. */
+  readonly note?: string;
+}
+
+/**
+ * The files of the saved chats beside `storePath` that belong to this project. Every list that does not open the store
+ * reads them from here, so a cloned project cannot show the chats of another one through a link it brought along.
+ */
+export async function ownChatFiles(storePath: string): Promise<OwnChatFiles> {
+  const root = chatSessionStoreV2Root(storePath);
+  const recordsDir = path.join(root, "records");
+  const behind = omegaLinkCameWithProject(root)
+    ? ".omega"
+    : [root, recordsDir].find((dir) => isLink(dir) && cameWithUntrustedFolder(dir, process.env, true));
+  if (behind !== undefined) {
+    const name = behind === ".omega" ? behind : path.relative(path.dirname(root), behind);
+    return { recordsDir, names: [], note: linkedByProject(name).message };
+  }
+  const { own, others } = await recordFileNames(recordsDir);
+  const legacy = path.resolve(storePath);
+  const isLegacyOwn = !(isLink(legacy) && isLinkOfProject(legacy));
+  const linked = others[0] !== undefined ? path.relative(path.dirname(root), path.join(recordsDir, others[0])) : isLegacyOwn ? undefined : path.basename(legacy);
+  return {
+    recordsDir,
+    names: own,
+    ...(isLegacyOwn ? { legacy } : {}),
+    ...(linked !== undefined ? { note: linkedByProject(linked).message } : {})
+  };
+}
+
+function isLink(file: string): boolean {
+  try {
+    return lstatSync(file).isSymbolicLink();
+  } catch {
+    return false;
   }
 }
 
@@ -253,7 +313,21 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
     return state;
   }
 
+  /** Where the chats are kept. */
+  get folder(): string { return this.root; }
+
+  /**
+   * Whether the folder of the records is there. It is `gone` when only it, or the `.omega` around it, was removed, and
+   * `place-gone` when the project or the disk that held it is not there either: nothing is to be made in that place.
+   */
+  whereabouts(): "there" | "gone" | "place-gone" {
+    if (existsSync(this.recordsDir)) return "there";
+    const around = path.dirname(this.root);
+    return existsSync(path.basename(around) === ".omega" ? path.dirname(around) : around) ? "gone" : "place-gone";
+  }
+
   async create(run: DurableRunCreate): Promise<DurableRunRecord> {
+    if (this.ready && this.whereabouts() === "gone") this.ready = false; // removed while the chat runs: made again below
     await this.ensureReady();
     return withFileStoreLock(this.indexPath, STORE_NAME, async () => {
       const record = await this.markSave(undefined, createDurableRunRecord(run));
@@ -306,6 +380,23 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
   }
 
   /**
+   * The records of one chat, the oldest first, as {@link list} gives them. A record never changes the chat it belongs to, so the
+   * index says which files to read; one that it does not know yet is read to see.
+   */
+  async recordsOfSession(sessionId: string): Promise<DurableRunRecord[]> {
+    await this.ensureReady();
+    const read = await this.readIndex();
+    const known = new Map(read.ok ? read.index.entries.map((row) => [row.file, row.chatSessionId]) : []);
+    const records: DurableRunRecord[] = [];
+    for (const file of await this.listRecordFiles()) {
+      if (known.has(file) && known.get(file) !== sessionId) continue;
+      const record = await this.readRecordFile(file);
+      if (record?.metadata?.["chatSessionId"] === sessionId) records.push(record);
+    }
+    return records.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  /**
    * Return only records whose indexed text can contain a query. Queries shorter than three characters
    * deliberately use the authoritative full scan because an n-gram index cannot safely narrow them.
    */
@@ -320,9 +411,12 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
       return { records: await this.list(), sessionsSearched: eligible.length, indexed: false };
     }
     let search: { ok: true; index: ChatSessionSearchIndexFile } | { ok: false };
+    /** Chats written since the search index was: they are looked through themselves, whatever it says of them. */
+    let written: ReadonlyMap<string, ChatSessionIndexEntry> | undefined;
     try {
       search = await this.readSearchIndex();
-      if (!search.ok || searchIndexNeedsRefresh(search.index, index)) {
+      written = search.ok ? fewWrittenSince(search.index, index) : undefined;
+      if (written === undefined) {
         await withFileStoreLock(this.indexPath, STORE_NAME, async () => {
           const current = await this.readIndex();
           if (current.ok) await this.ensureSearchIndexLocked(current.index);
@@ -349,10 +443,16 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
     const records: DurableRunRecord[] = [];
     for (const slot of candidateSlots ?? []) {
       const id = idsBySlot.get(slot);
-      if (id === undefined || !eligibleIds.has(id)) continue;
+      if (id === undefined || !eligibleIds.has(id) || written?.has(id) === true) continue;
       const entry = search.index.entries[id];
       const record = entry === undefined ? undefined : await this.readRecordFile(entry.file);
       if (record !== undefined) records.push(record);
+    }
+    for (const row of written?.values() ?? []) {
+      const record = eligibleIds.has(row.id) ? await this.readRecordFile(row.file) : undefined;
+      if (record === undefined) continue;
+      const held = new Set(searchGrams(record));
+      if (stringGrams(normalized).every((gram) => held.has(gram))) records.push(record);
     }
     return { records, sessionsSearched: eligible.length, indexed: true };
   }
@@ -421,12 +521,12 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
   }
 
   /** First-load gate: dirs, one-shot legacy migration, and an index that parses (lock held once). */
-  private async ensureReady(): Promise<void> {
-    if (this.ready) {
-      return;
-    }
+  private ensureReady(): Promise<void> { return this.readying ??= this.makeReady().catch((error: unknown) => { this.readying = undefined; throw error; }); }
+  /** One wait for all who ask before it is ready, so that the saves of a chat go on in the order in which they came. */
+  private readying: Promise<void> | undefined;
+  private async makeReady(): Promise<void> {
     await refuseLinkedChatSessionStore(this.root); // before the lock, which makes a folder and a file behind such a link
-    await withFileStoreLock(this.indexPath, STORE_NAME, async () => {
+    mkdirSync(this.root, { recursive: true, mode: 0o700 }); await withFileStoreLock(this.indexPath, STORE_NAME, async () => {
       await this.ensureDirsLocked();
       await this.migrateLegacyLocked();
       let read = await this.readIndex();
@@ -440,10 +540,10 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
   }
 
   private async ensureDirsLocked(): Promise<void> {
-    await mkdir(this.recordsDir, { recursive: true, mode: 0o700 });
+    await mkdir(this.recordsDir, { recursive: true, mode: 0o700 }); const around = path.dirname(this.root);
     await refuseLinkedChatSessionStore(this.root);
-    // mkdir's mode is unreliable (umask/recursive quirks) — tighten explicitly (owner-only transcripts).
-    for (const dir of [path.dirname(this.root), this.root, this.recordsDir]) {
+    // mkdir's mode is unreliable (umask/recursive quirks) — tighten explicitly (owner-only transcripts). Others may use the folder around them.
+    for (const dir of [...(mayClose(around) ? [around] : []), this.root, this.recordsDir]) {
       // Never through a link: chmod would change the folder it points at.
       if (!(await lstat(dir).then((info) => info.isSymbolicLink(), () => true))) await chmod(dir, 0o700).catch(() => undefined);
     }
@@ -545,6 +645,7 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
       return undefined;
     }
     const filePath = path.join(this.recordsDir, file);
+    if (isLink(filePath) && isLinkOfProject(filePath)) return undefined; // the chat of another project
     try {
       const text = await readFile(filePath, "utf8"), parsed = JSON.parse(text) as unknown;
       if (isDurableRunRecord(parsed)) {
@@ -570,14 +671,7 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
   }
 
   private async listRecordFiles(): Promise<string[]> {
-    try {
-      return (await readdir(this.recordsDir)).filter((name) => name.endsWith(".json")).sort();
-    } catch (error) {
-      if (isMissingFileError(error)) {
-        return [];
-      }
-      throw error;
-    }
+    return (await recordFileNames(this.recordsDir)).own.sort();
   }
 
   private async readIndex(): Promise<{ ok: true; index: ChatSessionIndexFile } | { ok: false; reason: "missing" | "corrupt" }> {
@@ -638,10 +732,15 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
   /** Size and time of every record file, by name. */
   private async statRecordFiles(): Promise<ReadonlyMap<string, RecordFileStat>> {
     const files = new Map<string, RecordFileStat>();
-    await Promise.all((await this.listRecordFiles()).map(async (file) => {
-      const info = await stat(path.join(this.recordsDir, file)).catch(() => undefined); // removed since it was listed
+    let sliceEnd = performance.now() + STAT_SLICE_MS;
+    for (const file of await this.listRecordFiles()) {
+      // One by one without a promise for each: with thousands of chats the promises took longer than the disk.
+      const info = statOf(path.join(this.recordsDir, file));
       if (info !== undefined) files.set(file, { size: info.size, mtimeMs: info.mtimeMs });
-    }));
+      if (performance.now() < sliceEnd) continue;
+      await new Promise<void>((resolve) => { setImmediate(resolve); });
+      sliceEnd = performance.now() + STAT_SLICE_MS;
+    }
     return files;
   }
 
@@ -894,6 +993,17 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
     return erasedChatAt(this.root, id);
   }
 
+  /** How far memory is with the notes of chats that an earlier version had erased (erased-chats.ts). */
+  async notesTaken(user: string | undefined): Promise<NotesTaken | undefined> {
+    return notesTaken(this.root, user);
+  }
+
+  async noteNotesTaken(user: string | undefined, taken: NotesTaken): Promise<void> {
+    await withFileStoreLock(this.indexPath, STORE_NAME, () =>
+      noteNotesTaken(this.root, user, taken, (file, value) => this.writeJsonAtomic(file, value)),
+    );
+  }
+
   /** Where the long outputs of a chat stand, and the steps of its running turn (running-steps.ts). */
   toolOutputFolder(sessionId: string): string {
     return toolOutputSessionDirectory(path.join(this.root, TOOL_OUTPUT_DIRECTORY), sessionId);
@@ -913,6 +1023,18 @@ export class ChatSessionStoreV2 implements DurableRunStore, ChatSessionRecordLoo
         ...(older !== undefined ? { [OLDER_VERSION_SAVED_AT_METADATA_KEY]: older } : {})
       }
     };
+  }
+}
+
+/** So long the files of the chats are looked at before keys and the screen get their turn. */
+const STAT_SLICE_MS = 5;
+
+/** Undefined for a file that was removed since it was listed, or that cannot be looked at. */
+function statOf(filePath: string): RecordFileStat | undefined {
+  try {
+    return statSync(filePath, { throwIfNoEntry: false });
+  } catch {
+    return undefined;
   }
 }
 
@@ -982,19 +1104,15 @@ const SEARCH_GRAM_LENGTH = 3;
  */
 export async function peekChatSessionRecords(storePath: string, onUnreadable?: () => void): Promise<DurableRunRecord[]> {
   const root = chatSessionStoreV2Root(storePath);
-  const recordsDir = path.join(root, "records");
-  const files = await readdir(recordsDir).then(
-    (names) => names.filter((name) => name.endsWith(".json")),
-    (error: unknown) => { if (isMissingFileError(error)) return []; throw error; }
-  );
+  const { recordsDir, names: files, legacy: legacyPath } = await ownChatFiles(storePath);
   const records: DurableRunRecord[] = [];
   for (const file of files) {
     const record = await peekJson(path.join(recordsDir, file));
     if (isDurableRunRecord(record)) records.push(record);
     else if (record !== PEEK_MISSING) onUnreadable?.();
   }
-  if (!(await fileExists(path.join(root, "migration.json")))) {
-    const legacy = await peekJson(path.resolve(storePath));
+  if (legacyPath !== undefined && !(await fileExists(path.join(root, "migration.json")))) {
+    const legacy = await peekJson(legacyPath);
     if (!Array.isArray(legacy) && legacy !== PEEK_MISSING) onUnreadable?.();
     const present = new Set(files);
     for (const record of Array.isArray(legacy) ? legacy : []) {
@@ -1027,6 +1145,19 @@ export async function peekChatSessionList(storePath: string): Promise<{
   }
   return { records: await peekChatSessionRecords(storePath) };
 }
+
+/** What {@link peekChatSessionRecords} gives of one chat, without reading the others when the store's index knows each record. */
+export async function peekRecordsOfChatSession(storePath: string, sessionId: string): Promise<readonly DurableRunRecord[]> {
+  const { entries, records } = await peekChatSessionList(storePath);
+  if (entries === undefined) return records;
+  const folder = path.join(chatSessionStoreV2Root(storePath), "records");
+  const found = await Promise.all(filesOfSession(entries, sessionId).map((file) => peekJson(path.join(folder, file))));
+  return found.filter(isDurableRunRecord).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+/** In the order in which a store's own list reads them, so that of two records of one chat both ways give the same one first. */
+const filesOfSession = (entries: readonly ChatSessionIndexEntry[], sessionId: string): string[] =>
+  entries.filter((row) => row.chatSessionId === sessionId).map((row) => row.file).sort();
 
 /** Whether a list can show this row. The file may lie in a folder that somebody else wrote, so its fields can hold anything. */
 function isListable(row: ChatSessionIndexEntry): boolean {
@@ -1111,6 +1242,32 @@ function searchIndexNeedsRefresh(
   return ignoredId === undefined
     ? Object.keys(search.entries).length !== expected.length
     : Object.keys(search.entries).length > expected.length + 1;
+}
+
+/** So many chats, and so many bytes of them, are read for a search sooner than the whole search index is made anew. */
+const WRITTEN_AT_MOST = 40;
+const WRITTEN_BYTES_AT_MOST = 4_000_000;
+
+/**
+ * The rows of chats that are new or changed since the search index was written, by record id. Undefined when it has to be made
+ * anew: too many of them, or it still knows a chat that is gone, whose text may not stay in it.
+ */
+function fewWrittenSince(
+  search: ChatSessionSearchIndexFile,
+  expected: readonly ChatSessionIndexEntry[],
+): ReadonlyMap<string, ChatSessionIndexEntry> | undefined {
+  const written = new Map<string, ChatSessionIndexEntry>();
+  let known = 0;
+  let bytes = 0;
+  for (const row of expected) {
+    const indexed = Object.hasOwn(search.entries, row.id) ? search.entries[row.id] : undefined;
+    if (indexed !== undefined) known += 1;
+    if (indexed?.file === row.file && indexed.revision === row.revision) continue;
+    written.set(row.id, row);
+    bytes += row.size;
+    if (written.size > WRITTEN_AT_MOST || bytes > WRITTEN_BYTES_AT_MOST) return undefined;
+  }
+  return Object.keys(search.entries).length > known ? undefined : written;
 }
 
 function searchIndexEntry(record: DurableRunRecord, file: string, slot: number): ChatSessionSearchIndexEntry {
@@ -1221,7 +1378,7 @@ function isMissingFileError(error: unknown): boolean {
 import { readableCompactSummary } from "./auto-compaction.js";
 import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
 import { CHAT_TOOL_OUTPUTS_METADATA_KEY, TOOL_OUTPUT_DIRECTORY, restoreToolOutputArtifacts, savedToolOutputFiles, toolOutputSessionDirectory } from "./tui/tool-output-artifacts.js";
-import { cameWithUntrustedFolder, leadsOutOfRepository, omegaLinkCameWithProject } from "../project-data-gate.js";
+import { cameWithUntrustedFolder, leadsOutOfRepository, omegaLinkCameWithProject } from "../project-data-gate.js"; import { existsSync, lstatSync } from "node:fs";
 
 /** When a version that merges what several windows save wrote the record last: the same time as `updatedAt`. */
 const SAVED_AT_METADATA_KEY = "chatSavedAt";

@@ -24,6 +24,8 @@ export interface RefusedMessage {
   commandSent(): void;
   /** Another message was refused: the one that is set aside, to stand before it. */
   take(): HeldLine | undefined;
+  /** Whether `text` is the message that is kept here. */
+  keeps(text: string | undefined): boolean;
   /** A message was sent. */
   sent(): void;
 }
@@ -73,6 +75,7 @@ export function useRefusedMessage(box: {
       held.current = undefined;
       return line;
     },
+    keeps: (text) => text !== undefined && held.current?.line.text.trim() === text.trim(),
     sent: () => {
       held.current = undefined;
     },

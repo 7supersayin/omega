@@ -162,6 +162,20 @@ describe("the events in a very long run's record", () => {
     expect(recordToSave(record)).toBe(record);
   });
 
+  it("a run whose one tool gave back 5 MB is past it: its record holds that result a few times, not thirty", () => {
+    const result = "x".repeat(5 * 1024 * 1024);
+    const at = (id: number, times: number) => ({ id: `c${id}`, phase: "after_superstep", state: { steps: Array.from({ length: times }, () => ({ output: result })) } }) as unknown as AgentWorkflowCheckpoint;
+    const checkpoints = [at(0, 0), at(1, 1), at(2, 3), at(3, 3)];
+    const large = {
+      run: { status: "succeeded", checkpoints },
+      streamEvents: [{ kind: "workflow.step.finished", step: { output: result } }, ...checkpoints.map((checkpoint) => ({ kind: "workflow.checkpointed", checkpoint: checkpoint as unknown as JsonValue }))],
+    } as unknown as WorkflowRunCreate;
+    markCheckpointsStored(checkpoints);
+    const times = (record: WorkflowRunCreate) => Math.round(JSON.stringify(record).length / result.length);
+    expect(times(large)).toBe(15);
+    expect(times(recordToSave(large))).toBe(4);
+  });
+
   it("past it name a checkpoint the record's run holds, and keep one it does not", () => {
     const saved = recordToSave(record, 3000);
     expect(saved.run).toBe(record.run);

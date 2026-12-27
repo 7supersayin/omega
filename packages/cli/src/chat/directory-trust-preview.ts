@@ -2,6 +2,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { DEFAULT_LEARNING_RUNBOOK_STORE, DEFAULT_LEARNING_SKILL_STORE } from "../skill-inventory.js";
 import { projectProviderEntries, projectProviderLine } from "../connect/project-provider-boundary.js"; import { projectChatConfigTrustGatedSetupFields } from "./config.js";
+import { projectPermissionSettings } from "./directory-trust-permissions.js";
 import { discoverInstructionFiles } from "./project-instructions.js";
 import { SKILLS_STORE_RELATIVE_PATH } from "./skills-registry.js";
 import { WORKSPACE_AGENTS_DIR } from "./workspace-subagents.js";
@@ -10,13 +11,15 @@ import { WORKSPACE_AGENTS_DIR } from "./workspace-subagents.js";
  * The trust card's one-time preview: what this directory WOULD load if you trusted it, by name only.
  *
  * It lists the repo instruction files the prompt would fold in, the `.omega/agents` specs that would join the roster,
- * the stored skill and runbook files that would load, and the project config's `setup` fields that would apply. It
+ * the stored skill and runbook files that would load, and the project config's `setup` fields that would apply.
+ * Its permission mode and its permission profiles come first. It
  * reads directory listings, file sizes and the config's key names: no file's text, no spec's instructions and no
  * setup value reaches a line, and nothing in the directory runs. Both trust cards (the full-screen one and line
  * mode's) print these lines and decide nothing.
  */
 export function directoryTrustPreview(workspaceRoot: string, env: NodeJS.ProcessEnv = process.env): readonly string[] {
-  const lines: string[] = safely(() => projectProviderEntries(workspaceRoot, env), []).map((entry) => `model ${printableName(projectProviderLine(entry))}`);
+  const lines: string[] = (safely(() => projectPermissionSettings(workspaceRoot, env), undefined)?.items ?? []).map((item) => `approval settings ${item}`);
+  for (const entry of safely(() => projectProviderEntries(workspaceRoot, env), [])) lines.push(`model ${printableName(projectProviderLine(entry))}`);
   for (const file of safely(() => discoverInstructionFiles(workspaceRoot), [])) {
     lines.push(`instruction file  ${printableName(file)}${sizeNote(path.join(workspaceRoot, file))}`);
   }

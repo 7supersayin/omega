@@ -2,16 +2,22 @@ import { drawNode, type DOMElement } from "ink";
 import { useInsertionEffect, useLayoutEffect, useReducer, useRef, type RefObject } from "react";
 import { ChatFind } from "./chat-find.js";
 import { ChatSelection } from "./chat-selection.js";
-import { drawnRows } from "./drawn-text.js";
-import { ChatScroll, newBelow, RUNNING_ANSWER, type DrawnItem } from "./fullscreen-scroll.js";
+import { forTerminal } from "./answer-files.js";
+import { drawWholeStarOnly } from "./components/StartStar.js";
+import { drawnRows, linkAt, withoutMargin } from "./drawn-text.js";
+import { behindThing, firstWholeRow, seenRow, type SeenRow } from "./above-card.js";
+import { marginOf, namesHang } from "./page.js";
+import { ChatRows } from "./chat-rows.js";
+import { ChatScroll, RUNNING_ANSWER, type DrawnItem } from "./fullscreen-scroll.js";
 import { YOGA_EDGE_TOP } from "./live-region-cap.js";
+import { subscribeMotion, type MotionLevel } from "./motion.js";
 import type { MouseButtonEvent } from "./mouse.js";
+import { AIR_BELOW_OWN_FROM, APART_FROM_ROWS, drawNewer, drawOmegasName, drawOwnMessage, isNamed, LANDING_MS, LANDING_STEPS, lighter, OWN_MESSAGE_FROM_ROWS, ROWS_LOOKED_AT, rowsLeftOut, withOmegasName, type WaysDown } from "./scroll-rows.js";
+import type { TuiTheme } from "./theme.js";
 import type { TuiMessage } from "./types.js";
 
 /** Rows one mouse-wheel notch scrolls (the common terminal convention). */
 export const FULLSCREEN_WHEEL_ROWS = 3;
-/** Rows a page keeps from the previous page, so reading across PageUp/PageDown never loses the thread. */
-const PAGE_OVERLAP_ROWS = 2;
 /**
  * Renders that a new height may ask for in one synchronous commit chain. A settled layout needs one or two; React
  * aborts the whole app at 50 nested updates.
@@ -28,10 +34,27 @@ export interface FullscreenTranscriptInput {
   readonly layoutKey: string;
   /** Rows of the window assumed until it has been laid out once. */
   readonly fallbackViewportRows: number;
+  /** The rows of the whole window. */
+  readonly windowHeight: number;
+  /** The box of what stands below the chat while Omega works. */
+  readonly liveRef: BoxRef;
   /** The window with the line below it. Its owner measures it too. */
   readonly regionRef: BoxRef;
+  readonly theme: TuiTheme;
+  /** `/access on`: a reader says every row that changes. So the own message is not kept at the top, and the line below names no number. */
+  readonly isRead: boolean;
+  /** `/motion`: a message one goes to is lighter for a moment only with all of it. */
+  readonly motion: MotionLevel;
+  /** What goes to the newest line when the picture is painted. */
+  readonly waysDown: RefObject<WaysDown>;
   /** Puts marked text on the clipboard; returns the word that says so, and a shorter one for a narrow window. */
   readonly copy: (text: string) => readonly string[];
+  /** The word that stands on the screen now. */
+  readonly copySaid: (word: string) => void;
+  /** Opens what stands behind an address that was clicked. False for an address that opens nothing. */
+  readonly open?: (address: string) => boolean;
+  /** Whether a click opens something at this moment. */
+  readonly opensNow?: () => boolean;
 }
 
 export interface FullscreenTranscript {
@@ -39,8 +62,8 @@ export interface FullscreenTranscript {
   readonly visible: readonly TuiMessage[];
   /** Rows to leave between them and the running answer. */
   readonly gap: number;
-  /** What is new under a chat that is not at its end; undefined at the end. */
-  readonly below: string | undefined;
+  /** Whether a row below the window is left for the line about newer text. */
+  readonly below: boolean;
   /** The window: what stands above or below it is cut off. */
   readonly viewportRef: BoxRef;
   /** The column inside the window: one child box per `visible` message, the gap if there is one, the running answer. */
@@ -51,6 +74,10 @@ export interface FullscreenTranscript {
   readonly scrollBy: (rows: number) => void;
   /** Scroll one window (less a small overlap) toward older (`up`) or newer (`down`) messages. */
   readonly page: (direction: "up" | "down") => void;
+  /** Goes to the person's own message above, or to the next one below. */
+  readonly toOwnMessage: (direction: "up" | "down") => void;
+  /** A button of the mouse on the own message at the top or on the line below the chat. True when it was for one of them. */
+  readonly clicked: (event: MouseButtonEvent) => boolean;
   /** Jump back to the newest row (a new turn does this). */
   readonly toLatest: () => void;
   /** The rows of a message as it is laid out, without an id of the running answer; undefined when it is not. */
@@ -58,7 +85,7 @@ export interface FullscreenTranscript {
   /** Finding words in it. */
   readonly find: ChatFind;
   /** Marking with the mouse. */
-  readonly selection: { readonly mouse: (event: MouseButtonEvent) => "click" | "marking" | "beside"; readonly copySeen: () => boolean; readonly clear: () => void; readonly letGo: () => void; readonly wheel: () => void };
+  readonly selection: { readonly mouse: (event: MouseButtonEvent) => "opened" | "click" | "marking" | "beside"; readonly say: (words: readonly string[], forMs?: number) => void; readonly copySeen: () => boolean; readonly clear: () => void; readonly letGo: () => void; readonly wheel: () => void };
 }
 
 function inkRootOf(node: DOMElement): DOMElement {
@@ -74,6 +101,20 @@ function screenRow(node: DOMElement): number {
   return row;
 }
 
+/** The first text in a box, in the order of its rows: a name in the margin lies beside them. */
+function firstText(node: DOMElement): string | undefined {
+  for (const child of node.childNodes) {
+    if (child.nodeName === "#text" || child.style.position === "absolute") continue;
+    if (child.nodeName === "ink-text") return child.childNodes.map((text) => (text.nodeName === "#text" ? text.nodeValue : "")).join("");
+    const text = firstText(child);
+    if (text !== undefined) return text;
+  }
+  return undefined;
+}
+
+/** A surface begins with an edge (components/surface/AirRow.tsx): a row of half signs, or of blanks on its colour. */
+const beginsWithEdge = (box: DOMElement): boolean => /^(?:▄+| {2,})$/u.test(firstText(box) ?? "");
+
 const EMPTY: readonly TuiMessage[] = [];
 
 /**
@@ -82,7 +123,7 @@ const EMPTY: readonly TuiMessage[] = [];
  * it really has, also when only the running answer grew and the App did not render.
  */
 export function useFullscreenTranscript(input: FullscreenTranscriptInput): FullscreenTranscript {
-  const { enabled, messages, columns, layoutKey, fallbackViewportRows, regionRef, copy } = input;
+  const { enabled, messages, columns, layoutKey, fallbackViewportRows, windowHeight, regionRef, liveRef, theme, isRead, motion, waysDown, copy, copySaid } = input;
   const viewportRef = useRef<DOMElement | null>(null);
   const contentRef = useRef<DOMElement | null>(null);
   const scrollRef = useRef<ChatScroll | undefined>(undefined);
@@ -98,7 +139,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
   if (enabled) scroll.setMessages(messages, columns, layoutKey);
   const { start, end, gap } = enabled ? scroll.window() : { start: 0, end: 0, gap: 0 };
   const visible = enabled ? messages.slice(start, end) : EMPTY;
-  const below = enabled ? newBelow(scroll) : undefined;
+  const below = enabled && scroll.saysNewer;
   const shown = useRef({ start, end, visible, below });
   // A drawing can be given up for a smaller one that comes first. So this is written when the boxes are really there: such an effect runs
   // before Ink lays them out. Else the old boxes would be taken for the messages of a window that nobody saw.
@@ -114,24 +155,202 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     });
   };
 
-  const outside = useRef({ copy, columns });
-  outside.current = { copy, columns };
+  const outside = useRef({ copy, copySaid, columns, theme, isRead, motion, open: input.open, opensNow: input.opensNow });
+  outside.current = { copy, copySaid, columns, theme, isRead, motion, open: input.open, opensNow: input.opensNow };
   const boxOf = (id: string): DOMElement | undefined => {
     const boxes = (contentRef.current?.childNodes ?? []).filter((node): node is DOMElement => node.nodeName === "ink-box");
     return id === RUNNING_ANSWER ? boxes.at(-1) : boxes[shown.current.visible.findIndex((message) => message.id === id)];
   };
+  /** The rows of the terminal in which the chat stands. */
+  const windowRows = (): { readonly top: number; readonly rows: number } =>
+    viewportRef.current === null ? { top: 0, rows: 0 } : { top: screenRow(viewportRef.current), rows: viewportRef.current.yogaNode?.getComputedHeight() ?? 0 };
+  /** The row about newer text comes over the last row of the chat while a button is held: for the mark that row is still there. */
+  const rowOverHeld = (): number => (shown.current.below && scroll.isHeldByHand ? 1 : 0);
+  /** The own message that stands in the first of them now. */
+  const ownMessage = (): TuiMessage | undefined =>
+    !outside.current.isRead && windowRows().rows >= OWN_MESSAGE_FROM_ROWS ? scroll.ownMessageAbove() : undefined;
+  /** The rows of the whole picture, as it was painted last. */
+  const pictureRows = useRef(0);
+  /** An empty row stands below the own message, unless the next one begins right there. */
+  const hasAirBelowOwn = (message: TuiMessage): boolean => {
+    if (pictureRows.current < AIR_BELOW_OWN_FROM || windowRows().rows < APART_FROM_ROWS) return false;
+    const next = scroll.pointAt(1)?.id;
+    return next === message.id || searched.current[scroll.order(next ?? "")]?.role !== "user";
+  };
+  /** So many rows of the text gave way to the name of Omega in the last picture, where that has no margin to stand in. */
+  const underName = useRef(0);
+  /** The first rows of the window that are not the text itself. */
+  const coveredRows = (): number => {
+    const message = ownMessage();
+    return (message === undefined ? 0 : hasAirBelowOwn(message) ? 2 : 1) + underName.current;
+  };
+  /** The upper edge goes through the chat. */
+  const isCutAbove = useRef(false);
+  /** Where the person wrote first and last: what stands behind is Omega's. */
+  const written = useRef<{ readonly of: readonly TuiMessage[]; readonly first: number; readonly last: number }>({ of: EMPTY, first: -1, last: -1 });
+  const whereWritten = (): { readonly first: number; readonly last: number } => {
+    const of = searched.current;
+    if (written.current.of !== of) {
+      let last = of.length - 1;
+      while (last >= 0 && of[last]!.role !== "user") last -= 1;
+      written.current = { of, first: of.findIndex(({ role }) => role === "user"), last };
+    }
+    return written.current;
+  };
+  /** The row in which the line about newer text stands. */
+  const newerRow = (): number | undefined => {
+    const { top, rows: height } = windowRows();
+    return shown.current.below && height > 0 ? top + height : undefined;
+  };
+  /** So many of the last rows of the window were left empty in the last picture, to keep that row apart from the chat. */
+  const leftOut = useRef(0);
+  /** The rows of the last picture and what stands in them: nearly all of them stand there again. */
+  const looked = useRef<Map<string, SeenRow>>(new Map());
+  /**
+   * The first rows of the chat below the own message: nothing of a surface without a word of it, above a card only whole things, and the name
+   * of Omega at the first words that one sees of its part.
+   */
+  const dressTop = (lines: string[], painted: readonly string[], from: number): void => {
+    const covered = coveredRows();
+    // An own message whose words are all to be seen has lost only its upper edge: it stays, or nothing would say what the text belongs to.
+    const isOwn = covered === 0 && searched.current[scroll.order(scroll.pointAt(0)?.id ?? "")]?.role === "user";
+    const isWhole = waysDown.current.hasCard === true && scroll.atEnd && !isOwn;
+    const seen: SeenRow[] = [];
+    const before = looked.current;
+    looked.current = new Map();
+    for (const row of painted) {
+      const one = before.get(row) ?? seenRow(row);
+      looked.current.set(row, one);
+      seen.push(one);
+      // Without a card nothing further down matters.
+      if (!isWhole && seen.length > covered && seen.at(-1)!.hasWords) break;
+    }
+    const { columns: width, theme: colours } = outside.current;
+    const { first: firstOwn, last: lastOwn } = whereWritten();
+    const wordsFrom = (row: number): number => seen.findIndex(({ hasWords }, at) => at >= row && hasWords);
+    /** The place of what Omega said there, where no name says yet that it did. */
+    const unnamed = (row: number): number | undefined => {
+      const at = row < 0 ? -1 : scroll.order(scroll.pointAt(row)?.id ?? "");
+      return firstOwn < 0 || at <= firstOwn || searched.current[at]?.role === "user" || isNamed(painted[row]!, width) ? undefined : at;
+    };
+    const hangs = namesHang(width);
+    let first = firstWholeRow(seen, covered, isWhole);
+    let words = wordsFrom(first);
+    let at = unnamed(words);
+    /** Where the thing with these words begins, and the rows of the name above it: before a surface an empty one, too. */
+    const beginOf = (row: number): number => {
+      let begins = row;
+      while (seen[row]!.isFilled && begins > first && seen[begins - 1]!.isFilled) begins -= 1;
+      return begins;
+    };
+    const rowsOfName = (row: number): number => (seen[row]!.isFilled ? 2 : 1);
+    // Above a card the name takes no row out of a thing: that thing goes, too.
+    const missing = at === undefined || !isWhole || hangs ? 0 : rowsOfName(words) - (beginOf(words) - covered);
+    const next = missing > 0 ? behindThing(seen, words) : undefined;
+    if (next !== undefined) {
+      first = next;
+      words = wordsFrom(first);
+      at = unnamed(words);
+    }
+    lines.fill("", from + covered, from + first);
+    if (at === undefined) return;
+    const isDone = !waysDown.current.escStops || at < lastOwn;
+    if (hangs) {
+      lines[from + words] = withOmegasName(lines[from + words]!, width, colours, isDone);
+      return;
+    }
+    const begins = beginOf(words);
+    const nameAt = Math.max(covered, begins - rowsOfName(words));
+    // In a window of few rows the text itself is worth more than the name.
+    if (nameAt >= begins && painted.length < APART_FROM_ROWS) return;
+    lines[from + nameAt] = drawOmegasName(width, colours, isDone);
+    const isTight = seen[words]!.isFilled && nameAt + 1 >= begins;
+    if (isTight) lines[from + nameAt + 1] = "";
+    underName.current = Math.max(0, nameAt + (isTight ? 2 : 1) - begins);
+  };
+  /** Both are painted into the finished picture. The own message changes only with the message, the width, the colours and the mouse. */
+  const ownRow = useRef<{ readonly of: readonly unknown[]; readonly row: string } | undefined>(undefined);
+  const withRows = (picture: string): string => {
+    const message = ownMessage();
+    const newerAt = newerRow();
+    [leftOut.current, underName.current] = [0, 0];
+    if (message === undefined && newerAt === undefined && landing.current === undefined && !isCutAbove.current) return picture;
+    const { columns: width, theme: colours, isRead: isHeard } = outside.current;
+    const ways = waysDown.current;
+    const lines = picture.split("\n");
+    pictureRows.current = lines.length;
+    const { top: from, rows: high } = windowRows();
+    const painted = lines.slice(from, from + high);
+    if (message !== undefined) {
+      const of = [message, width, colours, ways.hasMouse, ways.hasKeys];
+      if (ownRow.current === undefined || ownRow.current.of.some((part, at) => part !== of[at]))
+        ownRow.current = { of, row: drawOwnMessage({ text: message.text, columns: width, theme: colours, hasMouse: ways.hasMouse, hasKeys: ways.hasKeys }) };
+      lines[from] = ownRow.current.row;
+      if (hasAirBelowOwn(message)) lines[from + 1] = "";
+    }
+    if (isCutAbove.current && !isHeard) dressTop(lines, painted, from);
+    const here = landing.current === undefined ? undefined : scroll.ownMessageHere();
+    if (here !== undefined) {
+      const { top } = windowRows();
+      for (let row = top; row < Math.min(top + here.rows, lines.length); row += 1) lines[row] = lighter(lines[row]!, colours, landing.current!.left / LANDING_STEPS);
+    }
+    if (newerAt !== undefined) {
+      if (!scroll.isHeldByHand && high >= APART_FROM_ROWS) leftOut.current = rowsLeftOut(lines.slice(Math.max(0, newerAt - ROWS_LOOKED_AT), newerAt));
+      lines.fill("", newerAt - leftOut.current, newerAt);
+      const newer = scroll.newer();
+      lines[newerAt] = drawNewer({ ...newer, rows: newer.rows + leftOut.current, ways, columns: width, theme: colours, isRead: isHeard });
+    }
+    return lines.join("\n");
+  };
+  /** The person has just gone to a message of theirs: it is lighter for so many steps more. */
+  const landing = useRef<{ left: number; readonly end: () => void } | undefined>(undefined);
+  const endLanding = (): void => {
+    landing.current?.end();
+    landing.current = undefined;
+  };
+  const goToOwnMessage = (direction: "up" | "down"): void => {
+    scroll.toOwnMessage(direction);
+    endLanding();
+    if (outside.current.motion === "full")
+      landing.current = {
+        left: LANDING_STEPS,
+        end: subscribeMotion({
+          level: "full",
+          baseMs: LANDING_MS / LANDING_STEPS,
+          onTick: () => {
+            if (landing.current === undefined || (landing.current.left -= 1) === 0) endLanding();
+            if (viewportRef.current !== null) inkRootOf(viewportRef.current).onRender?.();
+          },
+        }),
+      };
+    drawSoon();
+  };
+  const rowsRef = useRef<ChatRows | undefined>(undefined);
+  const rows = (rowsRef.current ??= new ChatRows({
+    ownMessage: () => (ownMessage() === undefined ? undefined : windowRows().top),
+    below: newerRow,
+    goToOwnMessage: () => goToOwnMessage("up"),
+    goToEnd: () => { scroll.toEnd(); drawSoon(); },
+  }));
+  // The row that is covered is beyond the edge for the marks: held there, the chat scrolls on.
   const selection = (selectionRef.current ??= new ChatSelection({
-    pointAt: (row) => scroll.pointAt(row),
-    window: () => (viewportRef.current === null ? { top: 0, rows: 0 } : { top: screenRow(viewportRef.current), rows: viewportRef.current.yogaNode?.getComputedHeight() ?? 0 }),
+    pointAt: (row) => scroll.pointAt(row + coveredRows()),
+    window: () => { const { top, rows: height } = windowRows(), covered = coveredRows(); return { top: top + covered, rows: Math.max(0, height - covered - leftOut.current + rowOverHeld()) }; },
     drawn: () => scroll.drawnIds(),
-    textOf: (id) => { const box = boxOf(id); return box === undefined ? undefined : drawnRows(box); },
+    textOf: (id, within) => { const box = boxOf(id); return box === undefined ? undefined : drawnRows(box, within); },
     order: (id) => scroll.order(id),
     between: (from, to) => scroll.between(from, to),
     scrollBy: (rows) => { const moved = scroll.scrollBy(rows); drawSoon(); return moved; },
-    hold: (held) => { scroll.hold(held); if (!held) drawSoon(); },
+    hold: (held) => { scroll.hold(held, false, true); if (!held) drawSoon(); },
+    foundMoved: (from, to) => { find.moved(from, to); },
+    foundLost: () => { queueMicrotask(() => find.rowsChanged()); },
+    rests: (isResting) => { if (scroll.rest(isResting)) drawSoon(); },
     repaint: () => { if (viewportRef.current !== null) inkRootOf(viewportRef.current).onRender?.(); },
     copy: (text) => outside.current.copy(text),
+    said: (word) => outside.current.copySaid(word),
     columns: () => outside.current.columns,
+    linkAt: (id, row, col, onScreen) => { const box = outside.current.opensNow?.() === false ? undefined : boxOf(id); return box === undefined || screenRow(box) + row !== onScreen ? undefined : linkAt(box, row, col); },
+    open: (address) => outside.current.open?.(address) === true,
   }));
   const searched = useRef(messages);
   searched.current = messages;
@@ -141,6 +360,7 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     textOf: (id) => { const box = scroll.drawnIds().includes(id) ? boxOf(id) : undefined; return box === undefined ? undefined : drawnRows(box); },
     lastSeen: () => scroll.pointAt((viewportRef.current?.yogaNode?.getComputedHeight() ?? 1) - 1),
     show: (id, row) => { const isSeen = scroll.show(id, row); drawSoon(); return isSeen; },
+    isCovered: (id, row) => scroll.isCovered(id, row),
     remember: () => { const back = scroll.remember(); return () => { back(); drawSoon(); }; },
     hold: (held, stays) => { scroll.hold(held, stays); drawSoon(); },
     mark: (from, to) => { selection.showFound(from, to); },
@@ -168,22 +388,33 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     if (free < 1) return;
     const boxes = column.childNodes.filter((node) => node.nodeName === "ink-box");
     const ids = shown.current.visible.map((message) => message.id);
-    const item = (id: string, node: (typeof boxes)[number] | undefined): DrawnItem | undefined =>
-      node?.yogaNode === undefined ? undefined : { id, top: node.yogaNode.getComputedTop(), rows: node.yogaNode.getComputedHeight() };
+    const item = (id: string, node: (typeof boxes)[number] | undefined): DrawnItem | undefined => {
+      if (node?.yogaNode === undefined) return undefined;
+      const first = (node as DOMElement).childNodes.find((child): child is DOMElement => child.nodeName === "ink-box");
+      return { id, top: node.yogaNode.getComputedTop(), rows: node.yogaNode.getComputedHeight(), above: first?.yogaNode?.getComputedTop(), hasEdge: first !== undefined && beginsWithEdge(first) };
+    };
     const drawn = [...ids.map((id, at) => item(id, boxes[at])), item(RUNNING_ANSWER, boxes.at(-1))].filter((one) => one !== undefined);
     if (drawn.length !== ids.length + 1) return;
-    const top = scroll.layout(drawn, column.yogaNode.getComputedHeight(), region.getComputedHeight(), free);
+    const columnRows = column.yogaNode.getComputedHeight();
+    const live = { rows: liveRef.current?.yogaNode?.getComputedHeight() ?? 0, window: windowHeight };
+    const place = (): number => scroll.layout(drawn, columnRows, region.getComputedHeight(), free, live);
+    let top = place();
+    // An answer that is written has got another form above marked words: they stay where they are on the screen.
+    const moved = selection.stay();
+    if (moved !== 0 && !scroll.atEnd) { scroll.follow(moved); top = place(); }
+    isCutAbove.current = top < 0;
     // At the end the window holds the column at its last row by itself. A second layout of a long answer for each of its
-    // lines would cost as much as the first.
-    const wanted = scroll.atEnd ? undefined : top;
+    // lines would cost as much as the first. A chat that is lower than the window stands at its top, and one that keeps rows empty above them.
+    const wanted = scroll.atEnd && top < 0 && top === free - columnRows ? undefined : top;
     if (wanted !== (placedAt.current?.column === column ? placedAt.current.top : undefined)) {
       placedAt.current = { column, top: wanted };
       column.yogaNode.setPosition(YOGA_EDGE_TOP, wanted);
       layout();
     }
+    if (drawWholeStarOnly((box) => windowRows().top + free - screenRow(box))) layout();
     selection.placed();
     findPlaced();
-    if (newBelow(scroll) !== shown.current.below) drawSoon();
+    if (scroll.saysNewer !== shown.current.below) drawSoon();
   };
   const placeRef = useRef(placeColumn);
   placeRef.current = placeColumn;
@@ -195,8 +426,8 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     if (hooked.current === undefined && root !== undefined && layout !== undefined) {
       const placed = (): void => placeRef.current(layout);
       root.onComputeLayout = placed;
-      root.onRows = (output) => selection.paint(output);
-      hooked.current = { remove: () => { selection.end(); delete root.onRows; if (root.onComputeLayout === placed) root.onComputeLayout = layout; } };
+      root.onRows = (output) => withRows(selection.paint(output));
+      hooked.current = { remove: () => { selection.end(); endLanding(); delete root.onRows; if (root.onComputeLayout === placed) root.onComputeLayout = layout; } };
       draw(); // the frame before this one was not measured
       return;
     }
@@ -221,9 +452,17 @@ export function useFullscreenTranscript(input: FullscreenTranscriptInput): Fulls
     contentRef,
     atEnd: () => scroll.atEnd,
     scrollBy: (rows) => { scroll.scrollBy(rows); drawSoon(); },
-    page: (direction) => { scroll.page(direction, PAGE_OVERLAP_ROWS); drawSoon(); },
+    page: (direction) => {
+      // The own message, the empty row below it and the name of Omega; and the empty row above the newer lines.
+      const hasRoom = scroll.rows >= APART_FROM_ROWS;
+      const above = isRead || scroll.rows < OWN_MESSAGE_FROM_ROWS ? 0 : 1 + (hasRoom && pictureRows.current >= AIR_BELOW_OWN_FROM ? 1 : 0) + (hasRoom && !namesHang(columns) ? 1 : 0);
+      scroll.page(direction, above + (scroll.rows > APART_FROM_ROWS ? 1 : 0));
+      drawSoon();
+    },
+    toOwnMessage: goToOwnMessage,
+    clicked: (event) => { const isOurs = rows.mouse(event); if (isOurs) selection.clear(); return isOurs; },
     toLatest: () => { scroll.toEnd(); drawSoon(); },
-    drawn: (id = RUNNING_ANSWER) => { const box = boxOf(id); return box === undefined ? undefined : drawNode(box); },
+    drawn: (id = RUNNING_ANSWER) => { const box = boxOf(id); return box === undefined ? undefined : withoutMargin(forTerminal(drawNode(box)), marginOf(outside.current.columns)); },
     find,
     selection,
   };

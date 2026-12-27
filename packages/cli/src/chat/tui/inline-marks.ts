@@ -1,5 +1,5 @@
 /**
- * The signs for bold, italic and code in a line of an answer, read alike by everything that draws or measures it.
+ * The signs for bold, italic, struck out and code in a line of an answer, read alike by everything that draws or measures it.
  *
  * A star is also a sign of its own: `2*3*4` and `10 * 5 * 2` are products, `x**2 + y**2` are powers, `*.js` and `(*a, *b)`
  * are code. So a pair of stars marks words only when it hugs them. A single star opens nothing behind a Latin letter, a
@@ -12,10 +12,15 @@ export const BOLD_OPEN = String.raw`(?:(?<![A-Za-z0-9)\]])\*\*(?=\S)|(?<=[A-Za-z
 const BOLD = String.raw`${BOLD_OPEN}([^*]+)(?<=\S)\*\*`;
 const ITALIC = String.raw`(?<![A-Za-z0-9)\]*])\*(?=[^\s.*])([^*]+)(?<=\S)\*(?![A-Za-z0-9])`;
 
-/** Groups: code, bold, italic. */
-export const INLINE_MARKS = new RegExp(`${CODE}|${BOLD}|${ITALIC}`, "g");
-/** Groups: a link's label and address, then code, bold, italic. */
+/** Words that no longer count; `~/a ~/b` and `~~~` are none. */
+const STRUCK = String.raw`~~(?=[^\s~])([^~]+)(?<=\S)~~`;
+
+/** Groups: code, bold, italic, struck out. */
+export const INLINE_MARKS = new RegExp(`${CODE}|${BOLD}|${ITALIC}|${STRUCK}`, "g");
+/** Groups: a link's label and address, then code, bold, italic, struck out. */
 export const INLINE_MARKS_AND_LINKS = new RegExp(
-  String.raw`\[([^\]]+)\]\(([^)]+)\)|${CODE}|${BOLD}|${ITALIC}`,
+  String.raw`\[([^\]]+)\]\(([^)]+)\)|${CODE}|${BOLD}|${ITALIC}|${STRUCK}`,
   "g",
 );
+/** Where one of them can begin. */
+export const MARK_BEGINS = /[[`*~]/g;

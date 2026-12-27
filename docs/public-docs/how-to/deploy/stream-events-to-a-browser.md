@@ -209,7 +209,7 @@ export async function ask(url: string, message: string, onEvent: Send) {
 
 <details><summary>Source</summary>
 
-Live provider events: `packages/core/src/runtime.ts:9747-9779`. Hold selection and terminal publication: `packages/core/src/runtime.ts:5663-5666`, `packages/core/src/runtime.ts:9865-9867`. Request cancellation: `packages/core/src/runtime.ts:1442`, `packages/core/src/runtime.ts:2771-2772`. Stream summaries retain argument keys and content summaries (`packages/core/src/streaming.ts:399-450`, `packages/core/src/streaming.ts:493-506`). See [Publication after checks](../../components/streaming.md#publication-after-checks).
+Live provider events: `packages/core/src/runtime.ts:9811-9843`. Hold selection and terminal publication: `packages/core/src/runtime.ts:5668-5671`, `packages/core/src/runtime.ts:9929-9931`. Request cancellation: `packages/core/src/runtime.ts:1443`, `packages/core/src/runtime.ts:2772-2773`. Stream summaries retain argument keys and content summaries (`packages/core/src/streaming.ts:399-450`, `packages/core/src/streaming.ts:493-506`). See [Publication after checks](../../components/streaming.md#publication-after-checks).
 
 </details>
 
@@ -279,7 +279,7 @@ The page receives `workflow.started` first and `workflow.finished` last, then yo
 
 <details><summary>Source</summary>
 
-`onEvent` is awaited: `packages/core/src/framework.ts:769-773`. Agent steps emit their model events as `workflow.model.stream` with a summary: `packages/core/src/workflow.ts:2610-2644`. `agentWorkflowStreamEventToJson`: `packages/core/src/workflow.ts:3392-3429`.
+`onEvent` is awaited: `packages/core/src/framework.ts:769-773`. Agent steps emit their model events as `workflow.model.stream` with a summary: `packages/core/src/workflow.ts:2610-2644`. `agentWorkflowStreamEventToJson`: `packages/core/src/workflow.ts:3394-3431`.
 
 </details>
 

@@ -5,7 +5,7 @@ Generate images, video clips and speech for the media deliverables: the image, d
 
 ## When to use
 
-- **Pictures for image and design deliverables,** with a port of your own: Google has ended Imagen. See the [Minimal example](#minimal-example).
+- **Pictures for image and design deliverables** with Google's Gemini image models. See [The Vertex AI providers](#the-vertex-ai-providers).
 - **Short video clips** with Veo. See [The Vertex AI providers](#the-vertex-ai-providers).
 - **Narration** with Cloud Text-to-Speech. See [The Vertex AI providers](#the-vertex-ai-providers).
 - **Another media service, or no service chosen.** Write a port, or keep the plan; see the [Minimal example](#minimal-example).
@@ -24,7 +24,7 @@ Generate images, video clips and speech for the media deliverables: the image, d
 <!-- table: matrix -->
 | Capability | Supported | Notes |
 | --- | --- | --- |
-| Images | partial | Your own port, read by the `image` and `design` engines. `createVertexImagenProvider` asks for Imagen, which Google ended on 30 June 2026: see [Limits](#limits) |
+| Images | yes | `createVertexGeminiImageProvider` (Gemini image models); read by the `image` and `design` engines |
 | Video clips | yes | `createVertexVeoProvider` (Veo); read by the `video` engine; 4, 6 or 8 seconds |
 | Speech | yes | `createVertexTtsProvider` (Cloud Text-to-Speech); read by the `audio` engine |
 | Music | yes | The same provider with `kind: "music"` (Lyria); covered by the provider's unit test, not by the docs examples; not enabled on every project |
@@ -44,7 +44,7 @@ Create a key for a service account with the Vertex AI User role on a project wit
 
 ### Pick a region
 
-Veo and Lyria are served per region, such as `us-central1`; the `global` location returns 404. Text-to-Speech uses its own global host.
+Veo and Lyria are served per region, such as `us-central1`; the `global` location returns 404. The Gemini image models are the other way round: they run on `global`, the provider's default. Text-to-Speech uses its own global host.
 <!-- /steps -->
 
 Not run by CI:
@@ -112,41 +112,45 @@ With the port, the image is embedded in the deliverable's HTML and exports as a 
 
 ## The Vertex AI providers
 
-<!-- include: examples/docs/gaps/gap-work/media/vertex.ts#L11-L29 -->
+<!-- include: examples/docs/gaps/gap-work/media/vertex.ts#L12-L33 -->
 ```ts
 export async function main() {
   const serviceAccount = JSON.parse(readFileSync(process.env.OMEGA_VERTEX_CREDS!, "utf8")); // (1)
   const project = process.env.GOOGLE_CLOUD_PROJECT ?? serviceAccount.project_id;
   const location = "us-central1"; // (2)
 
+  const image = createVertexGeminiImageProvider({ serviceAccount, project }); // (3)
   const video = createVertexVeoProvider({
     serviceAccount, project, location, model: "veo-3.1-fast-generate-001",
-    pollIntervalMs: 2_000, pollTimeoutMs: 120_000 // (3)
+    pollIntervalMs: 2_000, pollTimeoutMs: 120_000 // (4)
   });
   const audio = createVertexTtsProvider({ serviceAccount, project, location });
   const gemini = buildDeliverableGemini({ serviceAccount, project, model: "gemini-3.5-flash" });
-  console.log(`providers: ${[video.id, audio.id, gemini.id].join(", ")}`);
+  console.log(`providers: ${[image.id, video.id, audio.id, gemini.id].join(", ")}`);
 
-  const clip = await video.generateVideo("Waves at the lighthouse", { durationSeconds: 5 }); // (4)
+  const [picture] = await image.generateImages("A lighthouse at dawn", { aspectRatio: "16:9" });
+  console.log(`image: ${picture!.mime}, ${picture!.bytes.length} bytes`);
+  const clip = await video.generateVideo("Waves at the lighthouse", { durationSeconds: 5 }); // (5)
   console.log(`video: ${clip.mime}, ${clip.bytes.length} bytes`);
   const speech = await audio.generateAudio("The lighthouse opens at nine.", { kind: "speech" });
   console.log(`speech: ${speech.mime}, ${speech.bytes.length} bytes`);
-  return { video, audio, gemini };
+  return { image, video, audio, gemini };
 }
 ```
 
 <!-- annotations -->
 1. The key file. Each provider signs its own token request with it.
 2. A region: Veo and Lyria are not served on `global`.
-3. Veo is a long-running job: the provider starts it, then polls for completion, stopping when the job finishes or the timeout passes.
-4. Veo accepts 4, 6 or 8 seconds; 5 is sent as 4.
+3. The Gemini image models are, so this provider needs no region.
+4. Veo is a long-running job: the provider starts it, then polls for completion, stopping when the job finishes or the timeout passes.
+5. Veo accepts 4, 6 or 8 seconds; 5 is sent as 4.
 
-The test runs this code against a stand-in for Google's endpoints and checks each request: the token exchange, Veo's `:predictLongRunning` and two `:fetchPredictOperation` polls, and `texttospeech.googleapis.com/v1/text:synthesize` with the voice's language taken from its name.
+The test runs this code against a stand-in for Google's endpoints and checks each request: the token exchange, the picture's `:generateContent`, Veo's `:predictLongRunning` and two `:fetchPredictOperation` polls, and `texttospeech.googleapis.com/v1/text:synthesize` with the voice's language taken from its name.
 
-To use them in deliverables, pass them to the store: `createDeliverableStore({ artifactFs, registry, gemini, video, audio })`. For pictures, add your own port as `image`.
+To use them in deliverables, pass them to the store: `createDeliverableStore({ artifactFs, registry, gemini, image, video, audio })`.
 
 > [!CAUTION]
-> A live run bills your Google Cloud project for every clip and speech request. Run it on a project with a budget alert.
+> A live run bills your Google Cloud project for every picture, clip and speech request. Run it on a project with a budget alert.
 
 Not run by CI (the docs preload blocks the network, so a live run leaves it out):
 
@@ -156,18 +160,18 @@ node --import tsx examples/docs/gaps/gap-work/media/vertex.ts
 
 <details><summary>Source</summary>
 
-Imagen (`packages/core/src/vertex-imagen.ts:14-93`); Veo, its durations and its polling (`packages/core/src/vertex-veo.ts:17-126`); Text-to-Speech and Lyria (`packages/core/src/vertex-tts.ts:16-100`), and the music request's unit test (`packages/core/src/vertex-tts.test.ts:48-60`); the token source (`packages/core/src/vertex-auth.ts:89-167`); the ports the engines read (`packages/core/src/harness-os/deliverables/types.ts:77-95`); how the engines degrade (`packages/core/src/harness-os/deliverables/image/generator.ts:37-71`, `packages/core/src/harness-os/deliverables/design/generator.ts:25-73`, `packages/core/src/harness-os/deliverables/video/generator.ts:38-50`, `packages/core/src/harness-os/deliverables/audio/generator.ts:30-45`).
+Gemini images (`packages/core/src/vertex-gemini-image.ts`); Imagen (`packages/core/src/vertex-imagen.ts:14-97`); Veo, its durations and its polling (`packages/core/src/vertex-veo.ts:17-126`); Text-to-Speech and Lyria (`packages/core/src/vertex-tts.ts:16-100`), and the music request's unit test (`packages/core/src/vertex-tts.test.ts:48-60`); the token source (`packages/core/src/vertex-auth.ts:89-167`); the ports the engines read (`packages/core/src/harness-os/deliverables/types.ts:77-95`); how the engines degrade (`packages/core/src/harness-os/deliverables/image/generator.ts:37-71`, `packages/core/src/harness-os/deliverables/design/generator.ts:25-73`, `packages/core/src/harness-os/deliverables/video/generator.ts:38-50`, `packages/core/src/harness-os/deliverables/audio/generator.ts:30-45`).
 
 </details>
 
 ## Live smoke test
 
-`examples/docs/integrations/models/live/media-generation.live.test.ts` asks Text-to-Speech for one clip, and checks that it comes back with real bytes. Media is billed per request, so it needs `OMEGA_LIVE_MEDIA=1` as well as a key file; without both it is skipped as `KEY-PENDING`. Its keyless half runs in CI and checks the `text:synthesize` URL.
+`examples/docs/integrations/models/live/media-generation.live.test.ts` asks for one picture and one clip of speech, and checks that they come back with real bytes. Media is billed per request, so it needs `OMEGA_LIVE_MEDIA=1` as well as a key file; without both it is skipped as `KEY-PENDING`. Its keyless half runs in CI and checks both URLs.
 
-**Status:** Experimental: not yet verified against the live service (status as of 2026-12-14): no live run of Text-to-Speech is on record.
+**Status:** Experimental: not yet verified against the live service (status as of 2026-12-14): no live run of either is on record.
 
 > [!CAUTION]
-> This command makes one Text-to-Speech request, and Google bills your project for it.
+> This command makes one picture and one Text-to-Speech request, and Google bills your project for them.
 
 Not run by CI:
 
@@ -180,13 +184,13 @@ OMEGA_VERTEX_CREDS=/path/to/key.json OMEGA_LIVE_MEDIA=1 node --import tsx --test
 
 | Provider | Option | Default | Description |
 | --- | --- | --- | --- |
-| All three | `serviceAccount` | required | The parsed key: `client_email`, `private_key`, optional `token_uri`. |
+| All of them | `serviceAccount` | required | The parsed key: `client_email`, `private_key`, optional `token_uri`. |
 | | `project` | required | The project billed. |
-| | `location` | required | A region such as `us-central1`. Text-to-Speech uses it only for music. |
+| | `location` | required; `"global"` for pictures | A region such as `us-central1`. Text-to-Speech uses it only for music. |
 | | `apiVersion` | `"v1"` | The Vertex AI API version in the URL. |
 | | `fetch` | the global `fetch` | For the token exchange and the calls. |
 | | `tokenSource` | from `serviceAccount` | Your own access-token function. |
-| `createVertexImagenProvider` | `model` | required | An Imagen model id. Google has ended them all: see [Limits](#limits). |
+| `createVertexGeminiImageProvider` | `model` | `"gemini-3.1-flash-lite-image"` | A Gemini image model id. The default makes pictures of 1K, about $0.034 each ([prices](https://cloud.google.com/vertex-ai/generative-ai/pricing), read 2026-12-25). |
 | `createVertexVeoProvider` | `model` | required | A Veo model id. |
 | | `pollTimeoutMs` | `300000` | How long to wait for the clip. |
 | | `pollIntervalMs` | `10000` | Time between polls. |
@@ -195,14 +199,14 @@ OMEGA_VERTEX_CREDS=/path/to/key.json OMEGA_LIVE_MEDIA=1 node --import tsx --test
 | | `audioEncoding` | `"MP3"` | `MP3`, `LINEAR16` (WAV) or `OGG_OPUS`. |
 | | `musicModel` | `"lyria-002"` | The music model for `kind: "music"`. |
 
-Per call: `generateImages(prompt, { aspectRatio, negativePrompt, sampleCount })` returns a list of images (`sampleCount` 1 by default); `generateVideo(prompt, { durationSeconds, aspectRatio })` returns one MP4; `generateAudio(prompt, { voice, kind })` returns speech, or music with `kind: "music"`. Each throws on a non-2xx answer, on an empty or safety-filtered result, and Veo on a timeout; the engines catch that and keep the plan.
+Per call: `generateImages(prompt, { aspectRatio, negativePrompt, sampleCount })` returns a list of images (`sampleCount`, 1 by default, sends one request for each, four at a time, and fewer come back when Google refuses some; `negativePrompt` becomes a sentence of the prompt); `generateVideo(prompt, { durationSeconds, aspectRatio })` returns one MP4; `generateAudio(prompt, { voice, kind })` returns speech, or music with `kind: "music"`. Each throws on a non-2xx answer, on an empty or safety-filtered result, and Veo on a timeout; the engines catch that and keep the plan.
 
 ## Limits
 
 > [!WARNING]
 > **Limits.**
 > - The only built-in media providers are Vertex AI. For another image, video or speech service, write a port: one method that returns bytes and a MIME type.
-> - Google ended every Imagen model on Vertex AI on 30 June 2026 ([model versions](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions)), so `createVertexImagenProvider` gets a 404. `gemini-2.5-flash-image`, which Google names in its place, takes another request than this provider sends. For pictures, write a port as in the [Minimal example](#minimal-example).
+> - Google ended every Imagen model on Vertex AI on 30 June 2026 ([model versions](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/learn/model-versions)), so `createVertexImagenProvider` gets a 404, and its error says so. Use `createVertexGeminiImageProvider`.
 > - Veo returns the clip inline only; the provider does not use a Cloud Storage output, and a clip that comes back only as a storage URI is an error.
 > - Music through Lyria is not enabled on every project and may answer 403 or 404.
 > - A failed or filtered media call is not reported as an error by the engines: the deliverable is saved with `mediaUnavailable` and no media.

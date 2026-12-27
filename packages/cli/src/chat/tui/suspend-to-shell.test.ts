@@ -72,6 +72,49 @@ describe("suspendTuiToShell", () => {
     expect(onResume).toHaveBeenCalledTimes(1);
   });
 
+  it("stops only when the terminal has the last frame: a stopped process writes nothing more", () => {
+    let isOut: (() => void) | undefined;
+    const said: string[] = [];
+    const slow = Object.assign(
+      Object.create({
+        write: (value: string, done: () => void) => {
+          said.push(value);
+          isOut = done;
+        },
+      }) as TtyControlStream,
+      { isTTY: true, writableLength: 9_000 },
+    );
+    const signalProcess: TuiSuspendProcess = {
+      prependOnceListener: vi.fn(),
+      kill: vi.fn(() => true),
+      off: vi.fn(),
+    };
+    const setRawMode = vi.fn();
+    const holdFrames = vi.fn();
+    enableKeyboardEnhance(output);
+    const press = () =>
+      suspendTuiToShell({
+        stdout: slow,
+        isRawModeSupported: true,
+        setRawMode,
+        holdFrames,
+        canResume: () => true,
+        fullscreen: true,
+        onResume: vi.fn(),
+        process: signalProcess,
+      });
+    expect(press()).toBe(true);
+    expect(press()).toBe(true); // pressed again while it waits: one stop
+    expect(holdFrames).toHaveBeenLastCalledWith(true); // and no new frame begins
+    expect(signalProcess.kill).not.toHaveBeenCalled();
+    expect(setRawMode).not.toHaveBeenCalled();
+    expect(said.join("")).not.toContain("\x1b[?1049l");
+    isOut!();
+    expect(signalProcess.kill).toHaveBeenCalledTimes(1);
+    expect(setRawMode).toHaveBeenCalledWith(false);
+    expect(said.join("")).toContain("\x1b[?1049l");
+  });
+
   it("restores the TUI itself when the stop is dropped and SIGCONT never comes", () => {
     vi.useFakeTimers();
     try {

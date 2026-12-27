@@ -78,14 +78,14 @@ describe("Wave-10 10x Omega TUI components & slash commands", () => {
     const status = gatewayStatus();
     const quiet = plain(render(<StatusBar theme={defaultTuiTheme} status={status} columns={140} />).lastFrame() ?? "");
     expect(quiet).toContain("Alex · Future AGI");
-    expect(quiet).toContain("84% context left");
-    expect(quiet).toContain("$24.82 credit left");
+    expect(quiet).toContain("84% of context left");
+    expect(quiet).toContain("gateway credit $24.82");
     expect(quiet).not.toMatch(/tools|dream|ctx/u);
     const bar = plain(render(<StatusBar theme={defaultTuiTheme} status={status} columns={140} details />).lastFrame() ?? "");
     expect(bar).toContain("Alex · Future AGI");
-    expect(bar).toContain("$24.82 credit left");
+    expect(bar).toContain("gateway credit $24.82");
     expect(bar).toContain("2,048 tools");
-    expect(bar).toContain("84% context left (168k of 200k)");
+    expect(bar).toContain("84% of context left (168k of 200k)");
   });
 
   it("says in plain words that the credit is used up, where more is added, and the way with an own key", () => {
@@ -242,15 +242,15 @@ describe("Wave-10 10x Omega TUI components & slash commands", () => {
       />
     );
     const initial = plain(lastFrame() ?? "");
-    expect(initial).toContain("openai/gpt-5");
-    expect(initial).toContain("$3.00/$15.00/M");
-    expect(initial).toContain("1M");
+    expect(initial).toMatch(/❯ GPT 5 +\$1\.25 in, \$10 out +now/u); // the one in use is marked
+    expect(initial).toMatch(/Sonnet 4\.5 +\$3 in, \$15 out/u);
+    expect(initial).toContain("Prices are for a million tokens");
 
     stdin.write("gemini");
     await new Promise((r) => setTimeout(r, 20));
     const filtered = plain(lastFrame() ?? "");
-    expect(filtered).toContain("google/gemini-3-flash");
-    expect(filtered).not.toContain("openai/gpt-5");
+    expect(filtered).toContain("Gemini 3 Flash");
+    expect(filtered).not.toContain("GPT 5");
 
     stdin.write("\r");
     await new Promise((r) => setTimeout(r, 20));
@@ -269,6 +269,22 @@ describe("Wave-10 10x Omega TUI components & slash commands", () => {
       );
       expectRowsWithin(narrow, columns);
     }
+  });
+
+  it("the gateway's models after a sign-in beside another account: its first one is marked, and none is called the one in use", () => {
+    const models = [
+      { id: "anthropic/claude-opus-5-6", provider: "anthropic" },
+      { id: "openai/gpt-6.2-sol", provider: "openai" },
+      { id: "azure/gpt-5", provider: "azure" },
+      { id: "openai/gpt-5", provider: "openai" },
+      { id: "mistral/large-9", provider: "mistral" }
+    ];
+    const list = plain(render(<GatewayModelPicker theme={defaultTuiTheme} models={models} isNew startWith="openai/gpt-6.2-sol" columns={110} onSelect={() => {}} />).lastFrame() ?? "");
+    expect(list).toMatch(/Future AGI is connected\.[^]*❯ GPT 6\.2 Sol/u);
+    expect(list).not.toContain("now");
+    // Two of the same name keep their ids, and so does one that has no known name.
+    for (const id of ["azure/gpt-5", "openai/gpt-5", "mistral/large-9"]) expect(list).toContain(id);
+    expect(list).toContain("Opus 5.6");
   });
 
   it("GatewayModelPicker: Enter pressed right after a search picks from that search, before any frame is drawn", () => {

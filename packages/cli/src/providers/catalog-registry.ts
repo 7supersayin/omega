@@ -15,7 +15,7 @@
  * Their id sets overlap almost entirely and the meet keeps the narrower claim, so a wrong-endpoint
  * claim can only ever make us MORE conservative. Per-endpoint model sets are a later refinement.
  */
-import { readFile } from "node:fs/promises";
+import { readModelsDevFile } from "../connect/models-dev.js";
 import path from "node:path";
 import {
   builtinModelRegistry,
@@ -49,7 +49,7 @@ export async function readCatalogCache(
 ): Promise<{ readonly api: CatalogApi; readonly fetchedAt: number } | undefined> {
   const dir = options.cacheDir ?? connectHomeDir(options.env);
   try {
-    const parsed = JSON.parse(await readFile(path.join(dir, CACHE_FILE), "utf8")) as {
+    const parsed = (await readModelsDevFile(path.join(dir, CACHE_FILE))) as {
       fetchedAt?: number;
       api?: CatalogApi;
     };

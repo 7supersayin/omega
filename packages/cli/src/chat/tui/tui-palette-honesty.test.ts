@@ -417,8 +417,8 @@ describe("X-7 typo recovery never leaves the card blank", () => {
 
 describe("VIS-TUI-03 App.tsx theme glosses", () => {
   it("operator /theme /skin glosses describe the palettes that exist — no aurora teal leftover", () => {
-    expect(TUI_THEME_OPERATOR_GLOSSES.color).toContain("neutral");
-    expect(TUI_THEME_OPERATOR_GLOSSES.dark).toContain("neutral");
+    expect(TUI_THEME_OPERATOR_GLOSSES.color).toContain("night");
+    expect(TUI_THEME_OPERATOR_GLOSSES.dark).toContain("night");
     expect(TUI_THEME_OPERATOR_GLOSSES.forge).toContain("forge copper");
     expect(TUI_THEME_OPERATOR_GLOSSES.nebula).toMatch(/ember|dusk/);
     expect(TUI_THEME_OPERATOR_GLOSSES.matrix).toContain("ember");

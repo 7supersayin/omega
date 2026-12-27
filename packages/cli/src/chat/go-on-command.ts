@@ -6,6 +6,7 @@
 import { quotedToCopy } from "../copy-line.js";
 import { maskForDisplay } from "../display-cut.js";
 import { redactApprovalVisibleText } from "./sensitive-text-redaction.js";
+import { valueAfter } from "./utils.js";
 
 type Goes =
   /** Goes along with its value: it protects, sets a limit, or says which chat, folder, person or model it is. */
@@ -132,6 +133,7 @@ export const START_OPTIONS: Readonly<Record<string, Goes>> = {
   "--plain": "plain",
   "--tui": "plain",
   "--fullscreen": "plain",
+  "--no-fullscreen": "plain",
   "--no-tui": "plain",
   "--classic": "plain",
   "--demo": "plain",
@@ -186,10 +188,35 @@ export const ANY_SESSION = "<id>";
 
 let launch: { readonly args: readonly string[]; readonly env: NodeJS.ProcessEnv } | undefined;
 
+/** The provider and model that a chat runs on, as `--backend` and `--model` name them. */
+export interface RouteInUse {
+  readonly backend: string;
+  readonly model: string;
+}
+
+let limitNow: number | undefined;
+let routeNow: (() => RouteInUse | undefined) | undefined;
+/**
+ * The cost limit that `/budget` set: a named command has it in place of the one of the start. It was set on the model in
+ * use, so the command names that one too where the start named another: it may have no known price, and then no chat starts.
+ */
+export function rememberLimit(limitUsd: number, route?: () => RouteInUse | undefined): void {
+  limitNow = limitUsd;
+  routeNow = route;
+}
+
+/** The provider and model in use, where the start named another model. */
+function leftRoute(): RouteInUse | undefined {
+  const [started, now] = [valueAfter(launch?.args ?? [], "--model"), routeNow?.()];
+  return started === undefined || started === "auto" || started === now?.model ? undefined : now;
+}
+
 /** The options this chat was started with, as they were typed. */
 export function rememberLaunch(args: readonly string[], env: NodeJS.ProcessEnv): void {
   // A copy: a chat writes some of its options into its environment later.
   launch = { args, env: { ...env } };
+  limitNow = undefined;
+  routeNow = undefined;
 }
 
 export interface GoOnCommand {
@@ -273,12 +300,13 @@ export function goOnCommand(
     readonly message?: boolean;
   } = {},
 ): GoOnCommand {
-  const { backend, model } = input.route ?? {};
+  const { backend, model } = input.route ?? leftRoute() ?? {};
+  const limitUsd = input.limitUsd ?? limitNow;
   const left = new Set<string>([
     ...(backend === undefined ? [] : ["--backend"]),
     ...(model === undefined ? [] : ["--model"]),
     ...(input.workspace === undefined ? [] : ["--workspace", "--worktree"]),
-    ...(input.limitUsd === undefined ? [] : ["--max-budget-usd"]),
+    ...(limitUsd === undefined ? [] : ["--max-budget-usd"]),
   ]);
   const { words, named } = kept(left);
   const command = [
@@ -295,7 +323,7 @@ export function goOnCommand(
     ...(backend === undefined ? [] : ["--backend", quotedToCopy(backend) ?? "BACKEND"]),
     ...(model === undefined ? [] : ["--model", quotedToCopy(model) ?? "MODEL"]),
     ...words,
-    ...(input.limitUsd === undefined ? [] : ["--max-budget-usd", String(input.limitUsd)]),
+    ...(limitUsd === undefined ? [] : ["--max-budget-usd", String(limitUsd)]),
     ...(input.message === true ? ["-p", '"<next message>"'] : []),
   ].join(" ");
   const env = launch?.env ?? {};
@@ -321,6 +349,11 @@ export function goOnCommand(
       ...(set.length === 0 ? [] : [`Keep ${listed(set)} set as now.`]),
     ].join(" "),
   };
+}
+
+/** The command as a person types it: the short form where there is one. */
+export function asTyped(command: string): string {
+  return command.replace(/^(omega) chat (--continue|-c)(?= |$)/u, "$1 -c");
 }
 
 /** `note` behind another sentence. */

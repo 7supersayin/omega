@@ -25,6 +25,13 @@ const START: Readonly<Record<LocalServerVendor, string>> = {
 export const localServerDown = (vendor: LocalServerVendor, address: string): string =>
   `${NAMES[vendor]} is not running at ${address}. ${START[vendor]}`;
 
+/** `Ollama has no model yet. `ollama pull qwen3:8b` loads one (5.2 GB to download)`, without the last words. */
+export function localServerEmpty(vendor: LocalServerVendor, address: string): string {
+  if (vendor !== "ollama") return `${NAMES[vendor]} has no model yet. Download one there`;
+  const first = suggestedOllamaModel(address);
+  return `Ollama has no model yet. \`ollama pull ${wordToCopy(first.model, "MODEL")}\` loads one (${first.note})`;
+}
+
 export interface LocalServerStart {
   readonly vendor: string | undefined;
   readonly model: string;
@@ -48,12 +55,10 @@ export async function localServerStartLine({
     return `${localServerDown(vendor, probe.origin)}, then write your message.`;
   if (!probe.listed) return undefined;
   const isOllama = vendor === "ollama";
-  if (probe.models.length === 0) {
-    const first = suggestedOllamaModel(probe.origin);
+  if (probe.models.length === 0)
     return isOllama
-      ? `Ollama has no model yet. \`ollama pull ${wordToCopy(first.model, "MODEL")}\` loads one (${first.note}). Then choose it with /model.`
-      : "LM Studio has no model yet. Download one there, then choose it with /model.";
-  }
+      ? `${localServerEmpty(vendor, probe.origin)}. Then choose it with /model.`
+      : `${localServerEmpty(vendor, probe.origin)}, then choose it with /model.`;
   if (installedModelMatch(probe.models, model) !== undefined) return undefined;
   const load = isOllama ? `, or run \`ollama pull ${wordToCopy(model, "MODEL")}\`` : "";
   return `${NAMES[vendor]} does not have ${model}. Choose one that it has with /model${load}.`;

@@ -2,13 +2,16 @@ import { CONSENT_SHORTCUT_ARM_MS, QUESTION_NEW_MS } from "../consent-gesture.js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "ink-testing-library";
 import {
-  ALONE_MS, TRUST_ENTER_SENDS, TRUST_ENTER_TAKES, TRUST_KEY_HELD, TRUST_MEANS, TRUST_TEXT_KEPT, TRUST_TOO_EARLY, TrustPrompt, trustCardOpensOn, trustCommandCard, type TrustPromptChoice, type TrustPromptProps
+  TRUST_ENTER_SENDS, TRUST_ENTER_TAKES, TRUST_KEY_HELD, TRUST_MEANS, TRUST_TEXT_KEPT, TRUST_TOO_EARLY, TrustPrompt, trustCardOpensOn, trustCommandCard, type TrustPromptChoice, type TrustPromptProps, type TrustReach
 } from "./TrustPrompt.js";
 import { buildTrustCeremony } from "../../directory-trust.js";
 import type { DirectoryTrustInventory } from "../../directory-trust-inventory.js";
 import { enterThrownAway } from "../held-key.js";
 import { noAnswerBefore, promptTakesEnter } from "../prompt-ready.test-helper.js";
+import { surfaceEdge, surfaceWidth } from "../page.js";
+import { ALONE_MS, WORDS_AFTER_MS } from "../folder-question-keys.js";
 import { defaultTuiTheme } from "../theme.js";
+import { cardRows } from "./card-rows.test-helper.js";
 import { KEY_ALONE_MS, TYPING_PAUSE_MS } from "../typing-pause.js";
 
 // Most of the time of a test here is a hand's pauses, up to five seconds of them.
@@ -60,9 +63,14 @@ const TRUSTED_SESSION: TrustPromptChoice = { kind: "decide", decision: "trusted"
 const REDUCED_SESSION: TrustPromptChoice = { kind: "decide", decision: "reduced", remember: false };
 
 describe("TrustPrompt render", () => {
-  const rowsOf = (props: Partial<Parameters<typeof TrustPrompt>[0]>): readonly string[] =>
+  const framed = (props: Partial<Parameters<typeof TrustPrompt>[0]>): readonly string[] =>
     (render(<TrustPrompt theme={defaultTuiTheme} ceremony={CEREMONY_PLAIN} columns={100} onDecide={() => {}} reach="held" keepsAnswer {...props} />).lastFrame() ?? "")
       .split("\n").map((line) => line.trimEnd());
+  /** The rows of the card, from two columns before its mark on. */
+  const rowsOf = (props: Partial<Parameters<typeof TrustPrompt>[0]>): readonly string[] =>
+    cardRows(framed(props).join("\n"), props.columns ?? 100)
+      .filter((row, at, all) => row !== "" || at === 0 || all[at - 1] !== "")
+      .map((row) => (row === "" ? "" : `  ${row}`));
   const AGENTS = { kind: "instructions" as const, label: "instruction files", items: ["AGENTS.md"] };
   const inventoryOf = (...groups: DirectoryTrustInventory["groups"]): DirectoryTrustInventory =>
     ({ directory: "/work/standalone", groups, total: groups.reduce((sum, { items }) => sum + items.length, 0) });
@@ -70,23 +78,49 @@ describe("TrustPrompt render", () => {
   it("asks in plain words, says what a yes allows, and has two answers and one hint", () => {
     expect(rowsOf({})).toEqual([
       "",
-      "  Do you trust the folder standalone?",
-      "  /work/standalone",
-      "  It can then run this project's own tests and scripts without asking.",
-      "  They can change files here, read your other files and use the internet.",
+      "    Do you trust the folder standalone?",
+      "",
+      "    /work/standalone",
+      "    It can then run this project's own tests and scripts without asking.",
+      "    They can change files here, read your other files and use the internet.",
       "",
       "  ❯ Yes",
       "    Not now, allow nothing more",
       "",
-      "  Enter chooses · Esc back",
+      "    One moment ... · Esc back",
+      "",
     ]);
     for (const columns of [40, 60, 80, 200]) {
       const rows = rowsOf({ columns });
-      for (const row of rows) expect(row.length, `${columns}: ${row}`).toBeLessThanOrEqual(columns);
+      for (const row of framed({ columns })) expect(row.length, `${columns}: ${row}`).toBeLessThanOrEqual(columns);
       expect(rows.join(" ")).toContain("❯ Yes");
       expect(rows.join(" ")).toContain("Not now, allow nothing more");
       expect(rows.join("\n")).not.toMatch(/reduced|receipt|posture|remember|\bp\b|space|AGENTS|▲|⚠|[│╭╰]/iu);
     }
+  });
+
+  it("stands on one surface in every width, and never in a frame", () => {
+    for (const columns of [40, 60, 80, 100]) {
+      const rows = framed({ columns }).filter((row) => row !== "");
+      const edge = " ".repeat(surfaceEdge(columns));
+      expect(rows[0]).toBe(`${edge}${"▄".repeat(surfaceWidth(columns))}`);
+      expect(rows.at(-1)).toBe(`${edge}${"▀".repeat(surfaceWidth(columns))}`);
+      for (const row of rows.slice(1, -1)) expect(row).not.toMatch(/[│╭╰▄▀]/u);
+    }
+    expect(framed({ columns: 80, rows: 15 }).join("\n")).not.toMatch(/[│╭╰]/u);
+  });
+
+  it("asks for one moment while no Enter answers yet, and then says what the keys do", async () => {
+    vi.useRealTimers();
+    noAnswerBefore();
+    const onDecide = vi.fn();
+    const { stdin, lastFrame } = render(
+      <TrustPrompt theme={defaultTuiTheme} ceremony={CEREMONY_PLAIN} columns={100} onDecide={onDecide} reach="held" keepsAnswer />,
+    );
+    expect(lastFrame()).toContain(`${TRUST_TOO_EARLY} · Esc back`);
+    await vi.waitFor(() => expect(lastFrame()).toContain("Enter chooses · Esc back"), { timeout: 5_000 });
+    stdin.write("\r");
+    await vi.waitFor(() => expect(onDecide).toHaveBeenCalledTimes(1), { timeout: 2_000 });
   });
 
   it("says what is true on this computer: held in the folder, asked about each time, or neither", () => {
@@ -96,6 +130,21 @@ describe("TrustPrompt render", () => {
     }
     expect(TRUST_MEANS.asks.join(" ")).not.toMatch(/without asking/u);
     expect(TRUST_MEANS.free.join(" ")).toContain("all your files");
+  });
+
+  it("nothing moves when that is known, in a narrow window either", () => {
+    const at = (rows: readonly string[]): readonly number[] => [rows.length, rows.findIndex((row) => /\bYes\b/u.test(row))];
+    for (const columns of [50, 60, 70, 80, 120])
+      for (const reach of ["held", "asks", "free"] as const) {
+        const card = (now: TrustReach | "unread") => <TrustPrompt theme={defaultTuiTheme} ceremony={CEREMONY_PLAIN} columns={columns} rows={30} onDecide={() => {}} reach={now} keepsAnswer />;
+        const view = render(card("unread"));
+        const before = (view.lastFrame() ?? "").split("\n");
+        view.rerender(card(reach));
+        const after = (view.lastFrame() ?? "").split("\n");
+        expect([columns, reach, ...at(after)]).toEqual([columns, reach, ...at(before)]);
+        expect(after.join(" ").replace(/[\s│]+/gu, " ")).toContain(TRUST_MEANS[reach].join(" "));
+        view.unmount();
+      }
   });
 
   it("a yes does not count before that is known, a no does", async () => {
@@ -167,10 +216,10 @@ describe("TrustPrompt render", () => {
     const props = { theme: defaultTuiTheme, ceremony: CEREMONY_PLAIN, columns: 100, onDecide, reach: "held" as const, keepsAnswer: true };
     const view = render(<TrustPrompt {...props} opensOn="reduced" folder="reading" />);
     await takesKeys();
-    expect(view.lastFrame() ?? "").not.toContain("❯");
+    expect(view.lastFrame() ?? "").not.toMatch(/❯|Enter chooses/u); // Enter would choose nothing
     view.stdin.write("\r");
     await alone();
-    expect(flatten(view.lastFrame() ?? "")).toContain(TRUST_TOO_EARLY);
+    expect(flatten(view.lastFrame() ?? "")).toContain("Not yet: Omega is still starting");
     view.stdin.write("1");
     await alone();
     expect(onDecide).not.toHaveBeenCalled();
@@ -196,7 +245,7 @@ describe("TrustPrompt render", () => {
     ];
     const loosens = "This folder also switches Omega's questions off.";
     const rows = rowsOf({ answers, loosens });
-    expect(rows).toContain(`  ${loosens}`);
+    expect(rows).toContain(`    ${loosens}`);
     expect(rows).toContain("  ❯ Yes, but keep asking me");
     for (const [keys, id, decision] of [["1", "asks", "trusted"], ["2", "folder", "trusted"], ["3", "no", "reduced"], ["yes\r", "asks", "trusted"], ["no\r", "no", "reduced"]] as const) {
       noAnswerBefore();
@@ -279,7 +328,7 @@ describe("TrustPrompt render", () => {
       { words: "No, do not trust this folder", decision: "reduced" as const },
     ];
     for (const [keys, marked, answer] of [
-      ["yes\r", "❯ Yes, but leave out", { decision: "trusted", id: "leave-out" }],
+      ["yes\r", undefined, { decision: "trusted", id: "leave-out" }],
       ["1", "❯ Yes, use it", { decision: "trusted" }],
       ["3", "❯ No, do not trust", { decision: "reduced" }],
     ] as const) {
@@ -288,20 +337,23 @@ describe("TrustPrompt render", () => {
       const { stdin, lastFrame, unmount } = render(<TrustPrompt theme={defaultTuiTheme} ceremony={CEREMONY_PLAIN} columns={100} rows={40} onDecide={onDecide} answers={answers} marks="leave-out" leftOut="New in this project: a hook." current="Now: yes." />);
       await promptTakesEnter();
       expect(lastFrame() ?? "").toContain("❯ Yes, but leave out");
+      if (marked === undefined) await sleep(WORDS_AFTER_MS);
       await type(stdin, keys);
       await alone();
-      expect(onDecide).not.toHaveBeenCalled();
-      expect(lastFrame() ?? "").toContain(marked);
-      await newEnter();
-      stdin.write("\r");
-      await alone();
+      if (marked !== undefined) {
+        expect(onDecide).not.toHaveBeenCalled();
+        expect(lastFrame() ?? "").toContain(marked);
+        await newEnter();
+        stdin.write("\r");
+        await alone();
+      }
       expect(onDecide.mock.calls).toEqual([[{ kind: "decide", remember: false, ...answer }]]);
       unmount();
     }
   }, 30_000);
 
   it("/trust says what holds now, and says it when an answer is not kept", () => {
-    expect(rowsOf({ current: "Now: yes." })).toContain("  Now: yes.");
+    expect(rowsOf({ current: "Now: yes." })).toContain("    Now: yes.");
     expect(rowsOf({}).join(" ")).not.toMatch(/kept|counts for/u);
     expect(rowsOf({ keepsAnswer: false }).join(" ")).toContain("This answer counts for this chat only.");
     expect(rowsOf({ keepsAnswer: false, notKept: "Your home folder is more than one project, so this counts for this chat only." }).join(" ")).toContain("this counts for this chat only.");
@@ -579,6 +631,30 @@ describe("TrustPrompt · a message typed at the question", () => {
     expect(card.onDecide).not.toHaveBeenCalled();
   });
 
+  it.each([["y", "trusted"], ["yes", "trusted"], ["n", "reduced"], ["no", "reduced"]] as const)("typed when the question could be read, %s and Enter is the answer: %s", async (words, decision) => {
+    const card = over("reduced", true);
+    await sleep(1_400);
+    for (const sign of words) {
+      card.stdin.write(sign);
+      await sleep(80);
+    }
+    expect(card.frame()).toContain("Enter answers with it");
+    card.stdin.write("\r");
+    await sleep(100);
+    expect(card.onDecide.mock.calls).toEqual([[{ kind: "decide", decision, remember: false }]]);
+    expect(card.box.text).toBe("");
+  });
+
+  it.each([[true, 300], [true, 700], [true, 1_000], [false, 700], [false, 1_000]])("who types y and Enter once more, meant for npx, gives no yes (a start: %s, %i ms after the question)", async (isStart, moment) => {
+    const card = over("reduced", isStart);
+    await sleep(moment);
+    card.stdin.write("y");
+    await sleep(120);
+    card.stdin.write("\r");
+    await sleep(1_500);
+    expect(card.onDecide).not.toHaveBeenCalled();
+  });
+
   it("a yes in words waits like every other key that says yes", async () => {
     const card = over("trusted", true);
     await sleep(300);
@@ -720,6 +796,23 @@ describe("TrustPrompt · a message typed at the question", () => {
     expect(card.onDecide.mock.calls).toEqual([[WROTE]]);
   });
 
+  it("while a message waits, the last line says how the question is answered too, where it has room for that", async () => {
+    for (const [columns, says] of [
+      [100, "Up or Down to answer · Enter sends your message · Esc back"],
+      [60, "Up or Down to answer · Enter sends it · Esc back"],
+      [40, "Enter sends it · Esc back"],
+    ] as const) {
+      const card = over("trusted", false, "fix it", { columns, rows: 30 });
+      await takesKeys();
+      const rows = (card.lastFrame() ?? "").split("\n").map((row) => row.replace(/[│|]/gu, "").trim());
+      expect([columns, rows.filter((row) => row.endsWith("Esc back"))]).toEqual([columns, [says]]);
+      card.stdin.write("and test it");
+      await sleep(SETTLE);
+      expect(card.frame()).not.toContain("Up or Down to answer"); // these keys are for the words now
+      card.unmount();
+    }
+  });
+
   it("Backspace that is held down over a slow line comes in one piece, and takes as many signs", async () => {
     const card = over("trusted");
     card.box.text = "fix it now";
@@ -794,7 +887,7 @@ describe("TrustPrompt · a message typed at the question", () => {
   it("a long message without blanks that waits shows its beginning", () => {
     const words = "请帮我看看这个项目里的登录页面为什么一直在转圈并且修好它".repeat(3);
     const rows = (render(<TrustPrompt theme={defaultTuiTheme} ceremony={CEREMONY_PLAIN} columns={60} onDecide={() => undefined} onSent={() => undefined} draft={() => ""} waiting={words} />).lastFrame() ?? "").split("\n");
-    expect(rows.find((row) => row.includes("Your message:"))).toMatch(/Your message: 请帮我看看这个项目.+…$/u);
+    expect(rows.find((row) => row.includes("Your message:"))).toMatch(/Your message: 请帮我看看这个项目.+… *$/u);
   });
 
   // "is this 1" is a message: the person reads it once more, and presses Enter.
@@ -877,13 +970,32 @@ describe("TrustPrompt · a message typed at the question", () => {
     await sleep(begins);
     card.stdin.write("\r");
     await sleep(30);
-    expect(card.frame()).toContain(TRUST_TOO_EARLY);
+    expect(card.frame()).toContain("Wait a moment, then press Enter once");
     let presses = 1;
     for (; presses < 13 && card.onDecide.mock.calls.length === 0; presses += 1) {
       await sleep(gap);
       card.stdin.write("\r");
     }
     expect(presses).toBeLessThanOrEqual(5);
+    await sleep(ALONE_MS + 100);
+    expect(card.onDecide.mock.calls).toEqual([[{ kind: "decide", decision: "trusted", remember: false }]]);
+  });
+
+  it("the row says that Enter counts only when it does: behind an early one, and behind taps in a quick rhythm", async () => {
+    const card = over("trusted", true);
+    await sleep(100);
+    card.stdin.write("\r");
+    await sleep(750); // a yes counts by now, but an Enter could be the first repeat of a held key
+    expect(card.frame()).toContain("Wait a moment, then press Enter once");
+    for (let tap = 0; tap < 4; tap += 1) {
+      card.stdin.write("\r");
+      await sleep(500);
+      expect(card.frame()).toContain(TRUST_KEY_HELD);
+    }
+    await sleep(ALONE_MS - 400);
+    expect(card.frame()).toContain("Now press Enter once · Esc back");
+    expect(card.onDecide).not.toHaveBeenCalled();
+    card.stdin.write("\r");
     await sleep(ALONE_MS + 100);
     expect(card.onDecide.mock.calls).toEqual([[{ kind: "decide", decision: "trusted", remember: false }]]);
   });
@@ -900,7 +1012,7 @@ describe("TrustPrompt · a message typed at the question", () => {
     expect(card.onDecide).not.toHaveBeenCalled();
     card.stdin.write("\r"); // let go, and pressed again
     await sleep(30);
-    expect(card.frame()).toContain("one moment ...");
+    expect(card.frame()).toContain("One moment ...");
     await sleep(ALONE_MS + 100);
     expect(card.onDecide.mock.calls).toEqual([[{ kind: "decide", decision: "trusted", remember: false }]]);
   }, 15_000);
@@ -919,12 +1031,11 @@ describe("TrustPrompt · a message typed at the question", () => {
       }
       await sleep(900 - rhythm);
       expect(card.onDecide).not.toHaveBeenCalled();
-      expect(card.frame()).toContain(TRUST_KEY_HELD);
       card.unmount();
     }
   }, 30_000);
 
-  it.each([[1_200, 33], [1_800, 450]])("the same at a start where the chat asks: keys from before the question, again after %i ms and then every %i ms", async (delay, rhythm) => {
+  it.each([[1_200, 33], [1_800, 450]])("the same at a start where the chat asks: held down since before the question, again after %i ms and then every %i ms", async (delay, rhythm) => {
     enterThrownAway();
     const card = over("trusted");
     await sleep(delay);
@@ -1136,8 +1247,9 @@ describe("TrustPrompt · where the card opens (lead rulings 270 and 307)", () =>
     stdin.write("\r");
     await sleep(60);
     expect(onDecide).not.toHaveBeenCalled();
-    expect(flatten(lastFrame() ?? "")).toContain(TRUST_TOO_EARLY);
+    expect(flatten(lastFrame() ?? "")).toContain("Wait a moment, then press Enter once");
     await sleep(1_200 + TYPING_PAUSE_MS + SETTLE); // at a start the question takes keys after this
+    expect(flatten(lastFrame() ?? "")).toContain("Now press Enter once · Esc back"); // or that Enter seems to have been lost
     stdin.write("\r");
     await alone();
     expect(onDecide.mock.calls).toEqual([[REDUCED_SESSION]]);
@@ -1231,6 +1343,6 @@ describe("TrustPrompt short card (polish #4)", () => {
     const frame = lastFrame() ?? "";
     expect(frame).not.toMatch(/Why this matters/i);
     expect(frame).not.toMatch(/These stay in force either way/i);
-    expect(frame.split("\n").filter((line) => line.trim().length > 0).length).toBeLessThanOrEqual(8);
+    expect(frame.split("\n").filter((line) => /\p{L}/u.test(line)).length).toBeLessThanOrEqual(8);
   });
 });

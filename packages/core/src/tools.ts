@@ -680,6 +680,8 @@ export class ToolRegistry {
     try {
       const invalid = this.validateSnapshot(name, input, (snapshot) => { input = snapshot; });
       if (invalid !== undefined) return invalid;
+      const answer = refusedByHost(name, input, context?.sandbox?.root), forbidden = typeof answer === "object" ? await answer : answer;
+      if (forbidden !== undefined) return { id: inputCallId(input) ?? `${name}_forbidden`, name, ok: false, content: null, error: forbidden };
       const tool = this.get(name)!;
       if (executionOptions.toolRetry !== undefined) {
         const args = { ...input };
@@ -1098,4 +1100,4 @@ function toolMediaEvictTargets(
 }
 
 // Imported last (imports are hoisted) so the lines above keep their numbers: the docs cite them.
-import { givenCallIdInContext, keepGivenCallId, putGivenCallId } from "./given-call-id.js";
+import { givenCallIdInContext, keepGivenCallId, putGivenCallId } from "./given-call-id.js"; import { refusedByHost } from "./call-cannot-run.js";

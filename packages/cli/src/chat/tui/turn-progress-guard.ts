@@ -267,9 +267,10 @@ export function createImplementationProgressGuard(
           obligationBlock(obligations),
           "Treat the current workspace as an untrusted candidate. Start with its diff against HEAD and the narrow source/tests it changes; do not repeat broad repository orientation.",
           "Build a compact requirement/evidence ledger and audit each row independently. Every row needs a focused regression that distinguishes the untouched baseline from the candidate; baseline-failing evidence for one row cannot satisfy another row, and a production diff that only restates existing behavior is not evidence.",
+          "What the original task says about tests comes first. Leave every test it tells you not to change as it is, and use the existing suite and checks you do not keep as evidence for those rows. A new test it asks for is still required.",
           "General rules require generalized evidence. When inputs admit equivalent or repeated forms, a single concrete example is insufficient: use at least one symbolic or parameterized representative in addition to the literal case. For symbolic/math code, check normalized equivalents, arbitrary periodic or shift parameters, and neighboring assumptions such as positive, nonnegative, and zero. For other domains, use parameterized syntax, state-transition, boundary, and error variants.",
           `Keep this critic bounded: by ${IMPLEMENTATION_AUDIT_NUDGE_AT} completed tool results you must be editing or running the distinguishing regression; after ${IMPLEMENTATION_AUDIT_ESCALATE_AT}, do not start new inspection.`,
-          "Make any missing production/test edits, inspect the final diff against HEAD, and rerun the focused verification. Finish with the corrected result, not a restatement of the prior answer.",
+          "Make any missing production/test edits the original task allows, inspect the final diff against HEAD, and rerun the focused verification. Finish with the corrected result, not a restatement of the prior answer.",
         ].join("\n"),
         visibleReceipt: "Fresh-context completion audit: independently rechecking every requested behavior against baseline-distinguishing evidence.",
       };

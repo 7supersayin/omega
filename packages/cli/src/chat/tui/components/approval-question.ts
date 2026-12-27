@@ -1,24 +1,31 @@
 /**
- * How a question stands on the screen: one sentence, what it is about, and the choices one under the other. No frame, no
- * clock, no second key line. Pure: `ApprovalOverlay.tsx` draws exactly these rows and counts them.
+ * How a question stands on the screen: one sentence as its head, what it is about, and the choices one under the other. No clock, and
+ * an empty row above and below the words where the window has room for it. Pure: `ApprovalOverlay.tsx` draws exactly these rows and
+ * counts them.
  */
 import type { TuiApprovalDecision } from "../types.js";
 import type { ApprovalPaintRow } from "./approval-card-layout.js";
 import {
-  type ApprovalDetailRow,
   type ApprovalDiffWindow,
   approvalCellWidth,
   fitApprovalDiff,
   wrapApprovalPaint,
   wrapWords,
 } from "./approval-card-text.js";
+import { insideMargins, surfacePad } from "../page.js";
+import { choiceIndent } from "./surface/ChoiceRow.js";
 
 /** The most rows a question takes whose text is longer than the window; of a change to a file the window shows what it can. */
 export const QUESTION_ROWS = 9;
-/** Text wider than this is hard to read, also in a window of 240 columns. */
-export const QUESTION_COLUMNS = 100;
+/** The words of a card are as wide as those of the chat, with the empty rows around them and without. */
+export const cardWidth = (columns: number): number => insideMargins(Math.floor(columns));
+/** Where no surface can be drawn, a frame stands for the empty rows, and it needs the column beside the words. */
+export const canStandApart = (columns: number, hasSurfaces: boolean): boolean =>
+  hasSurfaces || surfacePad(columns) > 0;
 /** So many rows of a long text always stand on the question, or it would not say what it is about. */
 const LEAST_BODY_ROWS = 2;
+/** With so many rows for the card (a window of twelve) one changed line above "Show the rest first" is enough; below that the small card shows more. */
+const ONE_LINE_FROM = 9;
 
 /** A line that can be marked: a choice, or one that only shows more of the text. While `rest` stands there, some of the text was never on the screen. */
 export type QuestionLine = TuiApprovalDecision | "rest" | "whole";
@@ -97,6 +104,13 @@ export interface QuestionInput {
   readonly reasons: readonly string[];
   /** All rows of what is asked about, wrapped; none when the headline says it. */
   readonly body: readonly ApprovalPaintRow[];
+  /**
+   * The first row of `body` only says how many lines come and go. Whether the head has room for that behind its last row: then the
+   * row is left out. The head of a beginning says it in any case.
+   */
+  readonly countsInHead?: (headline: readonly string[]) => boolean;
+  /** The body is the text of several new files. */
+  readonly isSeveral?: boolean;
   /** The change of a file, as text: its changed lines come first when it is longer than the room. */
   readonly diff?: string;
   /** There is more behind "Show the whole text" also when every row stands here. */
@@ -124,20 +138,34 @@ export interface QuestionInput {
   readonly staysCut?: boolean;
   /** The line there when nothing else has to be said. */
   readonly hint: string;
+  /** The keys, in a row below it: they give way before the hint does. */
+  readonly keys?: string;
   readonly columns: number;
+  /** The card has an empty row above its words and one below them, or a frame in their place. */
+  readonly isFramed?: boolean;
+  /** It stands on a surface: below its head there is one empty row and not two. */
+  readonly hasSurfaces?: boolean;
   /** The rows there are. */
   readonly rows: number;
 }
 
 export interface QuestionPlan {
   readonly width: number;
+  readonly bodyWidth: number;
+  /** What a choice has beside its mark. */
+  readonly choiceWidth: number;
+  readonly isFramed: boolean;
   readonly headline: readonly string[];
+  /** How many lines come and go stands behind the headline, and not above them. */
+  readonly saysCounts: boolean;
   readonly reasons: readonly string[];
   readonly body: readonly ApprovalPaintRow[];
   readonly choices: readonly QuestionChoice[];
   readonly foot: string | undefined;
   /** An empty row between the parts. */
   readonly gap: 0 | 1;
+  /** The same above the first part below the head. */
+  readonly lead: 0 | 1;
   /** Rows of what is asked about that have no room here. */
   readonly hiddenRows: number;
   readonly hiddenChanged: number;
@@ -148,13 +176,18 @@ export interface QuestionPlan {
   readonly isBeginning: boolean;
 }
 
+/** So many rows of a change stand on the card before it has empty ones. */
+const LEAST_CHANGE = 6;
+/** With so many rows for the card a text that does not fit gives one of them to the keys. */
+const PLENTY_OF_ROWS = 24;
+
 /** The choices below the beginning of a change, and where the yes to all edits is one of them. */
 const ONLY_THIS: readonly QuestionLine[] = ["once", "deny"];
 const BELOW_BEGINNING: readonly QuestionLine[] = ["once", "session", "deny"];
 
-/** An empty row above a question and one below it, and the two rows that a notice can need. */
+/** The frame above a question and below it, or an empty row in its place, and the two rows that a notice can need. */
 const ROOM_AROUND = 4;
-/** Whether the question can stand apart from the rows around it, also while it says something to a key. */
+/** Whether the question can have a frame, also while it says something to a key. */
 export const standsApart = (plan: QuestionPlan, rows: number): boolean =>
   plan.height + ROOM_AROUND <= rows;
 
@@ -176,15 +209,18 @@ const heightOf = (texts: readonly string[], width: number): number =>
   texts.reduce((sum, text) => sum + wrapApprovalPaint(text || " ", width).length, 0);
 
 export function planQuestion(input: QuestionInput): QuestionPlan {
-  const width = Math.max(1, Math.min(QUESTION_COLUMNS, Math.floor(input.columns) - 2));
+  const isFramed = input.isFramed === true;
+  const width = cardWidth(input.columns);
+  const bodyWidth = width;
+  const choiceWidth = Math.max(1, width - choiceIndent(input.columns));
   const isDiff = input.diff !== undefined;
-  const total = heightOf(
+  const all = heightOf(
     input.body.map(({ text }) => text),
-    width - 2,
+    bodyWidth,
   );
   const layOut = (
     gap: 0 | 1,
-    hint: boolean,
+    hint: 0 | 1 | 2,
     short: boolean,
     beginning?: QuestionBeginning,
   ): QuestionPlan => {
@@ -192,17 +228,27 @@ export function planQuestion(input: QuestionInput): QuestionPlan {
       beginning === undefined ? input.headline : beginning.headline(beginning.changed),
       width,
     );
-    const foot = input.foot ?? (hint ? input.hint : undefined);
+    const below = [
+      ...(hint > 0 ? [input.hint] : []),
+      ...(hint > 1 && input.keys !== undefined ? [input.keys] : []),
+    ].join("\n");
+    const foot = input.foot ?? (below === "" ? undefined : below);
+    // The empty row below the head of a surface is there already.
+    const lead = isFramed && input.hasSurfaces === true && input.reasons.length === 0 ? 0 : gap;
     const allChoices: readonly QuestionChoice[] = input.choices.map((choice) => {
-      const text = short ? choice.short : choice.text;
+      // As long as there are empty rows, the short words stand only where they save a row: the whole ones say more of what an answer covers.
+      const isShort =
+        short &&
+        (gap === 0 || heightOf([choice.short], choiceWidth) < heightOf([choice.text], choiceWidth));
+      const text = isShort ? choice.short : choice.text;
       const isFolded = heightOf([text], width - 2) > 1;
       return { line: choice.line, text: isFolded ? (choice.inOneRow ?? text) : text };
     });
     const heightAround = (names: readonly string[]): number =>
       headline.length +
       heightOf(input.reasons, width) +
-      gap +
-      heightOf(names, width - 2) +
+      lead +
+      heightOf(names, choiceWidth) +
       (foot === undefined ? 0 : gap + heightOf([foot], width));
     /**
      * Everything but what is asked about. A choice has two cells of mark in front of it. The room is always the one beside all
@@ -214,8 +260,15 @@ export function planQuestion(input: QuestionInput): QuestionPlan {
         ...(hidden === undefined ? [] : [wholeTextChoice(hidden)]),
       ]);
     const free = (hidden?: number): number => input.rows - around(hidden) - gap;
+    const isCounted =
+      input.countsInHead !== undefined &&
+      input.body.length > 1 &&
+      (beginning !== undefined || input.countsInHead(headline));
+    /** The first row stands in the head. */
+    const said = isCounted ? 1 : 0;
+    const total = all - said;
     const isWhole = total === 0 || total <= free(input.more ? 1 : undefined);
-    let body = input.body;
+    let body: readonly ApprovalPaintRow[] = input.body.slice(said);
     let hiddenRows = 0;
     let hiddenChanged = 0;
     if (!isWhole) {
@@ -225,21 +278,22 @@ export function planQuestion(input: QuestionInput): QuestionPlan {
         : Math.max(LEAST_BODY_ROWS, QUESTION_ROWS - around(most) - gap);
       const room = Math.max(0, Math.min(free(most), wanted));
       if (input.diff !== undefined) {
+        // With its first row the change says the numbers of its lines.
+        const text = isCounted ? input.diff : (beginning?.diff ?? input.diff);
         const noLine = (): undefined => undefined; // the last choice counts what is left out
-        const fitted: ApprovalDiffWindow = fitApprovalDiff(
-          beginning?.diff ?? input.diff,
-          width - 2,
-          Math.max(1, room),
-          false,
-          noLine,
-        );
-        body = fitted.rows.map((row: ApprovalDetailRow) => ({ text: row.text, tone: row.tone }));
+        const fitIn = (rows: number): ApprovalDiffWindow =>
+          fitApprovalDiff(text, bodyWidth, Math.max(1, rows), false, noLine);
+        const isFirstSaid = ({ rows }: ApprovalDiffWindow): boolean =>
+          isCounted && rows[0]?.text === input.body[0]!.text;
+        const roomier = fitIn(room + said);
+        const fitted = isCounted && !isFirstSaid(roomier) ? fitIn(room) : roomier;
+        body = isFirstSaid(fitted) ? fitted.rows.slice(1) : fitted.rows;
         ({ hiddenRows, hiddenChanged } = fitted);
       } else {
         let used = 0;
         const kept: ApprovalPaintRow[] = [];
         for (const row of input.body) {
-          used += wrapApprovalPaint(row.text || " ", width - 2).length;
+          used += wrapApprovalPaint(row.text || " ", bodyWidth).length;
           if (used > room) break;
           kept.push(row);
         }
@@ -260,7 +314,8 @@ export function planQuestion(input: QuestionInput): QuestionPlan {
         : allChoices;
     const choices: readonly QuestionChoice[] = isUnread
       ? [
-          { line: "rest", text: restChoice(hiddenRows) },
+          // Between several files stand rows that are no lines of any of them.
+          { line: "rest", text: restChoice(input.isSeveral === true ? hiddenChanged : hiddenRows) },
           ...allChoices.filter(({ line }) => line === "deny"),
         ]
       : beginning !== undefined
@@ -279,7 +334,7 @@ export function planQuestion(input: QuestionInput): QuestionPlan {
         : gap +
           heightOf(
             body.map(({ text }) => text),
-            width - 2,
+            bodyWidth,
           ));
     const height = heightWith(choices);
     const isNarrow = [...headline, ...input.reasons, ...(foot === undefined ? [] : [foot])].every(
@@ -287,12 +342,17 @@ export function planQuestion(input: QuestionInput): QuestionPlan {
     );
     return {
       width,
+      bodyWidth,
+      choiceWidth,
+      isFramed,
       headline,
+      saysCounts: isCounted && beginning === undefined,
       reasons: input.reasons,
       body,
       choices,
       foot,
       gap,
+      lead,
       hiddenRows,
       hiddenChanged,
       height,
@@ -308,35 +368,48 @@ export function planQuestion(input: QuestionInput): QuestionPlan {
         // Its text was read a moment later: a card that has no room for the answers then would give way to another one, and that one
         // is unread again, without an end.
         Math.max(height, isUnread ? heightWith(onceRead) : 0) <= input.rows &&
-        // For the moment that a line of Omega's own stands there it can take the row of a changed one.
+        // For the moment that a line of Omega's own stands there it can take the row of a changed one. One changed line alone says too
+        // little: the small card has room for the line that goes and the one that comes.
         (isWhole ||
           input.foot !== undefined ||
-          body.some(({ tone }) => !isDiff || tone === "add" || tone === "del")),
+          (body.some(({ tone }) => !isDiff || tone === "add" || tone === "del") &&
+            (!isDiff || body.length > said || input.rows >= ONE_LINE_FROM))),
     };
   };
-  const tries: readonly (readonly [0 | 1, boolean, boolean])[] = [
-    [1, true, false],
-    [1, true, true],
-    [1, false, true],
-    [0, false, true],
+  const tries: readonly (readonly [0 | 1, 0 | 1 | 2, boolean])[] = [
+    [1, 2, false],
+    [1, 1, false],
+    [1, 2, true],
+    [1, 1, true],
+    [1, 0, true],
+    [0, 0, true],
   ];
+  /** A row of the change is worth more than one that names the keys, unless there are plenty. */
+  const hasPlenty = input.rows >= PLENTY_OF_ROWS;
   let loosest: QuestionPlan | undefined;
-  let plan = layOut(1, true, false);
+  let plan = layOut(1, 1, false);
   for (const [gap, hint, short] of tries) {
     plan = layOut(gap, hint, short);
     if (!plan.fits) continue;
     // What fits the window stands there whole, before the hint: a yes then needs no key more. The empty rows stay, because
     // what the card says to a key takes their place, and the text must not go away for it.
     const isAllThere = (isDiff ? plan.hiddenChanged : plan.hiddenRows) === 0;
+    if (!isAllThere && hint === 2 && !hasPlenty) continue;
     if (isAllThere && (gap === 1 || (input.foot !== undefined && input.staysCut !== true)))
       return plan;
-    loosest ??= plan;
+    // In a window with few rows the empty ones and the hint give way until some of the change stands there.
+    if (
+      loosest === undefined ||
+      (isDiff && loosest.body.length < LEAST_CHANGE && plan.hiddenChanged < loosest.hiddenChanged)
+    )
+      loosest = plan;
   }
   plan = loosest ?? plan;
   const { beginning } = input;
   if (beginning === undefined || !input.unread || input.opens === true) return plan;
   if (!plan.fits || plan.hiddenChanged === 0) return plan;
   for (const [gap, hint, short] of tries) {
+    if (hint === 2 && !hasPlenty) continue;
     const start = layOut(gap, hint, short, beginning);
     if (start.fits) return start;
   }

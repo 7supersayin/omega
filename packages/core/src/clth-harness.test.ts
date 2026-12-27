@@ -28,6 +28,7 @@ import {
   spillCommandOutput,
   ToolRegistry,
   touchesGraderPath,
+  withModelFallback,
   WorkspaceTransactionManager,
   type ModelProvider,
   type ModelRequest
@@ -646,6 +647,57 @@ describe("CLTH Pillar 3: Clean-Context Executable Contract Verifier (Contract-Ve
     } finally {
       txns.dispose();
     }
+  });
+
+  it("leaves its output cap out for a provider that takes none, and sends it to every other", async () => {
+    const ws = makeTempDir("omega-contract-cap-");
+    for (const honorsMaxOutputTokens of [false, true, undefined]) {
+      const caps: (number | undefined)[] = [];
+      const provider: ModelProvider = {
+        id: "verifier-route",
+        supports: ["text"],
+        ...(honorsMaxOutputTokens !== undefined ? { honorsMaxOutputTokens } : {}),
+        async generate(request) {
+          caps.push(request.maxOutputTokens);
+          if (honorsMaxOutputTokens === false && request.maxOutputTokens !== undefined) throw new Error("capped request refused");
+          return { content: "CONTRACT_VERDICT: PASS" };
+        }
+      };
+      const outcome = await runExecutableContractVerification({
+        specification: "Create foo.txt",
+        claimedSummary: "Created foo.txt",
+        provider,
+        sandbox: new LocalSandbox(ws),
+        workspaceRoot: ws,
+        maxOutputTokens: 9_000
+      });
+      expect(outcome.verdict).toBe("pass");
+      expect(caps).toEqual([honorsMaxOutputTokens === false ? undefined : 9_000]);
+    }
+  });
+
+  it("leaves its output cap out only at the member of a chain that takes none", async () => {
+    const ws = makeTempDir("omega-contract-cap-chain-");
+    const caps: [string, number | undefined][] = [];
+    const member = (id: string, honorsMaxOutputTokens: boolean): ModelProvider => ({
+      id,
+      supports: ["text"],
+      honorsMaxOutputTokens,
+      async generate(request) {
+        caps.push([id, request.maxOutputTokens]);
+        if (honorsMaxOutputTokens) throw Object.assign(new Error("unavailable"), { status: 503 });
+        return { content: "CONTRACT_VERDICT: PASS" };
+      }
+    });
+    const outcome = await runExecutableContractVerification({
+      specification: "Create foo.txt",
+      claimedSummary: "Created foo.txt",
+      provider: withModelFallback([member("key", true), member("login", false)]),
+      sandbox: new LocalSandbox(ws),
+      workspaceRoot: ws
+    });
+    expect(outcome.verdict).toBe("pass");
+    expect(caps).toEqual([["key", 16_384], ["login", undefined]]);
   });
 
   it("fails open cleanly if verifier provider errors", async () => {

@@ -73,7 +73,7 @@ describe("words without a slash", () => {
     stdin.write("\u001b[B");
     await vi.waitFor(() => expect(times()).toBe(before));
     await say("help");
-    await vi.waitFor(() => expect(frame()).toMatch(/Enter chooses · Esc back/u), {
+    await vi.waitFor(() => expect(frame()).toMatch(/Enter chooses · .*Esc back/u), {
       timeout: 10_000,
     });
     expect(sent).toEqual(["an old one"]);

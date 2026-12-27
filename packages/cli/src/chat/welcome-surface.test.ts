@@ -19,7 +19,9 @@ describe("chat welcome surface (restrained premium launcher)", () => {
       mkdirSync(home);
       mkdirSync(workspace);
       const chunks: string[] = [];
+      const warnings: string[] = [];
       const code = await chatCommand(["--backend", "echo", "--no-tui", ...args], {
+        stderr: { write: (chunk: string) => (warnings.push(String(chunk)), true) },
         isTty: false,
         workspace,
         env: { OMEGA_HOME: home, HOME: home, PATH: process.env.PATH ?? "", OMEGA_MODELS_DEV_REFRESH: "0", OMEGA_NO_UPDATE_CHECK: "1" } as NodeJS.ProcessEnv,
@@ -32,7 +34,8 @@ describe("chat welcome surface (restrained premium launcher)", () => {
       const text = chunks.join("");
       expect(code).toBe(0);
       expect(text).toContain("▌ omega    echo");
-      expect(text.includes("FULL-ACCESS mode:")).toBe(posture === "full-access");
+      expect(warnings.join("").includes("FULL-ACCESS mode:")).toBe(posture === "full-access"); // a script reads it on stderr
+      expect(text).not.toContain("FULL-ACCESS mode:");
       expect(text).not.toContain("sandbox on");
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -113,8 +116,9 @@ describe("chat welcome surface (restrained premium launcher)", () => {
   it("shows a person what one can ask for at the very first start, and only the folder at every later one", () => {
     const welcome = (person?: "first-start" | "returning"): string =>
       chatWelcome("omega-chat", "fixture", "/work/project", "project", "session-9", { ...(person !== undefined ? { person } : {}) });
-    expect(welcome("returning")).toBe("\n  ▌ omega    fixture · /work/project\n");
-    expect(welcome("first-start")).toContain("What do you want");
+    expect(welcome("returning")).toBe("\n◆ Omega · fixture · /work/project\n  /help shows what you can do here · /exit leaves\n");
+    expect(welcome("first-start")).toContain("Write what you want done, for example:");
+    expect(welcome("first-start")).toContain("/getstarted chooses a model and sets up");
     expect(welcome("first-start")).not.toContain("session-9");
     expect(welcome()).toContain("session session-9 · resume later with /resume");
   });

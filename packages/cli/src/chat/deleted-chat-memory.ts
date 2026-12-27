@@ -26,7 +26,7 @@ import { pastTurnsGoWith, turnBeginsAfterForget, windowTurnsGoWith } from "./for
 import { isOpenInAnotherChat } from "./live-sessions.js";
 import { isUserFactRecord, savedOnPurpose } from "./memory-operator.js";
 import { ASSISTANT_REMEMBER_ORIGIN } from "./memory-tools.js";
-import type { ChatSessionIndexLookup } from "./session-store-v2.js";
+import type { ChatSessionIndexLookup, ChatSessionStoreV2 } from "./session-store-v2.js";
 import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
 import type { TrajectDbBridge } from "./trajectdb-bridge.js";
 
@@ -321,6 +321,8 @@ export interface ChatInMemory {
   readonly sessionId: string;
   readonly projectId: string;
   readonly userId?: string | undefined;
+  /** An earlier version erased it: only what memory still has from before that goes ({@link NotesLeft}). */
+  readonly onlyOlder?: boolean;
 }
 
 export interface ForgottenChat {
@@ -432,7 +434,10 @@ async function startErase(
   let unclear: ForgottenChat["unclear"];
   let failure: string | undefined;
   try {
-    const ofTeams = await teams?.brain.forgetChat?.({ ...chat, folder: teams.folder }, deletedAt);
+    const ofTeams =
+      chat.onlyOlder === true
+        ? undefined
+        : await teams?.brain.forgetChat?.({ ...chat, folder: teams.folder }, deletedAt);
     learned = ofTeams?.taken ?? 0;
     if (teams !== undefined && ofTeams !== undefined && ofTeams.unclear > 0)
       unclear = { count: ofTeams.unclear, file: path.join(teams.brain.dir, "insights-brain.json") };
@@ -543,8 +548,28 @@ function whatGoes(
   // the deletion. So what was made goes first, then what is newer.
   const isLate = (record: MemoryRecord): boolean => record.createdAt > deletedAt;
   const ordered = [...said.filter(isLate), ...said.filter((record) => !isLate(record))];
-  return [...new Set([...everyPlaybookMadeOf(stored, said), ...made, ...ordered])];
+  const all = [...new Set([...everyPlaybookMadeOf(stored, said), ...made, ...ordered])];
+  return chat.onlyOlder === true ? all.filter((record) => !isLate(record)) : all;
 }
+
+/** Whether an id is of one chat alone, as Omega gives them. A name such as `main` is not: other projects and users have it too. */
+export const isNameOfOneChat = (sessionId: string): boolean => regExpTest(ONE_CHAT, sessionId);
+
+/** What memory noted of chats with these names in some project, for nobody or for `userId`. */
+export const notesOfSomeProject = (
+  stored: readonly MemoryRecord[],
+  names: readonly string[],
+  userId: string | undefined,
+): readonly MemoryRecord[] =>
+  stored.filter((record) => {
+    const owner = field(record, "ownerId");
+    return (
+      field(record, "workspaceId") !== undefined &&
+      (owner === undefined || owner === userId) &&
+      !savedOnPurpose(record) &&
+      sessionsOf(record).some((name) => names.includes(name))
+    );
+  });
 
 /** The records in groups with the same text: one of them alone cannot be confirmed as gone while another one has it. */
 function byText(records: readonly MemoryRecord[]): readonly MemoryRecord[][] {
@@ -562,14 +587,11 @@ const one = (count: number, single: string, several: string): string =>
   count === 1 ? single : several;
 
 /** The lines of the `/delete` receipt: what became of what memory had kept of the chat, and of what was saved on purpose. */
-export function chatMemoryLines(memory: ForgottenChat): string[] {
-  const { erased, going, left, asked, others, unclear } = memory;
+export function chatMemoryLines(memory: ForgottenChat, hadMessages = true): string[] {
+  const { erased, going, left } = memory;
   const reason = sanitizeExternalTerminalText(memory.reason ?? "unknown error");
-  const saved = [
-    ...(asked > 0 ? [`${things(asked)} you asked Omega to remember`] : []),
-    ...(others > 0 ? [`${things(others)} Omega learned in it`] : []),
-  ].join(" and ");
-  let became = "The chat and what memory had kept of it are gone.";
+  // Of a chat without messages, of which memory kept nothing either, nothing can be gone.
+  let became = hadMessages || erased > 0 ? "The chat and what memory had kept of it are gone." : "";
   if (left === undefined) {
     became = `The chat is gone, but memory could not be read (${reason}), so Omega can still know parts of it. Type /delete confirm again to take them out.`;
   } else if (left > 0) {
@@ -577,19 +599,49 @@ export function chatMemoryLines(memory: ForgottenChat): string[] {
   } else if (going > 0) {
     became = `The chat is gone, and memory gives nothing of it any more. Of the ${things(erased + going)} it had kept, ${erased} ${one(erased, "is", "are")} erased; the others follow by themselves. Only another chat that is already open in this folder can still be given them until then. If you close Omega before that is done, the next chat in this folder goes on with it.`;
   }
-  const stays =
-    saved === ""
-      ? ""
-      : ` ${saved} ${one(asked + others, "is", "are")} still there; /memory shows ${one(asked + others, "it", "them")}.`;
+  const stays = savedOnPurposeWords(memory);
   return [
     "  /history is now empty for this session. Files were not deleted.",
-    `  ${became}${stays}`,
-    ...memory.copies.map((line) => `  ${sanitizeExternalTerminalText(line)}`),
-    ...(unclear === undefined
-      ? []
-      : [
-          `  ${things(unclear.count)} that Omega's teams learned in a chat with this name ${one(unclear.count, "stays", "stay")}, because ${sanitizeExternalTerminalText(unclear.file)} does not say in which folder that was.`,
-        ]),
+    ...[[became, stays].filter((part) => part !== undefined && part !== "").join(" ")].flatMap((line) => (line === "" ? [] : [`  ${line}`])),
+    ...whatIsBesideMemory(memory),
+  ];
+}
+
+/** What the person or Omega saved for good in the chat stays. */
+function savedOnPurposeWords({ asked, others }: ForgottenChat): string | undefined {
+  if (asked + others === 0) return undefined;
+  const saved = [
+    ...(asked > 0 ? [`${things(asked)} you asked Omega to remember`] : []),
+    ...(others > 0 ? [`${things(others)} Omega learned in it`] : []),
+  ].join(" and ");
+  return `${saved} ${one(asked + others, "is", "are")} still there; /memory shows ${one(asked + others, "it", "them")}.`;
+}
+
+const whatIsBesideMemory = ({ copies, unclear }: ForgottenChat): string[] => [
+  ...copies.map((line) => `  ${sanitizeExternalTerminalText(line)}`),
+  ...(unclear === undefined
+    ? []
+    : [
+        `  ${things(unclear.count)} that Omega's teams learned in a chat with this name ${one(unclear.count, "stays", "stay")}, because ${sanitizeExternalTerminalText(unclear.file)} does not say in which folder that was.`,
+      ]),
+];
+
+/** The same for a saved chat that was deleted from another one: nobody can type /delete in it again. */
+export function savedChatMemoryLines(memory: ForgottenChat): string[] {
+  const { erased, going, left } = memory;
+  const became =
+    left === undefined || left > 0
+      ? sanitizeExternalTerminalText(memoryLeftNotice(memory))
+      : going > 0
+        ? "Omega uses nothing any more of what it remembered of it. That is being taken out now."
+        : erased > 0
+          ? "What Omega remembered of it is gone too."
+          : undefined;
+  return [
+    ...[became, savedOnPurposeWords(memory)].flatMap((line) =>
+      line === undefined ? [] : [`  ${line}`],
+    ),
+    ...whatIsBesideMemory(memory),
   ];
 }
 
@@ -625,19 +677,125 @@ export async function forgetDeletedChats(
     await forgetChat(given[0], chat, deletedAt);
 }
 
+/**
+ * `omega memory erase --sessions ... --transcripts` of 1.12.0 and later, before 1.14.6, took a chat away and marked its past turns, but
+ * left in memory what it had noted of it, and every later chat of the folder was given that. It is taken out once per folder.
+ */
+export interface NotesLeft {
+  /** The chats of this folder that are marked as deleted, by their sessions, and when that was. Undefined when nobody can say. */
+  readonly marked: () => ReadonlyMap<string, string> | undefined;
+  readonly userId?: string | undefined;
+  /**
+   * Shows the person at once what was taken away, and says whether it could. Without it nothing is taken away, only kept from the
+   * chat.
+   */
+  readonly tell?: ((line: string) => boolean) | undefined;
+}
+
+interface NotesFound {
+  readonly chats: readonly OlderDeletion[];
+  /** How many notes they are. */
+  readonly count: number;
+}
+
+/**
+ * Finds the notes that were left, and keeps this chat from them: of a chat that is marked as deleted and is not saved any more, from
+ * before that mark. Undefined when memory names no such chat, or was looked through before.
+ */
+async function leftByEarlierVersions(
+  memory: MemoryStore,
+  sessions: DurableRunStore & Partial<ChatSessionStoreV2>,
+  own: Parameters<typeof olderDeletions>[2],
+  left: NotesLeft,
+  seen: Promise<ChatsNamed>,
+): Promise<NotesFound | undefined> {
+  const { stored, named, saved } = await seen;
+  const there = new Set([own.sessionId(), ...saved.map(({ chatSessionId }) => chatSessionId)]);
+  const missing = [...named].filter((sessionId) => !there.has(sessionId));
+  const userId = ownField(left, "userId");
+  if (missing.length === 0 || sessions.notesTaken === undefined) return undefined;
+  if ((await sessions.notesTaken(userId))?.isDone === true) return undefined;
+  const marked = left.marked();
+  if (marked === undefined) return undefined;
+  const notes = new Set<string>();
+  const chats = missing.flatMap((sessionId) => {
+    const deletedAt = marked.get(sessionId);
+    if (deletedAt === undefined) return [];
+    const chat = { sessionId, projectId: own.projectId, userId, onlyOlder: true };
+    for (const { id } of whatGoes(stored, chat, deletedAt)) notes.add(id);
+    return [{ chat, deletedAt }];
+  });
+  for (const id of notes) chatsIn(memory).going.add(id);
+  return { chats, count: notes.size };
+}
+
+/**
+ * Takes them out and says how many they were. The number is noted before the first one goes and until a person has read it: a chat can be
+ * closed at any moment, and then the next one says it.
+ */
+async function takeNotesLeft(
+  memory: MemoryStore,
+  sessions: DurableRunStore & Partial<ChatSessionStoreV2>,
+  found: NotesFound | undefined,
+  from: NotesLeft,
+): Promise<void> {
+  const [tell, user] = [ownField(from, "tell"), ownField(from, "userId")];
+  if (tell === undefined || sessions.notesTaken === undefined) return;
+  const note = async (isDone: boolean, untold: number): Promise<void> =>
+    sessions.noteNotesTaken?.(user, { isDone, untold });
+  const before = (await sessions.notesTaken(user)) ?? { isDone: false, untold: 0 };
+  let { isDone, untold } = before;
+  const copies = new Set<string>();
+  if (found !== undefined && !isDone) {
+    const all = Math.max(untold, found.count);
+    if (all > 0) await note(false, all);
+    let stay = 0;
+    for (const { chat, deletedAt } of found.chats) {
+      const { left, copies: ofThese } = await forgetChat(memory, chat, deletedAt);
+      stay += left ?? found.count;
+      for (const line of ofThese) copies.add(line);
+    }
+    isDone = stay === 0;
+    untold = Math.max(before.untold, all - stay);
+    await note(isDone, untold);
+  }
+  if (untold > 0 && tell([notesTakenLine(untold), ...copies].join(" "))) await note(isDone, 0);
+}
+
+const notesTakenLine = (count: number): string =>
+  count === 1
+    ? "Taken out of this folder's memory: 1 note from an erased chat. An earlier version of Omega had left it there when it erased the chat."
+    : `Taken out of this folder's memory: ${count} notes from erased chats. An earlier version of Omega had left them there when it erased the chats.`;
+
+/** What is in memory, the chats that it names, and the saved ones. Both looks at the start go by it, so it is read once. */
+interface ChatsNamed {
+  readonly stored: readonly MemoryRecord[];
+  readonly named: ReadonlySet<string>;
+  readonly saved: Awaited<ReturnType<ChatSessionIndexLookup["listSessionIndexEntries"]>>;
+}
+
+async function chatsNamed(
+  memory: MemoryStore,
+  sessions: Partial<ChatSessionIndexLookup>,
+): Promise<ChatsNamed> {
+  const none = { stored: [], named: new Set<string>(), saved: [] };
+  if (sessions.listSessionIndexEntries === undefined) return none;
+  const stored = await wholeOf(memory).list();
+  const named = new Set(stored.filter((record) => !savedOnPurpose(record)).flatMap(sessionsOf));
+  return named.size === 0 ? none : { stored, named, saved: await sessions.listSessionIndexEntries() };
+}
+
 /** Finds these chats, and keeps this chat from what memory has of them. */
 async function olderDeletions(
   memory: MemoryStore,
   sessions: DurableRunStore & Partial<ChatSessionIndexLookup>,
   own: { readonly projectId: string; readonly sessionId: () => string },
   env?: NodeJS.ProcessEnv,
+  seen = chatsNamed(memory, sessions),
 ): Promise<readonly OlderDeletion[]> {
-  if (sessions.listSessionIndexEntries === undefined) return [];
-  const stored = await wholeOf(memory).list();
-  const named = new Set(stored.filter((record) => !savedOnPurpose(record)).flatMap(sessionsOf));
-  if (named.size === 0) return [];
+  const { stored, named, saved } = await seen;
   const found: OlderDeletion[] = [];
-  for (const entry of await sessions.listSessionIndexEntries()) {
+  for (const entry of saved) {
     const { id, chatSessionId, projectId, turns } = entry;
     if (turns > 0 || chatSessionId === undefined || !named.has(chatSessionId)) continue;
     if (chatSessionId === own.sessionId()) continue;
@@ -665,12 +823,25 @@ const SETTLED_MS = 5_000;
  * some time after the first turn or command, not before: a chat that is only opened changes nothing in a folder that the person
  * has not said yes to.
  */
-export function forgetDeletedChatsLater(...given: Parameters<typeof olderDeletions>): void {
-  const [memory] = given;
+export function forgetDeletedChatsLater(
+  memory: MemoryStore,
+  sessions: Parameters<typeof olderDeletions>[1],
+  own: Parameters<typeof olderDeletions>[2],
+  env?: NodeJS.ProcessEnv,
+  left?: NotesLeft,
+): void {
   const chats = chatsIn(memory);
   let found: Promise<readonly OlderDeletion[]> | undefined;
-  const older = (): Promise<readonly OlderDeletion[]> => {
-    found ??= olderDeletions(...given).catch(() => []); // the next chat tries again
+  let notes: Promise<NotesFound | undefined> | undefined;
+  const older = async (): Promise<readonly OlderDeletion[]> => {
+    if (found === undefined) {
+      const seen = chatsNamed(memory, sessions);
+      // The next chat tries again.
+      found = olderDeletions(memory, sessions, own, env, seen).catch(() => []);
+      if (left !== undefined)
+        notes = leftByEarlierVersions(memory, sessions, own, left, seen).catch(() => undefined);
+    }
+    await notes;
     return found;
   };
   chats.older = older;
@@ -678,6 +849,8 @@ export function forgetDeletedChatsLater(...given: Parameters<typeof olderDeletio
     setTimeout(() => {
       void older().then(async (deletions) => {
         for (const { chat, deletedAt } of deletions) await forgetChat(memory, chat, deletedAt);
+        if (left !== undefined)
+          await takeNotesLeft(memory, sessions, await notes, left).catch(() => undefined);
       });
     }, SETTLED_MS).unref();
   };

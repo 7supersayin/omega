@@ -1,5 +1,5 @@
 import path from "node:path";
-import { regExpExec, regExpTest } from "../own-fields.js";
+import { regExpExec, regExpReplace, regExpTest } from "../own-fields.js";
 import { TOO_MANY_WORDS } from "./line-of-shell.js";
 
 /** The sandbox's refusal of a protected path, up to the path it names (packages/core/src/sandbox.ts). */
@@ -15,12 +15,17 @@ export const ONE_FOLDER_ONLY = "Omega can move or copy a file only within one op
 /** The beginning of the sentence about a git command that the chat does not run. */
 const DID_NOT_RUN = "Omega did not run it: ";
 
+/** The refusal of a line that begins another user's program. */
+const AS_ADMINISTRATOR = /^Sandbox command is denied by policy: (?:sudo|su|doas|pkexec)(?![\w-])/u;
+
 /**
- * What a person reads when the sandbox refused a git command that they can type themselves (sandbox-git-work.ts): why, and
- * where it works. The reason that the model gets asks it to say so; here it is said. The gate takes the full stop at its end
+ * What a person reads when the sandbox refused a git command (sandbox-git-work.ts), or one for the administrator, that they
+ * can type themselves: why, and where it works. The reason that the model gets asks it to say so; here it is said. The gate takes the full stop at its end
  * away and adds that nobody was asked (`sandboxPolicyRefusalReason`).
  */
 export function refusedGitSentence(error: string): string | undefined {
+  if (regExpTest(AS_ADMINISTRATOR, error))
+    return `${DID_NOT_RUN}it never runs a command as administrator. You can type it in a terminal of your own.`;
   const among = regExpExec(
     /^Sandbox command is denied by policy: git \((git (?:clean|restore)) changes files here,/u,
     error,
@@ -37,6 +42,38 @@ export function refusedGitSentence(error: string): string | undefined {
   }
   return undefined;
 }
+
+const YOUR_TERMINAL = "You can type it in a terminal of your own.";
+/** Behind a way that works here `it` would be that one. */
+const orInYours = (line: string | undefined): string => `Or type ${line === undefined ? "yours" : `\`${line}\``} in a terminal of your own.`;
+/** What the person can type here in place of such a line, each with an `!` in front. */
+const WAYS: readonly (readonly [RegExp, string])[] = [
+  [/^(?:this form of git pull |git \(git pull)|`git pull` itself does not run here/u, "What works here: `! git fetch`, then `! git merge --ff-only REMOTE/BRANCH`."],
+  [/^git stash clear deletes everything/u, "What works here: `! git stash drop`, one at a time."],
+  [/^Omega cannot promise that git clean .+ in this line\. What works after one yes is /u, "What works here: `! git clean` in a line by itself."],
+];
+
+/**
+ * What a person reads when a line that they typed themselves was refused because of git. The sandbox speaks to a model there, which is to
+ * "say so" to "the person"; here they are the same. Undefined for every other refusal.
+ */
+export function refusedOwnGitLine(error: string): string | undefined {
+  const reason = regExpExec(/^Sandbox command is (?:refused|denied by policy): (.+)$/su, error)?.[1];
+  if (reason === undefined || !regExpTest(/\bgit\b/u, reason)) return undefined;
+  const form = regExpExec(/^git \((git [a-z-]+)[^)]*\)/u, reason)?.[1];
+  const way = WAYS.find(([says]) => regExpTest(says, reason))?.[1];
+  const known = refusedGitSentence(error)?.slice(DID_NOT_RUN.length);
+  if (known !== undefined && way === undefined) return `Omega did not run it. ${known[0]!.toUpperCase()}${known.slice(1)}`;
+  if (form !== undefined) {
+    const other = way ?? "Try the git command in a line by itself, with its usual options, or type it in a terminal of your own.";
+    return `Omega does not run this form of ${form} here. ${other}${way === undefined ? "" : ` ${orInYours(form)}`}`;
+  }
+  // A text that is not known here: what is said to the model is cut off.
+  const why = withLineMarked(reason).split(/ (?:For everything else say so|Say so|say so|What works after one yes|To run it, write the git commands)\b/u, 1)[0]!.trimEnd();
+  return `Omega did not run it. ${why[0]!.toUpperCase()}${why.slice(1)}${/[.!]$/u.test(why) ? "" : "."} ${way === undefined ? YOUR_TERMINAL : `${way} ${orInYours(regExpExec(/^(?:this form of |`)?(git (?:pull|stash clear|clean))/u, reason)?.[1])}`}`;
+}
+/** A command at the beginning of a sentence keeps its small letter. */
+const withLineMarked = (reason: string): string => regExpReplace(reason, /^git stash clear /u, "`git stash clear` ");
 
 const amongOthers = (command: string): string =>
   `with other words around it, ${command} could reach protected files. Omega can run it in a line by itself.`;
@@ -72,8 +109,9 @@ const GIT_FORMS: readonly (readonly [RegExp, (why: string, named?: string) => st
     (why) => `${why}.`,
   ],
   [
-    /^(git [a-z-]+ runs only in a call of its own here, and this line does more)\. What works .+$/u,
-    (why) => `${why}. Omega can run its commands one after the other.`,
+    /^(git [a-z-]+) runs only in a call of its own here, and this line does more\. What works .+$/u,
+    (git) =>
+      `${git} has to run by itself here, and this line does more. Omega can run its commands one after the other.`,
   ],
 ];
 
@@ -131,7 +169,8 @@ const SHORT: readonly (readonly [RegExp, string])[] = [
   [/^git would stop here, because .+ in no commit\.$/u, "your changes are in the way"],
   [/^git would write over .+, which it was told not to look at\.$/u, "your changes are in the way"],
   [/^git would stop here, /u, "git would stop"],
-  [/^git [a-z-]+ runs only in a call of its own here, /u, "one at a time"],
+  // The first form stands in chats that were saved before.
+  [/^git [a-z-]+ (?:runs only in a call of its own|has to run by itself) here, /u, "one at a time"],
   [/^with other words around it, /u, "one at a time"],
 ];
 

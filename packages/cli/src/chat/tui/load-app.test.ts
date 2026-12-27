@@ -36,5 +36,6 @@ describe("the app behind the first chat screen loads a part at a time", () => {
   it("names each part once", () => {
     const files = CHAT_APP_PARTS.map(([file]) => file);
     expect(new Set(files).size).toBe(files.length);
+    expect(files).toContain("chat/tui/app-parts/core.ts"); // the folder is read behind this one
   });
 });

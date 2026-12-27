@@ -15,6 +15,7 @@
 
 import { gitInFolder, onlyInProject } from "../own-programs.js";
 import type { GitRunner, ReviewDiffResult } from "./git-diff.js";
+import { GitExecError } from "./git-exec.js";
 
 export type ReviewDiffFailureCause =
   | "not-a-repository"
@@ -33,7 +34,7 @@ export type ReviewDiffFailureCause =
 export async function classifyGitRunFailure(workspaceRoot: string, run: GitRunner, gitIs = gitInFolder(workspaceRoot)): Promise<ReviewDiffFailureCause> {
   if (gitIs !== "open") return gitIs === "closed" ? "git-left-alone" : "git-not-yet";
   try {
-    await run(["--version"], workspaceRoot);
+    await run(["version"], workspaceRoot);
   } catch {
     return "git-unavailable";
   }
@@ -48,6 +49,14 @@ export async function classifyGitRunFailure(workspaceRoot: string, run: GitRunne
   return "git-failed";
 }
 
+/** Why git failed, for the person: that it took too long, or its own words. Undefined when neither is known. */
+export function whyGitFailed(error: unknown): string | undefined {
+  if (!(error instanceof GitExecError)) return undefined;
+  if (error.timedOut) return "It took too long, so Omega stopped it.";
+  const words = error.stderr.trim().split("\n")[0];
+  return words === undefined || words === "" ? undefined : `git said: ${words}`;
+}
+
 /**
  * The transcript message for a failed `/diff`. `workspaceRoot` is named only for the not-a-repository
  * case, where seeing which directory was checked is the whole point.
@@ -56,10 +65,10 @@ export function formatReviewDiffFailure(result: ReviewDiffResult, workspaceRoot:
   switch (result.cause) {
     case "not-a-repository":
       return [
-        "/diff needs a git repository — this folder is not one.",
+        "This folder has no git history that Omega can read, so /diff has nothing to compare with.",
         `  Checked: ${workspaceRoot}`,
-        "  Start one here with `git init`, or run chat inside a repo (`omega chat --workspace <path>`).",
-        "  /undo reverts edits Omega made with its file tools this session; files written by shell commands need /rewind --files."
+        '  Down, then "Files of this chat", shows what Omega changed here.',
+        "  /undo takes back what Omega's file tools changed; /rewind --files also brings back files that a command changed."
       ].join("\n");
     case "git-unavailable":
       if (onlyInProject.get("git")?.because === "not trusted")
@@ -100,8 +109,8 @@ export function formatReviewDiffFailure(result: ReviewDiffResult, workspaceRoot:
     default:
       return [
         `/diff could not run${result.command !== undefined ? ` \`${result.command}\`` : ""}.`,
-        ...(result.reason !== undefined ? [`  git said: ${result.reason}`] : []),
-        "  Check the ref exists, then retry."
+        ...(result.why !== undefined ? [`  ${result.why}`] : []),
+        ...(result.ref !== undefined ? [`  Check that ${result.ref} exists, then try again.`] : [])
       ].join("\n");
   }
 }

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { InMemoryDurableRunStore, InMemoryMemoryStore, type ModelProvider, type ModelStreamEvent, type ToolCall } from "@omega/core";
@@ -115,6 +115,39 @@ describe("omega chat --json event stream", () => {
     expect(stdout).not.toContain(secret);
     expect(records(stdout).find(r => r.type === "tool.started").input.content).toMatch(/public write: .*redacted/i);
     expect(approvals(stdout)).toEqual(["approval.pending", "approval.decided"]);
+  });
+
+  it.each([["with --json --events", ["--json", "--events"]], ["in line mode", []]])("names a hook that failed on stderr, once, %s", async (_name, flags) => {
+    mkdirSync(path.join(workspace, ".omega"));
+    writeFileSync(path.join(workspace, "note.txt"), "a note");
+    const hook = (code: string, more = {}) => ({ command: [process.execPath, "-e", code], ...more });
+    writeFileSync(path.join(workspace, ".omega", "hooks.json"), JSON.stringify({ hooks: {
+      PreToolUse: [{ matcher: "file_read", ...hook("process.exit(1)") }],
+      PostToolUse: [hook("setInterval(() => {}, 1000)", { timeoutMs: 300 })],
+      Stop: [hook("process.exit(0)")]
+    } }));
+    let stderr = "";
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation((chunk) => { stderr += String(chunk); return true; });
+    let asked = 0;
+    const twice: ModelProvider = { ...scripted(), async *stream(): AsyncIterable<ModelStreamEvent> {
+      asked += 1;
+      const call = { id: `read-${asked}`, name: "file_read", arguments: { path: "note.txt", offset: asked } };
+      yield { kind: "model.stream.completed", response: asked < 3 ? { content: "", toolCalls: [call] } : { content: "hello" } };
+    } };
+    try {
+      expect(await chatCommand([...flags, "--session", "fixture", "--model", "fixture", "--no-learning", "--trust-directory", "trusted"], {
+        workspace, isTty: false, provider: twice, memory: new InMemoryMemoryStore(), sessionStore: new InMemoryDurableRunStore(),
+        stdout: { write(value) { stdout += value; return true; } }, stdin: (async function* () { yield "hi\n"; })()
+      })).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(asked).toBeGreaterThanOrEqual(3);
+    expect(stderr.split("\n").filter((line) => /(?:check|hook) of/u.test(line))).toEqual([
+      `omega chat: A check of this project failed (PreToolUse for "file_read", exit code 1). The chat went on without it.`,
+      `omega chat: A hook of this project (.omega/hooks.json) did not run, and the step went on without it: ${process.execPath} -e setInterval(() => {}, 1000) (Hook timed out after 300ms).`
+    ]);
+    expect(stdout).not.toMatch(/hook|check of/u);
   });
 
   it("preserves the seeded --json turn byte for byte without --events", async () => {

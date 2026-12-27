@@ -349,6 +349,7 @@ def start(send):
     const { PYTHON_AUTH_UNAVAILABLE } = await load();
     const { dir, worker } = await start(`DECISIONS = ${py({
       allow: { allow: true, metadata: { owner: "alice" }, filter: { team: "py" }, extra: 1 },
+      acts: { allow: true, actsForUsers: true }, actsNot: { allow: true, actsForUsers: false },
       deny403: { allow: false, status: 403, reason: "py denied" },
       deny404: { allow: false, status: 404, reason: "py hidden" },
       error: "error", errorAllow: "error-allow",
@@ -357,6 +358,8 @@ def start(send):
     })}`);
     const handler = worker.auth["runs:create"]!;
     expect(await handler(request("allow"))).toEqual({ allow: true, metadata: { owner: "alice" }, filter: { team: "py" } });
+    expect(await handler(request("acts"))).toEqual({ allow: true, actsForUsers: true });
+    expect(await handler(request("actsNot"))).toEqual({ allow: true, actsForUsers: false });
     expect(await handler(request("deny403"))).toEqual({ allow: false, status: 403, reason: "py denied" });
     expect(await handler(request("deny404"))).toEqual({ allow: false, status: 404, reason: "py hidden" });
     for (const operationId of ["error", "errorAllow", "truthy", "status500", "noReason", "list", "scalar"]) {
@@ -364,7 +367,7 @@ def start(send):
     }
     const resourceContext = { kind: "thread", state: "missing", threadId: "t1" } as const;
     await worker.auth.threads!(request("allow", { resource: "threads", action: "read", resourceContext }));
-    expect((await seen(dir)).at(-1)).toEqual({ id: 11, op: "authorize", key: "threads", request: {
+    expect((await seen(dir)).at(-1)).toEqual({ id: 13, op: "authorize", key: "threads", request: {
       operationId: "allow", resource: "threads", action: "read", method: "POST", pathname: "/studio/v1/runs",
       principal: { kind: "user", id: "alice" }, resourceContext
     } });

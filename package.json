@@ -138,7 +138,8 @@
       "ws@>=8.0.0 <8.23.0": "8.23.1"
     },
     "patchedDependencies": {
-      "ink@6.8.0": "patches/ink@6.8.0.patch"
+      "ink@6.8.0": "patches/ink@6.8.0.patch",
+      "string-width@7.2.0": "patches/string-width@7.2.0.patch"
     }
   },
   "packageManager": "pnpm@10.12.1",

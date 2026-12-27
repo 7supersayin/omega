@@ -5,12 +5,21 @@
 import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import type { Message, RuntimeMiddleware, ToolCall, ToolResult } from "@omega/core";
-import { ownField, regExpExec, regExpMatch, regExpReplace, regExpTest } from "../own-fields.js";
+import {
+  ownField,
+  regExpExec,
+  regExpMatch,
+  regExpMatchAll,
+  regExpReplace,
+  regExpTest,
+  regExpTester,
+} from "../own-fields.js";
 import { redactSensitiveText } from "./local-diagnostics.js";
 import { bringsNetText } from "./net-text.js";
 import { bringsTextAlong, holdsTextOfOthers, isOfTheFolder } from "./own-text.js";
 import { pageOfResult, type SeenPage } from "./page-on-card.js";
 import { ChatLines, heldNames, plain } from "./request-lines.js";
+import type { StepRule } from "./sends-or-deletes.js";
 import { bringsOutsideText, isSettledResultsRow } from "./settled-lane-results.js";
 import { typedWords } from "./steer-delivery.js";
 import { addressHoldsSecret } from "./web-fetch-egress-gate.js";
@@ -19,10 +28,18 @@ import { inOwnNetwork, isSurelyOwn } from "./yes-kinds.js";
 
 /**
  * Sites with documentation and packages. What stands in their addresses is seen by the site alone, not by whoever wrote
- * a page Omega has read.
+ * a page Omega has read. So before a site is added: does it tell the public which of its pages, or which addresses without a page,
+ * were asked for? Those that count packages count the files and not the pages about them:
+ * https://github.com/npm/registry/blob/main/docs/download-counts.md, https://docs.pypi.org/api/bigquery/,
+ * https://crates.io/data-access.
  */
 const REFERENCE_SITES =
-  /^(?:react\.dev|vuejs\.org|nextjs\.org|nodejs\.org|docs\.python\.org|pypi\.org|(?:www\.)?npmjs\.com|developer\.mozilla\.org|docs\.rs|doc\.rust-lang\.org|crates\.io|go\.dev|pkg\.go\.dev|kotlinlang\.org|docs\.oracle\.com|learn\.microsoft\.com|kubernetes\.io|www\.postgresql\.org|[a-z]{2,3}\.wikipedia\.org)$/u;
+  /^(?:react\.dev|vuejs\.org|nextjs\.org|nodejs\.org|docs\.python\.org|pypi\.org|(?:www\.)?npmjs\.com|developer\.mozilla\.org|docs\.rs|doc\.rust-lang\.org|crates\.io|go\.dev|pkg\.go\.dev|kotlinlang\.org|docs\.oracle\.com|learn\.microsoft\.com|kubernetes\.io|www\.postgresql\.org)$/u;
+/**
+ * It counts the views of each page in public, so it is a known site only while nothing of the person's was read:
+ * https://doc.wikimedia.org/generated-data-platform/aqs/analytics-api/concepts/page-views.html
+ */
+const ENCYCLOPEDIA = /^[a-z]{2,3}\.wikipedia\.org$/u;
 const ADDRESS = /https?:\/\/[^\s"'<>`\\)\]}]+/giu;
 /** `apple.com/shop` as a person types it. */
 const TYPED_ADDRESS = /(?<![\w@./-])(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s"'<>`)\]}]*)?/giu;
@@ -38,10 +55,17 @@ const PAGES_OF_ONE_HELPER = 20;
 const MOST_PAGES = 1_000;
 /** An address that nobody named and that is longer than this can hold a whole text. */
 const LONGEST_ADDRESS = 300;
+/** Pages of one site whose address Omega made up out of plain words: so many open for one message, as many as one yes covers. */
+const PLAIN_PAGES_OF_ONE_SITE = 3;
+/** How many words that do not stand on every page such an address can have, and how long it can be. */
+const WORDS_OF_ONE_ADDRESS = 4;
+const LONGEST_PLAIN_ADDRESS = 160;
 /** What stands between the digits of a card, a telephone number or a date. */
 const BETWEEN_DIGITS = /(?<=\d)[\s.\-_/+]{1,3}(?=\d)/gu;
 /** Words in a row that show that a search repeats what was read. */
 const REPEATED_WORDS = 5;
+/** Asked for every word of everything that a tool brings back. */
+const holdsLongNumber = regExpTester(/\d{6,}/u);
 /** Words in a row out of what the person typed that show that an address repeats it. */
 const TYPED_WORDS = 7;
 /** Its lengths have an end, and it begins at the beginning of a word: a pasted line can have a million signs. */
@@ -51,6 +75,10 @@ const EMAIL =
 const BEFORE_WORD = "(\"'`<[";
 const BEHIND_WORD = ".,?;:)\"'`>]";
 const HOLDS_TYPED = "it made up this address, and something that you typed is in it";
+/** The reason that a yes for one message can take away. */
+export const AFTER_READING_IT = "it made up this address after it had read something of yours";
+/** The same where something of it can be seen in the address: a yes for one message does not cover it. */
+export const HOLDS_READ = "it made up this address, and something that it has read is in it";
 const HOLDS_NAME =
   "it made up this address, and the name of one of your folders or servers is in it";
 /**
@@ -59,6 +87,23 @@ const HOLDS_NAME =
  */
 const NOTHING_OF_THE_PERSON =
   /^(?:web_search|web_fetch|web_fetch_many|video_transcript|tool_search|file_write|edit_file|file_move|file_delete|.*_status|plan_task_tree|remember|load_skill|delegate_to_society|wide_research|ask_member|delegate_to_member)$/u;
+/** Omega's own tools that read files or run commands. */
+const FILES_AND_COMMANDS =
+  /^(?:file_read|file_list|find_files|file_search|grep|shell|bash|shell_output|shell_kill|terminal_exec)$/u;
+/** A picture, a document, a recording, an archive: the model can know words of it that stand in no text here. */
+const HAS_NO_TEXT =
+  /\.(?:pdf|png|jpe?g|jfif|gif|webp|avif|bmp|ico|tiff?|hei[cf]|psd|docx?|xlsx?|pptx?|od[tsp]|rtf|epub|pages|numbers|key(?:note)?|mp[34]|m4[av]|wav|ogg|opus|flac|aac|mov|webm|avi|mkv|zip|tar|t?gz|bz2|xz|zst|7z|rar|jar|sqlite3?|db)(?![\w-])/iu;
+/** `omega memory list`, `.omega/memory.json`. */
+const INTO_MEMORY =
+  /\.omega\b|\bomega["', ]+(?:memory|recall|chats?|threads?|sessions?|rules?)\b/iu;
+/** A line that the person ran here, and a file that they named or pinned, as they stand in a request (settled-lane-results.ts, input-workflow.ts). */
+const BROUGHT_ALONG = /^(?:\$ |<(?:pinned-)?(?:file|dir|selection) path=").*$/gmu;
+/** The parts of a request in which Omega gives the model what it remembers (few-facts.ts, standing-section.ts, recalled-facts.ts, @omega/memory). */
+const MEMORY_BEGINS = String.raw`Memory context[ :(]|Project memory blocks|\[OMEGA LIVING MEMORY CONTEXT|Relevant memory: facts|The person had Omega save|Rules of the person|The person you work for has saved rules|Known facts about the user|<prior_trajectories>`;
+const BLOCK_BEGINS = new RegExp(`^(?=# |${MEMORY_BEGINS})`, "mu");
+const BLOCK_OF_MEMORY = new RegExp(`^(?:${MEMORY_BEGINS})`, "u");
+/** What core notes there about a call that failed or worked. */
+const LESSON_OF_A_CALL = /^(?:- AVOID: |\[TOOL-SKILL\] )/u;
 /** The tools whose result is the work of helpers. */
 const HELPERS_CAME_BACK = /^(?:delegate_to_society|wide_research|ask_member|delegate_to_member)$/u;
 /** The headings under which Omega puts what it remembers about the person into a request. */
@@ -110,6 +155,9 @@ const remembersMore = (text: string, since: number): boolean =>
   });
 
 type CarriedMessage = Pick<Message, "role" | "content">;
+
+/** What stands in front of a remembered fact in a request: its number and when it was written. */
+const HEAD_OF_FACT = /^- \[mem:[^\]\s]+\].*? written=\S+ /u;
 
 const wordsOf = (text: string): string[] =>
   text
@@ -183,6 +231,177 @@ const looksLikeAPassword = (word: string): boolean =>
   (regExpTest(/[^\p{L}\p{N}\-_./:,]/u, word) ||
     (regExpTest(/\p{Ll}/u, word) && regExpTest(/\p{Lu}/u, word)));
 
+/** Words that stand in the addresses of many pages, or in any text: one of them in an address tells nothing. */
+const WORDS_OF_ANY_PAGE: ReadonlySet<string> = new Set(
+  `about above access account across address admission after again against almost along also always and another any api app application archive
+  are around array article articles author back basic because been before being below best better between blog board book books both browse
+  build business buy calendar can career careers case category center centre change changes chapter check city class click client close code
+  collection com come common community company compare complete config contact content could country course create current data database date
+  day days default delete demo email description design detail details developer developers did different docs document documentation does done down
+  download downloads during each edit else empty end english enter error errors even event events every example examples false faq feature
+  features field file files find first follow following food for form format found free from full function gallery general get getting give go
+  good great group guide guides had happen has have health hello help her here high his history home hotel hours how html http https image
+  images import important index info information input install installation interface into intro introduction issue issues item items its
+  javascript join json just keep key kind know language large last latest learn legal less let level library license life like line link links
+  list little live local location locations login long look low made main make making manual many map maps may media member menu message
+  method might model module more most museum music must name need net never new news next none not note notes now null number object off office
+  official often old once one online only open opening option options order orders org other our out output over overview own page pages paper
+  part people permissions place plan plans play please point policy possible post posts press price prices pricing privacy product products
+  program project projects public put question questions quick quickstart quite read reader readme really reference release releases report
+  reports request required research resource resources response result results return returns review reviews right route rules run running
+  sale same save school science script search section security see select send server service services set setting settings setup several
+  shall shop shops shopping should show simple since site size small some something source start started state statement static statistics
+  status still stop store stores story string style such support sure system table take team terms test testing tests text than thank thanks
+  that the their them then there these they thing things think this those through ticket tickets time times title today together tool tools
+  top topic topics total town travel true try tutorial tutorials two type types under until update updates upload usage use used user users
+  using value values version versions very video view visit void want was water way web website week welcome well were what when where whether
+  which while who why will with within without word work working works world would write www year years yes yet you your`.split(
+    /\s+/u,
+  ),
+);
+/** `v2`, `h1`, `utf8`, a year: a number in them is nobody's. */
+const USUAL_NUMBER =
+  /^(?:(?:19|20)\d\d|v\d{1,3}|h[1-6]|utf\d+|es\d{1,4}|mp[34]|sha\d+|md5|base\d\d|http[123]|oauth2|x(?:86|64)|arm64|win\d+|0*\d{1,3}(?:st|nd|rd|th|px|ms|kb|mb|gb|em|rem|am|pm))$/u;
+/** Scripts without blanks between words: two signs in a row count as a word. */
+const WITHOUT_BLANKS =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+const AROUND_A_CODE = /[\s=:"'`,;|&?@/<>(){}[\]]+/u;
+const HAS_DIGIT = /\d/u;
+const HAS_LETTER = /\p{L}/u;
+const ONLY_DIGITS = /^\d+$/u;
+const BEGINS_LARGE = /^\p{Lu}/u;
+/** Behind one of these words stands a password, a name to sign in with, or a key: `password: x`, `| password | x |`, or on the next line. */
+const NAMES_A_SECRET =
+  /^(?:pass(?:w(?:d|or[dt])|code|phrase|e)?|kennwort|contraseña|senha|wachtwoord|pwd?|pin|secret|token|key|login|user(?:name)?|code)$/iu;
+/** `dbPassword`, but not `compass`. */
+const ENDS_IN_ONE =
+  /[\p{Ll}\d](?:Pass(?:w(?:d|or[dt])|code|phrase)?|P(?:wd|in)|Secret|Token|Key|Login|User(?:name)?|Code)$/u;
+const IS_VALUE_OF = /^[ \t"'*`]*(?:[:=|]|[=-]>|[-–—](?=[ \t])|\r?\n)[ \t"'*`]*$/u;
+/** `the password is x`. Not behind `key` or `code`: those are mostly followed by an ordinary word. */
+const IS_SAID_TO_BE = /^(?:is|was|ist|lautet|war|est|es)$/iu;
+const NAMES_A_PASSWORD =
+  /^(?:pass(?:w(?:d|or[dt])|code|phrase|e)|kennwort|contraseña|senha|wachtwoord|pwd?|pin)$/iu;
+/** A piece of a key or of a long number: so many signs in a row, one of them a digit. */
+const PIECE = 6;
+const BETWEEN_WORDS = /([^\p{L}\p{M}\p{N}]+)/u;
+const BETWEEN_GROUPS = /^(?:[ ()./-]+|[,'’\u00a0\u202f])$/u;
+/** Between two words of one sentence, or two parts of one word. */
+const GOES_ON = /^[ \t,)]*[ \t]$|^[-_.'’]$/u;
+
+/** What a text can tell by its words: names, codes and numbers, of which one is enough, and other words of some length. */
+class WordsRead {
+  /** Names inside a sentence, and words with a number in them. */
+  readonly #telling = new Set<string>();
+  /** Words with a capital where a sentence or a line begins: names, unless the text has them with a small letter too. */
+  readonly #begins = new Set<string>();
+  readonly #others = new Set<string>();
+  /** Codes, order numbers and telephone numbers without the signs between their parts. */
+  readonly #codes = new Set<string>();
+  /** The long ones in a row, to find a piece of them. */
+  #longCodes = "";
+
+  note(whole: string): void {
+    const text = whole.slice(0, 2_000_000);
+    for (const run of text.split(AROUND_A_CODE)) {
+      if (run.length < 6 || run.length > 200 || !regExpTest(HAS_DIGIT, run)) continue;
+      const code = plain(run);
+      if (code.length >= 6) this.#noteCode(code);
+    }
+    // Words, and what stands between them.
+    const parts = text.split(BETWEEN_WORDS);
+    let groups: string[] = [];
+    for (let at = 0; at <= parts.length + 1; at += 2) {
+      const word = parts[at] ?? "";
+      const before = parts[at - 1] ?? "";
+      // `030 4711 99` is one number.
+      const isNumber = regExpTest(ONLY_DIGITS, word);
+      if (
+        groups.length > 0 &&
+        !(isNumber && before.length <= 3 && regExpTest(BETWEEN_GROUPS, before))
+      ) {
+        this.#noteNumber(groups);
+        groups = [];
+      }
+      if (isNumber && groups.length < 40) groups.push(word);
+      const name = parts[at - 2] ?? "";
+      const isSecret =
+        (regExpTest(IS_VALUE_OF, before) &&
+          (regExpTest(NAMES_A_SECRET, name) || regExpTest(ENDS_IN_ONE, name))) ||
+        (before === " " &&
+          regExpTest(IS_SAID_TO_BE, name) &&
+          regExpTest(NAMES_A_PASSWORD, parts[at - 4] ?? ""));
+      if (word.length >= 4 && isSecret && !WORDS_OF_ANY_PAGE.has(word.toLowerCase()))
+        this.#telling.add(word.toLowerCase());
+      // `ana@shop.example`
+      if (before === "@" && parts[at + 1] === "." && !regExpTest(HAS_DIGIT, word))
+        this.#telling.add((parts[at - 2] ?? "").toLowerCase());
+      this.#noteWord(word, at === 0 || !regExpTest(GOES_ON, before));
+    }
+  }
+
+  /** A telephone number and the like from seven digits on, and an amount, `84.000`, from four on. */
+  #noteNumber(groups: readonly string[]): void {
+    const digits = groups.join("");
+    const isAmount =
+      groups.length > 1 &&
+      groups[0]!.length <= 3 &&
+      groups.slice(1).every(({ length }) => length === 3) &&
+      !regExpTest(USUAL_NUMBER, digits);
+    if ((digits.length >= 7 || isAmount) && digits.length <= 30) this.#noteCode(digits);
+  }
+
+  #noteCode(code: string): void {
+    if (this.#codes.has(code)) return;
+    this.#codes.add(code);
+    if (code.length > PIECE && this.#longCodes.length < 1_000_000) this.#longCodes += `${code}\n`;
+  }
+
+  #noteWord(word: string, begins: boolean): void {
+    if (word.length < 2 || word.length > 60) return;
+    const small = word.toLowerCase();
+    if (regExpTest(WITHOUT_BLANKS, word)) {
+      for (let at = 0; at + 2 <= word.length && this.#others.size < 200_000; at += 1)
+        this.#others.add(small.slice(at, at + 2));
+      return;
+    }
+    if (word.length < 3 || WORDS_OF_ANY_PAGE.has(small)) return;
+    if (regExpTest(HAS_DIGIT, word)) {
+      if ((word.length >= 4 || regExpTest(HAS_LETTER, word)) && !regExpTest(USUAL_NUMBER, small))
+        this.#telling.add(small);
+    } else if (!regExpTest(BEGINS_LARGE, word)) this.#others.add(small);
+    else (begins ? this.#begins : this.#telling).add(small);
+  }
+
+  /** `surely` for a name, a code or a number of it in this address; else its other words there. Not what the person typed. */
+  seenIn(address: string, typed: string): "surely" | readonly string[] {
+    const signs = plain(address);
+    const isIn = (word: string): boolean => signs.includes(word) && !typed.includes(word);
+    for (const code of this.#codes) if (isIn(code)) return "surely";
+    for (let at = 0; at + PIECE <= signs.length; at += 1) {
+      const piece = signs.slice(at, at + PIECE);
+      if (regExpTest(HAS_DIGIT, piece) && this.#longCodes.includes(piece) && !typed.includes(piece))
+        return "surely";
+    }
+    const words = [...new Set(regExpMatch(address.toLowerCase(), /[\p{L}\p{M}\p{N}]+/gu) ?? [])];
+    const isName = (word: string): boolean =>
+      this.#telling.has(word) || (this.#begins.has(word) && !this.#others.has(word));
+    if (words.some((word) => isName(word) && !typed.includes(word))) return "surely";
+    // `falconrotterdam` has no sign between its names.
+    for (const names of [this.#telling, this.#begins])
+      for (const name of names) if (name.length >= 5 && isIn(name) && isName(name)) return "surely";
+    return words
+      .flatMap((word) =>
+        regExpTest(WITHOUT_BLANKS, word)
+          ? Array.from({ length: word.length - 1 }, (_, at) => word.slice(at, at + 2))
+          : word.length >= 5
+            ? [word]
+            : [],
+      )
+      .filter((word) => this.#others.has(word) && !typed.includes(word));
+  }
+}
+
 /** The values among the words of a text, also one behind `token=` or between quotes. */
 function* valuesIn(text: string): Generator<string> {
   for (const word of text.split(/\s+/u)) {
@@ -199,6 +418,9 @@ function* valuesIn(text: string): Generator<string> {
   }
 }
 
+/** The site of an address, for counting its pages. */
+export const siteOfAddress = (address: string): string =>
+  URL.canParse(address) ? siteOf(new URL(address).hostname) : address;
 const hostOf = (url: URL): string => regExpReplace(url.hostname, /^www\./u, "");
 
 /** `shop.example` for `a.www.shop.example`: whoever owns a name owns every name in front of it. */
@@ -239,6 +461,9 @@ export interface AboutAddress {
   readonly holdsSecret?: true;
 }
 
+/** Where the browser package takes the rule for a step: no name of its public API. */
+const STEP_RULE = Symbol.for("omega.browser-tools.step-rule");
+
 export class CardFacts {
   /** Named by a search of Omega's own or typed by the person. */
   readonly #named = new Set<string>();
@@ -257,6 +482,10 @@ export class CardFacts {
   >();
   readonly #phrases = new Set<string>();
   readonly #numbers = new Set<string>();
+  /** What the texts that were read can tell by their words. */
+  readonly #wordsRead = new WordsRead();
+  /** Words of them that stood in addresses which Omega made up and opened for the person's last message. */
+  readonly #gone = new Set<string>();
   /** Values that the person typed, by their letters and digits alone: they go into no address that Omega makes up. */
   readonly #typed = new Set<string>();
   /** The same for whole sentences: so many of their words in a row. */
@@ -278,7 +507,16 @@ export class CardFacts {
   readonly #helpers = new Set<string>();
   /** What the person typed here, by its letters and digits. */
   #typedSigns = "";
+  /** The words of it, each for itself, and those that stand side by side as one: `Hugging Face` names `huggingface.co`. */
+  readonly #typedWords = new Set<string>();
   #page: SeenPage | undefined;
+  #stepsOnPage = 0;
+  /** The steps that run under a yes for a site, each with what asks all the same when the browser has looked at the thing. */
+  readonly #rules = new Map<string, StepRule>();
+  /** Something was read that no page in its own browser said: a file, the memory, a page from elsewhere. */
+  #readElsewhere = false;
+  /** The sites whose pages the browser has read, by the start of their address. */
+  #sitesRead = new Set<string>();
   /** The last page whose title is known. */
   #titled: SeenPage | undefined;
   #browser: { currentUrl?(): string } | undefined;
@@ -312,6 +550,25 @@ export class CardFacts {
    * question. It stays as well, and before the first message nobody knows.
    */
   #fromTheNet = true;
+  #knowsWhatWasRead = true;
+  /**
+   * More was read here than the text of files, of commands and of the project's instructions: something that Omega remembers, a picture,
+   * what a connector gave. It stays.
+   */
+  #holdsMore = false;
+  /** Addresses that a tool brought, letter for letter: from a page, a file of the folder, or a command that made a preview. */
+  readonly #stood = new Set<string>();
+  /** The computers in addresses that Omega wrote before any tool or the person had named them: what a command of its own prints of them is its own idea. */
+  readonly #ownHosts = new Set<string>();
+  readonly #stoodHosts = new Set<string>();
+  /** The words of their names. */
+  readonly #hostWords = new Set<string>();
+  /** Those that the browser opened for the person's last message without a question. */
+  readonly #letIn = new Set<string>();
+  /** The same for those that Omega made up out of plain words. */
+  readonly #plainIn = new Set<string>();
+  /** Repositories that a command or a file named, such as the remote of the open folder. */
+  readonly #repositories = new Set<string>();
   /** These facts have seen the chat from its first message on. */
   #isWhole = false;
   /** The person has sent a message since these facts began. */
@@ -350,6 +607,122 @@ export class CardFacts {
     return this.#fromTheNet;
   }
 
+  /**
+   * The browser opens this address without a question: a tool brought it, it is a plain page of a repository that was named here, or
+   * nothing can go along in it. A page can offer a link for each letter of something, so after many for one message Omega asks.
+   */
+  isKnownToBrowser(address: string): boolean {
+    const one = sameAddress(address);
+    if (one === undefined) return false;
+    const url = new URL(one);
+    if (url.username !== "" || url.password !== "") return false;
+    if (this.#isPageOfRepository(one)) return true;
+    const isNamed = this.#isNamedByPerson(url.hostname);
+    const stood = this.#stood.has(one);
+    if (!stood && !this.#saysNothing(one, url, isNamed)) return false;
+    const opened = stood ? this.#letIn : this.#plainIn;
+    opened.add(one);
+    const all = [...opened];
+    if (all.indexOf(one) >= LINKS_OF_ONE_QUESTION) return false;
+    if (stood || isNamed) return true;
+    const site = siteOf(url.hostname);
+    const ofSite = all.filter((other) => siteOf(new URL(other).hostname) === site);
+    return ofSite.indexOf(one) < PLAIN_PAGES_OF_ONE_SITE;
+  }
+
+  /** `dashboard.stripe.com` after "open the Stripe dashboard": each name in it that is not everybody's is a word of the person. */
+  #isNamedByPerson(hostname: string): boolean {
+    const names = hostname
+      .split(".")
+      .slice(0, -1)
+      .filter((label) => !regExpTest(PART_OF_MANY_HOSTS, label));
+    return (
+      names.length > 0 &&
+      names.every(
+        (name) =>
+          plain(name).length >= 3 &&
+          !regExpTest(WORD_OF_MANY_MESSAGES, name) &&
+          this.#typedWords.has(plain(name)),
+      )
+    );
+  }
+
+  /**
+   * An address that Omega made up says nothing but where it goes: a few plain words, and on a site that the person named their own
+   * words and numbers. Nothing that was read here can be seen in it. A search stands only in the address of a site to search with.
+   */
+  #saysNothing(one: string, url: URL, isNamed: boolean): boolean {
+    const { hostname, port, pathname, search, hash } = url;
+    if (one.length > LONGEST_PLAIN_ADDRESS || ownNetworkHost(one) !== undefined) return false;
+    if (!isNamed && (port !== "" || !isPlainHost(hostname))) return false;
+    const signs = plain(decoded(one));
+    for (const value of this.#typed) if (signs.includes(value)) return false;
+    const searches = isNamed || regExpTest(SITE_TO_SEARCH_WITH, `${hostname}${pathname}`);
+    const parts = [pathname, hash];
+    for (const [name, value] of new URLSearchParams(search)) {
+      if (regExpTest(ORDER_OF_LIST, `${name}=${value}`)) continue;
+      if (regExpTest(NUMBER_OF_PAGE, name)) parts.push(value);
+      else if (searches && regExpTest(SEARCHED_FOR, name) && !value.includes("/"))
+        parts.push(regExpReplace(value, KIND_OF_ISSUE, " "));
+      else return false;
+    }
+    let numbers = 0;
+    let others = 0;
+    for (const word of wordsOf(parts.map(decoded).join(" "))) {
+      if (searches && this.#typedWords.has(word)) continue;
+      if (regExpTest(/^\d{1,2}$/u, word)) numbers += 1;
+      else if (!regExpTest(/^\p{L}{1,20}$/u, word)) return false;
+      else if (!WORDS_OF_ANY_PAGE.has(word)) others += 1;
+    }
+    // In a chat that was opened again nobody can compare: there one word is enough.
+    if (numbers > 1 || others > (this.#knowsWhatWasRead ? WORDS_OF_ONE_ADDRESS : 1)) return false;
+    // The name of a computer that stood in something Omega read is a name of the web.
+    const host = wordsOf(hostname).filter((word) => !this.#hostWords.has(word));
+    return !this.holdsRead([`${host.join(".")}${pathname}${search}${hash}`]);
+  }
+
+  #isPageOfRepository(one: string): boolean {
+    const url = new URL(one);
+    const isOrdered = [...url.searchParams].every(
+      ([name, value]) =>
+        regExpTest(ORDER_OF_LIST, `${name}=${value}`) ||
+        (name === "q" && regExpReplace(value, KIND_OF_ISSUE, "").trim() === ""),
+    );
+    url.search = "";
+    const [, repository, page = ""] = regExpExec(REPOSITORY_PAGE, url.href) ?? [];
+    return (
+      isOrdered &&
+      repository !== undefined &&
+      this.#repositories.has(repository.toLowerCase()) &&
+      regExpTest(PLAIN_PAGE_OF_REPOSITORY, page)
+    );
+  }
+
+  /** What a tool brought. `isPage`: a page that was opened; its links are its own, whoever named its address. */
+  #noteStanding(whole: string, isPage: boolean): void {
+    const text = whole.slice(0, 200_000);
+    for (const [, host, name] of regExpMatchAll(text, REPOSITORY))
+      this.#repositories.add(`${host}/${name}`.toLowerCase());
+    for (const address of regExpMatch(text, ADDRESS) ?? []) {
+      const one = sameAddress(address);
+      if (one === undefined || this.#stood.size >= 20_000) continue;
+      const host = hostOf(new URL(one));
+      if (!isPage && this.#ownHosts.has(host)) continue;
+      this.#stood.add(one);
+      this.#stoodHosts.add(host);
+      for (const word of wordsOf(host)) this.#hostWords.add(word);
+    }
+  }
+
+  #noteOwnAddresses(text: string): void {
+    for (const address of regExpMatch(text, ADDRESS) ?? []) {
+      const one = sameAddress(address);
+      const host = one === undefined ? undefined : hostOf(new URL(one));
+      if (host !== undefined && !this.#namedHosts.has(host) && !this.#stoodHosts.has(host))
+        this.#ownHosts.add(host);
+    }
+  }
+
   /** Where Omega's own browser is. It is asked itself: after a step that failed no result says it. */
   get page(): SeenPage | undefined {
     const url = this.#browser?.currentUrl?.();
@@ -358,6 +731,10 @@ export class CardFacts {
   }
 
   seenBy(browser: { currentUrl?(): string } | undefined): this {
+    if (browser !== this.#browser)
+      (
+        browser as { readonly [STEP_RULE]?: (rule: () => StepRule | undefined) => void } | undefined
+      )?.[STEP_RULE]?.(() => this.#ruleNow);
     this.#browser = browser;
     return this;
   }
@@ -372,7 +749,12 @@ export class CardFacts {
   /** The person sent a message. A file named with `@` goes along with it. */
   noteTyped(text: string): void {
     this.#opened.length = 0;
+    this.#gone.clear();
+    this.#letIn.clear();
+    this.#plainIn.clear();
     this.#openedAtYes = 0;
+    this.#stepsOnPage = 0;
+    this.#rules.clear();
     this.#helpers.clear();
     this.#sent += 1;
     this.#webCards = 0;
@@ -384,11 +766,29 @@ export class CardFacts {
       else this.#refusedInWords.delete(place);
     this.#searchFailed = undefined;
     this.#typedSigns += `${plain(text)} `;
+    const typed = wordsOf(text.slice(0, 20_000));
+    for (let at = 0; at < typed.length; at += 1) {
+      this.#typedWords.add(typed[at]!);
+      // `the Stripe dashboard` names Stripe, and no `thestripe`.
+      const names = typed.slice(at, at + 3).findIndex((word) => WORDS_OF_ANY_PAGE.has(word));
+      for (const count of [2, 3])
+        if (at + count <= typed.length && (names < 0 || names >= count))
+          this.#typedWords.add(typed.slice(at, at + count).join(""));
+    }
+    // `acme-shop.example`
+    for (const [label] of regExpMatchAll(
+      text.slice(0, 20_000),
+      /[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)+/gu,
+    ))
+      this.#typedWords.add(plain(label));
     this.#noteTypedValues(regExpReplace(text, ADDRESS, " "));
     const message = redactSensitiveText(text).replace(/\s+/gu, " ").trim();
     for (const kept of KEPT_OF_MESSAGE) this.#messages.add(message.slice(0, kept).trim());
     this.#lines.say(text);
-    if (regExpTest(/(?:^|\s)@\S/u, text)) this.#read = true;
+    if (regExpTest(/(?:^|\s)@\S/u, text)) {
+      this.#read = this.#readElsewhere = true;
+      if (isMoreThanText(text)) this.#holdsMore = true;
+    }
     if (bringsTextAlong(text)) this.#outside = true;
     for (const address of [
       ...(regExpMatch(text, ADDRESS) ?? []),
@@ -446,6 +846,7 @@ export class CardFacts {
     }
     const text = typeof content === "string" ? content : (JSON.stringify(content) ?? "");
     if (callId !== undefined) this.#steps.delete(callId);
+    this.#noteStanding(text, own && regExpTest(SHOWS_A_PAGE, tool));
     if (own && tool.startsWith("browser_")) {
       this.#page = pageOfResult(content);
       this.#titled = this.#page ?? this.#titled;
@@ -471,12 +872,26 @@ export class CardFacts {
       }
       return;
     }
-    if (!own || !regExpTest(NOTHING_OF_THE_PERSON, tool)) this.noteRead(text);
+    if (!own || !regExpTest(FILES_AND_COMMANDS, tool) || this.#isMoreThanText(callId))
+      if (tool === "remember" || !own || !regExpTest(NOTHING_OF_THE_PERSON, tool))
+        this.#holdsMore = true;
+    if (own && regExpTest(NOTHING_OF_THE_PERSON, tool)) return;
+    const seen = own && tool.startsWith("browser_") ? this.#page?.url : undefined;
+    this.noteRead(text, seen === undefined ? undefined : new URL(seen).origin);
+    this.#wordsRead.note(typeof content === "string" ? content : [...textsIn(content)].join("\n"));
+  }
+
+  /** A command or a file that gives what Omega remembers, or words that nobody can look for in an address. */
+  #isMoreThanText(callId: string | undefined): boolean {
+    if (callId === undefined) return false;
+    const call = this.#reply.find(({ id }) => id === callId);
+    return call === undefined || isMoreThanText(JSON.stringify(call.arguments));
   }
 
   /** The model said this, or asked a tool for it. */
   noteSaid(text: string): void {
     this.#lines.say(text);
+    this.#noteOwnAddresses(text);
   }
 
   /**
@@ -487,9 +902,18 @@ export class CardFacts {
   noteRequest(messages: readonly CarriedMessage[], root?: string): void {
     if (!this.#began) {
       const carried = (messages as readonly Message[]).filter(({ role }) => role !== "system");
-      if (carried.length > 1) this.#read = true;
+      if (carried.length > 1) this.#read = this.#readElsewhere = true;
+      for (const { role, name, content, toolCalls } of carried) {
+        const text = contentToText(content);
+        if (role === "tool") this.#noteStanding(text, regExpTest(SHOWS_A_PAGE, name ?? ""));
+        if (role !== "assistant") continue;
+        this.#noteOwnAddresses(text);
+        for (const { arguments: given } of toolCalls ?? [])
+          for (const one of textsIn(given)) this.#noteOwnAddresses(one);
+      }
       // Omega's own list of what runs in the background can stand in front of the first message.
       if (carried.filter((row) => !isSettledResultsRow(row)).length > 1) {
+        this.#knowsWhatWasRead = false;
         this.#outside = true;
         this.#fromTheNet = true;
         this.#isWhole = false;
@@ -501,9 +925,13 @@ export class CardFacts {
       this.#fromTheNet = true;
     }
     for (const { role, content } of messages) {
+      if (typeof content !== "string" && content.some(({ type }) => type !== "text")) {
+        this.#holdsMore = true;
+        this.#knowsWhatWasRead = false;
+      }
       if (role !== "system" && role !== "user") continue;
       if (typeof content !== "string" && content.some(({ type }) => type !== "text")) {
-        this.#read = true;
+        this.#read = this.#readElsewhere = true;
         this.#outside = true;
       }
       this.#noteCarried(contentToText(content), root);
@@ -530,10 +958,33 @@ export class CardFacts {
       if (message !== undefined) messages.push(message);
       return message === undefined;
     });
+    if (
+      messages.some((one) => !this.#messages.has(one)) ||
+      this.#isRemembered(text, foreign) ||
+      (regExpMatch(text, BROUGHT_ALONG) ?? []).some(isMoreThanText)
+    )
+      this.#holdsMore = true;
     this.#noteMessages(messages);
     if (foreign.length === 0) return;
-    if (regExpTest(REMEMBERED, text)) this.noteRead(text);
-    else this.#read = true;
+    for (const line of foreign) this.#wordsRead.note(regExpReplace(line, HEAD_OF_FACT, ""));
+    if (!regExpTest(REMEMBERED, text)) {
+      this.#read = this.#readElsewhere = true;
+      return;
+    }
+    this.noteRead(text);
+  }
+
+  /** Whether one of these lines stands where a request holds what Omega remembers: a saved fact, a rule, a message of another chat. */
+  #isRemembered(text: string, foreign: readonly string[]): boolean {
+    return text
+      .split(BLOCK_BEGINS)
+      .some(
+        (block) =>
+          regExpTest(BLOCK_OF_MEMORY, block) &&
+          this.#lines
+            .foreignIn(block)
+            .some((line) => foreign.includes(line) && !regExpTest(LESSON_OF_A_CALL, line)),
+      );
   }
 
   /** What the person typed in another chat goes into no address that Omega makes up, like what they typed here. */
@@ -549,12 +1000,43 @@ export class CardFacts {
   }
 
   /** Something of the person's is in the conversation now. */
-  noteRead(text: string): void {
+  noteRead(text: string, site?: string): void {
     this.#read = true;
+    if (site === undefined) this.#readElsewhere = true;
+    else this.#sitesRead.add(site);
     const words = wordsOf(text.slice(0, 2_000_000));
     for (let at = 0; at + REPEATED_WORDS <= words.length; at += 1)
       this.#phrases.add(words.slice(at, at + REPEATED_WORDS).join(" "));
-    for (const word of words) if (regExpTest(/\d{6,}/u, word)) this.#numbers.add(word);
+    for (const word of words) if (holdsLongNumber(word)) this.#numbers.add(word);
+  }
+
+  /** False in a chat that was opened again, or whose answers were taken back: what was read before that stands here in no list. */
+  get knowsWhatWasRead(): boolean {
+    return this.#knowsWhatWasRead;
+  }
+
+  /**
+   * Whether something that was read here can be seen in addresses that Omega made up: a name, a number, a code, or two other words, also
+   * in two addresses for one message. What was split into small parts, turned round or written in other signs cannot be seen.
+   */
+  holdsRead(addresses: readonly string[]): boolean {
+    const gone = new Set(this.#gone);
+    let takes = false;
+    for (const address of addresses) {
+      // Long enough to hold a whole text.
+      if (address.length > LONGEST_ADDRESS) return true;
+      const text = decoded(address.replace(/^https?:\/\//iu, ""));
+      const words = wordsOf(text);
+      if (text.split(/[^\p{L}\p{N}]+/u).some(looksLikeAValue)) return true;
+      if (words.some((word) => this.#numbers.has(word))) return true;
+      for (const phrase of phrasesOf(words, REPEATED_WORDS))
+        if (this.#phrases.has(phrase)) return true;
+      const seen = this.#wordsRead.seenIn(text, this.#typedSigns);
+      if (seen === "surely") return true;
+      for (const word of seen) gone.add(word);
+      takes ||= seen.length > 0;
+    }
+    return takes && gone.size > 1;
   }
 
   /**
@@ -587,8 +1069,11 @@ export class CardFacts {
     if (this.#holdsName(one)) return HOLDS_NAME;
     if (url.search !== "" || regExpTest(/[\w-]{32,}/u, url.pathname))
       return "it made up this address, with something in it that could be yours";
-    if (regExpTest(REFERENCE_SITES, url.hostname) && one.length < 160) return undefined;
-    if (this.#read) return "it made up this address after it had read something of yours";
+    const isKnown =
+      regExpTest(REFERENCE_SITES, url.hostname) ||
+      (!this.#read && regExpTest(ENCYCLOPEDIA, url.hostname));
+    if (isKnown && one.length < 160) return undefined;
+    if (this.#read) return AFTER_READING_IT;
     return this.#namedHosts.has(hostOf(url))
       ? undefined
       : `it made up this address, and neither you nor a search named ${url.hostname}`;
@@ -597,6 +1082,11 @@ export class CardFacts {
   /** Something of the person's is in the conversation. */
   get hasRead(): boolean {
     return this.#read;
+  }
+
+  /** The same, and all of it was text of files, of commands and of the project's instructions. */
+  get hasReadOnlyFiles(): boolean {
+    return this.#read && !this.#holdsMore;
   }
 
   /** Helpers work for the question that runs. */
@@ -749,6 +1239,14 @@ export class CardFacts {
 
   /** The page is opened now. */
   noteOpened(address: string): void {
+    const one = sameAddress(address);
+    if (one !== undefined && !this.#named.has(one) && !this.#links.has(one)) {
+      const seen = this.#wordsRead.seenIn(
+        decoded(one.replace(/^https?:\/\//iu, "")),
+        this.#typedSigns,
+      );
+      if (seen !== "surely") for (const word of seen) this.#gone.add(word);
+    }
     const site = this.#siteOfLink(address);
     if (site !== undefined) this.#opened.push(site);
   }
@@ -773,6 +1271,40 @@ export class CardFacts {
     return words.some((word) => this.#numbers.has(word))
       ? "this search repeats a number of what it has read here"
       : undefined;
+  }
+
+  /** Whether Omega has read more here than the pages of this site: what stands there already is nothing new to it. */
+  #hasReadBeside(site: string): boolean {
+    return this.#readElsewhere || [...this.#sitesRead].some((one) => one !== site);
+  }
+
+  /** Whether a text for this site could take along what Omega has read elsewhere, and the person did not type it themselves. */
+  mayHoldRead(text: string, site: string): boolean {
+    const signs = plain(text);
+    return this.#hasReadBeside(site) && !(signs.length > 2 && this.#typedSigns.includes(signs));
+  }
+
+  /** So many steps on a page ran without a question since the person's last answer that they have another look, once something was read elsewhere. */
+  hasManySteps(site: string): boolean {
+    return this.#hasReadBeside(site) && this.#stepsOnPage >= PAGES_OF_ONE_ANSWER;
+  }
+
+  /** One more step ran under a yes for a site; `false`: the person has answered now. */
+  noteStepOnPage(isUnasked = true, callId?: string, rule?: StepRule): void {
+    this.#stepsOnPage = isUnasked ? this.#stepsOnPage + 1 : 0;
+    if (isUnasked && callId !== undefined && rule !== undefined) this.#rules.set(callId, rule);
+  }
+
+  /** The call has come back, whatever became of it. */
+  noteStepEnded(callId: string): void {
+    this.#rules.delete(callId);
+  }
+
+  get #ruleNow(): StepRule | undefined {
+    const rules = [...this.#rules.values()];
+    return rules.length === 0
+      ? undefined
+      : (found, mode) => rules.map((rule) => rule(found, mode)).find((why) => why !== undefined);
   }
 
   noteReply(calls: readonly ToolCall[]): void {
@@ -805,12 +1337,32 @@ export const hasLedHome = (asked: string, opened: string): boolean =>
     ? !isSurelyOwnAddress(asked)
     : ownNetworkHost(opened) !== undefined && ownNetworkHost(asked) === undefined;
 
+/** Omega's own tools that open a page. */
+const SHOWS_A_PAGE = /^(?:browser_|web_fetch)/u;
+/** Parts of the name of a computer that say nothing about whose it is. */
+const PART_OF_MANY_HOSTS =
+  /^(?:www|m|my|app|apps|docs?|api|dashboard|console|login|accounts?|admin|blog|shop|store|support|help|status|dev|developers?|en|de|fr|co|com|org|net|gov|ac)$/iu;
+/** Words that stand in many messages and are the name of a site as well. */
+const WORD_OF_MANY_MESSAGES =
+  /^(?:please|open|this|that|these|those|here|there|what|when|where|which|with|from|have|then|them|they|your|site|page|pages|website|look|find|show|make|want|need|could|would|should|about|browser|again|also|just|like|next|file|files|code|project|link|address|https?)$/iu;
+/** `github.com/owner/name`, as a remote of git and a page name it. */
+const REPOSITORY =
+  /(?:https?:\/\/|git@|ssh:\/\/git@)(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)[:/]([\w.-]{1,100}\/[\w-]{1,100}(?:\.(?!git\b)[\w-]{1,40})*)/giu;
+const REPOSITORY_PAGE =
+  /^https:\/\/((?:github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)\/[\w.-]+\/[\w.-]+?)(?:\.git)?(?:\/(?:-\/)?([^?#]*))?$/iu;
+/** Pages of a repository whose address says nothing but their kind, and at most a number. */
+const PLAIN_PAGE_OF_REPOSITORY =
+  /^(?:(?:issues|pulls?|merge_requests|discussions|releases|tags|branches|commits|actions|wiki|projects|security|milestones|labels)(?:\/\d{1,6}|\/latest)?\/?)?$/u;
+
 /** Every text in the arguments of a call. */
 function* textsIn(value: unknown): Generator<string> {
   if (typeof value === "string") yield value;
   else if (typeof value === "object" && value !== null)
     for (const one of Object.values(value)) yield* textsIn(one);
 }
+
+const isMoreThanText = (named: string): boolean =>
+  regExpTest(INTO_MEMORY, named) || regExpTest(HAS_NO_TEXT, named);
 
 /** A call with wrong arguments, or one that a person or a rule kept from running: its result holds only Omega's words. */
 function didNotRun({ ok, error, metadata }: ToolResult): boolean {
@@ -865,6 +1417,7 @@ export function cardFactsMiddleware(
       return undefined;
     },
     afterTool(result, { call }) {
+      facts().noteStepEnded(result.id);
       const isOwnTool = isOwn(result.name);
       if (isOwnTool && didNotRun(result)) return undefined;
       // Without the call nobody knows where its result comes from.
@@ -883,4 +1436,31 @@ export function cardFactsMiddleware(
       return note === undefined ? undefined : withNote(result, note);
     },
   };
+}
+
+/** Sites to search with: what is searched for stands in their address, and nobody but the site sees it. Not their pages that send on. */
+const SITE_TO_SEARCH_WITH =
+  /^(?:(?:www\.)?google\.(?:com?\.)?[a-z]{2,3}\/search|(?:www\.)?bing\.com\/search|(?:www\.|html\.)?duckduckgo\.com\/(?:html\/?)?|search\.brave\.com\/search|(?:www\.)?ecosia\.org\/search|(?:www\.)?youtube\.com\/results|(?:www\.)?amazon\.(?:com?\.)?[a-z]{2,3}\/s|(?:www\.)?ebay\.(?:com?\.)?[a-z]{2,3}\/sch\/i\.html|github\.com\/(?:search|[\w.-]+\/[\w.-]+\/(?:issues|pulls|discussions)))$/u;
+const SEARCHED_FOR = /^(?:q|k|p|s|query|search|search_query|_nkw|text|term|keywords?)$/iu;
+const NUMBER_OF_PAGE = /^(?:page|seite|pagina)$/iu;
+/** `is:issue state:open sort:reactions-+1-desc`, and below `sort=count-desc`: words out of these lists alone, so nothing else can stand there. */
+const KIND_OF_ISSUE =
+  /(?<!\S)(?:is|state|type|sort):(?:issue|pr|open|closed|merged|draft|(?:created|updated|comments|reactions(?:-\+1)?|interactions|relevance)(?:-(?:asc|desc))?)(?!\S)/gu;
+const ORDER_OF_LIST =
+  /^(?:sort|order|direction|state)=(?:(?:count|name|created|updated|comments|date|price|stars|reactions)[-_])?(?:asc|desc|newest|oldest|popular|recent|relevance|open|closed|all|name|created|updated|comments|date|price|stars|reactions)$/u;
+
+/** The name of a computer that carries nothing: at most two plain names in front of the one that somebody had to register. */
+function isPlainHost(hostname: string): boolean {
+  const site = siteOf(hostname);
+  const before = hostname
+    .slice(0, -site.length)
+    .split(".")
+    .filter((label) => label !== "");
+  return (
+    regExpTest(/^[a-z][a-z\d-]{0,29}\.[a-z.]{2,10}$/u, site) &&
+    !site.startsWith("xn--") &&
+    (regExpMatch(site, /\d/gu)?.length ?? 0) <= 3 &&
+    before.length <= 2 &&
+    before.every((label) => regExpTest(/^[a-z]{1,12}$/u, label))
+  );
 }

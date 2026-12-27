@@ -112,8 +112,11 @@ const START_LINES = [
   "        found = name if os.path.exists(name) else None",
   "    else:",
   "        found = next((p for p in (os.path.join(d, name) for d in os.get_exec_path()) if os.path.isfile(p)), None)",
-  "    shell_words = '. alias bg builtin cd declare dirs disown eval exec exit export fg getopts hash jobs let local popd pushd read readonly return set shift shopt source times trap type typeset ulimit umask unalias unset wait'",
-  "    if found is None and name in shell_words.split():",
+  "    shell_words = '. alias bg builtin cd declare dirs disown eval exec exit export fg getopts hash jobs let local popd pushd read readonly return set shift shopt source times trap type typeset ulimit umask unalias unset wait if for while until case select function time coproc { ! [[ (('",
+  "    closed = found is None and '/' in name and error.errno == errno.EACCES",
+  "    if closed:",
+  "        why = f'this user may not open {said} or a folder on the way to it. Check the path, or use a program this user may start.'",
+  "    elif found is None and name in shell_words.split():",
   "        why = f'{said} is a command of the shell itself, not a program. Write it and the commands that need it as one shell line, such as: cd DIR && COMMAND'",
   "    elif found is None and '/' not in name:",
   "        why = f'there is no program named {said} on the PATH. Install it, or give its full path.'",
@@ -121,6 +124,8 @@ const START_LINES = [
   "        why = f'no file {said} can be found. Check the path: without a / in front it starts in the folder the command runs in.'",
   "    elif os.path.isdir(found):",
   "        why = f'{said} is a folder, not a program. Name the program to run.'",
+  "    elif not os.access(found, os.X_OK) and os.stat(found).st_mode & 0o111:",
+  "        why = f'{said} is a program, but this user may not start it there: its rights are for somebody else, or programs may not run on that disk. Start it with the program that reads it, such as bash.'",
   "    elif not os.access(found, os.X_OK):",
   "        why = f'{said} is not marked as a program. Start it with the program that reads it, such as bash, or mark it with chmod +x first.'",
   "    elif error.errno in (errno.ENOENT, errno.ENOEXEC):",
@@ -128,7 +133,7 @@ const START_LINES = [
   "    else:",
   "        why = f'the system does not start {said} (error {error.errno}). Check the file, its folder and its arguments.'",
   "    sys.stderr.write(f'omega: nothing ran, because {why}\\n')",
-  "    sys.exit(127 if found is None else 126)",
+  "    sys.exit(127 if found is None and not closed else 126)",
 ] as const;
 
 /**
@@ -137,7 +142,11 @@ const START_LINES = [
  */
 export const LINUX_LANDLOCK_EXEC_SCRIPT = [
   "import ctypes, errno, json, os, stat, struct, sys",
-  "sys.excepthook = lambda kind, error, _: sys.stderr.write(f'omega-landlock: nothing ran: {kind.__name__}: {error}\\n')",
+  "def nothing_ran(kind, error, _):",
+  "    sys.stderr.write(f'omega-landlock: nothing ran: {kind.__name__}: {error}\\n')",
+  "    sys.stderr.flush()",
+  "    os._exit(126)",
+  "sys.excepthook = nothing_ran",
   "roots = json.loads(sys.argv[1])",
   "net_mode = sys.argv[2]",
   "proxy_port = int(sys.argv[3])",

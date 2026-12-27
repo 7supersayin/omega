@@ -163,7 +163,7 @@ All implementation citations below refer to the current release source tree. The
 
 [^bundle]: Source: `packages/agent-server/src/deploy/protocol.ts:16-41`; `packages/agent-server/src/deploy/control-plane.ts:65-83`.
 
-[^create-token]: Source: `packages/agent-server/src/deploy/control-plane.ts:50-54`; `packages/agent-server/src/deploy/control-plane.ts:352-369`; `packages/agent-server/src/deploy/control-plane.ts:593-610`; `packages/agent-server/src/deploy/protocol.ts:163-208`; `docs/public-docs/deploy/deployments-api.md:8-10`; `docs/public-docs/deploy/deployments-api.md:84`.
+[^create-token]: Source: `packages/agent-server/src/deploy/control-plane.ts:50-54`; `packages/agent-server/src/deploy/control-plane.ts:352-369`; `packages/agent-server/src/deploy/control-plane.ts:593-610`; `packages/agent-server/src/deploy/protocol.ts:163-208`; `docs/public-docs/deploy/deployments-api.md:8-10`; `docs/public-docs/deploy/deployments-api.md:83`.
 
 [^create-wait]: Source: `packages/agent-server/src/deploy/control-plane.ts:28-55`; `packages/agent-server/src/deploy/control-plane.ts:326-433`; `packages/agent-server/src/deploy/client.ts:901-908`.
 

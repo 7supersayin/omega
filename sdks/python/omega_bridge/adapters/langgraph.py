@@ -2355,6 +2355,22 @@ def _mask_debug_config(config):
         if isinstance(configurable, dict) else {}
 
 
+def _newest_message(graph, values, following):
+    """Where the `messages` of a root state end: how many it holds and the newest one's id, for a checkpoint frame.
+
+    Never a message itself. Empty for a state without messages, or whose newest one has no id a page could match.
+    `edit: False` when a step `following` it is a graph of its own: an edit there cannot go on (_edit_state refuses it)."""
+    messages = values.get("messages") if isinstance(values, dict) else None
+    if not isinstance(messages, (list, tuple)) or not messages:
+        return {}
+    newest = messages[-1]
+    identity = newest.get("id") if isinstance(newest, dict) else getattr(newest, "id", None)
+    if not isinstance(identity, str) or not 0 < len(identity) <= 200 or not identity.isprintable():
+        return {}
+    nested = {name for name, _ in graph.get_subgraphs()}
+    return {"messages": {"count": len(messages), "newest": identity, **({"edit": False} if nested.intersection(following) else {})}}
+
+
 def _masked_checkpoint_payload(payload):
     """A checkpoint payload (a `debug` checkpoint part's payload, or a `checkpoints` stream chunk) with the caller's values removed."""
     payload = dict(payload)
@@ -3768,7 +3784,7 @@ async def _run_once(agent: object, input: object, thread_state: dict[str, object
                             _remove_marker(static_pause)  # The old static checkpoint is no longer the head.
                             replay_pause.unlink(missing_ok=True)  # The old replay anchor cannot select the new edit.
                         if thread_state.get("checkpointIdentity") is True:
-                            edit_frame = {"kind": "checkpoint", "checkpointId": identity, "next": list(edited.next)}
+                            edit_frame = {"kind": "checkpoint", "checkpointId": identity, "next": list(edited.next), **_newest_message(graph, edited.values, edited.next)}
                         if continuing_edit:
                             # Continue EXACTLY the SDK's returned fork, not the old
                             # head or a new input run. Preserve per-request settings.
@@ -3928,7 +3944,7 @@ async def _run_once(agent: object, input: object, thread_state: dict[str, object
                     elif mode == "checkpoints" and not namespace and value["config"]["configurable"].get("checkpoint_ns", "") == "":
                         # The SDK's own next node names, verbatim: the checkpoint is recorded as the SDK has it.
                         frame = {"kind": "checkpoint", "checkpointId": value["config"]["configurable"]["checkpoint_id"],
-                                 "next": list(value["next"])}
+                                 "next": list(value["next"]), **_newest_message(graph, value.get("values"), value["next"])}
                         if frame["checkpointId"] == edited_identity:
                             continue  # The SDK may re-emit its starting edit checkpoint.
                         if durability == "sync":
@@ -4896,7 +4912,7 @@ async def replay(agent, input, thread_state, *, checkpoint_id):
                     output, have_values = value, True
                 elif mode == "checkpoints" and not namespace and value["config"]["configurable"].get("checkpoint_ns", "") == "":
                     frame = {"kind": "checkpoint", "checkpointId": value["config"]["configurable"]["checkpoint_id"],
-                             "next": list(value["next"])}
+                             "next": list(value["next"]), **_newest_message(graph, value.get("values"), value["next"])}
                     # As run: sync streams its identity at once; other modes confirm persistence after settlement.
                     if durability == "sync":
                         yield frame

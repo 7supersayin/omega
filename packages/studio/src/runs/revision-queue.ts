@@ -3,6 +3,7 @@
 import type { StudioDurability, StudioRunRequest } from "@omega/studio-protocol";
 import type { StudioExecutionContext } from "../run-execution.js";
 import type { StudioServerState } from "../routes/route.js";
+import { signedInByPolicy } from "../receipts/run-caller.js";
 import type { RuntimeIdentity } from "../store/revision-ownership.js";
 import { adoptRevisionQueue } from "../store/revision-work.js";
 import { studioScheduler, type StudioExecutionStarter } from "./schedule.js";
@@ -34,7 +35,8 @@ export async function reconstructRevisionQueue(state: StudioServerState, start: 
     };
     try {
       const { admitContinuation: _admit, ...context } = await contextOf(runId);
-      scheduler.restore({ ...run, execution: { ...context, runtime } });
+      const policy = external ? await state.devStore.records.policies?.get(runId) : state.devStore.policies.get(runId);
+      scheduler.restore({ ...run, execution: { ...context, ...signedInByPolicy(policy), runtime } });
     } catch (error) {
       await scheduler.restore({ ...run, execution: { runtime } as StudioExecutionContext }, { error }); // Ending it reads only its owner runtime.
     }

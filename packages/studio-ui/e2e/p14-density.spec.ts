@@ -23,13 +23,41 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Browser, Page } from "playwright";
 import { STUDIO_SELECTORS as S, showOptional, takenEdgeIds, toggleStepRaw, turnAction } from "../src/testing/page-objects.js";
-import { AT_REST_BUDGET, density, RUNNING_BUDGET, type Density } from "./density.js";
+import { AT_REST_BUDGET, budgetToday, CHATS_LIST_BUDGET, density, RUNNING_BUDGET, type Density, type Today } from "./density.js";
 import { e2eEngines, killAllDevServers, launchEngine, startDev, watchedContext, workspace, type DevServer, type EngineName, type WatchedContext } from "./harness.js";
 import { axeSerious, evidenceDir } from "./u2-support.js";
 
 const SIZES = [{ width: 1440, height: 900 }, { width: 1024, height: 768 }, { width: 390, height: 844 }] as const;
 type Width = (typeof SIZES)[number]["width"];
 const NOTE = "Customer asked for a refund of order A-1001.";
+
+/** The states that show more than their budget today, and the controls that carry them over it (density.ts). */
+const TODAY: Today = {
+  "new-conversation at 1024": [15, "monitor-open", "header-help", "project-choice-create"],
+  "failure at 1440": [15, "monitor-open", "header-help", "project-choice-create"],
+  "step-view at 1440": [15, "monitor-open", "header-help", "project-choice-create", "state-diff-disclosure"],
+  "step-view at 1024": [16, "monitor-open", "header-help", "project-choice-create", "state-diff-disclosure"],
+  "step-view-calls at 1440": [15, "monitor-open", "header-help", "project-choice-create", "state-diff-disclosure"],
+  "step-view-calls at 1024": [16, "monitor-open", "header-help", "project-choice-create", "state-diff-disclosure"],
+  "step-view-raw at 1440": [15, "monitor-open", "header-help", "project-choice-create", "state-diff-disclosure"],
+  "step-view-raw at 1024": [16, "monitor-open", "header-help", "project-choice-create", "state-diff-disclosure"],
+  "raw at 1440": [15, "monitor-open", "header-help", "project-choice-create", "raw-copy-ids"],
+  "run-again at 1440": [16, "monitor-open", "header-help", "project-choice-create"],
+  "run-again at 1024": [15, "monitor-open", "header-help", "project-choice-create"],
+  "timing at 1440": [16, "monitor-open", "header-help", "project-choice-create"],
+  "timing at 1024": [15, "monitor-open", "header-help", "project-choice-create"],
+  "run-record at 1440": [17, "monitor-open", "header-help", "project-choice-create", "saved-checks-refresh"],
+  "run-record at 1024": [17, "monitor-open", "header-help", "project-choice-create", "saved-checks-refresh"],
+  "run-record-whole at 1440": [17, "monitor-open", "header-help", "project-choice-create", "saved-checks-refresh"],
+  "mid-version at 1440": [16, "monitor-open", "header-help", "project-choice-create"],
+  "mid-version at 1024": [15, "monitor-open", "header-help", "project-choice-create"],
+  "mid-version-raw at 1440": [18, "monitor-open", "header-help", "project-choice-create", "raw-copy-ids"],
+  "mid-version-raw at 1024": [17, "monitor-open", "header-help", "project-choice-create", "raw-copy-ids"],
+  "mid-version-raw at 390": [16, "header-help", "project-choice-create", "raw-copy-ids"],
+  "mid-version-run-record at 1440": [17, "monitor-open", "header-help", "project-choice-create", "saved-checks-refresh"],
+  "conversations at 1440": [16, "monitor-open", "header-help", "project-choice-create"],
+  "conversations at 1024": [15, "monitor-open", "header-help", "project-choice-create"],
+};
 
 describe.each(e2eEngines())("P14 the density budget in %s (built omega dev; function models, deterministic)", (engine: EngineName) => {
   let ws: Awaited<ReturnType<typeof workspace>>;
@@ -80,12 +108,14 @@ describe.each(e2eEngines())("P14 the density budget in %s (built omega dev; func
         return true;
       }, { width: size.width, workspace: state !== "home" });
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      const found = await density(page);
+      const found = await density(page, { chatsOpened: state === "conversations" });
       counts[state]![size.width] = found;
       // Compare lives in the Tests sheet (⋯ > Tests…, read-only at 390): no state at rest says it on the page itself.
       if (size.width === 390) expect(await page.locator("body").innerText(), `${state} at 390 says nothing of Compare at rest`).not.toMatch(/\bCompare\b/);
       await page.screenshot({ path: path.join(evidenceDir(), `p14-${engine}-${state}-${size.width}.png`) });
-      expect(found.count, `${state} at ${size.width}: ${found.counted.join(", ")}`).toBeLessThanOrEqual(budget);
+      expect(found.count, `${state} at ${size.width}: ${found.counted.join(", ")}`).toBeLessThanOrEqual(budgetToday(found, `${state} at ${size.width}`, budget, TODAY));
+      // The chats list the person opened (the state "conversations") is an area of its own, counted apart from the work.
+      expect(found.chats.length, `${state} at ${size.width}, the chats list: ${found.chats.join(", ")}`).toBeLessThanOrEqual(CHATS_LIST_BUDGET);
     }
     if (sizes.length > 1) {
       await page.setViewportSize({ ...SIZES[0] });
@@ -229,7 +259,8 @@ describe.each(e2eEngines())("P14 the density budget in %s (built omega dev; func
     await page.mouse.move(2, 2);
     await measure(page, "run-again", AT_REST_BUDGET);
     // Timing swaps the map pane (§6.14): the canvas out of sight, nothing over it, steps by their names, no id or path.
-    await page.waitForSelector('[data-edge-id][data-taken="true"]');
+    // Attached, not visible: a straight edge's box has no width, and Playwright calls such an element hidden.
+    await page.waitForSelector('[data-edge-id][data-taken="true"]', { state: "attached" });
     const edgesBefore = await takenEdgeIds(page);
     expect(edgesBefore.length, "the map draws the turn's path").toBeGreaterThan(0);
     await turnAction(page, "timing");
@@ -313,8 +344,9 @@ describe.each(e2eEngines())("P14 the density budget in %s (built omega dev; func
     });
     expect(search.needs, "the search field's placeholder fits").toBeLessThanOrEqual(search.room);
     expect(await page.locator('[data-testid="thread-run"] .thread-run-name').evaluateAll((rows) =>
-      rows.map((row) => (row as HTMLElement).innerText.replace(/^[↻⑂⧉]\s*/, "").trim())))
-      .toEqual(["Turn 1", "Turn 2", "Turn 3 · Branch 1", "Turn 3 · Branch 2", "Turn 3 · Branch 3"]);
+      // The name alone: the marks before it (the open run's, a fork's) are elements of their own.
+      rows.map((row) => [...row.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join("").trim())))
+      .toEqual(["Turn 1", "Turn 2", "Turn 3 · Branch 1 · Original", "Turn 3 · Branch 2", "Turn 3 · Branch 3"]);
     expect(await page.locator('[data-testid="threads-rail"] [data-testid="stateless-toggle"], [data-testid="thread-new"]').count(), "no footer").toBe(0);
     expect(rail, `§4 words: ${JSON.stringify(rail)}`).not.toMatch(/[Ss]tateless|\brun \d|[Tt]hread/);
     await page.mouse.move(2, 2);

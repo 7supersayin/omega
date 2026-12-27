@@ -476,6 +476,32 @@ const assignedSecretDetector: GuardDetector = {
   }
 };
 
+/** `scheme://user:password@`, with something behind it. */
+const ADDRESS_WITH_PASSWORD = /\b[a-z](?<!\b[a-z][a-z0-9+.-]*?\b[a-z])[a-z0-9+.-]*:\/\/[^\s/:@]*:[^\s/@]+@(?=[^\s"'])/gi;
+const ENDS_WORD = /[\s"']/;
+
+/**
+ * An address with a password in it, to the end of its word. Another address can begin in that word, and has a finding of its own.
+ */
+const addressDetector: GuardDetector = {
+  id: "secret.basic-auth-url",
+  class: "secret",
+  scan(text: string): readonly GuardFinding[] {
+    const { clean, origin } = stripInvisibleForSecretScan(text);
+    let end = 0;
+    return regExpMatchAll(clean, ADDRESS_WITH_PASSWORD).map((match): GuardFinding => {
+      const from = match.index + match[0].length;
+      if (from >= end) for (end = from; end < clean.length && !regExpTest(ENDS_WORD, clean[end]!); ) end += 1;
+      return {
+        detector: "secret.basic-auth-url",
+        class: "secret",
+        span: mapSpanToOrigin(match.index, end, origin),
+        redactedPreview: redactedPreviewOf(clean.slice(match.index, end))
+      };
+    });
+  }
+};
+
 /** An address with one word before its host. `ssh://` names an account there. */
 const LONE_USERINFO = /\bhttps?:\/\/([^\s/:@"']{20,512}):?@([^\s"']+)/gi;
 /** What a browser sends to Sentry: `https://<32 hex digits>@host/<number>`. It is public. */
@@ -672,7 +698,7 @@ const knownKeyDetector: GuardDetector = {
   class: "secret",
   scan(text: string): readonly GuardFinding[] {
     const { clean, origin } = stripInvisibleForSecretScan(text);
-    const spans = [...keysByBeginning(clean)];
+    const spans = [...keysByBeginning(clean), ...keysBehindWords(clean)];
     const signs = regExpMatchAll(clean, WRITTEN_SIGN);
     signs.forEach((sign, at) => {
       const next = signs[at + 1], from = sign.index + sign[0].length;
@@ -771,7 +797,7 @@ export const SECRET_AND_PII_DETECTORS: readonly GuardDetector[] = [
   // JWTs: three base64url segments, the first starting with `eyJ` (base64 of `{"`), including line-wrapped or zero-width-padded forms.
   jwtDetector,
   // Credentials embedded in URLs: scheme://user:password@host...
-  regexDetector("secret.basic-auth-url", "secret", /\b[a-z](?<!\b[a-z][a-z0-9+.-]*?\b[a-z])[a-z0-9+.-]*:\/\/[^\s/:@]*:[^\s/@]+@[^\s"']+/gi),
+  addressDetector,
   loneTokenDetector,
   regexDetector("pii.email", "pii", /\b[A-Za-z0-9._%+-]+(?:@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b)?/g, "@"), // a run without an address is read once
   // Compact E.164 phone numbers (+ country code, 8-15 digits total).
@@ -841,7 +867,7 @@ function splitOnNameSeparators(value: string): string[] {
 
 // Through the RegExp.prototype methods captured at load (no-proto-reads regexp-decision). Imported last so the
 // cited lines above keep their numbers.
-import { regExpMatchAll, regExpReplace, regExpTest, regExpTester } from "../internal/own-fields.js"; import { KEY_START, KEY_STARTS, WRITTEN_SIGN } from "./secret-key-starts.js";
+import { regExpMatchAll, regExpReplace, regExpTest, regExpTester } from "../internal/own-fields.js"; import { KEY_BEHIND_A_WORD, KEY_START, KEY_STARTS, WRITTEN_SIGN } from "./secret-key-starts.js";
 
 // The per-value checks of the assigned-value detector, each built once through the methods captured at load. A copy per call
 // made a 1 MB text of short assignments cost more than a second.
@@ -877,3 +903,9 @@ function isBenignStructuredValue(value: string): boolean {
  * name anchor, so the anchor and the detector read the same names. Internal: the guards index does not export it.
  */
 export const SECRET_NAME_SOURCE = SECRET_NAME;
+
+const BEHIND_A_WORD = new RegExp(KEY_BEHIND_A_WORD, "g");
+/** The keys in `text` that stand straight behind a word, as a paste leaves them. */
+function keysBehindWords(text: string): readonly GuardSpan[] {
+  return regExpMatchAll(text, BEHIND_A_WORD).map((match) => ({ start: match.index, end: match.index + match[0].length }));
+}

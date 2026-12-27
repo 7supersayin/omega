@@ -42,7 +42,8 @@ import {
 } from "./slash-command-execution-coverage.js";
 import {
   slashDiscoveryFlow,
-  slashDiscoveryFlowGuide
+  slashDiscoveryFlowGuide,
+  commandsForWord
 } from "./tui/slash-discovery.js";
 
 export type { ChatCommandCategory, ChatCommandTurnEffect } from "./command-discovery-metadata.js";
@@ -173,7 +174,7 @@ export const CHAT_COMMAND_PALETTE: ReadonlyArray<readonly [name: string, descrip
   ["/bug", "record a local bug report — /bug <summary>"],
   ["/raw", "toggle raw text formatting (not answer-check timing) — /raw [on|off]"],
   ["/verbose", "toggle expanded tool/detail rendering - /verbose [on|off]"],
-  ["/fast", "toggle the model's fast tier where it has one (else low-effort steering) - /fast [on|off|status]"],
+  ["/fast", "standard or fast answers, for every model - /fast [on|off|status]"],
   ["/effort", "show or set reasoning effort for this model - /effort [low|medium|high|xhigh|max]"],
   ["/personality", "set response personality — /personality <style|default>"],
   ["/output-style", "set response output style — /output-style <style|default>"],
@@ -183,7 +184,7 @@ export const CHAT_COMMAND_PALETTE: ReadonlyArray<readonly [name: string, descrip
   ["/handoff", "package this session for another person or later pickup"],
   ["/recap", "recap what happened this session"],
   ["/export", "save this chat as a file — /export [file]"],
-  ["/fork", "fork this transcript into a new resumable session — /fork [session-id]"],
+  ["/fork", "go on in a chat of its own, with what was said so far — /fork [name] [turn]"],
   ["/checkpoint-fresh", "checkpoint this task and continue in a fresh session from a compact brief"],
   ["/archive", "archive/checkpoint this session transcript"],
   // GATE-TUI-001/004 — both commands are REGISTERED and answer correctly, but had no palette entry,
@@ -238,6 +239,7 @@ export const CHAT_COMMAND_PALETTE: ReadonlyArray<readonly [name: string, descrip
   ["/rollback", "preview or retract a stored convention — /rollback <id> --dry-run"],
   ["/why", "causal attribution for the last turn + advisory rollback proposal"],
   ["/cost", "session token + USD total"],
+  ["/budget", "the cost limit of this chat: /budget shows it, /budget 10 sets it to $10"],
   ["/stop", "stop the active turn or session cleanly; queued messages are returned to the composer draft and transcript stays preserved"],
   ["/exit", "end the session (or Ctrl-D / EOF)"]
 ];
@@ -364,6 +366,8 @@ export interface ChatCommandPaletteRenderOptions {
   readonly turnEffect?: ChatCommandTurnEffect;
   readonly invalidTurnEffect?: string;
   readonly color?: boolean;
+  /** A person reads it: one command in short, matches by name and sentence only. */
+  readonly person?: boolean;
   /**
    * Commands the calling surface runs itself (the full-screen TUI's own commands). They are listed and
    * looked up like the built-ins, and a surface command replaces a built-in of the same name, because on
@@ -643,6 +647,8 @@ export interface ChatUnknownSlashCommandRenderOptions {
   readonly json?: boolean;
   /** When true, suggest only commands present in the caller's active `palette` instead of the full global palette. */
   readonly activePaletteOnly?: boolean;
+  /** A person reads it: the short form in the words of the menu. */
+  readonly person?: boolean;
 }
 
 interface ChatCommandPaletteRecordBuildOptions {
@@ -2395,6 +2401,7 @@ const CHAT_COMMAND_CATEGORY_BY_NAME: Record<string, ChatCommandCategory> = {
   "/usage": "core",
   "/tokens": "core",
   "/cost": "core",
+  "/budget": "core",
   "/model": "core",
   "/models": "core",
   "/stop": "core",
@@ -2678,6 +2685,7 @@ const CHAT_COMMAND_USAGE_BY_NAME: Partial<Record<string, string>> = {
   "/context": "/context [all|next|repair|progress|todo|release|m1] [--json]",
   "/cd": "/cd <path> [--json]",
   "/restart": "/restart (in a terminal only)",
+  "/budget": "/budget [<dollars>] [--json]",
   "/mention": "/mention <path...> [--json] | @<path>",
   "/image": "/image <path> [--json]",
   "/map": "/map [query] [--json]",
@@ -2901,6 +2909,7 @@ const CHAT_COMMAND_STATIC_ACCEPTS_ARGS_BY_NAME: Partial<Record<string, boolean>>
   "/heapdump": true,
   "/cd": true,
   "/restart": true,
+  "/budget": true,
   "/image": true,
   "/import": true,
   "/security-review": true,
@@ -3400,6 +3409,7 @@ export function renderUnknownSlashCommand(
       ""
     ].join("\n");
   }
+  if (options.person === true) return unknownCommandForPerson(token || trimmed, suggestions);
   if (suggestions.length === 0) {
     return [
       "",
@@ -3649,11 +3659,12 @@ export function renderCommandPalette(
     })}\n`;
   }
   if (exact !== undefined) {
-    return renderCommandDetail(exact, options.color === true);
+    return options.person === true ? commandHelpForPerson(exact) : renderCommandDetail(exact, options.color === true);
   }
   if (maintainerLookup !== undefined) {
     return renderMaintainerLookup(query ?? maintainerLookup.name, maintainerLookup, options.color === true);
   }
+  if (options.person === true && query !== undefined && query.length > 0) return commandMatchesForPerson(query, filtered);
   const s = chatStyle(options.color === true);
   const width = Math.max(12, ...filtered.map((entry) => entry.name.length));
   const rows = filtered.length > 0
@@ -3669,7 +3680,7 @@ export function renderCommandPalette(
           // forms live in `/help <command>`; listing them here wrapped most rows onto a second line.
           return [
             `  ${s.muted(`${CHAT_COMMAND_CATEGORY_LABELS[category]}:`)}`,
-            ...entries.map((entry) => `    ${entry.name.padEnd(width)} ${entry.summary}`)
+            ...entries.map((entry) => `    ${entry.name.padEnd(width)} ${options.person === true ? commandSentence(entry) : entry.summary}`)
           ].join("\n");
         })
         .filter((section): section is string => section !== undefined)
@@ -3694,6 +3705,7 @@ export function renderCommandPalette(
     : "";
   // TUI-B09 (FR-10): no outcome tabs, tab filters or release-proof protocol lines in the human view; they are
   // maintainer vocabulary. `--json` keeps `tabs`, `commandCenter` and `quickstart.releaseProof`.
+  if (options.person === true) return `\n  ${title}\n${rows}\n${categoryHint}${effectHint}\n  /help <name> says how one is typed. In a message, @ names a file; ! in front runs a shell command.\n`;
   return (
     `\n  ${s.bold(title)}\n` +
     `${rows}\n` +
@@ -4418,9 +4430,11 @@ function suggestCommandRecords(token: string, rows: readonly ChatCommandPaletteR
   if (needle.length === 0) {
     return rows.slice(0, limit);
   }
+  const meant = commandsForWord(needle);
   return rows
     .map((entry, index) => {
-      const score = Math.min(...commandTokens(entry).map((candidate) => commandSuggestionScore(needle, normalizeCommandToken(candidate))));
+      const spelled = Math.min(...commandTokens(entry).map((candidate) => commandSuggestionScore(needle, normalizeCommandToken(candidate))));
+      const score = meant.includes(entry.name) ? Math.min(spelled, MEANT_BY_ANOTHER_WORD) : spelled;
       return Number.isFinite(score) ? { entry, score, index } : undefined;
     })
     .filter((item): item is { entry: ChatCommandPaletteRecord; score: number; index: number } => item !== undefined)
@@ -4428,6 +4442,9 @@ function suggestCommandRecords(token: string, rows: readonly ChatCommandPaletteR
     .slice(0, limit)
     .map((item) => item.entry);
 }
+
+/** Another word for the command goes before any name that is only spelled like it. */
+const MEANT_BY_ANOTHER_WORD = 2;
 
 function normalizeCommandToken(value: string): string {
   return value.toLowerCase().replace(/^\//, "").replace(/^user:/, "");
@@ -4447,8 +4464,10 @@ function commandSuggestionScore(needle: string, candidate: string): number {
   if (contains >= 0) {
     return 8 + contains / 100;
   }
-  const distance = editDistance(needle, candidate);
   const maxDistance = needle.length <= 4 ? 1 : needle.length <= 8 ? 2 : 3;
+  // Each letter more or less is one change.
+  if (Math.abs(needle.length - candidate.length) > maxDistance) return Number.POSITIVE_INFINITY;
+  const distance = editDistance(needle, candidate);
   return distance <= maxDistance ? 20 + distance + candidate.length / 100 : Number.POSITIVE_INFINITY;
 }
 
@@ -4478,3 +4497,5 @@ function editDistance(a: string, b: string): number {
   return rows[a.length]?.[b.length] ?? Math.max(a.length, b.length);
 }
 import { BUILTIN_SLASH_PREFIX, SLASH_NAMES_AFTER_1_9_0 } from "./tui/slash-newer-commands.js";
+// Imported last (hoisted) so the lines above keep their numbers.
+import { commandHelpForPerson, commandMatchesForPerson, commandSentence, unknownCommandForPerson } from "./plain-command-words.js";

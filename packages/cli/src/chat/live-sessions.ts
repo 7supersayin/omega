@@ -61,7 +61,7 @@ export interface LiveSessionEntry {
   /** The latest user input, bounded before it is written to disk. */
   readonly lastPrompt?: string;
   /** The latest settled assistant output, bounded before it is written to disk. */
-  readonly lastReply?: string;
+  readonly lastReply?: string; /** Since when it works on a message without a pause. An older version does not say. */ readonly workingSince?: string;
 }
 
 export interface LiveSessionUpdate {
@@ -303,7 +303,8 @@ export function registerLiveSession(input: RegisterLiveSessionInput): LiveSessio
       ...(lastReply !== undefined ? { lastReply } : {})
     };
     const effectiveState: LiveSessionState = next.pendingApprovals > 0 ? "waiting-approval" : next.state === "waiting-approval" ? "working" : next.state;
-    const candidate = { ...next, state: effectiveState };
+    const { workingSince: since = now().toISOString(), ...rest } = next, isAtWork = effectiveState === "working" || effectiveState === "waiting-approval";
+    const candidate: LiveSessionEntry = { ...rest, state: effectiveState, ...(isAtWork ? { workingSince: since } : {}) };
     if (sameEntry(candidate, entry)) return;
     entry = { ...candidate, updatedAt: now().toISOString() };
     write();
@@ -508,7 +509,7 @@ function readEntry(file: string, text?: string): LiveSessionEntry | undefined {
       ...(parsed.messaging === true ? { messaging: true as const } : {}), ...(parsed.mergesSaves === true ? { mergesSaves: true as const } : {}),
       ...(typeof parsed.messagingRefused === "string" ? { messagingRefused: parsed.messagingRefused.replace(/\p{Cc}/gu, " ").slice(0, 500) } : {}),
       ...(typeof parsed.lastPrompt === "string" ? { lastPrompt: boundedLiveText(parsed.lastPrompt) } : {}),
-      ...(typeof parsed.lastReply === "string" ? { lastReply: boundedLiveText(parsed.lastReply) } : {})
+      ...(typeof parsed.lastReply === "string" ? { lastReply: boundedLiveText(parsed.lastReply) } : {}), ...(typeof parsed.workingSince === "string" ? { workingSince: parsed.workingSince } : {})
     };
   } catch {
     return undefined;
@@ -521,7 +522,7 @@ function isState(value: unknown): value is LiveSessionState {
 
 /** An entry as the listings show it: without the latest prompt and reply, which only `inspect` returns. */
 export function liveSessionListing(entry: LiveSessionEntry): LiveSessionEntry {
-  const { lastPrompt: _lastPrompt, lastReply: _lastReply, ...listed } = entry;
+  const { lastPrompt: _lastPrompt, lastReply: _lastReply, workingSince: _workingSince, ...listed } = entry;
   return listed;
 }
 
@@ -578,16 +579,38 @@ const otherWindowsOf = (sessionId: string, env: NodeJS.ProcessEnv): readonly Liv
 /** Whether another running chat of this Omega home has the session open now. */
 export const isOpenElsewhere = (sessionId: string, env: NodeJS.ProcessEnv = process.env): boolean => otherWindowsOf(sessionId, env).length > 0;
 
-/** Said when a chat opens a session that another running chat has open; undefined when none has. */
-export function sessionOpenElsewhereNote(sessionId: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+/** Said when a chat opens a session that another running chat has open; undefined when none has. `hasRowForIt`: a screen that says above the box that the other one is at work. */
+export function sessionOpenElsewhereNote(sessionId: string, env: NodeJS.ProcessEnv = process.env, hasRowForIt = false): string | undefined {
   const others = otherWindowsOf(sessionId, env);
   const older = others.find((entry) => entry.mergesSaves !== true);
   if (older !== undefined)
     return `An older version of Omega has this session open too (process ${older.pid}). When it saves last, messages of this window disappear. Type /restart in that window now, while this one is open. A /rewind or /compact there does not hold while this window is open.`;
+  const work = chatAtWorkElsewhere(sessionId, env);
+  if (work !== undefined) return hasRowForIt ? undefined : workElsewhereText(work);
   return others[0] === undefined
     ? undefined
-    : `This chat is also open in another window. What you write in one does not show in the other. /resume ${sessionId} brings it in, /fork <name> goes on here alone.`;
+    : `This chat is also open in another window. What you write in one does not show in the other. Choose this chat in /resume to bring in what was written there, or /fork to go on here alone.`;
 }
+
+/** Whether another window works on a message of this chat right now, and for how long. A window that was killed does not count. */
+export function chatAtWorkElsewhere(sessionId: string, env: NodeJS.ProcessEnv = process.env, now: Date = new Date()): WorkElsewhere | undefined {
+  const other = otherWindowsOf(sessionId, env).find(({ state }) => state === "working" || state === "waiting-approval");
+  if (other === undefined) return undefined;
+  const minutes = Math.floor((now.getTime() - Date.parse(other.workingSince ?? "")) / 60_000);
+  const waits = other.state === "waiting-approval" ? { waits: true as const } : {};
+  if (!(minutes >= 1)) return waits; // also when an older version does not say when it began
+  const [hours, two] = [Math.floor(minutes / 60), (value: number): string => String(value).padStart(2, "0")];
+  return { ...waits, lasts: hours < 1 ? `${minutes}m` : hours < 24 ? `${hours}h ${two(minutes % 60)}m` : `${Math.floor(hours / 24)}d ${two(hours % 24)}h` };
+}
+
+/** `lasts`: whole minutes, from the first one on. `waits`: it stands at a question, and goes on when the person has answered there. */
+export interface WorkElsewhere { readonly lasts?: string; readonly waits?: true }
+
+/** Said where nothing is started because the work goes on in the other window. */
+export const workElsewhereText = ({ lasts, waits }: WorkElsewhere): string =>
+  waits === true
+    ? "This chat is waiting for your answer in another window. Answer there, then the work goes on. Nothing is started a second time here."
+    : `This chat ${lasts === undefined ? "is at work in another window" : `has been at work in another window for ${lasts}`}. It goes on there, and is not started a second time here.`;
 
 /** The line under "session saved" while a window that can still write over the session is open. */
 export function olderWindowExitNote(sessionId: string, env: NodeJS.ProcessEnv = process.env): string {

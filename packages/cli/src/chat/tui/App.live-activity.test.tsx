@@ -185,7 +185,7 @@ describe("the live activity line in the App", () => {
     await vi.waitFor(() =>
       expect(viewport(app.terminal)).toContain("thinking · Reading the config loader"),
     );
-    expect(viewport(app.terminal)).toMatch(/thinking…\n\*\*Reading the config loader\*\*/u); // the whole thought
+    expect(viewport(app.terminal)).toMatch(/thinking…\n *\*\*Reading the config loader\*\*/u); // the whole thought
     app.h().onTool({ id: "t1", name: "read_file", state: "running", detail: "src/config.ts" });
     app.h().onTool({ id: "t2", name: "read_file", state: "running", detail: "src/env.ts" });
     await vi.waitFor(() => expect(viewport(app.terminal)).toContain("reading 2 files"));
@@ -285,7 +285,7 @@ describe("the live activity line in the App", () => {
     app.h().onStatus({ statusLabel: note });
     await vi.waitFor(() =>
       expect(viewport(app.terminal)).toMatch(
-        /thinking · sleep-inhibitor: `systemd-inhibit` unavailable/,
+        /thinking · this machine may go to sleep/,
       ),
     );
 
@@ -294,6 +294,7 @@ describe("the live activity line in the App", () => {
     plain.h().onStatus({ statusLabel: note });
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(plain.stdout.written).not.toContain("sleep-inhibitor");
+    expect(viewport(app.terminal)).not.toContain("sleep-inhibitor");
   });
 
   it("counts a retry wait down", async () => {

@@ -26,6 +26,7 @@ function card(waits = 1, ways = choices, onStrayErase = () => {}, waitsAfterMs?:
     <AccessEndedCard
       theme={defaultTuiTheme}
       choices={ways}
+      {...(ways.some(({ kind }) => kind === "choose-model") ? { title: "" } : {})}
       waits={waits}
       onChoose={onChoose}
       onStrayInput={(text) => typed.push(text)}
@@ -43,6 +44,40 @@ function card(waits = 1, ways = choices, onStrayErase = () => {}, waitsAfterMs?:
 }
 
 beforeEach(() => noAnswerBefore()); // the card of the test before was answered with one of these keys
+
+describe("the card after a plan was used up", () => {
+  const ways: readonly AccessChoice[] = [
+    { kind: "wait", label: "Go on by itself at 14:30", until: 1, marked: true, byItself: true },
+    choices[1]!,
+    { kind: "not-now", label: "Stop here" },
+  ];
+  const planCard = (happensAlone: boolean) => {
+    const [onChoose, onTouched] = [vi.fn(), vi.fn()];
+    const props = { theme: defaultTuiTheme, choices: ways, waits: 1, onChoose, onTouched, onStrayInput: () => {}, draft: () => "" };
+    const screen = render(<AccessEndedCard {...props} happensAlone={happensAlone} />);
+    const frame = () => (screen.lastFrame() ?? "").replace(/\s+/gu, " ");
+    return { onChoose, onTouched, frame, screen };
+  };
+
+  it("opens on waiting, says that it happens untouched too, and one Enter chooses it", async () => {
+    const { onChoose, onTouched, frame, screen } = planCard(true);
+    expect(frame()).toContain("❯ Go on by itself at 14:30");
+    expect(frame()).toContain("Happens also if you do nothing.");
+    await pause(READABLE_MS);
+    expect(onChoose).not.toHaveBeenCalled();
+    expect(onTouched).not.toHaveBeenCalled();
+    screen.stdin.write("\r");
+    await vi.waitFor(() => expect(onChoose).toHaveBeenCalledExactlyOnceWith(ways[0]));
+  });
+
+  it("tells the chat when a key is pressed, and promises nothing where it would not happen", async () => {
+    const { onTouched, screen } = planCard(true);
+    await pause(READABLE_MS);
+    screen.stdin.write("\u001b[B");
+    await vi.waitFor(() => expect(onTouched).toHaveBeenCalled());
+    expect(planCard(false).frame()).not.toContain("Happens also");
+  });
+});
 
 describe("the card after a sign-in ended", () => {
   it("opens on not now, names who pays, and a number with Enter chooses", async () => {
@@ -95,6 +130,47 @@ describe("the card after a sign-in ended", () => {
     await vi.waitFor(() => expect(left.onChoose).toHaveBeenCalledExactlyOnceWith(instead[2]));
   });
 
+  it("asks about an ended model without a title, and marks a model that may cost more only when the person does", async () => {
+    const ways = (insteadOfEnded: "no dearer" | "may be dearer"): readonly AccessChoice[] => [
+      { kind: "go-on", label: "Go on with b", vendor: "x", model: "b", insteadOfEnded },
+      { kind: "choose-model", label: "Choose another model" },
+    ];
+    const same = card(1, ways("no dearer"));
+    expect(same.frame()).toContain("❯ Go on with b Choose another model Enter chooses");
+    const { onChoose, typed, frame, press } = card(1, ways("may be dearer"));
+    expect(frame()).toContain("Go on with b ❯ Choose another model");
+    await pause(READABLE_MS);
+    for (const key of "wait") await press(key);
+    await pause(1_200);
+    await press("\r"); // meant for the message
+    await pause(ALONE_MS);
+    expect(onChoose).not.toHaveBeenCalled();
+    expect(typed.join("")).toBe("wait");
+    await press("\u001b");
+    await vi.waitFor(() =>
+      expect(onChoose).toHaveBeenCalledExactlyOnceWith({ kind: "not-now", label: "Not now" }),
+    );
+  });
+
+  it.each([
+    { kind: "sign-in", label: "Enter another Google key", account: false },
+    { kind: "connect", label: "Connect another account or service" },
+  ] as const)("opens on '$label': one Enter goes there, but not one behind a message", async (way) => {
+    const ways: readonly AccessChoice[] = [way, { kind: "not-now", label: "Not now" }];
+    const read = card(1, ways);
+    expect(read.frame()).toContain(`❯ ${way.label}, and send your message Not now`);
+    await pause(READABLE_MS);
+    await read.press("\r");
+    await vi.waitFor(() => expect(read.onChoose).toHaveBeenCalledExactlyOnceWith(way));
+    const written = card(1, ways);
+    await pause(READABLE_MS);
+    for (const key of "wait") await written.press(key);
+    await pause(1_200);
+    await written.press("\r");
+    await pause(ALONE_MS);
+    expect(written.onChoose).not.toHaveBeenCalled();
+  }, 20_000);
+
   it("does not take the Enter behind a message for the other model it marked, and Backspace goes to that message", async () => {
     const instead: readonly AccessChoice[] = [
       { kind: "go-on", label: "Go on with b", vendor: "x", model: "b", insteadOfDefault: true },
@@ -136,7 +212,12 @@ describe("the card after a sign-in ended", () => {
     expect(touched.onChoose).not.toHaveBeenCalled();
     expect(touched.frame()).toContain(`❯ ${PAID}`);
     expect(touched.frame()).not.toContain("by itself");
-    const again = card(1, [{ kind: "again", label: "Wait and try again" }, ...busy.slice(1)], undefined, waitsMs);
+    const again = card(
+      1,
+      [{ kind: "again", label: "Wait and try again" }, ...busy.slice(1)],
+      undefined,
+      waitsMs,
+    );
     await pause(waitsMs + 100);
     expect(again.onChoose).not.toHaveBeenCalled();
     const behind = card(1, busy); // an Enter behind a message was meant for the message
@@ -162,6 +243,21 @@ describe("the card after a sign-in ended", () => {
     await press("1");
     await press("\r");
     expect(onChoose).toHaveBeenCalledExactlyOnceWith(choices[0]);
+  });
+
+  it("shows nothing of a key that is pasted behind words, whoever made it, and gives all of it to the message box", async () => {
+    const without = `${"aB3dE5gH7jK9".repeat(2)}9f2c5b4a`;
+    for (const key of [["sk", "ant", "api03", "made0up1".repeat(6)].join("-"), without]) {
+      const { typed, frame, press } = card();
+      await pause(READABLE_MS);
+      for (const one of "why is") await press(one);
+      await press(key);
+      expect(frame()).toContain("Enter: kept for your message");
+      expect(frame()).toContain("why ••••••");
+      expect(frame()).not.toContain(key.slice(8, 20));
+      await press("\r");
+      expect(typed.join("")).toBe(`why is${key}`);
+    }
   });
 
   it("chooses nothing by a message that begins with a number, and gives all of it to the message box", async () => {

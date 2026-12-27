@@ -159,7 +159,7 @@ async function compact(
   const floor = c.messages.length;
   controller.dispatchSlash!("/compact --keep 0");
   await vi.waitFor(
-    () => expect(c.messages.slice(floor).some((m) => /compact/u.test(m.text))).toBe(true),
+    () => expect(c.messages.slice(floor).some((m) => /compact|summed up/u.test(m.text))).toBe(true),
     { timeout: 20_000 },
   );
   await vi.waitFor(() => expect(c.status.at(-1)?.busy).not.toBe(true), { timeout: 20_000 });
@@ -319,7 +319,7 @@ describe("/compact on a configured fast tier", () => {
         expect(out).toMatch(
           /Fast model route-local-fast was not used: .*(?:managed policy|managed settings failed closed)/u,
         );
-        expect(out).toContain("folded");
+        expect(out).toContain("summed up now");
       },
       120_000,
     );
@@ -338,7 +338,7 @@ describe("/compact on a configured fast tier", () => {
         const out = await fold(session);
         expect(session.summaries, out).toEqual(["route-local-fast", "route-local-model"]);
         expect(out).toContain("Fast model route-local-fast was not used");
-        expect(out).toContain("folded");
+        expect(out).toContain("summed up now");
       },
       120_000,
     );

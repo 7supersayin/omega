@@ -64,11 +64,12 @@ import {
   type LatencyDecision,
   type VoiceStageSample,
 } from "./realtime-latency-governor.js";
-import type { OmegaSpeechProvider, OmegaSpeechSynthesizeInput } from "./speech.js";
+import type { OmegaSpeechProvider, OmegaSpeechSynthesizeInput, OmegaSpeechSynthesizeResult } from "./speech.js";
+import { speechFacts } from "./speech-openai-realtime.js";
 import type { RealtimeTurnSignal } from "./realtime-turn-signals.js";
 import type { OmegaRealtimeTransport } from "./realtime-transport.js";
 import { createId } from "./id.js";
-import type { JsonObject } from "./types.js";
+import type { JsonObject, ModelUsage } from "./types.js";
 
 // ---------------------------------------------------------------------------
 // Protocol constant
@@ -171,6 +172,12 @@ export interface DeepVoiceTurnResult {
    * pre-rolled response was discarded, nothing stale was delivered).
    */
   readonly committedResponse?: string;
+
+  /** What the voice said, when that is not `committedResponse` word for word ({@link OmegaSpeechSynthesizeResult.spokenText}). */
+  readonly spokenText?: string;
+
+  /** The tokens of speaking the response, and `costUsd` when Omega knows the price. */
+  readonly speechUsage?: ModelUsage;
 
   /**
    * TRUE when the speculative response was buffered and READY before the human's
@@ -581,6 +588,7 @@ export function createDeepVoicePipeline(options: DeepVoicePipelineOptions): Deep
         finalTranscript: final.text,
         preRolledResponse: active.preRolledResponse,
         committedResponse,
+        ...speechFacts(tts),
         readyBeforeTurnEnd,
         ...(effectiveLatencyMs !== undefined ? { effectiveLatencyMs } : {}),
         committedFrame,

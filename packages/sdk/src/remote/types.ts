@@ -1140,8 +1140,11 @@ export interface RemoteRunRequest extends RemoteRunPolicy {
   readonly interruptBefore?: readonly string[];
   /** LangGraph's name for `breakpoints.after`; supplying both is refused before any request. */
   readonly interruptAfter?: readonly string[];
+  /** The run's session. For a signed-in caller a name other than the thread's stands for a session of that caller. */
   readonly sessionId?: string;
+  /** The user the run is for. Of a signed-in caller the server takes a name that the sign-in returns or that the caller used before; another one is 403 `forbidden`, unless the project allows it (`actsForUsers`). */
   readonly userId?: string;
+  /** The workspace the run acts in; for a signed-in caller as for `userId`. */
   readonly workspaceId?: string;
   /**
    * `create` or `reject` (LangGraph `if_not_exists`); thread runs only, so it needs `options.threadId`. `reject` (the

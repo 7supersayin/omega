@@ -33,6 +33,20 @@ function guardAt(clock: { t: number }, onExit = vi.fn(), onArmed = vi.fn(), take
   };
 }
 
+describe("Shift+Up and Shift+Down", () => {
+  it("go to a message of the person before anybody else sees the key, and stay a key where nobody takes them", () => {
+    const went: string[] = [];
+    let isHere = true;
+    const guard = createTerminalInputGuard({ exitWindowMs: 1_500, onExit: vi.fn(), onArmed: vi.fn(), onOwnMessage: (direction) => { if (isHere) went.push(direction); return isHere; } });
+    for (const key of [`${ESC}[1;2A`, `${ESC}[1;2B`, `${ESC}[1;2:1A`, `${ESC}[1;2:2A`]) expect(guard.filter(key)).toBeUndefined();
+    expect(went).toEqual(["up", "down", "up", "up"]);
+    for (const key of [`${ESC}[A`, `${ESC}[1;5A`, `${ESC}[1;2C`]) guard.filter(key);
+    expect(went).toHaveLength(4);
+    isHere = false;
+    expect(guard.filter(`${ESC}[1;2A`)).toBeDefined();
+  });
+});
+
 describe("crashesInkKeyParser — the Ink 6.8 `input.startsWith` crash", () => {
   it.each([
     [`${ESC}[0m`],
@@ -71,6 +85,40 @@ describe("createTerminalInputGuard", () => {
     expect(guard.filter(`${ESC}[A`)).toBe(`${ESC}[A`);
     expect(guard.filter(`${ESC}[<0;10;5m`)).toBe(`${ESC}[<0;10;5m`); // SGR mouse release is input
     expect(guard.filter("hello")).toBe("hello");
+  });
+
+  it("gives an Esc to a voice that is heard, alone, and the next one to everything else", () => {
+    const clock = { t: 1_000 };
+    let isHeard = true;
+    const onEsc = vi.fn(() => {
+      const took = isHeard;
+      isHeard = false;
+      return took;
+    });
+    const guard = createTerminalInputGuard({
+      exitWindowMs: 1_500, onExit: vi.fn(), onEsc, now: () => clock.t, metaChordIsLive: () => false,
+    });
+    for (const [esc, held] of [[ESC, undefined], [`${ESC}[27u`, undefined], [`${ESC}[27;1:1u`, `${ESC}[27;1:2u`]] as const) {
+      isHeard = true;
+      expect(guard.filter(esc)).toBeUndefined();
+      if (held !== undefined) expect(guard.filter(held)).toBeUndefined();
+      clock.t += 1_000;
+      expect(guard.filter(esc)).toBe(esc);
+    }
+    isHeard = true;
+    expect(guard.filter(`${ESC}a`)).toBe("a"); // Esc and a letter in one read: the letter stays
+    expect(guard.filter(`${ESC}a`)).toEqual({ kind: "split-escape", char: "a" });
+    isHeard = true;
+    expect(guard.filter(ESC)).toBeUndefined();
+    clock.t += COMPOSER_ALT_ENTER_MS - 1;
+    expect(guard.filter("\r")).toBe(`${ESC}\r`); // Alt+Enter in two reads
+    isHeard = true;
+    expect(guard.filter(ESC)).toBeUndefined();
+    clock.t += COMPOSER_ALT_ENTER_MS;
+    expect(guard.filter("\r")).toBe("\r");
+    onEsc.mockClear();
+    for (const other of [`${ESC}[A`, `${ESC}[200~`, ESC, `${ESC}[201~`, `${ESC}b`]) guard.filter(other);
+    expect(onEsc).toHaveBeenCalledTimes(1); // for the word chord, whose letter is no live chord here
   });
 
   it("gives a bracketed paste whole behind its end marker, without EVERY escape sequence in it", () => {

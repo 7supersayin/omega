@@ -204,7 +204,7 @@ export class CohereChatProvider implements ModelProvider {
       },
       this.options.defaultHeaders
     );
-    const response = await call.fetch(`${this.baseUrl().replace(/\/+$/, "")}/v2/chat`, {
+    const response = await call.fetch(`${withoutTrailingSlashes(this.baseUrl())}/v2/chat`, {
       method: "POST",
       headers,
       body: JSON.stringify(body),
@@ -337,3 +337,4 @@ function textOf(message: Message): string {
 import { refuseProviderFileReference } from "./provider-file-reference.js";
 import { keepModelFetchOnHost } from "./model-no-send.js";
 import { parseModelJson, readModelJson } from "./sent-key-mask.js";
+import { withoutTrailingSlashes } from "./path-segment.js";

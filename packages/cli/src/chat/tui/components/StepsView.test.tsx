@@ -13,6 +13,8 @@ const UP = "\u001b[A";
 const DOWN = "\u001b[B";
 const ENTER = "\r";
 const ESC = "\u001b";
+const HOME = "\u001b[H";
+const END = "\u001b[F";
 const CTRL_O = "\u000f";
 
 function fill(memory: StepMemory, from: number, to: number): void {
@@ -49,6 +51,7 @@ function show(
   const onClose = vi.fn();
   const onCopy = vi.fn(() => "Copied.");
   const onTeam = vi.fn();
+  const onText = vi.fn();
   const view = render(
     <StepsView
       theme={defaultTuiTheme}
@@ -66,24 +69,27 @@ function show(
       onClose={onClose}
       onCopy={onCopy}
       onTeam={onTeam}
+      onText={onText}
     />,
   );
   const changed = (): void => {
     version += 1;
     for (const listener of listeners) listener();
   };
-  const lines = (): string[] => (view.lastFrame() ?? "").split("\n");
+  /** The rows without the frame round them. */
+  const lines = (): string[] =>
+    (view.lastFrame() ?? "").split("\n").map((line) => line.replace(/^ *│ (.*?) *│$/u, "$1"));
   const press = async (...keys: readonly string[]): Promise<void> => {
     for (const key of keys) {
       view.stdin.write(key);
       await pause(key === ESC ? 60 : 15);
     }
   };
-  return { lines, press, changed, onClose, onCopy, onTeam, frame: () => view.lastFrame() ?? "" };
+  return { lines, press, changed, onClose, onCopy, onTeam, onText, frame: () => view.lastFrame() ?? "" };
 }
 
 const chosen = (lines: readonly string[]): string =>
-  lines.find((line) => line.startsWith("›")) ?? "";
+  lines.find((line) => /^ *❯ /u.test(line))?.trimStart() ?? "";
 
 describe("a piece of work with one step", () => {
   const work = (memory: StepMemory, run: number, ...commands: string[]): void => {
@@ -128,6 +134,18 @@ describe("a piece of work with one step", () => {
     await press(ESC);
     expect(frame()).toContain("npm test");
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("a long word in front of a step keeps its space", () => {
+    const memory = createStepMemory();
+    const of = { run: 1, at: Date.now(), state: "failed", right: ["failed"], tail: [] } as const;
+    for (const [word, what] of [
+      ["looking at", "the output of a command"],
+      ["ran", "npm test"],
+    ] as const)
+      memory.put({ ...of, seq: memory.nextSeq(), n: memory.nextNumber(), word, what });
+    expect(show(memory).frame()).toContain("  Looking at the output of a command");
+    expect(show(memory).frame()).toMatch(/  Ran +npm test/u);
   });
 
   it("more steps, or one that still runs, open as the list", () => {
@@ -211,10 +229,10 @@ describe("an opened step", () => {
     const memory = createStepMemory();
     memory.put({ ...running(memory), state: "ok", output: printed(1, 300).join("\n") });
     const { press, frame } = show(memory, { working: true });
-    await press("/", "150", ENTER);
+    await press("150");
     await pause();
-    expect(frame()).toContain('"150": 1 found');
-    await press("/", "1", ENTER);
+    expect(frame()).toMatch(/Search: 150▏ +1 found/u);
+    await press("\u0015", "1");
     expect(frame()).not.toContain("found");
   });
 
@@ -270,21 +288,36 @@ describe("the list of steps", () => {
     expect(frame()).toContain("… 374 lines that look alike are left out");
   });
 
+  it("names the way back also where it says that not all of a long output was saved", async () => {
+    const memory = createStepMemory();
+    fill(memory, 1, 1);
+    const [row] = memory.page(0, 1, false);
+    memory.put({ ...row!, facts: { lines: 400_000, end: [] } });
+    const rows = Array.from({ length: 60 }, (_, line) => `line ${line + 1}`);
+    const long = () => ({ count: 60, lines: 60, page: (from: number, count: number) => rows.slice(from, from + count), find: () => undefined });
+    const { frame } = show({ ...memory, long }, { columns: 72 });
+    expect(frame()).toContain("60 of 400,000 lines are saved · Esc all steps");
+    expect(frame()).not.toContain("more lines");
+  });
+
   it("opens on the newest step with the end of its output, and Enter opens all of it", async () => {
     const memory = createStepMemory();
     fill(memory, 1, 200);
     const { lines, press, frame } = show(memory, { working: true });
-    expect(lines()[1]).toMatch(/^▌ All steps {3}200, still working +Esc back$/u);
+    expect(lines().find((line) => line.includes("All steps"))).toMatch(/^ +All steps +200, still working *$/u);
+    expect(frame().match(/Esc back/gu)).toHaveLength(1);
     expect(chosen(lines())).toMatch(
-      /^› +200 {2}01:34:20 {2}ran +npm test -- part200 +failed · 20 lines · 6\.1s$/u,
+      /^❯ +200 {2}Ran +npm test -- part200 +failed · 20 lines · 6\.1s *$/u,
     );
     expect(frame()).toContain("step 200 line 20");
-    expect(frame()).not.toContain("step 200 line 3\n");
+    expect(frame()).not.toMatch(/step 200 line 3\s/u);
     expect(frame()).toContain("Enter opens all 20 lines");
     await press(ENTER);
     expect(frame()).toContain("Step 200 · ran · failed · 20 lines · 6.1s");
     expect(frame()).toContain("npm test -- part200");
-    expect(frame()).toContain("step 200 line 1\n");
+    expect(frame()).toMatch(/step 200 line 1\s/u);
+    // When it was: here, and not beside each row of the list.
+    expect(frame()).toContain("01:34:20");
     await press(ENTER);
     expect(frame()).toContain("All steps");
   });
@@ -301,7 +334,7 @@ describe("the list of steps", () => {
     await pause();
     expect(lines().slice(4, 20)).toEqual(before);
     expect(frame()).toContain("7 new steps below ·");
-    await press("G");
+    await press(END);
     expect(chosen(lines())).toContain("part107");
     fill(memory, 108, 108);
     changed();
@@ -309,24 +342,44 @@ describe("the list of steps", () => {
     expect(chosen(lines())).toMatch(/108/u);
   });
 
-  it("f shows only failed steps, / searches rows and outputs, a number goes to that step", async () => {
+  it("typing searches rows and outputs at once, a number goes to that step, and failed shows those", async () => {
     const memory = createStepMemory();
     fill(memory, 1, 200);
     const { lines, press, frame } = show(memory);
-    await press("f");
+    expect(frame()).toContain("4 failed, type failed to see only those");
+    expect(frame()).toContain("Type to search ·");
+    await press(..."failed");
     expect(lines().filter((line) => /npm test|src\/file/u.test(line))).toHaveLength(4);
-    expect(frame()).toContain("4 failed · Esc shows all again");
-    await press("f", "/", ..."step 57 line 9", ENTER);
+    expect(frame()).toMatch(/Search: failed▏ +4 found/u);
+    await press(ESC, ..."step 57 line 9");
     await pause();
-    expect(frame()).toContain('"step 57 line 9": 1 found · Esc ends the search');
-    expect(chosen(lines())).toContain("src/file57.ts");
+    expect(frame()).toMatch(/Search: step 57 line 9▏ +1 found/u);
+    expect(chosen(lines())).toContain("src/file57.ts · step 57 line 9"); // why it was found
     await press(ESC);
     expect(chosen(lines())).toContain("src/file57.ts");
     expect(lines().filter((line) => /npm test|src\/file/u.test(line)).length).toBeGreaterThan(5);
-    await press("/", ..."42", ENTER);
-    expect(chosen(lines())).toMatch(/^› +42 /u);
-    await press("/", ..."999", ENTER);
+    await press(ESC, ..."42");
+    expect(chosen(lines())).toMatch(/^❯ +42 /u);
+    await press(ESC, ..."999");
+    await pause();
     expect(frame()).toContain("There is no step 999 yet.");
+  });
+
+  it("Enter behind the typed words opens what they find, and a word that is nowhere says what to do", async () => {
+    const memory = createStepMemory();
+    fill(memory, 1, 200);
+    const { press, frame, onClose } = show(memory);
+    await press("step 57 line 9\r");
+    await pause();
+    expect(frame()).toContain("Step 57 · ");
+    expect(frame()).toContain("step 57 line 9");
+    await press(ESC, ESC, ..."model");
+    await pause();
+    expect(frame()).toContain('Nothing found for "model". Try other words, or press Esc to see all again.');
+    expect(frame()).not.toContain("Enter opens");
+    await press(ESC);
+    expect(frame()).toContain("part200");
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("says which steps are counted and no longer kept", async () => {
@@ -335,7 +388,8 @@ describe("the list of steps", () => {
     const { lines, press, frame } = show(memory);
     expect(memory.size(false)).toBe(2_000 + 160);
     expect(frame()).toContain(
-      "Steps 1 to 8,000 are counted, not kept. Omega keeps the newest 2,000 and 500 that failed.",
+      // A wider window says how many are kept, too.
+      "Steps 1 to 8,000 are counted, not kept.",
     );
     const quick = async (...keys: string[]): Promise<number> => {
       const at = performance.now();
@@ -346,16 +400,16 @@ describe("the list of steps", () => {
       }
       return performance.now() - at;
     };
-    expect(await quick("g")).toBeLessThan(200);
+    expect(await quick(HOME)).toBeLessThan(200);
     expect(chosen(lines())).toContain("50 ");
-    expect(await quick("G")).toBeLessThan(200);
-    expect(await quick("f")).toBeLessThan(200);
-    await press("f", "/", ..."7,999", ENTER);
+    expect(await quick(END)).toBeLessThan(200);
+    expect(await quick("failed")).toBeLessThan(200);
+    await press(ESC, "7,999");
     expect(frame()).toContain("Step 7,999 is counted, not kept.");
   }, 30_000);
 
-  it("closes on Ctrl+O, q and Esc, copies the whole output, and Tab goes to the team board", async () => {
-    for (const key of [CTRL_O, "q", ESC]) {
+  it("closes on Ctrl+O and Esc, copies the whole output of the opened step, and Tab goes to the team board", async () => {
+    for (const key of [CTRL_O, ESC]) {
       const memory = createStepMemory();
       fill(memory, 1, 3);
       const { press, onClose } = show(memory);
@@ -367,11 +421,22 @@ describe("the list of steps", () => {
     fill(memory, 1, 3);
     const { press, onCopy, onTeam, frame } = show(memory);
     expect(frame()).toContain("Tab team");
-    await press("c");
+    await press(ENTER, "c");
     expect(onCopy).toHaveBeenCalledWith(memory.output(memory.page(2, 1, false)[0]!));
     expect(frame()).toContain("Copied.");
-    await press("\t");
+    await press(ESC, "\t");
     expect(onTeam).toHaveBeenCalledTimes(1);
+  });
+
+  it("words search the list, and at an opened step they begin a message", async () => {
+    const memory = createStepMemory();
+    fill(memory, 1, 9);
+    const { press, onText, frame } = show(memory);
+    await press("part7");
+    await vi.waitFor(() => expect(frame()).toMatch(/Search: part7▏ +1 found/u));
+    expect(onText).not.toHaveBeenCalled();
+    await press(ENTER, ..."thanks");
+    expect(onText.mock.calls.map(([text]) => text).join("")).toBe("thanks");
   });
 
   it("a click opens the step it hits, a second click closes it, the wheel scrolls", async () => {
@@ -394,7 +459,7 @@ describe("the list of steps", () => {
   it("an empty list, a chat of one remark, a dropped output have words", async () => {
     const empty = show(createStepMemory());
     expect(empty.frame()).toContain("No step yet.");
-    await empty.press(ENTER, DOWN, "g", "f");
+    await empty.press(ENTER, DOWN, HOME, "failed");
     expect(empty.frame()).toContain("No step failed.");
     cleanup();
     const small = createStepMemory(() => undefined, {
@@ -404,7 +469,7 @@ describe("the list of steps", () => {
     });
     fill(small, 1, 5);
     const view = show(small);
-    await view.press("g");
+    await view.press(HOME);
     expect(view.frame()).toContain("Output not kept.");
   });
 

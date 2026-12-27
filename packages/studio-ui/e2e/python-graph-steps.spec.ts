@@ -463,6 +463,94 @@ describe.skipIf(VENV === "").each(e2eEngines())(
       expect(JSON.stringify(await dev.api(`/studio/v1/runs/${waiting}`))).toContain('"price":850');
     }, 120_000);
 
+    it("keeps a hidden key with its own entry when a list of a nested graph is changed", async () => {
+      await open("nested_keys");
+      await startRun(page, CLAIM);
+      await waitForRunStatus(page, "waiting");
+      const waiting = /run=([^&]+)/u.exec(page.url())![1]!;
+      await page.getByTestId("map-history-tab").click();
+      const inside = page.getByTestId("thread-history-subgraphs").first();
+      if (!(await inside.isVisible())) await page.locator(".history-point summary").first().click();
+      await inside.click();
+      const sheet = page.getByTestId("nested-state-sheet");
+      await expect.poll(() => sheet.innerText(), { timeout: 15_000 }).toContain("[redacted]");
+      const change = async (values: object) => {
+        const save = sheet.getByTestId("subgraph-save");
+        if ((await save.count()) === 0) await sheet.getByTestId("subgraph-edit-state").click();
+        const box = sheet.locator("textarea, .cm-content").first();
+        await box.click();
+        await page.keyboard.press("ControlOrMeta+A");
+        await page.keyboard.insertText(JSON.stringify(values));
+        await save.click();
+      };
+      const doors = (...names: string[]) => ({
+        doors: names.map((name) => ({ name, key: "[redacted]" })),
+      });
+      const saved = async (reads: RegExp) => {
+        await sheet.getByTestId("subgraph-save").waitFor({ state: "detached", timeout: 15_000 });
+        await expect.poll(() => sheet.innerText(), { timeout: 15_000 }).toMatch(reads);
+      };
+      // Something else is changed, and the doors stay as they are.
+      await change({ said: "looked at" });
+      await saved(/looked at/u);
+      // One of the two is gone, or renamed: no key is guessed. Turned round, each keeps its own.
+      for (const names of [["side"], ["back", "side"]]) {
+        await change(doors(...names));
+        await expect
+          .poll(() => sheet.innerText(), { timeout: 15_000 })
+          .toContain(
+            "doors.0.key holds [redacted], and it is not clear which value it stands for.",
+          );
+        await sheet.getByRole("button", { name: "Cancel", exact: true }).click();
+      }
+      await change(doors("side", "main"));
+      await saved(/side[^]*main/u);
+      await sheet.getByTestId("nested-state-close").click();
+      // The question reads the same with the new values, so the one answer holds for it.
+      const { interrupts } = await dev.api<{ interrupts: { id: string }[] }>(
+        `/studio/v1/interrupts?runId=${waiting}`,
+      );
+      await dev.api(`/studio/v1/interrupts/${encodeURIComponent(interrupts[0]!.id)}/resolve`, {
+        decision: "answer",
+        answer: "yes",
+      });
+      await waitForRunStatus(page, "succeeded");
+      const view = JSON.stringify(await dev.api(`/studio/v1/runs/${waiting}`));
+      expect(view).toContain("side opened");
+      expect(view).not.toMatch(/(?:main|side)-\w+-for-tests/u);
+    }, 120_000);
+
+    it("keeps a hidden key with its own entry when the state is forked with a changed list", async () => {
+      await open("keys");
+      await startRun(page, CLAIM);
+      await waitForRunStatus(page, "succeeded");
+      const parent = /run=([^&]+)/u.exec(page.url())![1]!;
+      const address = page.url().replace(/&.*$/u, "");
+      const fork = async (...names: string[]) => {
+        // The panel by its address, at the point after the doors were handed out.
+        await page.goto(`${address}&step=3&node=hand_out&tab=fork`);
+        await page.getByTestId("fork-state-channel").fill("doors");
+        await page
+          .getByTestId("fork-state-update")
+          .fill(JSON.stringify(names.map((name) => ({ name, key: "[redacted]" }))));
+        await page.getByTestId("fork-confirm").click();
+      };
+      await fork("side");
+      await expect
+        .poll(() => page.getByTestId("fork-state-problem").innerText(), { timeout: 15_000 })
+        .toContain("doors.0.key holds [redacted], and it is not clear which value it stands for.");
+      await page.getByTestId("fork-cancel").click();
+      await fork("side", "main");
+      await expect
+        .poll(() => /run=([^&]+)/u.exec(page.url())?.[1], { timeout: 15_000 })
+        .not.toBe(parent);
+      await waitForRunStatus(page, "succeeded");
+      const forked = /run=([^&]+)/u.exec(page.url())![1]!;
+      const view = JSON.stringify(await dev.api(`/studio/v1/runs/${forked}`));
+      expect(view).toContain("side opened");
+      expect(view).not.toMatch(/(?:main|side)-\w+-for-tests/u);
+    }, 90_000);
+
     it("tells a step named agent from the graph as a whole", async () => {
       await open("named_agent");
       await startRun(page, { messages: [{ type: "human", content: "Where is my refund?" }] });

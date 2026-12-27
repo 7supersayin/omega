@@ -6,9 +6,9 @@
 import type { MemoryRecord, MemoryStore } from "@omega/core";
 import { checkMemoryDurability, maskedMemoryWrite, verifiablyDeleteMemory } from "@omega/core";
 import { extractActionEpisodeFromRecord } from "@omega/memory";
-import { backupCopiesLeft } from "../memory-backup-copies.js";
+import { backupCopiesLeft } from "../memory-backup-copies.js"; import { isDreamSummary, summariesMadeOf } from "../dream-summaries.js";
 import { formatLivingMemoryStatusLine, LIVING_MEMORY_EPISODE_TAG, type LivingMemoryTelemetry } from "./living-memory-bridge.js";
-import { ownField } from "../own-fields.js"; import { eraseFacts, forgetForTeams, takeOutOfMessages, type ErasedRecords } from "./erase-records.js"; import type { SocietyBrain } from "../society/brain.js"; import type { NamesTurn } from "./deleted-chat-turns.js"; import { namedFacts, stayLines } from "./named-facts.js"; import { giveTurnsAgain, keepTurnsOut, pastTurnsBackWords, pastTurnsWords, turnsStillGiven } from "./forgotten-turns.js"; import { hasFact, onlyRecalled, recalledFactsIn, sameWords } from "./recalled-facts.js"; import { chatUserMayUse, countNamedUserRecords, unfilteredChatMemory } from "./chat-user-memory.js"; import { everyPlaybookMadeOf, hasItsTasks, isNamelessPlaybook, playbooksMadeOf } from "../playbooks-of-users.js"; import { memoryFileProblem } from "../memory-file-problem.js";
+import { ownField } from "../own-fields.js"; import { eraseFacts, forgetForTeams, summariesGone, takeOutOfMessages, type ErasedRecords } from "./erase-records.js"; import type { SocietyBrain } from "../society/brain.js"; import type { NamesTurn } from "./deleted-chat-turns.js"; import { FORGET_MAX_MATCHES, hasAskedWords, longestFirst, namedFacts, namesFact, stayLines, type NamedFacts } from "./named-facts.js"; import { giveTurnsAgain, keepTurnsOut, pastTurnsBackWords, pastTurnsWords, turnsStillGiven } from "./forgotten-turns.js"; import { hasFact, onlyRecalled, recalledFactsIn, sameWords } from "./recalled-facts.js"; import { chatUserMayUse, countNamedUserRecords, unfilteredChatMemory } from "./chat-user-memory.js"; import { everyPlaybookMadeOf, hasItsTasks, isNamelessPlaybook, playbooksMadeOf } from "../playbooks-of-users.js"; import { memoryFileProblem } from "../memory-file-problem.js";
 
 export const MEMORY_USER_FACT_TAG = "user-fact";
 export { FORGET_MAX_MATCHES } from "./named-facts.js";
@@ -161,21 +161,27 @@ export interface ForgetFailure {
 }
 
 export interface ForgetTargetPlan {
+  /** No fact has all the words: `direct` are the closest ones, and they go only when the person says so. */
+  readonly isClose?: true;
   readonly direct: readonly MemoryRecord[];
   readonly derived: readonly MemoryRecord[];
   readonly all: readonly MemoryRecord[];
 }
 
 export interface ForgetReport {
-  readonly erased: readonly { readonly content: string; readonly proofSha256: string; readonly verified: boolean }[];
+  readonly erased: readonly { readonly content: string; readonly proofSha256: string; readonly verified: boolean; /** It is gone, and another saved fact, which stays, has its words: `verified` cannot be said of them. */ readonly isInOthers?: true }[];
   /** Facts the operator asked to forget that are STILL in the store. Never silently dropped. */
   readonly failed: readonly ForgetFailure[];
-  /** Full erased records captured immediately before deletion so `/forget undo` can restore them. */
+  /** Full erased records captured immediately before deletion so `/forget undo` can restore them; without the summaries of dreams (dream-summaries.ts). */
   readonly snapshots?: readonly MemoryRecord[];
   /** One line per copy from before an upgrade that still holds a forgotten fact. */
   readonly fileLines?: readonly string[];
   /** What is still stored with the words of a forgotten fact, or was not looked into: one line for each. Such a fact is not `verified`. */
   readonly leftLines?: readonly string[];
+  /** How many summaries that dreams had made went with the facts (present when > 0). */
+  readonly summariesErased?: number;
+  /** Nothing was erased, because no fact has all the words. So many come close. */
+  readonly closest?: number;
 }
 
 export interface ForgetRestoreReport {
@@ -185,7 +191,7 @@ export interface ForgetRestoreReport {
 
 /**
  * Preview the exact records `/forget <query>` will erase without deleting anything.
- * Direct targets are the facts with every asked word (named-facts.ts); derived records are included only when
+ * Direct targets are the facts with every asked word, or else the closest ones (named-facts.ts); derived records are included only when
  * at least one direct user-fact matched, the derived record references an erased fact id or carries
  * the fact's content (see {@link derivedRecordCarriesFact}), AND it matches the query under the same
  * recall matcher so `/forget` never deletes records `/recall` would not surface. A playbook that names no user and is made of one of
@@ -196,7 +202,15 @@ export async function planForgetTargets(
   query: string,
   ctx: MemoryProjectScope
 ): Promise<ForgetTargetPlan> {
-  const found = await findForgetRecords(store, query, ctx), { direct } = found;
+  const { taken, closest } = await namedFactsIn(store, query, ctx);
+  const planned = await planFor(store, query, ctx, taken);
+  // What an earlier erase had left of a fact that is gone comes before facts that are only close.
+  return planned.all.length > 0 || closest.length === 0 ? planned : { ...(await planFor(store, query, ctx, closest.slice(0, FORGET_MAX_MATCHES))), isClose: true };
+}
+
+/** What goes with `facts`. */
+async function planFor(store: MemoryStore, query: string, ctx: MemoryProjectScope, facts: readonly MemoryRecord[]): Promise<ForgetTargetPlan> {
+  const found = await findForgetRecords(store, query, ctx, { ids: new Set(facts.map(({ id }) => id)) }), { direct } = found;
   const turns = turnsStillGiven(store, turnsOfFacts([...direct.map(({ content }) => content), ...found.erasedBefore], query, await heldBeside(store, direct)));
   if (found.all.length + turns === 0) return { direct, derived: [], all: [] };
   const readable = await idsIn(store);
@@ -210,7 +224,7 @@ export async function planForgetTargets(
 const PAST_TURNS = "past-turns";
 
 /** Those turns among the records of a preview and of an undo: what one `/forget` did is taken back together. */
-function turnsRecord(content: string, ids: readonly string[]): MemoryRecord {
+export function turnsRecord(content: string, ids: readonly string[]): MemoryRecord {
   const now = new Date().toISOString();
   return { id: PAST_TURNS, scope: "workspace", content, tags: [], importance: 0, metadata: { turns: [...ids] }, createdAt: now, updatedAt: now };
 }
@@ -227,16 +241,17 @@ async function heldBeside(store: MemoryStore, facts: readonly MemoryRecord[]): P
 export function turnsOfFacts(facts: readonly string[], query: string | undefined, held: readonly MemoryRecord[], tools: readonly string[] = ["remember"]): NamesTurn {
   return ({ goal, lessons, toolsUsed }) =>
     [goal, ...lessons].some((text) => facts.some((fact) => hasFact(text, fact) || (carriesFact(text, fact) && sharesTwoTerms(text, fact)))) ||
-    (query !== undefined && toolsUsed.some((tool) => tools.includes(tool)) && matchesQuery(goal, query) && !held.some(({ content }) => carriesFact(goal, content)));
+    (query !== undefined && toolsUsed.some((tool) => tools.includes(tool)) && hasAskedWords(goal, query) && !held.some(({ content }) => carriesFact(goal, content)));
 }
 
 /** A note of an earlier task (living-memory-bridge.ts), without the words that Omega puts around the request. */
 const TASK_NOTE = /^Task \[[^\]]*\]: (.*?)(?: \| files=.*?)?(?: \| tools=([^|\s]*))?(?: \| lesson: (.*))?$/su;
 
-/** The turn that a record tells of: a note of a task, or what the line chat keeps of what was done in it. */
+/** The turn that a record tells of: a note of a task, what the line chat keeps of what was done in it, or its request, which every chat of the project is given. */
 function turnToldBy(record: MemoryRecord): Parameters<NamesTurn>[0] | undefined {
   const episode = extractActionEpisodeFromRecord(record);
   if (episode !== undefined) return { goal: episode.goal, lessons: [episode.resolution ?? "", ...episode.errors.map(({ message }) => message)], toolsUsed: episode.actions.map(({ tool }) => tool) };
+  if (record.metadata !== undefined && ownField(record.metadata, "checkpointSource") !== undefined) return { goal: record.content, lessons: [], toolsUsed: [] }; // turn-checkpoint.ts
   if (!record.tags.includes(LIVING_MEMORY_EPISODE_TAG)) return undefined;
   const [, goal = record.content, tools = "", lesson] = TASK_NOTE.exec(record.content) ?? [];
   return { goal, lessons: lesson === undefined ? [] : [lesson], toolsUsed: tools.split(",") };
@@ -261,8 +276,6 @@ function sharesTwoTerms(text: string, fact: string): boolean {
   const terms = new Set(contentTerms(text.toLowerCase()));
   return new Set(contentTerms(fact.toLowerCase()).filter((term) => terms.has(term))).size >= 2;
 }
-
-const matchesQuery = (text: string, query: string): boolean => recordMatchesRecallQuery({ content: text, tags: [] } as unknown as MemoryRecord, query);
 
 /** What a person reads of such a playbook, before and after: it can also hold the words of another user. */
 export const FORGET_PLAYBOOK_WORDS = "a playbook that Omega made of a forgotten task (its words are not shown: they can be another person's)";
@@ -308,22 +321,41 @@ interface ForgetRecords extends ForgetTargetPlan {
   readonly erasedBefore: readonly string[];
 }
 
+/** Which facts a `/forget` takes: without a word about it those that the words name. */
+interface WhichFacts {
+  /** Only the fact with exactly these words, and no other one that has them too. */
+  readonly isWhole?: boolean | undefined;
+  /** Only these: what the person was shown, or marked. */
+  readonly ids?: ReadonlySet<string> | undefined;
+  /** What the person saw in the list and left there: they mean to keep it, and need no word on it. */
+  readonly kept?: ReadonlySet<string> | undefined;
+}
+
+/** The facts with these ids, in the order of the ids: the closest first. */
+function inOrderOf(ids: ReadonlySet<string>, facts: readonly MemoryRecord[]): readonly MemoryRecord[] {
+  const byId = new Map(facts.map((fact) => [fact.id, fact] as const));
+  return [...ids].flatMap((id) => byId.get(id) ?? []);
+}
+
 /** The records that the query finds among those the chat may read, and every copy of the facts among them. */
 async function findForgetRecords(
   store: MemoryStore,
   query: string,
   ctx: MemoryProjectScope,
-  /** Only the fact with exactly these words, and no other one that has them too. */
-  isWhole = false
+  { isWhole = false, ids }: WhichFacts = {}
 ): Promise<ForgetRecords> {
   const needle = query.trim();
   if (needle.length === 0) return { direct: [], derived: [], said: [], messages: [], erasedBefore: [], all: [] };
   // The list of `/memory` names it, so it is looked up in what that list is made of: a search gives only the best few.
   const direct = isWhole
     ? (await listProjectMemoryRecords(store, ctx)).filter((record) => isUserFactRecord(record) && record.content.trim() === needle)
-    : await findForgetTargets(store, needle, ctx);
+    : ids !== undefined
+      ? inOrderOf(ids, await savedFacts(store, ctx))
+      : await findForgetTargets(store, needle, ctx);
   const directIds = new Set(direct.map((record) => record.id));
-  const { said: alike, messages, erasedBefore } = copiesToForget(await unfilteredChatMemory(store).list(), direct, needle, await idsIn(store), ctx), copyIds = new Set([...alike, ...messages].map(({ id }) => id));
+  // A lesson says the fact in its own words, so half of an English query is enough for it; the small words of other languages are not known.
+  const derivedMatches = /^[\x00-\x7f]*$/u.test(needle) ? recordMatchesRecallQuery : (record: MemoryRecord, words: string): boolean => hasAskedWords(record.content, words);
+  const { said: alike, messages, erasedBefore } = copiesToForget(await unfilteredChatMemory(store).list(), direct, (fact) => namesFact(fact, needle), await idsIn(store), ctx), copyIds = new Set([...alike, ...messages].map(({ id }) => id));
   // A task, a playbook or a lesson is no message: the person reads each of them.
   const said = alike.filter(({ scope }) => scope === "session");
   const derived = [...alike.filter((record) => !said.includes(record)), ...
@@ -332,12 +364,15 @@ async function findForgetRecords(
       : (await listProjectMemoryRecords(store, ctx)).filter((record) => {
           if (directIds.has(record.id) || copyIds.has(record.id) || isUserFactRecord(record)) return false;
           if (recordReferencesAnyId(record, directIds)) return true;
-          if (!recordMatchesRecallQuery(record, needle)) return false;
+          if (!derivedMatches(record, needle)) return false;
           return direct.some((erasedFact) => derivedRecordCarriesFact(record, erasedFact));
         }))];
   // `direct` can be empty here: a note of an earlier erase is left.
   const known = new Set([...direct, ...derived, ...alike, ...messages].map(({ id }) => id)), whole = await unfilteredChatMemory(store).list(), mayRead = await idsIn(store);
   derived.push(...notesOfFacts(whole.filter((record) => mayRead.has(record.id)), direct, needle, ctx).filter(({ id }) => !known.has(id)));
+  // What dreams made of all that goes with it. The memory package takes them along; here the person sees each of them before.
+  const going = new Set([...direct, ...derived, ...alike].map(({ id }) => id));
+  derived.push(...summariesMadeOf(await listProjectMemoryRecords(store, ctx), going).filter(({ id }) => !known.has(id)));
   return { direct, derived, said, messages, erasedBefore, all: [...direct, ...derived, ...said, ...messages] };
 }
 
@@ -348,21 +383,21 @@ function ofProject(record: MemoryRecord, ctx: Pick<MemoryProjectScope, "projectI
 }
 
 /**
- * What else a `/forget` of `query` takes from the records of the project, in whichever chat they were written. `said` are records that
+ * What else an erase of `facts` takes from the records of the project, in whichever chat they were written. `said` are records that
  * have the words of one of `facts` themselves; another user's stay, what somebody wrote is theirs. `messages` have it only because
- * Omega had put it before them, another user's too. So have those with a fact that the query names and no memory holds any more: it
- * was erased when an erase did not reach the messages yet.
+ * Omega had put it before them, another user's too. So have those with a fact that `names` says is meant and no memory holds any more:
+ * it was erased when an erase did not reach the messages yet.
  */
 export function copiesToForget(
   stored: readonly MemoryRecord[],
   facts: readonly MemoryRecord[],
-  query: string,
+  names: (fact: string) => boolean,
   readable: ReadonlySet<string>,
   ctx: Pick<MemoryProjectScope, "projectId">
 ): Pick<ForgetRecords, "said" | "messages" | "erasedBefore"> {
   const own = new Set(facts.map(({ id }) => id)), held = stored.filter(isUserFactRecord), said: MemoryRecord[] = [], messages: MemoryRecord[] = [], erasedBefore = new Set<string>();
   const factsErasedBefore = (record: MemoryRecord): readonly string[] => recalledFactsIn(record.content).filter((fact) =>
-    recordMatchesRecallQuery({ ...record, content: fact, tags: [] }, query) && !held.some(({ content }) => sameWords(content, fact)));
+    names(fact) && !held.some(({ content }) => sameWords(content, fact)));
   for (const record of stored) {
     if (own.has(record.id) || isUserFactRecord(record) || !ofProject(record, ctx)) continue;
     const found = facts.filter((fact) => hasFact(record.content, fact.content)), isMine = readable.has(record.id);
@@ -378,13 +413,14 @@ export function copiesToForget(
 
 /**
  * Which of the erased `facts` are still in the memory file with their words, looked up in every chat of the project, and a line for
- * each reason; `notYet` are messages that the erase had no time for. A chat with `--user` may not say what other users have, so there a fact of the whole project is never confirmed.
+ * each reason; `notYet` are messages that the erase had no time for, `named` are records that the answer names itself. A chat with `--user` may not say what other users have, so there a fact of the whole project is never confirmed.
  */
 export async function factsLeft(
   store: MemoryStore,
   facts: readonly MemoryRecord[],
   ctx: Pick<MemoryProjectScope, "projectId" | "userId">,
   notYet: readonly MemoryRecord[] = [],
+  named: ReadonlySet<string> = new Set(),
   /** Only these facts were to go: another fact stays with its words, and the person sees it in the list. */
   isWhole = false
 ): Promise<{ readonly ids: ReadonlySet<string>; readonly lines: readonly string[] }> {
@@ -400,7 +436,7 @@ export async function factsLeft(
     const held = ofProject(record, ctx) && !(isWhole && isUserFactRecord(record)) ? facts.filter((fact) => fact.id !== record.id && hasFact(record.content, fact.content)) : [];
     const isMine = readable.has(record.id);
     if (held.length === 0 || (!isMine && user !== undefined)) continue;
-    if (isMine && !told.has(record.id)) mine += 1;
+    if (isMine && !told.has(record.id) && !named.has(record.id)) mine += 1;
     for (const fact of held) ids.add(fact.id);
   }
   if (mine > 0) lines.push(`${mine} more ${mine === 1 ? "memory has" : "memories have"} the same words and ${mine === 1 ? "is" : "are"} still stored. Run the same /forget again, or look with /memory.`);
@@ -470,35 +506,40 @@ export async function forgetUserFactsReport(
   store: MemoryStore,
   query: string,
   ctx: MemoryProjectScope,
-  options: { /** `query` is one whole fact: no other fact goes. */ readonly isWhole?: boolean; /** Gets a line when it takes a while. */ readonly tell?: (line: string) => void; readonly timeMs?: number; /** What Omega keeps for its teams. */ readonly brain?: SocietyBrain | undefined } = {}
+  options: WhichFacts & { /** Gets a line when it takes a while. */ readonly tell?: (line: string) => void; readonly timeMs?: number; /** What Omega keeps for its teams. */ readonly brain?: SocietyBrain | undefined } = {}
 ): Promise<ForgetReport> {
   const needle = query.trim();
   if (needle.length === 0) return { erased: [], failed: [], snapshots: [] };
-  const { direct, derived, said, messages, erasedBefore } = await findForgetRecords(store, needle, ctx, options.isWhole), targets = [...direct, ...derived, ...said];
+  const { direct, derived, said, messages, erasedBefore } = await findForgetRecords(store, needle, ctx, options), targets = [...direct, ...derived, ...said];
   const isTurn = turnsOfFacts([...direct.map(({ content }) => content), ...erasedBefore], needle, await heldBeside(store, direct));
   /** What stays: not what could not be erased, and not a fact with the text of one that is gone, which `factsLeft` tells of. */
   const staying = async (gone: readonly MemoryRecord[], failed: readonly MemoryRecord[]): Promise<readonly string[]> =>
-    options.isWhole === true ? [] : stayLines(namedFacts((await savedFacts(store, ctx)).filter(({ id, content }) => !failed.some((one) => one.id === id) && !gone.some((one) => hasFact(content, one.content))), needle));
+    options.isWhole === true ? [] : stayLines(namedFacts((await savedFacts(store, ctx)).filter(({ id, content }) => options.kept?.has(id) !== true && !failed.some((one) => one.id === id) && !gone.some((one) => hasFact(content, one.content))), needle));
   if (targets.length + messages.length + turnsStillGiven(store, isTurn) === 0) {
-    const leftLines = await staying([], []);
-    return { erased: [], failed: [], snapshots: [], ...(leftLines.length > 0 ? { leftLines } : {}) };
+    const leftLines = await staying([], []), closest = options.isWhole === true || options.ids !== undefined ? 0 : (await namedFactsIn(store, needle, ctx)).closest.length;
+    return { erased: [], failed: [], snapshots: [], ...(leftLines.length > 0 ? { leftLines } : {}), ...(closest > 0 ? { closest } : {}) };
   }
   const whole = unfilteredChatMemory(store), stored = await whole.list(), readable = await idsIn(store), reason = `user /forget: ${needle}`, until = Date.now() + (options.timeMs ?? FORGET_TIME_MS);
+  if (direct.length >= MANY_MESSAGES) options.tell?.(`Forgetting ${direct.length} facts. That can take ${Math.ceil(direct.length / 10)} seconds.`);
   // The facts first: whatever stops this, they are gone.
-  const done = await eraseFacts(whole, [...direct, ...derived], said, reason, stored, until);
+  const done = await eraseFacts(whole, [...longestFirst(direct), ...derived], said, reason, stored, until);
   if (messages.length >= MANY_MESSAGES) options.tell?.(`Taking it out of what memory kept of ${messagesOf(messages.length)}, too. That can take ${Math.min(Math.ceil(messages.length / 20), Math.ceil(FORGET_TIME_MS / 1000))} seconds.`);
   const { cleaned, ...rest } = await takeOutOfMessages(whole, messages, reason, until);
   const mayTell = (record: MemoryRecord): boolean => mayTellOf(record, readable, ctx), taken = cleaned.filter(mayTell), notTaken = rest.failed.filter(({ record }) => mayTell(record));
   const isSaid = new Set(said.map(({ id }) => id)), shown = (record: MemoryRecord): string => targets.includes(record) || readable.has(record.id) ? record.content : FORGET_PLAYBOOK_WORDS;
-  const records = done.gone.map(({ record }) => record), backups = backupCopiesLeft([...records, ...taken]);
-  const left = await factsLeft(store, direct.filter((fact) => records.includes(fact)), ctx, [...done.notYet, ...rest.notYet.filter(mayTell)], options.isWhole);
+  const records = done.gone.map(({ record }) => record), summariesErased = summariesGone(done.gone), backups = backupCopiesLeft([...records, ...taken]);
+  const left = await factsLeft(store, direct.filter((fact) => records.includes(fact)), ctx, [...done.notYet, ...rest.notYet.filter(mayTell)], undefined, options.isWhole);
   const forTeams = await forgetForTeams(options.brain, [...direct.filter((fact) => records.includes(fact)).map(({ content }) => content), ...erasedBefore]), leftLines = [...left.lines, ...(forTeams === undefined ? [] : [forTeams]), ...(await staying(direct.filter((fact) => records.includes(fact)), done.failed.map(({ record }) => record)))];
-  const turns = keepTurnsOut(store, isTurn), stillGiven = turnsStillGiven(store, isTurn);
+  const turns = keepTurnsOut(store, isTurn), stillGiven = turnsStillGiven(store, isTurn), facts = direct.filter((fact) => records.includes(fact)), stay = facts.length === 0 ? [] : await savedFacts(store, ctx);
+  /** Its words stand in a fact that stays. The record itself is looked up: it is gone. */
+  const isInOthers = ({ record, verified }: ErasedRecords["gone"][number]): boolean => !verified && facts.includes(record) && !stay.some(({ id }) => id === record.id) && stay.some(({ content }) => hasFact(content, record.content));
   const isGone = (one: ErasedRecords["gone"][number]): boolean => one.verified && !backups.kept.has(one.record.id) && !left.ids.has(one.record.id) && !(forTeams !== undefined && direct.includes(one.record)) && !(stillGiven > 0 && direct.includes(one.record));
   const saidGone = done.gone.filter(({ record }) => isSaid.has(record.id));
+  // As the preview has them: what the person asked for, then what was made of it.
+  const inOrder = done.gone.filter(({ record }) => !isSaid.has(record.id)).sort((a, b) => targets.indexOf(a.record) - targets.indexOf(b.record));
   return {
     erased: [
-      ...done.gone.filter(({ record }) => !isSaid.has(record.id)).map((one) => ({ content: shown(one.record), proofSha256: one.proofSha256, verified: isGone(one) })),
+      ...inOrder.map((one) => ({ content: shown(one.record), proofSha256: one.proofSha256, verified: isGone(one), ...(isInOthers(one) ? { isInOthers: true as const } : {}) })),
       ...(saidGone.length === 0 ? [] : [{ content: saidWords(saidGone.length), proofSha256: "", verified: saidGone.every(isGone) }]),
       ...(taken.length === 0 ? [] : [{ content: messagesWords(taken.length), proofSha256: "", verified: rest.verified && taken.every(({ id }) => !backups.kept.has(id)) }]),
       ...(turns.ids.length === 0 ? [] : [{ content: pastTurnsWords(turns.ids.length), proofSha256: "", verified: stillGiven === 0 }])
@@ -508,8 +549,8 @@ export async function forgetUserFactsReport(
       ...notTaken.slice(0, 1).map(({ record, reason: why }) => ({ content: messagesWords(notTaken.length), id: record.id, reason: why })),
       ...(stillGiven === 0 ? [] : [{ content: pastTurnsWords(stillGiven), id: PAST_TURNS, reason: turns.failed ?? "the file of past turns could not be changed" }])
     ],
-    // What an undo brings back. The messages have their own words still.
-    snapshots: turns.ids.length === 0 ? records : [...records, turnsRecord(pastTurnsBackWords(turns.ids.length), turns.ids)], ...(backups.lines.length > 0 ? { fileLines: backups.lines } : {}), ...(leftLines.length > 0 ? { leftLines } : {})
+    // What an undo brings back. The messages have their own words still, and a later dream makes a summary again.
+    snapshots: turns.ids.length === 0 ? records.filter((record) => !isDreamSummary(record)) : [...records.filter((record) => !isDreamSummary(record)), turnsRecord(pastTurnsBackWords(turns.ids.length), turns.ids)], ...(backups.lines.length > 0 ? { fileLines: backups.lines } : {}), ...(leftLines.length > 0 ? { leftLines } : {}), ...(summariesErased > 0 ? { summariesErased } : {})
   };
 }
 
@@ -559,7 +600,7 @@ function contentTerms(text: string): string[] {
   return (text.match(/[a-z0-9]+/gu) ?? []).filter((term) => term.length >= 3 && !RECALL_STOPWORDS.has(term));
 }
 
-function recordReferencesAnyId(record: MemoryRecord, ids: ReadonlySet<string>): boolean {
+export function recordReferencesAnyId(record: MemoryRecord, ids: ReadonlySet<string>): boolean {
   if (ids.size === 0 || record.metadata === undefined || record.metadata === null) return false;
   const serialized = JSON.stringify(record.metadata);
   for (const id of ids) {
@@ -582,13 +623,18 @@ export async function savedFacts(store: MemoryStore, ctx: MemoryProjectScope): P
   return (await listProjectMemoryRecords(store, ctx)).filter(savedOnPurpose);
 }
 
-/** The facts that a request to forget takes, out of all of them: a search gives only the best few, and its ranking says nothing about what was meant. */
+/** Which of them `query` names, out of all: a search gives only the best few, and its ranking says nothing about what was meant. */
+export async function namedFactsIn(store: MemoryStore, query: string, ctx: MemoryProjectScope): Promise<NamedFacts> {
+  return namedFacts(query.trim().length === 0 ? [] : await savedFacts(store, ctx), query);
+}
+
+/** The facts that a typed request to forget takes without another question. */
 export async function findForgetTargets(
   store: MemoryStore,
   query: string,
   ctx: MemoryProjectScope
 ): Promise<readonly MemoryRecord[]> {
-  return query.trim().length === 0 ? [] : namedFacts(await savedFacts(store, ctx), query).taken;
+  return (await namedFactsIn(store, query, ctx)).taken;
 }
 
 const RECALL_STOPWORDS = new Set([
@@ -598,15 +644,15 @@ const RECALL_STOPWORDS = new Set([
 ]);
 
 /** SC-008 — require genuine lexical overlap so recency/importance-scored session rows never surface as false `/recall` matches. */
-function recordMatchesRecallQuery(record: MemoryRecord, query: string): boolean {
-  const lowerNeedle = query.trim().toLowerCase();
+export function recordMatchesRecallQuery(record: MemoryRecord, query: string): boolean {
+  const lowerNeedle = query.trim().normalize("NFC").toLowerCase();
   if (lowerNeedle.length === 0) return false;
   const tagText = Array.isArray(record.tags) ? record.tags.join(" ") : "";
-  const haystack = `${record.content} ${tagText}`.toLowerCase();
+  const haystack = `${record.content} ${tagText}`.normalize("NFC").toLowerCase();
   if (haystack.includes(lowerNeedle)) {
     return true;
   }
-  const rawTerms = lowerNeedle.match(/[a-z0-9]+/gu) ?? [];
+  const rawTerms = wordsOf(lowerNeedle);
   const terms = rawTerms.filter((term) => term.length >= 2 && !RECALL_STOPWORDS.has(term));
   const effective = terms.length > 0 ? terms : rawTerms;
   if (effective.length === 0) {
@@ -733,5 +779,20 @@ export function userScopedQuery<S extends string>(
 export async function countForgetMatchesOfNamedUsers(store: MemoryStore, query: string, ctx: Pick<MemoryProjectScope, "projectId" | "userId">): Promise<number> {
   const needle = query.trim();
   if (needle.length === 0) return 0;
-  return countNamedUserRecords(store, ownField(ctx, "userId"), (record) => ownField(record, "workspaceId") === ctx.projectId && recordMatchesRecallQuery(record, needle));
+  return countNamedUserRecords(store, ownField(ctx, "userId"), (record) => ownField(record, "workspaceId") === ctx.projectId && namesFact(record.content, needle));
+}
+
+/** The words of a text in any script, in lower case: runs of letters, marks and digits. */
+function wordsOf(text: string): string[] {
+  return text.normalize("NFC").toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+}
+
+/**
+ * Whether two texts say the same, letter by letter: only the case of the first letter, the spacing and one full stop at the end
+ * may differ, and quotes around all of it. Every other sign counts: "C#" is not "C++", and "is allergic" is not "is not allergic".
+ */
+export function isSameText(left: string, right: string): boolean {
+  const plain = (text: string): string =>
+    text.normalize("NFC").replace(/\s+/gu, " ").trim().replace(/^["“„«'‘‚](.*)["”“»'’‘]$/su, "$1").replace(/ ?[.。।۔｡．]$/u, "").replace(/^\p{L}/u, (letter) => letter.toLowerCase());
+  return plain(left) === plain(right);
 }

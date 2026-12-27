@@ -478,9 +478,9 @@ describe("chat session runtime", () => {
       durableRunId: "run-3"
     });
 
-    const humanOutput: string[] = [];
+    const humanOutput: string[] = [], beside: string[] = [];
     renderChatSessionStart({
-      io: { stdout: { write: (chunk) => { humanOutput.push(String(chunk)); return true; } } },
+      io: { stdout: { write: (chunk) => { humanOutput.push(String(chunk)); return true; } }, stderr: { write: (chunk) => { beside.push(String(chunk)); return true; } } },
       json: false,
       agentId: "omega-chat",
       model: "fixture",
@@ -504,8 +504,8 @@ describe("chat session runtime", () => {
     expect(text).not.toContain("First-run guide:");
     expect(text).not.toContain("[1] Instructions");
     expect(text).not.toContain("Proof path:");
-    // These come from outside the welcome and must remain
-    expect(text).toContain("mcp: ok");
+    // These come from outside the welcome and must remain; a note goes to stderr where nobody sits at a terminal
+    expect(beside.join("")).toContain("mcp: ok");
     expect(text).toContain("resumed");
   });
 

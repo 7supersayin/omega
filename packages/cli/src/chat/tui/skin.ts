@@ -5,7 +5,7 @@
  * operator can rebrand the surface without swapping the entire palette. Kept as pure data + a pure resolver so
  * it is fully unit-testable and composes with any theme via `applySkin(theme, skin)`.
  */
-import { readableOnThisTerminal, TERMINAL_DEFAULT_FOREGROUND, type TuiTheme } from "./theme.js";
+import { readableOnThisTerminal, tableOf, TERMINAL_DEFAULT_FOREGROUND, type TuiTheme } from "./theme.js";
 
 /** The theme tokens a skin is allowed to restyle — the branding accents, NOT the whole palette (that's `/theme`). */
 export type TuiSkinOverrides = Partial<Pick<TuiTheme, "brand" | "accent" | "accentBright" | "highlight" | "userPrefix" | "glow">>;
@@ -87,5 +87,8 @@ export function resolveSkin(name: string): TuiSkin | undefined {
  * on this terminal. `default` (empty overrides) returns a value-equal copy of the base theme.
  */
 export function applySkin(theme: TuiTheme, skin: TuiSkin): TuiTheme {
-  return readableOnThisTerminal({ ...theme, ...skin.overrides });
+  // The one accent goes along with a skin that has its own.
+  const { accent } = skin.overrides;
+  const table = tableOf(theme);
+  return readableOnThisTerminal({ ...table, ...skin.overrides, ...(accent === undefined || table.signature === undefined ? {} : { signature: accent }) });
 }

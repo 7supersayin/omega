@@ -21,6 +21,7 @@ import { helperName, nameKey, roleOfId } from "./team-names.js";
 import { ownField } from "../../own-fields.js";
 import { teamRow, teamText } from "./error-safety.js";
 import {
+  AGENT,
   couldNotDo,
   countOf,
   doingNow,
@@ -358,7 +359,7 @@ export class TeamBoardModel {
     if (party === "omega") return "Omega";
     const helper = this.helpers.get(party);
     if (helper === undefined)
-      return this.groupById.get(party)?.name ?? this.strangers.get(party) ?? "a helper";
+      return this.groupById.get(party)?.name ?? this.strangers.get(party) ?? "an agent";
     const twice =
       withTeam &&
       this.groupById.size > 1 &&
@@ -678,10 +679,10 @@ export class TeamBoardModel {
     const names = [...this.current()].flatMap(({ end, name }) =>
       end === "failed" || end === "stopped" || end === "no end" ? [name] : [],
     );
-    if (names.length === 0) return "What the helpers reported was not confirmed.";
-    if (names.length === 1) return `One helper gave no result: ${names[0]}.`;
+    if (names.length === 0) return "What the agents reported was not confirmed.";
+    if (names.length === 1) return `One agent gave no result: ${names[0]}.`;
     const who = names.length > NAMED_IN_A_SENTENCE ? "" : `: ${names.join(", ")}`;
-    return `${plainNumber(names.length)} helpers gave no result${who}.`;
+    return `${plainNumber(names.length)} agents gave no result${who}.`;
   }
 
   /** Omega was closed, or killed: nobody works any more. */
@@ -815,11 +816,12 @@ export class TeamBoardModel {
   /** Every helper of the tries that are under way, in the order they were given work. */
   *current(groups: readonly TeamGroup[] = this.roots): Generator<TeamHelper> {
     for (const group of groups) {
+      // Without a team below it nothing is made for a helper: a board of a thousand is gone through many times a second.
       for (const helper of group.helpers) {
         yield helper;
-        yield* this.current(helper.teams);
+        if (helper.teams.length > 0) yield* this.current(helper.teams);
       }
-      yield* this.current(group.teams);
+      if (group.teams.length > 0) yield* this.current(group.teams);
     }
   }
 
@@ -1569,7 +1571,7 @@ export function doingOf(board: TeamBoardModel, helper: TeamHelper, now: number):
 const SAME_BEGINNING = 16;
 
 /** Its task, from where it differs from the one before it or after it: tasks that begin alike would all read the same. */
-function taskApart(helper: TeamHelper): string {
+export function taskApart(helper: TeamHelper): string {
   const { task, team } = helper;
   const at = team.helpers.indexOf(helper);
   const other = (team.helpers[at - 1] ?? team.helpers[at + 1])?.task;
@@ -1693,7 +1695,7 @@ function doingNowOf(board: TeamBoardModel, helper: TeamHelper, now: number): str
       const below = board.counts(board.current(helper.teams));
       const open = below.working + below.waiting + below.needsYou;
       if (open > 0)
-        return `waits for ${open === below.all ? "its" : `${plainNumber(open)} of its`} ${countOf(below.all, "helper")}${tail}`;
+        return `waits for ${open === below.all ? "its" : `${plainNumber(open)} of its`} ${countOf(below.all, AGENT)}${tail}`;
       const quiet = now - helper.heardAt;
       const step = helper.steps.find((one) => one.endedAt === undefined);
       if (step !== undefined) {

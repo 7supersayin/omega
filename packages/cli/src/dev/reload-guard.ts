@@ -18,6 +18,8 @@ export const RIGHT_AFTER_MS = 400;
 export const QUIET_MS = 5_000;
 /** The last line of a reload may be written just before the reload's promise settles. */
 const RIGHT_BEFORE_MS = 100;
+/** Longer than the watcher gathers changes: the last line of a reload is written, and told, by then. */
+const LAST_LINE_MS = 250;
 
 /** Modules and settings: what a project loads. */
 const LOADED_FILE = /\.(?:[cm]?[jt]sx?|json|py|toml|ya?ml)$|(?:^|\/)\.env[^/]*$/i;
@@ -69,21 +71,47 @@ export function notReloadingLine(file: string, studioOutput: boolean): string {
   return `Studio no longer reloads for ${file}: ${why} outside the project or into a file ending .log.`;
 }
 
+/** The reload that is on its way, as the worker host knows it. */
+export interface ReloadOnItsWay {
+  /** A saved change is not loaded yet. */
+  changing(): boolean;
+  /** A worker is still to start (runs may finish first), and reads what is saved now as well. */
+  takesSaves(): boolean;
+  /** When no reload is on its way any more. */
+  settled(): Promise<void>;
+}
+
 /**
  * `reload`, without the files that keep it going (above). Files are relative to `root`, as the watcher reports them. A
  * batch that holds only such files reloads nothing.
+ *
+ * With `host`, changes may be told while a reload is on its way. What a worker that is still to start reads is passed on: it
+ * brings no reload of its own. So is a module or a settings file that is saved while the new code loads, at once, so that
+ * what waits starts on it. Any other file is judged when the reload has ended: only then is it known whether it answers it.
  */
 export function withoutReloadLoops(
   root: string,
   reload: (files: readonly string[]) => Promise<void>,
   say: (line: string) => void,
+  host?: ReloadOnItsWay,
 ): (files: readonly string[]) => Promise<void> {
   let endedAt: number | undefined;
   let answers = new Map<string, number>();
   /** Each file left out for now, with the time of its last change. */
   const leftOut = new Map<string, number>();
   const studioOutput = new Set<string>();
-  return async (files) => {
+  /** Changed while the new code loaded, to be judged after it. */
+  const later = new Set<string>();
+  let ending: Promise<void> | undefined;
+  /** When the reload is over: one wait for all who ask, so that each sees the time it ended at. */
+  const over = async (): Promise<void> => {
+    ending ??= (host?.settled() ?? Promise.resolve()).then(() => {
+      endedAt = Date.now();
+      ending = undefined;
+    });
+    await ending;
+  };
+  const judge = async (files: readonly string[]): Promise<void> => {
     const next = new Map<string, number>();
     const wanted: string[] = [];
     for (const file of files) {
@@ -117,7 +145,29 @@ export function withoutReloadLoops(
     try {
       await reload(wanted);
     } finally {
-      endedAt = Date.now();
+      await over();
     }
   };
+  const changed = async (files: readonly string[]): Promise<void> => {
+    if (host?.changing() !== true) {
+      const all = later.size === 0 ? files : [...new Set([...files, ...later])].sort();
+      later.clear();
+      return judge(all);
+    }
+    if (host.takesSaves() || files.some((file) => LOADED_FILE.test(file))) {
+      const told = [...new Set([...files, ...later])].sort();
+      later.clear();
+      for (const file of told) if (leftOut.has(file)) leftOut.set(file, Date.now());
+      return reload(told);
+    }
+    const waits = later.size > 0;
+    for (const file of files) later.add(file);
+    if (waits) return;
+    await over();
+    await new Promise<void>((resolve) => setTimeout(resolve, LAST_LINE_MS).unref());
+    const held = [...later];
+    later.clear();
+    if (held.length > 0) await changed(held);
+  };
+  return changed;
 }

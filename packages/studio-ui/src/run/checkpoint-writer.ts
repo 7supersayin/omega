@@ -12,6 +12,9 @@ export const INPUT_NODE = "__start__";
 /** The phases of the adapter's synthetic terminal checkpoint (a paused, failed or finished run's last entry). */
 const TERMINAL_PHASES: ReadonlySet<unknown> = new Set(["waiting", "failed", "finished"]);
 
+/** The point a state edit was made at, in the run the edit made: that run's next checkpoint holds the edited state in its place. */
+export const wasEdited = (checkpoint: unknown): boolean => own(own(own(checkpoint, "state"), "bridge"), "studioFork") === "state-edit-continue";
+
 /** A checkpoint the SDK made (it holds `state.bridge.sdkCheckpoint`), as against the terminal the adapter adds itself. */
 const isNative = (checkpoint: unknown): boolean => own(own(own(checkpoint, "state"), "bridge"), "sdkCheckpoint") !== undefined;
 
@@ -19,7 +22,8 @@ const isNative = (checkpoint: unknown): boolean => own(own(own(checkpoint, "stat
  * The node that wrote the checkpoint at `index`: the node its PARENT checkpoint (the one before it in the run's list)
  * scheduled next, which is what LangGraph ran to produce it. The parent is the nearest EARLIER native checkpoint: the
  * adapter's list is [...previous, ...mapped, terminal], and a terminal it made up (waiting, failed or finished, with no SDK
- * checkpoint, its next hard-coded) is skipped, so after a resume the first new checkpoint's parent is the last real one.
+ * checkpoint, its next hard-coded) is skipped, so after a resume the first new checkpoint's parent is the last real one. So is
+ * the point an edit was made at: the edited checkpoint stands in its place, written by the same node.
  * Never the superstep. No parent: the input node. Several
  * nodes next: the one whose succeeded step's output holds `channel`, when exactly one does; else undefined (the data
  * cannot say). A parent that scheduled nothing: undefined.
@@ -28,7 +32,7 @@ export function checkpointWriter(view: Pick<StudioRunView, "steps" | "checkpoint
   let parent: StudioRunView["checkpoints"][number] | undefined;
   for (let at = index - 1; at >= 0 && parent === undefined; at--) {
     const candidate = view.checkpoints[at]!;
-    if (!TERMINAL_PHASES.has(candidate.phase) || isNative(candidate)) parent = candidate;
+    if ((!TERMINAL_PHASES.has(candidate.phase) || isNative(candidate)) && !wasEdited(candidate)) parent = candidate;
   }
   if (parent === undefined) return INPUT_NODE;
   const next = own(parent, "nextNodeIds");

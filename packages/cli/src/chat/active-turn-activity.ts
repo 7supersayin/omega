@@ -79,7 +79,7 @@ export function createChatActiveTurnActivity(input: ChatActiveTurnActivityInput)
     hint: initial.hint,
     labelNow: () => {
       if (currentWait !== undefined) return currentWait();
-      const waitingFor = currentPhase === "waiting" || currentPhase === "thinking" ? localModelWait(input.model) ?? answerCheckWait() ?? heldRequestWait() : undefined;
+      const waitingFor = currentPhase === "waiting" || currentPhase === "thinking" ? localModelWait(input.model) ?? answerCheckWait() ?? lateAnswerWords() : undefined;
       return waitingFor === undefined ? undefined : `turn ${input.turn} ${waitingFor}`;
     },
     ...(input.maxWidth !== undefined ? { maxWidth: input.maxWidth } : {})
@@ -125,4 +125,11 @@ export function queueActivityCounts(snapshot: ChatActiveTurnQueueSnapshot): {
 }
 import { localModelWait } from "../connect/local-model-wait.js";
 import { answerCheckWait } from "./answer-check-wait.js";
-import { heldRequestWait } from "./held-request.js";
+import { unansweredRequest } from "./held-request.js"; import { ownWait } from "./own-wait.js";
+
+/** What the first word of the answer waits for, once that is long; the line itself says since when the turn runs. */
+function lateAnswerWords(now = Date.now()): string | undefined {
+  const wait = ownWait() ?? unansweredRequest();
+  return wait !== undefined && now - wait.since >= LATE_ANSWER_MS ? wait.text : undefined;
+}
+const LATE_ANSWER_MS = 5_000;

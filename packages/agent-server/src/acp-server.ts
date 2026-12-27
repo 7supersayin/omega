@@ -1169,6 +1169,9 @@ function pickNonEmpty(...values: Array<string | undefined>): string | undefined 
 /** OpenAI's model for an editor session that names none. packages/cli/src/chat/openai-small-model.ts has the same two. */
 const OPENAI_SMALL_MODEL = "gpt-6-luna";
 
+/** An Azure model is a deployment that the person named, often after OpenAI's model. This one is tried when no name is set. */
+const AZURE_USUAL_DEPLOYMENT = "gpt-4o-mini";
+
 /** The one before it, or undefined from the day OpenAI ends it: developers.openai.com/api/docs/deprecations. */
 function previousSmallOpenAiModel(now: Date = new Date()): string | undefined {
   return now.toISOString().slice(0, 10) < "2027-01-14" ? "gpt-4o-mini" : undefined;
@@ -1196,44 +1199,123 @@ function throwUnlessOpenAiRefusal(error: unknown): void {
 }
 
 /** `provider`, until `account` cannot use its model: then `previous`, and the editor's log says so once. */
-function withPreviousModel(provider: ModelProvider, previous: ModelProvider, account: string): ModelProvider {
-  let refused = false;
-  const goOn = (error: unknown): void => {
-    // The model before it is asked with the same key at the same gateway, so this is no failover to another route.
-    if (!isGatewayModelRefusal(error)) throwUnlessOpenAiRefusal(error);
-    if (!refused) process.stderr.write(`${provider.id} is not available to ${account}; using ${previous.id}, the default before it. To choose another: OMEGA_MODEL\n`);
-    refused = true;
+const withPreviousModel = (provider: ModelProvider, previous: ModelProvider, account: string): ModelProvider =>
+  withNextModel(provider, async () => previous, {
+    isRefusal: (error) => {
+      // The model before it is asked with the same key at the same gateway, so this is no failover to another route.
+      if (!isGatewayModelRefusal(error)) throwUnlessOpenAiRefusal(error);
+      return true;
+    },
+    say: () => `${provider.id} is not available to ${account}; using ${previous.id}, the default before it.`,
+  });
+
+/** What a model server says of a model that it does not have: OpenAI, vLLM, LiteLLM, LM Studio, and Azure of a deployment. */
+const NO_SUCH_MODEL = /model_not_found|DeploymentNotFound|\bmodel\b[^]{0,200}?\b(?:not found|does(?: not|n't) exist|has been (?:deprecated|shut down))/iu;
+const lacksModel = (error: unknown): boolean =>
+  error instanceof ModelProviderHttpError &&
+  (error.status === 404 || error.status === 403 || error.status === 400) &&
+  !isOneKeyFailoverForbidden(error) &&
+  NO_SUCH_MODEL.test(`${error.message}\n${String(error.cause ?? "")}`);
+
+/**
+ * A server of the person's own on `provider`, the model Omega has always asked for there, until it refuses that one: then `standard` where the
+ * server names it or names none, else the only one it has. Where it has several, the error names them. The chat has the same rule
+ * (packages/cli/src/chat/own-server-model.ts).
+ */
+function withModelOfOwnServer(
+  provider: ModelProvider,
+  refused: string,
+  build: (model: string) => ModelProvider,
+  listed: () => Promise<readonly string[] | undefined>,
+): ModelProvider {
+  return withNextModel(
+    provider,
+    async () => {
+      const names = ((await listed().catch(() => undefined)) ?? []).filter((id) => id !== refused && !/embed|rerank|whisper|tts|image|moderation/iu.test(id));
+      const next = names.length === 0 || names.includes(OPENAI_SMALL_MODEL) ? OPENAI_SMALL_MODEL : names.length === 1 ? names[0]! : undefined;
+      if (next !== undefined) return build(next);
+      const some = `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`;
+      throw new Error(`Your model server has no model "${refused}". It has ${some}. Set OMEGA_MODEL to one of them.`);
+    },
+    { isRefusal: lacksModel, say: (next) => `Your model server has no ${refused}; using ${next.id}.` },
+  );
+}
+
+/** `provider`, until its model is refused: then what `find` gives, for the same request and for every later one. */
+function withNextModel(
+  provider: ModelProvider,
+  find: () => Promise<ModelProvider>,
+  { isRefusal, say }: { readonly isRefusal: (error: unknown) => boolean; readonly say: (next: ModelProvider) => string },
+): ModelProvider {
+  let next: ModelProvider | undefined;
+  const goOn = async (error: unknown): Promise<ModelProvider> => {
+    if (!isRefusal(error)) throw error;
+    if (next !== undefined) return next;
+    const found = await find();
+    process.stderr.write(`${say(found)} To choose another: OMEGA_MODEL\n`);
+    next = found;
+    return found;
   };
   const stream = provider.stream?.bind(provider);
   return {
     ...provider, id: provider.id, // a getter, which a spread leaves out unless the retry is around the provider
     generate: async (request) => {
-      if (!refused) {
-        try {
-          return await provider.generate(request);
-        } catch (error) {
-          goOn(error);
-        }
+      if (next !== undefined) return await next.generate(request);
+      try {
+        return await provider.generate(request);
+      } catch (error) {
+        return await (await goOn(error)).generate(request);
       }
-      return await previous.generate(request);
     },
-    ...(stream !== undefined && previous.stream !== undefined
+    ...(stream !== undefined
       ? {
           stream: async function* (request) {
             let begun = false;
-            try {
-              if (!refused) {
+            let after = next;
+            if (after === undefined) {
+              try {
                 for await (const event of stream(request)) {
                   begun = true;
                   yield event;
                 }
                 return;
+              } catch (error) {
+                if (begun) throw error; // an answer that has begun is not asked for again
+                after = await goOn(error);
               }
-            } catch (error) {
-              if (begun) throw error; // an answer that has begun is not asked for again
-              goOn(error);
             }
-            yield* previous.stream!(request);
+            yield* after.stream!(request);
+          },
+        }
+      : {}),
+  };
+}
+
+/** `provider` on the deployment name Omega tries when none is set. If Azure has no such deployment, the error asks for the person's own. */
+function withOwnDeploymentAsked(provider: ModelProvider): ModelProvider {
+  const [vendor, tried] = provider.id.split(/:(.*)/su);
+  const explained = (error: unknown): unknown =>
+    error instanceof ModelProviderHttpError && (error.status === 404 || error.status === 410)
+      ? new Error(`Azure needs the name of your own deployment. Set it as OMEGA_MODEL=${vendor}:<your deployment name>. No name is set, so Omega tried ${tried}. Azure's answer: ${error.message}`, { cause: error })
+      : error;
+  const stream = provider.stream?.bind(provider);
+  return {
+    ...provider, id: provider.id, // as in withPreviousModel
+    generate: async (request) => {
+      try {
+        return await provider.generate(request);
+      } catch (error) {
+        throw explained(error);
+      }
+    },
+    ...(stream !== undefined
+      ? {
+          stream: async function* (request) {
+            try {
+              yield* stream(request);
+            } catch (error) {
+              throw explained(error);
+            }
           },
         }
       : {}),
@@ -1273,30 +1355,35 @@ export function resolveOmegaAcpProvider(options: OmegaAcpBackendOptions = {}): M
   // A server of the person's own has its own models: what OpenAI ends says nothing about them, so the default there stays.
   const baseUrlDefault = (baseUrl: string): string =>
     previousSmallOpenAiModel(isVendorAddress(baseUrl) ? new Date() : new Date(0)) ?? OPENAI_SMALL_MODEL;
-  const buildCustomBaseProvider = (apiKey: string, baseUrl: string): ModelProvider => {
-    const modelName = explicitModel?.includes(":") ? explicitModel.split(":").slice(1).join(":") : (explicitModel ?? baseUrlDefault(baseUrl));
-    return new ChatCompletionsCompatibleProvider({
-      id: `omega-acp:${modelName}`,
-      baseUrl: normalizeOpenAIBaseUrl(baseUrl),
-      apiKey,
-      model: modelName,
-      ...(explicitModel === undefined ? toolsWithoutReasoning(modelName) : {}),
-      ...(options.fetch ? { fetch: options.fetch } : {}),
+  /** The names that a server of the person's own gives, asked with the key that it gets anyway. */
+  const listedAt = (apiKey: string, baseUrl: string) => async (): Promise<readonly string[] | undefined> => {
+    const response = await (options.fetch ?? fetch)(`${normalizeOpenAIBaseUrl(baseUrl)}/models`, {
+      headers: { authorization: `Bearer ${apiKey}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(2_500),
     });
+    if (!response.ok) return undefined;
+    const { data } = (await response.json()) as { readonly data?: unknown };
+    return Array.isArray(data) ? data.flatMap((one: { readonly id?: unknown } | null) => (typeof one?.id === "string" ? [one.id] : [])) : undefined;
   };
-  const buildOpenAiBaseProvider = (apiKey: string, baseUrl: string): ModelProvider => {
-    const modelName = explicitModel?.startsWith("openai:")
-      ? explicitModel.slice("openai:".length)
-      : (explicitModel ?? baseUrlDefault(baseUrl));
-    return new ChatCompletionsCompatibleProvider({
-      id: `openai:${modelName}`,
-      baseUrl: normalizeOpenAIBaseUrl(baseUrl),
-      apiKey,
-      model: modelName,
-      ...(explicitModel === undefined ? toolsWithoutReasoning(modelName) : {}),
-      ...(options.fetch ? { fetch: options.fetch } : {}),
-    });
+  const atBase = (vendor: string, named: string | undefined, apiKey: string, baseUrl: string): ModelProvider => {
+    const build = (model: string): ModelProvider =>
+      new ChatCompletionsCompatibleProvider({
+        id: `${vendor}:${model}`,
+        baseUrl: normalizeOpenAIBaseUrl(baseUrl),
+        apiKey,
+        model,
+        ...(named === undefined ? toolsWithoutReasoning(model) : {}),
+        ...(options.fetch ? { fetch: options.fetch } : {}),
+      });
+    if (named !== undefined) return build(named);
+    const model = baseUrlDefault(baseUrl);
+    return isVendorAddress(baseUrl) ? build(model) : withModelOfOwnServer(build(model), model, build, listedAt(apiKey, baseUrl));
   };
+  const buildCustomBaseProvider = (apiKey: string, baseUrl: string): ModelProvider =>
+    atBase("omega-acp", explicitModel?.includes(":") ? explicitModel.split(":").slice(1).join(":") : explicitModel, apiKey, baseUrl);
+  const buildOpenAiBaseProvider = (apiKey: string, baseUrl: string): ModelProvider =>
+    atBase("openai", explicitModel?.startsWith("openai:") ? explicitModel.slice("openai:".length) : explicitModel, apiKey, baseUrl);
 
   // 1. Custom OpenAI-compatible gateway / proxy via OMEGA_MODEL_BASE_URL (environment keys first)
   const customBaseUrl = pickNonEmpty(env["OMEGA_MODEL_BASE_URL"]);
@@ -1339,11 +1426,13 @@ export function resolveOmegaAcpProvider(options: OmegaAcpBackendOptions = {}): M
       case "edenai":
       case "llmgateway":
         return OPENAI_SMALL_MODEL;
-      // Azure deployments are often named after OpenAI's model. Helicone does not offer the newer one (2026-12-23).
       case "azure":
       case "azure-cognitive-services":
+        return AZURE_USUAL_DEPLOYMENT;
+      // Of its small OpenAI models only this one goes on. gpt-6-luna is not on its list, and works there only with an OpenAI key that the
+      // person stored at Helicone: api.helicone.ai/v1/public/model-registry/models, docs.helicone.ai/gateway/provider-routing, 2026-12-25.
       case "helicone":
-        return "gpt-4o-mini";
+        return "gpt-oss-120b";
     }
     const ownDefault = registry.endpoint(vendor, "api")?.defaultModel;
     if (ownDefault !== undefined) return ownDefault;
@@ -1445,6 +1534,7 @@ export function resolveOmegaAcpProvider(options: OmegaAcpBackendOptions = {}): M
       });
     };
     const provider = build(candidate.spec);
+    if (explicitModel === undefined && candidate.spec.startsWith("azure")) return withOwnDeploymentAsked(provider);
     const small = previousSmallOpenAiModel();
     if (explicitModel !== undefined || candidate.spec !== `openai:${OPENAI_SMALL_MODEL}` || small === undefined) return provider;
     const previous = build(`openai:${small}`);

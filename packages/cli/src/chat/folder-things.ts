@@ -18,6 +18,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import path from "node:path";
 import { ownField } from "../own-fields.js";
 import {
+  asksAsAnswered,
   directoryTrustStorePath,
   isTrustedSinceEarlierVersion,
   resolveDirectoryKey,
@@ -166,7 +167,7 @@ export function reviewFolderThings(input: {
     return {
       things,
       waiting: waiting.filter(isOut),
-      missing: [],
+      missing: asksInstead && asksAsAnswered() ? missing : [],
       asks: false,
       ...(unasked.waiting.length + unasked.missing.length > 0 ? { unasked } : {}),
       ...takenOver,

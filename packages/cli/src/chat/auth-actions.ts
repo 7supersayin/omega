@@ -246,19 +246,22 @@ export function incompleteApiKeyNotice(vendor: string, key: string): string | un
 /**
  * Asks the vendor whether it accepts `key` before the chat saves it, with the same request as `omega login`. Returns
  * the line to show when the vendor refuses the key; `undefined` when it accepts it or the check could not decide
- * (no network, no address to check at), in which case the key is saved as `omega login` saves it.
+ * (no network, no address to check at, a key that the managed settings do not permit), in which case the key is saved as
+ * `omega login` saves it. The chat refuses a forbidden key before it asks here.
  */
 export async function apiKeyRefusalNotice(
   vendor: string,
   key: string,
-  options: NonNullable<Parameters<typeof verifyVendorApiKey>[2]> = {}
+  options: NonNullable<Parameters<typeof verifyVendorApiKey>[2]> & { /** The company gave no answer, so nobody knows whether the key works. */ readonly onNoAnswer?: () => void } = {}
 ): Promise<string | undefined> {
   const v = vendor.trim().toLowerCase();
   if (!isApiKeyVendor(v) || key.trim().length === 0) return undefined;
+  if (companyKeyRefusal(options.env ?? process.env, v) !== undefined) return undefined;
   const checked = await verifyVendorApiKey(v, key, options).catch(() => undefined);
+  if (checked?.status === "offline" && checked.isUnreachable === true) options.onNoAnswer?.();
   if (checked?.status !== "rejected") return undefined;
   if (checked.sentence !== undefined) return checked.sentence;
-  const why = checked.reason === undefined ? `HTTP ${checked.httpStatus}` : `HTTP ${checked.httpStatus}: ${checked.reason}`;
+  const why = checked.reason ?? `HTTP ${checked.httpStatus}`;
   return `${VENDOR_PROFILES[v].label} did not accept this key (${why}). Nothing was saved. Copy the whole key and paste it again.`;
 }
 
@@ -284,6 +287,7 @@ import { vendorOfKey } from "../secret-key-starts.js";
 import path from "node:path";
 import { providerKeyFileNames, readProviderKeyFile } from "../connect/key-file.js";
 import { verifyVendorApiKey } from "../providers/live-key-check.js";
+import { companyKeyRefusal } from "../model-policy.js";
 import { incompleteApiKeyReason } from "../auth/pasted-api-key.js";
 import { asNewSignIn } from "../connect/shared-renewal.js";
 

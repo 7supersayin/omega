@@ -1351,12 +1351,12 @@ function toolPermissionEnforcementReason(
     return optionReason(options) ?? (handedOn(heldField(policy, "reason")) as string | undefined) ?? "Tool policy requires approval for every call.";
   }
   if (heldField(policy, "mode") === "on-risk" && riskAtLeast(fieldOf(annotations, "risk"), threshold)) {
-    return optionReason(options) ?? (handedOn(heldField(policy, "reason")) as string | undefined) ?? `Tool risk is ${riskText(fieldOf(annotations, "risk"))}; approval threshold is ${threshold}.`;
+    return optionReason(options) ?? (handedOn(heldField(policy, "reason")) as string | undefined) ?? `Tool risk is ${riskText(fieldOf(annotations, "risk"))}; approval threshold is ${threshold}.${riskWordsNote(handedOn(fieldOf(annotations, "risk")), threshold)}`;
   }
   if (!policy && (fieldOf(annotations, "destructive") || riskAtLeast(fieldOf(annotations, "risk"), threshold))) { // undetermined: destructive, at any threshold
     return optionReason(options) ?? (fieldOf(annotations, "destructive")
       ? "Tool is marked destructive and requires approval."
-      : `Tool risk is ${riskText(fieldOf(annotations, "risk"))}; approval threshold is ${threshold}.`);
+      : `Tool risk is ${riskText(fieldOf(annotations, "risk"))}; approval threshold is ${threshold}.${riskWordsNote(handedOn(fieldOf(annotations, "risk")), threshold)}`);
   }
 
   return undefined;
@@ -1385,20 +1385,7 @@ function isRiskAtLeast(risk: ToolRiskLevel | undefined, threshold: ToolRiskLevel
   if (!risk) {
     return false;
   }
-  return riskRank(risk) >= riskRank(threshold);
-}
-
-function riskRank(risk: ToolRiskLevel): number {
-  switch (risk) {
-    case "low":
-      return 1;
-    case "medium":
-      return 2;
-    case "high":
-      return 3;
-    case "critical":
-      return 4;
-  }
+  return reachesRisk(risk, threshold);
 }
 
 function stableStringify(value: JsonValue): string {
@@ -1877,7 +1864,7 @@ function workspaceEntry(workspace: string | undefined): { workspaceId?: string }
 }
 
 // ---------------------------------------------------------------------------------------------------
-import { restrictingField } from "./declared-field.js";
+import { restrictingField } from "./declared-field.js"; import { reachesRisk, riskRank, riskWordsNote } from "./tool-risk-level.js";
 // PPOLL-RUNTIME-OPTS-b: the permission guard's enforcement options read as the caller's options hold
 // them, themselves or through their own class or base object, never `Object.prototype`'s. At the end so that no line
 // above it moves (the docs cite this file by line number).

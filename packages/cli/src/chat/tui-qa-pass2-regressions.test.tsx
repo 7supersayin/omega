@@ -208,7 +208,7 @@ describe("TUI QA Pass 2 regressions (M10K-001..013 & SC-001..015)", () => {
       })
     );
     await new Promise((r) => setTimeout(r, 40));
-    const shown = () => stripAnsi(app.lastFrame() ?? "").replace(/[║╔╗╚╝═]/g, " ").replace(/\s+/g, " ");
+    const shown = () => stripAnsi(app.lastFrame() ?? "").replace(/[│╭╮╰╯─]/g, " ").replace(/\s+/g, " ");
     const before = shown();
     expect(before).toContain("Omega wants to write edit_file app.ts");
     // No yes stands there while lines of the change were not on the screen.
@@ -226,7 +226,7 @@ describe("TUI QA Pass 2 regressions (M10K-001..013 & SC-001..015)", () => {
     expect(shown()).toMatch(/❯ Show the next \d+ lines, \d+ are left No /);
     expect(shown()).toContain("Nothing has run yet · Enter chooses · Esc back");
     // The same key again shows the next lines, and decides nothing until every line was on the screen.
-    const seen = new Set<string>();
+    const seen = new Set<string>([...before.matchAll(/export const line\d+ =/g)].map(([line]) => line));
     for (let page = 0; page < 12; page += 1) {
       for (const [line] of shown().matchAll(/export const line\d+ =/g)) seen.add(line);
       expect(decided).toBeUndefined();
@@ -363,7 +363,7 @@ describe("TUI QA Pass 2 regressions (M10K-001..013 & SC-001..015)", () => {
     expect(redacted).not.toContain("supersecret123456");
   });
 
-  it("M10K-012: /compact receipt explains transcript-only token accounting vs status bar ctx%", () => {
+  it("M10K-012: /compact names the size of the conversation, and the room left stands in the bottom row alone", () => {
     const receipt: ChatCompactReceipt = {
       protocol: "omega-chat-compact/v0",
       generatedAt: "2026-12-10T00:00:00.000Z",
@@ -394,7 +394,7 @@ describe("TUI QA Pass 2 regressions (M10K-001..013 & SC-001..015)", () => {
     };
       const text = formatCompactReceipt(receipt, false);
       expect(text).toContain("The conversation went from about 4000 to about 900 tokens.");
-      expect(text).toContain("Transcript messages only; status bar ctx% also counts system prompt & tools.");
+      expect(text).not.toMatch(/ctx%|system prompt|Transcript/);
   });
 
   it("SC-004: bare `/model <id>` on active gateway switches directly on gateway", () => {

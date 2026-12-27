@@ -5,6 +5,7 @@ import { TUI_SPINNER_FRAMES } from "../theme.js";
 import { DEFAULT_MOTION_LEVEL, type MotionLevel } from "../motion.js";
 import { fitOrchestrationChipText, isOrchestrationChipRow } from "../../orchestration-script-chip.js";
 import { screenToolDetail, screenToolName } from "../plain-screen.js";
+import { cardState } from "../step-words.js";
 
 /**
  * An animated braille spinner. Isolated into its own component so the hook +
@@ -88,6 +89,7 @@ export const ActivityLane = memo(function ActivityLane({ theme, tools, frames, c
         // restyle (a `·` appearing) the instant a tool settles — live lane + settled card read identically.
         const about = screenToolDetail(tool.name, tool.detail);
         const detail = about !== undefined ? ` · ${about}` : "";
+        const state = cardState(tool);
         return (
           <Box key={tool.id}>
             {tool.state === "queued" ? (
@@ -113,7 +115,7 @@ export const ActivityLane = memo(function ActivityLane({ theme, tools, frames, c
                   <RunningElapsed color={theme.dim} motion={motion} />
                 )}
               </>
-            ) : tool.state === "ok" ? (
+            ) : state === "ok" ? (
               <Text color={theme.muted}>
                 <Text color={theme.success}>{"✓"}</Text>
                 {" "}
@@ -125,7 +127,7 @@ export const ActivityLane = memo(function ActivityLane({ theme, tools, frames, c
               </Text>
             ) : (
               <Text color={theme.muted}>
-                <Text color={theme.danger}>{"✗"}</Text>
+                <Text color={state === "unclear" ? theme.warn : theme.danger}>{state === "unclear" ? "·" : "✗"}</Text>
                 {" "}
                 {screenToolName(tool.name)}
                 <Text color={theme.dim}>

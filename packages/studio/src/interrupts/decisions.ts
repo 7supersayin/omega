@@ -6,7 +6,7 @@
 // row waits again and no receipt exists. A `tool` interrupt is a call still waiting inside a running attempt: the
 // decision goes to that call (tool-approvals/), and the run carries on in the same attempt.
 
-import { createId, type AgentWorkflow } from "@omega/core";
+import { createId, workflowApprovalRequest, type AgentWorkflow } from "@omega/core";
 import { bridgeReplayCheckpointId, isBridgeWorkflow } from "@omega/studio-adapter-bridge";
 import {
   STUDIO_LOCAL_ACTOR, StudioProtocolError, type StudioInterrupt, type StudioInterruptResolveRequest, type StudioReceipt,
@@ -108,6 +108,8 @@ export class StudioDecisions {
       }
       if (row.status === "resolved") throw alreadyResolved(row);
       if (row.status === "withdrawn") {
+        const open = await this.stillOpenAs(state, row);
+        if (open !== undefined) { interruptId = open; continue; }
         throw new StudioProtocolError("invalid_run", `Run ${row.runId} no longer waits here: it went on without this decision`, 409,
           { interruptId, runId: row.runId });
       }
@@ -126,7 +128,12 @@ export class StudioDecisions {
       if (!(claimed instanceof Promise ? await claimed : claimed)) continue;
       const work = this.decide(state, row, request, receiptId, actor, undefined, dispatch, route, goto, remote);
       this.deciding.set(row.id, work);
-      try { return await work; } finally { this.deciding.delete(row.id); }
+      let failure: unknown;
+      try { return await work; } catch (error) { failure = error; } finally { this.deciding.delete(row.id); }
+      // Another approval of the run may have been decided first: then the same question is open under a new id.
+      const open = await this.stillOpenAs(state, row).catch(() => undefined);
+      if (open === undefined) throw failure;
+      interruptId = open;
     }
   }
 
@@ -396,6 +403,19 @@ export class StudioDecisions {
   }
 
   private now(): string { return this.clock().toISOString(); }
+
+  /** The id under which an approval that was not decided is open now, when that is another one than the row's. */
+  private async stillOpenAs(state: StudioServerState, row: StudioInterruptRow): Promise<string | undefined> {
+    if (row.kind !== "approval") return undefined;
+    // Still `resolving`: the run took the decision and only its receipt could not be written. It is not taken again.
+    const left = (await this.rows.get(row.id))?.status;
+    if (left !== "pending" && left !== "withdrawn") return undefined;
+    const record = await state.devStore.runs.get(row.runId);
+    const id = record === undefined ? undefined : workflowApprovalRequest([record], row.runId, row.id)?.id;
+    if (id === undefined || id === row.id) return undefined;
+    await this.interrupts.syncRun(row.runId);
+    return (await this.rows.get(id))?.runId === row.runId ? id : undefined;
+  }
 
   /**
    * The display name (else email) of the serve user who took the decision with this receipt, while this server runs; undefined

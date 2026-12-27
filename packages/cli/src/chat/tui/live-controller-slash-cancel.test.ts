@@ -199,14 +199,20 @@ class HangingSearchMemory extends InMemoryMemoryStore {
  */
 class BrokenMemory extends InMemoryMemoryStore {
   broken = false;
-  reading = false;
+  searching = false;
   private releaseRead: () => void = () => {};
-  private readonly gate = new Promise<void>((resolve) => { this.releaseRead = resolve; });
+  private readonly released = new Promise<void>((resolve) => { this.releaseRead = resolve; });
   release(): void { this.releaseRead(); }
+  /** The first read, whichever it is, hangs until the test lets it go. */
+  private async hang(): Promise<void> { this.searching = true; await this.released; }
+  override async search(...args: Parameters<InMemoryMemoryStore["search"]>): ReturnType<InMemoryMemoryStore["search"]> {
+    if (!this.broken) return super.search(...args);
+    await this.hang();
+    throw new Error("search backend down");
+  }
   override async list(...args: Parameters<InMemoryMemoryStore["list"]>): ReturnType<InMemoryMemoryStore["list"]> {
     if (!this.broken) return super.list(...args);
-    this.reading = true;
-    await this.gate;
+    await this.hang();
     throw Object.assign(new Error("EACCES: permission denied, open 'memory.db'"), { code: "EACCES" });
   }
 }
@@ -424,7 +430,7 @@ describe("live TUI controller — Esc/Ctrl-C/stop reach backend slash commands",
     await controller.start(c.handlers);
     memory.broken = true;
     controller.dispatchSlash!("/forget my old address");
-    await vi.waitFor(() => expect(memory.reading).toBe(true), { timeout: 5_000 });
+    await vi.waitFor(() => expect(memory.searching).toBe(true), { timeout: 5_000 });
     const messageFloor = c.messages.length;
     controller.interrupt();
     await vi.waitFor(() => expect(lastStatus(c.status)).toMatchObject({ busy: false, statusLabel: "interrupted" }), { timeout: 1_000 });

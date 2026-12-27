@@ -104,7 +104,7 @@ function workspaceAgentIds(workspaceRoot: string): Set<string> {
     return ids;
   }
   for (const name of names) {
-    const descriptor = readWorkspaceSubagent(path.join(dir, name), readTextFileSync);
+    const descriptor = readWorkspaceSubagent(path.join(dir, name), readPlainTextSync);
     if (descriptor !== undefined) ids.add(descriptor.id);
   }
   return ids;
@@ -113,7 +113,7 @@ function workspaceAgentIds(workspaceRoot: string): Set<string> {
 export function loadWorkspaceSubagents(workspaceRoot: string, io: WorkspaceSubagentIo = {}): readonly ChatSubAgentDescriptor[] {
   const dir = path.join(workspaceRoot, WORKSPACE_AGENTS_DIR);
   const readDir = io.readDir ?? ((d: string) => readdirSync(d));
-  const readFile = io.readFile ?? readTextFileSync;
+  const readFile = io.readFile ?? readPlainTextSync;
   const admitted: ChatSubAgentDescriptor[] = [];
   const taken = new Set(CHAT_SUBAGENTS.map((agent) => agent.id));
   let names: readonly string[] = [];
@@ -199,4 +199,4 @@ function readWorkspaceSubagent(file: string, readFile: (file: string) => string)
 }
 
 // Imported last (hoisted) so the lines above keep their numbers.
-import { readTextFileSync } from "../json-file.js";
+import { readPlainTextSync } from "../plain-file.js";

@@ -79,7 +79,7 @@ describe("story: composer micro-keys — Ctrl-D, Tab, IME, paste", () => {
       [],
       { collapsePastes: true }
     );
-    expect(r.value).toContain("pasted 700 chars");
+    expect(r.value).toContain("700 pasted letters");
     expect(r.value).not.toContain(payload);
     expect(r.collapsedPaste?.payload).toBe(payload);
     expect(r.submit).toBeUndefined();

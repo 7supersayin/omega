@@ -1,7 +1,7 @@
 # Cap spend
 <!-- page: type=how-to status=ready backed-by=examples/docs/how-to/models/hm1/cap-spend/cap-spend.ts evidence=ci-replay applies-to=sdk -->
 
-Put a hard US-dollar cap on a run, so a model call that could take the run past it is refused before it is sent.
+Put a hard US-dollar cap on a run, so a model call that could pass it is refused before it is sent.
 
 ## When to use
 
@@ -76,7 +76,7 @@ export async function ask(question: string, maxRunUsd: number) {
 ```
 
 <!-- annotations -->
-1. Before each call, the budget adds the call's worst-case cost to prior spend and either caps output (up to [`reserveOutputTokens`](../../production/cost-and-budgets.md#spendbudget), default 1,024) or refuses the call.
+1. Before each call, the budget adds the call's worst-case cost to prior spend and either caps output (up to [`reserveOutputTokens`](../../production/cost-and-budgets.md#spendbudget), by default 8,192, or 1,024 for a model Omega does not know) or refuses the call.
 2. `RunOutput.usage` sums every call and includes `costUsd` under a budget using your `priceTable`.
 
 ### Catch the refusal
@@ -104,7 +104,7 @@ export async function main(maxRunUsd = 0.01) {
 
 <details><summary>Source</summary>
 
-The runtime wraps the run's provider in a budget ledger when `spendBudget` is set in its default `block` mode (`packages/core/src/runtime.ts:3946-3960`). Before each call the ledger estimates the input, prices it, and either sends the call with an output limit or refuses it (`packages/core/src/spend-budget.ts:778-970`). A price comes from your `priceTable` by the provider's id, or from the built-in table only when you pass none (`packages/core/src/spend-budget.ts:109-141`, `packages/core/src/spend-budget.ts:669-675`, `packages/core/src/spend-budget.ts:1056-1058`). Each settled call carries `costUsd` (`packages/core/src/spend-budget.ts:1531-1545`), and the run adds it up (`packages/core/src/runtime.ts:4053-4064`). The error and its fields: `packages/core/src/spend-budget.ts:1712-1735`. Each call's output allowance is the request's own limit, else `reserveOutputTokens`, else one derived from a valid output limit the provider declares or, without one, 8,192 tokens when the provider declares reasoning support, else 1,024 (`packages/core/src/spend-budget.ts:1585-1616`).
+The runtime wraps the run's provider in a budget ledger when `spendBudget` is set in its default `block` mode (`packages/core/src/runtime.ts:3947-3961`). Before each call the ledger estimates the input, prices it, and either sends the call with an output limit or refuses it (`packages/core/src/spend-budget.ts:778-971`). A price comes from your `priceTable` by the provider's id, or from the built-in table only when you pass none (`packages/core/src/spend-budget.ts:109-141`, `packages/core/src/spend-budget.ts:669-675`, `packages/core/src/spend-budget.ts:1057-1059`). Each settled call carries `costUsd` (`packages/core/src/spend-budget.ts:1534-1548`), and the run adds it up (`packages/core/src/runtime.ts:4054-4065`). The error and its fields: `packages/core/src/spend-budget.ts:1715-1738`. Each call's output allowance is the request's own limit, else `reserveOutputTokens`, else one derived from a valid output limit the provider declares or, without one, 8,192 tokens when the provider declares reasoning support, else 1,024 (`packages/core/src/spend-budget.ts:1588-1619`).
 
 </details>
 
@@ -170,11 +170,11 @@ export async function warnOnly(maxRunUsd: number) {
 1. No output limit is sent, and `usage` carries no `costUsd`.
 2. One event per call over the cap, with `limit`, `projected` and `reason` in its `data`.
 
-**In the terminal chat.** `--cost-budget-usd <n>` warns only ([details](../../production/cost-and-budgets.md#costs-in-the-terminal-chat)); `--max-budget-usd <n>` enforces a hard USD cap across lead, delegates, verifiers and retries (exit 3; refuses unpriced routes).
+**In the terminal chat.** `--cost-budget-usd <n>` warns only ([details](../../production/cost-and-budgets.md#costs-in-the-terminal-chat)); `--max-budget-usd <n>` enforces a hard USD cap across lead, delegates, verifiers and retries (exit 3 for a script; refuses unpriced routes). `/budget <n>` changes it in the chat.
 
 <details><summary>Source</summary>
 
-A token-only policy with no price refuses as `capability` (`packages/core/src/spend-budget.ts:1068-1076`). In `warn` mode the decision's status is `warn`, and the runtime traces it and sends the call (`packages/core/src/spend-budget.ts:371-422`, `packages/core/src/spend-budget.ts:457-464`, `packages/core/src/runtime.ts:5524-5541`). Only a `block`-mode budget wraps the provider in the ledger that limits each call's output and prices it (`packages/core/src/runtime.ts:3945-3959`). The ledger and a provider bound to it: `packages/core/src/spend-budget.ts:1157-1223`. The chat's flags and the vendor list prices it prices turns with, `OMEGA_MODEL_LIST_PRICES`: `packages/cli/src/chat/help-text.ts:74-75`, `packages/cli/src/chat/turn-cost.ts:154-241`, `packages/core/src/model-list-prices.ts:112-291`.
+A token-only policy with no price refuses as `capability` (`packages/core/src/spend-budget.ts:1069-1077`). In `warn` mode the decision's status is `warn`, and the runtime traces it and sends the call (`packages/core/src/spend-budget.ts:371-422`, `packages/core/src/spend-budget.ts:457-464`, `packages/core/src/runtime.ts:5529-5546`). Only a `block`-mode budget wraps the provider in the ledger that limits each call's output and prices it (`packages/core/src/runtime.ts:3946-3960`). The ledger and a provider bound to it: `packages/core/src/spend-budget.ts:1158-1224`. The chat's flags and the vendor list prices it prices turns with, `OMEGA_MODEL_LIST_PRICES`: `packages/cli/src/chat/help-text.ts:74-75`, `packages/cli/src/chat/turn-cost.ts:154-298`, `packages/core/src/model-list-prices.ts:112-291`.
 
 </details>
 

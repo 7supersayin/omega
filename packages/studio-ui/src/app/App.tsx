@@ -16,10 +16,11 @@ import { useProject } from "../changes/ProjectProvider.js";
 import { conversationTitle, workspaceName } from "../home/conversation-title.js";
 import { titleRunOf } from "../threads/title-run.js";
 import { useFirstInputs } from "../home/first-inputs.js";
-import { turnsOf } from "../story/turn-model.js";
+import { listedTurns } from "../story/turn-model.js";
 import { HomeScreen } from "../home/HomeScreen.js";
 import { LazyProjectScreen, LazyProjectsScreen } from "../projects/ProjectScreens.js";
 import { LazyRunsScreen } from "../runs/registrations.js";
+import { runsFilterOf } from "../router/routes.js";
 import { useRoute } from "../router/useRoute.js";
 import { useScreen } from "../router/useScreen.js";
 import { useTheme } from "../theme/theme.js";
@@ -149,7 +150,7 @@ export function App(): ReactElement {
   const run = thread !== undefined && shown !== undefined && runNamed?.key === `${shown.id}\n${shownRun ?? ""}` ? runNamed.name : undefined;
   // The turn shown, once the conversation has more than one, so the crumb follows a second run: "Turn 2 beta" (its
   // number and the input of the version shown), the run in the address or else the latest turn, as the story shows.
-  const turns = shown === undefined ? [] : turnsOf(shown.runs.map((item) => ({ id: item.id, createdMs: Number.NaN, parentRunId: item.parentRunId, relation: item.relation })));
+  const turns = shown === undefined ? [] : listedTurns(shown.runs);
   const shownTurn = crumbTurn(turns, shownRun);
   // Named by the input of the version shown (a fork's edited input), not by the turn's first question.
   const turnRun = crumbRun(turns, shownRun);
@@ -178,7 +179,7 @@ export function App(): ReactElement {
       {shown !== undefined && <RunName entryId={entryId} threadId={shown.id} runId={shownRun} refresh={shown.runs.map((item) => item.id).join("\n")} onName={nameRun} />}
       {seen && (
         <Header project={project} {...(covered ? { entry: undefined, thread: undefined, turn: undefined, run: undefined } : { entry, thread, turn, run })} waiting={ready ? waiting : 0} live={ready} inert={modal} slot={setSlot}
-          theme={theme.choice} onTheme={cycleTheme} onHelp={toggleHelp} status={ready ? <><ChangesStatus /><DevStatus /><DeployAction />{entry !== undefined && <DeployMenu />}
+          theme={theme.choice} onTheme={cycleTheme} place={screen.kind} onHelp={toggleHelp} status={ready ? <><ChangesStatus /><DevStatus /><DeployAction />{entry !== undefined && <DeployMenu />}
             {screen.kind === "graph" && <StopAction />}{listsSchedules && <SchedulesAction />}<MonitorAction /></> : offline ? undefined : <ChangesStatus held />} />
       )}
       {/* Right after the header, so connection notices are read and tabbed to before the view. */}
@@ -194,7 +195,7 @@ export function App(): ReactElement {
           {screen.kind === "home" && <HomeScreen navigate={navigate} beforeSend={models.gate.beforeSend} onHelp={openHelp} />}
           {screen.kind === "projects" && <LazyProjectsScreen navigate={navigate} />}
           {screen.kind === "project" && <LazyProjectScreen key={screen.projectId} projectId={screen.projectId} navigate={navigate} />}
-          {screen.kind === "runs" && <LazyRunsScreen navigate={navigate} {...(screen.project === undefined ? {} : { project: screen.project })} {...(screen.status === undefined ? {} : { status: screen.status })} />}
+          {screen.kind === "runs" && <LazyRunsScreen navigate={navigate} {...runsFilterOf(screen)} />}
           {screen.kind === "graph" && (
             <EntryScreen key={screen.entryId} route={screen.route} entryId={screen.entryId} navigate={navigate} theme={theme.resolved}
               onThreadChange={bumpThreads} onEntry={nameEntry} onHelp={openHelp} />

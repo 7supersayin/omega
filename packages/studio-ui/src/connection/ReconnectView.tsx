@@ -80,7 +80,7 @@ export function ReconnectView({ overlay }: { readonly overlay: boolean }): React
       <div className="reconnect-card" role="alertdialog" aria-modal={overlay ? true : undefined} aria-labelledby="gate-title" aria-describedby="gate-body"
         tabIndex={-1} ref={card}>
         {overlay && <KeepFocus card={card} />}
-        <p className="reconnect-mark"><StudioMark /> <span>Studio</span></p>
+        <p className="reconnect-mark"><StudioMark /> <span className="brand-name">Studio</span></p>
         {(gate.kind === "no-token" || gate.kind === "rejected") && (gate.served !== true && gate.via === undefined && gate.server !== undefined && !isEmbedded()
           ? <ServerKeyForm rejected={gate.kind === "rejected"} server={gate.server} />
           : <KeyForm rejected={gate.kind === "rejected"} served={gate.served === true} via={gate.via} />)}

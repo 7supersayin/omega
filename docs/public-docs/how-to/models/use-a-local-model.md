@@ -177,7 +177,7 @@ The local servers in the CLI's catalog: `packages/core/src/model-registry/builti
 
 <details><summary>Source</summary>
 
-The provider's only output-length option is `defaultMaxOutputTokens` (`packages/core/src/models.ts:959-964`), and their `limits` cap a call's output only under a hard spend budget: `packages/core/src/models.ts:947-958`; `max_tokens` is sent from the request, else `defaultMaxOutputTokens`: `packages/core/src/models.ts:1714-1719`, and the runtime sets the request's limit from a spend budget, `modelSettings.maxOutputTokens` or `pidBudgetController`: `packages/core/src/runtime.ts:5459-5466`. `billing: "paid"`: `packages/core/src/models.ts:1145`.
+The provider's only output-length option is `defaultMaxOutputTokens` (`packages/core/src/models.ts:959-964`), and their `limits` cap a call's output only under a hard spend budget: `packages/core/src/models.ts:947-958`; `max_tokens` is sent from the request, else `defaultMaxOutputTokens`: `packages/core/src/models.ts:1714-1719`, and the runtime sets the request's limit from a spend budget, `modelSettings.maxOutputTokens` or `pidBudgetController`: `packages/core/src/runtime.ts:5464-5471`. `billing: "paid"`: `packages/core/src/models.ts:1145`.
 
 </details>
 
@@ -189,7 +189,7 @@ The provider's only output-length option is `defaultMaxOutputTokens` (`packages/
 
 <details><summary>Source</summary>
 
-The provider's HTTP error: `packages/core/src/models.ts:1430-1432`. `billing: "paid"` on the provider: `packages/core/src/models.ts:1145`. The refusal: `packages/core/src/spend-budget.ts:1068-1072`.
+The provider's HTTP error: `packages/core/src/models.ts:1430-1432`. `billing: "paid"` on the provider: `packages/core/src/models.ts:1145`. The refusal: `packages/core/src/spend-budget.ts:1069-1073`.
 
 </details>
 

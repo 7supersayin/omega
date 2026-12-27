@@ -2,7 +2,7 @@
  * What a saved chat is called by: the first message and the last one, for the resume picker and the row "Last chat", derived in one
  * place so the session index and the full record scan give the same words.
  */
-import { answerInWords, isGoOn, isGreeting, saysNo, saysStop } from "./answer-words.js";
+import { answerInWords, isGoOn, isGreeting, saysNo, saysStop, saysThanks } from "./answer-words.js";
 import {
   replaceControlCharsWithSpaces,
   sanitizeExternalTerminalText,
@@ -14,10 +14,11 @@ import { TURN_LOST } from "./turn-work-done.js";
 /** The longest first user message a session summary carries (the picker shows about 60 of it). */
 export const CHAT_SESSION_FIRST_MESSAGE_MAX_LENGTH = 120;
 
-/** "go on", "yes", "stop", "hello": it says nothing about what a chat is about. "go on with the quiz" does. */
+/** "go on", "yes", "stop", "hello", "thanks, that is all": it says nothing about what a chat is about. "go on with the quiz" does. */
 export const namesNothing = (message: string): boolean =>
   isGoOn(message) ||
   isGreeting(message) ||
+  saysThanks(message) ||
   answerInWords(message) !== undefined ||
   saysNo(message) ||
   saysStop(message);

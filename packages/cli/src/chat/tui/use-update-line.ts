@@ -4,6 +4,8 @@
  */
 import { useEffect, useRef } from "react";
 import { markOf, sameTexts } from "../file-marks.js";
+import { hasNoRecord } from "../session-saves.js";
+import { startIsGood } from "../start-is-good.js";
 import type { UpdateLine, UpdateWatch } from "../update-watch.js";
 
 const LOOK_MS = 500;
@@ -29,6 +31,7 @@ export function useUpdateLine(input: UpdateLineInput): void {
   const live = useRef(input);
   live.current = input;
   const { enabled } = input;
+  useEffect(() => startIsGood(), []);
   useEffect(() => {
     if (!enabled) return undefined;
     let watch: UpdateWatch | undefined;
@@ -36,6 +39,7 @@ export function useUpdateLine(input: UpdateLineInput): void {
     let nextPoll = Date.now() + FIRST_POLL_MS;
     let draft = live.current.readDraft();
     let typedAt = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let marks: readonly string[] | undefined;
     let polledAt = 0;
     let isAsking = false;
@@ -49,38 +53,56 @@ export function useUpdateLine(input: UpdateLineInput): void {
         if (isOver || (isSame && Math.abs(Date.now() - polledAt) < POLL_ANYWAY_MS)) return;
       }
       polledAt = Date.now();
-      waiting = read() ?? waiting;
+      const line = read();
+      if (line === undefined) return;
+      if (waiting === undefined) noteDraft(Date.now()); // nobody looked at the message box until now
+      waiting = line;
     };
     const open = async (): Promise<void> => {
       const { openChatUpdateWatch } = await import("../../chat-command/update-notice.js");
       watch = await openChatUpdateWatch(live.current.cwd, live.current.env);
       if (watch !== undefined) nextPoll = 0;
     };
-    const timer = setInterval(() => {
+    const noteDraft = (now: number): void => {
+      draft = live.current.readDraft();
+      typedAt = now;
+    };
+    /** Looks often only while a line waits to be said. A chat at rest sleeps until the files are due again. */
+    const lookLater = (): void => {
+      clearTimeout(timer);
+      if (isOver) return;
+      const untilDue = Math.min(Math.max(nextPoll - Date.now(), LOOK_MS), POLL_MS);
+      timer = setTimeout(look, waiting === undefined ? untilDue : LOOK_MS);
+      timer.unref?.();
+    };
+    const look = (): void => {
       const now = Date.now();
       const { busy, readDraft, savedChat, say } = live.current;
       const text = readDraft();
-      if (text !== draft) typedAt = now;
-      draft = text;
+      if (text !== draft) noteDraft(now);
       if (now >= nextPoll) {
         nextPoll = watch === undefined ? Number.POSITIVE_INFINITY : now + POLL_MS;
-        if (watch === undefined) open().catch(() => undefined);
+        if (watch === undefined) open().catch(() => undefined).then(lookLater);
         else if (!isAsking) {
           isAsking = true;
           void poll(watch)
             .catch(() => undefined)
-            .then(() => (isAsking = false));
+            .then(() => {
+              isAsking = false;
+              lookLater();
+            });
         }
       }
+      lookLater();
       if (waiting === undefined || busy || text.length > 0 || now - typedAt < PAUSE_MS) return;
       const line = waiting(savedChat());
       waiting = undefined;
       say(line);
-    }, LOOK_MS);
-    timer.unref?.();
+    };
+    lookLater();
     return () => {
       isOver = true;
-      clearInterval(timer);
+      clearTimeout(timer);
     };
   }, [enabled]);
 }
@@ -90,7 +112,7 @@ export function savedChatId(
   chat: { readonly recordId: string; readonly sessionId: string } | undefined,
   messages: readonly { readonly role: string; readonly text: string }[],
 ): string | undefined {
-  if (chat === undefined || chat.recordId.startsWith("chat-ephemeral-")) return undefined;
+  if (chat === undefined || hasNoRecord(chat.recordId)) return undefined;
   return messages.some(({ role, text }) => role === "user" && !/^[/!]/u.test(text))
     ? chat.sessionId
     : undefined;

@@ -10,12 +10,23 @@ import { endedTurnRow, type EndedTurnSteps } from "./turn-checkpoint.js";
 import { LAST_STEPS_CAN_BE_MISSING } from "./turn-work.js";
 import { TURN_LOST } from "./turn-work-done.js";
 
+/**
+ * So long after the request went out the chat is saved with the question, so that it has it when it is opened again after its process
+ * ended while the first word was still waited for. Not before the request: a long chat takes a fifth of a second to write, and the
+ * answer would come that much later.
+ */
+const BEHIND_REQUEST_MS = 250;
+/** The same where a turn begins and nobody says when its request goes out. */
+export const BEFORE_REQUEST_MS = 1_000;
+
 /** Calls that come close together are saved once. */
 const FIRST_WAIT_MS = 500;
 /** A long chat takes long to write: it is then written less often, so that the writes take a twentieth of the time. */
 const REST_PER_WRITE = 20;
 
 export interface UnfinishedTurn {
+  /** The model is asked: `save` writes the chat with the question in a moment. Only the first request of a turn counts. */
+  asked(save: () => Promise<unknown>, afterMs?: number): void;
   /** Something ran or began to run: saves it in a moment. The calls are read then, not now. */
   note(read: () => EndedTurnSteps): void;
   /** The turn has ended. Resolves when no write of it is on its way any more. */
@@ -49,6 +60,9 @@ export function createUnfinishedTurn(
   let saveMs = 0;
   let savedAt = 0;
   let read: Parameters<UnfinishedTurn["note"]>[0] | undefined;
+  /** Whether this turn has asked, and the timer until its question is saved. */
+  let isAsked = false;
+  let question: ReturnType<typeof setTimeout> | undefined;
   const plan = (): void => {
     timer = setTimeout(write, Math.max(FIRST_WAIT_MS, stepsMs * REST_PER_WRITE));
     timer.unref?.();
@@ -78,18 +92,23 @@ export function createUnfinishedTurn(
       later.unref?.();
     }
     if (busy || rest > 0) return;
+    clearTimeout(question); // it is written with them
+    follow(
+      begun,
+      save(kept).then((saved) => {
+        if (isWritten(saved)) own.isSaved();
+        if (isOfDeletedChat(saved)) own.wipe();
+        if (own !== steps || !own.hasFailed() || isSaid) return;
+        isSaid = true;
+        sayNotKept();
+      }),
+    );
+  };
+  /** One write of the whole chat at a time, and the next one after a rest. */
+  const follow = (begun: number, saving: Promise<unknown>): void => {
     busy = true;
-    writing = save(kept)
-      .then(
-        (saved) => {
-          if (isWritten(saved)) own.isSaved();
-          if (isOfDeletedChat(saved)) own.wipe();
-          if (own !== steps || !own.hasFailed() || isSaid) return;
-          isSaid = true;
-          sayNotKept();
-        },
-        () => undefined,
-      )
+    writing = saving
+      .catch(() => undefined)
       .then(() => {
         busy = false;
         savedAt = Date.now();
@@ -99,12 +118,22 @@ export function createUnfinishedTurn(
       });
   };
   return {
+    asked(saveQuestion, afterMs = BEHIND_REQUEST_MS) {
+      if (isAsked) return;
+      isAsked = true;
+      question = setTimeout(() => {
+        if (!busy) follow(Date.now(), saveQuestion());
+      }, afterMs);
+      question.unref?.();
+    },
     note(next) {
       read = next;
       if (timer === undefined) plan();
     },
     end() {
       read = undefined;
+      isAsked = false;
+      clearTimeout(question);
       stopWaiting();
       steps = createRunningSteps(folder);
       isSaid = false;

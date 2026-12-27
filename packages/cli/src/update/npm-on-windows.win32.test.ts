@@ -16,7 +16,8 @@ import { runRegistryUpdateNpm } from "@omega/studio";
 import { afterEach, describe, expect, it } from "vitest";
 import { runPackageManagerUpdate } from "./package-manager-update.js";
 import { npmPrefixOf } from "./registry-rollback.js";
-import { canStartNpm, npmPackageDir } from "./staged-install.js";
+import { npmPackageDir } from "./ready-copy.js";
+import { canStartNpm } from "./staged-install.js";
 
 const PACKAGE = "@future-agi/omega";
 const START = "node_modules\\@future-agi\\omega\\omega-launch.cjs";
@@ -55,6 +56,7 @@ function world(version = "1.0.1") {
   const env = { ...process.env, OMEGA_HOME: path.join(root, "home") };
   const update = async (
     give: (staging: string) => void,
+    latest = "1.4.0",
   ): Promise<{ code: number; text: string }> => {
     let text = "";
     const code = await runPackageManagerUpdate({
@@ -63,7 +65,7 @@ function world(version = "1.0.1") {
       env,
       method: { kind: "npm-registry", packageName: PACKAGE, version, prefix },
       seams: {
-        fetchLatestVersion: async () => "1.4.0",
+        fetchLatestVersion: async () => latest,
         publishedSize: async () => undefined,
         runStep: (step) => {
           if (step.tool === "npm") give(step.prefix);
@@ -117,7 +119,7 @@ describe.runIf(process.platform === "win32")("omega update on Windows", () => {
     const { code } = await update((staging) => writeInstall(staging, "1.4.0", { cmd: "new" }));
     expect([code, script()]).toEqual([0, expect.stringContaining("rem new")]);
     writeFileSync(path.join(prefix, "omega.cmd"), "another program");
-    const again = await update((staging) => writeInstall(staging, "1.5.0"));
+    const again = await update((staging) => writeInstall(staging, "1.5.0"), "1.5.0");
     expect([again.code, again.text]).toEqual([
       1,
       expect.stringContaining("is not the script npm made"),

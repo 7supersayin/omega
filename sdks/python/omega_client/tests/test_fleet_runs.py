@@ -268,9 +268,9 @@ class FleetRuns(unittest.TestCase):
         self.assertEqual(self.client(server).invoke("helper", "Say hello").output, "Hello!")
         slow = self.stand_in(statuses=("active",), on_read=self.clock(150))
         error = self.failure(lambda: self.client(slow).invoke("helper", "Say hello"))
-        self.assertEqual((type(error), error.code, error.status), (self.module.FleetError, "timeout", None))
+        self.assertEqual((type(error), error.code, error.status, error.run_id), (self.module.FleetError, "timeout", None, RUN))
         self.assertEqual(str(error), f"Timed out waiting for run {RUN} to settle (status=active). The run goes on: "
-                                     f"read it with get_run('{RUN}'). Calling again starts the work a second time, unless both calls have the same idempotency_key. Set timeout to wait longer.")
+                                     f"wait for it with wait_for_run('{RUN}'). Calling again starts the work a second time, unless both calls have the same idempotency_key. Set timeout to wait longer.")
         self.assertEqual(len(slow.requests), 5)
 
     def test_a_timeout_that_the_caller_set_is_kept(self):
@@ -280,6 +280,7 @@ class FleetRuns(unittest.TestCase):
         remote = self.module.connect(server.url, "token", timeout=45).fleet
         for call in (lambda: self.client(server).invoke("helper", "Say hello", timeout=45),
                      lambda: self.client(server, timeout=45).invoke("helper", "Say hello"),
+                     lambda: self.client(server, timeout=45.0).wait_for_run(RUN, agent="helper"),
                      lambda: remote.invoke("helper", "Say hello"),
                      lambda: changed.invoke("helper", "Say hello")):
             before = len(server.requests)
@@ -320,12 +321,24 @@ class FleetRuns(unittest.TestCase):
                       aio.async_connect("http://127.0.0.1:1", "token").fleet._sync):
             self.assertEqual((fleet.timeout, fleet._wait_limit(None)), (45.0, 600.0))
 
+    def test_wait_for_run_takes_the_id_of_a_run_that_was_already_started(self):
+        server = self.stand_in(statuses=("active", "active", "done"), answers=("Hello!",))
+        self.assertEqual(self.client(server).wait_for_run(RUN, poll_interval=0.005).output, "Hello!")
+        self.assertEqual(server.paths(), [f"GET /workspace/conversations/{RUN}"] * 3)
+
+        async def main():
+            return await self.module.AsyncFleetClient(server.url).wait_for_run(RUN, agent="helper")
+
+        self.assertEqual(asyncio.run(main()).output, "Hello!")
+        self.assertEqual(server.paths()[-1], f"GET /os/agents/helper/runs/{RUN}")
+
     def test_a_refused_or_interrupted_run_ends_the_wait(self):
         for status in ("refused", "interrupted"):
             with self.subTest(status=status):
                 server = self.stand_in(statuses=(status,), studio=lambda: {"id": RUN, "workflowId": "helper", "status": status})
                 fleet = self.client(server, mode="studio", timeout=1)
                 self.assertEqual(fleet.invoke("helper", "Say hello").status, status)
+                self.assertEqual(fleet.wait_for_run(RUN).status, status)
 
     def test_a_cancelled_async_wait_ends_at_once(self):
         server = self.stand_in(statuses=("active",))
@@ -361,20 +374,20 @@ class FleetRuns(unittest.TestCase):
     def test_an_error_after_studio_named_the_run_names_it_too(self):
         slow = self.stand_in(studio=lambda: time.sleep(2))
         late = self.failure(lambda: self.client(slow, timeout=0.3).invoke("helper", "Say hello", surface="studio"))
-        self.assertEqual((late.code, late.status), ("network_error", None))
+        self.assertEqual((late.code, late.status, late.run_id), ("network_error", None, RUN))
         self.assertRegex(str(late), r"^Network request to /studio/v1/runs failed: .*timed out\. The run may still go on: "
-                                    rf"read it with get_run\('{RUN}'\)\. Calling again starts the work a second time, unless both calls have the same idempotency_key\.$")
+                                    rf"wait for it with wait_for_run\('{RUN}'\)\. Calling again starts the work a second time, unless both calls have the same idempotency_key\.$")
         self.assertEqual(len(slow.requests), 1)
 
         refused = self.failure(lambda: self.client(self.stand_in(studio=lambda: None, reads_refused=True)).invoke("helper", "Hi", surface="studio"))
         # It may start runs and not read them: the error tells how its own request ended.
-        self.assertEqual((type(refused), refused.code, refused.status), (self.module.FleetError, "network_error", None))
-        self.assertIn(f"The run may still go on: read it with get_run('{RUN}').", str(refused))
+        self.assertEqual((type(refused), refused.code, refused.status, refused.run_id), (self.module.FleetError, "network_error", None, RUN))
+        self.assertIn(f"The run may still go on: wait for it with wait_for_run('{RUN}').", str(refused))
 
         error = {"code": "run_failed", "message": "The run could not be saved."}
         failed = self.failure(lambda: self.client(self.stand_in(studio=lambda: {"status": 500, "error": error})).invoke("helper", "Hi", surface="studio"))
-        self.assertEqual((type(failed), failed.status, failed.code, failed.message, failed.details),
-                         (self.module.FleetServerError, 500, *error.values(), error))
+        self.assertEqual((type(failed), failed.status, failed.code, failed.message, failed.details, failed.run_id),
+                         (self.module.FleetServerError, 500, *error.values(), error, RUN))
 
     def test_a_cancelled_async_wait_ends_the_request_that_studio_holds(self):
         server = self.stand_in(studio=lambda: time.sleep(8))
@@ -389,12 +402,70 @@ class FleetRuns(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 4)
         self.assertEqual(server.paths(), ["POST /studio/v1/runs"])
 
-    def test_the_idempotency_key_is_the_callers_and_never_our_own(self):
+    def test_the_idempotency_key_is_the_callers_or_a_new_one_with_each_start(self):
         server = self.stand_in()
         self.client(server).invoke("helper", "Say hello", idempotency_key="greeting-1", poll_interval=0.005)
-        self.client(server).invoke("helper", "Say hello", poll_interval=0.005)
+        for _start in range(2):
+            self.client(server).invoke("helper", "Say hello", poll_interval=0.005)
         keys = [{k.lower(): v for k, v in headers.items()}.get("idempotency-key") for method, _path, headers in server.requests if method == "POST"]
-        self.assertEqual(keys, ["greeting-1", None])
+        self.assertEqual(keys[0], "greeting-1")
+        self.assertEqual(len(set(keys)), 3)
+        self.assertRegex(keys[1], r"^[0-9a-f-]{36}$")
+
+    def test_a_start_whose_answer_got_lost_is_asked_for_again_where_the_server_keeps_keys(self):
+        body = json.dumps({"run": {"id": RUN, "status": "done", "output": "Hello!"}}).encode()
+        # The first answer never comes, the second one breaks off, the third one is whole.
+        answers = (None, b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 200\r\n\r\n{\"run\":",
+                   b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: %d\r\n\r\n%s" % (len(body), body))
+        for surface in ("studio", "workspace", "os"):
+            with self.subTest(surface=surface), socket.create_server(("127.0.0.1", 0)) as listener:
+                keys = []
+
+                def serve():
+                    while True:
+                        try:
+                            connection, _address = listener.accept()
+                        except OSError:
+                            return
+                        head = connection.recv(65536).decode()
+                        if head.startswith("POST"):
+                            keys.append(next(line.split(":", 1)[1].strip() for line in head.split("\r\n") if line.lower().startswith("idempotency-key:")))
+                        answer = answers[min(len(keys), 3) - 1]
+                        if answer is not None:
+                            connection.sendall(answer)
+                        connection.close()
+
+                threading.Thread(target=serve, daemon=True).start()
+                client = self.module.FleetClient(f"http://127.0.0.1:{listener.getsockname()[1]}")
+                start = lambda: client.invoke("helper", "Say hello", surface=surface)
+                if surface == "os":
+                    self.assertIn("may have been started", str(self.failure(start)))
+                    self.assertEqual(len(keys), 1)
+                    continue
+                run = start()
+                self.assertEqual((run.id, run.output, len(keys), len(set(keys))), (RUN, "Hello!", 3, 1))
+
+    def test_the_work_is_not_started_on_another_route_when_the_answer_got_lost_and_then_the_route_is_gone(self):
+        for key in ({}, {"idempotency_key": "mine"}):
+            with self.subTest(key=key), socket.create_server(("127.0.0.1", 0)) as listener:
+                posts = []
+
+                def serve():
+                    while True:
+                        try:
+                            connection, _address = listener.accept()
+                        except OSError:
+                            return
+                        posts.append(connection.recv(65536).decode().split(" ")[1])
+                        # The agent routes are not on this server, and the workspace is gone after it started the work.
+                        if len(posts) != 2:
+                            connection.sendall(b"HTTP/1.1 404 Not Found\r\nconnection: close\r\ncontent-length: 2\r\n\r\n{}")
+                        connection.close()
+
+                threading.Thread(target=serve, daemon=True).start()
+                client = self.module.FleetClient(f"http://127.0.0.1:{listener.getsockname()[1]}", retry_base_delay=0.001)
+                self.assertIn("may have been started", str(self.failure(lambda: client.invoke("helper", "Say hello", **key))))
+                self.assertEqual(posts, ["/os/agents/helper/runs", "/workspace/conversations", "/workspace/conversations"])
 
     def follow(self, server, client=None, **options):
         """The events of one stream, their text together, and the error that ended it."""
@@ -478,7 +549,7 @@ class FleetRuns(unittest.TestCase):
                 server = self.stand_in(statuses=("done" if "answers" in case else "active",), answers=case.get("answers", ()), output=case.get("output"), events=events)
                 events, _text, error = self.follow(server, **({"run_id": RUN, "last_event_id": "1"} if case.get("resumed") else {}))
                 if case.get("error"):
-                    self.assertEqual(error.code, "server_error")
+                    self.assertEqual((error.code, error.run_id), ("server_error", RUN))
                 else:
                     self.assertEqual((error, events[-1].type, events[-1].status), (None, "status", "done"))
                 self.assertEqual(["|" if event.type == "message_complete" else event.text for event in events if event.type.startswith("message_")], case["events"])
@@ -509,7 +580,7 @@ class FleetRuns(unittest.TestCase):
                     _events, text, error = self.follow(server, self.client(server, timeout=0.2), **options)
                     self.assertEqual(text, begun or "")
                     self.assertIsNotNone(error)
-                    self.assertEqual(error.code, codes.get(away, "network_error"))
+                    self.assertEqual((error.code, error.run_id), (codes.get(away, "network_error"), RUN))
                     if away == 403 and begun is None:
                         # A first connection that is refused for good ends the stream as before, with the server's own words.
                         self.assertEqual(str(error), "Not now.")
@@ -521,7 +592,7 @@ class FleetRuns(unittest.TestCase):
         self.assertEqual(self.follow(server)[1:], ("Checked.Checked.", None))
         server = self.stand_in(answers=self.ANSWERS, events=(self.steps(self.started, self.says("Perhaps "), self.hard), self.steps()))
         _events, text, error = self.follow(server)
-        self.assertEqual((text, error and error.code), ("Perhaps ", "network_error"))
+        self.assertEqual((text, error and error.code, error and error.run_id), ("Perhaps ", "network_error", RUN))
 
     def test_what_can_be_known_after_a_resume_and_without_event_ids(self):
         server = self.stand_in(answers=self.ANSWERS, events=(self.steps(self.says("Two "), self.hard), 503))
@@ -686,10 +757,10 @@ class FleetRuns(unittest.TestCase):
             events = iter(stream)
             self.assertEqual([next(events).text, next(events).text], [None, "Hel"])
             error = self.failure(lambda: next(events))
-        self.assertEqual((type(error), error.code), (self.module.FleetError, "stream_error"))
+        self.assertEqual((type(error), error.code, error.run_id), (self.module.FleetError, "stream_error", RUN))
         self.assertEqual(str(error), f"The events of run {RUN} ended before the run did. 5 new attempts brought nothing new. "
-                                     f"The run may still go on: read it with get_run('{RUN}').")
-        self.assertEqual([round(wait, 3) for wait in waits if wait is not None and wait < 0.1], [0.007, 0.014, 0.021, 0.028, 0.035])
+                                     f"The run may still go on: wait for it with wait_for_run('{RUN}').")
+        self.assertEqual([round(wait, 3) for wait in waits if wait is not None and wait < 0.2], [0.007, 0.014, 0.028, 0.056, 0.112])
         self.assertEqual(sum(path.endswith("/events") for path in server.paths()), 6)
         self.assertFalse([path for path in server.paths() if path.startswith("POST")])
 

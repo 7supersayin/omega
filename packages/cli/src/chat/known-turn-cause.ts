@@ -1,3 +1,4 @@
+import { AFTER_STOPPED_ANSWER, stoppedAnswer } from "../connect/local-answer-end.js";
 import {
   CLASSIFIED_TURN_FAILURE_HEADLINES,
   TOOL_CALLS_ON_FIX,
@@ -33,6 +34,13 @@ export function knownTurnCause(input: {
       again: `${set} run this command again.`,
     };
   }
+  const stopped = stoppedAnswer(message);
+  if (stopped !== undefined)
+    return {
+      what: stopped,
+      inChat: AFTER_STOPPED_ANSWER,
+      again: "Run this command again, or with --model and another model.",
+    };
   const cut = repliesCutCause(message);
   if (cut !== undefined)
     return { what: `${capital(cut)}.`, inChat: REPLIES_CUT_IN_CHAT, again: REPLIES_CUT_AGAIN };

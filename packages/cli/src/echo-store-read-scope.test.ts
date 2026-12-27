@@ -109,7 +109,7 @@ describe("commands that print no typed value read no connect store", () => {
       refusal = await runMain(["first-run", "evidence", "--secret=OMEGA_MODEL_API_KEY"]).then(() => undefined, (error: unknown) => error);
     });
     expect(refusal instanceof Error ? refusal.message : refusal).toBe(EQUALS_FORM);
-    expect(storeTouches()).toBe(0);
+    expect([storeReads(), storeTouches()]).toEqual([0, 1]); // the check at the start looks whose the file is, and opens none
   });
 
   it("a throw that quotes a typed value and is caught reads nothing; the same error printed by the bin reads the store once", async () => {

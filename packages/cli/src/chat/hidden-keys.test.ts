@@ -20,6 +20,27 @@ describe("the first piece of a key", () => {
     }
   });
 
+  it("hides a whole key straight behind a word, and the word stays", () => {
+    for (const [start, length] of [
+      [`sk-ant-${"api03-"}`, 93],
+      ["sk-proj-", 90],
+      ["ghp_", 36],
+      ["glpat-", 20],
+      ["gsk_", 52],
+    ] as const) {
+      const key = `${start}${"aB3dEFgH7jK9sT4uVW2x".repeat(12).slice(0, length)}`;
+      const hidden = withHiddenKeys(`look at the shop${key} please`);
+      expect(hidden).toMatch(/^look at the shop\S{3,8}•••••• please$/u);
+      expect(hidden.startsWith(`look at the shop${start.slice(0, 3)}`)).toBe(true);
+    }
+    for (const text of [
+      `task-${"0a1b2c3d".repeat(4)} is done, disk-${"0a1b2c3d".repeat(4)} is full`,
+      "see desk-proj-Farm-2024-Q3-Review-Of-The-API-v2-And-Its-Results-In-H1",
+      `configd_${"aB3dEFgH7jK9".repeat(4)}`,
+    ])
+      expect(keysHidden(text), text).toBeUndefined();
+  });
+
   it("needs no digit behind a beginning that no other word has", () => {
     for (const start of ["sk-proj-", "sk-ant-", "ghp_", "github_pat_", "glpat-", "gsk_", "AIza"])
       expect(withHiddenKeys(`use ${start}ABCDefgh`)).toMatch(/^use \S*••••••$/u);
@@ -89,7 +110,7 @@ describe("the first piece of a key", () => {
   it("keeps the words around it, the end of the sentence and every line", () => {
     const key = `sk-proj-${body(40)}`;
     expect(withHiddenKeys(`take ${key}, not ${key}.\nthen "${key}" now`)).toBe(
-      'take sk-proj-••••••, not sk-proj-••••••.\nthen "sk-proj-••••••" now',
+      'take sk-••••••, not sk-••••••.\nthen "sk-••••••" now',
     );
     expect(keysHidden(`take ${key}  `)?.isLast).toBe(true);
     expect(keysHidden(`take ${key} now`)?.isLast).toBe(false);
@@ -98,12 +119,12 @@ describe("the first piece of a key", () => {
   it("keeps the cursor where it is in the text", () => {
     const key = `gsk_${body(40)}`;
     const text = `a ${key} b ${key} c`;
-    const shown = "a gsk_•••••• b gsk_•••••• c";
+    const shown = "a gsk•••••• b gsk•••••• c";
     const at = (cursor: number) => keysHidden(text, cursor)?.cursor;
     expect(keysHidden(text)?.text).toBe(shown);
     expect([0, 2].map(at)).toEqual([0, 2]);
     expect(at(2 + key.length)).toBe(shown.indexOf(" b"));
-    expect(at(text.lastIndexOf(key))).toBe(shown.lastIndexOf("gsk_"));
+    expect(at(text.lastIndexOf(key))).toBe(shown.lastIndexOf("gsk"));
     expect(at(text.length)).toBe(shown.length);
     for (let cursor = 0; cursor <= text.length; cursor += 1) {
       expect(at(cursor)).toBeGreaterThanOrEqual(cursor === 0 ? 0 : at(cursor - 1)!);

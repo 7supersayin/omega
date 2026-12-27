@@ -364,6 +364,11 @@ function notThere(error, root) {
 
 export function loadFailure(error, projectRoot) {
   const root = realpathSync(projectRoot);
+  // A row of `omega.agents` that registry.mjs refuses brings its own words.
+  if (error?.named !== undefined)
+    return {
+      loadError: { ...NEUTRAL, message: shown(error.named.message), hint: shown(error.named.hint) },
+    };
   const syntax = error instanceof SyntaxError ? syntaxError(error, root) : undefined;
   if (syntax !== undefined) return { loadError: syntax };
   if (error?.code === "ERR_MODULE_NOT_FOUND" || error?.code === "MODULE_NOT_FOUND")

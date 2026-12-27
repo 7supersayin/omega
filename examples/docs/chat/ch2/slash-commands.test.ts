@@ -270,6 +270,8 @@ test("line mode: /schedule writes the task to the project's schedule file, a bar
 const CHAT_PAGES = ["slash-commands.md", "background-tasks.md", "mcp-plugins-and-skills.md", "customize.md"];
 /** Partial names the menu docs show being typed (`/mdl` finds `/model`): queries, not commands. */
 const TYPED_QUERIES = new Set(["/mdl", "/cr", "/mo"]);
+/** Answered by the full-screen chat and named where a link stands (customize.md); the menu does not list it. */
+const NOT_IN_THE_MENU = new Set(["/links"]);
 
 test("every slash command these pages name in inline code is a command the chat has", async () => {
   const rows = await registry();
@@ -291,7 +293,7 @@ test("every slash command these pages name in inline code is a command the chat 
     // `/omega:pr` (slash-commands.md) runs the built-in beside your own command of that name; `/omega` alone is no command.
     const unknown = [...new Set(named)].filter(
       (name) => !known.has(name) && !name.startsWith("/path") && name !== "/tmp" && name !== "/var" && name !== "/user" && name !== "/omega"
-        && !TYPED_QUERIES.has(name)
+        && !TYPED_QUERIES.has(name) && !NOT_IN_THE_MENU.has(name)
     );
     assert.deepEqual(unknown, [], `${file} names commands the chat does not have`);
   }

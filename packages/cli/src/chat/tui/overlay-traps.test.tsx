@@ -50,7 +50,7 @@ async function submitSlashLine(stdin: { write: (s: string) => void }, lastFrame:
   // With no panel on screen nothing owns the key, and an idle Esc clears the draft like any other
   // (flow-slash-discovery), so it is pressed only over a panel. The panel paints a frame after the text.
   await new Promise((resolve) => setTimeout(resolve, 60));
-  if (/(?:· esc(?: dismiss)?|Esc back)\s*$/mu.test(lastFrame() ?? "")) {
+  if (/(?:· esc(?: dismiss)?|Esc back)[\s─…╯│]*$/mu.test(lastFrame() ?? "")) {
     stdin.write(String.fromCharCode(27)); // Esc dismisses the slash menu
   }
   await vi.waitFor(() => {
@@ -96,7 +96,7 @@ describe("process panel (/ps)", () => {
     const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await submitSlashLine(stdin, lastFrame, "/ps");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("◇ running work"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Running work"));
     expect(lastFrame() ?? "").toContain("refactor lane");
 
     stdin.write("\x03");
@@ -105,7 +105,7 @@ describe("process panel (/ps)", () => {
     expect(cancelBackgroundTask).not.toHaveBeenCalled();
   });
 
-  it("Ctrl-K is not `k`: only the bare key cancels the selected task", async () => {
+  it("neither Ctrl-K nor a typed k stops the selected task: Enter and Stop it do", async () => {
     const { controller, cancelBackgroundTask } = processController();
     const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
@@ -115,7 +115,14 @@ describe("process panel (/ps)", () => {
     stdin.write("\x0b"); // Ctrl-K
     await settleInkInput();
     expect(cancelBackgroundTask).not.toHaveBeenCalled();
-    stdin.write("k");
+    stdin.write("\r");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Stop it"));
+    for (const key of ["\u001b[B", "\u001b[B"]) {
+      stdin.write(key);
+      await settleInkInput();
+    }
+    expect(cancelBackgroundTask).not.toHaveBeenCalled();
+    stdin.write("\r");
     await vi.waitFor(() => expect(cancelBackgroundTask).toHaveBeenCalledWith("bg-1"));
   });
 });
@@ -198,7 +205,7 @@ describe("onboarding wizard", () => {
       stdin.write("\r");
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain(next));
     }
-    expect(lastFrame() ?? "").toContain("index this project");
+    expect(lastFrame() ?? "").toContain("Index this project");
     stdin.write("i");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Enter runs /init now"));
     stdin.write("\r");
@@ -216,7 +223,7 @@ describe("typed /model and the model switch", () => {
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     await submitSlashLine(stdin, lastFrame, "/model anthropic claude-next-preview");
     await vi.waitFor(() => expect(switchModel).toHaveBeenCalledWith("anthropic", "claude-next-preview"));
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("✓ model → claude-next-preview"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("✓ claude-next-preview answers"));
     expect(lastFrame() ?? "").not.toContain("pick a model"); // no picker round-trip
   });
 
@@ -314,10 +321,11 @@ describe("fullscreen wheel", () => {
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     for (let i = 1; i <= 16; i += 1) { controller.submit(`message number ${i}`); }
     await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/(?:streamed reply[^]*){5}What should we do\?/u));
+    const atEnd = lastFrame();
     stdin.write("\x1b[<64;10;5M"); // wheel up
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Enter goes down"));
+    await vi.waitFor(() => expect(lastFrame()).not.toBe(atEnd));
     expect(lastFrame() ?? "").not.toContain("[<64");
     stdin.write("\x1b[<65;10;5M"); // wheel down, back to the latest
-    await vi.waitFor(() => expect(lastFrame() ?? "").not.toContain("Enter goes down"));
+    await vi.waitFor(() => expect(lastFrame()).toBe(atEnd));
   });
 });

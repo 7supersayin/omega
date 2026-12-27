@@ -123,7 +123,9 @@ describe("Studio synchronous before-listen boundary", () => {
     // close, and the fixed list a visitor's request is held to before the gate (auth/visitors.ts). The previous pin was 028eeccf.
     // Plus the project's own model keys, counted at the start and after each reload (keys/project-keys.ts): the import and two
     // calls. The previous pin was 96522e80.
-    expect(createHash("sha256").update(absentBytes).digest("hex")).toBe("4cb0ac72298628049afd60cd16c86a2731167c8903d4267cb975c8f39002c941");
+    // Plus the optional `signIn` option (omega serve with the project's own sign-in): its field, its own-field read and the names
+    // opened before the first retention pass. The previous pin was 4cb0ac72.
+    expect(createHash("sha256").update(absentBytes).digest("hex")).toBe("311acb3de44913e51a5e50fea30184cf29fc76e8b6042519dc49763c4af64b72");
   });
 
   it("server-before-listen-absent-preserves-listen-and-handle", async () => {

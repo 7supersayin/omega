@@ -16,7 +16,7 @@ import {
   type WorkflowRunStore,
 } from "@omega/core";
 import { isBridgeWorkflow } from "@omega/studio-adapter-bridge";
-import type { StudioRunStatus } from "@omega/studio-protocol";
+import type { StudioChatPosition, StudioRunStatus } from "@omega/studio-protocol";
 import type { SqliteConnection } from "../store/sqlite.js";
 import type { Transact } from "./postgres-connection.js";
 
@@ -33,6 +33,8 @@ export interface ShortRecord {
   readonly workflow: AgentWorkflow;
   /** The newest checkpoint of a bridge run, which says whether its agent waits at a question of its own. */
   readonly newest?: AgentWorkflowCheckpoint;
+  /** Where its message stands in its chat, for a turn of an agent's chat. */
+  readonly chat?: StudioChatPosition;
   /** What the row of a list shows of it beside that. Missing where only the whole record says it, or where it is not small. */
   readonly row?: ShortRecordRow;
 }
@@ -70,6 +72,8 @@ interface ShortRow {
   readonly first_kind: string | null;
   /** The first step's input, as JSON. */
   readonly first_input: string | null;
+  /** The place of its message in the chat, as JSON: of a chat's input that alone, never the conversation beside it. */
+  readonly chat: string | null;
   /** Some of its checkpoints are rows of their own: only core puts them together. */
   readonly apart: boolean | number;
 }
@@ -219,6 +223,7 @@ async function recordOf(
     updatedAt: row.updated_at,
     ...(row.last === null ? {} : { lastCheckpointId: row.last }),
     workflow,
+    ...placed(row.chat === null ? undefined : (JSON.parse(row.chat) as unknown)),
     ...rowPart(row),
   };
 }
@@ -243,6 +248,34 @@ function rowPart(row: RowPart): Pick<ShortRecord, "row"> {
           }),
     },
   };
+}
+
+/** The place that `chat` names, when it is one. */
+function placeOf(chat: unknown): StudioChatPosition | undefined {
+  if (typeof chat !== "object" || chat === null) return undefined;
+  const turn = Object.hasOwn(chat, "turn") ? (chat as { readonly turn: unknown }).turn : undefined;
+  const after = Object.hasOwn(chat, "after") ? (chat as { readonly after: unknown }).after : null;
+  return typeof turn === "string" && turn !== "" && (after === null || typeof after === "string")
+    ? { turn, after }
+    : undefined;
+}
+
+function placed(chat: unknown): Pick<ShortRecord, "chat"> {
+  const place = placeOf(chat);
+  return place === undefined ? {} : { chat: place };
+}
+
+/** The `chat` of a chat turn's input (its message, the conversation before it and its place); the conversation is not looked at. */
+function chatOf(input: unknown): unknown {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) return undefined;
+  const own = input as Readonly<Record<string, unknown>>;
+  const turn = ["message", "history", "chat"].every((key) => Object.hasOwn(own, key));
+  return turn && typeof own.message === "string" && Array.isArray(own.history) ? own.chat : undefined;
+}
+
+/** Where a chat's message stands, from the input that its run was started with; undefined for any other input. */
+export function chatPlaceOf(input: unknown): StudioChatPosition | undefined {
+  return placeOf(chatOf(input));
 }
 
 function statusOf({ status, waiting, last }: ShortRow): StudioRunStatus {
@@ -272,6 +305,7 @@ export function shortOf(record: WorkflowRunRecord): ShortRecord {
     ...(newest === undefined ? {} : { lastCheckpointId: newest.id }),
     workflow,
     ...(newest === undefined || !isBridgeWorkflow(workflow) ? {} : { newest }),
+    ...placed(chatOf(record.input.input)),
     ...rowPart({
       started_at: record.startedAt,
       ended_at: record.endedAt,
@@ -335,7 +369,9 @@ export function sqliteRecordRows(db: SqliteConnection): RecordRows {
         ${of("run.checkpoints[#-1].id")} AS last, CASE status WHEN 'waiting' THEN ${of("run.output.waiting")} END AS waiting,
         ${of("startedAt")} AS started_at, ${of("endedAt")} AS ended_at, ${of("metadata")} AS metadata, ${of("run.refusal")} AS refusal,
         ${of("run.stopReason")} AS stop, json_array_length(payload_json, '$.run.steps') AS steps, ${of("run.steps[0].kind")} AS first_kind,
-        payload_json -> '$.run.steps[0].input' AS first_input, ${of("workflow")} AS workflow, EXISTS (SELECT 1 FROM omega_workflow_run_checkpoints WHERE run_id = r.id) AS apart
+        payload_json -> '$.run.steps[0].input' AS first_input, ${of("workflow")} AS workflow,
+        CASE WHEN json_type(payload_json, '$.input.input.message') = 'text' AND json_type(payload_json, '$.input.input.history') = 'array'
+          THEN payload_json -> '$.input.input.chat' END AS chat, EXISTS (SELECT 1 FROM omega_workflow_run_checkpoints WHERE run_id = r.id) AS apart
         FROM omega_workflow_runs r WHERE id = ?`);
       return ids.flatMap((id) => (one.get(id) ?? []) as ShortRow | []);
     },
@@ -365,6 +401,8 @@ export function postgresRecordRows(query: Transact, schema: string): RecordRows 
         r->>'startedAt' AS started_at, r->>'endedAt' AS ended_at, (r->'metadata')::text AS metadata, (r #> '{run,refusal}')::text AS refusal,
         (r #> '{run,stopReason}')::text AS stop, jsonb_array_length(r #> '{run,steps}') AS steps, r #>> '{run,steps,0,kind}' AS first_kind,
         (r #> '{run,steps,0,input}')::text AS first_input,
+        CASE WHEN jsonb_typeof(r #> '{input,input,message}') = 'string' AND jsonb_typeof(r #> '{input,input,history}') = 'array'
+          THEN (r #> '{input,input,chat}')::text END AS chat,
         COALESCE((r->>'__omegaDeltaCheckpoints')::boolean, false) AS apart
         FROM (SELECT id, ${version}, status, record || '{}'::jsonb AS r FROM ${table} WHERE id = ANY($1) OFFSET 0) AS one`;
       return (await query(sql, [ids])).rows as unknown as ShortRow[];

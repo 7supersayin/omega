@@ -108,6 +108,8 @@ describe("refusal and failure tool cards wrap at the terminal edge", () => {
     const frame = renderToString(<MessageLine theme={plainTuiTheme} message={{ id: "turn", role: "system", text }} columns={80} />, { columns: 80 });
     const lines = frame.split("\n");
     expect(Math.max(...lines.map((line) => line.length))).toBeLessThanOrEqual(80);
-    expect(squash(frame)).toContain(squash(screenFailure(text)));
+    // The headline without a reason is said in words, everything below it stays as it is.
+    expect(squash(frame)).toContain(squash("Stopped    This message broke off, and Omega does not know why"));
+    expect(squash(frame)).toContain(squash(screenFailure(text).replace("Message failed.", "")));
   });
 });

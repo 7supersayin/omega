@@ -11,7 +11,7 @@ const dirs: string[] = [];
 function makeNoRgBinDir(): string {
   const binDir = mkdtempSync(path.join(tmpdir(), "omega-ref1581-norg-bin-"));
   dirs.push(binDir);
-  for (const bin of ["bash", "sh", "find", "head", "sort"]) {
+  for (const bin of ["bash", "sh", "find", "grep", "head", "sort", "xargs"]) {
     try {
       const resolved = execFileSync("which", [bin], { encoding: "utf8" }).trim();
       if (resolved) symlinkSync(resolved, path.join(binDir, bin));
@@ -83,6 +83,27 @@ describe("find_files excludes .git unconditionally in real LocalSandbox with and
       expect(out.paths.some((p) => p.includes("src/one.ts")), mode.label).toBe(true);
       expect(out.paths.some((p) => p.endsWith(".hidden.txt")), `${mode.label} hidden file expectation`).toBe(mode.expectHidden);
       expect(out.paths.some((p) => /(?:^|\/)\.git(?:\/|$)/.test(p)), `${mode.label} leaked .git`).toBe(false);
+    }
+  });
+
+  it("finds the files of a brace glob without ripgrep, with and without protected paths", async () => {
+    const repo = makeGitRepo();
+    for (const [file, text] of [["cart.js", "applyDiscount()"], ["cart.ts", "applyDiscount()"], ["cart.md", "applyDiscount()"]] as const) {
+      writeFileSync(path.join(repo, "src", file), `${text}\n`, "utf8");
+    }
+    const grep = createBaselineBashTools().find((tool) => tool.name === "grep")!;
+    for (const forbiddenPaths of [undefined, [".git", ".env", ".omega"]]) {
+      const sandbox = new LocalSandbox({
+        mode: "local", root: repo, confineShell: "off", env: { PATH: makeNoRgBinDir() },
+        ...(forbiddenPaths === undefined ? {} : { antiLeak: { forbiddenPaths } })
+      });
+      const out = (await grep.execute({ pattern: "applyDiscount", path: ".", glob: "*.{js,ts}" }, {
+        sandbox, runId: "r", agentId: "a", turn: 1
+      } as never)) as { engine: string; matches: string };
+      expect(out.engine).toBe("grep");
+      expect(out.matches).toContain("src/cart.js");
+      expect(out.matches).toContain("src/cart.ts");
+      expect(out.matches).not.toContain("src/cart.md");
     }
   });
 

@@ -17,7 +17,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import * as esbuild from "esbuild";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { compileCacheCode, renderOmegaLauncher } from "./launcher-env-file.mjs";
+import { asChat, CHAT_FLAGS as typedFlags } from "../src/typed-command.js";
+import { CHAT_FLAGS, compileCacheCode, renderOmegaLauncher } from "./launcher-env-file.mjs";
 
 // The launcher uses the cache only on a host that can confine a command. Its own answer decides which cases run here.
 const code = await compileCacheCode(esbuild);
@@ -93,7 +94,16 @@ function start(args = ["chat"], extra = {}, cwd = project) {
 }
 
 describe.runIf(confines)("the installed command and the compile cache", () => {
-  it.each([[[]], [["chat"]], [["chat", "--session", "a"]]])(
+  it.each([
+    [[]],
+    [["chat"]],
+    [["chat", "--session", "a"]],
+    [["-p", "say hello"]],
+    [["--print=say hello"]],
+    [["-c"]],
+    [["--model", "a", "-p", "say hello"]],
+    [["what does this project do"]],
+  ])(
     "a chat start (%j) keeps its compiled code",
     (args) => {
       const said = start(args);
@@ -103,6 +113,20 @@ describe.runIf(confines)("the installed command and the compile cache", () => {
       expect(statSync(path.dirname(stored()[0])).mode & 0o777).toBe(0o700);
     },
   );
+
+  it("knows every flag that opens a chat without the word", () => {
+    const short = [...typedFlags.keys()].filter((flag) => !flag.startsWith("--"));
+    expect(CHAT_FLAGS.map((flag) => `--${flag}`).concat(short).sort()).toEqual([...typedFlags.keys()].sort());
+    expect(short.sort()).toEqual(["-c", "-m", "-p", "-r"]);
+    for (const flag of typedFlags.keys()) expect(asChat([flag, "x"])?.[0]).toBe("chat");
+  });
+
+  it("is off in a workspace that holds Omega's home, also without the word chat", () => {
+    start();
+    expect(start(["-p", "say hello"], {}, root).here).toBeNull();
+    expect(start(["--workspace", root, "-p", "say hello"]).here).toBeNull();
+    expect(start(["-p", "say hello"]).here).not.toBeNull();
+  });
 
   it("only this process uses it: not what it starts and not its workers", () => {
     expect(start()).toMatchObject({ child: [null, null], worker: null });

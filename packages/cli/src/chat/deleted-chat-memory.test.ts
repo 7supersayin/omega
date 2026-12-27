@@ -530,6 +530,13 @@ describe("the receipt", () => {
       "  /history is now empty for this session. Files were not deleted.",
     );
     expect(says({ erased: 9 })).toEqual(["The chat and what memory had kept of it are gone."]);
+    const empty = (part: Partial<ForgottenChat> = {}) =>
+      chatMemoryLines({ ...nothing, ...part }, false).slice(1);
+    expect(empty()).toEqual([]);
+    expect(empty({ asked: 1 })).toEqual([
+      "  1 thing you asked Omega to remember is still there; /memory shows it.",
+    ]);
+    expect(empty({ erased: 1 })).toEqual(["  The chat and what memory had kept of it are gone."]);
     expect(says({ erased: 9, asked: 2 })).toEqual([
       "The chat and what memory had kept of it are gone. 2 things you asked Omega to remember are still there; /memory shows them.",
     ]);
@@ -860,12 +867,9 @@ describe("/delete confirm", () => {
     expect(answers[0]).toContain("paint the plan blue");
     expect(answers[1]).toContain("task-tree"); // it did answer
     expect(answers[1]).not.toContain("blue");
-    expect(out).toContain(
-      "1 background task of this chat stays, with what it was asked and what it answers; /tasks shows it.",
-    );
     const saved = JSON.stringify(await store.get(id));
     expect(saved).not.toContain("paint the plan blue");
-    expect(saved).toContain("look into the blue plan");
+    expect(saved).not.toContain("look into the blue plan");
   }, 120_000);
 
   it("the receipt for a script says how much went", async () => {

@@ -144,7 +144,7 @@ export function keptFor(
   { name, place, ranIn }: AllowedFamily,
   { trustedFolder, fenced }: { readonly trustedFolder: boolean; readonly fenced: boolean },
 ): string | undefined {
-  if (name === GIT_COMMANDS || place !== ranIn) return undefined;
+  if (name === GIT_COMMANDS || isYesToThisComputer(name) || place !== ranIn) return undefined;
   if (name !== "node --test" && regExpTest(SCRIPT_FILE, name)) return undefined;
   if (fenced) return "fenced";
   return trustedFolder ? projectState(place) : undefined;
@@ -152,4 +152,5 @@ export function keptFor(
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { GIT_COMMANDS } from "./git-work-card.js";
+import { isYesToThisComputer } from "./curl-here.js";
 import { placeElsewhere } from "./other-computer.js";

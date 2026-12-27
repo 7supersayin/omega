@@ -8,6 +8,7 @@ import {
   chatEffortStartNotice,
   chatEffortSwitchNotice,
   chatFastTierOn,
+  chatSpeed,
   chatModelEffortProfile,
   chatRequestSpeed,
   effortKeptWords,
@@ -71,7 +72,7 @@ describe("chatModelEffortProfile: the levels each model takes", () => {
     expect(chatModelEffortProfile({ model: "gemini-3.5-flash-lite" }).modelDefault).toBeUndefined();
     const plain = chatModelEffortProfile({ model: "gpt-4o" });
     expect(plain.levels).toEqual([]);
-    expect(plain.noLevelsReason).toBe("gpt-4o takes no reasoning-effort setting");
+    expect(plain.noLevelsReason).toBe("gpt-4o has no effort levels, so there is nothing to choose");
     expect(levels("echo")).toEqual([]);
   });
 
@@ -449,7 +450,7 @@ describe("fast tier state", () => {
 });
 
 describe("what the operator reads", () => {
-  it("the /effort card shows the model's ladder, the level in use and the fast tier with its trade-off", () => {
+  it("the /effort card shows the model's ladder, the level in use and, in one line, the speed with its own command", () => {
     const card = formatChatEffortCard(
       settings({ effort: "xhigh", effortChosen: true }),
       chatModelEffortProfile({ model: "claude-opus-5-5", vendor: "anthropic" }),
@@ -457,10 +458,7 @@ describe("what the operator reads", () => {
     );
     expect(card).toContain("effort · claude-opus-5-5");
     expect(card).toContain("low · medium · high · [xhigh] · max");
-    expect(card).toContain(
-      "fast mode: off · up to 2.5x faster output at 2x the token price, on its own rate limit",
-    );
-    expect(card).toContain("/fast on to turn it on");
+    expect(card).toContain("speed is set apart from this: standard now, /fast on changes it");
     for (const line of card.split("\n")) expect(line.length).toBeLessThanOrEqual(100);
   });
 
@@ -470,8 +468,10 @@ describe("what the operator reads", () => {
       chatModelEffortProfile({ model: "gpt-4o" }),
       effortKeptWords(true),
     );
-    expect(card).toContain("gpt-4o takes no reasoning-effort setting.");
-    expect(card).toContain("Pick a reasoning model with /model to use /effort.");
+    expect(card).toBe("\n  gpt-4o has no effort levels, so there is nothing to choose.\n  /model picks one that has levels, from low to max.\n");
+    expect(card).not.toMatch(/route|reasoning/u);
+    const chosen = settings({ effort: "high", effortChosen: true });
+    expect(formatChatEffortCard(chosen, chatModelEffortProfile({ model: "gpt-4o" }), effortKeptWords(true))).toContain("Your choice, high, counts again on a model that has them.");
   });
 
   it("an explicit off setting is shown as no effort sent", () => {
@@ -487,15 +487,31 @@ describe("what the operator reads", () => {
     ).toContain("reasoning off: no effort is sent to claude-opus-5-5");
   });
 
-  it("the menu lists only the model's levels, marks the one in use and the model default, then the fast row", () => {
+  it("the menu lists only the model's levels, marks the one in use and the model default, and never names Fast", () => {
     const rows = chatEffortMenuChoices(
       settings({ effort: "high", effortChosen: true }),
       chatModelEffortProfile({ model: "claude-opus-5-5", vendor: "anthropic" }),
     );
-    expect(rows.map((row) => row.value)).toEqual(["off", "low", "medium", "high", "xhigh", "max", "fast"]);
+    expect(rows.map((row) => row.value)).toEqual(["off", "low", "medium", "high", "xhigh", "max"]);
     expect(rows[2]!.summary).toMatch(/^model default · /);
     expect(rows[3]!.summary).toMatch(/^in use · /);
-    expect(rows[6]!.summary).toMatch(/^turn on fast mode · /);
+    expect(rows.map((row) => row.summary).join(" ")).not.toMatch(/fast/iu);
+  });
+
+  it("every model has the switch of its speed, and it says what Fast does there", () => {
+    const speedOf = (route: Parameters<typeof chatModelEffortProfile>[0], over = {}) => chatSpeed(settings(over), chatModelEffortProfile(route), route);
+    const opus = { model: "claude-opus-5-5", vendor: "anthropic" };
+    expect(speedOf(opus)).toMatchObject({ on: false, says: "Fast: up to 2.5x faster output at 2x the token price, on its own rate limit.", short: "faster, at 2x the price" });
+    expect(speedOf(opus, { fastTier: true }).on).toBe(true);
+    // Fast on another model lowers the thinking everywhere; it never turns on a service that costs more.
+    expect(speedOf(opus, { fastSteering: true }).on).toBe(false);
+    const older = { model: "claude-opus-4-6", vendor: "anthropic" };
+    expect(speedOf(older)).toMatchObject({ on: false, fasterModels: "claude-opus-5-5 or claude-fable-5-2" });
+    expect(speedOf(older).says).toContain("has no faster service. Fast lets it think less");
+    expect(speedOf(older, { fastSteering: true }).on).toBe(true);
+    // `/effort low` is a level of thinking and not the switch.
+    expect(speedOf(older, { effort: "low", fastMode: true }).on).toBe(false);
+    expect(speedOf({ model: "gpt-4o" }).says).toContain("gpt-4o has one speed only");
   });
 
   it("a switch notice appears only when a setting does not carry over as it was", () => {
@@ -509,7 +525,7 @@ describe("what the operator reads", () => {
       "effort xhigh → high: claude-opus-4-6 has no xhigh, so its closest lower level is used. /effort shows what this model takes.",
     );
     expect(chatEffortSwitchNotice(chosen, chatModelEffortProfile({ model: "gpt-4o" }))).toMatch(
-      /gpt-4o takes no effort setting; your xhigh applies again on a reasoning model/,
+      /gpt-4o has no effort levels; your xhigh counts again on a model that has them/,
     );
     expect(
       chatEffortSwitchNotice(
@@ -520,6 +536,12 @@ describe("what the operator reads", () => {
     expect(
       chatEffortSwitchNotice(settings(), chatModelEffortProfile({ model: "gpt-4o" })),
     ).toBeUndefined();
+    // Fast costs more on every service, so it never goes along to another model without a word.
+    const priority = chatModelEffortProfile({ model: "gpt-6-sol", vendor: "openai", authMode: "apiKey" });
+    expect(chatEffortSwitchNotice(settings({ fastTier: true }), priority)).toBe(
+      "Fast stays on for gpt-6-sol: faster, at a higher price. /fast off goes back to Standard.",
+    );
+    expect(chatEffortSwitchNotice(settings({ fastTier: false }), priority)).toBeUndefined();
   });
 
   it("a route that bills a faster tier by default says so once, until the operator chooses", () => {

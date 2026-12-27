@@ -34,6 +34,8 @@ export type AuthMethod =
   | "gateway"
   | "own-address"
   | `local:${string}`
+  | "free"
+  | `free:${string}`
   | "reuse"
   | "reuse-codex"
   | "reuse-claude-code"

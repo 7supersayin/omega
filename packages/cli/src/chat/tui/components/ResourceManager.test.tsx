@@ -8,6 +8,7 @@ import {
   resourceManagerKeyAction,
   type ResourceManagerTab,
 } from "./ResourceManager.js";
+import { rowsInFrame } from "./list-frame.test-helper.js";
 
 const { render, cleanup: cleanupInkRenders } = createTrackedInkRenderer();
 afterEach(cleanupInkRenders);
@@ -37,10 +38,9 @@ describe("ResourceManager", () => {
   it("uses one key grammar for navigation, opening, deletion, and closing", () => {
     expect(resourceManagerKeyAction("", { downArrow: true })).toEqual({ kind: "move", delta: 1 });
     expect(resourceManagerKeyAction("", { rightArrow: true })).toEqual({ kind: "tab", delta: 1 });
-    expect(resourceManagerKeyAction("o", {})).toEqual({ kind: "open" });
-    // Nothing on the screen names a letter, so a typed word must start nothing.
-    for (const letter of "abcefghilmnprstuvwxyz") expect(resourceManagerKeyAction(letter, {}), letter).toEqual({ kind: "noop" });
-    expect(resourceManagerKeyAction("d", {})).toEqual({ kind: "delete" });
+    expect(resourceManagerKeyAction("", { return: true })).toEqual({ kind: "open" });
+    // A letter is the begin of a message, so none of them opens, moves or deletes something.
+    for (const letter of "abcdefghijklmnopqrstuvwxyz") expect(resourceManagerKeyAction(letter, {}), letter).toEqual({ kind: "noop" });
     expect(resourceManagerKeyAction("", { escape: true })).toEqual({ kind: "cancel" });
   });
 
@@ -57,16 +57,16 @@ describe("ResourceManager", () => {
         onClose={onClose}
       />,
     );
-    const rows = (): readonly string[] => (view.lastFrame() ?? "").split("\n").map((line) => line.trimEnd());
-    expect(rows()).toEqual(["", "  What do you want to look at?", "", "  ❯ agents     1", "    schedules  1", "    memory     none", "", "  Enter chooses · Esc back"]);
+    const rows = (): readonly string[] => rowsInFrame(view.lastFrame());
+    expect(rows()).toEqual(["", "What do you want to look at?", "❯ agents     1", "schedules  1", "memory     none", "Up and Down choose · Enter chooses · Esc back"]);
 
     view.stdin.write("\r");
-    await vi.waitFor(() => expect(rows()).toEqual(["", "  agents", "", "  ❯ Researcher  searches and compares", "", "  Enter chooses · Esc back"]));
+    await vi.waitFor(() => expect(rows()).toEqual(["", "agents", "❯ Researcher  searches and compares", "Up and Down choose · Enter chooses · Esc back"]));
     view.stdin.write("\u001b");
-    await vi.waitFor(() => expect(rows()).toContain("  ❯ agents     1"));
+    await vi.waitFor(() => expect(rows()).toContain("❯ agents     1"));
     expect(onClose).not.toHaveBeenCalled();
     view.stdin.write("\r");
-    await vi.waitFor(() => expect(rows()).toContain("  ❯ Researcher  searches and compares"));
+    await vi.waitFor(() => expect(rows()).toContain("❯ Researcher  searches and compares"));
     view.stdin.write("\r");
     await vi.waitFor(() =>
       expect(onAction).toHaveBeenCalledWith("agents", tabs[0]!.items[0], "open"),
@@ -79,7 +79,7 @@ describe("ResourceManager", () => {
     const view = render(
       <ResourceManager theme={defaultTuiTheme} tabs={[planned]} columns={100} rows={24} onAction={onAction} onClose={() => {}} />,
     );
-    const marked = (): string | undefined => (view.lastFrame() ?? "").split("\n").find((line) => line.includes("❯"))?.trim();
+    const marked = (): string | undefined => rowsInFrame(view.lastFrame()).find((line) => line.includes("❯"))?.trim();
     expect(view.lastFrame() ?? "").toContain("Plan something new");
     view.stdin.write("\r");
     await vi.waitFor(() => expect(marked()).toBe("❯ Show it"));
@@ -89,7 +89,6 @@ describe("ResourceManager", () => {
     view.stdin.write("\r");
     await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("No, leave it as it is"));
     expect(onAction).not.toHaveBeenCalled();
-    view.stdin.write("\u001b[B");
     await vi.waitFor(() => expect(marked()).toBe("❯ No, leave it as it is"));
     await promptTakesEnter();
     view.stdin.write("\r");
@@ -100,7 +99,7 @@ describe("ResourceManager", () => {
     view.stdin.write("\r");
     await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("No, leave it as it is"));
     await promptTakesEnter();
-    view.stdin.write("\r");
+    view.stdin.write("\x1b[A\r");
     await vi.waitFor(() => expect(onAction.mock.calls).toEqual([["schedules", planned.items[0], "delete"]]));
   });
 
@@ -108,12 +107,12 @@ describe("ResourceManager", () => {
     const onAction = vi.fn();
     const memory: ResourceManagerTab = { id: "memory", label: "What Omega remembers", items: [], canCreate: true, createLabel: "Remember something new", emptyLabel: "Nothing yet." };
     const view = render(<ResourceManager theme={defaultTuiTheme} tabs={[memory]} columns={100} rows={24} onAction={onAction} onClose={() => {}} />);
-    expect((view.lastFrame() ?? "").split("\n").map((line) => line.trimEnd())).toEqual(["", "  What Omega remembers", "  Nothing yet.", "", "  ❯ Remember something new", "", "  Enter chooses · Esc back"]);
+    expect(rowsInFrame(view.lastFrame())).toEqual(["", "What Omega remembers", "Nothing yet.", "❯ Remember something new", "Up and Down choose · Enter chooses · Esc back"]);
     view.stdin.write("\r");
     await vi.waitFor(() => expect(onAction).toHaveBeenCalledExactlyOnceWith("memory", { id: "new", label: "new" }, "create"));
   });
 
-  it("d asks before it deletes, and only Enter confirms", async () => {
+  it("its line asks before it deletes, and only Enter confirms", async () => {
     const onAction = vi.fn();
     const view = render(
       <ResourceManager
@@ -127,20 +126,22 @@ describe("ResourceManager", () => {
     );
     view.stdin.write("\x1b[C"); // right arrow → schedules
     await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("task-1"));
-    view.stdin.write("d");
-    expect(onAction).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("No, leave it as it is"));
-    await promptTakesEnter();
     view.stdin.write("\r");
+    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("❯ Show it"));
+    view.stdin.write("\x1b[B\r");
+    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("No, leave it as it is"));
+    expect(onAction).not.toHaveBeenCalled();
+    await promptTakesEnter();
+    view.stdin.write("\x1b[A\r");
     await vi.waitFor(() =>
       expect(onAction).toHaveBeenCalledWith("schedules", tabs[1]!.items[0], "delete"),
     );
   });
 
-  // A held `d` auto-repeats, so a repeated `d` must never be the confirming step.
+  // An Enter that came before the question was on the screen must never be the confirming step.
   it.each([
-    ["d and Enter", "d\r"],
-    ["d and two Enters", "d\r\r"],
+    ["its line and Enter", "\r\x1b[B\r\r"],
+    ["its line and two Enters", "\r\x1b[B\r\r\r"],
   ])("%s in one read ask, and delete nothing", async (_name, keys) => {
     const onAction = vi.fn();
     const view = render(
@@ -152,10 +153,25 @@ describe("ResourceManager", () => {
     await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("No, leave it as it is"));
     expect(onAction).not.toHaveBeenCalled();
     await promptTakesEnter();
-    view.stdin.write("\r");
+    view.stdin.write("\x1b[A\r");
     await vi.waitFor(() =>
       expect(onAction).toHaveBeenCalledWith("schedules", tabs[1]!.items[0], "delete"),
     );
+  });
+
+  it("Enter held down on the line that deletes something deletes nothing", async () => {
+    const onAction = vi.fn();
+    const planned: ResourceManagerTab = { ...tabs[1]!, deleteLabel: "Stop it" };
+    const view = render(<ResourceManager theme={defaultTuiTheme} tabs={[planned]} columns={100} rows={24} onAction={onAction} onClose={() => {}} />);
+    view.stdin.write("\r\x1b[B");
+    await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("❯ Stop it"));
+    view.stdin.write("\r");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    for (let at = 0; at < 40; at += 1) {
+      view.stdin.write("\r");
+      await new Promise((resolve) => setTimeout(resolve, 35));
+    }
+    expect(onAction.mock.calls.filter(([, , action]) => action === "delete")).toEqual([]);
   });
 
   it("Tab and Enter in one read open the thing of the next kind", async () => {
@@ -171,8 +187,9 @@ describe("ResourceManager", () => {
     expect(onAction).toHaveBeenCalledTimes(1);
   });
 
-  it("never deletes on a repeated d", async () => {
+  it("a d, once or many times, is the message and deletes nothing", async () => {
     const onAction = vi.fn();
+    const onText = vi.fn();
     const view = render(
       <ResourceManager
         theme={defaultTuiTheme}
@@ -181,14 +198,17 @@ describe("ResourceManager", () => {
         rows={24}
         onAction={onAction}
         onClose={() => {}}
+        onText={onText}
       />,
     );
     view.stdin.write("\x1b[C");
     await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("task-1"));
     for (const _ of [1, 2, 3, 4]) view.stdin.write("d");
-    view.stdin.write("dd");
+    view.stdin.write("dd\r");
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(onAction).not.toHaveBeenCalled();
+    expect(view.lastFrame() ?? "").not.toContain("No, leave it as it is");
+    expect(onText.mock.calls.map(([text]) => text).join("")).toBe("dddddd");
   });
 
   it("shows the tab's delete wording and leaves rows that opt out alone", async () => {
@@ -216,21 +236,20 @@ describe("ResourceManager", () => {
       />,
     );
     await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("older session"));
-    view.stdin.write("d");
-    view.stdin.write("\r");
+    view.stdin.write("\r"); // there is one thing to do with it, so nothing is asked
     await vi.waitFor(() =>
       expect(onAction).toHaveBeenCalledWith("sessions", sessionTabs[0]!.items[0], "open"),
     );
     expect(onAction).not.toHaveBeenCalledWith("sessions", expect.anything(), "delete");
 
-    view.stdin.write("j");
+    view.stdin.write("\x1b[B");
     await vi.waitFor(() => expect(view.lastFrame() ?? "").toContain("❯ open session"));
-    view.stdin.write("d");
+    view.stdin.write("\r\x1b[B\r");
     await vi.waitFor(() =>
-      expect(view.lastFrame() ?? "").toContain("❯ clear this session's transcript"),
+      expect(view.lastFrame() ?? "").toContain("❯ No, leave it as it is"),
     );
     await promptTakesEnter();
-    view.stdin.write("\r");
+    view.stdin.write("\x1b[A\r");
     await vi.waitFor(() =>
       expect(onAction).toHaveBeenCalledWith("sessions", sessionTabs[0]!.items[1], "delete"),
     );

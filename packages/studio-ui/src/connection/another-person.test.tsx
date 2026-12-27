@@ -63,7 +63,10 @@ beforeEach(async () => {
       const path = new URL(input).pathname.replace("/studio/v1/", "");
       const key = (new Headers(init?.headers).get("authorization") ?? "").replace("Bearer ", "");
       sent.push(`${key} ${path}`);
-      await (path === "info" ? slowKey : slowAnswer);
+      const brokenOff = new Promise<never>((_, fail) => {
+        init?.signal?.addEventListener("abort", () => fail(new DOMException("", "AbortError")));
+      });
+      await (path === "info" ? slowKey : Promise.race([slowAnswer, brokenOff]));
       if (path !== "info") return Response.json({ entries: [] });
       return refused
         ? Response.json(
@@ -262,6 +265,7 @@ it.each([
     const asking = connection.useKey("second");
     sent = [];
     const waits = failed(own.call((client) => client.entries()));
+    const read = failed(own.call((client) => client.entries(), new AbortController().signal));
     await Promise.resolve();
     expect(sent).toEqual([]);
     // A refused key gives the page back to the one it had, which is asked about again.
@@ -273,11 +277,41 @@ it.each([
       refused = false;
       await asking;
     });
-    const answer = await waits;
-    expect(answer instanceof Error ? answer.message : answer).toBe(words);
-    expect(sent.filter((line) => line.endsWith("entries"))).toEqual(goes);
+    // A read that can be broken off goes the same way as any other request.
+    for (const answer of [await waits, await read])
+      expect(answer instanceof Error ? answer.message : answer).toBe(words);
+    expect(sent.filter((line) => line.endsWith("entries"))).toEqual([...goes, ...goes]);
   },
 );
+
+it("breaks off a read for the person who began it, and never sends one of theirs with the next person's key", async () => {
+  await open(person("ada"));
+  const ada = own;
+  const read = (of: StudioConnection, left: AbortController) =>
+    failed(of.call((client) => client.entries(), left.signal));
+  slowAnswer = held().until;
+  sent = [];
+  const [first, second] = [new AbortController(), new AbortController()];
+  const left = read(ada, first);
+  await vi.waitFor(() => expect(sent).toEqual(["first entries"]));
+  first.abort();
+  expect(((await left) as Error).name).toBe("AbortError");
+  // Another one signs in while a second read is under way: its list is gone, and so is the read.
+  const late = read(ada, second);
+  await vi.waitFor(() => expect(sent).toHaveLength(2));
+  caller = person("ben");
+  await act(async () => {
+    await connection.useKey("second");
+  });
+  second.abort();
+  expect(((await late) as Error).message).toBe(SOMEBODY_ELSE_SINCE);
+  slowAnswer = undefined;
+  sent = [];
+  expect(((await read(ada, new AbortController())) as Error).message).toBe(SOMEBODY_ELSE);
+  expect(sent).toEqual([]);
+  expect(await read(own, new AbortController())).toBe("sent");
+  expect(sent).toEqual(["second entries"]);
+});
 
 it("does not wait for ever for a server that does not say whose the other key is", async () => {
   await open(person("ada"));

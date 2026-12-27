@@ -18,6 +18,7 @@ import type { LoadedWorkerProject } from "./entries.js";
 import { studioTryModel } from "../call-try/try-model.js";
 import { controlStudioSociety } from "../society/watch.js";
 import { listRuntimeMemory, MEMORY_UNAVAILABLE } from "../runs/memory-list.js";
+import { fixtureMemoryNames } from "../names/memory-names.js";
 import { fixtureMemoryWriter } from "../runs/memory-write.js";
 import { abortWorkerAttempt, executeWorkerAttempt } from "./exec.js";
 import { StudioIpc, type StudioIpcChannel, type StudioWorkerLoadStartup, type StudioWorkerStartup } from "./ipc.js";
@@ -37,7 +38,7 @@ import { createProtectedImports } from "../boundary/protected-imports.js";
 import { allowBridgesAfterErase, stopBridgesForErase, stopProtectedProjectBridges } from "../boundary/protected-project-loader.js";
 import { createProtectedWorkerEntries } from "./protected-entries.js";
 import { installWorkerToolJournal } from "./tool-journal.js";
-import { installQuietSqliteWarning } from "./quiet-sqlite-warning.js";
+import { installQuietSqliteWarning } from "./quiet-sqlite-warning.js"; import { askParentForRules } from "./host-rules.js";
 
 const LOAD_REQUEST: string = "load-1";
 const LOADING_STATES: readonly State[] = Object.freeze(["PROJECT_LOADING"] as const);
@@ -104,7 +105,8 @@ export async function startWorkerRuntime(handoff: BootstrapHandoff): Promise<voi
       const typescript: StudioTypeScriptLoader = request.typescript;
       // Only the spawning parent knows the pre-preload fork inputs. Missing evidence is not inferred
       // from this process's current environment/argv; the bridge fails closed if it needs an import.
-      const { startup, served, dev }: { readonly startup?: StudioWorkerStartup | undefined; readonly served?: unknown; readonly dev?: unknown } = request as typeof request & StudioWorkerLoadStartup;
+      const { startup, served, dev, hostRules }: { readonly startup?: StudioWorkerStartup | undefined; readonly served?: unknown; readonly dev?: unknown; readonly hostRules?: unknown } = request as typeof request & StudioWorkerLoadStartup;
+      if (hostRules === true) askParentForRules((question) => ipc.call("hostRule", question));
       // Parent-computed project root from the bootstrap packet; synchronous, all-or-nothing.
       lifecycle.activate(ticket, handoff.packet);
       lifecycle.beginProjectLoad(ticket);
@@ -265,6 +267,7 @@ export async function startWorkerRuntime(handoff: BootstrapHandoff): Promise<voi
     const entry = loaded?.description.entries.find((entry) => entry.id === request.entryId);
     if (entry === undefined || entry.kind === "omega-agent" || entry.kind === "bridge") return MEMORY_UNAVAILABLE;
     const fixture = loaded?.fixtures.get(request.entryId);
+    if (Object.hasOwn(request, "namesBefore")) return fixtureMemoryNames(fixture, request.namesBefore!).then((names) => names === undefined ? MEMORY_UNAVAILABLE : { names });
     const mutation = Object.hasOwn(request, "mutation") ? request.mutation : undefined;
     if (mutation !== undefined) return fixture === undefined ? MEMORY_UNAVAILABLE : fixtureMemoryWriter(fixture, request.identity)?.(mutation) ?? MEMORY_UNAVAILABLE;
     const search = Object.hasOwn(request, "search") ? request.search : undefined;

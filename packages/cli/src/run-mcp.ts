@@ -402,7 +402,6 @@ export function gatewayNameHints(names: readonly string[], bridged: readonly str
 }
 
 import {
-  FilePermissionStore,
   PermissionController,
   type PermissionGrantRecord,
   type PermissionStore,
@@ -470,7 +469,7 @@ export function runMcpApprovalOptions(args: readonly string[]): RunMcpApprovalOp
 }
 
 /** `store` showing only the grants `keep` admits, read afresh on every lookup, and joining a call only to a pending request that `asksToo` admits; the rest passes straight through. */
-function grantsWhere(store: FilePermissionStore, keep: (grant: PermissionGrantRecord) => boolean, asksToo: (request: PermissionRequestRecord) => boolean = () => true): PermissionStore {
+function grantsWhere(store: OwnPermissionStore, keep: (grant: PermissionGrantRecord, own: OwnRecords) => boolean, asksToo: (request: PermissionRequestRecord) => boolean = () => true): PermissionStore {
   return {
     createRequest: (input) => store.createRequest(input),
     getRequest: (id) => store.getRequest(id),
@@ -478,7 +477,11 @@ function grantsWhere(store: FilePermissionStore, keep: (grant: PermissionGrantRe
     updateRequest: (id, patch) => store.updateRequest(id, patch),
     upsertPendingRequest: (choose) => store.upsertPendingRequest((pending) => choose(pending.filter(asksToo))),
     createGrant: (input) => store.createGrant(input),
-    listGrants: async (filter) => (await store.listGrants(filter)).filter(keep),
+    listGrants: async (filter) => {
+      const grants = await store.listGrants(filter);
+      const own = store.records(); // once for the whole list
+      return grants.filter((grant) => keep(grant, own));
+    },
     updateGrant: (id, patch) => store.updateGrant(id, patch)
   };
 }
@@ -491,8 +494,16 @@ function grantsWhere(store: FilePermissionStore, keep: (grant: PermissionGrantRe
  *   call only while the run's directory is trusted. The store is an unsigned file in the workspace by default, and a
  *   reduced or undecided directory replays no remembered approval; the call is queued instead, and the request line says
  *   which grant was withheld and how to trust the directory.
+ * - A grant given with this Omega home counts until it is used or revoked, also when an older copy of the store has it
+ *   back. One given with another copy of this home does not count (`OwnPermissionStore`).
  */
-export function createRunMcpApprovalHandler(options: {
+export function createRunMcpApprovalHandler(options: Parameters<typeof runMcpApprovalHandler>[0]): Awaited<ReturnType<typeof runMcpApprovalHandler>> {
+  let made: ReturnType<typeof runMcpApprovalHandler> | undefined;
+  return async (approval, context) => (await (made ??= runMcpApprovalHandler(options)))(approval, context);
+}
+
+/** The handler, made at the first gated call: a run without one does not load what it needs. */
+async function runMcpApprovalHandler(options: {
   readonly storePath: string;
   /**
    * `true` only when the run's directory is trusted: `directoryTrustAutoApprovalGate` over the run's cwd. Read on every
@@ -508,20 +519,26 @@ export function createRunMcpApprovalHandler(options: {
   readonly stderr?: (text: string) => void;
   readonly pollIntervalMs?: number;
 }) {
-  const store = new FilePermissionStore(options.storePath);
+  const { NO_RECORD_OF_GRANT, OwnPermissionStore } = await import("./own-permission-grants.js");
+  const { askedIn, folderToNote, permissionYesIn } = await import("./permission-yes.js");
+  const store = new OwnPermissionStore(options.storePath);
   const trusted = options.trustAllowsAutoApprovals;
-  // Asked anew for each gated call: a run without one does not load it.
+  // Asked anew for each gated call.
   let yesOf: ((grant: PermissionGrantRecord) => PermissionYes) | undefined;
   // Whose yes it is: one given for another folder never counts here, one this computer did not sign only in a trusted folder.
   const yes = (grant: PermissionGrantRecord): PermissionYes => (options.storeNamed === true ? "here" : yesOf?.(grant) ?? "elsewhere");
-  const given = (grant: PermissionGrantRecord): boolean => { const whose = yes(grant); return whose === "here" || (whose === "unknown" && trusted()); };
+  // Signed here and without a record in this Omega home, it counts nowhere (`NO_RECORD_OF_GRANT`).
+  const given = (grant: PermissionGrantRecord, own: OwnRecords): boolean => { const whose = yes(grant); return (whose === "here" || (whose === "unknown" && trusted())) && !own.isOver(grant); };
   // Every grant lookup sees only what the directory's trust admits; `standing` and `notGiven` find what is withheld, to say so.
-  const counts = (grant: PermissionGrantRecord): boolean => (grant.duration === "per-call" || trusted()) && given(grant);
+  const counts = (grant: PermissionGrantRecord, own: OwnRecords): boolean => (grant.duration === "per-call" || trusted()) && given(grant, own);
   // A question of another folder in the same file is not this one's.
   let note: { readonly folder: string | undefined; readonly of: (request: PermissionRequestRecord) => string | undefined } | undefined;
-  const controller = new PermissionController(grantsWhere(store, counts, (request) => note?.of(request) === note?.folder));
-  const standing = new PermissionController(grantsWhere(store, (grant) => grant.duration !== "per-call" && ["here", "unknown"].includes(yes(grant))));
-  const notGiven = new PermissionController(grantsWhere(store, (grant) => !given(grant)));
+  const isAskedHere = (request: PermissionRequestRecord): boolean => note?.of(request) === note?.folder;
+  const controller = new PermissionController(grantsWhere(store, counts));
+  // What approves a call or queues it. A one-shot grant is not in it: only `consumeQueuedGrant` uses one, and marks it used.
+  const lasting = new PermissionController(grantsWhere(store, (grant, own) => grant.duration !== "per-call" && counts(grant, own), isAskedHere));
+  const standing = new PermissionController(grantsWhere(store, (grant, own) => grant.duration !== "per-call" && ["here", "unknown"].includes(yes(grant)) && !own.isOver(grant)));
+  const notGiven = new PermissionController(grantsWhere(store, (grant, own) => !given(grant, own)));
   const waitMs = options.waitMs ?? 0;
   const pollIntervalMs = Math.max(10, options.pollIntervalMs ?? 50);
   const stderr = options.stderr ?? ((text: string) => { process.stderr.write(text); });
@@ -532,9 +549,11 @@ export function createRunMcpApprovalHandler(options: {
     approval: ToolApprovalRequest,
     context: RuntimeContext,
     requiredRequestId?: string,
-    admits: (grant: PermissionGrantRecord) => boolean = given,
-    refused?: (grant: PermissionGrantRecord) => void
+    admits: (grant: PermissionGrantRecord, own: OwnRecords) => boolean = given,
+    passedOver: PermissionGrantRecord[] = [], // one-shot grants that fit the call and do not count
+    tried: PermissionGrantRecord[] = [] // and those that do
   ): Promise<ToolApprovalDecision | undefined> => {
+    let own: OwnRecords | undefined;
     const userId = Object.hasOwn(context, "userId") ? context.userId : undefined;
     const workspaceId = Object.hasOwn(context, "workspaceId") ? context.workspaceId : undefined;
     const consumed = await store.consumePerCallGrant({
@@ -549,8 +568,10 @@ export function createRunMcpApprovalHandler(options: {
         const covers = requiredRequestId !== undefined
           ? grant.requestId === requiredRequestId
           : metadata !== undefined && Object.hasOwn(metadata, "omegaRunMcpReview") && metadata.omegaRunMcpReview === true;
-        if (covers && !admits(grant)) refused?.(grant);
-        return covers && admits(grant);
+        if (!covers) return false;
+        const counted = admits(grant, own ??= store.records());
+        (counted ? tried : passedOver).push(grant);
+        return counted;
       }
     });
     if (consumed === undefined) return undefined;
@@ -568,29 +589,52 @@ export function createRunMcpApprovalHandler(options: {
     };
   };
 
+  const say = (toolName: string, requestId: string, cause: string, next: string): void => stderr(json
+    ? `${JSON.stringify({ code: MCP_APPROVAL_REQUESTED, requestId, toolName, cause, next })}\n`
+    : `omega run: [${MCP_APPROVAL_REQUESTED}] ${cause} Next: ${next}\n`);
+
+  /** A one-shot grant that could not be marked as used covers no call: it would cover the next one, too. */
+  const refuseUnmarked = (approval: ToolApprovalRequest, tried: readonly PermissionGrantRecord[]): ToolApprovalDecision | undefined => {
+    if (tried.length === 0) return undefined;
+    const own = store.records();
+    const requestId = tried.find((grant) => own.holds(grant))?.requestId;
+    if (requestId === undefined) return undefined;
+    say(maskEchoedSpan(approval.toolName), requestId,
+      `Request ${requestId} was approved, but the call did not run: the approval could not be marked as used, because the Omega home cannot be written.`,
+      "Make the Omega home writable for this run, then run it again: the approval still counts.");
+    return {
+      approved: false,
+      reason: `Request ${requestId} was approved, but the approval could not be marked as used.`,
+      metadata: { permissionRequestId: requestId, permissionStatus: "approved" }
+    };
+  };
+
   return async (approval: ToolApprovalRequest, context: RuntimeContext): Promise<ToolApprovalDecision> => {
     if (options.storeNamed !== true) {
-      const { askedIn, folderToNote, permissionYesIn } = await import("./permission-yes.js");
       yesOf = permissionYesIn(options.storePath);
       note = { folder: folderToNote(options.storePath), of: askedIn };
     }
+    const tried: PermissionGrantRecord[] = [];
     const activeGrant = await controller.activeGrantForToolApproval(approval, context);
     if (activeGrant !== undefined) {
       if (activeGrant.duration !== "per-call") {
-        return controller.resolveToolApproval(approval, context);
+        return lasting.resolveToolApproval(approval, context);
       }
-      const consumedActive = await consumeQueuedGrant(approval, context, activeGrant.requestId);
+      const consumedActive = await consumeQueuedGrant(approval, context, activeGrant.requestId, given, [], tried);
       if (consumedActive !== undefined) return consumedActive;
     }
 
     const unused: PermissionGrantRecord[] = [];
-    const consumed = await consumeQueuedGrant(approval, context, undefined, given, (grant) => { unused.push(grant); });
+    const consumed = await consumeQueuedGrant(approval, context, undefined, given, unused, tried);
     if (consumed !== undefined) return consumed;
+    if (await lasting.activeGrantForToolApproval(approval, context) === undefined) {
+      const refused = refuseUnmarked(approval, tried);
+      if (refused !== undefined) return refused;
+    }
 
     // What is in the store now is not an answer to the question this run is about to ask.
     const before = new Set((await store.listGrants()).map((grant) => grant.id));
-
-    const decision = await controller.resolveToolApproval(approval, context, { metadata: { omegaRunMcpReview: true, ...(note?.folder !== undefined ? { omegaAskedIn: note.folder } : {}) } });
+    const decision = await lasting.resolveToolApproval(approval, context, { metadata: { omegaRunMcpReview: true, ...(note?.folder !== undefined ? { omegaAskedIn: note.folder } : {}) } });
     if (decision.approved) return decision;
 
     const requestId = typeof decision.metadata?.permissionRequestId === "string" ? decision.metadata.permissionRequestId : undefined;
@@ -603,12 +647,8 @@ export function createRunMcpApprovalHandler(options: {
       ? ""
       : ` A standing grant (${withheld.duration}) covers it, but this directory is running REDUCED (directory trust), which withholds remembered approvals; to use it, trust this directory: run \`${TRUST_DIRECTORY_COMMAND}\` in it.`;
     const other = withheld === undefined ? unused[0] ?? await notGiven.activeGrantForToolApproval(approval, context) : undefined;
-    const cause = `Tool ${toolLabel} requires approval (request ${requestId}).${withheldNote}${other === undefined ? "" : notGivenNote(yes(other), options.storePath)}`;
-    if (json) {
-      stderr(`${JSON.stringify({ code: MCP_APPROVAL_REQUESTED, requestId, toolName: toolLabel, cause, next: nextCmd })}\n`);
-    } else {
-      stderr(`omega run: [${MCP_APPROVAL_REQUESTED}] ${cause} Next: ${nextCmd}\n`);
-    }
+    const cause = `Tool ${toolLabel} requires approval (request ${requestId}).${withheldNote}${other === undefined ? "" : store.records().isOver(other) ? overNote(NO_RECORD_OF_GRANT, options.storePath) : notGivenNote(yes(other), options.storePath)}`;
+    say(toolLabel, requestId, cause, nextCmd);
 
     if (waitMs <= 0) return decision;
 
@@ -620,19 +660,26 @@ export function createRunMcpApprovalHandler(options: {
       if (current.status === "approved") {
         // The command marks the question first and writes the approval a moment later.
         if (!(await store.listGrants()).some((grant) => grant.requestId === requestId)) continue;
-        const answers = (grant: PermissionGrantRecord): boolean => given(grant) || (grant.requestId === requestId && !before.has(grant.id) && yes(grant) !== "elsewhere");
-        const consumedWaited = await consumeQueuedGrant(approval, context, requestId, answers);
+        const answers = (grant: PermissionGrantRecord, own: OwnRecords): boolean => given(grant, own) || (grant.requestId === requestId && !before.has(grant.id) && yes(grant) !== "elsewhere" && !own.isOver(grant));
+        const waited: PermissionGrantRecord[] = [];
+        const consumedWaited = await consumeQueuedGrant(approval, context, requestId, answers, [], waited);
         if (consumedWaited !== undefined) return consumedWaited;
         // A reduced directory withholds remembered grants, not the answer to this run's own request.
-        const answered = new PermissionController(grantsWhere(store, (grant) => counts(grant) || (grant.requestId === requestId && answers(grant))));
-        const covered = await answered.activeGrantForToolApproval(approval, context);
-        if (covered !== undefined && covered.duration !== "per-call") {
+        const answered = new PermissionController(grantsWhere(store, (grant, own) => grant.duration !== "per-call" && (counts(grant, own) || (grant.requestId === requestId && answers(grant, own)))));
+        if (await answered.activeGrantForToolApproval(approval, context) !== undefined) {
           return answered.resolveToolApproval(approval, context);
         }
+        const refused = refuseUnmarked(approval, waited);
+        if (refused !== undefined) return refused;
+        const grants = (await store.listGrants()).filter((grant) => grant.requestId === requestId), own = store.records();
+        const isElsewhere = grants.some((grant) => yes(grant) === "elsewhere");
+        const isUnrecorded = !isElsewhere && grants.some((grant) => grant.status === "active" && own.isOver(grant));
+        if (isUnrecorded) say(toolLabel, requestId, `The approval of request ${requestId} does not count, so the call did not run: ${NO_RECORD_OF_GRANT}`, "Run the task again and approve the new request with the same OMEGA_HOME as this run.");
         return {
           approved: false,
-          reason: (await store.listGrants()).some((grant) => grant.requestId === requestId && yes(grant) === "elsewhere")
+          reason: isElsewhere
             ? `Permission request ${requestId} was approved for another folder. Approve the call in this one, or name the file with --permission-store.`
+            : isUnrecorded ? `The approval of request ${requestId} does not count: this Omega home has no record of it.`
             : `Permission grant for request ${requestId} was already consumed or revoked.`,
           ...(current.reviewerId !== undefined ? { reviewerId: current.reviewerId } : {}),
           metadata: {
@@ -732,7 +779,10 @@ function notGivenNote(whose: PermissionYes, storePath: string): string {
   const trust = whose !== "unknown" ? "" : ` trust this folder: run \`${TRUST_DIRECTORY_COMMAND}\` in it, at a terminal,`;
   return ` An approval in ${shown} covers it, but it ${why}, so it is not used. Approve the call here,${trust} or name the file with \`--permission-store ${shown}\`.`;
 }
+/** The same for one that this Omega home signed and has no record of. */
+const overNote = (why: string, storePath: string): string => ` An approval in ${shellWord(storePath, undefined)} covers it, but does not count: ${why} Approve the call here, with the same OMEGA_HOME as this run.`;
 import type { PermissionRequestRecord } from "@omega/core";
+import type { OwnPermissionStore, OwnRecords } from "./own-permission-grants.js";
 import type { PermissionYes } from "./permission-yes.js";
 import { argumentToCopy, quotedToCopy, wordToCopy } from "./copy-line.js";
 

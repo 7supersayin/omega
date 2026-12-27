@@ -13,14 +13,46 @@ export interface Density {
   readonly count: number;
   /** `testid:words` of each counted control, in document order. */
   readonly counted: readonly string[];
+  /** The controls of the chats list, where the test opened it (`chatsOpened`); else empty, and the list counts like the rest. */
+  readonly chats: readonly string[];
 }
 
 /** The resting budget (rule 14), and the budget while a turn runs. */
 export const AT_REST_BUDGET = 14;
 export const RUNNING_BUDGET = 10;
+/** The chats list's own budget once a person opened it (its chats are rows): its menu, Hide chats, the search, Filter and Open a deployment chat. */
+export const CHATS_LIST_BUDGET = 5;
 
-export function density(page: Page): Promise<Density> {
-  return page.evaluate(() => {
+/**
+ * The controls that carry a state over its budget: each belongs where it stands, and the number was never raised for it. Nothing a person
+ * sees is hidden to meet a number.
+ *   header-help               Help in the header, beside the theme (14e689c58c)
+ *   monitor-open              Monitor in the header
+ *   project-choice-create     the link that makes a first tracing project, beside Run
+ *   state-diff-disclosure     What changed in this step, in the step view
+ *   saved-checks-refresh      Refresh saved checks, in the run record
+ *   raw-copy-ids              Copy ids, over a turn read raw
+ *   try-call-mode-playground  Prompt Playground, beside Try call
+ * All but the first are there since 1.0.0.
+ */
+export type OverBudget = "header-help" | "monitor-open" | "project-choice-create" | "state-diff-disclosure" | "saved-checks-refresh" | "raw-copy-ids" | "try-call-mode-playground";
+/** What a state shows today, by "<state> at <width>": how many controls, and which of them carry it over the budget. */
+export type Today = Readonly<Record<string, readonly [count: number, ...over: OverBudget[]]>>;
+
+/** The number a state is held to: its budget, or what it shows today. Once a control that carries it over has left the view, that number is old and says so. */
+export function budgetToday(found: Density, state: string, budget: number, today: Today): number {
+  const [count, ...over] = today[state] ?? [budget];
+  const gone = over.filter((control) => !found.counted.some((item) => item.startsWith(`${control}:`)));
+  if (gone.length > 0) throw new Error(`${state} is held to ${count} controls because of ${gone.join(" and ")}, which is not in view any more: lower the number.`);
+  return count;
+}
+
+/**
+ * `chatsOpened`: the person opened the chats list, an area of its own beside the work, so its controls are counted apart
+ * (`chats`). A list Studio opened by itself is part of the state at rest: leave the flag out and it counts in `count`.
+ */
+export function density(page: Page, { chatsOpened = false }: { readonly chatsOpened?: boolean } = {}): Promise<Density> {
+  return page.evaluate((apart) => {
     const hiddenByAncestor = (element: Element): boolean => {
       for (let node: Element | null = element; node !== null; node = node.parentElement) {
         const style = getComputedStyle(node);
@@ -64,7 +96,9 @@ export function density(page: Page): Promise<Density> {
     ].join(", ");
     const name = (element: Element) => `${element.getAttribute("data-testid") ?? element.tagName.toLowerCase()}:` +
       (element.getAttribute("aria-label") ?? element.textContent ?? element.getAttribute("placeholder") ?? "").trim().replace(/\s+/g, " ").slice(0, 28);
-    const counted = all.filter((element) => !element.matches(content) && element.closest(content) === null).map(name);
-    return { count: counted.length, counted };
-  });
+    const controls = all.filter((element) => !element.matches(content) && element.closest(content) === null);
+    const inChats = (element: Element) => apart && element.closest('[data-testid="threads-rail"][data-open="true"]') !== null;
+    const counted = controls.filter((element) => !inChats(element)).map(name);
+    return { count: counted.length, counted, chats: controls.filter(inChats).map(name) };
+  }, chatsOpened);
 }

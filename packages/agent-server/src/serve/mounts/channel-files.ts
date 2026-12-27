@@ -2,7 +2,7 @@ import { BINARY_TYPES, channelFilename, contentParts, foldedAndMasked, maskedAga
 import { linkSafeName } from "@omega/gateway";
 import { studioOutputTruncationOf } from "@omega/studio-protocol";
 
-export { ownDataField as ownField, detectMimeType, channelFilename, splitReplyOutput, CHANNEL_FILES_MAX_COUNT, CHANNEL_FILE_MAX_BYTES, CHANNEL_FILES_MAX_TOTAL_BYTES } from "@omega/core/run-output-files";
+export { contentParts, ownDataField as ownField, detectMimeType, channelFilename, splitReplyOutput, CHANNEL_FILES_MAX_COUNT, CHANNEL_FILE_MAX_BYTES, CHANNEL_FILES_MAX_TOTAL_BYTES } from "@omega/core/run-output-files";
 export type { ChannelReplyParts } from "@omega/core/run-output-files";
 
 /** The most file names a failed run's notice lists; the rest are counted. */
@@ -80,15 +80,16 @@ export function openFence(text: string): string | undefined {
   return open;
 }
 
-/** Every field core's `runOutputToJson` can write; the last two only when they apply. */
-const RECORD_FIELDS = new Set(["id", "agentId", "sessionId", "traceId", "content", "toolResults", "learningItems", "memoriesWritten", "outputTruncation", "guardrails"]);
+/** Every field core's `runOutputToJson` can write; the last three only when they apply. */
+const RECORD_FIELDS = new Set(["id", "agentId", "sessionId", "traceId", "content", "toolResults", "learningItems", "memoriesWritten", "outputTruncation", "noProgress", "guardrails"]);
 /**
  * The answer in an agent step's output record, as content parts. Core's `runOutputToJson` writes that record: the run's ids, its
  * `content` and tool results, and counts of learning items and written memories. The ids are the runtime's, so a chat reply shows
  * the answer alone. Every field core always writes must be there and no other, so an object a workflow returns on purpose, also a
  * record with a field added, is undefined here and keeps its JSON text. An answer with no text gives an empty text part, which each channel handles as it does an empty output.
  * A part a reply cannot show (a search result) is left out. An answer cut at a length limit ends with a line that says so, after a
- * code block the cut left open is closed.
+ * code block the cut left open is closed. So does what an agent said that was stopped before it had an answer; when it said nothing,
+ * the line alone is the reply.
  */
 function agentStepContent(output: unknown): readonly unknown[] | undefined {
   const all = (keys: readonly string[], type: string) => keys.every(key => typeof ownDataField(output, key) === type);
@@ -97,9 +98,17 @@ function agentStepContent(output: unknown): readonly unknown[] | undefined {
   const content = ownDataField(output, "content");
   if (!Array.isArray(ownDataField(output, "toolResults")) || (typeof content !== "string" && !Array.isArray(content))) return undefined;
   const parts = typeof content === "string" ? [{ type: "text", text: content.trim() === "" ? "" : content }] : content.filter(part => contentParts([part]) !== undefined);
-  const text = parts.map(part => ownDataField(part, "text") ?? "").join("\n\n"), cut = cutLine(output), fence = openFence(text);
-  if (cut !== undefined && text.trim() !== "") parts.push(...(fence === undefined ? [] : [{ type: "text", text: fence }]), { type: "text", text: cut });
-  return parts.length > 0 ? parts : [{ type: "text", text: "" }];
+  const silent = textOf(parts).trim() === "";
+  const told = withLines(parts, [...(silent ? [] : [cutLine(output)]), stopLine(output)].filter(line => line !== undefined));
+  return told.length > 0 ? told : [{ type: "text", text: "" }];
+}
+/** The text of an answer in content parts. */
+export const textOf = (parts: readonly unknown[]) => parts.map(part => ownDataField(part, "text") ?? "").join("\n\n");
+/** The parts of an answer with these lines under it, after a code block it leaves open is closed. Blank text gives way to them. */
+export function withLines(parts: readonly unknown[], lines: readonly string[]): readonly unknown[] {
+  if (lines.length === 0) return parts;
+  const fence = openFence(textOf(parts));
+  return [...parts.filter(part => ownDataField(part, "type") !== "text" || String(ownDataField(part, "text")).trim() !== ""), ...[...(fence === undefined ? [] : [fence]), ...lines].map(text => ({ type: "text", text }))];
 }
 /** What a record's truncation marker says under the answer, in the words Studio's chat uses; undefined for a whole answer. */
 function cutLine(output: unknown): string | undefined {
@@ -107,6 +116,15 @@ function cutLine(output: unknown): string | undefined {
   if (cut === undefined) return undefined;
   return cut.reason === "byte_limit" ? `Output cut at ${cut.limitBytes} bytes (of ${cut.originalBytes})` : "Cut at the model's output limit.";
 }
+/**
+ * What a chat reads when the runtime stopped the agent because it made no progress. The record's own sentence names the tool it
+ * repeated, which is for the people who run the agent and not for the customer it talks to.
+ */
+export function stopLine(output: unknown): string | undefined {
+  const message = ownDataField(ownDataField(output, "noProgress"), "message");
+  return typeof message === "string" && message !== "" ? STOP_LINE : undefined;
+}
+export const STOP_LINE = "The agent made no progress and was stopped before it had an answer. Please ask again in other words.";
 
 /** How a generated team ends the agent id of each member: the team run's id and the member's place. */
 const TEAM_RUN_SUFFIX = /:team_[0-9a-f-]{36}:[0-9]+$/;

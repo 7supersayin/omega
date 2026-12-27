@@ -69,7 +69,7 @@ describe("G3 CT-14 offline echo switching", () => {
     expect(before).toHaveLength(1);
     await expect(controller.switchModel?.("ollama", "fixture-local")).resolves.toMatchObject({ ok: true, vendor: "ollama" });
     type(ui.stdin, "/model echo"); ui.stdin.write("\r");
-    await vi.waitFor(() => expect(ui.frames.join("\n")).toContain("model → echo"), { timeout: 10_000 });
+    await vi.waitFor(() => expect(ui.frames.join("\n")).toContain("✓ echo answers"), { timeout: 10_000 });
     expect(ui.frames.join("\n")).not.toContain("isn't a known model");
     type(ui.stdin, "hello"); ui.stdin.write("\r");
     await vi.waitFor(() => expect(ui.frames.join("\n")).toContain("Echo:"), { timeout: 20_000 });

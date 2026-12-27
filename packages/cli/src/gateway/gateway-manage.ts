@@ -118,7 +118,7 @@ export async function runGatewayManage(subcommand: GatewaySubcommand, args: read
       ...(webhookSecret !== undefined ? { webhookSecret } : {}),
       ...(verifyToken !== undefined ? { verifyToken } : {}),
       ...(phoneNumberId !== undefined ? { phoneNumberId } : {})
-    }, env);
+    }, env); noteOpenHome(gatewayHomeDir(env));
     const mode = webhookSecret !== undefined ? "webhook" : "long-poll (dev, no public URL)";
     writeOut(io, [
       `  ✓ ${platform} connected (${mode}). Saved to ${gatewayHomeDir(env)}/gateway.json for the hosted gateway server.`,
@@ -164,7 +164,7 @@ export async function runGatewayManage(subcommand: GatewaySubcommand, args: read
       writeOut(io, claim.reason === "expired" ? `  ✗ that code has expired — ask the user to message again for a fresh one.\n` : `  ✗ unknown code — check it and try again.\n`);
       return 1;
     }
-    const identity = createFsIdentityStore(env);
+    const identity = createFsIdentityStore(env); noteOpenHome(gatewayHomeDir(env));
     identity.link({
       platform: claim.record.platform,
       platformUserId: claim.record.platformUserId,
@@ -209,3 +209,4 @@ export async function runGatewayManage(subcommand: GatewaySubcommand, args: read
 }
 
 import { LAST4_DISPLAY_MIN_LENGTH } from "../connect/redacted-secret.js";
+import { noteOpenHome } from "../chat/omega-dir.js";

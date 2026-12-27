@@ -24,7 +24,7 @@ import { type FileWork, NAMES_KEPT, plainPath } from "./run-state.js";
 import type { KeptRows, StepWork } from "./kept-steps.js";
 import type { StepRow } from "./step-source.js";
 import { count, type StepKind } from "./step-words.js";
-import type { TuiMessage } from "./types.js";
+import type { ChangedNow, TuiMessage } from "./types.js";
 
 /** One step that wrote to a file. */
 interface FileStep {
@@ -237,6 +237,51 @@ function isOnlyRead(file: FileOfChat, work: ChatFiles, places: FilePlaces | unde
   } catch {
     return false;
   }
+}
+
+/** Of so many files the lines are put together anew when an answer ends. */
+const FILES_LOOKED_INTO = 20;
+
+/**
+ * What the steps of one message changed, as its files are now, in the order of the first change; for the row under its
+ * answer. Undefined where that is not known of every file. `withLines`: of so many files the lines, too.
+ */
+export function changedInMessage(
+  work: ChatFiles,
+  run: number,
+  withLines: number,
+  output: (row: StepRow) => string | undefined,
+): readonly ChangedNow[] | undefined {
+  const files = work.all
+    .flatMap((one) => {
+      const steps = one.steps.filter(({ row }) => row.run === run);
+      const isNew = one.isNew && steps[0] === one.steps[0];
+      return steps.length === 0 ? [] : [{ ...one, steps, isNew, isCut: false }];
+    })
+    .reverse();
+  if (files.length === 0 || files.some(({ steps }) => steps.length === STEPS_OF_A_FILE))
+    return undefined;
+  let looks = 0;
+  const found = files.map((one): ChangedNow | undefined => {
+    const [only] = one.steps.length === 1 ? one.steps : [];
+    if (only !== undefined && files.length > withLines)
+      return only.added + only.removed === 0
+        ? undefined
+        : { name: one.name, added: only.added, removed: only.removed };
+    if ((looks += 1) > FILES_LOOKED_INTO) return undefined;
+    const path = fileNow({ name: one.name, path: one.name, showsItself: false })?.path;
+    const lines = path === undefined ? undefined : linesNow(path, one, output);
+    if (lines === "as before") return { name: one.name, added: 0, removed: 0 };
+    if (lines === undefined || lines.added + lines.removed === 0) return undefined;
+    const { added, removed, diff, hasNumbers } = lines;
+    return {
+      name: one.name,
+      added,
+      removed,
+      ...(files.length > withLines ? {} : { diff, hasNumbers }),
+    };
+  });
+  return found.every((one) => one !== undefined) ? found : undefined;
 }
 
 function joined(works: readonly WorkedFile[]): WorkedFile {

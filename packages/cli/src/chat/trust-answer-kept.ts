@@ -10,6 +10,7 @@ import {
   resolveDirectoryTrust,
   savedDirectoryTrustDecision,
 } from "./directory-trust.js";
+import { isLeftOpen } from "./left-open-folder.js";
 
 /** Said once when the folder question at the start was answered, and the answer is kept. */
 export const TRUSTED_FROM_NOW_ON = "Trusted from now on. /trust takes it back.";
@@ -66,9 +67,19 @@ export function yesForGood(
   return `You have trusted ${place === "home" ? "your home folder" : "this folder"} for good. ${undo} takes that back.`;
 }
 
+/** Why a start asks nobody about this folder although it has no answer: it is no project, or its question was left open often enough. */
+export function startWithoutQuestion(
+  workspaceRoot: string,
+  env: NodeJS.ProcessEnv | undefined,
+): "home" | "other" | "left" | undefined {
+  const folder = { workspaceRoot, ...(env !== undefined ? { env } : {}) };
+  return placeWithoutProject(workspaceRoot, env)
+    ?? (isLeftOpen(folder) && resolveDirectoryTrust(folder).decision === undefined ? "left" : undefined);
+}
+
 /** What the next start in this folder does when no answer is saved, for a sentence about it: "The next launch here ...". */
 export const nextStartHere = (workspaceRoot: string, env: NodeJS.ProcessEnv | undefined): string =>
-  placeWithoutProject(workspaceRoot, env) === undefined ? "asks again" : "does not trust it";
+  placeWithoutProject(workspaceRoot, env) === undefined && !isLeftOpen({ workspaceRoot, ...(env !== undefined ? { env } : {}) }) ? "asks again" : "does not trust it";
 
 /**
  * Whether the folder question at the start keeps the answer without being told to, and the words for the card where it

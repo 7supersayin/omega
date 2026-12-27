@@ -1191,7 +1191,7 @@ describe("the trust card in a window of any height", () => {
         .map((row) =>
           row
             .replace(/^\u2502 | *\u2502$/gu, "")
-            .replace(/^ {2}(?=[/\u2026\u21b3])/u, "")
+            .replace(/^ +(?=[/\u2026\u21b3])/u, "")
             .trimEnd(),
         );
     return {
@@ -1229,7 +1229,7 @@ describe("the trust card in a window of any height", () => {
     expect(text).toMatch(/rust the folder/u);
     expect(text).toMatch(/^[ \u276f]*Yes/mu);
     expect(text).toMatch(/^[ \u276f]*Not now/mu);
-    if (rows > 17) expect(text).toContain("Enter"); // below that, what a yes allows comes before the keys
+    if (rows > 17) expect(text).toMatch(/Enter|One moment/u); // below that, what a yes allows comes before the keys
     const name = path.basename(dir),
       cut = /\u2026\(\+(\d+) characters\)\u2026/u.exec(shown);
     if (cut === null) {
@@ -1299,7 +1299,7 @@ describe("the trust card in a window of any height", () => {
     // No room for the open preview: trust waits until it is closed.
     card.size(40, 4);
     await card.press(UP, UP);
-    expect(card.drawn().join("\n")).toContain("Window too small to trust");
+    expect(card.drawn().join("\n")).toMatch(/too small/iu);
     expect(card.drawn().join("\n")).toContain("\u276f Not now");
     card.size(80, 24);
     await card.press("h", "\r");
@@ -1310,7 +1310,7 @@ describe("the trust card in a window of any height", () => {
     const dir = made(["work"]);
     const card = await open(dir);
     card.size(40, 3);
-    expect(card.drawn().join("\n")).toContain("Window too small to trust");
+    expect(card.drawn().join("\n")).toContain("Too small: enlarge it");
     await card.press(UP, UP);
     expect(card.drawn().join("\n")).toContain("\u276f Not now");
     card.size(40, 12);
@@ -1348,11 +1348,11 @@ describe("the trust card in a window of any height", () => {
     card.size(40, 12);
     await new Promise((done) => setTimeout(done, 700)); // Space counts once the card has been shown a while
     await card.press(" ", UP);
-    expect(card.drawn().join("\n")).toContain("This answer is kept for the next time.");
+    expect(card.drawn().join("\n")).toContain("Kept for the next time.");
     expect(card.drawn().join("\n")).toContain("\u276f Yes");
     card.size(40, 3);
     card.size(40, 12);
-    expect(card.drawn().join("\n")).toContain("This answer counts for this chat only.");
+    expect(card.drawn().join("\n")).toContain("For this chat only.");
     expect(card.drawn().join("\n")).toContain("\u276f Not now");
   });
 

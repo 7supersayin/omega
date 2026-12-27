@@ -266,6 +266,8 @@ export async function runStudioShapeSuite(options: StudioShapeSuiteOptions): Pro
   if (identity.mode === "serve") notApplicable.push(...await exerciseLocalDeployments(call));
   // The dev loop: the worker event stream (replayed, then open), and a run's drift (and a missing run's 404).
   await get("/studio/v1/dev/stream");
+  // No run is about to be stopped for changed code here; the worker host's test exercises the answer when one is.
+  await call("POST", "/studio/v1/dev/reload/wait"); notApplicable.push("letRunsFinish 200");
   // The project change stream: the whole project, then open.
   await get("/studio/v1/changes/stream");
   if (samples?.runId !== undefined) await get(`/studio/v1/runs/${encodeURIComponent(samples.runId)}/drift`);

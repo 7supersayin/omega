@@ -359,9 +359,8 @@ function capUtf8(text: string, limit: number): string {
   return text.slice(0, end);
 }
 
-/** A frame in Node's own code, in an installed package or in one of Omega's packages: not the user's call site. A heuristic: a
- * project of the user's own laid out as `packages/<name>/src` reads as internal too, and its stack keeps Node's order. */
-const isInternalFrame = (frame: string): boolean => regExpTest(NODES_OWN, frame) || regExpTest(OF_A_PACKAGE, placeOfFrame(frame));
+// Which frames are internal (Node's own code, an installed package or one of Omega's packages, not the user's call
+// site) is decided by isInternalFrame, at the end of this file.
 
 /** The most frames a debug stack shows besides the throw site and the caller's own. */
 const SHOWN_FRAMES = 4;
@@ -514,10 +513,43 @@ export function failedTurnMessage(error: unknown): string {
   return notRunning === undefined ? message : `${message}: ${notRunning.what}`;
 }
 
-const NODES_OWN = /(?:\(|at (?:async )?)node:/u;
-const OF_A_PACKAGE = /[\\/](?:node_modules|packages[\\/][^\\/]+[\\/](?:dist|src))[\\/]/u;
-/** What stands in a frame behind its first `(` or `at `: the place in the code, and maybe a name before it. */
-function placeOfFrame(frame: string): string {
-  const start = regExpExec(/\(|at /u, frame);
-  return start === null ? "" : frame.slice(start.index + start[0].length);
+// ---- internal stack frames (stackFrames) ----
+// Declared last so the lines above keep their numbers.
+
+/** Node's own code: `node:` right after a "(", an "at " or an "at async ". */
+const NODE_FRAME = /\(node:|at (?:async )?node:/u;
+/** An installed package's directory, tried at one slash. */
+const NODE_MODULES_DIR = /[\\/]node_modules[\\/]/uy;
+/** One of Omega's packages, `packages/<name>/dist/` or `packages/<name>/src/`, tried at one slash. */
+const OMEGA_PACKAGE_DIR = /[\\/]packages[\\/][^\\/]+[\\/](?:dist|src)[\\/]/uy;
+
+/**
+ * Whether a frame is in Node's own code, in an installed package or in one of Omega's packages: not the user's call site.
+ * A heuristic: a project of the user's own laid out as `packages/<name>/src` reads as internal too, and its stack keeps
+ * Node's order.
+ *
+ * The same answer as `/(?:\(|at (?:async )?)(?:node:|.*[\\/]node_modules[\\/]|.*[\\/]packages[\\/][^\\/]+[\\/](?:dist|src)[\\/])/u`,
+ * with the frame read once. A directory counts when it starts on the same line as a "(" or "at " before it, where `\r`,
+ * U+2028 and U+2029 end a line as they ended `.*`. So only the first "(" or "at " of each line matters, and each slash
+ * after it is tried once. A package name may run past a line end, as `[^\\/]+` could.
+ */
+function isInternalFrame(frame: string): boolean {
+  if (NODE_FRAME.test(frame)) return true;
+  let lineStart = 0;
+  for (const line of frame.split(/[\n\r\u2028\u2029]/u)) {
+    const paren = line.indexOf("("), at = line.indexOf("at ");
+    const after = Math.min(paren === -1 ? line.length : paren + 1, at === -1 ? line.length : at + 3);
+    for (let index = lineStart + after; index < lineStart + line.length; index += 1) {
+      const char = frame[index];
+      if ((char === "/" || char === "\\") && (matchesAt(NODE_MODULES_DIR, frame, index) || matchesAt(OMEGA_PACKAGE_DIR, frame, index))) return true;
+    }
+    lineStart += line.length + 1;
+  }
+  return false;
+}
+
+/** Whether the sticky `pattern` matches `text` at `index`. */
+function matchesAt(pattern: RegExp, text: string, index: number): boolean {
+  pattern.lastIndex = index;
+  return pattern.test(text);
 }

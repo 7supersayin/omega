@@ -1,3 +1,4 @@
+import { messageBoxText } from "./message-box.test-helper.js";
 /**
  * A skill, a saved workflow and a project command run by a name that no list of the composer holds. Typed in full,
  * such a name runs, also when it is the beginning of a built-in command: a skill `/mod` is never read as half of
@@ -144,10 +145,10 @@ async function openChat({ asksForTrust = false, starts = true } = {}) {
     stdin.write(line);
     await vi.waitFor(
       () => {
-        expect(frame()).toContain(`❯ ${line}`);
+        expect(messageBoxText(frame())).toBe(line);
         expect(frame()).toContain(marked === undefined ? "Enter sends · Esc back" : "Enter chooses · Esc back");
-        if (marked === undefined) expect(frame()).not.toMatch(/^ {2}❯ /mu);
-        else expect(frame()).toContain(`❯ ${marked.slice(1)}`);
+        if (marked === undefined) expect(frame()).not.toMatch(/^ *│ ❯ \/\S+ {2,}[^\s│]/mu);
+        else expect(frame()).toContain(`❯ ${marked} `);
       },
       { timeout: 10_000 },
     );
@@ -185,12 +186,12 @@ describe("names only the session knows", () => {
     stdin.write("\u0015");
     await type("/mod", undefined);
     stdin.write("\t"); // Tab completes the highlighted command, as before
-    await vi.waitFor(() => expect(frame()).toMatch(/❯ \/mode[l]?(?!\S)/u));
+    await vi.waitFor(() => expect(messageBoxText(frame())).toMatch(/^\/model?$/u));
     expect(sent).toHaveLength(3);
     stdin.write("\u0015");
 
     setSkillActive({ workspaceRoot: root, sessionId: "fixture", name: "mod", active: false });
-    await type("/mod", "/mode"); // no longer a command: half a name again
+    await type("/mod", "/model"); // no longer a command: half a name again
   }, 90_000);
 
   it("a project command that comes, changes or goes while the chat is open is so in the menu at the next /", async () => {
@@ -257,7 +258,7 @@ describe("names only the session knows", () => {
     installSkill({ workspaceRoot: root, sessionId: "fixture", artifact: signed.artifact });
     const { sent, frame, stdin, type } = await openChat();
     await type("/pr", "/pr ");
-    expect(frame()).toMatch(/❯ pr .*Skill: My own way/u);
+    expect(frame()).toMatch(/❯ \/pr .*Skill: My own way/u);
     expect(frame()).toMatch(/omega:pr .*Omega · push/u);
     expect(frame()).not.toContain("/privacy");
     stdin.write("\r");
@@ -265,7 +266,7 @@ describe("names only the session knows", () => {
 
     await type("/pr", "/pr ");
     stdin.write("\u001b[B");
-    await vi.waitFor(() => expect(frame()).toContain("❯ omega:pr"));
+    await vi.waitFor(() => expect(frame()).toContain("❯ /omega:pr "));
     stdin.write("\r");
     await vi.waitFor(() => expect(sent).toEqual(["/pr", "/omega:pr"]));
 
@@ -323,7 +324,7 @@ describe("names only the session knows", () => {
     write(".omega/workflows/pr.workflow.json", FIXTURE_WORKFLOW);
     const { frame, type } = await openChat({ asksForTrust: true });
     await type("/pr", "/pr ");
-    expect(frame()).toMatch(/❯ pr .*Workflow: Fixture \(workspace\)/u);
+    expect(frame()).toMatch(/❯ \/pr .*Workflow: Fixture \(workspace\)/u);
     expect(frame()).toContain("omega:pr");
   }, 90_000);
 

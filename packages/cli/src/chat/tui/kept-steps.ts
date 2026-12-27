@@ -26,6 +26,7 @@ import { lstat, readdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { heldSecretValuesNow, sameSecretValues } from "../../connect/known-secret-values.js";
 import { regExpExec } from "../../own-fields.js";
+import { withoutStepCount } from "../turn-work-done.js";
 import { safeTuiText, withoutPiecesAtCuts } from "./error-safety.js";
 import { KEPT_FAILED_STEPS, KEPT_STEPS, type StepRow } from "./step-source.js";
 import { isFileWork, type StepEnd, type StepKind, type StepState } from "./step-words.js";
@@ -607,7 +608,14 @@ function lineOf(text: string): Line | undefined {
   }
 }
 
-const STATES: ReadonlySet<StepState | "text"> = new Set(["ok", "failed", "notRun", "cut", "text"]);
+const STATES: ReadonlySet<StepState | "text"> = new Set([
+  "ok",
+  "failed",
+  "unclear",
+  "notRun",
+  "cut",
+  "text",
+]);
 const isText = (value: unknown): value is string => typeof value === "string";
 const isCount = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 0;
@@ -740,11 +748,15 @@ export function withKeptRows(
       ...(files === undefined ? {} : { files }),
     }));
   return turns.flatMap(({ rows, work, lines: more }) => [
-    ...rows,
+    ...(work === undefined ? rows : rows.map(withoutCount)),
     ...(work === undefined ? [] : drawn(work)),
     ...more.flatMap(drawn),
   ]);
 }
+
+/** The row about the work below it says how many steps there were. */
+const withoutCount = (row: TuiMessage): TuiMessage =>
+  row.role === "system" ? { ...row, text: withoutStepCount(row.text) } : row;
 
 /** A message with all that stands below it, or what comes before the first one. */
 interface Turn {

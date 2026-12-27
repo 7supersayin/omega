@@ -150,15 +150,27 @@ export type TeamWatch = (event: TeamWatchEvent) => void;
 const running = new AsyncLocalStorage<{
   readonly of: WatchedHelper;
   readonly ends?: AbortSignal | undefined;
+  readonly asks?: (() => void) | undefined;
 }>();
 
 /**
  * Runs a helper: what is asked and what is counted on the way is known to be its own. `ends` is the signal that ends its
  * run. A helper that a background task starts belongs to that task.
  */
-export function asHelper<T>(of: WatchedHelper, run: () => T, ends?: AbortSignal): T {
+export function asHelper<T>(
+  of: WatchedHelper,
+  run: () => T,
+  ends?: AbortSignal,
+  /** Called when it asks its model. */
+  asks?: () => void,
+): T {
   const lane = of.lane ?? currentHelper()?.lane;
-  return running.run({ of: lane === undefined ? of : { ...of, lane }, ends }, run);
+  return running.run({ of: lane === undefined ? of : { ...of, lane }, ends, asks }, run);
+}
+
+/** The provider of the chat says here that a request goes out: whoever waits for this helper to be ready hears it. */
+export function helperAsksModel(): void {
+  running.getStore()?.asks?.();
 }
 
 /** The helper the code works for now, for words on the screen only: it decides nothing. */

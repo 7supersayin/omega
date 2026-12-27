@@ -21,6 +21,7 @@ import { render as inkRender } from "ink";
 import { CONSENT_SHORTCUT_ARM_MS } from "./consent-gesture.js";
 
 import { Terminal } from "@xterm/headless";
+import { insideMargins } from "./page.js";
 import { ChatApp } from "./App.js";
 import { SUBSCRIPTION_TERMS_NOTICE } from "../../auth-command.js";
 import { TERMS_DECLINED_LINE, type TuiOAuthLoginHooks } from "./oauth-login-relay.js";
@@ -128,10 +129,9 @@ async function openWays(columns: number, rows: number): Promise<Mounted> {
   return { terminal, stdin, events };
 }
 
-/** `Sign in with ChatGPT, Claude or another account` → ChatGPT, the first of the plans: its terms are asked. */
+/** ChatGPT, the marked row of the card: its terms are asked. */
 async function chooseChatGpt({ terminal, stdin }: Mounted): Promise<void> {
-  stdin.type("\r");
-  await vi.waitFor(() => expect(flat(rowsOf(terminal, "viewport"))).toContain("❯ ChatGPT (OpenAI)"));
+  await vi.waitFor(() => expect(flat(rowsOf(terminal, "viewport"))).toContain("❯ ChatGPT"));
   await pause(100);
   stdin.type("\r");
   await vi.waitFor(() => expect(flat(rowsOf(terminal, "viewport"))).toContain("Before you sign in"));
@@ -140,26 +140,29 @@ async function chooseChatGpt({ terminal, stdin }: Mounted): Promise<void> {
 
 /** The card's notice rows; checks they are the notice in order and that no row breaks early. */
 function expectCardWrapped(viewport: readonly string[], columns: number): void {
-  const start = viewport.findIndex((row) => row.trim() !== "" && SUBSCRIPTION_TERMS_NOTICE.startsWith(row.trim()));
+  const inside = (row: string): string => row.replace(/^ *│ | *│ *$/gu, "").trim();
+  const start = viewport.findIndex((row) => inside(row) !== "" && SUBSCRIPTION_TERMS_NOTICE.startsWith(inside(row)));
   expect(start, viewport.join("\n")).toBeGreaterThanOrEqual(0);
   const rows: string[] = [];
   for (let i = start; i < viewport.length; i += 1) {
-    const inner = viewport[i]!.trim();
+    const inner = inside(viewport[i]!);
     if (inner.length === 0) break;
     rows.push(inner);
   }
   expect(rows.join(" ")).toBe(SUBSCRIPTION_TERMS_NOTICE);
   for (let i = 0; i + 1 < rows.length; i += 1) {
-    expect(rows[i]!.length + 1 + rows[i + 1]!.split(" ")[0]!.length, `row ${i} breaks early at ${columns} columns`).toBeGreaterThanOrEqual(columns - 2);
+    expect(rows[i]!.length + 1 + rows[i + 1]!.split(" ")[0]!.length, `row ${i} breaks early at ${columns} columns`).toBeGreaterThan(insideMargins(columns));
   }
   for (const row of viewport) expect(row.length).toBeLessThanOrEqual(columns);
 }
 
 describe("the ways to connect a model in the TUI (X03)", () => {
-  it("has one line for each way that can work here, the plans marked, and nothing about files", async () => {
+  it("has one line for each way that can work here, ChatGPT marked, and nothing about files", async () => {
     const { terminal } = await openWays(80, 24);
     const menu = rowsOf(terminal, "viewport").join("\n");
-    expect(menu).toMatch(/❯ Sign in with ChatGPT, Claude or another account\n {3}Paste an API key\n {3}Another service with its own address\n {3}Future AGI gateway\n/);
+    expect(menu.replace(/[│\s]+/gu, " ")).toContain(
+      "❯ ChatGPT with your plan: Plus, Pro, Business Claude with your plan: Pro, Max GitHub Copilot with your plan API key you pay for what you use Future AGI your company's gateway I have no key yet start without paying Something else more accounts, your own server",
+    );
     expect(menu).not.toMatch(/login found on this computer|connect\.json|0600/);
   });
 
@@ -169,17 +172,17 @@ describe("the ways to connect a model in the TUI (X03)", () => {
       const { terminal, stdin, events } = mounted;
       await chooseChatGpt(mounted);
       expectCardWrapped(rowsOf(terminal, "viewport"), columns);
-      expect(flat(rowsOf(terminal, "history"))).not.toMatch(/starting .* OAuth/i);
+      expect(flat(rowsOf(terminal, "history"))).not.toMatch(/Signing in to/u);
       expect(events).toEqual([]);
       await pause(CONSENT_SHORTCUT_ARM_MS + 25);
       stdin.type("y");
       await vi.waitFor(() => expect(events).toEqual(["card", "proceed", "browser"]));
-      await vi.waitFor(() => expect(flat(rowsOf(terminal, "history"))).toContain("starting ChatGPT (OpenAI) OAuth sign-in… complete authorization, then return here."));
+      await vi.waitFor(() => expect(flat(rowsOf(terminal, "history"))).toContain("Signing in to ChatGPT."));
       expect(flat(rowsOf(terminal, "history"))).not.toMatch(/Re-run interactively|Refusing without acknowledgment/);
     });
   }
 
-  it("the Enter that chose the plan does not acknowledge; 'n' returns to the plans with one line and no browser step", async () => {
+  it("the Enter that chose the plan does not acknowledge; 'n' returns to the card with one line and no browser step", async () => {
     const mounted = await openWays(80, 24);
     const { terminal, stdin, events } = mounted;
     await chooseChatGpt(mounted);
@@ -189,10 +192,10 @@ describe("the ways to connect a model in the TUI (X03)", () => {
     expect(flat(rowsOf(terminal, "viewport"))).toContain("Before you sign in");
     stdin.type("n");
     await vi.waitFor(() => expect(flat(rowsOf(terminal, "history"))).toContain(`${TERMS_DECLINED_LINE} Pick another way to connect below.`));
-    await vi.waitFor(() => expect(flat(rowsOf(terminal, "viewport"))).toContain("❯ ChatGPT (OpenAI)"));
+    await vi.waitFor(() => expect(flat(rowsOf(terminal, "viewport"))).toContain("❯ ChatGPT"));
     expect(events).toEqual(["card"]);
     const history = flat(rowsOf(terminal, "history"));
     expect(history).not.toMatch(/opening your browser/i);
-    expect(history.split("not acknowledged").length - 1).toBe(1);
+    expect(history.split("Not signed in").length - 1).toBe(1);
   });
 });

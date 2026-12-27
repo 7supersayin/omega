@@ -46,7 +46,8 @@ for (const vendor of VENDORS) {
 test("openai: the budget caps each call's output at the reserve the budget can pay for", async (t) => {
   t.mock.method(console, "log", () => {});
   const { requests } = await withReplay({ exchanges: exchanges(MODELS.openai) }, () => main());
-  assert.deepEqual(requests.map((r) => r.body.max_output_tokens), [1024, 1024]);
+  // 1,024, and what a sixteenth of the five cents pays for at $20 per million: 156 more.
+  assert.deepEqual(requests.map((r) => r.body.max_output_tokens), [1180, 1180]);
 });
 
 test("without its price-table entry, the same budget refuses the first call before it is sent", async () => {

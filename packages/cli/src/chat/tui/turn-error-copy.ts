@@ -203,8 +203,8 @@ const TUI_CRASH_CODE = "TUI-CRASH-001";
  */
 export function formatTuiRenderCrash(error: unknown): string {
   return [
-    "The chat UI hit an internal error and had to exit.",
-    "Fix: start omega again; if it repeats, type /bug to report it.",
+    "The chat had to close. This was a fault in Omega, not something you did.",
+    "omega -c goes on with this chat. If it happens again, type /bug in the chat to tell us.",
     `details: ${causeText(error)}`,
     `[${TUI_CRASH_CODE}]`
   ].join("\n");
@@ -445,6 +445,13 @@ export function formatTuiToolNotRun(toolName: string, error: string, content?: u
       `Next: ${notInSession.next}`
     ].join("\n");
   }
+  const changed = changedSinceRead(error); if (changed !== undefined) return `Not run: ${safeTuiDetailText(changed)} has changed since Omega read it\nNothing is lost: Omega reads it again and makes its change on the new text.`;
+  // An answer of the person for the whole message left a page out, or a rule about a helper's address (web-yes.ts).
+  const leftOut = /^(?:web|browser)_/u.test(toolName) ? /^Omega did not run it: (.+?)\.?$/su.exec(error)?.[1] : undefined;
+  if (leftOut !== undefined) {
+    const why = ["you said no", "you did not allow"].find((words) => leftOut.startsWith(words));
+    return [`Not run: ${why === undefined ? "not allowed here" : why === "you said no" ? why : "you did not allow it"}`, `Nothing was opened: ${safeTuiDetailText(leftOut)}.`].join("\n");
+  }
   if (error === ALREADY_UNDONE) return "Not run: already undone\nOmega had taken this change back in the same message. To have it again, say so.";
   // The person said no to this before, so nobody was asked: the rest of the reason is for the model.
   const saidNoTo = /^Declined: the person said no to (.+?) before, so it was not asked again and did not run\./su.exec(error)?.[1];
@@ -452,7 +459,7 @@ export function formatTuiToolNotRun(toolName: string, error: string, content?: u
     const what = safeTuiDetailText(saidNoTo);
     return [
       `Not run: you said no to ${what}. [${TUI_TOOL_DECLINED_CODE}]`,
-      `Nothing was changed. If you want it after all, say so in your next message and name ${what}.`
+      `Omega did not ask again. If you want it after all, write it in your next message: ${what}`
     ].join("\n");
   }
   const isFileTool = /^(?:file_write|edit_file|file_delete|file_move)$/u.test(toolName), protectedFile = isFileTool ? protectedFileSentence(error) : undefined;
@@ -551,8 +558,11 @@ export function formatTuiBackgroundError(error: unknown): string {
  * {@link formatTuiToolNotRun} and the notes for calls that never started, so that no other file compares these sentences.
  */
 export function whyToolDidNotRun(card: string): string | undefined {
-  const note = /^Not run: (.+?)(?:, so the reply was sent again)?\.?$/u.exec(card.split("\n", 1)[0] ?? "")?.[1];
-  if (note !== undefined) return note;
+  // The code of the card stays on the card, for a report.
+  const first = (card.split("\n", 1)[0] ?? "").replace(/ ?\[TUI-[A-Z]+-\d{3}\]$/u, "");
+  const note = /^Not run: (.+?)(?:, so the reply was sent again)?\.?$/u.exec(first)?.[1];
+  // What it was stands in the row already.
+  if (note !== undefined) return note.startsWith("you said no to ") ? "you said no before" : note;
   if (card.startsWith("Tool was not executed because the provider failed")) return "the model did not answer";
   if (!/^Tool \S+ (?:was declined|was refused|was not run|was blocked|did not run|did not load)\b/u.test(card)) return undefined;
   if (/you chose deny|you declined/u.test(card)) return "you said no";
@@ -581,10 +591,10 @@ function spendLimitCopy(error: unknown): string | undefined {
 }
 
 import { LIMIT_NOT_HELD, limitNotHeld, wayOutOfLimit } from "../sandbox-policy.js";
-import { ALREADY_UNDONE } from "../undo-once.js";
+import { ALREADY_UNDONE } from "../undo-once.js"; import { changedSinceRead } from "../look-again-words.js";
 
-/** What to do about a command that this computer refuses, as its card says it; empty for any other card. */
+/** What to do about a command that this computer refuses, or that the person said no to before, as its card says it; empty for any other card. */
 export function wayOutOnCard(card: string): readonly string[] {
   const [first = "", ...rest] = card.split("\n");
-  return Object.values(LIMIT_NOT_HELD).some((words) => first.includes(words)) ? rest : [];
+  return first.startsWith("Not run: you said no to ") || Object.values(LIMIT_NOT_HELD).some((words) => first.includes(words)) ? rest : [];
 }

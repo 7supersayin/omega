@@ -1,7 +1,7 @@
 import { lstat } from "node:fs/promises";
 import path from "node:path";
-import { classifyGitRunFailure, type ReviewDiffFailureCause } from "./git-diff-failure.js";
-import { eachWithGit, execGit } from "./git-exec.js";
+import { classifyGitRunFailure, whyGitFailed, type ReviewDiffFailureCause } from "./git-diff-failure.js";
+import { eachWithGit, execGit, GitExecError } from "./git-exec.js";
 import { CHANGED_NAMES_OPTIONS, type chatDiffPathspecs } from "./diff-exclusions.js";
 import { partsOfDiff } from "./diff-lines.js";
 import { lineColours } from "./line-colours.js";
@@ -81,6 +81,10 @@ export interface ReviewDiffResult {
   /** One line for the reader of the diff when it does not hold every new file. */
   readonly leftOut?: string;
   readonly reason?: string;
+  /** Why git failed, as a sentence for the person (`reason` is what scripts read). */
+  readonly why?: string;
+  /** The branch or commit that was named, when it may be the one that is not there. */
+  readonly ref?: string;
 }
 
 /**
@@ -226,7 +230,8 @@ export async function computeReviewDiff(
   if (scope.mode === "base" && scope.ref === undefined) {
     const base = await resolveDefaultBaseRef(workspaceRoot, run);
     if (base === undefined) {
-      return { ok: false, cause: "unresolved-base", reason: "could not resolve a default base branch; pass --base <ref>" };
+      const why = await classifyGitRunFailure(workspaceRoot, run);
+      return { ok: false, cause: why === "git-failed" ? "unresolved-base" : why, reason: "could not resolve a default base branch; pass --base <ref>" };
     }
     effectiveScope = { ...scope, ref: base };
   }
@@ -242,7 +247,8 @@ export async function computeReviewDiff(
       : { diff: tracked };
     const stat = computeStat(diff);
     return { ok: true, command: `git ${args.join(" ")}`, diff, stat, ...rest };
-  } catch {
+  } catch (first) {
+    let error: unknown = first;
     // In a newly initialized repository with no commits yet, HEAD is unborn: diff against git's empty tree.
     if (effectiveScope.mode === "uncommitted") {
       let hasHead = false;
@@ -259,14 +265,18 @@ export async function computeReviewDiff(
           const { diff, ...rest } = await includeUntrackedDiffs(workspaceRoot, tracked, run, pathspecs);
           const stat = computeStat(diff);
           return { ok: true, command: `git diff ${EMPTY_TREE}`, diff, stat, ...rest };
-        } catch {
-          // Fall through to normal failure classification.
+        } catch (second) {
+          error = second; // The normal classification below says what is wrong.
         }
       }
     }
-    // The runner discards stderr, so establish the cause by probing rather than guessing.
-    const cause = await classifyGitRunFailure(workspaceRoot, run);
-    return { ok: false, cause, command: `git ${args.join(" ")}`, reason: `git ${args.join(" ")} failed` };
+    // Git's words depend on the language of the computer, so the cause is found by probing. They are shown as they are.
+    const cause = await classifyGitRunFailure(workspaceRoot, run), why = whyGitFailed(error);
+    const isAboutRef = scope.ref !== undefined && !(error instanceof GitExecError && error.timedOut);
+    return {
+      ok: false, cause, command: `git ${args.join(" ")}`, reason: `git ${args.join(" ")} failed`,
+      ...(why === undefined ? {} : { why }), ...(isAboutRef ? { ref: scope.ref } : {})
+    };
   }
 }
 

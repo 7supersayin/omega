@@ -28,9 +28,9 @@ export function noAnswerBefore(): void {
 }
 
 /** The plain yes is marked on the card. The wider ones begin with "Yes," */
-export const YES_MARKED = /❯ Yes *$/mu;
+export const YES_MARKED = /❯ Yes *│? *$/mu;
 /** The no is marked on the card. */
-export const NO_MARKED = /❯ No *$/mu;
+export const NO_MARKED = /❯ No *│? *$/mu;
 
 /** Moves the mark of a card that opened on "No" up to the plain "Yes", its first choice. */
 export async function markYes(stdin: { readonly write: (keys: string) => void }, lastFrame: () => string | undefined): Promise<void> {

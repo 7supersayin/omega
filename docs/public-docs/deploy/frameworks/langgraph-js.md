@@ -75,7 +75,7 @@ HTTP 200 can also carry a run failure: `{"__error__":{"error":"RunError","messag
 - Fixture requests and message values on Docker: `packages/agent-server/src/deploy/local-langgraph-js.live.test.ts:60-70`; `packages/agent-server/src/deploy/local-langgraph-js.live.test.ts:88-103`.
 - Thread creation and run routes: `packages/agent-server/src/serve/mounts/langgraph/translate.ts:118-138`; `packages/agent-server/src/serve/mounts/langgraph/mount.ts:1344-1349`.
 - Final values, failed runs and Python-only settings: `packages/agent-server/src/serve/mounts/langgraph/mount.ts:824-863`; `packages/agent-server/src/serve/mounts/langgraph/mount.ts:978-988`.
-- Authentication: `packages/agent-server/src/serve/front-server.ts:516-524`; `packages/agent-server/src/serve/front-server.ts:1490-1504`.
+- Authentication: `packages/agent-server/src/serve/front-server.ts:517-525`; `packages/agent-server/src/serve/front-server.ts:1494-1508`.
 
 </details>
 
@@ -98,10 +98,10 @@ langgraph.json env names the dotenv file <path>, which a local Docker bundle doe
 
 <details><summary>Source</summary>
 
-- Checkout tag and Node launcher: `packages/agent-server/src/deploy/dockerfile.ts:13-14`; `packages/agent-server/src/deploy/dockerfile.ts:114-149`. Standalone esbuild substitution and shipped files: `packages/cli/scripts/bundle.mjs:287-305`; `packages/cli/scripts/bundle.mjs:788-816`.
+- Checkout tag and Node launcher: `packages/agent-server/src/deploy/dockerfile.ts:13-14`; `packages/agent-server/src/deploy/dockerfile.ts:114-149`. Standalone esbuild substitution and shipped files: `packages/cli/scripts/bundle.mjs:331-349`; `packages/cli/scripts/bundle.mjs:850-881`.
 - Settings, refusal messages and bridge lookup: `packages/studio/src/project/foreign-sources.ts:284-297`; `packages/studio/src/project/foreign-sources.ts:373-412`; `packages/studio/src/project/langgraph-refusal.ts:7-8`; `packages/studio/src/project/langgraph-refusal.ts:25-46`.
-- Dotenv preflight and bundle exclusion: `packages/agent-server/src/deploy/project-check.ts:78-89`; `packages/agent-server/src/deploy/project-check.ts:165-179`; `packages/agent-server/src/deploy/bundle.ts:138-163`.
-- Shell values and passthrough policy: `packages/studio/src/boundary/protected-project-loader.ts:632-644`; `packages/studio-adapter-bridge/src/process.ts:1009-1026`.
+- Dotenv preflight and bundle exclusion: `packages/agent-server/src/deploy/project-check.ts:78-89`; `packages/agent-server/src/deploy/project-check.ts:165-179`; `packages/agent-server/src/deploy/bundle.ts:140-165`.
+- Shell values and passthrough policy: `packages/studio/src/boundary/protected-project-loader.ts:642-654`; `packages/studio-adapter-bridge/src/process.ts:1009-1026`.
 - Checkpointer and interrupt restrictions: `packages/bridge-runtime-node/src/adapters/langgraph-js.ts:19-28`; `packages/bridge-runtime-node/src/adapters/langgraph-js.ts:182-194`; `packages/bridge-runtime-node/src/adapters/langgraph-js.ts:210-220`.
 - Wire state and history: `packages/agent-server/src/serve/mounts/langgraph/mount.ts:1285-1288`; `packages/agent-server/src/serve/mounts/langgraph/mount.ts:1300-1336`. Run settings: `packages/agent-server/src/serve/mounts/langgraph/mount.ts:978-988`.
 
@@ -181,7 +181,7 @@ If the config refusal leaves no runnable graph, `/health` returns HTTP 503 with 
 - Config validation and per-entry refusals: `packages/studio/src/langgraph/config.ts:267-285`; `packages/studio/src/project/foreign-sources.ts:373-427`.
 - Docker preflight: `packages/agent-server/src/deploy/project-check.ts:109-119`; `packages/agent-server/src/deploy/project-check.ts:146`.
 - Token options and required startup authentication: `packages/cli/src/serve-command.ts:79-80`; `packages/cli/src/serve-command.ts:212-220`; `packages/agent-server/src/serve/token.ts:75-99`.
-- Serve refusal assertion and unauthenticated health: `packages/cli/src/serve-command.langgraph-refusal.test.ts:49-62`; `packages/agent-server/src/serve/front-server.ts:493-498`; `packages/agent-server/src/serve/health.ts:79-104`.
+- Serve refusal assertion and unauthenticated health: `packages/cli/src/serve-command.langgraph-refusal.test.ts:49-62`; `packages/agent-server/src/serve/front-server.ts:494-499`; `packages/agent-server/src/serve/health.ts:79-104`.
 
 </details>
 
@@ -206,7 +206,7 @@ The calculator check ran a real Node child and the native SDK, with the model's 
 <details><summary>Source</summary>
 
 - Stream and final frame: `packages/bridge-runtime-node/src/adapters/langgraph-js.ts:208-246`.
-- Cancel and forget responses: `packages/bridge-runtime-node/src/runtime.mjs:137-155`. Checkpoint directory cleanup: `packages/bridge-runtime-node/src/registry.mjs:270-306`.
+- Cancel and forget responses: `packages/bridge-runtime-node/src/runtime.mjs:137-155`. Checkpoint directory cleanup: `packages/bridge-runtime-node/src/registry.mjs:286-322`.
 - Selected graph checks: `packages/bridge-runtime-node/tests/langgraph-js-native.test.mjs:66-110`.
 
 </details>

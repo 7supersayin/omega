@@ -47,7 +47,7 @@ function codeload(requests: string[], opts: { includeRunner?: boolean; extraEntr
   return (async (input: string | URL | Request) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     requests.push(url);
-    if (url !== "https://codeload.github.com/future-agi/omega/tar.gz/v1.0.1") return new Response("", { status: 404 });
+    if (url !== "https://codeload.github.com/future-agi/omega/tar.gz/refs/tags/v1.0.1") return new Response("", { status: 404 });
     return new Response(new Uint8Array(tarball), { status: 200 });
   }) as typeof fetch;
 }
@@ -82,7 +82,7 @@ describe("omega hub without a checkout", () => {
     expect(readFileSync(path.join(add.hub.work, ".omega", "hub.lock.json"), "utf8")).toContain(FROM);
     expect(add.text()).toContain(`Next, to start it with plain Node:\n  cd ${entry}\n  npm install "@omega/core@npm:@future-agi/omega-core@^1"\n  node main.mjs\n`);
     expect(add.text()).not.toContain(`Next: omega hub run ${entry}`);
-    expect(new Set(requests)).toEqual(new Set(["https://codeload.github.com/future-agi/omega/tar.gz/v1.0.1"]));
+    expect(new Set(requests)).toEqual(new Set(["https://codeload.github.com/future-agi/omega/tar.gz/refs/tags/v1.0.1"]));
   });
 
   it.skipIf(!existsSync(path.join(REPO_ROOT, "hub", entry)))("runs both JS and TS entries with --from github: without a checkout (real child process)", async () => {

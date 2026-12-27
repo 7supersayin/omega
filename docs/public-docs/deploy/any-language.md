@@ -83,7 +83,7 @@ The deployment checker validates project paths and plans the image stages; it do
 <details>
 <summary>Source</summary>
 
-- Manifest entries and bridge validation: `packages/studio-protocol/src/manifest.ts:149-214`; `packages/studio-protocol/src/manifest.ts:431-483`.
+- Manifest entries and bridge validation: `packages/studio-protocol/src/manifest.ts:154-223`; `packages/studio-protocol/src/manifest.ts:440-492`.
 - Project checking and relative bridge paths: `packages/agent-server/src/deploy/project-check.ts:78-157`; `packages/agent-server/src/deploy/project-check.ts:213-235`.
 - Bridge runtime contract: `packages/agent-server/src/deploy/dockerfile.ts:67-87`.
 
@@ -117,7 +117,7 @@ The child's stdin is kept open without input. A cooperative process can watch fo
 
 - Passed names, grace period, containment and environment construction: `packages/studio-adapter-bridge/src/process.ts:25-26`; `packages/studio-adapter-bridge/src/process.ts:231-289`.
 - Child spawning, output forwarding, per-start token and shutdown: `packages/studio-adapter-bridge/src/process.ts:810-952`.
-- Diagnostic limit and value replacement: `packages/studio-adapter-bridge/src/protocol.ts:358-359`; `packages/studio-adapter-bridge/src/protocol.ts:1467-1503`.
+- Diagnostic limit and value replacement: `packages/studio-adapter-bridge/src/protocol.ts:358-359`; `packages/studio-adapter-bridge/src/protocol.ts:1485-1521`.
 
 </details>
 
@@ -163,7 +163,7 @@ Return a JSON object with `protocol` set to `omega-bridge/1`, an `agent` object 
 <details>
 <summary>Source</summary>
 
-- Description validation, entry defaults and load errors: `packages/studio-adapter-bridge/src/protocol.ts:1073-1252`.
+- Description validation, entry defaults and load errors: `packages/studio-adapter-bridge/src/protocol.ts:1081-1260`.
 
 </details>
 
@@ -211,8 +211,8 @@ The bridge entry is a one-step execution envelope, not a reconstruction of a fra
 <details>
 <summary>Source</summary>
 
-- SSE event parsing and frame validation: `packages/studio-adapter-bridge/src/client.ts:603-642`; `packages/studio-adapter-bridge/src/protocol.ts:1338-1465`.
-- Frame outcomes, cancelled-frame handling and checkpoints: `packages/studio-adapter-bridge/src/events.ts:577-693`.
+- SSE event parsing and frame validation: `packages/studio-adapter-bridge/src/client.ts:603-642`; `packages/studio-adapter-bridge/src/protocol.ts:1346-1483`.
+- Frame outcomes, cancelled-frame handling and checkpoints: `packages/studio-adapter-bridge/src/events.ts:577-694`.
 - Preset, context and breakpoint checks: `packages/studio-adapter-bridge/src/events.ts:204-277`.
 
 </details>
@@ -240,7 +240,7 @@ Do not infer rollback, fork, replay-safe side effects or recovery of arbitrary a
 
 - Data roots and replay limit: `packages/studio-adapter-bridge/src/thread-state.ts:15-39`.
 - State revisions, deletion visibility, permanent fence and cleanup markers: `packages/studio-adapter-bridge/src/thread-state.ts:98-175`.
-- Successful-final writes: `packages/studio-adapter-bridge/src/events.ts:698-713`.
+- Successful-final writes: `packages/studio-adapter-bridge/src/events.ts:699-714`.
 - Startup cleanup and local-volume reuse: `packages/studio-adapter-bridge/src/kind.ts:172-180`; `packages/agent-server/src/deploy/local-docker.ts:1782-1788`.
 
 </details>

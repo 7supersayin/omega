@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -75,8 +75,11 @@ interface Capture {
   readonly raw: Buffer;
 }
 
-function drive(cols: number, rows: number, steps: readonly Step[]): Capture {
+/** `messageBox: "end"`: the terminal itself keeps the chat, so all of it can be read afterwards. The other form leaves the terminal with its screen. */
+function drive(cols: number, rows: number, steps: readonly Step[], messageBox: "bottom" | "end" = "bottom"): Capture {
   const { env, work } = freshMachine();
+  mkdirSync(env.OMEGA_HOME!, { recursive: true });
+  writeFileSync(path.join(env.OMEGA_HOME!, "tui-preferences.json"), JSON.stringify({ messageBox }));
   const spec = {
     argv: [process.execPath, "--import", pathToFileURL(TSX_LOADER).href, ENTRY, "chat", "--backend", "echo", "--no-onboarding", "--trust-directory", "trusted"],
     cwd: work,
@@ -102,30 +105,31 @@ async function screenAt(capture: Capture, cols: number, rows: number, upTo = cap
   return { history, viewport };
 }
 
-/** The list of ⌃P on the screen: from the line that is typed into, to the hint below the list. */
-function paletteBox(viewport: readonly string[], typed: string): string[] {
-  const hint = viewport.findIndex((line) => line.includes("Enter chooses · Esc back"));
-  const search = viewport.findIndex((line) => line.startsWith(`  ${typed}`));
-  expect(search, `no line to type into on the screen:\n${viewport.join("\n")}`).toBeGreaterThanOrEqual(0);
+/** The list of ⌃P on the screen: from its title, where what is typed stands too, to the keys below the list. */
+function paletteBox(viewport: readonly string[], title: string): string[] {
+  const hint = viewport.findIndex((line) => /Enter chooses · .*Esc back/u.test(line));
+  // Nothing says the background of this terminal, so the list stands in a frame with its title in the edge.
+  const search = viewport.findIndex((line) => line.trimStart().startsWith(`┌ ${title}`));
+  expect(search, `no title on the screen:\n${viewport.join("\n")}`).toBeGreaterThanOrEqual(0);
   expect(hint, viewport.join("\n")).toBeGreaterThan(search);
   return viewport.slice(search, hint + 1);
 }
 
 /** The command names of the list, in order. */
 function paletteRows(box: readonly string[]): string[] {
-  return box.slice(1).map((line) => /^ {2}[❯ ] ([\w-]+)/u.exec(line)?.[1]).filter((name): name is string => name !== undefined).map((name) => `/${name}`);
+  return box.slice(1).map((line) => /^ *[❯│] (\/[\w-]+)/u.exec(line)?.[1]).filter((name): name is string => name !== undefined);
 }
 
-const OPEN = "Type to search the commands";
+const OPEN = "Commands";
 
 describe("finding a command in the full-screen chat (real PTY, scripted offline model)", () => {
   it("⌃P at 60x20 fits the screen, opens on the everyday commands, reaches each of them with ↓, and ranks a name match first", async () => {
     // One press of ↓ a row, from the first everyday command to the last; the screen is read after every press.
-    const down: Step[] = SLASH_MENU_FIRST.slice(1).flatMap((name): Step[] => [["send", "\x1b[B"], ["wait", `❯ ${name.slice(1)} `, 20], ["quiet", 0.4, 5], ["mark"]]);
+    const down: Step[] = SLASH_MENU_FIRST.slice(1).flatMap((name): Step[] => [["send", "\x1b[B"], ["wait", `❯ ${name} `, 20], ["quiet", 0.4, 5], ["mark"]]);
     const capture = drive(60, 20, [
       ["send", "\x10"], ["wait", "Esc back", 20], ["quiet", 1.5, 10], ["mark"],
       ...down,
-      ["send", "perm"], ["wait", "  perm", 20], ["quiet", 1.5, 10],
+      ["send", "perm"], ["wait", "Search: perm", 20], ["quiet", 1.5, 10], ["mark"],
     ]);
     expect(capture.failedWait, (await screenAt(capture, 60, 20)).viewport.join("\n")).toBeNull();
     expect(capture.ok).toBe(true);
@@ -142,15 +146,15 @@ describe("finding a command in the full-screen chat (real PTY, scripted offline 
     }
 
     // After each ↓ the next everyday command is the selected row, with the rows window scrolled to it; the palette still fits.
-    expect(capture.marks.length).toBe(SLASH_MENU_FIRST.length);
+    expect(capture.marks.length).toBe(SLASH_MENU_FIRST.length + 1);
     for (const [index, name] of SLASH_MENU_FIRST.entries()) {
       const walked = paletteBox((await screenAt(capture, 60, 20, capture.marks[index])).viewport, OPEN);
       expect(walked.length, walked.join("\n")).toBeLessThanOrEqual(18);
-      const selected = walked.filter((line) => line.startsWith("  ❯ "));
+      const selected = walked.filter((line) => /^ *❯ /u.test(line));
       expect(paletteRows(["", ...selected]), walked.join("\n")).toEqual([name]);
     }
 
-    const searched = paletteBox((await screenAt(capture, 60, 20)).viewport, "perm");
+    const searched = paletteBox((await screenAt(capture, 60, 20, capture.marks.at(-1))).viewport, "Commands   Search: perm");
     const names = paletteRows(searched);
     // The two commands with the word in their name come first. /bug still matches, by its description ("… control permissions,
     // …"), but only after them; /color is gone.
@@ -159,12 +163,12 @@ describe("finding a command in the full-screen chat (real PTY, scripted offline 
   }, 300_000);
 
   it("/now at 80x24 prints three lines; /yolo prints one line naming the real way", async () => {
-    const capture = drive(80, 24, [...run("/now", "running"), ...run("/yolo", "/yolo →")]);
+    const capture = drive(80, 24, [...run("/now", "running"), ...run("/yolo", "/yolo →")], "end");
     expect(capture.failedWait).toBeNull();
     const { history } = await screenAt(capture, 80, 24);
-    const now = history.findIndex((line) => line.trim() === "❯ /now");
+    const now = history.findIndex((line) => /^ *│ \/now *│ *$/u.test(line)); // in the block of the person
     expect(now, history.join("\n")).toBeGreaterThan(-1);
-    expect(history.slice(now + 1).map((line) => line.trim()).filter((line) => line.length > 0).slice(0, 3)).toEqual([
+    expect(history.slice(now + 1).map((line) => line.trim()).filter((line) => line.length > 0 && !/^└─+┘$|^◆ Omega$/u.test(line)).slice(0, 3)).toEqual([
       "model    echo, the offline stand-in (no real model answers)",
       "next     /getstarted — connect a model, then type a task",
       "running  nothing",
@@ -183,7 +187,7 @@ describe("finding a command in the full-screen chat (real PTY, scripted offline 
   }, 300_000);
 
   it("/help all at 120x40 names each command that works, once, and none that does nothing", async () => {
-    const capture = drive(120, 40, run("/help all", "In-session:"));
+    const capture = drive(120, 40, run("/help all", "says how one is typed."), "end");
     expect(capture.failedWait).toBeNull();
     const { history } = await screenAt(capture, 120, 40);
     const rows = history.map((line) => /^ {4,6}(\/[a-z][\w-]*) {2,}\S/u.exec(line)?.[1]).filter((name): name is string => name !== undefined);

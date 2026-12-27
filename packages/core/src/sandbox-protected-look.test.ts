@@ -73,6 +73,7 @@ vi.mock("node:os", async (importOriginal) => ({
 vi.mock("./changed-files.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("./changed-files.js")>();
   return {
+    ...real,
     findChangedIn: (...args: Parameters<typeof real.findChangedIn>) => {
       disk.levels.push(args[0].length);
       if (disk.find === "real" || (disk.find === "deep" && disk.levels.length < 3))

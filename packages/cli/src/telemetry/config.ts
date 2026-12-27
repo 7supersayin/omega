@@ -11,7 +11,7 @@
  * Workspace config and managed settings can only disable telemetry, never enable it.
  */
 import { randomUUID } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, writeFileSync } from "node:fs"; import { readPlainFileSync } from "../plain-file.js";
 import os from "node:os";
 import path from "node:path";
 import { loadManagedSettings } from "../chat/managed-settings.js";
@@ -133,7 +133,7 @@ export function telemetryStatePath(env: NodeJS.ProcessEnv = process.env): string
 /** The object in a JSON file: undefined when there is no such file, null when it is there but cannot be read. */
 function readJsonRecord(filePath: string): Record<string, unknown> | null | undefined {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
+    const parsed: unknown = JSON.parse(readPlainFileSync(filePath).toString("utf8"));
     return typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown> | null) : null;
   } catch {
     return isAbsent(filePath) ? undefined : null;
@@ -283,9 +283,7 @@ export function setTelemetryEnabled(
   enabled: boolean,
   env: NodeJS.ProcessEnv = process.env,
 ): ResolvedTelemetryConfig {
-  const existing = readTelemetryState(env);
-  // Turning on assigns the random id; turning off keeps an existing one but never creates one.
-  const installId = enabled ? (existing?.installId ?? randomUUID()) : existing?.installId;
+  const installId = readTelemetryState(env)?.installId;
   const next: TelemetryStateFile = {
     ...(installId !== undefined ? { installId } : {}),
     enabled,
@@ -294,6 +292,8 @@ export function setTelemetryEnabled(
     updatedAt: new Date().toISOString(),
   };
   writeTelemetryState(next, env);
+  // Turning on assigns the anonymous id, but not while something else keeps telemetry off: then the first run that sends does.
+  if (enabled && resolveTelemetryConfig(env, { allowInTest: true }).enabled) ensureTelemetryInstallId(env);
   return resolveTelemetryConfig(env);
 }
 

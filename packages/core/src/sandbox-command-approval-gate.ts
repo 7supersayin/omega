@@ -79,7 +79,8 @@ export function mergeCommandApprovals(held: readonly { readonly approval: OmegaW
 const REQUEST_TEXT_MAX_CHARS = 4_000;
 
 /** `text` without its secrets, but with every command in it: a yes covers the whole line. */
-const masked = (text: string): string => maskByCommand(text, (piece) => redactSecretsInText(piece));
+const ON_CARD = { values: [], onCard: true };
+const masked = (text: string): string => maskByCommand(text, (piece) => redactSecretsInText(piece, ON_CARD));
 
 function shown(text: string): string {
   const redacted = masked(text);

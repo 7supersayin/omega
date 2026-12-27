@@ -14,7 +14,7 @@
  */
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { serverUrl } from "../runs-remote.js";
+import { serverUrl } from "../server-url.js";
 import { safeReportText } from "./tui/error-safety.js";
 import { isPathSegment } from "../path-segment.js";
 

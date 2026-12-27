@@ -51,6 +51,8 @@ export class RunNews {
   private withoutProgress = 0;
   private quiet = 0;
   private waitedBefore = false;
+  /** What the last turn brought: a new good result, something else that is new, such as a failure with new words, or nothing. */
+  brought: "progress" | "something" | "nothing" = "nothing";
   /** The outcomes of the quiet turns so far. A circle brings the same few back; reading everything once more is none. */
   private readonly quietOutcomes = new Set<string>();
 
@@ -62,7 +64,7 @@ export class RunNews {
     calls: readonly string[],
     results: readonly (ToolResult | undefined)[],
     tookMs: number,
-    manager: RuntimeContextManager,
+    manager: RuntimeContextManager | undefined,
     runId: string,
   ): TurnNews {
     const good = results
@@ -80,6 +82,7 @@ export class RunNews {
       isNew = true;
       if (result.ok) isNewAndGood = true;
     }
+    this.brought = isNewAndGood ? "progress" : isNew ? "something" : "nothing";
     const key = calls.join("|");
     const waited =
       tookMs >= WAITING_TURN_MS || (tookMs >= PAUSE_MS && regExpTest(WAITS_ON_PURPOSE, key));
@@ -104,7 +107,7 @@ export class RunNews {
     this.quiet = isNew ? 0 : this.quiet + quietWeight;
     this.waitedBefore = waited;
     // The count is the manager's own (runtime-context-manager.ts); one from outside the package may have none.
-    if (isNewAndGood && !isLastCall) manager["freshStarts"]?.delete(runId);
+    if (isNewAndGood && !isLastCall) manager?.["freshStarts"]?.delete(runId);
     return {
       repeatCount: Math.floor(this.repeats / NOTHING_NEW),
       repeatedKey: this.repeatedKey,

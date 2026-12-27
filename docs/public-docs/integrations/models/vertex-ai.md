@@ -113,7 +113,7 @@ if (process.argv[1] === import.meta.filename) await main();
 node --import tsx examples/docs/integrations/models/im1/vertex-ai.ts
 ```
 
-What reaches Vertex AI: a token request to `https://oauth2.googleapis.com/token` (or the key's `token_uri`), then a Chat Completions request to `https://aiplatform.googleapis.com/v1/projects/<project>/locations/global/endpoints/openapi/chat/completions`. The model is sent as `google/gemini-3.5-flash`, with `reasoning_effort: "high"` and the cap as `max_tokens`.
+What reaches Vertex AI: a token request to `https://oauth2.googleapis.com/token` (or the key's `token_uri`; a project's key file needs your `OMEGA_VERTEX_TOKEN_URL`), then a Chat Completions request to `https://aiplatform.googleapis.com/v1/projects/<project>/locations/global/endpoints/openapi/chat/completions`. The model is `google/gemini-3.5-flash`, with `reasoning_effort: "high"` and the cap as `max_tokens`.
 
 <details><summary>Source</summary>
 

@@ -23,6 +23,7 @@ import {
 } from "./previous-default-model.js";
 import { defaultModelIn190, oldDefaultModel } from "./old-default-models.js";
 import { startModel } from "./start-default-model.js";
+import { contextWindowForModel, contextWindowIsKnown } from "./tui/context-ledger.js";
 import { priceChatTurn } from "./turn-cost.js";
 
 /** The managed settings of the machine; the file itself has to belong to root. */
@@ -450,6 +451,15 @@ describe("a default model that the provider refuses for this account", () => {
       expect(sent.some((body) => "temperature" in body)).toBe(false);
     },
   );
+
+  it("named by the person it is not capped, and the chat still knows how much is left", async () => {
+    const [, , refusal] = REFUSALS[2]!;
+    const model = VENDOR_PROFILES.openai.defaultModel;
+    const named = await connect("openai", refusal, { model, refused: [] });
+    expect(named.limits?.inputTokens).toBeUndefined();
+    expect(contextWindowIsKnown(model, named, "openai")).toBe(true);
+    expect(contextWindowForModel(model, named, "openai")).toBe(272_000);
+  });
 
   it("the request and the budget are those of the model that answers", async () => {
     const [, , refusal] = REFUSALS[2]!;

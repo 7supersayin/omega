@@ -340,7 +340,7 @@ describe("a chat on a server of the person's own", () => {
   };
 
   it.each([
-    ["busy", busy, "Your server proxy.example.test does not answer (HTTP 529)."],
+    ["busy", busy, "Your server proxy.example.test has too many requests right now."],
     ["gone", lost, "Your server proxy.example.test does not answer."],
   ])(
     "asks before another provider reads the messages when it is %s",
@@ -349,7 +349,7 @@ describe("a chat on a server of the person's own", () => {
       const chat = await chatOnClaude(() => (isBack ? claudeAnswer() : server()), true, OWN, "1");
       chat.live.submit("message one");
       await vi.waitFor(() => expect(chat.question()).toBeDefined(), wait);
-      expect(chat.messages).toContain(`${sentence} Your message is kept.`);
+      expect(chat.messages).toContain(`${sentence} Your message is back in the box.`);
       expect(chat.messages.join("\n")).not.toContain("secret-path");
       expect(chat.question()?.choices.map(({ label }) => label)).toEqual([
         "Wait and try again",
@@ -382,18 +382,18 @@ describe("a chat on a server of the person's own", () => {
     await vi.waitFor(() => expect(chat.asked).toContain("chatgpt.com 1"), wait);
   }, 90_000);
 
-  it("asks in the middle of a piece of work too, and sends nothing again", async () => {
+  it("asks in the middle of a piece of work too: it goes on from what is done, and nothing is sent again", async () => {
     let requests = 0;
     const chat = await chatOnClaude(() => (requests++ === 0 ? claudeLists() : busy()), true, OWN, "1");
     chat.live.submit("message one");
     await vi.waitFor(() => expect(chat.question()).toBeDefined(), wait);
     expect(chat.messages).toContain(
-      "Your server proxy.example.test does not answer (HTTP 529). The chat is kept.",
+      "Your server proxy.example.test has too many requests right now. What was done so far is kept.",
     );
     expect(chat.question()).toMatchObject({ waits: 0 });
     const kinds = chat.question()!.choices.map(({ kind }) => kind);
     expect(kinds).toContain("go-on");
-    expect(kinds).not.toContain("again");
+    expect(chat.question()!.choices[0]).toMatchObject({ kind: "again", label: "Wait and go on" });
     expect(new Set(chat.asked)).toEqual(new Set(["proxy.example.test 1"]));
   }, 90_000);
 
@@ -407,7 +407,7 @@ describe("a chat on a server of the person's own", () => {
     const last = chat.messages.join("\n");
     expect(last).toMatch(/^Message failed: /mu); // a chat channel shows its people this headline alone
     expect(last).toContain(
-      "Your server proxy.example.test does not answer (HTTP 529). No other provider was asked.",
+      "Your server proxy.example.test has too many requests right now. No other provider was asked.",
     );
     expect(new Set(chat.asked)).toEqual(new Set(["proxy.example.test 1"]));
   }, 90_000);
@@ -431,7 +431,7 @@ describe("a chat on a key, beside the key of another company", () => {
     const chat = await onGroq();
     chat.live.submit("message one");
     await vi.waitFor(() => expect(chat.question()).toBeDefined(), { timeout: 100_000 });
-    expect(chat.messages).toContain("Groq does not answer (HTTP 529). Your message is kept.");
+    expect(chat.messages).toContain("Groq has too many requests right now. Your message is back in the box.");
     expect(new Set(chat.asked)).toEqual(new Set(["api.groq.com 1"]));
     const always = chat.question()!.choices.filter(
       (choice) => choice.kind === "go-on" && choice.always === true,
@@ -580,7 +580,7 @@ describe("a chat on a model of this computer", () => {
     expect(chat.question()).toMatchObject({ vendor, waits: 1 });
     const kinds = chat.question()!.choices.map(({ kind }) => kind);
     expect([kinds.at(0), kinds.includes("go-on"), kinds.at(-1)]).toEqual(["again", true, "not-now"]);
-    const said = what === "429" ? "takes no more requests right now (HTTP 429)" : `does not answer${what === "503" ? " (HTTP 503)" : ""}`;
+    const said = what === "429" ? "has too many requests right now" : what === "503" ? "has trouble right now (error 503)" : "does not answer";
     expect(chat.messages.join("\n")).toContain(`${name} ${said}. No other provider was asked.`);
   }, 150_000);
 

@@ -35,11 +35,13 @@ import type { ChatCommandIo, ChatConfirmRequest } from "../chat/types.js";
 import { codeWorkerAnswerReader, retainCodeWorkerAnswerReader, type AnswerEnding } from "../code-worker-answer-reader.js";
 import type { CodeWorkerApprovalTerminal } from "../code-worker-forged-tool-approval.js";
 import { createPrefixedIdentifier } from "../identifiers.js";
+import { holdToolCallsToRules, toolRuleRequirement } from "../chat/tool-rules-in-force.js";
 import { holdPasteMarks } from "../terminal-paste-marks.js";
 import type { ElasticMemberRunner } from "./elastic-turn.js";
 import {
   createToolCapableElasticMemberRunner,
   createToolCapableSocietyMemberRunner,
+  type CreateToolCapableElasticMemberRunnerOptions,
   SOCIETY_MEMBER_COPY_TOOL_NAMES,
   type FixedSocietyMemberRunner,
 } from "./tool-member-runner.js";
@@ -172,12 +174,14 @@ function societyRunToolRuntime(input: SocietyRunToolRuntimeInput, toolNames: rea
   const { provider, workspaceRoot, io } = input;
   const tools = chatTools(provider).filter((tool) => toolNames.includes(tool.name));
   const approveTool = gate ?? chatGate(input, sessionId, workspaceRoot, io);
+  holdToolCallsToRules(io.env ?? process.env, { hasGate: true });
   const runtimeFor = (model: ModelProvider) => new OmegaRuntime({
     providers: new ProviderRegistry().register(model),
     tools: tools.reduce((registry, tool) => registry.register(tool), new ToolRegistry()),
     // A run's own sandbox, as chat's; a copy member's tools swap in a sandbox rooted at its copy.
     sandboxFactory: () => laneSandbox(sessionId, workspaceRoot, input.workspaceRoot),
     approveTool,
+    approvalRequired: toolRuleRequirement(io.env ?? process.env, () => undefined, () => workspaceRoot),
   });
   const baseAgent: AgentSpec = { id: "omega-society-run", name: "Omega Society", instructions, model: provider.id, tools: tools.map((tool) => tool.name) };
   return { runtime: runtimeFor(provider), runtimeFor, tools, baseAgent };
@@ -261,10 +265,16 @@ export function createSocietyRunMemberCopies(input: SocietyRunToolRuntimeInput &
 }
 
 /** Builds the members of an elastic run: omega chat's elastic member runner, reading and searching the workspace. */
-export function createSocietyRunElasticMembers(input: SocietyRunToolRuntimeInput): ElasticMemberRunner {
+export function createSocietyRunElasticMembers(input: SocietyRunToolRuntimeInput & Pick<CreateToolCapableElasticMemberRunnerOptions, "watch" | "runId"> & {
+  /** Runs a check that may ask the person: what else moves on the screen waits until it is over. */
+  readonly whileAsking?: <T>(ask: () => Promise<T>) => Promise<T>;
+}): ElasticMemberRunner {
   const sessionId = createPrefixedIdentifier("society-run");
-  const { runtimeFor, tools, baseAgent } = societyRunToolRuntime(input, SOCIETY_RUN_ELASTIC_TOOL_NAMES, SOCIETY_RUN_ELASTIC_INSTRUCTIONS, sessionId);
-  const runnerFor = (model: ModelProvider) => createToolCapableElasticMemberRunner({ runtime: runtimeFor(model), baseAgent, tools, sessionId, workspaceId: input.workspaceRoot });
+  const { whileAsking } = input, gate = whileAsking === undefined ? undefined : chatGate(input, sessionId, input.workspaceRoot, input.io);
+  const { runtimeFor, tools, baseAgent } = societyRunToolRuntime(input, SOCIETY_RUN_ELASTIC_TOOL_NAMES, SOCIETY_RUN_ELASTIC_INSTRUCTIONS, sessionId,
+    whileAsking === undefined || gate === undefined ? undefined : (request, context) => whileAsking(async () => await gate(request, context)));
+  const runnerFor = (model: ModelProvider) => createToolCapableElasticMemberRunner({ runtime: runtimeFor(model), baseAgent, tools, sessionId, workspaceId: input.workspaceRoot,
+    ...(input.watch !== undefined ? { watch: input.watch } : {}), ...(input.runId !== undefined ? { runId: input.runId } : {}) });
   const fallback = runnerFor(input.provider);
   // A member given its own provider calls the model through it, and the turn's ledger counts every call there, the
   // one a stop abandons included; so the run reports no usage of its own (no onUsage), which would count it twice.

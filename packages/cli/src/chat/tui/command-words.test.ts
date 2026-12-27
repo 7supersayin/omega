@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commandWords } from "./command-words.js";
+import { commandWords, runningName } from "./command-words.js";
 
 const name = (command: string): string => commandWords(command).name;
 
@@ -113,4 +113,13 @@ describe("a command in words", () => {
     ])
       expect(is(command), command).toBe("no");
   });
+});
+
+it.each([
+  ["sleep 6; echo it broke >&2; exit 3", "sleep 6"],
+  ["npm run build || exit 1", "npm run build"],
+  ["set -e; npm start; exit", "npm start"],
+  ["exit 3", "exit 3"],
+])("a command that runs is never called by its end: %s", (command, name) => {
+  expect(runningName(command)).toBe(name);
 });

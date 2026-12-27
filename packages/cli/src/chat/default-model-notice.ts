@@ -12,6 +12,7 @@ import {
   writeChatConfigFileAtomically,
   type ChatConfig,
 } from "./config.js";
+import { modelSaid } from "./model-name.js";
 import { defaultModelIn190, oldDefaultModel } from "./old-default-models.js";
 import { resolveActiveProfileName } from "./profiles.js";
 
@@ -74,20 +75,25 @@ function refusedDefaults(env: NodeJS.ProcessEnv): Record<string, unknown> {
  * Remembers that a person took `model` when `vendor` refused `standard`, Omega's default. It counts while that is the
  * default: a newer one is tried again.
  */
-export function rememberInsteadOfDefault(
-  vendor: string,
-  standard: string,
-  model: string,
-  env: NodeJS.ProcessEnv,
-): void {
+export const rememberInsteadOfDefault = (vendor: string, standard: string, model: string, env: NodeJS.ProcessEnv): void =>
+  rememberAtPlace(insteadPlace(vendor, env), standard, model, env);
+
+/** The same for `place`, one server that is asked by something else than the chat. */
+export function rememberAtPlace(place: string, standard: string, model: string, env: NodeJS.ProcessEnv): void {
   const known = rememberedDefaults(env);
-  const place = insteadPlace(vendor, env);
   const instead = { ...objectIn(known.instead), [place]: { default: standard, model, kept: true } };
   try {
     writeChatConfigFileAtomically(noticeFile(env), { ...known, instead }, false);
   } catch {
     // The next start asks the provider again.
   }
+}
+
+/** What {@link rememberAtPlace} kept for `place`, while `standard` is the default. */
+export function keptAtPlace(place: string, standard: string, env: NodeJS.ProcessEnv): string | undefined {
+  const instead = objectIn(rememberedDefaults(env).instead);
+  const { default: before, model } = objectIn(Object.hasOwn(instead, place) ? instead[place] : undefined);
+  return before === standard && typeof model === "string" && model !== "" ? model : undefined;
 }
 
 /** The model a person took when `vendor` refused `standard`, if they did. */
@@ -98,7 +104,9 @@ export function insteadOfDefault(
 ): string | undefined {
   const instead = objectIn(rememberedDefaults(env).instead);
   const place = insteadPlace(vendor, env);
-  const taken = objectIn(Object.hasOwn(instead, place) ? instead[place] : undefined);
+  // Until 1.14 there was one answer for every own address of a provider. It still counts where that server has none of its own.
+  const kept = Object.hasOwn(instead, place) || place === vendor ? place : `${vendor} at another address`;
+  const taken = objectIn(Object.hasOwn(instead, kept) ? instead[kept] : undefined);
   if (place === "google" && taken.kept !== true && NEWEST_OF_1142.has(taken.model)) return undefined;
   return taken.default === standard && typeof taken.model === "string" && taken.model !== ""
     ? taken.model
@@ -106,11 +114,15 @@ export function insteadOfDefault(
 }
 
 /** What Omega 1.14.2 wrote down here for every new key of Google, without `kept`. Nobody chose it, and the free plan has none of them. */
-const NEWEST_OF_1142: ReadonlySet<unknown> = new Set(["gemini-4-argon", "gemini-4-carbon", "gemini-4-neon"]);
+const NEWEST_OF_1142: ReadonlySet<unknown> = new Set([
+  "gemini-4-argon",
+  "gemini-4-carbon",
+  "gemini-4-neon",
+]);
 
 /** A server at an address of the person's own has other models than the provider. */
 const insteadPlace = (vendor: string, env: NodeJS.ProcessEnv): string =>
-  asksOwnServer(vendor, env) ? `${vendor} at another address` : vendor;
+  asksOwnServer(vendor, env) ? ownServerPlace(vendor, env) : vendor;
 
 const objectIn = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : {};
@@ -190,15 +202,22 @@ export function defaultModelNotice(input: {
   return `Your saved model ${requested} was Omega's default for ${label}; the default is now ${standard}. To switch: /model ${standard}`;
 }
 
-/** What to tell a person in an interactive chat on the Future AGI gateway whose default model is not the one of the last time. */
+/**
+ * What to tell a person in an interactive chat on the Future AGI gateway whose default model is not the one of the last time.
+ * `ofScripts`: what a script takes there, which does not change before the next sign-in.
+ */
 export function gatewayDefaultModelNotice(
   model: string,
   env: NodeJS.ProcessEnv,
+  ofScripts = model,
 ): string | undefined {
   const last = lastDefaultModel("gateway", env);
   rememberDefaultModel("gateway", model, env);
-  if (last === undefined || last === model) return undefined;
-  return `Omega's default for the Future AGI gateway is now ${model}; /model changes it`;
+  if (last === model || (last === undefined && ofScripts === model)) return undefined;
+  const answers = `${modelSaid(model)} answers now.`;
+  return ofScripts === model
+    ? `${answers} /model changes it.`
+    : `${answers} Your scripts keep ${modelSaid(ofScripts)}. /model changes them too.`;
 }
 
 /**
@@ -239,3 +258,4 @@ function costsNoMore(vendor: ConnectVendor, model: string, than: string): boolea
     now.outputPerMillionUsd <= before.outputPerMillionUsd
   );
 }
+import { ownServerPlace } from "./own-server-model.js"; // last, so no line above moves

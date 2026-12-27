@@ -42,7 +42,7 @@ describe("full-screen /copy code [n]", () => {
     expect(second).toMatchObject({ kind: "copy", block: { n: 2, code: "pnpm test" }, total: 2 });
     if (second.kind !== "copy") throw new Error("expected a block");
     expect(codeBlockReceiptLine(second.block, second.total, "clipboard")).toBe(
-      "✓ copied code block 2 of 2 (sh, 1 line) to the clipboard",
+      "✓ Copied code block 2 of 2 (sh, 1 line) to the clipboard.",
     );
     expect(JSON.parse(codeBlockReceiptJson(second, "osc52", 2))).toEqual({
       copy: expect.objectContaining({

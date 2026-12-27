@@ -2,13 +2,16 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { SocietyBoardEvent } from "@omega/studio-protocol";
 import { announceTeam, PLAN_RUN, type TeamWatchEvent } from "../../society/member-watch.js";
+import { insideMargins } from "./page.js";
 import { cells } from "./team-cells.js";
 import { TeamBoards } from "./team-boards.js";
 import {
   drawTeam,
   FIRST_VIEW,
   lifeOf,
+  memberRoom,
   teamAbove,
+  teamBlock,
   teamChatRow,
   teamInRun,
   type TeamScreen,
@@ -184,8 +187,14 @@ const wordsOf = (screen: TeamScreen): string =>
   linesOf({ ...screen, view: { ...screen.view, shows: "team" } })
     .join(" ")
     .replace(/\s+/gu, " ");
-const linesOf = (screen: TeamScreen): string[] =>
-  drawTeam(screen).rows.map((row) => row.map((piece) => piece.text).join(""));
+/** What stands on the screen: on a page with surfaces the sign of the marked row stands before the words. */
+const linesOf = (screen: TeamScreen): string[] => {
+  const { rows, looks } = drawTeam(screen);
+  return rows.map((row, index) => {
+    const words = row.map((piece) => piece.text).join("");
+    return looks === undefined ? words : `${looks[index]?.kind === "marked" ? " ❯ " : "   "}${words}`;
+  });
+};
 const NAMED: Readonly<Record<string, TeamKey>> = {
   Down: { downArrow: true },
   Up: { upArrow: true },
@@ -402,7 +411,7 @@ describe("what a team is shown to do", () => {
     to.onTeamWatch({ kind: "tasks", at: START, runId: "elastic-r", tasks: 3 });
     give("0", "Read src/a.ts", 0);
     give("1", "Read src/b.ts", 0);
-    expect(rowText(board())).toMatch(/team +0 of 3 done, 2 work, 1 to come/u);
+    expect(rowText(board())).toMatch(/Team +0 of 3 done, 2 work, 1 to come/u);
     event("agent.task.completed", "0", { ok: true, summary: "a is fine." }, 1_000);
     for (let round = 1; round <= 4; round += 1) {
       event("agent.task.completed", "1", refused, round * 1_000);
@@ -1115,9 +1124,9 @@ describe("tokens, models and questions of each helper", () => {
       made.boards.messageEnded("ended", "_Verification notice — the receipts._\n\nIt is there.");
       return made.board().feed.kept.at(-1)!.text;
     };
-    expect(ended(many(2, 2))).toBe("It is there.\n\nWhat the helpers reported was not confirmed.");
-    expect(ended(many(2, 1))).toMatch(/^It is there\.\n\nOne helper gave no result: \S.*\.$/u);
-    expect(ended(many(40, 7))).toBe("It is there.\n\n33 helpers gave no result.");
+    expect(ended(many(2, 2))).toBe("It is there.\n\nWhat the agents reported was not confirmed.");
+    expect(ended(many(2, 1))).toMatch(/^It is there\.\n\nOne agent gave no result: \S.*\.$/u);
+    expect(ended(many(40, 7))).toBe("It is there.\n\n33 agents gave no result.");
   });
 
   it("a team that could not be put together leaves no limit to the next one", () => {
@@ -1263,7 +1272,7 @@ describe("the messages", () => {
   it("says so when the helpers cannot talk to each other, and gives each result one row", () => {
     const { board, now } = played("tree30b", 30_000);
     const text = linesOf(screenOf(board(), now)).join("\n");
-    expect(text).toContain("These helpers cannot talk to each other.");
+    expect(text).toContain("These agents cannot talk to each other.");
     expect(text).toContain("27 tasks are folded here");
     expect(text).toMatch(/part8\.ts +“file8: two things are missing\.”/u);
   });
@@ -1322,7 +1331,7 @@ describe("the messages", () => {
           if (key !== "End") expect(message, where).not.toBe(before);
           expect(shown(), where).toContain(message);
           expect(shown().length, where).toBeGreaterThanOrEqual(full);
-          const marked = linesOf(screen).filter((line) => /❯\d\d:\d\d/u.test(line));
+          const marked = linesOf(screen).filter((line) => /❯ \S/u.test(line));
           expect(marked, where).toHaveLength(1);
           // Enter opens the one that is marked, and says its place among those that are shown.
           const opened = press(screen, "Enter").screen;
@@ -1369,7 +1378,7 @@ describe("the messages", () => {
     // Its helper shows it all the same.
     const opened = { kind: "message", no: hidden.no, scroll: 0 } as const;
     const reading = screenOf(board(), now, { half: "messages", reader: opened });
-    expect(linesOf(reading).join("\n")).toMatch(/Message · \d\d:\d\d/u);
+    expect(linesOf(reading).join("\n")).toMatch(/ Message *$/mu);
     expect(press(reading, "Up").screen.view.message).toBe(before.no);
     expect(press(reading, "Down").screen.view.message).toBe(after.no);
   });
@@ -1413,7 +1422,7 @@ describe("the size of the board", () => {
         expect(lines, `${count} at ${columns}x${rows}`).toHaveLength(rows - 1);
         for (const line of lines) expect(cells(line)).toBeLessThanOrEqual(columns);
         expect(lines[0]).toContain("Team");
-        expect(lines.at(-1)).toContain("Enter chooses · Esc back");
+        expect(lines.at(-1)).toContain("Esc back");
         const { items } = drawTeam(plain);
         const last = pressTeam(plain, "", { end: true }).view.chosen;
         expect(last).toBe(items.at(-1)?.key);
@@ -1434,7 +1443,7 @@ describe("the size of the board", () => {
   );
   const view5 = (): TeamView => FIRST_VIEW;
 
-  it("opens at once with 2,000 helpers and 100,000 messages, answers each key at once, and its memory is bounded", () => {
+  it("opens at once with 2,000 agents and 100,000 messages, answers each key at once, and its memory is bounded", () => {
     const before = process.memoryUsage().heapUsed;
     const { board, now } = many(2_000, 1_000, 49_500);
     expect(board().feed.total).toBeGreaterThan(100_000);
@@ -1488,12 +1497,16 @@ describe("words and foreign text", () => {
       for (const name of ["tree30b", "team5"] as const) {
         const { boards, board, now } = played(name);
         boards.messageEnded("ended", "Done.");
-        const lines = linesOf(screenOf(board(), now, {}, { columns })).flatMap((line) =>
-          /.\d\d:\d\d +\S.*$/u.exec(line.split("│").at(-1)!) ? [line.split("│").at(-1)!] : [],
+        const { rows, right } = drawTeam(screenOf(board(), now, {}, { columns }));
+        const heads = new Map<number, number>();
+        for (const [row, no] of right) if (!heads.has(no)) heads.set(no, row);
+        const messages = [...heads.values()].map(
+          (row) => rows[row]!.map(({ text }) => text).join("").split("│").at(-1)!,
         );
-        const messages = lines.filter((line) => /^ ?[ ›•]\d\d:\d\d/u.test(line));
         expect(messages.length, name).toBeGreaterThan(2);
-        for (const line of messages) expect(line).toMatch(/^ ?[ ›•]\d\d:\d\d {2}\S/u);
+        for (const line of messages) expect(line).toMatch(/^ ?[ ❯•] \S/u);
+        // Nobody needs to know at which minute it was said.
+        expect(linesOf(screenOf(board(), now, {}, { columns })).slice(1).join("\n")).not.toMatch(/\d\d:\d\d/u);
       }
     },
   );
@@ -1591,17 +1604,21 @@ describe("the board as a person sees it: one list and four keys", () => {
     const { board, now } = played("team5", 30_000);
     const screen = plain(board(), now, { columns: 100, rows: 24 });
     const lines = linesOf(screen).map((line) => line.trimEnd());
-    expect(lines[0]).toMatch(/^ 5 helpers · 2 of 5 done · 1 failed · 31s$/u);
-    expect(lines[2]).toMatch(/^ {3}✓ Login reader +done +12s$/u);
-    expect(lines[4]).toMatch(
-      /^ {3}✗ Orders reader +failed: the provider refused its request +3s$/u,
-    );
-    expect(lines[5]).toMatch(/^ ❯ ● Search reader /u);
-    expect(lines[8]).toBe("   Read what they say to each other");
-    expect(lines[9]).toBe("   Stop Omega and the 2 that still work");
+    expect(lines[0]).toMatch(/^ {3}Team of 5 +31s$/u);
+    expect(lines[1]).toBe("   1 failed · 2 working · 2 done");
+    expect(lines[2]).toMatch(/^ {3}Who +State +What +Time$/u);
+    // Who failed stands on top, the others in the order in which they began.
+    expect(lines[3]).toMatch(/^ {3}Orders reader +failed +The provider refused its request .* 3s$/u);
+    expect(lines[4]).toMatch(/^ {3}Login reader +done +src\/login\.ts: 1\. .* +12s$/u);
+    expect(lines[6]).toMatch(/^ ❯ Search reader +working +Begins: /u);
+    expect(lines[9]).toMatch(/^ {3}Read what they say to each other +\d+ messages$/u);
+    expect(lines[10]).toMatch(/^ {3}Stop Omega and the 2 that still work +asks you first$/u);
     // Right below the list, and nothing after it.
-    expect(lines.slice(10, 12)).toEqual(["", " Enter chooses · Esc back"]);
-    expect(lines.slice(12).join("")).toBe("");
+    expect(lines.slice(11, 13)).toEqual([
+      "",
+      "   Up and Down choose · Enter opens Search reader · Esc back",
+    ]);
+    expect(lines.slice(13).join("").trim()).toBe("");
     // No frames, no arrows, no letters to learn, nothing said twice.
     expect(text(screen)).not.toMatch(/[│─├└▌→■○]|\? all|Tab|Ctrl/u);
     expect(text(screen).match(/Esc/gu)).toHaveLength(1);
@@ -1631,13 +1648,15 @@ describe("the board as a person sees it: one list and four keys", () => {
           const lines = linesOf(screen);
           const where = `${count} at ${columns}x${rows} after ${step} times Down`;
           expect(lines, where).toHaveLength(rows - 1);
-          for (const line of lines) expect(cells(line), where).toBeLessThanOrEqual(columns);
-          for (const line of lines) expect(cells(line.trimEnd()), where).toBeLessThanOrEqual(100);
+          // One width for all, also in a very wide window; the sign stands before the words.
+          for (const line of lines)
+            expect(cells(line.trimEnd()), where).toBeLessThanOrEqual(3 + insideMargins(columns));
           expect(
             lines.filter((line) => line.startsWith(" ❯ ")),
             where,
           ).toHaveLength(1);
-          expect(lastRow(screen), where).toContain("Esc back");
+          // Below the hint there is only the work of the marked one, where a high window has room for it.
+          expect(lines.filter((line) => line.includes("Esc back")), where).toHaveLength(1);
           if (step === steps - 1 && steps === items.length)
             expect(lines.find((line) => line.startsWith(" ❯ "))).toContain("Stop Omega and");
           screen = press(screen, "Down").screen;
@@ -1652,6 +1671,93 @@ describe("the board as a person sees it: one list and four keys", () => {
     60_000,
   );
 
+  it("shows the work of the marked one below the list where the window has room, and Down goes to the next", () => {
+    const { board, now } = played("team5", 30_000);
+    const screen = press(plain(board(), now, { columns: 120, rows: 50 }), "Home").screen;
+    const below = (of: TeamScreen): string => {
+      const lines = linesOf(of).map((line) => line.trimEnd());
+      return lines.slice(lines.findIndex((line) => line.endsWith("Esc back")) + 1).join("\n");
+    };
+    expect(below(screen)).toMatch(/^\s+Orders reader +failed /u);
+    expect(below(screen)).toContain("Its job");
+    // Only what is above the hint can be chosen.
+    expect(below(screen)).not.toMatch(/❯|Back|Stop Omega/u);
+    expect(below(press(screen, "Down").screen)).toMatch(/^\s+Login reader +done /u);
+    expect(linesOf(screen)).toHaveLength(49);
+    expect(text(plain(board(), now, { columns: 120, rows: 24 }))).not.toContain("Its job");
+  });
+
+  it.each([1, 2, 8, 50, 1_000])("names %i in the chat in at most five rows, and counts the others", (count) => {
+    const { board, now } = many(count, Math.floor(count / 3));
+    for (const [columns, rows] of [
+      [200, 50],
+      [80, 24],
+      [60, 26],
+    ] as const) {
+      const block = teamBlock(board(), now, { columns, rows }, "Ctrl+O");
+      const lines = block.map(({ row }) => row.map((piece) => piece.text).join(""));
+      // In a high window a small team has two rows each: what it does, and what it said last or its job.
+      const named = [...new Set(block.flatMap(({ key }) => (key === undefined ? [] : [key])))];
+      const isRoomy = count <= 6 && rows >= 40;
+      expect(block.filter(({ key }) => key !== undefined)).toHaveLength(named.length * (isRoomy ? 2 : 1));
+      expect(named).toHaveLength(Math.min(5, count));
+      for (const line of lines) expect(cells(line)).toBeLessThanOrEqual(insideMargins(columns));
+      if (count > named.length)
+        expect(lines.some((line) => line.startsWith(`and ${(count - named.length).toLocaleString("en-US")} more`))).toBe(true);
+      expect(lines.join("\n")).toMatch(count === 1 ? /Ctrl\+O: open \S/u : /Ctrl\+O: open one of them/u);
+    }
+    // A low or a narrow window keeps to one row.
+    expect(memberRoom({ columns: 80, rows: 18 })).toBe(0);
+    expect(teamBlock(board(), now, { columns: 50, rows: 40 }, "Ctrl+O")).toEqual([]);
+  });
+
+  it("keeps every name where it is while they work: the second row is there from the beginning", () => {
+    const { board, to } = played("team5", 100);
+    const at = (until: number): readonly (readonly [string, number])[] =>
+      teamBlock(board(), START + until, { columns: 120, rows: 50 }, "Ctrl+O").flatMap(({ key, row }, index) =>
+        key === undefined || !row.some(({ bold }) => bold === true) ? [] : [[board().helper(key)!.name, index] as const],
+      );
+    const before = at(200);
+    expect(before.length).toBeGreaterThan(1);
+    for (const step of recordedTeam("team5").steps) if (step.ms > 100 && step.ms < 2_500) step.play(to);
+    const after = new Map(at(2_600));
+    for (const [name, index] of before) expect(after.get(name), name).toBe(index);
+  });
+
+  it("has the same height from the first agent on, also while others are still to come", () => {
+    const { board, to } = team();
+    to.onTeamWatch({ kind: "forming", at: START, talk: true });
+    const say = (sequence: number, kind: string, metadata: Record<string, string>): void =>
+      to.onSocietyBoardEvent({
+        protocol: "omega-society-tree-event/v0",
+        runId: "r",
+        sequence,
+        timestamp: new Date(START + sequence).toISOString(),
+        kind,
+        nodeId: "n",
+        metadata,
+      });
+    to.onTeamWatch({ kind: "tasks", runId: "r", tasks: 3 } as TeamWatchEvent);
+    const height = (rows: number): number => teamBlock(board(), START + 9_000, { columns: 120, rows }, "Ctrl+O").length;
+    const heights: number[] = [];
+    for (const [index, name] of ["a", "b", "c"].entries()) {
+      say(index + 1, "agent.task.delegated", { memberId: `unit-${name}`, subtaskId: `s-${name}`, objective: `Look at src/${name}.ts` });
+      heights.push(height(50) + (board().toBegin === 2 - index ? 0 : 1_000));
+    }
+    expect(new Set(heights).size).toBe(1);
+  });
+
+  it("puts who needs you and who failed on top in the chat, and moves nobody else", () => {
+    const { board, now } = played("team5", 30_000);
+    const names = (): readonly string[] =>
+      teamBlock(board(), now, { columns: 120, rows: 36 }, "Ctrl+O").flatMap(({ key }) =>
+        key === undefined ? [] : [board().helper(key)!.name],
+      );
+    expect(names()[0]).toBe("Orders reader");
+    const order = [...board().current()].map(({ name }) => name).filter((name) => name !== "Orders reader");
+    expect(names().slice(1)).toEqual(order);
+  });
+
   it("Enter opens a helper with what can be done below it, and Esc goes back one page at a time", () => {
     const { board, now } = played("fixed5", 6_000);
     const working = [...board().current()].find(
@@ -1664,7 +1770,7 @@ describe("the board as a person sees it: one list and four keys", () => {
     const page = press(list, "Enter").screen;
     expect(wordsOf(page)).toMatch(
       new RegExp(
-        `${working.name.replace(".", "\\.")} .*waiting · .*its task, from .*❯ Write to it Stop it Back Enter chooses · Esc back`,
+        `${working.name.replace(".", "\\.")} waiting .*Its job .*❯ Write to it Stop it asks you first Back Up and Down choose · Enter chooses · Esc back`,
         "u",
       ),
     );
@@ -1680,7 +1786,7 @@ describe("the board as a person sees it: one list and four keys", () => {
     // Stop it: No is marked, and a yes counts only once the question could be read.
     const asks = press(page, "Down", "Enter").screen;
     expect(wordsOf(asks)).toContain(
-      `Stop ${working.name} and mail.ts, the same helper? It cannot go on afterwards. ❯ No, go on Yes, stop`,
+      `Stop ${working.name} and mail.ts, the same agent? It cannot go on afterwards. ❯ No, go on Yes, stop`,
     );
     expect(press(asks, "Enter").effect).toBeUndefined();
     expect(press(asks, "Enter").screen.view.question).toBeUndefined();
@@ -1717,8 +1823,9 @@ describe("the board as a person sees it: one list and four keys", () => {
     const list = press(plain(board(), now, { columns: 80, rows: 24 }), "Home", "Up", "Up").screen;
     expect(linesOf(list).find((line) => line.startsWith(" ❯ "))).toContain("Read what they say");
     const messages = press(list, "Enter").screen;
-    expect(text(messages)).toMatch(/What they say to each other · \d+/u);
-    expect(text(messages)).toMatch(/ ❯ \d\d:\d\d {2}Login reader to Mail reader.* · question/u);
+    expect(text(messages)).toMatch(/What they say to each other {2}\d+/u);
+    expect(text(messages)).toMatch(/^ ❯ Login reader to Mail reader/mu);
+    expect(text(messages)).not.toMatch(/\d\d:\d\d/u);
     const one = press(messages, "Enter").screen;
     expect(text(one)).toContain("Point 1 of the question.");
     expect(text(one)).not.toContain("Point 40 of the question.");
@@ -1741,12 +1848,14 @@ describe("the board as a person sees it: one list and four keys", () => {
       },
     ]);
     const screen = plain(board(), now, { columns: 80, rows: 24 });
-    expect(linesOf(screen)[3]).toMatch(new RegExp(`^ ❯ ● ${asker.name} +needs your yes`, "u"));
-    expect(linesOf(screen)[0]).toContain("1 needs you");
+    expect(linesOf(screen).find((line) => line.startsWith(" ❯ "))).toMatch(
+      new RegExp(`^ ❯ ${asker.name} +asks you +Wants your yes for npm test`, "u"),
+    );
+    expect(linesOf(screen)[1]).toContain("1 asks you");
     expect(press(screen, "Enter").effect).toEqual({ kind: "question" });
     boards.asking([{ id: "b", what: "npm run probe" }]);
     const own = plain(board(), now, { columns: 80, rows: 24 });
-    expect(linesOf(own)[3]).toContain("● Omega asks something");
+    expect(text(own)).toMatch(/Omega +asks you +Omega asks something/u);
     expect(press(own, "Home", "Enter").effect).toEqual({ kind: "question" });
   });
 
@@ -1767,8 +1876,8 @@ describe("the board as a person sees it: one list and four keys", () => {
     // The one that is done goes into the row of the done ones, because the window is low.
     const at = (): number =>
       linesOf(plain(board(), START + 9_000, { columns: 80, rows: 10 }))
-        .find((line) => line.includes("● a.ts"))!
-        .indexOf("task");
+        .find((line) => /^ [ ❯] a\.ts /u.test(line))!
+        .indexOf("Begins");
     for (const [index, name] of ["a", "b", "c"].entries()) give(index, name);
     const before = at();
     for (const [index, name] of ["a-much-longer-name", "d"].entries()) give(index + 5, name);
@@ -1801,8 +1910,8 @@ describe("the board as a person sees it: one list and four keys", () => {
       ...plain(board(), now),
       view: { ...openedView(FIRST_VIEW, { board: board() }), chosen: reader.id },
     };
-    expect(linesOf(list).find((line) => line.startsWith(" ❯ "))).toMatch(/ 19,000 *$/u);
-    expect(text(press(list, "Enter").screen)).toContain("19,000 tokens");
+    expect(linesOf(list).find((line) => line.startsWith(" ❯ "))).toMatch(/ 19k *$/u);
+    expect(text(press(list, "Enter").screen)).toMatch(/working .* 19k *$/mu);
   });
 
   it("shows both answers of a question in every window, and says when a yes came too early to have read it", () => {
@@ -1897,11 +2006,11 @@ describe("the board as a person sees it: one list and four keys", () => {
         subtaskId: "b",
         objective: "Read src/b.ts",
       });
-      return linesOf(plain(made.board(), START + 9_000))[0]!.trimEnd();
+      return linesOf(plain(made.board(), START + 9_000)).find((line) => line.trim() !== "")!.trimEnd();
     };
-    expect(named("Comparing five laptops")).toMatch(/^ Comparing five laptops · 0 of 2 done/u);
+    expect(named("Comparing five laptops")).toMatch(/^ {3}Team: Comparing five laptops +9s$/u);
     for (const theirs of [JOB, JOB.toUpperCase(), `Do this: ${JOB}.`, JOB.slice(0, 30), ""])
-      expect(named(theirs), theirs).toMatch(/^ 2 helpers · 0 of 2 done/u);
+      expect(named(theirs), theirs).toMatch(/^ {3}Team of 2 +9s$/u);
   });
 
   it("the old keys still work: 0 shows both halves, 1 and 2 one of them, Tab goes from one to the other", () => {
@@ -2006,7 +2115,7 @@ describe("a team that is larger than the window", () => {
     const { board, now } = given(files(200), { done: 100, failed: 4 });
     const screen = screenOf(board(), now, { shows: "team", chosen: "omega" });
     const row = linesOf(screen).find((line) => line.includes("src/pages"));
-    expect(row).toMatch(/ ● src\/pages +25 of 50 done · 24 work · 1 failed · \$0\.50 +26,000 *$/u);
+    expect(row).toMatch(/^ [ ❯] src\/pages +25 of 50 done · 1 failed · 24 working · \$0\.50 +26k *$/u);
     // A cost is never cut: where it has no room it is left out.
     for (let columns = 70; columns < 100; columns += 1)
       expect(linesOf({ ...screen, columns }).join("\n")).not.toMatch(/\$[\d.]*…/u);
@@ -2149,7 +2258,7 @@ describe("a team that is larger than the window", () => {
         const lines = linesOf(screen);
         expect(lines, where).toHaveLength(rows - 1);
         for (const line of lines)
-          expect(cells(line.trimEnd()), where).toBeLessThanOrEqual(Math.min(columns, 100));
+          expect(cells(line.trimEnd()), where).toBeLessThanOrEqual(3 + insideMargins(columns));
         expect(
           lines.filter((line) => line.startsWith(" ❯ ")),
           `${where} ${item.key}`,
@@ -2208,10 +2317,7 @@ describe("the files that helpers work on", () => {
     return made;
   };
   const rowOf = (screen: TeamScreen, name: string): string =>
-    linesOf(screen).find(
-      (line) =>
-        line.includes(`● ${name} `) || line.includes(`├ ${name} `) || line.includes(`└ ${name} `),
-    ) ?? "";
+    linesOf(screen).find((line) => line.startsWith(`   ${name} `) || line.startsWith(` ❯ ${name} `)) ?? "";
 
   it("stand beside each helper over the whole width: what it changes, else what it has read", () => {
     const { board, now } = shop(
@@ -2223,22 +2329,22 @@ describe("the files that helpers work on", () => {
       [3, "changing", "src/mail.js", false],
     );
     const screen = screenOf(board(), now, { shows: "team", chosen: "omega" });
-    expect(rowOf(screen, "prices.js")).toMatch(/ · src\/prices\.js \+1 /u);
-    expect(rowOf(screen, "orders.js")).toContain(" · read src/orders.js");
-    // The end of a long path stays, and a change that did not work is none.
-    expect(rowOf(screen, "cart.js")).toMatch(/writing a\/very\/long/u);
-    expect(rowOf(screen, "mail.js")).not.toContain("src/");
+    expect(rowOf(screen, "prices.js")).toMatch(/ Changed src\/prices\.js, no word for \d+s /u);
+    expect(rowOf(screen, "orders.js")).toMatch(/ Read src\/orders\.js, no word for \d+s /u);
+    // The end of a long path stays, and a change that did not work is told as that.
+    expect(rowOf({ ...screen, columns: 80 }, "cart.js")).toMatch(/Writing …\S*tests\/test\/cart\.test\.js /u);
+    expect(rowOf(screen, "mail.js")).toContain(" Changing src/mail.js failed, ");
     for (const columns of [100, 110, 160, 200])
       for (const line of linesOf({ ...screen, columns }))
         expect(cells(line)).toBeLessThanOrEqual(columns);
     // Without a place of its own the file stands behind what the helper does.
-    const small = screenOf(board(), now, { chosen: "omega" }, { columns: 80, rows: 24 });
-    expect(rowOf(small, "orders.js")).toMatch(/ · (?:read )?(?:src|…)\S*orders\.js /u);
-    expect(rowOf(small, "prices.js")).toMatch(/ · (?:src|…)\S*prices\.js \+1 /u);
+    const small = linesOf(screenOf(board(), now, { chosen: "omega" }, { columns: 80, rows: 24 })).join("\n");
+    expect(small).toMatch(/─ orders\.js .* · (?:read )?(?:src|…)\S*orders\.js |[├└] orders\.js .* · (?:read )?(?:src|…)\S*orders\.js /u);
+    expect(small).toMatch(/[├└] prices\.js .* · (?:src|…)\S*prices\.js \+1 /u);
     // Its page has all of them, and so has the old view below the list.
     const [first] = [...board().current()];
     const page = press({ ...screen, view: { ...screen.view, chosen: first!.id } }, "Enter").screen;
-    expect(wordsOf(page)).toContain("changed src/prices.js, test/prices.test.js");
+    expect(wordsOf(page)).toContain("Changed src/prices.js, test/prices.test.js");
     const below = linesOf(screenOf(board(), now, { chosen: first!.id }, { rows: 50 })).join("\n");
     expect(below).toContain("Changed");
   });
@@ -2250,7 +2356,7 @@ describe("the files that helpers work on", () => {
       [2, "changing", "src/shared.js"],
     );
     const screen = screenOf(board(), now, { shows: "team", chosen: "omega" });
-    expect(rowOf(screen, "prices.js")).toContain(" · src/shared.js, also cart.js ");
+    expect(rowOf(screen, "prices.js")).toContain(" Changed src/shared.js (cart.js too), ");
     // Three keys lead to all of them: up to the last line, up to the one of the files, Enter.
     const list = { ...screen, view: { ...screen.view, chosen: "act files" } };
     expect(linesOf(list).find((line) => line.startsWith(" ❯ "))).toContain(
@@ -2266,7 +2372,7 @@ describe("the files that helpers work on", () => {
     expect(press(files, "Esc").screen.view.reader).toBeUndefined();
     const [first] = [...board().current()];
     const page = press({ ...screen, view: { ...screen.view, chosen: first!.id } }, "Enter").screen;
-    expect(wordsOf(page)).toContain("changed src/shared.js cart.js changes src/shared.js too");
+    expect(wordsOf(page)).toContain("Changed src/shared.js Also cart.js changes src/shared.js too");
   });
 
   it("are not spoken of in a team that has touched none", () => {
@@ -2395,7 +2501,7 @@ describe("a helper that says itself that it could not do its part", () => {
     expect(board().feed.kept.at(-2)).toMatchObject({ kind: "result", text: words });
     boards.messageEnded("ended", "The tests are not written yet.");
     expect(rowText(board())).toMatch(
-      /3 helpers: 1 done, 2 could not do all of it · \S+: I could not write the file/u,
+      /3 agents: 1 done, 2 could not do all of it · \S+: I could not write the file/u,
     );
     expect(linesOf(screenOf(board(), now, { chosen: "omega" })).join("\n")).toContain("Not all");
   });
@@ -2469,7 +2575,7 @@ describe("a helper that says itself that it could not do its part", () => {
     aside.to.onTeamWatch({ kind: "forming", at: START, talk: false, planned: true });
     expect(aside.board().toBegin).toBe(6);
     aside.boards.messageEnded("ended", "The game is there.");
-    expect(rowText(aside.board())).toContain("2 helpers: 2 done");
+    expect(rowText(aside.board())).toContain("2 agents: 2 done");
     expect(rowText(aside.board())).not.toContain("not begun");
   });
 
@@ -2622,16 +2728,16 @@ describe("keys", () => {
     const asked = press(screen, "x").screen;
     const later = { ...asked, now: now + QUESTION_READ_MS + 100 };
     const stopping = press(later, "y").screen;
-    expect(last(stopping)).toContain("All helpers of this team are being stopped.");
+    expect(last(stopping)).toContain("All agents of this team are being stopped.");
     boards.messageEnded("stopped by you", undefined);
-    expect(last(stopping)).toContain("Enter chooses · Esc back");
+    expect(last(stopping)).toContain("Esc back");
     // A question that nobody has to answer any more goes with them, and a late yes stops nothing.
-    expect(last(later)).toContain("Enter chooses · Esc back");
+    expect(last(later)).toContain("Esc back");
     const late = press(later, "y");
     expect(late.effect).toBeUndefined();
     expect(last(late.screen)).toContain("Nobody had to be stopped any more.");
     // The next key is a key again.
-    expect(last(press(late.screen, "Down").screen)).toContain("Enter chooses · Esc back");
+    expect(last(press(late.screen, "Down").screen)).toContain("Esc back");
   });
 
   it("asks what else goes on before it stops all helpers of one of two teams", () => {
@@ -2660,7 +2766,7 @@ describe("keys", () => {
     ).screen;
     expect([first!.name, second!.name]).toEqual(["Manager", "mail.ts"]);
     expect(wordsOf(asked)).toContain(
-      "Stop mail.ts and Manager, the same helper? It cannot go on afterwards. ❯ No, go on",
+      "Stop mail.ts and Manager, the same agent? It cannot go on afterwards. ❯ No, go on",
     );
   });
 
@@ -2717,7 +2823,7 @@ describe("small things that must be true", () => {
     const nobody = [...board().current()].filter(({ end }) => end !== "done");
     expect(nobody.length).toBeGreaterThan(5);
     expect(board().feed.kept.at(-1)?.text).toBe(
-      `All is done.\n\n${nobody.length} helpers gave no result.`,
+      `All is done.\n\n${nobody.length} agents gave no result.`,
     );
     const scrolled = press(screenOf(board(), now, {}, { rows: 20 }), "Right", "Home").screen;
     expect(linesOf(scrolled).join("\n")).toMatch(/\d+ more below/u);
@@ -2736,7 +2842,7 @@ describe("the row in the chat", () => {
     for (const helper of board().current()) helper.heardAt = now + 119_000;
     const row = rowOf(boards, board(), now + 120_000);
     expect(row).toMatch(
-      /^ {2}team {4}4 work, 1 failed · .* · Mail reader to Login reader: “No\. src\/mail\.ts trims/u,
+      /^Team {4}4 work, 1 failed · .* · Mail reader to Login reader: “No\. src\/mail\.ts trims/u,
     );
     expect(row.endsWith("/team opens it")).toBe(true);
     expect(cells(row)).toBe(110);
@@ -2789,16 +2895,16 @@ describe("the row in the chat", () => {
     );
     const asked = teamInRun(board(), () => news, true).asked;
     expect(asked?.(108)).toMatch(
-      /^Stop all \d helpers\? They cannot go on afterwards\. Esc again/u,
+      /^Stop all \d agents\? They cannot go on afterwards\. Esc again/u,
     );
     expect(cells(asked?.(60) ?? "")).toBeLessThanOrEqual(60);
     // While they work the second row is theirs; after them it is Omega's own, and the third one says how they ended.
     const partly = teamInRun(played("team5", 30_000).board(), () => ({}), false);
-    expect([partly.atWork, partly.ended]).toEqual([true, "2 helpers done, 1 failed"]);
+    expect([partly.atWork, partly.ended]).toEqual([true, "2 agents done, 1 failed"]);
     const whole = played("team5");
     whole.boards.messageEnded("ended", "The team is done.");
     const over = teamInRun(whole.board(), () => ({}), false);
-    expect([over.atWork, over.ended]).toEqual([false, "3 helpers done, 1 failed, 1 stopped"]);
+    expect([over.atWork, over.ended]).toEqual([false, "3 agents done, 1 failed, 1 stopped"]);
     // One helper is named, not called a team.
     const alone = team();
     alone.to.onSocietyBoardEvent({
@@ -2811,7 +2917,7 @@ describe("the row in the chat", () => {
       metadata: { memberId: "candidate-0-map-maker", objective: "Draw the streets" },
     });
     expect(teamInRun(alone.board(), () => ({}), false).words(80)).toEqual([
-      "helper",
+      "agent",
       expect.stringMatching(/^Map maker works/u),
     ]);
   });
@@ -2890,15 +2996,15 @@ describe("the row in the chat", () => {
 
   it("names the one helper there is, says when the team is being put together, and has only numbers for many", () => {
     const one = many(1, 0);
-    expect(rowOf(one.boards, one.board(), one.now)).toContain("helper  Mover works");
+    expect(rowOf(one.boards, one.board(), one.now)).toContain("Agent   Mover works");
     one.boards.messageEnded("stopped by you", undefined);
     expect(rowOf(one.boards, one.board(), START + 60_000)).toMatch(
-      /^ {2}helper {2}Mover gave no result: you stopped it, .*\/team shows it$/u,
+      /^Agent {3}Mover gave no result: you stopped it +\/team shows it$/u,
     );
     const done = many(1, 1);
     done.boards.messageEnded("ended", "It is moved.");
     expect(rowOf(done.boards, done.board(), START + 60_000)).toMatch(
-      /^ {2}helper {2}Mover is done · 1s +\/team shows it$/u,
+      /^Agent {3}Mover is done · 1s +\/team shows it$/u,
     );
     const forming = team();
     forming.to.onTeamWatch({ kind: "forming", at: START, talk: true });

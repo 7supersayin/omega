@@ -20,7 +20,8 @@ import { slashToken, type ChatSlashCommand } from "../chat-slash-registry.js";
 import { ownField } from "../own-fields.js";
 import { sanitizeExternalTerminalText } from "./terminal-text-sanitizer.js";
 import type { ChatCommandIo } from "./types.js";
-import { contentToText, writeOut } from "./utils.js";
+import { answerOf } from "./last-answer.js";
+import { writeOut } from "./utils.js";
 
 export const SIDE_QUESTION_PROTOCOL = "omega-chat-side-question/v0";
 
@@ -153,7 +154,7 @@ export async function runSideQuestionTurn(input: {
     SIDE_QUESTION_RUN_OPTIONS,
   );
   return {
-    text: contentToText(run.content),
+    text: answerOf(run),
     ...(run.usage !== undefined ? { usage: run.usage } : {}),
   };
 }

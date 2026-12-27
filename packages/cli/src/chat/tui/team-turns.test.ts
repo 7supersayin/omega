@@ -131,7 +131,7 @@ describe("a background task that has not had its turn", () => {
       expect(later.match(/○ waiting +– +–/gu)).toHaveLength(4);
       expect(later.match(/for its turn, one begins after another/gu)).toHaveLength(4);
       expect(later.match(/no word/gu)).toHaveLength(1);
-      expect(rowOf(board)).toMatch(/team +1 works, 4 wait in the background/u);
+      expect(rowOf(board)).toMatch(/Team +1 works, 4 wait in the background/u);
       // The first answer: the next one has its turn, and only from now on its clock runs.
       const [, second] = [...board.helpers.values()];
       Object.assign(second!, { handedAt: Date.now() - MINUTE, heardAt: Date.now() - MINUTE });
@@ -163,7 +163,7 @@ describe("a background task that has not had its turn", () => {
     expect(end).toMatch(/Failed +Dell XPS 13, you stopped it *│/u);
     expect(end).toMatch(/Rest +3 tasks were never begun/u);
     expect(rowOf(board)).toMatch(
-      /you stopped it · 5 helpers: 1 done, 1 gave no result, 3 not begun +\/team shows it/u,
+      /you stopped it · 5 agents: 1 done, 1 gave no result, 3 not begun +\/team shows it/u,
     );
     // Nothing was said by them or about them.
     const silent = [...board.helpers.values()].slice(2).map(({ id }) => id);
@@ -183,7 +183,7 @@ describe("a background task that has not had its turn", () => {
       await runtime.cancelBackgroundTask(second!.memberId, true);
       expect(stateOf(second!)).toBe("not begun");
       expect(board.endedAt).toBeUndefined();
-      expect(rowOf(board)).toMatch(/team +0 of 5 done, 1 works, 3 wait, 1 not begun in the/u);
+      expect(rowOf(board)).toMatch(/Team +0 of 5 done, 1 works, 3 wait, 1 not begun in the/u);
       asked[0]!();
       await vi.waitFor(() => expect(asked).toHaveLength(2));
       expect(states(board).slice(0, 3)).toEqual(["done", "not begun", "working"]);

@@ -44,7 +44,7 @@ export function isLoadingOllamaWindow(baseUrl: string, model: string): boolean {
 }
 
 function ollamaRoot(baseUrl: string): string {
-  return baseUrl.trim().replace(/\/+$/, "").replace(/\/v1$/, "");
+  return withoutTrailingSlashes(baseUrl.trim()).replace(/\/v1$/, "");
 }
 
 /** About 2,000 tokens, half of the smallest window Ollama gives; it keeps no more of a prompt it cuts. */
@@ -325,4 +325,16 @@ function record(value: unknown): Record<string, unknown> | undefined {
 
 function tokens(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
+}
+
+// Declared last so the lines above keep their numbers (docs cite them).
+
+/**
+ * `url` without the slashes at its end, as `url.replace(/\/+$/, "")` gives it, in time linear in its length: that
+ * pattern backtracks on a long run of slashes inside the URL.
+ */
+function withoutTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url[end - 1] === "/") end -= 1;
+  return url.slice(0, end);
 }

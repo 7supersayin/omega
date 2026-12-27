@@ -6,6 +6,11 @@ import { ALL_NEWS } from "../whats-new.js";
 import { Branding, type StartPicture } from "./Branding.js";
 import { forgetStar } from "./StartStar.js";
 
+/** Colours are drawn here too: chalk asks for them once, when it is loaded. */
+vi.hoisted(() => {
+  process.env["FORCE_COLOR"] = "3";
+});
+
 const LOOK = { isLight: false, signs: "quarters", colours: "all", ground: [28, 28, 28] } as const;
 const NEWS = [
   "You always see what runs and what Omega may do",
@@ -62,14 +67,30 @@ afterEach(() => {
 });
 
 describe("the star beside the first words", () => {
+  it("that rests leaves its words as they are while a card needs its rows, also in the tree that comes after the first screen", async () => {
+    const named = (frame: string | undefined): string | undefined =>
+      /(?:\u001b\[[\d;]*m)*Omega/u.exec(frame ?? "")?.[0];
+    const resting = { show: "stands", phase: "printed", isOwnScreen: true } as const;
+    const ui = render(start(resting));
+    await settle();
+    const awake = named(ui.lastFrame());
+    expect(awake).toContain("\u001b[1m");
+    ui.rerender(start({ ...resting, phase: "away" }));
+    await settle();
+    expect(star(ui.lastFrame()).trim()).toBe("");
+    expect(named(ui.lastFrame())).toBe(awake);
+    ui.unmount();
+    expect(named(render(start({ ...resting, phase: "away" })).lastFrame())).toBe(awake);
+  });
+
   it("leaves name, folder, level and all news beside it at 80 columns, each in its own row, from the first picture on", async () => {
     const ui = render(start({}, { safety: SAFETY }));
     const first = words(ui.frames[0]);
     expect(first.filter((row) => row !== "")).toEqual([
       "Omega 1.14.2",
       "in shop, main",
-      "It asks before it edits files or runs a risky",
-      "command.",
+      "It asks before it edits files or runs a",
+      "risky command.",
       "New",
       ...NEWS.map((line) => `  ${line}`),
       ALL_NEWS,
@@ -86,7 +107,7 @@ describe("the star beside the first words", () => {
     await tick(10);
     const after = words(ui.lastFrame());
     expect(
-      after.map((row, index) => (/edits files|^command/u.test(row) ? before[index] : row)),
+      after.map((row, index) => (/edits files|^risky command/u.test(row) ? before[index] : row)),
     ).toEqual(before);
     expect(after.join("\n")).toContain("It asks before it edits files");
   });
@@ -219,7 +240,7 @@ describe("the star beside the first words", () => {
       [80, 20],
     ] as const) {
       const small = rowsOf(render(start({ rows }, { columns })).lastFrame());
-      expect(small[0]).toBe("Omega in shop, main");
+      expect(small[0]!.trim()).toBe("Omega in shop, main");
       expect(small.join("\n")).not.toMatch(/[\u2580-\u28ff]/u);
     }
   });

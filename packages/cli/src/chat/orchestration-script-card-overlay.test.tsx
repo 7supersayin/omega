@@ -3,6 +3,7 @@
  * shows its detail under a `script` label, and offers deny and once only. A script taller than the card is not cut
  * with a "+N more" line: `v` scrolls through every line, and "once" can be chosen only after every row was on screen.
  */
+import { withoutFrame } from "./tui/components/card-frame.test-helper.js";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "ink-testing-library";
 import { ApprovalOverlay } from "./tui/components/ApprovalOverlay.js";
@@ -15,7 +16,7 @@ const DOWN = `${ESC}[B`;
 const ENTER = "\r";
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const readable = (text: string): string =>
-  text.split(new RegExp(`${ESC}\\[[0-9;]*m`, "g")).join("").replace(/[║╔╗╚╝═]/g, " ").split("\n").map((line) => line.trim()).join("\n");
+  withoutFrame(text.split(new RegExp(`${ESC}\\[[0-9;]*m`, "g")).join("")).split("\n").map((line) => line.trim()).join("\n");
 
 async function scriptRequest(lines: number): Promise<{ readonly request: TuiApprovalRequest; readonly script: string }> {
   const { buildOrchestrationScriptCard } = await import("./orchestration-script-card.js");

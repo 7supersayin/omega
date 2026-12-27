@@ -48,7 +48,7 @@ const CHATS_AT_MOST = 200;
 const CHAT_ID = /^[A-Za-z0-9][\w.:-]{0,199}$/u;
 
 /** How the screen is drawn: these go along. */
-const DRAWING = ["--fullscreen", "--plain"];
+const DRAWING = ["--fullscreen", "--no-fullscreen", "--plain"];
 /**
  * What a start in the other folder does without and nobody misses: which chat, which folder and which model this one was
  * started with, and what allowed it more. Any other flag, also one that comes later, may hold something back that the
@@ -128,6 +128,31 @@ export async function otherFolderChats(input: {
     its.map((chat): OtherFolderChat => ({ ...chat, folder, folderName: names[index]! })),
   );
   return orderResumableSessions(chats).slice(0, CHATS_AT_MOST);
+}
+
+/**
+ * Which folders are missing in that list because the person said no to them, in one sentence; undefined when there is none. Only
+ * folders that a chat was started in, by their names: nothing is read there, so nobody knows here whether one is still saved.
+ */
+export function foldersNotLookedInto(input: {
+  readonly workspaceRoot: string;
+  readonly env: NodeJS.ProcessEnv;
+}): string | undefined {
+  const env = personsEnv({}, input.env);
+  if (env[LEGACY_CHAT_STATE_DIR_ENV] !== undefined) return undefined;
+  const refused = directoriesWithNo(env);
+  const here = [input.workspaceRoot, realFolder(input.workspaceRoot)];
+  const names = shortFolderNames(
+    notedChatFolders(env).filter((folder) => refused.has(folder) && !here.includes(folder)),
+  );
+  if (names.length === 0) return undefined;
+  if (names.length === 1)
+    return `Not looked into: ${names[0]!}, because you have not trusted it. Start omega there to see its chats.`;
+  const listed =
+    names.length === 2
+      ? names.join(" and ")
+      : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+  return `Not looked into: ${listed}, because you have not trusted them. Start omega there to see their chats.`;
 }
 
 const LATE = Symbol("late");
@@ -240,6 +265,30 @@ export function stricterLevel(
 }
 
 /**
+ * Why that chat is not opened from this window, for the moment it is chosen, so that nobody says yes to something that cannot
+ * be; undefined when nothing here speaks against it. Whether its folder is still there shows only after the yes: a disk that
+ * sleeps would hold the list up.
+ */
+export function whyNotFromHere(input: {
+  readonly chat: Pick<OtherFolderChat, "id" | "folder">;
+  readonly launchArgs: readonly string[];
+  readonly io: Pick<ChatCommandIo, "profile">;
+  readonly env: NodeJS.ProcessEnv;
+}): string | undefined {
+  const { chat, launchArgs } = input;
+  const held = flagThatHoldsBack(launchArgs);
+  if (held !== undefined)
+    return `This chat was started with ${held}, and that does not go along. Open the other one from its folder: cd ${argumentToCopy(chat.folder) ?? "FOLDER"}, then omega chat --session ${argumentToCopy(chat.id) ?? "SESSION"}`;
+  const isOpen = listLiveSessions({ env: personsEnv(input.io, input.env), prune: false }).some(
+    (live) =>
+      live.sessionId === chat.id && realFolder(live.workspace) === realFolder(chat.folder),
+  );
+  return isOpen
+    ? "That chat is open in another window. This chat stays open."
+    : undefined;
+}
+
+/**
  * Asks for the start of that chat in its folder, once this one has ended. Gives the reason when it cannot be opened: then
  * nothing was asked for, and this chat stays open.
  */
@@ -265,16 +314,8 @@ export async function openChatInItsFolder(input: {
     ).some(({ id }) => id === chat.id)
   )
     return `That chat is no longer in ${where}. This chat stays open.`;
-  const held = flagThatHoldsBack(launchArgs);
-  if (held !== undefined)
-    return `This chat was started with ${held}, and that does not go along. Open the other one from its folder: cd ${argumentToCopy(chat.folder) ?? "FOLDER"}, then omega chat --session ${argumentToCopy(chat.id) ?? "SESSION"}`;
-  const place = realFolder(chat.folder);
-  if (
-    listLiveSessions({ env, prune: false }).some(
-      (live) => live.sessionId === chat.id && realFolder(live.workspace) === place,
-    )
-  )
-    return `That chat is open in another window. This chat stays open.`;
+  const reason = whyNotFromHere({ chat, launchArgs, io: input.io, env: input.env });
+  if (reason !== undefined) return reason;
   const level = stricterLevel(mode, readChatConfigScopes(chat.folder, env).config.permissionMode);
   requestChatRelaunch({
     args: otherFolderArgs(launchArgs, chat.id),

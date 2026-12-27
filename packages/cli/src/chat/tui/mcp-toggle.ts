@@ -86,10 +86,10 @@ export function rebuildToolSearchIndex(tools: ToolDefinition[]): void {
 
 /** Receipt for a disable that executed: real unload count, config kept, the exact re-enable command. */
 export function formatMcpDisabledNote(serverName: string, unloadedCount: number): string {
-  const toolsPart = unloadedCount > 0
-    ? `${unloadedCount} tool${unloadedCount === 1 ? "" : "s"} unloaded from this session`
-    : "no tools were loaded this session";
-  return `✓ disabled "${serverName}" — ${toolsPart}; config kept. /mcp enable ${serverName} re-loads them.`;
+  const had = unloadedCount > 0
+    ? `Omega no longer has its ${unloadedCount} tool${unloadedCount === 1 ? "" : "s"}`
+    : "Omega had no tools of it";
+  return `✓ ${serverName} is turned off. ${had}, and its settings are kept: /mcp enable ${serverName} turns it on again.`;
 }
 
 /** What the hot re-bridge behind an enable reported (the live controller's reconnect result). */
@@ -107,9 +107,9 @@ export interface McpEnableReconnectResult {
 export function formatMcpEnabledNote(serverName: string, reconnect: McpEnableReconnectResult): string {
   const added = reconnect.added ?? 0;
   if (reconnect.ok && added > 0) {
-    return `✓ enabled "${serverName}" — +${added} tool${added === 1 ? "" : "s"} loaded. Callable now — no restart.`;
+    return `✓ ${serverName} is turned on: ${added} tool${added === 1 ? "" : "s"}, ready now.`;
   }
-  return `✓ enabled "${serverName}" in config — ${reconnect.note}`;
+  return `✓ ${serverName} is turned on in the settings. ${reconnect.note}`;
 }
 
 /** The controller's live toggle: flip `enabled` in the kept config and apply it to THIS session. */

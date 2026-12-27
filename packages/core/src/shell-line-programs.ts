@@ -72,6 +72,7 @@ export async function checkLauncherAssignment(host: ShellProgramHost, name: stri
 
 /** Wrappers followed from one simple command (`env nice timeout … prog`); past it the guard refuses to guess. */
 const MAX_PROGRAM_HOPS = 16;
+const NESTED_WRAPPERS = "wrappers nested too deeply to follow to the program they run";
 const EXEC_ACTIONS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
 /** Script operands that are really the shell's input: `bash /dev/stdin <<< '…'`. */
 const STDIN_SCRIPT = /^(?:-|\/dev\/stdin|\/dev\/fd\/\d+|\/proc\/(?:self|\d+)\/fd\/\d+)$/;
@@ -106,6 +107,8 @@ export interface ShellProgramHost {
    * with what is known of one that has no single value.
    */
   program?(words: readonly (string | undefined)[], wrapped: boolean, fields?: readonly ShellFieldInfo[]): void;
+  /** Whether one more program that another one starts is followed, with so many words from it on. False past a bound for the whole line. */
+  mayFollow?(words: number): boolean;
 }
 
 const SIGNAL_NAME = /^(?:[A-Z][A-Z0-9]*(?:[+-]\d+)?|\d+)$/i;
@@ -145,6 +148,12 @@ export async function checkShellPrograms(
   for (; hop < MAX_PROGRAM_HOPS && !host.isDenied(); hop += 1) {
     const field = fields[i];
     if (field === undefined) return;
+    if ((wrapped || fed || hop > 0) && host.mayFollow?.(fields.length - i) === false) {
+      host.unresolve("unresolvable_shell_construct", NESTED_WRAPPERS);
+      host.program?.(UNFOLLOWED_PROGRAMS, true);
+      await denyAny(host, fields.slice(i));
+      return;
+    }
     if (field.literal === undefined) {
       if (!field.unknown) globProgram(host, field);
       host.unresolve("unresolvable_shell_construct", "the program name is decided only when the line runs");
@@ -231,7 +240,7 @@ export async function checkShellPrograms(
     i = scan.program;
   }
   // Out of hops with a program still unread: fail closed, never silently stop looking.
-  if (hop >= MAX_PROGRAM_HOPS && !host.isDenied()) host.unresolve("unresolvable_shell_construct", "wrappers nested too deeply to follow to the program they run");
+  if (hop >= MAX_PROGRAM_HOPS && !host.isDenied()) host.unresolve("unresolvable_shell_construct", NESTED_WRAPPERS);
 }
 
 /** `env NAME=value`: an exported function, a loader/shell hook variable or a launcher variable runs code. */
@@ -348,7 +357,7 @@ async function generic(host: ShellProgramHost, fields: readonly ShellFieldInfo[]
     seen.followed += 1;
     if (seen.followed <= MAX_PROGRAM_HOPS) await checkShellPrograms(host, fields, j, undefined, false, true);
     else if (seen.followed === MAX_PROGRAM_HOPS + 1) {
-      host.unresolve("unresolvable_shell_construct", "wrappers nested too deeply to follow to the program they run");
+      host.unresolve("unresolvable_shell_construct", NESTED_WRAPPERS);
       host.program?.(UNFOLLOWED_PROGRAMS, true);
     }
   }

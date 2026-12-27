@@ -51,7 +51,7 @@ npm install -g pnpm@10.12.1
 
 <details><summary>Source</summary>
 
-`install.sh:47-48`, `package.json:144`.
+`install.sh:47-48`, `package.json:145`.
 
 </details>
 
@@ -147,7 +147,7 @@ runAgent: function
 
 <details><summary>Source</summary>
 
-`package.json:122`, `package.json:143-150`.
+`package.json:122`, `package.json:144-151`.
 
 </details>
 
@@ -196,7 +196,7 @@ Error [ERR_MODULE_NOT_FOUND]: Cannot find package '@omega/core' imported from <y
 
 <details><summary>Source</summary>
 
-`packages/cli/scripts/launcher-env-file.mjs:9-16`.
+`packages/cli/scripts/launcher-env-file.mjs:26-33`.
 
 </details>
 

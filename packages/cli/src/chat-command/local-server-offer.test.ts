@@ -275,7 +275,7 @@ describe.skipIf(!existsSync(bin) || process.platform === "win32")("at a real ter
       "python3",
       ["-I", "-c", driver, options.early ?? "", answer, options.stdout ?? "terminal"].concat(
         [process.execPath, bin],
-        options.args ?? ["chat", "hello"],
+        options.args ?? ["chat", "-p", "hello"],
       ),
       {
         cwd: home,

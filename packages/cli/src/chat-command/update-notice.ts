@@ -14,6 +14,7 @@ export async function maybeShowChatUpdateNotice(
   io: ChatCommandIo,
   /** Prints above the screen that is up. The next repaint would cover a notice written straight to the terminal. */
   writeAboveScreen?: (text: string) => void,
+  laterMs = LOOK_AFTER_MS,
 ): Promise<void> {
   launchTells = !hasFlag(args, "--json") && io.stdout === undefined;
   if (!launchTells) {
@@ -25,16 +26,20 @@ export async function maybeShowChatUpdateNotice(
       import("../update/update-command.js"),
       import("../update/auto-update.js"),
     ]);
-    const above =
-      writeAboveScreen === undefined // a script keeps standard output for the answer
-        ? { ...io, ...(process.stdout.isTTY ? {} : { stdout: io.stderr ?? process.stderr }) }
-        : { ...io, stdout: { write: (text: string) => (writeAboveScreen(String(text)), true) } };
+    const { writeBesideAnswer } = await import("../chat/terminal-io.js");
+    const { toldInChat } = await import("../chat/before-chat.js");
+    const write =
+      writeAboveScreen ??
+      ((text: string) => {
+        if (!toldInChat(text)) writeBesideAnswer(io, text);
+      });
+    const above = { ...io, stdout: { write: (text: string) => (write(String(text)), true) } };
     if (looksAreOff(env)) return sayLooksAreOff(above, env);
     announced = maybeShowUpdateNotice(
       above,
       io.workspace ?? process.cwd(),
       env,
-      writeAboveScreen === undefined ? {} : { laterMs: LOOK_AFTER_MS },
+      writeAboveScreen === undefined ? {} : { laterMs },
     );
   } catch {
     /* the update check must never block or break chat startup */

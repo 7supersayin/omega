@@ -15,7 +15,7 @@ import path from "node:path";
 import { LOCK_SCHEMA, filesRootOf, runEntryFile, validateEntry, readProseRules, walk, type HubCatalogEntry } from "@omega/hub";
 import { entryPackages, isPlainPath, publishedName, startLines } from "./hub-npm.js";
 import { runnerArgv, type HubCheckout } from "./hub-runner.js";
-import type { HubSource } from "./hub-source.js";
+import { isOmegasOwn, type HubSource } from "./hub-source.js";
 
 export interface HubAddDelegates {
   readonly plugins: (args: string[]) => Promise<number>;
@@ -38,7 +38,7 @@ export interface HubAddOptions {
  * How the copied entry starts with plain Node: what it imports that the project does not have yet, and the lines that
  * install it and start the entry. `lines` is undefined when that needs an Omega checkout, or when no such line can be copied.
  */
-function nodeStart(target: string, shown: string, entry: HubCatalogEntry, runFile: string | null): { text: string; lines: string | undefined } {
+function nodeStart(target: string, shown: string, entry: HubCatalogEntry, runFile: string | null, copied: readonly string[]): { text: string; lines: string | undefined } {
   const { missing, foreign } = entryPackages(target, entry.imports);
   const names = [...missing, ...foreign];
   const lines = startLines(names, runFile);
@@ -46,11 +46,17 @@ function nodeStart(target: string, shown: string, entry: HubCatalogEntry, runFil
   const why = names.some((name) => publishedName(name) === undefined) ? "npm does not have all of that, so it starts only in an Omega checkout."
     : runFile !== null && !isPlainPath(runFile) ? "The name of its main file has signs that a terminal reads in its own way, so there is no line to copy for it." : "";
   const text = [names.length === 0 ? "" : `It imports ${names.join(", ")}.`, why].filter((part) => part !== "").join(" ");
+  // With --force a folder can have such files of its own from before, and npm install does what they say.
+  const stayed = NPM_READS.filter((name) => !copied.includes(name) && existsSync(path.join(target, name)));
+  const also = lines === undefined || names.length === 0 || stayed.length === 0 ? "" : `npm install also follows what stood in ${shown} before: ${stayed.join(", ")}. It installs the packages named there and runs their install scripts.\n`;
   return {
-    text: text === "" ? "" : `${strange}${text}\n`,
+    text: text === "" ? "" : `${strange}${text}\n${also}`,
     lines: lines && [`cd ${isPlainPath(shown) ? shown : "FOLDER"}`, ...lines].map((line) => `  ${line}\n`).join("")
   };
 }
+
+/** What `npm install <package>` reads in the folder it runs in. */
+const NPM_READS = ["package.json", "package-lock.json", "npm-shrinkwrap.json", ".npmrc"];
 
 /** Read the lock, or a new one. */
 function readLock(lockPath: string): { schema: string; entries: Record<string, unknown> } {
@@ -69,11 +75,11 @@ export async function addCommand(
   source: HubSource,
   checkout: HubCheckout | null,
   options: HubAddOptions,
-  io: { cwd: string; out: (text: string) => void; now: () => string; delegates: HubAddDelegates }
+  io: { cwd: string; env: NodeJS.ProcessEnv; out: (text: string) => void; now: () => string; delegates: HubAddDelegates }
 ): Promise<number> {
   const { out } = io;
   const entryDir = path.join(source.root, entry.path);
-  const check = validateEntry(source.root, entryDir, { words: checkout ? readProseRules(checkout.repoRoot) : [], ids: new Set([entry.id]) });
+  const check = validateEntry(source.root, entryDir, { words: checkout ? readProseRules(checkout.repoRoot) : [], ids: new Set([entry.id]), published: options.lockFields !== undefined || isOmegasOwn(source) });
   const blocking = check.findings.filter((item) => item.rule !== "R10");
   if (blocking.length > 0) {
     out(`Nothing was copied: ${entry.id} does not pass the hub rules from ${source.label}:\n`);
@@ -85,9 +91,12 @@ export async function addCommand(
     out(`Nothing was copied: ${path.relative(io.cwd, target) || "."} already exists and is not empty. Pass --force to overwrite it, or --dir to choose another folder.\n`);
     return 1;
   }
+  // The tier is what a registry says of a publisher: only the Hub of Future AGI says who is Omega's.
+  const { tier, registry } = (options.lockFields ?? {}) as { tier?: unknown; registry?: unknown }; const isOmegas = (tier === "official" && registry === DEFAULT_REGISTRY) || (isOmegasOwn(source) && check.manifest?.author.kind === "maintainer");
   const filesRoot = filesRootOf(source.root, entryDir, check.manifest);
   const castRel = check.manifest?.demo.cast ?? "demo.cast";
-  const files = walk(filesRoot).files.filter((file) => filesRoot !== entryDir || file.rel !== castRel);
+  const files = walk(filesRoot).files.filter((file) => filesRoot !== entryDir || file.rel !== castRel); const notes = isOmegas ? undefined : forgetCopy(io.env, target, files.map((file) => file.rel));
+  if (notes !== undefined) { out(`Nothing was copied: ${path.relative(io.cwd, target) || "."} is a copy that came from Omega, and ${notes}, where that is noted, cannot be changed. A run of these other files would not ask then. Pass --dir to choose another folder.\n`); return 1; }
   for (const file of files) {
     const to = path.join(target, file.rel);
     mkdirSync(path.dirname(to), { recursive: true });
@@ -98,9 +107,10 @@ export async function addCommand(
   lock.entries[entry.id] = { source: source.label, commit: source.commit, digest: entry.digest, ...(options.lockFields ?? {}), dir: path.relative(io.cwd, target).split(path.sep).join("/") || ".", addedAt: io.now() };
   mkdirSync(path.dirname(lockPath), { recursive: true });
   writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
+  if (isOmegas) noteCopy(io.env, target);
   const shown = path.relative(io.cwd, target) || ".";
   out(`Copied ${files.length} file${files.length === 1 ? "" : "s"} of ${entry.id} to ${shown} (recorded in .omega/hub.lock.json).\n`);
-  const node = nodeStart(target, shown, entry, runEntryFile(check.manifest?.run.keyless));
+  const node = nodeStart(target, shown, entry, runEntryFile(check.manifest?.run.keyless), files.map((file) => file.rel));
   out(node.text);
   if (checkout && node.text !== "") out(`omega hub run ${wordToCopy(entry.id, "ID")} takes that from your Omega checkout.${node.lines === undefined ? "" : " To start it with plain Node instead:"}\n${node.lines ?? ""}`);
   const runHint = options.runHint ?? `omega hub run ${wordToCopy(entry.id, "ID")}${shown === entry.id ? "" : ` (checks ./${wordToCopy(entry.id, "ID")} first, then the copy recorded at ./${shown} in .omega/hub.lock.json)`}`;
@@ -145,3 +155,5 @@ export async function addCommand(
 import { printableName } from "../consent-text.js";
 import { parseJsonOfFile } from "../json-file.js";
 import { quotedToCopy, wordToCopy } from "../copy-line.js";
+import { forgetCopy, noteCopy } from "./hub-own.js";
+import { DEFAULT_REGISTRY } from "./registry/config.js";

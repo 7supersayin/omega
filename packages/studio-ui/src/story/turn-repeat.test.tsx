@@ -50,7 +50,7 @@ describe("a retried chat turn", () => {
     const page = await show(storyProps("run_2"));
     const label = labelOf(page, "run_2");
     expect(label?.querySelector('[data-testid="turn-repeat"]')?.textContent).toBe(" · Repeated from Turn 1");
-    expect((label?.textContent ?? "").replace("▸", "").trim()).toMatch(/^You · Turn 2 · .+ · Repeated from Turn 1$/);
+    expect((label?.textContent ?? "").replace("▸", "").trim()).toBe("You · Turn 2 · Repeated from Turn 1");
     expect(label?.querySelector(".turn-who")?.textContent).toBe("You");
   });
 

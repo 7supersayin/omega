@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { safeTuiDetailText, safeTuiError, safeTuiErrorDetail, safeTuiHandlers, safeTuiText } from "./error-safety.js";
+import { createStreamTerminalSanitizer, safeTuiDetailText, safeTuiError, safeTuiErrorDetail, safeTuiHandlers, safeTuiText } from "./error-safety.js";
 import type { TuiEventHandlers } from "./types.js";
 
 const SECRET = "sk-ant-supersecret-token-424242";
@@ -258,5 +258,25 @@ describe("TUI error safety", () => {
     expect(mixedCard.command).not.toContain("oauth-secret");
     expect(mixedCard.command).toContain("[redacted]");
     expect(mixedCard.maskedSpanCount).toBe(2);
+  });
+});
+
+describe("a row of JSON in an answer that is being written", () => {
+  const written = (row: string): string => {
+    const stream = createStreamTerminalSanitizer();
+    return stream.push(row) + stream.flush();
+  };
+
+  it("keeps its layout when nothing in it is hidden", () => {
+    expect(written('[1, 2]\n')).toBe('[1, 2]\n');
+    expect(written('{"name": "a b", "size": 3}\n')).toBe('{"name": "a b", "size": 3}\n');
+  });
+
+  it("hides what the name of its field says, also beside something that its own form gives away", () => {
+    const row = `{"authorization":[[false,"ghp_${"a1B2".repeat(9)}",629],["484te 42dky"]]}\n`;
+    for (const shown of [written(row), safeTuiText(row)]) {
+      expect(shown).not.toContain("42dky");
+      expect(shown).not.toContain("a1B2");
+    }
   });
 });

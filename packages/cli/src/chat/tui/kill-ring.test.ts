@@ -57,7 +57,7 @@ describe("kill-ring (W4-06 — pure Emacs-style ring buffer)", () => {
   });
 
   it("carries a paste-collapse token as its exact substring (atomic yank)", () => {
-    const token = "[pasted 300 lines — sent in full]";
+    const token = "[300 pasted lines]";
     const ring = kill(createKillRing(), `lead ${token} tail`);
     // The whole cut — token included — round-trips verbatim; the W1-13 helpers re-match it on yank.
     expect(yankLatest(ring)).toBe(`lead ${token} tail`);

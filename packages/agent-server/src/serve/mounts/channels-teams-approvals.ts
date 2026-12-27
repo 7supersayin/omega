@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { CHANNEL_APPROVED_FAILED, CHANNEL_DENIED } from "./channel-send.js";
+import { CHANNEL_APPROVED_FAILED, CHANNEL_DENIED, runReply } from "./channel-send.js";
 import { channelApprovalDecidedText, channelApprovalNotAllowed, channelApprovalPrompt, channelApprovalRecord, channelDecisionReason, channelDisplayName, channelTeamsText } from "./channel-approval-text.js";
 import { isTeamsServiceUrlAllowed, type createTeamsAdapter, type MessageEvent } from "@omega/gateway";
 import { listInterrupts, resolveInterrupt, type StudioClient, type StudioInterrupt, type StudioRunView } from "@omega/studio-protocol/client";
@@ -119,7 +119,7 @@ export function createTeamsApprovals(config: TeamsChannelConfig, options: Approv
         }
         if (await post(client, joined, item.context, item.key)) return;
         if (joined.status !== "succeeded") throw fault();
-        await options.deliver(item.context.event, item.key, joined.output);
+        await options.deliver(item.context.event, item.key, runReply(joined));
       })()
     ]);
     if (results.some(result => result.status === "rejected")) throw fault();

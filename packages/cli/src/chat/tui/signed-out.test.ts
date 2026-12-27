@@ -348,11 +348,10 @@ describe("the running chat after a sign-out", () => {
     expect(after.note).toContain("/login");
     const sent = keys.length;
     controller.submit("two");
-    await vi.waitFor(() => expect(all()).toContain("[TUI-TURN-001]"), long);
-    expect(all()).toContain("/login");
+    await vi.waitFor(() => expect(all()).toContain("Your message is kept"), long);
     expect(keys).toHaveLength(sent);
     await saveKey("groq", OTHER);
-    controller.submit("three");
+    controller.submit("three"); // the message that waited goes out first
     await vi.waitFor(() => expect(keys.slice(sent)).toContain(OTHER), long);
     expect(keys.slice(sent)).not.toContain(KEY);
     controller.stop();
@@ -443,7 +442,7 @@ describe("the running chat after a sign-out", () => {
   it("does so too when a message was held back before /login", async () => {
     const { controller, all, keys, sent } = await signedOutOfTwo();
     controller.submit("two");
-    await vi.waitFor(() => expect(all()).toContain("[TUI-TURN-001]"), long);
+    await vi.waitFor(() => expect(all()).toContain("Your message is kept"), long);
     expect(keys).toHaveLength(sent);
     expect(await controller.loginApiKey!("groq", OTHER)).toMatchObject({ ok: true });
     controller.submit("three");

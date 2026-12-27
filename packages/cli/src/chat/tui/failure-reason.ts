@@ -8,18 +8,20 @@ export function plainLine(line: string): string {
 
 /** No line without one of these says why. Most lines are plain output and are not looked at any further. */
 const QUICK_RE =
-  /error|fail|fatal|panic|exception|[✖✗✘×]|not ok|not found|no such file|denied|^\s*E {2}|npm ERR|:\d+:\d+: /iu;
+  /error|fail|fatal|panic|exception|[✖✗✘×]|not ok|not found|no such file|denied|^\s*E {2}|npm ERR|:\d+:\d+: |: \*{3} |^curl: \(/iu;
 /** `TypeError: …`, `Error 2`, `error: …`, `error TS2322: …`; not the name of a file such as `src/Error.tsx`. */
 const ERROR_RE =
   /(?<![\w/.-])\w*Error\b(?!\.\w|[\w/-])|(?<![\w/.-])(?:error|ERROR)(?: ?\[[^\]]*\]| [A-Z]+\d+)?:|^(?:[\w.]+\.)?\w*Exception: \S|^Exception in thread \S/u;
 /** `Error table: 3 columns`: what a program tells about errors, and none that it had. */
 const ABOUT_ERRORS_RE =
   /\berrors? (?:tables?|rates?|counts?|logs?|reports?|budgets?|handling|handlers?|pages?|types?|levels?|summary|boundary|columns?|tracking|monitoring)\b/giu;
-const FAILED_RE = /(?<![\w/.-])failed\b(?![\w./-]| ?[:=] ?0\b)/iu;
+const FAILED_RE = /(?<![\w/.-])failed\b(?![\w./-]| ?[:=] *0\b)/iu;
 const NONE_FAILED_RE = /\b(?:0|no|none|nothing|never) (?:\w+ )?(?:failed|errors?)\b/iu;
 const FATAL_RE = /^(?:[\w./-]+: )?(?:fatal|panic)(?: error)?: ?\S/iu;
 /** What a shell or a small program says of something that is not there: `cat: a.txt: No such file or directory`. */
 const NOT_THERE_RE = /: (?:(?:command )?not found|No such file or directory|Permission denied)$/u;
+/** `make: *** No rule to make target 'dist'.  Stop.`, `curl: (6) Could not resolve host: shop.test`. */
+const OWN_WAY_RE = /^(?:g?make(?:\[\d+\])?: \*{3} (?!Waiting |Deleting )|curl: \(\d+\) )\S/u;
 /** What git says when it cannot do its part. */
 const GIT_FATAL_RE = /^fatal: \S/u;
 /** `3:1  error  x is never used`, below the name of the file. */
@@ -47,7 +49,9 @@ export function saysWhy(text: string): boolean {
   if (WENT_WELL_RE.test(text) || isPlace(text)) return false;
   if (WENT_WRONG_RE.test(text)) return true;
   if (QUOTED_CODE_RE.test(text) || OWN_NOTE_RE.test(text)) return false;
-  if ([FATAL_RE, NOT_THERE_RE, COMPILER_RE, LINTER_RE].some((words) => words.test(text)))
+  if (
+    [FATAL_RE, NOT_THERE_RE, COMPILER_RE, LINTER_RE, OWN_WAY_RE].some((words) => words.test(text))
+  )
     return true;
   const words = text.replace(ABOUT_ERRORS_RE, "");
   return ERROR_RE.test(words) || (FAILED_RE.test(words) && !NONE_FAILED_RE.test(words));
@@ -146,3 +150,17 @@ export function reasonIn(text: string, start = 0, end = text.length): number | u
 /** Known only as something that is not there. */
 const isSmall = (line: string): boolean =>
   !WENT_WRONG_RE.test(line) && (NOT_THERE_RE.test(line) || GIT_FATAL_RE.test(line));
+
+/** So many reasons in one output are looked through. */
+const MOST_REASONS = 20;
+/** The last of the reasons that a text names one after the other, each in a line that is not indented. */
+export function lastReasonIn(text: string): number | undefined {
+  let last = reasonIn(text);
+  let at = last;
+  for (let turn = 0; at !== undefined && turn < MOST_REASONS; turn += 1) {
+    const next = text.indexOf("\n", at);
+    at = next === -1 ? undefined : reasonIn(text, next + 1);
+    if (at !== undefined && text[at] !== " " && text[at] !== "\t") last = at;
+  }
+  return last;
+}

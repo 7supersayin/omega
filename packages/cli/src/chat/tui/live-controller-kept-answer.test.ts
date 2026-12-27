@@ -122,36 +122,24 @@ async function rowsOf(
   });
 }
 
-const CUT = "Omega went on: the answer had reached the length limit of the model.";
-
-it("an answer that was cut at the length limit stays, with why below it, and the model goes on where it stopped", async () => {
+it("an answer that was cut at the length limit goes on where it stopped, and stands as one text", async () => {
   const heard: string[] = [];
   expect(await rowsOf(["Row 1, Row 2, Ro…", "w 3."], undefined, heard)).toEqual([
-    "refused-answer: Row 1, Row 2, Ro",
-    `went-on: ${CUT}`,
-    "a-final: w 3.",
+    "a-final: Row 1, Row 2, Row 3.",
   ]);
-  expect(heard.at(-1)).toMatch(/on the screen up to there\. Go on exactly where it stopped/u);
+  expect(heard.at(-1)).toMatch(/was cut off at the output token limit\. Go on exactly where it stopped/u);
 }, 60_000);
 
-it("the model of the next message knows the cut answer that stands on the screen", async () => {
+it("the model of the next message has the whole answer", async () => {
   const next: { message: string; asked?: ModelRequest } = { message: "What was row 2 above?" };
-  await rowsOf(["Row 1, Row 2, Ro…", "In short: 300 rows.", "It was Row 2."], next);
+  await rowsOf(["Row 1, Row 2, Ro…", "w 3.", "It was Row 2."], next);
   const said = (next.asked?.messages ?? [])
     .filter(({ role, content }) => role === "assistant" && content !== "")
     .map(({ content }) => String(content));
-  expect(said).toEqual([
-    "Row 1, Row 2, Ro\n\n[this answer was cut off at the length limit of the model. Omega went on after it]",
-    "In short: 300 rows.",
-  ]);
+  expect(said).toEqual(["Row 1, Row 2, Row 3."]);
 }, 60_000);
 
-it("the same cut answer again is not kept a second time", async () => {
-  const rows = await rowsOf(["Row 1, Row 2, Ro…", "Row 1, Row 2, Ro…", "In short: 300 rows."]);
-  expect(rows).toEqual([
-    "refused-answer: Row 1, Row 2, Ro",
-    `went-on: ${CUT}`,
-    "stream-withdrawn: ",
-    "a-final: In short: 300 rows.",
-  ]);
+it("the same cut answer again stands there once", async () => {
+  const rows = await rowsOf(["Row 1, Row 2, Ro…", "Row 1, Row 2, Ro…", "w 3."]);
+  expect(rows).toEqual(["a-final: Row 1, Row 2, Row 3."]);
 }, 60_000);

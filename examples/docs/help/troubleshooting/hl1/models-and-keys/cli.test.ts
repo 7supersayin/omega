@@ -60,7 +60,7 @@ test("with a Vertex AI key in the environment and no backend, chat says it bills
     "$ GOOGLE_APPLICATION_CREDENTIALS=~/keys/omega-sa.json omega chat --no-tui\n" +
       "omega: no --backend given, so chat is using Vertex AI (gemini-3.5-flash) because GOOGLE_APPLICATION_CREDENTIALS " +
       'is set; this bills Google Cloud project "my-project". Pass --backend echo to stay offline.\n' +
-      "omega chat: this directory is running REDUCED (directory trust), so commands and network tools ask before they run, and nobody here can answer, so the run stops at the first one. To trust it, run `omega permissions trust-directory trusted` in .."
+      "omega chat: this directory is running REDUCED (directory trust), so commands and network tools ask before they run, and nobody here can answer, so the run stops at the first one. To trust it, run `omega permissions trust-directory trusted` in .. Lines you start with ! do not wait for this: they have checks of their own."
   );
   const [chat, echo] = runs;
   assert.equal(chat?.status, 0);

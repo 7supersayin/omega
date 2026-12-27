@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { KeyParts, type ConsentKey } from "./consent-gesture.js";
 import {
+  ALONE_MS,
+  enterBehind,
   hasWordsEnter,
   markedIn,
   NO_KEY_YET,
@@ -51,6 +53,7 @@ class Question {
       isFromShell: false,
       canLeave: true,
       isReadable: hasStood,
+      hasStoodForWords: hasStood,
       isSettled: true,
       ...this.at,
       ...(this.isHeld ? { isSecondPress: true } : {}),
@@ -182,6 +185,55 @@ describe("the keys at the question about a folder", () => {
     expect(inWords.wait(300).press(enter).did()).toEqual([]);
     expect(inWords.wait(1_000).press(enter).did()).toEqual(["answer yes"]);
     expect(at(READABLE_MS, { isSecondPress: true }).press(enter).says()).toBe("second");
+  });
+
+  const typedOut = (card: Question, words: string, pause = 90): Question => {
+    for (const sign of words) card.press(key(sign)).wait(pause);
+    return card;
+  };
+
+  it.each(["y", "Y", "yes", "Yes"])(
+    "2. typed letter by letter, %s and Enter is a yes, as 1 and Enter is",
+    (words) => {
+      const card = typedOut(at(READABLE_MS, { own: NO }), words).press(enter);
+      expect([card.did(), card.words]).toEqual([["answer yes"], ""]);
+    },
+  );
+
+  it("2. and it only marks Yes when it came in one read with its Enter", () => {
+    for (const input of ["y\r", "yes\r"]) {
+      const card = at(3_000, { own: NO });
+      for (const part of readOf(new KeyParts(), input, {}, false)) card.press(part);
+      expect([input, card.did(), card.marked(), card.words]).toEqual([input, [], YES, ""]);
+    }
+    const number = at(3_000, { own: NO });
+    for (const part of readOf(new KeyParts(), "1\r", {}, false)) number.press(part);
+    expect(number.did()).toEqual(["answer yes"]);
+  });
+
+  it("2. and it only marks Yes when a letter came too early, or it came in one piece, or that Enter is held down", () => {
+    for (const card of [
+      typedOut(at(READABLE_MS - 100, { own: NO }), "yes"),
+      typedOut(at(READABLE_MS - 1, { own: NO }), "y", 900),
+      at(READABLE_MS, { own: NO }).press(typed("yes")),
+      typedOut(at(READABLE_MS, { own: NO }).press(typed("ye")), "s"),
+      typedOut(at(READABLE_MS, { own: NO, isSecondPress: true }), "yes"),
+      typedOut(at(READABLE_MS, { own: NO, isSettled: false }), "yes"),
+      typedOut(at(READABLE_MS, { own: NO, hasStoodForWords: false }), "yes", 900),
+    ]) {
+      card.press(enter);
+      expect([card.did(), card.marked(), card.words]).toEqual([[], YES, ""]);
+    }
+    expect(
+      typedOut(at(100, { own: NO, isReadable: false }), "yes")
+        .press(enter)
+        .says(),
+    ).toBe("early");
+    expect(at(3_000).press(pasted("y")).press(enter).did()).toEqual(["send"]);
+    expect(typedOut(at(3_000), "yes").press(erase).press(key("s")).press(enter).did()).toEqual([
+      "send",
+    ]);
+    expect(typedOut(at(3_000), "yes").press(up).press(enter).did()).toEqual(["send"]);
   });
 
   it.each([["1"], ["2"], [" "], ["p"], ["-"], ["x"], ["yes"], ["7"]])(
@@ -403,6 +455,33 @@ describe("the keys at the question about a folder", () => {
     expect(readOf(parts, "1", {}, false)).toEqual([{ kind: "press", key: "1", text: "1" }]);
   });
 
+  it("Ctrl+J and Shift+Enter begin a new line behind words, and nothing else", () => {
+    const line = [{ kind: "text", text: "\n" }];
+    const keys: readonly (readonly [string, ConsentKey])[] = [
+      ["\n", {}],
+      ["j", { ctrl: true }],
+      ["", { return: true, shift: true }],
+      ["[13;2u", {}],
+      ["[27;2;13~", {}],
+    ];
+    for (const [input, key] of keys) {
+      expect([input, readOf(new KeyParts(), input, key, true)]).toEqual([input, line]);
+      expect(readOf(new KeyParts(), input, key, false)).not.toEqual(line);
+    }
+    // Inside of a paste a line end is a part of it.
+    const parts = new KeyParts();
+    readOf(parts, "\u001b[200~one", {}, false);
+    expect(readOf(parts, "\n", {}, true)).toEqual([{ kind: "pasted-end" }]);
+    // A yes with a line behind it is a message.
+    const card = at(3_000).press(typed("yes"));
+    for (const part of readOf(new KeyParts(), "\n", {}, true)) card.press(part);
+    expect([card.words, card.press(enter).did(), card.marked()]).toEqual([
+      "yes\n",
+      ["send"],
+      undefined,
+    ]);
+  });
+
   it("what was typed at the shell is no answer", () => {
     for (const part of [key("1"), up, typed("yes")]) {
       const card = at(3_000, { isFromShell: true }).press(part);
@@ -425,6 +504,20 @@ describe("the keys at the question about a folder", () => {
         .marked(),
     ).toBeUndefined();
   });
+});
+
+it("an Enter behind another one says yes at once only when no held key can have sent it", () => {
+  for (const before of [undefined, "early", "maybe", "again", "held"] as const) {
+    expect(enterBehind(before, ALONE_MS - 1, true)).toBe("held");
+    expect(enterBehind(before, Number.POSITIVE_INFINITY, true)).toBe("first");
+    expect(enterBehind(before, Number.POSITIVE_INFINITY, false)).toBe("early");
+  }
+  expect([700, 1_000, 1_800, 2_000].map((since) => enterBehind("early", since, true))).toEqual([
+    "maybe",
+    "again",
+    "again",
+    "first",
+  ]);
 });
 
 const KEYS: readonly FolderPart[] = [
@@ -493,6 +586,8 @@ function fault(
   let needsYes = false;
   /** A yes in words stands there from its first letter to its last, and nothing but Enter came behind it. */
   let isYesTyped = false;
+  /** That yes was the key `y`, pressed when a yes counts: its Enter answers. */
+  let isByHand = false;
   /** When the Enter behind a yes in words marked Yes, and nothing was marked by the person since. */
   let enterAt = Number.NEGATIVE_INFINITY;
   for (let step = 0; step < 16; step += 1) {
@@ -510,6 +605,8 @@ function fault(
     if (part.kind === "enter") {
       if (did.includes("answer yes")) {
         seen.trusted += 1;
+        if (stands)
+          return isByHand ? undefined : wrong("trusted by words that were no yes of a hand");
         return card.now - enterAt < 1_000
           ? wrong("trusted by an Enter right behind a yes in words")
           : needsYes
@@ -552,6 +649,7 @@ function fault(
       needsYes = card.marked() !== YES;
       if (isMark && card.marked() !== undefined) enterAt = Number.NEGATIVE_INFINITY;
       isYesTyped = words === "" && part.kind !== "paste" && /^y(?:es)?$/u.test(card.words);
+      isByHand = isYesTyped && card.words === "y" && isReadable;
     }
     card.wait(pick(PAUSES));
   }

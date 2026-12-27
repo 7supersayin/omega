@@ -394,6 +394,7 @@ const EXPECTED_CLI_USER_ERROR_PATTERNS: readonly RegExp[] = [
   // code-worker's missing provider key refusal (code-worker-refusal-names.ts): "Missing NAME. Set it, pass --api-key-env, ..."
   /^Missing (?:[A-Z_][A-Z0-9_]*|the environment variable --api-key-env names\b[^.]*)\. Set it, pass --api-key-env\b/u,
   /^A2A public origin must be an absolute HTTPS origin\b/u, // omega serve's invalid A2A public origin refusal (front-server.ts)
+  /^Invalid project auth configuration$/u, // omega serve: the project's auth setting cannot be loaded (serve/auth/project-auth.ts)
 ];
 
 /**
@@ -418,6 +419,14 @@ export function isExpectedCliUserError(error: unknown, command?: string): boolea
   if (specRefusal !== undefined) return specRefusal;
 
   const rawCode = errObj !== undefined ? ownField(errObj, "code") : undefined;
+  // Studio starts no worker with options of the person's own Node that load code. The same options from Omega are a bug.
+  if (
+    rawCode === "STARTUP_PRELOAD_FORBIDDEN" &&
+    ownField(errObj, "kind") === "StudioBoundaryRefusal" &&
+    ["process.NODE_OPTIONS", "process.execArgv"].includes(String(ownField(errObj, "source")))
+  ) {
+    return true;
+  }
   if (typeof rawCode === "string") {
     if (rawCode === "OMEGA_CLI_USAGE" || EXPECTED_CLI_ERRNO_CODES.has(rawCode)) {
       return true;

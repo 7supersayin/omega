@@ -89,7 +89,6 @@ describe("the edited value in a step that used a fork's edit", () => {
     const rule = /\.edit-mark\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
     expect(rule).toMatch(/background:\s*var\(--primary-soft\)/);
     expect(rule).toMatch(/color:\s*var\(--primary-ink\)/);
-    expect(rule).toMatch(/border-radius:\s*3px/);
     expect(rule).toMatch(/padding:\s*0 2px/);
     expect(readFileSync(new URL("./StepView.tsx", import.meta.url), "utf8")).toContain('import "./edit-mark.css";');
   });

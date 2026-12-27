@@ -22,7 +22,6 @@ import {
   tellAgentOfWait,
   type ProviderWaiter,
 } from "./lane-waits.js";
-import { rateLimitBackoff } from "./retry-policy.js";
 import { createTransportRetryHud } from "./tui/transport-retry-hud.js";
 
 const limited = () => new ModelProviderHttpError("Model provider m failed: 429", 429);
@@ -132,7 +131,7 @@ const retrying = (
 ): ModelProvider =>
   createRetryingModelProvider(
     inner,
-    withRefusedRetry({ sleep, ...rateLimitBackoff({ totalMs: 90_000 }), ...told }),
+    withRefusedRetry({ sleep, rateLimitBackoff: { totalMs: 90_000 }, ...told }),
   );
 
 describe("/tasks while the provider of an agent asks for a pause", () => {

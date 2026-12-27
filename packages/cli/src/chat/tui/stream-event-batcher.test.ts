@@ -44,6 +44,25 @@ describe("createStreamEventBatcher", () => {
     expect(emitted).toEqual(["thinking:r49", "label:p49", `delta:${"x".repeat(50)}`]);
   });
 
+  it("sends the first event after a pause at once and the next ones a frame later", () => {
+    const waits: number[] = [];
+    const timers = manualTimers();
+    let time = 1_000;
+    const batcher = createStreamEventBatcher({ delta: () => undefined, thinking: () => undefined, statusLabel: () => undefined }, {
+      ...timers,
+      now: () => time,
+      setTimer: (callback, ms) => { waits.push(ms); return timers.setTimer(callback, ms); },
+    });
+    batcher.delta("a");
+    timers.fire();
+    time += 6;
+    batcher.delta("b");
+    timers.fire();
+    time += 500;
+    batcher.delta("c");
+    expect(waits).toEqual([0, 10, 0]);
+  });
+
   it("flush dispatches synchronously and cancels the timer; a later event re-arms it", () => {
     const timers = manualTimers();
     const emitted: string[] = [];

@@ -7,18 +7,18 @@
  */
 import type { ModelProvider } from "@omega/core";
 import {
-  checkManagedLoginPolicy,
+  checkModelPolicyAt,
   loadManagedSettings,
   managedModelRefusal,
-  providerAtSetAddress,
+  withoutOrgFlag,
 } from "./chat/managed-settings.js";
 import { OmegaCliUsageError } from "./cli-strict-flags.js";
 import {
+  addedProviderSignInRefusal,
   commandSignInRefusal,
   coreAddress,
-  ONE_KEY_NAMES,
-  permittingFutureAgi,
   signInRuleRefusal,
+  withOwnKey,
   type CommandSignIn,
 } from "./sign-in-policy.js";
 
@@ -98,13 +98,15 @@ export function requirePermittedModel(
 }
 
 /**
- * Why the managed sign-in rules do not allow memory recall to send text to `provider`, or undefined when they do. An
- * embedder sends the provider's own key, to `address` when one is set, and never the gateway's one key.
+ * Why the managed rules do not allow memory recall to send text to `provider`, or undefined when they do. An embedder sends
+ * the provider's own key, to `address` when one is set, and never the gateway's one key. Of the rules about models only
+ * `models.denylist` counts for its `model`: a list of allowed models names those that answer.
  */
 export function embedderRefusal(
   env: PolicyEnv,
   provider: string,
   address?: string,
+  model?: string,
 ): string | undefined {
   const managed = loadManagedSettings(env as NodeJS.ProcessEnv);
   if (managed.failClosed) return ["no provider may be used while the managed settings cannot be read", ...managed.errors].join("; ").replace(/\.$/u, "");
@@ -112,38 +114,41 @@ export function embedderRefusal(
   // An embedder signs in to no organization: a rule about one is met here and asked where the chat signs in.
   const { forceOrgId, allowedOrgIds } = managed.settings.auth ?? {};
   const org = forceOrgId ?? allowedOrgIds?.[0];
-  return commandSignInRefusal({ ...own, ...(org !== undefined ? { OMEGA_ORG_ID: org } : {}) }, provider, { address })
+  const signIn = commandSignInRefusal({ ...own, ...(org !== undefined ? { OMEGA_ORG_ID: org } : {}) }, provider, { address });
+  const { denylist } = managed.settings.models ?? {};
+  const denied =
+    model === undefined || denylist === undefined
+      ? undefined
+      : checkModelPolicyAt(
+          { models: { denylist } },
+          { env: env as NodeJS.ProcessEnv, address },
+          model,
+          provider,
+        );
+  return (signIn ?? (denied === undefined || denied.allowed ? undefined : denied.reason))
     ?.replace(/^Blocked by managed settings: /u, "")
     .replace(/\.$/u, "");
 }
 
 /**
- * Why the managed policy (`auth.allowedProviders`) does not permit a request that only checks a key or lists models of
- * `provider`, at `address` when one is set: such a request signs nobody in, so no other rule counts.
+ * Why the managed settings forbid sending a key of `provider`, or undefined when they allow it: for a command that sends a
+ * key and no model request, such as a check of that key or a list of models. Every rule about sign-ins counts, as for a
+ * run on it. `address` is where the key goes, when it does not go by the environment; `added` says that the person added
+ * `provider`.
  */
-export function providerRefusal(
+export function companyKeyRefusal(
   env: PolicyEnv,
   provider: string,
-  address?: string,
+  { address, added }: { readonly address?: string | undefined; readonly added?: boolean } = {},
 ): string | undefined {
   const managed = loadManagedSettings(env as NodeJS.ProcessEnv);
-  if (managed.failClosed) return `Provider "${provider}" is blocked because managed settings failed closed.`;
-  const allowedProviders = managed.settings.auth?.allowedProviders;
-  if (allowedProviders === undefined) return undefined;
-  const at = providerAtSetAddress(env, provider, address);
-  const names = at === "gateway" ? ONE_KEY_NAMES : [provider];
-  const verdicts = names.map((name) =>
-    checkManagedLoginPolicy({ auth: { allowedProviders } }, { provider: name }),
-  );
-  if (verdicts.some(({ allowed }) => allowed)) return undefined;
-  const refused = permittingFutureAgi(verdicts[0]!, env, provider, address);
-  return refused.allowed ? undefined : refused.reason;
-}
-
-/** Throws {@link ModelPolicyRefusedError} for {@link providerRefusal}. */
-export function requirePermittedProvider(env: PolicyEnv, provider: string, address?: string): void {
-  const refusal = providerRefusal(env, provider, address);
-  if (refusal !== undefined) throw new ModelPolicyRefusedError(refusal);
+  if (managed.failClosed)
+    return `Provider "${provider}" is blocked because managed settings failed closed. ${managed.errors.join("; ")}`.trim();
+  const refusal =
+    added === true
+      ? addedProviderSignInRefusal(env, provider, address)
+      : commandSignInRefusal(env, provider, { ...withOwnKey(address), oneKey: "none" });
+  return refusal === undefined ? undefined : withoutOrgFlag(refusal);
 }
 
 /** What a resolver returns for a backend: its provider, the model it chose, and the backend it chose when none was named. */

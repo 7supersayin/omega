@@ -140,6 +140,16 @@ describe("the cause of a failed message", () => {
     expect(chat("400 something else")).toBeUndefined();
   });
 
+  it("says why the answer of a local model was stopped", () => {
+    const message = "The model kept repeating itself, so I stopped it.";
+    const screen = failed(message).err;
+    expect(screen).toContain(message);
+    expect(screen).toContain("Try again or /model for another one.");
+    const once = failed(message, { oneShot: true });
+    expect(once.out).toContain(message);
+    expect(once.err).toContain("Run this command again, or with --model and another model.");
+  });
+
   it("says it on stderr, and leaves what a script reads on stdout as it was", () => {
     const chat = failed(EFFORT);
     expect(chat.err).toContain("doesn't take the reasoning effort");

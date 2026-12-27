@@ -69,7 +69,7 @@ describe("terminal input escape hatch", () => {
     const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
     stdin.write("\x10"); // Ctrl-P
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Type to search the commands"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Commands +1 to \d+ of \d+/u));
 
     stdin.write("\x03");
     await tick();
@@ -89,7 +89,7 @@ describe("terminal input escape hatch", () => {
     const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} />);
     await tick();
     controller.submit("do a long thing");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/thinking|esc to interrupt|working/i));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/waiting for|thinking|esc stops/i));
 
     stdin.write("\x03");
     await vi.waitFor(() => expect(interruptSpy).toHaveBeenCalledTimes(1));

@@ -219,7 +219,7 @@ function memoryEmbedderNotice(details: VertexEmbedderDisclosure): string {
 function selectEmbedder(options: ResolveDefaultEmbedderOptions): BatchMemoryEmbedder | undefined {
   const env = options.env ?? process.env;
   const say = (line: string): void => sayOnce(env, line);
-  const refusal = (provider: MemoryEmbedderProvider, address?: string): string | undefined => embedderRefusal(env, provider, address);
+  const refusal = (provider: MemoryEmbedderProvider, address?: string, model?: string): string | undefined => embedderRefusal(env, provider, address, model);
   return selectMemoryEmbedder({
     env,
     refusal,
@@ -230,7 +230,7 @@ function selectEmbedder(options: ResolveDefaultEmbedderOptions): BatchMemoryEmbe
         (details) => say(memoryEmbedderNotice(details)),
         dimensions,
         () => {
-          const refused = refusal("vertex");
+          const refused = refusal("vertex", undefined, model ?? options.model ?? DEFAULT_VERTEX_EMBEDDING_MODEL);
           if (refused === undefined) return;
           say(`omega: memory recall may not use vertex: ${refused}; memory recall stays lexical.\n`);
           throw new Error(refused);

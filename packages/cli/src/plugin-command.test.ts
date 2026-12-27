@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -898,6 +898,33 @@ describe("omega plugins add --json", () => {
     const payload = JSON.parse(h.out()) as { installed: boolean; errors: string[] };
     expect(payload.installed).toBe(false);
     expect(payload.errors.length).toBeGreaterThan(0);
+  });
+
+  it("answers in JSON when the plugin list is damaged, and leaves the list as it is", async () => {
+    const h = harness({ ACME_TOKEN: "t" });
+    writeFileSync(pluginRegistryPath(h.env), "{corrupt");
+    expect(await pluginCommand(["add", writePlugin(), "--yes", "--json"], h.io)).toBe(1);
+    expect(JSON.parse(h.out())).toMatchObject({
+      protocol: "omega-plugins-add/v1", installed: false, id: "acme.wordcount", version: "1.0.0",
+      errors: [expect.stringMatching(/^Refusing to change the plugin registry/u)]
+    });
+    expect(readFileSync(pluginRegistryPath(h.env), "utf8")).toBe("{corrupt");
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("answers in JSON when the plugin list cannot be saved, and says on stderr what to do", async () => {
+    const h = harness({ ACME_TOKEN: "t" });
+    let notes = "";
+    chmodSync(h.home, 0o500);
+    try {
+      expect(await pluginCommand(["add", writePlugin(), "--yes", "--json"], { ...h.io, stderr: (text) => { notes += text; } })).toBe(1);
+    } finally {
+      chmodSync(h.home, 0o700);
+    }
+    const payload = JSON.parse(h.out()) as { installed: boolean; errors: string[] };
+    expect(payload.installed).toBe(false);
+    expect(payload.errors).toEqual([expect.stringContaining("EACCES")]);
+    expect(notes).toContain(`the plugin list ${pluginRegistryPath(h.env)} cannot be saved.`);
+    expect(notes).toContain("OMEGA_HOME");
   });
 });
 

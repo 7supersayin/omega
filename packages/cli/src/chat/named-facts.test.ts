@@ -32,8 +32,8 @@ const records = (texts: readonly string[]): MemoryRecord[] =>
     ...{ id: `mem_${at}`, scope: "workspace", content, tags: ["user-fact", "conversation"] },
     ...{ importance: 0.9, createdAt: "", updatedAt: "" },
   })) as MemoryRecord[];
-const takenBy = (asked: string, texts: readonly string[] = FACTS, isByModel = false): string[] =>
-  namedFacts(records(texts), asked, isByModel).taken.map(({ content }) => content);
+const takenBy = (asked: string, texts: readonly string[] = FACTS): string[] =>
+  namedFacts(records(texts), asked).taken.map(({ content }) => content);
 
 describe("the words that name a fact", () => {
   it.each([
@@ -66,11 +66,9 @@ describe("the words that name a fact", () => {
     expect(takenBy(asked)).toEqual([]);
   });
 
-  it("takes five at most, and a fact with exactly the asked text alone", () => {
+  it("takes all that have the words, and a fact with exactly the asked text alone", () => {
     const many = Array.from({ length: 13 }, (_, at) => `I like tea number ${at}`);
-    const { taken, more } = namedFacts(records([...many, "I like tea"]), "like tea");
-    expect(taken).toHaveLength(5);
-    expect(more).toBe(9);
+    expect(takenBy("like tea", [...many, "I like tea"])).toHaveLength(14);
     for (const asked of ["I like tea", '"i like  TEA."', "‚I like tea‘"])
       expect(takenBy(asked, [...many, "I like tea"])).toEqual(["I like tea"]);
   });
@@ -83,18 +81,15 @@ describe("the words that name a fact", () => {
     ],
     ["Ich mag Tee", ["Ich mag Tee", "Ich mag Tee mit Milch"]],
   ])("the exact fact goes alone: %s", (asked, list) => {
-    for (const isByModel of [true, false]) expect(takenBy(asked, list, isByModel)).toEqual([asked]);
+    expect(takenBy(asked, list)).toEqual([asked]);
   });
 
-  it("“the user's” in the words of a model is “my”, also for the exact fact", () => {
+  it("“the user's” is “my”, also for the exact fact", () => {
     const list = [
       "My daughter is allergic to nuts",
       "My daughter is allergic to nuts and to penicillin",
     ];
-    for (const isByModel of [true, false])
-      expect(takenBy("The user's daughter is allergic to nuts", list, isByModel)).toEqual([
-        list[0],
-      ]);
+    expect(takenBy("The user's daughter is allergic to nuts", list)).toEqual([list[0]]);
   });
 
   it.each([
@@ -104,11 +99,9 @@ describe("the words that name a fact", () => {
     ["Ich mag Fisch", "Ich mag keinen Fisch"],
     ["Fisch essen", "Fisch essen wir nicht"],
     ["Ich esse mit Milch", "Ich esse nichts mit Milch"],
-  ])("in the words of a model “%s” is not “%s”", (asked, opposite) => {
-    expect(takenBy(asked, [opposite], true)).toEqual([]);
-    expect(takenBy(opposite, [opposite, asked], true)).toEqual([opposite]);
+  ])("beside its opposite each goes alone: “%s” and “%s”", (asked, opposite) => {
     expect(takenBy(asked, [opposite, asked])).toEqual([asked]);
-    expect(namedFacts(records([opposite]), asked, true).others).toBe(1);
+    expect(takenBy(opposite, [opposite, asked])).toEqual([opposite]);
   });
 
   it.each([
@@ -119,29 +112,102 @@ describe("the words that name a fact", () => {
     ["ORD-1182", "My order is ORD-1182", ["Order 1182 of ORD is open", "My order is ORD-11820"]],
     ["heron-four", "Staging is heron-four", ["Heron has four legs"]],
   ])("what has a mark inside is one word: %s", (asked, fact, others) => {
-    for (const isByModel of [true, false])
-      expect(takenBy(asked, [fact, ...others], isByModel)).toEqual([fact]);
+    expect(takenBy(asked, [fact, ...others])).toEqual([fact]);
   });
 
   it("a word is a whole word", () => {
-    for (const isByModel of [true, false]) {
-      expect(takenBy("new", ["I read the news at six", "my new car is red"], isByModel)).toEqual([
-        "my new car is red",
-      ]);
-      expect(takenBy("Han", ["Hans is my boss"], isByModel)).toEqual([]);
-      expect(
-        takenBy("Hund", ["Mein Hundekorb ist blau", "Unsere Hunde bellen"], isByModel),
-      ).toEqual([]);
-    }
+    expect(takenBy("new", ["I read the news at six", "my new car is red"])).toEqual([
+      "my new car is red",
+    ]);
+    expect(takenBy("Han", ["Hans is my boss"])).toEqual([]);
+    expect(takenBy("Hund", ["Mein Hundekorb ist blau", "Unsere Hunde bellen"])).toEqual([]);
+    expect(takenBy("apple box", ["Apple boxes are in the cellar"])).toEqual([]);
+    expect(namedFacts(records(["Apple boxes are in the cellar"]), "apple box").others).toBe(1);
   });
 
-  it("the words of a model name a fact in their order only", () => {
-    expect(takenBy("Mia owes Paul 20 euros", ["Paul owes Mia 20 euros since May"], true)).toEqual(
-      [],
-    );
-    expect(takenBy("Mia owes Paul", ["Mia owes Paul 20 euros since May"], true)).toHaveLength(1);
-    expect(takenBy("dogs two", ["I have two dogs"], true)).toEqual([]);
+  it("the words may stand in any order", () => {
     expect(takenBy("dogs two", ["I have two dogs"])).toHaveLength(1);
+  });
+
+  it.each([
+    ["the opposite end of a scale", "blood type B-", "The blood type is B+"],
+    ["a letter and no sign", "I work with C", "I work with C#"],
+    ["two signs", "I work with C#", "I work with C++"],
+    ["a minus sign", "the freezer is at 7 degrees", "The freezer is at -7 degrees"],
+    ["a currency", "the budget is €300", "The budget is $300"],
+    ["a decimal point", "version 21", "The app runs version 2.1"],
+    ["a part of a number", "version 2", "The app runs version 2.1"],
+    ["a picture", "the mascot is 🐼", "The mascot is 🐨"],
+    ["more and less", "a > b", "a < b"],
+    ["a date inside another date", "1月8日", "11月8日的会议在南京。"],
+    ["whose it is", "my boat", "Omar's boat is called Heron"],
+    ["another plan", "plan A budget", "Plan B budget is 90000 euros"],
+    ["another plan, asked with “the”", "the budget of plan A", "The budget of plan B is 90000"],
+    ["a small word of another language", "Brief an Anna", "Der Brief von Anna liegt hier"],
+  ])("what says something else is not named: %s", (_what, asked, fact) => {
+    expect(takenBy(asked, [fact])).toEqual([]);
+  });
+
+  it.each([
+    ["C#", "I work with C#."],
+    ["B-", "The blood type is B-."],
+    ["-7", "The freezer is at -7 degrees"],
+    ["budget 300", "The budget is $300."],
+    ["rent 500 €", "The rent is 500€"],
+    ["sale 20", "The sale is 20% off"],
+    ["heron", "Staging is heron-four"],
+    ["1月8日 会议", "1月8日在南京有会议。"],
+    ["iphone 密码", "我的iPhone密码是蓝色的。"],
+    ["the colour of the car", "The car has a red colour"],
+  ])("“%s” names “%s”", (asked, fact) => {
+    expect(takenBy(asked, [fact])).toEqual([fact]);
+  });
+
+  it.each([
+    ["about my sister", ["My sister is called Ada."]],
+    ["everything about the shop", ["The shop opens at 9."]],
+    ["that I like tea", ["I like tea"]],
+    ["that my sister is called Ada", ["My sister is called Ada."]],
+    ["that one", []],
+    ["about", []],
+    ["about it", []],
+    ["about her", []],
+    ["about you", []],
+    ["anything about us", []],
+    ["a book about tea", []],
+  ])("“about” and “that” before it are no part of it: %s", (asked, taken) => {
+    const facts = [
+      "I like tea",
+      "I like green tea",
+      "My sister is called Ada.",
+      "The shop opens at 9.",
+      "The key is in the one red box",
+      "I like her",
+      "You can call me Ben",
+      "They pay us on Friday",
+    ];
+    expect(takenBy(asked, facts)).toEqual(taken);
+  });
+
+  it("“about” and “that” count where a fact has them", () => {
+    const facts = [
+      "Ada wrote a book about bees",
+      "The bees are in the garden",
+      "That door is locked",
+      "The door is locked",
+    ];
+    expect(takenBy("about bees", facts)).toEqual(["Ada wrote a book about bees"]);
+    expect(takenBy("That door is locked", facts)).toEqual(["That door is locked"]);
+  });
+
+  it("an address goes on behind a dot, and a sentence ends there", () => {
+    const facts = [
+      "Write to ana@post.com.au",
+      "Ana reads ana@post.com. Bea does not.",
+      "The log is /var/app.log",
+    ];
+    expect(takenBy("ana@post.com", facts)).toEqual(["Ana reads ana@post.com. Bea does not."]);
+    expect(takenBy("/var/app.log", facts)).toEqual(["The log is /var/app.log"]);
   });
 
   it("finds a word however its letters are stored", () => {
@@ -155,15 +221,51 @@ describe("the words that name a fact", () => {
     expect(hasAskedWords(kept, "The staging server is called heron-four")).toBe(true);
     expect(hasAskedWords(kept, "The staging server is called otter-two")).toBe(false);
     expect(hasAskedWords(kept, "is")).toBe(false);
-    expect(hasAskedWords("I do not like fish", "I like fish")).toBe(false);
+  });
+
+  it("one sign of a script of syllables names nothing, and a whole word does", () => {
+    expect(takenBy("は", ["私は東京に住んでいます"])).toEqual([]);
+    expect(takenBy("東京", ["私は東京に住んでいます"])).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "the name of my dog",
+      ["my dog is called Bello", "The user's name is Ada", "the wifi name is heron"],
+    ],
+    [
+      "der Name von meinem Arzt",
+      ["the wifi name is heron", "The user's name is Ada", "Mein Arzt ist Dr. Klee"],
+    ],
+    ["wif", ["the wifi name is heron"]],
+    ["my passport", []],
+  ])("knows the closest where none has all the words: %s", (asked, close) => {
+    const { taken, closest } = namedFacts(records(FACTS), asked);
+    expect(taken).toEqual([]);
+    expect(closest.map(({ content }) => content)).toEqual(close);
+  });
+
+  it("the more of the words, the closer; and beside a named fact nothing is close", () => {
+    const list = ["the blue car", "my dog is blue", "blue dog of Ana", "a red bike"];
+    const { closest } = namedFacts(records(list), "blue dog toy of Tom");
+    expect(closest.map(({ content }) => content)).toEqual(["my dog is blue", "blue dog of Ana"]);
+    expect(namedFacts(records(list), "blue dog").closest).toEqual([]);
+    const equal = namedFacts(
+      records(["the wifi name is heron", "my dog is called Bello"]),
+      "the name of my dog",
+    );
+    expect(equal.closest.map(({ content }) => content)).toEqual([
+      "my dog is called Bello",
+      "the wifi name is heron",
+    ]);
+    expect(
+      namedFacts(records(["Apple boxes are in the cellar"]), "apple box").closest,
+    ).toHaveLength(1);
   });
 
   it("counts the others that have some of the words, and not those that only have “my” or “is”", () => {
     const list = ["my dog is called Bello", "my cat is called Mia", "my car is red", "a dog barks"];
-    expect(namedFacts(records(list), "my dog is called Bello")).toMatchObject({
-      more: 0,
-      others: 2,
-    });
+    expect(namedFacts(records(list), "my dog is called Bello").others).toBe(2);
     expect(takenBy("狗", ["我的狗叫贝洛", "我住在上海"])).toEqual(["我的狗叫贝洛"]);
   });
 });
@@ -188,68 +290,63 @@ const gone = async (facts: readonly string[] = FACTS): Promise<string[]> => {
 };
 
 describe("the model's forget tool", () => {
-  const forget = async (query: string) => {
+  interface Answer {
+    readonly forgotten: number;
+    readonly erased?: readonly string[];
+    readonly closest?: readonly { readonly id: string; readonly text: string }[];
+  }
+  const tool = () => {
     const tools = createChatMemoryTools({
       ...{ memory: store, workspaceId: "shop", agentId: "omega-chat", getSessionId: () => "s-1" },
     });
-    const tool = tools.find(({ name }) => name === "forget")!;
-    return (await tool.execute({ query } as never, {} as never)) as unknown as {
-      readonly forgotten: number;
-      readonly erased?: readonly string[];
-      readonly note: string;
-    };
+    const forget = tools.find(({ name }) => name === "forget")!;
+    return async (input: object): Promise<Answer> =>
+      (await forget.execute(input as never, {} as never)) as unknown as Answer;
   };
 
   it.each([
     ["my dog is called Bello", "my dog is called Bello"],
     ['"my dog is called Bello"', "my dog is called Bello"],
-    ["Mein Arzt ist Dr. Klee", "Mein Arzt ist Dr. Klee"],
-    ["Miete", "Die Miete ist am Dritten fällig"],
-  ])("takes for “%s” only that fact, and says its text", async (query, fact) => {
+    ["„Mein Arzt ist Dr. Klee.“", "Mein Arzt ist Dr. Klee"],
+  ])("takes the fact whose text it repeats, and says it: %s", async (query, fact) => {
     await save(...FACTS);
-    expect(await forget(query)).toMatchObject({ ok: true, forgotten: 1, erased: [fact] });
+    expect(await tool()({ query })).toMatchObject({ ok: true, forgotten: 1, erased: [fact] });
     expect(await gone()).toEqual([fact]);
   });
 
-  it.each(["the name of my dog", "der Name von meinem Arzt", "user", "conversation"])(
-    "takes nothing for “%s”, and says so",
-    async (query) => {
+  it.each([
+    ["Miete", "Die Miete ist am Dritten fällig"],
+    ["the user's dog", "my dog is called Bello"],
+  ])("offers what “%s” names first, and takes it by its id", async (query, fact) => {
+    for (const how of ["ids", "query"]) {
       await save(...FACTS);
-      const answer = await forget(query);
-      expect(await gone()).toEqual([]);
-      expect(answer).toMatchObject({ forgotten: 0 });
-      expect(answer.note).toContain("Nothing was erased: no saved fact has all of these words.");
+      const forget = tool();
+      const { forgotten, closest } = await forget({ query });
+      expect([forgotten, await gone()]).toEqual([0, []]);
+      expect(closest?.[0]?.text).toBe(fact);
+      const id = closest![0]!.id;
+      const answer = await forget(how === "ids" ? { ids: [id] } : { query: ` ${id} ` });
+      expect(answer).toMatchObject({ ok: true, forgotten: 1, erased: [fact] });
+      expect(await gone()).toEqual([fact]);
+    }
+  });
+
+  it.each(["the name of my dog", "der Name von meinem Arzt", "user", "conversation", "tea"])(
+    "takes nothing for “%s”",
+    async (query) => {
+      const facts = [...FACTS, "I like tea", "I like tea with milk"];
+      await save(...facts);
+      expect(await tool()({ query })).toMatchObject({ forgotten: 0 });
+      expect(await gone(facts)).toEqual([]);
     },
   );
 
-  it("takes a fact by its id, and says how many others are like it", async () => {
-    await save("I like tea", "I like tea with milk", "I like tea at night", "I do not like tea");
-    const { id } = (await listProjectMemoryRecords(store, CHAT)).find(
-      ({ content }) => content === "I like tea with milk",
-    )!;
-    await forget(id);
-    expect((await left()).sort()).toEqual([
-      "I do not like tea",
-      "I like tea",
-      "I like tea at night",
-    ]);
-    const answer = await forget("I like tea");
-    expect(answer.erased).toEqual(["I like tea"]);
-    expect(answer.note).toMatch(
-      /[^.]\. 1 more saved fact has all of these words and is still stored\./u,
-    );
-    expect(answer.note).toContain("1 other saved fact has some of these words and stays.");
-    expect((await left()).sort()).toEqual(["I do not like tea", "I like tea at night"]);
-  });
-
-  it("takes five at most, and says how many more there are", async () => {
-    await save(...Array.from({ length: 8 }, (_, at) => `tea number ${at}`));
-    const answer = await forget("tea");
-    expect(answer.forgotten).toBe(5);
-    expect(answer.note).toContain(
-      "3 more saved facts have all of these words and are still stored.",
-    );
-    expect(await left()).toHaveLength(3);
+  it("takes no memory for an id that this chat was not shown", async () => {
+    await save(...FACTS);
+    const [first] = await listProjectMemoryRecords(store, CHAT);
+    for (const input of [{ ids: [first!.id] }, { query: first!.id }])
+      expect(await tool()(input)).toMatchObject({ forgotten: 0 });
+    expect(await gone()).toEqual([]);
   });
 });
 
@@ -279,13 +376,12 @@ describe("/forget in the line chat", () => {
     expect(await left()).not.toContain("I like tea");
     expect(says).toContain("• I like tea ");
     expect(says).toContain("12 more memories have the same words and are still stored.");
-    for (const still of [7, 2, 0]) {
-      await type("/forget I like tea --yes");
-      expect(await left()).toHaveLength(still);
-    }
+    expect(says).toContain("• I like tea gone; another saved fact has its words, too");
+    await type("/forget I like tea --yes");
+    expect(await left()).toEqual([]);
   });
 
-  it.each(["the name of my dog", "der Name von meinem Arzt", "user", "conversation", "ist"])(
+  it.each(["my passport", "user", "conversation", "ist"])(
     "--yes takes nothing for “%s”",
     async (words) => {
       await save(...FACTS);
@@ -296,9 +392,28 @@ describe("/forget in the line chat", () => {
 
   it("says of others with some of the words also when nothing went", async () => {
     await save(...FACTS);
-    expect(await type("/forget the name of my dog --yes")).toContain(
-      "3 other saved facts have some of these words and stay.",
-    );
+    const { leftLines } = await forgetUserFactsReport(store, "blue dog toy of Tom", CHAT);
+    expect(leftLines).toEqual(["1 other saved fact has some of these words and stays."]);
     expect((await forgetUserFactsReport(store, "pet", CHAT)).leftLines).toBeUndefined();
   });
+});
+
+it.each([
+  ["signs inside a word", `a${"-".repeat(100_000)}b`],
+  ["signs behind the text", `a b${".".repeat(100_000)} c`],
+  ["signs of a name", `a${"#".repeat(100_000)} b`],
+  ["one word again and again", "tea ".repeat(25_000)],
+  ["many words", Array.from({ length: 14_000 }, (_, n) => `w${n}`).join(" ")],
+  ["room between two words", `the${" ".repeat(100_000)}tea`],
+])("reads 100,000 signs in a moment: %s", (_what, long) => {
+  const at = (content: string, id: string) =>
+    ({ ...{ id, content }, tags: ["user-fact"] }) as unknown as MemoryRecord;
+  const facts = [
+    at(long, "long"),
+    ...Array.from({ length: 200 }, (_, n) => at(`tea number ${n}`, `t${n}`)),
+  ];
+  const begun = performance.now();
+  expect(namedFacts(facts, long).taken.map(({ id }) => id)).toContain("long");
+  namedFacts(facts, "tea number 7");
+  expect(performance.now() - begun).toBeLessThan(3_000);
 });

@@ -3,19 +3,19 @@
   "about": "Written by `node scripts/check-public-docs.mjs --update-lock`. Per page, per citation string, one entry per occurrence in page order: the trimmed first cited line and the first 12 hex of sha256(trimmed cited lines joined by \\n). The citation-lock check fails when the cited text changes. Re-record only after checking the citations point at what the page means.",
   "docs": {
     "docs/public-docs/how-to/agents/read-token-usage.md": {
-      "packages/cli/src/chat/turn-cost.ts:154-241": [{ "text": "/** A `vendor:` prefix, as on `vertex:gemini-3.5-flash` or `anthropic:claude-sonnet-5`. */", "sha": "a38fff74e1f0" }],
-      "packages/cli/src/chat/turn-cost.ts:253-318": [{ "text": "/** One settled turn's price: its USD figure, or the reason it has none. */", "sha": "7608edb48510" }],
+      "packages/cli/src/chat/turn-cost.ts:154-298": [{ "text": "/** A `vendor:` prefix, as on `vertex:gemini-3.5-flash` or `anthropic:claude-sonnet-5`. */", "sha": "e1ec2e43b9fc" }],
+      "packages/cli/src/chat/turn-cost.ts:310-381": [{ "text": "/** One settled turn's price: its USD figure, or the reason it has none. */", "sha": "1c168d9f1e7e" }],
       "packages/core/src/bedrock-converse-answer.ts:192-218": [{ "text": "/**", "sha": "03839dd64d7f" }],
       "packages/core/src/model-list-prices.ts:112-291": [{ "text": "/**", "sha": "4e7a33294175" }],
       "packages/core/src/models.ts:8842-8909": [{ "text": "/** The `<tool>_call` item types of the built-in tools this request sends. */", "sha": "4c488d3d502f" }],
-      "packages/core/src/runtime.ts:12353-12357": [{ "text": "function callTotalTokens(usage: { totalTokens?: number; inputTokens?: number; outputTokens?: number; reasoningTokens?: number }): number | undefined {", "sha": "09db44c0a7ef" }],
-      "packages/core/src/runtime.ts:4053-4064": [{ "text": "}", "sha": "9ea4cb34016c" }],
-      "packages/core/src/spend-budget.ts:1068-1076": [{ "text": "private missingPriceDecision(providerId: string): OmegaSpendBudgetDecision {", "sha": "3d5a43eb38bb" }],
+      "packages/core/src/runtime.ts:12411-12415": [{ "text": "function callTotalTokens(usage: { totalTokens?: number; inputTokens?: number; outputTokens?: number; reasoningTokens?: number }): number | undefined {", "sha": "09db44c0a7ef" }],
+      "packages/core/src/runtime.ts:4054-4065": [{ "text": "}", "sha": "9ea4cb34016c" }],
+      "packages/core/src/spend-budget.ts:1069-1077": [{ "text": "private missingPriceDecision(providerId: string): OmegaSpendBudgetDecision {", "sha": "3d5a43eb38bb" }],
       "packages/core/src/spend-budget.ts:110-128": [{ "text": "/**", "sha": "51ee521d710b" }],
-      "packages/core/src/spend-budget.ts:1531-1545": [{ "text": "function responseWithChargedUsage(response: ModelResponse, settlement: OmegaSpendAttemptSettlement): ModelResponse {", "sha": "551cf540a93a" }],
-      "packages/core/src/spend-budget.ts:1592-1616": [{ "text": "function requestOutputAllowance(", "sha": "420c78057b75" }],
-      "packages/core/src/spend-budget.ts:1622-1624": [{ "text": "if (policy.maxRunTokens === undefined && policy.maxRunUsd === undefined) {", "sha": "a6c7c94fd328" }],
-      "packages/core/src/spend-budget.ts:985-997": [{ "text": "const price = settlementPrice(active.modelPrice, usage);", "sha": "4faaaf123a7e" }],
+      "packages/core/src/spend-budget.ts:1534-1548": [{ "text": "function responseWithChargedUsage(response: ModelResponse, settlement: OmegaSpendAttemptSettlement): ModelResponse {", "sha": "551cf540a93a" }],
+      "packages/core/src/spend-budget.ts:1595-1619": [{ "text": "function requestOutputAllowance(", "sha": "4a134b938e2e" }],
+      "packages/core/src/spend-budget.ts:1625-1627": [{ "text": "if (policy.maxRunTokens === undefined && policy.maxRunUsd === undefined) {", "sha": "a6c7c94fd328" }],
+      "packages/core/src/spend-budget.ts:986-998": [{ "text": "const price = settlementPrice(active.modelPrice, usage);", "sha": "4faaaf123a7e" }],
       "packages/core/src/types.ts:1673-1674": [{ "text": "/** Aggregate token usage across every model call in the run, when the provider reports it. */", "sha": "ae121942a06a" }],
       "packages/core/src/vertex-gemini-stream.ts:804-830": [{ "text": "return composeProviderText(part, [providerContentText(part)]);", "sha": "b76d1df79e36" }]
     }

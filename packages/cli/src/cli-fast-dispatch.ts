@@ -143,7 +143,7 @@ export async function tryRunFastCommand(args: readonly string[]): Promise<boolea
   const command = args[0];
   if (command === undefined || asksInsteadOfRunning(args)) return false; // `omega logout --version` is cli-main's to answer
   const rest = args.slice(1);
-  const interactive = process.stdin.isTTY === true; if (!args.some((arg) => arg === "--help" || arg === "-h" || arg === "help")) (await import("./first-start.js")).noteFirstStart(process.env);
+  if (!onlyPrints(args)) await (await import("./chat/home-entries.js")).checkHomeBefore(args); const interactive = process.stdin.isTTY === true; if (!args.some((arg) => arg === "--help" || arg === "-h" || arg === "help")) (await import("./first-start.js")).noteFirstStart(process.env);
 
   const stderrProxy = {
     write(chunk: string): boolean {
@@ -410,4 +410,13 @@ async function leavesFolderToTheQuestion(args: readonly string[]): Promise<boole
   chatBegins();
   const folder = resolveChatWorkspaceFlag(args);
   return canLeadAway(folder) && !isTrustedFolder(folder);
+}
+
+/** `omega --help`, `omega help <page>` or `omega <command> --help`: checkHomeBefore looks at nothing for them, so it is not loaded. */
+function onlyPrints(args: readonly string[]): boolean {
+  const [command = ""] = args;
+  return (
+    /^(?:help|version|-h|-v|--help|--version)$/u.test(command) ||
+    (args.length === 2 && command !== "--" && args[1] === "--help")
+  );
 }

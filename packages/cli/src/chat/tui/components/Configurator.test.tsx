@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { render } from "ink-testing-library";
 import { Configurator, configuratorInitialIndex, type ConfiguratorOption } from "./Configurator.js";
 import { defaultTuiTheme } from "../theme.js";
+import { rowsInFrame } from "./list-frame.test-helper.js";
 
 const options: readonly ConfiguratorOption[] = [
   { name: "color", label: "color", detail: "neutral greyscale — one blue accent" },
@@ -64,9 +65,8 @@ describe("Configurator (render)", () => {
     expect(frame).toContain("matrix");
     expect(frame).toContain("dusk ember"); // detail
     expect(frame).toContain("⠋ ⠙ ⠹"); // static spinner-style sample
-    expect(frame.split("\n").filter((line) => line.includes("· now")).map((line) => line.trim())).toEqual(["❯ nebula  dusk ember  · now"]);
+    expect(rowsInFrame(frame).filter((line) => / now$/u.test(line)).map((line) => line.replace(/ {2,}/gu, "  "))).toEqual(["❯ nebula  dusk ember  now"]);
     expect(frame).toContain("Enter chooses · Esc back");
-    expect(frame).not.toMatch(/[╭│╰]/u);
   });
 });
 

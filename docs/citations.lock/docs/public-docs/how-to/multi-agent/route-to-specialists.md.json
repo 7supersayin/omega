@@ -13,8 +13,8 @@
       "packages/core/src/workflow-scheduling.ts:90-112": [{ "text": "export function edgeMatches(edge: AgentWorkflowEdge, output: JsonValue | ContentPart[] | null): boolean {", "sha": "b9aec077a65f" }],
       "packages/core/src/workflow.ts:2551-2553": [{ "text": "if (node.kind === \"input\" || node.kind === \"decision\") {", "sha": "d889e106d0be" }],
       "packages/core/src/workflow.ts:2650-2658": [{ "text": "// An explicit `tools: []` means \"no tools\" here too, as it does on the app.run paths. Without the", "sha": "9c715cf214fa" }],
-      "packages/core/src/workflow.ts:3653-3685": [{ "text": "function resolveNodeInput(", "sha": "adfb45092191" }],
-      "packages/core/src/workflow.ts:4965-4973": [{ "text": "function renderTemplate(value: string, root: JsonObject): JsonValue {", "sha": "086d52665147" }]
+      "packages/core/src/workflow.ts:3655-3687": [{ "text": "function resolveNodeInput(", "sha": "38a7f3f44976" }],
+      "packages/core/src/workflow.ts:4967-4975": [{ "text": "function renderTemplate(value: string, root: JsonObject): JsonValue {", "sha": "086d52665147" }]
     }
   }
 }

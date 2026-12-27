@@ -35,10 +35,14 @@ export function toldText(calls: readonly StudioNodeCall[]): string | undefined {
   return system === undefined || system === "" ? undefined : system;
 }
 
-/** What an agent step was given: its first model call's own messages (the person's or the workflow's), as text. */
+/**
+ * What an agent step was given: its first model call's own messages (the person's or the workflow's), as text. In a chat
+ * those are the messages since the last reply; the conversation before them is in the call's prompt.
+ */
 export function givenByCall(calls: readonly StudioNodeCall[]): string | undefined {
   const prompt = modelCalls(calls)[0]?.content?.prompt;
-  const said = prompt?.filter((message) => message.role === "user").map((message) => message.content).join("\n\n").trim();
+  const latest = prompt?.slice(prompt.map((message) => message.role).lastIndexOf("assistant") + 1);
+  const said = (latest?.some((message) => message.role === "user") === true ? latest : prompt)?.filter((message) => message.role === "user").map((message) => message.content).join("\n\n").trim();
   return said === undefined || said === "" ? undefined : said;
 }
 

@@ -3,6 +3,7 @@ import {
   slashMenuNoMatchSuggestions,
   type SlashMenuEntry,
 } from "./components/SlashMenu.js";
+import { slashMenuPlace, type SlashMenuTabId } from "./slash-menu-words.js";
 import {
   activeSlashArg,
   filterSlashArgChoices,
@@ -28,6 +29,8 @@ export interface SlashMenuInputs {
   readonly knownCommandTokens: Pick<ReadonlySet<string>, "has">;
   readonly recency?: ReadonlyMap<string, number>;
   readonly argumentChoices?: SlashArgSources;
+  /** The tab that a bare "/" stands on; without one it is All. A typed word searches every command. */
+  readonly tab?: SlashMenuTabId | "all";
   readonly menuDismissed: boolean;
   readonly slashArgDismissed: boolean;
 }
@@ -49,13 +52,15 @@ export interface SlashMenus {
 
 export function computeSlashMenus(input: SlashMenuInputs): SlashMenus {
   const { value, commandEntries } = input; const isFile = beginsWithFile(value, (word) => input.knownCommandTokens.has(word)); // dragged onto the window: no menu, no "did you mean"
-  const menuMatches = input.menuDismissed || isFile
+  const tab = value === "/" ? input.tab ?? "all" : "all";
+  const found = input.menuDismissed || isFile
     ? []
     : filterSlashEntries(
         value,
         commandEntries,
         input.recency !== undefined ? { recency: input.recency } : {},
       );
+  const menuMatches = tab === "all" ? found : found.filter((entry) => slashMenuPlace(entry) === tab);
   const slashNoMatchToken =
     !input.menuDismissed && !isFile &&
     commandEntries.length > 0 &&

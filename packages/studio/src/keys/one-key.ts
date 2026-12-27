@@ -9,7 +9,7 @@
 // and never retried here. The route is on (CORE_ONE_KEY_ROUTE_AVAILABLE); oneKeyRoute: false switches it off for a test.
 
 import { ChatCompletionsCompatibleProvider, ModelProviderHttpError, ONE_KEY_REFUSAL_CODES as CORE_ONE_KEY_REFUSAL_CODES, createProviderFromModel, describeModelRoute, type Modality, type ModelProvider } from "@omega/core";
-import { studioProvider, studioProviderOfModel, type StudioProviderDefinition } from "./providers.js";
+import { studioProvider, studioProviderOfModel, type StudioProviderDefinition } from "./providers.js"; import { refusedKeyFile } from "./vertex-key-file.js";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
@@ -787,7 +787,20 @@ function refusingProvider(model: string, message: string): ModelProvider {
  */
 export function studioModelProvider(model: string): ModelProvider {
   const refusal = studioVendorCredentialRefusal(model, process.env);
-  return refusal === undefined ? createProviderFromModel(model, { ...studioCoreOneKeyOption() }) : refusingProvider(model, refusal);
+  if (refusal !== undefined) return refusingProvider(model, refusal);
+  return refusedKeyFile(model) === undefined ? createProviderFromModel(model, { ...studioCoreOneKeyOption() }) : askedAgain(model);
+}
+
+/** While the key file that the project names is not used: each call looks again, because a person can give a key of their own meanwhile. */
+function askedAgain(model: string): ModelProvider {
+  return {
+    id: model, supports: EVERY_MODALITY,
+    generate: async (request) => {
+      const refusal = refusedKeyFile(model);
+      if (refusal !== undefined) throw new StudioNoCredentialError(refusal);
+      return createProviderFromModel(model, { ...studioCoreOneKeyOption() }).generate(request);
+    }
+  };
 }
 
 /**

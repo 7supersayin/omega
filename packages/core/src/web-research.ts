@@ -651,7 +651,7 @@ export function createHttpWebFetchPort(options: {
   const port: WebFetchPort = {
     id: "http-fetch",
     async fetchPage(url, opts) {
-      const maxChars = Math.max(200, Math.min(200_000, opts?.maxChars ?? 8000));
+      const maxChars = Math.max(200, Math.min(200_000, opts?.maxChars ?? 8000)); await assertHostAllowsPage(url);
       const requestSignal = webFetchPoolSignal(options, webRequestSignal(options.timeoutMs).signal);
       let responseUrl = url;
       let res: FetchLikeResponse;
@@ -743,12 +743,15 @@ export function createHttpWebFetchPort(options: {
       };
       const hint = diagnoseWebFetchPage(page);
       if (hint !== undefined && options.browserOpen !== undefined) {
+        let ledElsewhere: string | undefined;
         try {
           const browserPage = await options.browserOpen(responseUrl, { maxChars, signal: requestSignal, hintKind: hint.kind });
-          return { ...browserPage, retrievalPath: "browser", ...(browserPage.hint === undefined ? { hint } : {}) };
+          ledElsewhere = await refusedEnd(browserPage.url, url);
+          if (ledElsewhere === undefined) return { ...browserPage, retrievalPath: "browser", ...(browserPage.hint === undefined ? { hint } : {}) };
         } catch {
           // Keep the diagnostic programmatic result when the optional browser fallback is unavailable.
         }
+        if (ledElsewhere !== undefined) throw new Error(ledElsewhere);
       }
       return { ...page, ...(hint !== undefined ? { hint } : {}) };
     }
@@ -898,6 +901,8 @@ async function fetchNativeWebPage(
     } catch {
       throw new Error("Refusing an invalid web redirect target.");
     }
+    const forbidden = await redirectRefusedByHost(current.href, inputUrl); // before anything is sent there
+    if (forbidden !== undefined) throw new Error(forbidden);
     redirects += 1;
   }
 }
@@ -930,13 +935,13 @@ function refusedDestination(
 const REFUSED_URLS = new WeakMap<WebFetchPort, (url: string) => string | undefined>();
 
 /** What `web_fetch` ends with when its port refuses the URL itself: the same value as after a try. Nothing is looked up or sent. */
-function refusedWebFetch(port: WebFetchPort, input: JsonObject): CannotRun | undefined {
+function refusedWebFetch(port: WebFetchPort, input: JsonObject, label = "web_fetch"): CannotRun | undefined {
   const url = declaredField(input, "url"); // the call's own field, never Object.prototype.url
   if (typeof url !== "string" || !/^https?:\/\//i.test(url)) return undefined;
   const requestUrl = webFetchRequestUrl(url, declaredField(input, "query"));
   const refusal = REFUSED_URLS.get(port)?.(requestUrl);
   if (refusal === undefined) return undefined;
-  const error = `web_fetch failed: ${refusal}`;
+  const error = `${label} failed: ${refusal}`;
   return { error, returned: { protocol: OMEGA_WEB_FETCH_RESPONSE_PROTOCOL, ok: false, code: "fetch_failed", error, requestUrl } };
 }
 
@@ -1717,7 +1722,7 @@ export function createWebFetchManyTool(port: WebFetchPort, opts?: WebFetchToolOp
     artifactWriteTail = write.then(() => undefined, () => undefined);
     return write;
   };
-  return {
+  const tool: ToolDefinition = {
     name: "web_fetch_many",
     description:
       `Fetch an ordered finite collection of 1-${WEB_FETCH_BATCH_MAX_REQUESTS} known URLs or structured API requests in one bounded call. ` +
@@ -1779,23 +1784,43 @@ export function createWebFetchManyTool(port: WebFetchPort, opts?: WebFetchToolOp
           () => worker(),
         ),
       );
-      const succeeded = results.filter((result) => result["ok"] === true).length;
-      return {
-        protocol: OMEGA_WEB_FETCH_RESPONSE_PROTOCOL,
-        ok: succeeded === results.length,
-        complete: succeeded === results.length,
-        requested: results.length,
-        succeeded,
-        failed: results.length - succeeded,
-        results,
-      };
+      return webFetchBatch(results);
     },
   };
+  lookBeforeAsking(tool.execute, (input) => refusedWebFetches(port, input));
+  return tool;
 }
 
 /** True when a tool result object signals a successful foraging action. */
 export function isSuccessfulForage(result: unknown): result is { ok: true } {
   return typeof result === "object" && result !== null && (result as { ok?: unknown }).ok === true;
+}
+
+function webFetchBatch(results: readonly JsonObject[]): JsonObject {
+  const succeeded = results.filter((result) => result["ok"] === true).length;
+  return {
+    protocol: OMEGA_WEB_FETCH_RESPONSE_PROTOCOL,
+    ok: succeeded === results.length,
+    complete: succeeded === results.length,
+    requested: results.length,
+    succeeded,
+    failed: results.length - succeeded,
+    results: [...results],
+  };
+}
+
+/** What a call for several pages ends with when each of its addresses is refused by itself. With one that is not, it is asked about. */
+function refusedWebFetches(port: WebFetchPort, input: JsonObject): CannotRun | undefined {
+  const requests = declaredField(input, "requests");
+  if (!Array.isArray(requests) || requests.length < 1 || requests.length > WEB_FETCH_BATCH_MAX_REQUESTS) return undefined;
+  const results: JsonObject[] = [];
+  for (const [index, request] of requests.entries()) {
+    if (typeof request !== "object" || request === null || Array.isArray(request)) return undefined;
+    const refused = refusedWebFetch(port, request as JsonObject, `web_fetch_many[${index}]`)?.returned;
+    if (refused === undefined) return undefined;
+    results.push(refused);
+  }
+  return { error: String(results[0]!["error"]), returned: webFetchBatch(results) };
 }
 
 // The read that never takes a field from Object.prototype (PPOLL-RUNTIME). At the end so that no line above it moves (the docs cite this file by line number).
@@ -1917,4 +1942,4 @@ function watchWebFetchRequest(
     reject(error);
   });
 }
-import { sameHostFetch } from "./same-host-fetch.js";
+import { sameHostFetch } from "./same-host-fetch.js"; import { assertHostAllowsPage, redirectRefusedByHost, refusedEnd } from "./call-cannot-run.js";

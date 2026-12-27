@@ -22,7 +22,8 @@
  * that route serves the Codex model list (connect/codex-models.ts), which the picker reads from the Codex
  * CLI's own cache each time it opens. A Claude sign-in token is never used; Anthropic lists only with an
  * API key. When OPENAI_BASE_URL or ANTHROPIC_BASE_URL sends the key to another host, that provider's
- * listing is skipped rather than sending the key to a host the chat does not use.
+ * listing is skipped rather than sending the key to a host the chat does not use. So is the listing of a provider whose
+ * key the managed settings do not permit.
  *
  * "New": a model id a refresh adds to a list that source has answered before. The first answer from
  * each source is a baseline (a provider's endpoint also lists years-old ids, and the bundled snapshot is
@@ -58,6 +59,7 @@ import {
   type ConnectVendor,
 } from "./store.js";
 import { VENDOR_PROFILES, anthropicBaseUrlFromEnv, vendorEnvApiKey } from "./vendor-metadata.js";
+import { companyKeyRefusal } from "../model-policy.js";
 import { onlySharedKeySet } from "../startup-fast-path.js";
 
 /** A refresh at full-screen chat launch runs at most this often (6 hours). */
@@ -415,7 +417,10 @@ async function planProviderListings(
   for (const vendor of PROVIDER_LIST_VENDORS) {
     const home = keyHomeOf(vendor, homes); // the key that a chat sends to this provider asks for its list too
     const plan = await planProviderListing(vendor, env, home, configs.get(home), trigger);
-    if (plan.kind !== "absent") out.push({ vendor, plan });
+    const reason =
+      plan.kind === "list" && plan.key !== undefined ? companyKeyRefusal(env, vendor) : undefined;
+    if (reason !== undefined) out.push({ vendor, plan: { kind: "skip", reason } });
+    else if (plan.kind !== "absent") out.push({ vendor, plan });
   }
   return out;
 }

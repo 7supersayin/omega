@@ -26,6 +26,7 @@ import { loadSavedWorkflowFile, userWorkflowsDir } from "./saved-workflows.js";
 import { typedWords } from "./steer-delivery.js";
 import { withoutWorkList } from "./turn-work-done.js";
 
+import { sessionEntryRule } from "./session-entry-user.js";
 export const CHAT_SHARE_PROTOCOL = "omega-chat-share/v1";
 export const CHAT_SHARE_WORKFLOW_PROTOCOL = "omega-chat-share-workflow/v1";
 
@@ -37,6 +38,8 @@ export interface ChatShareEntry {
   readonly createdAt: string;
   readonly file: string;
   readonly turns: number;
+  /** The user of the chat that made it (`--user <id>`): only that user's chats list it and take it back. `null`: its chat had none. */
+  readonly ownerId?: string | null;
 }
 
 export function chatSharesDir(workspaceRoot: string): string {
@@ -180,6 +183,7 @@ export function renderChatShareHtml(input: {
 /** Write the page and record the share. Throws when the Omega home cannot be written. */
 export function createChatShare(input: {
   readonly sessionId: string;
+  readonly userId?: string;
   readonly workspace: string;
   readonly messages: readonly Message[];
   readonly deliverable?: string;
@@ -209,7 +213,8 @@ export function createChatShare(input: {
     workspace: path.resolve(input.workspace),
     createdAt,
     file,
-    turns: page.turns
+    turns: page.turns,
+    ownerId: ownField(input, "userId") ?? null
   };
   writeIndex([...existing, entry], input.workspace);
   return entry;
@@ -340,6 +345,10 @@ export interface ShareSlashCommandInput {
   readonly io: ChatCommandIo;
   readonly json: boolean;
   readonly workspaceRoot: string;
+  /** The chat's user: a share is listed and taken back in the chats of the user who made it. */
+  readonly userId?: string;
+  /** Where the chats of the workspace are saved: they say whose a share of an earlier release is. */
+  readonly sessionStorePath?: string;
   readonly getSessionId: () => string;
   readonly getHistory: () => readonly Message[];
   readonly getDeliverable?: () => string;
@@ -412,6 +421,12 @@ export function createShareSlashCommand<Ctx>(input: ShareSlashCommandInput): Cha
     server ??= (input.startServer ?? (() => startChatShareServer(input.workspaceRoot)))().catch(() => undefined);
     return server;
   };
+  const sharesOf = (): { readonly own: ChatShareEntry[]; readonly unclear: ChatShareEntry[] } => {
+    const answerFor = sessionEntryRule(input.workspaceRoot, { userId: ownField(input, "userId"), ...(input.sessionStorePath !== undefined ? { sessionStorePath: input.sessionStorePath } : {}) });
+    const entries = listChatShares(input.workspaceRoot).map((entry) => ({ entry, answer: answerFor(entry) }));
+    const those = (wanted: string): ChatShareEntry[] => entries.filter(({ answer }) => answer === wanted).map(({ entry }) => entry);
+    return { own: those("yes"), unclear: those("unclear") };
+  };
   return {
     name: "/share",
     summary: "share this chat as a read-only, redacted local page and link — /share · /share list · /share revoke <id>",
@@ -476,6 +491,7 @@ export function createShareSlashCommand<Ctx>(input: ShareSlashCommandInput): Cha
         let entry: ChatShareEntry;
         try {
           entry = createChatShare({
+            ...(ownField(input, "userId") !== undefined ? { userId: ownField(input, "userId")! } : {}),
             sessionId: input.getSessionId(),
             workspace: input.workspaceRoot,
             messages: input.getHistory(),
@@ -492,24 +508,25 @@ export function createShareSlashCommand<Ctx>(input: ShareSlashCommandInput): Cha
           { ok: true, id: entry.id, file: entry.file, turns: entry.turns, ...(url !== undefined ? { url } : {}), redacted: true, local: true },
           [
             "",
-            `  shared ${entry.id}: a read-only copy of this chat (${entry.turns} turn${entry.turns === 1 ? "" : "s"}), secrets and home-folder names redacted.`,
-            url !== undefined ? `    link: ${url}   (this machine only; works while this chat is open)` : "    link: not available (the local link server did not start); open the file instead",
-            `    file: ${entry.file}`,
-            `    Take it back with /share revoke ${entry.id}. Feedback is /feedback <note>.`,
+            "  Made a page to read, with this chat as it is now. Keys and the names of home folders are hidden in it.",
+            url !== undefined ? `    Look at it: ${url} (on this computer, while this chat is open)` : "    It has no link just now: open the file.",
+            `    Send it: ${entry.file}`,
+            `    Take it back: /share revoke ${entry.id}`,
             ""
           ].join("\n")
         );
         return;
       }
       if (verb === "list" && args.length === 1) {
-        const entries = listChatShares(input.workspaceRoot);
+        const { own: entries, unclear } = sharesOf();
+        const notListed = unclear.length === 0 ? "" : `  ${unclear.length} more shared page${unclear.length === 1 ? "" : "s"} of an earlier release can be from a chat with --user. ${path.join(".omega", "shares", "index.json")} has ${unclear.length === 1 ? "its id" : "their ids"}; /share revoke <id> takes a page back.\n`;
         const live = entries.length > 0 ? await linkServer() : undefined;
         if (json) {
-          out({ shares: entries.map(({ token, ...rest }) => ({ ...rest, ...(live !== undefined ? { url: live.url(token) } : {}) })) }, "");
+          out({ shares: entries.map(({ token, ...rest }) => ({ ...rest, ...(live !== undefined ? { url: live.url(token) } : {}) })), ...(unclear.length > 0 ? { notListed: unclear.length } : {}) }, "");
           return;
         }
         if (entries.length === 0) {
-          out({}, "\n  No shares. /share makes one.\n");
+          out({}, `\n  There are no pages of your chats. /share makes one.\n${notListed}`);
           return;
         }
         out({}, [
@@ -517,12 +534,12 @@ export function createShareSlashCommand<Ctx>(input: ShareSlashCommandInput): Cha
           `  shares (${entries.length}):`,
           ...entries.map((entry) => `    ${entry.id}  ${entry.createdAt}  ${entry.turns} turn${entry.turns === 1 ? "" : "s"}  session ${entry.sessionId}${live !== undefined ? `  ${live.url(entry.token)}` : ""}`),
           "  /share revoke <id> takes one back.",
-          ""
+          notListed
         ].join("\n"));
         return;
       }
       if (verb === "revoke" && args.length === 2) {
-        const removed = revokeChatShare(args[1]!, input.workspaceRoot);
+        const { own, unclear } = sharesOf(), removed = [...own, ...unclear].some((entry) => entry.id === args[1]) ? revokeChatShare(args[1]!, input.workspaceRoot) : undefined; // taking back only closes a link
         out(
           removed !== undefined ? { ok: true, id: removed.id, revoked: true } : { ok: false, id: args[1], reason: "no-such-share" },
           removed !== undefined

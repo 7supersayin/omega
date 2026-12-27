@@ -13,6 +13,7 @@ import {
   type ChatContextSnapshot,
   type ChatHealthSnapshot,
   type ChatHealthSnapshotInput,
+  type ChatLastExchange,
   type ChatShellReadinessFailure,
   type ChatStatusBackgroundTask
 } from "./status-formatters.js";
@@ -38,6 +39,8 @@ export interface ChatHealthRuntimeOptions {
   readonly getProvider?: () => ModelProvider;
   readonly getProviderId: () => string;
   readonly getSystemPrompt?: () => string;
+  /** The chat's newest answered request, as the provider received it. */
+  readonly getLastExchange?: () => ChatLastExchange | undefined;
   readonly getTurn: () => number;
   readonly getHistory: () => readonly Message[];
   readonly getCost: () => ChatHealthSnapshotInput["cost"];
@@ -156,6 +159,7 @@ export function createChatHealthRuntime(options: ChatHealthRuntimeOptions): Chat
     tools: options.tools,
     mcpToolNames: options.mcpToolNames,
     ...(options.getSystemPrompt !== undefined ? { systemPrompt: options.getSystemPrompt() } : {}),
+    lastExchange: options.getLastExchange?.(),
     operator: options.getOperator()
   });
 

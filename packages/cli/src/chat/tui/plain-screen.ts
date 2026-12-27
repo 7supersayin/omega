@@ -4,7 +4,10 @@
  * `/verbose`, the pager and the stored receipts keep all three. Only drawing goes through this file: what is stored, sent to
  * the model or printed for a script does not change.
  */
+import { refusalForPerson } from "../plain-command-words.js";
 import { PROTECTED_PATH_REFUSAL, refusesOwnFolder } from "../own-folder-refusal.js";
+import type { ClassifiedTurnFailureHeadline } from "../auth-error-hint.js";
+import { partHiddenFirst } from "../terminal-text-sanitizer.js";
 import { toolDisplayName } from "./tool-format.js";
 import { VERBOSE_RECEIPT_HINT } from "./turn-summary.js";
 import type { TuiMessage, TuiToolCard } from "./types.js";
@@ -67,7 +70,7 @@ export function screenToolName(name: string): string {
 
 /** What the call is about; the settings of an own tool (`route=auto waitMs=300`) say nothing to a person. */
 export function screenToolDetail(name: string, detail: string | undefined): string | undefined {
-  const text = detail?.trim() ?? "";
+  const text = partHiddenFirst(detail?.trim() ?? "");
   if (text.length === 0 || (isOwnTool(name) && /^[a-z]\w*=/iu.test(text))) return undefined;
   return text;
 }
@@ -158,15 +161,23 @@ export function drawsNothing(message: Pick<TuiMessage, "id" | "text" | "role">):
   return message.role === "system" && message.text !== "" && screenNotice(message, false) === "";
 }
 
+/** What Omega does without asking, where it was known before anybody spoke: then the first words of the chat say it. */
+export function safetyAtStart(messages: readonly TuiMessage[]): string | undefined {
+  const at = messages.findIndex(({ id }) => id.startsWith("start-safety-"));
+  const isFirst = !messages.slice(0, Math.max(0, at)).some(({ role }) => role === "user" || role === "assistant");
+  return isFirst ? messages[at]?.text : undefined;
+}
+
 /**
- * What the chat on a screen of its own draws. The header over it says what Omega does without asking (`start-safety-`). It goes when
- * somebody says something, and from then on that line stands in the chat: who typed ahead has not read it yet.
+ * What the chat on a screen of its own draws. Its first words say what Omega does without asking (`start-safety-`), and the chat does not
+ * say it again. Who typed ahead has not read it there: a line that comes behind a message stands in the chat.
  */
-export function drawnOnOwnScreen(messages: readonly TuiMessage[], hasHeader: boolean): TuiMessage[] {
+export function drawnOnOwnScreen(messages: readonly TuiMessage[], hasStart: boolean): TuiMessage[] {
+  const isSaid = hasStart && safetyAtStart(messages) !== undefined;
   return messages.flatMap((message) => {
     if (drawsNothing(message)) return [];
     if (!message.id.startsWith("start-safety-")) return [message];
-    return hasHeader ? [] : [message];
+    return isSaid ? [] : [message];
   });
 }
 
@@ -195,6 +206,88 @@ export function screenFailure(text: string): string {
     .join("\n");
 }
 
+/** What went wrong, in the words of a person who uses the chat. The record keeps the exact line, for support and `omega gateway`. */
+const PLAIN_FAILURES: Readonly<Partial<Record<ClassifiedTurnFailureHeadline, string>>> = {
+  "Message failed: this OAuth session was revoked or replaced.": "Your sign-in has ended.",
+  "Message failed: the AI provider rejected the current credential.": "The service did not accept your key or sign-in.",
+  "Message failed: your account is not allowed to use this model or route.": "Your account may not use this model.",
+  "Message failed: your provider plan's usage limit has been reached.": "The limit of your plan is used up.",
+  "Message failed: your provider account is out of credit.": "Your account at the service has no credit left.",
+  "Message failed: the limit of your provider account is used up.": "The limit of your account is used up.",
+  "Message failed: the AI provider is rate-limiting or overloaded right now.": "The service is busy or away right now.",
+  "Message failed: the AI provider hit a temporary request error.": "The service broke off without an answer.",
+  "Message failed: blocked by the AI provider's safety policy.": "The service refused this message for its safety rules.",
+  "Message failed: the model stream stalled before finishing.": "The answer stopped coming in before it was finished.",
+  "Message failed: couldn't reach the AI provider.": "Omega does not reach the service of your model.",
+};
+
+/** The ids of the messages that say why a chat did not start. */
+const START_FAILED = "sys-start-fix-";
+
+/** The parts of a failure, which notice-words.ts puts into the one form: what happened, what to do now, and what else is known. */
+export interface SaidFailure {
+  readonly what: string;
+  readonly now: readonly string[];
+  readonly more: readonly string[];
+}
+
+/** The parts of a notice about something that went wrong; undefined for every other notice. */
+export function saidFailure({ id, text, failed }: Pick<TuiMessage, "id" | "text" | "failed">, shown: string): SaidFailure | undefined {
+  const [first = "", ...rest] = shown.split("\n").map((line) => line.trim()).filter((line) => line !== "");
+  if (failed !== undefined) {
+    // One paragraph (ended-access.ts): its first sentence says what ended.
+    const [, what = first, then = ""] = /^(.+?[.!?]) (?=[A-Z])(.+)$/u.exec(first) ?? [];
+    const steps = then.split(/ (?=Your (?:\d+ )?messages? (?:is|are) )/u);
+    return { what, now: [...steps, ...rest].filter((step) => step !== ""), more: [] };
+  }
+  const isFailure = /^(?:Message (?:failed|stopped)[:.]|Startup failed|The chat did not start: )/u.test(text) || id.startsWith(START_FAILED);
+  if (!isFailure || first === "") return undefined;
+  const headline = first as ClassifiedTurnFailureHeadline;
+  const plain = PLAIN_FAILURES[headline] ?? first.replace(/^Startup failed: /u, "The chat did not start: ").replace(/^✗ /u, "").replace(/^Message failed: (.)/u, (_, sign: string) => sign.toUpperCase());
+  const isBack = / back in the box\.$/u.test(rest.at(-1) ?? "");
+  const now: string[] = [];
+  const more: string[] = [];
+  for (const line of rest) {
+    if (/^(?:Provider|details|Elapsed|Why): /u.test(line)) more.push(line.replace(/^Provider: /u, "It says: "));
+    else now.push((isBack ? withoutResend(line) : line).replace(/^(?:Fix|Next): (.)/u, (_, sign: string) => sign.toUpperCase()));
+  }
+  if (isBack && PASSES_BY_ITSELF.has(headline)) now.push(now.pop()!.replace(/\.$/u, ", Enter sends it again."));
+  return { what: plain, now, more };
+}
+
+/** Sending the same message again can help with these; a key, a limit or a model stays as it is. */
+const PASSES_BY_ITSELF: ReadonlySet<ClassifiedTurnFailureHeadline> = new Set([
+  "Message failed: the AI provider is rate-limiting or overloaded right now.",
+  "Message failed: the AI provider hit a temporary request error.",
+  "Message failed: the model stream stalled before finishing.",
+  "Message failed: couldn't reach the AI provider.",
+  "Message failed: the model call took longer than its time limit.",
+  "Message failed: the provider did not answer.",
+  "Message failed: the provider stopped in the middle of its answer.",
+] as const);
+
+/**
+ * A message that failed in a chat that is open again: what went wrong then, and the rest of it (what was done, a part of an answer).
+ * The page that a server sends instead of an answer is no words for a person.
+ */
+export function oldFailure({ text, failedTurn }: Pick<TuiMessage, "text" | "failedTurn">): { readonly failure: SaidFailure; readonly rest: string } | undefined {
+  const start = "Turn failed: ";
+  if (failedTurn === undefined || !text.startsWith(start)) return undefined;
+  const said = text.slice(start.length);
+  const raw = /^Model provider \S+ failed: (\d)?/u.exec(failedTurn.error);
+  if (raw !== null && said.startsWith(failedTurn.error)) {
+    const what = raw[1] === "5" ? "The service was busy or away." : "The service did not answer properly.";
+    return { failure: { what, now: [], more: [] }, rest: said.slice(failedTurn.error.length).trim() };
+  }
+  const [first = "", ...rest] = said.split("\n\n");
+  const [, what = first, then = ""] = /^(.+?[.!?]) (?=[A-Z])(.+)$/su.exec(first) ?? [];
+  return { failure: { what: what.charAt(0).toUpperCase() + what.slice(1), now: then === "" ? [] : [then], more: [] }, rest: rest.join("\n\n") };
+}
+
+/** The message stands in the box: nobody has to type `/retry` or write it once more. */
+const withoutResend = (line: string): string =>
+  line.replace(/^Fix: wait a minute, then \/retry, or switch models with \/model\.$/u, "Fix: wait a minute, or choose another model with /model.").replace(/, (?:then|and) resend\.$/u, ".");
+
 /** The rows of the check of written files that say something is wrong; the others repeat what the answer says. */
 export function fileCheckProblems(notice: string): readonly string[] {
   return notice.split("\n").filter((line) => line.startsWith("File check failed"));
@@ -209,7 +302,7 @@ function isUnaskedReceipt({ id, text }: Pick<TuiMessage, "id" | "text">): boolea
     /^evidence-\d+$/u.test(id) ||
     id.startsWith("dream-ready-") ||
     id.startsWith("autocompact-plan-") ||
-    /^▲ (?:context \d+% full|\d+% context left) — /u.test(text) ||
+    /^▲ (?:context \d+% full|\d+% (?:of )?context left) — /u.test(text) ||
     (id.startsWith("completion-file-check-") && fileCheckProblems(text).length === 0)
   );
 }
@@ -217,9 +310,16 @@ function isUnaskedReceipt({ id, text }: Pick<TuiMessage, "id" | "text">): boolea
 /** Signs in front of a row that a person would have to learn first. The words behind them say it already. */
 const SIGN_IN_FRONT = /^( *)(?:⚠\uFE0F?|▲|↪|↻|↺|◇|⏰) +/gmu;
 
+/** An answer without the indent that all its rows have, so that every answer begins under the margin like Omega's words. */
+function atTheMargin(text: string): string {
+  const rows = text.split("\n");
+  const indent = Math.min(...rows.filter((row) => row.trim() !== "").map((row) => row.length - row.trimStart().length));
+  return indent > 0 && Number.isFinite(indent) ? rows.map((row) => row.slice(indent)).join("\n") : text;
+}
+
 /**
- * A notice as this view draws it, empty when it draws nothing, without a sign in front. What a `/command` or the person's own
- * `!command` printed stays as it is.
+ * A notice as this view draws it, empty when it draws nothing, without a sign in front. What the person's own `!command` printed
+ * stays as it is, and so does the answer of a `/command`, but for the one form in which all of them say that they did not run.
  */
 export function screenNotice(message: Pick<TuiMessage, "id" | "text">, verbose: boolean): string {
   const { id, text } = message;
@@ -229,7 +329,8 @@ export function screenNotice(message: Pick<TuiMessage, "id" | "text">, verbose: 
       : text;
   if (isUnaskedReceipt(message) || isStartDetail(message)) return "";
   if (id.startsWith("stream-withdrawn-")) return text.replace(/ \([a-z0-9_]+\)\.$/u, ".");
-  if (/^(?:sh|cmd)-(?!err-)/u.test(id)) return text;
+  if (/^cmd-(?!err-)/u.test(id)) return atTheMargin(refusalForPerson(text));
+  if (id.startsWith("sh-")) return text;
   const said = /\[TUI-[A-Z]+-\d{3}\]/u.test(text) ? screenFailure(text) : text;
   return said.replace(SIGN_IN_FRONT, "$1");
 }

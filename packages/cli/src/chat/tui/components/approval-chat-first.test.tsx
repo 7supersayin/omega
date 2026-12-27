@@ -2,6 +2,7 @@
  * A command that only tests, checks or builds the project is asked about again and again, so its answer for the chat stands
  * first and the plain yes last. The mark and the keys stay where they are for every command.
  */
+import { withoutFrame } from "./card-frame.test-helper.js";
 import { cleanup, render } from "ink-testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { REACHES_OUTSIDE } from "../../approval-runs-lines.js";
@@ -11,6 +12,7 @@ import { keyAlone, noAnswerBefore, promptTakesEnter } from "../prompt-ready.test
 import { defaultTuiTheme } from "../theme.js";
 import type { TuiApprovalDecision, TuiApprovalRequest } from "../types.js";
 import { ApprovalOverlay } from "./ApprovalOverlay.js";
+import { cardRows } from "./card-rows.test-helper.js";
 
 vi.setConfig({ testTimeout: 20_000 });
 beforeEach(noAnswerBefore);
@@ -34,7 +36,7 @@ async function cardOf(
   more: Partial<TuiApprovalRequest> = {},
   isReady = true,
   draft = "",
-  columns = 80,
+  [columns, rowsThere]: readonly [number, number] = [80, 24],
 ) {
   const answers: TuiApprovalDecision[] = [];
   const view = render(
@@ -51,7 +53,7 @@ async function cardOf(
         ...more,
       }}
       columns={columns}
-      rows={24}
+      rows={rowsThere}
       draft={() => draft}
       onStrayInput={() => undefined}
       onDecide={(decision) => {
@@ -60,15 +62,14 @@ async function cardOf(
     />,
   );
   if (isReady) await promptTakesEnter();
-  const rows = (): readonly string[] =>
-    (view.lastFrame() ?? "").split("\n").map((row) => row.trimEnd());
+  const rows = (): readonly string[] => cardRows(view.lastFrame(), 80);
   const press = async (...keys: string[]): Promise<void> => {
     for (const key of keys) {
       view.stdin.write(key);
       await wait(120);
     }
   };
-  return { answers, rows, text: () => rows().join("\n"), press };
+  return { answers, rows, text: () => withoutFrame(rows().join("\n")), press };
 }
 
 describe("a command that only tests, checks or builds", () => {
@@ -214,7 +215,7 @@ describe("a command that only tests, checks or builds", () => {
 describe("the question about the web for a whole message", () => {
   const WEB: CardYes = {
     title: "search and read public pages for this",
-    who: "Omega and its helpers",
+    who: "Omega and its agents",
     about: "address",
     because: "it made up this address, and neither you nor a search named made-up.example",
     once: "yes, this page",
@@ -253,7 +254,7 @@ describe("the question about the web for a whole message", () => {
         command: "https://made-up.example/a",
         factor: "open_world_tool",
       } as const;
-      const { text } = await cardOf(yes, more, true, "", columns);
+      const { text } = await cardOf(yes, more, true, "", [columns, 24]);
       expect(text()).toMatch(
         /^ *Yes\n *❯ No, no other page for this message\n *Yes, for searches and public pages until I close Omega\n/mu,
       );
@@ -309,5 +310,44 @@ describe("a card under the person's own rule", () => {
     );
     expect(text()).toMatch(/This deletes files\.\n *Your rule: “never change src”\.\n/u);
     expect(text()).toMatch(/^ *Yes\n *❯ No\n/mu);
+  });
+});
+
+describe("a yes that also holds after the file has changed", () => {
+  const SCRIPT: CardYes = {
+    place: "shop",
+    again: `don't ask again for "./scripts/tidy.sh", also after it changes, ${UNTIL_CLOSED}`,
+    brief: '"./scripts/tidy.sh"',
+    alsoAfter: "also after it changes",
+    beware: [REACHES_OUTSIDE],
+  };
+  /** Without the frame and its rows. */
+  const inOneLine = (text: string): string => text.replace(/[\s│╭╮╰╯─]+/gu, " ");
+
+  it.each([80, 60, 44])("says so on the line that gives it, with %i columns", async (columns) => {
+    const card = await cardOf(SCRIPT, { command: "./scripts/tidy.sh" }, true, "", [columns, 24]);
+    expect(inOneLine(card.text())).toContain(
+      'Yes, for "./scripts/tidy.sh", also after it changes, until I close Omega',
+    );
+  });
+
+  it("says so in a small window too", async () => {
+    const card = await cardOf(SCRIPT, { command: "./scripts/tidy.sh" }, true, "", [60, 11]);
+    expect(inOneLine(card.text())).toMatch(/Yes, .*also after it changes, until I close Omega/u);
+  });
+
+  it("says so where that answer stands first, and in this chat", async () => {
+    const first = { ...SCRIPT, chatFirst: true } as const;
+    expect(inOneLine((await cardOf(first)).text())).toContain(
+      " Yes, ./scripts/tidy.sh, also after it changes, until I close Omega ❯ No ",
+    );
+    cleanup();
+    const kept = {
+      ...SCRIPT,
+      again: `don't ask again for "./scripts/tidy.sh", also after it changes, in this chat`,
+    };
+    expect(inOneLine((await cardOf(kept)).text())).toContain(
+      'Yes, always for "./scripts/tidy.sh", also after it changes, in this chat',
+    );
   });
 });

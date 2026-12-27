@@ -2,6 +2,7 @@
 // decision), the patch holds only what changed, and the preview's lines say only what the server's dry run answered.
 import { describe, expect, it } from "vitest";
 import type { StudioCheckpoint, StudioForkPlan } from "@omega/studio-protocol/client";
+import type { Json } from "../state/json-patch.js";
 import { editability, editPatch, parseEdited, previewLines, refusalWords } from "./fork-words.js";
 
 const FAST = JSON.stringify({ route: "fast" });
@@ -43,6 +44,46 @@ describe("the fork takeover's words", () => {
     expect(editPatch("route", { a: 1 }, { a: 1 })).toEqual([]);
     expect(parseEdited("{")).toHaveProperty("problem");
     expect(parseEdited('{"a":1}')).toEqual({ value: { a: 1 } });
+  });
+
+  it("sends a list whole where an entry with a hidden value reads like one of another place, and only what changed else", () => {
+    const [mail, pay, sms] = ["mail", "pay", "sms"].map((name): Json => ({ name, key: "[redacted]" })) as [Json, Json, Json];
+    const before = { creds: { all: [mail, pay] }, tags: ["a", "b"], region: "north" };
+    const sent = (all: Json[], held: Json[] = [mail, pay]) =>
+      editPatch("route", { ...before, creds: { all: held } }, { ...before, creds: { all } }).map(({ nodeId: _node, ...rest }) => rest);
+    // Taken out and changed, changed places, put in front, written like another one (and with more in it), there twice,
+    // a new one with the word, one of two alike taken out.
+    for (const all of [[{ name: "pay", key: "[redacted]", on: true }], [pay, mail], ["new", mail, pay], [pay, pay], [{ name: "pay", key: "[redacted]", on: true }, pay], [mail, pay, mail], [mail, pay, sms]])
+      expect(sent(all)).toEqual([{ op: "replace", path: "/creds/all", value: all }]);
+    expect(sent([mail], [mail, mail])).toEqual([{ op: "replace", path: "/creds/all", value: [mail] }]);
+    expect(sent(["a", mail, "b"], ["a", mail, mail, "b"])).toEqual([{ op: "replace", path: "/creds/all", value: ["a", mail, "b"] }]);
+    // One entry changed, the last one taken out, one more at the end: each entry stands where it stood.
+    expect(sent([{ name: "mail", key: "[redacted]", on: true }, pay])).toEqual([{ op: "add", path: "/creds/all/0/on", value: true }]);
+    expect(sent([mail, { name: "bank", key: "[redacted]" }])).toEqual([{ op: "replace", path: "/creds/all/1/name", value: "bank" }]);
+    expect(sent([{ name: "post", key: "[redacted]", on: true }, pay])).toEqual([
+      { op: "replace", path: "/creds/all/0/name", value: "post" }, { op: "add", path: "/creds/all/0/on", value: true }
+    ]);
+    expect(sent([mail])).toEqual([{ op: "remove", path: "/creds/all/1" }]);
+    expect(sent([pay])).toEqual([{ op: "remove", path: "/creds/all/0" }]);
+    expect(sent([pay], [mail, pay, sms])).toEqual([{ op: "remove", path: "/creds/all/2" }, { op: "remove", path: "/creds/all/0" }]);
+    // Several in one go: each whole, so that the word says whose value it keeps.
+    const [post, bank] = [{ name: "post", key: "[redacted]" }, { name: "bank", key: "[redacted]", on: true }];
+    expect(sent([post, bank])).toEqual([{ op: "replace", path: "/creds/all/0", value: post }, { op: "replace", path: "/creds/all/1", value: bank }]);
+    expect(sent([post])).toEqual([{ op: "replace", path: "/creds/all/0", value: post }, { op: "remove", path: "/creds/all/1" }]);
+    expect(sent([{ name: "mail", key: "typed" }, { name: "pay", key: "typed" }])).toEqual([
+      { op: "replace", path: "/creds/all/0/key", value: "typed" }, { op: "replace", path: "/creds/all/1/key", value: "typed" }
+    ]);
+    expect(sent([mail, pay, { name: "sms", key: "typed" }])).toEqual([{ op: "add", path: "/creds/all/2", value: { name: "sms", key: "typed" } }]);
+    expect(editPatch("route", before, { ...before, tags: ["b"], region: "south" })).toEqual([
+      { nodeId: "route", op: "replace", path: "/tags/0", value: "b" }, { nodeId: "route", op: "remove", path: "/tags/1" },
+      { nodeId: "route", op: "replace", path: "/region", value: "south" }
+    ]);
+  });
+
+  it("says where a hidden value is not clear in the server's own words", () => {
+    const message = "load.doors.0.key holds [redacted], and it is not clear which value it stands for. Type the value to use.";
+    expect(refusalWords("invalid_request", message, { field: "values.load.doors.0.key" })).toEqual({ text: message });
+    expect(refusalWords("invalid_request", "No.", undefined)).toEqual({ text: "Something went wrong: No." });
   });
 
   it("the preview says what the dry run answered: next (was), reused, asked again, what runs, and what is not rewound", () => {

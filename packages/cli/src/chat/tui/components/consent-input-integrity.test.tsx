@@ -1,3 +1,4 @@
+import { withoutFrame } from "./card-frame.test-helper.js";
 import { describe, expect, it, vi } from "vitest";
 import { render } from "ink-testing-library";
 import { ApprovalOverlay } from "./ApprovalOverlay.js";
@@ -112,7 +113,7 @@ describe("ApprovalOverlay — the decision applies the option on screen (ref, no
     stdin.write(ENTER); // the same press, still held down
     await keyAlone();
     expect(onDecide).not.toHaveBeenCalled();
-    expect((lastFrame() ?? "").replace(/\s+/gu, " ")).toContain("press Enter once more, or 3, to save it");
+    expect(withoutFrame(lastFrame() ?? "").replace(/\s+/gu, " ")).toContain("press Enter once more, or 3, to save it");
   });
 });
 

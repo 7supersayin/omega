@@ -144,6 +144,19 @@ describe("OMEGA_DEEP_VOICE_PIPELINE_PROTOCOL", () => {
 // ---------------------------------------------------------------------------
 
 describe("speculative commit (negative latency)", () => {
+  it("hands on what the voice said, when it is another text, and what it cost", async () => {
+    const plain = makeFakeSpeech();
+    const usage = { inputTokens: 100, outputTokens: 60, costUsd: 0.001 };
+    const speech: OmegaSpeechProvider = { ...plain, synthesize: async (input) => ({ ...(await plain.synthesize(input)), spokenText: "other words", usage }) };
+    const turn = async (options: Partial<DeepVoicePipelineOptions>) => {
+      const pipeline = createDeepVoicePipeline(baseOptions(options));
+      await pipeline.speculate({ text: "how much", predictedEndAt: 1_100, startAt: 1_000 });
+      return pipeline.finalize({ text: "how much is it", actualEndAt: 1_200 });
+    };
+    expect(await turn({ speech })).toMatchObject({ status: "committed", spokenText: "other words", speechUsage: usage });
+    expect(await turn({})).not.toHaveProperty("spokenText");
+  });
+
   it("COMMITS the pre-rolled response when the final extends the speculated partial", async () => {
     const run = vi.fn<DeepVoiceRun>(async (t) => `Paris is the capital. (from "${t}")`);
     // Speculation starts at startAt=2000; human's turn actually ends LATER at 2500.

@@ -105,6 +105,13 @@ export function sentenceAsksForHelpers(asked: string, sentence: string): boolean
     .some((part) => !/[?？؟]/u.test(part) && requests().others.some((pattern) => pattern.test(part)));
 }
 
+/**
+ * The words for helpers in all the patterns above: a message without one asks for none. The patterns are dear, 27 ms for a
+ * short message and twice that for the first, and no key is read meanwhile. A new pattern with another word adds it here.
+ */
+const A_WORD_FOR_HELPERS =
+  /agen|helper|helfer|team|swarm|soci|ajan|агент|tác nhân|एजेंट|এজেন্ট|ایجنٹ|وكلاء|智能体|智能體|代理|エージェント|에이전트|เอเจนต์/iu;
+
 export function mayAskForHelpers(message: string): boolean {
-  return message.length <= LONGEST_MESSAGE;
+  return message.length <= LONGEST_MESSAGE && A_WORD_FOR_HELPERS.test(message);
 }

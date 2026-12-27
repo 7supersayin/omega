@@ -36,6 +36,20 @@ const FAMILIES: readonly string[] = [
   "phi",
 ];
 
+/** Made for one field of work; each has a twin for everything else. */
+const ONE_FIELD = /-(?:healthcare|legal)$/iu;
+/** `-2026-04-24` or `-20260424`: a release of a model that the list also has without the date. */
+const RELEASE_DATE = /-\d{4}-?\d{2}-?\d{2}$/u;
+
+/** The second name of a model that `has` knows by another one. It stands behind the others: a list of names is long enough. */
+export function isTwin(id: string, has: (id: string) => boolean): boolean {
+  return isDatedTwin(id, has) || (regExpTest(ONE_FIELD, id) && has(id.replace(ONE_FIELD, "")));
+}
+
+/** A release by its date, beside the same model without one. */
+export const isDatedTwin = (id: string, has: (id: string) => boolean): boolean =>
+  regExpTest(RELEASE_DATE, id) && has(id.replace(RELEASE_DATE, ""));
+
 const nameOf = (id: string): string => id.slice(id.lastIndexOf("/") + 1).toLowerCase();
 
 /** Whether a chat can use the model, as far as its name says. One that says nothing counts as one that can. */
@@ -60,20 +74,45 @@ export function familyOf(id: string): string {
   return /^[a-z]+/u.exec(name)?.[0] ?? "";
 }
 
+interface PlaceOfName {
+  readonly family: string;
+  readonly rank: number;
+  readonly generation: number;
+  readonly isSmall: boolean;
+}
+/** What a name says of its place. A sort of a thousand names compares each about ten times, and reads it once. */
+const places = new Map<string, PlaceOfName>();
+const PLACES_AT_MOST = 20_000;
+function placeOfName(id: string): PlaceOfName {
+  const known = places.get(id);
+  if (known !== undefined) return known;
+  const family = familyOf(id);
+  const at = FAMILIES.indexOf(family);
+  const place: PlaceOfName = {
+    family,
+    rank: at < 0 ? FAMILIES.length : at,
+    generation: generationOf(id),
+    isSmall: regExpTest(SMALL, id),
+  };
+  if (places.size >= PLACES_AT_MOST) places.clear();
+  places.set(id, place);
+  return place;
+}
+const byLetters = new Intl.Collator("en");
+const byLettersAndNumbers = new Intl.Collator("en", { numeric: true });
+
 /** For `sort`: by family, in it the newest first, then the large before the small, then by name. */
 export function compareNewest(one: string, other: string): number {
-  const rank = (id: string): number => {
-    const at = FAMILIES.indexOf(familyOf(id));
-    return at < 0 ? FAMILIES.length : at;
-  };
-  const isUnknown = rank(one) === FAMILIES.length && rank(other) === FAMILIES.length;
+  const first = placeOfName(one);
+  const second = placeOfName(other);
+  const isUnknown = first.rank === FAMILIES.length && second.rank === FAMILIES.length;
   return (
-    rank(one) - rank(other) ||
-    (isUnknown ? familyOf(one).localeCompare(familyOf(other), "en") : 0) ||
-    generationOf(other) - generationOf(one) ||
-    Number(regExpTest(SMALL, one)) - Number(regExpTest(SMALL, other)) ||
+    first.rank - second.rank ||
+    (isUnknown ? byLetters.compare(first.family, second.family) : 0) ||
+    second.generation - first.generation ||
+    Number(first.isSmall) - Number(second.isSmall) ||
     Number(one.includes("/")) - Number(other.includes("/")) || // the maker itself before who passes it on
-    one.localeCompare(other, "en", { numeric: true })
+    byLettersAndNumbers.compare(one, other)
   );
 }
 
@@ -147,6 +186,8 @@ export function orderOverAccounts(
 ): (one: ModelOfAccount, other: ModelOfAccount) => number {
   const nameOfModel = ({ vendor, id }: ModelOfAccount): string => `${vendor}:${id}`;
   const usedAt = new Map(used.map((name, at) => [name, at]));
+  const all = new Set(models.map(nameOfModel));
+  const isSecond = ({ vendor, id }: ModelOfAccount): boolean => isTwin(id, (one) => all.has(`${vendor}:${one}`));
   const newest = new Set<string>();
   for (const [vendor, standard] of standards) {
     const ids = models.filter((model) => model.vendor === vendor && model.isEnding !== true).map(({ id }) => id);
@@ -158,7 +199,8 @@ export function orderOverAccounts(
     if (isInUse(model)) return -1;
     const at = usedAt.get(nameOfModel(model));
     if (at !== undefined) return at;
-    return newest.has(nameOfModel(model)) ? used.length : used.length + (model.isEnding === true ? 2 : 1);
+    if (newest.has(nameOfModel(model))) return used.length;
+    return used.length + (model.isEnding === true ? 3 : isSecond(model) ? 2 : 1);
   };
   return (one, other) => placeOf(one) - placeOf(other) || compareNewest(one.id, other.id);
 }

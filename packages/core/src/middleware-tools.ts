@@ -172,7 +172,7 @@ function approvalCopy(original: ToolDefinition): ToolDefinition {
     ...(project !== undefined ? { projectResultForModel: (output: JsonValue): JsonValue => project.call(original, output) } : {}),
     execute: (input, context) => original.execute(input, context)
   };
-  if (isSuspendableTool(original)) suspendableTool(copy);
+  if (isSuspendableTool(original)) suspendableTool(copy); if (isHelperTool(original)) helperTool(copy);
   originals.set(copy, original);
   return copy;
 }
@@ -311,3 +311,5 @@ export function agentWithMiddlewareTools(
   }
   return { ...agent, tools: [...existing, ...appended] };
 }
+
+import { helperTool, isHelperTool } from "./paused-turn-calls.js";

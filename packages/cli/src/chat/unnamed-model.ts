@@ -28,6 +28,8 @@ import {
   declinedEnvKeys,
   readChatModelMemory,
   withoutRefusedEnvKeys,
+  givenUpEnvKeys,
+  markOfKey,
 } from "./chat-model-memory.js";
 import { writeChatConfigFileAtomically } from "./config.js";
 import { keyGoesToOtherServer } from "../connect/own-address.js";
@@ -173,6 +175,19 @@ export function rememberEnvKey(env: NodeJS.ProcessEnv, envVar: string): boolean 
     memory.envKeys.includes(envVar) ||
     writeChatModelMemory(env, { ...memory, envKeys: [...memory.envKeys, envVar] })
   );
+}
+
+/**
+ * The provider refused the key in this variable, and the person has entered another one: the variable gives way to the saved
+ * key in every chat with a person ({@link dropRefusedEnvKeys}) for as long as it holds that same key.
+ */
+export function giveUpEnvKey(env: NodeJS.ProcessEnv, envVar: string, refusedKey: string): boolean {
+  const memory = readChatModelMemory(env);
+  return writeChatModelMemory(env, {
+    ...memory,
+    envKeys: memory.envKeys.filter((name) => name !== envVar),
+    givenUp: { ...memory.givenUp, [envVar]: markOfKey(envVar, refusedKey) },
+  });
 }
 
 /**
@@ -558,8 +573,10 @@ export function startedByPerson(env: NodeJS.ProcessEnv): boolean {
 export async function dropRefusedEnvKeys(
   env: NodeJS.ProcessEnv,
   person = startedByPerson(env),
+  /** A chat, in which somebody can read what is used, and not `omega -p`. */
+  isChat = false,
 ): Promise<void> {
-  const refused = person ? declinedEnvKeys(env) : [];
+  const refused = [...(person ? declinedEnvKeys(env) : []), ...(isChat ? givenUpEnvKeys(env) : [])];
   if (refused.length === 0) return;
   const asked = CONNECT_VENDORS.filter((vendor) => {
     const key = VENDOR_PROFILES[vendor].keyless === true ? undefined : vendorEnvApiKey(vendor, env);

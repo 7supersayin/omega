@@ -219,6 +219,8 @@ export function bidiVisualText(
   text: string,
   options: { readonly direction?: BidiDirection; readonly mode?: TuiBidiMode } = {},
 ): string {
+  // Text that is not reordered stays as it is: cutting every line of an old chat into its characters first took a tenth of its opening.
+  if (!bidiEnabled(options.mode) || options.direction === "ltr") return text;
   return text
     .split("\n")
     .map((line) => bidiLayout(line, options).text)

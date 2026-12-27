@@ -118,15 +118,15 @@ export function taskTreeOrchestrationSummary(request: ToolApprovalRequest): stri
     case "drive_task_tree":
       return withNode("Go on with the next parts of the plan");
     case "advance_task_tree":
-      return withNode("Start helpers for the next parts of the plan");
+      return withNode("Start agents for the next parts of the plan");
     case "continue_task_tree":
-      return "Start more helpers for the parts of the plan that wait";
+      return "Start more agents for the parts of the plan that wait";
     case "run_task_tree_direct":
       return withNode("Do Omega's own part of the plan");
     case "run_task_tree_elastic":
-      return withNode("Let a team of helpers work on the plan");
+      return withNode("Let a team of agents work on the plan");
     case "run_task_tree_society":
-      return withNode("Let a team of helpers work on the plan");
+      return withNode("Let a team of agents work on the plan");
     case "delegate_to_society": {
       const goals = task === undefined ? partGoals(args) : [];
       return goals.length === 0
@@ -142,23 +142,24 @@ export function taskTreeOrchestrationSummary(request: ToolApprovalRequest): stri
 const GOES_ON: ReadonlySet<string> = new Set(["drive_task_tree", "advance_task_tree", "continue_task_tree"]);
 
 /** The card when nobody asked for helpers. `forTheChat`: a yes for the whole chat can be given here. */
-export function helpersCard(request: ToolApprovalRequest, forTheChat: boolean): CardYes {
-  // Who is to work on it, when the call says so: one task each, or one role each.
-  const named = ["children", "roles"].map((key) => ownField(request.arguments, key)).find(Array.isArray);
-  const count = named?.length ?? 0;
-  const helpers = count === 0 ? "helpers" : count === 1 ? "a helper" : `${count} helpers`;
+export function helpersCard(request: ToolApprovalRequest, forTheChat: boolean, /** An agent of a team may start a team of its own. */ mayGrow = false): CardYes {
+  // The number stands here only when no more than that can start: a team whose parts this call names, one agent for each. Any other plan is made later, or grows.
+  const named = builtInToolCallName(request) === "delegate_to_society" && !mayGrow ? ownField(request.arguments, "children") : undefined;
+  const count = Array.isArray(named) ? named.length : 0;
+  const agents = count === 0 ? "agents" : count === 1 ? "an agent" : `${count.toLocaleString("en-US")} agents`;
   const goesOn = GOES_ON.has(String(request.toolName)), part = stringArg(request.arguments, "nodeId");
   const besides = Object.entries(request.arguments).filter(([name]) => name !== "nodeId").map(([name, value]) => `${name}: ${JSON.stringify(value)}`).join("\n");
   return {
-    title: goesOn ? `go on with ${part === undefined ? "the next parts" : `the part "${clipAtWord(part, 40)}"`} of its plan` : `let ${helpers} work on this`,
+    title: goesOn ? `go on with ${part === undefined ? "the next parts" : `the part "${clipAtWord(part, 40)}"`} of its plan` : `let ${agents} work on this`,
     ...(goesOn ? { isSaid: true as const, ...(besides === "" ? {} : { fields: besides }) } : {}),
     about: "task",
-    because: "helpers cost more than Omega alone",
+    because: "agents cost more than Omega alone",
+    inBothChats: true as const,
     ...(forTheChat
       ? {
-        again: "don't ask again about helpers until you close Omega",
-        brief: "helpers",
-        note: "What a helper wants to change or run is still a question of its own.",
+        again: "don't ask again about agents until you close Omega",
+        brief: "agents on my messages",
+        note: "What an agent wants to change or run is still a question of its own.",
       }
       : {}),
   };

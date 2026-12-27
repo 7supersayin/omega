@@ -137,8 +137,8 @@ export function resolveSubcommandHelp(args: readonly string[], fullHelp: string)
   }
   const invoked = typed;
   const first = typed[0] ?? "";
-  const lookup = [Object.hasOwn(REFERENCE_NAME, first) ? REFERENCE_NAME[first]! : first, ...typed.slice(1)];
   const paths = usagePaths(fullHelp);
+  const lookup = [referenceFamily(first, typed[1], paths), ...typed.slice(1)];
   let depth = 0;
   for (let k = invoked.length; k >= 1; k -= 1) {
     if (paths.has(lookup.slice(0, k).join(" "))) {
@@ -213,3 +213,13 @@ import { RUNS_STATS_HELP_EXAMPLE, RUNS_STATS_HELP_LEAD } from "./runs-stats.js";
  * that positional first. Kept at the end so the line numbers above, which the docs cite, stay put.
  */
 export const COMMANDS_WITH_HELP_ANYWHERE: ReadonlySet<string> = new Set(["init"]);
+
+/**
+ * The word the reference documents a family under. `omega models <sub>` runs the same command as `omega model <sub>`, and
+ * the reference writes most of them under `model` alone, so `omega models add --help` shows the lines of `omega model add`.
+ * `list`, `catalog` and `refresh` keep the `omega models` line, which is their own.
+ */
+function referenceFamily(first: string, sub: string | undefined, paths: ReadonlySet<string>): string {
+  if (first === "models" && sub !== undefined && !["list", "catalog", "refresh"].includes(sub) && !paths.has(`models ${sub}`) && paths.has(`model ${sub}`)) return "model";
+  return Object.hasOwn(REFERENCE_NAME, first) ? REFERENCE_NAME[first]! : first;
+}

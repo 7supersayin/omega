@@ -22,7 +22,7 @@ const STATUS = {
   statusLabel: "ready",
 } as TuiStatus;
 const UP = "\x1b[A";
-const PASTE = "[pasted 30 lines — sent in full]";
+const PASTE = "[30 pasted lines]";
 const HINT = "Your unsent line from before is kept: ↑ brings it back.";
 
 /** The app, started with `typed` from the first screen, and `saved` as the unsent draft of its session. */
@@ -66,13 +66,13 @@ async function open(
     <ChatApp
       controller={controller}
       initialStatus={STATUS}
-      columns={110}
+      columns={100}
       composerDraftStore={drafts}
       {...props}
     />,
   );
   const frame = (): string => view.lastFrame() ?? "";
-  await vi.waitFor(() => expect(frame()).toMatch(/^❯ /mu));
+  await vi.waitFor(() => expect(frame()).toMatch(/^ *(?:┌ You, write here ─*┐|▀+) *$/mu));
   const box = (): string => messageBoxText(frame());
   const press = async (...keys: readonly string[]): Promise<void> => {
     for (const key of keys) {

@@ -175,5 +175,5 @@ export function tuiSlashQuestionOf(controller: unknown): TuiSlashQuestionChannel
 
 /** The hint shown under an open question, so the two keys that resolve it are never in doubt. */
 export function slashQuestionHint(): string {
-  return "⏎ submit your answer · esc cancel (nothing is written unless you confirm)";
+  return "Enter gives your answer · Esc stops: nothing is written unless you confirm";
 }

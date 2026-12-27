@@ -70,7 +70,7 @@ import {
 } from "./model-provider-media.js";
 import { bearerKey, keyForCall, keyRouteFetch, registerKeyHint, withKeyErrorMessage } from "./model-key-hint.js";
 import { cleanMcpApprovalReason } from "./mcp-approval-reason.js"; import { normalizeOpenAIBaseUrl } from "./openai-base-url.js";
-import { hostedChatRouteReadsImages, openAiApiRefusesTemperature } from "./model-registry/transport-flags.js"; import { withKnownImageInput } from "./model-registry/route-image-input.js";
+import { hostedChatRouteReadsImages, openAiApiRefusesTemperature } from "./model-registry/transport-flags.js"; import { withKnownImageInput } from "./model-registry/route-image-input.js"; import { withKnownLimits } from "./model-registry/route-limits.js";
 import { imageDimensionsFromBase64, namesDeployment } from "./image-token-bound.js"; import { imageCounter, withoutBodyImages, type AnsweringModels } from "./request-image-tokens.js";
 import {
   OpenAIResponsesMcpApprovalRequiredError, assertNoDeniedOpenAIResponsesMcpCall, declaresOpenAIResponsesMcpTool, deniedOpenAIResponsesMcpName,
@@ -947,11 +947,11 @@ export interface ChatCompletionsCompatibleOptions extends OmegaNativeStructuredO
   /**
    * The route's token limits. When absent, they come from the built-in catalog for `model`: a
    * `<vendor>/<model>` id (as OpenRouter names models) reads `<vendor>`'s own `<model>` entry, and
-   * `createProviderFromModel` passes the registry route's limits. A model the catalog does not know
-   * declares none.
+   * `createProviderFromModel` passes the registry route's limits, or the ones that ship with Omega. A model
+   * none of them knows declares none.
    *
    * When neither the request nor the policy sets an output allowance, a hard spend budget takes it
-   * from `outputTokens` (at most 8,192), else 1,024, and sends it as `max_tokens`. Set this only when
+   * from `outputTokens` (at most 8,192 and a quarter of the window), else 1,024, and sends it as `max_tokens`. Set this only when
    * a deployment's route is narrower than the catalog entry: budgets and the context-window guard
    * treat a declared limit as the truth about the route.
    */
@@ -1599,7 +1599,7 @@ export class ChatCompletionsCompatibleProvider implements ModelProvider {
       }
     }
     const usage = normalizeModelUsage(nativeUsage);
-    return Object.keys(billed).length > 0 ? { ...usage, ...billed } : usage;
+    return Object.keys(billed).length > 0 ? carryCappedCacheReport([usage], { ...usage, ...billed }) : usage;
   }
 
   private chatToolNames(request: ModelRequest, commit = false): ToolWireNameMaps {
@@ -7232,7 +7232,7 @@ export function createProviderFromModel(modelSpec: string, options: CreateProvid
   // Concrete built-ins declare their funding source; custom native routes remain unknown unless they opt in.
   const gateway = oneKeyGatewayProviderFromModel(modelSpec, options);
   if (gateway !== undefined) refuseResponsesOnlyOptions(modelSpec, options);
-  const physical = withKnownImageInput(modelSpec, gateway ?? buildProviderFromModel(modelSpec, options));
+  const physical = withKnownLimits(modelSpec, withKnownImageInput(modelSpec, gateway ?? buildProviderFromModel(modelSpec, options)));
   const provider = gateway ?? withVendorToolChoiceNoneRecovery(
     modelSpec.slice(0, Math.max(0, modelSpec.indexOf(":"))), physical
   );
@@ -7292,7 +7292,7 @@ function buildProviderFromModel(modelSpec: string, options: CreateProviderFromMo
     const apiKey = options.apiKey ?? (env.ANTHROPIC_API_KEY?.trim() || env.ANTHROPIC_AUTH_TOKEN?.trim() || "");
     const rawAnthropicBase = env.ANTHROPIC_BASE_URL?.trim();
     const customAnthropicBaseUrl = rawAnthropicBase
-      ? rawAnthropicBase.replace(/\/+$/u, "").replace(/\/v1(?:\/messages)?$/iu, "")
+      ? withoutTrailingSlashes(rawAnthropicBase).replace(/\/v1(?:\/messages)?$/iu, "")
       : undefined;
     return registerKeyHint(builtFromModelString(new AnthropicMessagesProvider({
       id: modelSpec,
@@ -9004,7 +9004,7 @@ export function normalizeModelUsage(value: unknown): ModelUsage | undefined {
   if (cacheReadInputTokens !== undefined && cacheReadInputTokens > 0) usage.cacheReadInputTokens = cacheReadInputTokens;
   if (cacheWriteInputTokens !== undefined && cacheWriteInputTokens > 0) usage.cacheWriteInputTokens = cacheWriteInputTokens;
   if (cacheWrite1hInputTokens !== undefined && cacheWrite1hInputTokens > 0) usage.cacheWrite1hInputTokens = cacheWrite1hInputTokens;
-  return Object.keys(usage).length > 0 ? usage : undefined;
+  return Object.keys(usage).length === 0 ? undefined : separate ? usage : noteCappedCacheReport(usage, (reportedRead ?? 0) + (reportedWrite ?? 0));
 }
 
 function chatCompletionsLogprobOptions(request: ModelRequest): JsonObject {
@@ -10535,7 +10535,7 @@ function withAnthropicStableBreakpoint(messages: readonly JsonValue[], cachingOn
 // Known issue #80: the conformance receipt is redacted after it is created, so its sha256 digest is recorded again
 // over what is kept. Imported last (imports are hoisted) so the line numbers above, which the docs cite, are unchanged.
 import { withOmegaEvidenceIntegrity } from "./evidence-integrity.js";
-import { pathSegment } from "./path-segment.js";
+import { pathSegment, withoutTrailingSlashes } from "./path-segment.js";
 /** A function tool's wire definition; with `strict`, the schema is shaped and the tool carries `strict: true` when the API can enforce it. */
 function anthropicFunctionTool(tool: ModelRequest["tools"][number], name: string, strict: boolean): JsonObject {
   const shaped = strict && tool.inputSchema !== undefined ? anthropicToolInputSchema(tool.inputSchema) : undefined;
@@ -10754,6 +10754,7 @@ function imageCountedAs(
   return deployed ? [undefined] : [...new Set(named)];
 }
 import { inOrderOfServer, isReport } from "./chat-message-order.js";
+import { carryCappedCacheReport, noteCappedCacheReport } from "./spend-usage.js";
 
 /**
  * The message of an answer that was not streamed. Some servers split one turn over several choices: GitHub Copilot puts the words of a

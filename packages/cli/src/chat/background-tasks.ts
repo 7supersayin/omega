@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { ownField } from "../own-fields.js";
-import { taskSnapshot, truncateOneLine } from "./status-formatters.js";
+import { taskSnapshot, truncateOneLine } from "./status-formatters.js"; import { printableName } from "../consent-text.js"; import type { MergeNotComplete } from "./background-merge-check.js";
 import { backgroundObjectField } from "./background-own-fields.js";
 import { backgroundExecutionAttempts, backgroundToolDenialLabel, type BackgroundExecutionReceipt, type BackgroundExecutionToolResult } from "./background-execution-receipt.js";
 import type { ChatBackgroundTaskOrigin } from "./background-task-origin.js";
@@ -26,6 +26,7 @@ import {
   type ChatSessionBackgroundTaskRecord
 } from "./session-controls.js"; import { CHAT_DIFF_LEFT_OUT } from "./diff-exclusions.js";
 import type { BackgroundBestOfMetadata } from "./background-best-of-n.js";
+import { type CommandOfTasks, commandRows } from "./tui/work-beside.js";
 
 export const BACKGROUND_LANE_PROTOCOL = "omega-chat-background-lane/v0";
 
@@ -83,7 +84,7 @@ export interface ChatBackgroundMergeReceipt {
   readonly mergedAt: string;
   readonly turn: number;
   readonly status: "applied" | "no_changes";
-  readonly edits: readonly ChatBackgroundMergeEdit[];
+  readonly edits: readonly ChatBackgroundMergeEdit[]; /** Files of the task that the project did not hold as the task left them, from the top of the repository. */ readonly pending?: readonly string[]; /** What the chat says of them. */ readonly notComplete?: MergeNotComplete;
 }
 
 export interface ChatBackgroundMergeEdit {
@@ -482,6 +483,8 @@ export function formatBackgroundTasks(
   tasks: readonly ChatBackgroundTask[],
   json: boolean,
   options: {
+    /** Commands that run beside the chat, or ended there. */
+    readonly commands?: readonly CommandOfTasks[];
     readonly workflow?: ChatWorkflowCockpitSummary;
     readonly externalTasks?: readonly ChatTaskSourceItem[];
     readonly taskSourceErrors?: readonly ChatTaskSourceError[];
@@ -510,6 +513,7 @@ export function formatBackgroundTasks(
         return { ...taskSnapshot(task), ...(wait !== undefined ? { providerWait: { reason: wait.reason, until: new Date(wait.until).toISOString() } } : {}), attention: backgroundTaskAttention(task).state, ...(scriptLane !== undefined ? { scriptLane } : {}) };
       }),
       counts,
+      ...(options.commands === undefined ? {} : { commands: options.commands.map(({ words: _onScreen, ...command }) => command) }),
       ...sourcePayload,
       ...(options.workflow !== undefined ? { workflow: options.workflow } : {}),
       team: buildTeamProtocol(orderedTasks)
@@ -524,6 +528,10 @@ export function formatBackgroundTasks(
   const workflowLine = options.workflow !== undefined
     ? `  workflow: ${formatWorkflowCockpitSummary(options.workflow)}\n`
     : "";
+  const beside = commandRows(options.commands ?? []).map((row) => `${row}\n`).join("");
+  if (beside !== "" && orderedTasks.length === 0 && externalTasks.length === 0 && taskSourceErrors.length === 0) {
+    return `\n${workflowLine}${beside}`;
+  }
   if (orderedTasks.length === 0 && externalTasks.length === 0 && taskSourceErrors.length === 0) {
     return `\n${workflowLine}  No background tasks in this session. Start one with /background <task>.\n`;
   }
@@ -552,7 +560,7 @@ export function formatBackgroundTasks(
           : `\n      cancel  : /cancel-task ${task.id}`;
     const baseBehind = task.baseBehind === undefined
       ? ""
-      : `\n      base    : behind ${task.baseBehind.branch} @ ${task.baseBehind.commit.slice(0, 12)}${task.baseBehind.overlaps ? " · overlapping paths — rebase or stop" : " · rebase or stop"}`;
+      : `\n      base    : behind ${printableName(task.baseBehind.branch)} @ ${task.baseBehind.commit.slice(0, 12)}${task.baseBehind.overlaps ? " · overlapping paths — rebase or stop" : " · rebase or stop"}`;
     const scriptLane = backgroundObjectField(task, "scriptLane");
     const source = scriptLane === undefined ? "" : `\n      source  : ${formatScriptLaneOrigin(scriptLane)}`;
     const execution = backgroundObjectField(task, "executionReceipt")
@@ -581,7 +589,7 @@ export function formatBackgroundTasks(
   const backgroundSection = rows.length > 0
     ? `\n  background tasks: ${counts.running} running · ${counts.done} done · ${counts.failed} failed · ${counts.stale} stale · ${counts.cancelled} cancelled\n${workflowLine}${rows}`
     : workflowLine;
-  return `${backgroundSection}${externalSection}\n`;
+  return `${beside === "" ? "" : `\n${beside.trimEnd()}`}${backgroundSection}${externalSection}\n`;
 }
 
 function formatScriptLaneOrigin(ref: ChatBackgroundScriptLaneRef): string {
@@ -816,7 +824,7 @@ export function nextBackgroundTaskOrdinal(tasks: readonly ChatBackgroundTask[]):
 export function appendBackgroundMergeReceipt(
   artifact: ChatBackgroundArtifact,
   turn: number,
-  deltas: readonly ChatBackgroundMergeEditDelta[]
+  deltas: readonly ChatBackgroundMergeEditDelta[], notComplete?: MergeNotComplete
 ): ChatBackgroundArtifact {
   const edits = deltas.map((delta) => {
     const diff = lineDiffCounts(delta.before ?? "", delta.after);
@@ -834,7 +842,7 @@ export function appendBackgroundMergeReceipt(
     mergedAt: new Date().toISOString(),
     turn,
     status: edits.length > 0 ? "applied" : "no_changes",
-    edits
+    edits, ...(notComplete === undefined ? {} : { notComplete, ...(notComplete.files.length > 0 ? { pending: notComplete.files.map((file) => file.path) } : {}) })
   };
   return {
     ...artifact,
@@ -961,8 +969,8 @@ export function formatBackgroundArtifact(task: ChatBackgroundTask | undefined, j
           ...artifact.mergeReceipts.map((receipt) => {
             const edits = receipt.edits.length === 0
               ? "no file edits"
-              : receipt.edits.map((edit) => `${edit.path} (-${edit.removedLines} +${edit.addedLines})`).join(", ");
-            return `      ${receipt.id} · turn ${receipt.turn} · ${receipt.status} · ${edits}`;
+              : receipt.edits.map((edit) => `${printableName(edit.path)} (-${edit.removedLines} +${edit.addedLines})`).join(", ");
+            return `      ${receipt.id} · turn ${receipt.turn} · ${receipt.pending === undefined ? receipt.status : `${receipt.status === "no_changes" ? "no_changes, " : ""}not complete (${receipt.pending.slice(0, 5).map(printableName).join(", ")}${receipt.pending.length > 5 ? ` and ${receipt.pending.length - 5} more` : ""})`} · ${edits}`;
           })
         ]
       : []),

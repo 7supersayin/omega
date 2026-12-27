@@ -157,3 +157,8 @@ function stableJson(value: JsonValue): string {
 // The read of the run's ids (declared-field.ts, the same file as PPOLL-RUNTIME's): what the input holds itself or through its own
 // class or base object, never Object.prototype's. At the end so that no line above it moves (the docs cite this file by line number).
 import { declaredField } from "./declared-field.js";
+
+/** `tenancy` without its session id: how a run that named no session journaled its calls. */
+export function runtimeToolJournalTenancyWithoutSession(tenancy: RuntimeToolJournalTenancy): RuntimeToolJournalTenancy {
+  return Object.assign(Object.create(null), Object.fromEntries(Object.entries(tenancy).filter(([field]) => field !== "sessionId")));
+}

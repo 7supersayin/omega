@@ -23,6 +23,8 @@ export interface SearchedChat {
   readonly lastSeen: () => { readonly id: string; readonly row: number } | undefined;
   /** Puts this row of a message into the window. True when it was there, false when something had to move for it. */
   readonly show: (id: string, row: number) => boolean;
+  /** Whether what has come since stands over this row now, although nobody has scrolled. */
+  readonly isCovered?: (id: string, row: number) => boolean;
   /** What it returns goes back to where the window stands now. */
   readonly remember: () => () => void;
   /** Nothing that arrives moves the chat meanwhile. `stays`: it is let go where it stands, not at its end. */
@@ -165,6 +167,8 @@ export class ChatFind {
 
   /** After every layout: the message that was asked for may be drawn now, or the place that was found stand elsewhere than expected. */
   placed(): void {
+    const { place } = this;
+    if (this.toSettle === 0 && place !== undefined && this.chat.isCovered?.(place.from.id, place.from.row) === true) this.toSettle = LAYOUTS_TO_WAIT;
     if (this.search === undefined && this.toSettle === 0) return;
     queueMicrotask(() => {
       if (this.search !== undefined) this.goOn();
@@ -178,13 +182,21 @@ export class ChatFind {
     this.toSettle = this.chat.show(place.id, place.row) ? 0 : again;
   }
 
-  /** The text stands in other rows now: the words are looked for again, from the end of the same message. */
+  /** The text stands in other rows now, or is gone: the words are looked for again, from the end of the same message. */
   rowsChanged(): void {
     const { place, origin } = this;
     if (place === undefined || origin === undefined) return;
     this.at(undefined);
     const point = { id: place.to.id, row: Number.MAX_SAFE_INTEGER, col: Number.MAX_SAFE_INTEGER };
-    this.look(point, -1, origin.back, () => this.say({ words: this.state.words, result: "none" }));
+    this.isFolded = false;
+    const none = (): void =>
+      this.say({ words: this.state.words, result: this.isFolded ? "folded" : "none" });
+    this.look(point, -1, origin.back, () => this.look(point, 1, origin.back, none));
+  }
+
+  /** The words stand in other rows of the same message now. */
+  moved(from: TextPoint, to: TextPoint): void {
+    if (this.place !== undefined) this.place = { ...this.place, from, to };
   }
 
   /** The running answer became this message. */

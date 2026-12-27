@@ -213,6 +213,38 @@ describe("the next step after an unknown command", () => {
       expect(error).not.toContain(key);
     }
   });
+
+  it("takes a file for an agent file when its own name holds agent and it ends in .json, in any case", () => {
+    const hint = (word: string): string | undefined => typedWordHint(word, [], () => undefined, {});
+    const runs = (spec: string): string => `To run an agent file, type: omega run --spec ${spec}`;
+    expect(hint("my-agent.json")).toBe(runs("my-agent.json"));
+    expect(hint("agent.json")).toBe(runs("agent.json"));
+    expect(hint("Agents/MyAgent.JSON")).toBe(runs("Agents/MyAgent.JSON"));
+    expect(hint("notes/AGENTS.Json")).toBe(runs("notes/AGENTS.Json"));
+    expect(hint("agent/my-agent.json")).toBe(runs("agent/my-agent.json"));
+    // The long s (U+017F) is an s to a case-blind match.
+    expect(hint("agent.j\u017fon")).toBe(runs('"agent.j\u017fon"'));
+    for (const word of [
+      "x.json",
+      "agent/notes.json",
+      "agent\\notes.json",
+      "agent.json.bak",
+      "agentjson",
+      "gent.json",
+      "agent.jso",
+    ])
+      expect(hint(word), word).toBeUndefined();
+  });
+
+  it("reads a long word in time linear in its length", () => {
+    const hint = (word: string): string | undefined => typedWordHint(word, [], () => undefined, {});
+    const started = performance.now();
+    expect(hint(`${"agent".repeat(50_000)}.jso`)).toBeUndefined();
+    expect(hint(`${"agent".repeat(50_000)}.json`)).toMatch(
+      /^To run an agent file, type: omega run --spec agent/u,
+    );
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
 });
 
 describe("where the word chat may be left out", () => {
@@ -233,9 +265,35 @@ describe("where the word chat may be left out", () => {
     expect(asChat(["fix the failing test"], ci)).toBeUndefined();
   });
 
+  it("a question behind the word chat opens it too, with the model and the folder that were named", () => {
+    const opens = (...typed: string[]) => asChat(["chat", ...typed], terminal);
+    expect(opens("fix the failing test")).toEqual(["chat", "--tui", "fix the failing test"]);
+    expect(opens("hello")).toEqual(["chat", "--tui", "hello"]);
+    expect(opens("what", "is", "this?")).toEqual(["chat", "--tui", "what is this?"]);
+    expect(opens("--model", "openai:gpt-6-luna", "--workspace=../shop", "hello there")).toEqual([
+      "chat", "--tui", "--model", "openai:gpt-6-luna", "--workspace=../shop", "hello there",
+    ]);
+    // Read once more, it is the same.
+    expect(asChat(opens("hello there")!, terminal)).toBeUndefined();
+  });
+
+  it("it stays one answer in a pipe, in CI, for make and npm run, and with every flag that a script has", () => {
+    const question = ["chat", "fix the failing test"];
+    for (const at of [pipe, ci]) expect(asChat(question, at)).toBeUndefined();
+    for (const env of [{ MAKELEVEL: "1" }, { npm_lifecycle_event: "review" }, { TERM: "dumb" }])
+      expect(asChat(question, { atTerminal: true, env }), JSON.stringify(env)).toBeUndefined();
+    for (const flags of [["-p"], ["--json"], ["--json", "--events"], ["--no-tui"], ["--classic"], ["--max-turns", "3"], ["--timeout", "60"], ["--max-budget-usd=1"], ["--output-schema", "a.json"], ["--image", "a.png"], ["--continue"], ["--session", "a"], ["--trust-directory", "trusted"], ["--"], ["--model"]])
+      expect(asChat(["chat", ...flags, "fix the failing test"], terminal), flags.join(" ")).toBeUndefined();
+  });
+
+  it("a command of the chat, a key and nothing to answer stay as they were", () => {
+    for (const typed of [["send", "--session", "a", "hello"], ["send", "hello there"], ["ask", "hello there"], ["help"], ["!ls -a"], ["/status"], ["  "], ["???"], ["use sk-made0up0key0that0is0long"], []])
+      expect(asChat(["chat", ...typed], terminal), typed.join(" ")).toBeUndefined();
+  });
+
   it("a word that is no command stays an error, and so do a folder, an agent file and a key", () => {
     const folder = path.join(mkdtempSync(path.join(scratch, "a ")), "");
-    for (const typed of [["chatt"], ["setup"], ["fix", "the", "test"], ["chat", "hello there"], [folder], ["my agent.json"], ["sk-made up"], ["--unknown flag"], ["  "], ["!touch made here"], ["/clear all"], [" !ls -la"]])
+    for (const typed of [["chatt"], ["setup"], ["fix", "the", "test"], [folder], ["my agent.json"], ["sk-made up"], ["--unknown flag"], ["  "], ["!touch made here"], ["/clear all"], [" !ls -la"]])
       expect(asChat(typed, terminal), typed.join(" ")).toBeUndefined();
   });
 

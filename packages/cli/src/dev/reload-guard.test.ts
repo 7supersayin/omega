@@ -217,3 +217,127 @@ describe("withoutReloadLoops", () => {
     expect(said).toEqual([]);
   });
 });
+
+describe("withoutReloadLoops while a reload is on its way", () => {
+  const LOADS_MS = 1_000;
+  let root: string;
+  let said: string[];
+  let told: string[][];
+  let workers: number;
+  let onChange: (files: readonly string[]) => Promise<void>;
+  /** Written into this file as each reload begins and ends, as `omega dev | tee studio.txt` does. */
+  let copy: string | undefined;
+  let gathered: ReturnType<typeof setTimeout> | undefined;
+
+  /** Writes the file now; the watcher tells it when 200 ms were quiet. */
+  const save = (file: string) => {
+    writeFileSync(path.join(root, file), `${Date.now()}\n`);
+    utimesSync(path.join(root, file), Date.now() / 1000, Date.now() / 1000);
+    if (gathered !== undefined) clearTimeout(gathered);
+    gathered = setTimeout(() => void onChange([file]), 200);
+  };
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+  /** Stands for the worker host: first the runs that go on, then a second in which the new worker loads the code. */
+  const open = (runsMs: number) => {
+    let state = "ready";
+    let reloading: Promise<void> | undefined;
+    let again: string[] | undefined;
+    const once = async () => {
+      state = "reloading";
+      if (copy !== undefined) save(copy);
+      await sleep(runsMs);
+      again = undefined;
+      state = "starting";
+      workers += 1;
+      await sleep(LOADS_MS);
+      state = "ready";
+      if (copy !== undefined) save(copy);
+    };
+    const reload = (files: readonly string[]): Promise<void> => {
+      told.push([...files]);
+      if (reloading !== undefined) {
+        again = [...(again ?? []), ...files];
+        return reloading;
+      }
+      reloading = once().finally(() => {
+        reloading = undefined;
+        const next = again;
+        again = undefined;
+        if (next !== undefined) void reload(next);
+      });
+      return reloading;
+    };
+    onChange = withoutReloadLoops(root, reload, (line) => said.push(line), {
+      changing: () => reloading !== undefined,
+      takesSaves: () => state === "reloading" || again !== undefined,
+      settled: async () => {
+        while (reloading !== undefined) await reloading;
+      },
+    });
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: 1_700_000_000_000 });
+    root = mkdtempSync(path.join(tmpdir(), "omega-reload-guard-"));
+    said = [];
+    told = [];
+    workers = 0;
+    copy = undefined;
+    gathered = undefined;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("starts one worker for all that is saved while runs finish, a text too", async () => {
+    open(10_000);
+    for (const file of ["agent.ts", "prompt.md", "agent.ts", "prompt.md"]) {
+      save(file);
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(told).toEqual([["agent.ts"], ["prompt.md"], ["agent.ts"], ["prompt.md"]]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(workers).toBe(1);
+  });
+
+  it("passes on a module at once while the new code loads, and reads a text saved round it with it", async () => {
+    open(0);
+    save("agent.ts");
+    await vi.advanceTimersByTimeAsync(300);
+    save("prompt.md");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(told).toEqual([["agent.ts"]]);
+    save("agent.ts");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(told).toEqual([["agent.ts"], ["agent.ts", "prompt.md"]]);
+    save("notes.md");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(workers).toBe(2);
+  });
+
+  it("reloads for a text saved while the new code loads, when that has ended", async () => {
+    open(0);
+    save("agent.ts");
+    await vi.advanceTimersByTimeAsync(300);
+    save("prompt.md");
+    await vi.advanceTimersByTimeAsync(700);
+    expect(told).toEqual([["agent.ts"]]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(told).toEqual([["agent.ts"], ["prompt.md"]]);
+    expect(workers).toBe(2);
+  });
+
+  it.each([0, 3_000])(
+    "ends the loop of a file that Studio's output is copied into, with runs that take %i ms",
+    async (runsMs) => {
+      copy = "studio.txt";
+      open(runsMs);
+      save("studio.txt");
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(workers).toBe(RELOADS_IN_A_ROW);
+      expect(said).toEqual([notReloadingLine("studio.txt", false)]);
+    },
+  );
+});

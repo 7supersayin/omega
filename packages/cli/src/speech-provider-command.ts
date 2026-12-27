@@ -74,9 +74,16 @@ export async function speechProviderCommand(
     const warnings = report.gates.filter((gate) => gate.status === "warning");
     if (failed.length > 0) {
       stdout.write(`Failed gates: ${failed.map((gate) => gate.id).join(", ")}\n`);
+      // A managed rule is no fault of the server: say it, with what permits it.
+      const rule = failed.map(({ summary }) => /(?:Blocked by managed settings: |Speech at \S+ is blocked because managed settings ).*/su.exec(summary)?.[0]).find((found) => found !== undefined);
+      if (rule !== undefined) stdout.write(`${rule}\n`);
     }
     if (warnings.length > 0) {
       stdout.write(`Warning gates: ${warnings.map((gate) => gate.id).join(", ")}\n`);
+    }
+    const { synthesisSpokenText: said } = report.liveSmoke;
+    if (said !== undefined) {
+      stdout.write(`The voice did not read the smoke text word for word. It said: ${said === "" ? "(it did not tell)" : JSON.stringify(said)}\n`);
     }
   }
 

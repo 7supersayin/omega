@@ -1132,6 +1132,7 @@ interface ContextAssembleResult {
 interface ContextDecision {
     // (undocumented)
     readonly action: ContextAction;
+    readonly noProgress?: true;
     // (undocumented)
     readonly reason: string;
 }
@@ -3806,6 +3807,9 @@ interface OmegaSpeechSynthesizeResult {
     readonly contentType: string;
     // (undocumented)
     readonly format: string;
+    readonly model?: string;
+    readonly spokenText?: string;
+    readonly usage?: ModelUsage;
 }
 
 // @public (undocumented)
@@ -4311,6 +4315,16 @@ interface RunInput {
     readonly recallText?: string;
 }
 
+// @public
+interface RunNoProgress {
+    readonly message: string;
+    readonly repeatedCall?: {
+        readonly toolName: string;
+        readonly times: number;
+        readonly answersChanged?: true;
+    };
+}
+
 // @public (undocumented)
 interface RunOutput {
     readonly actionFollowThrough?: {
@@ -4344,6 +4358,7 @@ interface RunOutput {
         readonly effective: string;
         readonly source: "run" | "agent" | "subagent";
     };
+    readonly noProgress?: RunNoProgress;
     readonly outputTruncation?: OutputTruncation;
     readonly reasoning?: readonly ModelReasoningBlock[];
     readonly reliabilitySignals?: OmegaReliabilitySignal[];

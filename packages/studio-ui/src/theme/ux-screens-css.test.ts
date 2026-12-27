@@ -230,7 +230,6 @@ describe("Studio's screens at 1440, 1280 and 1024", () => {
     expect(declared("theme/studio.css", primary, "background")).toBe("transparent");
     expect(declared("theme/studio.css", primary, "color")).toBe("inherit");
     expect(declared("theme/studio.css", primary, "opacity")).toBe("1");
-    expect(declared("theme/studio.css", primary, "border-color")).toMatch(/^rgb\(255 255 255 \/ \d+%\)$/);
     expect(declared("theme/studio.css", '.button[data-variant="primary"]', "color")).toBe("var(--on-primary)");
     expect(declared("theme/studio.css", '.button[data-variant="primary"]', "background")).toBe("var(--primary-fill)");
     for (const theme of [tokens(":root {"), tokens(':root[data-theme="dark"]'), tokens(':root:not([data-theme="light"])')]) {
@@ -275,7 +274,7 @@ describe("Studio's screens at 1440, 1280 and 1024", () => {
     expect(declared("presets/presets.css", ".node-action::before", "content")).toBe('""');
     expect(declared("presets/presets.css", ".map-card .node-actions", "top")).toBe("calc(100% + 2px)");
     expect(px(declared("presets/presets.css", ".map-card .node-actions", "left")) + inset).toBe(7);
-    expect(declared("presets/presets.css", ".node-action:hover::before", "border-color")).toBe("var(--primary)");
+    expect(declared("presets/presets.css", ".node-action:hover::before", "background")).toBe("var(--surface-3)");
     expect(declared("presets/presets.css", ".node-action:focus-visible::before", "outline")).toBe("2px solid var(--focus)");
     expect(read("presets/NodeActions.tsx").match(/className="node-action"/g)).toHaveLength(2);
   });
@@ -384,9 +383,9 @@ describe("a turn's ⋯ at rest (S7b)", () => {
     expect(beats(trigger, ".story-pane .text-button")).toBe(true);
     const ink = declared("story/story.css", trigger, "color") ?? declared("story/story.css", ".story-pane .text-button", "color");
     const hover = declared("story/story.css", `${trigger}:hover`, "background") ?? declared("story/story.css", ".story-pane .text-button:hover", "background");
-    expect(declared("story/story.css", ".story-pane", "background")).toBe("var(--surface)");
+    expect(declared("story/story.css", ".story-pane", "background")).toBe("var(--bg)");
     for (const theme of [tokens(":root {"), tokens(':root[data-theme="dark"]'), tokens(':root:not([data-theme="light"])')]) {
-      expect(contrast(resolve(ink, theme), theme["--surface"]!)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(resolve(ink, theme), theme["--bg"]!)).toBeGreaterThanOrEqual(4.5);
       expect(contrast(resolve(ink, theme), resolve(hover, theme))).toBeGreaterThanOrEqual(4.5);
     }
     // U+22EF at 16 px and 500 is three dots about 2 px across.

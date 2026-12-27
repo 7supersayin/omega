@@ -113,7 +113,7 @@ describe("ChatApp approval interaction", () => {
     await settleKey();
     const queued = lastFrame() ?? "";
     expect(queued).toContain("rm -rf tmp");
-    const oneWaits = /1\s+more\s+question\s+waits/u; // wherever the row wraps
+    const oneWaits = /1[\s│]+more[\s│]+question[\s│]+waits/u; // wherever the row wraps
     expect(queued).toMatch(oneWaits);
     expect(queued).not.toContain("pnpm publish");
     // There is no clock on a question, neither in words nor as the raw stamp.
@@ -203,7 +203,7 @@ describe("ChatApp approval interaction", () => {
 
     stdin.write(ESC); // stop waiting
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("you stopped waiting"));
-    expect(lastFrame() ?? "").toMatch(/Choose[\s║]+again/u); // wherever the row wraps
+    expect(lastFrame() ?? "").toMatch(/Choose[\s║│]+again/u); // wherever the row wraps
     expect(lastFrame() ?? "").toContain("rm -rf tmp");
     await settleKey();
 
@@ -346,7 +346,7 @@ describe("ChatApp approval one-key answers (F24/F20)", () => {
     harness.emit(REMOTE_REQUEST);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("rm -rf tmp"));
     // The choices stand there from the first frame, in words and without their keys; the digit works all the same.
-    expect(lastFrame() ?? "").toMatch(/^ +Yes *$/mu);
+    expect(lastFrame() ?? "").toMatch(/^ *(?:You +)?Yes *$/mu);
     expect(lastFrame() ?? "").toMatch(NO_MARKED);
     await promptTakesEnter();
     expect(lastFrame() ?? "").not.toMatch(/1 once|esc deny/u);
@@ -394,7 +394,7 @@ describe("ChatApp approval one-key answers (F24/F20)", () => {
     await typing(" step 1");
     await typing("\r1");
     expect(harness.resolveApproval).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ then run step 11  · kept for your message"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ then run step 11  · back in the box after this"));
     // After a pause the card has the keys, but a digit alone can still belong to the message.
     await new Promise((resolve) => setTimeout(resolve, 900));
     stdin.write("1");
@@ -406,6 +406,39 @@ describe("ChatApp approval one-key answers (F24/F20)", () => {
     stdin.write("1");
     await vi.waitFor(() => expect(harness.resolveApproval.mock.calls).toEqual([["ap-1", "once"]]));
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("then run step 11"));
+  }, 15_000);
+
+  it("who types when the card comes reads how it is answered, by an Enter and by an arrow, and the words come back", async () => {
+    const harness = approvalHarness(() => Promise.resolve());
+    const { lastFrame, stdin } = render(
+      <ChatApp controller={harness.controller} initialStatus={STATUS} columns={110} rows={30} />
+    );
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
+    const typing = async (text: string): Promise<void> => {
+      for (const ch of text) {
+        stdin.write(ch);
+        await new Promise((resolve) => setTimeout(resolve, 90));
+      }
+    };
+    const HOW = "You were typing, so nothing was chosen. Up or Down, then Enter.";
+    await typing("and then");
+    harness.emit(REMOTE_REQUEST);
+    await typing(" the docs");
+    await typing("\r");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(HOW));
+    expect(lastFrame() ?? "").toContain("❯ and then the docs  · back in the box after this");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    stdin.write(`${ESC}[A`);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(lastFrame() ?? "").toContain(HOW);
+    expect(lastFrame() ?? "").not.toMatch(/your message is kept/u);
+    expect(harness.resolveApproval).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 1_300));
+    stdin.write(`${ESC}[A`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    stdin.write("\r");
+    await vi.waitFor(() => expect(harness.resolveApproval.mock.calls).toEqual([["ap-1", "once"]]));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/❯ and then the docs/u));
   }, 15_000);
 
   it("a held 1 answers one card: it is no text for the message and no answer to the next card", async () => {
@@ -431,7 +464,7 @@ describe("ChatApp approval one-key answers (F24/F20)", () => {
     await alone();
     expect(harness.resolveApproval).toHaveBeenCalledTimes(1);
     expect(lastFrame() ?? "").toContain("1 is held down");
-    expect(lastFrame() ?? "").not.toContain("kept for your message");
+    expect(lastFrame() ?? "").not.toContain("back in the box after this");
     stdin.write(ESC);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("What should we do?"));
   }, 15_000);

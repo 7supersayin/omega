@@ -383,7 +383,7 @@ function pressLetter(screen: TeamScreen, ch: string): TeamPress {
   const { item } = chosenItem(screen);
   if (item?.kind === "omega" && ch === "x")
     return openHelpers(board) === 0
-      ? say("No helper works now.")
+      ? say("No agent works now.")
       : { view: { ...view, question: { at: screen.now } } };
   if (ch === "H" || (item?.kind === "omega" && ch === "p"))
     return !controls
@@ -398,7 +398,7 @@ function pressLetter(screen: TeamScreen, ch: string): TeamPress {
           effect: { kind: board.held ? "release" : "hold" },
         };
   const helper = item?.helper;
-  if (helper === undefined) return say("Choose one helper first.");
+  if (helper === undefined) return say("Choose one agent first.");
   // A paused helper is often done with its task: p still lets it begin the next one.
   if (helper.end !== undefined && !(ch === "p" && helper.paused === true))
     return say(
@@ -414,7 +414,7 @@ function pressLetter(screen: TeamScreen, ch: string): TeamPress {
     return say(
       ch === "x"
         ? `${helper.name} cannot be stopped alone yet, only together with the others.`
-        : `This helper cannot be ${ch === "m" ? "written to" : "paused"} yet.`,
+        : `This agent cannot be ${ch === "m" ? "written to" : "paused"} yet.`,
     );
   if (ch === "m") return { view: { ...view, input: { mode: "write", text: "", to: helper.id } } };
   if (ch === "p")
@@ -443,8 +443,8 @@ function askToStop({ view, board, now }: TeamScreen, helper: TeamHelper): TeamVi
   );
   const also =
     others.length === 1
-      ? `${others[0]?.name ?? ""}, the same helper`
-      : `${others.length} more tasks of the same helper`;
+      ? `${others[0]?.name ?? ""}, the same agent`
+      : `${others.length} more tasks of the same agent`;
   return {
     ...view,
     question: { helper: helper.id, at: now, ...(others.length > 0 ? { also } : {}) },
@@ -549,7 +549,7 @@ function copy(screen: TeamScreen): TeamPress {
           : message.text !== ""
             ? message.text
             : (message.tasks?.join("\n") ?? whoToWhom(board, message));
-  if (text === "") return { view: { ...view, notice: "Choose a helper or a message first." } };
+  if (text === "") return { view: { ...view, notice: "Choose an agent or a message first." } };
   // Without the last line break: what is pasted into a shell does not run by itself.
   const plain = text.trimEnd();
   const lines = plain.split("\n").length;

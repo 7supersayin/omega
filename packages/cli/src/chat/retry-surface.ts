@@ -1,6 +1,7 @@
 import type { Message } from "@omega/core";
 import { slashToken, type ChatSlashCommand } from "../chat-slash-registry.js";
 import type { ChatCommandIo } from "./types.js";
+import { isInteractiveChatIo } from "./terminal-io.js";
 import { opensTranscriptTurn, transcriptRowTurns } from "./transcript-turns.js";
 import { oneLine, truncateText, writeOut } from "./utils.js";
 import {
@@ -139,7 +140,7 @@ export function createRetrySlashCommand<Ctx extends RetrySlashContext>(
         writeOut(input.io, `${JSON.stringify({ retry: receipt })}\n`);
         return;
       }
-      if (!parsed.quiet) writeOut(input.io, formatRetryQueuedHuman(receipt));
+      if (!parsed.quiet) writeOut(input.io, formatRetryQueuedHuman(receipt, isInteractiveChatIo(input.io)));
     }
   };
 }
@@ -281,8 +282,10 @@ function buildRetryReceipt(
   };
 }
 
-function formatRetryQueuedHuman(receipt: ChatRetryReceipt): string {
+/** A script reads the words 1.9.0 printed. A person is told what the turn that starts now may do. */
+function formatRetryQueuedHuman(receipt: ChatRetryReceipt, atTerminal: boolean): string {
   const card = receipt.recovery.card;
+  if (atTerminal) return `\n  Asking again: ${card.target.excerpt}\n`; // the rest stands in `/retry --json`
   return [
     "",
     `  ${card.title.toLowerCase()}: queued fresh attempt from turn ${card.target.turn}`,

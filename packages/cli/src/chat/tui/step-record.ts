@@ -3,6 +3,7 @@ import { screenFailure } from "./plain-screen.js";
 import type { StepRow } from "./step-source.js";
 import {
   STEP_WORDS,
+  besideWords,
   endedWord,
   fit,
   isBareFailure,
@@ -33,10 +34,12 @@ export interface StepPlace {
 
 export function runningRow(tool: TuiTool, place: StepPlace): StepRow {
   const { drawn, ...rest } = place;
+  const about = stepAbout(tool);
+  const [word, what] = besideWords(about, true) ?? [STEP_WORDS[stepKind(tool)].now, about];
   return {
     ...rest,
-    word: STEP_WORDS[stepKind(tool)].now,
-    what: fit(stepAbout(tool), ABOUT_CHARS),
+    word,
+    what: fit(what, ABOUT_CHARS),
     state: "running",
     right: [],
     tail: [],
@@ -49,6 +52,8 @@ export interface FinishedStep {
   readonly row: StepRow;
   readonly kind: StepKind;
   readonly end: StepEnd;
+  /** What the step worked on. The row can name it in other words. */
+  readonly about: string;
 }
 
 /** `wasRunning`: false for a call that was only waiting for its turn when the work was stopped. */
@@ -69,14 +74,21 @@ export function finishedRow(
       ? { ...read, state: "notRun", result: "stopped before it began" }
       : read;
   const elapsedMs = tool.elapsedMs ?? (options.wasRunning ? options.now - started.at : undefined);
+  const about = stepAbout(tool);
+  const hasEnded = end.state !== "notRun" && end.state !== "cut";
+  const [word, what] = (hasEnded ? besideWords(about, end.state === "failed") : undefined) ?? [
+    endedWord(kind, end.state),
+    about,
+  ];
   const output = tool.printed ?? (isBareFailure(tool) ? end.tail.join("\n") : outputText(tool));
   return {
     kind,
     end,
+    about: fit(about, ABOUT_CHARS),
     row: {
       ...started,
-      word: endedWord(kind, end.state),
-      what: fit(stepAbout(tool), ABOUT_CHARS),
+      word,
+      what: fit(what, ABOUT_CHARS),
       state: end.state,
       right: rightWords(end, elapsedMs),
       tail: tool.printed === undefined ? end.tail : lastLines(tool.printed, 3),
@@ -93,7 +105,8 @@ export function finishedRow(
 /** The right edge of a step in the list, the longest form first: "failed · 212 lines · 6.1s". */
 function rightWords(end: StepEnd, elapsedMs: number | undefined): readonly string[] {
   const took = elapsedMs === undefined || end.lines === undefined ? undefined : stepTime(elapsedMs);
-  const failed = end.state === "failed" ? "failed" : undefined;
+  const failed =
+    end.state === "failed" ? "failed" : end.state === "unclear" ? end.result : undefined;
   const lines = end.lines === undefined || end.lines === 0 ? undefined : plural(end.lines, "line");
   const what = lines ?? (failed !== undefined || end.result === "" ? undefined : end.result);
   const forms = [[failed, what, took], [failed, what], [failed ?? what]].map((parts) =>

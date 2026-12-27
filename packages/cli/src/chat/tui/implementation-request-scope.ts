@@ -15,7 +15,7 @@ const ACTION_CLAUSE_LEAD = /^(?:(?:and|also|then|plus|please|to)\s+)*(?:add|buil
  */
 export function implementationActionClauseCount(task: string): number {
   return task
-    .split(/[.!?;]+(?=\s|$)|,|\r?\n|\s(?=(?:and|also|then|plus)\s)/iu)
+    .split(/(?<![.!?;])[.!?;]+(?=\s|$)|,|\r?\n|\s(?=(?:and|also|then|plus)\s)/iu)
     .map((clause) => clause.replace(/^\s*(?:[-*+]\s+|\d+[.)]\s+)?/u, "").trim())
     .filter((clause) => ACTION_CLAUSE_LEAD.test(clause))
     .length;
@@ -28,7 +28,14 @@ const DESCRIBING_LEAD = /^(?:(?:and|but)\s+)?(?:so(?:\s+that)?|such\s+that|(?:it
 /** A clause led by a behavior verb ("and reject trailing commas"). */
 const BEHAVIOR_VERB_LEAD = /^(?:(?:and|but|then|or)\s+)?(?:accept|reject|handle|support|return|preserve|keep|allow|ignore|raise|throw|emit|print|ensure|respect|treat|include|exclude|skip|output|produce|validate|parse|sort|round|trim|escape|display|show|log|report|work)s?\b/iu;
 /** "…and make sure the test passes", "…so the test passes", "and rerun the test": verification, not a behavior. */
-const VERIFICATION_CLAUSE = /\b(?:tests?|suite|specs?|build|ci|checks?)\b[^,;]*\b(?:pass(?:es)?|green|succeeds?|works?)\b|^(?:(?:and|then)\s+)?(?:re-?run|run|verify|check)\b/iu;
+const VERIFIES = /^(?:(?:and|then)\s+)?(?:re-?run|run|verify|check)\b/iu;
+const WHAT_IS_VERIFIED = /\b(?:tests?|suite|specs?|build|ci|checks?)\b/iu;
+const GOES_WELL = /\b(?:pass(?:es)?|green|succeeds?|works?)\b/iu;
+/** A clause has no `,` or `;`: what stands behind the first word for a test stands behind each later one, too, or behind none. */
+function isVerification(clause: string): boolean {
+  const test = WHAT_IS_VERIFIED.exec(clause);
+  return VERIFIES.test(clause) || (test !== null && GOES_WELL.test(clause.slice(test.index + test[0].length)));
+}
 
 /**
  * How many behaviors a request names beyond its first action clause: every clause that adds one
@@ -41,7 +48,7 @@ export function implementationBehaviorClauseCount(task: string): number {
   let behaviors = 0;
   let described = false;
   let acted = false;
-  for (const sentence of task.split(/[.!?]+(?=\s|$)|\r?\n/u)) {
+  for (const sentence of task.split(/(?<![.!?])[.!?]+(?=\s|$)|\r?\n/u)) {
     sentence.split(/;/u).forEach((part, index) => {
       const clauses = part
         .split(/,|:(?=\s)|\s(?=(?:and|also|then|plus|but)\s)|\s(?=so\s+(?:that|it|they|this)\b)|\s(?=such\s+that\b)/iu)
@@ -53,7 +60,7 @@ export function implementationBehaviorClauseCount(task: string): number {
           acted = true;
           return;
         }
-        if (!acted || VERIFICATION_CLAUSE.test(clause)) return;
+        if (!acted || isVerification(clause)) return;
         if (ADDITIONAL_BEHAVIOR_LEAD.test(clause) || BEHAVIOR_VERB_LEAD.test(clause)) behaviors += 1;
         else if (DESCRIBING_LEAD.test(clause)) {
           behaviors += described ? 1 : 0;

@@ -2,8 +2,9 @@
  * `/restart`: start Omega again in this terminal, on the same chat. It is how an open chat moves to a version that was
  * installed meanwhile (update-watch.ts says when there is one), and it works without one too.
  *
- * It uses the `/cd` hand-off (chat-relaunch.ts) in the same folder: the chat is saved, the surface closes, and `omega chat`
- * runs again on the same session with this process's own entry file, which the update replaced. The provider, the model
+ * It uses the `/cd` hand-off (chat-relaunch.ts) in the same folder: the chat is saved, the surface closes, and this
+ * process becomes the install's own `omega chat` on the same session, in the version a new start runs. On Windows
+ * `omega chat` runs again with this process's own entry file, which the update replaced. The provider, the model
  * and what the person set in the chat go along. Full access goes along only when the chat was started with it.
  */
 import { existsSync } from "node:fs";
@@ -11,6 +12,7 @@ import path from "node:path";
 import { chatAttachmentArguments, chatPromptArgument } from "../chat-command/launch-args.js";
 import type { ChatSlashCommand } from "../chat-slash-registry.js";
 import { ownField } from "../own-fields.js";
+import { commandProblem } from "./become-command.js";
 import { ownProfileEnvironment } from "./cd-profile.js";
 import { knownRoute, type CdRoute } from "./cd-provider.js";
 import { argsWithFullPaths, argsWithSettings, type ChatSettingsNow } from "./cd-settings.js";
@@ -44,6 +46,7 @@ export interface RestartSlashCommandInput
     | "workspaceRoot"
     | "launchArgs"
     | "getRoute"
+    | "limitNote"
     | "getSettings"
     | "getSessionId"
     | "getHistory"
@@ -54,9 +57,9 @@ export interface RestartSlashCommandInput
   readonly persistCurrent: () => Promise<{ readonly saved: boolean; readonly warning?: string }>;
   /** What works beside the chat now and ends with this process. */
   readonly running?: () => RunningBeside;
-  /** Ends the running commands: this process stays in the background of the new chat, so they would go on unseen. */
+  /** Ends the running commands: they belong to this process, so in the new chat they would go on unseen. */
   readonly endCommands?: () => Promise<void>;
-  /** The file this process was started with; a test names its own. */
+  /** The command that starts Omega again; a test names its own. */
   readonly entry?: () => string | undefined;
 }
 
@@ -146,11 +149,17 @@ async function runRestart(input: RestartSlashCommandInput): Promise<void> {
   };
   if (input.json || !input.isTty)
     return stay("not-a-terminal", "this chat does not run in a terminal.");
-  const entry = input.entry === undefined ? process.argv[1] : input.entry();
-  if (entry === undefined || !existsSync(entry))
+  const entry = input.entry === undefined ? await startCommand() : input.entry();
+  if (entry === undefined || !existsSync(entry) || commandProblem(entry) !== undefined)
     return stay(
       "no-command",
       "Omega could not find its own file any more. Close this chat and run omega again.",
+    );
+  const unheld = input.limitNote?.();
+  if (unheld !== undefined)
+    return stay(
+      "cost-limit",
+      `the chat could not start again. ${unheld} Choose another model with /model, then /restart again.`,
     );
   const saved = await input.persistCurrent().catch((error: unknown) => ({
     saved: false,
@@ -181,12 +190,29 @@ async function runRestart(input: RestartSlashCommandInput): Promise<void> {
   requestChatRelaunch({
     args,
     cwd: process.cwd(),
+    ...(process.platform === "win32" ? { launcher: entry } : { command: entry }),
     ...keptBackendOf(input.launchArgs, args),
     ...(own !== env ? { env: own } : {}),
     ...(next !== undefined ? { carried: next.carried } : {}),
     ...(next !== undefined && next.notes.length > 0 ? { note: next.notes.join("\n  ") } : {}),
   });
   writeOut(input.io, "  Restarting Omega on this chat…\n");
+}
+
+let remembered: string | undefined;
+
+/** The command a new start of Omega runs, asked when the chat opened: npm in another terminal can remove this version. */
+export function rememberStartCommand(command: string | undefined): void {
+  remembered = command;
+}
+
+async function startCommand(): Promise<string | undefined> {
+  if (remembered !== undefined) return remembered;
+  const [{ detectInstallMethod }, { newStartCommand }] = await Promise.all([
+    import("../update/update-command.js"),
+    import("../update/new-start.js"),
+  ]);
+  return newStartCommand(detectInstallMethod());
 }
 
 /** The same folder and the same rules as before, so everything stays, but for what only this process was allowed. */
@@ -197,6 +223,7 @@ function settingsAfterRestart(
   readonly carried: {
     readonly mode?: "default" | "auto-edit" | "plan";
     readonly spentUsd?: number;
+    readonly uncountedCalls?: number;
   };
   readonly fullAccess: boolean;
   readonly notes: readonly string[];
@@ -219,6 +246,7 @@ function settingsAfterRestart(
     carried: {
       ...(stays ? {} : { mode }),
       ...(now.spentUsd !== undefined ? { spentUsd: now.spentUsd } : {}),
+      ...(now.uncountedCalls ? { uncountedCalls: now.uncountedCalls } : {}),
     },
     fullAccess: stays && launchRequestsFullAccess(args),
     notes,

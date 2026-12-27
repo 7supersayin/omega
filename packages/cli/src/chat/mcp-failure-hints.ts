@@ -43,6 +43,8 @@ export interface McpFailureServerInfo {
   readonly url?: string;
   /** Env var NAMES the config leaves as empty placeholders (the user must supply these). */
   readonly placeholderEnvKeys: readonly string[];
+  /** Env var NAMES whose value the config holds itself. */
+  readonly ownEnvKeys?: readonly string[];
   readonly authTokenEnv?: string;
   /** Header names the entry sends itself (a key in a header, for example). */
   readonly headerNames?: readonly string[];
@@ -74,6 +76,11 @@ export function mcpPlaceholderSource(key: string, value: string): string | undef
 /** Names of the variables the person supplies: those a placeholder in the configured env stands for. */
 export function mcpPlaceholderEnvKeys(configEnv: Readonly<Record<string, string>> | undefined): readonly string[] {
   return Object.entries(configEnv ?? {}).flatMap(([key, value]) => mcpPlaceholderSource(key, value) ?? []);
+}
+
+/** Names of the variables whose value stands in the configured env itself. The server gets that one, whatever the shell has. */
+export function mcpOwnEnvKeys(configEnv: Readonly<Record<string, string>> | undefined): readonly string[] {
+  return Object.entries(configEnv ?? {}).flatMap(([key, value]) => (mcpPlaceholderSource(key, value) === undefined ? [key] : []));
 }
 
 /** Catalog hint (auth kind + required env + setup note) for a configured server name, when curated. */
@@ -188,10 +195,10 @@ export function classifyMcpFailure(
   }
 
   if (transport === "stdio" && isSpawnMissingShape(m)) {
-    const command = server.command ?? "";
+    const command = server.command ?? ""; const from = ownField(COMES_WITH, command); const install = from === undefined ? "install it" : `it comes with ${from}: install that`;
     const fix = catalog?.setupNote !== undefined
       ? `setup: ${catalog.setupNote} · ${thenRetry}`
-      : line ? `install it, ${thenRetry}` : `install it, then /mcp reconnect ${server.name} (no restart needed)`;
+      : line ? `${install}, ${thenRetry}` : `${install}, then /mcp reconnect ${server.name} (no restart needed)`;
     return buildHint("spawn-missing", `  ⚠ MCP "${server.name}" — command "${command}" not found on PATH · ${fix}`, server.name, shownError);
   }
 
@@ -199,6 +206,7 @@ export function classifyMcpFailure(
     {
       name: server.name,
       envKeys: server.placeholderEnvKeys,
+      ...(server.ownEnvKeys !== undefined ? { ownEnvKeys: server.ownEnvKeys } : {}),
       ...(server.authTokenEnv !== undefined ? { authTokenEnv: server.authTokenEnv } : {})
     },
     env,
@@ -233,6 +241,9 @@ export function classifyMcpFailure(
     return buildHint("local-setup", `  ⚠ MCP "${server.name}" needs local setup — ${fix}`, server.name, shownError);
   }
 
+  if (transport === "http" && server.authTokenEnv === undefined && isSignInShape(m, server.headerNames ?? []) && addressOrigin(ownField(server, "url")) === "https://mcp.slack.com") {
+    return buildHint("needs-oauth", `  ⚠ MCP "${server.name}" lets in only programs that Slack knows, and Omega is not one of them yet. That is no mistake of yours.`, server.name, shownError);
+  }
   if (transport === "http" && server.authTokenEnv === undefined && isSignInShape(m, server.headerNames ?? [])) {
     return buildHint(
       "needs-oauth",
@@ -245,9 +256,13 @@ export function classifyMcpFailure(
   if (isAuthRejectionShape(m)) {
     const keyName = auth.requiresEnv[0];
     const fix = keyName !== undefined
-      ? (line
+      ? server.ownEnvKeys?.includes(keyName) === true
+        ? `${keyName} may be wrong or expired · it stands in this server's own settings. To set it up anew, run this in your shell first: omega mcp remove ${wordToCopy(server.name, "NAME")}`
+        : (line
         ? `${keyName} may be wrong or expired · update it: export ${variableToCopy(keyName)}=… in your shell, then restart chat`
-        : `${keyName} may be wrong or expired · update it: /mcp key ${keyName} (input masked; saved locally for MCP authentication)`)
+        : (toolServerVariable(env, keyName) ?? "") !== ""
+          ? `${keyName} may be wrong or expired · it comes from your shell: change it there, then start Omega again`
+          : `${keyName} may be wrong or expired · update it: /mcp key ${keyName} (input masked; saved locally for MCP authentication)`)
       : `update the key it uses, ${thenRetry}`;
     return buildHint("needs-key", `  ⚠ MCP "${server.name}" rejected its credential — ${fix}`, server.name, shownError);
   }
@@ -295,3 +310,14 @@ function addressOrigin(url: string | undefined): string {
   return url !== undefined && URL.canParse(url) ? new URL(url).origin : "its address";
 }
 import { variableToCopy, wordToCopy } from "../copy-line.js";
+import { ownField } from "../own-fields.js";
+import { toolServerVariable } from "./taken-env-keys.js";
+
+/** The programs that the pages of servers start them with, and what brings each one. */
+const COMES_WITH: Readonly<Record<string, string>> = {
+  npx: "Node.js (https://nodejs.org)",
+  uvx: "uv (https://docs.astral.sh/uv)",
+  uv: "uv (https://docs.astral.sh/uv)",
+  docker: "Docker (https://docs.docker.com/get-docker)",
+  bunx: "Bun (https://bun.sh)",
+};

@@ -136,12 +136,12 @@ describe("a forward edge as the map draws it", () => {
 describe("a pill's room", () => {
   it("holds its text in any script: wide glyphs, capitals and digits are kept wider than lowercase", () => {
     // Measured in the round-2 verifier's run (12 px Inter, 8 px padding, 1 px border, in all three engines): a pill's
-    // natural width was 111 px for the CJK label, 180 px for the long capitals; the room kept is wider than both.
+    // natural width was 111 px for the CJK label, 180 px for the long capitals; the room kept for 13 px is wider than both.
     expect(pillWidth("需要修改 · max 3")).toBeGreaterThanOrEqual(111);
     expect(pillWidth("RETRY ON HTTP 5… · max 3")).toBeGreaterThanOrEqual(180);
     expect(pillWidth("WWWWWWWWWWWWWWWWWWWWWWWW")).toBeGreaterThanOrEqual(24 * 12);
-    // Draft and review's pill: lowercase Latin at 7.25 px a letter, the digit and m and w wider (146 px before fix round 2).
-    expect(pillWidth("needs work · max 3")).toBe(144);
+    // Draft and review's pill: lowercase Latin at 7.25 px a letter at 12 px, the digit and m and w wider, and all of it at 13 px.
+    expect(pillWidth("needs work · max 3")).toBe(155);
     expect(pillWidth(undefined)).toBe(0);
   });
 

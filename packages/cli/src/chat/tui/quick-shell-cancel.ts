@@ -27,6 +27,8 @@
  * timers, no process access, no engine imports. The live controller owns the wiring.
  */
 
+import { KeptOutput } from "./kept-output.js";
+
 /** How a `!` line ended that did not run: Omega refused it, or the person declined or cancelled it. */
 export const QUICK_SHELL_NOT_RUN = ["refused", "declined", "cancelled"] as const;
 /** The same, and a line whose run broke off with an error instead of an exit code. */
@@ -63,6 +65,10 @@ export interface QuickShellLiveRun {
   readonly startedAt: number;
   /** Set once the line ended without a result. */
   readonly noResult?: QuickShellNoResult;
+  /** It has started, and the chat waits for its end. */
+  readonly holdsChat?: true;
+  /** One line of what it printed: the first with a web address, else the newest. */
+  readonly printed?: string;
 }
 
 /** The cancellable-lane registry for `!cmd` quick shells. */
@@ -92,8 +98,20 @@ export interface QuickShellCancelRegistry {
    * when no such run is live.
    */
   abort(id: number): string | undefined;
-  /** Abort every live run, disown them all, and report what was cancelled. */
+  /** Abort every run that the chat waits for, disown them, and report what was cancelled. One that was let go runs on. */
   cancelAll(): QuickShellCancellation;
+  /** The process runs now: before that a question can stand, and there is nothing to let go. */
+  started(ticket: QuickShellTicket): void;
+  /** What it printed since the last call. True when its row has something to say for the first time, or an address. */
+  prints(ticket: QuickShellTicket, text: string): boolean;
+  /**
+   * The chat waits for this run no longer. It goes on, no Esc reaches it, and it says itself how it ended. Returns the line and what it
+   * printed so far, or undefined when there is no such run to let go.
+   */
+  letGo(id: number): { readonly command: string; readonly printed: string } | undefined;
+  isLetGo(ticket: QuickShellTicket): boolean;
+  /** Whether a process that was started with this signal belongs to a line that runs: that line has a row of its own. */
+  isLive(signal: AbortSignal): boolean;
 }
 
 export function createQuickShellCancelRegistry(): QuickShellCancelRegistry {
@@ -102,8 +120,13 @@ export function createQuickShellCancelRegistry(): QuickShellCancelRegistry {
     readonly controller: AbortController;
     readonly startedAt: number;
     settlement?: Promise<void>;
+    hasStarted?: true;
+    readonly output: KeptOutput;
   }
   const live = new Map<number, LiveRun>();
+  /** Also of those that have ended: whether a run still speaks for itself is asked after its end. */
+  const letGo = new Set<number>();
+  const waitedFor = (): [number, LiveRun][] => [...live].filter(([id]) => !letGo.has(id));
   let noResults: (QuickShellLiveRun & { readonly endedAt: number })[] = [];
   let nextId = 1;
   let epoch = 0;
@@ -112,7 +135,7 @@ export function createQuickShellCancelRegistry(): QuickShellCancelRegistry {
       const controller = new AbortController();
       const id = nextId;
       nextId += 1;
-      live.set(id, { command, controller, startedAt: Date.now() });
+      live.set(id, { command, controller, startedAt: Date.now(), output: new KeptOutput() });
       return { id, epoch, command, signal: controller.signal };
     },
     attach(ticket: QuickShellTicket, settlement: Promise<void>): void {
@@ -122,7 +145,7 @@ export function createQuickShellCancelRegistry(): QuickShellCancelRegistry {
       }
     },
     owns(ticket: QuickShellTicket): boolean {
-      return ticket.epoch === epoch;
+      return letGo.has(ticket.id) || ticket.epoch === epoch;
     },
     end(ticket: QuickShellTicket, noResult?: QuickShellNoResult): void {
       const run = live.get(ticket.id);
@@ -132,10 +155,36 @@ export function createQuickShellCancelRegistry(): QuickShellCancelRegistry {
       }
     },
     liveCommands(): readonly string[] {
-      return [...live.values()].map((run) => run.command);
+      return waitedFor().map(([, run]) => run.command);
     },
     liveRuns(): readonly QuickShellLiveRun[] {
-      return [...live.entries()].map(([id, run]) => ({ id, command: run.command, startedAt: run.startedAt }));
+      return [...live.entries()].map(([id, run]) => {
+        const line = run.output.newest();
+        return {
+          id, command: run.command, startedAt: run.startedAt,
+          ...(run.hasStarted === true && !letGo.has(id) ? { holdsChat: true as const } : {}),
+          ...(line === undefined ? {} : { printed: line }),
+        };
+      });
+    },
+    started(ticket: QuickShellTicket): void {
+      const run = live.get(ticket.id);
+      if (run !== undefined) run.hasStarted = true;
+    },
+    prints(ticket: QuickShellTicket, text: string): boolean {
+      return live.get(ticket.id)?.output.add(text) ?? false;
+    },
+    letGo(id: number) {
+      const run = live.get(id);
+      if (run?.hasStarted !== true || letGo.has(id)) return undefined;
+      letGo.add(id);
+      return { command: run.command, printed: run.output.shown().join("\n") };
+    },
+    isLetGo(ticket: QuickShellTicket): boolean {
+      return letGo.has(ticket.id);
+    },
+    isLive(signal: AbortSignal): boolean {
+      return [...live.values()].some((run) => run.controller.signal === signal);
     },
     withoutResult(): readonly QuickShellLiveRun[] {
       const oldest = Date.now() - NO_RESULT_KEPT_MS;
@@ -151,8 +200,8 @@ export function createQuickShellCancelRegistry(): QuickShellCancelRegistry {
       return run.command;
     },
     cancelAll(): QuickShellCancellation {
-      const runs = [...live.values()];
-      live.clear();
+      const waited = waitedFor(), runs = waited.map(([, run]) => run);
+      for (const [id] of waited) live.delete(id);
       // Bump BEFORE aborting: an abort listener that settles synchronously must already see itself
       // disowned, or it would post the cancelled run's output over the user's next turn.
       epoch += 1;
@@ -169,6 +218,16 @@ export function createQuickShellCancelRegistry(): QuickShellCancelRegistry {
     },
   };
 }
+
+/** Said when the chat goes on beside a command: what it printed so far, that it runs on, and how it ends. */
+export function formatQuickShellLetGo(command: string, printed: string): string {
+  const said = printed.split("\n").map((line) => line.trimEnd()).filter((line) => line !== "").slice(-12);
+  return [`\`${displayCommand(command)}\` runs on beside the chat.`, ...said.map((line) => `  │ ${line}`), "It ends when Omega closes, also with /restart and /cd, or with \"Stop it\" under Down."].join("\n");
+}
+
+/** In another chat than the one it was started in: not a word of what it printed. */
+export const formatQuickShellEndedElsewhere = (command: string): string =>
+  `\`${displayCommand(command)}\` has ended. It was started before this chat was opened, so what it printed is not shown here.`;
 
 // ── Receipts (one source of truth for the copy) ───────────────────────────────────────────────
 

@@ -3,7 +3,14 @@
  * `searched for "refund" and "total"`, `looked at the changes`. No option and no name of an argument stands in them.
  */
 import type { CommandWords } from "./command-words.js";
-import { STEP_WORDS, endedWord, isWebSearch, type StepKind, type StepState } from "./step-words.js";
+import {
+  STEP_WORDS,
+  besideWords,
+  endedWord,
+  isWebSearch,
+  type StepKind,
+  type StepState,
+} from "./step-words.js";
 
 export interface NamedStep {
   readonly kind: StepKind;
@@ -22,6 +29,8 @@ export function stepPhrase(
   if (step.command?.looksAt !== undefined)
     return [state === "running" ? "looking at" : "looked at", step.command.looksAt];
   if (step.kind === "list") return [isNow ? "looking through" : "looked through", step.about];
+  const beside = besideWords(step.about, isNow);
+  if (beside !== undefined) return beside;
   const word = STEP_WORDS[step.kind][isNow ? "now" : "past"];
   if (step.kind === "answer") return [word, isNow ? step.about.split(",")[0]! : step.about];
   return [word, step.kind === "search" ? searched(step.about) : stepName(step)];
@@ -29,7 +38,29 @@ export function stepPhrase(
 
 /** What did not run: a short command with its options, because the person may type it. */
 export function nameAsTyped(step: NamedStep): string {
-  return step.command?.line ?? stepName(step);
+  return step.command?.line ?? inBrowser(step.about) ?? stepName(step);
+}
+
+/** What a person would do there themselves. Everything else looks at the page. */
+const DOES_IN_BROWSER: readonly (readonly [RegExp, string])[] = [
+  [/^(?:double )?click/u, "a click"],
+  [/^(?:type|fill|press)/u, "typing"],
+  [/^select/u, "a choice"],
+  [/^drag/u, "a drag"],
+  [/^upload/u, "an upload"],
+  [/^submit payment/u, "a payment"],
+  [/^login/u, "a sign-in"],
+  [/^(?:read|snapshot|dom|table|links|screenshot|get)/u, "reading a page"],
+];
+
+/** `a click in the browser`, `reading a page in the browser at shop.example`; undefined for another tool. */
+function inBrowser(about: string): string | undefined {
+  const [tool = "", detail = ""] = about.split(" · ", 2);
+  if (!/^Browser(?:: |$)/u.test(tool)) return undefined;
+  const name = tool.slice("Browser: ".length);
+  const does = DOES_IN_BROWSER.find(([shape]) => shape.test(name))?.[1] ?? "a step";
+  const host = URL.canParse(detail) ? new URL(detail).host : "";
+  return `${does} in the browser${host === "" ? "" : ` at ${host}`}`;
 }
 
 /** What a step is, where no word of its kind stands in front of it: `npm test`, `a search for "refund"`. */

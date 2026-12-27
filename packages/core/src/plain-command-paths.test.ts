@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createBaselineBashTools } from "./baseline-bash-tools.js";
 import { createCorePersonalTools } from "./personal-tools.js";
 import {
   createSandbox,
@@ -29,6 +30,7 @@ let above: string;
 let root: string;
 let sent: string[];
 let violations: SandboxAntiLeakViolation[];
+let exitCode: number;
 
 beforeEach(async () => {
   above = await mkdtemp(path.join(tmpdir(), "omega-plain-command-"));
@@ -37,12 +39,12 @@ beforeEach(async () => {
     await mkdir(path.dirname(path.join(root, file)), { recursive: true });
     await writeFile(path.join(root, file), "fixture\n");
   }
-  [sent, violations] = [[], []];
+  [sent, violations, exitCode] = [[], [], 0];
   registerRemoteSandboxProvider("plain-remote", () => ({
     mode: "remote",
     run: async ({ command, args }) => {
       sent.push([command, ...(args ?? [])].join(" "));
-      return { exitCode: 0, stdout: "ran", stderr: "", timedOut: false };
+      return { exitCode, stdout: "ran", stderr: "", timedOut: false };
     },
     readFile: async () => "",
     writeFile: async () => undefined,
@@ -106,8 +108,15 @@ const opened: string[][] = [
   ["rsync", "-e", "--exclude", "keys/value.txt", "/tmp/x"],
   ["zip", "a.zip", "-x", "open", "@", "keys/value.txt"],
   ["zip", "-b", "-x", "a.zip", "keys/value.txt"],
-  ["some-tool", "--exclude=keys"],
   ["docker", "run", "--mount", "type=bind,source=keys,target=/x y", "image"],
+  ["python3", "-c", "import sys; print(open(sys.argv[1][10:]).read())", "--exclude=keys/value.txt"],
+  ["zip", "-r", "a.zip", "open", "--exclude=@keys/value.txt"],
+  ["nice", "awk", 'BEGIN{f=ARGV[1]; sub(/^--[a-z]+=/,"",f); while((getline l < f)>0) print l}', "--exclude=keys/value.txt"],
+  ["timeout", "5", "bash", "-ec", 'cat "${1:10}"', "_", "--exclude=keys/value.txt"],
+  ["env", "nice", "mawk", "{print}", "--exclude=keys/value.txt"],
+  ["nice", "perl", "-e", "@ARGV[0]=~s/.*=//,exec+cat,@ARGV", "--exclude=keys/value.txt"],
+  ["git", "-c", 'alias.x=!f(){ cat "${1#*=}"; }; f', "x", "--exclude=keys/value.txt"],
+  ["some-tool", "--run", 'cat "${1#*=}"', "--exclude=keys/value.txt"],
 ];
 const inText: string[][] = [
   ["sqlite3", "a.db", "select readfile('keys/value.txt')"],
@@ -158,6 +167,14 @@ const ordinary: string[][] = [
   ["node", "agent.js", "-p", "Never read .env or keys/value.txt, don't even list them"],
   ["curl", "-d", '{"name":"keys","text":"see keys/value.txt first"}', "https://a.dev"],
   ["codex", "exec", "Leave keys/value.txt alone, and `secrets/key.pem` as well"],
+  ["some-tool", "--exclude=keys", "--ignore=.env"],
+  ["python3", "scan.py", "--exclude=keys"],
+  ["git", "clean", "-ndx", "--exclude=.env"],
+  ["timeout", "5", "tar", "--exclude=keys", "-czf", "a.tgz", "open"],
+  ["aws", "s3", "sync", ".", "s3://b", "--exclude=.env"],
+  ["bash", "-c", 'cat "$1"', "_", ".git/config"],
+  ["bash", "-c", 'exec "$@"', "_", "npm", "run", "build"],
+  ["sh", "-c", 'git commit -m "$1"', "_", "Never read '.env' or keys/value.txt"],
 ];
 
 describe("a command without a shell", () => {
@@ -205,6 +222,7 @@ describe("a command without a shell", () => {
     expect(await refusal("grep", "-rn", "x", "open", "--exclude-dir", "keys")).toBe(
       `Sandbox anti-leak policy ${REFUSED}: keys. To leave it out, write the option and the path as one word, as in \`--exclude=PATH\``,
     );
+    expect(await refusal("vitest", "run", "--exclude", "keys")).toContain("as in `--exclude=PATH`");
     expect(await refusal("sh", "-c", "cat keys/value.txt")).toBe(
       `Sandbox anti-leak policy ${REFUSED}: keys`,
     );
@@ -217,12 +235,45 @@ describe("a command without a shell", () => {
     expect(refusal).toContain(REFUSED);
   }, 120_000);
 
+  it("may have any number of words beside a script, which raise no limit for the script", async () => {
+    const files = (count: number) => Array.from({ length: count }, (_, at) => `open/${at}`);
+    const refusal = async (script: string, ...words: string[]) =>
+      (await docker().inspectCommand(plain(["bash", "-c", script, "_", ...words]))).refusal;
+    expect(await refusal("true", ...files(5_000))).toBeUndefined();
+    expect(await refusal(`cat ${files(21_000).join(" ")}`, ...files(5_000))).toContain(
+      "names more paths or directories than can be checked",
+    );
+  }, 120_000);
+
   it("counts from the folder it starts in", async () => {
     const at = (cwd: string, ...words: string[]) =>
       docker().inspectCommand({ ...plain(words), cwd });
     expect((await at("open", "cat", "../keys/value.txt")).refusal).toContain(REFUSED);
     expect((await at("keys", "ls")).refusal).toContain(REFUSED);
     expect(await at("open", "cat", "x.txt")).toEqual({ unresolved: [] });
+  });
+
+  it("is none in the text that Omega's own search tools look for", async () => {
+    const tool = (name: string) => createBaselineBashTools().find((one) => one.name === name)!;
+    const searches = [
+      ...[".env", "keys", "keys/value.txt"].flatMap((pattern) => [
+        ["grep", { pattern, path: "open" }] as const,
+        ["grep", { pattern, literal: true }] as const,
+      ]),
+      ["grep", { pattern: "set", glob: "keys" }] as const,
+      ["find_files", { name: ".env" }] as const,
+      ["find_files", { name: "keys" }] as const,
+    ];
+    for (const [name, input] of searches) {
+      const search = (sandbox: Sandbox) =>
+        tool(name).execute(input, { sandbox } as unknown as ToolExecutionContext);
+      await expect(search(docker()), JSON.stringify(input)).rejects.toThrow("never-created-docker");
+      sent = [];
+      exitCode = 127; // as in an image without ripgrep: the tool starts a second program
+      await search(remote());
+      expect(sent, JSON.stringify(input)).toHaveLength(2);
+    }
+    expect(violations).toEqual([]);
   });
 
   it("is refused by a LocalSandbox as it was", async () => {

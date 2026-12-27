@@ -179,7 +179,7 @@ describe("a named model never runs on the keyless echo fallback (punch R7)", () 
     if (resolved.ok) throw new Error("expected a non-interactive refusal");
     expect(resolved.message).toBe(KEYLESS_FALLBACK_SCRIPT_NOTICE);
     expect(resolved.message).toContain("omega login <vendor> --api-key");
-    expect(resolved.message).toContain("omega chat --backend <vendor>");
+    expect(resolved.message).toContain("--backend <vendor>");
   });
 
   it("a one-shot without a model refuses, and piped input without --json keeps the labelled echo", async () => {
@@ -452,6 +452,18 @@ describe("a server with model names of its own and a cached list of the vendor's
   ])("%s takes a model name that the list does not have", async (backend, env) => {
     const resolved = await start(["--backend", backend, "--model", "my-own-model"], env);
     expect(resolved).toMatchObject({ ok: true, model: "my-own-model" });
+  });
+  it.each([
+    ["claude-sonnet-5-6", {}, ["image"]],
+    ["anthropic/claude-sonnet-5-6", {}, ["image"]],
+    ["claude-sonnet-5-6", { OMEGA_TOOL_RESULT_IMAGES: "off" }, []],
+    // Of this name nobody knows whether it sees pictures.
+    ["my-own-model", {}, []],
+  ])("behind OPENAI_BASE_URL %s with %j gets of a tool's pictures: %j", async (model, env, media) => {
+    const own = { OPENAI_BASE_URL: OWN, ...env };
+    const resolved = await start(["--backend", "openai", "--model", model], own);
+    if (!resolved.ok) throw new Error(resolved.message);
+    expect(resolved.provider.toolResultMedia ?? []).toEqual(media);
   });
   it.each([
     ["no address is set", {}],

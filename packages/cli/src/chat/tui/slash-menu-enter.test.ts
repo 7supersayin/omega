@@ -174,7 +174,7 @@ describe("slash menu Enter (OMEGA-QA-041)", () => {
       expect(slashOpensACard({ name, source: "own" }), name).toBe(false);
     }
     expect(slashOpensACard({ name: "/omega:mode", builtinName: "/mode", source: "builtin" })).toBe(true);
-    for (const name of ["/effort", "/add", "/model"]) expect(slashOpensACard({ name }), name).toBe(false);
+    for (const name of ["/verbose", "/add", "/model"]) expect(slashOpensACard({ name }), name).toBe(false);
   });
 
   it("a line is marked where Enter takes it, by running it or by filling it in, and not where Enter sends what is typed", () => {
@@ -239,6 +239,13 @@ describe("value picker Enter (resolveSlashArgEnter)", () => {
     expect(resolveSlashArgEnter({ ...mode, partial: "f", via: "enter", navigated: false })).toEqual({ kind: "fill", text: "/mode full-access" });
     expect(resolveSlashArgEnter({ ...mode, partial: "full-access", via: "enter", navigated: false })).toEqual({ kind: "run", text: "/mode full-access" });
     expect(resolveSlashArgEnter({ ...mode, partial: "f", via: "enter", navigated: true })).toEqual({ kind: "run", text: "/mode full-access" });
+    expect(resolveSlashArgEnter({ ...mode, partial: "access", via: "enter", navigated: false })).toEqual({ kind: "fill", text: "/mode full-access" });
+  });
+
+  it("a misspelled value that widens what Omega may do runs as typed, so the command can name its values", () => {
+    const typo = { command: "/mode", picked: "full-access", pickedFillFirst: true, partial: "full-acess", navigated: false } as const;
+    expect(resolveSlashArgEnter({ ...typo, via: "enter" })).toEqual({ kind: "run", text: "/mode full-acess" });
+    expect(resolveSlashArgEnter({ ...typo, via: "tab" })).toEqual({ kind: "fill", text: "/mode full-access" });
   });
   it("a value that needs more after it is filled with a trailing space, never run half-formed", () => {
     const revoke = { command: "/permissions", picked: "revoke", navigated: false, pickedTakesMore: true } as const;

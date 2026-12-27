@@ -140,6 +140,14 @@ const costsNoMore = (price: Price | undefined, most: Price | undefined): boolean
   most === undefined ||
   (price !== undefined && price.input <= most.input && price.output <= most.output);
 
+/** What a person has to know about the price of `model` before it takes the place of `than`; empty when it is known to be no higher. */
+export function costBeside(vendor: ConnectVendor, model: string, than: string): string {
+  const price = pricesAt(vendor);
+  const [now, before] = [price(model), price(than)];
+  if (now === undefined || before === undefined) return ", which may cost more";
+  return costsNoMore(now, before) ? "" : ", which costs more";
+}
+
 /** Whether `model` is known to cost no more than `than` at this company. */
 export const isNoDearer = (vendor: ConnectVendor, model: string, than: string): boolean => {
   const price = pricesAt(vendor);
@@ -151,12 +159,17 @@ export const isNoDearer = (vendor: ConnectVendor, model: string, than: string): 
  * `gpt-6.2-sol costs about a quarter`. Undefined where it does not, or where a price is not known.
  */
 export function usualCostsLess(vendor: ConnectVendor, newest: string, usual: string, env: NodeJS.ProcessEnv): string | undefined {
+  const share = shareOfUsual(vendor, newest, usual, env);
+  return share === undefined ? undefined : `Model: ${newest}, the newest. ${usual} costs ${share}; /model changes it.`;
+}
+
+/** The `about a quarter` of that sentence. */
+export function shareOfUsual(vendor: ConnectVendor, newest: string, usual: string, env: NodeJS.ProcessEnv): string | undefined {
   const [now, less] = [newest, usual].map(pricesAt(vendor));
   if (now === undefined || less === undefined || newest === usual || !isAllowed(vendor, usual, env)) return undefined;
   const times = Math.min(now.input / less.input, now.output / less.output);
   if (!(times >= 2)) return undefined;
-  const share = SHARES.find(([most]) => times < most)?.[1] ?? "less than a tenth";
-  return `Model: ${newest}, the newest. ${usual} costs ${share}; /model changes it.`;
+  return SHARES.find(([most]) => times < most)?.[1] ?? "less than a tenth";
 }
 const SHARES: readonly (readonly [below: number, words: string])[] = [
   [2.5, "about half"],

@@ -111,9 +111,9 @@ describe("/effort with the model known", () => {
 
   it("a model with no effort setting says so, and keeps the level for reasoning models", () => {
     const h = harness(gpt4o);
-    expect(h.run("/effort")).toContain("gpt-4o takes no reasoning-effort setting.");
+    expect(h.run("/effort")).toContain("gpt-4o has no effort levels, so there is nothing to choose.");
     expect(h.run("/effort high")).toContain(
-      "gpt-4o takes no reasoning-effort setting. high is kept for reasoning models.",
+      "gpt-4o has no effort levels, so there is nothing to choose. high counts again on a model that has them.",
     );
     expect(h.state.effortByModel).toBeUndefined();
     const json = JSON.parse(h.run("/effort --json")) as { effort: Record<string, unknown> };
@@ -126,11 +126,11 @@ describe("/fast with the model known", () => {
     const h = harness(opus55);
     h.run("/effort high");
     expect(h.run("/fast on")).toContain(
-      "fast mode on for claude-opus-5-5: up to 2.5x faster output at 2x the token price, on its own rate limit.",
+      "Fast is on for claude-opus-5-5: up to 2.5x faster output at 2x the token price, on its own rate limit.",
     );
     expect(h.state).toMatchObject({ fastTier: true, fastMode: false, effort: "high" });
     expect(h.run("/fast")).toContain(
-      "fast mode off for claude-opus-5-5: standard speed and price.",
+      "Standard speed and price for claude-opus-5-5.",
     );
     expect(h.state.fastTier).toBe(false);
     const status = JSON.parse(h.run("/fast status --json")) as { fast: Record<string, unknown> };
@@ -144,7 +144,7 @@ describe("/fast with the model known", () => {
 
   it("the /effort menu's fast row toggles the tier where there is one", () => {
     const h = harness(opus55);
-    expect(h.run("/effort fast")).toContain("fast mode on for claude-opus-5-5");
+    expect(h.run("/effort fast")).toContain("Fast is on for claude-opus-5-5");
     expect(h.state.fastTier).toBe(true);
     expect(h.state.effort).toBe("medium");
   });
@@ -153,12 +153,17 @@ describe("/fast with the model known", () => {
     const h = harness(opus46);
     h.run("/effort high");
     expect(h.run("/fast on")).toContain(
-      "claude-opus-4-6 has no fast tier, so fast mode lowers reasoning effort to low instead. /fast off restores it. For the fast tier: /model claude-opus-5-5 or claude-fable-5-2, then /fast on.",
+      "Fast is on. claude-opus-4-6 has no faster service, so it thinks less and answers sooner. For faster service: /model claude-opus-5-5 or claude-fable-5-2, then /fast on.",
     );
     expect(h.state).toMatchObject({ fastMode: true, effort: "low", fastSteering: true });
+    // A level of the person's own ends it, and says so: "fast" leaves the row at the bottom.
+    const other = harness(opus46);
+    other.run("/fast on");
+    expect(other.run("/effort high")).toContain("Fast is off with that: here it only made the model think less.");
+    expect(other.run("/effort low")).not.toContain("Fast is off");
     // Steering wins over the level this model remembers, while it is on.
     expect(h.run("/effort")).toContain("[low] · medium · high · max");
-    expect(h.run("/fast off")).toContain("fast mode off: effort back to high.");
+    expect(h.run("/fast off")).toContain("Standard speed again, with high effort as before.");
     expect(h.state).toMatchObject({ fastMode: false, effort: "high" });
     expect(h.run("/effort")).toContain("low · medium · [high] · max");
     expect(h.state.fastTier).toBeUndefined();
@@ -167,7 +172,7 @@ describe("/fast with the model known", () => {
   it("names the models with a fast tier only at the vendor's own API, and each of them has it", () => {
     const named = /\/model (\S+) or (\S+), then/.exec(harness(opus46).run("/fast on")) ?? [];
     for (const model of named.slice(1))
-      expect(harness({ ...opus46, model }).run("/fast on")).toContain(`fast mode on for ${model}`);
+      expect(harness({ ...opus46, model }).run("/fast on")).toContain(`Fast is on for ${model}`);
     expect(named).toHaveLength(3);
     // Who follows the advice gets the effort back that stood in for the tier.
     const h = harness(opus46);
@@ -191,10 +196,10 @@ describe("/fast with the model known", () => {
       fastTier: { label: "priority processing", on: false, source: "route-default" },
     });
     expect(h.state.fastTier).toBeUndefined();
-    expect(h.run("/fast on")).toContain("priority processing");
+    expect(h.run("/fast on")).toContain("Fast is on for gpt-5.5");
     expect(h.state.fastTier).toBe(true);
     expect(h.run("/fast off")).toContain(
-      "priority processing off for gpt-5.5: standard speed and price.",
+      "Standard speed and price for gpt-5.5.",
     );
   });
 });

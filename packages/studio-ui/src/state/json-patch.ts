@@ -16,10 +16,13 @@ export type StateChange =
   | { readonly op: "remove"; readonly path: string; readonly before: Json }
   | { readonly op: "replace"; readonly path: string; readonly before: Json; readonly after: Json };
 
-/** The changes that turn `before` into `after`, in an order that applies in sequence. */
-export function diffJson(before: Json, after: Json): StateChange[] {
+/** How a changed list goes: whole, each changed entry whole, only the changed parts of each entry, or by the places that are taken out. */
+type ListAs = (before: readonly Json[], after: readonly Json[]) => "list" | "entries" | "parts" | readonly number[];
+
+/** The changes that turn `before` into `after`, in an order that applies in sequence. `listAs` says how a list goes. */
+export function diffJson(before: Json, after: Json, listAs: ListAs = () => "parts"): StateChange[] {
   const changes: StateChange[] = [];
-  walk(before, after, "", changes);
+  walk(before, after, "", changes, listAs);
   return changes;
 }
 
@@ -54,7 +57,7 @@ export function jsonEqual(a: Json, b: Json): boolean {
   return keys.every((key) => Object.hasOwn(b, key) && jsonEqual(a[key]!, b[key]!));
 }
 
-function walk(before: Json, after: Json, path: string, out: StateChange[]): void {
+function walk(before: Json, after: Json, path: string, out: StateChange[], listAs: ListAs): void {
   if (jsonEqual(before, after)) return;
   if (isObject(before) && isObject(after)) {
     for (const key of Object.keys(before)) {
@@ -62,14 +65,23 @@ function walk(before: Json, after: Json, path: string, out: StateChange[]): void
     }
     for (const key of Object.keys(after)) {
       const at = `${path}/${pointerToken(key)}`;
-      if (Object.hasOwn(before, key)) walk(before[key]!, after[key]!, at, out);
+      if (Object.hasOwn(before, key)) walk(before[key]!, after[key]!, at, out, listAs);
       else out.push({ op: "add", path: at, after: after[key]! });
     }
     return;
   }
-  if (Array.isArray(before) && Array.isArray(after)) {
+  const how = Array.isArray(before) && Array.isArray(after) ? listAs(before, after) : "list";
+  if (Array.isArray(before) && typeof how === "object") {
+    for (const index of [...how].reverse()) out.push({ op: "remove", path: `${path}/${index}`, before: before[index]! });
+    return;
+  }
+  if (Array.isArray(before) && Array.isArray(after) && how !== "list") {
     const common = Math.min(before.length, after.length);
-    for (let index = 0; index < common; index += 1) walk(before[index]!, after[index]!, `${path}/${index}`, out);
+    for (let index = 0; index < common; index += 1) {
+      const at = `${path}/${index}`;
+      if (how === "parts") walk(before[index]!, after[index]!, at, out, listAs);
+      else if (!jsonEqual(before[index]!, after[index]!)) out.push({ op: "replace", path: at, before: before[index]!, after: after[index]! });
+    }
     for (let index = common; index < after.length; index += 1) out.push({ op: "add", path: `${path}/${index}`, after: after[index]! });
     for (let index = before.length - 1; index >= common; index -= 1) out.push({ op: "remove", path: `${path}/${index}`, before: before[index]! });
     return;

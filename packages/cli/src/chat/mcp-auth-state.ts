@@ -16,6 +16,8 @@ export type McpAuthState = "ready" | "needs-key" | "needs-oauth" | "local-setup"
 export interface McpAuthStateServer {
   readonly name: string;
   readonly envKeys: readonly string[];
+  /** The names whose value stands in the server's own settings: they are there. */
+  readonly ownEnvKeys?: readonly string[];
   readonly authTokenEnv?: string;
 }
 
@@ -59,7 +61,7 @@ export function mcpServerAuthState(
       ? [...(catalog.requiresEnv ?? []), ...(server.authTokenEnv ? [server.authTokenEnv] : [])]
       : [...server.envKeys, ...(server.authTokenEnv ? [server.authTokenEnv] : [])]
   );
-  const missingEnv = requiresEnv.filter((name) => !isSet(env, name) && !(storedSecrets?.has(name) ?? false));
+  const missingEnv = requiresEnv.filter((name) => !isSet(env, name) && !(storedSecrets?.has(name) ?? false) && server.ownEnvKeys?.includes(name) !== true);
 
   if (catalog?.auth === "local-setup") {
     return { state: "local-setup", requiresEnv, missingEnv, hint: "needs a local setup/clone before it works" };

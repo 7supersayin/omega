@@ -126,26 +126,31 @@ The 100 families `omega help --all` lists, in the order of the sections below.
 ```text
 omega — terminal-first agent framework
 
+Chat:
+  omega                                  chat in this folder
+  omega "your question"                  chat, and begin with this question
+  omega -c                               go on with your last chat here
+  omega -p "your question"               print one answer and stop, for scripts
+  omega chat --help                      everything a chat can start with
+
 Getting started:
-  omega setup                            connect a model (guided first-run)
-  omega chat                             start the terminal chat experience
-  omega login [<vendor>|--provider <id>]  connect Gateway (--device), OAuth, or API key
-  omega auth status                      show configured credentials (no secrets)
-  omega doctor                           diagnose your environment
+  omega setup                            connect a model, step by step
+  omega login [<vendor>]                 sign in, or save an API key
+  omega auth status                      show what is connected (no secrets)
+  omega doctor                           check your setup
+  omega update                           get the newest version
 
 Build & run agents:
   omega init [dir]                       scaffold an agent project (spec, workflow, eval)
-  omega project export|import <archive> [--json]  move local chat state as a portable snapshot
-  omega export --definition <omega-agent.json> --out <dir> [--json]  export an archive as a runnable project
+  omega validate --spec <file>           check an agent spec
   omega run --spec <file> --input "..."  run an agent spec
-  omega validate --spec <file>           validate an agent spec
-  omega dev [--project <dir>]            open local Studio for a project
-  omega agents run "<task>" --model <spec> --workspace <dir>
-                                         run Omega Agents with explicit model/workspace
-  omega subagent run --command <cli> --task "..."
-                                         run one command-line subagent (omega subagent list finds past runs)
+  omega agents run "<task>"              let agents work on a task in a folder
+  omega subagent run                     let one command-line agent do a task
+  omega dev [--project <dir>]            open a project in Studio
   omega serve --token-file <path>        serve a Studio project in production
-  omega deploy --local-docker            deploy a Studio project (or --control-plane <url> or --region <name>)
+  omega deploy --local-docker            deploy it with Docker, or to a server
+  omega export                           turn an agent archive into a project
+  omega project export|import <archive>  take your chats along, or bring them in
 
 More:
   omega <command> --help                 options for a single command
@@ -322,7 +327,7 @@ Source: `omega help --all`.
 ### `omega doctor`
 
 ```text
-omega doctor [--fix] [--online] [--json]        diagnose your setup, verify keys online, and repair what is safely fixable
+omega doctor [--fix] [--online] [--verbose] [--json]  diagnose your setup, verify keys online, and repair what is safely fixable
 omega doctor sandbox [--json]                   this host's sandbox: the probe, what it affects, and each fix
 omega doctor --server <url> [--token-file <path>] [--timeout <seconds>] [--json]  check a Studio server and list the route families it serves
 ```
@@ -344,6 +349,7 @@ Aliases: `omega upgrade`.
 ```text
 omega update [--check] [--yes]                  update this CLI in place (also: omega upgrade)
 omega update --daily-check on|off               look for a newer version once a day (install-remote.sh copies)
+omega update --plain on|off                     start the copy that npm installed, whatever an update put beside it (npm on Windows)
 omega update rollback                           put back the version the last update replaced
 ```
 
@@ -850,7 +856,7 @@ omega fleet get <agent> [--workspace] [--url <url>] [--api-key <key>] [--token-f
 omega fleet inspect <agent> [--workspace] [--url <url>] [--api-key <key>] [--token-file <path>] [--mode <auto|console|workspace|studio>] [--json]
 omega fleet create (--markdown <file> | --name <name> --role <role> --purpose <text> [--responsibility <text>...] [--model <id>]) [options]
 omega fleet deploy <agent> [--workspace] [--url <url>] [--api-key <key>] [--token-file <path>] [--mode <auto|console|workspace|studio>] [--json]
-omega fleet invoke <agent> [--input <text> | <prompt>] [--stream | --async] [--title <text>] [--idempotency-key <key>] [--workspace] [--url <url>] [--api-key <key>] [--json]
+omega fleet invoke <agent> [--input <text> | <prompt>] [--stream | --async] [--timeout <seconds>] [--exit-status] [--title <text>] [--idempotency-key <key>] [--workspace] [--url <url>] [--api-key <key>] [--json]
 omega fleet runs [agent] [--status <status>] [--limit <n>] [--workspace] [--url <url>] [--api-key <key>] [--token-file <path>] [--json]
 omega fleet logs <runId> [--since <iso>] [--limit <n>] [--os] [--url <url>] [--api-key <key>] [--token-file <path>] [--json]
 omega fleet rewind <runId> --step <n|msgId> [--idempotency-key <key>] [--url <url>] [--api-key <key>] [--token-file <path>] [--mode <auto|console|workspace|studio>] [--json]
@@ -1340,7 +1346,7 @@ Source: `omega help --all`.
 omega memory list [--store .omega/memory.json] [--scope workspace] [--user id] [--project id] [--workspace-id ws] [--org-id org] [--tenancy single-org|multi-tenant] [--provenance] [--json]
 omega memory search --query "..." [--scope workspace] [--user id] [--project id] [--org-id org] [--kind semantic] [--limit 8] [--strategy auto|focused|entity|relational|temporal|aggregate|off] [--tenancy single-org|multi-tenant] [--include-quarantined] [--json]
 omega memory delete <memoryId> [--verify|--erase] [--no-cascade] [--reason "..."] [--requested-by who] [--receipt-out receipt.json] [--tenancy single-org|multi-tenant] [--json]
-omega memory erase [--user <id>] [--workspace-id <id>] [--sessions a,b] [--org-id <org>] [--store .omega/memory.json] [--receipt-dir .omega/erase-receipts] [--reason "..."] [--requested-by who] [--blocks] [--transcripts] [--session-store .omega/chat-sessions.json] [--dry-run] [--verbose] [--verify-receipts] [--json]
+omega memory erase [--user <id>] [--workspace-id <id>] [--sessions a,b] [--org-id <org>] [--store .omega/memory.json] [--receipt-dir .omega/erase-receipts] [--reason "..."] [--requested-by who] [--blocks] [--transcripts] [--yes] [--session-store .omega/chat-sessions.json] [--dry-run] [--verbose] [--verify-receipts] [--json]
 omega memory audit-global --tenancy multi-tenant [--store .omega/memory.json|memory.db] [--json]
 omega memory repair-tenant-ids [--store .omega/memory.json|memory.db] [--set <memoryId>.<field>=<value>]... [--apply --actor <userId>] [--json]
 omega memory key export [--store .omega/memory.json]

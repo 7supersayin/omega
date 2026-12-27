@@ -48,7 +48,7 @@ Every field of one benchmark-agent task, of the options a bench adapter lists it
 
 <details><summary>Source</summary>
 
-`packages/agent-harness/src/agent/contract.ts:341-344`, `packages/agent-harness/src/agent/deadline-wrapup.ts:10-44`, `packages/agent-harness/src/agent/create-harness-agent.ts:280-281`.
+`packages/agent-harness/src/agent/contract.ts:343-346`, `packages/agent-harness/src/agent/deadline-wrapup.ts:10-44`, `packages/agent-harness/src/agent/create-harness-agent.ts:280-281`.
 
 </details>
 
@@ -56,7 +56,7 @@ Every field of one benchmark-agent task, of the options a bench adapter lists it
 
 <details><summary>Source</summary>
 
-`packages/agent-harness/src/agent/contract.ts:345-346`, `packages/agent-harness/src/agent/deadline-wrapup.ts:22-44`, `packages/agent-harness/src/agent/deadline-wrapup.ts:63-75`.
+`packages/agent-harness/src/agent/contract.ts:347-348`, `packages/agent-harness/src/agent/deadline-wrapup.ts:22-44`, `packages/agent-harness/src/agent/deadline-wrapup.ts:63-75`.
 
 </details>
 

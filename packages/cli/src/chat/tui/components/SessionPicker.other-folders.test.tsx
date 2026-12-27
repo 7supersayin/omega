@@ -8,6 +8,7 @@ import type { ChatSessionSummary } from "../../session-controls.js";
 import { CONSENT_SHORTCUT_ARM_MS } from "../consent-gesture.js";
 import { defaultTuiTheme } from "../theme.js";
 import { SessionPicker, type SessionPickerProps } from "./SessionPicker.js";
+import { rowsInFrame } from "./list-frame.test-helper.js";
 
 const DOWN = "\u001b[B";
 const UP = "\u001b[A";
@@ -68,7 +69,7 @@ function open(more: Partial<SessionPickerProps> = {}, isRemote = false) {
       await pause(key === ESC ? 80 : 30);
     }
   };
-  const lines = () => (screen.lastFrame() ?? "").split("\n").map((line) => line.trimEnd());
+  const lines = () => rowsInFrame(screen.lastFrame());
   return { screen, onResume, onOpenElsewhere, onCancel, press, lines };
 }
 
@@ -76,14 +77,47 @@ describe("the chats of other folders in the list", () => {
   it("shows them at once in a folder without chats, each with its folder", () => {
     expect(open().lines()).toEqual([
       "",
-      "  Chats in other folders",
-      "  No chats in new yet. These are from your other folders.",
-      "",
-      "  ❯ fix the login page    shop · 2h ago · 2 messages",
-      "    write the first post  blog · 2d ago · 2 messages",
-      "",
-      "  Enter chooses · Esc back",
+      "Chats in other folders",
+      "No chats in new yet. These are from your other folders.",
+      "❯ fix the login page    shop · 2h ago · 2 messages",
+      "write the first post  blog · 2d ago · 2 messages",
+      "Up and Down choose · Enter chooses · Type to search · Esc back",
     ]);
+  });
+
+  it("says which folders are missing, beside the others or in their place, and not below every list", async () => {
+    const notLookedInto =
+      "Not looked into: api, because you have not trusted it. Start omega there to see its chats.";
+    const has = (lines: readonly string[]) =>
+      lines.join(" ").replace(/\s+/gu, " ").includes(notLookedInto);
+    expect(has(open({ notLookedInto }).lines())).toBe(true);
+    expect(has(open({ notLookedInto, sessions: OWN, elsewhere: [] }).lines())).toBe(true);
+    const both = open({ notLookedInto, sessions: OWN });
+    expect(has(both.lines())).toBe(false); // the last row leads there, and there it stands
+    await both.press(DOWN, DOWN, ENTER);
+    expect(both.lines().join("\n")).toContain("fix the login page");
+    expect(has(both.lines())).toBe(true);
+    const narrow = open({ notLookedInto, columns: 44, rows: 24 });
+    expect(has(narrow.lines())).toBe(true);
+    expect(narrow.lines().join("\n")).toContain("fix the login");
+  });
+
+  it("says at once why one cannot be opened, asks nothing, and any key takes the reason away", async () => {
+    const reason = "That chat is open in another window. This chat stays open.";
+    const { onOpenElsewhere, onCancel, press, lines } = open({
+      whyNotOpen: ({ id }) => (id === BLOG.id ? reason : undefined),
+    });
+    await press(DOWN, ENTER);
+    expect(lines().map((line) => line.trim())).toContain(reason);
+    expect(lines().join("\n")).not.toContain("Not now");
+    await press(ENTER);
+    expect(lines().map((line) => line.trim())).toContain(reason);
+    await press(UP);
+    expect(lines().join("\n")).not.toContain(reason);
+    await press(ENTER);
+    expect(lines().join("\n")).toContain("Omega then works in ~/work/shop");
+    expect(onOpenElsewhere).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
   });
 
   it("asks before it opens one, and says in which folder Omega then works", async () => {
@@ -91,23 +125,21 @@ describe("the chats of other folders in the list", () => {
     await press(DOWN, ENTER);
     expect(lines()).toEqual([
       "",
-      '  Open "write the first post"?',
-      "  Omega then works in ~/work/blog, no longer in new.",
-      "  The 2 things that still run here end.",
-      "",
-      "  ❯ Yes",
-      "    Not now",
-      "",
-      "  Enter chooses · Esc back",
+      'Open "write the first post"?',
+      "Omega then works in ~/work/blog, no longer in new.",
+      "The 2 things that still run here end.",
+      "❯ Yes",
+      "Not now",
+      "Up and Down choose · Enter chooses · Esc back",
     ]);
     expect(onOpenElsewhere).not.toHaveBeenCalled();
     await press(ESC);
-    expect(lines()[5]).toContain("❯ write the first post");
+    expect(lines()[4]).toContain("❯ write the first post");
     expect(onCancel).not.toHaveBeenCalled();
     await press(ENTER, DOWN);
     await pause(READABLE_MS);
     await press(ENTER);
-    expect(lines()[1]).toBe("  Chats in other folders"); // "Not now" is the list again
+    expect(lines()[1]).toBe("Chats in other folders"); // "Not now" is the list again
     await press(ENTER);
     await pause(READABLE_MS);
     await press(ENTER);
@@ -123,30 +155,27 @@ describe("the chats of other folders in the list", () => {
     }
     await pause(30);
     expect(onOpenElsewhere).not.toHaveBeenCalled();
-    expect(lines().at(-1)).toBe("  That was too early: press Enter again · Esc back");
+    expect(lines().at(-1)).toBe("That was too early: press Enter again · Esc back");
   });
 
   it("stands behind the last line where the folder has chats, and Esc goes back to them", async () => {
     const { onResume, onCancel, press, lines } = open({ sessions: OWN });
     expect(lines()).toEqual([
       "",
-      "  Open a saved chat",
-      "",
-      "  ❯ my own chat   1h ago · 1 message",
-      "    the open one  this chat · 3 messages",
-      "    Chats in other folders",
-      "",
-      "  Enter chooses · Esc back",
+      "Open a saved chat",
+      "❯ my own chat   1h ago · 1 message",
+      "the open one  this chat · 3 messages",
+      "Chats in other folders",
+      "Up and Down choose · Enter chooses · Type to search · Esc back",
     ]);
     await press(DOWN, DOWN, ENTER);
-    expect(lines().slice(1, 5)).toEqual([
-      "  Chats in other folders",
-      "",
-      "  ❯ fix the login page    shop · 2h ago · 2 messages",
-      "    write the first post  blog · 2d ago · 2 messages",
+    expect(lines().slice(1, 4)).toEqual([
+      "Chats in other folders",
+      "❯ fix the login page    shop · 2h ago · 2 messages",
+      "write the first post  blog · 2d ago · 2 messages",
     ]);
     await press(ESC);
-    expect(lines()[1]).toBe("  Open a saved chat");
+    expect(lines()[1]).toBe("Open a saved chat");
     expect(onCancel).not.toHaveBeenCalled();
     await press(ENTER);
     expect(onResume.mock.calls).toEqual([["chat-mine"]]);
@@ -155,11 +184,9 @@ describe("the chats of other folders in the list", () => {
   it("finds one by the name of its folder", async () => {
     const { onOpenElsewhere, press, lines } = open();
     await press("blog");
-    expect(lines().slice(1, 5)).toEqual([
-      "  Chats in other folders",
-      "  Search: blog · 1 found",
-      "",
-      "  ❯ write the first post  blog · 2d ago · 2 messages",
+    expect(lines().slice(1, 3)).toEqual([
+      expect.stringMatching(/^Chats in other folders {3}Search: blog▏ +1 found$/u),
+      "❯ write the first post  blog · 2d ago · 2 messages",
     ]);
     await press(ENTER, "y", "1");
     expect(onOpenElsewhere).not.toHaveBeenCalled(); // neither a letter nor a digit is a yes
@@ -168,25 +195,24 @@ describe("the chats of other folders in the list", () => {
   it("says what a search finds in the other folders when it finds nothing here, and takes the search along", async () => {
     const { onOpenElsewhere, press, lines } = open({ sessions: OWN });
     await press("blog");
-    expect(lines().slice(1, 6)).toEqual([
-      "  Open a saved chat",
-      "  Search: blog · 0 found",
-      "",
-      "  Nothing found here.",
-      "  ❯ Chats in other folders  1 found",
+    expect(lines().slice(1, 4)).toEqual([
+      expect.stringMatching(/^Open a saved chat {3}Search: blog▏ +0 found$/u),
+      "Nothing found here.",
+      "❯ Chats in other folders  1 found",
     ]);
     await press(ENTER);
-    expect(lines().slice(1, 5)).toEqual([
-      "  Chats in other folders",
-      "  Search: blog · 1 found",
-      "",
-      "  ❯ write the first post  blog · 2d ago · 2 messages",
+    expect(lines().slice(1, 3)).toEqual([
+      expect.stringMatching(/^Chats in other folders {3}Search: blog▏ +1 found$/u),
+      "❯ write the first post  blog · 2d ago · 2 messages",
     ]);
     expect(onOpenElsewhere).not.toHaveBeenCalled();
+    await press(ESC); // ends the search, as in every list
+    expect(lines()[1]).toBe("Chats in other folders");
+    expect(lines().join("\n")).not.toContain("Search:");
     await press(ESC);
-    expect(lines()).toContain("  ❯ my own chat   1h ago · 1 message");
+    expect(lines()).toContain("❯ my own chat   1h ago · 1 message");
     await press("nowhere");
-    expect(lines()).toContain("  Nothing found.");
+    expect(lines()).toContain('Nothing found for "nowhere". Try other words, or press Esc to see all again.');
   });
 
   it("keeps the mark in view in a small window, and every row on one line", async () => {
@@ -198,7 +224,7 @@ describe("the chats of other folders in the list", () => {
       ),
     );
     const { press, lines } = open({ elsewhere: many, columns: 80, rows: 24 });
-    expect(lines()[2]).toBe("  No chats in new yet. These are from your other folders.");
+    expect(lines()[2]).toBe("No chats in new yet. These are from your other folders.");
     for (let at = 0; at < 22; at += 1) await press(DOWN);
     await press(UP);
     expect(lines().filter((line) => line.includes("❯"))[0]).toContain("❯ message 22 ");
@@ -208,6 +234,6 @@ describe("the chats of other folders in the list", () => {
 
   it("knows nothing of other folders where the chat runs on another machine", () => {
     const { lines } = open({}, true);
-    expect(lines()).toContain("  There are no saved chats yet.");
+    expect(lines()).toContain("There are no saved chats yet.");
   });
 });

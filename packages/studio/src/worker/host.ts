@@ -21,7 +21,7 @@ import { StudioRemoteAttempts, type StudioParentIpc, type StudioRemoteAttempt, t
 import { StudioWorkerExited, type StudioDevControl, type StudioDevEventRecord } from "./dev-control.js";
 import type { StudioWorkerProject, StudioWorkerTarget } from "./messages.js";
 import { projectFingerprints, remoteProject } from "./remote-project.js";
-import { remoteRunStore } from "./remote-store.js";
+import { remoteRunStore } from "./remote-store.js"; import { answerHostRule } from "./host-rules.js";
 import { findStudioWorkerEntry, spawnStudioWorker, validateStudioSessionEnvRevision, type StudioSpawnedWorker } from "./spawn.js";
 import { STUDIO_PYTHON_DEBUG_VARIABLE } from "./python-debug.js";
 import { chooseStudioTypeScript, type StudioTypeScriptChoice } from "./typescript.js";
@@ -51,6 +51,8 @@ export interface StudioWorkerHostOptions {
   readonly root: string;
   readonly reload?: StudioReloadMode;
   readonly graceMs?: number;
+  /** How long a request waits for a worker that starts (tests). */
+  readonly readyWaitMs?: number;
   /** --inspect: the worker's inspector port on 127.0.0.1 (0: any free one). */
   readonly inspectPort?: number;
   /** --debug-port / --wait-for-client: carried to the worker as OMEGA_STUDIO_PYTHON_DEBUG, read by the project loader. */
@@ -100,7 +102,7 @@ export class StudioWorkerHost implements StudioDevControl {
   private get state(): StudioWorkerState { return this.stateValue; }
   private set state(next: StudioWorkerState) {
     this.stateValue = next;
-    if (next === "stopped") { clearTimeout(this.retryTimer); for (const controller of this.startControllers) controller.abort(); }
+    if (next === "stopped") { this.open(); clearTimeout(this.retryTimer); for (const controller of this.startControllers) controller.abort(); }
   }
   private problem: string | null = null;
   private failure: StudioWorkerFailure | null = null;
@@ -108,7 +110,13 @@ export class StudioWorkerHost implements StudioDevControl {
   private loaded!: StudioProject;
   private fingerprints = new Map<string, string | null>();
   private ready: Promise<void> = Promise.resolve();
+  /** While requests wait for the next worker: lets them go on. */
+  private openReady: (() => void) | undefined;
+  /** Settled unless a save waits for the runs that are going: from then on the next worker starts. */
+  private runsEnded: Promise<void> = Promise.resolve();
   private reloading: Promise<void> | undefined;
+  /** While runs that are going have a time limit after a save: takes the limit away for this restart. */
+  private liftGrace: (() => void) | undefined;
   private reloadAgain: string[] | undefined;
   private eventId = 0;
   private readonly recent: StudioDevEventRecord[] = [];
@@ -186,7 +194,7 @@ export class StudioWorkerHost implements StudioDevControl {
     if (this.options.observation !== undefined && this.observationFailure !== undefined) return Promise.reject(this.observationFailure);
     if (this.stopped) return this.observationClose ?? Promise.resolve();
     if (this.reloading !== undefined) {
-      this.reloadAgain = [...(this.reloadAgain ?? []), ...files];
+      this.reloadAgain = [...new Set([...(this.reloadAgain ?? []), ...files])];
       return this.reloading;
     }
     // Register the observed reload before it can emit an event whose listener calls close().
@@ -200,8 +208,31 @@ export class StudioWorkerHost implements StudioDevControl {
         if (this.options.observation !== undefined) void next.catch(() => undefined); // Refusal remains sticky on the host.
         else void next;
       }
+      // A save that came while the new code loaded: what waits goes on waiting, for the code after it.
+      if (this.reloading === undefined) this.open();
     });
     return this.reloading;
+  }
+
+  /** A save whose code is not loaded yet (dev-control.ts). */
+  changing(): boolean { return this.reloading !== undefined; }
+
+  /** While `changing`: a worker is still to start, and reads what is saved now as well. */
+  takesSaves(): boolean { return this.state === "reloading" || this.reloadAgain !== undefined; }
+
+  /** When no saved change waits for its code any more, however many reloads that takes. */
+  async settled(): Promise<void> { while (this.reloading !== undefined) await this.reloading.catch(() => undefined); }
+
+  /** Requests wait from here on, until `open`. */
+  private hold(): void { if (this.openReady === undefined) this.ready = new Promise<void>((resolve) => { this.openReady = resolve; }); }
+  private open(): void { const open = this.openReady; this.openReady = undefined; open?.(); }
+
+  /** After a save: the runs that are going may finish, however long they take, before the changed code is loaded (dev-control.ts). */
+  letRunsFinish(): number | undefined {
+    if (this.liftGrace === undefined) return undefined;
+    const runs = this.attempts.size;
+    this.liftGrace();
+    return runs;
   }
 
   /** Sets (or, with null, removes) variables for the worker running now and every worker started later. */
@@ -322,15 +353,28 @@ export class StudioWorkerHost implements StudioDevControl {
 
   private async runReload(files: readonly string[]): Promise<void> {
     if (this.options.observation !== undefined && this.stopped) return;
-    let release!: () => void;
-    this.ready = new Promise<void>((resolve) => { release = resolve; });
+    this.hold();
+    let ended!: () => void;
+    this.runsEnded = new Promise<void>((resolve) => { ended = resolve; });
     this.state = "reloading";
     const graceMs = this.mode === "defer" ? null : this.options.graceMs ?? DEFAULT_RELOAD_GRACE_MS;
     this.emit({ kind: "studio.worker.reloading", at: now(), files: files.slice(0, 20), inFlight: this.attempts.size, graceMs });
     try {
       const idle = this.attempts.whenIdle();
-      if (graceMs === null) await idle;
-      else await Promise.race([idle, new Promise((resolve) => setTimeout(resolve, graceMs).unref())]);
+      if (graceMs === null || this.attempts.size === 0) await idle;
+      else {
+        const late = new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, graceMs);
+          timer.unref();
+          this.liftGrace = () => {
+            clearTimeout(timer);
+            this.liftGrace = undefined;
+            this.emit({ kind: "studio.worker.reloading", at: now(), files: files.slice(0, 20), inFlight: this.attempts.size, graceMs: null });
+          };
+        });
+        try { await Promise.race([idle, late]); } finally { this.liftGrace = undefined; }
+      }
+      ended();
       if (this.stopped) return;
       if (this.current !== undefined) {
         const current = this.current; const errors = await this.stopWorker(current, "reload");
@@ -341,8 +385,10 @@ export class StudioWorkerHost implements StudioDevControl {
       }
       if (this.options.observation !== undefined && this.stopped) return;
       this.crashes = [];
+      // The worker that starts now reads every file saved so far: those saves need no worker of their own.
+      this.reloadAgain = undefined;
       await this.startWorker("files");
-    } finally { release(); }
+    } finally { ended(); }
   }
 
   /** Register observed startup before it can call out; close joins it even with no current worker. */
@@ -375,7 +421,7 @@ export class StudioWorkerHost implements StudioDevControl {
         ...(this.workerEnv() === undefined ? {} : { env: this.workerEnv()! }),
         ...(this.options.observation === undefined ? {} : { observation: { ...this.options.observation, generation } })
       }, (ipc) => {
-        this.attempts.bind(ipc);
+        this.attempts.bind(ipc); ipc.handle("hostRule", answerHostRule);
         // Answered before the worker imports any entry module (worker-main.ts waits for it).
         ipc.handle("secrets", async ({ values, exactValues }) => {
           this.learnSecrets(values, exactValues);
@@ -463,7 +509,7 @@ export class StudioWorkerHost implements StudioDevControl {
         if (this.state !== "ready" || current?.generation !== bound) return MEMORY_UNAVAILABLE;
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-          const deadline = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Memory operation timed out")), 5_000).unref(); });
+          const deadline = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Memory operation timed out")), Object.hasOwn(request, "namesBefore") ? 10_000 : 5_000).unref(); });
           const result = await Promise.race([current.ipc.call("listMemory", request), deadline]);
           return this.current === current && this.state === "ready" ? result : MEMORY_UNAVAILABLE;
         } catch (error: unknown) {
@@ -608,9 +654,8 @@ export class StudioWorkerHost implements StudioDevControl {
 
   /** The worker is gone: start the next one now; requests wait for it. */
   private replaceWorker(): void {
-    let release!: () => void;
-    this.ready = new Promise<void>((resolve) => { release = resolve; });
-    void this.startWorker("crash").finally(() => release());
+    this.hold();
+    void this.startWorker("crash").finally(() => { if (this.reloading === undefined) this.open(); });
   }
 
   /** Production serve, where nobody saves a file to start a worker again. */
@@ -641,11 +686,12 @@ export class StudioWorkerHost implements StudioDevControl {
   }
 
   private async whenReady(): Promise<void> {
+    // The minute is for the start of the worker. Before it, the runs that may finish first take the time they take.
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new StudioProtocolError("worker_unavailable",
-      "Studio's worker did not become ready within a minute.", 503)), READY_WAIT_MS); timer.unref(); });
+    const late = this.runsEnded.then(() => new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new StudioProtocolError("worker_unavailable",
+      "Studio's worker did not become ready within a minute.", 503)), this.options.readyWaitMs ?? READY_WAIT_MS); timer.unref(); }));
     // A timer keeps the run it was started for (its async context) until it is over.
-    try { await Promise.race([this.ready, deadline]); } finally { clearTimeout(timer); }
+    try { await Promise.race([this.ready, late]); } finally { clearTimeout(timer); }
     if (this.state === "stopped") throw new StudioProtocolError("server_closing", "Studio is closing", 503);
     if (this.state === "failed" || this.current === undefined) throw new StudioProtocolError("worker_unavailable", this.unavailable(), 503);
   }

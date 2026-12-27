@@ -189,7 +189,8 @@ describe("omega deploy env pull", () => {
     const value = JSON.parse(run.run.out.join("\n")) as Record<string, unknown>;
     expect(value).toEqual({
       deployment: { id: ID, name: "sample" }, file: run.file,
-      variables: { count: 2, names: ["ALPHA", "ZETA"] }, secrets: { count: 2, names: ["VAULT_A", "VAULT_B"] }
+      variables: { count: 2, names: ["ALPHA", "ZETA"] }, secrets: { count: 2, names: ["VAULT_A", "VAULT_B"] },
+      masked: { count: 0, names: [] }
     });
     expect(run.all).not.toContain(PLAIN);
     expect(run.all).not.toContain("simple");
@@ -274,7 +275,8 @@ describe("omega deploy env pull: a name in secretRefs is a secret", () => {
     const value = JSON.parse(run.run.out.join("\n")) as Record<string, unknown>;
     expect(value).toEqual({
       deployment: { id: ID, name: "sample" }, file: run.file,
-      variables: { count: 1, names: ["ALPHA"] }, secrets: { count: 1, names: ["VAULT_A"] }
+      variables: { count: 1, names: ["ALPHA"] }, secrets: { count: 1, names: ["VAULT_A"] },
+      masked: { count: 0, names: [] }
     });
     expect(JSON.stringify(value)).not.toContain('"x"');
     expect(run.run.err).toEqual([]);

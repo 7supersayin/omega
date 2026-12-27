@@ -5,11 +5,13 @@ Run agents on a model your Ollama server runs, through Ollama's own chat API, `/
 
 ## When to use
 
-- **Data that must not leave your machine.** Private documents or customer records stay where Ollama runs. [Run it on your machine](#run-it-on-your-machine) shows a tool call and a JSON answer on a 0.5B model.
-- **Development and tests with no key and no bill.** A small model answers in under a second on a laptop, so you can try an agent's tools and flow for free. [Run it on your machine](#run-it-on-your-machine).
-- **Working offline.** After [`ollama pull`](#start-the-server-and-pull-a-model), nothing needs the internet: on a train, or on a server with no way out.
-- **You need Ollama's own settings.** The context window (`numCtx`), how long the model stays loaded (`keepAlive`) and thinking. The `/v1` route cannot set them. See [Options](#options). A JSON Schema works on both: `format` here, or `response_format` on `/v1` with `nativeStructuredOutput: true` ([an example](openai-compatible.md#run-it-on-your-machine)).
-- **Recall by meaning, also on your machine.** The same server embeds text: [the OpenAI-compatible embedder](../../memory/embeddings.md#the-openai-compatible-embedder), and step 6 of [Document Q&A](../../tutorials/document-qa.md#6-recall-by-meaning).
+| What | In detail |
+| --- | --- |
+| Data that must not leave your machine | Private documents or customer records stay where Ollama runs. [Run it on your machine](#run-it-on-your-machine) shows a tool call and a JSON answer on a 0.5B model. |
+| Development and tests with no key and no bill | A small model answers in under a second on a laptop, so you can try an agent's tools and flow for free. [Run it on your machine](#run-it-on-your-machine). |
+| Working offline | After [`ollama pull`](#start-the-server-and-pull-a-model), nothing needs the internet: on a train, or on a server with no way out. |
+| You need Ollama's own settings | The context window (`numCtx`), how long the model stays loaded (`keepAlive`) and thinking. The `/v1` route cannot set them. See [Options](#options). A JSON Schema works on both: `format` here, or `response_format` on `/v1` with `nativeStructuredOutput: true` ([an example](openai-compatible.md#run-it-on-your-machine)). |
+| Recall by meaning, also on your machine | The same server embeds text: [the OpenAI-compatible embedder](../../memory/embeddings.md#the-openai-compatible-embedder), and step 6 of [Document Q&A](../../tutorials/document-qa.md#6-recall-by-meaning). |
 
 ## When not to use
 
@@ -37,6 +39,7 @@ Run agents on a model your Ollama server runs, through Ollama's own chat API, `/
 - **Model:** the name the server lists, such as `qwen3:8b`, in `model`.
 - **Provider id:** `ollama/<model>` unless you set `id`. The `ollama:<model>` string builds the same provider; pass one in `providers` to set options.
 - **Endpoint:** `POST <baseUrl>/api/chat`, `http://localhost:11434` by default.
+- **`OLLAMA_HOST`:** a name or address without a port means port 11434. With `http://` and no port, `omega chat` reads it as Ollama does, port 80; `ollama:<model>` in code takes 11434.
 - **Key:** none for a local server; `apiKey`, sent as `Authorization: Bearer <key>`, for ollama.com.
 
 <details><summary>Source</summary>

@@ -8,7 +8,7 @@ import {
   type Message,
   type RuntimeMiddleware
 } from "@omega/core";
-import { startCache } from "../compile-cache-folder.js"; import { environmentSecretValues } from "../connect/known-secret-values.js";
+import { startCache } from "../compile-cache-folder.js"; import { markAsHook } from "../connect/hook-word.js"; import { environmentSecretValues } from "../connect/known-secret-values.js";
 import { ownField, regExpExec, regExpReplace, regExpTest, splitLiteral } from "../own-fields.js";
 import { directoryTrustAllowsRelaxations } from "./directory-trust.js";
 import { loadManagedSettings } from "./managed-settings.js"; import { stringifyJsonLine } from "./terminal-text-sanitizer.js";
@@ -94,7 +94,7 @@ export interface ParsedLifecycleHook {
   readonly command: string | readonly string[];
   readonly args?: readonly string[];
   readonly timeoutMs: number;
-  readonly enabled: boolean;
+  readonly enabled: boolean; /** From the managed settings, not from the workspace's file. */ readonly managed?: true;
 }
 
 export type ParseLifecycleHooksConfigResult =
@@ -176,19 +176,23 @@ export interface LifecycleHookAuditRecord {
   readonly lastOutcome?: Pick<LifecycleHookExecutionOutcome, "event" | "outcome" | "elapsedMs" | "decision" | "reason"> & { readonly matcher?: string };
 }
 
+/** Gets every audit record, and one line for each hook that failed in that run. */
+export type LifecycleHookAuditObserver = (audit: LifecycleHookAuditRecord, failures: readonly string[]) => void;
+
 const latestLifecycleHookAudits = new Map<string, LifecycleHookAuditRecord>();
 
 function emitLifecycleHookAudit(
   workspaceRoot: string,
   audit: LifecycleHookAuditRecord,
-  onAudit?: (audit: LifecycleHookAuditRecord) => void
+  onAudit?: LifecycleHookAuditObserver,
+  failures: readonly string[] = []
 ): void {
   const key = canonicalWorkspaceRoot(workspaceRoot);
   const previous = latestLifecycleHookAudits.get(key);
   latestLifecycleHookAudits.set(key, audit.lastOutcome === undefined && previous?.lastOutcome !== undefined
     ? { ...audit, lastOutcome: previous.lastOutcome }
     : audit);
-  onAudit?.(audit);
+  onAudit?.(audit, failures);
 }
 
 /** Return the most recent lifecycle-hook audit for a workspace in this chat process. */
@@ -260,7 +264,7 @@ export interface RunWorkspaceLifecycleHooksInput {
   readonly worktreeBranch?: string;
   readonly worktreeCreated?: boolean;
   readonly now?: () => Date;
-  readonly onAudit?: (audit: LifecycleHookAuditRecord) => void;
+  readonly onAudit?: LifecycleHookAuditObserver;
 }
 
 export interface ChatLifecycleHooksMiddlewareOptions {
@@ -269,7 +273,7 @@ export interface ChatLifecycleHooksMiddlewareOptions {
   readonly trusted?: boolean;
   readonly excludedAgentIds?: ReadonlySet<string>;
   readonly maxStopVetoes?: number;
-  readonly onAudit?: (audit: LifecycleHookAuditRecord) => void;
+  readonly onAudit?: LifecycleHookAuditObserver;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -750,7 +754,8 @@ export function loadWorkspaceLifecycleHooks(input: {
     ? parseLifecycleHooksConfig(managed.settings.hooks, true)
     : undefined;
   // An entry of the company's that Omega does not know is named with its file, and takes nothing away from the others.
-  const managedMap = managedParsed?.hooksByEvent;
+  const managedMap = managedParsed?.hooksByEvent === undefined ? undefined
+    : new Map([...managedParsed.hooksByEvent].map(([event, hooks]) => [event, hooks.map((hook) => ({ ...hook, managed: true as const }))]));
   for (const hook of [...(managedMap?.values() ?? [])].flat()) companysHooks.add(hook);
   const managedTotal = managedParsed?.totalHooks ?? 0;
   const company = managedParsed === undefined ? {} : {
@@ -987,7 +992,7 @@ function readFolderHooks(canonicalRoot: string, omegaDir: string, configPath: st
         errors: [`.omega/hooks.json exceeds ${MAX_HOOKS_CONFIG_BYTES} bytes.`]
       };
     }
-    rawText = readTextFileSync(resolvedPath);
+    rawText = readPlainTextSync(resolvedPath);
   } catch (error) {
     return {
       ok: false,
@@ -1072,7 +1077,7 @@ export function inspectWorkspaceLifecycleHooks(input: {
 
 /**
  * Construct a strict secret-scrubbed environment for hook subprocesses.
- * Copies ONLY allowlisted safe shell/system keys plus `OMEGA_HOOK_EVENT` and `OMEGA_WORKSPACE_ROOT`.
+ * Copies ONLY allowlisted safe shell/system keys plus `OMEGA_HOOK_EVENT`, `OMEGA_WORKSPACE_ROOT` and the word that shows a hook.
  */
 export function buildScrubbedHookEnv(
   sourceEnv: NodeJS.ProcessEnv,
@@ -1092,6 +1097,7 @@ export function buildScrubbedHookEnv(
   }
   clean.OMEGA_HOOK_EVENT = options.event;
   clean.OMEGA_WORKSPACE_ROOT = canonicalWorkspaceRoot(options.workspaceRoot);
+  markAsHook(clean, sourceEnv);
   return clean;
 }
 
@@ -1590,6 +1596,7 @@ export async function runWorkspaceLifecycleHooks(
   let lastMessage: string | undefined;
   let lastContext: string | undefined;
   const outcomes: LifecycleHookExecutionOutcome[] = [];
+  const failures: string[] = [];
   const sessionId = ownField(input, "sessionId") ?? "unknown";
   const turn = Number.isFinite(input.turn) ? Math.max(0, Math.trunc(input.turn!)) : 0;
   const agentId = ownField(input, "agentId") ?? "main";
@@ -1649,7 +1656,7 @@ export async function runWorkspaceLifecycleHooks(
     if ((isNotRun(outcome) || ranOnlyFirstLine) && (of === "company" || didNotRun.didNotRun?.of !== "company")) {
       const inOneLine = (text: string): string => text.replace(/[\s\u0000-\u001f\u007f-\u009f]+/gu, " ").trim().slice(0, 240);
       didNotRun = { didNotRun: { of, command: inOneLine([hook.command, hook.args ?? []].flat(2).join(" ")), why: inOneLine(outcome.error ?? "it took too long"), ...(isNotRun(outcome) ? {} : { onlyFirstLine: true }) } };
-    }
+    } else if (outcome.outcome === "error" || outcome.outcome === "timeout") failures.push(hookFailureLine(hook, outcome));
 
     if (outcome.message !== undefined) {
       lastMessage = outcome.message;
@@ -1672,7 +1679,7 @@ export async function runWorkspaceLifecycleHooks(
         ...auditConfigErrors,
         ...didNotRun
       };
-      emitLifecycleHookAudit(input.workspaceRoot, audit, input.onAudit);
+      emitLifecycleHookAudit(input.workspaceRoot, audit, input.onAudit, failures);
       return {
         event: input.event,
         trusted,
@@ -1704,7 +1711,7 @@ export async function runWorkspaceLifecycleHooks(
     ...auditConfigErrors,
     ...didNotRun
   };
-  emitLifecycleHookAudit(input.workspaceRoot, audit, input.onAudit);
+  emitLifecycleHookAudit(input.workspaceRoot, audit, input.onAudit, failures);
   return {
     event: input.event,
     trusted,
@@ -1828,8 +1835,11 @@ export function createChatLifecycleHooksMiddleware(
         return undefined;
       }
       const toolInput = ownField(context.call, "arguments");
+      // An edit that did not match its file is a finished call whose content says `ok: false`.
+      const said = isPlainRecord(result.content) && ownField(result.content, "ok") === false ? result.content : undefined;
+      const ok = result.ok && said === undefined;
       const toolResult = {
-        ok: result.ok,
+        ok,
         content: result.content,
         ...(result.error !== undefined ? { error: result.error } : {})
       };
@@ -1846,9 +1856,9 @@ export function createChatLifecycleHooksMiddleware(
         ...(options.onAudit !== undefined ? { onAudit: options.onAudit } : {})
       };
       await runWorkspaceLifecycleHooks({ ...common, event: "PostToolUse" });
-      if (!result.ok) {
-        await runWorkspaceLifecycleHooks({ ...common, event: "PostToolUseFailure" });
-      } else {
+      if (!ok) await runWorkspaceLifecycleHooks({ ...common, event: "PostToolUseFailure" });
+      // An edit can also fail after the file was written: it could not be read back, or another program wrote to it.
+      if (ok || (result.ok && said !== undefined && (ownField(said, "editApplied") === true || ownField(said, "verification") !== undefined))) {
         const filePath = changedFilePath(context.call.name, toolInput);
         if (filePath !== undefined) {
           await runWorkspaceLifecycleHooks({ ...common, event: "FileChanged", filePath });
@@ -1996,16 +2006,27 @@ export function companyHooksWarning(company: CompanyHooksFile | undefined): stri
   return `Omega does not know everything in the hooks of the company's settings (${company.file}), and left this out: ${lifecycleHookErrorSummary(errors)}. ${others}.`;
 }
 
+/** What a person reads about a hook that failed: whose it is, which one, how, and that the chat went on. */
+function hookFailureLine(hook: ParsedLifecycleHook, outcome: LifecycleHookExecutionOutcome): string {
+  const matcher = hook.matchers.join("|");
+  const how = outcome.timedOut ? `stopped after ${hook.timeoutMs} ms`
+    : outcome.exitCode !== undefined ? `exit code ${outcome.exitCode}` : "it could not be run to its end";
+  return `A check ${hook.managed === true ? "that your company set" : "of this project"} failed (${hook.event}`
+    + `${matcher === "" || matcher === "*" ? "" : ` for ${JSON.stringify(matcher)}`}, ${how}). The chat went on without it.`;
+}
+
 /**
  * Build an audit observer that writes {@link lifecycleHookConfigWarning} once per distinct set of
- * config errors (hook audits fire on every tool call and turn end), and the company's once.
+ * config errors (hook audits fire on every tool call and turn end), the company's once, and each failure of a hook once.
  */
 export function createLifecycleHookConfigWarner(
-  write: (line: string) => void
-): (audit: Pick<LifecycleHookAuditRecord, "skipped" | "errors" | "company" | "didNotRun">) => void {
+  write: (line: string) => void,
+  writeFailure: (line: string) => void = write
+): (audit: Pick<LifecycleHookAuditRecord, "skipped" | "errors" | "company" | "didNotRun">, failures?: readonly string[]) => void {
   let lastKey: string | undefined;
   const saidOfCompany = new Set<string>();
-  return (audit) => {
+  const told = new Set<string>();
+  return (audit, failures = []) => {
     const { didNotRun } = audit;
     const whose = didNotRun?.of === "company" ? "the company's settings" : "this project (.omega/hooks.json)";
     const missed = didNotRun === undefined ? undefined
@@ -2015,6 +2036,11 @@ export function createLifecycleHookConfigWarner(
       if (line === undefined || saidOfCompany.has(line)) continue;
       saidOfCompany.add(line);
       write(line);
+    }
+    for (const line of failures) {
+      if (told.has(line)) continue;
+      told.add(line);
+      writeFailure(line);
     }
     const warning = lifecycleHookConfigWarning(audit);
     if (warning === undefined) return;
@@ -2026,7 +2052,7 @@ export function createLifecycleHookConfigWarner(
 }
 
 // Imported last (hoisted) so the lines above keep their numbers.
-import { parseJsonText, readTextFileSync } from "../json-file.js";
+import { parseJsonText } from "../json-file.js"; import { readPlainTextSync } from "../plain-file.js";
 import { hasNoProgram } from "./cmd-line.js";
 import { askWhileGuardsAreMissing } from "./directory-trust.js";
 import { digestOf, reviewFolderThings, type FolderReview, type FolderThing } from "./folder-things.js";

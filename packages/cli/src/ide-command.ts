@@ -413,6 +413,8 @@ function allowedDefault(
   chosen: string,
   env: Readonly<Record<string, string | undefined>>,
 ): string | undefined {
+  // At a server of the person's own the editor server goes on with a model that nobody has judged yet, unless its first one is named.
+  if (!namesModel(env) && chosen.endsWith(":gpt-4o-mini") && modelPolicyInForce(env)) return chosen;
   if (namesModel(env) || chosen !== `openai:${OPENAI_SMALL_MODEL}`) return undefined;
   // Which default is taken. The provider built from it is asked again with the key it sends.
   const byEnvironment = { oneKey: "environment" } as const;
@@ -691,4 +693,4 @@ export function permittedAcpBackend(
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import type { ModelProvider } from "@omega/core";
 import type { AcpAgentBackend, OmegaAcpBackendOptions } from "@omega/agent-server/acp";
-import { modelRefusal, servedModelRefusal } from "./model-policy.js";
+import { modelPolicyInForce, modelRefusal, servedModelRefusal } from "./model-policy.js";

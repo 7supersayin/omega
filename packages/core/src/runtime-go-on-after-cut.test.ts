@@ -1,6 +1,7 @@
 /** After a reply that was cut at the output limit: what the model is told, and what a check reads of the answer. */
 import { expect, it } from "vitest";
 import { OMEGA_ADVERSARIAL_VERIFY_PROTOCOL } from "./adversarial-verify.js";
+import { CUT_ANSWER_QUESTION as OWN } from "./cut-answer.js";
 import { ProviderRegistry } from "./models.js";
 import { OmegaRuntime, type OmegaRuntimeRunOptions } from "./runtime.js";
 import { ToolRegistry } from "./tools.js";
@@ -8,9 +9,6 @@ import type { ModelProvider, ModelRequest, ModelStreamEvent } from "./types.js";
 
 const GO_ON = Symbol.for("omega.runtime.go-on-after-cut");
 const LAST_PART = Symbol.for("omega.adversarial-verify.last-part");
-const OWN =
-  "Your previous response hit the output token limit before finishing. Keep reasoning concise and immediately execute the next concrete tool call, or provide a brief final summary if all requirements are already verified.";
-
 /** A run whose first reply is cut: what the model reads after it. */
 async function afterACut(options: object): Promise<unknown> {
   const requests: ModelRequest[] = [];
@@ -45,7 +43,7 @@ async function afterACut(options: object): Promise<unknown> {
   }) as OmegaRuntimeRunOptions;
   const agent = { id: "a", name: "A", model: "scripted", instructions: "Answer.", tools: ["look"] };
   const output = await runtime.run(agent, { input: "Print three rows.", sessionId: "s" }, given);
-  expect(output.content).toBe("w 3.");
+  expect(output.content).toBe("Row 1, Row 2, Row 3.");
   expect(requests).toHaveLength(2);
   expect(requests[1]!.messages.at(-2)).toMatchObject({
     role: "assistant",
@@ -128,13 +126,11 @@ it("a check reads the cut parts that stay on the screen and the last one as one 
   };
   const cut = ["Row 1, Ro…", "w 2, Ro…", "w 3."];
   // Its evidence does not hold a cut part as if it were the end of the answer.
-  const whole = { claimed: "Row 1, Row 2, Row 3.", last: "w 3.", hasCutPart: false };
+  const whole = { claimed: "Row 1, Row 2, Row 3.", last: undefined, hasCutPart: false };
   expect(await judged(cut, goesOn)).toEqual([whole]);
   expect(await judged(["look", ...cut], goesOn)).toEqual([whole]);
-  // Without the words of a surface the model writes an answer of its own.
-  expect(await judged(["Row 1, Ro…", "In short: 3 rows."], {})).toEqual([
-    { claimed: "In short: 3 rows.", last: undefined, hasCutPart: true },
-  ]);
+  // Without the words of a surface the runtime asks for the rest in its own.
+  expect(await judged(cut, {})).toEqual([whole]);
   // A step in between, or a refusal, begins another answer.
   expect(await judged(["Row 1, Ro…", "look", "It is done."], goesOn)).toEqual([
     { claimed: "It is done.", last: undefined, hasCutPart: true },

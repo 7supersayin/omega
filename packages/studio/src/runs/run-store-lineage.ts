@@ -3,7 +3,7 @@
 // drift/run-graphs.ts); Postgres keeps the same rows in the run store's schema, so a run's lineage and graph, a fork's link
 // and a copied thread are read on every server that opens the database.
 
-import type { JsonObject, WorkflowRunCreate } from "@omega/core";
+import type { AgentWorkflowRunInput, JsonObject, WorkflowRunCreate } from "@omega/core";
 import type { StudioRunLineage } from "@omega/studio-protocol";
 import type { StudioRunGraph } from "../drift/run-graphs.js";
 import type { RuntimeIdentity } from "../store/revision-ownership.js";
@@ -45,6 +45,8 @@ export interface StudioThreadCopyRun {
   readonly from: string;
   readonly to: string;
   readonly core?: WorkflowRunCreate;
+  /** The input the copy goes on with, in place of the original's (an open run of somebody else becomes the copier's). */
+  readonly input?: AgentWorkflowRunInput;
   /** Private tool-review literals to carry into the copy, not a copy of the interrupt row. */
   readonly toolReviewForms?: readonly string[];
 }
@@ -71,6 +73,8 @@ export interface StudioThreadCopy {
 export interface StudioForkRecords {
   /** The run's link, lineage and (given) graph in one transaction: all, or none. */
   recordFork(record: StudioForkRecord): Promise<void>;
+  /** This store writes a copied run's own `input`. Without it a copy that needs one is refused. */
+  readonly copiesTakeInput?: true;
   /** The copy's thread, runs, events, graphs, links, lineage and core's records in one transaction: all, or none. */
   copyThread(copy: StudioThreadCopy): Promise<void>;
 }

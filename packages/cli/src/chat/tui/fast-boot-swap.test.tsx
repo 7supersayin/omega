@@ -79,6 +79,8 @@ vi.mock("./load-app.js", async (original) => ({
 }));
 
 const { tryRunFastChatTui } = await import("./fast-boot.js");
+const { forgetUnsentWords, leaveUnsentWords, takeUnsentWords, wordsAreIn } =
+  await import("./unsent-words.js");
 
 const settle = (ms = 50) => new Promise((resolve) => setTimeout(resolve, ms));
 const home = mkdtempSync(path.join(os.tmpdir(), "omega-fb-swap-"));
@@ -90,6 +92,7 @@ afterEach(() => {
   seen.atSessionReady = () => {};
   seen.aboveScreen.length = 0;
   seen.steps.length = 0;
+  forgetUnsentWords();
 });
 afterAll(() => rmSync(home, { recursive: true, force: true }));
 
@@ -110,6 +113,52 @@ async function firstScreen() {
   await settle();
   return screen;
 }
+
+describe("what the last start in this folder left unsent", () => {
+  const env = { OMEGA_HOME: path.join(home, ".omega") };
+  const left = (...texts: string[]): void => {
+    wordsAreIn(() => ({ folder: home, texts }));
+    leaveUnsentWords(env);
+  };
+
+  it("stands in the box of the first picture, and an Enter that was meant for the shell does not send it", async () => {
+    left("fix the login page");
+    const { stdin, lastFrame, unmount } = await firstScreen();
+    expect(lastFrame()).toContain("fix the login page");
+    expect(lastFrame()).toContain("Not sent yet. Enter sends all of it.");
+    stdin.write("\r");
+    await settle();
+    expect(lastFrame()).toContain("fix the login page");
+    expect(lastFrame()).not.toContain("goes out next");
+    await settle(2_200);
+    stdin.write("\r");
+    await settle();
+    expect(lastFrame()).toMatch(/goes out next +fix the login page/u);
+    expect(takeUnsentWords(home, env)).toBeUndefined();
+    unmount();
+  });
+
+  it("is kept again when nobody sends it, before the chat is there", async () => {
+    left("fix the login page");
+    const { stdin, unmount } = await firstScreen();
+    stdin.write(" and the cart");
+    await settle();
+    expect(leaveUnsentWords(env)).toContain("\n  fix the login page and the cart\n");
+    expect(takeUnsentWords(home, env)).toBe("fix the login page and the cart");
+    unmount();
+  });
+
+  it("messages that wait there and what stands in the box are kept in their order, a command is not", async () => {
+    const { stdin, unmount } = await firstScreen();
+    for (const keys of ["first", "\r", "/model", "\r", "second", "\r", "not sent yet"]) {
+      stdin.write(keys);
+      await settle(300);
+    }
+    expect(leaveUnsentWords(env)).toContain("3 messages were not sent.");
+    expect(takeUnsentWords(home, env)).toBe("first\nsecond\nnot sent yet");
+    unmount();
+  });
+});
 
 describe("what was typed at the first chat screen when the app replaces it", () => {
   it("reaches the app once and in order, and the app is told that keys were taken", async () => {
@@ -210,7 +259,9 @@ describe("the update notice at the first chat screen", () => {
   it("is written by the screen itself, above what it shows", async () => {
     const { unmount } = await firstScreen();
     seen.load();
-    await vi.waitFor(() => expect(seen.aboveScreen).toEqual(["A new version is out.\n"]), { timeout: 5_000 });
+    await vi.waitFor(() => expect(seen.aboveScreen).toEqual(["A new version is out.\n"]), {
+      timeout: 5_000,
+    });
     unmount();
   });
 

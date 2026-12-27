@@ -395,7 +395,7 @@ export function createRetryingModelProvider(given: ModelProvider, options: Model
   // Wrapping a retrying provider replaces its policy instead of stacking a second one (3 x 3 attempts). A layer over
   // one (`withCallBudget`, a redaction) is kept: the wrapper under it retries, and what that one ruled final is not re-sent.
   const previous = inheritedThroughPlainLayers<{ inner: ModelProvider; replaySafe?: ModelRetryOptions["isAdditionalReplaySafe"]; resendStreamCut?: boolean;
-    resendStreamCutAfter?: boolean; resendStreamCutRunBudget?: number; resendGatewayError?: boolean; resendInternalServerError?: boolean; resendGatewayErrorRunBudget?: number; namedRetries?: number; connectionBackoff?: ConnectionBackoff; rateLimitBackoff?: RateLimitBackoff }>(given, RETRY_INNER);
+    resendStreamCutAfter?: boolean; resendStreamCutRunBudget?: number; resendGatewayError?: boolean; resendInternalServerError?: boolean; resendGatewayErrorRunBudget?: number; namedRetries?: number; connectionBackoff?: ConnectionBackoff; rateLimitBackoff?: ModelRateLimitBackoffOptions }>(given, RETRY_INNER);
   const inner = previous?.inner ?? given;
   // Tuning a retrying provider (`{ maxRetries: 5 }`) keeps the replay-safety rule it was built with, so it
   // does not silently lose the rate-limit retry; pass `isAdditionalReplaySafe` to replace the rule.
@@ -407,7 +407,7 @@ export function createRetryingModelProvider(given: ModelProvider, options: Model
     ? { ...options, resendStreamCutAfterOutput: true } : options;
   const resendStreamCutAfterOutput = options.resendStreamCutAfterOutput === true;
   options = withInheritedGatewayErrorGrant(options, previous?.resendGatewayError === true, previous?.resendInternalServerError === true);
-  options = withInheritedNamedRetries(withInheritedConnectionBackoff(options, previous?.connectionBackoff), previous?.namedRetries); const rateLimitBackoff = rateLimitBackoffOf(options, previous?.rateLimitBackoff); options = { ...options, ...(rateLimitBackoff === undefined ? {} : { [RATE_LIMIT_BACKOFF]: rateLimitBackoff }) };
+  options = withInheritedNamedRetries(withInheritedConnectionBackoff(options, previous?.connectionBackoff), previous?.namedRetries); const rateLimitBackoff = rateLimitBackoffOf(options, previous?.rateLimitBackoff); options = { ...options, rateLimitBackoff };
   const resendStreamCutRunBudget = options.resendStreamCutRunBudget ?? previous?.resendStreamCutRunBudget ?? DEFAULT_STREAM_CUT_RESEND_RUN_BUDGET;
   if (!Number.isInteger(resendStreamCutRunBudget) || resendStreamCutRunBudget < 0) {
     throw new TypeError("Model retry resendStreamCutRunBudget must be a non-negative integer.");
@@ -461,7 +461,7 @@ export function createRetryingModelProvider(given: ModelProvider, options: Model
     const delay = Math.max(scheduled, askedWithJitter);
     const delayMs = remaining === undefined ? delay : Math.max(1, Math.ceil(delay));
     if (remaining !== undefined && (!Number.isFinite(delayMs) || delayMs > remaining)) throw markModelTransportFinal(error, attempt + before > 0);
-    onRetry?.({ attempt: attempt + before + 1, delayMs, error, request, ...cut, ...connectionInfo(connection), ...(pause === undefined ? {} : { [RATE_LIMIT_PAUSE]: true }) });
+    onRetry?.({ attempt: attempt + before + 1, delayMs, error, request, ...cut, ...connectionInfo(connection), ...(pause === undefined ? {} : { rateLimitPause: true as const }) });
     transportRetryObserver.getStore()?.({ attempt: attempt + before + 1, delayMs, error });
     await sleepWithSignal(sleep(delayMs, request.signal), request.signal);
     onRetryResume?.({ attempt: attempt + before + 1, request });
@@ -1379,49 +1379,54 @@ import { createResendAllowance } from "./model-resend-allowance.js"; import { is
 const RESET_FIRST_RESEND_JITTER_MS = 50;
 import { begunAnswersOf, modelCallBegunLeft, modelCallRetriesLeft, noteBegunAnswers } from "./model-call-resends.js";
 
-// The waits for a rate limit. Declared last so the lines above keep their numbers.
-/**
- * Key of these waits in the options of {@link createRetryingModelProvider}. Only Omega's own commands set it
- * (`rateLimitBackoff` in the command line's chat/retry-policy.ts): it is no public option, and without it a call waits as
- * long as `maxRetries` says.
- *
- * It is about an answer with 429 or 529, or one that says the provider is overloaded. Most limits are counted by the
- * minute, and the usual tries are over in a few seconds. It makes nothing re-sendable: every veto applies first, and a
- * call whose model output started is not sent again by it.
- *
- * When the answer names no time to wait, the waits grow from 0.5-1 s to 15-30 s, each with a random part, until they
- * add up to between five sixths and all of `totalMs`. These tries come on top of `maxRetries`, which stays for every
- * other failure. When it names one (`Retry-After`), that is waited out as without the key, and these waits go on after
- * the last of the `maxRetries` tries while the call has waited less than `totalMs`. A named time above
- * `maxRetryAfterMs` still ends the call at once. A named time gets a random part of up to a quarter of
- * `maxRetryAfterMs` on top, so that calls refused together are not sent together; with `jitter: "none"` it does not.
- *
- * It does not hold for a spent quota, for a limit that is counted by the hour, the day or longer, or with
- * `maxRetries: 0`. `totalRetryBudgetMs` and the request's abort signal end it too. Re-wrapping a retrying provider keeps
- * the waits it was built with unless the new options set the key.
- */
-const RATE_LIMIT_BACKOFF = Symbol.for("omega.model-retry.rate-limit-backoff");
+// The waits for a rate limit (`rateLimitBackoff`). Declared last so the lines above keep their numbers.
+/** The options of {@link createRetryingModelProvider} for the waits for a rate limit. */
+export interface ModelRetryOptions {
+  /**
+   * How long a call waits for a rate limit to pass: an answer with 429 or 529, or one that says the provider is
+   * overloaded. Most limits are counted by the minute, and the usual tries are over in a few seconds. The option makes
+   * nothing re-sendable: every veto applies first, and a call whose model output started is not sent again by it.
+   *
+   * When the answer names no time to wait, the waits grow from 0.5-1 s to 15-30 s, each with a random part, until they
+   * add up to between five sixths and all of `totalMs`. These tries come on top of `maxRetries`, which stays for every
+   * other failure. When it names one (`Retry-After`), that is waited out as without the option, and these waits go on
+   * after the last of the `maxRetries` tries while the call has waited less than `totalMs`. A named time above
+   * `maxRetryAfterMs` still ends the call at once. A named time gets a random part of up to a quarter of
+   * `maxRetryAfterMs` on top, so that calls refused together are not sent together; with `jitter: "none"` it does not.
+   *
+   * It does not hold for a spent quota, for a limit that is counted by the hour, the day or longer, or with
+   * `maxRetries: 0`. `totalRetryBudgetMs` and the request's abort signal end it too.
+   *
+   * `onRetry` gets `rateLimitPause`. Re-wrapping a retrying provider keeps the option it was built with unless the new
+   * options set this field. Omega's own clients turn it on; Core leaves it off.
+   */
+  readonly rateLimitBackoff?: ModelRateLimitBackoffOptions | undefined;
+}
 
-/** Key of `true` in what `onRetry` receives before a wait that comes on top of `maxRetries`. Omega's own commands read it. */
-const RATE_LIMIT_PAUSE = Symbol.for("omega.model-retry.rate-limit-pause");
-
-interface RateLimitBackoff {
+/** The {@link ModelRetryOptions.rateLimitBackoff} option. */
+export interface ModelRateLimitBackoffOptions {
   /** The most one call waits in all, in ms, or how much for this refusal. 0 leaves the refusal to the usual tries. */
   readonly totalMs: number | ((refusal: { readonly error: unknown; readonly request: ModelRequest }) => number);
   /** Random source for these waits; must return a finite value in [0, 1). Default: {@link ModelRetryOptions.random}. */
   readonly random?: () => number;
 }
 
+/** What `onRetry` receives before a wait for a rate limit. */
+export interface ModelRetryInfo {
+  /** True when this retry comes on top of `maxRetries` ({@link ModelRetryOptions.rateLimitBackoff}). */
+  readonly rateLimitPause?: true;
+}
+
 /** The longest wait for a named time, as a multiple of `maxRetryAfterMs`: the random part on top of it. */
 const LONGEST_ASKED_SPREAD = 1.25;
 
-function rateLimitBackoffOf(options: ModelRetryOptions, inherited: RateLimitBackoff | undefined): RateLimitBackoff | undefined {
-  const given: unknown = (options as { readonly [RATE_LIMIT_BACKOFF]?: unknown })[RATE_LIMIT_BACKOFF] ?? inherited;
+function rateLimitBackoffOf(options: ModelRetryOptions, inherited: ModelRateLimitBackoffOptions | undefined): ModelRateLimitBackoffOptions | undefined {
+  const given: unknown = options.rateLimitBackoff ?? inherited;
   if (given === undefined) return undefined;
-  if (given === null || typeof given !== "object") throw new TypeError("The waits for a rate limit must be an object.");
-  const { totalMs, random } = given as Partial<RateLimitBackoff>;
+  if (given === null || typeof given !== "object") throw new TypeError("Model retry rateLimitBackoff must be an object.");
+  const { totalMs, random } = given as Partial<ModelRateLimitBackoffOptions>;
   if (typeof totalMs !== "function" && (typeof totalMs !== "number" || !Number.isFinite(totalMs) || totalMs < 0)) {
-    throw new TypeError("totalMs of the waits for a rate limit must be a finite non-negative number or a function.");
+    throw new TypeError("Model retry rateLimitBackoff.totalMs must be a finite non-negative number or a function.");
   }
   return { totalMs, ...(random === undefined ? {} : { random }) };
 }
@@ -1480,7 +1485,7 @@ interface RateLimitWaits {
  * error and its causes.
  */
 function rateLimitWaits(
-  backoff: RateLimitBackoff | undefined,
+  backoff: ModelRateLimitBackoffOptions | undefined,
   random: () => number,
   words: (error: unknown) => string,
 ): RateLimitWaits {

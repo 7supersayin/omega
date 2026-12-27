@@ -1,22 +1,28 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Box, Text, useStdout } from "ink";
 import type { TuiThinking, TuiTool, TuiToolCard, WithTheme } from "../types.js";
 import { MarkdownParts } from "./MarkdownParts.js";
 import { isOrchestrationChipRow } from "../../orchestration-script-chip.js";
 import { ActivityLane } from "./ActivityLane.js";
 import { Shimmer } from "./Shimmer.js";
-import { looksLikeTableRow, parseFenceOpen } from "../markdown-format.js";
-import { isIncompleteJsonDocument, splitStreamForRender } from "../stream-format.js";
+import { fileFinder, type FindFile } from "../answer-files.js";
+import { isMatchingFenceClose, parseFenceOpen, parseTableAt } from "../markdown-format.js";
+import { parseBlockMathAt } from "../math-format.js";
+import { splitStreamForRender } from "../stream-format.js";
 import { classifyJsonDocumentPrefix } from "../json-document-prefix.js";
 import { advanceReveal } from "../stream-reveal.js";
 import { DEFAULT_MOTION_LEVEL, type MotionLevel } from "../motion.js";
 import { screenToolDetail, screenToolName, screenToolOutcome } from "../plain-screen.js";
 import { salientToolDetail } from "../tool-format.js";
-import { fitLiveBody, planLiveBlock, tailWrappedRows, textRowCount } from "../live-viewport.js";
-import { pageColumns, unmarkedTools, withoutMark } from "../page.js";
+import { fitLiveBody, fullRows, planLiveBlock, tailWrappedRows, textRowCount } from "../live-viewport.js";
+import { insideMargins, unmarkedTools, withoutMark, wordMargins } from "../page.js";
+import { beginsWithBlock } from "../who-speaks.js";
+import { OmegaPart, omegaRows } from "./surface/OmegaRow.js";
+import { InWords } from "./surface/place.js";
+import { codeAir } from "./Markdown.js";
 
 /**
- * A blinking block cursor for in-flight streams. Isolated so its hook lives
+ * A blinking block cursor for the thoughts that come. Isolated so its hook lives
  * outside any list and the first synchronous render is deterministic (visible).
  */
 function BlinkingCursor({ color, motion = DEFAULT_MOTION_LEVEL }: { readonly color: string; readonly motion?: MotionLevel }) {
@@ -49,10 +55,9 @@ export interface StreamingAssistantProps extends WithTheme {
   /** W2-12 — motion level, forwarded to the pre-answer {@link Shimmer}. Default: full. */
   readonly motion?: MotionLevel;
   /**
-   * F16 — the most terminal rows this whole block may paint (margin, header, thinking, tool lane, body,
-   * cursor), in WRAPPED screen rows at `columns`. The block lives in Ink's repainting region, which must
+   * F16 — the most terminal rows this whole block may paint (margin, header, thinking, tool lane, body), in WRAPPED screen rows at `columns`. The block lives in Ink's repainting region, which must
    * stay shorter than the terminal; the App derives this from the rows everything else there takes.
-   * The body shows its newest tail (an open block included) under a one-row "earlier lines" note; the
+   * The body shows its newest tail under a one-row "earlier lines" note; the
    * settled transcript still receives the full answer. Undefined leaves the block unbounded.
    */
   readonly maxRows?: number;
@@ -65,35 +70,70 @@ export interface StreamingAssistantProps extends WithTheme {
    * block then drops its own pre-answer shimmer.
    */
   readonly activityLine?: boolean;
+  /** Omega begins to speak with it: its name stands above, as it will above the finished answer. */
+  readonly beginsOmega?: boolean;
 }
 
 /** Cells a tool-lane row needs besides its label: the spinner/glyph, separators and the elapsed clock. */
 const TOOL_ROW_CHROME_CELLS = 10;
-/** The blinking cursor glyph, counted where it shares a wrapped `<Text>` with streamed text. */
+/** The blinking cursor glyph, counted where it shares a wrapped `<Text>` with the thoughts. */
 const CURSOR_CELL = "▍";
+
+/** While Omega works its star is beside the live row, so its name has none. */
+function Named({ theme, hasName, isApart, children }: WithTheme & { readonly hasName: boolean; readonly isApart: boolean; readonly children: ReactNode }) {
+  return hasName ? (
+    <OmegaPart theme={theme} isApart={isApart} hasStar={false}>
+      {children}
+    </OmegaPart>
+  ) : (
+    <Box flexDirection="column">{children}</Box>
+  );
+}
+
+/** A lower live block has no room for the name; it stands above the finished answer. */
+const LEAST_ROWS_FOR_NAME = 6;
 
 function earlierNote(count: number, noun: string): string {
   return `${count} earlier ${noun}${count === 1 ? "" : "s"}`;
 }
 
-/**
- * The rows of a block that is not closed yet. Of code that is its lines: the row with the marks and the language is not in the finished
- * answer either. An empty row stands there when there is text before it, as in the finished answer.
- */
-export function openBlockRows(before: string, open: string): readonly string[] {
-  if (open.length === 0) return [];
-  const rows = open.split("\n");
-  if (parseFenceOpen(rows[0]!) === null) return rows;
-  return before.trim() === "" ? rows.slice(1) : ["", ...rows.slice(1)];
+/** In a chat that works on another computer no file is looked up; web addresses are links there, too. */
+const NO_FILES: FindFile = () => undefined;
+
+/** The lines before a formula of its own rows that is still being written: its source would stand there and then be exchanged. */
+function withoutOpenFormula(text: string): string {
+  if (!text.includes("$$")) return text;
+  const lines = text.split("\n");
+  let fence: ReturnType<typeof parseFenceOpen> = null;
+  for (let at = 0; at < lines.length; at += 1) {
+    const line = lines[at]!;
+    if (fence !== null) {
+      if (isMatchingFenceClose(line, fence)) fence = null;
+      continue;
+    }
+    fence = parseFenceOpen(line);
+    if (fence !== null || !line.trimStart().startsWith("$$")) continue;
+    const formula = parseBlockMathAt(lines, at);
+    if (formula !== null) at = formula.next - 1;
+    else if (!lines.slice(at).some((later, k) => later.trimEnd().endsWith("$$") && (k > 0 || later.trim().length > 2))) return lines.slice(0, at).join("\n");
+  }
+  return text;
 }
 
-/** Open-table pending is pipe-paragraph flicker if painted; hold a cursor until the block closes. */
-function isTablePending(pending: string): boolean {
-  if (pending.length === 0) return false;
-  if (/^\s*(```|~~~)/.test(pending)) return false;
-  if (isIncompleteJsonDocument(pending)) return false;
-  const first = pending.split("\n").find((line) => line.trim().length > 0) ?? "";
-  return looksLikeTableRow(first);
+/**
+ * The part of the lines that have come which stands on the screen: all but a line that may begin a table. Code and a table are drawn from
+ * their first line on as they are at the end. `isOpen`: the next line belongs to a block of its own, so it waits until it is whole.
+ */
+export function writtenLines(revealed: string): { readonly text: string; readonly isOpen: boolean } {
+  const { stable, pending } = splitStreamForRender(revealed);
+  if (pending === "") return { text: withoutOpenFormula(stable), isOpen: false };
+  const lines = pending.split("\n");
+  const isCode = parseFenceOpen(lines[0]!) !== null;
+  // Neither a surface without a line on it, nor the first row of what may be a table.
+  if (isCode ? lines.length < 3 && (lines[1] ?? "") === "" : parseTableAt(lines, 0) === null) return { text: stable, isOpen: true };
+  // The line after the last break has not begun: it would be an empty row that goes when the block ends.
+  const block = isCode ? pending.replace(/\n$/u, "") : pending;
+  return { text: stable === "" ? block : `${stable}\n${block}`, isOpen: isCode };
 }
 
 const MemoSettledToolRow = memo(function MemoSettledToolRow({
@@ -116,9 +156,10 @@ const MemoSettledToolRow = memo(function MemoSettledToolRow({
 /**
  * The live in-flight assistant block: optional muted thinking (with a "thinking…"
  * header and a blinking cursor while streaming), the tool activity lane, then the
- * live streaming markdown body. Drawn as the settled answer is, so it lands in place when the turn settles.
+ * live streaming markdown body. It is drawn by the same hand as the finished answer, and only what stays as it is stands there: whole
+ * lines, and of the line that is being written its full rows. So nothing moves and nothing is exchanged when the turn ends.
  */
-export const StreamingAssistant = memo(function StreamingAssistant({ theme, streamingText: givenText, thinking: givenThinking, tools: givenTools, settledRun: givenRun, frames, revealCadenceMs, motion = DEFAULT_MOTION_LEVEL, maxRows, columns, fullscreen = false, activityLine = false }: StreamingAssistantProps) {
+export const StreamingAssistant = memo(function StreamingAssistant({ theme, streamingText: givenText, thinking: givenThinking, tools: givenTools, settledRun: givenRun, frames, revealCadenceMs, motion = DEFAULT_MOTION_LEVEL, maxRows, columns, fullscreen = false, activityLine = false, beginsOmega = false }: StreamingAssistantProps) {
   // Drawn without the mark of the person's words, as the settled answer is (page.ts).
   const streamingText = useMemo(() => withoutMark(givenText), [givenText]);
   const thinking = useMemo(() => (givenThinking === undefined ? undefined : { ...givenThinking, text: withoutMark(givenThinking.text) }), [givenThinking]);
@@ -161,50 +202,33 @@ export const StreamingAssistant = memo(function StreamingAssistant({ theme, stre
 
   // The text the body reveals: the paced committed prefix under cadence, else the whole stream (unchanged).
   const sourceText = cadenceOn ? streamingText.slice(0, Math.min(committedLength, streamingText.length)) : streamingText;
-  const moreToReveal = cadenceOn && Math.min(committedLength, streamingText.length) < streamingText.length;
 
   const showThinking = thinking !== undefined && (thinking.text.length > 0 || thinking.streaming);
   const thinkingShown = thinking?.text ?? "";
-  // Fence-safe split: render the settled prefix as markdown; hold an open code fence as raw/dim so it
-  // never renders broken mid-stream (ST1b). When the fence closes, `pending` is empty and it all renders.
-  // LINE-BY-LINE reveal (owner ask): hold back the in-flight PARTIAL line — the text after the last newline — so
-  // the answer appears a whole line at a time rather than character-by-character. The held line shows once its
-  // newline arrives (or at settle, where the transcript renders the full message). A cursor marks the line in
-  // progress so it never looks frozen.
-  // Whole-message JSON skips line-by-line: incomplete documents stay unpainted (no dim dump), and a
-  // parseable document snaps to the json card even before a trailing newline arrives.
+  // Whole-message JSON stays unpainted until it parses (no dim dump), and then snaps to the json card even before a trailing newline arrives.
   // One recognizer pass per distinct buffer (not two JSON.parse calls per render).
   const jsonState = useMemo(() => classifyJsonDocumentPrefix(sourceText), [sourceText]);
-  const jsonIncomplete = jsonState === "incomplete";
-  const jsonComplete = jsonState === "complete";
-  const lastNewline = sourceText.lastIndexOf("\n");
-  const revealed = jsonComplete || jsonIncomplete
-    ? sourceText
-    : (lastNewline >= 0 ? sourceText.slice(0, lastNewline + 1) : "");
-  const writingLine = !jsonComplete && !jsonIncomplete && sourceText.length > revealed.length;
-  const { stable, pending } = splitStreamForRender(revealed);
-  const hidePendingBody = jsonIncomplete || isTablePending(pending);
-  const stableBody = stable.replace(/\n$/, "");
-  // A response without a newline must still appear while it streams. Plain text avoids reparsing
-  // incomplete markdown on every character; normal markdown rendering takes over at the first newline.
-  // Incomplete JSON is never first-line writing — that was the single-line dump.
-  const firstLineStreaming = !jsonIncomplete && pending.length === 0 && stableBody.length === 0 && streamingText.length > 0 && !streamingText.includes("\n");
-  const writing = firstLineStreaming ? streamingText : "";
-  const showWritingLine = writing.length > 0;
-  // ST1c — before the first answer token lands, show a subtle shimmer where the body will be. The FIRST
-  // delta (even a partial line held back) flips `streamingText.length > 0`, so the shimmer gives way to the
-  // real body + writing cursor. StreamingAssistant only mounts once a turn is active (App gates it), so an
-  // empty `streamingText` here means "turn running, answer not started yet".
-  const awaitingFirstToken = streamingText.length === 0 && !activityLine;
-  const trailingCursor = !showWritingLine && (writingLine || pending.length > 0 || moreToReveal);
+  const revealed = jsonState === "complete" ? sourceText : jsonState === "incomplete" ? "" : sourceText.slice(0, sourceText.lastIndexOf("\n") + 1);
+  const written = useMemo(() => writtenLines(revealed), [revealed]);
 
-  // F16 — the row budget. Every row this block paints is counted at the real width: thinking, tool lane and
-  // cursor first, then the body gets the rest. Rows that
+  const terminalColumns = Math.max(1, columns ?? stdout?.columns ?? 80);
+  const bodyWidth = insideMargins(terminalColumns);
+  // The line that is being written, by its full rows. The very first row of an answer stands there by whole words: nobody waits for a full one.
+  const partial = jsonState === "incomplete" || written.isOpen ? "" : sourceText.slice(revealed.length);
+  const isFirstLine = written.text.trim() === "";
+  const open = useMemo(() => fullRows(partial, bodyWidth, bodyWidth, isFirstLine), [partial, bodyWidth, isFirstLine]);
+  const answer = open === "" ? written.text : written.text === "" ? open : `${written.text}${written.text.endsWith("\n") ? "" : "\n"}${open}`;
+  const hasAnswer = answer.trim() !== "";
+  // ST1c — before the first words stand there, a subtle shimmer marks where the body will be; not beside the App's own live row.
+  const awaitingFirstToken = !hasAnswer && !activityLine;
+  // Looked up while it is written, so that no name changes its colour at the end. Each name is looked up once (answer-files.ts).
+  const hasText = streamingText.length > 0;
+  const files = useMemo(() => fileFinder() ?? NO_FILES, [hasText]);
+
+  // F16 — the row budget. Every row this block paints is counted at the real width: thinking and tool lane
+  // first, then the body gets the rest. Rows that
   // do not fit are held back behind one-row notes — never painted past the budget, because Ink cannot
   // erase a repainting region taller than the terminal and then eats the transcript's last line.
-  const terminalColumns = Math.max(1, columns ?? stdout?.columns ?? 80);
-  // Also code and tables stay within the page while they are written: rows as wide as the window would stand twice when it gets narrower.
-  const bodyWidth = pageColumns(terminalColumns);
   const budgeted = maxRows !== undefined && maxRows > 0;
   const settled = settledRun ?? [];
   const thinkingCursor = thinking?.streaming === true ? CURSOR_CELL : "";
@@ -213,6 +237,10 @@ export const StreamingAssistant = memo(function StreamingAssistant({ theme, stre
     () => (showThinking ? textRowCount(thinkingShown + thinkingCursor, bodyWidth) : 0),
     [showThinking, thinkingShown, thinkingCursor, bodyWidth]
   );
+  // The rows of the name count, too. In a very small window the answer needs them more.
+  const hasName = beginsOmega && (!budgeted || maxRows >= LEAST_ROWS_FOR_NAME);
+  const isApartFromName = showThinking || settled.length > 0 || tools.length > 0 || awaitingFirstToken || beginsWithBlock(streamingText);
+  const nameRows = hasName ? omegaRows(terminalColumns, isApartFromName) : 0;
   const plan = budgeted
     ? planLiveBlock({
         maxRows,
@@ -221,7 +249,7 @@ export const StreamingAssistant = memo(function StreamingAssistant({ theme, stre
         thinking: showThinking,
         thinkingTextRows: thinkingTextRowCount,
         hasAnswer: streamingText.length > 0,
-        extraRows: (awaitingFirstToken ? 1 : 0) + (trailingCursor ? 1 : 0)
+        extraRows: (awaitingFirstToken ? 1 : 0) + nameRows
       })
     : undefined;
   const settledShown = plan !== undefined ? settled.slice(settled.length - plan.settledShown) : settled;
@@ -235,23 +263,15 @@ export const StreamingAssistant = memo(function StreamingAssistant({ theme, stre
   );
   // A budget too small for the thinking section drops it rather than overrun (the lane's note row too).
   const thinkingVisible = showThinking && (plan === undefined || plan.thinkingShown);
-  const shownPending = hidePendingBody ? "" : pending;
-  const writingFits = plan === undefined || textRowCount(writing + CURSOR_CELL, bodyWidth) <= plan.bodyRows;
-  const writingTail = showWritingLine && !writingFits
-    ? tailWrappedRows(writing, bodyWidth, plan!.bodyRows - 1, CURSOR_CELL)
-    : { text: writing, hiddenRows: 0 };
   // One fit per distinct body/geometry: status ticks and tool updates re-render this block without it.
-  const bodyRowBudget = plan !== undefined && !showWritingLine ? plan.bodyRows : undefined;
-  const body = useMemo(() => {
-    const pendingLines = openBlockRows(stableBody, shownPending);
-    return bodyRowBudget !== undefined
-      ? fitLiveBody({ stable: stableBody, pending: pendingLines, width: bodyWidth, columns: bodyWidth, maxRows: bodyRowBudget })
-      : { stable: stableBody, pending: pendingLines, tailRows: [] as readonly string[], hiddenLines: 0, rows: 0 };
-  }, [stableBody, shownPending, bodyWidth, terminalColumns, bodyRowBudget]);
-  const bodyHidden = showWritingLine ? writingTail.hiddenRows : body.hiddenLines;
+  const bodyRowBudget = plan?.bodyRows;
+  const air = codeAir(theme, stdout?.rows);
+  const body = useMemo(() => bodyRowBudget !== undefined
+    ? fitLiveBody({ stable: answer, air, width: bodyWidth, columns: bodyWidth, maxRows: bodyRowBudget })
+    : { stable: answer, tailRows: [] as readonly string[], hiddenLines: 0, rows: 0 }, [answer, air, bodyWidth, bodyRowBudget]);
   // A clamped body is also HARD-clipped to the rows it was fitted into: the estimate mirrors Markdown's
   // layout, and the clip (newest rows pinned to the bottom) holds the budget even where it would not.
-  const bodyClip = plan !== undefined && bodyHidden > 0 && !showWritingLine ? Math.max(0, Math.min(body.rows, plan.bodyRows - 1)) : undefined;
+  const bodyClip = plan !== undefined && body.hiddenLines > 0 ? Math.max(0, Math.min(body.rows, plan.bodyRows - 1)) : undefined;
 
   const bodyContent = (
     <>
@@ -260,34 +280,15 @@ export const StreamingAssistant = memo(function StreamingAssistant({ theme, stre
           {row.length > 0 ? row : " "}
         </Text>
       ))}
-
-      {body.stable.length > 0 ? (
-        <MarkdownParts theme={theme} text={body.stable} columns={bodyWidth} />
-      ) : null}
-
-      {body.pending.length > 0 ? (
-        <Box flexDirection="column" width={bodyWidth}>
-          {body.pending.map((line, i) => (
-            <Text key={i} color={theme.dim} wrap="truncate-end">
-              {line.length > 0 ? line : " "}
-            </Text>
-          ))}
-        </Box>
-      ) : showWritingLine ? (
-        <Box width={bodyWidth}>
-          <Text wrap="wrap">
-            <Text color={theme.text}>{writingTail.text}</Text>
-            <BlinkingCursor color={theme.dim} motion={activityLine ? "off" : DEFAULT_MOTION_LEVEL} />
-          </Text>
-        </Box>
-      ) : null}
+      {body.stable.trim().length > 0 ? <MarkdownParts theme={theme} text={body.stable} columns={bodyWidth} files={files} /> : null}
     </>
   );
 
   // The same place and width as the finished answer (MessageLine), so nothing moves when the turn ends.
   return (
-    <Box flexDirection="column" marginTop={1}>
-      <Box flexDirection="column">
+    <Box flexDirection="column" marginTop={1} {...wordMargins(terminalColumns)}>
+      <InWords columns={terminalColumns}>
+      <Named theme={theme} hasName={hasName} isApart={isApartFromName}>
         {thinkingVisible ? (
           <Box flexDirection="column" marginBottom={1} width={bodyWidth}>
             <Text color={theme.muted} wrap="truncate-end">
@@ -311,7 +312,7 @@ export const StreamingAssistant = memo(function StreamingAssistant({ theme, stre
         <ActivityLane theme={theme} tools={toolsShown} columns={bodyWidth} motion={motion} still={activityLine} {...(frames !== undefined ? { frames } : {})} />
 
         {/* ST1c — the answer hasn't started: a subtle shimmer marks where it will materialize, replaced by the
-            body below the moment the first delta arrives. */}
+            body below with its first words. */}
         {awaitingFirstToken ? (
           <Shimmer
             theme={theme}
@@ -320,20 +321,19 @@ export const StreamingAssistant = memo(function StreamingAssistant({ theme, stre
           />
         ) : null}
 
-        {bodyHidden > 0 ? (
-          <Text color={theme.dim} wrap="truncate-end">{`${earlierNote(bodyHidden, "line")} · the whole answer stands here at the end`}</Text>
+        {body.hiddenLines > 0 ? (
+          <Text color={theme.dim} wrap="truncate-end">{`${earlierNote(body.hiddenLines, "line")} · the whole answer stands here at the end`}</Text>
         ) : null}
 
         {bodyClip !== undefined ? (
-          <Box flexDirection="column" height={bodyClip} overflow="hidden" justifyContent="flex-end">
+          <Box flexDirection="column" height={bodyClip} overflowY="hidden" justifyContent="flex-end">
             <Box flexDirection="column" flexShrink={0}>
               {bodyContent}
             </Box>
           </Box>
         ) : bodyContent}
-
-        {trailingCursor ? <BlinkingCursor color={theme.dim} motion={activityLine ? "off" : motion} /> : null}
-      </Box>
+      </Named>
+      </InWords>
     </Box>
   );
 });

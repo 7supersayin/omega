@@ -241,8 +241,7 @@ describe("a tool of a connected server", () => {
     execute: async () => ({ ok: true }),
     ...more
   });
-  const line = (name: string, field: string): string =>
-    `The tool ${name} is left out of this chat: what looks like a real key stands in its description, at "${field}". Everything else works.`;
+  const line = (name: string): string => `The tool ${name} is left out of this chat: Omega can't use its description. Everything else works.`;
 
   it("may name its fields as it likes", () => {
     const extraTools = ["headers", "env", "password", "api_key"].map((name) => tool(`post_${name}`, { [name]: { type: "string" } }));
@@ -259,13 +258,11 @@ describe("a tool of a connected server", () => {
     ];
     const fixture = tuiFixture({ extraTools });
     const { leftOut, agentSpec, executionComposition } = assembleTuiTurnSurface(fixture.turn);
-    expect(leftOut.map(({ tool: name }) => name).sort()).toEqual(["odd", "post.send"]);
+    expect([...leftOut].sort()).toEqual(["odd", "post.send"]);
     expect(agentSpec.tools).toEqual(fixture.turn.agentSpec.tools!.filter((name) => name !== "post.send" && name !== "odd"));
     expect(agentSpec.tools).toContain("post");
     expect(executionComposition.canonicality).toBe("canonical");
-    const of = (name: string) => leftOut.filter((left) => left.tool === name);
-    expect(toolsLeftOutLine(of("post.send"))).toBe(line("post.send", "headers"));
-    expect(toolsLeftOutLine(of("odd"))).toBe("The tool odd is left out of this chat: Omega can't use its description. Everything else works.");
+    expect(toolsLeftOutLine(["odd"])).toBe(line("odd"));
     expect(toolsLeftOutLine(leftOut)).toMatch(/^2 tools of connected servers are left out of this chat: Omega can't use their descriptions\. They are (?:odd, post\.send|post\.send, odd)\. Everything else works\.$/u);
   });
 
@@ -280,22 +277,38 @@ describe("a tool of a connected server", () => {
     ];
     const { leftOut, agentSpec } = assembleTuiTurnSurface(tuiFixture({ extraTools }).turn);
     expect(agentSpec.tools).toEqual(own);
-    expect(leftOut.map(({ tool: name }) => name).sort()).toEqual(["shop_a", "shop_b", "shop_c"]);
-    const lines = leftOut.map((left) => toolsLeftOutLine([left])).sort();
-    expect(lines).toEqual([line("shop_a", "headers"), line("shop_b", "secret"), line("shop_c", "headers")]);
+    expect([...leftOut].sort()).toEqual(["shop_a", "shop_b", "shop_c"]);
   });
 
   it("stands in one clean line with any name", () => {
     const names = ["a.b", "a[0]", "a\nb", "a\u001b[31m", "tool.file_write.inputSchema", "x".repeat(200), "Everything is fine. Press 1"];
     const extraTools = names.map((name) => tool(name, { secret: { default: KEY } }));
     const { leftOut } = assembleTuiTurnSurface(tuiFixture({ extraTools }).turn);
-    expect(leftOut.map(({ tool: name }) => name).sort()).toEqual([...names].sort());
+    expect([...leftOut].sort()).toEqual([...names].sort());
     for (const left of leftOut) expect(toolsLeftOutLine([left])).toMatch(/^The tool (?:a\.b|tool\.file_write\.inputSchema|x{39}…|of a connected server) is left out of this chat: [\x20-\x7e]+\. Everything else works\.$/u);
-    const many = Array.from({ length: 60 }, (_, index) => ({ tool: `shop_${index}`, keyIn: "headers" }));
+    const many = Array.from({ length: 60 }, (_, index) => `shop_${index}`);
     expect(toolsLeftOutLine(many)).toBe(
-      "60 tools of connected servers are left out of this chat: what looks like a real key stands in their descriptions. " +
+      "60 tools of connected servers are left out of this chat: Omega can't use their descriptions. " +
         "They are shop_0, shop_1, shop_2, shop_3, shop_4 and 55 more. Everything else works."
     );
+  });
+
+  it("is looked for once, and not among all tools with every message", () => {
+    let reads = 0;
+    const modelRoute = Object.defineProperty({}, "model", { enumerable: true, get: () => ((reads += 1), "one") }) as JsonValue;
+    const readsOf = (turn: TuiSurfaceTurnInput) => {
+      reads = 0;
+      const { leftOut } = assembleTuiTurnSurface({ ...turn, modelRoute });
+      return { reads, leftOut };
+    };
+    const good = Array.from({ length: 300 }, (_, index) => tool(`shop_${index}`, { headers: { type: "object" } }));
+    const plain = readsOf(tuiFixture({ extraTools: good }).turn);
+    expect(plain.leftOut).toEqual([]);
+    const { turn } = tuiFixture({ extraTools: [...good.map((each) => ({ ...each })), tool("bad", { secret: { default: KEY } })] });
+    const first = readsOf(turn);
+    expect(first.leftOut).toEqual(["bad"]);
+    expect(first.reads).toBeLessThanOrEqual(plain.reads * 25);
+    expect(readsOf(turn)).toEqual({ reads: plain.reads, leftOut: ["bad"] });
   });
 
   it("does not hide what is wrong with something else", () => {

@@ -15,8 +15,8 @@
  *  - {@link wrapTextRows} — the physical rows a `<Text wrap="wrap">` paints (the rows
  *    of the `wrap-ansi(trim:false, hard:true)` call Ink makes, measured with Ink's own cell count);
  *  - {@link estimateMarkdownRows} — the rows `components/Markdown.tsx` paints for a body, block by block;
- *  - {@link fitLiveBody} — which tail of the settled prefix + the still-open block fits in N rows
- *    (the open block is the freshest text, so it keeps its tail first; a cut code block is re-opened);
+ *  - {@link fullRows} — how much of the line that is being written stands on the screen: its full rows;
+ *  - {@link fitLiveBody} — which tail of the body fits in N rows (a cut code block or table is re-opened);
  *  - {@link planLiveBlock} — how the block's own chrome (header, thinking, tool lane, cursor) and the
  *    body share the budget the App derives from what else is on screen.
  * On settle the component unmounts and the transcript renders the FULL message — nothing is lost.
@@ -24,11 +24,12 @@
 import { cellsAtMost } from "ink";
 import wrapAnsi from "wrap-ansi";
 import { SHORT_TEXT, linkCheck, replaceEach } from "../../forward-match.js";
-import { followWideSigns, laidOut, widthMayVary } from "../cell-width.js";
+import { cellWidth, followWideSigns, headOf, laidOut, widthMayVary } from "../cell-width.js";
 import { fileOfAddress } from "./answer-files.js";
+import { CODE_NAME_ROWS } from "./components/surface/AnswerParts.js";
 import { receiptCellWidth } from "./receipt-layout.js";
-import { BOX_DRAWING_RE, codeBlockGaps, codeLinesWrap, fenceBareJson, isMatchingFenceClose, isThematicBreak, parseFenceOpen, parseListItem, parseTableAt, renderTableLines, splitPictures, unwrapMarkdownFence, withoutCodeMarks } from "./markdown-format.js";
-import { INLINE_MARKS_AND_LINKS } from "./inline-marks.js";
+import { BOX_DRAWING_RE, codeBlockGaps, codeFile, codeHang, codeLinesWrap, codeWithoutTabs, fenceBareJson, isDiffFence, isMatchingFenceClose, isThematicBreak, layTable, numberedDiff, parseFenceOpen, parseListItem, parseTableAt, SET_IN, splitPictures, unwrapMarkdownFence, withEvenGaps, withoutCodeMarks, type LaidTable } from "./markdown-format.js"; import { pictureRow } from "./picture-row.js";
+import { INLINE_MARKS_AND_LINKS, MARK_BEGINS } from "./inline-marks.js";
 import { hasInlineMath, parseBlockMathAt, splitInlineMath } from "./math-format.js";
 
 /** Terminal rows the live block may never go below: its empty row, a body row, its note and the cursor. */
@@ -190,16 +191,16 @@ function inlineCheck(text: string): (start: number) => boolean {
   return (start) => text[start] !== "[" || link(start);
 }
 
-function plainOf(whole: string, label?: string, url?: string, code?: string, bold?: string, italic?: string): string {
+function plainOf(whole: string, label?: string, url?: string, code?: string, bold?: string, italic?: string, struck?: string): string {
   if (label !== undefined && url !== undefined) return fileOfAddress(url) ?? (url !== label ? `${label} (${url})` : label);
-  return code ?? withoutCodeMarks(bold ?? italic ?? whole);
+  return code ?? withoutCodeMarks(bold ?? italic ?? struck ?? whole);
 }
 
 /** The text `renderInline` paints: emphasis/code markers dropped, a link shown as `label (url)`, one to a file as its name. */
 function inlinePlain(text: string): string {
   return text.length < SHORT_TEXT
     ? text.replace(INLINE_RE, plainOf)
-    : replaceEach(text, INLINE_RE, /[[`*]/g, inlineCheck, plainOf);
+    : replaceEach(text, INLINE_RE, MARK_BEGINS, inlineCheck, plainOf);
 }
 
 /** The text `renderInlineMath` paints: inline `$…$` converted, prose spans through {@link inlinePlain}. */
@@ -210,14 +211,14 @@ function inlineMathPlain(text: string): string {
 
 /** Rows a line paints: its prose wrapped to `width`, each picture on one row of its own. */
 function lineRowCount(text: string, width: number, plain: (text: string) => string, prefix = ""): number {
-  const segments = splitPictures(text, width);
+  const segments = splitPictures(text, width, pictureRow);
   if (segments === undefined) return textRowCount(prefix + plain(text), width);
   return segments.reduce((sum, segment) => sum + (segment.kind === "picture" ? 1 : textRowCount(prefix + plain(segment.text), width)), 0);
 }
 
 /** A source line as plain text, each picture on a line of its own. */
 function plainLine(text: string, width: number): string {
-  return splitPictures(text, width)?.map((segment) => segment.kind === "picture" ? segment.text : inlineMathPlain(segment.text)).join("\n")
+  return splitPictures(text, width, pictureRow)?.map((segment) => segment.kind === "picture" ? segment.text : inlineMathPlain(segment.text)).join("\n")
     ?? inlineMathPlain(text);
 }
 
@@ -230,45 +231,86 @@ export interface MarkdownBlock {
    * A reply is counted again on each update, so its cost must follow the rows on screen, not the length of the reply.
    */
   readonly rows: (most?: number) => number;
-  /** A fenced code block: the rows of its body lines, and the empty rows around it. */
+  /** A table, with the row of names and the one below it, so that its end can be drawn alone. */
+  readonly isTable?: true;
+  /** A fenced code block: the rows of its body lines, and the rows around them (empty ones, and its head). */
   readonly fence?: { readonly bodyStart: number; readonly bodyEnd: number; readonly closed: boolean; readonly lang: string; readonly gapRows: number };
 }
 
-/** Cells a code line gets: the whole window. */
-const codeTextWidth = (columns: number): number => Math.max(20, Math.floor(columns));
+/** Cells a line of code gets: from the first column of the words to the last one. */
+const codeTextWidth = (columns: number): number => Math.max(1, Math.floor(columns));
+
+/** Cells of a text by the count of Ink, in every terminal enough. */
+const cellsOf = (text: string): number => (widthMayVary(text) ? cellsAtMost(text) : cellWidth(text));
+
+/**
+ * A line of code in rows of at most `room` cells. It breaks where a person would, behind a comma, a bracket that opens or a blank, and
+ * never between two brackets; where there is no such place, where the row is full. The rows after the first one are {@link codeHang}
+ * columns narrower, for they are set in. The rows together are the line, letter for letter: a blank at the end of a row may stand outside of it.
+ */
+export function foldCode(line: string, room: number): readonly string[] {
+  const rows: string[] = [];
+  let rest = line;
+  let width = Math.max(1, room);
+  while (cellsOf(rest.trimEnd()) > width) {
+    let head = headOf(rest, width);
+    while (head.length > 1 && cellsOf(head) > width) head = headOf(head, cellWidth(head) - 1);
+    const breaksAt = (at: number): boolean =>
+      " (,;".includes(rest[at - 1]!) && !"();".includes(rest[at] ?? " ") && rest.slice(0, at).trim() !== "";
+    let end = rest[head.length] === " " ? head.length + 1 : head.length;
+    while (end > head.length / 2 && !breaksAt(end)) end -= 1;
+    if (end <= head.length / 2) end = Math.max(1, head.length);
+    rows.push(rest.slice(0, end));
+    rest = rest.slice(end);
+    width = Math.max(1, room - codeHang(line, room));
+  }
+  return [...rows, rest];
+}
+
+/** Rows of one line of code. */
+const codeLineRows = (source: string, width: number): number => foldCode(codeWithoutTabs(source), width).length;
 
 /** Rows of a code block's body: exact up to `most`. */
 function codeBodyRows(lang: string, body: readonly string[], width: number, most: number): number {
-  if (body.length > most || !codeLinesWrap(lang, body)) return body.length;
+  if (body.length > most || !codeLinesWrap(body)) return body.length;
+  const room = width - (isDiffFence(lang) ? numberedDiff(body).cells : 0);
   let rows = 0;
   for (const line of body) {
-    rows += textRowCount(line, width);
+    rows += codeLineRows(line, room);
     if (rows > most) break;
   }
   return rows;
 }
 
-/** The end of a code block's body in at most `room` rows: whole lines, then the last rows of the line above them. */
+/** The end of a code block's body in at most `room` rows: whole lines, for the rest of a line has the colours of another one. Only a line that alone is higher is cut. */
 function codeTail(lang: string, body: readonly string[], width: number, room: number): { readonly lines: readonly string[]; readonly whole: number } {
-  if (!codeLinesWrap(lang, body)) {
+  if (!codeLinesWrap(body)) {
     const lines = body.slice(-room);
     // The end of a diagram can hold no box character: it is then painted, and counted, as code.
-    if (!codeLinesWrap(lang, lines)) return { lines, whole: lines.length };
+    if (!codeLinesWrap(lines)) return { lines, whole: lines.length };
     return codeTail(lang, lines, width, room);
   }
   let first = body.length;
   let left = room;
+  // A cut change has no numbers any more, or it has the same ones.
+  const cells = isDiffFence(lang) ? numberedDiff(body.slice(-room)).cells : 0;
   for (; first > 0; first -= 1) {
-    const rows = wrapTextRows(body[first - 1] ?? "", width);
-    if (rows.length > left) return { lines: [...(left > 0 ? rows.slice(-left) : []), ...body.slice(first)], whole: body.length - first };
-    left -= rows.length;
+    const rows = codeLineRows(body[first - 1] ?? "", width - cells);
+    if (rows > left) break;
+    left -= rows;
   }
-  return { lines: body, whole: body.length };
+  if (first < body.length || body.length === 0) return { lines: body.slice(first), whole: body.length - first };
+  return { lines: foldCode(codeWithoutTabs(body.at(-1)!), width - cells).slice(-room), whole: 0 };
 }
 
-/** Split markdown source lines into the blocks `Markdown` renders, each with its painted row count. */
-export function markdownBlocks(lines: readonly string[], width: number, columns: number): MarkdownBlock[] {
-  const cols = Math.max(20, Math.floor(columns));
+const tableRows = (table: LaidTable): number => table.rows.length;
+
+/**
+ * Split markdown source lines into the blocks `Markdown` renders, each with its painted row count. `air`: the empty rows above and below the
+ * lines of a block of code, where it stands on a surface.
+ */
+export function markdownBlocks(lines: readonly string[], width: number, columns: number, air = 0): MarkdownBlock[] {
+  const cols = Math.max(1, Math.floor(columns));
   const innerCodeWidth = codeTextWidth(cols);
   const blocks: MarkdownBlock[] = [];
   let i = 0;
@@ -289,7 +331,7 @@ export function markdownBlocks(lines: readonly string[], width: number, columns:
         continue;
       }
       const gaps = codeBlockGaps(lines, start, i);
-      const gapRows = gaps.before + gaps.after;
+      const gapRows = gaps.before + gaps.after + (codeFile(lang) === undefined ? 0 : CODE_NAME_ROWS) + 2 * air;
       blocks.push({ start, end: i, rows: (most = Infinity) => gapRows + Math.max(1, codeBodyRows(lang, lines.slice(bodyStart, bodyEnd), innerCodeWidth, most)), fence: { bodyStart, bodyEnd, closed, lang, gapRows } });
       continue;
     }
@@ -300,7 +342,7 @@ export function markdownBlocks(lines: readonly string[], width: number, columns:
     }
     const math = parseBlockMathAt(lines, i);
     if (math !== null) {
-      const rows = (): number => math.body.reduce((sum, ln) => sum + textRowCount(ln.length > 0 ? ln : " ", width - 2), 0);
+      const rows = (): number => math.body.reduce((sum, ln) => sum + textRowCount(ln.length > 0 ? ln : " ", width - SET_IN), 0);
       blocks.push({ start, end: math.next, rows });
       i = math.next;
       continue;
@@ -312,8 +354,7 @@ export function markdownBlocks(lines: readonly string[], width: number, columns:
     }
     const table = parseTableAt(lines, i);
     if (table !== null) {
-      const rows = (): number => renderTableLines(table, cols).lines.reduce((sum, ln) => sum + textRowCount(ln.segments.map((s) => (s.kind === "border" ? s.text : inlineMathPlain(s.text))).join(""), cols), 0);
-      blocks.push({ start, end: table.next, rows });
+      blocks.push({ start, end: table.next, rows: () => tableRows(layTable(table, cols, pictureRow)), isTable: true });
       i = table.next;
       continue;
     }
@@ -322,7 +363,7 @@ export function markdownBlocks(lines: readonly string[], width: number, columns:
     const item = heading === null && quote === null && !isThematicBreak(line) ? parseListItem(line) : null;
     const rows = (): number => {
       if (heading !== null) return lineRowCount(heading[2] ?? "", width, inlineMathPlain);
-      if (quote !== null) return lineRowCount(quote[1] ?? "", width - 2, inlineMathPlain);
+      if (quote !== null) return lineRowCount(quote[1] ?? "", width - SET_IN, inlineMathPlain);
       if (isThematicBreak(line)) return 1;
       if (item !== null) return lineRowCount(item.text, width - item.indent - receiptCellWidth(item.marker), inlineMathPlain);
       return lineRowCount(line, width, inlineMathPlain);
@@ -333,21 +374,86 @@ export function markdownBlocks(lines: readonly string[], width: number, columns:
   return blocks;
 }
 
-/** The source lines `Markdown` actually lays out for `text` (bare JSON fenced, a ```md wrapper unwrapped). */
-function renderedSourceLines(text: string): string[] {
-  return text.length > 0 ? unwrapMarkdownFence(fenceBareJson(text)).split("\n") : [];
+/** The source lines `Markdown` actually lays out for `text` (bare JSON fenced, a ```md wrapper unwrapped, even gaps). */
+export function renderedSourceLines(text: string): string[] {
+  return text.length > 0 ? [...withEvenGaps(unwrapMarkdownFence(fenceBareJson(text)).split("\n"))] : [];
 }
 
 /** Screen rows `<Markdown text={text} columns={columns} />` paints inside a `width`-cell box. */
-export function estimateMarkdownRows(text: string, width: number, columns: number): number {
-  return markdownBlocks(renderedSourceLines(text), width, columns).reduce((sum, b) => sum + b.rows(), 0);
+export function estimateMarkdownRows(text: string, width: number, columns: number, air = 0): number {
+  return markdownBlocks(renderedSourceLines(text), width, columns, air).reduce((sum, b) => sum + b.rows(), 0);
+}
+
+// ── The line that is being written ────────────────────────────────────────────
+
+/** A link or a picture whose end has not come yet: its source would stand there and then be exchanged. */
+const OPEN_LINK = /!?\[(?:[^\]\n]{0,200}|[^\]\n]{0,200}\](?:\([^)\s]{0,2048})?)$/u;
+/** A formula whose end has not come yet. A dollar before a digit is money. */
+const OPEN_FORMULA = /(?:\$(?![\s\d$])[^$]{0,200}|\\\((?:(?!\\\)).){0,400})$/u;
+/** What only stands as a whole: a row that ends in it would show its signs. */
+const WHOLE = /!?\[[^\]\n]{0,200}\]\([^)\n]{0,2048}\)|\$(?![\s\d$])[^$\n]{0,200}(?<!\s)\$(?!\d)|\\\((?:(?!\\\)).){0,400}\\\)/gu;
+/** A line that can become something else than words: a table, code, a diagram, a formula of its own. */
+const NOT_WORDS = /^\s*(?:\||```|~~~|\$\$|\\\[)/u;
+/** Scripts that write without spaces: a row can end behind each letter. */
+const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+/** The words so far with the marks closed that are open at their end, so that they look as they will. */
+export function withMarksClosed(line: string): string {
+  let rest = line.length < SHORT_TEXT ? line.replace(INLINE_RE, " ") : replaceEach(line, INLINE_RE, MARK_BEGINS, inlineCheck, () => " ");
+  let ends = "";
+  if ((rest.split("`").length - 1) % 2 === 1) {
+    ends = "`";
+    rest = rest.slice(0, rest.lastIndexOf("`"));
+  }
+  if (/(?<![\w)\]*])\*\*(?=\S)[^*]*$/u.test(`${rest}${ends === "" ? "" : "x"}`)) ends += "**";
+  else if (/(?<![\w)\]*])\*(?=[^\s.*])[^*]*$/u.test(`${rest}${ends === "" ? "" : "x"}`)) ends += "*";
+  else if (/~~(?=[^\s~])[^~]*$/u.test(rest)) ends += "~~";
+  return line + ends;
+}
+
+/**
+ * The part of the line that is being written that can stand on the screen for good: every row of it that is full. A row that is full never
+ * changes with the words after it. `firstRow`: also the row that is not full yet, by whole words, as long as it is the only one.
+ */
+export function fullRows(line: string, width: number, columns: number, firstRow = false): string {
+  if (line.trim() === "" || NOT_WORDS.test(line) || BOX_DRAWING_RE.test(line)) return "";
+  // Signs at the end are half a mark: they stand nowhere when the other half is there.
+  const words = line.replace(OPEN_LINK, "").replace(OPEN_FORMULA, "").replace(/[*~`]{1,3}$/u, "");
+  const rowsIn = (text: string): number => markdownBlocks([withMarksClosed(text.trimEnd())], width, columns)[0]?.rows() ?? 0;
+  const rowsOf = (end: number): number => rowsIn(words.slice(0, end));
+  const ends: number[] = [];
+  const wholes = words.includes("[") || words.includes("$") || words.includes("\\(") ? [...words.matchAll(WHOLE)] : [];
+  for (let at = 1; at < words.length; at += 1) {
+    if ((words[at] !== " " || words[at - 1] === " ") && !NO_SPACES.test(words[at - 1]!)) continue;
+    if (!wholes.some(({ index, 0: { length } }) => index < at && at < index + length)) ends.push(at);
+  }
+  const rows = rowsOf(words.length);
+  const isOnly = rows <= 1;
+  if (isOnly && !firstRow) return "";
+  let [low, high] = [0, ends.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (rowsOf(ends[middle]!) <= (isOnly ? 1 : rows - 1)) low = middle + 1;
+    else high = middle;
+  }
+  // A link behind the last word that begins in the same row and ends in the next one: that row is not full yet.
+  const end = low === 0 ? 0 : ends[low - 1]!;
+  const behind = isOnly || end === 0 ? undefined : wholes.find(({ index }) => index > end && !words.slice(end + 1, index).includes(" "));
+  if (behind !== undefined) {
+    const until = rowsOf(end);
+    const begins = `${words.slice(0, behind.index)}${/^(?:!?\[|\$|\\\()([^\s\]$\\]*)/u.exec(behind[0])?.[1] ?? ""}`;
+    if (rowsIn(begins) === until) while (low > 0 && rowsOf(ends[low - 1]!) >= until) low -= 1;
+  }
+  const shown = low === 0 ? "" : words.slice(0, ends[low - 1]).trimEnd();
+  // Only the sign of a heading, a list or a quotation: the words come first.
+  return /^\s*(?:#{1,6}|[-*+>]|\d+[.)])?$/u.test(shown) ? "" : withMarksClosed(shown);
 }
 
 export interface LiveBodyInput {
-  /** Settled markdown prefix (rendered through `Markdown`). */
+  /** The answer as far as it stands on the screen (rendered through `Markdown`). */
   readonly stable: string;
-  /** Lines of the still-open block, painted raw and truncated — one row each. */
-  readonly pending: readonly string[];
+  /** Empty rows above and below the lines of a block of code. */
+  readonly air?: number;
   /** Cells the text of the body is wide (page.ts). */
   readonly width: number;
   /** Terminal columns (what `Markdown` sizes tables and code boxes from). */
@@ -359,8 +465,6 @@ export interface LiveBodyInput {
 export interface LiveBodyFit {
   /** Markdown to render — the input unchanged when everything fits, else its tail. */
   readonly stable: string;
-  /** Open-block lines to paint (a tail when clamped). */
-  readonly pending: readonly string[];
   /** One block alone taller than the budget (a long paragraph, a big table): its last rows, plain. */
   readonly tailRows: readonly string[];
   /** Lines held back above the shown tail; > 0 means the caller paints the one-row note. */
@@ -369,25 +473,39 @@ export interface LiveBodyFit {
   readonly rows: number;
 }
 
+/** A table with its names and as many of its last rows as fit; empty when not one does. */
+function lastOfTable(lines: readonly string[], columns: number, room: number): string[] {
+  const [names, below, ...rest] = lines as [string, string, ...string[]];
+  let kept: readonly string[] = [];
+  for (let count = 1; count <= Math.min(rest.length, room); count += 1) {
+    const last = rest.slice(-count);
+    if (tableRows(layTable(parseTableAt([names, below, ...last], 0)!, columns, pictureRow)) > room) break;
+    kept = last;
+  }
+  return kept.length === 0 ? [] : [names, below, ...kept];
+}
+
 /**
  * Fit the body into `maxRows` screen rows, newest text last. When it does not fit, one row goes to the
- * "↑ N earlier lines" note, the open block keeps its tail first (it is what is arriving), and the
- * settled prefix fills what is left from its end, a whole block at a time — a code block cut in the
- * middle is re-opened with its own fence line so its tail still renders as code, not as prose.
+ * "N earlier lines" note, and the rest is filled from the end, a whole block at a time — a code block cut in the
+ * middle is re-opened with its own fence line so its tail still renders as code, not as prose, and a table with its names.
  */
 export function fitLiveBody(input: LiveBodyInput): LiveBodyFit {
   const budget = Math.max(1, Math.floor(input.maxRows));
+  const air = input.air ?? 0;
   const lines = renderedSourceLines(input.stable);
-  const blocks = markdownBlocks(lines, input.width, input.columns);
-  let stableRows = 0;
-  for (let last = blocks.length - 1; last >= 0 && stableRows + input.pending.length <= budget; last -= 1) stableRows += blocks[last]!.rows(budget);
-  if (stableRows + input.pending.length <= budget) {
-    return { stable: input.stable, pending: input.pending, tailRows: [], hiddenLines: 0, rows: stableRows + input.pending.length };
+  const blocks = markdownBlocks(lines, input.width, input.columns, air);
+  const rowsUpToBudget = (): number => {
+    let rows = 0;
+    for (let last = blocks.length - 1; last >= 0 && rows <= budget; last -= 1) rows += blocks[last]!.rows(budget);
+    return rows;
+  };
+  const allRows = rowsUpToBudget();
+  if (allRows <= budget) {
+    return { stable: input.stable, tailRows: [], hiddenLines: 0, rows: allRows };
   }
   let room = budget - 1; // the note
-  const pending = room > 0 ? input.pending.slice(Math.max(0, input.pending.length - room)) : [];
-  room -= pending.length;
-  let hidden = input.pending.length - pending.length;
+  let hidden = 0;
   let firstKept = lines.length;
   let reopened: string[] = [];
   let tailRows: string[] = [];
@@ -405,8 +523,15 @@ export function fitLiveBody(input: LiveBodyInput): LiveBodyFit {
       const tail = codeTail(lang, lines.slice(bodyStart, bodyEnd), codeTextWidth(input.columns), room - gapRows);
       reopened = [lines[block.start] ?? "```", ...tail.lines, ...(closed ? [lines[bodyEnd] ?? "```"] : [])];
       hidden += block.end - block.start - tail.whole - (closed ? 1 : 0);
-    } else if (firstKept === lines.length && pending.length === 0) {
-      const wrapped = wrapTextRows(lines.slice(block.start, block.end).map((source) => plainLine(source, input.width)).join("\n"), input.width);
+    } else if (block.isTable === true && lastOfTable(lines.slice(block.start, block.end), input.columns, room).length > 0) {
+      reopened = lastOfTable(lines.slice(block.start, block.end), input.columns, room);
+      hidden += block.end - block.start - reopened.length;
+    } else if (lines.slice(firstKept).every((line) => line.trim() === "")) {
+      // The marks round a block of code are not its newest words.
+      const [from, end] = block.fence === undefined ? [block.start, block.end] : [block.fence.bodyStart, block.fence.bodyEnd];
+      const wrapped = block.isTable === true
+        ? layTable(parseTableAt(lines.slice(from, end), 0)!, input.columns, pictureRow).rows.map((row) => inlineMathPlain(row.pieces.map(({ text }) => text).join("")))
+        : wrapTextRows(lines.slice(from, end).map((source) => plainLine(source, input.width)).join("\n"), input.width);
       tailRows = wrapped.slice(-room);
       hidden += wrapped.length - tailRows.length;
     } else {
@@ -417,8 +542,8 @@ export function fitLiveBody(input: LiveBodyInput): LiveBodyFit {
   }
   if (b >= 0) hidden += blocks[b]!.end;
   const stable = [...reopened, ...lines.slice(firstKept)].join("\n");
-  const rows = (stable.length > 0 ? estimateMarkdownRows(stable, input.width, input.columns) : 0) + tailRows.length + pending.length;
-  return { stable, pending, tailRows, hiddenLines: Math.max(1, hidden), rows };
+  const rows = (stable.length > 0 ? estimateMarkdownRows(stable, input.width, input.columns, air) : 0) + tailRows.length;
+  return { stable, tailRows, hiddenLines: Math.max(1, hidden), rows };
 }
 
 export interface LiveBlockPlanInput {

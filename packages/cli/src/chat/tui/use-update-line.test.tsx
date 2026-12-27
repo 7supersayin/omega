@@ -30,13 +30,17 @@ afterEach(() => {
 function screen(first: Partial<UpdateLineInput> = {}) {
   const said: string[] = [];
   let draft = "";
+  let looks = 0;
   const Line = (input: Partial<UpdateLineInput>) => {
     useUpdateLine({
       enabled: true,
       cwd: "/",
       env: {},
       busy: false,
-      readDraft: () => draft,
+      readDraft: () => {
+        looks += 1;
+        return draft;
+      },
       savedChat: () => "chat-7",
       say: (line) => said.push(line),
       ...input,
@@ -46,6 +50,7 @@ function screen(first: Partial<UpdateLineInput> = {}) {
   const { rerender } = render(<Line {...first} />);
   return {
     said,
+    looks: () => looks,
     type: (text: string) => (draft = text),
     now: (input: Partial<UpdateLineInput>) => rerender(<Line {...input} />),
     wait: (ms: number) => vi.advanceTimersByTimeAsync(ms),
@@ -89,6 +94,21 @@ describe("the update line in the full screen", () => {
     chat.now({ busy: false });
     await chat.wait(1_000);
     expect(chat.said).toEqual(["1.13.0 for chat-7"]);
+  });
+
+  it("sleeps between two looks at the files while no line waits", async () => {
+    found.versions = [];
+    const chat = screen();
+    await chat.wait(10 * 60_000);
+    expect(chat.looks()).toBeLessThan(20);
+    found.versions = ["1.12.0"];
+    chat.type("half a message");
+    await chat.wait(60_000);
+    chat.type("");
+    await chat.wait(2_000);
+    expect(chat.said).toEqual([]);
+    await chat.wait(3_000);
+    expect(chat.said).toEqual(["1.12.0 for chat-7"]);
   });
 
   it("does not look in a demo or in a chat that runs somewhere else", async () => {

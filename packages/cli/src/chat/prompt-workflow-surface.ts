@@ -184,6 +184,8 @@ export interface PromptWorkflowSlashContext {
 export interface PromptWorkflowSlashCommandInput {
   readonly io: ChatCommandIo;
   readonly json: boolean;
+  /** Whether a person reads the answer; a script and `/verbose` get every row. */
+  readonly person?: () => boolean;
   readonly getLastWorkflowReceipt?: () => ChatWorkflowTurnReceipt | undefined;
   /**
    * `/review --independent` routing. When present, the flag runs a fresh-context society delegate
@@ -371,6 +373,7 @@ function emitPromptWorkflow<Ctx extends PromptWorkflowSlashContext>(
   const workflowCockpit = promptWorkflowCockpit(surfaceInput);
   emitPromptWorkflowOrQueue(surfaceInput.io, ctx, {
     ...input,
+    ...(surfaceInput.person?.() === true ? { person: true } : {}),
     ...(workflowCockpit !== undefined ? { workflowCockpit } : {})
   });
 }
@@ -389,6 +392,7 @@ function emitPromptWorkflowOrQueue<Ctx extends PromptWorkflowSlashContext>(
     readonly sourceBuilder: string;
     readonly next: readonly string[];
     readonly workflowCockpit?: ChatWorkflowCockpitSummary;
+    readonly person?: boolean;
   }
 ): void {
   if (input.json) {
@@ -401,7 +405,9 @@ function emitPromptWorkflowOrQueue<Ctx extends PromptWorkflowSlashContext>(
     if (!input.preview) ctx.pendingTurnInput = input.prompt;
     return;
   }
-  writeOut(io, formatPromptWorkflowQueuedReceipt(buildPromptWorkflowQueuedReceipt(input)));
+  writeOut(io, input.person === true
+    ? startedForPerson(input.invokedAs, workflowEffects(input.workflow))
+    : formatPromptWorkflowQueuedReceipt(buildPromptWorkflowQueuedReceipt(input)));
   ctx.pendingTurnInput = input.prompt;
 }
 
@@ -820,3 +826,5 @@ function formatMissingBranch(parsed: ParsedBranchArgs): string {
     ""
   ].join("\n");
 }
+// Imported last (hoisted) so the lines above keep their numbers.
+import { startedForPerson } from "./plain-answers.js";

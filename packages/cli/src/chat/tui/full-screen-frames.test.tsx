@@ -1,3 +1,4 @@
+import { CURSOR_AS_IT_WAS } from "./hardware-cursor.js";
 import { EventEmitter } from "node:events";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
@@ -581,11 +582,14 @@ describe("full-screen chat", () => {
   it("draws at the terminal's new size when that changed while the chat was stopped", async () => {
     const stdout = new ScreenStdout(100, 30);
     await openChat(stdout, new QuietStdin());
-    await vi.waitFor(() => expect(textOf(stdout).split("\n")).toContain("─".repeat(100)), patient);
+    /** Where the message box ends at the right. */
+    const boxEnds = (): number => /^.*(?:┌ You, write here ─+┐|▄{20,})/mu.exec(textOf(stdout))?.[0].length ?? 0;
+    await vi.waitFor(() => expect(boxEnds()).toBeGreaterThan(90), patient);
     stdout.terminal.resize(80, 24); // the shell gets the signal for this, not the chat
     process.emit("SIGCONT");
     expect([stdout.columns, stdout.rows]).toEqual([80, 24]);
-    await vi.waitFor(() => expect(textOf(stdout).split("\n")).toContain("─".repeat(80)), patient);
+    await vi.waitFor(() => expect(boxEnds()).toBeLessThanOrEqual(80), patient);
+    expect(boxEnds()).toBeGreaterThan(70);
   });
   it("shows the shell a cursor when the chat hides its own", async () => {
     const stdout = new ScreenStdout(40, 8);
@@ -600,7 +604,7 @@ describe("full-screen chat", () => {
       fullscreen: true,
       onResume: () => {},
     });
-    expect(stdout.take().endsWith(`${ESC}[?1049l${ESC}[?25h`)).toBe(true);
+    expect(stdout.take().endsWith(`${ESC}[?1049l${CURSOR_AS_IT_WAS}${ESC}[?25h`)).toBe(true);
     process.emit("SIGCONT");
     expect(stdout.take()).toContain(`${ESC}[?1049h${ESC}[?25l`);
   });
@@ -612,7 +616,7 @@ describe("full-screen chat", () => {
     const handlers = await openChat(stdout, stdin);
     handlers.onStatus({ busy: true, statusLabel: "waiting" });
     handlers.onApproval(APPROVAL);
-    const squeezed = (): string => textOf(stdout).replace(/\s+/g, "");
+    const squeezed = (): string => textOf(stdout).replace(/[\s│]+/g, "");
     // All rows have room, so they stand on the question from the start.
     const expectWholeCard = (when: string): void => {
       const shown = squeezed();

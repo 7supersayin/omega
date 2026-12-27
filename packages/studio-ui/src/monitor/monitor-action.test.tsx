@@ -84,7 +84,7 @@ describe("the Monitor button's place in the page's first load", () => {
   it("reaches the sheet only through the lazy chunk", () => {
     const from = imports(source);
     expect(from).toContain("./monitor-chunk.js");
-    for (const path of from) expect(path).toMatch(/^(react|\.\.\/connection\/ConnectionProvider\.js|\.\.\/icons\/icons\.js|\.\/monitor-chunk\.js)$/);
+    for (const path of from) expect(path).toMatch(/^(react|\.\.\/app\/header-actions\.js|\.\.\/connection\/ConnectionProvider\.js|\.\.\/icons\/icons\.js|\.\/monitor-chunk\.js)$/);
     expect(source).not.toMatch(/MonitorSheet\.js|LineChart|BreakdownTable|MonitorControls|monitor-model|useRunAnalytics/);
   });
 

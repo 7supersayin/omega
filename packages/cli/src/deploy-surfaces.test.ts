@@ -325,20 +325,20 @@ describe("omega login and omega doctor", () => {
   });
 
   it("doctor refuses an unknown flag or a stray word with exit 2 on standard error, and still takes --json and --fix", async () => {
-    for (const bad of [["--jsno"], ["--verbose"], ["fix"]]) {
+    for (const bad of [["--jsno"], ["--quiet"], ["fix"]]) {
       const stdout: string[] = [];
       const stderr: string[] = [];
       const code = await runDoctorCommand(bad, { env: env(), workspace: home, stdout: { write: (v: string | Uint8Array) => (stdout.push(String(v)), true) }, stderr: { write: (v: string | Uint8Array) => (stderr.push(String(v)), true) } });
       expect(code, bad.join(" ")).toBe(2);
       expect(stdout.join("")).toBe("");
-      expect(stderr.join("")).toMatch(/^omega doctor: (unknown flag|unexpected argument) .*\nusage: omega doctor \[--fix\] \[--online\] \[--json\]\n       omega doctor sandbox \[--json\]\n       omega doctor --server <url> \[--token-file <path>\] \[--timeout <seconds>\] \[--json\]\n$/);
+      expect(stderr.join("")).toMatch(/^omega doctor: (unknown flag|unexpected argument) .*\nusage: omega doctor \[--fix\] \[--online\] \[--verbose\] \[--json\]\n       omega doctor sandbox \[--json\]\n       omega doctor --server <url> \[--token-file <path>\] \[--timeout <seconds>\] \[--json\]\n       omega doctor --store <path> \[--json\]\n$/);
     }
     const out: string[] = [];
     await runDoctorCommand(["--json"], { env: env(), workspace: home, stdout: { write: (v: string | Uint8Array) => (out.push(String(v)), true) } });
     expect(JSON.parse(out.join("")).protocol).toBe("omega-doctor-report/v1");
     const help: string[] = [];
     expect(await runDoctorCommand(["--help"], { env: env(), workspace: home, stdout: { write: (v: string | Uint8Array) => (help.push(String(v)), true) } })).toBe(0);
-    expect(help.join("")).toBe("usage: omega doctor [--fix] [--online] [--json]\n       omega doctor sandbox [--json]\n       omega doctor --server <url> [--token-file <path>] [--timeout <seconds>] [--json]\n");
+    expect(help.join("")).toBe("usage: omega doctor [--fix] [--online] [--verbose] [--json]\n       omega doctor sandbox [--json]\n       omega doctor --server <url> [--token-file <path>] [--timeout <seconds>] [--json]\n       omega doctor --store <path> [--json]\n");
   });
 });
 
@@ -422,7 +422,9 @@ describe("--backend ollama, the server's address", () => {
     ["http://192.168.1.5:11434", "http://192.168.1.5:11434/v1/chat/completions"],
     ["https://ollama.internal.example/", "https://ollama.internal.example/v1/chat/completions"],
     ["http://gpu-box:8080/v1", "http://gpu-box:8080/v1/chat/completions"],
-    ["  gpu-box  ", "http://gpu-box/v1/chat/completions"]
+    ["http://gpu-box", "http://gpu-box/v1/chat/completions"],
+    // Ollama itself reads a name without a port and without http:// as its own port.
+    ["  gpu-box  ", "http://gpu-box:11434/v1/chat/completions"]
   ])("OLLAMA_HOST=%j is called at %s", async (host, url) => {
     expect(await calledUrl(host)).toBe(url);
   });

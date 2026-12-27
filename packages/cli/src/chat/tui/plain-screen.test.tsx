@@ -19,10 +19,11 @@ import { runningToolsPhrase } from "./live-activity.js";
 import { formatSocietyRunTruthLine } from "./society-narration.js";
 import { StreamingAssistant } from "./components/StreamingAssistant.js";
 import { defaultTuiTheme } from "./theme.js";
+import { oldFailure, saidFailure, screenNotice } from "./plain-screen.js";
 import { wordsNotForThePerson } from "./plain-screen-words.test-helper.js";
 import { formatTodoLine, todoModelFromSocietyTree } from "./todo-feed.js";
 import { buildTranscriptEntries, pagerLines } from "./transcript-source.js";
-import { salientToolCallDetail } from "./tool-format.js";
+import { salientToolCallDetail } from "./tool-call-detail.js";
 import { previewToolResult } from "./tool-output-preview.js";
 import { deriveToolResultState } from "./tool-result-status.js";
 import { summarizeToolResult } from "./tool-result-summary.js";
@@ -333,8 +334,8 @@ describe("the default view holds no words for the model, the planner or support"
 
   it("a failed call says what happened to the person, not to the model", () => {
     expect(wordsOn(FAILED_CARDS)).toEqual([]);
-    expect(screenOf(FAILED_CARDS[0]!).trim()).toBe(
-      "✗ Plan tasks · tidy two files · did not run, Omega filled in the request wrongly  (1.5s)",
+    expect(screenOf(FAILED_CARDS[0]!).trim().replace(/\s+/gu, " ")).toBe(
+      "✗ Plan tasks · tidy two files · did not run, Omega filled in the request wrongly (1.5s)",
     );
     expect(screenOf(FAILED_CARDS[2]!).trim()).toBe(
       "✗ Read · nope.txt · No such file or directory: nope.txt  (1.5s)",
@@ -373,11 +374,58 @@ describe("the default view holds no words for the model, the planner or support"
       screenOf(NOTICES[0]!)
         .trim()
         .split("\n")
-        .map((line) => line.trim()),
+        .map((line) => line.trim())
+        .filter((line) => !/^(?:▄+|▀+)$/u.test(line)),
     ).toEqual([
-      "Message failed: the AI provider rejected the current credential.",
-      "Fix: type /login to sign in again or choose an API key.",
+      "Stopped    The service did not accept your key or sign-in",
+      "Type /login to sign in again or choose an API key.",
     ]);
+  });
+
+  it("a failure says what happened, what to do now and the one key for it, and never twice", () => {
+    const said = (text: string, more: Partial<TuiMessage> = {}) => {
+      const message = { id: "sys-1", role: "system", text, ...more } as TuiMessage;
+      return saidFailure(message, screenNotice(message, false));
+    };
+    expect(said("Message failed: the AI provider is rate-limiting or overloaded right now.\nFix: wait a minute, then /retry, or switch models with /model.\n[TUI-TURN-001]\nYour message is back in the box.")).toEqual({
+      what: "The service is busy or away right now.",
+      now: ["Wait a minute, or choose another model with /model.", "Your message is back in the box, Enter sends it again."],
+      more: [],
+    });
+    expect(said("Message failed: your provider account is out of credit.\nFix: add credit with your provider, or switch providers with /login.\nProvider: You exceeded your current quota.\n[TUI-TURN-001]")).toEqual({
+      what: "Your account at the service has no credit left.",
+      now: ["Add credit with your provider, or switch providers with /login."],
+      more: ["It says: You exceeded your current quota."],
+    });
+    expect(said("Your OpenAI limit is used up until 23:42. Send your message again at 23:42. Your message is back in the box.", { failed: "OpenAI limit used up" })).toEqual({
+      what: "Your OpenAI limit is used up until 23:42.",
+      now: ["Send your message again at 23:42.", "Your message is back in the box."], // Enter would fail again
+      more: [],
+    });
+    expect(said("✗ OpenAI is not connected yet.\n   Connect it here.\n   [TUI-STARTUP-001]", { id: "sys-start-fix-1" })?.what).toBe("OpenAI is not connected yet.");
+    expect(said(formatTuiStartupException(new Error("ENOSPC: no space left on device, write")))).toEqual({
+      what: "The chat did not start: there is no free disk space left to write the session store.",
+      now: ["Free some disk space, then start omega again."],
+      more: ["details: Error: ENOSPC: no space left on device, write"],
+    });
+    expect(said("Message failed.\nUse /model to choose another model.\n[TUI-TURN-001]")).toEqual({ what: "Message failed.", now: ["Use /model to choose another model."], more: [] });
+    // What a command printed, and every other notice, is no failure of the chat.
+    expect(said("✗ npm test failed\n  2 of 14", { id: "cmd-1" })).toBeUndefined();
+    expect(said("Saved.")).toBeUndefined();
+  });
+
+  it("a message that failed in a chat opened again shows no page of a server and keeps what was done", () => {
+    const old = (error: string, text: string) => oldFailure({ text, failedTurn: { error } as NonNullable<TuiMessage["failedTurn"]> });
+    const page = "Model provider gateway failed: 503 <html><body>\n\n<h1>503</h1></body></html>";
+    expect(old(page, `Turn failed: ${page}\n\nDone before it failed: src/cart.js`)).toEqual({
+      failure: { what: "The service was busy or away.", now: [], more: [] },
+      rest: "Done before it failed: src/cart.js",
+    });
+    expect(old("x", "Turn failed: the provider's limit was reached (429): You have reached your limit. Try again in 2 hours.")).toEqual({
+      failure: { what: "The provider's limit was reached (429): You have reached your limit.", now: ["Try again in 2 hours."], more: [] },
+      rest: "",
+    });
+    expect(oldFailure({ text: "Turn failed: said by the model" })).toBeUndefined();
   });
 
   it("the plan's steps and the question before a plan are in plain words", () => {
@@ -534,7 +582,7 @@ describe("rows nobody asked for", () => {
     }
     const project =
       "Sandbox: restricted on this host (no mechanism): this project's shell commands are refused.";
-    expect(screenOf(notice(project, "sys-network-none"))).toContain(
+    expect(screenOf(notice(project, "sys-network-none")).replace(/\s+/gu, " ")).toContain(
       "this project's shell commands",
     );
   });

@@ -12,6 +12,7 @@ import { listedCallIds, refuseRejectWithoutReason } from "./interrupts/decision.
 import { approvalListsCalls } from "./interrupts/interrupt-store.js";
 import { assertStudioResumeKeepsPreset } from "./presets/resume.js";
 import { refuseRepeatedMessage } from "./runs/answer-messages.js";
+import { CALLER_METADATA_KEY } from "./receipts/run-caller.js";
 
 const START = "__start__";
 /** The most answers a resumeRun command's resume map holds (400 beyond): as many as the nodes a goto may name. */
@@ -119,7 +120,7 @@ export function studioResumeInput(stored: WorkflowRunRecord, request: StudioResu
     record = { ...record, input: { ...record.input, metadata: { ...(record.input.metadata ?? {}), [STUDIO_RECURSION_LIMIT_METADATA_KEY]: ownLimit } } };
   }
   if (Object.hasOwn(extra, "workflowBudget")) invalid("Resume cannot override workflowBudget");
-  for (const owned of [STUDIO_LANGGRAPH_ANSWERS, STUDIO_BOUND_APPROVALS]) if (Object.hasOwn(extra, owned)) invalid(`Resume cannot set ${owned}`);
+  for (const owned of [STUDIO_LANGGRAPH_ANSWERS, STUDIO_BOUND_APPROVALS, CALLER_METADATA_KEY]) if (Object.hasOwn(extra, owned)) invalid(`Resume cannot set ${owned}`);
   assertStudioResumeKeepsPreset(record.input.metadata, extra);
   // A step limit a resume adds must be a valid one; one the run already has cannot be replaced (mergeMetadata).
   studioStepLimitOf(extra);
@@ -174,8 +175,9 @@ export function studioResumeInput(stored: WorkflowRunRecord, request: StudioResu
         checkApprovalKey(record, approvals, requestedKey, approved, object(value) && Object.hasOwn(value, "arguments") && object(value.arguments) ? value.arguments : undefined);
       }
       if (gate === undefined) invalid("Approval id does not identify one current review; select the listed approval");
+      const named = requestedKey.startsWith("approval:v1:") ? gate.id : requestedKey; // an id it had before names the same approval
       // When copies of the step share its approval ID, a decision sent by bound ID is kept by that ID.
-      key = requestedKey === gate.id && approvalIdSharedByCopies(record, approvals, gate) ? gate.id : gate.approvalId;
+      key = named === gate.id && approvalIdSharedByCopies(record, approvals, gate) ? gate.id : gate.approvalId;
       const listsCalls = approvalListsCalls(gate.input);
       if (object(value) && Object.hasOwn(value, "calls")) {
         const callIds = listedCallIds(gate.input);

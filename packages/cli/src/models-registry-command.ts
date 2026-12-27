@@ -90,6 +90,7 @@ import {
   projectProviderConflict,
   projectProviderEntries,
   projectProviderLine,
+  projectProviderRefusal,
   unconfirmedProjectProviders,
   providerVariables,
 } from "./connect/project-provider-boundary.js";
@@ -1157,24 +1158,8 @@ export function isProvidersRegistryInvocation(
   return false;
 }
 
-/** A provider id from a base URL: `api.together.xyz` -> `together`, `127.0.0.1:8000` -> `local-8000`. */
-export function providerIdFromBaseUrl(baseUrl: string): string {
-  const url = new URL(baseUrl);
-  if (isLoopbackHost(url.hostname))
-    return `local-${url.port || (url.protocol === "https:" ? "443" : "80")}`;
-  const labels = url.hostname
-    .toLowerCase()
-    .split(".")
-    .filter((label) => label !== "" && label !== "api" && label !== "www");
-  const core = labels.length > 1 ? labels.slice(0, -1) : labels;
-  const id =
-    core
-      .join("-")
-      .replace(/[^a-z0-9._-]/g, "-")
-      .replace(/^-+|-+$/g, "")
-      .slice(0, 48) || "custom";
-  return isConnectVendor(id) || isReservedBackendName(id) ? `${id}-custom` : id;
-}
+import { providerIdFromBaseUrl } from "./connect/provider-id-of-address.js";
+export { providerIdFromBaseUrl };
 
 export async function providersRegistryCommand(
   args: readonly string[],
@@ -1419,6 +1404,12 @@ async function addProvider(
       const { readLine, closeInteractivePrompt, PromptInterruptedError } = await import("./auth-command.js");
       try {
         raw = (await (io.prompt ?? readLine)("Paste API key (input hidden): ", { masked: true })).trim();
+        const { pastedApiKey, spaceInKeyReason } = await import("./auth/pasted-api-key.js");
+        const noKey = spaceInKeyReason(pastedApiKey(raw));
+        if (noKey !== undefined) {
+          out.warn(`${noKey} Nothing was saved.`);
+          return 1;
+        }
       } catch (error) {
         if (error instanceof PromptInterruptedError) {
           out.warn("Cancelled; nothing stored.");
@@ -1621,14 +1612,14 @@ function refuseMovedByModel(
   // Nothing of the command itself is repeated: a model may have chosen it, and a person copies this line.
   const name = existing !== undefined && regExpTest(PROVIDER_ID_SHAPE, id) ? `edit ${id}` : existing !== undefined ? "edit NAME" : "add";
   throw new UsageError(
-    `Not saved: this command runs inside Omega, where a model can write it, and where a key of yours is sent is for you to set. In a terminal of your own, run: omega providers ${name} --openai-compatible ADDRESS (with the address you want in place of ADDRESS).`,
+    `Not saved: this command runs inside Omega, where a model can write it, and where a key of yours is sent is for you to set. In a terminal that Omega did not start, run: omega providers ${name} --openai-compatible ADDRESS (with the address you want in place of ADDRESS).`,
   );
 }
 
 /** Why a provider or an account of the person stays: a model could set it up again with another address. Undefined where they typed it. */
 export function removalRefusal(id: string, io: Pick<ModelRegistryCommandIo, "env" | "ancestry">): string | undefined {
   if (!insideOmega(io)) return undefined;
-  return `Not removed: this command runs inside Omega, where a model can write it, and what you set up is for you to remove. In a terminal of your own, run: omega providers remove ${regExpTest(PROVIDER_ID_SHAPE, id) ? id : "NAME"}`;
+  return `Not removed: this command runs inside Omega, where a model can write it, and what you set up is for you to remove. In a terminal that Omega did not start, run: omega providers remove ${regExpTest(PROVIDER_ID_SHAPE, id) ? id : "NAME"}`;
 }
 
 /** Whether both are one file, or lie in one folder: a project in the home folder has the person's own file, and either can be a link. */
@@ -1731,7 +1722,8 @@ function confirmProvider(args: readonly string[], io: ModelRegistryCommandIo, ou
   const entry = projectProviderEntries(workspaceRoot, env).find((candidate) => candidate.id === id);
   if (entry === undefined)
     return refuse(`this project's .omega/models.json asks to confirm no provider "${id}"`);
-  if (entry.conflict !== undefined) return refuse(entry.conflict);
+  const refused = projectProviderRefusal(entry);
+  if (refused !== undefined) return refuse(refused);
   if (connectedAddress(given) !== entry.baseUrl)
     return refuse(
       `${id} connects to ${entry.baseUrl} in this project's .omega/models.json, not to ${connectedAddress(given)}`,
@@ -1768,8 +1760,7 @@ export type ModelsAtAddress =
   | { readonly ok: false; readonly error: string; readonly status?: number; readonly refused?: true };
 
 /**
- * GET `<baseUrl>/models`. The key in `headers` goes to that server and to no other: to Future AGI only when the managed list of
- * providers names it.
+ * GET `<baseUrl>/models`. The key in `headers` goes to that server and to no other, and only where the company's rules permit it.
  */
 export async function modelsAtAddress(
   at: {
@@ -1779,10 +1770,7 @@ export async function modelsAtAddress(
   },
   io: { readonly env: NodeJS.ProcessEnv; readonly fetch?: typeof fetch },
 ): Promise<ModelsAtAddress> {
-  const rule =
-    vendorAtAddress(at.baseUrl) === "gateway"
-      ? providerRefusal(io.env, at.id, at.baseUrl)
-      : undefined;
+  const rule = companyKeyRefusal(io.env, at.id, { address: at.baseUrl, added: true });
   if (rule !== undefined) return { ok: false, error: rule, refused: true };
   const read = await readImportSource(`${at.baseUrl}/models`, {
     ...(io.fetch !== undefined ? { fetch: io.fetch } : {}),
@@ -2076,6 +2064,5 @@ export function customProvidersListJson(
     };
   });
 }
-import { providerRefusal } from "./model-policy.js";
-import { vendorAtAddress } from "./connect/vendor-metadata.js";
+import { companyKeyRefusal } from "./model-policy.js";
 import { wordToCopy } from "./copy-line.js";

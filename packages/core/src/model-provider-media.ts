@@ -115,13 +115,38 @@ export const TOOL_RESULT_MEDIA_REFUSED = "the model provider refused media in to
 
 /**
  * HTTP statuses that read as "this request's content was refused" (400 bad request, 402 payment required, which some
- * relays return for media they will not carry, 413 too large, 415 unsupported media). 401, 403, 404 and 429 are about
- * the caller, the route or the rate, not the content, so stripping media would not change the answer. A status here
- * is necessary, not sufficient: the runtime still honours the one-key gateway's replay veto, so on that gateway only a
- * generic (no-code) 400 it marks undispatched degrades, and a gateway 402, 413, 415 or coded 400 fails the run.
+ * relays return for media they will not carry, 413 too large, 415 unsupported media, 422 a form it does not take).
  */
-export function isToolResultMediaRefusalStatus(status: number | undefined): status is 400 | 402 | 413 | 415 {
-  return status === 400 || status === 402 || status === 413 || status === 415;
+const REFUSES_CONTENT: readonly number[] = [400, 402, 413, 415, 422];
+/** With these a server may mean the content too. 502 and above come from what stands between, or say "later". */
+const MAY_MEAN_CONTENT: readonly number[] = [404, 500, 501];
+/** The error text holds the body as it came. A page of HTML is from a proxy, and its style and links name images too. */
+const IS_A_PAGE = /<html|<!doctype/iu;
+/** The word by itself, not a part of a model's name (`gemini-3-flash-image`), of a style or of a path. */
+const NAMES_IMAGES =
+  /(?<![\w./-])(?:images?|image_url|input_image|multi-?modal|mmproj)(?![\w-])/iu;
+/** A no, or what it supports. The bare word also stands in "please retry, or contact support", and that fault passes. */
+const SAYS_NO =
+  /(?:\bnot|n't|\bcannot|\bcan not)\s+(?:be\s+)?(?:support|accept|allow)|\bunsupported\b|\bsupports?\s+(?:image|multi-?modal)|\bmmproj\b|\bnot an? multi-?modal|\bmissing data required\b/iu;
+
+/**
+ * Whether a request that carried media in its tool results was refused for that media. 401, 403 and 429 are about the
+ * caller or the rate, so stripping media would not change the answer. A 404, 500 or 501 is about the route or the server,
+ * unless it says in words that images are not taken: OpenRouter says with 404 that no endpoint supports image input, and
+ * llama.cpp says it with 500. Left alone, the image would go along with every later request of the conversation, and each
+ * would fail. A yes here is necessary, not sufficient: the runtime still honours the one-key gateway's replay veto, so on
+ * that gateway only a generic (no-code) 400 it marks undispatched degrades, and any other gateway refusal fails the run.
+ */
+export function refusesToolResultMedia(status: number | undefined, error: unknown): boolean {
+  if (status === undefined) return false;
+  if (REFUSES_CONTENT.includes(status)) return true;
+  if (!MAY_MEAN_CONTENT.includes(status)) return false;
+  try {
+    const words = error instanceof Error ? error.message : "";
+    return !IS_A_PAGE.test(words) && NAMES_IMAGES.test(words) && SAYS_NO.test(words);
+  } catch {
+    return false;
+  }
 }
 
 /**

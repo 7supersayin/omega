@@ -5,8 +5,10 @@ import { withHiddenKeys } from "../../hidden-keys.js";
 import { styledCharsFromTokens, styledCharsToString, tokenize } from "@alcalzone/ansi-tokenize";
 import wrapAnsi from "wrap-ansi";
 import { laidOut } from "../../cell-width.js";
+import { annotateDiffLines } from "../markdown-format.js";
 import type { TuiApprovalDecision } from "../types.js";
 import type { CardYes } from "../../types.js";
+import { changedWords, SIGN_GAP, spanInPiece, type Span } from "./changed-words.js";
 import { approvalAlwaysLine, approvalRunsLines } from "../../approval-runs-lines.js";
 
 /**
@@ -56,7 +58,7 @@ const costOfRows = (rows: readonly string[]): number => rows.reduce((sum, row) =
 /** Lets go of every kept row. The card calls it when it closes: what it showed can be megabytes. */
 export function releaseApprovalRows(): void {
   for (const store of [unitWidths, lineWidths, paintRowsCache, wordRowsCache]) store.release();
-  lastDiff = undefined;
+  lastDiffs = [];
 }
 
 /** Printable ASCII. Each character is a unit of its own with one cell, so such a line needs no tokenizer to be measured or cut. */
@@ -72,10 +74,10 @@ function paintUnitWidth(value: string): number {
   return width;
 }
 
-/** The exact dependencies Ink resolves, guarded by approval-sanitize-renderer-deps.test.tsx. */
+/** The exact dependencies Ink resolves, guarded by approval-sanitize-renderer-deps.test.tsx. Printable ASCII takes one cell each. */
 export function approvalCellWidth(text: string): number {
   if (PLAIN.test(text)) return text.length;
-  const cached = lineWidths.get(text);
+  if (/^[ -~]*$/u.test(text)) return text.length; const cached = lineWidths.get(text);
   if (cached !== undefined) return cached;
   const width = styledCharsFromTokens(tokenize(text)).reduce(
     (width, character) => width + paintUnitWidth(character.value), 0);
@@ -292,6 +294,18 @@ export interface ApprovalDetailRow {
   readonly sourceFragments?: readonly K1PaintFragment[];
   readonly text: string;
   readonly tone: ApprovalDetailTone;
+  /** The number of the line in its file: the new one, or the old one of a line that goes. */
+  readonly number?: number;
+  /** The columns of the numbers in this change; none where no number is drawn. */
+  readonly digits?: number;
+  /** The rest of a line that is longer than the card. */
+  readonly goesOn?: true;
+  /** The words of this row that are different from the line before or after it. */
+  readonly changed?: Span;
+  /** Where several new files stand one behind the other: the one that the row belongs to. Its name is a row of its own, in the tone `hunk`. */
+  readonly file?: string;
+  /** On the first row of a comparison: how many lines it adds and takes out. Drawn as the name of the file with them. */
+  readonly counts?: { readonly added: number; readonly removed: number };
 }
 
 /** The tone of a diff line, read from its first character(s). */
@@ -307,11 +321,33 @@ export function diffLineTone(line: string): ApprovalDetailTone {
  * Lay a detail body out as rows. For a diff, every wrapped piece keeps its source line's tone — a long
  * `+` line that wraps must not read as context on its second row.
  */
-export function layoutDetailRows(detail: string, width: number, diff: boolean, lossless = false): ApprovalDetailRow[] {
-  return detail.split("\n").flatMap((line) => {
-    const tone: ApprovalDetailTone = diff ? diffLineTone(line) : "plain";
-    return (lossless ? wrapNumberedLossless(line, width) : wrapWords(line, width)).map((text) => ({ text, tone }));
-  });
+export function layoutDetailRows(detail: string, width: number, diff: boolean, lossless = false): readonly ApprovalDetailRow[] {
+  if (diff) return diffLines(detail, width).all;
+  return detail.split("\n").flatMap((line) =>
+    (lossless ? wrapNumberedLossless(line, width) : wrapWords(line, width)).map((text) => ({ text, tone: "plain" as const })));
+}
+
+const count = (lines: readonly string[], sign: string): number => lines.filter((line) => line.startsWith(sign)).length;
+
+/** The room that the line numbers of this change get on a card of this width. */
+export function diffNumberDigits(detail: string, width: number): number {
+  return diffLines(detail, width).digits;
+}
+
+/** The line in front of a new file; with its name where several stand on one card (several-new-files.ts). */
+const NEW_FILE = /^@@ new file (?:(.+) )?· ([\d,]+ lines?) @@$/u;
+
+/** The number that each line of a preview has in its file, as far as the preview says it. */
+function numbersOf(lines: readonly string[]): readonly (number | undefined)[] {
+  if (NEW_FILE.test(lines[0]!)) {
+    // Each file begins with 1. Its own lines have a sign in front, so none of them can begin another one.
+    let last = 0;
+    return lines.map((line) => {
+      last = line.startsWith("+") ? last + 1 : 0;
+      return last === 0 ? undefined : last;
+    });
+  }
+  return annotateDiffLines(lines).map(({ newNo, oldNo }) => newNo ?? oldNo);
 }
 
 /** A numbered row of an orchestration-script card: `   1 │ ` and the escaped text (orchestration-script-card.ts). */
@@ -395,18 +431,53 @@ export const APPROVAL_DIFF_GAP_ROW: ApprovalDetailRow = { text: "⋯", tone: "hu
 interface DiffLines {
   readonly lines: readonly { readonly tone: ApprovalDetailTone; readonly rows: readonly ApprovalDetailRow[] }[];
   readonly all: readonly ApprovalDetailRow[];
+  /** The digits of the largest line number; 0 where no number is known or the card is too narrow for them. */
+  readonly digits: number;
 }
-/** The change that was laid out last: each tier of a card and each redraw ask for the same one. */
-let lastDiff: (DiffLines & { readonly body: string; readonly width: number }) | undefined;
+/** Below this width the columns of the numbers are needed for the text. */
+const NUMBERS_FROM = 44;
+/** A line of the file, with its sign. */
+const SIGNED = /^[+ -]/u;
+/** The changes that were laid out last: each tier of a card and each redraw ask for the same ones, whole and as a beginning. */
+let lastDiffs: readonly (DiffLines & { readonly body: string; readonly width: number })[] = [];
 
 function diffLines(body: string, width: number): DiffLines {
-  if (lastDiff?.body === body && lastDiff.width === width) return lastDiff;
-  const lines = body.split("\n").map((text) => {
-    const tone = diffLineTone(text);
-    return { tone, rows: wrapWords(text, width).map((piece) => ({ text: piece, tone })) };
+  const known = lastDiffs.find((one) => one.width === width && one.body === body);
+  if (known !== undefined) return known;
+  const texts = body.split("\n");
+  const numbers = numbersOf(texts);
+  const different = changedWords(texts);
+  let file: { readonly file: string } | undefined;
+  const widest = numbers.reduce<number>((most, number) => Math.max(most, number ?? 0), 0);
+  const digits = widest === 0 || width < NUMBERS_FROM ? 0 : String(widest).length;
+  /** What stands before the text of a line: its number, its sign, and the blanks behind them. The rest of a long line begins there too. */
+  const before = digits === 0 ? 1 : digits + 2 + SIGN_GAP;
+  const lines = texts.map((line, at) => {
+    const [, named, long] = NEW_FILE.exec(line) ?? [];
+    if (named !== undefined) file = { file: named };
+    const text = named === undefined ? line : `${named}  New file, ${long}`;
+    const tone = named === undefined ? diffLineTone(line) : "hunk";
+    const lineNumber = numbers[at];
+    const number = lineNumber === undefined || digits === 0 ? {} : { number: lineNumber };
+    const room = digits === 0 ? {} : { digits };
+    const counts = at > 0 || !/^@@ -\d/u.test(text) ? {} : { counts: { added: count(texts, "+"), removed: count(texts, "-") } };
+    let read = 0;
+    const pieces = !SIGNED.test(text) ? wrapWords(text, width)
+      : wrapWords(text.slice(1), Math.max(1, width - before)).map((piece, index) => (index === 0 ? `${text[0]!}${piece}` : piece));
+    // An empty row between two files. The first one has the room of the card above it.
+    const gap: readonly ApprovalDetailRow[] = named === undefined || at === 0 ? [] : [{ text: "", tone, ...file }];
+    return { tone, rows: [...gap, ...pieces.map((piece, index): ApprovalDetailRow => {
+      const from = text.indexOf(piece, read);
+      if (from >= 0) read = from + piece.length;
+      const span = from < 0 ? undefined : spanInPiece(different[at], from, piece.length);
+      const changed = span === undefined ? {} : { changed: span };
+      return index === 0 ? { text: piece, tone, ...room, ...number, ...counts, ...changed, ...file } : { text: piece, tone, ...room, goesOn: true, ...changed, ...file };
+    })] };
   });
-  lastDiff = { body, width, lines, all: lines.flatMap((line) => line.rows) };
-  return lastDiff;
+  const all = lines.flatMap((line) => line.rows);
+  const laid = { body, width, lines, all, digits };
+  lastDiffs = [laid, ...lastDiffs.slice(0, 3)];
+  return laid;
 }
 
 /**
@@ -564,6 +635,7 @@ export function approvalYesLines(yes: CardYes): readonly string[] {
 export function approvalYesLabel(option: TuiApprovalDecision, yes: CardYes, size: "whole" | "brief" | "short" = "whole"): string {
   if (option === "deny") return "no";
   if (option === "once") return size === "short" ? "yes" : (yes.once ?? "yes");
+  if (option === "session" && yes.forMessage === true) return "yes, for this message";
   if (size === "short") return option === "session" ? "yes, for this chat" : "yes, and keep it";
   if (size === "brief") {
     const isUntilClosed = yes.again === undefined || yes.again.includes(UNTIL_CLOSED);

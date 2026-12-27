@@ -241,7 +241,7 @@ If the transcript request itself returns HTTP 401, check that the token file is 
 | `ask_target_failed` | `failed` | The asked agent's run failed or stopped before its answer. |
 | `ask_budget_exceeded` | `failed` | The asked agent's spend would go past the caller's budget. |
 | `ask_cancelled` | `failed` | The caller's run stopped. |
-| `ask_needs_approval` | `failed` | The asked agent stopped at an approval, and the caller's run has no durable journal to wait in. |
+| `ask_needs_approval` | `failed` | The asked agent stopped at an approval, and the caller's run cannot wait: it has no durable journal, and it is not an asked agent or a helper that waits with its own caller. |
 | `ask_timeout` | `timed_out` | The wait at `timeoutMs` ended, or the asked agent ran past `maxRunMs` and was stopped. When the caller's wait ended and the result has `open: true`, collect it in the same scope; when the run keeps no handle scope, `open` is absent and `nextStep` says to send a new ask. |
 | `ask_unknown_handle` | `refused` | The `askId` does not match a record in scope, no open ask matches a selection without an ID, or another call collected the selected ask first. See [Resolve a collection refusal](#resolve-a-collection-refusal). |
 | `ask_ambiguous_handle` | `refused` | More than one open ask matches a selection without an ID. Call `ask_agent_result` with a listed `askId`. See [Resolve a collection refusal](#resolve-a-collection-refusal). |

@@ -4,7 +4,7 @@
   "docs": {
     "docs/public-docs/components/work-agent.md": {
       "packages/core/src/harness-os/managed/executor.ts:66-70": [{ "text": "async executeTask(ctx: ManagedTaskExecutionContext): Promise<ExecutorOutcome> {", "sha": "f22e95e07a30" }],
-      "packages/core/src/harness-os/managed/executor.ts:85-113": [{ "text": "", "sha": "88f8e9dd9357" }],
+      "packages/core/src/harness-os/managed/executor.ts:85-112": [{ "text": "", "sha": "128549327f86" }],
       "packages/core/src/harness-os/model-planner/errors.ts:11-30": [{ "text": "export type ModelPlannerErrorCode =", "sha": "49c33a7966ee" }],
       "packages/core/src/harness-os/model-planner/errors.ts:26-30": [{ "text": "/**", "sha": "a0268bea0320" }],
       "packages/core/src/harness-os/model-planner/executor.ts:102-113": [{ "text": "async function resolvePlan(ctx: ManagedTaskExecutionContext, planner: ModelPlanner, taskText: string): Promise<CommandPlan> {", "sha": "4c9abd2961dd" }],

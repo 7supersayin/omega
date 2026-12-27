@@ -31,10 +31,10 @@ import {
   type CommandOutputView
 } from "./command-output-view.js";
 import {
-  collapseTerminalProgressAndRepeats,
+  collapsingTerminalProgressAndRepeats,
   extractingSalientHunks
 } from "./salience-output-compressor.js";
-import { runInSteps } from "./run-in-steps.js";
+import { pause, runInSteps } from "./run-in-steps.js";
 import { redactingKeepingLines, secretAround } from "./runtime-tool-result-screen.js";
 import type { Sandbox } from "./types.js";
 
@@ -111,8 +111,9 @@ export async function spillCommandOutput(
   const planned = viewCommandOutput(output, options.budget);
   if (planned === undefined) return { text: whole(output, cut) };
   const masked = options.redactSecrets === true ? await runInSteps(redactingKeepingLines(output)) : output;
+  await pause();
   if (options.salienceCompression === true) {
-    const joined = collapseTerminalProgressAndRepeats(masked);
+    const joined = await runInSteps(collapsingTerminalProgressAndRepeats(masked));
     if (joined.text !== masked && viewCommandOutput(joined.text, options.budget) === undefined) {
       const saved = await saveOutput(sandbox, output, masked, options);
       const notice = [
@@ -123,6 +124,7 @@ export async function spillCommandOutput(
     }
   }
   // The screen that hides secrets from the model reads what is shown: a cut inside a secret would leave it half of one.
+  await pause();
   const view = options.redactSecrets !== true ? planned : viewBetween(
     output,
     secretAround(output, planned.omittedStart)?.start ?? planned.omittedStart,
@@ -203,9 +205,11 @@ async function saveOutput(
   copy: string,
   options: SpillCommandOutputOptions
 ): Promise<SavedOutput | { readonly failure: string }> {
+  await pause(); // the text can have many megabytes, and each look at all of it takes its time
   const refused = refusedSaves.get(sandbox);
   if (refused !== undefined) return { failure: `${refused}; not retried in this sandbox` };
   const kept = fitCommandOutputBytes(copy, COMMAND_OUTPUT_SAVE_MAX_BYTES);
+  await pause();
   const savedBytes = Buffer.byteLength(kept, "utf8");
   const dir = commandOutputDirOf(sandbox);
   const stamp = String(Date.now()).padStart(13, "0");
@@ -221,10 +225,12 @@ async function saveOutput(
     return { failure };
   }
   await tidySpillDir(sandbox, dir, name);
+  // Redaction keeps every line break, so the copy's lines are the raw output's lines.
+  const lines = options.redactSecrets === true && kept !== output ? countCommandOutputLines(kept) : undefined;
+  await pause();
   return {
     path,
-    // Redaction keeps every line break, so the copy's lines are the raw output's lines.
-    rawKept: options.redactSecrets === true ? firstCommandOutputLines(output, countCommandOutputLines(kept)) : kept,
+    rawKept: lines === undefined ? kept : firstCommandOutputLines(output, lines),
     savedBytes,
     fullBytes: Buffer.byteLength(copy, "utf8")
   };

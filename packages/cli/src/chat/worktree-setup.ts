@@ -9,7 +9,8 @@ import { directoryTrustAllowsRelaxations } from "./directory-trust.js";
 import { HOOK_ENV_ALLOWLIST, runWorkspaceLifecycleHooks } from "./lifecycle-hooks.js";
 
 export const WORKTREE_SETUP_CONFIG_PATH = ".omega/worktree.json";
-const MAX_CONFIG_BYTES = 64 * 1024;
+/** A larger file is not used. */
+export const WORKTREE_SETUP_MAX_BYTES = 64 * 1024;
 const SETUP_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_OUTPUT_BYTES = 64 * 1024;
 
@@ -254,9 +255,9 @@ async function loadWorktreeSetupConfig(
   let raw: string;
   try {
     const info = await lstat(file);
-    if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_CONFIG_BYTES) {
+    if (!info.isFile() || info.isSymbolicLink() || info.size > WORKTREE_SETUP_MAX_BYTES) {
       return {
-        error: `${WORKTREE_SETUP_CONFIG_PATH} must be a regular file under ${MAX_CONFIG_BYTES} bytes`,
+        error: `${WORKTREE_SETUP_CONFIG_PATH} must be a regular file under ${WORKTREE_SETUP_MAX_BYTES} bytes`,
       };
     }
     raw = await readFile(file, "utf8");

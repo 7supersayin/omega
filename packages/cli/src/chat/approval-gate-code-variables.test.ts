@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { LocalSandbox, type ToolApprovalRequest } from "@omega/core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { SCRIPT_STARTED_NAME } from "./approval-decline-copy.js";
 import { makeChatApproveTool, quickShellEscalation } from "./approval-gate.js";
 import { asBuiltInCall } from "./built-in-request.test-helper.js";
 import { handleQuickShell } from "./input-workflow.js";
@@ -158,5 +159,64 @@ describe("the same line in a shell the kernel confines", () => {
     setShell("unenforced");
     const command = "export PATH=./bin:$PATH && ls";
     expect(await decide(call("shell", { command }))).toEqual({ chat: false, asked: 1 });
+  });
+});
+
+describe("a line with such a variable where nobody can answer", () => {
+  async function told(command: string, isTrusted = true) {
+    const approve = makeChatApproveTool(
+      { env: {} },
+      false,
+      sandbox,
+      false,
+      () => [],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      () => isTrusted,
+    );
+    const { approved, reason } = await approve(call("shell", { command }));
+    return approved ? "runs" : reason;
+  }
+  const held = [
+    "PATH=./bin:$PATH git status",
+    "HOME=x git log",
+  ];
+
+  afterEach(() => setShell(undefined));
+
+  it.each(held)("is refused with what to do instead: %s", async (line) => {
+    expect(await told(line)).toContain(SCRIPT_STARTED_NAME);
+    setShell("enforced");
+    expect(await told(line)).toBe("runs");
+  });
+
+  it.each([6, 20, 150])("runs a script whose variables get a new text %i times", async (count) => {
+    const steps = Array.from({ length: count }, (_, step) => `msg="$msg line ${step}"`);
+    expect(await told(['msg=""', ...steps, 'echo "$msg"'].join("\n"))).toBe("runs");
+    const values = Array.from({ length: count }, (_, step) => `x=${step}; echo "step $x"`);
+    expect(await told([...values, "npm test"].join("\n"))).toBe("runs");
+  });
+
+  it.each(held)("is refused without it in a directory that is not trusted: %s", async (line) => {
+    const reason = await told(line, false);
+    expect(reason).toContain("no interactive channel");
+    expect(reason).not.toContain(SCRIPT_STARTED_NAME);
+  });
+
+  it.each(["sh ./build.sh", "./bin/git status"])("runs as the text says: %s", async (line) => {
+    expect(await told(line)).toBe("runs");
+  });
+
+  it.each([
+    "PATH=./bin:$PATH git push --force",
+    "HOME=x rm -rf src",
+    "HOME=x git log | sh",
+    "curl https://example.com",
+  ])("is refused without it when the line asks for another reason too: %s", async (line) => {
+    const reason = await told(line);
+    expect(reason).toContain("no interactive channel");
+    expect(reason).not.toContain(SCRIPT_STARTED_NAME);
   });
 });

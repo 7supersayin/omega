@@ -15,7 +15,7 @@ import {
   autoCompactOptInFilePath, autoCompactSavedOptIn, autoCompactionThresholdsFor, chatAutoCompactEnabled, compactionKeepRecentTurnsFor, createAutoCompactionMonitor, formatAutoCompactAutoRunIntro,
   formatAutoCompactConsentPrompt, formatAutoCompactFailedNote, formatAutoCompactForecastIntro, formatAutoCompactForecastLine
 } from "./chat/auto-compaction.js";
-import { contextWindowForModel } from "./chat/tui/context-ledger.js"; import { overlaySessionVendor } from "./connect/model-registry-overlay.js";
+import { contextWindowForModel } from "./chat/tui/context-ledger.js"; import { overlaySessionVendor } from "./connect/model-registry-overlay.js"; import { askWhereItRuns } from "./chat/free-call.js";
 import { withKnownCredentialMemoryWrites } from "./chat/known-credential-memory.js";
 import { durableTurnRunId } from "./chat/durable-turn.js"; import { runWorkspaceLifecycleHooks } from "./chat/lifecycle-hooks.js"; import { createFolderWarner, leftOutNotice } from "./chat/folder-review.js"; import { chatNobodyCanAnswer, chatReducedRunStopOption, dispatchHoldingReducedRunStop, reducedDirectoryRunStop, refusedToolNames, renderReducedRunStop, reportReducedRunRefusals, takeReducedRunRefusals } from "./chat/reduced-run-stop.js";
 import { drainDueScheduledTaskStore, ScheduledRuns, scheduledLineRefusal, scheduledPromptRefusal, scheduledWorkflowLine, waitingWorkflowNotice, waitsForItsWorkflow, type ScheduledTask } from "./chat/scheduler.js";
@@ -89,7 +89,7 @@ import { createChatBackgroundRuntime, permissionModeForChatRun } from "./chat/ba
 import { formatBackgroundExitNotice } from "./chat/background-tasks.js";
 import { defaultPackageScriptCommand } from "./chat/package-scripts.js";
 import { checkManagedModePolicy } from "./chat/managed-settings.js"; import { carriedSettings } from "./chat/carried-settings.js";
-import { credentialMayAnswer, evaluateChatManagedLaunchPolicy, launchModelRefusal, type ManagedLaunchEvaluationInput } from "./chat/managed-launch-policy.js";
+import { credentialMayAnswer, evaluateChatManagedLaunchPolicy, launchModelRefusal, type ManagedLaunchEvaluationInput } from "./chat/managed-launch-policy.js"; import { looserDefaultModeLine } from "./chat/managed-mode.js";
 import { resolvePermissionProfile, type PermissionProfile } from "./chat/permission-profiles.js";
 import { createNotifyRouter, fileNotifySettingsStore, notifySettingsFilePath } from "./chat/notify-sinks.js";
 import { decorateTurnError, isTlsCertificateVerificationError } from "./chat/auth-error-hint.js";
@@ -99,7 +99,7 @@ import type { ChatSandboxPolicyOptions } from "./chat/sandbox-policy.js";
 import { bucketDurationMs, classifyEndpointKind, classifyTelemetryErrorClass, getTelemetryClient, telemetryHttpStatus } from "./telemetry/index.js";
 import { createChatAutonomyTools } from "./chat/chat-autonomy-tools.js";
 import { chatOrchestrationScriptsRequested, createChatOrchestrationScriptStudioRecorder, ORCHESTRATION_SCRIPT_TOOL_NAME } from "./chat/orchestration-script-tool.js";
-import type { ChatPendingBackgroundMerge } from "./chat/background-merge-receipt.js";
+import { formatChatBackgroundMergeReceiptNotice, mergeNotCompleteRecord, type ChatPendingBackgroundMerge } from "./chat/background-merge-receipt.js";
 import {
   runOutputWithAdditionalToolResults
 } from "./chat/elastic-member-tool-events.js";
@@ -118,7 +118,7 @@ import {
   isHomeControlCenterCommand
 } from "./chat-command/commands.js";
 import { resolveChatCommandStartup } from "./chat-command/startup.js";
-import { chatArgsWithResume, chatLaunchError, launchRefusalSentence, maybeRunChatTui, shouldRouteToChatTui, unknownChatTuiFlags } from "./chat-command/tui-routing.js"; import { limitsNotInForce } from "./chat-command/protecting-flag-values.js";
+import { chatArgsWithResume, chatLaunchError, chatScreenOpens, launchRefusalSentence, maybeRunChatTui, shouldRouteToChatTui, unknownChatTuiFlags } from "./chat-command/tui-routing.js"; import { limitsNotInForce } from "./chat-command/protecting-flag-values.js";
 import { chatAttachmentArguments, chatPromptArgument, expandBackendModelArgument, pluginDirectoriesFromChatArgs, separateFlagValues, singleTurnInput, splitAtPromptText, withoutScriptTitle, asksForPipe, EMPTY_PROMPT, NO_MESSAGE, noMessage, withAskWord } from "./chat-command/launch-args.js"; import type { PipedMessage } from "./chat-command/piped-message.js"; import { PASSED_OVER_TOKEN, passedOverLines } from "./chat-command/joined-flags.js";
 import { buildChatAttachmentInput, type ChatAttachmentRef } from "./chat/attachment-input.js"; import { filesForModel } from "./chat/mentioned-files.js";
 import { CHAT_TIMEOUT_EXIT_CODE, formatChatTimeout, parseChatTimeout } from "./chat/chat-timeout.js";
@@ -128,7 +128,7 @@ import {
   CHAT_HARD_BUDGET_EXIT_CODE,
   checkHardBudgetRoutePricing,
   createChatHardBudgetController,
-  findChatHardBudgetExceededError, goOnWithNewLimit,
+  findChatHardBudgetExceededError, goOnWithNewLimit, raiseWithBudget,
   parseMaxBudgetUsdFlag,
   type ChatHardBudgetController
 } from "./chat/hard-budget.js";
@@ -139,7 +139,7 @@ import {
   parseJsonlChatLine,
   validateJsonAgainstOutputSchema
 } from "./chat/structured-io.js";
-import { lineModeUpdates, maybeShowChatUpdateNotice } from "./chat-command/update-notice.js";
+import { lineModeUpdates, maybeShowChatUpdateNotice } from "./chat-command/update-notice.js"; import { startIsGood } from "./chat/start-is-good.js";
 import { createChatCommandTurnTrace, runChatCommandTurnRuntime } from "./chat-command/run-turn.js";
 import { createChatExplorationBudget } from "./chat/exploration-budget.js";
 import { createChatCommandMemberToolBridge } from "./chat-command/member-tool-bridge.js";
@@ -174,8 +174,9 @@ import {
   createChatInputCoordinator, reportUnreadableInput,
   installInterruptTrigger,
   isChatOutputTty,
-  isInteractiveChatIo, isTypedAtTerminal, speaksToPerson, writeBesideAnswer
-} from "./chat/terminal-io.js";
+  isInteractiveChatIo, isTypedAtTerminal, speaksToPerson, writeBesideAnswer,
+  showsAnswerOnly
+} from "./chat/terminal-io.js"; import { omegaRow, youSaid } from "./chat/who-speaks-in-lines.js";
 import {
   CHAT_AGENT_ID,
   chatAgent,
@@ -195,7 +196,7 @@ import {
 import { memberSafeTools } from "./society/tool-member-runner.js";
 import { addUnsettledTurn, chatModelPrice, countTurnRequest, createChatSessionSpend, estimateChatTurnCostUsd, modelCallChild, priceChatTurn, type ChatSessionCost, type ChatTurnRequests } from "./chat/turn-cost.js"; import { costFactsForQuestion } from "./chat/cost-question.js";
 import { previewInputCost as estimateInputPreview } from "./chat/input-cost-preview.js";
-import { createAtifTrajectoryRecorder, resolveAtifPath, resolveLaunchReasoningEffort, resolvePositiveIntLaunchOption, type AtifTrajectoryRecorder } from "./chat/atif-trajectory.js"; import { createChatOutputLimit } from "./chat/left-out-output-limit.js";
+import { createAtifTrajectoryRecorder, resolveAtifPath, resolveLaunchReasoningEffort, resolvePositiveIntLaunchOption, type AtifTrajectoryRecorder } from "./chat/atif-trajectory.js"; import { createChatOutputLimit, fitOutputLimit } from "./chat/left-out-output-limit.js";
 import { createRequire } from "node:module";
 import { createChatOmegaRuntime } from "./chat/omega-runtime.js";
 import { formatVerificationCaveat } from "./chat/interactive-verification.js"; import { asksForALook } from "./chat/look-verdict.js"; import { keptLine } from "./chat/kept-files.js";
@@ -236,7 +237,7 @@ import { withConfiguredChatStateDirectory } from "./chat/state-directory.js";
 import {
   createChatSlashComposition,
   type ChatSlashContext
-} from "./chat/slash-command-composition.js";
+} from "./chat/slash-command-composition.js"; import { createForgottenRecords } from "./chat/forgotten-records.js";
 import {
   DEFAULT_CHAT_MAX_RETRIES, resolveExplicitMaxRetries, resolveMaxRetries, resolveRetryWindowMs,
 } from "./chat/retry-policy.js";
@@ -264,7 +265,7 @@ import {
   directoryTrustUsedLine, directoryTrustWithheldLine, levelInFolder,
   resolveGitRoot
  } from "./chat/directory-trust.js"; import { chatBegins } from "./chat/far-start.js";
-import { saysGitLeftAlone } from "./chat/git-left-alone.js"; import { letYesCoverWhatCameLater } from "./chat/directory-trust.js"; import { endFolderLevelWithTrust } from "./chat/folder-level.js"; import { applyDirectoryTrustArgv, trustCeremonyNeededAfterArgv } from "./chat/directory-trust-argv.js"; import { lineModeTrustAnswerReader, lineModeTrustCardAsks, runLineModeNewThingsCard, runLineModeTrustCard } from "./chat/directory-trust-line-card.js"; import { LOAD_SKILL_TOOL_NAME, learnedSkillRows, loadLiveLearnedSkillSet, withheldSkillsNotice } from "./chat/learned-skills-loader.js";
+import { saysGitLeftAlone } from "./chat/git-left-alone.js"; import { letYesCoverWhatCameLater } from "./chat/directory-trust.js"; import { endFolderLevelWithTrust } from "./chat/folder-level.js"; import { ownProfileInWords, rulesThatHoldFurther } from "./chat/profile-rules.js"; import { applyDirectoryTrustArgv, trustCeremonyNeededAfterArgv } from "./chat/directory-trust-argv.js"; import { noteLeftOpen, staysUnasked } from "./chat/left-open-folder.js"; import { lineModeTrustAnswerReader, lineModeTrustCardAsks, runLineModeNewThingsCard, runLineModeTrustCard } from "./chat/directory-trust-line-card.js"; import { LOAD_SKILL_TOOL_NAME, learnedSkillRows, loadLiveLearnedSkillSet, withheldSkillsNotice } from "./chat/learned-skills-loader.js";
 import { sanitizeSkillToken } from "./chat/skills-registry.js";
 import {
   shouldEmitSentinel,
@@ -276,6 +277,7 @@ import {
 } from "./chat/stream-records.js";
 import { oneShotFailureContext, renderFailedTurnOutput, renderPostTurnActions, renderSuccessfulTurnOutput } from "./chat/turn-output.js";
 import { resolveChatInitiator } from "./chat/run-initiator.js";
+import { laidOutLine } from "./consent-text.js";
 import { sanitizeExternalTerminalText } from "./chat/terminal-text-sanitizer.js";
 import { openSocietyBrain } from "./society/brain-store.js";
 import type { SocietyBrain } from "./society/brain.js";
@@ -303,10 +305,10 @@ import { chatOwnShell, chatSandboxNetworkHost, chatSessionSandboxStartLine, noCo
 import { chatProviderBackendId } from "./chat/provider-catalog.js";
 import { buildLineModeAutoModelCandidates, formatAutoModelTurnReceipt, noModelLeftLine, selectAutoModelForTurn } from "./chat/auto-model-selector.js";
 import { catalogModelsForVendor } from "./chat/tui/model-catalog.js";
-import { VENDOR_PROFILES } from "./connect/backend.js";
+import { VENDOR_PROFILES } from "./connect/backend.js"; import { notingOwnNumber } from "./connect/local-answer-end.js";
 import { clientModelTotalTimeoutMs } from "./model-total-timeout.js";
 import { registerChatWorkflowRuntimeProvider } from "./chat/workflow-runtime-provider.js";
-import { goesOnElsewhere, onPreviousDefault, resolveAutoModelBackend } from "./chat/previous-default-model.js"; import { createAutoModelRefusals, pictureReaders } from "./chat/auto-model-newest.js"; import { isAllowed } from "./chat/start-default-model.js"; import { namesModelRefusal } from "./chat/model-refusals.js";
+import { goesOnElsewhere, onPreviousDefault, resolveAutoModelBackend } from "./chat/previous-default-model.js"; import { createAutoModelRefusals, pictureReaders, readsTextOnly } from "./chat/auto-model-newest.js"; import { personTypesLines } from "./chat/own-slash-commands.js"; import { isAllowed } from "./chat/start-default-model.js"; import { namesModelRefusal } from "./chat/model-refusals.js";
 import { canChatOn, type ConnectVendor } from "./connect/store.js";
 import { profileConnectStore } from "./chat/profiles.js";
 import { createChatToolRuntime } from "./chat/tool-runtime.js";
@@ -518,6 +520,7 @@ export async function chatCommand(
   args = withAskWord(args); const typedFlags = splitAtPromptText(args).flags; const { flags, promptText } = splitAtPromptText(separateFlagValues(args)); args = flags;
   const names = withPlainNames(args, io.env ?? process.env); args = names.args; rememberLaunch(args, names.env);
   if (names.env !== (io.env ?? process.env)) io = { ...io, env: names.env }; chatBegins(io.env); if (process.platform === "win32" && !await (await import("./chat/far-folder.js")).chatMayOpen(args, promptText, io)) return 1; // before anything of the folder is read
+  if ((io.stdinIsTty ?? process.stdin.isTTY === true) && (io.isTty ?? process.stdout.isTTY === true) && chatScreenOpens([...args, ...promptText], io)) keepBeforeChat();
   if (names.changed.length > 0) {
     stopStartupProgress(); // or the notice lands on the end of its line
     (io.stderr ?? process.stderr).write(plainNamesNotice(names.changed));
@@ -684,7 +687,7 @@ async function runChatCommand(
   const oneShot = promptArgument !== undefined && !(hasFlag(args, "--tui") && fullScreenOpens(promptArgument.rest, io, []) && chatAttachmentArguments(promptArgument.rest).attachments.length === 0); // --tui: the full screen opens and sends it
   if (promptArgument !== undefined) {
     args = promptArgument.rest;
-    io = oneShot ? { ...io, stdin: singleTurnInput(promptArgument.text), oneShot: true } : { ...io, firstMessage: promptArgument.text }; // read by every surface below (ChatCommandIo.oneShot)
+    io = oneShot ? { ...io, stdin: singleTurnInput(promptArgument.text), oneShot: true, ...(!hasFlag(args, "--json") && showsAnswerOnly(io) ? { answerOnly: true } : {}) } : { ...io, firstMessage: promptArgument.text }; // read by every surface below (ChatCommandIo.oneShot)
   } args = args.filter((arg) => arg !== PASSED_OVER_TOKEN); // the words are read, so its place is no longer needed
   // `--image` and `--attach` are launch-level input, not prompt text. Strip them after the shared
   // launch validation so their paths never become a positional prompt or an unknown startup option.
@@ -702,7 +705,7 @@ async function runChatCommand(
   io = withTypedOrg(withConfiguredChatStateDirectory(io, stateWorkspace, loadChatConfig(stateWorkspace, io.env ?? process.env).stateDir), launchArgValue(args, "--org"));
 
   const person = personAtTerminal(io, hasFlag(args, "--json")); // read before the surfaces below wrap `io`
-  if (person) lookForFilesIn({ folders: () => [stateWorkspace], env: io.env ?? process.env }); // files that an answer names open with a click
+  if (person) lookForFilesIn({ folders: () => [stateWorkspace], env: io.env ?? process.env, editor: editorChosenIn(io.env ?? process.env) }); // files that an answer names open with a click
 
   // W1-12 — `--continue [title]`: resolve the newest (or title-matched) saved session into an
   // explicit `--session <id>` BEFORE surface routing, so the TUI and line mode both open the same
@@ -723,7 +726,7 @@ async function runChatCommand(
   // Enforce managed settings, --permission-profile, --sandbox-network, mode locks, login/org policy,
   // and explicit model allowlists BEFORE routing into the TUI or classic line mode so neither surface
   // can bypass enterprise launch policy.
-  {
+  let saidLaunchNotes: readonly string[] = []; {
     const preflightEnv = io.env ?? process.env;
     const preflightWorkspace = chatWorkspaceRoot(args, io);
     const preflight = evaluateChatManagedLaunchPolicy({
@@ -747,8 +750,12 @@ async function runChatCommand(
         }
       }
       return 2;
-    } if (preflight.ok && preflight.sandboxNetworkNotice !== undefined) (io.stderr ?? process.stderr).write(`omega chat: ${preflight.sandboxNetworkNotice}\n`);
-    const confinementNotice = !preflight.ok || shouldRouteToChatTui(args, io) ? undefined : unknownShellConfinementNotice(preflightEnv, preflight.sandboxPolicyOptions.confineShell); // the full screen says it in the chat
+    }
+    if (preflight.ok) {
+      for (const note of (saidLaunchNotes = preflight.notes)) (io.stderr ?? process.stderr).write(`omega chat: ${note}\n`);
+      if (preflight.sandboxNetworkNotice !== undefined) (io.stderr ?? process.stderr).write(`omega chat: ${preflight.sandboxNetworkNotice}\n`);
+    }
+    const confinementNotice = !preflight.ok || shouldRouteToChatTui(args, io) ? undefined : unknownShellConfinementNotice(preflightEnv, preflight.sandboxPolicyOptions.confineShell, false); // the full screen says it in the chat
     if (confinementNotice !== undefined) (io.stderr ?? process.stderr).write(`omega chat: ${confinementNotice}\n`);
   }
 
@@ -762,7 +769,7 @@ async function runChatCommand(
   if (refusedBackend !== undefined) return refusedBackend;
   const envKeyLaunch = await (await import("./chat-command/env-key-question.js")).launchWithEnvKeyQuestion(args, io, shouldRouteToChatTui(args, io));
   if ("exitCode" in envKeyLaunch) return envKeyLaunch.exitCode;
-  args = envKeyLaunch.args;
+  args = envKeyLaunch.args; io = { ...io, ...(envKeyLaunch.firstMessage === undefined ? {} : { firstMessage: envKeyLaunch.firstMessage }), ...(envKeyLaunch.draft === undefined ? {} : { draft: envKeyLaunch.draft }) };
   noteChatWorkspace(args, io); const tuiCode = await maybeRunChatTui(args, io);
   // Line mode has no scripted demo: `--demo` there is the offline echo, never a saved provider.
   if (hasFlag(args, "--demo") && valueAfter(args, "--backend") === undefined) args = [...args, "--backend", "echo"];
@@ -807,7 +814,10 @@ async function runChatCommand(
         workspaceRoot: trustWorkspaceRoot, env: trustEnv, ...(trustGitRoot !== undefined ? { gitRoot: trustGitRoot } : {}),
         write, atStart: true, readAnswer: lineModeTrustAnswerReader(io, write), send: (message: string) => { saidAtTrust = [message]; }
       };
-      if (trustCeremonyNeededAfterArgv(trustArgv, { workspaceRoot: trustWorkspaceRoot, env: trustEnv })) await runLineModeTrustCard(card);
+      if (trustCeremonyNeededAfterArgv(trustArgv, { workspaceRoot: trustWorkspaceRoot, env: trustEnv })) {
+        const folder = { workspaceRoot: trustWorkspaceRoot, env: trustEnv };
+        if (!(await staysUnasked(folder)) && await runLineModeTrustCard(card) === undefined && saidAtTrust !== undefined) await noteLeftOpen(folder);
+      }
       // What came into a trusted folder since the yes is a question of its own.
       else if (directoryTrustAllowsRelaxations({ workspaceRoot: trustWorkspaceRoot, env: trustEnv })) await runLineModeNewThingsCard(card);
     }
@@ -858,11 +868,11 @@ async function runChatCommand(
   const startupBackend = startup.runtime.liveTerminalUx.backend;
   let switchedVendor: string | undefined;
   let activeVendor = startup.runtime.boundRoute;
-  const vendorInUse = (): string | undefined => switchedVendor ?? chatVendor;
+  const vendorInUse = (): string | undefined => switchedVendor ?? chatVendor; const endpointInUse = (): string | undefined => vendorInUse() ?? startup.runtime.requestedBackend; // an added server is no vendor of Omega's own
   startupActivity.stop();
   // Same backfill as the TUI entry: an existing `.omega/` gets its self-ignoring `.gitignore` first.
   ensureWorkspaceOmegaDirGitignore(workspaceRoot);
-  writeOut(io, formatChatConfigDiagnostics(warningsForChatOutput(configDiagnostics, json || io.oneShot === true || !isInteractiveChatIo(io) ? io.stderr ?? process.stderr : undefined), { json }));
+  (json ? writeOut : writeBesideAnswer)(io, formatChatConfigDiagnostics(warningsForChatOutput(configDiagnostics, json || io.oneShot === true || !isInteractiveChatIo(io) ? io.stderr ?? process.stderr : undefined), { json }));
   const isTty = isInteractiveChatIo(io);
   let signalTurnController: AbortController | undefined;
   const slashSignals = new AsyncScope<AbortSignal>();
@@ -885,12 +895,13 @@ async function runChatCommand(
       message
     }).catch(() => undefined);
   };
-  const emitManagedStartupRefusal = (reason: string): number => {
+  const emitManagedStartupRefusal = (reason: string, managed = true): number => {
     if (json) {
-      writeOut(io, `${JSON.stringify({ ok: false, blockedByManagedSettings: true, error: reason })}\n`);
+      writeOut(io, `${JSON.stringify({ ok: false, ...(managed ? { blockedByManagedSettings: true } : {}), error: reason })}\n`);
     } else {
-      writeOut(io, `Blocked by managed settings: ${reason}\n`);
-      if (io.stdout === undefined && process.stdout.isTTY !== true) process.stderr.write(`Blocked by managed settings: ${reason}\n`); // stdout can be redirected
+      const text = `${managed ? "Blocked by managed settings: " : ""}${reason}\n`;
+      writeOut(io, text);
+      if (io.stdout === undefined && process.stdout.isTTY !== true) process.stderr.write(text); // stdout can be redirected
     }
     return 2;
   };
@@ -903,7 +914,7 @@ async function runChatCommand(
   };
   const launchPolicy = evaluateChatManagedLaunchPolicy(startedLaunch);
   if (!launchPolicy.ok) {
-    return emitManagedStartupRefusal(launchPolicy.reason);
+    return emitManagedStartupRefusal(launchPolicy.reason, launchPolicy.blockedByManagedSettings);
   }
   const { payerLine } = startup.runtime;
   if (payerLine !== undefined) {
@@ -913,7 +924,7 @@ async function runChatCommand(
     const serverLine = await localServerStartLine({ vendor: chatVendor, model, env: chatEnv, fetch: io.fetch }).catch(() => undefined);
     if (serverLine !== undefined) writeOut(io, `  ${serverLine}\n`);
   }
-  const managedStartup = launchPolicy.managed;
+  const managedStartup = launchPolicy.managed; for (const note of launchPolicy.notes) if (!saidLaunchNotes.includes(note)) (io.stderr ?? process.stderr).write(`omega chat: ${note}\n`); // a folder trusted in this start
   const envEffort = normalizeChatEffortMode((chatEnv.OMEGA_MODEL_EFFORT ?? "").trim());
   const operatorState = applyLaunchBrowserAutonomy(
     createChatOperatorState(
@@ -929,8 +940,9 @@ async function runChatCommand(
     operatorState.permissionMode = activeProfileCache.mode;
   } else if (config.permissionMode !== undefined) {
     operatorState.permissionMode = config.permissionMode;
-  }
+  } else if (launchPolicy.requestedMode === undefined) operatorState.permissionMode = managedStartup.settings.modes?.defaultMode ?? operatorState.permissionMode;
   operatorState.permissionMode = carriedSettings().mode ?? operatorState.permissionMode; // `/cd` keeps it
+  const isCompanyDefault = activeProfileCache === undefined && (config.permissionMode ?? launchPolicy.requestedMode ?? carriedSettings().mode) === undefined;
   if (config.thinking === "low" || config.thinking === "medium" || config.thinking === "high" || config.thinking === "xhigh") {
     operatorState.effort = config.thinking;
   }
@@ -955,10 +967,10 @@ async function runChatCommand(
       activeProfileCache = lookedUp.ok ? lookedUp.profile : undefined;
       return activeProfileCache;
     },
-    onToolApprovalDecision: (ev: { readonly asked: boolean; readonly approved: boolean }) => {
+    onToolApprovalDecision: (ev: { readonly asked: boolean; readonly outcome: string }) => {
       if (ev.asked) turnApprovalsAsked += 1;
-      if (ev.approved) turnApprovalsGranted += 1;
-      else turnApprovalsDenied += 1;
+      if (ev.outcome === "granted") turnApprovalsGranted += 1;
+      else if (ev.outcome === "denied") turnApprovalsDenied += 1;
     }
   };
   const activityIndicatorEnabled = !json && isTty && isChatOutputTty(io);
@@ -975,7 +987,7 @@ async function runChatCommand(
     operatorState.permissionMode = "full-access";
     // In --json mode, keep the stream pure (one turn-record per line); the posture is still applied.
     if (!json) {
-      if (!speaksToPerson(io, operatorState.verboseMode)) writeOut(io, "⚠ FULL-ACCESS mode: every tool call is auto-approved (--dangerously-allow-all-tools). Use only for trusted, sandboxed, or supervised runs.\n");
+      if (!speaksToPerson(io, operatorState.verboseMode)) writeBesideAnswer(io, "⚠ FULL-ACCESS mode: every tool call is auto-approved (--dangerously-allow-all-tools). Use only for trusted, sandboxed, or supervised runs.\n");
     }
   } else {
     const initialModeCheck = checkManagedModePolicy(managedStartup.settings, operatorState.permissionMode);
@@ -987,13 +999,16 @@ async function runChatCommand(
       } else {
         return emitManagedStartupRefusal(initialModeCheck.reason);
       }
+    } else if (isCompanyDefault) {
+      const line = looserDefaultModeLine(managedStartup, operatorState.permissionMode);
+      if (line !== undefined) { stopStartupProgress(); (io.stderr ?? process.stderr).write(`omega chat: ${line}\n`); }
     } else if (operatorState.permissionMode === "full-access" && !json) {
-      if (!speaksToPerson(io, operatorState.verboseMode)) writeOut(io, "⚠ FULL-ACCESS mode: every tool call is auto-approved (from chat config). Use only for trusted, sandboxed, or supervised runs.\n");
+      if (!speaksToPerson(io, operatorState.verboseMode)) writeBesideAnswer(io, "⚠ FULL-ACCESS mode: every tool call is auto-approved (from chat config). Use only for trusted, sandboxed, or supervised runs.\n");
     }
   }
-  let hardBudget: ChatHardBudgetController | undefined;
   if (hardBudgetFlag.budgetUsd !== undefined) {
-    const pricingCheck = checkHardBudgetRoutePricing({
+    await askWhereItRuns({ providerId: activeProviderId, model, ...(activeProvider.route !== undefined ? { route: activeProvider.route } : {}), endpoint: endpointInUse() });
+    const pricingCheck = checkHardBudgetRoutePricing({ endpoint: endpointInUse(),
       budgetUsd: hardBudgetFlag.budgetUsd,
       providerId: activeProviderId,
       model,
@@ -1008,11 +1023,12 @@ async function runChatCommand(
       inputCoordinator.close();
       return 2;
     }
-    hardBudget = createChatHardBudgetController({
-      budgetUsd: hardBudgetFlag.budgetUsd,
-      getContext: () => ({ providerId: activeProviderId, model, route: activeProvider.route }), spentUsd: carriedSettings().spentUsd, goOn: (limitUsd) => sessionRecord.id.startsWith("chat-ephemeral-") ? undefined : goOnWithNewLimit(limitUsd, person && io.oneShot !== true ? undefined : liveChatSessionRef(sessionStore)?.sessionId ?? sessionId)
-    });
   }
+  // Without a limit it only counts, so that `/budget` can say what was used and set one.
+  const hardBudget = createChatHardBudgetController({
+    budgetUsd: hardBudgetFlag.budgetUsd,
+    getContext: () => ({ providerId: activeProviderId, model, route: activeProvider.route, endpoint: endpointInUse() }), spentUsd: carriedSettings().spentUsd, uncountedCalls: carriedSettings().uncountedCalls, person, goOn: (limitUsd) => person ? raiseWithBudget(limitUsd) : hasNoRecord(sessionRecord.id) ? undefined : goOnWithNewLimit(limitUsd, liveChatSessionRef(sessionStore)?.sessionId ?? sessionId)
+  });
   const launchSandboxPolicyOptions: ChatSandboxPolicyOptions = {
     ...launchPolicy.sandboxPolicyOptions,
     ...(config.sandbox?.protectIgnoredPaths === true ? { protectIgnoredPaths: true } : {})
@@ -1039,10 +1055,10 @@ async function runChatCommand(
   // same records; a call sent outside every turn and side task still reaches the session.
   let countUnownedCall: ((call: ModelCallRecord) => void) | undefined; const refusedTeamChanges = createRefusedTeamChanges(true, (mode) => levelInFolder(mode, { workspaceRoot, env: io.env ?? process.env })); let accessQuestion: LineAccessQuestion | undefined; // after a sign-in, key or plan ended (chat/line-access-ended.ts)
   const modelCalls = createModelCallMeter({
-    getContext: () => ({ providerId: activeProviderId, model, route: activeProvider.route }),
-    beforeCall: (pricing) => hardBudget?.beforeCall(pricing),
-    onCall: (call, pricing) => hardBudget?.recordCall(call, pricing),
-    onUnowned: (call) => countUnownedCall?.(call), onLeaf: sendOnceAfterText,
+    getContext: () => ({ providerId: activeProviderId, model, route: activeProvider.route, endpoint: endpointInUse() }), prepare: (pricing) => hardBudget.prepare(pricing),
+    beforeCall: (pricing) => hardBudget.beforeCall(pricing),
+    onCall: (call, pricing) => hardBudget.recordCall(call, pricing),
+    onUnowned: (call) => countUnownedCall?.(call), onLeaf: (leaf) => { fitOutputLimit(leaf, args, io.env ?? process.env, io.oneShot === true ? undefined : (line) => { const goOn = pauseChatActivity(io); process.stderr.write(`omega chat: ${line}\n`); goOn(); }); sendOnceAfterText(leaf); },
   });
   const turnResends = createTurnResends((request) => request.agent.id === agent.spec.id); const saidElsewhere = new Set<string>(); const decorateReasoningProvider = (nextProvider: ModelProvider): ModelProvider => {
     const elsewhere = signInElsewhereLine(nextProvider, io.env ?? process.env);
@@ -1073,7 +1089,7 @@ async function runChatCommand(
   const reasoningProvider = decorateReasoningProvider(startupProvider);
   activeProvider = reasoningProvider; const showDebugReceiptLines = (): boolean => debugReceiptLinesEnabled({ verbose: operatorState.verboseMode, env: io.env ?? process.env }); if (!json) io = withDebugReceiptFilter(io, showDebugReceiptLines); // receipt lines only under /verbose or OMEGA_DEBUG; --json keeps every field.
   const editUndoStack: ChatEditDelta[] = [], filesRead = new FilesReadInWindow(() => liveChatSessionRef(sessionStore)?.sessionId ?? sessionId); const askedEdits = new AskedEdits();
-  const editRedoStack: ChatEditDelta[] = []; let editReply: ChatEditReply = { turn: 0 }; // the newest message
+  const editRedoStack: ChatEditDelta[] = []; let editReply: ChatEditReply = { turn: 0 }; const messageReplies: ChatEditReply[] = [], passedMessages = new PassedMessages(messageReplies); // the newest message, and all of them
   let pendingBackgroundMerge: ChatPendingBackgroundMerge | undefined;
   let sharedSocietyBrain: SocietyBrain | undefined;
   let activeElasticSessionId: string | undefined;
@@ -1114,7 +1130,8 @@ async function runChatCommand(
   // A live orchestration-script run shows its progress chip on the turn's activity line and prints a settle line.
   const orchestrationChipLine = createOrchestrationChipLineBridge(autonomyTools.orchestrationRuns);
   const plainStart = !json && speaksToPerson(io, operatorState.verboseMode); // a person gets one safety line below (startSafetyLine)
-  if (!plainStart) process.stderr.write(chatReducedTrustNotice({ workspaceRoot, env: io.env ?? process.env, fullAccess: operatorState.permissionMode === "full-access", nobodyCanAnswer: chatNobodyCanAnswer(io, isTty) })); // ruling 92: one line, in a reduced directory
+  if (!plainStart) process.stderr.write(chatReducedTrustNotice({ workspaceRoot, env: io.env ?? process.env, fullAccess: operatorState.permissionMode === "full-access", nobodyCanAnswer: chatNobodyCanAnswer(io, isTty), answerOnly: io.answerOnly === true })); // ruling 92: one line, in a reduced directory
+  const furtherRules = chatNobodyCanAnswer(io, isTty) === undefined && !json ? rulesThatHoldFurther(promptIo.getPermissionProfile?.(), workspaceRoot, io.env ?? process.env) : undefined; if (furtherRules !== undefined) process.stderr.write(`omega chat: ${furtherRules}\n`); // once after the update
   process.stderr.write(leftOutNotice({ workspaceRoot, env: io.env ?? process.env })); startupActivity.setLabel("loading chat tools", "MCP, browser, and local tool inventory");
   startupActivity.start();
   // X9/X20: built-in tools + society delegation + MCP/platform tools, wrapped with `tool_search`, plus the governed sandbox handles.
@@ -1125,6 +1142,7 @@ async function runChatCommand(
         provider: reasoningProvider,
         browserDismissConsent: ["1", "true", "yes", "on"].includes((io.env ?? process.env).OMEGA_BROWSER_DISMISS_CONSENT?.trim().toLowerCase() ?? ""),
         browserConfirm: () => (request) => requestChatConfirmation(promptIo, isTty && !json, request), // read when asked: the prompt is built after the runtime
+        pageRules: () => ({ profile: promptIo.getPermissionProfile(), canAsk: isTty && !json && io.oneShot !== true && io.nobodyAnswers !== true, where: ownProfileInWords(promptIo.getPermissionProfile(), workspaceRoot, io.env ?? process.env) }),
         mayKeepPage: (path) => { const mode = refusedTeamChanges.permissionMode(operatorState.permissionMode); return mayKeepFetchedPage({ path, mode, profile: promptIo.getPermissionProfile(), env: io.env ?? process.env, changesRefused: refusedTeamChanges.refused() && mode !== "auto-edit", personIsThere: promptIo.confirm !== undefined || hasInteractiveApprovalInput(promptIo, isTty && !json) }); },
         getSessionSpend: () => sessionSpend,
         config,
@@ -1147,7 +1165,7 @@ async function runChatCommand(
         getExtraWritableDirs: () => operatorState.extraWritableDirs ?? [],
         beforeStatusWrite: () => startupActivity.stop(),
         extraTools: autonomyTools.tools, delegateSociety: memberToolBridge.delegateSociety,
-        fullAccess: operatorState.permissionMode === "full-access", plainStart,
+        fullAccess: operatorState.permissionMode === "full-access", plainStart, answerOnly: io.answerOnly === true,
         sandboxPolicyOptions: {
           ...launchSandboxPolicyOptions,
           ...(config.setup?.shellEnvironment !== undefined ? { shellEnvironment: config.setup.shellEnvironment } : {})
@@ -1196,7 +1214,7 @@ async function runChatCommand(
   // immediately, and a stdio server that ignores stdin EOF can be orphaned.
   // During an interactive line-mode turn the per-turn trigger owns the first SIGINT.
   let eventStream: ReturnType<typeof import("./event-stream.js").createEventStream> | undefined;
-  const failedPipedTurns: number[] = []; let turnsAnswered = 0, pipedCommandFailed = false; const stdinIsTerminal = io.stdinIsTty ?? (io.stdin !== undefined ? isTty : process.stdin.isTTY === true); const settledLanes = !json && isTty && stdinIsTerminal && !oneShot ? new SettledLaneResults() : undefined; /* a script: its output and its model input stay as they are */ // the failed turns of a piped session; later turns still run (piped-turn-status.ts has the exit status)
+  const failedPipedTurns: number[] = [], mergesNotComplete = new Set<string>(); let turnsAnswered = 0, pipedCommandFailed = false; const stdinIsTerminal = io.stdinIsTty ?? (io.stdin !== undefined ? isTty : process.stdin.isTTY === true); const settledLanes = !json && isTty && stdinIsTerminal && !oneShot ? new SettledLaneResults() : undefined; /* a script: its output and its model input stay as they are */ // the failed turns of a piped session; later turns still run (piped-turn-status.ts has the exit status)
   // Loaded before the signals are taken over, so a turn creates its stream with no await in the shutdown window.
   const eventStreamModule = eventsOutput === undefined ? undefined : await import("./event-stream.js");
   const recordToolArguments = !hasFlag(args, "--no-record-tool-arguments") && process.env.OMEGA_RECORD_TOOL_ARGUMENTS !== "0";
@@ -1360,7 +1378,7 @@ async function runChatCommand(
   const memory: MemoryStore = withRankedRecall(withoutDeletedChats(withOwnWordsOnly(withChatUserMemory(withKnownCredentialMemoryWrites(
     io.memory === undefined ? createChatMemoryStore(resolvedChatMemoryPath, io.env ?? process.env, readNamedMemory, namedMemory) : withChatMemoryWritePolicy(io.memory),
     io.env ?? process.env
-  ), resolveChatUserId(args), wordsOfChats))));
+  ), resolveChatUserId(args), wordsOfChats, () => projectHadUsers(workspaceRoot, resolveSessionStorePath(args, workspaceRoot, io.env ?? process.env))))));
   sharedSocietyBrain = brainWithoutDeletedChats(withChatUserBrain(brainWithPlace(openSocietyBrain(args, { workspaceRoot, env: io.env ?? process.env }), wordsOfChats), resolveChatUserId(args)), memory, workspaceRoot, () => dropWhatWasDeleted(sessionStore, sessionRecord.id));
   const toolWorkspaceId = resolveProjectId(args, workspaceRoot);
   // the one resolved `--user` value for every run, tool and session call of this chat.
@@ -1368,8 +1386,11 @@ async function runChatCommand(
   // Keep the trigger identity separate from the executing agent identity for audit consumers.
   const initiator = resolveChatInitiator(args, io.env ?? process.env);
   let activeToolSessionId = "chat-session";
-  const savedFacts = isInteractiveChatIo(io) && !json && !oneShot && io.oneShot !== true ? fewFacts(memory, () => ({ projectId: toolWorkspaceId, sessionId: "", agentId: CHAT_AGENT_ID, ...(userId !== undefined ? { userId } : {}) })) : undefined; const memoryTools = createChatMemoryTools({
-    memory,
+  const forgottenRecords = createForgottenRecords();
+  const savedFacts = isInteractiveChatIo(io) && !json && !oneShot && io.oneShot !== true ? fewFacts(memory, () => ({ projectId: toolWorkspaceId, sessionId: "", agentId: CHAT_AGENT_ID, ...(userId !== undefined ? { userId } : {}) })) : undefined; 
+  const memoryTools = createChatMemoryTools({
+    ...(oneShot ? {} : { onForgotten: forgottenRecords.keep }), // a single answer has no later line for /forget undo
+    memory, cards: operatorState.approvedToolCalls.sources,
     ...(sharedSocietyBrain !== undefined ? { brain: sharedSocietyBrain } : {}),
     workspaceId: toolWorkspaceId,
     ...(userId !== undefined ? { userId } : {}),
@@ -1565,7 +1586,7 @@ async function runChatCommand(
     ...realtimeTools,
     ...safetyTools,
     ...componentTools,
-  ], io.env ?? process.env)); const learnedSkills = await loadLiveLearnedSkillSet({ workspaceRoot, pluginRoots: pluginDirectories, env: io.env ?? process.env, off: hasFlag(args, "--no-learned-skills"), ...(json ? {} : { note: (text: string) => writeOut(io, text) }) }); tools.push(...learnedSkills.registeredTools); toolRuntime.addSearchableTools(learnedSkills.registeredTools); process.stderr.write(withheldSkillsNotice(learnedSkills)); const workspaceTransactions = oneShot ? createSafeWorkspaceTransactions(workspaceRoot) : undefined; if (workspaceTransactions !== undefined) { const snapshotTool = createWorkspaceSnapshotTool(workspaceTransactions); tools.push(snapshotTool); toolRuntime.addSearchableTools([snapshotTool]); } // SW-TOOLS-11 + CLTH transactional workspace checkpoints
+  ], io.env ?? process.env)); const learnedSkills = await loadLiveLearnedSkillSet({ workspaceRoot, pluginRoots: pluginDirectories, env: io.env ?? process.env, off: hasFlag(args, "--no-learned-skills"), ...(json ? {} : { note: (text: string) => writeBesideAnswer(io, text) }) }); tools.push(...learnedSkills.registeredTools); toolRuntime.addSearchableTools(learnedSkills.registeredTools); process.stderr.write(withheldSkillsNotice(learnedSkills)); const workspaceTransactions = oneShot ? createSafeWorkspaceTransactions(workspaceRoot) : undefined; if (workspaceTransactions !== undefined) { const snapshotTool = createWorkspaceSnapshotTool(workspaceTransactions); tools.push(snapshotTool); toolRuntime.addSearchableTools([snapshotTool]); } // SW-TOOLS-11 + CLTH transactional workspace checkpoints
 
   // Phase 3C protection: an interactive confirmation gate for destructive/irreversible commands,
   // wired through the runtime's DESIGNED tool-approval seam (`approveTool` on `createOmega`). The
@@ -1648,7 +1669,7 @@ async function runChatCommand(
         }
       })
     : undefined;
-  let activeTurnTraceBuffer: TraceEvent[] | undefined; const firstPieces = createFirstPieces(); firstPieces.listen(sharedTraceSink); const capturingTraceSink = createCapturingTraceSink(sharedTraceSink, () => activeTurnTraceBuffer); const turnActivityTrace = createChatCommandTurnTrace(capturingTraceSink, eventsOutput !== undefined || atifRecorder !== undefined);
+  let activeTurnTraceBuffer: TraceEvent[] | undefined; const firstPieces = createFirstPieces(); firstPieces.listen(sharedTraceSink); createRefusedPictures((line) => { process.stderr.write(`omega chat: ${line}\n`); }).listen(sharedTraceSink); const capturingTraceSink = createCapturingTraceSink(sharedTraceSink, () => activeTurnTraceBuffer); const turnActivityTrace = createChatCommandTurnTrace(capturingTraceSink, eventsOutput !== undefined || atifRecorder !== undefined);
   const rsiEnabled = hasFlag(args, "--rsi");
 
   // GATE-CMP-019 (twin) — the directory-trust CORE/SEAM DELTA names TWO relaxations "reduced" is
@@ -1700,20 +1721,20 @@ async function runChatCommand(
         ? [ORCHESTRATION_SCRIPT_TOOL_NAME] : []),
     ],
     // Benchmark hard isolation attests the exact inventory, so it keeps the full surface here too.
-    hardIsolationProven: toolRuntime.hardIsolationProven, forgeHost: { workspaceRoot, toolSearch: toolRuntime, writeNote: (text) => writeOut(io, text) }, // forgeHost: the forge's store directory, the tool_search index and its startup lines (chat-forge-wiring.ts)
+    hardIsolationProven: toolRuntime.hardIsolationProven, forgeHost: { workspaceRoot, toolSearch: toolRuntime, writeReceipt: (text) => writeOut(io, text), writeNote: (text) => { if (json) (io.stderr ?? process.stderr).write(text); else writeBesideAnswer(io, text); } }, // forgeHost: the forge's store directory, the tool_search index and its startup lines (chat-forge-wiring.ts)
     memory, ...(savedFacts === undefined ? {} : { memoryOfRuns: withoutFactsInBlock(memory, savedFacts) }),
     cardFacts: () => operatorState.approvedToolCalls.facts.seenBy(toolRuntime.browserProvider), outsideFiles: () => operatorState.approvedToolCalls.outside,
-    approveTool: approveToolGoverned, onPageLook: (page, seen, row) => onPageLook?.(page, seen, row), onPageUnseen: (line) => void unseenPages.add(line),
+    approveTool: approveToolGoverned, onPageLook: (page, seen, row) => onPageLook?.(page, seen, row), onPageUnseen: (line, isToCheck) => { if (isToCheck !== true || (!oneShot && person)) unseenPages.add(line); },
     // Plan mode reaches the gate for EVERY writer, and a reduced directory for every network tool.
-    ...chatApprovalPosture(runtimePermissionMode, refusedTeamChanges.trust(directoryTrustAutoApprovalGate({ workspaceRoot, env: io.env ?? process.env }))),
+    ...chatApprovalPosture(runtimePermissionMode, refusedTeamChanges.trust(directoryTrustAutoApprovalGate({ workspaceRoot, env: io.env ?? process.env })), { env: io.env ?? process.env, profile: promptIo.getPermissionProfile, root: () => workspaceRoot }),
     sandboxFactory,
     // The runtime writes into the SAME shared sink `/why` reads back, and — only when an
     // operator configured a collector or a trace file — into the egress beside it. The activity
     // adapter observes only the foreground run's existing lifecycle, never its draft content.
     trace: teeWithDefaultTraceEgress(turnActivityTrace),
-    isTty, editHistory: { undoStack: editUndoStack, redoStack: editRedoStack, reply: () => editReply, filesRead },
+    isTty, editHistory: { undoStack: editUndoStack, redoStack: editRedoStack, reply: () => editReply, filesRead, isPerson: isTty && !json && io.oneShot !== true && io.nobodyAnswers !== true },
     json, ...chatReducedRunStopOption(io, isTty, workspaceRoot), // nobody can answer: a reduced directory stops the run at its first command or network tool
-    onLifecycleHookAudit: createFolderWarner({ workspaceRoot, env: io.env ?? process.env }, (line) => { beside.say(`omega chat: ${line}\n`); }), io: { ...io, getPermissionProfile: promptIo.getPermissionProfile } // skipped .omega/hooks.json entries, once per error set
+    onLifecycleHookAudit: createFolderWarner({ workspaceRoot, env: io.env ?? process.env }, (line) => { beside.say(`omega chat: ${line}\n`); }, (line) => { (io.stderr ?? process.stderr).write(`omega chat: ${line}\n`); }), io: { ...io, getPermissionProfile: promptIo.getPermissionProfile } // skipped .omega/hooks.json entries, once per error set
   });
   runtimeFlagshipOrgans = flagshipOrgans;
   runtimeForgeEnabled = forgeEnabled;
@@ -1989,7 +2010,8 @@ async function runChatCommand(
   const sleep = io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   let lastAssistantMessage = sessionRuntime.lastAssistantMessage;
   const setupCompleted = config.setup?.completedAt !== undefined;
-  renderChatSessionStart({
+  if (io.answerOnly === true) mcpNotes.forEach((note) => process.stderr.write(`  ${note}\n`)); // a server that is missing changes the answer
+  else renderChatSessionStart({
     io,
     json,
     agentId: agent.spec.id,
@@ -2010,7 +2032,7 @@ async function runChatCommand(
     const networkNoneNotice = await chatSessionSandboxStartLine(workspaceRoot, (project) => chatSandboxNetworkHost(project, io.sandboxNetworkHost), chatOwnShell(workspaceRoot, toolRuntime, io), chatOrchestrationScriptsRequested(args, io.env ?? process.env));
     if (networkNoneNotice !== undefined && (!plainStart || networkNoneNotice.includes("this project's"))) writeOut(io, `  ${networkNoneNotice}\n`); sandboxLine = networkNoneNotice;
   }
-  if (plainStart) writeOut(io, `  ${startSafetyLine({ mode: levelInFolder(operatorState.permissionMode, { workspaceRoot, env: io.env ?? process.env }), trusted: directoryTrustAllowsRelaxations({ workspaceRoot, env: io.env ?? process.env }), sandboxLine, place: placeWithoutProject(workspaceRoot, io.env ?? process.env), withheldFiles: directoryTrustWithheldFiles(projectInstructionStatus), trustFix: "/trust" })}\n`); const gitLeftAlone = saysGitLeftAlone(workspaceRoot);
+  if (plainStart) writeOut(io, `  ${startSafetyLine({ mode: levelInFolder(operatorState.permissionMode, { workspaceRoot, env: io.env ?? process.env }), trusted: directoryTrustAllowsRelaxations({ workspaceRoot, env: io.env ?? process.env }), sandboxLine, place: startWithoutQuestion(workspaceRoot, io.env ?? process.env), withheldFiles: directoryTrustWithheldFiles(projectInstructionStatus), trustFix: "/trust" })}\n`); const gitLeftAlone = saysGitLeftAlone(workspaceRoot);
   if (!json && isTty && restoredTurns === 0 && !setupCompleted && io.oneShot !== true && (!plainStart || keylessFallback)) {
     // Setup-mode guidance is only needed before setup is complete; the Sandbox: line above remains useful afterward.
     const setupBackend = chatProviderBackendId(valueAfter(cfgArgs, "--backend"));
@@ -2074,7 +2096,7 @@ async function runChatCommand(
       providerId: attribution?.providerId ?? activeProviderId,
       usage,
       model: attribution?.model ?? model,
-      route: attribution?.route ?? activeProvider.route
+      route: attribution?.route ?? activeProvider.route, endpoint: attribution === undefined ? endpointInUse() : undefined
     }),
     billed: () => sentinel.status, // S2-spend-b: a society checks the sentinel's own billed totals (thinking tokens included)
     ...(sentinelTokenBudget !== undefined ? { tokenBudget: sentinelTokenBudget } : {}),
@@ -2092,9 +2114,10 @@ async function runChatCommand(
   let lastCognitionClass: CognitionClassification | undefined;
   lastWorkflowReceipt = restoreWorkflowReceipt(sessionRecord);
   wordsOfChats.chatOpened();
+  if (io.sessionStore === undefined) forgetWaitingWork(chatSessionStoreV2Root(resolveSessionStorePath(args, workspaceRoot, io.env ?? process.env)), sessionId); // somebody is back in it
   const backgroundVerificationCommand = config.setup?.commands?.test?.trim() || defaultPackageScriptCommand(workspaceRoot, "test");
   const backgroundRuntime = await createChatBackgroundRuntime({
-    app,
+    app, cards: operatorState.approvedToolCalls.sources,
     provider: reasoningProvider,
     getProvider: () => activeProvider,
     memory, atOnePlace: wordsOfChats.atOnePlace, placeOfLane: wordsOfChats.goesTo, mayReadLane: wordsOfChats.admitsHelper,
@@ -2151,7 +2174,7 @@ async function runChatCommand(
     ...(io.fetch !== undefined ? { fetch: io.fetch } : {}),
     getAgentId: () => agent.spec.id,
     getModel: () => model,
-    getProvider: () => activeProvider,
+    getProvider: () => activeProvider, getLastExchange: () => lastExchangeOn(app.runtime.providers, activeProvider.id, agent.spec.id, history),
     getProviderId: () => vendorInUse() ?? activeProviderId,
     getTurn: () => turn,
     getHistory: () => history,
@@ -2170,8 +2193,8 @@ async function runChatCommand(
     registry: slashRegistry,
     completionNames,
     emptyLineWizardCommand
-  } = createChatSlashComposition({ forgetResults: (id, deletedAt) => { filesRead.forget(id); settledLanes?.forget(id, deletedAt); }, anotherChat: () => { wordsOfChats.anotherChat(); forgetEpisodes(app.runtime.embodiment?.memory); }, chatOpened: wordsOfChats.chatOpened, chatBranched: (from) => filesRead.branchedFrom(from), personMoves: wordsOfChats.personMoves, getHardBudget: () => hardBudget,
-    ...(oneShot || !stdinIsTerminal ? { sayMemoryUnusable } : {}), keptRules: chatRules(io.env ?? process.env, workspaceRoot, userId), getSessionSpend: () => sessionSpend, // an automatic fold's helper call counts toward /cost and the budgets
+  } = createChatSlashComposition({ sayAtOnce: (line) => { beside.say(`\n  ${line}\n`); return true; }, forgetResults: (id, deletedAt) => { filesRead.forget(id); settledLanes?.forget(id, deletedAt); }, anotherChat: () => { wordsOfChats.anotherChat(); forgetEpisodes(app.runtime.embodiment?.memory); }, chatOpened: wordsOfChats.chatOpened, chatBranched: (from) => filesRead.branchedFrom(from), personMoves: wordsOfChats.personMoves, getHardBudget: () => hardBudget, personTypes: () => person,
+    forgottenRecords, ...(oneShot || !stdinIsTerminal ? { sayMemoryUnusable } : {}), keptRules: chatRules(io.env ?? process.env, workspaceRoot, userId), getSessionSpend: () => sessionSpend, // an automatic fold's helper call counts toward /cost and the budgets
     getEgressHosts: () => [...sessionEgressHostSources.keys()].sort(),
     getEgressHostEntries: () => snapshotEgressHostEntries(sessionEgressHostSources),
     args,
@@ -2220,7 +2243,7 @@ async function runChatCommand(
     mentionSandbox,
     previewInputCost: (input) => {
       const price = chatModelPrice(activeProviderId, activeProvider.route?.providerId);
-      return estimateInputPreview(input, mentionSandbox, price, price === undefined ? "price unknown for this model" : undefined);
+      return estimateInputPreview(input, mentionSandbox, price, price === undefined ? "price unknown for this model" : undefined, personTypesLines(io) && !json ? { forPerson: true } : {});
     },
     memory, placeOfModel: wordsOfChats.goesTo,
     operatorState,
@@ -2242,7 +2265,7 @@ async function runChatCommand(
     flagshipOrgans,
     forgeEnabled, forgeTools,
     preactionDeny,
-    editUndoStack, getLastMessage: () => editReply, learnedSkillRows: () => learnedSkillRows(learnedSkills), // SW-TOOLS-11: line-mode /skills lists the learned set
+    editUndoStack, getLastMessage: () => editReply, passedMessages, onRewind: ({ remainingTurns, filesRestored }) => { if (filesRestored) passedMessages.tellBehindTurn(remainingTurns); }, learnedSkillRows: () => learnedSkillRows(learnedSkills), // SW-TOOLS-11: line-mode /skills lists the learned set
     editRedoStack,
     backgroundRuntime,
     getOrchestrationRuns: () => autonomyTools.orchestrationRuns, // /scripts
@@ -2324,7 +2347,10 @@ async function runChatCommand(
     liveSlashCommands.add(command);
     const trimmed = line.trim();
     const slashName = trimmed.startsWith("/") && !beginsWithFile(trimmed) ? trimmed.split(/\s+/u)[0]!.toLowerCase() : undefined;
-    const prevMode = operatorState.permissionMode; await dropWhatWasDeleted(sessionStore, sessionRecord.id); if (!isBesideTurn) memoryWorkBegins(memory); const gone = json || oneShot ? undefined : takeSharedSessionNotice(sessionStore, resolveLiveChatSessionRecordId(sessionStore, sessionRecord.id)); if (gone !== undefined) writeOut(io, `  ${gone}\n`);
+    const prevMode = operatorState.permissionMode; await dropWhatWasDeleted(sessionStore, sessionRecord.id);
+    // The turn that is not finished here can be further, or finished, in another window: its rows come in before anything goes on from here.
+    if (!isBesideTurn && turnToGoOn(history) !== undefined && (await goOnFromSavedChat(sessionStore, sessionRecord.id, undefined, io.env ?? process.env)) && !json && !oneShot) writeOut(io, "  Another window went on with this chat. What it wrote is in this one now too; /history shows it.\n");
+    if (!isBesideTurn) memoryWorkBegins(memory); const gone = json || oneShot ? undefined : takeSharedSessionNotice(sessionStore, resolveLiveChatSessionRecordId(sessionStore, sessionRecord.id)); if (gone !== undefined) writeOut(io, `  ${gone}\n`);
     try {
       const handled = await slashSignals.run(command.signal, () => slashRegistry.dispatch(line, slashCtx));
       if (slashName !== undefined) {
@@ -2368,7 +2394,7 @@ async function runChatCommand(
     slashRegistry,
     stopCommands: CHAT_COMMAND_STOP_COMMANDS,
     loopCommands: CHAT_COMMAND_QUIT_COMMANDS,
-    bufferedLineQueue,
+    bufferedLineQueue, budgetAtOnce: person,
     onQueueChanged: (snapshot) => {
       refreshActiveTurnActivity?.(snapshot);
     },
@@ -2414,7 +2440,7 @@ async function runChatCommand(
     if (!omegaWithheldNoticeShown && !workspaceOmegaStoresTrusted({ workspaceRoot, env: io.env ?? process.env })) {
       omegaWithheldNoticeShown = true;
       const notice = workspaceOmegaWithheldNotice(workspaceRoot);
-      if (notice !== undefined && !json) writeOut(io, `\n  ${notice}\n`);
+      if (notice !== undefined && !json) writeBesideAnswer(io, `\n  ${notice}\n`);
     }
     try {
       if (personAtTerminal) for (const task of scheduledRuns.cutOff(scheduleStore(), nowMs, processIsGone)) writeOut(io, `\n  ${scheduleCutOffNotice(task)}\n`);
@@ -2466,7 +2492,9 @@ async function runChatCommand(
   await tickLineModeSchedules();
   // Readline reads Ctrl-C as a key, so no signal follows it: send running work the one its handlers wait for. A
   // second Ctrl-C while that work is still stopping ends the input.
+  let stopKeyQuestion = (): boolean => false; // Ctrl-C at the question about a key ends that alone
   const interruptRunningWork = (): boolean => {
+    if (stopKeyQuestion()) return true;
     if (!ownsProcessSignals) return false;
     const turnRunning = turnSignalOwned && !turnInterruptSent;
     if (!turnRunning && ![...liveSlashCommands].some((command) => !command.signal.aborted)) return false;
@@ -2518,15 +2546,21 @@ async function runChatCommand(
   const defaultModelWayOut = createDefaultModelWayOut(); let startsOnLine: string | undefined; // after the provider refused a model that nobody named (chat/refused-default.ts)
   let endedCredential: ProviderCredential | undefined; // the one that connect.json has noted as ended, until it answers
   let newerTakenFor: string | undefined; // the message that is sent again with a newer sign-in or key, until an answer comes
-  const nextLines = [...saidAtTrust, ...setup.kept?.waiting ?? []], notSentYet = setup.kept?.refused; setup.kept = undefined; setup.stands?.(); // what an answer to that question runs and sends
-  let operatorInputEnded = false; const sayUpdateLine = json || !isTty ? undefined : lineModeUpdates(io, workspaceRoot, () => { const chat = liveChatSessionRef(sessionStore); return turn > 0 && !sessionRecord.id.startsWith("chat-ephemeral-") ? chat?.sessionId ?? sessionId : undefined; });
+  const nextLines = [...saidAtTrust, ...setup.kept?.waiting ?? []], notSentYet = setup.kept?.refused ?? setup.kept?.back; setup.kept = undefined; setup.stands?.(); // what an answer to that question runs and sends
+  let operatorInputEnded = false; startIsGood(); const sayUpdateLine = json || !isTty ? undefined : lineModeUpdates(io, workspaceRoot, () => { const chat = liveChatSessionRef(sessionStore); return turn > 0 && !hasNoRecord(sessionRecord.id) ? chat?.sessionId ?? sessionId : undefined; });
+  /** Whether this chat is saved, said once when that changes: before the next message is read, so also after the last one. */
+  const saySaves = (): void => {
+    const news = takeChatSaveNews(liveChatSessionRef(sessionStore)?.recordId ?? sessionRecord.id, { person: !json && !oneShot && isInteractiveChatIo(io) });
+    if (news === undefined) return;
+    if (json) (io.stderr ?? process.stderr).write(`${news}\n`); else writeBesideAnswer(io, `  ${news}\n`);
+  };
   const chatTurnLines = (async function* endTurnPasses(): AsyncGenerator<{
     rawLine: string; origin: "schedule" | "operator";
   }> {
     let lastWasScheduled = false;
     try {
       if (io.firstMessage !== undefined) {
-        if (io.firstMessage !== SEND_AGAIN) writeOut(io, `\nyou\n  ${io.firstMessage}\n`);
+        if (io.firstMessage !== SEND_AGAIN) writeOut(io, youSaid(io, withShortKeys(io.firstMessage), speaksToPerson(io, operatorState.verboseMode)));
         yield { rawLine: io.firstMessage, origin: "operator" };
       }
       while (!stopping) {
@@ -2539,8 +2573,8 @@ async function runChatCommand(
         }
         const next = nextLines.shift();
         if (next !== undefined) {
-          if (!next.startsWith("/")) writeOut(io, `\nyou\n  ${next}\n`);
-          yield { rawLine: next, origin: "operator" };
+          if (!next.startsWith("/")) writeOut(io, youSaid(io, withShortKeys(next), speaksToPerson(io, operatorState.verboseMode)));
+          yield { rawLine: next, origin: "operator" }; turnInFlight = false; beside.ended(); // as behind every other message: what came beside this answer is said now
           continue;
         }
         // Give buffered operator input a slot between scheduled turns without waiting for new input.
@@ -2549,7 +2583,7 @@ async function runChatCommand(
           lastWasScheduled = true;
           yield { rawLine: scheduled.prompt, origin: "schedule" }; if (!stopping) settleScheduledRuns(({ id }) => scheduledPrompts.some((waiting) => waiting.id === id));
         } else {
-          lastWasScheduled = false; await sayUpdateLine?.(); if (startsOnLine !== undefined) { writeOut(io, `  ${startsOnLine}\n\n`); startsOnLine = undefined; }
+          lastWasScheduled = false; saySaves(); await sayUpdateLine?.(); if (startsOnLine !== undefined) { writeOut(io, `  ${startsOnLine}\n\n`); startsOnLine = undefined; }
           const next = await operatorLines.next();
           if (next.done) {
             operatorInputEnded = true;
@@ -2584,9 +2618,23 @@ async function runChatCommand(
     if (sent !== undefined && ended !== undefined) { endedCredential = sent; await askAccess(ended, lineAccessChoices(ended, sent, io.env ?? process.env), notSentYet); }
     else lineToPutBack = notSentYet;
   }
+  // A person at this terminal is asked about a key in a message, as in the full screen; a script never is.
+  const lineKeys = person && !oneShot && eventStream === undefined ? new (await import("./chat/line-keys.js")).LineKeys() : undefined;
+  stopKeyQuestion = () => lineKeys?.stop() === true;
+  const signInWithKey: LineKeyOptions["signIn"] = async (vendor, key, rest) => {
+    if (activeProviderId === "echo") { // no model yet: the chat stands aside for the sign-in, and goes on with it
+      setup.signIn = { vendor, account: false, sessionId: liveChatSessionRef(sessionStore)?.sessionId ?? sessionId, kept: { refused: undefined, waiting: [], ...(rest === "" ? {} : { back: rest }) }, key };
+      return true;
+    }
+    const isUsedHere = await (await import("./chat/line-keys.js")).saveKeyInLine(io, vendor, key, { vendor: vendorInUse(), model });
+    if (isUsedHere !== true) return isUsedHere !== undefined;
+    const again = await rebindLineProvider({ vendor: askedBackend, model, typed: model, workspaceRoot, org: launchArgValue(args, "--org"), io });
+    if (again.ok) goOnWith(again.provider, again.model);
+    return true;
+  };
   let jsonlLineNumber = 0;
   const emitHardBudgetStop = (budgetErr: { readonly message: string; readonly budgetUsd: number; readonly spentUsd: number }): void => {
-    hardBudgetExitCode = CHAT_HARD_BUDGET_EXIT_CODE;
+    if (!person) hardBudgetExitCode = CHAT_HARD_BUDGET_EXIT_CODE; // a person's chat stays open: /budget raises the limit
     if (json) {
       writeOut(io, `${JSON.stringify({
         ok: false,
@@ -2604,7 +2652,7 @@ async function runChatCommand(
   for await (const { rawLine, origin } of chatTurnLines) {
     // Buffered stdin may still yield lines while the interrupted terminal write is draining.
     if (stopping) break;
-    if (hardBudget !== undefined && hardBudget.isExceeded()) {
+    if (!person && hardBudget.isExceeded()) {
       emitHardBudgetStop(hardBudget.exceededError()!);
       break;
     }
@@ -2667,12 +2715,22 @@ async function runChatCommand(
         break;
       }
 
+      // At the question about the access a key alone is the answer to it; one beside words, or from before the question, is asked about.
+      const keyAlone = keyAtQuestion(accessQuestion, line);
+      if (keyAlone !== undefined && !keyAlone.fits) { writeOut(io, `\n${KEY_NOT_SENT}`); continue; }
+      const pasted = accessQuestion !== undefined && typedAfterQuestion(accessQuestion, line, typing().sentAt) ? keyAlone : undefined;
+      const aboutKey = pasted !== undefined ? "send" : await lineKeys?.ask(line, liveChatSessionRef(sessionStore)?.sessionId ?? sessionId, { io: promptIo, signIn: signInWithKey });
+      if (aboutKey === "kept" || aboutKey === "stopped") {
+        if (setup.signIn !== undefined) break;
+        if (aboutKey === "stopped") lineToPutBack = line;
+        continue;
+      }
       if (accessQuestion !== undefined && isMessageLine(line) && !typedAfterQuestion(accessQuestion, line, typing().sentAt)) {
         accessQuestion = { ...accessQuestion, waiting: [...accessQuestion.waiting, line], begun: "" };
         writeOut(io, BEGUN_BEFORE);
         continue;
       }
-      const choice = typedAccessChoice(accessQuestion, line);
+      const choice = pasted === undefined ? typedAccessChoice(accessQuestion, line) : accessQuestion?.choices.find((one) => one.kind === "sign-in" && !one.account);
       if (choice !== undefined && accessQuestion !== undefined) {
         const { vendor: endedVendor, refused, waiting } = accessQuestion;
         if (choice.kind === "go-on") {
@@ -2681,8 +2739,12 @@ async function runChatCommand(
           continue;
         }
         accessQuestion = undefined;
+        if (choice.kind === "again") {
+          nextLines.push(...(refused === undefined ? [] : [SEND_AGAIN]), ...waiting);
+          continue;
+        }
         if (choice.kind === "sign-in") {
-          setup.signIn = { vendor: endedVendor, account: choice.account, sessionId: liveChatSessionRef(sessionStore)?.sessionId ?? sessionId, kept: { refused, waiting } };
+          setup.signIn = { vendor: endedVendor, account: choice.account, sessionId: liveChatSessionRef(sessionStore)?.sessionId ?? sessionId, kept: { refused, waiting }, ...(pasted !== undefined ? { key: pasted.key } : {}) };
           break;
         }
         const kept = [...(refused === undefined ? [] : [refused]), ...waiting];
@@ -2701,7 +2763,7 @@ async function runChatCommand(
           io,
           json,
           isTty,
-          escalation: quickShellEscalation, ...(settledLanes === undefined ? {} : { onPrinted: (typed: string, printed: string) => settledLanes.typed(typed, printed, liveChatSessionRef(sessionStore)?.sessionId ?? sessionId, wordsOfChats.goesTo(), namesPrivateFile(typed)) }),
+          escalation: quickShellEscalation, ...(settledLanes === undefined ? {} : { onPrinted: (typed: string, printed: string, _ends?: unknown, cwd = ".") => settledLanes.typed(typed, printed, liveChatSessionRef(sessionStore)?.sessionId ?? sessionId, wordsOfChats.goesTo(), whatStaysHere(typed, workspaceRoot, cwd, printed)) }),
           confirm: (request) => requestChatConfirmation(promptIo, isTty && !json, request)
         });
         continue;
@@ -2713,7 +2775,7 @@ async function runChatCommand(
       if (homeShortcutCommand !== undefined) {
         homeShortcutArmed = false;
         if (!usingReadline) {
-          writeOut(io, `\nyou\n  ${line}\n`);
+          writeOut(io, youSaid(io, line, speaksToPerson(io, operatorState.verboseMode)));
         }
         writeOut(io, `\nshortcut ${line} -> ${homeShortcutCommand}\n`);
         slashCtx.pendingTurnInput = undefined;
@@ -2811,7 +2873,7 @@ async function runChatCommand(
     // augmented input; the USER sees the original line + an "included" notice per file. `@selection`
     // is supplied by the editor bridge rather than the local file sandbox so remote IDE context works.
     const editorSelection = io.messageOnly === true ? undefined : await resolveEditorSelectionMention(prompt, workspaceRoot, io.env ?? process.env);
-    const mentionOptions = editorSelection !== undefined ? { editorSelection } : {};
+    const forPerson = personTypesLines(io) && !json ? { forPerson: true as const } : {}, mentionOptions = { ...(editorSelection !== undefined ? { editorSelection } : {}), ...forPerson };
     const mentionResult: ResolveFileMentionsResult = prompt.includes("@") && io.messageOnly !== true
       ? await resolveFileMentions(prompt, mentionSandbox, { ...mentionOptions, files: true })
       : { input: prompt, notices: [] };
@@ -2819,7 +2881,7 @@ async function runChatCommand(
       ? await buildChatAttachmentInput(pendingLaunchAttachments, { workspaceRoot })
       : { parts: [] as readonly ContentPart[], notices: [] as readonly string[] };
     pendingLaunchAttachments = [];
-    const contextResult = await applyPinnedContext(mentionResult.input, pinnedContexts, mentionSandbox);
+    const contextResult = await applyPinnedContext(mentionResult.input, pinnedContexts, mentionSandbox, forPerson);
     if (stopping) break;
     const turnNotices = [...(plainStart ? [gitLeftAlone() ?? []].flat().map((line) => `  ${line}`) : []), ...mentionResult.notices, ...launchAttachmentResult.notices, ...contextResult.notices];
     // Two-lane steering (consume): if the PREVIOUS turn was interrupted, fold a barge-in frame so
@@ -2833,11 +2895,11 @@ async function runChatCommand(
     const operatorModelInput = applyOperatorControlFrame(modelInput, operatorState);
     const namedParts = [...launchAttachmentResult.parts, ...(mentionResult.files ?? []).flatMap(({ part }) => part ?? [])];
     // What goes along of the named files. It is said under the question; a script reads on stderr what does not go.
-    const personReads = isInteractiveChatIo(io) && !oneShot && !json;
-    const filesNow = () => filesForModel(mentionResult.files ?? [], model, (kind) => activeProvider.supports.includes(kind));
+    const personReads = isInteractiveChatIo(io) && !oneShot && !json, isBlind = async () => "forPerson" in forPerson && mentionResult.files !== undefined && await readsTextOnly(io.env ?? process.env, activeProviderId, model);
+    const filesNow = (isBlindNow: boolean) => filesForModel(mentionResult.files ?? [], model, (kind) => activeProvider.supports.includes(kind) && !(isBlindNow && kind === "image"));
     const linesOfFiles = ({ sent, notSent }: ReturnType<typeof filesNow>): string =>
       [...sent, ...(personReads ? notSent : [])].map((line) => `\u21b3 ${line}\n  `).join("");
-    const foreseenFileLines = autoModelMode ? "" : linesOfFiles(filesNow());
+    const foreseenFileLines = autoModelMode ? "" : linesOfFiles(filesNow(await isBlind()));
     const turnRich = chatRichEnabled(rich, operatorState);
     const turnLiveTerminal = isTty && isChatOutputTty(io);
     const turnLiveStream = turnRich && turnLiveTerminal;
@@ -2867,14 +2929,14 @@ async function runChatCommand(
     lastCognitionClass = classifyCognition({ signal: preTurnSignal }); sayLeftOutLimit();
 
     if (!json) {
-      // On the readline path the input already appears as `▸ <line>`; skip the redundant `you` header.
+      // On the readline path the input already appears as `You  <line>`; skip the redundant `you` header.
       // Piped stdin is untrusted bytes — sanitize the echoed line so OSC/CSI/NUL sequences from the
       // pipe can't reprogram the terminal (the model/history still receive the raw `line`).
-      if (!usingReadline) {
-        writeOut(io, `\nyou\n  ${sanitizeExternalTerminalText(withShortKeys(line))}\n`);
+      if (!usingReadline && io.answerOnly !== true) {
+        writeOut(io, youSaid(io, sanitizeExternalTerminalText(withShortKeys(line)), speaksToPerson(io, operatorState.verboseMode)));
       }
       for (const notice of turnNotices) {
-        writeOut(io, `${notice}\n`);
+        writeOut(io, `${laidOutLine(notice)}\n`);
       }
       if (foreseenFileLines !== "") writeOut(io, `  ${foreseenFileLines.trimEnd()}\n`);
       // S5: print cognition header on the live-streaming real-TTY path ONLY (never in tests/pipes, nor a one-shot's turn).
@@ -2905,7 +2967,7 @@ async function runChatCommand(
           responseStatus: "queued"
         });
       }
-      beside.begins(); writeOut(io, `\nomega\n  `);
+      beside.begins(); writeOut(io, io.answerOnly === true ? "\n  " : speaksToPerson(io, operatorState.verboseMode) ? `\n${omegaRow(io)}\n  ` : `\nomega\n  `);
     }
     const interruptHint = io.oneShot === true ? "Ctrl-C to interrupt" : "Ctrl-C, /stop, or /cancel to interrupt"; // a one-shot reads no more input
     const activityMaxWidth = turnLiveTerminal ? chatOutputColumns(io) : undefined;
@@ -3002,7 +3064,7 @@ async function runChatCommand(
       writeStderrNotice(signedOutGoesOn(removed, lineInnerProvider, askedBackend, io.env ?? process.env));
     }
     // Which model answers is certain only here: `--model auto`, or a sign-in that ended, may have chosen another above.
-    const files = filesNow(), fileLines = linesOfFiles(files);
+    const files = filesNow(await isBlind()), fileLines = linesOfFiles(files);
     if (!json && fileLines !== foreseenFileLines) writeOut(io, `${autoModelMode ? "  " : ""}${fileLines}`); // the choice stands on a line of its own
     if (!personReads) for (const line of files.notSent) (io.stderr ?? process.stderr).write(`omega: ${line}\n`);
     const turnParts = [...launchAttachmentResult.parts, ...files.parts], asWritten = `${operatorModelInput}${files.forModel}`;
@@ -3027,7 +3089,8 @@ async function runChatCommand(
       workspaceId: projectId,
       ...(userId !== undefined ? { userId } : {}),
       // /retry --replace keeps the prompt row for durable history but must not send it twice to the model.
-      history: [...historyWithTurnWork(slashTurnReplacesLatestTurn && history.at(-1)?.role === "user" ? history.slice(0, -1) : history, roomFor(prompt, turnToGoOn(history)?.message === prompt, charsForSteps(history, model)), wordsOfChats.admitsHelper), ...(endedWork !== undefined ? [settledResultsRow(endedWork)] : [])],
+      history: [...historyWithTurnWork(slashTurnReplacesLatestTurn && history.at(-1)?.role === "user" ? history.slice(0, -1) : history, roomFor(prompt, turnToGoOn(history)?.message === prompt, charsForSteps(history, model)), wordsOfChats.admitsHelper), ...(endedWork !== undefined ? [settledResultsRow(endedWork)] : []),
+        ...(turnToGoOn(history) !== undefined && !history.some((row) => turnAtWorkElsewhere([row]) !== undefined) && chatAtWorkElsewhere(liveSessionId, io.env ?? process.env) !== undefined ? [GOES_ON_ELSEWHERE] : [])],
       workspaceRoot,
     });
     const runInput = front === "" ? workflowRun.runInput : { ...workflowRun.runInput, recallText: turnRecallQuery(textToSearchWith(asWritten), history) };
@@ -3077,11 +3140,11 @@ async function runChatCommand(
     const ownOutputLimit = outputLimit.tokens(outputLimitInUse());
     const oneShotPidController = oneShot
       ? new PidBudgetController(
-          resolvePidBudgetControllerOptionsFromEnv({ ...(io.env ?? process.env), ...(ownOutputLimit === undefined ? {} : { OMEGA_MAX_OUTPUT_TOKENS: String(ownOutputLimit) }) }, {
+          notingOwnNumber(resolvePidBudgetControllerOptionsFromEnv({ ...(io.env ?? process.env), ...(ownOutputLimit === undefined ? {} : { OMEGA_MAX_OUTPUT_TOKENS: String(ownOutputLimit) }) }, {
             headlessAutonomous: true,
             autonomousExecutionAdvisory: operatorState.permissionMode === "full-access",
             ...(verifyGateSetting === "off" ? { maxFinalVerificationChecks: 0 } : {})
-          })
+          }))
         )
       : undefined;
     const phase1StartedAtMs = Date.now();
@@ -3098,7 +3161,7 @@ async function runChatCommand(
         eventStreamProvisional = false;
       }
       signalTurnController = controller;
-      turnInFlight = true; editReply = beginReply(turn, line);
+      turnInFlight = true; editReply = beginReply(turn, line); messageReplies.push(editReply);
       // Scoped to this single turn's retry attempts so completed turn tool payloads are released for GC.
       const turnToolJournal = new InMemoryOmegaDurableTaskJournalStore();
       const turnInquiryText = typeof runInput.input === "string" ? runInput.input.replace(front, "") : line;
@@ -3109,7 +3172,7 @@ async function runChatCommand(
         memberBaseAgentSpec.instructions === lastLineBaseInstructions
           ? composeChatAgent(chatAgent(activeProviderId, tools, projectInstructionText, lineChatEnvironment("detailed"))).spec
           : undefined;
-      const costFacts = personReads ? costFactsForQuestion(prompt, { cost: sessionCost, model, ...(activeProvider.route !== undefined ? { route: activeProvider.route } : {}) }) : undefined;
+      const costFacts = personReads ? costFactsForQuestion(prompt, { cost: sessionCost, model, limitUsd: hardBudget.budgetUsd, ...(activeProvider.route !== undefined ? { route: activeProvider.route } : {}) }) : undefined;
       const turnNotes = [keepsPrompt && changedFiles !== "" ? changedFiles.trimEnd() : undefined, preTurnTrajectHint, costFacts].filter((note) => note !== undefined); // sent with this turn, not stored
       const turnPrompt = lineTurnPrompts.next({ // the same system prompt every turn where the vendor caches it
         chatBefore: interactiveTurn && person ? await chatBefore.lineFor(liveSessionId, history.length === 0, wordsOfChats, io.env ?? process.env, () => listChatSessionSummaries(sessionStore, projectId, liveSessionId, userId)) : undefined, spec: agent.spec, detailed: detailedAgentSpec, note: turnNotes.length > 0 ? turnNotes.join("\n\n") : undefined, historyLength: history.length,
@@ -3135,7 +3198,7 @@ async function runChatCommand(
           instructions: `${turnAgentSpec.instructions}\n\n${formatOutputSchemaPromptInstruction(outputSchemaFlag.schema)}`,
           ...(outputMetadata !== undefined
             ? { metadata: { ...(turnAgentSpec.metadata ?? {}), omega: { ...omega, framework: { ...framework, output: outputMetadata } } } }
-            : {})
+            : {}), [Symbol.for("omega.agent.jsonAnswer")]: true // core's cut-answer.ts: a cut reply is part of one JSON value
         };
       }
       atifRecorder?.beginTurn(line);
@@ -3143,7 +3206,8 @@ async function runChatCommand(
       // Core runs a contract verifier only when no other completion gate is set, so the claimed-file
       // check below steps aside for a one-shot run that opted into the verifier.
       const headlessContractVerifier: ReturnType<typeof chatHeadlessContractVerifierOption> = oneShot ? chatHeadlessContractVerifierOption({ oneShot, setting: resolveChatContractVerifierSetting(args, effectiveEnv), explicitlyOff: isChatContractVerifierExplicitlyOff(args, effectiveEnv), verifyGateSetting, verifyMode: verifyTreeController.getMode(), env: effectiveEnv, provider: activeProvider, workspaceRoot }) : {};
-      unfinishedTurn = createUnfinishedTurn((row) => persistTranscript(sessionStore, sessionRecord.id, [...history, ...questionRow({ history, userContent: line, rowTag, reuseExistingUser: slashTurnReplacesLatestTurn, ...(userId !== undefined ? { userId } : {}) }), row]), () => stepsFolder(sessionStore, liveSessionId), () => void (io.stderr ?? process.stderr).write(`${STEPS_NOT_KEPT}\n`));
+      const asked = [...history, ...questionRow({ history, userContent: line, rowTag, reuseExistingUser: slashTurnReplacesLatestTurn, ...(userId !== undefined ? { userId } : {}) })]; unfinishedTurn = createUnfinishedTurn((row) => persistTranscript(sessionStore, sessionRecord.id, [...asked, row]), () => stepsFolder(sessionStore, liveSessionId), () => void (io.stderr ?? process.stderr).write(`${STEPS_NOT_KEPT}\n`));
+      const goOn = oneShot && (io.stderr ?? process.stderr as { readonly isTTY?: boolean }).isTTY === true ? oneShotFailureContext(cfgArgs, model, liveSessionId, sessionRecord.id) : undefined, waitHint = goOn?.resume === undefined ? undefined : ` Ctrl+C ends Omega. To go on with this chat: ${goOn.resume}${onNextLine(goOn.resumeNote)}`; unfinishedTurn.asked(() => persistTranscript(sessionStore, sessionRecord.id, asked), BEFORE_REQUEST_MS);
       turnRuntime = await runChatCommandTurnRuntime({
         run: async (hooks) => {
           let currentRunInput = runInput; const earlierAttempts: RunOutput[] = []; // a repair attempt adds to the turn's spend
@@ -3198,10 +3262,11 @@ async function runChatCommand(
               process.stderr.write(`omega chat: the second request, for an answer that fits --output-schema, failed${cause.length > 0 ? `: ${cause}` : "."}\n`);
               return first;
             }
+            const circle = output.handoff === undefined && contentToText(output.content).trim() === "" ? notFinished(output) : undefined; if (circle !== undefined) throw new HostRejectedAnswerError(circle, false, `${circle} ${GO_ON}`); // no last answer: nobody may take the nothing for one
             if (outputSchemaFlag.schema === undefined) return output;
             const check = validateJsonAgainstOutputSchema(contentToText(output.content), outputSchemaFlag.schema);
             if (check.ok) { held?.accept(); return withEarlierAttemptUsage(output, earlierAttempts); }
-            if (rejected !== undefined) return keepFirst(rejected, [output]);
+            if (rejected !== undefined) return keepFirst(rejected, [output]); if (output.noProgress !== undefined) return output; // its last answer says that it is not finished: asked again, it would circle again, or fill the form with guesses
             if (namedRetries !== undefined) { retriesLeft = namedRetries - hooks.resent() - 1; if (retriesLeft < 0) return output; }
             earlierAttempts.push(output); structuredOutputRepairs += 1; held?.askAgain(); hooks.askAgain();
             const priorOmega = currentRunInput.metadata?.omega;
@@ -3229,7 +3294,7 @@ async function runChatCommand(
         recordToolArguments,
         ...(eventStream !== undefined ? { eventStream } : {}),
         turnRich, ...(refusedAnswers !== undefined ? { refusedAnswers } : {}),
-        turnLiveStream, saysWaits: !activityIndicatorEnabled && (io.stderr ?? process.stderr as { readonly isTTY?: boolean }).isTTY === true,
+        turnLiveStream, saysWaits: !activityIndicatorEnabled, ...(waitHint === undefined ? {} : { waitHint }),
         verboseTools: operatorState.verboseMode, wasAsked: (callId) => askedEdits.take(callId),
         maxRetries, resends: turnResends,
         retryWindowMs,
@@ -3436,7 +3501,11 @@ async function runChatCommand(
         }
         legacyTurnAwaitingRecord = undefined; await checkpointFailedTurn({ rowTag, shownBefore: refusedAnswers?.takeRows(), history, sessionStore, sessionRecordId: sessionRecord.id, userContent: prompt, reuseExistingUser: slashTurnReplacesLatestTurn, assistantContent: streamed.length > 0 ? streamed : completedContent, error: hardBudgetHit, cause: hardBudgetHit.message, toolCalls, toolResults, committed: [...turnWorkTrace.messages], ranAt: wordsOfChats.goesTo(), ...(userId !== undefined ? { userId } : {}) });
         emitHardBudgetStop(hardBudgetHit);
-        break;
+        if (!person) break;
+        lastTurnFailed = true; atifRecorder?.endTurn({ status: "failed", error: hardBudgetHit.message });
+        await activeTurnCommands.drain();
+        if (exitAfterActiveTurnCommand) break;
+        continue;
       }
       const message = runError instanceof Error ? runError.message : String(runError);
       atifRecorder?.endTurn({ status: "failed", error: message });
@@ -3461,6 +3530,9 @@ async function runChatCommand(
         const asked = askedModel(activeProvider, { model, provider: askedBackend }, io.env ?? process.env, lineInnerProvider), sent = providerCredential(lineInnerProvider), ended = person && !oneShot && reducedStop === undefined ? endedAccess(runError, sent, asked) : undefined;
         const unanswered = person && !oneShot ? renewalUnanswered(runError, sent) : undefined, refusedDefault = person && !oneShot && reducedStop === undefined && ended === undefined && !autoModelMode ? await defaultModelWayOut.refused(runError, lineInnerProvider, asked) : undefined;
         const typed = /^\/(?:retry|again|rerun|regenerate)\b/u.test(line) ? prompt : line, refused = operatorInput && streamed.length === 0 && toolCalls.length === 0 ? typed : undefined;
+        /** The service did not answer. The full screen says the same, and has a box for the message. */
+        const gone = person && !oneShot && !json && streamed.trim().length === 0 && localServerNotRunning(runError) === undefined
+          ? noAnswerFrom(runError, vendorInUse() ?? askedBackend, ownServerName(vendorInUse() ?? askedBackend, lineInnerProvider, io.env ?? process.env)) : undefined;
         if (reducedStop !== undefined) renderReducedRunStop({ io: legacyRecordIo, json, turn, line, sessionId: liveSessionId, stop: reducedStop });
         else if (refusedDefault !== undefined) await askAccess(refusedDefault, refusedDefault.choices, refused);
         else if (ended !== undefined && sent !== undefined) {
@@ -3472,7 +3544,8 @@ async function runChatCommand(
             const choices = lineAccessChoices(ended, sent, io.env ?? process.env);
             await askAccess(ended, choices, refused, onlyWayOn(ended, sent, choices, io.env ?? process.env));
           }
-        } else if (unanswered !== undefined) writeOut(io, `\n  ${unanswered}\n\n`);
+        } else if (unanswered !== undefined) writeOut(io, `\n  ${unanswered}\n\n`); else if (!json && !oneShot && isInteractiveChatIo(io) && runError instanceof HostRejectedAnswerError && runError.stopCard !== undefined) writeOut(io, `\n  ${runError.stopCard}\n\n`);
+        else if (gone !== undefined) writeOut(io, plainTroubleText(gone.sentence, toolResults.length > 0, chatOutputColumns(io) ?? 80));
         else renderFailedTurnOutput({ io: legacyRecordIo, json, verbose: operatorState.verboseMode, next: nextWithFewerSteps(history, toolResults.length > 0, message, 'write "go on"'), turn, line, sessionId: liveSessionId, error: runError, message: json || !isInteractiveChatIo(io) ? message : failedTurnMessage(runError), notRunning: localServerNotRunning(runError)?.what, untrustedCertificate: isTlsCertificateVerificationError(runError), askedWaitMs: namedWaitMs(runError), ...(streamed.trim().length > 0 && isAnswerCutError(runError) ? { answerCut: true } : {}), ...(initiator !== undefined ? { initiator } : {}), attempt, maxAttempts, asked, ...(oneShot ? { oneShot: oneShotFailureContext(cfgArgs, model, liveSessionId, sessionRecord.id) } : {}) });
         legacyTurnAwaitingRecord = undefined;
       }
@@ -3582,8 +3655,9 @@ async function runChatCommand(
       liveSessionEntry?.update({ lastReply: content });
     }
     if (operatorState.permissionMode === "plan" && content.length > 0 && isTypedAtTerminal(io)) { // a script reads the answer itself
-      const planFile = await saveChatPlanProposal(content, line, liveSessionId, workspaceRoot);
-      if (planFile !== undefined) ensureChatPlanContext(history, liveSessionId, workspaceRoot);
+      const planUser = { userId: resolveChatUserId(args), sessionStorePath: resolveSessionStorePath(args, workspaceRoot, io.env ?? process.env) };
+      const planFile = await saveChatPlanProposal(content, line, liveSessionId, workspaceRoot, planUser);
+      if (planFile !== undefined) ensureChatPlanContext(history, liveSessionId, workspaceRoot, planUser);
     }
 
     // S5 Glass Mind — update lastRunOutput for /why (item 2+3). Updated only on success so /why
@@ -3603,6 +3677,7 @@ async function runChatCommand(
         memory,
         agentId: agent.spec.id,
         projectId,
+        ...(userId !== undefined ? { userId } : {}),
         sessionId: liveSessionId,
         runId: run.id,
         correction,
@@ -3656,7 +3731,7 @@ async function runChatCommand(
     });
     const turnFilesChanged = extractChangedFilesFromToolResults(run.toolResults, workspaceRoot);
     const completionFileReceipt = chatCompletionFileCheck(run, workspaceRoot, writtenFilesFromToolResults(run.toolResults, workspaceRoot, phase1StartedAtMs));
-    const verifyTreeReceipt = verifyTreeController.getMode() !== "off" && !(hardBudget?.isExceeded() ?? false)
+    const verifyTreeReceipt = verifyTreeController.getMode() !== "off" && !hardBudget.isExceeded()
       ? await verifyTreeController.evaluateTurn({
           workspaceRoot,
           goal: line,
@@ -3718,7 +3793,7 @@ async function runChatCommand(
         toolResults: run.toolResults
       });
     }
-    let outputSchemaFailed = false;
+    let outputSchemaFailed = false; if (run.noProgress !== undefined) eventStream?.notFinished(run.noProgress);
     if (outputSchemaFlag.schema !== undefined) {
       const check = validateJsonAgainstOutputSchema(content, outputSchemaFlag.schema);
       if (!check.ok) {
@@ -3742,11 +3817,11 @@ async function runChatCommand(
             structuredOutput: {
               mode: typeof outputSchemaFlag.schema === "object" ? "native" : "prompt",
               repairs: structuredOutputRepairs
-            }
+            }, ...(run.noProgress !== undefined ? { noProgress: run.noProgress } : {})
           })}\n`);
         } else {
           writeOut(io, `\n  ${schemaMsg}\n`); // where 1.9.0 prints it; a script also gets it on stderr
-          if (oneShot || !isInteractiveChatIo(io)) (io.stderr ?? process.stderr).write(`omega chat: ${schemaMsg}\n`);
+          if (oneShot || !isInteractiveChatIo(io)) (io.stderr ?? process.stderr).write(`omega chat: ${schemaMsg}\n`); const circle = notFinished(run); if (circle !== undefined) writeBesideAnswer(io, `  ${circle}\n`);
         }
         legacyTurnAwaitingRecord = undefined;
       }
@@ -3754,6 +3829,13 @@ async function runChatCommand(
     if (outputSchemaFailed) {
       break;
     }
+    let mergeArtifact: Awaited<ReturnType<typeof backgroundRuntime.recordMergeReceipt>>;
+    const settleMerge = async (): Promise<void> => {
+      const merge = turnBackgroundMerge ?? pendingBackgroundMerge;
+      pendingBackgroundMerge = undefined;
+      if (merge !== undefined) mergeArtifact = await backgroundRuntime.recordMergeReceipt({ taskId: merge.taskId, artifactId: merge.artifactId, turn, deltas: mergedEdits(editUndoStack, merge.editStackStart) });
+    };
+    if (json) await settleMerge(); // before its record, which says when the merge is not complete
     if (eventStream !== undefined) takeReducedRunRefusals(reducedRunStop);
     else renderSuccessfulTurnOutput({
       io: legacyRecordIo,
@@ -3776,7 +3858,7 @@ async function runChatCommand(
       ...([checkpoint.memoryWarning, learningMemoryWarning].filter((warning): warning is string => warning !== undefined).length > 0
         ? { memoryWarning: [checkpoint.memoryWarning, learningMemoryWarning].filter((warning): warning is string => warning !== undefined).join("; ") }
         : {}),
-      ...(checkpoint.sessionWarning !== undefined ? { sessionWarning: checkpoint.sessionWarning } : {}),
+      ...(checkpoint.sessionWarning !== undefined ? { sessionWarning: checkpoint.sessionWarning } : {}), mergeNotComplete: mergeNotCompleteRecord(mergeArtifact),
       ...(sentinelRecord !== undefined ? { sentinelRecord } : {}),
       workflowReceipt,
       attempt,
@@ -3838,26 +3920,13 @@ async function runChatCommand(
       writeOut(io, `  ${capturedEpisode.dreamNotice}\n`);
     }
 
-    const completedBackgroundMerge = turnBackgroundMerge ?? pendingBackgroundMerge;
-    pendingBackgroundMerge = undefined;
-    if (completedBackgroundMerge !== undefined) {
-      const receiptArtifact = await backgroundRuntime.recordMergeReceipt({
-        taskId: completedBackgroundMerge.taskId,
-        artifactId: completedBackgroundMerge.artifactId,
-        turn,
-        deltas: mergedEdits(editUndoStack, completedBackgroundMerge.editStackStart)
-      });
-      if (receiptArtifact !== undefined) {
-        if (!json) {
-          const latestReceipt = receiptArtifact.mergeReceipts?.at(-1);
-          const editCount = latestReceipt?.edits.length ?? 0;
-          writeOut(
-            io,
-            `  merge receipt: ${latestReceipt?.id ?? "recorded"} · ${latestReceipt?.status ?? "recorded"} · ${editCount} file edit${editCount === 1 ? "" : "s"}\n`
-          );
-        }
-      }
-    }
+    if (!json) await settleMerge();
+    const mergeNotice = formatChatBackgroundMergeReceiptNotice(mergeArtifact);
+    if (!json && mergeNotice !== undefined) writeOut(io, `  ${mergeNotice.replaceAll("\n", "\n  ")}\n`);
+    if (json && mergeArtifact?.mergeReceipts?.at(-1)?.notComplete !== undefined) process.stderr.write(`omega chat: ${mergeNotice}\n`);
+    // The exit status of a script: a later merge of the same task can have brought the rest.
+    if (mergeNotCompleteRecord(mergeArtifact) !== undefined) mergesNotComplete.add(mergeArtifact!.taskId);
+    else if (mergeArtifact !== undefined && mergeArtifact.mergeReceipts?.at(-1)?.notComplete === undefined) mergesNotComplete.delete(mergeArtifact.taskId); // compared, and nothing is left
     // Settle-time capture under the SAME per-result identity the tool-boundary capture used, so
     // callback-time and settlement-time appends dedupe instead of double-recording the dispatch.
     const newTaskTreeReceipts = run.toolResults.flatMap((result) =>
@@ -3870,9 +3939,12 @@ async function runChatCommand(
       await persistTaskTreeReceipts(sessionStore, sessionRecord.id, taskTreeReceipts);
     }
 
-    if (hardBudget !== undefined && hardBudget.isExceeded()) {
+    if (hardBudget.isExceeded()) {
       emitHardBudgetStop(hardBudget.exceededError()!);
-      break;
+      if (!person) break;
+    } else if (person) {
+      const near = hardBudget.nearLimit();
+      if (near !== undefined) writeOut(io, `\n  ${near}\n`);
     }
     if (rsiEnabled) {
       try {
@@ -4006,7 +4078,14 @@ async function runChatCommand(
     if (json) process.stderr.write(backgroundExitNotice); else writeBesideAnswer(io, backgroundExitNotice);
   }
   const failedTurnsLine = json || oneShot ? undefined : failedPipedTurnsLine(failedPipedTurns, turn); if (failedTurnsLine !== undefined) process.stderr.write(failedTurnsLine); if (!oneShot) await saveTranscriptsOnClose(sessionStore);
-  if (!json && !oneShotFailed && setup.heldMessage === undefined) {
+  if (!json && !oneShotFailed && setup.heldMessage === undefined && io.answerOnly === true) {
+    const chatNow = liveChatSessionRef(sessionStore), answered = chatNow?.sessionId ?? sessionId, answeredIn = chatNow?.recordId ?? sessionRecord.id, refused = reducedRunStop.refusals ?? [];
+    if (refused.length > 0) writeOut(io, `\n  Not done, because nobody was there to say yes: ${refusedToolNames(refused)}\n`);
+    if (turn > 0) {
+      const goesOn = goesOnHere(answered, anotherChatNotice(workspaceRoot, { env: io.env ?? process.env, ownSession: answered }) !== undefined), line = notSavedLine(answeredIn, goesOn) ?? (hasNoRecord(answeredIn) ? "" : `Saved. ${goesOn}\n`);
+      if (line !== "") writeOut(io, `\n${line}`);
+    }
+  } else if (!json && !oneShotFailed && setup.heldMessage === undefined) {
     // W1-12: the exit line names the LIVE session (post-/resume·/fork switch), with a paste-ready
     // resume command. The hint is only printed when a durable record actually holds turns — never
     // for a command-only or ephemeral (store-failed) session, so the copy can't lie.
@@ -4014,12 +4093,23 @@ async function runChatCommand(
     const sessionRefusals = reducedRunStop.refusals ?? [];
     writeOut(io, `\nsession ${finalSessionId} ended (${turn} ${turn === 1 ? "turn" : "turns"}` +
       `${sessionRefusals.length > 0 ? `; refused, and did not run: ${refusedToolNames(sessionRefusals)}` : ""}).\n`);
-    if (turn > 0 && !sessionRecord.id.startsWith("chat-ephemeral-")) {
+    if (turn > 0) {
+      const finalRecordId = liveChatSessionRef(sessionStore)?.recordId ?? sessionRecord.id;
       // A one-shot names its own --backend and --model: a bare --continue reopens on the configured default backend.
-      const oneShotResume = io.oneShot === true ? oneShotFailureContext(cfgArgs, model, finalSessionId, sessionRecord.id) : undefined;
-      writeOut(io, oneShotResume?.resume !== undefined
-        ? `session saved — continue it: ${oneShotResume.resume}${onNextLine(oneShotResume.resumeNote)}\n`
-        : !isInteractiveChatIo(io) ? savedChatLineForScripts(finalSessionId) : savedChatLine(finalSessionId, anotherChatNotice(workspaceRoot, { env: io.env ?? process.env, ownSession: finalSessionId }) !== undefined)); const olderWindow = oneShot ? "" : olderWindowExitNote(finalSessionId, io.env ?? process.env); if (olderWindow.length > 0) { if (isInteractiveChatIo(io)) writeOut(io, olderWindow); else (io.stderr ?? process.stderr).write(olderWindow); } // a script reads the last line of stdout
+      const oneShotResume = io.oneShot === true ? oneShotFailureContext(cfgArgs, model, finalSessionId, finalRecordId) : undefined;
+      if (isInteractiveChatIo(io) && oneShotResume?.resume === undefined) {
+        const goesOn = goesOnHere(finalSessionId, anotherChatNotice(workspaceRoot, { env: io.env ?? process.env, ownSession: finalSessionId }) !== undefined);
+        writeOut(io, notSavedLine(finalRecordId, goesOn) ?? (hasNoRecord(finalRecordId) ? "" : `Saved. ${goesOn}\n`));
+      } else {
+        const resume = oneShotResume?.resume !== undefined ? `continue it: ${oneShotResume.resume}${onNextLine(oneShotResume.resumeNote)}` : resumeWords(finalSessionId);
+        const notSaved = notSavedExitLine(finalRecordId, resume);
+        // It was told on stderr what is missing and why. Its stdout keeps the line of 1.x when there is a session to resume.
+        if (!hasNoRecord(finalRecordId) && notSaved?.startsWith("session not saved") !== true) {
+          writeOut(io, `session saved — ${resume}\n`);
+          if (notSaved !== undefined) (io.stderr ?? process.stderr).write(notSaved);
+        }
+      }
+      const olderWindow = oneShot ? "" : olderWindowExitNote(finalSessionId, io.env ?? process.env); if (olderWindow.length > 0) { if (isInteractiveChatIo(io)) writeOut(io, olderWindow); else (io.stderr ?? process.stderr).write(olderWindow); } // a script reads the last line of stdout
     }
   }
   } catch (error) {
@@ -4079,7 +4169,7 @@ async function runChatCommand(
   if (hardBudgetExitCode !== undefined) return hardBudgetExitCode;
   if (structuredIoExitCode !== undefined) return structuredIoExitCode;
   const headlessTurnFailed = !isTty && lastTurnFailed && (json || !explicitExit);
-  return oneShotFailed || pipedCommandFailed || headlessTurnFailed || pipedTurnsFailTheCommand({ failed: failedPipedTurns.length, answered: turnsAnswered, json }) ? 1 : 0;
+  return oneShotFailed || pipedCommandFailed || (mergesNotComplete.size > 0 && (oneShot || !stdinIsTerminal)) || headlessTurnFailed || pipedTurnsFailTheCommand({ failed: failedPipedTurns.length, answered: turnsAnswered, json }) ? 1 : 0;
 }
 
 /**
@@ -4175,7 +4265,7 @@ async function resolveContinueWord(
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { chatContinueWord, chatContinueWordIndex, formatContinueWordRefusal, resolveContinueWordAsTitle, withoutLaterContinueWords } from "./chat/session-switch.js";
 import { maskEchoedSpan, maskEchoedField } from "./environment-variable-name.js";
-import { changedFilesRow } from "./chat/undo-plan.js"; import { FilesReadInWindow } from "./chat/files-read.js"; import { didBefore } from "./chat/finished-steps.js"; import { textToSearchWith } from "./chat/recalled-facts.js"; import { turnRecallQuery } from "./chat/turn-recall-query.js"; import { beginReply, undoKeepsDeletedFile } from "./chat/edit-history-recorder.js"; import { mergedEdits } from "./chat/background-merge-receipt.js";
+import { changedFilesRow } from "./chat/undo-plan.js"; import { FilesReadInWindow } from "./chat/files-read.js"; import { didBefore } from "./chat/finished-steps.js"; import { textToSearchWith } from "./chat/recalled-facts.js"; import { turnRecallQuery } from "./chat/turn-recall-query.js"; import { PassedMessages } from "./chat/passed-messages.js"; import { beginReply, undoKeepsDeletedFile } from "./chat/edit-history-recorder.js"; import { mergedEdits } from "./chat/background-merge-receipt.js";
 // (S4): the project's memory blocks in each turn's prompt (fenced, capped; --no-memory-blocks turns it off). Appended so no line above moves.
 import { withChatMemoryBlockSection } from "./chat/memory-block-send.js"; import { standingSectionReader } from "./chat/standing-section.js"; import { fewFacts, openingOf, withoutFactsInBlock } from "./chat/few-facts.js"; import { chatRules } from "./chat/rules.js";  import { resolveChatMemoryBlockSend } from "./chat/memory-block-flag.js";
 import { chatHeadlessVerifyGateOption, chatVerifyGateLaunchError, chatVerifyGateSetting } from "./chat/headless-verify-gate.js"; // appended so no line above moves
@@ -4186,7 +4276,7 @@ import { failedPipedTurnsLine, pipedTurnsFailTheCommand } from "./chat-command/p
 import { countsAsReadOnlyTool } from "./chat/approval-tool-source.js";
 import { CHAT_CONTRACT_VERIFIER_ENV, chatHeadlessContractVerifierOption, isChatContractVerifierExplicitlyOff, parseContractVerifierLaunchArgs, resolveChatContractVerifierSetting } from "./chat/headless-contract-verifier.js";
 import { executeClthFusionPhase2 } from "./chat/clth-fusion-runner.js";
-import { withChatUserBrain, withChatUserMemory } from "./chat/chat-user-memory.js"; import { withRankedRecall } from "./chat/ranked-recall.js"; import { withOwnWordsOnly } from "./chat/own-words-memory.js"; import { brainWithoutDeletedChats, memoryWorkBegins, pastTurnsWithoutDeletedChats, withoutDeletedChats } from "./chat/deleted-chat-memory.js";
+import { withChatUserBrain, withChatUserMemory } from "./chat/chat-user-memory.js"; import { withRankedRecall } from "./chat/ranked-recall.js"; import { withOwnWordsOnly } from "./chat/own-words-memory.js"; import { brainWithoutDeletedChats, memoryWorkBegins, pastTurnsWithoutDeletedChats, withoutDeletedChats } from "./chat/deleted-chat-memory.js"; import { projectHadUsers } from "./chat/plan-user.js";
 import { chatLivingTenant, createLivingMemoryCoordinator, type CaptureTaskEpisodeResult, type LivingMemoryCoordinator } from "./chat/living-memory-bridge.js";
 import { createTrajectDbBridge, formatPriorTrajectoriesHint } from "./chat/trajectdb-bridge.js"; import { turnsNotIn } from "./chat/said-in.js";
 import { CHAT_TRACE_SINK_MAX_EVENTS } from "./chat/turn-trace-sink.js";
@@ -4240,11 +4330,11 @@ function createCapturingTraceSink(
 
 // (appended so no line above moves): `omega chat --worktree <name>`, the live session view and the `/cd` relaunch.
 import { recordEarlierMcpServersAtStart } from "./chat/mcp-earlier-servers.js";
-import { chatSendRefusal } from "./chat/chat-send-refusal.js"; import { anotherChatNotice, liveSessionMessagingEnabled, olderWindowExitNote, processIsGone, registerLiveSession, sessionOpenElsewhereNote } from "./chat/live-sessions.js"; import { scheduleCutOffNotice, scheduleNotSavedNotice } from "./chat/schedule-surface.js";
+import { chatSendRefusal } from "./chat/chat-send-refusal.js"; import { chatSessionStoreV2Root } from "./chat/session-store-root.js"; import { forgetWaitingWork } from "./chat/waiting-work.js"; import { anotherChatNotice, chatAtWorkElsewhere, liveSessionMessagingEnabled, olderWindowExitNote, processIsGone, registerLiveSession, sessionOpenElsewhereNote } from "./chat/live-sessions.js"; import { scheduleCutOffNotice, scheduleNotSavedNotice } from "./chat/schedule-surface.js";
 import { createRefusedAnswers } from "./chat/refused-answer.js";
 import { renderRefusedAnswer } from "./chat/turn-output.js";
-import { DEMO_ANSWER_LINE, dropRefusedEnvKeys, personAtTerminal, personAutoChoice, rememberChatVendor, rememberPayer } from "./chat/unnamed-model.js"; import { placeWithoutProject } from "./chat/trust-answer-kept.js"; import { startSafetyLine, withheldSentence } from "./chat/start-safety-line.js"; import { chattedBefore } from "./earlier-work.js";
-import { pendingChatRelaunch, relaunchCommand, runChatRelaunchSync, takeChatRelaunch } from "./chat/chat-relaunch.js"; import { automaticPin, isChosenStart, typedBackend } from "./chat/kept-backend.js"; import { envBeforeTaking } from "./chat/taken-env-keys.js";
+import { DEMO_ANSWER_LINE, dropRefusedEnvKeys, personAtTerminal, personAutoChoice, rememberChatVendor, rememberPayer } from "./chat/unnamed-model.js"; import { startWithoutQuestion } from "./chat/trust-answer-kept.js"; import { startSafetyLine, withheldSentence } from "./chat/start-safety-line.js"; import { chattedBefore } from "./earlier-work.js";
+import { pendingChatRelaunch, relaunchCommand, runChatRelaunch, takeChatRelaunch } from "./chat/chat-relaunch.js"; import { automaticPin, isChosenStart, typedBackend } from "./chat/kept-backend.js"; import { envBeforeTaking } from "./chat/taken-env-keys.js";
 import { chatWorktreeOptions, formatChatWorktreeNotice, prepareChatWorktree, withoutWorktreeAndWorkspaceArgs } from "./chat/chat-worktree.js";
 import { browserProfileClearedNotice, chatBrowserControls } from "./chat/browser-surface.js";
 
@@ -4259,14 +4349,14 @@ function showAnotherChatNotice(args: readonly string[], io: ChatCommandIo, works
  * After a chat ended for `/cd`: when this process owns the terminal (the bin, no injected io), run the chat again in
  * the new folder and return its exit code; an in-process caller is told the command instead, and nothing is spawned.
  */
-function finishChatRelaunch(io: ChatCommandIo, exitCode: number): number {
+async function finishChatRelaunch(io: ChatCommandIo, exitCode: number): Promise<number> {
   const relaunch = takeChatRelaunch();
   if (relaunch === undefined) return exitCode;
   if (!(commandOwnsProcess() && io.stdin === undefined && io.stdout === undefined)) {
     writeOut(io, `Continue in ${relaunch.cwd} with: ${relaunchCommand(relaunch.args)}\n`);
     return exitCode;
   }
-  return runChatRelaunchSync(relaunch, { env: withDroppedProfileName(envBeforeTaking(io.env ?? process.env)) });
+  return runChatRelaunch(relaunch, { env: withDroppedProfileName(envBeforeTaking(io.env ?? process.env)) });
 }
 
 /** `--worktree <name>`: make or reopen the worktree, then launch as `--workspace <worktree>`. Help passes through untouched. */
@@ -4318,6 +4408,7 @@ function withEarlierAttemptUsage(output: RunOutput, earlier: readonly RunOutput[
   }
   return { ...output, usage: usage as NonNullable<RunOutput["usage"]> };
 }
+import { GO_ON, notFinished } from "./chat/last-answer.js"; import { HostRejectedAnswerError } from "./chat/tui/turn-failure-disposition.js";
 // Imported last (imports are hoisted) so the line numbers above are unchanged.
 import { societyCallProvider } from "./society/society-model-retry.js";
 import { createTurnResends, sendOnceAfterText, withLineModelRetry, withResendLimit } from "./chat/chat-model-retry.js";
@@ -4383,16 +4474,16 @@ import { signInElsewhereLine } from "./chat/saved-payer.js";
 import { keyHomes } from "./chat/key-homes.js";
 import { savedKeyPlaces, SignedOutProviders } from "./chat/tui/signed-out-providers.js";
 import { namedWaitMs } from "./chat/asked-wait.js";
-import { dropWhatWasDeleted, saveTranscriptsOnClose, turnsRemovedNote, unreadMessagesNote } from "./chat/session-controls.js"; import { takeSharedSessionNotice } from "./chat/shared-session.js";
+import { dropWhatWasDeleted, goOnFromSavedChat, saveTranscriptsOnClose, turnsRemovedNote, unreadMessagesNote } from "./chat/session-controls.js"; import { takeSharedSessionNotice } from "./chat/shared-session.js";
 import { toolsCountedInWindow } from "./chat/tool-surface.js";
-import { hasInteractiveApprovalInput, namesPrivateFile } from "./chat/approval-gate.js"; // last, so no line above moves
+import { hasInteractiveApprovalInput } from "./chat/approval-gate.js"; import { whatStaysHere } from "./chat/own-line-passwords.js"; // last, so no line above moves
 import { type AccessChoice, backWords, onlyWayOn, endedAccess, type EndedAccess, endedBefore, newerAccessText, renewalUnanswered, SEND_AGAIN } from "./chat/ended-access.js";
-import { BEGUN_BEFORE, choosing, connectionOf, insteadOfDefaultIn, NOT_CONNECTED, type KeptMessages, lineAccessChoices, type LineAccessQuestion, lineAccessQuestion, lineAccessText, sentAfterQuestion, signInAgain, type SignInAgain, typedAccessChoice, typedAfterQuestion } from "./chat/line-access-ended.js";
-import { lookForFilesIn } from "./chat/tui/answer-files.js"; import { questionRow, charsForSteps, nextWithFewerSteps } from "./chat/turn-checkpoint.js"; import { createUnfinishedTurn, type UnfinishedTurn, STEPS_NOT_KEPT } from "./chat/unfinished-turn.js"; import { stepsFolder } from "./chat/session-controls.js";
+import { BEGUN_BEFORE, choosing, connectionOf, insteadOfDefaultIn, KEY_NOT_SENT, keyAtQuestion, NOT_CONNECTED, type KeptMessages, lineAccessChoices, type LineAccessQuestion, lineAccessQuestion, lineAccessText, sentAfterQuestion, signInAgain, type SignInAgain, typedAccessChoice, typedAfterQuestion } from "./chat/line-access-ended.js";
+import { lookForFilesIn } from "./chat/tui/answer-files.js"; import { editorChosenIn } from "./chat/tui/editor-links.js"; import { questionRow, charsForSteps, nextWithFewerSteps } from "./chat/turn-checkpoint.js"; import { createUnfinishedTurn, type UnfinishedTurn, BEFORE_REQUEST_MS, STEPS_NOT_KEPT } from "./chat/unfinished-turn.js"; import { stepsFolder } from "./chat/session-controls.js";
 import { createDefaultModelWayOut } from "./chat/refused-default.js";
 import { noteAnswerCheck, SHOWN_BEFORE_CHECK } from "./chat/answer-check-wait.js";
 import { SettledLaneResults, settledResultsRow } from "./chat/settled-lane-results.js";
-import { savedChatLine, savedChatLineForScripts } from "./chat/chat-to-copy.js"; import { withShortKeys } from "./chat/typed-keys.js"; import type { OnPageLook } from "./chat/made-pages.js";
+import { goesOnHere, resumeWords } from "./chat/chat-to-copy.js"; import { withShortKeys } from "./chat/typed-keys.js"; import type { LineKeyOptions } from "./chat/line-keys.js"; import type { OnPageLook } from "./chat/made-pages.js";
 import { andThen, goOnCommand, onNextLine, rememberLaunch } from "./chat/go-on-command.js";
 
 /** A command that is told to stop has 1.5 s to clean up. After this time the end of the chat says what it waits for. */
@@ -4410,10 +4501,13 @@ import { pauseChatActivity } from "./chat/activity-indicator.js";
 import { AT_A_PROVIDER } from "./chat/places-of-words.js"; import { brainWithPlace, createWordsOfChats, forgetEpisodes, helpersForModel, pastTurnsWithPlace, placeOfModel } from "./chat/words-of-chats.js";
 import { scheduleWaitsNotice } from "./chat/schedule-surface.js";
 import { earlierChats } from "./chat/earlier-chats.js";
-import { chatSessionRoute, mayOpenAt, sameSessionRoute, saveSessionRoute, saveWhereItIsSaid, sessionRouteLost, sessionRouteName, sessionRouteStays, type ChatSessionRoute, type SavedSessionRoute } from "./chat/session-route.js"; import { barredRoute, environmentNamesRoute } from "./chat/reopened-session-route.js"; import { runningChatEnvironment } from "./chat/startup-runtime.js"; import { dropTurnWork, historyWithTurnWork, roomFor } from "./chat/turn-work.js"; import { onlyReadsOf } from "./chat/finished-steps.js"; import { createCommittedToolTrace } from "./chat/tui/committed-tool-trace.js"; import { firstScreen } from "./chat/first-screen.js";
+import { chatSessionRoute, mayOpenAt, sameSessionRoute, saveSessionRoute, saveWhereItIsSaid, sessionRouteLost, sessionRouteName, sessionRouteStays, type ChatSessionRoute, type SavedSessionRoute } from "./chat/session-route.js"; import { barredRoute, environmentNamesRoute } from "./chat/reopened-session-route.js"; import { runningChatEnvironment } from "./chat/startup-runtime.js"; import { dropTurnWork, GOES_ON_ELSEWHERE, historyWithTurnWork, roomFor, turnAtWorkElsewhere } from "./chat/turn-work.js"; import { onlyReadsOf } from "./chat/finished-steps.js"; import { createCommittedToolTrace } from "./chat/tui/committed-tool-trace.js"; import { firstScreen } from "./chat/first-screen.js"; import { keepBeforeChat } from "./chat/before-chat.js";
 import { openKeptAnswers } from "./chat/session-tool-approvals.js";
-import { localServerStartLine } from "./chat/local-server-start-line.js"; import { AskedEdits } from "./chat/edit-row.js"; import { createFirstPieces } from "./chat/first-piece.js"; import { createTypedFolder, type TypedFolder } from "./chat/typed-folder.js";
+import { localServerStartLine } from "./chat/local-server-start-line.js"; import { AskedEdits } from "./chat/edit-row.js"; import { createFirstPieces } from "./chat/first-piece.js"; import { createRefusedPictures } from "./chat/refused-pictures.js"; import { createTypedFolder, type TypedFolder } from "./chat/typed-folder.js";
 import { readGivenPricesWith } from "./chat/turn-cost.js";
 import { loadModelRegistry } from "./connect/model-registry-overlay.js";
 readGivenPricesWith(loadModelRegistry);
 import { SAVED_UNASKED } from "./chat/rule-tool.js"; // last, so that the cited lines above keep their numbers
+import { lastExchangeOn } from "./chat/compaction-fork.js";
+import { hasNoRecord, notSavedExitLine, notSavedLine, takeChatSaveNews } from "./chat/session-saves.js";
+import { noAnswerFrom, ownServerName } from "./chat/own-server.js"; import { plainTroubleText } from "./chat/turn-output.js";

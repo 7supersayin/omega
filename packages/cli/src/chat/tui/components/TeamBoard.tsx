@@ -4,13 +4,16 @@ import { useEffect, useReducer, useRef } from "react";
 import type { WithTheme } from "../types.js";
 import { DEFAULT_MOTION_LEVEL, subscribeMotion, type MotionLevel } from "../motion.js";
 import { parseMouseEvent } from "../mouse.js";
+import { insideMargins } from "../page.js";
 import { usePickerInput } from "../picker-input.js";
 import type { Row, Tone } from "../team-cells.js";
 import {
   drawTeam,
   openElsewhere,
+  openHelpers,
   stopRow,
   teamAbove,
+  teamBlock,
   teamChatRow,
   type TeamScreen,
   type TeamView,
@@ -19,6 +22,7 @@ import {
 import type { TeamBoardHandle } from "../use-team-board.js";
 import { clickTeam, pressTeam, wheelTeam, type TeamEffect, type TeamPress } from "../team-keys.js";
 import type { TeamBoardModel } from "../team-rows.js";
+import { LaidRows } from "./surface/LaidRows.js";
 
 export interface TeamBoardProps extends WithTheme {
   readonly board: TeamBoardModel;
@@ -48,6 +52,8 @@ function colorOf(theme: WithTheme["theme"], tone: Tone | undefined): string {
       return theme.warn;
     case "bad":
       return theme.danger;
+    case "good":
+      return theme.success;
     case "line":
       return theme.border;
     default:
@@ -69,7 +75,10 @@ export function TeamRowText({ theme, row }: WithTheme & { readonly row: Row }) {
   );
 }
 
-/** The one row about the team in the chat. */
+/**
+ * The team in the chat, from its first helper to the next message: a table that says who does what. Where the window has no room for it,
+ * while something covers the chat, and once Omega has answered with what they found, one row says it.
+ */
 export function TeamChatLine({
   theme,
   team,
@@ -79,6 +88,8 @@ export function TeamChatLine({
   above,
   door,
   saidAbove,
+  rows,
+  isCovered,
 }: WithTheme & {
   readonly team: TeamBoardHandle;
   readonly columns: number;
@@ -90,6 +101,10 @@ export function TeamChatLine({
   readonly door: string;
   /** The rows above the input say all this already. */
   readonly saidAbove: boolean;
+  /** Of the window. */
+  readonly rows: number;
+  /** A list or a question stands in the chat, or it is read aloud: no table then. */
+  readonly isCovered: boolean;
 }) {
   const [, draw] = useReducer((drawn: number) => drawn + 1, 0);
   const { boards } = team;
@@ -114,12 +129,29 @@ export function TeamChatLine({
     { isActive: asks },
   );
   const whole = works && above !== undefined && above > 0;
-  if (board === undefined || !board.exists || (saidAbove && !whole)) return null;
+  if (board === undefined || !board.exists) return null;
   const now = Date.now();
+  // What came after the answer is not in it: these rows stay until the next message.
+  const isOver =
+    board.endedAt === undefined
+      ? team.hasAnswered() && openHelpers(board) === 0
+      : !board.answeredBefore;
+  const table = isCovered || whole || isOver ? [] : teamBlock(board, now, { columns, rows }, door);
+  // Words on the page, between the same edges as everything else in the chat.
+  const beside = (row: Row) => <LaidRows theme={theme} columns={columns} rows={[row]} looks={[{ kind: "beside" }]} />;
+  const room = insideMargins(columns);
+  if (table.length > 0)
+    return (
+      <Box marginTop={1} flexDirection="column">
+        <LaidRows theme={theme} columns={columns} rows={table.map(({ row }) => row)} looks={table.map(({ look }) => look)} />
+        {asks && !saidAbove ? <Box marginTop={1}>{beside(stopRow(board, room))}</Box> : null}
+      </Box>
+    );
+  if (saidAbove && !whole) return null;
   if (asks)
     return (
       <Box marginTop={1}>
-        <TeamRowText theme={theme} row={stopRow(board, columns)} />
+        {beside(stopRow(board, room))}
       </Box>
     );
   return (
@@ -129,20 +161,20 @@ export function TeamChatLine({
             <TeamRowText key={index} theme={theme} row={row} />
           ))
         : null}
-      <TeamRowText
-        theme={theme}
-        row={teamChatRow(
+      {beside(
+        teamChatRow(
           board,
           {
             said: works ? boards.sentence(board, now) : undefined,
             others: openElsewhere(boards.boards, board),
             wait,
+            isOver,
           },
           now,
-          columns,
+          room,
           door,
-        )}
-      />
+        ),
+      )}
     </Box>
   );
 }
@@ -233,11 +265,14 @@ export function TeamBoard({
     { breaksAreText: () => view.current.input !== undefined },
   );
 
+  const { rows: drawn, looks } = drawTeam(screen());
   return (
     <Box flexDirection="column" height={Math.max(4, rows - 1)} overflow="hidden">
-      {drawTeam(screen()).rows.map((row, index) => (
-        <TeamRowText key={index} theme={theme} row={row} />
-      ))}
+      {looks === undefined ? (
+        drawn.map((row, index) => <TeamRowText key={index} theme={theme} row={row} />)
+      ) : (
+        <LaidRows theme={theme} columns={columns} rows={drawn} looks={looks} hasKeys />
+      )}
     </Box>
   );
 }

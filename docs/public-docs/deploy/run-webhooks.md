@@ -5,7 +5,7 @@ A run request can name a webhook destination. The server records the end of each
 
 <details><summary>Source</summary>
 
-- `packages/agent-server/src/serve/agent-server.ts:290`, `packages/agent-server/src/serve/agent-server.ts:400-406` and `packages/agent-server/src/serve/agent-server.ts:560-561`: Startup loads delivery configuration, opens the persistent notice store and starts the configured sender.
+- `packages/agent-server/src/serve/agent-server.ts:297`, `packages/agent-server/src/serve/agent-server.ts:407-413` and `packages/agent-server/src/serve/agent-server.ts:570-571`: Startup loads delivery configuration, opens the persistent notice store and starts the configured sender.
 - `packages/studio/src/runs/run-index.ts`: `StudioRunIndex.settle` and `inOneWrite`: Terminal state changes and notice queueing share one transaction.
 
 </details>
@@ -30,7 +30,7 @@ Do not also configure `OMEGA_RUN_EVENTS_URL`, `OMEGA_RUN_EVENTS_KEY_ID`, `OMEGA_
 - `packages/agent-server/src/serve/run-events/config.ts:27-34`: Direct mode accepts 1-32 canonical HTTPS origins with bounded lengths.
 - `packages/agent-server/src/serve/run-events/config.ts:74-126`: Exclusive delivery modes, one-shot credential consumption, stamp validation and worker-environment stripping.
 - `packages/agent-server/src/serve/run-events/config.ts:131-144`: A single final newline is removed; absent, empty or unremovable signing files are unusable.
-- `packages/agent-server/src/serve/agent-server.ts:289-297`, `packages/agent-server/src/serve/agent-server.ts:355-358`: Credential loading and environment filtering occur before worker startup.
+- `packages/agent-server/src/serve/agent-server.ts:296-304`, `packages/agent-server/src/serve/agent-server.ts:362-365`: Credential loading and environment filtering occur before worker startup.
 
 </details>
 
@@ -40,7 +40,7 @@ Direct mode refuses endpoint IDs (`whep_...`) with `webhook_unavailable`; they r
 
 <details><summary>Source</summary>
 
-- `packages/studio/src/threads/run-start.ts:526-543`: Admission requires enabled delivery, a notice-compatible workflow ID and an allowed destination.
+- `packages/studio/src/threads/run-start.ts:533-550`: Admission requires enabled delivery, a notice-compatible workflow ID and an allowed destination.
 - `packages/studio/src/runs/run-index.ts` (`StudioRunNotices.allowsWebhook`): Direct destinations must be HTTPS URLs on an exact allowlisted origin; null destinations remain admissible.
 - `packages/agent-server/src/serve/run-events/sender.ts:223-258`: Persisted destinations are rechecked, refused destinations are rejected and redirects are disabled.
 - `packages/studio/src/runs/run-index.ts` (`StudioRunNotices.queueFor`): Direct mode queues no callback without a string destination; only terminal or settled waiting/paused states are notified.
@@ -96,7 +96,7 @@ The stored protocol prevents changing modes from reinterpreting an old central o
 - `packages/agent-server/src/serve/run-events/sender.ts:270-311`: Direct 2xx versus central 202 acknowledgement, permanent rejection, transport-derived codes, jittered backoff and housekeeping.
 - `packages/agent-server/src/serve/run-events/sender.ts:371-378`: Retry-After accepts seconds or dates, capped at 15 minutes.
 - `packages/studio/src/runs/run-index.ts`: `StudioRunNotices.due`, `sent`, `rejected`, `retryLater`, `expire`, `capPending` and `purge`: Environment-scoped delivery, saved acknowledgement status, insertion-age expiry, pending-cap eviction and settled-notice purge.
-- `packages/agent-server/src/serve/agent-server.ts:614-628`: Shutdown attempts a bounded flush before closing the store.
+- `packages/agent-server/src/serve/agent-server.ts:624-638`: Shutdown attempts a bounded flush before closing the store.
 
 </details>
 
@@ -133,11 +133,11 @@ The run request names fields in camelCase, and the notice in snake_case: `webhoo
 
 <details><summary>Source</summary>
 
-- `packages/studio-protocol/src/thread.ts:433-439`: The run request exposes camelCase webhook and webhookContext fields.
-- `packages/studio-protocol/src/thread.ts:439-472`: Run-request parsing invokes webhook validation.
+- `packages/studio-protocol/src/thread.ts:436-442`: The run request exposes camelCase webhook and webhookContext fields.
+- `packages/studio-protocol/src/thread.ts:442-475`: Run-request parsing invokes webhook validation.
 - `packages/studio-protocol/src/webhook.ts:11-88`: Destination/context limits, endpoint IDs, HTTPS URL validation and field-specific refusals.
 - `packages/studio-protocol/src/run-notice.ts:129-165`: Serialization preserves webhook/context values under the notice contract.
-- `packages/studio/src/threads/run-start.ts:555-566`: Background acceptance returns 202 and the current run view, not a callback-delivery result.
+- `packages/studio/src/threads/run-start.ts:562-573`: Background acceptance returns 202 and the current run view, not a callback-delivery result.
 
 </details>
 
@@ -147,7 +147,7 @@ The same `Idempotency-Key` with a different webhook is a different request: the 
 
 <details><summary>Source</summary>
 
-- `packages/studio/src/threads/run-start.ts:233-251`: Run idempotency fingerprints include the request body before webhook fields are removed from execution input.
+- `packages/studio/src/threads/run-start.ts:240-258`: Run idempotency fingerprints include the request body before webhook fields are removed from execution input.
 - `packages/studio/src/threads/idempotency.ts:89-125`: A key reused for a different canonical request returns 422 idempotency_conflict.
 
 </details>
@@ -172,7 +172,7 @@ Each `invalid_run` refusal names the field in `details.field`. No refusal repeat
 
 <details><summary>Source</summary>
 
-- `packages/studio/src/threads/run-start.ts:519-543`: Disabled delivery, direct endpoint IDs, workflow IDs and origin restrictions are enforced before run start.
+- `packages/studio/src/threads/run-start.ts:526-550`: Disabled delivery, direct endpoint IDs, workflow IDs and origin restrictions are enforced before run start.
 - `packages/studio-protocol/src/webhook.ts:36-88`: Invalid webhook/context refusals identify fields without echoing supplied values.
 
 </details>

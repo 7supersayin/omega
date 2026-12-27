@@ -243,7 +243,7 @@ export function indexHtml(script, style, retries = "", preloads = []) {
 <link rel="icon" href="data:,">
 <script nonce="${NONCE_PLACEHOLDER}">${THEME_BOOT};${BOOT_FALLBACK}</script>
 <link rel="stylesheet" href="/assets/${style}" nonce="${NONCE_PLACEHOLDER}">
-<style nonce="${NONCE_PLACEHOLDER}">.studio-boot{position:fixed;inset:0;z-index:40;background:var(--bg)}.studio-boot .header{height:48px}.studio-boot p{margin:0;padding:16px}.studio-boot p:empty{padding:0}</style>
+<style nonce="${NONCE_PLACEHOLDER}">.studio-boot{position:fixed;inset:0;z-index:40;background:var(--bg)}.studio-boot .header{height:var(--header)}.studio-boot p{margin:0;padding:16px}.studio-boot p:empty{padding:0}</style>
 <script nonce="${NONCE_PLACEHOLDER}">${STATUS_BOOT}</script>
 <script id="studio-module" type="module" src="/assets/${script}" nonce="${NONCE_PLACEHOLDER}"${retries}></script>
 ${preloadLinks(preloads)}</head>

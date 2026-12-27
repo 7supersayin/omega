@@ -2,9 +2,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
+  createBaselineBashTools,
   InMemoryMemoryStore,
   InMemoryTraceSink,
+  LocalSandbox,
   NoopSandbox,
+  type JsonObject,
+  type JsonValue,
   type ModelProvider,
   type ModelRequest,
   type ModelResponse,
@@ -662,6 +666,32 @@ describe("lifecycle-hooks execution semantics, timeouts, and malformed config ha
     expect(result.outcomes[0]?.outcome).toBe("timeout");
     expect(result.outcomes[0]?.timedOut).toBe(true);
     expect(elapsed).toBeLessThan(5_000);
+  });
+
+  it("tells the hooks that an edit did not match its file, and that no file changed", async () => {
+    const workspace = makeTempDir("omega-hooks-failed-edit-");
+    writeFileSync(path.join(workspace, "cart.js"), "const total = 1;\n");
+    const log = path.join(workspace, "events.jsonl");
+    const command = [process.execPath, "-e", `require("node:fs").appendFileSync(${JSON.stringify(log)}, require("node:fs").readFileSync(0, "utf8"));`];
+    writeHooksConfig(workspace, { hooks: Object.fromEntries(["PostToolUse", "PostToolUseFailure", "FileChanged"].map((event) => [event, [{ command }]])) });
+    const middleware = createChatLifecycleHooksMiddleware({ workspaceRoot: workspace, trusted: true });
+    const edit = createBaselineBashTools({ loginShell: false }).find((tool) => tool.name === "edit_file")!;
+    const after = async (args: JsonObject, content?: JsonValue): Promise<string[]> => {
+      writeFileSync(log, "");
+      const result = content ?? await edit.execute(args, { sandbox: new LocalSandbox({ mode: "local", root: workspace }) } as never);
+      await middleware.afterTool!({ id: "tool-1", name: "edit_file", ok: true, content: result } as never,
+        { agent: { id: "chat" }, state: new Map(), turn: 0, call: { name: "edit_file", arguments: args } } as never);
+      return readFileSync(log, "utf8").trim().split("\n").map((line) => {
+        const payload = JSON.parse(line) as { readonly event: string; readonly toolResult: { readonly ok: boolean } };
+        return `${payload.event} ok=${String(payload.toolResult.ok)}`;
+      });
+    };
+
+    expect(await after({ path: "cart.js", oldString: "const sum = 1;", newString: "const sum = 2;" })).toEqual(["PostToolUse ok=false", "PostToolUseFailure ok=false"]);
+    expect(await after({ path: "cart.js", oldString: "total = 1", newString: "total = 2" })).toEqual(["PostToolUse ok=true", "FileChanged ok=true"]);
+    // Written, but another program wrote to the file before it was read back.
+    expect(await after({ path: "cart.js" }, { ok: false, path: "cart.js", verification: { status: "mismatch" }, error: "Persisted bytes differ from the intended edit; no repair was attempted." }))
+      .toEqual(["PostToolUse ok=false", "PostToolUseFailure ok=false", "FileChanged ok=false"]);
   });
 
   it("handles malformed .omega/hooks.json gracefully without crashing", async () => {

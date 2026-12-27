@@ -48,7 +48,7 @@ API_KEYS = {
 auth = Auth()
 ```
 
-One `Auth` holds exactly one `authenticate` handler and any number of authorization handlers. The server imports this file once, at startup.
+One `Auth` holds exactly one `authenticate` handler and any number of authorization handlers. The server imports it once, at startup.
 
 ### Identify each caller
 
@@ -64,13 +64,13 @@ def authenticate(request):
     return None  # omega serve answers 401
 ```
 
-`request` holds `method`, `pathname` and `headers`, not the body. A header value can be a string or a list, so check its type. Return `{"id": ..., "attributes": {...}}` with a nonblank `id`, or `None` to refuse with 401. A handler that raises also answers 401.
+`request` holds `method`, `pathname` and `headers`, not the body. A header can be a string or a list: check its type. Return `{"id": ..., "attributes": {...}}` with a nonblank `id`, or `None` to refuse with 401. A handler that raises also answers 401.
 
-Verify what the caller presents; do not trust a name a header claims.
+Do not trust a name a header claims.
 
 <details><summary>Source</summary>
 
-The identity shape the worker accepts: `sdks/python/omega_client/src/omega_client/auth_serve.py:30-39`. The server's call and its checks: `packages/agent-server/src/serve/auth/python-auth.ts:326-333`, `packages/agent-server/src/serve/front-server.ts:1507-1518`. The 401 answer: `packages/agent-server/src/serve/front-server.ts:519-522`.
+The identity shape the worker accepts: `sdks/python/omega_client/src/omega_client/auth_serve.py:30-39`. The server's call and its checks: `packages/agent-server/src/serve/auth/python-auth.ts:326-333`, `packages/agent-server/src/serve/front-server.ts:1511-1522`. The 401 answer: `packages/agent-server/src/serve/front-server.ts:520-523`.
 
 </details>
 
@@ -104,28 +104,29 @@ The most specific key decides; a request with no matching handler is allowed. Re
 | Return | Answer |
 |---|---|
 | `{"allow": True}` or `True` | The request goes on |
+| `{"allow": True, "actsForUsers": True}` | The same, also for other users |
 | `{"allow": False, "status": 403 or 404, "reason": "..."}` | That status, with `reason` as the error message |
 | `False` | 403, "Access denied" |
 
 <details><summary>Source</summary>
 
-Keys and the decorator forms: `sdks/python/omega_client/src/omega_client/auth.py:8-29`, `sdks/python/omega_client/src/omega_client/auth.py:38-74`. Decisions and async handlers: `sdks/python/omega_client/src/omega_client/auth_serve.py:42-60`. The most specific handler: `packages/agent-server/src/serve/auth/actions.ts:594-599`. The refusal answer: `packages/agent-server/src/serve/front-server.ts:596-600`.
+Keys and the decorator forms: `sdks/python/omega_client/src/omega_client/auth.py:8-29`, `sdks/python/omega_client/src/omega_client/auth.py:38-74`. Decisions and async handlers: `sdks/python/omega_client/src/omega_client/auth_serve.py:42-62`. The most specific handler: `packages/agent-server/src/serve/auth/actions.ts:599-604`. The refusal answer: `packages/agent-server/src/serve/front-server.ts:597-601`.
 
 </details>
 
 ### Name the file in the manifest
 
-Add `"auth": { "path": "./auth.py:auth" }` beside `entries` in `omega.studio.json`. The path starts with `./`, stays inside the project, ends in `.py`, and names the `Auth` after the colon.
+Add `"auth": { "path": "./auth.py:auth", "actsForUsers": false }` beside `entries` in `omega.studio.json`. In a project that already runs, leave `actsForUsers` out and read [Whom a run is for](../../deploy/run-api.md#whom-a-run-is-for) first. The path starts with `./`, stays in the project, ends in `.py`, and names the `Auth` after the colon.
 
 ### Start the server
 
-Start `omega serve` the way you already do. It still needs its deployment token to start, such as `OMEGA_SERVE_TOKEN`, but with this declaration the token admits no one by itself: every protected request goes through `authenticate`, except the platform's own calls that also carry its separate credential ([the platform's service identity](../../deploy/project-auth.md#the-platforms-service-identity)).
+Start `omega serve` as before. It still needs its deployment token, such as `OMEGA_SERVE_TOKEN`, but with this declaration the token admits no one by itself: every protected request goes through `authenticate`, except the platform's own calls that also carry its separate credential ([the platform's service identity](../../deploy/project-auth.md#the-platforms-service-identity)).
 
-Before opening its port, the server runs `python -m omega_client.auth_serve` in the project folder and waits up to 10 seconds for the handlers to load. Anything that fails stops startup with `Invalid project auth configuration`. Your `print` output and tracebacks go to the server's stderr, not to callers.
+Before opening its port, the server runs `python -m omega_client.auth_serve` in the project folder and waits up to 10 seconds for the handlers to load. Any failure stops startup with `Invalid project auth configuration`. Your `print` output and tracebacks go to the server's stderr only.
 
 <details><summary>Source</summary>
 
-The `.py` path rule: `packages/studio-protocol/src/manifest.ts:141`, `packages/agent-server/src/serve/auth/project-auth.ts:67-74`. The deployment token: `packages/agent-server/src/serve/front-server.ts:252-253`. Startup and the handshake: `packages/agent-server/src/serve/auth/python-auth.ts:13-17`, `packages/agent-server/src/serve/auth/python-auth.ts:301-315`. The worker's load and output streams: `sdks/python/omega_client/src/omega_client/auth_serve.py:63-73`, `sdks/python/omega_client/src/omega_client/auth_serve.py:97-125`.
+The `.py` path rule: `packages/studio-protocol/src/manifest.ts:146`, `packages/agent-server/src/serve/auth/project-auth.ts:68-75`. The deployment token: `packages/agent-server/src/serve/front-server.ts:253-254`. Startup and the handshake: `packages/agent-server/src/serve/auth/python-auth.ts:13-17`, `packages/agent-server/src/serve/auth/python-auth.ts:301-315`. The worker's load and output streams: `sdks/python/omega_client/src/omega_client/auth_serve.py:65-75`, `sdks/python/omega_client/src/omega_client/auth_serve.py:99-127`.
 
 </details>
 <!-- /steps -->
@@ -160,15 +161,15 @@ node scripts/docs/run-snippets.mjs --only python-auth
 
 <details><summary>Source</summary>
 
-Deadlines, the single slot and the fixed message: `packages/agent-server/src/serve/auth/python-auth.ts:13-17`, `packages/agent-server/src/serve/auth/python-auth.ts:264-273`, `packages/agent-server/src/serve/auth/python-auth.ts:317-325`, `packages/agent-server/src/serve/auth/python-auth.ts:334-347`. The 500 answer: `packages/agent-server/src/serve/front-server.ts:256-263`. Trust and no store policy: `packages/agent-server/src/serve/auth/project-auth.ts:41-45`, `packages/agent-server/src/serve/auth/project-auth.ts:86`.
+Deadlines, the single slot and the fixed message: `packages/agent-server/src/serve/auth/python-auth.ts:13-17`, `packages/agent-server/src/serve/auth/python-auth.ts:264-273`, `packages/agent-server/src/serve/auth/python-auth.ts:317-325`, `packages/agent-server/src/serve/auth/python-auth.ts:334-347`. The 500 answer: `packages/agent-server/src/serve/front-server.ts:257-264`. Trust and no store policy: `packages/agent-server/src/serve/auth/project-auth.ts:41-45`, `packages/agent-server/src/serve/auth/project-auth.ts:87`.
 
 </details>
 
 ## If something goes wrong
 
 - **`Invalid project auth configuration` at startup.** The interpreter cannot import `omega_client` or your file, the export is not an `Auth` with an `authenticate` handler, or loading took over 10 seconds. The traceback is in the server's stderr.
-- **The wrong Python runs.** Set `OMEGA_AUTH_PYTHON`, or create the `.venv` inside the project folder.
-- **Every request answers 401.** Read header names in lowercase. If the server's stderr shows the worker exited, restart the server.
+- **The wrong Python runs.** Set `OMEGA_AUTH_PYTHON`, or create the `.venv` in the project folder.
+- **Every request answers 401.** Read header names in lowercase. If the server's stderr shows the worker exited, restart it.
 - **500, "Project authorization is unavailable."** An authorization handler raised, ran past 5 seconds, or returned something other than a bool or a decision; a refusal needs status 403 or 404 and a string `reason`.
 
 ## Related
@@ -176,5 +177,5 @@ Deadlines, the single slot and the fixed message: `packages/agent-server/src/ser
 <!-- cards -->
 - [Native project authentication](../../deploy/project-auth.md): the manifest declaration, and the JavaScript policy with `storePolicy`.
 - [Add custom authentication](../../deploy/custom-auth.md): the same hooks, passed to `startAgentServer`.
-- [Deploy from Python](deploy-from-python.md): create and roll back deployments from Python.
+- [Deploy from Python](deploy-from-python.md): create and roll back deployments.
 <!-- /cards -->

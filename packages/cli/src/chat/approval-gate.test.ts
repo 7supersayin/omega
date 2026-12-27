@@ -37,11 +37,11 @@ async function* scriptedLines(lines: readonly string[]): AsyncIterable<string> {
 }
 
 /**
- * The card a surface is asked to show, minus the gate's decline channel (`reportDecline`, a callback
- * the surface uses to say WHY it answered "no") — so assertions compare what the operator SEES.
+ * The card a surface is asked to show, minus the gate's own channels (`reportDecline` and `reportSavedRule`, with
+ * which the surface says WHY it answered "no", or that a saved rule said "yes") — so assertions compare what the operator SEES.
  */
 function promptOf(request: ChatConfirmRequest): ChatConfirmRequest {
-  const { reportDecline: _channel, settledMeanwhile: _again, ...card } = request;
+  const { reportDecline: _channel, settledMeanwhile: _again, reportSavedRule: _saved, ...card } = request;
   return card;
 }
 

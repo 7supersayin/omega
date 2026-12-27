@@ -243,7 +243,7 @@ describe("code-worker provider setup", () => {
   describe("with no model named", () => {
     const NOW = "2026-12-23T12:00:00Z";
     /** One turn on a server that refuses `refused` for the account; gives the requests that it got. */
-    const turn = async (options: { env?: Record<string, string>; refused?: string; now?: string; home?: string } = {}) => {
+    const turn = async (options: { env?: Record<string, string>; alsoRefused?: string; refused?: string; now?: string; home?: string } = {}) => {
       vi.useFakeTimers({ toFake: ["Date"], now: new Date(options.now ?? NOW) });
       const home = options.home ?? await mkdtemp(path.join(tmpdir(), "omega-worker-default-"));
       const log = vi.spyOn(process.stderr, "write").mockReturnValue(true);
@@ -254,7 +254,7 @@ describe("code-worker provider setup", () => {
           fetch: async (url, init) => {
             const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
             sent.push({ url: String(url), body });
-            if (body.model === options.refused)
+            if (body.model === options.refused || (options.alsoRefused !== undefined && body.model === options.alsoRefused))
               return Response.json({ error: { code: "model_not_found", type: "invalid_request_error", param: null, message: "The model does not exist or you do not have access to it." } }, { status: 404 });
             return String(url).endsWith("/responses")
               ? Response.json({ id: "r", status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }] })
@@ -315,6 +315,27 @@ describe("code-worker provider setup", () => {
         setManagedSettingsSystemPathForTests(undefined);
         await rm(home, { recursive: true, force: true });
       }
+    });
+
+    it("an own base URL that refuses the model before it gets the one of now, and only that address keeps it", async () => {
+      const env = { OPENAI_BASE_URL: "http://127.0.0.1:4000/v1" };
+      const first = await turn({ env, refused: "gpt-4o-mini" });
+      expect(first.answer).toBe("ok");
+      expect(first.sent.map(({ body }) => body.model)).toEqual(["gpt-4o-mini", "gpt-6-luna"]);
+      expect(first.log).toEqual(["Your model server has no gpt-4o-mini. Omega uses gpt-6-luna there from now on. To choose another: --model\n"]);
+      const next = await turn({ env, refused: "gpt-4o-mini", home: first.home });
+      expect(next.sent.map(({ body }) => body.model)).toEqual(["gpt-6-luna"]);
+      const other = await turn({ env: { OPENAI_BASE_URL: "http://127.0.0.1:5000/v1" }, home: first.home });
+      expect(other.sent.map(({ body }) => body.model)).toEqual(["gpt-4o-mini"]);
+      await rm(first.home, { recursive: true, force: true });
+    });
+
+    it("an own base URL that has neither is named, with the way to name a model", async () => {
+      const env = { OPENAI_BASE_URL: "http://127.0.0.1:4000/v1" };
+      const { answer, log, home } = await turn({ env, refused: "gpt-4o-mini", alsoRefused: "gpt-6-luna" });
+      expect(answer).toContain("model_not_found");
+      expect(log).toEqual(["Your model server has no gpt-4o-mini. Name a model that it has with --model, or set OMEGA_CODE_WORKER_MODEL.\n"]);
+      await rm(home, { recursive: true, force: true });
     });
 
     it("an own base URL stays on the model before it, also after OpenAI has ended that", async () => {

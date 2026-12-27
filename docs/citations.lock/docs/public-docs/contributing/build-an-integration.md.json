@@ -9,7 +9,7 @@
       "examples/docs/tsconfig.json:1-12": [{ "text": "{", "sha": "c08ded219290" }],
       "packages/cli/src/model-command.ts:627-632": [{ "text": "if (result.status === \"failed\" && !hasFlag(args, \"--allow-failed-receipt\")) {", "sha": "657e5413628c" }],
       "packages/cli/src/model-command.ts:708-713": [{ "text": "if (result.status === \"failed\" && !hasFlag(args, \"--allow-failed-receipt\")) {", "sha": "1dd976296527" }],
-      "packages/cli/src/speech-provider-command.ts:29-83": [{ "text": "const commandArgs = args.slice(1);", "sha": "db6bd72959fe" }],
+      "packages/cli/src/speech-provider-command.ts:29-90": [{ "text": "const commandArgs = args.slice(1);", "sha": "09e0053fee3b" }],
       "packages/core/src/harness-os/agent-browser/conformance.ts:1-12": [{ "text": "/**", "sha": "04241deccdcf" }],
       "packages/core/src/harness-os/realtime/conformance.ts:1-7": [{ "text": "/**", "sha": "f8910f2c51d8" }],
       "packages/core/src/harness-os/realtime/vendor-bridge.ts:290-296": [{ "text": "/**", "sha": "ab9dfd24d4cb" }],

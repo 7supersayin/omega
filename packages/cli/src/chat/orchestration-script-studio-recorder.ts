@@ -17,7 +17,7 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { ToolApprovalDecision } from "@omega/core";
-import { serverUrl } from "../runs-remote.js";
+import { serverUrl } from "../server-url.js";
 import { orchestrationApprovalOwner, type OrchestrationApprovalContext, type OrchestrationApprovalOwner } from "./orchestration-script-approval.js";
 import type { OrchestrationInterpreterHost } from "./orchestration-script-host.js";
 import { newOrchestrationRunId, type OrchestrationSandboxReceipt } from "./orchestration-script-journal.js";

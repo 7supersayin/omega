@@ -318,9 +318,9 @@ function checkpointReads(checkpoint: AgentWorkflowCheckpoint, modes: ReadonlySet
   return { ...(isJsonObject(shared) ? { shared: structuredClone(shared) } : {}), ...(writes !== undefined ? { writes } : {}), ...(detail !== undefined ? { detail } : {}) };
 }
 
-/** The saved checkpoint as the deployed server's `checkpoints` frame reports it; the scheduling input of a goto is not state. */
+/** The saved checkpoint as the deployed server's `checkpoints` frame reports it; the runner's own notes (a goto's scheduling input, the earlier ids of an approval) are not state. */
 function checkpointDetail(checkpoint: AgentWorkflowCheckpoint): CheckpointDetail {
-  const { gotoRuns: _list, gotoRun: _marker, ...values } = structuredClone(checkpoint.state);
+  const { gotoRuns: _list, gotoRun: _marker, approvalEarlierIds: _ids, ...values } = structuredClone(checkpoint.state);
   return { checkpointId: checkpoint.id, phase: checkpoint.phase, next: [...checkpoint.nextNodeIds], completed: [...checkpoint.completedNodeIds], values };
 }
 

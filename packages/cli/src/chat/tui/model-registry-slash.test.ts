@@ -38,6 +38,10 @@ describe("routing: /model add, /models import, /provider …", () => {
       kind: "modelRegistry",
       argv: ["providers", "discover", "my-vllm"],
     });
+    expect(resolveTuiSlash("/provider default")).toEqual({ kind: "modelRegistry", argv: ["providers", "default"] });
+    expect(resolveTuiSlash("/provider default openai acct_1")).toEqual({ kind: "modelRegistry", argv: ["providers", "default", "openai", "acct_1"] });
+    expect(resolveTuiSlash("/provider defualt openai acct_1")).toMatchObject({ kind: "usage", text: expect.stringMatching(/^did you mean \/provider default\? \/provider add .*\/provider default <provider> <accountId>/u) });
+    expect(resolveTuiSlash("/provider frobnicate")).toMatchObject({ text: expect.not.stringContaining("did you mean") });
     expect(resolveTuiSlash("/provider frobnicate")).toMatchObject({
       kind: "usage",
       command: "/provider",
@@ -130,6 +134,7 @@ describe("inline prompts", () => {
     expect(runs).toEqual([["models", "add", "my-model", "--provider", "openai"]]);
   });
 
+
   it("/provider add offers a masked key for a custom provider and never echoes it", async () => {
     const { slash, lines, runs, secretPrompts } = harness();
     slash.start(["providers", "add"], "/provider add");
@@ -202,6 +207,38 @@ describe("inline prompts", () => {
     slash.submitSecret("sk-ant-test");
     await flush();
     expect(runs).toEqual([["providers", "add", "anthropic", "--key-stdin", "<stdin:sk-ant-test>"]]);
+  });
+
+  it.each([
+    [["--auth-env", "MODEL_KEY"]],
+    [["--auth-env=MODEL_KEY"]],
+    [["--keyless"]],
+  ])("/provider add %j asks nothing about the key and adds no second flag", async (given) => {
+    const { slash, lines, runs, secretPrompts } = harness();
+    slash.start(["providers", "add", ...given]);
+    slash.answer("https://vllm.example.com/v1");
+    slash.answer("local-vllm");
+    expect(lines.at(-1)).toContain("List its models now");
+    slash.answer("n");
+    await flush();
+    expect(secretPrompts).toEqual([]);
+    expect(runs).toEqual([
+      ["providers", "add", "--openai-compatible", "https://vllm.example.com/v1", ...given, "--id", "local-vllm"],
+    ]);
+  });
+
+  it("/provider add --key-stdin asks for the key in the masked field, once", async () => {
+    const { slash, runs, secretPrompts } = harness();
+    slash.start(["providers", "add", "--key-stdin"]);
+    slash.answer("https://vllm.example.com/v1");
+    slash.answer("local-vllm");
+    expect(secretPrompts).toEqual([expect.stringContaining("Its key.")]);
+    slash.submitSecret("test-key");
+    slash.answer("n");
+    await flush();
+    expect(runs).toEqual([
+      ["providers", "add", "--openai-compatible", "https://vllm.example.com/v1", "--key-stdin", "--id", "local-vllm", "<stdin:test-key>"],
+    ]);
   });
 
   it("a keyless local server with no discovery", async () => {

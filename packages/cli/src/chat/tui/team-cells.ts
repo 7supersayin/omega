@@ -9,6 +9,8 @@ export interface Piece {
   readonly text: string;
   readonly tone?: Tone;
   readonly bold?: boolean;
+  /** On the first piece: the row is the marked one, and is filled over its whole width. */
+  readonly band?: true;
 }
 export type Row = readonly Piece[];
 

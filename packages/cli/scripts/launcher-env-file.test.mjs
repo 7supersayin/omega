@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -15,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { nodeSupportsEnvProxy } from "../bin/launcher-proxy.mjs";
-import { renderOmegaLauncher } from "./launcher-env-file.mjs";
+import { nodeTooOld, renderOmegaLauncher } from "./launcher-env-file.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cliDir = path.resolve(here, "..");
@@ -617,6 +618,34 @@ describe("omega-launch.cjs session markers behind a proxy", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+  it("in a copy an update made ready, marks npm's own copy too, where an older updater looks", () => {
+    const live = mkdtempSync(path.join(tmpdir(), "omega-launcher-marker-"));
+    const dir = path.join(live, ".omega-ready", "1.1.0-abcdef", "lib", "node_modules", "@future-agi", "omega");
+    try {
+      mkdirSync(dir, { recursive: true });
+      const launcher = path.join(dir, "omega-launch.cjs");
+      writeFileSync(
+        launcher,
+        renderOmegaLauncher({ minNodeMajor: 22, minNodeMinor: 18, minNodeVersion: "22.18" }),
+      );
+      writeFileSync(
+        path.join(dir, "omega.mjs"),
+        [
+          'import { readdirSync } from "node:fs";',
+          `process.stdout.write(JSON.stringify({ pid: process.pid, own: readdirSync(${JSON.stringify(path.join(dir, ".omega-sessions"))}), npm: readdirSync(${JSON.stringify(path.join(live, ".omega-sessions"))}) }));`,
+        ].join("\n"),
+      );
+      const { HTTP_PROXY: _a, http_proxy: _b, https_proxy: _c, HTTPS_PROXY: _d, ...env } =
+        process.env;
+      const result = runCmd(process.execPath, [launcher], { cwd: dir, env });
+      expect(result.status, result.stderr).toBe(0);
+      const { pid, own, npm } = JSON.parse(result.stdout);
+      expect({ own, npm }).toEqual({ own: [String(pid)], npm: [String(pid)] });
+      for (const at of [dir, live]) expect(readdirSync(path.join(at, ".omega-sessions"))).toEqual([]);
+    } finally {
+      rmSync(live, { recursive: true, force: true });
+    }
+  });
   it("the launcher that only waits names the process that started it; the Omega below it has an empty marker", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "omega-launcher-marker-"));
     try {
@@ -679,3 +708,14 @@ describe.skipIf(process.platform === "win32" || !nodeSupportsEnvProxy())(
     });
   },
 );
+
+it("a Node that is too old hears which one Omega needs, with the version that runs", () => {
+  const launcher = renderOmegaLauncher({ minNodeMajor: 22, minNodeMinor: 18, minNodeVersion: "22.18" });
+  const old =
+    "Object.defineProperty(process.versions, 'node', { value: '20.19.0' });" +
+    "Object.defineProperty(process, 'version', { value: 'v20.19.0' });";
+  const code = launcher.slice(launcher.indexOf("'use strict'"));
+  const { status, stdout, stderr } = spawnSync(process.execPath, ["-e", `${old}${code}`], { encoding: "utf8" });
+  expect([status, stdout, stderr]).toEqual([1, "", nodeTooOld("22.18").replace("{version}", "v20.19.0")]);
+  expect(stderr).toMatch(/^omega requires Node\.js 22\.18 or later \(this is v20\.19\.0\)\.\n/u);
+});

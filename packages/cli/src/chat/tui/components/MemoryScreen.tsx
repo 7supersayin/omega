@@ -4,6 +4,13 @@ import type { WithTheme } from "../types.js";
 import { asksBeforeChanges } from "../../rule-places.js";
 import { type ChoiceLine, ChoiceScreen } from "./ChoiceScreen.js";
 
+/** A file with instructions, such as AGENTS.md. */
+export interface InstructionFile {
+  readonly path: string;
+  /** Read with every message; else it waits until the folder is trusted, or is too long. */
+  readonly isRead: boolean;
+}
+
 /** What can be done with a fact. */
 type FactAnswer = "keep" | "every-chat" | "this-project" | "forget";
 
@@ -14,12 +21,15 @@ type FactAnswer = "keep" | "every-chat" | "this-project" | "forget";
 export interface MemoryScreenProps extends WithTheme {
   readonly rules: readonly Rule[];
   readonly facts: readonly string[];
+  readonly files?: readonly InstructionFile[];
   readonly columns: number;
   readonly rows: number;
   readonly onTakeAway: (rule: Rule) => void;
   readonly onForget: (fact: string) => void;
   /** Follow this fact as a rule from now on. */
   readonly onFollow: (fact: string, everyChat: boolean) => void;
+  /** All about the files with instructions, as text in the chat. */
+  readonly onFile?: () => void;
   /** Everything as text in the chat, with what Omega learned and noted by itself. */
   readonly onAll: () => void;
   readonly onClose: () => void;
@@ -30,6 +40,7 @@ export interface MemoryScreenProps extends WithTheme {
 type Line =
   | { readonly kind: "rule"; readonly rule: Rule }
   | { readonly kind: "fact"; readonly fact: string }
+  | { readonly kind: "file" }
   | { readonly kind: "all" };
 
 const holds = (rule: Rule): string =>
@@ -39,16 +50,18 @@ export function MemoryScreen({
   theme,
   rules,
   facts,
+  files = [],
   columns,
   rows,
   onTakeAway,
   onForget,
   onFollow,
+  onFile,
   onAll,
   onClose,
   onText,
 }: MemoryScreenProps) {
-  const [open, setOpen] = useState<Exclude<Line, { kind: "all" }> | undefined>(undefined);
+  const [open, setOpen] = useState<Extract<Line, { kind: "rule" | "fact" }> | undefined>(undefined);
   const [last, setLast] = useState<Line | undefined>(undefined);
   if (open?.kind === "fact") {
     const { fact } = open;
@@ -115,6 +128,12 @@ export function MemoryScreen({
       words: rule.words,
       more: holds(rule),
     })),
+    ...files.map(({ path, isRead }) => ({
+      value: { kind: "file" } as const,
+      words: path,
+      more: isRead ? "file with rules, read with every message" : "file with rules, not read now",
+      warns: !isRead,
+    })),
     ...facts.map((fact) => ({
       value: { kind: "fact", fact } as const,
       words: fact,
@@ -129,7 +148,7 @@ export function MemoryScreen({
       room={Math.max(3, rows - 12)}
       title="What Omega remembers"
       notes={
-        rules.length + facts.length === 0
+        rules.length + facts.length + files.length === 0
           ? ["Nothing yet. Write “remember that …”, or “from now on always …”, and it stands here."]
           : []
       }
@@ -137,8 +156,9 @@ export function MemoryScreen({
       marked={lines.find(({ value }) => sameLine(value, last))?.value}
       onChoose={(line) => {
         setLast(line);
-        if (line.kind === "all") {
-          onAll();
+        if (line.kind === "all" || line.kind === "file") {
+          if (line.kind === "all") onAll();
+          else onFile?.();
           return undefined;
         }
         setOpen(line);

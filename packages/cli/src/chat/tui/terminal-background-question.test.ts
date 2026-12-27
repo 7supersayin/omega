@@ -11,6 +11,14 @@ import {
   OSC11_QUERY,
   writeToTerminal,
 } from "./terminal-background.js";
+import {
+  consumeKeyboardEnhanceRestore,
+  disableKeyboardEnhance,
+  enableKeyboardEnhance,
+  KEYBOARD_ENHANCE_DISABLE,
+  KEYBOARD_ENHANCE_ENABLE,
+  writeTtyControlSequence,
+} from "./terminal-input.js";
 
 // A file stands for the terminal, so what reached it can be read.
 vi.mock("node:tty", async (original) => ({
@@ -71,6 +79,34 @@ describe("the question for the terminal's background", () => {
     } finally {
       written.mockRestore();
     }
+  });
+
+  it("a mode waits behind a picture on its way, but not once the shell or an editor gets the terminal", () => {
+    const queue: string[] = [];
+    const taken: (() => void)[] = [];
+    const busy = Object.assign(
+      Object.create({
+        write: (text: string, done: () => void) => {
+          queue.push(text);
+          taken.push(done);
+        },
+      }) as NodeJS.WriteStream,
+      { isTTY: true, fd, writableLength: 9_000 },
+    );
+    const exits = process.listenerCount("exit");
+    writeTtyControlSequence(busy, "[paste on]"); // the first ones come before the keys are asked for
+    enableKeyboardEnhance(busy);
+    writeTtyControlSequence(busy, "[mouse off]");
+    expect(queue).toEqual(["[paste on]", KEYBOARD_ENHANCE_ENABLE, "[mouse off]"]);
+    expect(readFileSync(file, "utf8")).toBe("");
+    for (const done of taken.splice(0)) done(); // the terminal has them; another part of the picture is still on its way
+    disableKeyboardEnhance(busy, true);
+    writeTtyControlSequence(busy, "[own screen off]");
+    expect(readFileSync(file, "utf8")).toBe(`${KEYBOARD_ENHANCE_DISABLE}[own screen off]`);
+    enableKeyboardEnhance(busy);
+    expect(queue).toHaveLength(4);
+    consumeKeyboardEnhanceRestore();
+    for (const listener of process.listeners("exit").slice(exits)) process.off("exit", listener);
   });
 
   it("control: the masked stream alone holds the last letter back", () => {

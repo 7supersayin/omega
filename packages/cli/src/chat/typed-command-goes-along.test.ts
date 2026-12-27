@@ -78,10 +78,14 @@ describe("what a typed line printed", () => {
 it("of a file with keys or passwords nothing goes along, and the chat says so", () => {
   const results = new SettledLaneResults();
   const line = "cat .env";
-  expect(results.typed(line, "PASS=plum", "s", "a provider", namesPrivateFile(line))).toBe(
-    TYPED_STAYS_HERE,
-  );
-  expect(results.forModel("s")).toBeUndefined();
+  expect(results.typed(line, "PASS=plum", "s", "a provider", "output")).toBe(TYPED_STAYS_HERE);
+  const told = results.forModel("s");
+  expect(told).toContain("$ cat .env\n(What it printed was not passed on");
+  expect(told).not.toContain("plum");
+  const secret = "echo Sommer-Regen-77 >> .env";
+  expect(results.typed(secret, "", "s", "a provider", "line")).toBe(TYPED_STAYS_HERE);
+  expect(results.forModel("s")).toContain("Neither the line nor what it printed was passed on");
+  expect(results.forModel("s")).not.toContain("Regen");
   for (const other of [
     "cat ~/.ssh/id_ed25519",
     "grep PASS <.env.local",

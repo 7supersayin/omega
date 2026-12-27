@@ -75,7 +75,7 @@ The last column says how each integration was tested beyond CI. **Live** means a
 | Google | [Vertex AI](models/vertex-ai.md) | Models | `examples/docs/integrations/models/im1/vertex-ai.ts` | Live, key (Gemini 3.5 Flash) |
 | Google | [Claude on Vertex AI](models/claude-on-vertex.md): `vertex-anthropic:` models | Models | `examples/docs/integrations/models/im3/claude-on-vertex.ts` | Experimental: unverified (key pending) |
 | Google | [Open models on Vertex AI (MaaS)](models/vertex-maas.md): `vertex-maas:` models, such as GLM 5 | Models | `examples/docs/integrations/models/im3/vertex-maas.ts` | Experimental: unverified (key pending) |
-| Google | [Media generation](models/media-generation.md): Imagen, Veo and Cloud Text-to-Speech on Vertex AI | Models | `examples/docs/gaps/gap-work/media/vertex.ts` | Experimental: unverified (key pending) |
+| Google | [Media generation](models/media-generation.md): Gemini image models, Veo and Cloud Text-to-Speech on Vertex AI | Models | `examples/docs/gaps/gap-work/media/vertex.ts` | Experimental: unverified (key pending) |
 | Google | [Vertex AI Vector Search](memory/vertex-vector-search.md) | Memory | `examples/docs/integrations/memory/m08/vertex-vector-search.ts` | Experimental: unverified (key pending) |
 | Google | [Firestore](memory/firestore.md) | Memory | `examples/docs/integrations/memory/firestore-stores.ts` | Experimental: unverified (CI stand-in only; no Google Cloud project) |
 | Google | [Google Workspace](tools/google-workspace.md): `createGoogleWorkspaceTools` for Gmail, Drive and Sheets | Tools | `examples/docs/integrations/tools/google-workspace.ts` | Not run live; in CI (replayed model turns, recorded stand-in for the Google APIs) |

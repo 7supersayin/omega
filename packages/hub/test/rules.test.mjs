@@ -25,9 +25,10 @@ test("R3 takes nothing in package.json but Omega's packages, by their published 
   const repo = tempRepo();
   try {
     const dir = addEntry(repo.root);
+    let published = false;
     const said = (more) => {
       writeFileSync(path.join(dir, "package.json"), JSON.stringify({ private: true, type: "module", ...more }));
-      return validateEntry(repo.root, dir, { today: TODAY, ids: new Set(["good"]) }).findings.map((item) => `${item.rule} ${item.fix}`);
+      return validateEntry(repo.root, dir, { today: TODAY, ids: new Set(["good"]), published }).findings.map((item) => `${item.rule} ${item.fix}`);
     };
     for (const field of ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"]) {
       assert.deepEqual(said({ [field]: { "@omega/core": "npm:@future-agi/omega-core@^1" } }), [], field);
@@ -55,7 +56,8 @@ test("R3 takes nothing in package.json but Omega's packages, by their published 
     assert.deepEqual(said({ scripts: Object.fromEntries(["build", "dev", "format", "lint", "start", "test", "typecheck"].map((name) => [name, "node x.mjs"])) }), []);
     for (const value of [["node x.mjs"], "node x.mjs", null]) assert.deepEqual(said({ scripts: value }), ['R3 write { "test": "node --test" }, or remove scripts'], JSON.stringify(value));
     for (const value of [{ bin: "x.mjs" }, { bin: { playwright: "x.mjs" } }, { directories: { bin: "bin" } }]) assert.deepEqual(said(value), ["R3 remove bin"], JSON.stringify(value));
-    // A second package.json in a folder below says it to whoever installs there.
+    // A second package.json in the folder of a published entry says it to whoever installs there.
+    published = true;
     mkdirSync(path.join(dir, "more"));
     for (const [name, text, fix] of [
       ["package.json", '{ "dependencies": { "left-pad": "1" } }', 'remove "left-pad"'],
@@ -74,6 +76,7 @@ test("R3 takes nothing in package.json but Omega's packages, by their published 
       assert.deepEqual(said({}), fix === null ? [] : [`R3 ${fix}`], text);
       rmSync(path.join(dir, "more", name));
     }
+    published = false;
     // The entries of older command lines name no dependency at all.
     assert.deepEqual(said({}), []);
     for (const lock of ["package-lock.json", "Package-Lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", ".yarnrc.yml", ".npmrc", ".pnpmfile.mjs", "pnpmfile.js", "package.yaml", "Package.YAML", "package.json5", "pnpm-workspace.yaml"]) {
@@ -81,6 +84,50 @@ test("R3 takes nothing in package.json but Omega's packages, by their published 
       assert.deepEqual(said({}), ["R3 delete it"], lock);
       rmSync(path.join(dir, lock));
     }
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test("R3 looks at the kind of each file in a new version, and at names with a dot in a published entry too", () => {
+  const repo = tempRepo();
+  try {
+    const dir = addEntry(repo.root);
+    const look = (published) => validateEntry(repo.root, dir, { today: TODAY, ids: new Set(["good"]), published });
+    const [dot, one] = ["give it a name without the dot, or delete it", "give it another name, or delete it"];
+    for (const [rel, fix] of [
+      [".prettierrc", dot], [".hidden/notes.md", dot], ["docs/.draft.md", dot], [".gitignore/x.md", dot],
+      ["more/package.json", one], ["more/Package.JSON", one], ["more/package.md", one],
+      ["tsconfig.json", "put it into a folder, such as data/tsconfig.json"], ["prices.yaml", "put it into a folder, such as data/prices.yaml"],
+      ["data/prices.yaml", null], ["data/tsconfig.json", null], [".gitignore", null], ["docs/.gitignore", null], ["package.md", null], ["packages.json.md", null]
+    ]) {
+      const file = path.join(dir, rel);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, "{}\n");
+      assert.deepEqual(look(false).findings.map((item) => item.fix), fix === null ? [] : [fix], rel);
+      assert.deepEqual(look(true).findings.map((item) => item.fix), fix === dot ? [dot] : [], rel);
+      rmSync(rel.includes("/") ? path.join(dir, rel.split("/")[0]) : file, { recursive: true });
+    }
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test("code that no other file of an entry names gets a warning and refuses nothing", () => {
+  const repo = tempRepo();
+  try {
+    const dir = addEntry(repo.root);
+    const look = () => validateEntry(repo.root, dir, { today: TODAY, ids: new Set(["good"]) });
+    const warned = () => look().warnings.map((item) => item.file.split("/").at(-1));
+    assert.deepEqual([warned(), look().findings], [[], []]);
+    writeFileSync(path.join(dir, "helper.ts"), "export const helper = 1;\n");
+    assert.deepEqual([warned(), look().findings], [["helper.ts"], []]);
+    writeFileSync(path.join(dir, "notes.md"), "`my-helper.ts` and `helper.tsx` are other files.\n");
+    assert.deepEqual(warned(), ["helper.ts"]);
+    writeFileSync(path.join(dir, "uses.mjs"), 'import "./helper.js";\n');
+    assert.deepEqual(warned(), ["uses.mjs"]);
+    writeFileSync(path.join(dir, "notes.md"), "`uses.mjs` starts the helper.\n");
+    assert.deepEqual(warned(), []);
   } finally {
     repo.cleanup();
   }

@@ -1,6 +1,6 @@
 import { setPresetDecision } from "../preset-decision.js";
 import { registerKnownSecretValuesSource } from "@omega/core";
-import { channelRunFailure } from "./channel-send.js";
+import { channelRunFailure, runReply } from "./channel-send.js";
 import { findOperation } from "@omega/studio-protocol";
 import { getInterrupt, listInterrupts, resolveInterrupt, StudioClient, StudioClientError } from "@omega/studio-protocol/client";
 import { decideServeRequest, serveActionOf, serveThreadScopeOf, serveThreadStampOf, type ServeAuthHandlers } from "../auth/actions.js";
@@ -139,7 +139,7 @@ function studioSlackUpstream(config: SlackChannelConfig, options: SlackChannelOp
       if (joined.id !== runId || joined.entryId !== entryId || !joined.threadId) throw fault();
       // A cancelled run's view names who stopped it (control); the handler then says so in place of the standard cancelled reply.
       const control = channelRunControl(joined);
-      return { runId: joined.id, threadId: joined.threadId, entryId: joined.entryId, status: joined.status as SlackChannelRunResult["status"], output: joined.output, failure: channelRunFailure(joined),
+      return { runId: joined.id, threadId: joined.threadId, entryId: joined.entryId, status: joined.status as SlackChannelRunResult["status"], output: runReply(joined), failure: channelRunFailure(joined),
         ...(control === undefined ? {} : { control }) };
     },
     async listApprovals({ runId, threadId, status, actor, signal }) {

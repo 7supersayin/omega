@@ -18,7 +18,7 @@ import type { MemoryMutation, MemoryMutationResult } from "../runs/memory-write.
 import type { StudioWorkerChildStoreCall } from "./child-store-channel.js";
 import type { ServeAuthUser } from "../receipts/auth-user.js";
 import type { StudioAskHandleBinding } from "../runs/ask-handle-scope.js";
-import type { StudioCarriedAgent } from "../team/carried.js";
+import type { StudioCarriedAgent } from "../team/carried.js"; import type { StudioHostRuleQuestion } from "./host-rules.js";
 
 /** What the worker loads: a project (a directory or omega.studio.json), or one `--workflow` module. */
 export type StudioWorkerTarget =
@@ -163,6 +163,7 @@ export interface StudioWorkerStoreCall {
   readonly expected?: string | null;
 }
 
+type MemoryNames = import("../names/evidence.js").MemoryNames;
 export type StudioWorkerStoreResult = WorkflowRunRecord | WorkflowRunRecord[] | null;
 
 /** Calls the parent makes to the worker: [request, reply]. */
@@ -170,7 +171,8 @@ export interface StudioParentCalls {
   load: [{ readonly target: StudioWorkerTarget; readonly typescript: StudioTypeScriptLoader }, StudioWorkerProject];
   run: [StudioWorkerRunRequest, AgentWorkflowRunOutput];
   /** Mutations share the memory RPC's actual-send serving gate and bound-generation deadline. */
-  listMemory: [{ readonly entryId: string; readonly identity: MemoryScopeIdentity; readonly mutation?: MemoryMutation; readonly search?: { readonly q?: string; readonly mode?: "semantic" | "lexical"; readonly scope?: StudioRunMemory extends { readonly available: true; readonly records: readonly (infer R)[] } ? R extends { readonly scope: infer S } ? S : never : never } }, StudioRunMemory | MemoryMutationResult];
+  /** `namesBefore`: only whom its records before that time name (names/memory-names.ts). */
+  listMemory: [{ readonly entryId: string; readonly identity: MemoryScopeIdentity; readonly namesBefore?: string; readonly mutation?: MemoryMutation; readonly search?: { readonly q?: string; readonly mode?: "semantic" | "lexical"; readonly scope?: StudioRunMemory extends { readonly available: true; readonly records: readonly (infer R)[] } ? R extends { readonly scope: infer S } ? S : never : never } }, StudioRunMemory | MemoryMutationResult | { readonly names: readonly MemoryNames[] }];
   store: [StudioWorkerStoreCall, StudioWorkerStoreResult];
   shutdown: [Record<string, never>, { readonly errors: readonly string[] }];
   /** Model keys given this session: variables to set (a string) or remove (null) in the worker's environment. `forgotten`: those that are back as they were before. */
@@ -230,6 +232,8 @@ export interface StudioWorkerCalls {
   toolApproval: [StudioWorkerToolAsk, StudioToolAnswer];
   /** The attempt's ownership check before a tool call is dispatched in the worker; an error means the attempt no longer owns its run. */
   attemptFence: [{ readonly attempt: string }, null];
+  /** Before a tool runs, and before a page leads elsewhere, when the load said `hostRules`: why it may not, or null. */
+  hostRule: [StudioHostRuleQuestion, string | null];
 }
 
 /** One-way notices the parent sends. */

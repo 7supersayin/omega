@@ -1,3 +1,4 @@
+import { messageBoxText } from "./message-box.test-helper.js";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -135,7 +136,7 @@ async function submitSlashLine(stdin: { write: (s: string) => void }, lastFrame:
   await vi.waitFor(() => expect(lastFrame() ?? "").toContain(line));
   await settle();
   await pause();
-  if (/(?:· esc(?: dismiss)?|Esc back)\s*$/mu.test(lastFrame() ?? "")) stdin.write(String.fromCharCode(27));
+  if (/(?:· esc(?: dismiss)?|Esc back)[\s│─╯…]*$/mu.test(lastFrame() ?? "")) stdin.write(String.fromCharCode(27));
   await vi.waitFor(() => expect(lastFrame() ?? "").not.toMatch(/esc dismiss|Enter (?:chooses|sends)/iu));
   await settle();
   await pause(COMPOSER_ALT_ENTER_MS + 10);
@@ -263,9 +264,9 @@ describe("a /model pick of a provider with no key opens that provider's key fiel
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("First connect a model"));
     await submitSlashLine(stdin, lastFrame, `/model together ${TOGETHER_MODEL}`);
 
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Paste your Together AI key"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("A key of Together AI"));
     const asked = lastFrame() ?? "";
-    expect(asked).toContain(`Paste your Together AI key to use ${TOGETHER_MODEL}`);
+    expect(asked).toContain(`A key of Together AI, for ${TOGETHER_MODEL}`);
     expect(asked).not.toContain("couldn't complete");
     expect(asked).not.toContain("TUI-PROVIDER-001");
     expect(controller.switchModel).not.toHaveBeenCalled();
@@ -278,8 +279,8 @@ describe("a /model pick of a provider with no key opens that provider's key fiel
 
     await vi.waitFor(() => expect(controller.loginApiKey).toHaveBeenCalledWith("together", TEST_KEY, expect.anything()));
     await vi.waitFor(() => expect(controller.switchModel).toHaveBeenCalledWith("together", TOGETHER_MODEL));
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`✓ model → ${TOGETHER_MODEL}`));
-    expect(lastFrame() ?? "").toContain(`✓ together API key saved. Switching to ${TOGETHER_MODEL}…`);
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`✓ ${TOGETHER_MODEL} answers`));
+    expect(lastFrame() ?? "").toContain(`✓ Together AI API key saved. Switching to ${TOGETHER_MODEL}…`);
     expect(lastFrame() ?? "").not.toContain(TEST_KEY);
   });
 
@@ -295,7 +296,7 @@ describe("a /model pick of a provider with no key opens that provider's key fiel
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Together AI, needs a key"));
     await settle();
     stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`Paste your Together AI key to use ${TOGETHER_MODEL}`));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`A key of Together AI, for ${TOGETHER_MODEL}`));
     await settle();
     stdin.write(String.fromCharCode(27));
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Choose a model"));
@@ -308,7 +309,7 @@ describe("a /model pick of a provider with no key opens that provider's key fiel
     const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={80} detectReusableLogins={NO_SAVED_LOGIN} />);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("First connect a model"));
     await submitSlashLine(stdin, lastFrame, "/model openai gpt-4o");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Paste your OpenAI key to use gpt-4o"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("A key of OpenAI, for gpt-4o"));
     expect(lastFrame() ?? "").not.toContain("not configured");
   });
 
@@ -349,10 +350,10 @@ describe("a /model pick of a provider with no key opens that provider's key fiel
     stdin.write("\u001b[B");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ Connect another account or service"));
     stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Paste an API key"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("more accounts, your own server"));
     await settle();
-    stdin.write("2");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("it stays hidden"));
+    stdin.write("4"); // API key
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("It stays hidden"));
     await settle();
     stdin.write(TEST_KEY);
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("•"));
@@ -362,18 +363,18 @@ describe("a /model pick of a provider with no key opens that provider's key fiel
     stdin.write("together");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ Together AI"));
     stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Together AI is connected. Choose a model:"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Together AI is connected."));
     await pause(900);
     expect(controller.completeOnboarding).not.toHaveBeenCalled();
     stdin.write("\r");
     await vi.waitFor(() => expect(controller.completeOnboarding).toHaveBeenCalledWith("together", TOGETHER_MODEL));
-    await vi.waitFor(() => expect(flat(lastFrame())).toContain("✓ together API key saved."));
-    await vi.waitFor(() => expect(flat(lastFrame())).toContain(`✓ model → ${TOGETHER_MODEL}`));
+    await vi.waitFor(() => expect(flat(lastFrame())).toContain("✓ Together AI API key saved."));
+    await vi.waitFor(() => expect(flat(lastFrame())).toContain(`✓ ${TOGETHER_MODEL} answers`));
     expect(lastFrame() ?? "").not.toMatch(/step \d\/6/u);
   });
 });
 
-describe("/auth provider changes rebind the current TUI session", () => {
+describe("an account that is taken in the list of accounts is used in the chat that is open", () => {
   it("calls the live controller and reports a session switch only after it succeeds", async () => {
     const { env, root } = authTestEnv();
     try {
@@ -385,13 +386,14 @@ describe("/auth provider changes rebind the current TUI session", () => {
       );
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain("First connect a model"));
       await submitSlashLine(stdin, lastFrame, "/auth");
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Multi-Provider Auth & Subscription Keyring"));
-      stdin.write("j");
+      await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Accounts[^]*OpenAI/u));
+      stdin.write("\u001b[B");
       stdin.write("\r"); // what can be done with this login
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ Use this one"));
+      await new Promise((resolve) => setTimeout(resolve, 650)); // right behind the Enter that opened it, the next one takes nothing
       stdin.write("\r");
-      await vi.waitFor(() => expect(controller.switchModel).toHaveBeenCalledWith("openai"));
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("✓ Active provider switched to openai for this session"));
+      await vi.waitFor(() => expect(controller.switchModel).toHaveBeenCalledWith("openai", undefined));
+      await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/ answers (?:now|from now on)/u));
       expect(lastFrame() ?? "").not.toContain("new sessions");
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -410,21 +412,21 @@ describe("/auth provider changes rebind the current TUI session", () => {
       );
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain("First connect a model"));
       await submitSlashLine(stdin, lastFrame, "/auth");
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Multi-Provider Auth & Subscription Keyring"));
-      stdin.write("j");
+      await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Accounts[^]*OpenAI/u));
+      stdin.write("\u001b[B");
       stdin.write("\r"); // what can be done with this login
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ Use this one"));
+      await new Promise((resolve) => setTimeout(resolve, 650)); // right behind the Enter that opened it, the next one takes nothing
       stdin.write("\r");
-      await vi.waitFor(() => expect(controller.switchModel).toHaveBeenCalledWith("openai"));
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("current session unchanged"));
-      expect(lastFrame() ?? "").toContain("OpenAI is unavailable in this session.");
-      expect(lastFrame() ?? "").not.toContain("✓ Active provider switched to openai for this session");
+      await vi.waitFor(() => expect(controller.switchModel).toHaveBeenCalledWith("openai", undefined));
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("OpenAI is unavailable in this session."));
+      expect(lastFrame() ?? "").not.toMatch(/ answers (?:now|from now on)/u);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  it("states that the keyring choice is for new sessions when no live switch exists", async () => {
+  it("claims nothing while the chat is still starting", async () => {
     const { env, root } = authTestEnv();
     try {
       const controller = scriptedController([
@@ -436,13 +438,14 @@ describe("/auth provider changes rebind the current TUI session", () => {
       );
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain("First connect a model"));
       await submitSlashLine(stdin, lastFrame, "/auth");
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Multi-Provider Auth & Subscription Keyring"));
-      stdin.write("j");
+      await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/Accounts[^]*OpenAI/u));
+      stdin.write("\u001b[B");
       stdin.write("\r"); // what can be done with this login
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ Use this one"));
+      await new Promise((resolve) => setTimeout(resolve, 650)); // right behind the Enter that opened it, the next one takes nothing
       stdin.write("\r");
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("applies to new sessions"));
-      expect(lastFrame() ?? "").toContain("current session unchanged");
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("model switching is not available yet (still starting up)."));
+      expect(lastFrame() ?? "").not.toMatch(/ answers (?:now|from now on)/u);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -494,11 +497,11 @@ describe("a typed model name that no connected account is known to have", () => 
       await submitSlashLine(stdin, lastFrame, "/model gpt-6.3-astra");
       await vi.waitFor(() => expect(controller.switchModel).toHaveBeenCalledWith("shop", "gpt-6.3-astra"));
       expect(asked).toEqual(["GET /v1/models"]);
-      expect(lastFrame() ?? "").not.toContain("Paste your OpenAI key");
+      expect(lastFrame() ?? "").not.toContain("A key of OpenAI");
 
       await submitSlashLine(stdin, lastFrame, `/model ${TOGETHER_MODEL}`);
       await vi.waitFor(() => expect(flat(lastFrame())).toContain(`None of your accounts has ${TOGETHER_MODEL}. Together AI has it, with a key of its own.`));
-      await vi.waitFor(() => expect(flat(lastFrame())).toContain(`Paste your Together AI key to use ${TOGETHER_MODEL} (it is sent to api.together.xyz)`));
+      await vi.waitFor(() => expect(flat(lastFrame())).toContain(`A key of Together AI, for ${TOGETHER_MODEL}. It is sent to api.together.xyz.`));
       await pause(200);
       stdin.write("\u001b");
       await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Choose a model"));
@@ -509,7 +512,7 @@ describe("a typed model name that no connected account is known to have", () => 
       // A company's name alone is no model: its key is asked for at once, and Esc changes nothing.
       const before = asked.length;
       await submitSlashLine(stdin, lastFrame, "/model together");
-      await vi.waitFor(() => expect(flat(lastFrame())).toContain("Paste your Together AI key (it is sent to api.together.xyz)"));
+      await vi.waitFor(() => expect(flat(lastFrame())).toContain("A key of Together AI. It is sent to api.together.xyz."));
       expect(flat(lastFrame())).not.toContain("None of your accounts has together");
       expect(asked).toHaveLength(before);
       await pause(200);
@@ -522,7 +525,7 @@ describe("a typed model name that no connected account is known to have", () => 
       await vi.waitFor(() => expect(flat(lastFrame())).toContain(`Asking your services for ${TOGETHER_MODEL}…`));
       for (const letter of "please count the beds in the house") { stdin.write(letter); await pause(25); }
       await vi.waitFor(() => expect(flat(lastFrame())).toContain(`with a key of its own: /model together ${TOGETHER_MODEL}`));
-      expect(lastFrame() ?? "").not.toContain("Paste your Together AI key");
+      expect(lastFrame() ?? "").not.toContain("A key of Together AI");
       expect(flat(lastFrame())).toContain("please count the beds in the house");
     } finally {
       vi.unstubAllEnvs();
@@ -547,7 +550,7 @@ describe("a saved model that its service does not have any more", () => {
       await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/What should we do\?|connect a model/iu));
       handlers!.onTextReturned?.("hello again");
       handlers!.onModelRefused?.({ vendor: "groq", model: "gone-1" });
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Groq does not have gone-1 for you. Choose another model:"));
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Groq does not have gone-1 for you."));
       expect(lastFrame() ?? "").not.toContain("❯ gone-1");
       await pause(900);
       stdin.write("compound");
@@ -557,7 +560,7 @@ describe("a saved model that its service does not have any more", () => {
       stdin.write("\r");
       await vi.waitFor(() => expect(controller.switchModel).toHaveBeenCalledWith("groq", expect.stringContaining("compound")));
       const used = controller.switchModel.mock.calls[0]![1] as string;
-      await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ hello again"));
+      await vi.waitFor(() => expect(messageBoxText(lastFrame() ?? "")).toBe("hello again"));
       await vi.waitFor(() => expect(JSON.parse(readFileSync(path.join(env.OMEGA_HOME!, "config.json"), "utf8"))).toMatchObject({ backend: "groq", model: used }));
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -582,18 +585,20 @@ describe("a message that was sent before any model was connected", () => {
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("hello"));
     await pause(COMPOSER_ALT_ENTER_MS + 10);
     stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Paste an API key"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("more accounts, your own server"));
     expect(order).toEqual([]);
     await pause(900);
-    stdin.write("\u001b[B");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("❯ Paste an API key"));
+    for (const row of ["Claude", "GitHub Copilot", "API key"]) {
+      stdin.write("\u001b[B");
+      await vi.waitFor(() => expect(lastFrame() ?? "").toContain(`❯ ${row}`));
+    }
     stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("it stays hidden"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("It stays hidden"));
     stdin.write("gsk_test");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain("•"));
     await pause(400);
     stdin.write("\r");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Groq is connected. Choose a model:"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Groq is connected."));
     await pause(900);
     expect(order).toEqual([]);
     stdin.write("compound"); // another model of the same account
@@ -607,14 +612,14 @@ describe("a message that was sent before any model was connected", () => {
 });
 
 describe("/login <provider>: the key a person pastes there", () => {
-  /** `/login together`, then "Paste an API key": the key field of Together AI. */
+  /** `/login together`, then "API key": the key field of Together AI. */
   async function openLoginKeyField(stdin: { write: (s: string) => void }, lastFrame: () => string | undefined): Promise<void> {
     await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/What should we do\?|First connect a model/u));
     await submitSlashLine(stdin, lastFrame, "/login together");
     await vi.waitFor(() => expect(lastFrame() ?? "").toContain('connect "together"'));
     await settle();
-    stdin.write("2");
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Paste your Together AI key"));
+    stdin.write("4");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("A key of Together AI"));
     await settle();
   }
   async function paste(stdin: { write: (s: string) => void }, lastFrame: () => string | undefined, key: string): Promise<void> {
@@ -623,18 +628,16 @@ describe("/login <provider>: the key a person pastes there", () => {
     stdin.write("\r");
   }
 
-  it("lists the models of its company when the chat has no model yet, and the chosen one is used", async () => {
+  it("takes the marked model of its company when the chat has no model yet, says so, and no list comes between", async () => {
     const controller = scriptedController();
+    controller.modelOptionsNow = () => OPTIONS.map((option) => (option.vendor === "together" ? { ...option, configured: true, via: "connect" as const } : option));
     const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} detectReusableLogins={NO_SAVED_LOGIN} />);
     await openLoginKeyField(stdin, lastFrame);
     await paste(stdin, lastFrame, TEST_KEY);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Together AI is connected. Choose a model:"));
-    expect(lastFrame() ?? "").toContain(`❯ ${TOGETHER_MODEL}`);
-    await pause(900);
-    expect(controller.switchModel).not.toHaveBeenCalled();
-    stdin.write("\r");
     await vi.waitFor(() => expect(controller.switchModel).toHaveBeenCalledWith("together", TOGETHER_MODEL));
-    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/What should we do\?|First connect a model/u));
+    await vi.waitFor(() => expect(flat(lastFrame())).toContain(`${TOGETHER_MODEL} answers. /model changes it.`));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/What should we do\?/u));
+    expect(lastFrame() ?? "").not.toContain("Choose a model");
     expect(controller.switchModel).toHaveBeenCalledTimes(1);
     expect(flat(lastFrame())).not.toContain("Your project model is unchanged");
   });
@@ -646,8 +649,8 @@ describe("/login <provider>: the key a person pastes there", () => {
     const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} detectReusableLogins={NO_SAVED_LOGIN} />);
     await openLoginKeyField(stdin, lastFrame);
     await paste(stdin, lastFrame, TEST_KEY);
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Together AI is connected. Choose a model:"));
-    expect(flat(lastFrame())).toContain("together API key saved. TOGETHER_API_KEY in the environment is used first.");
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Together AI is connected."));
+    expect(flat(lastFrame())).toContain("Together AI API key saved. TOGETHER_API_KEY in the environment is used first.");
   });
 
   it("leaves a model that is in use alone", async () => {
@@ -681,7 +684,7 @@ describe("/login <provider>: the key a person pastes there", () => {
     const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={STATUS} columns={100} detectReusableLogins={NO_SAVED_LOGIN} />);
     await openLoginKeyField(stdin, lastFrame);
     await paste(stdin, lastFrame, TEST_KEY);
-    await vi.waitFor(() => expect(flat(lastFrame())).toContain(`together API key saved. ${notChecked}`));
+    await vi.waitFor(() => expect(flat(lastFrame())).toContain(`Together AI API key saved. ${notChecked}`));
   });
 
   it("is not called in use when another key of that provider is read first", async () => {
@@ -694,7 +697,7 @@ describe("/login <provider>: the key a person pastes there", () => {
     const { lastFrame, stdin } = render(<ChatApp controller={controller} initialStatus={{ ...STATUS, ...inUse }} columns={100} detectReusableLogins={NO_SAVED_LOGIN} />);
     await openLoginKeyField(stdin, lastFrame);
     await paste(stdin, lastFrame, TEST_KEY);
-    await vi.waitFor(() => expect(flat(lastFrame())).toContain(`together API key saved. ${notInUse}`));
+    await vi.waitFor(() => expect(flat(lastFrame())).toContain(`Together AI API key saved. ${notInUse}`));
     expect(flat(lastFrame())).not.toContain("Keeping");
     expect(controller.switchModel).not.toHaveBeenCalled();
   });
@@ -707,10 +710,10 @@ describe("/login <provider>: the key a person pastes there", () => {
     await openLoginKeyField(stdin, lastFrame);
     await paste(stdin, lastFrame, "test-wrong-key");
     await vi.waitFor(() => expect(flat(lastFrame())).toContain(notice));
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Paste your Together AI key"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("A key of Together AI"));
     await settle();
     await paste(stdin, lastFrame, TEST_KEY);
     await vi.waitFor(() => expect(controller.loginApiKey).toHaveBeenLastCalledWith("together", TEST_KEY, expect.anything()));
-    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Together AI is connected. Choose a model:"));
+    await vi.waitFor(() => expect(lastFrame() ?? "").toContain("Together AI is connected."));
   });
 });

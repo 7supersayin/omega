@@ -1,5 +1,10 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { main } from "./cli-main.js";
 import {
+  clearStartupProgressLine,
   formatStartupProgressLine,
   paintStartupProgress,
   shouldShowStartupProgress,
@@ -167,5 +172,50 @@ describe("the indicator's lifecycle", () => {
     const afterFirstStop = stderr.writes.length;
     stopStartupProgress();
     expect(stderr.writes.length).toBe(afterFirstStop);
+  });
+});
+
+describe("a notice on stderr while Omega starts", () => {
+  let stderr: { readonly writes: string[]; restore: () => void };
+  let home: string;
+
+  beforeEach(() => {
+    home = mkdtempSync(path.join(tmpdir(), "omega-startup-notice-"));
+    vi.stubEnv("OMEGA_HOME", home);
+    stderr = captureStderr();
+  });
+
+  afterEach(() => {
+    stopStartupProgress();
+    stderr.restore();
+    vi.unstubAllEnvs();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  it("begins on a clean line, and the indicator goes on below it", async () => {
+    // A connect.json without its version, as an old release left it: this start brings it up to date and says so.
+    writeFileSync(path.join(home, "connect.json"), JSON.stringify({ credentials: {} }), { mode: 0o600 });
+    const stdout = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    try {
+      startStartupProgress();
+      await main(["features"]);
+    } finally {
+      stopStartupProgress();
+      stdout.mockRestore();
+    }
+    const at = stderr.writes.findIndex((text) => text.startsWith("[omega] Upgraded local user data"));
+    expect(at).toBeGreaterThan(0);
+    expect(stderr.writes[at - 1]).toBe(CLEAR_LINE);
+    expect(stderr.writes[at]!.endsWith("\n")).toBe(true);
+  });
+
+  it("writes nothing when the indicator does not run", () => {
+    clearStartupProgressLine();
+    expect(stderr.writes).toEqual([]);
+    startStartupProgress();
+    clearStartupProgressLine();
+    expect(stderr.writes.at(-1)).toBe(CLEAR_LINE);
+    paintStartupProgress();
+    expect(stderr.writes.at(-1)).toMatch(/starting Omega… \d+\.\ds$/u);
   });
 });

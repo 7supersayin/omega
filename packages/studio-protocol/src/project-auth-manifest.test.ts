@@ -31,6 +31,16 @@ describe("native project auth manifest", () => {
     expect(() => parseStudioProjectManifest({ entries: [], auth })).toThrow();
     expect(validateStudioJsonSchema(STUDIO_PROJECT_MANIFEST_SCHEMA, { entries: [], auth }).length).toBeGreaterThan(0);
   });
+  it("parser and schema accept that no caller acts for users, with a module or alone, and never that all do", () => {
+    for (const auth of [{ actsForUsers: false }, { path: "./auth.py:auth", actsForUsers: false }, { path: "./auth.mjs:auth", storeScope: "principal", actsForUsers: false }]) {
+      expect(parseStudioProjectManifest({ entries: [], auth }).auth).toEqual(auth);
+      expect(validateStudioJsonSchema(STUDIO_PROJECT_MANIFEST_SCHEMA, { entries: [], auth })).toEqual([]);
+    }
+    for (const auth of [{ actsForUsers: true }, { path: "./auth.mjs:auth", actsForUsers: true }, { actsForUsers: "no" }, { actsForUsers: null }, { path: "./auth.py:auth", actsForUsers: 0 }, { storeScope: "principal" }, { storeScope: "principal", actsForUsers: false }]) {
+      expect(() => parseStudioProjectManifest({ entries: [], auth })).toThrow();
+      expect(validateStudioJsonSchema(STUDIO_PROJECT_MANIFEST_SCHEMA, { entries: [], auth }).length).toBeGreaterThan(0);
+    }
+  });
   it("parser and schema accept storeScope principal and reject any other value or key", () => {
     const scoped = { path: "./auth.py:auth", storeScope: "principal" };
     expect(parseStudioProjectManifest({ entries: [], auth: scoped })).toMatchObject({ auth: scoped });

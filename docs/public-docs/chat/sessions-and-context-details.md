@@ -1,7 +1,7 @@
 # Project instructions, context files and restarts
 <!-- page: type=reference status=ready applies-to=cli,chat -->
 
-This page holds project instruction loading, context file conventions, several chats in one project, checked answers, what a deleted chat leaves, where words said on your own computer go, what the model sees of messages left out and restart context behavior for [Sessions and context](sessions-and-context.md).
+This page holds project instruction loading, context file conventions, several chats in one project, checked answers, a chat that cannot be saved, a merge that is not complete, what a deleted chat leaves, where words said on your own computer go, what the model sees of messages left out and restart context behavior for [Sessions and context](sessions-and-context.md).
 
 ## Project instructions
 
@@ -77,7 +77,29 @@ At a terminal `/context` names the project's memory blocks only when it has some
 
 <details><summary>Source</summary>
 
-`/add`, `@path` and `/learn` are registry commands ([Slash commands](slash-commands.md)); the `@` prefix is `packages/cli/src/chat/tui/keybindings.ts:77-93`. The memory store path is `packages/cli/src/chat-command.ts:1164-1192`. The `/memory` record states the scope and `"isolation": "fail-closed"` (`omega-chat-memory-transparency/v0`), which `context.test.ts` pins. The `workspace` to `project` label is `MemoryScopeStatus` and `scopeLabel` in `packages/cli/src/chat/memory-transparency-surface.ts:110-116`, `:951-955` and `:1950-1953`; the `scope` object is at `:1096-1103`.
+`/add`, `@path` and `/learn` are registry commands ([Slash commands](slash-commands.md)); the `@` prefix is `packages/cli/src/chat/tui/keybindings.ts:78-94`. The memory store path is `packages/cli/src/chat-command.ts:1182-1210`. The `/memory` record states the scope and `"isolation": "fail-closed"` (`omega-chat-memory-transparency/v0`), which `context.test.ts` pins. The `workspace` to `project` label is `MemoryScopeStatus` and `scopeLabel` in `packages/cli/src/chat/memory-transparency-surface.ts:113-119`, `:965-969` and `:1964-1967`; the `scope` object is at `:1110-1117`.
+
+</details>
+
+## When a turn goes in circles
+
+Omega ends a turn that gets nowhere, such as one that takes the same step again and again with the same result. [What ends a message](while-omega-works.md) has the rules. The model then says without tools what is done, what came back and what is missing. One line below that answer says that it is not finished, and which step came again:
+
+```text
+✗ Not finished: the same step came 34 times, reading 1 file.
+```
+
+That is the line of the full screen, which also names the files that were changed. `--no-tui`, a script, the web page and a channel say it in more words: `Not finished: the last steps brought nothing new, so Omega stopped. The same step came 34 times: reading 1 file.`
+
+- **At a terminal**, write `go on` to let it try again, or word the request differently.
+- **In a script** the answer is on stdout and the line on stderr; the exit status is 0. The `--json` record and `run.finished` of `--events` have `noProgress`: the reason in `message`, and `repeatedCall` with `toolName` and `times`.
+- **With `--output-schema`** the model is not asked to correct the reply of a stopped turn. The chat exits with 2 when that reply does not fit.
+- **`/delegate`, `/btw` and background lanes** show the answer and the line. `/delegate --json` says `ok: false`, `status: "stopped"` and the `reason`.
+- **`/plan`** marks a stopped step `failed`, and the steps that build on it are `blocked`; when you did not approve a call in it, it is `denied` and the plan ends there. `/plan retry` runs it again. In the default mode it asks again about a file edit you declined; a shell command that writes that file, or whose effects Omega cannot tell, is refused without asking until your next normal message.
+
+<details><summary>Source</summary>
+
+The words are in `packages/cli/src/chat/last-answer.ts`, and the count is in `packages/cli/src/chat/no-progress.ts`.
 
 </details>
 
@@ -168,28 +190,41 @@ A chat you reopen at a terminal goes on with the provider and model that last an
 - **A chat on a model of your own computer,** such as Ollama, goes on with that model, in a script too. When it cannot, it is not opened on a provider by itself: Omega says so and sends nothing. `--backend <provider>` beside `--session` sends all of it there.
 - **Scripts** (`-p`, `--json`, a pipe) use the default of new chats.
 
+## A chat that cannot be saved
+
+When a chat cannot be saved, one line gives the reason, and the chat goes on. In the full screen "Save a copy elsewhere" then stands first in the list under Down; with `--no-tui` the line itself names what helps. Each answer tries again to save all of it, and the last line tells what is missing. Until it is saved, `/export <place>` also takes a folder, or a new `.md` or `.txt` file, outside the project. In a folder the copy gets a name that is free, such as `omega-chat-2.md`.
+
+## A merge that is not complete
+
+After a turn that merged a background task, Omega compares the task's files with your project. If one is missing, or differs in content, as a link or in its right to be run, the merge is not complete: the chat names the files, says where the task's own version is saved, and gives the command that brings it back. A script gets exit status 1, and `--json` a field `mergeNotComplete`.
+
 ## What a deleted chat leaves
 
-`/delete confirm` empties the chat's stored transcript and takes out of memory what Omega had kept of the chat: what was said in it, the tasks noted in it, what was made of them and what teams learned in it. This also holds for an answer that is under way and for other windows with the same chat. A background task that still works was given the chat's messages: `/delete` names it, and `/delete confirm` stops it before it deletes. Files it has changed stay; when it worked in a checkout of its own, its changes are saved as a patch, and the receipt says where. If it runs in another window or cannot be stopped, nothing is deleted. What `/goal` and `/side` had set goes with the chat. For a long chat this goes on by itself for a while; that window and chats you open meanwhile are given nothing of it, but another chat that is already open in the folder still can be. These stay:
+In the full-screen terminal `/delete` asks first; Enter keeps the chat. `/delete confirm` empties the chat's stored transcript and takes out of memory what Omega had kept of the chat: what was said in it, the tasks noted in it, what was made of them and what teams learned in it. This also holds for an answer that is under way and for other windows with the same chat. A background task that still works was given the chat's messages: `/delete` names it, and `/delete confirm` stops it before it deletes. Files it has changed stay; when it worked in a checkout of its own, its changes are saved as a patch, and the receipt says where. If it runs in another window or cannot be stopped, nothing is deleted. Tasks of the chat that have ended go with it, with what they were asked and what they answered; when one had changed files in a checkout of its own, the receipt says where they are. What `/goal` and `/side` had set goes too. For a long chat this goes on by itself for a while; that window and chats you open meanwhile are given nothing of it, but another chat that is already open in the folder still can be. These stay:
 
 - **The full output of long commands,** in `.tool-output/` at the project root.
 - **Prompts,** in `~/.omega/trajectories/trajectories.jsonl` (with `--user`, in `~/.omega/trajectories/users/<user>-<hash>.jsonl`). No chat recalls them after `/delete confirm`; a chat that you deleted with an earlier version is not covered. The file holds the recorded turns of all your projects.
 - **What you asked Omega to remember, and what it learned from "always ..." and the like,** in `.omega/chat-memory.json`. The receipt counts it, `/memory` shows it, and `/forget <words>` removes it.
-- **Background tasks of the chat,** with what they were asked and what they answered, in the chat's file under `.omega/chat-sessions.v2/records/`: one can have work that nobody has fetched yet. The receipt counts them and names those that the deletion stopped, and `/tasks` shows them. To remove them, close every window of the chat and delete the file.
 - **What memory kept of a chat that you deleted with an earlier version.** The next chat you open in this folder is given nothing of it, and it goes some seconds after the first message. When you had gone on with that chat after deleting it, it goes when you open the chat again and write in it. `omega memory erase --sessions <session-id> --store .omega/chat-memory.json` takes it out at once, with what you had asked Omega to remember there. See [Erase a user's data](../how-to/memory/erase-a-users-data.md).
 - **The chat's title,** in the list of chats, until you change it with `/title`.
+
+### Delete another saved chat
+
+`/resume` shows the list of saved chats. Its last line is **Delete a chat**: ↑ on the first row goes straight there. Choose a chat, then **Delete it**; the mark starts on **Keep it**. The open chat is not in that list. `/delete <session-id> confirm` does the same without the list.
+
+What goes and what stays is the same as above, with two differences: the chat's title goes too, and while a background task still works with the chat's messages, in this window or in another one, nothing is deleted.
 
 To remove the first two, close every chat and delete that folder and that file.
 
 ## What /forget erases
 
-`/forget <words>` shows the saved facts that have every word you typed, at most five at once, and `/forget confirm` erases them. A fact with exactly the words you typed goes alone; signs such as `+` and `#` do not count, so "I write C++" also finds "I write C#". When no fact has all the words, nothing is erased. The same holds when you ask Omega in the chat to forget something. With a fact goes:
+`/forget <words>` shows the saved facts that have every word you typed. In the full-screen chat they are a list: Enter marks a fact, typing searches, and the line at the end forgets what is marked, or all of them. In line mode `/forget confirm` erases them. `/forget <words> --yes` asks nothing. A fact with exactly the words you typed goes alone. When no fact has all the words, nothing is erased, also not with `--yes`, and Omega shows the closest ones to choose from. The same holds when you ask Omega in the chat to forget something; it takes at most five at once. With a fact goes:
 
 - **The fact,** with its copies in what memory kept of messages, in every chat of the project. Your own words in these messages stay.
 - **What has it in your own words,** from memory only: a message in which you wrote it, and the note of a task with it.
 - **The copy for teams,** which all projects of this computer share.
 
-Your earlier request to remember the fact is given to no chat any more, but its text stays in `~/.omega/trajectories/trajectories.jsonl`. The chats keep what was written, and with it the steps of a message that has no answer yet and the short form of [earlier steps](#what-the-model-sees-of-earlier-steps): only the chat in which you type `/forget` drops those. Of the earlier steps only their number stays; of a message without an answer, the names of its tools, how each step ended and the paths of the files that it read. `/forget undo` takes the last `/forget` back.
+Your earlier request to remember the fact is given to no chat any more, but its text stays in `~/.omega/trajectories/trajectories.jsonl`. The chats keep what was written, and with it the steps of a message that has no answer yet and the short form of [earlier steps](#what-the-model-sees-of-earlier-steps): only the chat in which you type `/forget` drops those. Of the earlier steps only their number stays; of a message without an answer, the names of its tools, how each step ended and the paths of the files that it read. `/forget undo` takes the last `/forget` back, also what Omega forgot when you asked it in the chat, until you close the chat. `omega chat -p` has no undo.
 
 ## Words said on a model of your own computer
 
@@ -212,7 +247,7 @@ The estimate leaves out recalled memory, skills and other text the runtime adds 
 
 <details><summary>Source</summary>
 
-The percentage: `packages/cli/src/chat/auto-compaction.ts:72-90`, `packages/cli/src/chat-command.ts:3632-3633`, `packages/cli/src/chat/tui/context-ledger.ts:251-253`, `packages/core/src/context-budget.ts:39-52`.
+The percentage: `packages/cli/src/chat/auto-compaction.ts:72-90`, `packages/cli/src/chat-command.ts:3707-3708`, `packages/cli/src/chat/tui/context-ledger.ts:253-255`, `packages/core/src/context-budget.ts:39-52`.
 
 </details>
 
@@ -295,6 +330,6 @@ Other copies of a text are not checked, and while one is live an erase of the ot
 
 <details><summary>Source</summary>
 
-The request bodies are what the chat sent to the endpoint; `context-across-sessions.test.ts` asserts the `## AGENTS.md` block and the fact in the first system message. The `remember` tool and the recalled memory block come from the chat's governed memory (`/memory`), and the restored turns from `--continue` (`packages/cli/src/chat-command.ts:604-614`).
+The request bodies are what the chat sent to the endpoint; `context-across-sessions.test.ts` asserts the `## AGENTS.md` block and the fact in the first system message. The `remember` tool and the recalled memory block come from the chat's governed memory (`/memory`), and the restored turns from `--continue` (`packages/cli/src/chat-command.ts:607-617`).
 
 </details>

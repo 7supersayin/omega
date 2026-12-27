@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
+import { TOKENS } from "./theme-tokens.js";
 
 /**
  * The TUI experience audit's repros for X02, X12 and X13 (ROB-01, ROB-07, ROB-02), against the CLI
@@ -53,6 +54,8 @@ function drive(input: {
   readonly env?: Record<string, string>;
   readonly files?: Record<string, string>;
   readonly osc11?: string;
+  /** false: it says that colour and takes no other one, as the terminal inside an editor does. */
+  readonly takes?: boolean;
   /** The start of the built program without any flag that makes it wait, as most people type it. */
   readonly ordinary?: boolean;
   /** false: the terminal answers DA1 neither (it answers nothing at all, so the launch waits out its bound). */
@@ -97,6 +100,7 @@ function drive(input: {
     rows: 20, // too low for the star, which has colours of its own (start-star.test.ts): these tests are about words
     osc11: input.osc11 ?? null,
     osc11Delay: input.delay ?? 0,
+    osc11Takes: input.takes ?? true,
     da1: input.da1 ?? true,
     da1Delay: input.delay ?? 0,
     steps: input.steps,
@@ -204,17 +208,24 @@ const WHITE = "rgb:ffff/ffff/ffff";
 /** Every colour that the first screen sets, sorted. */
 const startColours = (raw: string): string[] => [...new Set(coloursSet(raw).map(({ code }) => code))].sort();
 
-/** The accent of each palette, which marks the message box. */
-const [DARK, LIGHT, NEUTRAL] = ["38;2;77;157;255", "38;2;11;87;208", "38;2;26;111;245"] as const;
-/** The first screen's SGR codes per palette: that accent, the word in the empty box and the quiet rows. No row is filled. */
-const DARK_START = [DARK, "38;2;117;117;117", "38;2;167;167;167"].sort();
-const LIGHT_START = [LIGHT, "38;2;142;142;142", "38;2;75;85;99"].sort();
-const NEUTRAL_START = [NEUTRAL, "38;2;128;128;128"].sort(); // the quiet rows are in the terminal's own colour
+/** The words of each half of the look. */
+const wordsOf = (half: "dark" | "light"): ReadonlySet<string> =>
+  new Set(Object.values(TOKENS).map((token) => `38;2;${[1, 3, 5].map((at) => Number.parseInt(token[half].slice(at, at + 2), 16)).join(";")}`));
+const [DARK, LIGHT] = [wordsOf("dark"), wordsOf("light")];
+/** The accent where nothing is known of the window. */
+const NEUTRAL = "38;2;84;105;239";
+/** The first screen has the words of this half and none of the other one. What flows from one colour to the next is in between. */
+function expectStart(raw: string, half: ReadonlySet<string>): void {
+  const seen = startColours(raw);
+  expect(seen.filter((code) => half.has(code)).length).toBeGreaterThan(1);
+  const other = half === DARK ? LIGHT : DARK;
+  expect(seen.filter((code) => code === NEUTRAL || (other.has(code) && !half.has(code)))).toEqual([]);
+}
 const SAVED = (theme: string): Record<string, string> => ({ "home/.omega/tui-preferences.json": `${JSON.stringify({ theme })}\n` });
 const FIRST_SCREEN = [["wait", "What should we do?", 150], ["sleep", 1]] as const;
 
 describe("readable on any terminal, through a real PTY (X02, X12, X13)", () => {
-  it("X02 — a fresh install on a white macOS Terminal asks the background and draws the answer in the terminal's own colour", async () => {
+  it("X02 — a fresh install on a white macOS Terminal asks the background and draws the answer in the dark words of the light look", async () => {
     const run = await drive({
       env: {},
       osc11: WHITE,
@@ -222,10 +233,11 @@ describe("readable on any terminal, through a real PTY (X02, X12, X13)", () => {
         ["wait", "Echo: hello light", 60]],
     });
     expect(run.failedWait).toBeNull();
-    expect(run.osc11Queries).toBe(1); // was 0: a fresh install never measured
-    expect(run.da1Queries).toBe(1);
-    expect(foregroundAt(run.raw, "Echo: hello light")).toBe("default"); // was 38;5;254 (#e4e4e4 on white)
-    const nearWhiteText = coloursSet(run.raw).filter((c) => c.kind === "fg" && luminance(c.rgb) > 0.7).map((c) => c.code);
+    expect([run.osc11Queries, run.da1Queries]).toEqual([2, 2]); // its own background, and whether it takes another one
+    expect(foregroundAt(run.raw, "Echo: hello light")).toMatch(/^38;5;23[2-9]$/u); // was 38;5;254 (#e4e4e4 on white)
+    // The edges of a surface are half rows in the colour of its fill, and no words.
+    const fills = new Set(coloursSet(run.raw).filter((c) => c.kind === "bg").map((c) => c.code.replace(/^48/u, "38")));
+    const nearWhiteText = coloursSet(run.raw).filter((c) => c.kind === "fg" && luminance(c.rgb) > 0.7 && !fills.has(c.code)).map((c) => c.code);
     expect(nearWhiteText, "no near-white foreground on a white terminal").toEqual([]);
     const darkSlab = coloursSet(run.raw).filter((c) => c.kind === "bg" && luminance(c.rgb) < 0.1).map((c) => c.code);
     expect(darkSlab, "no near-black fill on a white terminal").toEqual([]); // was 48;5;233
@@ -240,15 +252,32 @@ describe("readable on any terminal, through a real PTY (X02, X12, X13)", () => {
     const run = await drive({ ordinary: true, env: { COLORTERM: "truecolor" }, osc11: WHITE, delay,
       steps: [["wait", "What should we do?", 150], ["send", "hello"], ["wait", "Do you trust the folder", 150], ["sleep", 1]] });
     expect(run.failedWait).toBeNull();
-    expect([run.osc11Queries, run.da1Queries]).toEqual([1, 1]);
+    expect([run.osc11Queries, run.da1Queries]).toEqual([2, 2]); // its own background, and whether it takes another one
     const set = coloursSet(run.raw).map((colour) => colour.code);
     // The question goes out before the chat is loaded, so a quick answer is there for the first picture.
-    if (delay === 0) expect([set.includes(LIGHT), set.includes(NEUTRAL)]).toEqual([true, false]);
+    if (delay === 0) expect([set.some((code) => LIGHT.has(code)), set.includes(NEUTRAL)]).toEqual([true, false]);
     expect(run.transcript).toContain("hello");
     expect(run.transcript).not.toMatch(/11;rgb|ffff|62;22/u);
     // The settings keep the version of this start (whats-new.ts), and nothing of the answer: it counts for this start only.
     const settings = path.join(run.home, ".omega", "tui-preferences.json");
     expect(Object.keys(existsSync(settings) ? (JSON.parse(readFileSync(settings, "utf8")) as object) : {})).toEqual(["startedVersion"]);
+  }, 300_000);
+
+  it.each([["#ffffff", WHITE], ["#000000", "rgb:0000/0000/0000"]])("a window that says %s and takes no other colour may be any window: words that read on both", async (_colour, osc11) => {
+    const run = await drive({ ordinary: true, env: { COLORTERM: "truecolor" }, osc11, takes: false,
+      steps: [["wait", "What should we do?", 150], ["send", "hello"], ["wait", "Do you trust the folder", 150], ["sleep", 1]] });
+    expect(run.failedWait).toBeNull();
+    const set = new Set(coloursSet(run.raw).map((colour) => colour.code));
+    expect(set.has(NEUTRAL)).toBe(true);
+    expect([...set].filter((code) => DARK.has(code) || LIGHT.has(code))).toEqual([]);
+    expect(run.transcript).not.toMatch(/11;rgb|62;22/u);
+  }, 300_000);
+
+  it("in GNU screen no colour has 24 bit, whatever the terminal around it can", async () => {
+    const run = await drive({ ordinary: true, env: { COLORTERM: "truecolor", TERM: "screen.xterm-256color", STY: "1.test" }, osc11: WHITE, takes: false, steps: FIRST_SCREEN });
+    expect(run.failedWait).toBeNull();
+    expect(coloursSet(run.raw).length).toBeGreaterThan(0);
+    expect(coloursSet(run.raw).map((colour) => colour.code).filter((code) => /^[34]8;2/u.test(code))).toEqual([]);
   }, 300_000);
 
   it("X12 — theme auto over a link that answers 0.7 s late: the answer is never typed into the prompt or sent", async () => {
@@ -275,7 +304,7 @@ describe("readable on any terminal, through a real PTY (X02, X12, X13)", () => {
     expect(run.failedWait).toBeNull();
     expect(run.osc11Queries).toBe(0); // NO_COLOR never asks
     expect(colourCodes(run.raw)).toEqual([]); // was ESC[37m x280, ESC[90m x195, ESC[97m x8
-    expect(sgrRuns(run.raw).flat()).toContain(2); // the hierarchy is dim and bold
+    expect(sgrRuns(run.raw).flat()).toContain(1); // bold says what matters
   }, 300_000);
 
   it("TERM=dumb — a fresh install is never asked, though this terminal would answer both queries", async () => {
@@ -297,7 +326,7 @@ describe("readable on any terminal, through a real PTY (X02, X12, X13)", () => {
     expect(run.failedWait).toBeNull();
     expect(run.osc11Queries).toBe(1); // asked; no OSC 11 and no DA1 answer, so the launch waited out its bound
     expect(run.da1Queries).toBe(1);
-    expect(startColours(run.raw)).toEqual(DARK_START);
+    expectStart(run.raw, DARK);
   }, 300_000);
 
   it("ruling 272 — a saved `/theme dark` under TERM=dumb (never asked), colour forced: the screen is drawn in the dark theme", async () => {
@@ -305,7 +334,7 @@ describe("readable on any terminal, through a real PTY (X02, X12, X13)", () => {
     expect(run.failedWait).toBeNull();
     expect(run.osc11Queries).toBe(0); // never asked, though this terminal would answer
     expect(run.da1Queries).toBe(0);
-    expect(startColours(run.raw)).toEqual(DARK_START);
+    expectStart(run.raw, DARK);
   }, 300_000);
 
   it("ruling 272 — a saved `/theme dark` under TERM=dumb without FORCE_COLOR: never asked, and no colour at all, as before", async () => {
@@ -320,14 +349,15 @@ describe("readable on any terminal, through a real PTY (X02, X12, X13)", () => {
     const run = await drive({ files: SAVED("light"), env: { COLORTERM: "truecolor" }, da1: false, steps: FIRST_SCREEN });
     expect(run.failedWait).toBeNull();
     expect(run.osc11Queries).toBe(1);
-    expect(startColours(run.raw)).toEqual(LIGHT_START);
+    expectStart(run.raw, LIGHT);
   }, 300_000);
 
   it("control: a fresh install (no theme chosen) on a terminal that answers nothing keeps the neutral fallback", async () => {
     const run = await drive({ env: { COLORTERM: "truecolor" }, da1: false, steps: FIRST_SCREEN });
     expect(run.failedWait).toBeNull();
     expect(run.osc11Queries).toBe(1);
-    expect(startColours(run.raw)).toEqual(NEUTRAL_START);
+    expect(startColours(run.raw)).toContain(NEUTRAL);
+    expect(startColours(run.raw).filter((code) => DARK.has(code) || LIGHT.has(code))).toEqual([]);
   }, 300_000);
 
   it("control: NO_COLOR with a saved `/theme dark` is never asked and writes not one colour SGR", async () => {

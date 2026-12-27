@@ -12,6 +12,7 @@
 
 export * from "./living/action-ledger.js";
 export * from "./living/skill-distiller.js";
+export * from "./living/playbooks-of-users.js";
 export * from "./living/outcome-feedback.js";
 export * from "./living/living-brief.js";
 export * from "./living/compiled-pages.js";

@@ -12478,6 +12478,7 @@ export interface AttributeRunInput {
     readonly memoryReads?: readonly TraceMemoryRead[];
     readonly metadata?: JsonObject;
     readonly output: RunOutput;
+    readonly rankTiesByAnswer?: boolean;
     readonly routeDecisions?: readonly TraceRouteDecision[];
     readonly skillAdapterUses?: readonly TraceSkillAdapterUse[];
     readonly traceEvents?: readonly TraceEvent[];
@@ -17953,6 +17954,9 @@ export function commandsWrittenIn(line: string): CommandsForRules;
 export type CommandTerminationReason = "exited" | "timeout" | "spawn_error" | "signal";
 
 // @public
+export function commandTooLongToStart(argv: readonly string[]): string | undefined;
+
+// @public
 export interface CommandToRead {
     readonly argv: readonly string[];
     readonly cwd: string;
@@ -19796,6 +19800,7 @@ export interface ContextCompactionPlan {
 export interface ContextDecision {
     // (undocumented)
     readonly action: ContextAction;
+    readonly noProgress?: true;
     // (undocumented)
     readonly reason: string;
 }
@@ -26153,12 +26158,15 @@ export function createVertexAnthropicProviderFromModelSpec(modelSpec: string, mo
 export function createVertexEmbedder(options: VertexEmbedderOptions): BatchMemoryEmbedder;
 
 // @public
+export function createVertexGeminiImageProvider(options: VertexGeminiImageProviderOptions): ImageProvider;
+
+// @public
 export function createVertexGeminiProvider(options: VertexGeminiProviderOptions): ModelProvider;
 
 // @public
 export function createVertexGeminiStreamingProvider(options: VertexGeminiStreamingProviderOptions): ModelProvider;
 
-// @public
+// @public @deprecated
 export function createVertexImagenProvider(options: VertexImagenProviderOptions): ImageProvider;
 
 // @public
@@ -28028,6 +28036,8 @@ export interface DeepVoiceTurnResult {
     readonly samples: readonly VoiceStageSample[];
     readonly speculatedFrom: string;
     readonly speculation: SpeculativeTurn;
+    readonly speechUsage?: ModelUsage;
+    readonly spokenText?: string;
     readonly status: DeepVoiceTurnStatus;
 }
 
@@ -32240,6 +32250,9 @@ export function encryptedWorkflowRunStore(inner: WorkflowRunStore, options: Encr
 // @public
 export function encryptedWorkflowStore(inner: WorkflowStore, options: EncryptedCheckpointOptions): WorkflowStore;
 
+// @internal
+export function endOfStep(content: Message["content"]): Outcome;
+
 // @public
 export interface EndpointConstraint {
     readonly note: string;
@@ -32648,6 +32661,7 @@ export interface EvalCaseResult {
     readonly runId: string;
     readonly samples?: readonly EvalCaseResult[];
     readonly score: number;
+    readonly stopped?: string;
     readonly tags?: string[];
     readonly traceEvents: TraceEvent[];
     readonly traceId: string;
@@ -33866,6 +33880,9 @@ export interface ExistingSessionWorkspaceSpec {
     readonly ownershipScope: string;
     readonly projectDir: string;
 }
+
+// @internal
+export function exitCodeOfStep(content: Message["content"]): number | undefined;
 
 // @public
 export function expand(node: SocietyNode, subCharter: Charter, candidates: readonly SocietyCandidate[], options?: RunSocietyTreeOptions): SocietyNode | null;
@@ -37239,6 +37256,11 @@ export interface FutureAgiTraceSinkOptions extends FutureAgiSpanOptions {
     readonly secretKey: string;
     readonly sleep?: (ms: number) => Promise<void>;
     readonly url?: string;
+}
+
+// @public (undocumented)
+export interface FutureAgiTraceSinkOptions {
+    readonly excludeKinds?: readonly string[];
 }
 
 // @public
@@ -47295,6 +47317,9 @@ export interface ManagedModelSpendReservation {
 
 // @public
 export interface ManagedModelSpendSettlement {
+    readonly cacheReadInputTokens?: number;
+    readonly cacheWrite1hInputTokens?: number;
+    readonly cacheWriteInputTokens?: number;
     // (undocumented)
     readonly conservative: boolean;
     // (undocumented)
@@ -47322,6 +47347,9 @@ export function managedModelUsageComponentTotal(usage: {
 // @public
 export interface ManagedModelUsageRecord {
     readonly accountingStatus: "reported" | "missing" | "invalid";
+    readonly cacheReadInputTokens?: number;
+    readonly cacheWrite1hInputTokens?: number;
+    readonly cacheWriteInputTokens?: number;
     readonly costUsd?: number;
     // (undocumented)
     readonly inputTokens?: number;
@@ -48217,6 +48245,7 @@ export interface ManagedTaskResult {
     readonly executionCompositionAttestation?: OmegaExecutionCompositionAttestation;
     // (undocumented)
     readonly failureCode?: string;
+    readonly failureLimit?: OmegaRunFailureLimit;
     // (undocumented)
     readonly failureReason?: string;
     readonly finalMessage?: AgentNarration;
@@ -52271,6 +52300,15 @@ export interface ModelProviderStreamIntegrityOptions {
 // @public
 export type ModelProviderStreamIntegrityWire = "anthropic-messages" | "chat-completions" | "openai-responses" | "gemini" | "ollama" | "cohere" | "bedrock-converse" | "sap-orchestration";
 
+// @public
+export interface ModelRateLimitBackoffOptions {
+    readonly random?: () => number;
+    readonly totalMs: number | ((refusal: {
+        readonly error: unknown;
+        readonly request: ModelRequest;
+    }) => number);
+}
+
 // @public (undocumented)
 export interface ModelRateLimiter {
     acquire(signal?: AbortSignal): Promise<void>;
@@ -52500,6 +52538,11 @@ export interface ModelRetryInfo {
     readonly connectionClass?: ModelConnectionClass;
 }
 
+// @public
+export interface ModelRetryInfo {
+    readonly rateLimitPause?: true;
+}
+
 // @public (undocumented)
 export interface ModelRetryOptions {
     readonly baseDelayMs?: number;
@@ -52532,6 +52575,11 @@ export interface ModelRetryOptions {
 // @public
 export interface ModelRetryOptions {
     readonly connectionBackoff?: ModelConnectionBackoffOptions;
+}
+
+// @public
+export interface ModelRetryOptions {
+    readonly rateLimitBackoff?: ModelRateLimitBackoffOptions | undefined;
 }
 
 // @public (undocumented)
@@ -58757,7 +58805,7 @@ export const omegaAgentSpecSchema: {
                 };
                 trustLevel: {
                     type: string;
-                    enum: ("local" | "trusted" | "review_required" | "external")[];
+                    enum: ("local" | "external" | "trusted" | "review_required")[];
                 };
                 trustDomain: {
                     type: string;
@@ -63652,12 +63700,21 @@ export type OmegaNoUiPrototypeReadinessStatus = "ready" | "attention_required" |
 export function omegaNoUiPrototypeReadinessToJson(readiness: OmegaNoUiPrototypeReadiness): JsonObject;
 
 // @public
+export interface OmegaOpenAIRealtimeSpeechOptions {
+    readonly connectTimeoutMs?: number;
+    readonly refuseOtherWords?: boolean;
+    readonly totalTimeoutMs?: number;
+    readonly webSocket?: OmegaSpeechSocketFactory;
+}
+
+// @public
 export interface OmegaOpenAISpeechProviderOptions {
     readonly apiKey?: string;
     readonly baseUrl: string;
     readonly defaultHeaders?: Record<string, string>;
     readonly fetch?: typeof fetch;
     readonly id?: string;
+    readonly realtime?: OmegaOpenAIRealtimeSpeechOptions;
     readonly speechModel?: string;
     readonly transcribeModel?: string;
     readonly voice?: string;
@@ -65118,6 +65175,12 @@ export interface OmegaRunDeadlineToggles {
 }
 
 // @public
+export interface OmegaRunFailureLimit {
+    readonly dimension: "tokens" | "usd" | "time" | "model_calls" | "tool_calls" | "turns" | "output_limit_repeated";
+    readonly limit: number;
+}
+
+// @public
 export class OmegaRunInProgressError extends Error {
     constructor(runId: string, options?: {
         readonly stepId?: string;
@@ -66185,7 +66248,7 @@ export const omegaRuntimeAdapterSchema: {
         };
         RuntimeAdapterRuntimeProtocol: {
             type: string;
-            enum: ("omega" | "openapi" | "mcp" | "a2a" | "realtime" | "custom" | "webhook" | "ag_ui")[];
+            enum: ("omega" | "openapi" | "mcp" | "a2a" | "custom" | "realtime" | "webhook" | "ag_ui")[];
         };
         RuntimeAdapterCapability: {
             type: string;
@@ -66193,7 +66256,7 @@ export const omegaRuntimeAdapterSchema: {
         };
         RuntimeAdapterAuth: {
             type: string;
-            enum: ("none" | "api_key" | "oauth" | "webhook_secret" | "pairing" | "local_profile" | "service_account")[];
+            enum: ("none" | "oauth" | "api_key" | "webhook_secret" | "pairing" | "local_profile" | "service_account")[];
         };
         RuntimeAdapterRisk: {
             type: string;
@@ -66205,7 +66268,7 @@ export const omegaRuntimeAdapterSchema: {
         };
         RuntimeAdapterFindingSeverity: {
             type: string;
-            enum: ("critical" | "info" | "warning")[];
+            enum: ("critical" | "warning" | "info")[];
         };
         RuntimeAdapterFindingKind: {
             type: string;
@@ -68369,6 +68432,21 @@ export interface OmegaSpeechSegmentationOptions {
 }
 
 // @public
+export interface OmegaSpeechSocket {
+    // (undocumented)
+    addEventListener(type: "open" | "message" | "error" | "close", listener: (event: {
+        readonly data?: unknown;
+    }) => void): void;
+    // (undocumented)
+    close(): void;
+    // (undocumented)
+    send(data: string): void;
+}
+
+// @public
+export type OmegaSpeechSocketFactory = (url: string, headers: Readonly<Record<string, string>>) => OmegaSpeechSocket;
+
+// @public
 export interface OmegaSpeechSynthesizeInput {
     readonly format?: string;
     readonly model?: string;
@@ -68386,6 +68464,9 @@ export interface OmegaSpeechSynthesizeResult {
     readonly contentType: string;
     // (undocumented)
     readonly format: string;
+    readonly model?: string;
+    readonly spokenText?: string;
+    readonly usage?: ModelUsage;
 }
 
 // @public (undocumented)
@@ -68459,6 +68540,7 @@ export interface OmegaSpend {
 
 // @public (undocumented)
 export interface OmegaSpendAttemptSettlement {
+    readonly cachedInput?: Pick<ModelUsage, "cacheReadInputTokens" | "cacheWriteInputTokens" | "cacheWrite1hInputTokens">;
     // (undocumented)
     readonly chargedSpend: OmegaSpend;
     // (undocumented)
@@ -69346,6 +69428,8 @@ export interface OmegaVoiceTurnResult {
     readonly responseAudio: Uint8Array;
     // (undocumented)
     readonly responseText: string;
+    readonly speechUsage?: ModelUsage;
+    readonly spokenText?: string;
     // (undocumented)
     readonly transcript: string;
 }
@@ -69406,11 +69490,15 @@ export type OmegaVoiceTurnStreamEvent = {
     readonly audio: Uint8Array;
     readonly format: string;
     readonly contentType: string;
+    readonly spokenText?: string;
+    readonly speechUsage?: ModelUsage;
 } | {
     readonly kind: "voice.synthesis.completed";
     readonly audio: Uint8Array;
     readonly format: string;
     readonly contentType: string;
+    readonly spokenText?: string;
+    readonly speechUsage?: ModelUsage;
 } | {
     readonly kind: "voice.turn.completed";
     readonly result: OmegaVoiceTurnResult;
@@ -71331,6 +71419,9 @@ export const OPENAI_EMBEDDING_DEFAULT_MODEL: "text-embedding-3-small";
 // @public (undocumented)
 export const OPENAI_PROMPT_CACHE_KEY_ENV = "OMEGA_PROMPT_CACHE_KEY";
 
+// @public
+export const OPENAI_REALTIME_SPEECH_MODEL = "gpt-realtime-2.1-mini";
+
 // @public (undocumented)
 export interface OpenAIAdaptiveProviderOptions {
     // (undocumented)
@@ -71386,6 +71477,7 @@ export interface OpenAIAdaptiveProviderOptions {
     readonly timeoutMs?: number;
     // (undocumented)
     readonly token?: () => string | Promise<string>;
+    readonly toolResultImageBridge?: "user-message";
     // (undocumented)
     readonly totalTimeoutMs?: number;
 }
@@ -71712,6 +71804,9 @@ export type OpenRouterPlugin = {
     readonly id: "response-healing";
     readonly enabled?: boolean;
 };
+
+// @public
+export function openSqliteWorkflowRunStore(databasePath: string, options?: SqliteWorkflowRunStoreOptions): Promise<SqliteWorkflowRunStore>;
 
 // @public (undocumented)
 type Operation = "save" | "saveIf" | "get" | "list" | "append" | "load" | "conflict";
@@ -72494,6 +72589,9 @@ export interface OtlpTraceExportRequest {
         }[];
     }[];
 }
+
+// @public (undocumented)
+type Outcome = "done" | "unknown" | "none";
 
 // @public
 export interface OutcomeProbe {
@@ -84195,6 +84293,9 @@ export interface RunExperimentInput {
 }
 
 // @public
+export function runFailureLimit(error: unknown): OmegaRunFailureLimit | undefined;
+
+// @public
 export function runForgedTest(impl: (input: JsonObject) => unknown, test: ForgedTest): boolean;
 
 // @public
@@ -84454,6 +84555,16 @@ export function runNamedTeam(teamId: string, task: string, options: NamedTeamRun
 export type RunnerClock = () => string;
 
 // @public
+export interface RunNoProgress {
+    readonly message: string;
+    readonly repeatedCall?: {
+        readonly toolName: string;
+        readonly times: number;
+        readonly answersChanged?: true;
+    };
+}
+
+// @public
 export function runOmegaDurableTaskEpoch(input: RunOmegaDurableTaskEpochInput): Promise<OmegaDurableTaskEpochReceipt>;
 
 // @public
@@ -84646,6 +84757,7 @@ export interface RunOutput {
         readonly effective: string;
         readonly source: "run" | "agent" | "subagent";
     };
+    readonly noProgress?: RunNoProgress;
     readonly outputTruncation?: OutputTruncation;
     readonly reasoning?: readonly ModelReasoningBlock[];
     readonly reliabilitySignals?: OmegaReliabilitySignal[];
@@ -85684,7 +85796,7 @@ export interface RuntimeToolResultDirective {
     readonly action: RuntimeToolResultAction;
     // (undocumented)
     readonly messages?: Message | readonly Message[];
-    // (undocumented)
+    readonly noProgress?: RunNoProgress;
     readonly reason?: string;
 }
 
@@ -90017,6 +90129,7 @@ export interface SimulationTurnResult {
     readonly runId: string;
     // (undocumented)
     readonly score: number;
+    readonly stopped?: string;
     // (undocumented)
     readonly traceEvents: TraceEvent[];
     // (undocumented)
@@ -95258,6 +95371,11 @@ export class SqliteWorkflowRunStore implements WorkflowRunStore {
     saveIf(id: string, build: (current: WorkflowRunRecord | undefined) => WorkflowRunCreate | undefined): Promise<WorkflowRunRecord | undefined>;
     // (undocumented)
     saveIfOwned(id: string, expectedOwner: unknown, build: (current: WorkflowRunRecord | undefined) => WorkflowRunCreate | undefined): Promise<WorkflowRunRecord | undefined>;
+}
+
+// @public
+export interface SqliteWorkflowRunStoreOptions extends SqliteStoreOptions {
+    readonly workflowCheckpointEncoding?: "full" | "delta";
 }
 
 // @public
@@ -103753,6 +103871,17 @@ export interface VertexEmbeddingTaskTypes {
 }
 
 // @public
+export interface VertexGeminiImageProviderOptions {
+    readonly apiVersion?: string;
+    readonly fetch?: typeof fetch;
+    readonly location?: string;
+    readonly model?: string;
+    readonly project: string;
+    readonly serviceAccount?: ServiceAccount;
+    readonly tokenSource?: () => Promise<string>;
+}
+
+// @public
 export function vertexGeminiProviderId(model: string, location: string, alias?: string): string;
 
 // @public
@@ -105058,6 +105187,9 @@ export function withSemanticIndex(store: WorkflowStore, options: SemanticWorkflo
 
 // @public
 export function withSemanticResponseCache(provider: ModelProvider, cache: SemanticResponseCacheStore, options: SemanticResponseCacheOptions): ModelProvider;
+
+// @public
+export function withShippedModelLimits(declared: ModelLimits | undefined, providerId: string, modelId: string): ModelLimits | undefined;
 
 // @public
 export function withSpecialistRoles(formation: SocietyFormationRecord, specialistRoles: readonly SocietyRole[] | undefined): SocietyFormationRecord;

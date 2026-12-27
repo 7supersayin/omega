@@ -9,6 +9,7 @@
  * (core's chat-message-order.ts). A team gets it beside the request (`reported`), and what the team learns from the
  * turn does not hold it. The turn counts as one that has read text from outside (approval-gate.ts).
  */
+import type { OutputEnds } from "./tui/whole-output.js"; import type { StaysHere } from "./own-line-passwords.js";
 import type { Message } from "@omega/core";
 import { ownField } from "../own-fields.js";
 import type { ChatBackgroundTaskSettlementEvent } from "./background-task-events.js";
@@ -90,22 +91,22 @@ export class SettledLaneResults {
 
   /**
    * What the person's own `!` line printed: they look at it and ask "why does it fail?". Keys in it are masked. `ranAt`: where the
-   * chat's model was, so that it goes to no other place than the rest of the chat. `isPrivate`: the line names a file that holds
-   * keys or passwords; a password in plain words cannot be told from other words, so nothing of it goes. Returns what is said.
+   * chat's model was, so that it goes to no other place than the rest of the chat. `stays`: it is out of a file that holds keys or
+   * passwords; a password in plain words cannot be told from other words, so the model reads only that there was a line, and which
+   * one when nothing but files stand in it. Returns what is said.
    */
-  typed(line: string, printed: string, sessionId: string, ranAt: string, isPrivate = false): string {
-    if (isPrivate) return TYPED_STAYS_HERE;
-    const words = withoutMiddle(maskedForModel(printed), TYPED_CHARS);
+  typed(line: string, printed: string, sessionId: string, ranAt: string, stays: StaysHere | false = false, ends?: OutputEnds): string {
+    const words = stays !== false ? NOT_PASSED_ON : ends === undefined ? withoutMiddle(maskedForModel(printed), TYPED_CHARS) : endsForModel(printed, ends);
     this.waiting.set(`!${++this.typedLines}`, {
       typed: true,
       sessionId,
       work: { ranAt },
-      text: `$ ${withoutMiddle(maskedForModel(line), LINE_CHARS)}\n${words === "" ? "(no output)" : words}`,
+      text: stays !== false && stays !== "output" ? NEITHER_PASSED_ON : `$ ${withoutMiddle(maskedForModel(line), LINE_CHARS)}\n${words === "" ? "(no output)" : words}`,
       at: Date.now(),
       sent: false,
     });
     this.keepNewest(true);
-    return TYPED_GOES_ALONG;
+    return stays === false ? TYPED_GOES_ALONG : TYPED_STAYS_HERE;
   }
 
   /** The person's lines and the results of tasks are counted apart: five looks at the folder must not push out what a helper found. */
@@ -145,18 +146,32 @@ export class SettledLaneResults {
 
 /** Said under what a `!` line printed. */
 export const TYPED_GOES_ALONG = "Omega sees this output with your next message.";
-export const TYPED_STAYS_HERE = "Omega does not see this output: it can hold passwords.";
+export const TYPED_STAYS_HERE = "Omega does not see this: it can hold passwords. Paste what Omega may see.";
+/** The model reads one of these in place of it. */
+const NOT_PASSED_ON = "(What it printed was not passed on, because it can hold passwords. Ask the user for what you need of it.)";
+const NEITHER_PASSED_ON =
+  "(The user ran a line of their own on a file that can hold passwords. Neither the line nor what it printed was passed on. Ask the user for what you need of it.)";
 
 /**
  * With no key in it: masked as the result of a command that the model runs is, and then as the screen masks. Before any cut, for
  * half a key is no key any more.
  */
 const maskedForModel = (text: string): string =>
-  redactSensitiveText(redactSecretSpans(sanitizeExternalTerminalText(text))).trim();
+  redactSensitiveText(redactSecretSpans(withoutPasted(sanitizeExternalTerminalText(text), "[redacted]"))).trim();
 
 function withoutMiddle(text: string, { start, end }: { readonly start: number; readonly end: number }): string {
   const left = text.length - start - end;
   return left > 0 ? `${text.slice(0, start)}\n… ${left} characters left out …\n${text.slice(-end)}` : text;
+}
+
+/** The same of a long output, of which only the ends came here. `printed`: the two behind each other, and the exit. */
+function endsForModel(printed: string, { top, end, chars }: OutputEnds): string {
+  const exit = printed.slice(printed.lastIndexOf("\n") + 1);
+  const first = maskedForModel(top.join("\n"));
+  const last = maskedForModel(`${end.join("\n")}\n${exit}`);
+  const [start, tail] = [first.slice(0, TYPED_CHARS.start), last.slice(-TYPED_CHARS.end)];
+  const left = chars + first.length - start.length + last.length - tail.length;
+  return `${start}\n… ${left} characters left out …\n${tail}`;
 }
 
 /** The row in front of the person's message that takes `results` to the model. `outside`: a task reported some of it. */
@@ -198,5 +213,6 @@ function shortened(text: string, limit: number, id: string): string {
     : `${text.slice(0, limit)}\n… shortened: task ${id} holds all ${text.length} characters.`;
 }
 import type { HelperWork } from "./words-of-chats.js";
+import { withoutPasted } from "./hidden-keys.js";
 import { redactSensitiveText } from "./local-diagnostics.js";
 import { redactSecretSpans } from "./tool-secret-notice.js";

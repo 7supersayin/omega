@@ -52,6 +52,19 @@ const NOT_ASKED_PREFIXES = ["--workspace-", "--tui-workspace-"] as const;
 export async function envKeyToAsk(
   args: readonly string[],
   io: ChatCommandIo,
+  terminal?: boolean,
+): Promise<EnvKey | undefined> {
+  const found = await keyOfLaunch(args, io, terminal);
+  return found === undefined || isAgreed(found, io.env ?? process.env) ? undefined : found;
+}
+
+const isAgreed = ({ envVar }: EnvKey, env: NodeJS.ProcessEnv): boolean =>
+  readChatModelMemory(env).envKeys.includes(envVar);
+
+/** The key that a launch without a place to run could use: one the person has not said no to. */
+async function keyOfLaunch(
+  args: readonly string[],
+  io: ChatCommandIo,
   terminal = process.stdin.isTTY === true && process.stdout.isTTY === true,
 ): Promise<EnvKey | undefined> {
   const env = io.env ?? process.env;
@@ -62,19 +75,41 @@ export async function envKeyToAsk(
   )
     return undefined;
   const { refusedEnvKeys } = readChatModelMemory(env);
-  const key = vendorsByEnvKey(env).flatMap((vendor): EnvKey[] => {
+  const launch = savedLaunchArgs(args, io);
+  const model = modelWithoutPlace(launch);
+  const has = model === undefined ? () => true : await whoHas(model);
+  const key = vendorsByEnvKey(env).filter(has).flatMap((vendor): EnvKey[] => {
     const envVar =
       VENDOR_PROFILES[vendor].keyless === true ? undefined : vendorEnvApiKey(vendor, env)?.envVar;
     return envVar === undefined || refusedEnvKeys.includes(envVar) ? [] : [{ vendor, envVar }];
   })[0];
-  if (key === undefined || agreedEnvKey(env) !== undefined) return undefined;
+  if (key === undefined || (model === undefined && agreedEnvKey(env) !== undefined)) return undefined;
   if (args.some((arg) => NOT_ASKED_PREFIXES.some((prefix) => arg.startsWith(prefix))))
     return undefined;
-  if (chatRouteNamed(savedLaunchArgs(args, io), env) || (await storedChatVendors(env)).size > 0)
+  if (chatRouteNamed(model === undefined ? launch : [], env) || (await storedChatVendors(env)).size > 0)
     return undefined;
   // An endpoint the person added answers this chat: no other provider's key is needed for it.
-  if ((await addedEndpointChoice(savedLaunchArgs(args, io), env)) !== undefined) return undefined;
+  if ((await addedEndpointChoice(launch, env)) !== undefined) return undefined;
   return (await savedKeysCanBeRead(key.vendor, env)) ? key : undefined;
+}
+
+/**
+ * The model of `--model claude-opus-5-5`, which says what to ask and not where. The key of a company that has this model is what
+ * the start lacks, so the question is about that one; without it the chat could only say that the model has no place to run.
+ */
+function modelWithoutPlace(launch: readonly string[]): string | undefined {
+  const model = valueAfter(launch, "--model")?.trim();
+  const isPlaced = valueAfter(launch, "--backend") !== undefined || launch.some((arg) => arg.startsWith("--backend="));
+  return model === "" || isPlaced ? undefined : model;
+}
+
+/** Whether a company's list has `model`, also by its short name. The lists are read only for a launch that names one. */
+async function whoHas(model: string): Promise<(vendor: ConnectVendor) => boolean> {
+  const [{ canonicalizeModelAlias }, { catalogModelIdsForVendor }] = await Promise.all([
+    import("../connect/model-aliases.js"),
+    import("../connect/models-dev.js"),
+  ]);
+  return (vendor) => catalogModelIdsForVendor(vendor).includes(canonicalizeModelAlias(vendor, model));
 }
 
 /** `Found a key for OpenAI on this computer (OPENAI_API_KEY).`, with the host when a base URL sends the key elsewhere. */
@@ -102,6 +137,45 @@ export interface EnvKeyTerminal {
     pause(): unknown;
   };
   readonly write: (text: string) => unknown;
+  /** Gets what a person typed for the chat meanwhile. None of it answers the question. */
+  readonly typed?: (words: TypedWords) => void;
+}
+
+/** What a person typed before the chat was there. `message`: one line that ended with Enter, so it is sent. `draft`: it waits in the box. */
+export interface TypedWords {
+  readonly message?: string;
+  readonly draft?: string;
+}
+
+/** A word that was meant for the question. */
+const LONE_ANSWER = /^\s*(?:y|yes|n|no|1|2)\s*$/iu;
+const PASTE_MARK = /\u001b\[20[01]~/u;
+/** The sequences for arrows, Home and their like, for the marks of a paste, and a lone Esc. */
+const KEY_SEQUENCES = /\u001b(?:\[[0-?]*[ -/]*[@-~]|O[A-Za-z]|[^[O]?)/gu;
+
+/** What stands in a line editor behind these keys: Backspace and Ctrl+U take signs away. */
+function textOf(keys: string): string {
+  let text = "";
+  for (const sign of Array.from(keys.replace(KEY_SEQUENCES, "").replace(/\r\n?/gu, "\n"))) {
+    if (sign === "\u007f" || sign === "\b") text = Array.from(text).slice(0, text.endsWith("\n") ? undefined : -1).join("");
+    else if (sign === "\u0015") text = text.slice(0, text.lastIndexOf("\n") + 1);
+    else if (sign === "\n" || sign === "\t" || !/\p{Cc}/u.test(sign)) text += sign;
+  }
+  return text;
+}
+
+/**
+ * The words among the keys that came before the question and over it. Only one line that a hand ended with Enter before the question goes out
+ * by itself: more lines, a paste, and what was typed over the question wait in the box. A key is never kept.
+ */
+export function wordsTyped(before: string, over: string): TypedWords {
+  const first = textOf(before);
+  const then = LONE_ANSWER.test(textOf(over)) ? "" : textOf(over);
+  if (holdsKey(first) || holdsKey(then) || holdsKey(first + then)) return {};
+  const lines = first.split("\n").filter((line) => line.trim() !== "");
+  const isSent = lines.length === 1 && first.endsWith("\n") && !PASTE_MARK.test(before);
+  const draft = (isSent ? then : first + then).trim();
+  return { ...(isSent ? { message: lines[0]!.trim() } : {}), ...(draft === "" ? {} : { draft }) };
 }
 
 /** Quiet before the question is shown, and how long after it a key still counts as typed before it was seen. */
@@ -127,6 +201,7 @@ export async function askEnvKeyQuestion(
   terminal: EnvKeyTerminal,
 ): Promise<EnvKeyAnswer> {
   const { stdin, write } = terminal;
+  let before = "", over = "";
   const wasRaw = stdin.isRaw === true;
   return await new Promise<EnvKeyAnswer>((resolve) => {
     let shown = false;
@@ -148,6 +223,7 @@ export async function askEnvKeyQuestion(
       if (!wasRaw) stdin.setRawMode?.(false);
       stdin.pause();
       if (shown && answer !== "leave") mark(answer === "yes" ? 0 : 1); // what stays on the screen says what was chosen
+      if (answer !== "leave") terminal.typed?.(wordsTyped(before, over));
       resolve(answer);
     };
     // Each key that is no answer starts the pause again.
@@ -162,11 +238,14 @@ export async function askEnvKeyQuestion(
       const keys = chunk.toString();
       if (keys.includes("\u0003")) return settle("leave");
       if (!shown) {
+        before += keys;
         typedBefore = true;
         clearTimeout(timer);
         timer = setTimeout(show, ENV_KEY_QUIET_MS);
         return;
       }
+      const isUnseen = !seen || escape !== undefined;
+      if (isUnseen) over += keys;
       if (!seen) return typing();
       // Over a slow line an arrow key can arrive as Esc and then `[A`: a lone Esc counts once nothing follows it.
       if (escape !== undefined) {
@@ -177,6 +256,7 @@ export async function askEnvKeyQuestion(
       if (keys === "\r" || keys === "\n" || keys === "\r\n") return settle(marked === 0 ? "yes" : "no");
       const arrow = regExpExec(ARROW, keys)?.[1];
       if (arrow !== undefined) return mark(arrow === "A" ? 0 : 1);
+      over += keys;
       if (keys === "\u001b") escape = setTimeout(() => settle("no"), 60);
       else typing();
     };
@@ -197,8 +277,10 @@ export async function askEnvKeyQuestion(
   });
 }
 
-/** What the launch does after the question: go on with these arguments, or stop with an exit code. */
-export type EnvKeyLaunch = { readonly args: readonly string[] } | { readonly exitCode: number };
+/** What the launch does after the question: go on with these arguments and the words that were typed meanwhile, or stop with an exit code. */
+export type EnvKeyLaunch =
+  | { readonly args: readonly string[]; readonly firstMessage?: string; readonly draft?: string }
+  | { readonly exitCode: number };
 
 /** Asks when {@link envKeyToAsk} finds a key, remembers a yes, and on a no opens setup before the chat goes on. */
 export async function launchWithEnvKeyQuestion(
@@ -206,32 +288,53 @@ export async function launchWithEnvKeyQuestion(
   io: ChatCommandIo,
   fullScreen: boolean,
 ): Promise<EnvKeyLaunch> {
-  const key = await envKeyToAsk(args, io);
+  const key = await keyOfLaunch(args, io);
   if (key === undefined) return { args };
   const env = io.env ?? process.env;
+  // A model that was named alone goes to the company that has it, now and with every later start.
+  const isNamed = modelWithoutPlace(savedLaunchArgs(args, io)) !== undefined;
+  const placed = { args: [...args, "--backend", key.vendor] };
+  if (isAgreed(key, env)) return isNamed ? placed : { args };
   stopStartupProgress();
   await firstScreen()?.leave();
+  let typed: TypedWords = {};
   const answer = await askEnvKeyQuestion(envKeyQuestion(key, env), {
     stdin: process.stdin,
     write: (text) => process.stdout.write(text),
+    typed: (words) => void (typed = words),
   });
   if (answer === "leave") return { exitCode: 130 };
+  const words = besideFirst(typed, io.firstMessage !== undefined);
   if (answer === "yes") {
-    // The shortest way in begins with the newest model of the key, like every other one.
+    // The shortest way in begins with the newest model of the key, like every other one. A model that was named stays.
     const { beginWithNewest, priceOfNewest, sayOnTheScreen } = await import("../chat/newest-model-of-key.js");
     const value = vendorEnvApiKey(key.vendor, env)?.value;
-    const newest = value === undefined ? undefined : await beginWithNewest({ vendor: key.vendor, key: value, env, fetch: io.fetch });
+    const newest = value === undefined || isNamed ? undefined : await beginWithNewest({ vendor: key.vendor, key: value, env, fetch: io.fetch });
     const price = priceOfNewest(key.vendor, newest, env);
     if (price !== undefined) (fullScreen ? sayOnTheScreen : (line: string) => process.stdout.write(`${line}\n`))(price);
-    if (rememberEnvKey(env, key.envVar)) return { args };
+    if (!fullScreen) sayNotSent(words.draft);
+    if (rememberEnvKey(env, key.envVar)) return { ...(isNamed ? placed : { args }), ...words };
     // A home that can not be written costs the question again next time, not this chat.
     agreeInThisRun(profileHome(env), key.envVar);
-    return { args: [...args, "--backend", key.vendor] };
+    return { ...placed, ...words };
   }
   refuseEnvKey(env, key.envVar);
-  if (fullScreen) return { args }; // nothing is set up then, so the chat opens the ways to connect
+  if (fullScreen) return { args, ...words }; // nothing is set up then, so the chat opens the ways to connect
+  sayNotSent(words.draft);
+  if (words.firstMessage !== undefined) return (await setupForHeldMessage(words.firstMessage, args, io)) ? { args, firstMessage: words.firstMessage } : { exitCode: 1 }; // it was shown, as for every held message
   const exitCode = await runTerminalSetup(args, io);
   return exitCode === 130 ? { exitCode } : { args };
+}
+
+/** `omega "my question"` has its first message already: then the typed one waits in the box too. */
+function besideFirst({ message, draft }: TypedWords, hasFirst: boolean): { readonly firstMessage?: string; readonly draft?: string } {
+  const waits = [...(hasFirst && message !== undefined ? [message] : []), ...(draft === undefined ? [] : [draft])].join("\n");
+  return { ...(message !== undefined && !hasFirst ? { firstMessage: message } : {}), ...(waits === "" ? {} : { draft: waits }) };
+}
+
+/** The line chat has no box in which words can wait, so it shows them. */
+function sayNotSent(words: string | undefined): void {
+  if (words !== undefined) process.stdout.write(`\n  What you typed before was not sent:\n  ${printableName(words)}\n\n`);
 }
 
 function launchWorkspace(args: readonly string[], io: ChatCommandIo): string {
@@ -332,3 +435,5 @@ import { omegaHomePermissionLine } from "../omega-home-permission.js";
 import { profileHome } from "../chat/profiles.js";
 import { agreeInThisRun } from "../connect/agreed-key.js";
 import { firstScreen } from "../chat/first-screen.js";
+import { holdsKey } from "../chat/typed-keys.js";
+import { printableName } from "../chat/directory-trust-preview.js";

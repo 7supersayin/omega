@@ -7,9 +7,11 @@
  */
 import { useEffect, useLayoutEffect, useState } from "react";
 import { useStdout } from "ink";
+import { enterScreen, leaveScreen } from "./own-ground.js";
 
 const ENTER = "\u001b[?1049h\u001b[H";
 const LEAVE = "\u001b[?1049l";
+const HOME = "\u001b[H";
 
 let onOwnScreen = false;
 
@@ -44,7 +46,7 @@ export function useChatScreen(own: boolean, options: { readonly started: boolean
     if (own === on) return;
     paintPending(true);
     holdFrames(true);
-    if (stdout.isTTY === true) stdout.write(own ? ENTER : `\u001b[H\u001b[J${LEAVE}`);
+    if (stdout.isTTY === true) stdout.write(own ? enterScreen() + HOME : `${HOME}\u001b[J${leaveScreen()}`);
     if (!own) options.cameBack();
     holdFrames(false, own ? "second" : "first");
     setOn(own);

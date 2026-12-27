@@ -2,16 +2,16 @@
  * One screen that is chosen from: a title, perhaps a dim line or two, the lines to choose, one hint. Up and Down move the mark, Enter takes
  * the marked line, Esc goes back; 1 to 9 take a line at once, as before. A list longer than the room moves with its mark.
  */
-import { Box, Text } from "ink";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { Text, useStdout } from "ink";
+import { type ReactNode, useState } from "react";
 import { ownField } from "../../../own-fields.js";
 import { cellWidth, padToCells } from "../../cell-width.js";
 import { useLiveState } from "../live-state.js";
 import { usePickerInput } from "../picker-input.js";
-import { PASTE_PAUSE_MS } from "./BottomList.js";
-import { pastedText } from "../terminal-input.js";
+import { rolesOf } from "../theme.js";
 import type { WithTheme } from "../types.js";
-import { CHOICE_HINT, ChoiceHint, markOf } from "./choice-hint.js";
+import { CHOICE_HINT, ChoiceHint } from "./choice-hint.js";
+import { airRows, ListFrame, ListNote, ListRow } from "./ListFrame.js";
 import { modelPickerAction } from "./ModelPicker.js";
 
 export interface ChoiceLine<Value> {
@@ -19,6 +19,10 @@ export interface ChoiceLine<Value> {
   readonly words: string;
   /** What the line means, dim beside it. */
   readonly more?: string | undefined;
+  /** This is what holds at the moment. */
+  readonly isNow?: boolean;
+  /** `more` says that something waits for the person. */
+  readonly warns?: boolean;
 }
 
 export interface ChoiceScreenProps<Value> extends WithTheme {
@@ -55,7 +59,7 @@ export interface ChoiceScreenProps<Value> extends WithTheme {
    * Text is the begin of a message, and goes there. The caller closes the screen; an Enter behind it chooses nothing. A paste comes
    * whole, with its lines.
    */
-  readonly onText?: (text: string, isPaste: boolean) => void;
+  readonly onText?: ((text: string, isPaste: boolean) => void) | undefined;
 }
 
 /** The part of a list that has room, with the marked line always in it. */
@@ -95,36 +99,8 @@ export function ChoiceScreen<Value>({
     ),
   );
   const [early, setEarly] = useState<string | undefined>(undefined);
-  const isTyping = useRef(false);
-  const paste = useRef<{ text: string; pause?: NodeJS.Timeout }>({ text: "" });
-  const givePaste = (): void => {
-    clearTimeout(paste.current.pause);
-    const text = pastedText(paste.current.text);
-    paste.current = { text: "" };
-    if (text.trim() === "") return;
-    isTyping.current = true;
-    onText?.(text, true);
-  };
-  const latestGive = useRef(givePaste);
-  latestGive.current = givePaste;
-  useEffect(() => () => clearTimeout(paste.current.pause), []);
   usePickerInput(
     (ch, key, pasted) => {
-      if (onText !== undefined && pasted) {
-        clearTimeout(paste.current.pause);
-        // For an end that never comes.
-        const pause = setTimeout(() => latestGive.current(), PASTE_PAUSE_MS);
-        paste.current = { text: paste.current.text + ch, pause };
-        return undefined;
-      }
-      if (paste.current.text !== "") givePaste();
-      const isText = !key.ctrl && !key.meta && !key.return && /^[^\p{Cc}]+$/u.test(ch);
-      if (onText !== undefined && isText && (isTyping.current || ch.trim() !== "")) {
-        isTyping.current = true;
-        onText(ch, false);
-        return undefined;
-      }
-      if (isTyping.current) return "drop";
       if (pasted) return "for-message";
       if (!digits && /^\d$/u.test(ch)) return "drop";
       const choose = (value: Value): "closed" | undefined => {
@@ -154,7 +130,7 @@ export function ChoiceScreen<Value>({
       } else if (ch.length > 0) return "drop"; // typed text, and the Enter that ends it, is not for this list
       return undefined;
     },
-    { breaksAreText: () => onText !== undefined, onPasteEnd: givePaste },
+    { onText },
   );
   return (
     <ChoiceView
@@ -176,10 +152,17 @@ export function ChoiceScreen<Value>({
 
 export interface ChoiceViewProps extends WithTheme {
   readonly title: string;
+  /** What is typed to search the lines, behind the title. */
+  readonly typed?: string;
   readonly isWarning?: boolean;
   readonly notes?: readonly string[];
   readonly children?: ReactNode;
-  readonly lines: readonly { readonly words: string; readonly more?: ReactNode }[];
+  readonly lines: readonly {
+    readonly words: string;
+    readonly more?: ReactNode;
+    readonly isNow?: boolean;
+    readonly warns?: boolean;
+  }[];
   /** Which line has the mark. */
   readonly marked: number;
   readonly columns?: number | undefined;
@@ -193,6 +176,7 @@ export interface ChoiceViewProps extends WithTheme {
 export function ChoiceView({
   theme,
   title,
+  typed,
   isWarning = false,
   notes = [],
   children,
@@ -209,52 +193,47 @@ export function ChoiceView({
       .filter(({ more }) => more !== undefined && more !== "")
       .map(({ words }) => cellWidth(words)),
   );
-  const { start, end } = linesInView(lines.length, marked, room);
+  const { stdout } = useStdout();
+  const { start, end } = linesInView(lines.length, marked, room - airRows(stdout?.rows));
   return (
-    <Box
-      flexDirection="column"
-      paddingX={2}
-      marginTop={1}
-      {...(columns !== undefined ? { width: Math.max(8, columns) } : {})}
-    >
-      <Text color={isWarning ? theme.warn : theme.text} bold>
-        {title}
-      </Text>
-      {notes.map((note) => (
-        <Text key={note} color={theme.muted}>
-          {note}
-        </Text>
-      ))}
-      {children}
-      <Box flexDirection="column" marginTop={1}>
-        {lines.slice(start, end).map(({ words, more }, offset) => {
-          const isMarked = start + offset === marked;
-          return (
-            <Text key={start + offset} wrap="truncate-end">
-              <Text color={theme.accentBright}>{markOf(isMarked)}</Text>
-              <Text color={theme.text} bold={isMarked}>
-                {more === undefined || more === "" ? words : padToCells(words, width)}
-              </Text>
-              {more === undefined || more === "" ? null : (
-                <Text color={theme.muted}>
-                  {"  "}
-                  {more}
-                </Text>
-              )}
-            </Text>
-          );
-        })}
-      </Box>
-      <Box marginTop={1}>
-        {early !== undefined ? (
-          <Text color={theme.warn}>{early}</Text>
+    <ListFrame
+      theme={theme}
+      title={title}
+      typed={typed}
+      isWarning={isWarning}
+      columns={columns}
+      note={lines.length > end - start ? `${start + 1} to ${end} of ${lines.length}` : undefined}
+      head={
+        notes.length === 0 && (children === undefined || children === null) ? null : (
+          <>
+            {notes.map((note) => (
+              <ListNote key={note} theme={theme}>
+                {note}
+              </ListNote>
+            ))}
+            {children}
+          </>
+        )
+      }
+      foot={
+        early !== undefined ? (
+          <Text color={rolesOf(theme).waits}>{early}</Text>
         ) : (
-          <ChoiceHint
-            theme={theme}
-            text={lines.length > end - start ? `${hint} · ${marked + 1} of ${lines.length}` : hint}
-          />
-        )}
-      </Box>
-    </Box>
+          <ChoiceHint theme={theme} text={hint} />
+        )
+      }
+    >
+      {lines.slice(start, end).map(({ words, more, isNow, warns }, offset) => (
+        <ListRow
+          key={start + offset}
+          theme={theme}
+          isMarked={start + offset === marked}
+          isNow={isNow === true}
+          words={more === undefined || more === "" ? words : padToCells(words, width)}
+          more={more}
+          {...(warns === true ? { moreColor: theme.warn } : {})}
+        />
+      ))}
+    </ListFrame>
   );
 }

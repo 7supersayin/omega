@@ -20,11 +20,13 @@ const WRITE: ScriptedReply = {
 
 function setUp(
   replies: readonly (ScriptedReply | string)[],
-  look: () => Promise<string | undefined>,
+  look: (isShown: boolean) => Promise<string | undefined>,
   more: Record<string, unknown> = {},
+  surface: { readonly options?: object; readonly holds?: boolean } = {},
 ) {
   let isDue = false;
   let looks = 0;
+  const events: string[] = [];
   const middleware: RuntimeMiddleware = {
     name: "look",
     editsArguments: false,
@@ -33,11 +35,15 @@ function setUp(
     },
     [BEFORE_END]: () =>
       isDue
-        ? async () => {
-            isDue = false;
-            looks += 1;
-            return await look();
-          }
+        ? Object.assign(
+            async (_signal: AbortSignal | undefined, isShown: boolean) => {
+              isDue = false;
+              looks += 1;
+              events.push(`look, ${isShown ? "shown" : "not shown"}`);
+              return await look(isShown);
+            },
+            surface.holds === true ? { [Symbol.for("omega.runtime.holds-answer")]: true } : {},
+          )
         : undefined,
   } as RuntimeMiddleware;
   const tools = new ToolRegistry({ validateInput: true });
@@ -73,12 +79,18 @@ function setUp(
   return {
     model,
     shown: () => shown,
+    events,
     looks: () => looks,
     run: (signal?: AbortSignal) =>
       runtime.run(agent, { input: "Make a page." }, {
         ...(signal === undefined ? {} : { signal }),
-        onModelStreamEvent: (event: ModelStreamEvent) => {
-          if (event.kind === "model.stream.delta") shown += String(event.content);
+        ...surface.options,
+        onModelStreamEvent: (event: ModelStreamEvent, at: { readonly provisional?: boolean }) => {
+          if (event.kind === "model.stream.retracted")
+            events.push(`taken back, ${String(event.metadata?.["reason"])}`);
+          if (event.kind !== "model.stream.delta") return;
+          shown += String(event.content);
+          events.push(`${String(event.content)}${at.provisional === true ? " (unchecked)" : ""}`);
         },
       } as OmegaRuntimeRunOptions),
   };
@@ -104,6 +116,39 @@ it("keeps the last answer back for the look, and gives the model what was seen",
     ),
   ).toHaveLength(2);
   expect(chat.shown()).toBe("It opens.");
+});
+
+const SHOWN = { options: { [Symbol.for("omega.runtime.shown-before-check")]: true } };
+
+it("shows the answer while it is written where the surface shows it before its check, and takes it back after a find", async () => {
+  const chat = setUp(
+    [WRITE, "Done!", "It was empty. Repaired."],
+    async () => "FOUND: it is empty",
+    {},
+    SHOWN,
+  );
+  expect((await chat.run()).content).toBe("It was empty. Repaired.");
+  expect(chat.events).toEqual([
+    "Done! (unchecked)",
+    "look, shown",
+    "taken back, pre_finish_verify",
+    expect.stringMatching(/^It was empty\. Repaired\./u),
+  ]);
+});
+
+it("shows it once and keeps it when there was nothing to see", async () => {
+  const chat = setUp([WRITE, "Done!"], async () => undefined, {}, SHOWN);
+  expect((await chat.run()).content).toBe("Done!");
+  expect(chat.events).toEqual(["Done! (unchecked)", "look, shown"]);
+});
+
+it("holds the answer back for a look that always answers, and wherever the surface does not ask for it", async () => {
+  for (const surface of [{ ...SHOWN, holds: true }, {}, { holds: true }]) {
+    const chat = setUp([WRITE, "Blind.", "It opens."], async () => "SEEN: it opens", {}, surface);
+    expect((await chat.run()).content).toBe("It opens.");
+    expect(chat.events[0]).toBe("look, not shown");
+    expect(chat.shown()).toBe("It opens.");
+  }
 });
 
 it("ends with the answer when there was nothing to see", async () => {

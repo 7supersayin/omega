@@ -5,6 +5,9 @@
  */
 import type { StepWords } from "../../society/member-watch.js";
 
+/** Who works for Omega in this chat, alone or in a team: the word stands here and nowhere else. */
+export const AGENT = "agent";
+
 /** `6s`, `1m 40s`, `2h 47m`. */
 export function teamClock(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000));

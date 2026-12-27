@@ -193,7 +193,7 @@ function failedTurnCounter() {
   let failed = 0;
   let unanswered = 0;
   let current: ChatFailedTurnRecord | undefined;
-  let isOpen = false;
+  let isOpen = false, isBare = false; // `isBare`: no row of an answer stands behind the message
   const close = (): void => {
     if (current !== undefined) failed += 1;
     else if (isOpen) unanswered += 1;
@@ -201,15 +201,15 @@ function failedTurnCounter() {
     isOpen = false;
   };
   return {
-    openTurn: close,
+    openTurn: () => { close(); isBare = true; },
     assistantRow: (failure: ChatFailedTurnRecord | undefined, isUnanswered = false): void => {
       current = failure;
-      isOpen = isUnanswered;
+      isOpen = isUnanswered; isBare = false;
     },
     result: (): Pick<TranscriptTurnCount, "failed" | "unanswered" | "lastFailure" | "lastFailureWords"> => {
       const last = current;
       const words = last === undefined ? undefined : providerFailureWords(last)?.replace(/[.\s]+$/u, "");
-      close();
+      isOpen ||= isBare; close();
       return {
         ...(failed > 0 ? { failed } : {}),
         ...(unanswered > 0 ? { unanswered } : {}),
@@ -358,12 +358,12 @@ export function transcriptRowTurns(history: readonly Message[]): TranscriptRowTu
  * A persisted conversation as the full-screen TUI repaints it: each `/compact` summary row
  * is labelled by the turns it folded and carries their count, so every resume notice counts turns.
  */
-export function resumedTranscriptMessages(messages: readonly Message[]): ReturnType<typeof resumedConversationMessages> {
+export function resumedTranscriptMessages(messages: readonly Message[], isAtWorkElsewhere = false, isOpenElsewhere = false): ReturnType<typeof resumedConversationMessages> {
   const rows = transcriptRowTurns(messages).map((row, index) => {
     const foldedTurns = compactedTurnsOf(messages[index]!);
     return foldedTurns === undefined ? row : { ...row, foldedTurns };
   });
-  return resumedConversationMessages(messages, rows);
+  return resumedConversationMessages(messages, rows, isAtWorkElsewhere, isOpenElsewhere);
 }
 
 /**

@@ -88,8 +88,9 @@ test("variation: a ledger counts the calls of a run that fails, the failed call 
   assert.match(String(log.mock.calls[0]!.arguments[0]), /^failed: Model provider openai:gpt-6-luna failed: 500/);
   // The three settled calls count what the vendor reported: 412 + 498 + 405 input tokens and
   // 18 + 26 + 17 output tokens. The failed call is charged its whole reservation: its estimated input
-  // and the full 1,024-token output reserve, since the vendor may have billed it.
-  assert.equal(spent.outputTokens, 61 + 1024);
+  // and the full output reserve, since the vendor may have billed it: 1,024 tokens and what a sixteenth
+  // of the budget pays for, 156 more.
+  assert.equal(spent.outputTokens, 61 + 1180);
   const failedInputEstimate = spent.inputTokens - 1315;
   assert.ok(failedInputEstimate > 0, "the failed call's estimated input is charged");
   assert.equal(spent.totalTokens, spent.inputTokens + spent.outputTokens);

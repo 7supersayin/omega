@@ -31,7 +31,10 @@ vi.setConfig({ testTimeout: 60_000 });
 const LEVELS = ["(", "${a:-", "@(", ">(", '"${a:-', "-c ", "-e ", "time -f ", "xargs "];
 /** The levels that are parts in parts. Past a depth such a line is not read further, and the refusal says so. */
 const PARTS_IN_PARTS = new Set(["${a:-", ">(", '"${a:-']);
-const nested = (level: string): string => `touch made-by-the-line; ${level.repeat(20_000)}`;
+/** The characters of a line that every such system can start. */
+const ROOM = process.platform === "win32" ? 30_000 : 120_000;
+const nested = (level: string): string =>
+  `touch made-by-the-line; ${level.repeat(Math.min(20_000, Math.floor(ROOM / level.length)))}`;
 
 let root: string;
 let sandbox: ReadRootSandbox;
@@ -183,7 +186,9 @@ describe("a command line with very many levels", () => {
     );
     await expect(refused).rejects.toThrow(ScheduleRefusedError);
     // Parentheses that nothing closes are a part without an end, and the refusal says that.
-    const reason = level === "(" ? "end is not certain" : "explicit confirmation";
+    // Of programs that start programs only so many are followed.
+    const others = level === "xargs " ? "too long to check" : "explicit confirmation";
+    const reason = level === "(" ? "end is not certain" : others;
     await expect(refused).rejects.toThrow(
       PARTS_IN_PARTS.has(level) ? "nested too deeply to check" : reason,
     );

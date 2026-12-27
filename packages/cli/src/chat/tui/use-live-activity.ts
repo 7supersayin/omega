@@ -22,9 +22,10 @@ import {
   type TrayEntry,
   type TrayState,
 } from "./background-tray.js";
+import type { AnswerWait } from "../own-wait.js";
 import type { ToolWait } from "../tool-wait.js";
 
-/** While background rows run, the process list is re-read at most this often (it shells out to `ps`). */
+/** While background rows run, the whole process list is re-read at most this often (it shells out to `ps`). */
 export const TRAY_PROCESS_REFRESH_MS = 10_000;
 
 /** The App's live slice the activity line reads. */
@@ -34,6 +35,7 @@ export interface LiveActivityView {
   readonly streaming: string;
   readonly thinking?: TuiThinking | undefined;
   readonly waitingFor?: string | undefined;
+  readonly answerWait?: AnswerWait | undefined;
   readonly toolWait?: ToolWait | undefined;
   /** `/verbose`: also shows a one-off notice about the machine, such as that it may go to sleep. */
   readonly verbose?: boolean | undefined;
@@ -57,6 +59,8 @@ export interface LiveActivityHandle {
   touch(): void;
   /** Wrap a promise the TUI waits on so the tray shows it while it runs. Returns the same promise. */
   track<T>(label: string, work: Promise<T>): Promise<T>;
+  /** Reads the list of what runs at once: a connected tool answers now, or no longer. */
+  serversChanged(): void;
   /** The source the activity line reads on every tick. */
   source(view: LiveActivityView): LiveActivitySource;
   /** The tray's clock tick: expire finished rows; re-read the process list now and then. */
@@ -89,15 +93,20 @@ const LOOK_AGAIN_MS = 10_000;
  * clock: it is re-read when the busy state or the background-lane count changes (the controller
  * reports both on its status frames), and every {@link TRAY_PROCESS_REFRESH_MS} while a background row
  * runs — the tray's own once-a-second clock drives that, so no extra timer exists, and an idle session
- * with nothing in the background reads nothing.
+ * with nothing in the background reads nothing. On every tick of that clock, and as soon as a call has
+ * ended, `processesNow` says from memory what still runs: a command that somebody ended stands there no
+ * second longer than it has to, and the time it is said to have run is its own.
  */
 export function useLiveActivity(input: {
   /** May resolve later: the live controller reads `ps` off the Ink event loop. */
   readonly listProcesses?:
     | (() => readonly RunningProcess[] | Promise<readonly RunningProcess[]>)
     | undefined;
+  /** The same list without `ps`. */
+  readonly processesNow?: (() => readonly RunningProcess[]) | undefined;
   readonly busy: boolean;
   readonly bgTasks: number;
+  readonly rowsChanged?: number | undefined;
   readonly env?: Readonly<Record<string, string | undefined>> | undefined;
 }): LiveActivityState {
   const [settle, setSettle] = useState<LiveActivitySettle | undefined>(undefined);
@@ -111,6 +120,8 @@ export function useLiveActivity(input: {
   };
   const listRef = useRef(input.listProcesses);
   listRef.current = input.listProcesses;
+  const nowRef = useRef(input.processesNow);
+  nowRef.current = input.processesNow;
   const stateRef = useRef<
     | {
         readonly tracker: LiveActivityTracker;
@@ -142,13 +153,17 @@ export function useLiveActivity(input: {
       const listed = listRef.current();
       live.lastProcessRead = now;
       if (Array.isArray(listed)) {
-        live.processEntries = besideTheAnswer(trayEntriesFromProcesses(listed, now), [...live.commands.values()]);
+        live.processEntries = besideTheAnswer(trayEntriesFromProcesses(listed, now), [
+          ...live.commands.values(),
+        ]);
         besides(listed);
       } else {
         void Promise.resolve(listed).then(
           (rows) => {
             const at = Date.now();
-            live.processEntries = besideTheAnswer(trayEntriesFromProcesses(rows, at), [...live.commands.values()]);
+            live.processEntries = besideTheAnswer(trayEntriesFromProcesses(rows, at), [
+              ...live.commands.values(),
+            ]);
             besides(rows);
             setTray((prev) =>
               advanceTray(prev, [...live.processEntries, ...live.activity.entries()], at),
@@ -162,13 +177,31 @@ export function useLiveActivity(input: {
     setTray((prev) => advanceTray(prev, observed, now));
   };
 
+  /** What changed since the last look, as far as Omega knows it without the table of processes. */
+  const lookNow = (now: number): void => {
+    const rows = nowRef.current?.();
+    if (rows === undefined) return;
+    const entries = besideTheAnswer(trayEntriesFromProcesses(rows, now), [...live.commands.values()]);
+    const states = (all: readonly TrayEntry[]): string => all.map(({ id, status }) => `${id} ${status}`).sort().join("\n");
+    if (states(entries) === states(live.processEntries)) return;
+    live.processEntries = entries;
+    besides(rows);
+    fold(now, false);
+  };
+
+  const look = (): void => {
+    if (live.gone !== true) fold(Date.now(), true);
+  };
   /** Reads the list of what runs a moment later, once for many calls that end together, and never faster than it is worth. */
   const lookSoon = (): void => {
     if (live.look !== undefined || live.gone === true) return;
-    live.look = setTimeout(() => {
-      live.look = undefined;
-      fold(Date.now(), true);
-    }, Math.max(LOOK_AFTER_MS, live.lastProcessRead + LOOK_APART_MS - Date.now()));
+    live.look = setTimeout(
+      () => {
+        live.look = undefined;
+        fold(Date.now(), true);
+      },
+      Math.max(LOOK_AFTER_MS, live.lastProcessRead + LOOK_APART_MS - Date.now()),
+    );
     live.look.unref?.();
   };
 
@@ -196,18 +229,17 @@ export function useLiveActivity(input: {
         }
         live.commands.delete(tool.id);
         // It may have left something running beside the answer.
+        lookNow(Date.now());
         lookSoon();
       },
       message: (role, text, failed) => live.tracker.message(role, text, Date.now(), failed),
       touch: () => live.tracker.touch(Date.now()),
       track: (label, work) => {
         // A process that was stopped, or a tool that is connected, changes the list: it is read as soon as that is done.
-        const look = (): void => {
-          if (live.gone !== true) fold(Date.now(), true);
-        };
         work.then(look, look);
         return live.activity.track(label, work);
       },
+      serversChanged: look,
       source: (view) => {
         const snap = live.tracker.snapshot();
         const running = view.tools
@@ -229,10 +261,13 @@ export function useLiveActivity(input: {
           outputChars: snap.outputChars,
           ...(snap.failover !== undefined ? { failover: snap.failover } : {}),
           ...(snap.reasoningLabel !== undefined ? { reasoningLabel: snap.reasoningLabel } : {}),
-          ...(snap.statusNotice !== undefined && view.verbose === true ? { statusNotice: snap.statusNotice } : {}),
+          ...(snap.statusNotice !== undefined && view.verbose === true
+            ? { statusNotice: snap.statusNotice }
+            : {}),
           quietAfterMs: thresholds.quietAfterMs,
           stallAfterMs: thresholds.stallAfterMs,
           ...(view.waitingFor !== undefined ? { waitingFor: view.waitingFor } : {}),
+          ...(view.answerWait !== undefined ? { answerWait: view.answerWait } : {}),
           ...(view.toolWait !== undefined ? { toolWait: view.toolWait } : {}),
         };
       },
@@ -242,6 +277,7 @@ export function useLiveActivity(input: {
           fold(now, true);
           return;
         }
+        if (runningProcessRow) lookNow(now);
         setTray((prev) => expireTray(prev, now));
       },
     };
@@ -252,6 +288,14 @@ export function useLiveActivity(input: {
   useEffect(() => {
     fold(Date.now(), true);
   }, [input.busy, input.bgTasks]);
+  useEffect(() => {
+    if (input.rowsChanged === undefined) return undefined;
+    // At once for a `!` line, which the chat knows by itself, and once more when a process of /run can be found.
+    fold(Date.now(), true);
+    const timer = setTimeout(() => { if (live.gone !== true) fold(Date.now(), true); }, LOOK_AFTER_MS);
+    timer.unref?.();
+    return () => clearTimeout(timer);
+  }, [input.rowsChanged]);
   // What a command leaves running long after it was called shows up at the next look.
   useEffect(() => {
     if (!input.busy) return undefined;

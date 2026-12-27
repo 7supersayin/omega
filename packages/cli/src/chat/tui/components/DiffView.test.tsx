@@ -58,17 +58,17 @@ describe("a diff that is larger than the window", () => {
 
   it("lists the files, shows the first lines of the chosen one and opens it whole", async () => {
     const { frame, press, onClose, stdin } = open(added(files));
-    expect(frame()).toContain("Changes · 1 of 3 files · +133 −0\n");
+    expect(frame()).toMatch(/Changed since the last commit: 3 files {2,}\+133 *$/mu);
     expect(frame()).toContain("src/cart.js line 1");
     expect(frame()).toContain("Enter opens · Esc back");
     // A file whose lines are all there needs no key to see the rest.
     await press(DOWN, "src/prices.js line 3");
     expect(frame()).not.toContain("Enter opens");
     await press(DOWN, "test/cart.test.js line 1");
-    await press(ENTER, "1 to 11 of 91");
+    await press(ENTER, "1 to 13 of 90");
     await press("G", "test/cart.test.js line 90");
-    expect(frame()).toContain("81 to 91 of 91");
-    await press(ESC, "Changes · 3 of 3 files");
+    expect(frame()).toContain("78 to 90 of 90");
+    await press(ESC, "since the last commit: 3 files");
     expect(onClose).not.toHaveBeenCalled();
     stdin.write(ESC);
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
@@ -96,11 +96,41 @@ describe("a diff that is larger than the window", () => {
 
   it("opens a single file at once, and Enter closes it", async () => {
     const { frame, stdin, onClose, onCopy, press } = open(added({ "a.txt": 30 }));
-    expect(frame()).toContain("1 to 11 of 31");
+    expect(frame()).toContain("1 to 13 of 30");
     await press("c", "Copied.");
     expect(onCopy.mock.calls[0]![0]).toContain("+a.txt line 30");
     stdin.write(ENTER);
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  });
+});
+
+describe("what a message changed, under the row that closes it", () => {
+  const closing = (files: Readonly<Record<string, number>>, most = 6): string => {
+    const changes = changedFiles(added(files)).map(({ path: name, text: diff, added: count }) => ({
+      name,
+      added: count,
+      removed: 0,
+      ...(Object.keys(files).length <= 3 ? { diff } : {}),
+    }));
+    const text = "✓ 2s · changed something, +9 · not tested";
+    const message = { id: "run-closed-1", role: "system", text, changes: { files: changes, most } } as const;
+    return render(<MessageLine theme={defaultTuiTheme} columns={80} message={message} />).lastFrame() ?? "";
+  };
+
+  it("has the lines of a short change, and of a long one only the first with the way to the rest", () => {
+    expect(closing({ "a.txt": 2 })).toContain("  1 +a.txt line 1\n");
+    expect(closing({ "a.txt": 2 })).not.toContain("more");
+    const long = closing({ "a.txt": 40 });
+    expect(long).toContain("a.txt line 3");
+    expect(long).not.toContain("a.txt line 4");
+    expect(long).toContain('37 more rows · Down, then "Files of this chat"');
+  });
+
+  it("names the files where there are many", () => {
+    const names = Object.fromEntries(Array.from({ length: 5 }, (_, n) => [`src/f${n}.ts`, 30]));
+    const text = closing(names);
+    for (const name of Object.keys(names)) expect(text).toContain(`  ${name}  +30`);
+    expect(text).not.toContain("line 1");
   });
 });
 
@@ -109,11 +139,12 @@ describe("the rows of a diff", () => {
     const long = "x".repeat(100);
     const diff = `diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-short\n+${long}\n`;
     const rows = diffRows(changedFiles(diff), 48);
-    expect(rows.map((row) => row.numbers)).toEqual(["     ", " 1   ", "    1", "     ", "     "]);
+    expect(rows.map((row) => row.numbers)).toEqual(["  ", " 1", " 1", "  ", "  "]);
     expect(
       rows
         .filter((row) => row.kind === "add")
-        .map((row) => row.text)
+        // The rest of the line stands one cell further in, under its text.
+        .map((row) => (row.goesOn === true ? row.text.slice(1) : row.text))
         .join(""),
     ).toBe(`+${long}`);
   });
@@ -158,7 +189,7 @@ describe("a diff that fits the window", () => {
     const diff = added({ "src/cart.js": 12, "src/coupons.js": 5 });
     expect(fitsWindow(diff, 80, 45)).toBe(true);
     expect(fitsWindow(diff, 80, 24)).toBe(false);
-    expect(changesInWords(diff, "staged")).toBe("2 files changed, +17 −0 · staged");
+    expect(changesInWords(diff, "staged")).toBe("2 files changed · staged, +17");
     const card = (shownWhole?: true): string =>
       render(
         <MessageLine

@@ -222,6 +222,25 @@ describe("line mode at a terminal with nothing saved (real PTY)", () => {
     expect(no.asked).toEqual([]);
   }, 240_000);
 
+  it("a message sent before the question about the key is sent once the key is used, and only once", async () => {
+    const run = await drive(
+      newHome(),
+      [
+        ["send", "explain the project\\r"],
+        ["wait", QUESTION, 60],
+        ["sleep", 1.5],
+        ["send", "\\r"],
+        ["wait", "a real answer", 60],
+        ["sleep", 2],
+        ...EXIT,
+      ],
+      KEY,
+    );
+    expect(run.failedWait, run.transcript).toBeNull();
+    expect(run.asked).toHaveLength(1);
+    expect(JSON.stringify(run.asked)).toContain("explain the project");
+  }, 150_000);
+
   it("a message typed over the question does not say yes with its Enter", async () => {
     const at = newHome();
     const letters = [..."what is in here now please do tell"].flatMap((letter) => [
@@ -251,9 +270,14 @@ describe("line mode at a terminal with nothing saved (real PTY)", () => {
       ["wait", "Omega asks before it", 60],
       ["sleep", 1.5],
       ["send", "what is in this folder\\r"],
-      ["wait", "Paste an API key", 60],
+      ["wait", "you pay for what you use", 60],
       ["sleep", 0.5],
       ["send", "\\x1b[B"],
+      ["sleep", 0.3],
+      ["send", "\\x1b[B"],
+      ["sleep", 0.3],
+      ["send", "\\x1b[B"],
+      ["sleep", 0.3],
       ["send", "\\r"],
       ["wait", "Paste your API key", 20],
       ["sleep", 0.5],
@@ -356,9 +380,14 @@ describe("--model auto after a no to a key in the environment (real PTY)", () =>
         ["wait", "Omega asks before it", 60],
         ["sleep", 1.5],
         ...say("what is in this folder"),
-        ["wait", "Paste an API key", 60],
+        ["wait", "you pay for what you use", 60],
         ["sleep", 0.5],
         ["send", "\\x1b[B"],
+        ["sleep", 0.3],
+        ["send", "\\x1b[B"],
+        ["sleep", 0.3],
+        ["send", "\\x1b[B"],
+        ["sleep", 0.3],
         ["send", "\\r"],
         ["wait", "Paste your API key", 20],
         ["sleep", 0.5],

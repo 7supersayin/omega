@@ -20,11 +20,11 @@ test("each limit refuses the call that would pass it, before it is sent", async 
   assert.deepEqual(log.mock.calls.map((call) => call.arguments[0]), [
     "maxRunUsd 0.01:    answered; caps 372, 283; cost $0.000900",
     "maxRunUsd 0.0035:  refused before call 2: usd, limit 0.0035, projected 0.00434",
-    "maxRunTokens 2000: answered; caps 1024, 1024; cost $0.000900",
+    "maxRunTokens 2000: answered; caps 1149, 1149; cost $0.000900",
     "maxRunTokens 800:  refused before call 2: tokens, limit 800, projected 835",
     "both:              refused before call 2: tokens, limit 800, projected 835"
   ]);
-  assert.deepEqual(requests.map((request) => request.body.max_output_tokens), [372, 283, 47, 1024, 1024, 289, 289]);
+  assert.deepEqual(requests.map((request) => request.body.max_output_tokens), [372, 283, 47, 1149, 1149, 289, 289]);
 });
 
 test("a USD limit with no matching price refuses the first call; a token-only limit runs without a price table", async () => {
@@ -32,12 +32,12 @@ test("a USD limit with no matching price refuses the first call; a token-only li
   assert.equal(usd, "refused before call 1: usd, limit 0.01, projected 0");
   assert.equal(requests.length, 0);
   const { result: tokens } = await withReplay({ exchanges: orderReplies() }, () => runUnder({ maxRunTokens: 5000 }));
-  assert.match(tokens, /^answered; caps 1024, 1024/);
+  assert.match(tokens, /^answered; caps 1336, 1336/);
 });
 
 test("a priced token limit alone is enough to answer", async () => {
   const { result } = await withReplay({ exchanges: orderReplies() }, () =>
     runUnder({ maxRunTokens: 5000, priceTable: PRICES })
   );
-  assert.match(result, /^answered; caps 1024, 1024/);
+  assert.match(result, /^answered; caps 1336, 1336/);
 });

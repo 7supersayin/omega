@@ -9,6 +9,7 @@ import { REACHES_OUTSIDE } from "./approval-runs-lines.js";
 import { NOT_THE_PROJECTS, onlyTests, type CommandFamily } from "./command-families.js";
 import { GIT_COMMANDS, yesToGit } from "./git-work-card.js";
 import { HELD } from "./held-kinds.js";
+import { lineInWords } from "./line-in-words.js";
 import { familyRule, keptFor, UNTIL_CLOSED } from "./kept-families.js";
 import {
   exists,
@@ -23,6 +24,7 @@ import {
 } from "./looking-commands.js";
 import { readPlainCommandLine, type PlainCommand } from "./plain-command-line.js";
 import type { SessionToolApprovals, Standing } from "./session-tool-approvals.js";
+import { isYesToThisComputer, yesToThisComputer } from "./curl-here.js";
 import type { CardYes } from "./types.js";
 import {
   folderOfEdits,
@@ -31,6 +33,8 @@ import {
   matchFamily,
   nameOfFolder,
   objectionToPlace,
+  asText,
+  saysOnlyThatItWrites,
   whyAlwaysAsked,
   whyAsked,
   worthKeepingAtOnce,
@@ -216,10 +220,45 @@ function judge(
     question.ends ??
     (folder === undefined ? undefined : whyAlwaysAsked(folder, line, question.factor, kinds));
   const leaves = (question.leaves ?? []).join("; ");
-  const because = always === undefined ? whyAsked(line, question.factor, kinds) : undefined;
+  const reason = always === undefined ? whyAsked(line, question.factor, kinds) : undefined;
+  // The sentence about the files says more than these reasons do. Git commands and archives have words of their own.
+  const inWords =
+    folder === undefined || (question.writes ?? question.extractions ?? []).length > 0
+      ? undefined
+      : lineInWords(folder, line, question.cwd);
+  const why = always ?? reason;
+  const isSaid =
+    why === undefined ||
+    saysOnlyThatItWrites(why) ||
+    (inWords?.deletes === true && why === "this deletes files");
+  const inText = isSaid || inWords?.deletes === true ? undefined : asText(why);
+  // A reason that says something else about the line than its sentence: then the card is the one without a sentence.
+  const told = isSaid || inText !== undefined ? inWords : undefined;
+  const isTold = (one: string | undefined): boolean =>
+    told !== undefined && one !== undefined && saysOnlyThatItWrites(one);
+  const because =
+    reason === undefined || isTold(reason)
+      ? undefined
+      : told === undefined
+        ? reason
+        : (inText ?? reason);
+  const where =
+    told === undefined
+      ? place
+      : told.place === undefined
+        ? undefined
+        : nameOfFolder(folder!, told.place);
   const card: CardYes = {
-    ...(place === undefined ? {} : { place }),
-    ...(always === undefined ? {} : { always }),
+    ...(where === undefined ? {} : { place: where }),
+    ...(told === undefined ? {} : { title: told.title }),
+    ...(always === undefined || isTold(always)
+      ? told?.beside === undefined
+        ? {}
+        : { warns: asSentence(told.beside) }
+      : {
+          always: told === undefined ? always : (inText ?? always),
+          ...(told?.beside === undefined ? {} : { warns: told.beside }),
+        }),
     ...(because === undefined
       ? {}
       : { because: leaves === "" ? because : `${because}, and ${leaves}` }),
@@ -317,8 +356,11 @@ function judge(
       const names = [...new Set(open.map(({ name }) => `"${name}"`))];
       const yesFor = nameOfFolder(folder, open[0]!.place);
       const isGits = open.every(({ name }) => name === GIT_COMMANDS);
+      const isHere = open.length === 1 && isYesToThisComputer(open[0]!.name);
       // What Omega may change without a question, and what would run it then.
-      const own = names.filter((name) => name !== `"${GIT_COMMANDS}"`);
+      const own = names.filter(
+        (name) => name !== `"${GIT_COMMANDS}"` && !isYesToThisComputer(name.slice(1)),
+      );
       const editsToo =
         own.length > 0 &&
         (question.editsRun === true || answers.allowsEditsOf([open[0]!.place], forEdits));
@@ -327,6 +369,12 @@ function judge(
         : own.length === 1
           ? `what ${own[0]} uses and run it`
           : `what ${listed(own)} use and run them`;
+      // The yes is for the name of a file, whatever will stand in it then: that is said where the person answers.
+      const alsoAfter = !own.some((name) => regExpTest(NAMES_A_FILE, name.slice(1, -1)))
+        ? undefined
+        : own.length === 1
+          ? "also after it changes"
+          : "also after a file changes";
       const testsOnly =
         !makes &&
         kinds.steps.every(
@@ -338,17 +386,18 @@ function judge(
         card: {
           ...shown,
           place: yesFor,
-          again: `don't ask again for ${listed(names)} ${open.every((one) => keptFor(one, standing) !== undefined) ? "in this chat" : UNTIL_CLOSED}`,
+          again: `don't ask again for ${listed(names)}${alsoAfter === undefined ? "" : `, ${alsoAfter},`} ${open.every((one) => keptFor(one, standing) !== undefined) ? "in this chat" : UNTIL_CLOSED}`,
           brief: listed(names),
+          ...(alsoAfter === undefined ? {} : { alsoAfter }),
           ...(testsOnly || (isGits && standing.trustedFolder && isNothingButGit(line, kinds))
             ? { chatFirst: true }
             : {}),
           note: `Also covered: ${listed(open.map(({ name }) => name))} with plain options and with other files of ${yesFor}${open.some(({ name }) => regExpTest(NAMES_A_FILE, name)) ? ", also after the file has changed" : ""}. Other commands and other folders still ask.`,
-          ...(isGits ? yesToGit(yesFor) : {}),
+          ...(isGits ? yesToGit(yesFor) : isHere ? yesToThisComputer(open[0]!.name) : {}),
           ...leftOut,
           beware: [
             ...(leftOut.beware ?? []),
-            ...(standing.fenced || isGits ? [] : [REACHES_OUTSIDE]),
+            ...(standing.fenced || isGits || isHere ? [] : [REACHES_OUTSIDE]),
             ...(editsToo
               ? [
                   `Omega may already change files here. With the yes for this chat it can also change ${canChange} without asking.`,

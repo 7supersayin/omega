@@ -78,6 +78,6 @@ describe("R7 MEM-R6-1: forget over a store whose read is refused", () => {
   it("a plain empty store: ok:true, and nothing was erased", async () => {
     const out = await forgetWith(new InMemoryMemoryStore(), "anything FORGET_CANARY_803");
     expect(out.ok).toBe(true);
-    expect(out.note).toContain("Nothing was erased: no saved fact has all of these words.");
+    expect(out.note).toBe("nothing matched");
   });
 });

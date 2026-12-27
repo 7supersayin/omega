@@ -1613,9 +1613,14 @@ def validate_frame(frame):
     elif kind == "final":
         require("output" in frame)
     elif kind == "checkpoint":
-        # One root SDK checkpoint the run persisted: its ID and next nodes, nothing else (row 23 durable identity).
+        # One root SDK checkpoint the run persisted: its ID, its next nodes and where its messages end, nothing else (row 23 durable identity).
         identity, nodes = frame["checkpointId"], frame["next"]
-        require(set(frame) == {"kind", "checkpointId", "next"} and isinstance(identity, str)
+        if "messages" in frame:
+            messages = frame["messages"]
+            require(isinstance(messages, dict) and set(messages) - {"edit"} == {"count", "newest"} and messages.get("edit", False) is False
+                    and type(messages["count"]) is int and messages["count"] > 0
+                    and isinstance(messages["newest"], str) and 0 < len(messages["newest"]) <= 200 and messages["newest"].isprintable())
+        require(set(frame) - {"messages"} == {"kind", "checkpointId", "next"} and isinstance(identity, str)
                 and re.fullmatch(r"[A-Za-z0-9._:-]{1,200}", identity) and isinstance(nodes, list)
                 and all(isinstance(node, str) and 0 < len(node) <= 200 and node.isprintable() for node in nodes))
     elif kind == "task":

@@ -9,6 +9,7 @@ import {
   type ModelRequest,
 } from "@omega/core";
 import { DEFAULT_CLIENT_MODEL_TOTAL_TIMEOUT_MS } from "../model-total-timeout.js";
+import { endingLocalAnswers } from "./local-answer-end.js";
 import { noteLocalModelWait } from "./local-model-wait.js";
 import { isLoadingOllamaWindow } from "./ollama-context.js";
 import {
@@ -62,7 +63,10 @@ export function localServerCallOptions(
     ...(set.total ? {} : { totalTimeoutMs: 0 }),
     ...(set.firstByte ? {} : { firstByteTimeoutMs: 0 }),
     ...(set.idle ? {} : { streamIdleTimeoutMs: 0 }),
-    fetch: options.fetch ?? withModelDispatcher(fetch, { idleTimeoutMs: 0 }),
+    fetch: endingLocalAnswers(
+      options.fetch ?? withModelDispatcher(fetch, { idleTimeoutMs: 0 }),
+      options,
+    ),
   };
 }
 

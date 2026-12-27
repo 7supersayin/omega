@@ -76,7 +76,11 @@ const chat = (
     onStop={() => undefined}
   />
 );
-const workspace = (entryId: string, schema: Record<string, unknown> | null) => (
+const workspace = (
+  entryId: string,
+  schema: Record<string, unknown> | null,
+  onSend: () => undefined | Promise<boolean> = () => undefined,
+) => (
   <Composer
     entryId={entryId}
     agent="Checkout"
@@ -85,7 +89,7 @@ const workspace = (entryId: string, schema: Record<string, unknown> | null) => (
     phase={{ kind: "idle" }}
     busy={false}
     problem={undefined}
-    onSend={() => undefined}
+    onSend={onSend}
     onCancel={() => undefined}
     onContinue={() => undefined}
   />
@@ -201,6 +205,37 @@ describe("a box that closes with text in it", () => {
       });
       expect(held().map(({ words }) => words)).toEqual(went ? [] : ["Where is it?"]);
     }
+  });
+
+  it("keeps what is typed in the workspace while a message is on its way, in the box and after it closed", async () => {
+    let answer: (went: boolean) => void = () => undefined;
+    const send = () =>
+      new Promise<boolean>((resolve) => {
+        answer = resolve;
+      });
+    const press = () =>
+      act(async () => {
+        host!.querySelector<HTMLFormElement>("form")!.requestSubmit();
+      });
+    await mount(workspace("router", ROUTER, send));
+    await type("composer-message", "Is it late?");
+    await press();
+    await act(async () => {
+      answer(true);
+    });
+    expect(box("composer-message")).toBe("");
+    await type("composer-message", "Is it late?");
+    await press();
+    await type("composer-message", "And the next one?");
+    await act(async () => {
+      answer(true);
+    });
+    expect(box("composer-message")).toBe("And the next one?");
+    await press();
+    await type("composer-message", "And then?");
+    close();
+    expect(held().map(({ words }) => words)).toEqual(["And then?"]);
+    heldText(page.connection).length = 0;
   });
 
   it("holds nothing for an untouched box", async () => {

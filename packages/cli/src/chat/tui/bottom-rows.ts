@@ -4,21 +4,24 @@
  * person knows it. This file finds the words and what gives way in a narrow window; StatusBar.tsx draws them, on the first
  * screen and in the chat.
  *
- *   asks first · npm run dev, 12m · 62% context left · Down: more
- *   shop, main · Opus 5.6 · $1.84
+ *   asks first · npm run dev, 12m · Down: more      62% of context left ━━━━━━━━━━━━────────
+ *   shop, main                                            Opus 5.6 · effort high · $1.84
  */
 import { LEVEL_NAMES } from "../plain-mode-words.js";
 import { cellWidth, cutToCells } from "../cell-width.js";
-import { formatActivityElapsed } from "./live-activity.js";
+import { withoutPartHiddenFront } from "../terminal-text-sanitizer.js";
+import { formatActivityElapsed } from "./elapsed-words.js";
 import { contextLeft, contextShare } from "../context-left.js";
+import { goesOnRow } from "../limit-wait.js";
 import type { TrayEntry, TrayState } from "./background-tray.js";
 import type { TuiStatus } from "./types.js";
 
 /**
- * How strong a part is. Most of the rows is quiet. `strong` is said in the strength of the chat itself, `warn` when Omega needs
- * the person, `danger` for what failed; `context` gets its colour from how much is left.
+ * How strong a part is. Most of the rows is quiet. `strong` is said in the strength of the chat itself, `good` when Omega asks
+ * before it does something, `runs` for what runs, `warn` when it needs the person, `danger` for what failed and for a level that
+ * asks nearly nothing; `context` gets its colour from how much is left.
  */
-export type BottomTone = "strong" | "quiet" | "warn" | "danger" | "context";
+export type BottomTone = "strong" | "quiet" | "good" | "runs" | "warn" | "danger" | "context";
 
 export interface BottomPart {
   readonly id: string;
@@ -26,6 +29,8 @@ export interface BottomPart {
   readonly bold?: boolean;
   /** What stands between it and the part before it, in place of the dot. */
   readonly before?: string;
+  /** It stands at the right end of the row. */
+  readonly right?: boolean;
   /**
    * The words, the longest first, each with the place at which it gives way when the row is too narrow: the lowest goes
    * first. Behind the last one the part is gone. `STAYS` never goes.
@@ -52,6 +57,22 @@ export const LIST_KNOWN_AFTER = 3;
 
 /** Below this height of the window the two rows are one: the rest of the screen needs the row more. */
 export const TWO_ROWS_FROM = 22;
+
+/** The parts of the left end, then those of the right end; each in the order it had. */
+export const leftThenRight = (parts: readonly BottomPart[]): readonly BottomPart[] => [
+  ...parts.filter(({ right }) => right !== true),
+  ...parts.filter(({ right }) => right === true),
+];
+
+/** The bar beside the context left, shorter where the row has less room. StatusBar.tsx fills it. */
+const BAR_CELLS = [20, 8] as const;
+export const CONTEXT_BAR: BottomPart = {
+  id: "bar",
+  tone: "context",
+  before: "  ",
+  right: true,
+  forms: [[" ".repeat(BAR_CELLS[0]), -3], [" ".repeat(BAR_CELLS[1]), -2]],
+};
 
 export interface FittedPart {
   readonly id: string;
@@ -86,23 +107,27 @@ export function fitBottomRow(parts: readonly BottomPart[], columns: number): rea
     if (next < 0) break;
     at[next]! += 1;
   }
+  // What is free in the row stands before the first part of the right end.
+  const gap = " ".repeat(Math.max(0, columns - width()));
+  const atRight = parts.findIndex((part, index) => part.right === true && text(index) !== undefined);
   const shown = parts.flatMap(({ id, tone, bold, before }, index) => {
     const words = text(index);
-    return words === undefined
-      ? []
-      : [{ id, tone, bold: bold === true, before: before ?? BETWEEN, text: words }];
+    if (words === undefined) return [];
+    const between = before ?? BETWEEN;
+    const isFar = index === atRight && gap !== "";
+    return [{ id, tone, bold: bold === true, before: isFar ? gap + " ".repeat(cellWidth(between)) : between, text: words }];
   });
   return shown.map((part, index) => (index === 0 ? { ...part, before: "" } : part));
 }
 
 /** A permission level in plain words: with room, and in a narrow window. */
 const LEVELS: Readonly<Record<string, readonly [long: string, short: string, tone: BottomTone]>> = {
-  default: [LEVEL_NAMES.default, LEVEL_NAMES.default, "strong"],
-  "on-request": [LEVEL_NAMES.default, LEVEL_NAMES.default, "strong"],
+  default: [LEVEL_NAMES.default, LEVEL_NAMES.default, "good"],
+  "on-request": [LEVEL_NAMES.default, LEVEL_NAMES.default, "good"],
   "auto-edit": [LEVEL_NAMES["auto-edit"], "edits freely", "strong"],
-  plan: [LEVEL_NAMES.plan, LEVEL_NAMES.plan, "strong"],
-  "read-only": ["read only", "read only", "strong"],
-  "full-access": [LEVEL_NAMES["full-access"], LEVEL_NAMES["full-access"], "warn"],
+  plan: [LEVEL_NAMES.plan, LEVEL_NAMES.plan, "good"],
+  "read-only": ["read only", "read only", "good"],
+  "full-access": [LEVEL_NAMES["full-access"], LEVEL_NAMES["full-access"], "danger"],
 };
 
 /** The words of a level, for a sentence. */
@@ -112,7 +137,7 @@ export function levelWords(mode: string): string {
 
 /** Said when the level was changed. The highest one names what goes without a question: a file can be gone by it. */
 export const levelChanged = (mode: string): string =>
-  `Omega now ${levelWords(mode)}${mode === "full-access" ? ": it changes files and runs nearly every command without a question. Files can be lost that way" : ""}.`;
+  `Omega now ${levelWords(mode)}.${mode === "full-access" ? " It changes files and runs nearly every command without a question. Files can be lost that way." : ""}`;
 
 /** `ended`: the chat could not start. Otherwise what a start that takes long waits for. */
 export type StartState = "ended" | { readonly waitsFor: string } | LongLoad;
@@ -124,21 +149,22 @@ export interface LongLoad {
   readonly checksNewFiles: boolean;
 }
 
-/** Without `checksNewFiles` it is said only when the loading takes this long. */
+/** It is said only when the loading takes this long. */
 const LONG_FROM_S = 3;
 /** How long the look at the new files takes at most, as far as it was seen. */
 const CHECK_AT_MOST_S = 30;
 
 /** Why the first screen stands there and nothing happens; undefined as long as that is no question. */
 export function longLoadWords({ loadsFor, checksNewFiles }: LongLoad): string | undefined {
-  if (!checksNewFiles) return loadsFor < LONG_FROM_S ? undefined : `still loading, ${loadsFor} s`;
-  const time = loadsFor === 0 ? `up to ${CHECK_AT_MOST_S} s` : loadsFor > CHECK_AT_MOST_S ? `${loadsFor} s` : `${loadsFor} s of up to ${CHECK_AT_MOST_S}`;
+  if (loadsFor < LONG_FROM_S) return undefined;
+  if (!checksNewFiles) return `still loading, ${loadsFor} s`;
+  const time = loadsFor > CHECK_AT_MOST_S ? `${loadsFor} s` : `${loadsFor} s of up to ${CHECK_AT_MOST_S}`;
   return `First start: Windows checks the new files, ${time}`;
 }
 
 /** The same for the row under the box: in a narrow window the reason and the seconds stay longer than the rest. */
 function longLoadForms(load: LongLoad): BottomPart["forms"] {
-  const words = longLoadWords(load), seconds = load.loadsFor === 0 ? "" : `, ${load.loadsFor} s`;
+  const words = longLoadWords(load), seconds = `, ${load.loadsFor} s`;
   if (words === undefined) return [["reading your settings", 60], ["starting", STAYS]];
   if (!load.checksNewFiles) return [[words, STAYS]];
   return [
@@ -177,7 +203,7 @@ export function levelPart({
   const part = (tone: BottomTone, forms: BottomPart["forms"]): BottomPart => ({
     id: "level",
     tone,
-    bold: tone === "warn",
+    bold: tone !== "quiet",
     forms,
   });
   if (checkMissing === true && mode !== undefined && mode !== "plan")
@@ -188,7 +214,7 @@ export function levelPart({
     ]);
   if (task !== undefined) {
     const now = levelWords(task.mode);
-    return part("warn", [
+    return part(LEVELS[task.mode]?.[2] === "danger" ? "danger" : "warn", [
       [`${now} for this task, then ${levelWords(task.restoreTo)}`, 60],
       [now, STAYS],
     ]);
@@ -203,7 +229,7 @@ export function levelPart({
           ]
         : start === "ended"
           ? [
-              ["not started, / and Enter choose a model", 60],
+              ["not started, /model chooses a model", 60],
               ["not started", STAYS],
             ]
           : "loadsFor" in start
@@ -218,7 +244,7 @@ export function levelPart({
   const [long, short, tone] = editsAnyway
     ? (["asks before commands", "edits freely", "strong"] as const)
     : level;
-  if (tone === "warn") return part(tone, [[long, STAYS]]);
+  if (tone === "danger") return part(tone, [[long, STAYS]]);
   // The level alone would say too much once something was allowed; Enter on it lists each yes. The words of the level stay longer.
   const others = level[0] === "asks first" ? allowedInChat - (editsAnyway ? 1 : 0) : 0;
   // Who has not said yes to the folder is asked about more than the level says.
@@ -342,12 +368,16 @@ export function runningNow({
 const LONGEST_LABEL = 28;
 const oneLine = (label: string, longest = LONGEST_LABEL): string => {
   // A line with `;` or `|` in it runs in a shell of its own; the person typed only the line.
-  const words = label
+  const words = withoutPartHiddenFront(label)
     .replace(/\s+/gu, " ")
     .trim()
     .replace(/^(?:ba|z|da)?sh -l?c /u, "");
   return cutToCells(words, longest);
 };
+
+/** What a label says in front of the name: a part of the command is hidden. */
+const frontOf = (label: string): string =>
+  label.slice(0, label.length - withoutPartHiddenFront(label).length);
 
 /** `12s`, `12m`, `3h 05m`: how long something runs, as long as a person cares about. */
 function runsFor(ms: number): string {
@@ -356,26 +386,40 @@ function runsFor(ms: number): string {
 }
 
 export function runningParts(running: RunningNow, now: number): readonly BottomPart[] {
-  const { helpers, helper, works, ended, needsYou, toLookAt, scheduled } = running;
+  const { helpers, works, ended, needsYou, toLookAt, scheduled } = running;
   const parts: BottomPart[] = [];
   const add = (id: string, tone: BottomTone, forms: BottomPart["forms"], bold = false): void => {
     parts.push({ id, tone, forms, bold });
   };
   if (needsYou > 0) add("needs", "warn", [[needsYouWords(needsYou), STAYS]], true);
-  const total = helpers + works.length;
-  // One thing by its name, more of them as a number.
-  const one = total !== 1 ? undefined : works[0];
-  const name =
-    one !== undefined
-      ? `${oneLine(one.label)}, ${runsFor(now - one.since)}`
-      : total === 1 && helper !== undefined && /^\p{L}+$/u.test(helper)
-        ? `${helper} works`
-        : undefined;
-  if (total > 0)
-    add("running", "strong", [
-      ...(name === undefined ? [] : [[name, 55] as const]),
-      [`${total} running`, STAYS],
-    ]);
+  // Each command by its name as long as there is room for it, else how many there are.
+  const named = works.map(({ label, since }) => `${oneLine(label)}, ${runsFor(now - since)}`);
+  // Of one alone it also says that a part of it is hidden, where there is room.
+  const front = works.length === 1 && helpers === 0 ? frontOf(works[0]!.label) : "";
+  const commands: BottomPart["forms"] =
+    works.length === 0
+      ? []
+      : [
+          ...(front === "" ? [] : [[`${front}${named[0]}`, 25] as const]),
+          ...(works.length > 2 ? [] : [[named.join(BETWEEN), works.length === 1 ? 55 : 53] as const]),
+          ...(works.length === 1 ? [] : [[`${oneLine(works[0]!.label)} and ${works.length - 1} more`, 54] as const]),
+          [`${works.length} running`, helpers > 0 ? 56 : STAYS],
+        ];
+  // Helpers work, commands run: each counted for itself, and together only where there is no room for both.
+  const working = `${helpers} working`;
+  if (helpers === 0 && works.length > 0) add("running", "runs", commands, true);
+  if (helpers > 0)
+    add(
+      "running",
+      "runs",
+      works.length === 0
+        ? [[working, STAYS]]
+        : [
+            ...commands.map(([words, givesWay]) => [`${working}${BETWEEN}${words}`, givesWay] as const),
+            [`${helpers + works.length} running`, STAYS],
+          ],
+      true,
+    );
   if (ended !== undefined)
     add("ended", ended.tone, [[`${oneLine(ended.label)} ${ended.words}`, 30]]);
   if (toLookAt > 0)
@@ -390,6 +434,8 @@ export interface FirstRow extends LevelFacts {
   readonly running: RunningNow;
   /** `waiting for ChatGPT browser login · 0:42` */
   readonly signIn?: string | undefined;
+  /** When the chat goes on by itself, while it waits for a used-up plan. */
+  readonly goesOnAt?: number | undefined;
   /** How much context is left; undefined where there is no model. */
   readonly context?: BottomPart | undefined;
   readonly now: number;
@@ -411,6 +457,15 @@ export function firstBottomRow(facts: FirstRow): readonly BottomPart[] {
             ],
           } satisfies BottomPart,
         ]),
+    ...(facts.goesOnAt === undefined
+      ? []
+      : [
+          {
+            id: "goes-on",
+            tone: "strong",
+            forms: [[goesOnRow(facts.goesOnAt, facts.now), STAYS]],
+          } satisfies BottomPart,
+        ]),
     ...runningParts(facts.running, facts.now),
     ...(facts.context === undefined ? [] : [facts.context]),
   ];
@@ -425,10 +480,8 @@ type ContextStatus = Pick<
 >;
 
 export interface ContextNow {
-  /** `62% context left`, or why there is no number. */
+  /** `62% of context left`, or why there is no number. */
   readonly words: string;
-  /** The same with fewer words, for a row that has no room for all of them. */
-  readonly brief?: string;
   readonly short: string;
   readonly spent: number;
   readonly max: number;
@@ -487,8 +540,7 @@ export function contextOnScreen(status: ContextStatus): ContextNow | undefined {
   const count = `${isCounted ? "" : "~"}${shortCount(spent)}`;
   return {
     ...now,
-    words: `${count} tokens of context used`,
-    brief: `${count} context used`,
+    words: `${count} of context used`,
     short: `${count} used`,
     spent,
   };
@@ -496,10 +548,11 @@ export function contextOnScreen(status: ContextStatus): ContextNow | undefined {
 
 /** The same for the row; `figures` with `/verbose`. */
 export function contextPart(now: ContextNow, figures: boolean): BottomPart {
-  const { words, brief, short, spent, max, counted } = now;
+  const { words, short, spent, max, counted } = now;
   return {
     id: "context",
     tone: "context",
+    right: true,
     forms: [
       ...(figures && counted
         ? [
@@ -509,8 +562,7 @@ export function contextPart(now: ContextNow, figures: boolean): BottomPart {
             ] as const,
           ]
         : []),
-      // Its longer words go before everything else in the row, `Down: more` too.
-      ...(brief === undefined ? [[words, 62] as const] : [[words, -1] as const, [brief, 62] as const]),
+      [words, 62],
       [short, STAYS],
     ],
   };
@@ -569,7 +621,7 @@ export function workWords(
   { label, since }: Pick<TrayEntry, "label" | "since">,
   now: number,
 ): string {
-  return `${oneLine(label, 60)} · ${runsFor(now - since)}`;
+  return `${frontOf(label)}${oneLine(label, 60)} · ${runsFor(now - since)}`;
 }
 
 /** The level in one piece, for a line of its own. */

@@ -101,6 +101,21 @@ const KINDS: readonly WorkflowRunCreate[] = [
   run("bridge", 8, { status: "waiting", output: { waiting: { kind: "interrupt" } } }, bridge),
   run("quotes", 9, {}, { ...graph, name: `It's "Echo" \\ é 漢 \n` }),
 ];
+const chat = (id: string, second: number, place: unknown, over: object = {}): WorkflowRunCreate => ({
+  ...run(id, second),
+  input: { input: { message: "Hi", history: [{ role: "user", content: "x".repeat(3000) }], chat: place, ...over } as never },
+});
+/** Messages of a chat, each with the place that its short form says. Anything that only looks like one says nothing. */
+const CHAT: readonly (readonly [WorkflowRunCreate, object | undefined])[] = [
+  [chat("said", 10, { turn: "t1", after: null }), { turn: "t1", after: null }],
+  [chat("said-after", 11, { turn: `t "2" é`, after: "said" }), { turn: `t "2" é`, after: "said" }],
+  [chat("said-without", 12, { turn: "t3" }), { turn: "t3", after: null }],
+  [chat("no-turn", 13, { turn: "", after: null }), undefined],
+  [chat("no-place", 14, "t4"), undefined],
+  [chat("no-words", 15, { turn: "t5", after: null }, { message: 7 }), undefined],
+  [chat("no-history", 16, { turn: "t6", after: null }, { history: "none" }), undefined],
+  [run("no-chat", 17), undefined],
+];
 const step = (kind: string, input: unknown, over: object = {}) => ({
   nodeId: kind,
   kind,
@@ -236,6 +251,19 @@ describe.each(url === undefined ? (["SQLite"] as const) : (["SQLite", "Postgres"
       expect(again).toEqual(whole);
       expect(again[0], "kept").toBe(first[0]);
       expect(get).toHaveBeenCalledTimes(1);
+    });
+
+    it("says where a chat's message stands, taken out by the database without the conversation beside it", async () => {
+      const { store } = await open(where);
+      for (const [message] of CHAT) await store.runs.save(message);
+      const whole = (await store.runs.list()).map(shortOf);
+      const get = vi.spyOn(store.runs, "get");
+      const short = await shortRecords(store.runs);
+      expect(short.map((record) => [record.id, record.chat])).toEqual(
+        CHAT.map(([message, place]) => [message.run.id, place]),
+      );
+      expect(short).toEqual(whole);
+      expect(get).not.toHaveBeenCalled();
     });
 
     it("follows each write and each deletion", async () => {

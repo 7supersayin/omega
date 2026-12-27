@@ -72,8 +72,8 @@ function bothEnds(text: string): string {
 }
 
 const SHOWN = 3;
-/** What one question names is read whole in a window of 80 columns: things up to so many signs, and always one. The next question names the others. */
-const READABLE = 240;
+/** What one question names is read whole inside its frame at 80x24: things up to so many signs, and always one. The next question names the others. */
+const READABLE = 160;
 const listed = (things: readonly FolderThing[], most: number): string =>
   `${things.slice(0, most).map(folderThingInWords).join("; ")}${things.length > most ? `; and ${things.length - most} more` : ""}`;
 
@@ -252,10 +252,11 @@ function notYetSaid({ workspaceRoot }: Folder, lines: readonly string[]): readon
 export function createFolderWarner(
   folder: Folder,
   write: (line: string) => void,
-): (audit: LifecycleHookAuditRecord) => void {
-  const warn = createLifecycleHookConfigWarner(write);
-  return (audit) => {
-    warn(audit);
+  writeFailure: (line: string) => void = write,
+): (audit: LifecycleHookAuditRecord, failures?: readonly string[]) => void {
+  const warn = createLifecycleHookConfigWarner(write, writeFailure);
+  return (audit, failures) => {
+    warn(audit, failures);
     const line = audit.review === undefined ? undefined : leftOutInChat(folder, audit.review);
     if (line !== undefined) write(line);
   };

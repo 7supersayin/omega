@@ -18,14 +18,26 @@ export function againWords(steps: readonly Pick<CutOffStep, "name">[]): string {
     : `The step ${names === "" ? "that was at work" : names} starts again from its beginning; what it already did outside the graph can happen a second time.`;
 }
 
+/** What brought the question: a press and where it was, or a key. */
+export type Opener = { readonly x: number; readonly y: number } | "key" | undefined;
+
+/** The second press of a double click, also of a slow one, and a second Enter come within this time, and are no answer. */
+const SECOND_MS = 1_000;
+/** So near to the first press lies the second one, of a mouse or of a finger. A press elsewhere is an answer at once. */
+const SECOND_PX = 12;
+const SECOND_TOUCH_PX = 24;
+const MODIFIERS: ReadonlySet<string> = new Set(["Control", "Meta", "Shift", "Alt", "AltGraph"]);
+
 export function ContinueAgainSheet({
   steps,
+  opener,
   confirm,
   close,
   look,
 }: {
   /** The steps that run again; none when the run could not be read. */
   readonly steps: readonly CutOffStep[];
+  readonly opener?: Opener;
   readonly confirm: () => void;
   readonly close: () => void;
   /** Shows one step, so that a person can look first. */
@@ -35,8 +47,49 @@ export function ContinueAgainSheet({
   useModalFocus(root, close, "#continue-again-keep");
   const names = stepNames(steps),
     one = steps.length === 1;
+  const came = useRef(Date.now());
+  const isSecond = useRef(false);
+  const beganBeside = useRef(false);
+  const otherKey = useRef(false);
+  const heldSpace = useRef(false);
+  const justCame = () => Date.now() - came.current < SECOND_MS;
   return (
-    <div className="sheet-backdrop" onClick={close} data-testid="continue-again-backdrop">
+    <div
+      className="sheet-backdrop"
+      onPointerDownCapture={(event) => {
+        const near = event.pointerType === "touch" ? SECOND_TOUCH_PX : SECOND_PX;
+        isSecond.current =
+          typeof opener === "object" &&
+          justCame() &&
+          Math.hypot(event.clientX - opener.x, event.clientY - opener.y) < near;
+        beganBeside.current = event.target === event.currentTarget && !isSecond.current;
+      }}
+      // Where the question came under the pointer, the second press must not run the step again.
+      onClickCapture={(event) => {
+        if (event.detail > 0 && isSecond.current) event.stopPropagation();
+      }}
+      // Enter means "Not now" here: the second one of the two that brought the question would close it again.
+      onKeyDownCapture={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") {
+          if (!MODIFIERS.has(event.key)) otherKey.current = true;
+          return;
+        }
+        heldSpace.current = false;
+        if (!event.repeat && (opener !== "key" || otherKey.current || !justCame())) return;
+        heldSpace.current = event.key === " ";
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      // A button is pressed with the space bar when the key comes up.
+      onKeyUpCapture={(event) => {
+        if (event.key === " " && heldSpace.current) event.preventDefault();
+      }}
+      // Only a press that began beside the question closes it.
+      onClick={() => {
+        if (beganBeside.current) close();
+      }}
+      data-testid="continue-again-backdrop"
+    >
       <div
         ref={root}
         className="sheet"
@@ -51,7 +104,8 @@ export function ContinueAgainSheet({
           {names === "" ? "Continue this run?" : `Run ${names} again?`}
         </h2>
         <p id="continue-again-text" className="sheet-text">
-          {againWords(steps)} That can be a payment or a mail. Every finished step is kept.
+          {againWords(steps)} A payment or a mail would go out twice; a step that only reads does no
+          harm. Every finished step is kept.
         </p>
         <div className="sheet-actions deploy-actions">
           <button
@@ -126,8 +180,25 @@ export function useContinueGuard({
 }): ContinueGuard {
   const { connection } = useConnection();
   const [asked, setAsked] = useState<
-    { readonly runId: string; readonly steps: readonly CutOffStep[] } | undefined
+    | { readonly runId: string; readonly steps: readonly CutOffStep[]; readonly opener: Opener }
+    | undefined
   >();
+  // What the person did last, wherever on the page: the press or the key that brings the question.
+  const last = useRef<Opener>(undefined);
+  useEffect(() => {
+    const pressed = (event: PointerEvent) => {
+      last.current = { x: event.clientX, y: event.clientY };
+    };
+    const typed = () => {
+      last.current = "key";
+    };
+    window.addEventListener("pointerdown", pressed, true);
+    window.addEventListener("keydown", typed, true);
+    return () => {
+      window.removeEventListener("pointerdown", pressed, true);
+      window.removeEventListener("keydown", typed, true);
+    };
+  }, []);
   const latest = useRef({ shown, entry, graph, go });
   latest.current = { shown, entry, graph, go };
   // The reading that is on its way. Taken away, its answer is not looked at any more.
@@ -153,7 +224,7 @@ export function useContinueGuard({
         const steps = cutOffSteps(view, latest.current.graph).filter(
           (step) => step.acts && !(kept && step.agent),
         );
-        if (steps.length > 0) setAsked({ runId, steps });
+        if (steps.length > 0) setAsked({ runId, steps, opener: last.current });
         else latest.current.go(runId);
       };
       const read = given ?? here?.view;
@@ -176,7 +247,7 @@ export function useContinueGuard({
             () => {
               if (reading.current !== own) return;
               reading.current = undefined;
-              setAsked({ runId, steps: [] });
+              setAsked({ runId, steps: [], opener: last.current });
             },
           );
       }
@@ -193,6 +264,7 @@ export function useContinueGuard({
       asked === undefined ? null : (
         <ContinueAgainSheet
           steps={asked.steps}
+          opener={asked.opener}
           close={close}
           confirm={() => {
             close();

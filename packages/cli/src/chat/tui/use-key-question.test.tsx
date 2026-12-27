@@ -17,7 +17,13 @@ function open(text = "") {
   let question!: ReturnType<typeof useKeyQuestion>;
   function Host() {
     box = useComposerDraft({ initialText: text });
-    question = useKeyQuestion({ box, canSignIn: () => true, isStored: () => false, signIn });
+    question = useKeyQuestion({
+      isKeyAwaited: () => false,
+      box,
+      canSignIn: () => true,
+      isStored: () => false,
+      signIn,
+    });
     return <Text>{question.question?.question ?? "nothing is asked"}</Text>;
   }
   render(<Host />);
@@ -96,7 +102,7 @@ it("signs in with the key, and empties a box that held only the key", async () =
 });
 
 it("finds a key behind the short form of a paste", async () => {
-  const token = "[pasted 3 lines — sent in full]";
+  const token = "[3 pasted lines]";
   const { box, asks, answer } = open();
   const draft = {
     text: `why? ${token}`,
@@ -109,5 +115,5 @@ it("finds a key behind the short form of a paste", async () => {
   expect(box.snapshot()).toMatchObject(draft);
   asks(draft.text, vi.fn());
   answer("sign-in");
-  expect(box.snapshot().pastes[0]?.payload).toBe("a\nsk-ant-…9f2c\nb");
+  expect(box.snapshot().pastes[0]?.payload).toBe("a\nsk-••••9f2c\nb");
 });

@@ -636,3 +636,21 @@ describe("what a message of the person takes along", () => {
     expect(bringsTextAlong(message)).toBe(false);
   });
 });
+
+it("a search in what Omega remembers brings somebody else's text, but not when it found nothing", () => {
+  const recall = (result: unknown): boolean => isOwn("recall", { query: "cafe" }, result);
+  expect(recall({ ok: true, found: 0, memories: [] })).toBe(true);
+  for (const result of [
+    { ok: true, found: 1, memories: [{ content: "text" }] },
+    { ok: true, found: 0, memories: ["text"] },
+    { ok: true, found: 0, memories: [], hint: "text" },
+    { ok: true, found: 0 },
+    { ok: false, error: "text" },
+    { ok: "text", found: 0, memories: [] },
+    { found: 0, memories: [] },
+    "nothing",
+    null,
+    undefined,
+  ])
+    expect(recall(result), JSON.stringify(result)).toBe(false);
+});

@@ -15,7 +15,7 @@
 .handoff-lock-back { fill: var(--surface); stroke: var(--warning); stroke-width: 1.5; }
 .handoff-lock-body { fill: var(--warning); }
 .handoff-lock-shackle { fill: none; stroke: var(--warning); stroke-width: 1.6; }
-.handoff-count { fill: var(--text); font-size: 12px; font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
+.handoff-count { fill: var(--text); font-size: 13px; font-weight: 600; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
 @keyframes handoff-draw { from { stroke-dasharray: 0 1; } to { stroke-dasharray: 1 0; } }
 @media (prefers-reduced-motion: reduce) {
   .handoff-line[data-delegated="true"] { animation: none !important; }
@@ -24,7 +24,7 @@
 .handoffs-card-corner { margin: 12px; }
 .handoff-card {
   width: 340px; max-height: 50vh; overflow: auto; display: grid; gap: 8px; padding: 12px 14px; border-radius: var(--radius);
-  background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow, 0 2px 10px rgb(0 0 0 / 12%)); font-size: 13px;
+  background: var(--surface-2); border: 1px solid var(--border-strong); box-shadow: var(--shadow, 0 2px 10px rgb(0 0 0 / 12%)); font-size: 13px;
 }
 .handoff-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .handoff-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }

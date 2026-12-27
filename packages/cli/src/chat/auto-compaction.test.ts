@@ -253,11 +253,11 @@ describe("opted-out and saved-opt-in chats print the K copy byte for byte (CTX-2
   // The 893afe43 strings: a stored /compact --auto off sees the consent prompt it saw before the
   // default changed, and a stored /compact --auto on sees the same auto-run intro.
   const kConsentPrompt = [
-    "■ 9% context left — compact now? run /compact",
+    "■ 9% of context left — compact now? run /compact",
     "  /compact folds older turns into a summary (reference only — the latest user message wins) · /compact --auto on folds automatically at 90% from now on",
     "  anything else you type goes to the model as usual — nothing is folded unless you run /compact.",
   ].join("\n");
-  const kAutoRunIntro = "■ 7% context left — auto-compacting (your saved opt-in · /compact --auto off goes back to asking).";
+  const kAutoRunIntro = "■ 7% of context left — auto-compacting (your saved opt-in · /compact --auto off goes back to asking).";
 
   it("a stored autoCompact:false gets the K consent prompt", () => {
     const file = tempStorePath();

@@ -12,6 +12,7 @@ import {
   saysTurnEnded,
   TURN_LOST,
   TURN_STOPPED,
+  withoutStepCount,
   withoutWorkList,
   WORK_DONE_MAX_CHARS,
 } from "./turn-work-done.js";
@@ -44,6 +45,7 @@ describe("a text that was cut because the chat ended", () => {
     expect(withoutWorkList(row, false)).toBe(
       "1. One\n2. Tw\n\nThe chat ended here, in the middle of the answer.",
     );
+    expect(endOfTurn(cutText(""), false)).toEqual({ said: "", line: "The chat ended here, before the answer. /retry asks again." });
     // It has no steps, so nothing runs again for it: the next message goes on.
     expect(saysTurnEnded(row)).toBe(false);
   });
@@ -67,6 +69,7 @@ describe("a text that was cut because the chat ended", () => {
       "Your chat is open again: 1 message answered.",
     );
     expect(line("a list", cutText("1. One"))).toBe("Your chat is open again.");
+    expect(line("a list", cutText(""))).toBe("Your chat is open again.");
     expect(line("a list", cutText("1. One"), "go on", "2. Two")).toBe(
       "Your chat is open again: 1 message answered.",
     );
@@ -77,6 +80,44 @@ describe("a text that was cut because the chat ended", () => {
     const text = `The row says ${TURN_LOST}`;
     expect(endOfTurn(text, false)).toBeUndefined();
     expect(withoutWorkList(text, false)).toBe(text);
+  });
+});
+
+describe("the number of steps of a turn that did not end", () => {
+  const steps = (ids: readonly string[], waiting: readonly string[]) =>
+    stopped(
+      ids.map((id) => call(id, "shell", { command: `echo ": not begun" ${id}` })),
+      ids.filter((id) => !waiting.includes(id)).map((id) => ran(id, "one")),
+      new Set(waiting),
+    )!;
+  it("leaves out a step that still waited for its yes", () => {
+    expect(endOfTurn(steps(["1", "2"], ["2"]), false)?.line).toBe("You stopped here after 1 step.");
+    expect(endOfTurn(steps(["1", "2", "3"], []), false)?.line).toBe(
+      "You stopped here after 3 steps.",
+    );
+  });
+
+  it("is not named when none had begun, and the turn still counts as one without an answer", () => {
+    const row = steps(["1"], ["1"]);
+    expect(saysTurnEnded(row)).toBe(true);
+    expect(endOfTurn(row, true)?.line).toBe("You stopped here. /continue goes on.");
+    expect(endOfTurn(row.replace(TURN_STOPPED, TURN_LOST), false)?.line).toBe(
+      "The chat ended here, before the answer.",
+    );
+    expect(endOfTurn(row.replace(TURN_STOPPED, "I look."), false)).toEqual({
+      said: "I look.",
+      line: "No step had run before that.",
+    });
+  });
+
+  it("stands once: not above a row about the work that names it", () => {
+    for (const line of ["You stopped here", "The chat ended here", "Omega stopped here"])
+      expect(withoutStepCount(`${line} after 12 steps. /continue goes on.`)).toBe(
+        `${line}. /continue goes on.`,
+      );
+    expect(withoutStepCount("The test ended here after 2 steps.")).toBe(
+      "The test ended here after 2 steps.",
+    );
   });
 });
 

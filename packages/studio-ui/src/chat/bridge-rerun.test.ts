@@ -55,6 +55,26 @@ describe("the checkpoint a message reruns from", () => {
     expect([...replayCheckpoints(view([checkpoint("c1", [human], undefined, "else")]), "graph")]).toEqual([]);
     expect([...replayCheckpoints(view([checkpoint("c1", [human], { threadId: "thread_1", checkpointNs: "", checkpointId: 7 })]), "graph")]).toEqual([]);
   });
+  it("reads where a checkpoint's messages end when it holds none of them, as a run's do", () => {
+    const at = (id: string, messages: unknown, next?: readonly string[]) => {
+      const made = checkpoint(id, [], undefined, "graph", next);
+      return { ...made, state: { input: "hi", bridge: { ...made.state.bridge, messages } } };
+    };
+    const run = view([at("c0", { count: 1, newest: "m1" }, ["__start__"]), at("c1", { count: 1, newest: "m1" }), at("c2", { count: 2, newest: "m2" }), at("c3", { count: 3, newest: "m3" })]);
+    expect([...replayCheckpoints(run, "graph")]).toEqual([[0, "c1"], [1, "c2"], [2, "c3"]]);
+    // Another message, another place, or no place at all: no point.
+    for (const other of [{ count: 1, newest: "m2" }, { count: 2, newest: "m1" }, { count: 4, newest: "m4" }, { count: 0, newest: "m1" }, { count: "1", newest: "m1" }, { count: 1 }, null]) {
+      expect([...replayCheckpoints(view([at("c1", other)]), "graph")], JSON.stringify(other)).toEqual([]);
+    }
+  });
+  it("leaves out the checkpoint before a turn's input: its last message is the turn before's, and the input would run again", () => {
+    expect([...replayCheckpoints(view([checkpoint("c0", [human, ai], undefined, "graph", ["__start__"])]), "graph")]).toEqual([]);
+  });
+  it("leaves out the point an edit was made at: it still holds the words from before the edit", () => {
+    const made = checkpoint("c1", [human]);
+    const run = view([{ ...made, state: { ...made.state, bridge: { ...made.state.bridge, studioFork: "state-edit-continue" } } }, checkpoint("e1", [human])]);
+    expect([...replayCheckpoints(run, "graph")]).toEqual([[0, "e1"]]);
+  });
   it("is empty for no run, no checkpoints or no thread", () => {
     expect([...replayCheckpoints(undefined, "graph")]).toEqual([]);
     expect([...replayCheckpoints(view([]), "graph")]).toEqual([]);

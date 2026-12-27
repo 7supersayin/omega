@@ -252,3 +252,45 @@ describe("a line rated as one that runs in a kernel sandbox", () => {
     isRaised("PATH=.:$PATH ls");
   });
 });
+
+describe("a line with variables of its own", () => {
+  it.each([
+    "D=./dist; ls $D && git status",
+    'D="$HOME/.cargo/bin"; PATH="$D:$PATH" cargo build',
+    'BIN=./node_modules/.bin; PATH="$BIN:$PATH" eslint src',
+    "D=/usr/sbin; PATH=$PATH:$D npm test",
+    "LEVEL=-R; LESS=$LEVEL ls",
+    "for f in a b; do NAME=$f npm test; done",
+    'K=NODE_ENV; export "$K=test"; npm test',
+    "c=git; $c status",
+    "bash <<'E'\nset -e\nnpm ci\nnpm test\nE",
+    "bash <<< 'git status'",
+    "cat <<'E'\nPATH=./bin:$PATH git status\nE",
+    "source ./env.sh; npm test",
+  ])("asks nothing new about an everyday line: %s", (line) => {
+    expect(risk(line)).toEqual(unasked(line));
+  });
+
+  it.each([
+    ["a text that grows", (step: number) => `msg="$msg line ${step}"`, 'echo "$msg"'],
+    ["a list of files", (step: number) => `FILES="$FILES src/${step}.ts"`, "wc -l $FILES"],
+    ["two texts", (step: number) => `a="$b x${step}"; b="$a y${step}"`, 'echo "$a $b"'],
+    ["a new value at each step", (step: number) => `x=${step}; echo "step $x"`, "npm test"],
+    ["eval", (step: number) => `x=a${step}; eval "echo $x"`, "npm test"],
+  ])("asks nothing new about a script with %s", (_, stepOf, last) => {
+    for (const count of [6, 20, 150, 300]) {
+      const steps = Array.from({ length: count }, (_step, step) => stepOf(step));
+      const line = [...steps, last].join("\n");
+      expect(risk(line), String(count)).toEqual(unasked(line));
+    }
+  });
+
+  it("asks nothing new about a long script", () => {
+    const copies = Array.from(
+      { length: 500 },
+      (_, count) => `cp "src/${count}.ts" "$D/${count}.ts"`,
+    );
+    const line = `bash <<'E'\nD=dist\n${copies.join("\n")}\nE`;
+    expect(risk(line)).toEqual(unasked(line));
+  });
+});

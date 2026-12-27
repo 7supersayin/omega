@@ -1,8 +1,8 @@
 /** `/export` writes a file for a person and names it; a script gets the text as ever. */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerHeldSecretValues } from "../connect/known-secret-values.js";
 import { nameOfSavedChat, savedChatInWords } from "./saved-chat-file.js";
 import {
@@ -48,6 +48,64 @@ describe("the name of the file", () => {
     expect(nameOfSavedChat("/shop", now, (file) => taken.includes(file))).toBe(
       "chat-2026-01-05-0907-3.md",
     );
+  });
+});
+
+describe("/export for a person, to a place outside the project", () => {
+  beforeEach(() => {
+    mkdirSync(path.join(path.dirname(shop), "Desktop"));
+    vi.stubEnv("HOME", path.dirname(shop));
+    vi.stubEnv("USERPROFILE", path.dirname(shop));
+  });
+  afterEach(() => void vi.unstubAllEnvs());
+  const desktop = () => readdirSync(path.join(path.dirname(shop), "Desktop"));
+
+  it("writes the chat there, names the true place, and makes no folder ~", async () => {
+    expect(await run("/export ~/Desktop/chat.md")).toBe("\n  Saved this chat as ~/Desktop/chat.md.\n");
+    expect(desktop()).toEqual(["chat.md"]);
+    expect(readdirSync(shop)).toEqual([]);
+  });
+
+  it("writes over nothing there, and says so when there is no such folder", async () => {
+    await run("/export ~/Desktop/chat.md");
+    for (const again of ["/export ~/Desktop/chat.md", "/export ~/Desktop/chat.md --force"])
+      expect(await run(again)).toBe(
+        "\n  Not saved: ~/Desktop/chat.md is there already, and outside shop Omega writes over nothing. Give another name.\n",
+      );
+    expect(await run("/export ~/Nowhere/chat.md")).toContain("No copy was written: name a folder that is there");
+    expect(desktop()).toEqual(["chat.md"]);
+    expect(readdirSync(shop)).toEqual([]);
+  });
+
+  it.each([".ssh", ".claude/commands", ".omega/commands", "bin", "Desktop/link"])(
+    "stays out of ~/%s, as /save does, and says so",
+    async (folder) => {
+      const home = path.dirname(shop);
+      mkdirSync(path.join(home, ".ssh"));
+      if (folder !== ".ssh" && folder !== "Desktop/link")
+        mkdirSync(path.join(home, folder), { recursive: true });
+      if (folder === "Desktop/link") symlinkSync(path.join(home, ".ssh"), path.join(home, folder));
+      expect(await run(`/export ~/${folder}/chat.md`)).toBe(
+        `\n  Not saved as ${path.join("~", folder, "chat.md")}: Omega leaves the places of settings, keys and programs alone. Take another folder.\n`,
+      );
+      expect(readdirSync(path.join(home, folder))).toEqual([]);
+    },
+  );
+
+  it("takes the whole path of a place in the project too, and a folder of the person's own", async () => {
+    expect(await run(`/export ${path.join(shop, "chat.md")}`)).toContain("Saved this chat as ");
+    expect(readdirSync(shop)).toEqual(["chat.md"]);
+    expect(await run("/export ~/Desktop")).toMatch(/Saved this chat as ~.Desktop.omega-chat[^ ]*\.md\./u);
+    expect(desktop()).toHaveLength(1);
+  });
+
+  it("is refused for a script, in the words that it always had", async () => {
+    const script = { forPerson: false } as const;
+    expect(await run("/export ~/Desktop/chat.md", script)).toContain(
+      "export path must stay inside the current workspace",
+    );
+    expect(await run("/export ~/Desktop/chat.md --json")).toContain('"reason":"invalid-path"');
+    expect(desktop()).toEqual([]);
   });
 });
 

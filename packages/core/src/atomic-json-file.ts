@@ -1,4 +1,4 @@
-import { readFileSync, renameSync } from "node:fs";
+import { readFileSync, renameSync, statSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { writeBytesAtomicSync } from "./harness-os/runtime/persistence.js";
 
@@ -36,6 +36,8 @@ export function quarantineCorruptFile(filePath: string, now: () => number = Date
 export function readJsonFileOrQuarantine(filePath: string): unknown | undefined {
   let raw: string;
   try {
+    // A pipe or a device in its place would hold the program up.
+    if (isPipeOrDevice(filePath)) throw new CorruptStoreFileError(filePath, quarantineCorruptFile(filePath), "not a regular file");
     raw = readFileSync(filePath, "utf8");
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
@@ -71,6 +73,15 @@ export function readJsonFileSoft(filePath: string): { value: unknown | undefined
   } catch (e) {
     if (e instanceof CorruptStoreFileError) return { value: undefined, corruption: e };
     throw e;
+  }
+}
+
+function isPipeOrDevice(filePath: string): boolean {
+  try {
+    const found = statSync(filePath);
+    return !found.isFile() && !found.isDirectory();
+  } catch {
+    return false; // reading it says why
   }
 }
 

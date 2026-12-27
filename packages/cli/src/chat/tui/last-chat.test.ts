@@ -37,9 +37,25 @@ describe("the last chat of a folder", () => {
     const last = (lastMessage: string): string | undefined =>
       lastChatName([chat("a", 3, { ...evening, lastMessage })], NONE);
     expect(last("now please make a page with a quiz about notes")).toBe("make a page with a quiz about notes");
-    expect(last("go on")).toBe("create me a game like gta");
+    for (const nothing of ["go on", "Thank you, that is all for today"])
+      expect(last(nothing)).toBe("create me a game like gta");
     expect(last("my password is hunter2")).toBe("my password");
     expect(lastChatName([chat("a", 3, { ...evening, title: "Evening" })], NONE)).toBe("Evening");
+  });
+
+  it("is named in the words of the person, with their signs, and with nothing private", () => {
+    const name = (firstMessage: string): string | undefined =>
+      lastChatName([chat("a", 3, { firstMessage })], NONE);
+    expect(name("What does this project do?")).toBe("What does this project do?");
+    expect(name("Sort by name, price  and size.")).toBe("Sort by name, price and size");
+    expect(name("Thank you, that is all for today")).toBe("Thank you, that is all for today");
+    expect(name("このプロジェクトは何をしますか？")).toBe("このプロジェクトは何をしますか？");
+    // The words of the window's title where a part is left out.
+    expect(name("can you fix the login test?")).toBe("fix the login test");
+    expect(name("please mail anna@example.com?")).toBe("mail");
+    expect(name("password: ?!$%&")).toBe("password");
+    expect(name(`${"why ".repeat(12)}?`)).toBe("why why why why why why why why");
+    expect(name("a\u001b[31mb, c?\u202e")).toBe("ab, c?");
   });
 
   it("says of one that was closed in the middle that it is not finished, and what Enter does", () => {

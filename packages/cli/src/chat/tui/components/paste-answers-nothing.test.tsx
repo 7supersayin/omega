@@ -213,7 +213,7 @@ const KINDS: readonly Kind[] = [
       <UndoQuestion
         theme={theme}
         plan={{
-          question: "2 files of your last message. Take back?",
+          question: "Take back 2 files of your last message?",
           notes: [],
           asks: true,
           takes: true,
@@ -325,7 +325,7 @@ const KINDS: readonly Kind[] = [
         onClose={() => answered("close")}
       />
     ),
-    before: ["d"],
+    before: [ENTER, DOWN, ENTER, UP],
     answer: [ENTER],
   },
 ];

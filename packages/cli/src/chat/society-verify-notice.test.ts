@@ -1,6 +1,6 @@
 /**
  * SOC-EXEC-VERIFIER-CONFINE: `omega chat` announces OMEGA_SOCIETY_VERIFY_UNCONFINED at startup,
- * in line mode (on stderr with `--json`) and in the full-screen chat, naming what the team's execution check then runs
+ * in line mode (on stderr in a script and with `--json`) and in the full-screen chat, naming what the team's execution check then runs
  * and with which access, and says nothing when it is off. Any other value is refused: line mode stops at startup with
  * the named error, and the full-screen chat says so at startup. Outcome-only: the text the operator sees and the error.
  * No model call is made.
@@ -35,15 +35,15 @@ class QuietProvider implements ModelProvider {
 const scratch = mkdtempSync(path.join(tmpdir(), "omega-verify-notice-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** Line-mode chat that reads `/exit` and stops: everything it printed. */
-async function lineModeStartup(args: readonly string[], extraEnv: Readonly<Record<string, string>>): Promise<string> {
-  const { code, text } = await lineModeRun(args, extraEnv);
+/** Line-mode chat that reads `/exit` and stops: what it printed on stdout. `notes` takes what it wrote to stderr. */
+async function lineModeStartup(args: readonly string[], extraEnv: Readonly<Record<string, string>>, notes?: string[]): Promise<string> {
+  const { code, text } = await lineModeRun(args, extraEnv, [], notes);
   expect(code, text).toBe(0);
   return text;
 }
 
 /** Line-mode chat that reads `/exit`: its exit code and what it printed. Rejects when chat refuses to start. */
-async function lineModeRun(args: readonly string[], extraEnv: Readonly<Record<string, string>>, chunks: string[] = []): Promise<{ code: number; text: string }> {
+async function lineModeRun(args: readonly string[], extraEnv: Readonly<Record<string, string>>, chunks: string[] = [], notes?: string[]): Promise<{ code: number; text: string }> {
   const workspace = mkdtempSync(path.join(scratch, "ws-"));
   const home = mkdtempSync(path.join(scratch, "home-"));
   async function* lines(): AsyncIterable<string> {
@@ -51,6 +51,7 @@ async function lineModeRun(args: readonly string[], extraEnv: Readonly<Record<st
   }
   const code = await chatCommand(["--backend", "ollama", "--model", "qwen2.5:3b", ...args], {
     stdout: { write: (value: string) => (chunks.push(value), true) },
+    ...(notes === undefined ? {} : { stderr: { write: (value: string) => (notes.push(value), true) } }),
     stdin: lines(),
     isTty: false,
     color: false,
@@ -77,12 +78,14 @@ describe("line-mode chat startup", () => {
   }, 60_000);
 
   it("says nothing about it when the variable is unset or 0", async () => {
-    for (const env of [{}, { [VAR]: "0" }]) expect(await lineModeStartup([], env)).not.toContain(VAR);
+    const notes: string[] = [];
+    for (const env of [{}, { [VAR]: "0" }]) expect(await lineModeStartup([], env, notes)).not.toContain(VAR);
+    expect(notes.join("")).not.toContain(VAR);
   }, 60_000);
 
   it("refuses any other value at startup with the named error, and prints no notice", async () => {
     const printed: string[] = [];
-    const error = await lineModeRun([], { [VAR]: "yes" }, printed).then(
+    const error = await lineModeRun([], { [VAR]: "yes" }, printed, printed).then(
       () => undefined,
       (reason: unknown) => reason as Error
     );

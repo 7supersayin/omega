@@ -17,7 +17,7 @@ const SMALL_WARNING = "Hidden characters found. View hides unsafe types; you app
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 50));
 const rowsOf = (frame: string): string[] => frame
   .split(new RegExp(`${ESC}\\[[0-9;]*m`, "g")).join("")
-  .split("\n").map((row) => row.replace(/^[\s║]+|[\s║]+$/gu, ""));
+  .split("\n").map((row) => row.replace(/^[\s║│╭╮╰╯─]+|[\s║│╭╮╰╯─]+$/gu, ""));
 const prose = (frame: string) => rowsOf(frame).join(" ").replace(/\s+/gu, " ");
 
 beforeEach(() => {
@@ -74,11 +74,16 @@ function decodeFixturePoint(text: string, point: number): string {
 /** The parts of a question or of its opened text, with an empty row between them: what is asked, the text, the choices, the last line. */
 function partsOf(frame: string): string[][] {
   const parts: string[][] = [[]];
-  for (const row of rowsOf(frame)) {
+  for (const each of rowsOf(frame)) {
+    // Who chooses stands in the margin beside the choices; the edges of the surface are empty rows.
+    const row = /^(?:▄+|▀+)$/u.test(each) ? "" : each.replace(/^You +/u, "");
     if (row === "") parts.push([]);
     else parts.at(-1)!.push(row);
   }
-  return parts.filter(({ length }) => length > 0); // an empty row can stand above the question and below it
+  const some = parts.filter(({ length }) => length > 0); // an empty row can stand above the question and below it
+  // The title, and what has to be known before a yes, are the head; the text stands directly above the choices.
+  const choices = some.findIndex((rows) => rows.some((row) => /^(?:❯ )?No$/u.test(row)));
+  return [some.slice(0, choices - 1).flat(), ...some.slice(choices - 1)];
 }
 const isOpen = (frame: string): boolean => prose(frame).includes("Nothing has run yet");
 
@@ -172,7 +177,7 @@ describe("warning-plus-truncation retains disclosure before consent", () => {
         expect(frame).not.toContain(input.plainLines[SHOWN]);
         // No yes stands there for what was not read, and nothing is chosen ahead.
         expect(choices).toEqual([`Show the rest first, ${60 - SHOWN} more lines`, "❯ No"]);
-        expect(last).toEqual(["Or write what it should do instead."]);
+        expect(last).toEqual(["Or write what it should do instead.", "Up and Down choose · Enter answers · Esc denies"]);
         expect(onDecide).not.toHaveBeenCalled();
       } finally { view.unmount(); }
     });
