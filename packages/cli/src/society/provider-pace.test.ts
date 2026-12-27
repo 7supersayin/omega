@@ -502,4 +502,17 @@ describe("the pace of a team at its provider", () => {
       ),
     ).toBe(false);
   });
+
+  it("detects a 100 rpm limit on the first burst without cascading 429 storms across 200 members", async () => {
+    const { model, seen } = provider(250, ({ lastMinute }) =>
+      lastMinute >= 100 ? true : undefined,
+    );
+    const chat = asTheChat(model, createProviderPace());
+    const all = Promise.allSettled(Array.from({ length: 200 }, () => chat.generate(ask())));
+    const took = await minutes(all, 10);
+    expect((await all).filter((one) => one.status === "fulfilled")).toHaveLength(200);
+    expect(took).toBeGreaterThan(1);
+    expect(took).toBeLessThan(4);
+    expect(seen.refused).toBeLessThan(60);
+  });
 });

@@ -22,6 +22,7 @@ import {
 import { holdingBack } from "../chat/inner-waits.js";
 import { readWithin } from "../chat/model-call-account.js";
 import { isPlanUsedUp } from "../chat/retry-policy.js";
+import { namedWaitMs } from "../chat/usage-limit-error.js";
 import { isSpentAccount } from "../providers/quota-failover.js";
 import { MOST_AT_ONCE } from "./how-many-at-once.js";
 import { standingStill } from "./person-wait.js";
@@ -97,6 +98,10 @@ function askedMs(error: unknown): number | undefined {
     const { retryAfterMs, cause } = one as { retryAfterMs?: unknown; cause?: unknown };
     if (typeof retryAfterMs === "number" && retryAfterMs >= 0)
       return Math.min(retryAfterMs, LONGEST_ASKED_MS);
+    if (one instanceof Error) {
+      const named = namedWaitMs(one);
+      if (named > 0) return Math.min(named, LONGEST_ASKED_MS);
+    }
     one = cause;
   }
   return undefined;
