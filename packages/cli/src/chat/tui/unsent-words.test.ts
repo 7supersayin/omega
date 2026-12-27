@@ -88,9 +88,13 @@ describe("words that were typed and not sent", () => {
   });
 
   it("of two windows stand one behind the other, each once", () => {
-    leaveWith("fix the login page");
-    leaveWith("write the footer");
-    leaveWith("write the footer");
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now");
+    for (const [at, words] of ["fix the login page", "write the footer", "write the footer"].entries()) {
+      clock.mockReturnValue(now + at);
+      leaveWith(words);
+    }
+    clock.mockRestore();
     expect(takeUnsentWords(folder, env)).toBe("fix the login page\nwrite the footer");
   });
 

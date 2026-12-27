@@ -76,10 +76,7 @@ interface Place {
 }
 
 /** What the company says about a call that is about to run; undefined when it says nothing. Settings that cannot be read forbid every call, as in the chat. */
-export async function companysWord(
-  call: CompanysCall,
-  place: Place,
-): Promise<CompanysWord | undefined> {
+async function readWord(call: CompanysCall, place: Place): Promise<CompanysWord | undefined> {
   const { failClosed, errors, settings } = loadManagedSettings(place.env ?? process.env);
   if (failClosed === true)
     return {
@@ -218,3 +215,13 @@ export function companysRulesOfRun(
     },
   };
 }
+
+/** What the company says about a call; a call that cannot be read is forbidden. */
+export const companysWord: typeof readWord = async (...given) => {
+  try {
+    return await readWord(...given);
+  } catch (error) {
+    return { decision: "deny", reason: whyNotRead(error) };
+  }
+};
+import { whyNotRead } from "./tool-rule-commands.js"; // last, so the lines above keep their numbers

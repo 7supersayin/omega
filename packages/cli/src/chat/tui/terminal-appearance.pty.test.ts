@@ -223,6 +223,8 @@ function expectStart(raw: string, half: ReadonlySet<string>): void {
 }
 const SAVED = (theme: string): Record<string, string> => ({ "home/.omega/tui-preferences.json": `${JSON.stringify({ theme })}\n` });
 const FIRST_SCREEN = [["wait", "What should we do?", 150], ["sleep", 1]] as const;
+/** The program as people start it asks about the folder first. */
+const FOLDER_QUESTION = [["wait", "Enter chooses", 150], ["sleep", 1]] as const;
 
 describe("readable on any terminal, through a real PTY (X02, X12, X13)", () => {
   it("X02 — a fresh install on a white macOS Terminal asks the background and draws the answer in the dark words of the light look", async () => {
@@ -250,7 +252,7 @@ describe("readable on any terminal, through a real PTY (X02, X12, X13)", () => {
 
   it.each([["at once", 0], ["a second late", 1]])("an ordinary start asks once and waits for nothing; a light window that answers %s", async (_when, delay) => {
     const run = await drive({ ordinary: true, env: { COLORTERM: "truecolor" }, osc11: WHITE, delay,
-      steps: [["wait", "What should we do?", 150], ["send", "hello"], ["wait", "Do you trust the folder", 150], ["sleep", 1]] });
+      steps: [["wait", "Enter chooses", 150], ["sleep", 1], ["send", "\u001b"], ["wait", "What should we do?", 60], ["send", "hello"], ["sleep", 1]] });
     expect(run.failedWait).toBeNull();
     expect([run.osc11Queries, run.da1Queries]).toEqual([2, 2]); // its own background, and whether it takes another one
     const set = coloursSet(run.raw).map((colour) => colour.code);
@@ -265,7 +267,7 @@ describe("readable on any terminal, through a real PTY (X02, X12, X13)", () => {
 
   it.each([["#ffffff", WHITE], ["#000000", "rgb:0000/0000/0000"]])("a window that says %s and takes no other colour may be any window: words that read on both", async (_colour, osc11) => {
     const run = await drive({ ordinary: true, env: { COLORTERM: "truecolor" }, osc11, takes: false,
-      steps: [["wait", "What should we do?", 150], ["send", "hello"], ["wait", "Do you trust the folder", 150], ["sleep", 1]] });
+      steps: [["wait", "Enter chooses", 150], ["sleep", 1], ["send", "\u001b"], ["wait", "What should we do?", 60], ["send", "hello"], ["sleep", 1]] });
     expect(run.failedWait).toBeNull();
     const set = new Set(coloursSet(run.raw).map((colour) => colour.code));
     expect(set.has(NEUTRAL)).toBe(true);
@@ -274,7 +276,8 @@ describe("readable on any terminal, through a real PTY (X02, X12, X13)", () => {
   }, 300_000);
 
   it("in GNU screen no colour has 24 bit, whatever the terminal around it can", async () => {
-    const run = await drive({ ordinary: true, env: { COLORTERM: "truecolor", TERM: "screen.xterm-256color", STY: "1.test" }, osc11: WHITE, takes: false, steps: FIRST_SCREEN });
+    const run = await drive({ ordinary: true, env: { COLORTERM: "truecolor", TERM: "screen.xterm-256color", STY: "1.test" }, osc11: WHITE, takes: false,
+      steps: [...FOLDER_QUESTION, ["send", "\u001b"], ["wait", "What should we do?", 60], ["send", "hello"], ["sleep", 1]] });
     expect(run.failedWait).toBeNull();
     expect(coloursSet(run.raw).length).toBeGreaterThan(0);
     expect(coloursSet(run.raw).map((colour) => colour.code).filter((code) => /^[34]8;2/u.test(code))).toEqual([]);

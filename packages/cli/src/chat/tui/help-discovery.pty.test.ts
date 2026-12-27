@@ -109,7 +109,7 @@ async function screenAt(capture: Capture, cols: number, rows: number, upTo = cap
 function paletteBox(viewport: readonly string[], title: string): string[] {
   const hint = viewport.findIndex((line) => /Enter chooses · .*Esc back/u.test(line));
   // Nothing says the background of this terminal, so the list stands in a frame with its title in the edge.
-  const search = viewport.findIndex((line) => line.trimStart().startsWith(`┌ ${title}`));
+  const search = viewport.findIndex((line) => line.replace(/^[\s│]*/u, "").startsWith(title));
   expect(search, `no title on the screen:\n${viewport.join("\n")}`).toBeGreaterThanOrEqual(0);
   expect(hint, viewport.join("\n")).toBeGreaterThan(search);
   return viewport.slice(search, hint + 1);
@@ -117,7 +117,7 @@ function paletteBox(viewport: readonly string[], title: string): string[] {
 
 /** The command names of the list, in order. */
 function paletteRows(box: readonly string[]): string[] {
-  return box.slice(1).map((line) => /^ *[❯│] (\/[\w-]+)/u.exec(line)?.[1]).filter((name): name is string => name !== undefined);
+  return box.slice(1).map((line) => /^ *│?[❯ ]*(\/[\w-]+)/u.exec(line)?.[1]).filter((name): name is string => name !== undefined);
 }
 
 const OPEN = "Commands";
@@ -150,7 +150,7 @@ describe("finding a command in the full-screen chat (real PTY, scripted offline 
     for (const [index, name] of SLASH_MENU_FIRST.entries()) {
       const walked = paletteBox((await screenAt(capture, 60, 20, capture.marks[index])).viewport, OPEN);
       expect(walked.length, walked.join("\n")).toBeLessThanOrEqual(18);
-      const selected = walked.filter((line) => /^ *❯ /u.test(line));
+      const selected = walked.filter((line) => /^ *│?❯ /u.test(line));
       expect(paletteRows(["", ...selected]), walked.join("\n")).toEqual([name]);
     }
 
@@ -166,7 +166,7 @@ describe("finding a command in the full-screen chat (real PTY, scripted offline 
     const capture = drive(80, 24, [...run("/now", "running"), ...run("/yolo", "/yolo →")], "end");
     expect(capture.failedWait).toBeNull();
     const { history } = await screenAt(capture, 80, 24);
-    const now = history.findIndex((line) => /^ *│ \/now *│ *$/u.test(line)); // in the block of the person
+    const now = history.findIndex((line) => /^ *(?:▸ )?You +\/now *$/u.test(line)); // in the block of the person
     expect(now, history.join("\n")).toBeGreaterThan(-1);
     expect(history.slice(now + 1).map((line) => line.trim()).filter((line) => line.length > 0 && !/^└─+┘$|^◆ Omega$/u.test(line)).slice(0, 3)).toEqual([
       "model    echo, the offline stand-in (no real model answers)",

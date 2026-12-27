@@ -137,7 +137,10 @@ describe("the first piece of a key", () => {
     expect([...source.matchAll(/from "([^"]+)"/gu)].map(([, from]) => from)).toEqual([
       "../own-fields.js",
       "../secret-key-starts.js",
+      "./address-password.js",
     ]);
+    const addresses = readFileSync(new URL("./address-password.ts", import.meta.url), "utf8");
+    expect([...addresses.matchAll(/from "([^"]+)"/gu)].map(([, from]) => from)).toEqual(["../own-fields.js"]);
     const table = readFileSync(new URL("../secret-key-starts.ts", import.meta.url), "utf8");
     expect(table).not.toMatch(/^import /mu);
   });

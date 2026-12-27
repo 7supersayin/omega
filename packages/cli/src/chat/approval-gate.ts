@@ -923,7 +923,7 @@ function makeChatApproveToolBase(
         : editCovered ? editApproved : askAboutNewFiles(request, !HELD.newFiles || editOffer === undefined || forcedAskByPolicy || isUnderRule() ? undefined : {
           ...editsWhere(sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io) ?? "", chatToolApprovals, trustAllowsAutoApprovals?.() === true, !chatShellConfined(sandbox) && !chatShellUnconfined(sandbox), undoKeeps), level: mode,
           // A rule can name a path, so it is asked for each file.
-          asksAlone: (args) => hidesInEdit({ ...request, arguments: args }) || ruleOver({ ...request, arguments: args }, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io)) !== undefined
+          asksAlone: (args) => hidesInEdit({ ...request, arguments: args }) || readingRules(() => ruleOver({ ...request, arguments: args }, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io))) !== undefined
             || ruleForCall({ ...ruledCall, arguments: args }, { company: managedSettings.tools, profile: activeProfile }) !== undefined
             || [managedSettings.tools, activeProfile?.tools].some((tools) => tools !== undefined && ["ask", "deny"].includes(evaluateManagedToolPolicy(tools, request.toolName, stringField(args, "path") ?? undefined).decision))
         }, io, (several) => askAboutTheFileAsItIs(fileQuestion(builtIn), editOffer, (offer) => askedByRule(ruleSays, () => approveFileWrite(request, io, surfaceIsTty, sandbox, json, offer, undefined, offer === editOffer ? several : undefined))));
@@ -1054,7 +1054,7 @@ function makeChatApproveToolBase(
   return async (request: ToolApprovalRequest, context?: OrchestrationApprovalContext): Promise<ToolApprovalDecision> => {
     // Any other line can be the refused change in another dress: it is not even asked about.
     if (isAboutRefusedFiles() && (namesRefusedFile(commandLineFromArgs(request.arguments)) || !onlyRunsTheProject(sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(foregroundIo), commandLineFromArgs(request.arguments), stringField(request.arguments, "cwd")))) return { approved: false };
-    const rule = ruleOver(request, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(foregroundIo));
+    const rule = readingRules(() => ruleOver(request, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(foregroundIo)));
     const look: SecondLook = {
       // Bound to whoever asks now: the queue of cards runs it later, and a helper's call must not be judged as the chat's.
       again: AsyncResource.bind(async () => {
@@ -3826,7 +3826,7 @@ import { ShellResolutionError } from "@omega/core";
  * person declined. Any other error is thrown again.
  */
 export function refuseWithoutShell(error: unknown): ToolApprovalDecision {
-  if (!(error instanceof ShellResolutionError)) throw error;
+  if (error instanceof RuleNotRead) return { ...refusalOfNotRead(error.message), reviewerId: CHAT_CONFIRM_REVIEWER }; if (!(error instanceof ShellResolutionError)) throw error;
   return { approved: false, reason: error.message, reviewerId: CHAT_CONFIRM_REVIEWER, metadata: { posture: "sandbox-policy" } };
 }
 
@@ -3902,7 +3902,7 @@ export function trifectaEgressGate(permissionMode: () => string, reads: TurnRead
   if (unattended === undefined) return { approvalRequired: requirement, approveTool: (approve) => withTrifectaEgressReason(async (...call: Parameters<typeof approve>) => approve(...call), requirement) };
   let said = false;
   const policyNames = (call: ToolCall): boolean =>
-    isHeldUnattended({ toolName: call.name, arguments: call.arguments, root: sandboxScopeFromIo(unattended) }, { company: loadManagedSettings(unattended.env ?? process.env).settings.tools, profile: unattended.getPermissionProfile?.() });
+    isHeldOrUnread({ toolName: call.name, arguments: call.arguments, root: sandboxScopeFromIo(unattended) }, { company: loadManagedSettings(unattended.env ?? process.env).settings.tools, profile: unattended.getPermissionProfile?.() });
   const goesOn = (call: ToolCall): void => {
     if (said) return;
     said = true;
@@ -4374,3 +4374,13 @@ async function runsLooking(sandbox: LocalSandbox, root: string | undefined, line
   const inspection = await sandbox.inspectCommand?.({ ...spawn, command: changed.command, args: [...changed.args] });
   return inspection?.refusal === undefined && changeNextRun(sandbox, spawn, changed);
 }
+/** A call whose rules cannot be read goes to the gate, which refuses it. */
+const isHeldOrUnread: typeof isHeldUnattended = (...given) => {
+  try {
+    return isHeldUnattended(...given);
+  } catch {
+    return true;
+  }
+};
+import { readingRules, RuleNotRead } from "./tool-rule-commands.js"; // last, so the lines above keep their numbers
+import { refusalOfNotRead } from "./rule-not-read.js";

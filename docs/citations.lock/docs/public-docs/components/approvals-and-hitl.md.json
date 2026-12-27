@@ -15,7 +15,7 @@
       "packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:100": [{ "text": "const PREVIEW_LINES = 12;", "sha": "79e94ad325ed" }],
       "packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:1166-1172": [{ "text": "if (key.ctrl === true && ch === \"o\") {", "sha": "c9d0db43f229" }],
       "packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:1240-1243": [{ "text": "const commandHiddenLine = (shown: readonly string[], overflow: number): string => {", "sha": "7867bef2f056" }],
-      "packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:1417-1429": [{ "text": "const requestViewRows: ReadonlyArray<ApprovalDetailRow & { readonly main?: true; readonly besides?: true; readonly isNote?: true }> = isQuestion && plan.question !== undefined ? [", "sha": "ce5213fd6e68" }],
+      "packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:1419-1431": [{ "text": "const requestViewRows: ReadonlyArray<ApprovalDetailRow & { readonly main?: true; readonly besides?: true; readonly isNote?: true }> = isQuestion && plan.question !== undefined ? [", "sha": "ce5213fd6e68" }],
       "packages/cli/src/chat/tui/components/ApprovalOverlay.tsx:462-464": [{ "text": "const labelOf = (option: TuiApprovalDecision, size: \"whole\" | \"brief\" | \"short\" | \"small\" = \"whole\"): string => browserLoginTakeover && option === \"once\"", "sha": "3f724fd9cb07" }],
       "packages/cli/src/chat/tui/components/approval-card-layout.ts:308-311": [{ "text": "const detailHidden = (count: number): string | undefined => {", "sha": "fbd89e8a3ffb" }],
       "packages/cli/src/chat/tui/components/approval-card-layout.ts:341-370": [{ "text": "const detailCap = tier === \"full\" ? 4 : 2;", "sha": "c40ce8a3e678" }],

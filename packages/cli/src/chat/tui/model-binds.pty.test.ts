@@ -233,9 +233,9 @@ async function submitSlash(session: TerminalSession, line: string): Promise<void
 
 /** The marked line of the open list, without the side of its frame, when the list is drawn whole on `screen`: its title, its hint and one `❯`. */
 function markedLine(screen: string): string | undefined {
-  const lines = screen.split("\n").filter((line) => /^ *❯ /u.test(line));
+  const lines = screen.split("\n").filter((line) => /^ *│?❯ /u.test(line));
   const whole = screen.includes("Choose a model") && /Enter chooses · .*Esc back/u.test(screen);
-  return whole && lines.length === 1 ? lines[0]!.replace(/^ *❯ *| *│? *$/gu, "") : undefined;
+  return whole && lines.length === 1 ? lines[0]!.replace(/^ *│?❯ *| *│? *$/gu, "") : undefined;
 }
 
 /**

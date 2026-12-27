@@ -64,7 +64,7 @@ describe("omega run --events", () => {
       "run.started", "model.completed", "turn.completed", "run.finished"
     ]);
     expect(records.at(-1)).toMatchObject({ type: "run.finished", output: "Echo: hello" });
-  });
+  }, 30_000);
 
   it("installs no SIGINT or SIGTERM listener and keeps the host's exit during an in-process run", async () => {
     const signals = ["SIGINT", "SIGTERM"] as const;

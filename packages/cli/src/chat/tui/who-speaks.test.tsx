@@ -71,7 +71,7 @@ describe("the name of Omega", () => {
     const rowsOf = (message: TuiMessage): string[] =>
       drawChat([row("user", "go"), message], 80)
         .split("\n")
-        .slice(4)
+        .slice(2)
         .map((line) => line.trimEnd());
     expect(rowsOf(row("assistant", "Done."))).toEqual(["", "  ◆ Omega", "    Done."]);
     expect(rowsOf(row("tool", "", { tool: TOOL })).slice(0, 3)).toEqual(["", "  ◆ Omega", ""]);
@@ -86,7 +86,7 @@ describe("the name of Omega", () => {
     expect(
       drawChat([row("user", "go"), row("assistant", "Done.")])
         .split("\n")
-        .slice(4)
+        .slice(2)
         .map((line) => line.trimEnd()),
     ).toEqual(["", " ◆ Omega     Done."]);
   });

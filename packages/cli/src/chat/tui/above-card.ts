@@ -13,7 +13,9 @@ export interface SeenRow {
   readonly edge?: "upper" | "lower" | undefined;
 }
 
-const FILL = /\u001b\[(?:[\d;:]*;)?4[0-8]/u;
+/** The colour of a ground, wherever it stands among the settings of a sequence. The numbers of an ink or of an underline (38 and 58) are none, also where they are 40 to 48. */
+const FILL =
+  /\u001b\[(?:(?:[35]8(?::[\d:]*|;5;\d*|;2;\d*;\d*;\d*)|(?!4[0-8]|10[0-7]|[35]8)\d*(?::[\d:]*)?);)*(?:4[0-8]|10[0-7])[;:m]/u;
 
 export function seenRow(painted: string): SeenRow {
   const plain = stripVTControlCharacters(painted);

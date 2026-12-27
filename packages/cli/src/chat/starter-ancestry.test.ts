@@ -115,6 +115,26 @@ const STARTED_BY_OMEGA = /^an Omega process started it \(pid \d+: (?:node )?omeg
 /** Whether this test process itself runs under an Omega (then nobody typed anything here). */
 const underOmega = omegaToolCallContext(process.env, processAncestry()) !== undefined;
 
+/**
+ * The answer in what a command printed. script(1) of macOS shows the end of its input as "^D" with two backspaces, right before the
+ * first line.
+ */
+function answerIn(output: string, platform: NodeJS.Platform = process.platform): string | undefined {
+  const lines = output.split(/\r?\n/);
+  const read = platform === "darwin" ? lines.map((line) => line.replace(/^\^D[\b]{2}/u, "")) : lines;
+  return read.find((line) => line.startsWith('"'));
+}
+
+it("the answer is read behind the sign that script(1) of macOS prints, as it is and nowhere else", () => {
+  const [none, refused] = ['"none"', '"an Omega process started it (pid 7: omega)"'];
+  expect(answerIn(`^D\b\b${none}\r\n`, "darwin")).toBe(none);
+  expect(answerIn(`^D\b\b${refused}\r\n`, "darwin")).toBe(refused); // a wrong answer stays a wrong one
+  for (const other of [`^D${none}`, `x^D\b\b${none}`, `^D\b\b^D\b\b${none}`, `^D\b\bError: ${none}`])
+    expect(answerIn(other, "darwin"), JSON.stringify(other)).toBeUndefined();
+  expect(answerIn(`^D\b\b${none}`, "linux")).toBeUndefined();
+  expect(answerIn(`a line\n${none}\n`, "linux")).toBe(none);
+});
+
 /** The small Omega: `run <program> <args>` runs a command as a tool would; anything else prints the answer of the check. */
 const OMEGA = [
   'import { spawnSync } from "node:child_process";',
@@ -134,9 +154,10 @@ describe.skipIf(onWindows)("with real processes", () => {
   /** The same as a script's text, and that script at a terminal of its own, as somebody types it. */
   const line = (words: readonly string[]) =>
     words.map((word) => `'${word.replaceAll("'", "'\\''")}'`).join(" ");
+  // Node's pipe to a child is a socket, which the script of macOS refuses as its input; `cat` gives it a real pipe.
   const atTerminal = (words: readonly string[]) =>
     process.platform === "darwin"
-      ? ["script", "-q", "/dev/null", ...words]
+      ? ["sh", "-c", 'cat /dev/null | script -q /dev/null "$@"', "sh", ...words]
       : ["script", "-q", "-e", "-c", line(words), "/dev/null"];
   const node = `'${process.execPath}'`;
 
@@ -190,7 +211,7 @@ describe.skipIf(onWindows)("with real processes", () => {
     return `${result.stdout}${result.stderr}`;
   }
   function answerOf(words: readonly string[], output = outputOf(words)): string {
-    const answer = output.split(/\r?\n/).find((text) => text.startsWith('"'));
+    const answer = answerIn(output);
     expect(answer, output).toBeDefined();
     return JSON.parse(answer!) as string;
   }

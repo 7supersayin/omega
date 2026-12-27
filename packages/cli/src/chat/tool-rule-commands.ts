@@ -67,7 +67,7 @@ function denyOrAsk(policies: Policies): boolean {
 }
 
 /** The addresses that a call of `toolName` goes to, one for each page; none for a tool that reads no page. */
-export function addressesOfCall(toolName: string, args: unknown): readonly CallAddress[] {
+function readAddresses(toolName: string, args: unknown): readonly CallAddress[] {
   if (SHELL_NAMES.includes(toolName))
     return addressesOfLine(asRead(commandLineFromArgs(args as JsonObject)));
   const opens =
@@ -115,7 +115,8 @@ function withoutHereTexts(line: string): string {
     if (at < from || neverEnds.has(end!)) continue;
     const lineEnds = line.indexOf("\n", at);
     if (lineEnds < 0) break;
-    const ends = new RegExp(`\\n[ \\t]*${end!.replace(/[.-]/gu, "\\$&")}(?=\\n|$)`, "gu");
+    if (end!.includes("-")) throw new RuleNotRead(END_WORD_NOT_READ);
+    const ends = new RegExp(`\\n[ \\t]*${end!.replace(/\./gu, "\\.")}(?=\\n|$)`, "gu");
     ends.lastIndex = lineEnds;
     const close = ends.exec(line);
     if (close === null) {
@@ -304,7 +305,7 @@ interface Call {
  * Omega's own tools and says which variables they get. Which ones a command of another tool gets is not known,
  * nor where the sandbox cannot say (a test double).
  */
-export async function commandsOfCall(
+async function readCommands(
   call: Call,
   policies: Policies,
   sandbox: Partial<Pick<LocalSandbox, "environmentOf">>,
@@ -483,7 +484,7 @@ export type RuleOnCall = ManagedPolicyDecision & {
 };
 
 /** What the rules of one policy say of this call: of the tool, its command line, its path and the pages that it opens. */
-export function ruleOnCall(
+function readRuleOnCall(
   policy: ManagedToolPolicy | undefined,
   call: RuledCall,
   commands: CommandsForRules | undefined = commandsWrittenInCall(
@@ -840,7 +841,7 @@ export interface RulesOfChat {
     | undefined;
 }
 
-export function ruleForCall(
+function readRuleForCall(
   call: RuledCall,
   { company, profile }: RulesOfChat,
   commands?: CommandsForRules,
@@ -989,7 +990,7 @@ export interface ToolRuleAnswer {
 }
 
 /** What the tool rules say of a `command` that a schedule runs by itself: the same as of a call of the `shell` tool. */
-export async function toolRulesForSchedule(
+async function readRulesForSchedule(
   command: string,
   sandbox: Partial<Pick<LocalSandbox, "environmentOf">>,
   root: string,
@@ -1019,3 +1020,43 @@ export async function toolRulesForSchedule(
   const asked = [managed, own].find(({ decision }) => decision === "ask");
   return asked?.decision === "ask" ? { asked: asked.reason } : {};
 }
+
+/** What the rules say about a call is not known, because it could not be read. The message is for the person and the model. It never runs then. */
+export class RuleNotRead extends Error {}
+/** The sentence for a call whose rules could not be read, whatever went wrong. */
+export const whyNotRead = (error: unknown): string =>
+  error instanceof RuleNotRead || error instanceof ShellResolutionError ? error.message : NOT_READ;
+/** Whatever goes wrong while a rule is read is a {@link RuleNotRead}. A missing shell keeps its own sentence. */
+const asNotRead = (error: unknown): Error =>
+  error instanceof RuleNotRead || error instanceof ShellResolutionError
+    ? error
+    : new RuleNotRead(NOT_READ, { cause: error });
+export function readingRules<Read>(read: () => Read): Read {
+  try {
+    return read();
+  } catch (error) {
+    throw asNotRead(error);
+  }
+}
+export const addressesOfCall: typeof readAddresses = (...given) =>
+  readingRules(() => readAddresses(...given));
+export const ruleOnCall: typeof readRuleOnCall = (...given) =>
+  readingRules(() => readRuleOnCall(...given));
+export const ruleForCall: typeof readRuleForCall = (...given) =>
+  readingRules(() => readRuleForCall(...given));
+export const commandsOfCall: typeof readCommands = async (...given) => {
+  try {
+    return await readCommands(...given);
+  } catch (error) {
+    throw asNotRead(error);
+  }
+};
+export const toolRulesForSchedule: typeof readRulesForSchedule = async (...given) => {
+  try {
+    return await readRulesForSchedule(...given);
+  } catch (error) {
+    return { denied: whyNotRead(error) };
+  }
+};
+import { ShellResolutionError } from "@omega/core"; // last, so the lines above keep their numbers
+import { END_WORD_NOT_READ, NOT_READ } from "./rule-not-read.js";

@@ -677,6 +677,15 @@ export function otherBundleProcesses(
 /** The pid and the command line, or title, of every process. */
 type ProcessTable = readonly (readonly [number, string])[];
 
+/** The lines of `ps -o pid=,command=`. Behind a title that a program gave itself, macOS leaves the blanks of its longer command line. */
+export function processesOf(lines: string): ProcessTable {
+  return lines
+    .split("\n")
+    .map((line) => /^\s*(\d+)\s+(.*)$/.exec(line))
+    .filter((match): match is RegExpExecArray => match !== null)
+    .map((match): [number, string] => [Number(match[1]), (match[2] ?? "").trimEnd()]);
+}
+
 function processTable(platform: NodeJS.Platform): ProcessTable | undefined {
   try {
     if (platform === "linux") {
@@ -700,11 +709,7 @@ function processTable(platform: NodeJS.Platform): ProcessTable | undefined {
         timeout: 10_000,
       });
       if (ps.status !== 0 || typeof ps.stdout !== "string") return undefined;
-      return ps.stdout
-        .split("\n")
-        .map((line) => /^\s*(\d+)\s+(.*)$/.exec(line))
-        .filter((match): match is RegExpExecArray => match !== null)
-        .map((match): [number, string] => [Number(match[1]), match[2] ?? ""]);
+      return processesOf(ps.stdout);
     }
   } catch {
     return undefined;

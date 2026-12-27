@@ -117,6 +117,6 @@ describe.skipIf(!existsSync(CLI))("the bin's fast path", () => {
       expect(run.stdout).toContain(`Usage: omega ${family}`);
       const json = spawnSync(process.execPath, [CLI, family, "--help", "--json"], { encoding: "utf8", env, timeout: 60_000 });
       expect(json.stdout).not.toContain("(hosted)");
-    });
+    }, 120_000); // two starts of the program, each with a limit of its own
   }
 });

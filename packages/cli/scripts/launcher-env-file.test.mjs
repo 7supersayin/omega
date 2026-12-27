@@ -715,7 +715,11 @@ it("a Node that is too old hears which one Omega needs, with the version that ru
     "Object.defineProperty(process.versions, 'node', { value: '20.19.0' });" +
     "Object.defineProperty(process, 'version', { value: 'v20.19.0' });";
   const code = launcher.slice(launcher.indexOf("'use strict'"));
-  const { status, stdout, stderr } = spawnSync(process.execPath, ["-e", `${old}${code}`], { encoding: "utf8" });
+  const folder = mkdtempSync(path.join(tmpdir(), "omega-old-node-"));
+  const started = path.join(folder, "omega-launch.cjs");
+  writeFileSync(started, `${old}${code}`);
+  const { status, stdout, stderr } = spawnSync(process.execPath, [started], { encoding: "utf8" });
+  rmSync(folder, { recursive: true, force: true });
   expect([status, stdout, stderr]).toEqual([1, "", nodeTooOld("22.18").replace("{version}", "v20.19.0")]);
   expect(stderr).toMatch(/^omega requires Node\.js 22\.18 or later \(this is v20\.19\.0\)\.\n/u);
 });

@@ -2614,7 +2614,7 @@ export const Composer = memo(function Composer({
     ? undefined // the list above says the keys
     : footerNotice !== undefined
       ? footerNotice
-    : hidden !== undefined && !keyNoteFits
+    : hidden?.hasKey === true && !keyNoteFits
       ? LOOKS_LIKE_A_KEY
     : menuHint !== undefined
       ? undefined

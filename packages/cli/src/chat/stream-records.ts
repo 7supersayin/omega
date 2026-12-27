@@ -154,7 +154,7 @@ export function renderToolResultCard(result: ToolResult, options: ToolResultRend
       ].join("\n") + "\n";
     }
     // The sentence says why nobody was asked and what helps, so all of it stands there. For a person at the chat the card below has it.
-    const outside = options.person !== true && (result.error === TOO_MANY_WORDS || /^(?:file_(?:write|delete|move)|edit_file)$/u.test(result.name)) ? outsideFolderSentence(result.error ?? "") : undefined;
+    const outside = options.person !== true && (result.error === TOO_MANY_WORDS || wordsOfNotRead(result.error ?? "") !== undefined || /^(?:file_(?:write|delete|move)|edit_file)$/u.test(result.name)) ? outsideFolderSentence(result.error ?? "") : undefined;
     if (outside !== undefined) return [renderBoundedLine("\n  ↳ ", `${result.name} was not run`), ...wrapCardText("  │ ", outside)].join("\n") + "\n";
     // Directory trust withheld a project skill: a refusal with its code, cause and next step, not a failure.
     const trust = loadSkillTrustRefusal(result.name, result.error, "line"); if (trust !== undefined) return [renderBoundedLine("\n  ↳ ", `${result.name} did not load that skill [${trust.code}]`), renderBoundedLine("  │ ", trust.cause), renderBoundedLine("  │ ", `Next: ${trust.next}`)].join("\n") + "\n";
@@ -956,3 +956,4 @@ function withTrustRefusal(name: string, error: string | undefined): { readonly r
   const refusal = loadSkillTrustRefusal(name, error, "line");
   return refusal !== undefined ? { refusal: { code: refusal.code, cause: refusal.cause, next: refusal.next } } : {};
 }
+import { wordsOfNotRead } from "./rule-not-read.js";

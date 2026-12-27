@@ -1,5 +1,0 @@
----
-"@omega/cli": patch
----
-
-Fixed: in a line-mode chat, `/model <provider>/<model>` asks the provider in use for the model's own id. At 26 providers, such as Poe, Qwen, Together, Hugging Face, Azure and GitHub Copilot, the provider's name went out as part of the id, and the provider answered that it has no such model. The full-screen chat already took the name off; both now use one rule, and so does `--backend <provider> --model <provider>:<model>`, which had the same fault at all but OpenRouter and NVIDIA. Ids that hold a slash themselves stay whole: `/model groq/openai/gpt-oss-120b` asks Groq for `openai/gpt-oss-120b`, and `/model nvidia/nemotron-3-ultra-550b-a55b` keeps the name that is a part of the id. A new NVIDIA id that Omega does not list yet, typed as `nvidia/<model>`, is now sent whole after `/model` and `--model` too. On a provider you added, the name now goes from an id that you did not list as well, unless that provider's ids begin with it. After `/model`, a server that `OPENAI_BASE_URL` or `ANTHROPIC_BASE_URL` names still gets the name as you type it.

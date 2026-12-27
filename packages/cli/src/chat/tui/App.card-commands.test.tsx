@@ -70,3 +70,37 @@ it("runs nothing that is no command, and prints no key that stands behind one", 
   expect(sent).toEqual(["fix the sum"]);
   expect(screen()).not.toMatch(/MADEUP|[Uu]nknown command/u);
 });
+
+it("without a model /effort asks for one and opens the card, as /model does", async () => {
+  const slashes: string[] = [];
+  const mock = createMockTuiController({ schedule: () => {} });
+  const { lastFrame, stdin } = render(
+    <ChatApp
+      controller={{ ...mock, modelOptionsNow: () => [], dispatchSlash: (text) => void slashes.push(text) }}
+      initialStatus={STATUS}
+      detectReusableLogins={() => []}
+      columns={100}
+      rows={40}
+    />,
+  );
+  await vi.waitFor(() => expect(lastFrame() ?? "").toContain("First connect a model: /login"));
+  stdin.write("/effort");
+  await pause(400);
+  stdin.write(ENTER);
+  await vi.waitFor(() => expect(lastFrame() ?? "").toMatch(/(?:Connect|Choose) a model\n/u));
+  expect(lastFrame()).toMatch(/First connect a model\.(?!:)/u);
+  expect(slashes).toEqual([]);
+});
+
+it("in a chat of a server that runs elsewhere /effort opens no card without a line to choose", async () => {
+  const { dispatchSlash: _here, ...elsewhere } = createMockTuiController({ schedule: () => {} });
+  const { lastFrame, stdin } = render(
+    <ChatApp controller={elsewhere} initialStatus={STATUS} detectReusableLogins={() => []} columns={100} rows={40} />,
+  );
+  await vi.waitFor(() => expect(lastFrame() ?? "").toContain("First connect a model: /login"));
+  stdin.write("/effort");
+  await pause(400);
+  stdin.write(ENTER);
+  await pause(600);
+  expect(lastFrame()).not.toMatch(/Esc back|How long/u);
+});

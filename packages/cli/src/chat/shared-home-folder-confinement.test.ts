@@ -30,6 +30,9 @@ import { loadMcpTokens, setMcpToken } from "./mcp-token-store.js";
 import { mayClose } from "./omega-dir.js";
 import { ChatSessionStoreV2 } from "./session-store-v2.js";
 
+// Each case writes to the disk several times: about a second alone, and near five on a slow build server.
+vi.setConfig({ testTimeout: 30_000 });
+
 /** These tests may run in a container themselves. */
 const place = vi.hoisted(() => ({ isContainer: false }));
 vi.mock("./in-container.js", () => ({ isInContainer: () => place.isContainer }));

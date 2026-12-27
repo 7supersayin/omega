@@ -3,6 +3,7 @@ import { regExpExec, regExpMatchAll, regExpTest } from "../own-fields.js";
 import { KEY_BEHIND_A_WORD } from "../secret-key-starts.js";
 import { alsoHide, namedPlaces, shownBeginning } from "./hidden-keys.js";
 import { keyStart, pastedPlaces, rememberPasted } from "./hidden-keys.js";
+import { serverPasswordPlaces, withoutServerPasswords } from "./address-password.js";
 import { carriesKey } from "./key-in-address.js";
 
 /**
@@ -81,7 +82,8 @@ export const SHORT_KEYS =
   /(?:(?<![\w+/.-])[\w+/.-]{1,3}•{4}(?:[\w+/=.-]{4})?|\b(?:[A-Za-z][\w.-]{0,15}[-_.]|AIza|AKIA|ASIA|ABSK|eyJ.)…[\w+/=.-]{4}|-----BEGIN …)/gu;
 
 /** `text` as it is shown and stored: of a key only its beginning and its end. */
-export function withShortKeys(text: string): string {
+export function withShortKeys(typed: string): string {
+  const text = withoutServerPasswords(typed);
   return holdsKey(text) ? redactSecretValuesInText(around(text, placesOf(text), shortKey)) : text;
 }
 
@@ -127,13 +129,14 @@ function withoutKeyLines(text: string): string {
   return from === text.length ? out.replace(/\n$/u, "") : out;
 }
 
-/** Whether a key stands in what is written in the message box, or in what was pasted there. */
+/** Whether a key or a server's password stands in what is written in the message box, or a key in what was pasted there. */
 export const draftHoldsKey = (draft: {
   readonly text: string;
   readonly held?: string | undefined;
   readonly pastes: readonly { readonly payload: string }[];
 }): boolean =>
-  [draft.text, draft.held ?? "", ...draft.pastes.map(({ payload }) => payload)].some(holdsKey);
+  [draft.text, draft.held ?? "", ...draft.pastes.map(({ payload }) => payload)].some(holdsKey) ||
+  serverPasswordPlaces(draft.text).length > 0;
 
 /** So long a paste stands in the box as one line of its own (`[Pasted text …]`), so nothing is glued to a key in it. */
 const LONGEST = 4_000;

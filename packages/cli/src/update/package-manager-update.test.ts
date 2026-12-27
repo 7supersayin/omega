@@ -29,6 +29,7 @@ import {
   defaultRunStep,
   homebrewKegOf,
   otherBundleProcesses,
+  processesOf,
   waitForLauncherExit,
   otherInstallProcesses,
   othersInGroup,
@@ -973,6 +974,13 @@ describe("the launch refresh on a global npm install", () => {
     } finally {
       omega.kill();
     }
+  });
+
+  it("reads the lines of ps, also those of a title with the blanks that macOS leaves behind it", () => {
+    expect(processesOf("    1 /sbin/launchd\n  733 omega /opt/o/lib/node_modules/@future-agi/omega        \n  734 omega-launcher   \n  801 omega /opt/o/lib/node_mod\n55457 npm exec @playwright/mcp@latest  \n\n")).toEqual([
+      [1, "/sbin/launchd"], [733, "omega /opt/o/lib/node_modules/@future-agi/omega"], [734, "omega-launcher"],
+      [801, "omega /opt/o/lib/node_mod"], [55457, "npm exec @playwright/mcp@latest"],
+    ]);
   });
 
   it("finds an omega that may leave no session marker by the folder its title names, and no omega of another install", () => {

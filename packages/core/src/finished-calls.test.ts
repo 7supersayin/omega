@@ -363,7 +363,7 @@ describe("how a call ended", () => {
     { exitCode: 3, stdout: "sent 5 of 6" },
     { ok: false, error: "Runtime aborted before physical tool execution." },
     { approval: "rejected", reason: "no" },
-    { repeated: true, note: "not run again" },
+    { protocol: "omega-runtime-tool-repeat-guard/v0", repeated: true, note: "not run again" },
   ];
   const notKnown = [
     { ok: false, error: "Tool send_mail timed out after 30 ms." },
@@ -405,6 +405,8 @@ describe("how a call ended", () => {
     "Sent the mail about error 500. The first try timed out.",
     "Failed jobs list mailed.",
     { approval: "edited", arguments: { to: "ann@shop.test" }, result: "Email sent." },
+    // A field of the tool itself: only the runtime's own words say that a call did not run.
+    { repeated: true, note: "a weekly event" },
   ];
   /** The same result of this run, read back from a store as JSON and as plain text. */
   const forms = (content: unknown): Message[][] => {

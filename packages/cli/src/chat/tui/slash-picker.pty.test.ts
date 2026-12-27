@@ -209,7 +209,7 @@ describe("slash picker in a real terminal (real PTY, scripted offline model)", (
       const prompt = messageBoxAt(viewport);
       expect(prompt, viewport.join("\n")).toBeGreaterThan(0);
       rows.push(prompt);
-      titles.push(viewport.findIndex((line) => /^ *┌ (?:All|Commands|\/motion) /u.test(line)));
+      titles.push(viewport.findIndex((line) => /^ *│ *(?:All|Commands|\/motion) /u.test(line)));
       for (const line of viewport) expect([...line].length).toBeLessThanOrEqual(80);
     }
     expect(new Set(rows).size, `composer rows per keystroke: ${rows.join(",")}`).toBe(1);
