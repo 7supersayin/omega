@@ -1844,6 +1844,7 @@ function codeWorkerCommandEscalation(request: ToolApprovalRequest) {
   const cwd = rawArgs !== undefined && typeof rawArgs["cwd"] === "string" ? rawArgs["cwd"] : undefined;
   const structured = builtIn === "terminal_exec" && !codeWorkerTerminalExecNeedsShell(request.arguments);
   return terminalCommandEscalation(command, {
+    asksNobody: true,
     ...(structured ? { escalateFileWrites: true } : CODE_WORKER_SHELL_LINE_ESCALATIONS),
     ...(stdin !== undefined ? { stdin } : {}),
     ...(cwd !== undefined ? { cwd } : {})

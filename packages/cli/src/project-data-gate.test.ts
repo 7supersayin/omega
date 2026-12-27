@@ -231,8 +231,10 @@ describe("a trusted project folder", () => {
     decide("trusted");
     const lines: string[] = [];
     await upgradeChatMemoryFile(inFolder("chat-memory.json"), env, (line) => lines.push(line));
-    expect(lines).toEqual([expect.stringMatching(/^Upgraded local memory store to encrypted/)]);
-    expect(await new FileMemoryStore(inFolder("chat-memory.json")).list()).toHaveLength(1);
+    const upgraded = expect.stringMatching(/^Upgraded local memory store to encrypted/) as string;
+    expect(lines).toEqual([upgraded, upgraded]);
+    for (const name of ["memory.json", "chat-memory.json"])
+      expect(await new FileMemoryStore(inFolder(name)).list()).toHaveLength(1);
   });
 
   it("a memory file git tracks is encrypted only when that is asked for", async () => {

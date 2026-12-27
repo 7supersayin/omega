@@ -2,7 +2,8 @@ import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { connectHomeDir } from "../connect/store.js";
-import { isOwnMemoryKey } from "../own-memory-keys.js";
+import { isOwnMemoryKey, memoryKeyFile } from "../own-memory-keys.js";
+import { dreamScheduleHeld, foreignMemoryHold } from "../project-data-gate.js";
 import type { DirectoryTrustInventory } from "./directory-trust-inventory.js";
 import {
   onDiskDirectoryIdentity,
@@ -193,24 +194,38 @@ export function settingsAreOwn(directory: string): boolean {
   }
 }
 
+/** Whether the file with this name belongs to the memory of `omega memory` in the `.omega` of a folder. A schedule for it is used where nothing holds it back. */
+function isOfFolderMemory(name: string, file: string, env: NodeJS.ProcessEnv): boolean {
+  if (!name.startsWith("memory.json")) return false;
+  if (MEMORY.has(`chat-${name}`)) return true;
+  return name === "memory.json.dream-schedule.json" && !dreamScheduleHeld(file, env);
+}
+
 /**
  * What the folder's own `.omega` holds besides files to read, by name; the whole folder where it is no plain one or cannot be read. Not what
- * Omega wrote there itself while the question was still open: its marks in the settings, and a memory with a key that it made for this person,
- * which a chat uses without a yes too.
+ * Omega wrote there itself while the question was still open: its marks in the settings, and the two memories with a key that it made for this
+ * person, which chats use without a yes too.
  */
 export function usedAfterYes(
   directory: string,
-  env: NodeJS.ProcessEnv | undefined,
+  env: NodeJS.ProcessEnv = process.env,
 ): readonly string[] {
   const own = path.join(directory, ".omega");
+  const file = path.join(own, "memory.json");
   try {
     if (!lstatSync(own).isDirectory()) return [".omega"];
     const names = readdirSync(own).filter((name) => !ONLY_READ.has(name));
-    const isOwn = (name: string): boolean =>
-      name === "chat.config.json"
-        ? settingsAreOwn(directory)
-        : MEMORY.has(name) &&
-          isOwnMemoryKey(path.join(own, "chat-memory.json.key"), env ?? process.env);
+    let isFolderMemoryOwn: boolean | undefined;
+    const isOwn = (name: string): boolean => {
+      if (name === "chat.config.json") return settingsAreOwn(directory);
+      if (MEMORY.has(name)) return isOwnMemoryKey(path.join(own, "chat-memory.json.key"), env);
+      if (!isOfFolderMemory(name, file, env)) return false;
+      const key = memoryKeyFile(file);
+      return (isFolderMemoryOwn ??=
+        key !== undefined &&
+        isOwnMemoryKey(key, env) &&
+        foreignMemoryHold(file, env) === undefined);
+    };
     return names
       .filter((name) => !isOwn(name))
       .sort()
@@ -219,6 +234,24 @@ export function usedAfterYes(
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? [] : [".omega"];
   }
 }
+
+/**
+ * What the question says of it. `named` is what waits for the yes, by name: not somebody else's `memory.json`, of which chats use nothing after a yes but
+ * what the person saved there themselves (put-facts.ts). `memory` says so where there is one, for then "Not now" is marked.
+ */
+export function waitsForYes(
+  directory: string,
+  env: NodeJS.ProcessEnv = process.env,
+): { readonly named: readonly string[]; readonly memory?: string } {
+  const file = path.join(directory, ".omega", "memory.json");
+  const isIts = (name: string): boolean =>
+    isOfFolderMemory(name.replace(/^\.omega\//u, ""), file, env);
+  const all = usedAfterYes(directory, env);
+  const named = all.filter((name) => !isIts(name));
+  return named.length === all.length ? { named } : { named, memory: OTHERS_MEMORY };
+}
+const OTHERS_MEMORY =
+  "Its .omega/memory.json is not known to be yours. Chats use only facts that Omega knows you saved.";
 
 /** Whether the `.omega` of this folder is Omega's own home, as in the home folder: Omega uses that with every answer, and the folder brings nothing with it. */
 export function holdsOmegaHome(directory: string, env: NodeJS.ProcessEnv | undefined): boolean {

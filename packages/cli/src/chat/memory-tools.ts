@@ -27,7 +27,8 @@ import {
 import { MAX_EVENT_TIME_FACT_CHARS, proposeEventTimeEnvelope } from "@omega/memory";
 import { holdsField, ownCopy, ownField, setOwn } from "../own-fields.js";
 import { requiredStringArg } from "./utils.js"; import { memoryFileProblem } from "../memory-file-problem.js"; import { isTooBroadQuery, queryTooBroadRefusal } from "./query-terms.js";
-import type { SocietyBrain } from "../society/brain.js"; import { unfilteredChatMemory } from "./chat-user-memory.js";
+import { isChatInsideOmega } from "./tool-call-ancestry.js";
+import type { SocietyBrain } from "../society/brain.js"; import { everyRecord, unfilteredChatMemory } from "./chat-user-memory.js";
 import { ALREADY_GONE, createShownMemories, erasingForThePerson, FORGET_STILL_STORED_NOTE, forgetIdsOf, forgetLeftoversNote, forgetMoreStoredNote, notDeletedReason, planForgetByIds, planForgetByQuery, stillStoredCopies, type ForgetPlan, type ForgetToolContext } from "./forget-tool.js"; import { rememberToolMaskedFields } from "./memory-masked-notice.js"; import { rememberToolSecretsField } from "./tool-secret-notice.js";
 export interface ChatMemoryToolsDeps {
   readonly memory: MemoryStore;
@@ -312,6 +313,7 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
             durability.checkedAgainst === "disk"
               ? "stored and read back from disk — project memory; view with /memory"
               : "stored (this store cannot verify durability past its own cache) — project memory; view with /memory",
+          ...(isChatInsideOmega() ? { chats: "no chat uses it, because this one was started from inside Omega" } : {}),
           ...(deps.keptRules === undefined ? {} : { use: asFact ? FACT_NOT_RULE : FACT_USE })
         };
       }
@@ -404,7 +406,7 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
           plan = ids !== undefined
             ? await planForgetByIds(context, ids)
             : await planForgetByQuery(context, query, (await deps.memory.search(scopedRecallQuery(deps, query, "off"))).map((hit) => hit.record));
-          stored = await store.list();
+          stored = await everyRecord(deps.memory);
           readable = new Set((await deps.memory.list()).map(({ id }) => id));
         } catch (error) {
           return { ok: false, forgotten: 0, proof: [], note: memoryFileProblem(error)?.text ?? "could not read memory; nothing was forgotten" };

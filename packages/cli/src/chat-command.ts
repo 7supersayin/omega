@@ -1371,7 +1371,7 @@ async function runChatCommand(
   // rationale). Non-TUI chat is the same product surface and must not have a weaker memory.
   const resolvedChatMemoryPath = resolveMemoryStorePath(args, workspaceRoot, chatEnv); const namedMemory = hasFlag(args, "--memory-store"), readNamedMemory = oneShot && namedMemory; // a one-shot run asks no trust question: the file its flag names is read, as `omega run` reads it
   if (io.memory === undefined) {
-    const { ensureMemoryStoreMigrated } = await import("./user-data-migration.js");
+    const { ensureMemoryStoreMigrated, upgradeFolderMemoryBeside } = await import("./user-data-migration.js"); await upgradeFolderMemoryBeside(resolvedChatMemoryPath, io.env ?? process.env, (line) => void process.stderr.write(`${line}\n`));
     await ensureMemoryStoreMigrated(resolvedChatMemoryPath, {
       env: io.env ?? process.env, named: namedMemory, ...(readNamedMemory ? { heldUse: () => "read-only" as const } : {}),
       notice: (line) => {
@@ -1380,10 +1380,10 @@ async function runChatCommand(
     });
   }
   let pastTurnsFile: string | undefined; const wordsOfChats = createWordsOfChats({ place: () => io.provider !== undefined ? AT_A_PROVIDER : placeOfModel(askedBackend, model, chatEnv, lineInnerProvider), pastTurnsFile: () => pastTurnsFile, earlier: () => earlierChats({ env: chatEnv, workspaceRoot, asked: askedBackend, pastTurnsFile }), openChat: () => liveChatSessionRef(sessionStore)?.sessionId ?? sessionId, helpers: () => backgroundRuntime.getBackgroundTasks(), chosen: () => isChosenStart(startup.runtime.requestedBackend) }); const mayReadWorkflow = wordsOfChats.ofWindow(() => lastWorkflowReceipt === undefined ? [] : [lastWorkflowReceipt], (one) => one), workflowForModel = () => lastWorkflowReceipt !== undefined && mayReadWorkflow(lastWorkflowReceipt) ? lastWorkflowReceipt : undefined;
-  const memory: MemoryStore = withRankedRecall(withoutDeletedChats(withOwnWordsOnly(withChatUserMemory(withKnownCredentialMemoryWrites(
+  const memory: MemoryStore = withRankedRecall(withPutFacts(withoutDeletedChats(withOwnWordsOnly(withChatUserMemory(withKnownCredentialMemoryWrites(
     io.memory === undefined ? createChatMemoryStore(resolvedChatMemoryPath, io.env ?? process.env, readNamedMemory, namedMemory) : withChatMemoryWritePolicy(io.memory),
     io.env ?? process.env
-  ), resolveChatUserId(args), wordsOfChats, () => projectHadUsers(workspaceRoot, resolveSessionStorePath(args, workspaceRoot, io.env ?? process.env))))));
+  ), resolveChatUserId(args), wordsOfChats, () => projectHadUsers(workspaceRoot, resolveSessionStorePath(args, workspaceRoot, io.env ?? process.env))))), io.memory === undefined ? putFactsPlace(args, { workspaceRoot, project: resolveProjectId(args, workspaceRoot), env: chatEnv }) : undefined));
   sharedSocietyBrain = brainWithoutDeletedChats(withChatUserBrain(brainWithPlace(openSocietyBrain(args, { workspaceRoot, env: io.env ?? process.env }), wordsOfChats), resolveChatUserId(args)), memory, workspaceRoot, () => dropWhatWasDeleted(sessionStore, sessionRecord.id));
   const toolWorkspaceId = resolveProjectId(args, workspaceRoot);
   // the one resolved `--user` value for every run, tool and session call of this chat.
@@ -4276,7 +4276,7 @@ import { chatContinueWord, chatContinueWordIndex, formatContinueWordRefusal, res
 import { maskEchoedSpan, maskEchoedField } from "./environment-variable-name.js";
 import { changedFilesRow } from "./chat/undo-plan.js"; import { FilesReadInWindow } from "./chat/files-read.js"; import { didBefore } from "./chat/finished-steps.js"; import { textToSearchWith } from "./chat/recalled-facts.js"; import { turnRecallQuery } from "./chat/turn-recall-query.js"; import { PassedMessages } from "./chat/passed-messages.js"; import { beginReply, undoKeepsDeletedFile } from "./chat/edit-history-recorder.js"; import { mergedEdits } from "./chat/background-merge-receipt.js";
 // (S4): the project's memory blocks in each turn's prompt (fenced, capped; --no-memory-blocks turns it off). Appended so no line above moves.
-import { withChatMemoryBlockSection } from "./chat/memory-block-send.js"; import { standingSectionReader } from "./chat/standing-section.js"; import { fewFacts, openingOf, withoutFactsInBlock } from "./chat/few-facts.js"; import { chatRules } from "./chat/rules.js";  import { resolveChatMemoryBlockSend } from "./chat/memory-block-flag.js";
+import { withChatMemoryBlockSection } from "./chat/memory-block-send.js"; import { standingSectionReader } from "./chat/standing-section.js"; import { putFactsPlace, withPutFacts } from "./chat/put-facts.js"; import { fewFacts, openingOf, withoutFactsInBlock } from "./chat/few-facts.js"; import { chatRules } from "./chat/rules.js";  import { resolveChatMemoryBlockSend } from "./chat/memory-block-flag.js";
 import { chatHeadlessVerifyGateOption, chatVerifyGateLaunchError, chatVerifyGateSetting } from "./chat/headless-verify-gate.js"; // appended so no line above moves
 
 // Appended so no line above moves.

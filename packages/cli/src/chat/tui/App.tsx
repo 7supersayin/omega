@@ -1727,7 +1727,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     readonly hadConversation: boolean;
   } | undefined>(undefined);
   // Session resume picker (SE1).
-  const [sessionPickerOpen, setSessionPickerOpen] = useState(false); const [permissionsOpen, setPermissionsOpen] = useState(false); const [speedOpen, setSpeedOpen] = useState(false); const [scrollSpeedOpen, setScrollSpeedOpen] = useState(false); const [effortOpen, setEffortOpen] = useState(false); const [memoryShown, setMemoryShown] = useState<{ readonly rules: readonly Rule[]; readonly facts: readonly string[]; readonly files: readonly InstructionFile[] } | undefined>(undefined); const [things, setThings] = useState<Things | undefined>(undefined); const thingsAsTextRef = useRef(false); const memoryAsTextRef = useRef(false); const [oldRules, setOldRules] = useState<readonly OldRule[]>([]); const [oldRulesShown, setOldRulesShown] = useState(false); const openPermissions = (): void => setPermissionsOpen(true);
+  const [sessionPickerOpen, setSessionPickerOpen] = useState(false); const [permissionsOpen, setPermissionsOpen] = useState(false); const [speedOpen, setSpeedOpen] = useState(false); const [scrollSpeedOpen, setScrollSpeedOpen] = useState(false); const [effortOpen, setEffortOpen] = useState(false); const [memoryShown, setMemoryShown] = useState<{ readonly rules: readonly Rule[]; readonly facts: readonly string[]; readonly files: readonly InstructionFile[]; readonly unused: ReadonlyMap<string, string> } | undefined>(undefined); const [things, setThings] = useState<Things | undefined>(undefined); const thingsAsTextRef = useRef(false); const memoryAsTextRef = useRef(false); const [oldRules, setOldRules] = useState<readonly OldRule[]>([]); const [oldRulesShown, setOldRulesShown] = useState(false); const openPermissions = (): void => setPermissionsOpen(true);
   const [sessions, setSessions] = useState<readonly ChatSessionSummary[]>([]);
   const [otherFolderChats, setOtherFolderChats] = useState<readonly OtherFolderChat[]>([]); const [notLookedInto, setNotLookedInto] = useState<string>();
   // One browse surface for the resources that used to each require a different command.
@@ -5087,7 +5087,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     if (memoryAsTextRef.current || rules === undefined) return false;
     const [asText, sent] = [() => { memoryAsTextRef.current = true; submitWizardCommand("/memory"); }, sentCountRef.current];
     // Whoever writes on meanwhile gets the text in the chat: a list would come over the message.
-    void Promise.all([rules.here(), controller.recallUserFacts?.() ?? []]).then(([kept, facts]) => (sentCountRef.current !== sent || composerDraft.hasNonWhitespace() ? asText() : setMemoryShown({ rules: kept, facts, files: controller.thingsNow?.instructionFiles() ?? [] })), () => dispatch({ type: "system", text: "💭 couldn't read memory just now." }));
+    void Promise.all([rules.here(), controller.recallUserFacts?.() ?? [], controller.unusedFacts?.() ?? new Map<string, string>()]).then(([kept, facts, unused]) => (sentCountRef.current !== sent || composerDraft.hasNonWhitespace() ? asText() : setMemoryShown({ rules: kept, facts, files: controller.thingsNow?.instructionFiles() ?? [], unused })), () => dispatch({ type: "system", text: "💭 couldn't read memory just now." }));
     return true;
   };
 
@@ -8184,7 +8184,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       ) : oldRulesShown ? (
         <OldRulesQuestion theme={theme} columns={cols} found={oldRules} onAnswer={(follow) => { setOldRules([]); setOldRulesShown(false); if (follow) followFacts(oldRules); }} onText={(text, isPaste) => { takeForMessage(text, isPaste); setOldRulesShown(false); }} />
       ) : memoryShown !== undefined ? (
-        <MemoryScreen theme={theme} columns={cols} rows={rows} rules={memoryShown.rules} facts={memoryShown.facts} files={memoryShown.files} onFile={() => { setMemoryShown(undefined); submitWizardCommand("/instructions"); }}
+        <MemoryScreen theme={theme} columns={cols} rows={rows} rules={memoryShown.rules} facts={memoryShown.facts} unused={memoryShown.unused} files={memoryShown.files} onFile={() => { setMemoryShown(undefined); submitWizardCommand("/instructions"); }}
           onTakeAway={(rule) => {
             setMemoryShown(undefined);
             void controller.keptRules?.remove(rule.id).catch(() => false).then((gone) => dispatch({ type: "system", text: gone === true ? ruleGoneLine(rule) : `Still a rule, it could not be taken away: ${rule.words}` }));

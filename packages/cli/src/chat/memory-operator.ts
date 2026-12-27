@@ -8,7 +8,7 @@ import { checkMemoryDurability, maskedMemoryWrite, verifiablyDeleteMemory } from
 import { extractActionEpisodeFromRecord } from "@omega/memory";
 import { backupCopiesLeft } from "../memory-backup-copies.js"; import { isDreamSummary, summariesMadeOf } from "../dream-summaries.js";
 import { formatLivingMemoryStatusLine, LIVING_MEMORY_EPISODE_TAG, type LivingMemoryTelemetry } from "./living-memory-bridge.js";
-import { ownField } from "../own-fields.js"; import { eraseFacts, forgetForTeams, summariesGone, takeOutOfMessages, type ErasedRecords } from "./erase-records.js"; import type { SocietyBrain } from "../society/brain.js"; import type { NamesTurn } from "./deleted-chat-turns.js"; import { FORGET_MAX_MATCHES, hasAskedWords, longestFirst, namedFacts, namesFact, stayLines, type NamedFacts } from "./named-facts.js"; import { giveTurnsAgain, keepTurnsOut, pastTurnsBackWords, pastTurnsWords, turnsStillGiven } from "./forgotten-turns.js"; import { hasFact, onlyRecalled, recalledFactsIn, sameWords } from "./recalled-facts.js"; import { chatUserMayUse, countNamedUserRecords, unfilteredChatMemory } from "./chat-user-memory.js"; import { everyPlaybookMadeOf, hasItsTasks, isNamelessPlaybook, playbooksMadeOf } from "../playbooks-of-users.js"; import { memoryFileProblem } from "../memory-file-problem.js";
+import { ownField } from "../own-fields.js"; import { eraseFacts, forgetForTeams, summariesGone, takeOutOfMessages, type ErasedRecords } from "./erase-records.js"; import type { SocietyBrain } from "../society/brain.js"; import type { NamesTurn } from "./deleted-chat-turns.js"; import { FORGET_MAX_MATCHES, hasAskedWords, longestFirst, namedFacts, namesFact, stayLines, type NamedFacts } from "./named-facts.js"; import { giveTurnsAgain, keepTurnsOut, pastTurnsBackWords, pastTurnsWords, turnsStillGiven } from "./forgotten-turns.js"; import { hasFact, onlyRecalled, recalledFactsIn, sameWords } from "./recalled-facts.js"; import { chatUserMayUse, countNamedUserRecords, everyRecord, isMarkedInsideOmega, notUsedBecause, putFactsBeside, unfilteredChatMemory } from "./chat-user-memory.js"; import { everyPlaybookMadeOf, hasItsTasks, isNamelessPlaybook, playbooksMadeOf } from "../playbooks-of-users.js"; import { memoryFileProblem } from "../memory-file-problem.js";
 
 export const MEMORY_USER_FACT_TAG = "user-fact";
 export { FORGET_MAX_MATCHES } from "./named-facts.js";
@@ -355,7 +355,7 @@ async function findForgetRecords(
   const directIds = new Set(direct.map((record) => record.id));
   // A lesson says the fact in its own words, so half of an English query is enough for it; the small words of other languages are not known.
   const derivedMatches = /^[\x00-\x7f]*$/u.test(needle) ? recordMatchesRecallQuery : (record: MemoryRecord, words: string): boolean => hasAskedWords(record.content, words);
-  const { said: alike, messages, erasedBefore } = copiesToForget(await unfilteredChatMemory(store).list(), direct, (fact) => namesFact(fact, needle), await idsIn(store), ctx), copyIds = new Set([...alike, ...messages].map(({ id }) => id));
+  const { said: alike, messages, erasedBefore } = copiesToForget(await everyRecord(store), direct, (fact) => namesFact(fact, needle), await idsIn(store), ctx), copyIds = new Set([...alike, ...messages].map(({ id }) => id));
   // A task, a playbook or a lesson is no message: the person reads each of them.
   const said = alike.filter(({ scope }) => scope === "session");
   const derived = [...alike.filter((record) => !said.includes(record)), ...
@@ -368,7 +368,7 @@ async function findForgetRecords(
           return direct.some((erasedFact) => derivedRecordCarriesFact(record, erasedFact));
         }))];
   // `direct` can be empty here: a note of an earlier erase is left.
-  const known = new Set([...direct, ...derived, ...alike, ...messages].map(({ id }) => id)), whole = await unfilteredChatMemory(store).list(), mayRead = await idsIn(store);
+  const known = new Set([...direct, ...derived, ...alike, ...messages].map(({ id }) => id)), whole = await everyRecord(store), mayRead = await idsIn(store);
   derived.push(...notesOfFacts(whole.filter((record) => mayRead.has(record.id)), direct, needle, ctx).filter(({ id }) => !known.has(id)));
   // What dreams made of all that goes with it. The memory package takes them along; here the person sees each of them before.
   const going = new Set([...direct, ...derived, ...alike].map(({ id }) => id));
@@ -427,7 +427,7 @@ export async function factsLeft(
   const waiting = notYet.length === 0 ? [] : [`${messagesOf(notYet.length)} that memory kept still ${notYet.length === 1 ? "has" : "have"} it: there are too many for one time. Run the same /forget again, and it goes on.`];
   if (facts.length === 0) return { ids: new Set(), lines: waiting };
   let stored: readonly MemoryRecord[], readable: ReadonlySet<string>;
-  try { stored = await unfilteredChatMemory(store).list(); readable = await idsIn(store); } catch (error) {
+  try { stored = await everyRecord(store); readable = await idsIn(store); } catch (error) {
     return { ids: new Set(facts.map(({ id }) => id)), lines: [`Could not look again whether it is gone everywhere: ${error instanceof Error ? error.message : String(error)}. Run the same /forget again.`] };
   }
   const user = ownField(ctx, "userId"), ids = new Set<string>(), lines = [...waiting], told = new Set(notYet.map(({ id }) => id));
@@ -469,7 +469,7 @@ export async function restoreForgottenRecords(
   for (const record of [...records.filter((one) => !isNamelessPlaybook(one)), ...records.filter(isNamelessPlaybook)]) {
     const nameless = isNamelessPlaybook(record);
     try {
-      if (nameless && !hasItsTasks(record, await whole.list())) throw new Error(PLAYBOOK_NOT_PUT_BACK);
+      const back = await putFactsBeside(store)?.putBack(record.id); if (back !== undefined) { restored.push({ content: record.content, id: back.id }); continue; } /* where `omega memory put` had it */ if (nameless && !hasItsTasks(record, await whole.list())) throw new Error(PLAYBOOK_NOT_PUT_BACK);
       const workspaceId = ownField(record, "workspaceId");
       const agentId = ownField(record, "agentId");
       const sessionId = ownField(record, "sessionId");
@@ -700,6 +700,29 @@ export async function searchProjectMemoryRecords(
 export const MEMORY_BOARD_PREVIEW_MAX_CHARS = 120;
 const MEMORY_FACT_PREVIEW_MAX_CHARS = 180;
 
+/** Behind a record that no chat uses. */
+export function whyNotUsed(record: MemoryRecord): string {
+  const why = notUsedBecause(record);
+  return why === undefined ? "" : ` (${why})`;
+}
+
+/** The facts that `/memory` shows and no chat uses, each with why. */
+export function unusedFactsOf(records: readonly MemoryRecord[]): ReadonlyMap<string, string> {
+  const facts = shownFacts(records).filter((record) => userFactContents([record]).length > 0);
+  return new Map(
+    facts.flatMap((fact) => {
+      const why = notUsedBecause(fact);
+      return why === undefined ? [] : [[fact.content, why] as const];
+    }),
+  );
+}
+
+/** The facts as `/memory` shows them: one that no chat uses is left out when another one says the same and is used. */
+export function shownFacts(records: readonly MemoryRecord[]): MemoryRecord[] {
+  const used = new Set(userFactContents(records.filter((record) => !isMarkedInsideOmega(record))));
+  return records.filter((record) => !isMarkedInsideOmega(record) || !used.has(record.content));
+}
+
 export function formatTuiMemoryBoard(
   records: readonly MemoryRecord[],
   options: { readonly jsonRequested?: boolean; readonly livingMemory?: LivingMemoryTelemetry } = {}
@@ -712,13 +735,13 @@ export function formatTuiMemoryBoard(
   } else {
     lines.push(`saved facts (${facts.length}):`);
     for (const fact of facts) {
-      lines.push(`  • ${oneLine(fact.content, MEMORY_FACT_PREVIEW_MAX_CHARS)}`);
+      lines.push(`  • ${oneLine(fact.content, MEMORY_FACT_PREVIEW_MAX_CHARS)}${whyNotUsed(fact)}`);
     }
   }
   if (rest.length > 0) {
     lines.push(`also in this project (${rest.length}):`);
     for (const record of rest) {
-      lines.push(`  • ${memoryInspectKind(record)} — ${oneLine(record.content, MEMORY_BOARD_PREVIEW_MAX_CHARS)}`);
+      lines.push(`  • ${memoryInspectKind(record)} — ${oneLine(record.content, MEMORY_BOARD_PREVIEW_MAX_CHARS)}${whyNotUsed(record)}`);
     }
   } else if (facts.length === 0) {
     lines.push("nothing else stored for this project yet.");

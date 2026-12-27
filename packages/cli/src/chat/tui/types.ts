@@ -921,6 +921,8 @@ export interface ChatTuiController {
   /** The deliberate facts Omega remembers about the user in this workspace (R14, `/memory`) — inspectable
    *  governed memory. Resolves to the stored `user-fact` contents (newest-ish first), or [] if none / no store. */
   recallUserFacts?(): Promise<readonly string[]>;
+  /** Those among them that no chat uses, each with why (who-saved-a-fact.ts). */
+  unusedFacts?(): Promise<ReadonlyMap<string, string>>;
   /** The rules that go along with every message of this chat, and taking one of them away. */
   readonly keptRules?: ChatRules;
   /** Facts saved before there were rules that are rules: looked for once in a project (old-rules.ts). Undefined: no model could say yet. */

@@ -46,6 +46,8 @@ export interface MigratedUserDataItem {
   readonly path: string;
   readonly backupPath: string;
   readonly detail: string;
+  /** How many facts in it no chat uses, because something else than Omega wrote the file. */
+  readonly unused?: number;
   /** The file only got its schema version: no value changed, so nothing is announced. */
   readonly stampOnly?: true;
 }
@@ -272,7 +274,8 @@ export async function migratePlaintextMemoryStoreFile(
   const backupPath = backupSession.backup(resolved, path.basename(resolved));
   const cipher = new MemoryFileCipher(resolved, undefined, true);
   try {
-    const sealed = await cipher.seal(raw);
+    const mark = await markOfClearText(resolved, env), past = mark === undefined ? undefined : (await import("./chat/who-saved-a-fact.js")).writtenBySomebody(raw, mark);
+    const sealed = await cipher.seal(past?.text ?? raw);
     writePrivateAtomic(resolved, sealed);
 
     // Post-migration verification: open with default sealed FileMemoryStore (no migratePlaintext).
@@ -288,7 +291,7 @@ export async function migratePlaintextMemoryStoreFile(
       item: {
         kind: "memory-seal",
         path: resolved,
-        backupPath,
+        backupPath, ...(past !== undefined && past.facts > 0 ? { unused: past.facts } : {}),
         detail: `sealed legacy plaintext memory store (${priorCount} record${priorCount === 1 ? "" : "s"}) to AES-256-GCM`
       }
     };
@@ -503,7 +506,7 @@ export async function ensureMemoryStoreMigrated(
   const backupSession = new BackupSession(omegaHome, now, release);
   const res = await migratePlaintextMemoryStoreFile(filePath, backupSession, env);
   if (res.status === "migrated") {
-    const noticeLine = `[omega] Upgraded local memory store to encrypted v${release} format (backup: ${backupSession.dir}).`;
+    const noticeLine = `[omega] Upgraded local memory store to encrypted v${release} format (backup: ${backupSession.dir}).${unusedLine([res.item])}`;
     options.notice?.(noticeLine);
     return {
       migrated: true,
@@ -587,7 +590,7 @@ export function chatHasNoProjectMemory(filePath: string, env: NodeJS.ProcessEnv 
 
 /** The chat's memory file, upgraded when it may be; `say` gets the line that tells what was done, or why it was left as it is. Never throws. */
 export async function upgradeChatMemoryFile(filePath: string, env: NodeJS.ProcessEnv, say: (line: string) => void, named = false): Promise<void> {
-  const tell = (line: string): void => { say(line.replace(/^\[omega\] /u, "")); };
+  const tell = (line: string): void => { say(line.replace(/^\[omega\] /u, "")); }; await upgradeFolderMemoryBeside(filePath, env, tell);
   if (chatHasNoProjectMemory(filePath, env, tell) || (!needsPlaintextMemoryMigration(filePath, env) && foreignMemoryHold(filePath, env) === undefined)) return;
   await ensureMemoryStoreMigrated(filePath, { env, named, notice: tell }).catch(() => undefined);
 }
@@ -729,7 +732,7 @@ export async function ensureOmegaUserDataMigrated(
   }
 
   if (items.length > 0) {
-    const noticeLine = `[omega] Upgraded local user data to v${release} (${items.length} file${items.length === 1 ? "" : "s"} migrated; backup: ${backupSession.dir}).`;
+    const noticeLine = `[omega] Upgraded local user data to v${release} (${items.length} file${items.length === 1 ? "" : "s"} migrated; backup: ${backupSession.dir}).${unusedLine(items)}`;
     const announced = !items.every((item) => item.stampOnly === true); // a new install writes its config without a version, too: that is no upgrade
     if (announced) options.notice?.(noticeLine);
     return {
@@ -837,3 +840,35 @@ function startsAsEventLog(filePath: string): boolean {
 // Imported last (hoisted) so the lines above keep their numbers.
 import { closeSync, openSync, readSync } from "node:fs";
 import { readJsonFileSync } from "./json-file.js";
+
+/**
+ * The mark for what stands in the `.omega/memory.json` in clear text at `file` (who-saved-a-fact.ts); undefined for any other file. Omega seals the memory of a
+ * folder when it first works there, so one that came after the key of the chats' memory is not from Omega, nor is one that a command inside Omega finds: the
+ * chat above it sealed what was there. Any other can be from an old version or have come with the folder.
+ */
+async function markOfClearText(file: string, env: NodeJS.ProcessEnv): Promise<"without-omega" | "unknown" | undefined> {
+  if (path.basename(file) !== "memory.json" || path.basename(path.dirname(file)) !== ".omega") return undefined;
+  try {
+    const key = path.join(path.dirname(file), "chat-memory.json.key");
+    if (existsSync(key) && lstatSync(file).ctimeMs > lstatSync(key).ctimeMs) return "without-omega";
+  } catch {
+    // Neither can be looked at: the marker decides.
+  }
+  const isInside = (env["OMEGA_TOOL_CALL"] ?? "") !== "" && (await import("./chat/who-saved-a-fact.js")).savesInsideOmega(env);
+  return isInside ? "without-omega" : "unknown";
+}
+
+/** The folder's own `memory.json`, upgraded before its chats write anything beside it: they read its facts too (put-facts.ts). One that may not be upgraded is left without a word. */
+export async function upgradeFolderMemoryBeside(chatFile: string, env: NodeJS.ProcessEnv, say: (line: string) => void): Promise<void> {
+  const file = path.join(path.dirname(chatFile), "memory.json");
+  if (path.basename(chatFile) !== "chat-memory.json" || !needsPlaintextMemoryMigration(file, env) || memoryEncryptionHold(file, env) !== undefined) return;
+  await ensureMemoryStoreMigrated(file, { env, notice: say }).catch(() => undefined);
+}
+
+/** Said behind the line about an upgrade. */
+function unusedLine(items: readonly MigratedUserDataItem[]): string {
+  const facts = items.reduce((all, { unused = 0 }) => all + unused, 0);
+  if (facts === 0) return "";
+  const them = facts === 1 ? "one fact" : `${facts} facts`;
+  return ` Chats do not use ${them} in .omega/memory.json, because Omega cannot tell who wrote the file. /memory shows ${facts === 1 ? "it" : "them"}, and /remember keeps ${facts === 1 ? "it" : "one"}.`;
+}

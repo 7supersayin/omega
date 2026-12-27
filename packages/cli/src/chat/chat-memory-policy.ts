@@ -7,8 +7,8 @@
  */
 import { FileMemoryStore, type MemoryStore } from "@omega/core";
 import { createMemoryWriteGate, screenMemoryRecordFactWrite } from "@omega/memory";
-import { memoryFileHold, NoProjectMemory, ProjectMemoryFile, ReadOnlyMemoryFile } from "../project-memory-store.js";
-import { chatHasNoProjectMemory, noteChatMemoryOpened } from "../user-data-migration.js"; import { isFixedMember } from "./fixed-member.js";
+import { asCommandsWriteIt, memoryFileHold, NoProjectMemory, ProjectMemoryFile, ReadOnlyMemoryFile } from "../project-memory-store.js";
+import { chatHasNoProjectMemory, noteChatMemoryOpened } from "../user-data-migration.js"; import { isFixedMember } from "./fixed-member.js"; import { isChatInsideOmega } from "./tool-call-ancestry.js";
 
 export const CHAT_MEMORY_STORE_OPTIONS = {
   graph: true,
@@ -28,10 +28,10 @@ export function createChatMemoryStore(filePath: string, env: NodeJS.ProcessEnv =
   // A clear-text file git tracks is read, not written, in a trusted folder; before that a chat reads nothing from it.
   const hold = memoryFileHold(filePath, env);
   noteChatMemoryOpened(filePath, hold);
-  if (named && hold === "came-with-project") return new FileMemoryStore(filePath, CHAT_MEMORY_STORE_OPTIONS); // the upgrade says so, where the chat shows its lines
-  return hold === undefined || hold === "came-with-project" || (hold === "folder-not-trusted" && !readBeforeTrust)
+  if (named && hold === "came-with-project") return asThisChatWritesIt(new FileMemoryStore(filePath, CHAT_MEMORY_STORE_OPTIONS), filePath, env); // the upgrade says so, where the chat shows its lines
+  return asThisChatWritesIt(hold === undefined || hold === "came-with-project" || (hold === "folder-not-trusted" && !readBeforeTrust)
     ? new ProjectMemoryFile(filePath, env, CHAT_MEMORY_STORE_OPTIONS, named)
-    : new ReadOnlyMemoryFile(filePath, CHAT_MEMORY_STORE_OPTIONS);
+    : new ReadOnlyMemoryFile(filePath, CHAT_MEMORY_STORE_OPTIONS), filePath, env);
 }
 
 /**
@@ -63,4 +63,9 @@ export function withChatMemoryWritePolicy<S extends MemoryStore>(inner: S): S {
         : value;
     },
   }) as S;
+}
+
+/** What a chat that was started inside Omega saves is used by no other chat (who-saved-a-fact.ts). */
+function asThisChatWritesIt<S extends FileMemoryStore>(store: S, filePath: string, env: NodeJS.ProcessEnv): S {
+  return isChatInsideOmega(env) ? asCommandsWriteIt(store, filePath, env) : store;
 }

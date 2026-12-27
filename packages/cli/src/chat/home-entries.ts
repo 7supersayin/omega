@@ -73,6 +73,7 @@ export const HOME_ENTRIES: readonly string[] = [
   "mcp-surface.json",
   "mcp-surface.key",
   "mcp-tokens.json",
+  "memory-facts",
   "memory-keys",
   "memory-store-keys",
   "model-list.json",

@@ -86,6 +86,7 @@ export const APPROVAL_DENY_TIER_FACTORS: ReadonlySet<string> = new Set([
   "destructive_tool",
   // egress / opaque shapes, network and fetch
   "opaque_or_egress_shape",
+  "changes_what_is_remembered",
   "remote_pipe_to_shell",
   "command_substitution_shape",
   "network_fetch",

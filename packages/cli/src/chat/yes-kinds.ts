@@ -889,6 +889,7 @@ const BY_FACTOR: ReadonlyMap<string, string> = new Map([
 const BECAUSE: ReadonlyMap<string, string> = new Map([
   ["package_install", "this installs packages, and what they bring can run on this computer"],
   ["opaque_or_egress_shape", "this can run more than the line shows, or send something away"],
+  ["changes_what_is_remembered", "this changes what Omega remembers in this folder"],
   ["network_fetch", "this opens a web address"],
   ["git_network", "this gets changes from another computer"],
   ["git_changes_repository", "this changes the git repository of this project"],

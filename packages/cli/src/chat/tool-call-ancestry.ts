@@ -24,6 +24,25 @@ import path from "node:path";
 /** Set on every command an Omega local tool sandbox runs; the value names the surface (`omega chat`, `omega web`, ...). */
 export const OMEGA_TOOL_CALL_ENV = "OMEGA_TOOL_CALL";
 
+/**
+ * Whether somebody sits at this chat: it has a terminal, and no Omega stands above it. An editor or a terminal that Omega opened hands its marker on to
+ * everything that a person starts there. On Windows no process table is read, so there it cannot be told.
+ */
+function isOpenedByHand({ stdin, stdout, platform, argv }: NodeJS.Process): boolean {
+  if (platform === "win32" || !stdin.isTTY || !stdout.isTTY || argv.includes("-p")) return false;
+  return processAncestry()?.every(({ command }) => classifyAncestor(command) === undefined) ?? false;
+}
+
+/** Whether this chat was started by a tool of Omega. An Omega above it alone does not count: Omega starts itself anew for `/restart`, and that chat is the person's. */
+export const isChatInsideOmega = (env: NodeJS.ProcessEnv = process.env): boolean =>
+  (env[OMEGA_TOOL_CALL_ENV] ?? "") !== "" && !isOpenedByHand(process);
+
+/** The environment for the chat that takes the place of this one (`/cd`, `/restart`): where this one is the person's, that one is too. */
+export function envForNextChat(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if ((env[OMEGA_TOOL_CALL_ENV] ?? "") === "" || isChatInsideOmega(env)) return env;
+  return Object.fromEntries(Object.entries(env).filter(([name]) => name !== OMEGA_TOOL_CALL_ENV));
+}
+
 /** The marker a surface's sandbox policy adds to its `env`; the value is one of {@link OMEGA_TOOL_CALL_SURFACES}. */
 export function omegaToolCallEnv(surface: OmegaToolCallSurface): Readonly<Record<string, string>> {
   return { [OMEGA_TOOL_CALL_ENV]: surface };
@@ -110,6 +129,9 @@ export function readProcEntry(pid: number): ProcessEntry | undefined {
     return undefined;
   }
 }
+
+/** Whether the processes above a command say who started it. On Windows none are read. */
+export const canTellWhoStarted = (): boolean => process.platform !== "win32";
 
 /** What the variable `name` held when process `pid` started, from `/proc`; `null` where that cannot be read. */
 export function valueAtStart(pid: number, name: string): string | undefined | null {

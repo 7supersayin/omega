@@ -55,7 +55,7 @@ import {
 import { ORCHESTRATION_RUN_NOT_FOUND, ORCHESTRATION_RUN_NOT_FOUND_NEXT_STEP, orchestrationJournalPath } from "./orchestration-script-journal.js";
 import { CHAT_SUBAGENTS, type ChatSubAgentDescriptor } from "./subagents.js";
 import { DELETE_CAN_BE_UNDONE, DELETE_IS_FINAL, describeApprovalFactor } from "./approval-risk-gloss.js"; import { deleteOfFolder, isFolder } from "./folder-to-delete.js";
-import { writeTargetInsideWorkspace } from "./approval-write-scope.js"; import { placeElsewhere, programElsewhere } from "./other-computer.js"; import { approvalToolSource, approvalToolSourceLabel, toolHintsCount, vouchedReadOnly } from "./approval-tool-source.js"; import { ownField, regExpExec, regExpTest } from "../own-fields.js";
+import { writeTargetInsideWorkspace } from "./approval-write-scope.js"; import { placeElsewhere, programElsewhere } from "./other-computer.js"; import { approvalToolSource, approvalToolSourceLabel, toolHintsCount, vouchedReadOnly } from "./approval-tool-source.js"; import { ownField, regExpExec, regExpTest, regExpTester } from "../own-fields.js";
 import { approvalDeclineMetadata, approvalDeclineReason, ORCHESTRATION_SCRIPT_DENIED_NEXT_STEP, sandboxPolicyRefusalReason, SCRIPT_STARTED_NAME } from "./approval-decline-copy.js"; import { goesOnFrom } from "./goes-on.js"; import { goesThroughClosed, refusalWords } from "./refusal-words.js"; import { commandsAreApart, endingOthersRefusal, filesToOpen, outsideWriteRefusal, protectedFileRefusal, placesNotRead, temporaryFilesRefusal, wordsForStartOutside } from "./refused-anyway.js"; import { errorOfTheCall } from "./call-error.js";
 import { declineElicitation, cancelElicitation, type ElicitationRequest, type ElicitationResult } from "./elicitation.js";
 import { browserAutonomyAutoApproveReason } from "./browser-approval-posture.js";
@@ -1177,6 +1177,7 @@ export const SHELL_LINE_ESCALATIONS = {
 export type TerminalCommandEscalation =
   | "unknown_destructive_shape"
   | "opaque_or_egress_shape"
+  | "changes_what_is_remembered"
   | "command_substitution_shape"
   | "writes_workspace_file"
   | "untrusted_artifact_execution"
@@ -1283,7 +1284,7 @@ function readCommandEscalation(
   ) {
     return "writes_workspace_file";
   }
-  return undefined;
+  return options.isTyped !== true && options.isHeld !== true && ((options.asksNobody !== true && FILLS_MEMORY(scannable)) || savesAsAPerson(scannable)) ? CHANGES_MEMORY : undefined;
 }
 
 /**
@@ -1296,7 +1297,8 @@ function readCommandEscalation(
  */
 export const QUICK_SHELL_ESCALATIONS = {
   escalateCommandSubstitution: true,
-  shellEvaluatesCommand: true
+  shellEvaluatesCommand: true,
+  isTyped: true
 } as const satisfies TerminalCommandEscalationOptions;
 
 /**
@@ -1346,6 +1348,12 @@ export interface TerminalCommandEscalationOptions {
   readonly stdin?: string;
   /** Optional working directory supplied to `terminal_exec` / `shell`; interpreters running inside `.omega-artifacts/` escalate. */
   readonly cwd?: string;
+  /** A person typed the line, with `!` in front. */
+  readonly isTyped?: boolean;
+  /** A kernel keeps the command out of `.omega`. */
+  readonly isHeld?: boolean;
+  /** Nobody can answer a card here. */
+  readonly asksNobody?: boolean;
 }
 
 /** The line of `bash -lc LINE` when `terminal_exec` starts a shell with one. */
@@ -1497,15 +1505,19 @@ async function approveTerminalCommand(
   // writes) only escalates a command that was already auto-approvable; a command rated high/critical
   // is gated as before. What the sandbox cannot check in advance (`$(…)`, `eval`, an unknown
   // variable…) never auto-runs.
+  const isRated = unfinished === undefined && baseAssessment.level === "low";
+  const ofLine = isRated ? rateLineWhereItRuns(isConfined, () => terminalCommandEscalation(judged, { ...options, isHeld: isConfined, ...(stdin !== undefined ? { stdin } : {}), ...(cwd !== undefined ? { cwd } : {}) })) : undefined;
+  const ofInside = isRated && judgedInside !== undefined ? rateLineWhereItRuns(isConfined, () => terminalCommandEscalation(judgedInside, { ...SHELL_LINE_ESCALATIONS, isHeld: isConfined, ...(stdin !== undefined ? { stdin } : {}), ...(cwd !== undefined ? { cwd } : {}) })) : undefined;
+  // That a line changes the memory is said only where nothing else is to be said about it.
+  const besidesMemory = [ofLine, ofInside].find((one) => one !== undefined && one !== CHANGES_MEMORY), changesMemory = [ofLine, ofInside].includes(CHANGES_MEMORY);
   const lineEscalation = unfinished !== undefined ? UNFINISHED_LINE_FACTOR : baseAssessment.level === "low"
     ? confinedDelete?.factor
-      ?? rateLineWhereItRuns(isConfined, () => terminalCommandEscalation(judged, { ...options, ...(stdin !== undefined ? { stdin } : {}), ...(cwd !== undefined ? { cwd } : {}) }))
-      ?? (judgedInside === undefined ? undefined : rateLineWhereItRuns(isConfined, () => terminalCommandEscalation(judgedInside, { ...SHELL_LINE_ESCALATIONS, ...(stdin !== undefined ? { stdin } : {}), ...(cwd !== undefined ? { cwd } : {}) })))
+      ?? besidesMemory
       ?? (isTooLong ? "opaque_or_egress_shape" : undefined)
       ?? (outsidePath !== undefined ? "outside_workspace_path" : privateFiles.length > 0 ? NAMES_PRIVATE_FILE : undefined)
       ?? unresolved?.factor ?? factorOfGitWork(git) ?? (extractions?.all.some(({ loses, makes }) => loses !== undefined || makes !== undefined) === true ? "writes_workspace_file" : undefined)
     : undefined;
-  /** Only its name says that something goes out: without that it would run here without a question. */ const goesOut = lineEscalation === undefined && !trifectaEgress && !hiddenInput && trustAllowsAutoApprovals?.() === true ? wordOfName : undefined; const escalation = lineEscalation ?? ((far !== undefined || goesOut !== undefined) && autoApprovable ? FAR_ACT_FACTOR : undefined);
+  /** Only its name says that something goes out: without that it would run here without a question. */ const goesOut = lineEscalation === undefined && !trifectaEgress && !hiddenInput && trustAllowsAutoApprovals?.() === true ? wordOfName : undefined; const escalation = lineEscalation ?? ((far !== undefined || goesOut !== undefined) && autoApprovable ? FAR_ACT_FACTOR : undefined) ?? (changesMemory ? CHANGES_MEMORY : undefined);
   // What runs without a question searches without the files that can hold secrets, in a trusted folder too.
   const keepSecretsOut = () => keepSearchesFromSecrets(sandbox, sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io), options.shellEvaluatesCommand === true ? command : answerLine, cwd, spawn, options.shellEvaluatesCommand === true);
   // §6.1 auto-run tiers: a low command runs without a confirmation prompt UNLESS the safety net flagged it, or
@@ -1533,7 +1545,7 @@ async function approveTerminalCommand(
   const standing = { trustedFolder, fenced: !chatShellUnconfined(held) }, answersRoot = sandboxScopeFromSandbox(sandbox) ?? sandboxScopeFromIo(io);
   const rateByText = (text: string): string | undefined => {
     const levels = [classifyOmegaCommandRisk, (line: string) => classifyHardenedCommandRisk({ command: line })].map((classify) => rateLineWhereItRuns(isConfined, () => classify(text)).level);
-    return levels.some((one) => one !== "low") ? "rated" : rateLineWhereItRuns(isConfined, () => terminalCommandEscalation(text, { ...options, ...(cwd !== undefined ? { cwd } : {}) }));
+    return levels.some((one) => one !== "low") ? "rated" : rateLineWhereItRuns(isConfined, () => terminalCommandEscalation(text, { ...options, isHeld: isConfined, ...(cwd !== undefined ? { cwd } : {}) }));
   };
   const answerText = evaluatedByShell ? command : answerLine; if (trifectaEgress && autoApprovable && escalation === undefined && !hiddenInput && stdin === undefined && outsidePath === undefined && far === undefined && gitStarts.length === 0 && directoryTrustAllowsAutoApprovals?.refused?.() !== true && personAnswers(io, isTty)
     && await runsLooking(sandbox, answersRoot, answerText, cwd, spawn, evaluatedByShell)) return { approved: true, reason: "This line only looks inside the open folder and sends nothing.", reviewerId: CHAT_CONFIRM_REVIEWER };
@@ -1660,7 +1672,7 @@ async function approveTerminalCommand(
     };
   }
   const onlyStartedNames = cause === "no_interactive_channel" && !trifectaEgress && !hiddenInput && unfinished === undefined && outsidePath === undefined && unresolved === undefined && trustAllowsAutoApprovals?.() === true
-    && askedOnlyForStartedNames([command, argvLine], stdin, () => terminalCommandEscalation(command, { ...options, ...(stdin !== undefined ? { stdin } : {}), ...(cwd !== undefined ? { cwd } : {}) }));
+    && askedOnlyForStartedNames([command, argvLine], stdin, () => terminalCommandEscalation(command, { ...options, isHeld: isConfined, ...(stdin !== undefined ? { stdin } : {}), ...(cwd !== undefined ? { cwd } : {}) }));
   return {
     approved: false,
     reason: unfinished !== undefined && cause === "no_interactive_channel" ? sandboxPolicyRefusalReason(unfinished) : approvalDeclineReason(
@@ -2017,6 +2029,42 @@ const UNCLASSIFIED_DESTRUCTIVE_PATTERNS: readonly RegExp[] = [
   /\bgit\s+clean\b(?:(?!\bgit\s+clean\b)[\s\S])*-[a-z]*f/i, // git clean -f… (deletes untracked/ignored files)
   />\s*\/dev\/(?:sd|nvme|disk|hd)/i // redirect into a raw block device
 ];
+
+const CHANGES_MEMORY = "changes_what_is_remembered";
+/** `omega memory` with a file that fills the memory of a folder, or takes its place. */
+const FILLS_MEMORY = regExpTester(
+  /\bomega(?:\.\w+)?["']?\s+(?:-\S+\s+)*memory\s+(?:import|snapshot\s+(?:restore|apply)|consolidation\s+(?:receipt|rollback)\s+apply)\b/iu
+);
+
+/** Words in front of `omega memory` that the same card is shown for (who-saved-a-fact.ts). */
+const SAYS_WHO_STARTED_IT = /\bOMEGA_(?:HOOK_EVENT|TOOL_CALL)\b/iu;
+const CHANGES_WHO_STARTED_IT = regExpTester(
+  /\bOMEGA_TOOL_CALL\+?=|(?:\b(?:export|unset|read|typeset|declare|local|printf\s+-v)|\s(?:-u|--unset))[\s=]+["']?OMEGA_TOOL_CALL\b/iu
+);
+const STARTS_WITHOUT_ENVIRONMENT = /\benv\s+(?:-i|-|--ignore-environment)\s/iu;
+const SETS_A_HOOK = regExpTester(/\bOMEGA_HOOK_EVENT=/iu);
+const STARTS_IT_APART =
+  /\b(?:tmux|screen|setsid|nohup|systemd-run|crontab)\b|(?:^|[;&|(])\s*(?:at|batch)\s+(?:-|<|now\b|noon\b|midnight\b|tomorrow\b|\d)/iu;
+const IS_PIPED_APART = regExpTester(/\|\s*(?:sudo\s+)?(?:crontab|at|batch)\b/iu);
+const MEMORY_OR_CHAT = regExpTester(/\bomega(?:\.\w+)?["']?\s+(?:-\S+\s+)*(?:memory|chat)\b/iu);
+const SAVES_MEMORY =
+  /\bomega(?:\.\w+)?["']?\s+(?:-\S+\s+)*memory\s+(?:put|import|snapshot\s+(?:restore|apply)|consolidation\s+(?:receipt|rollback)\s+apply)\b/iu;
+const DOES_SAVE_MEMORY = regExpTester(SAVES_MEMORY);
+
+/** Whether they stand in front of a command of `line` that saves something, or the line sets or clears one of them for whatever it starts. */
+function savesAsAPerson(line: string): boolean {
+  const behind = (first: RegExp, isThere: (rest: string) => boolean): boolean => {
+    const at = regExpExec(first, line)?.index;
+    return at !== undefined && isThere(line.slice(at));
+  };
+  return (
+    behind(SAYS_WHO_STARTED_IT, MEMORY_OR_CHAT) ||
+    behind(STARTS_IT_APART, DOES_SAVE_MEMORY) ||
+    behind(SAVES_MEMORY, IS_PIPED_APART) ||
+    behind(STARTS_WITHOUT_ENVIRONMENT, SETS_A_HOOK) ||
+    CHANGES_WHO_STARTED_IT(line)
+  );
+}
 
 /** True when a (classifier-underrated) command matches a conservative destructive shape — gate it. */
 export function looksUnclassifiedDestructive(command: string): boolean {

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   FileMemoryStore,
   InMemoryMemoryStore,
@@ -52,7 +52,13 @@ async function runCli(args: readonly string[], cwd: string): Promise<{ stdout: s
   return { stdout, stderr };
 }
 
+// What a command saves in a memory that no Omega of this person made is noted in the Omega home (own-facts.ts).
+beforeEach(async () => {
+  vi.stubEnv("OMEGA_HOME", path.join(await makeTempDir("omega-w12-home-"), ".omega"));
+});
+
 afterEach(async () => {
+  vi.unstubAllEnvs();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     await rm(dir, { recursive: true, force: true });

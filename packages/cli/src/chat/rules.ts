@@ -9,6 +9,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { checkMemoryDurability, FileMemoryStore, type MemoryRecord } from "@omega/core";
 import { ownField } from "../own-fields.js";
+import { isChatInsideOmega } from "./tool-call-ancestry.js";
 import { resolveDirectoryKey, resolveGitRoot } from "./directory-trust.js";
 import { isLeftOut } from "./omega-dir.js";
 import { profileHome } from "./profiles.js";
@@ -54,7 +55,7 @@ export type SavedRule =
   | { readonly kind: "full"; readonly rules: readonly Rule[] }
   | {
       readonly kind: "not-saved";
-      readonly reason: "empty" | "too-long" | "unseen" | "holds-key" | "not-kept";
+      readonly reason: "empty" | "too-long" | "unseen" | "holds-key" | "not-kept" | "inside-omega";
     };
 
 export function rulesFolder(env: NodeJS.ProcessEnv): string {
@@ -223,6 +224,7 @@ export async function saveRule(
 ): Promise<SavedRule> {
   const words = onOneLine(said.words);
   if (words === "") return { kind: "not-saved", reason: "empty" };
+  if (isChatInsideOmega(place.env)) return { kind: "not-saved", reason: "inside-omega" };
   if (words.length > LONGEST_RULE) return { kind: "not-saved", reason: "too-long" };
   if (holdsUnseen(words)) return { kind: "not-saved", reason: "unseen" };
   const project = said.everyChat ? undefined : ruleProject(place.workspaceRoot);

@@ -50,6 +50,8 @@ export function describeApprovalFactor(factor: string): string | undefined {
       return "deletes or wipes something, maybe many files at once";
     case "opaque_or_egress_shape":
       return "can run more than the line shows, or send something away";
+    case "changes_what_is_remembered":
+      return "changes what Omega remembers in this folder";
     case "command_substitution_shape":
       return "runs a nested command whose output this line uses — the payload is not visible here";
     case "unresolvable_shell_construct":

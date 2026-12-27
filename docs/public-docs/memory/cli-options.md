@@ -41,7 +41,7 @@ Every transcript on this page is the built CLI running in a temporary directory 
 
 **Content.** `--content` or `--content-file` is required; `--content-file -` reads stdin to its end. The file's text is stored as it is, so a trailing newline becomes part of the record.
 
-**Scope and tenant.** `--scope` defaults to `workspace`. The store binds a tenant-scoped record to its tenant when it writes it, and refuses the record when that id is missing, so `--scope org` needs `--org-id`.
+**Scope and tenant.** `--scope` defaults to `workspace`. The store binds a tenant-scoped record to its tenant when it writes it, and refuses the record when that id is missing, so `--scope org` needs `--org-id`. A record that you save with none of these flags is a fact of the folder: `omega chat` in this folder knows it from then on, as if you had saved it with `/remember`, and `put` says so. Where Omega cannot tell that the folder's memory is yours, chats use only the facts that you saved there yourself with a version after 1.15.3. On Windows, type `!omega memory put` in a chat: Omega cannot tell there who runs a command in a terminal. `--store`, `--provenance-source` and a chat's own `--memory-store`, `--project` or `--workspace-id` keep the two apart.
 
 **Ranking inputs.** `--importance` is required and must be a number from 0 to 1; a value outside that range is refused. `--kind` and `--tag` are filters for `list` and `search`, and tags are also a ranking signal. An unknown kind or scope is refused.
 

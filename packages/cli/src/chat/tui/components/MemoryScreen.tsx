@@ -22,6 +22,8 @@ export interface MemoryScreenProps extends WithTheme {
   readonly rules: readonly Rule[];
   readonly facts: readonly string[];
   readonly files?: readonly InstructionFile[];
+  /** Those among them that no chat uses, each with why. */
+  readonly unused?: ReadonlyMap<string, string>;
   readonly columns: number;
   readonly rows: number;
   readonly onTakeAway: (rule: Rule) => void;
@@ -51,6 +53,7 @@ export function MemoryScreen({
   rules,
   facts,
   files = [],
+  unused,
   columns,
   rows,
   onTakeAway,
@@ -66,7 +69,11 @@ export function MemoryScreen({
   if (open?.kind === "fact") {
     const { fact } = open;
     const lines: ChoiceLine<FactAnswer>[] = [
-      { value: "keep", words: "Leave it as it is", more: "the chats of this project use it" },
+      {
+        value: "keep",
+        words: "Leave it as it is",
+        more: unused?.get(fact) ?? "the chats of this project use it",
+      },
       {
         value: "every-chat",
         words: "Follow it in every chat",
@@ -137,7 +144,7 @@ export function MemoryScreen({
     ...facts.map((fact) => ({
       value: { kind: "fact", fact } as const,
       words: fact,
-      more: "used when it fits",
+      more: unused?.get(fact) ?? "used when it fits",
     })),
     { value: { kind: "all" }, words: "Show everything as text" },
   ];
