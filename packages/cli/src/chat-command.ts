@@ -254,7 +254,7 @@ import {
   makeChatApproveTool, withOrchestrationScriptGateRecording,
   quickShellEscalation,
   requestChatConfirmation
-} from "./chat/approval-gate.js"; import { chatSocietyMemberCopyTools, resolveSocietyMemberCopiesFromArgs } from "./chat/society-member-copies.js";
+} from "./chat/approval-gate.js"; import { chatSocietyMemberCopyTools, resolveSocietyMemberCopiesFromArgs, teamWriting } from "./chat/society-member-copies.js"; import { levelInTheCopy } from "./chat/writing-team.js";
 import { createRefusedTeamChanges, enforceDeclinedWrites, liftDeclinedWritesForNewUserTurn } from "./chat/declined-write-gate.js";
 import { earlierRulesNotCounted, loadApprovalRules } from "./chat/approval-rules.js";
 import { ensureWorkspaceOmegaDirGitignore } from "./chat/omega-dir-gitignore.js";
@@ -1604,7 +1604,7 @@ async function runChatCommand(
   // continues. The sandbox denylist/anti-leak still runs at execution time on APPROVED commands, so
   // the 1B hard blocks (rm -rf, .git/.env) stay blocked regardless of confirmation — this gate is the
   // gray zone (risky-but-allowed), never a bypass of the hard blocks.
-  const runtimePermissionMode = () => refusedTeamChanges.permissionMode(permissionModeForChatRun(operatorState.permissionMode));
+  const runtimePermissionMode = () => levelInTheCopy(refusedTeamChanges.permissionMode(permissionModeForChatRun(operatorState.permissionMode)));
   const sessionEgressHostSources = new Map<string, Set<EgressHostSource>>();
   let saidNotCounted = false;
   const approveTool = makeChatApproveTool({ ...promptIo, sessionToolApprovals: operatorState.approvedToolCalls, swarm }, isTty, mentionSandbox, json, () => operatorState.approvedCommandPrefixes, (file) => undoKeepsDeletedFile(workspaceRoot, file),
@@ -1966,7 +1966,7 @@ async function runChatCommand(
       tools,
       sessionId,
       workspaceId: projectId,
-      ...(userId !== undefined ? { userId } : {}), ...(resolveSocietyMemberCopiesFromArgs(cfgArgs) ? { memberCopies: chatSocietyMemberCopyTools({ workspaceRoot, tools }) } : {}),
+      ...(userId !== undefined ? { userId } : {}), ...(resolveSocietyMemberCopiesFromArgs(cfgArgs) ? { memberCopies: chatSocietyMemberCopyTools({ workspaceRoot, tools }) } : {}), writing: teamWriting({ workspaceRoot, tools, level: runtimePermissionMode, history: { undoStack: editUndoStack, redoStack: editRedoStack, reply: () => editReply }, ...(isTty && io.nobodyAnswers !== true ? { confirm: refusedTeamChanges.watch((request) => requestChatConfirmation(promptIo, isTty, request)) } : {}), say: (line) => { process.stderr.write(`\n${line}\n`); } }),
     });
   };
   const goOnWith = (nextProvider: ModelProvider, nextModel: string | undefined): void => {

@@ -148,7 +148,7 @@ export function createChatCommandMemberToolBridge(): ChatCommandMemberToolBridge
         baseAgent: input.baseAgent,
         tools: input.tools,
         sessionId: input.sessionId,
-        workspaceId: input.workspaceId,
+        workspaceId: input.workspaceId, ...(input.writing !== undefined ? { writing: input.writing } : {}),
         ...(input.userId !== undefined ? { userId: input.userId } : {}),
       });
     },
@@ -220,3 +220,9 @@ export interface ChatCommandMemberToolBridgeConfigureInput {
 
 // Imports for the opt-in member copies, at the end so the cited lines above do not move.
 import type { SocietyMemberCopyTools } from "../society/tool-member-runner.js";
+import type { TeamWriting } from "../chat/writing-team.js";
+
+/** Agents that write, merged into the input declared above (declared here so the cited lines keep their numbers). */
+export interface ChatCommandMemberToolBridgeConfigureInput {
+  readonly writing?: TeamWriting;
+}

@@ -135,7 +135,7 @@ export interface SocietyMemberCopiesRun {
    * nodes; `confirm` shows the card (absent: nobody can approve, so nothing is applied).
    */
   settle(input: {
-    readonly reports: readonly SocietyWorkDirectoryReport[]; readonly stopped?: readonly SocietyUnfinishedPart[];
+    readonly reports: readonly SocietyWorkDirectoryReport[]; readonly stopped?: readonly SocietyUnfinishedPart[]; /** The card in the words of the caller. */ readonly card?: (facts: SocietyMemberCopiesCardFacts) => ChatConfirmRequest;
     readonly confirm?: (request: ChatConfirmRequest) => Promise<boolean>;
   }): Promise<SocietyMemberCopiesOutcome>;
   /** On an error: what stayed, in one status line. Nothing is applied. */
@@ -151,11 +151,11 @@ const OMEGA_STATE = ".omega";
  * nor merged (an ignored name), and the run's folder holds a `.git` file naming no repository, so git run anywhere
  * under it stops there with "not a git repository" instead of finding the user's repository above it.
  */
-function copyOptions(parentDirectory: string, limits: SocietyMemberCopiesLimits = {}): ResolvedSocietyMemberWorkDirectoryOptions {
+function copyOptions(parentDirectory: string, limits: SocietyMemberCopiesLimits = {}, linkedNames: readonly string[] = []): ResolvedSocietyMemberWorkDirectoryOptions {
   const defaults = resolveSocietyMemberWorkDirectoryOptions({ parentDirectory });
   return resolveSocietyMemberWorkDirectoryOptions({
     parentDirectory, ...limits,
-    skipNames: [...defaults.skipNames].filter((name) => name !== ".git"),
+    skipNames: [...[...defaults.skipNames].filter((name) => name !== ".git"), ...linkedNames],
     ignoreNames: [...defaults.ignoreNames, OMEGA_STATE, ".git"],
   });
 }
@@ -318,14 +318,14 @@ function mergedCopiesOf(merges: readonly SocietyWorkDirectoryMerge[]): number {
  * @throws Error - When the workspace cannot be snapshotted (over core's copy limits, for example) or the copy cannot
  * be made; the run's folder is removed first.
  */
-export async function startSocietyMemberCopies(input: { readonly workspaceRoot: string; readonly runId?: string; readonly copiesDirectory?: string; readonly limits?: SocietyMemberCopiesLimits }): Promise<SocietyMemberCopiesRun> {
+export async function startSocietyMemberCopies(input: { readonly workspaceRoot: string; readonly runId?: string; readonly copiesDirectory?: string; readonly limits?: SocietyMemberCopiesLimits; /** Folders that the staging copy links instead of holding them, by name, besides `node_modules`; for a run whose members get no copies of their own. */ readonly linkedNames?: readonly string[] }): Promise<SocietyMemberCopiesRun> {
   const workspaceRoot = path.resolve(input.workspaceRoot);
   const runId = input.runId ?? newRunId();
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u.test(runId)) throw new TypeError(`a society run id is letters, digits, ".", "_" and "-", not ${JSON.stringify(runId)}`);
   const runDirectory = path.join(path.resolve(workspaceRoot, input.copiesDirectory ?? SOCIETY_COPIES_DIRECTORY), runId);
   const membersDirectory = path.join(runDirectory, "members");
   const teamsDirectory = path.join(runDirectory, "teams");
-  const options = copyOptions(runDirectory, input.limits);
+  const options = copyOptions(runDirectory, input.limits, input.linkedNames);
   let startSnapshot: SocietyWorkDirectorySnapshot;
   let staging: SocietyWorkDirectoryCopy;
   await mkdir(membersDirectory, { recursive: true });
@@ -351,7 +351,7 @@ export async function startSocietyMemberCopies(input: { readonly workspaceRoot: 
   const teamConflicts: SocietyWorkDirectoryConflict[] = [];
   let teamConflictsDirectory: string | undefined;
   let teamWave = 0;
-  const runOptions = copyOptions(runDirectory, input.limits);
+  const runOptions = copyOptions(runDirectory, input.limits, input.linkedNames);
 
   const folderOf = (nodeId: string): Folder | undefined => folders.get(nodeId);
 
@@ -448,7 +448,7 @@ export async function startSocietyMemberCopies(input: { readonly workspaceRoot: 
       return { workDirectory: folder.path, memberWorkDirectories: { parentDirectory: folder.members, ...input.limits } };
     },
     stagedDiff,
-    settle: async ({ reports, confirm, stopped }) => {
+    settle: async ({ reports, confirm, stopped, card }) => {
       // A team the tree grew after the root's own turn settles before the run ends: its work comes back here.
       for (const [nodeId, folder] of folders) if (folder.path === stagingRoot) await mergeSettledTeamsInto(nodeId);
       await removeTeams();
@@ -484,7 +484,7 @@ export async function startSocietyMemberCopies(input: { readonly workspaceRoot: 
         return { runId, mergedCopies, diff, conflicts, asked: false, approved: false, applied: [], heldBack: [], ...(leftOut.length > 0 ? { leftOut } : {}),
           status: `${mergeLine(mergedCopies, conflicts)} ${why}, so nothing was applied.${leftOutLine}${left}` };
       }
-      const request = societyMemberCopiesApprovalRequest({ run, diff, conflicts, mergedCopies, blocked, leftOut, ...(stopped !== undefined ? { stopped } : {}) });
+      const request = card?.({ diff, blocked, leftOut }) ?? societyMemberCopiesApprovalRequest({ run, diff, conflicts, mergedCopies, blocked, leftOut, ...(stopped !== undefined ? { stopped } : {}) });
       let approved = false;
       if (confirm !== undefined) {
         try { approved = (await confirm(request)) === true; } catch { approved = false; }
@@ -622,3 +622,12 @@ function stoppedLines(stopped: readonly SocietyUnfinishedPart[]): string[] {
 }
 // Imported last (imports are hoisted) so the lines above do not move.
 import type { SocietyUnfinishedPart } from "./unfinished-parts.js";
+
+/** What a card about the staged files has to say. */
+export interface SocietyMemberCopiesCardFacts {
+  readonly diff: SocietyStagedDiff;
+  /** Staged changes that cannot be applied as the user's tree is now, with why. */
+  readonly blocked: readonly SocietyWorkDirectoryMergeFailure[];
+  /** Members' changes that are not in the staged copy, with why. */
+  readonly leftOut: readonly SocietyWorkDirectoryMergeFailure[];
+}

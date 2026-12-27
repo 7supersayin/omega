@@ -170,7 +170,7 @@ import {
   toolRepetitionGuardResponse,
   toolRepetitionVisibleReceipt,
 } from "./tool-repetition-guard.js";
-import { createDelegateSocietyWiring } from "../delegate-society-wiring.js";
+import { createDelegateSocietyWiring } from "../delegate-society-wiring.js"; import { teamWriting } from "../society-member-copies.js"; import { levelInTheCopy } from "../writing-team.js";
 import { elasticStreamEvents } from "../../society/elastic-stream-events.js";
 import { delegatedToolCallBudget } from "../delegated-tool-call-budget.js"; import { createNoProgressWatch, noProgressQuestion, noProgressStop } from "../no-progress.js";
 import { createSocietyLaneTree, createSocietyLaneTreeHooks } from "../society-lane-tree.js";
@@ -5849,7 +5849,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
         // (`approvalIo` below): a file_write's '┌ edit · … apply this edit? [y]es · [N]o' card landed in
         // the transcript whenever a slash command drove the turn (`/plan`, `/delegate`), because a
         // command's output buffer IS the transcript — a second prompt whose keys never worked.
-        const permissionModeForRun = () => refusedTeamChanges.permissionMode(permissionModeForChatRun(operatorState.permissionMode));
+        const permissionModeForRun = () => levelInTheCopy(refusedTeamChanges.permissionMode(permissionModeForChatRun(operatorState.permissionMode)));
         const sessionEgressHostSources = new Map<string, Set<EgressHostSource>>();
         const approveTool = makeChatApproveTool(
           { ...captureIo, sessionToolApprovals: operatorState.approvedToolCalls, swarm, stdout: { write: () => true } }, true, toolRuntime.mentionSandbox, false,
@@ -6298,7 +6298,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
               ...(userId !== undefined ? { userId } : {}),
               ...(activeTurnToolCallBudget !== undefined
                 ? { toolCallBudget: activeTurnToolCallBudget }
-                : {}),
+                : {}), writing: teamWriting({ workspaceRoot: options.workspaceRoot, tools: liveTools, wrap: wrapGovernedSandbox, level: permissionModeForRun, history: { undoStack: structuredEditUndoStack, redoStack: structuredEditRedoStack, reply: () => editReply }, ...(scheduleMonitorConfirm !== undefined ? { confirm: refusedTeamChanges.watch(scheduleMonitorConfirm) } : {}), say: (text) => h.onMessage({ id: `team-files-${createIdentifierSuffix()}`, role: "system", text }) }),
               // A society depth set above the default lets members of a delegated society delegate in turn.
               ...(societyDepth !== undefined && societyDepth > DEFAULT_MAX_DEPTH ? { nestingDepth: societyDepth } : {}),
             });

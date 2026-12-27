@@ -110,7 +110,7 @@ it("gives a free name where the model has used one, and tells agents with one go
   expect(parts[2]!["goal"]).toContain("Agent 2 of 2 with this goal");
 });
 
-it("makes a writer of a part that names its files, and starts none while agents cannot write", async () => {
+it("makes a writer of a part that names its files, and starts none where nobody can write", async () => {
   const children = [{ goal: "Look at the cars" }, { goal: "Write the map", files: ["src/map.ts"] }];
   expect(childrenOf(withWholeParts({ children }))[1]).toEqual({
     id: "part-2",
@@ -126,7 +126,8 @@ it("makes a writer of a part that names its files, and starts none while agents 
     await tool.execute!({ children } as unknown as JsonObject, {} as ToolExecutionContext),
   ).toEqual({
     ok: false,
-    error: expect.stringMatching(/^Nothing was started\. 1 of the 2 parts name files to write/u),
+    agentsStarted: 0,
+    error: expect.stringMatching(/^No agent was started\. /u),
   });
 });
 

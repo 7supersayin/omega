@@ -635,3 +635,31 @@ function asLeft(workspaceRoot: string, edit: ChatEditSide): ChatEditSide {
     ...(afterMode !== undefined ? { afterMode } : {}),
   };
 }
+
+/**
+ * For files that come into the folder all at once and by no tool of the chat, such as those that agents wrote into a copy of
+ * it. Called before they come; what it gives back is called afterwards and notes each file that is another one then.
+ */
+export function noteFilesThatCome(
+  history: Pick<ChatEditHistory, "undoStack" | "redoStack" | "reply">,
+  workspaceRoot: string,
+  names: readonly string[],
+): () => void {
+  const reply = history.reply();
+  const files = names.map((name) => {
+    const file = path.resolve(workspaceRoot, name);
+    return { name, file, before: readNow(file, true) };
+  });
+  return () => {
+    for (const { name, file, before } of files) {
+      const after = readNow(file, true);
+      if (isSame(before, after)) continue;
+      const its = side({ path: name, real: realFile(file, true) ?? file }, before, after);
+      const odd = [before, after].find((now) => now.kind === "other");
+      recordEdit(history, {
+        ...editWith([its], reply, odd?.kind === "other" ? { cannotUndo: odd.why } : {}),
+        written: true,
+      });
+    }
+  };
+}

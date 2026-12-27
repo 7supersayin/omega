@@ -23,7 +23,7 @@ import { omegaWrote } from "./request-lines.js";
  * Whether a part that names `files` gets a copy of the folder and writes them. Until then such a part is not started, and
  * the model hears why ({@link cannotWriteYet}).
  */
-export const AGENTS_WRITE = false as boolean;
+export const AGENTS_WRITE = true as boolean;
 
 /** What the agents of a team may do, for the model: in the description of the tool and in the facts about agents. */
 export const THEY_READ =

@@ -371,7 +371,7 @@ function subtaskContractPrompt(input: FixedSocietyMemberRunnerInput): string {
   ].join("\n");
 }
 
-function fixedSocietyMemberRuntimePrompt(input: FixedSocietyMemberRunnerInput): string {
+function fixedSocietyMemberRuntimePrompt(input: FixedSocietyMemberRunnerInput, knowsItsWork = false): string {
   const blocks = [
     `Society id: ${input.societyId}`,
     `Member id: ${input.assignee}`,
@@ -388,8 +388,8 @@ function fixedSocietyMemberRuntimePrompt(input: FixedSocietyMemberRunnerInput): 
     input.context.adoptedCapabilities.trim().length > 0
       ? `Adopted capabilities:\n${input.context.adoptedCapabilities}`
       : undefined,
-    USE_MEMBER_TOOLS,
-    MEMBER_TERMINAL_CANDIDATE_GUIDANCE,
+    knowsItsWork ? undefined : USE_MEMBER_TOOLS,
+    knowsItsWork ? undefined : MEMBER_TERMINAL_CANDIDATE_GUIDANCE,
   ].filter((block): block is string => block !== undefined && block.trim().length > 0);
   return blocks.join("\n\n");
 }
@@ -491,11 +491,11 @@ export function createToolCapableSocietyMemberRunner(
     const askNote = omegaWrote(societyExecutorAskNote(input.context, askTools.length > 0, "this member's runtime has no tool registry to mount the ask_member tool on"));
     const agent: AgentSpec = {
       ...memberAgent,
-      instructions: `${memberAgent.instructions} ${askNote}${copy !== undefined ? ` ${omegaWrote(copy.note)}` : ""}`,
+      instructions: `${copy?.role !== undefined ? composeMemberInstructions(memberBaseAgent(options.baseAgent).instructions, copy.role) : memberAgent.instructions} ${askNote}${copy !== undefined ? ` ${omegaWrote(copy.note)}` : ""}`,
       ...(askTools.length > 0 || copy !== undefined ? { tools: [...new Set([...(memberAgent.tools ?? []), ...askTools.map((tool) => tool.name), ...(copy?.tools ?? []).map((tool) => tool.name)])] } : {}),
     };
     const runInput: RunInput = {
-      input: withTeamNote(`${options.isFor === undefined ? "" : `${FOR_ALL_PARTS}\n${options.isFor}\n\n`}${fixedSocietyMemberRuntimePrompt(input)}`, options.nesting),
+      input: withTeamNote(`${options.isFor === undefined ? "" : `${FOR_ALL_PARTS}\n${options.isFor}\n\n`}${fixedSocietyMemberRuntimePrompt(input, copy?.role !== undefined)}`, options.nesting),
       sessionId: `${options.sessionId}:society:${input.societyId}:${input.subtaskId}:${input.assignee}`,
       workspaceId: options.workspaceId,
       ...(options.userId !== undefined ? { userId: options.userId } : {}),
@@ -629,11 +629,11 @@ function memberCopyDirectory(workspaceRoot: string, workDirectory: unknown, copi
 function memberCopyScope(
   memberCopies: SocietyMemberCopyTools | undefined,
   context: FixedSocietyMemberRunnerInput["context"],
-): { readonly root: string; readonly tools: readonly ToolDefinition[]; readonly note: string } | undefined {
+): { readonly root: string; readonly tools: readonly ToolDefinition[]; readonly note: string; readonly role?: string } | undefined {
   if (memberCopies === undefined) return undefined;
   const root = memberCopyDirectory(memberCopies.workspaceRoot, context.workDirectory, memberCopies.copiesDirectory);
   if (root === undefined) return undefined;
-  const tools = memberCopies.tools
+  const part = memberCopies.forPart?.(context.subtask), tools = (part?.tools ?? memberCopies.tools)
     .filter((tool) => SOCIETY_MEMBER_COPY_TOOL_NAMES.includes(tool.name))
     .map((tool): ToolDefinition => ({
       ...tool,
@@ -646,7 +646,7 @@ function memberCopyScope(
         }
       },
     }));
-  if (tools.length === 0) return undefined;
+  if (tools.length === 0) return undefined; if (part !== undefined) return { root, tools, note: part.note, role: part.role };
   return {
     root,
     tools,
@@ -726,3 +726,9 @@ export interface CreateToolCapableSocietyMemberRunnerOptions {
 }
 import { FOR_ALL_PARTS } from "../chat/named-parts.js";
 import { asHelper, memberStepHooks, tellResult, type MemberStepHooks, type TeamWatch } from "./member-watch.js";
+
+/** What the member of one part gets, merged into the `SocietyMemberCopyTools` declared above (declared here so the lines above do not move). */
+export interface SocietyMemberCopyTools {
+  /** Where the parts of a team differ: the part's tools, and in place of the usual words what its member is and how it works. */
+  readonly forPart?: (part: { readonly id: string }) => { readonly tools: readonly ToolDefinition[]; readonly role: string; readonly note: string } | undefined;
+}
