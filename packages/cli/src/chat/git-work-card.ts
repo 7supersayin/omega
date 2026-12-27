@@ -19,6 +19,7 @@ const LEAVES = "git leaves out: ";
 const OUTLINE = "git commands of the line: ";
 const BESIDE = "beside git the line runs: ";
 const PUTS = "git puts a file in place: ";
+const ASKS = "git, for a person to decide: ";
 
 /** What the sandbox read in a line of git commands that change the repository. */
 export interface GitWorkOnCard {
@@ -28,6 +29,8 @@ export interface GitWorkOnCard {
   readonly says: readonly string[];
   /** What would run with them in a terminal, and does not here: the project's own checks. One yes can cover that as well. */
   readonly leaves: readonly string[];
+  /** Why it is more than the everyday form of these commands: a signature, another name, a rarer option. */
+  readonly more?: readonly string[];
   /** The line with each git command by its name alone. */
   readonly outline: string;
   /** What it runs beside git. */
@@ -72,11 +75,12 @@ export function readGitWork(
   const [commands] = texts(CHANGES);
   if (commands === undefined) return { others: all };
   const isGits = ({ detail }: Entry): boolean =>
-    [CHANGES, SAYS, LEAVES, OUTLINE, BESIDE, PUTS].some((start) => detail.startsWith(start));
+    [CHANGES, SAYS, LEAVES, OUTLINE, BESIDE, PUTS, ASKS].some((start) => detail.startsWith(start));
   const git = {
     commands: commands.split(", "),
     says: [...texts(SAYS), ...objectionsToPuts(root, texts(PUTS))],
     leaves: texts(LEAVES),
+    ...(texts(ASKS).length === 0 ? {} : { more: texts(ASKS) }),
     outline: texts(OUTLINE)[0] ?? "",
     beside: texts(BESIDE)[0] ?? "",
   };

@@ -79,6 +79,8 @@ export const GIT_BESIDE = "beside git the line runs: ";
  * A `/` at the end of the second says that it is a folder, or is one once the line has made it.
  */
 export const GIT_PUTS = "git puts a file in place: ";
+/** Before a reason to ask a person each time, also where changes here need no question. */
+export const GIT_ASKS = "git, for a person to decide: ";
 /** Behind a refusal of a git command that could run if it stood differently. For whoever wrote the line, mostly a model. */
 export const GIT_ALONE =
   "To run it, write the git commands out in a call of their own: no variables, no loops, names with braces in quotes, only the usual options and each of them in full. Then the person is asked. If it stands so already, Omega does not run this form: say so, and that a terminal of their own is the way.";
@@ -121,6 +123,8 @@ export interface GitWork {
   readonly says: readonly string[];
   /** What does not run here: the hooks of the project, for these commands or for all that one yes covers. */
   readonly leaves: readonly string[];
+  /** Why it is more than the everyday form of these commands. */
+  readonly more: readonly string[];
   /** Where files are put without a sentence about each: the name before, if there is one, and the name from then on. */
   readonly puts: readonly GitPut[];
   /** The files that hold secrets and that the person was told about. */
@@ -664,6 +668,7 @@ function workOfLine(
     commands,
     says: [...says].map(legible),
     leaves: leaves.map(legible),
+    more: moreOf(acts, settings),
     puts: [...moves, ...putBack(look)],
     secrets,
     notes: notes.map(legible),
@@ -1742,6 +1747,28 @@ function lookAt(
     ...(way === "aside" ? { aside: found.files } : {}),
   };
 }
+/** Settings with which git signs every commit or tag. */
+const SIGNS: Readonly<Record<string, RegExp>> = {
+  "git commit": /^commit\.gpgsign$/,
+  "git tag": /^tag\.(?:gpgsign|forcesignannotated)$/,
+};
+const IS_OFF = /^(?:false|no|off|0)$/i;
+/** What a person decides each time: a signature with their key, another name or time, a folder for hooks, and any rarer option. */
+function moreOf(acts: readonly GitAct[], settings: readonly Setting[]): readonly string[] {
+  const own = acts.filter(({ name }) => name !== undefined);
+  const signs = settings.some(
+    ({ key, value }) =>
+      !regExpTest(IS_OFF, value) &&
+      own.some(({ name }) => name !== undefined && SIGNS[name] !== undefined && regExpTest(SIGNS[name], key)),
+  );
+  return [
+    ...(own.every(({ isEveryday }) => isEveryday === true) ? [] : ["it has more than the usual options"]),
+    ...(signs ? ["it signs with a key"] : []),
+    ...(settings.some(({ key, value }) => key === "core.hookspath" && value !== "")
+      ? ["the settings name a folder for hooks"]
+      : []),
+  ];
+}
 /** `git mv a.txt sub`: what is moved, and the last word of it. `made`: folders that the line has made before. */
 function movesOf(
   { name, files, target }: GitAct,
@@ -2339,6 +2366,7 @@ export class GitWorkRunner {
       ...(work.beside === "" ? [] : [entry(`${GIT_BESIDE}${work.beside}`)]),
       ...work.says.map((text) => entry(`${GIT_SAYS}${text}`)),
       ...work.leaves.map((text) => entry(`${GIT_LEAVES}${text}`)),
+      ...work.more.map((text) => entry(`${GIT_ASKS}${text}`)),
       ...work.puts.map((one) => entry(`${GIT_PUTS}${JSON.stringify(one)}`)),
     ];
     const box = host.sandbox(policyForGitWork(host.policy, host.root, pushes(work)));

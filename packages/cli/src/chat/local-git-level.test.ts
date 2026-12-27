@@ -124,6 +124,24 @@ const LOCAL = [
 ];
 /** Each of these can lose, replace or send something, brings other files, or changes how git works here. */
 const MORE = [
+  "git commit -S -m x",
+  "git commit -aSm x",
+  "git commit --gpg-sign=ABCD -m x",
+  "git -c commit.gpgsign=true commit -m x",
+  "git tag -s v1 -m x",
+  "git tag -u ABCD v1 -m x",
+  'git commit --author="Bob <bob@example.com>" -m x',
+  "git commit --date=2020-01-01 -m x",
+  "git commit --reset-author -C HEAD",
+  "git commit -C HEAD",
+  "git -c user.name=Bob commit -m x",
+  "git -c user.email=bob@example.com commit -m x",
+  "GIT_AUTHOR_NAME=Bob git commit -m x",
+  "GIT_AUTHOR_DATE=2020-01-01 git commit -m x",
+  "export GIT_AUTHOR_NAME=Bob; git commit -m x",
+  "git add --force .",
+  "git add -f notes.txt",
+  "git add notes.txt && git commit -S -m x",
   "git commit --amend -m x",
   "git commit --amend --no-edit",
   "git tag -f v0",
@@ -215,6 +233,8 @@ describe("local git work at the level that edits without asking", () => {
 
   it.each([
     ["core.hooksPath", "hooks"],
+    ["core.hooksPath", "no-such-folder"],
+    ["commit.gpgsign", "true"],
     ["core.fsmonitor", "./watch.sh"],
     ["filter.x.clean", "./clean.sh"],
   ])("does not run by itself where %s names a program", async (key, value) => {
@@ -222,6 +242,22 @@ describe("local git work at the level that edits without asking", () => {
     put(".gitattributes", "*.txt filter=x\n");
     git("config", key, value);
     expect((await said("git add notes.txt && git commit -m x")).says).not.toBe("runs");
+  });
+});
+
+describe("git stash after a yes for git commands", () => {
+  it.each(["default", "auto-edit"] as const)("runs at %s, but not where it puts back a file that asks by itself", async (level) => {
+    const answers = new SessionToolApprovals();
+    expect((await said("git stash", { level })).says).toBe("asks");
+    expect((await said("git stash", { level: "default", answers })).says).toBe("asks");
+    expect((await said("git stash", { level, answers })).says).toBe("runs");
+    put("package.json", "{}\n");
+    const again = await said("git stash", { level, answers });
+    expect(again.says).toBe("asks");
+    expect(again.card?.yes?.always).toContain("package.json is loaded by programs by itself");
+    git("stash");
+    for (const line of ["git stash pop", "git stash drop", "git stash clear"])
+      expect((await said(line, { level, answers })).says, line).not.toBe("runs");
   });
 });
 

@@ -51,6 +51,8 @@ export interface CommandQuestion {
   readonly cwd: string | undefined;
   /** The git commands of the line that write the repository; they stand in it by their name alone. */
   readonly writes?: readonly string[] | undefined;
+  /** They are more than the everyday form of these commands, so no level answers for the person. */
+  readonly isMoreThanEveryday?: boolean | undefined;
   /** The commands of the line that take files out of an archive or a patch, already looked at. */
   readonly extractions?: readonly Extraction[] | undefined;
   /** What does not run here with these git commands, such as the project's own checks. A yes covers it once it stood on the card. */
@@ -296,6 +298,7 @@ function judge(
       isAtHome &&
       question.levelRuns === true &&
       leaves === "" &&
+      question.isMoreThanEveryday !== true &&
       writes.every((one) => regExpTest(LOCAL_GIT, one));
     // Without the git commands the rest of the line would run by itself here.
     const besideGit = isAtHome && rating === undefined;
