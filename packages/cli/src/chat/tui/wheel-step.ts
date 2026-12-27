@@ -1,9 +1,10 @@
 /**
  * How far the chat goes for the reports of a wheel or of two fingers. A terminal says only "up" or "down" for both, and slow fingers and a wheel
- * can send exactly the same. So nothing is guessed from the pace: one report is one row. No React and no clock here but in {@link WheelRows}.
+ * can send exactly the same. So nothing is guessed from the pace: how far a report goes hangs on the terminal and the computer, and the person can
+ * set it. No React and no clock here but in {@link WheelRows}.
  */
 
-/** The rows for a report where the terminal sends one for a whole notch, also when fingers move. */
+/** The rows for a report that stands for a whole notch. */
 const ROWS_OF_A_NOTCH = 3;
 /** The slowest and the quickest that a person can set. */
 const SPEEDS = { least: 1, most: 10 } as const;
@@ -18,15 +19,38 @@ export function scrollSpeedIn(value: unknown): number | undefined {
     : undefined;
 }
 
-/** The rows for one report: what the person has set, else what the terminal calls one. */
-export function rowsOfReport(
+/**
+ * What one report stands for. `notch`: a whole notch of a wheel, and fingers have to go as far for one. `either`: one report comes for a notch, and
+ * one for each row that fingers move, and nothing tells them apart. `row`: the terminal sends some for a notch, or nobody knows. A terminal that
+ * was started from another one still has the names which that one left, so the plainest sign goes first.
+ */
+export function reportIs(
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
-  speed?: number,
+): "notch" | "either" | "row" {
+  const has = (name: string): boolean => (env[name] ?? "") !== "";
+  if (platform === "win32" || has("WT_SESSION") || env.TERM_PROGRAM === "vscode") return "notch";
+  // Which terminal stands in front of these, and whose mouse it is, cannot be seen from here.
+  if (["SSH_CONNECTION", "SSH_TTY", "TMUX", "STY"].some(has) || env.LC_TERMINAL === "iTerm2")
+    return "row";
+  const term = env.TERM ?? "";
+  // These two and xterm hear of a wheel only as clicks of a button, which X makes out of fingers as well.
+  if (/^(?:rxvt|st)(?:-|$)/u.test(term)) return "notch";
+  if (/^(?:xterm-kitty|foot|wezterm)/u.test(term)) return "either";
+  if (!/^(?:xterm|konsole|vte|gnome)(?:-(?:\d+color|direct))?$/u.test(term)) return "row";
+  if (has("TERM_PROGRAM")) return env.TERM_PROGRAM === "WezTerm" ? "either" : "row";
+  if (has("VTE_VERSION")) return "either";
+  return has("KONSOLE_VERSION") || has("XTERM_VERSION") ? "notch" : "row";
+}
+
+/** The rows for one report where the person has set nothing. `onlyWheels`: whether this computer has nothing else to scroll with. */
+export function usualRows(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  onlyWheels: () => boolean,
 ): number {
-  const isCoarse =
-    platform === "win32" || (env.WT_SESSION ?? "") !== "" || env.TERM_PROGRAM === "vscode";
-  return speed ?? (isCoarse ? ROWS_OF_A_NOTCH : 1);
+  const is = reportIs(env, platform);
+  return is === "notch" || (is === "either" && onlyWheels()) ? ROWS_OF_A_NOTCH : 1;
 }
 
 /** Reports that come within one picture are one movement (ms). */

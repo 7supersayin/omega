@@ -26,7 +26,8 @@ import { ChatApp } from "./App.js";
 import { surfaceEdge } from "./page.js";
 import { defaultTuiTheme, rolesOf } from "./theme.js";
 import type { ChatTuiController, TuiEventHandlers, TuiStatus } from "./types.js";
-import { rowsOfReport } from "./wheel-step.js";
+import { onlyWheelsHere } from "./pointing-devices.js";
+import { usualRows } from "./wheel-step.js";
 
 afterAll(() => {
   for (const [key, value] of Object.entries(savedCiEnv)) {
@@ -1083,7 +1084,7 @@ describe("--fullscreen settled transcript (F35)", () => {
     it("one report moves what the terminal calls one, many at once their sum, and End goes to the newest line whatever the wheel still had", async () => {
       const lines = Array.from({ length: 200 }, (_, i) => `- point ${i}`).join("\n");
       const harness = await answered([], lines, 30, "point 199");
-      const one = rowsOfReport(process.env, process.platform);
+      const one = usualRows({}, process.platform, onlyWheelsHere);
       await send(harness, mouse(64, 10, 5));
       const first = (): number => Number(/point (\d+)/u.exec(screen(harness.terminal).slice(4).join("\n"))![1]);
       for (const count of [1, 1, 3]) {

@@ -14,7 +14,7 @@ import { TuiCrashBoundary } from "./components/TuiCrashBoundary.js";
 import { Transcript } from "./components/Transcript.js";
 import { FindBar } from "./components/FindBar.js";
 import { FullscreenTranscript } from "./components/FullscreenTranscript.js";
-import { useFullscreenTranscript } from "./use-fullscreen-transcript.js"; import type { WaysDown } from "./scroll-rows.js"; import { rowsOfReport } from "./wheel-step.js";
+import { useFullscreenTranscript } from "./use-fullscreen-transcript.js"; import type { WaysDown } from "./scroll-rows.js"; import { usualRows } from "./wheel-step.js"; import { onlyWheelsHere } from "./pointing-devices.js";
 import { StreamingAssistant } from "./components/StreamingAssistant.js";
 import { createLiveStreamStore, type LiveStreamSnapshot, type LiveStreamStore } from "./live-stream-store.js";
 import { TipsBar } from "./components/TipsBar.js";
@@ -761,6 +761,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       : memoryTuiPreferencesStore();
   }
   const preferencesRef = useRef<TuiPreferences | undefined>(undefined);
+  const usualWheelRef = useRef<number | undefined>(undefined);
+  /** The rows that one report of the wheel moves the chat: what the person has set, else what is usual in this terminal. */
+  const rowsOfReport = (): number => preferencesRef.current?.scrollSpeed ?? (usualWheelRef.current ??= usualRows(env ?? process.env, process.platform, onlyWheelsHere));
   if (preferencesRef.current === undefined) {
     preferencesRef.current = preferencesStoreRef.current.load();
   }
@@ -3345,9 +3348,9 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       const mouse = parseMouseEvent(event);
       if (mouse?.kind === "wheel-up" || mouse?.kind === "wheel-down") fsTranscript.selection.wheel();
       if (mouse?.kind === "wheel-up") {
-        fsTranscript.wheelBy(rowsOfReport(env ?? process.env, process.platform, preferencesRef.current?.scrollSpeed));
+        fsTranscript.wheelBy(rowsOfReport());
       } else if (mouse?.kind === "wheel-down") {
-        fsTranscript.wheelBy(-rowsOfReport(env ?? process.env, process.platform, preferencesRef.current?.scrollSpeed));
+        fsTranscript.wheelBy(-rowsOfReport());
       }
       const button = parseMouseButton(event);
       if (button !== undefined && fsTranscript.clicked(button)) return true;

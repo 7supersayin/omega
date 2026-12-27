@@ -1,27 +1,85 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sanitizeTuiPreferences } from "./preferences.js";
-import { rowsOfReport, scrollSpeedIn, WheelRows } from "./wheel-step.js";
+import { scrollSpeedIn, usualRows, WheelRows } from "./wheel-step.js";
 
 describe("the rows for a report of the wheel", () => {
-  it("are one, however slow or quick, and three where a terminal sends one report for a whole notch", () => {
-    for (const TERM_PROGRAM of [
-      "iTerm.app",
-      "Apple_Terminal",
-      "ghostty",
-      "WezTerm",
-      "tmux",
-      undefined,
-    ])
+  const terminals = {
+    iTerm2: { TERM: "xterm-256color", TERM_PROGRAM: "iTerm.app" },
+    "Terminal of the Mac": { TERM: "xterm-256color", TERM_PROGRAM: "Apple_Terminal" },
+    Ghostty: { TERM: "xterm-ghostty", TERM_PROGRAM: "ghostty" },
+    Alacritty: { TERM: "alacritty" },
+    "one that says nothing": { TERM: "xterm-256color" },
+    none: {},
+  };
+
+  it("are one where the terminal sends some for a notch, or nobody knows, whatever the computer has", () => {
+    for (const [name, env] of Object.entries(terminals))
       for (const platform of ["darwin", "linux"] as const)
-        expect(rowsOfReport({ TERM_PROGRAM }, platform), `${TERM_PROGRAM} ${platform}`).toBe(1);
-    expect(rowsOfReport({ TERM_PROGRAM: "vscode" }, "darwin")).toBe(3);
-    expect(rowsOfReport({}, "win32")).toBe(3);
-    expect(rowsOfReport({ WT_SESSION: "a-window" }, "linux")).toBe(3);
+        for (const onlyWheels of [true, false])
+          expect(
+            usualRows(env, platform, () => onlyWheels),
+            `${name}, ${platform}`,
+          ).toBe(1);
   });
 
-  it("are what the person has set, everywhere", () => {
-    expect(rowsOfReport({ TERM_PROGRAM: "vscode" }, "darwin", 1)).toBe(1);
-    expect(rowsOfReport({}, "darwin", 5)).toBe(5);
+  it("never ask in iTerm2, over ssh or in tmux which devices there are", () => {
+    const devices = vi.fn(() => true);
+    const gnome = { TERM: "xterm-256color", VTE_VERSION: "7600" };
+    const konsole = { TERM: "xterm-256color", KONSOLE_VERSION: "250800" };
+    expect(usualRows(terminals.iTerm2, "darwin", devices)).toBe(1);
+    // What the terminal that started this one has left behind says nothing.
+    expect(usualRows({ ...gnome, ...konsole, ...terminals.iTerm2 }, "linux", devices)).toBe(1);
+    expect(usualRows({ ...gnome, ...terminals.Ghostty }, "linux", devices)).toBe(1);
+    expect(usualRows({ ...konsole, ...terminals.Alacritty }, "linux", devices)).toBe(1);
+    for (const between of [
+      { SSH_CONNECTION: "a b c d" },
+      { SSH_TTY: "/dev/pts/1" },
+      { TMUX: "x" },
+      { STY: "x" },
+      { LC_TERMINAL: "iTerm2" },
+    ])
+      for (const terminal of [gnome, konsole])
+        expect(usualRows({ ...terminal, ...between }, "linux", devices)).toBe(1);
+    expect(devices).not.toHaveBeenCalled();
+  });
+
+  it("are three where fingers have to go as far as a notch for one", () => {
+    for (const [env, platform] of [
+      [{ TERM_PROGRAM: "vscode" }, "darwin"],
+      [{}, "win32"],
+      [{ WT_SESSION: "a-window" }, "linux"],
+      [{ TERM: "xterm-256color", KONSOLE_VERSION: "250800" }, "linux"],
+      [{ TERM: "xterm", XTERM_VERSION: "XTerm(395)" }, "linux"],
+      [{ TERM: "rxvt-unicode-256color" }, "linux"],
+      [{ TERM: "st-256color" }, "linux"],
+    ] as const)
+      expect(
+        usualRows(env, platform, () => false),
+        JSON.stringify(env),
+      ).toBe(3);
+  });
+
+  it("are three in a terminal with one for a notch and for a row of the fingers, only where there is nothing but a wheel", () => {
+    for (const env of [
+      { TERM: "xterm-256color", VTE_VERSION: "7600" },
+      // GNOME Terminal that was started out of a Konsole.
+      { TERM: "xterm-256color", VTE_VERSION: "7600", KONSOLE_VERSION: "250800" },
+      { TERM: "xterm-kitty", KITTY_WINDOW_ID: "1" },
+      { TERM: "foot" },
+      { TERM: "xterm-256color", TERM_PROGRAM: "WezTerm" },
+    ]) {
+      expect(
+        usualRows(env, "linux", () => true),
+        JSON.stringify(env),
+      ).toBe(3);
+      expect(
+        usualRows(env, "linux", () => false),
+        JSON.stringify(env),
+      ).toBe(1);
+    }
+  });
+
+  it("can be set by the person, from 1 to 10", () => {
     expect(sanitizeTuiPreferences({ scrollSpeed: 5 }).scrollSpeed).toBe(5);
     for (const wrong of [0, 11, 2.5, "3", null, -1, Number.NaN]) {
       expect(scrollSpeedIn(wrong)).toBeUndefined();
