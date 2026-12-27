@@ -157,7 +157,13 @@ export function chooseRows(asked: RowsAsked): RowsChosen {
     const isFresh = place !== undefined && now - place.since < ROW_STAYS_MS;
     const last =
       (isFresh ? firstIs(lost, "failed", place.id) : undefined) ?? firstIs(lost, "failed");
-    if (last !== undefined) {
+    // It waits a moment when it would take the row of somebody who has just got it.
+    const standing = [...before].flatMap(([job, places]) => (job === LOST ? [] : places));
+    const isTooEarly =
+      place === undefined &&
+      standing.length >= free &&
+      standing.every(({ id, since }) => id !== last?.id && now - since < ROW_STAYS_MS);
+    if (last !== undefined && !(isTooEarly && standing.length > 0)) {
       held.set(LOST, [last.id === place?.id ? place : { id: last.id, since: now }]);
       add(lost, agentRow(lost, last, now));
     }
@@ -170,7 +176,13 @@ export function chooseRows(asked: RowsAsked): RowsChosen {
     else if (job.parts !== undefined)
       for (const row of partsToSee(job).slice(0, free)) add(job, row);
     else {
-      const { rows, places } = whoWorks(job, before.get(job.id) ?? [], free, now);
+      const { rows, places } = whoWorks(
+        job,
+        before.get(job.id) ?? [],
+        free,
+        now,
+        held.get(LOST)?.[0]?.id,
+      );
       held.set(job.id, places);
       for (const row of rows) add(job, row);
     }
@@ -229,6 +241,8 @@ function whoWorks(
   before: readonly Held[],
   room: number,
   now: number,
+  /** The one that failed and has its row already. */
+  lost: string | undefined,
 ): { readonly rows: readonly AgentRow[]; readonly places: readonly Held[] } {
   const wanted = new Set(before.map(({ id }) => id));
   const known = new Map<string, TeamHelper>();
@@ -244,30 +258,49 @@ function whoWorks(
     places.push(place);
     rows.push(agentRow(job, helper, now));
   };
+  let spare = 0;
+  /** Somebody new, as far as nobody who stands there has to go for it. */
   const next = (): void => {
-    const helper = fresh.shift();
-    if (helper !== undefined) take(helper, { id: helper.id, since: now });
+    const helper = spare > 0 ? fresh.shift() : undefined;
+    if (helper === undefined) return;
+    spare -= 1;
+    take(helper, { id: helper.id, since: now });
   };
-  for (const place of before) {
-    if (places.length >= room) break;
+  const endSeen = (helper: TeamHelper, { endedAt = now }: Held): number | undefined =>
+    helper.end === undefined ? undefined : endedAt;
+  /** Who needs you has a row above, one that failed goes to its own once it has stood for a second, one that has ended goes a second later. */
+  const stays = (place: Held): boolean => {
     const helper = known.get(place.id);
-    const state = helper === undefined ? undefined : agentStateOf(helper);
-    // Who needs you has a row above, and one that failed has its own.
-    if (helper === undefined || state === "needs you" || state === "failed") {
+    if (helper === undefined) return false;
+    const state = agentStateOf(helper);
+    const endedAt = endSeen(helper, place);
+    return (
+      state !== "needs you" &&
+      (state !== "failed" || (place.id !== lost && now - place.since < ROW_STAYS_MS)) &&
+      (endedAt === undefined || now - endedAt < ROW_STAYS_MS)
+    );
+  };
+  const standing = before.filter(stays);
+  spare = Math.max(0, room - standing.length);
+  // With less room those go that have stood there longest.
+  const goes = new Set(
+    [...standing].sort((a, b) => a.since - b.since).slice(0, Math.max(0, standing.length - room)),
+  );
+  for (const place of before) {
+    if (goes.has(place)) continue;
+    const helper = known.get(place.id);
+    if (helper === undefined || !standing.includes(place)) {
       next();
       continue;
     }
-    const isOver = helper.end !== undefined;
-    const endedAt = isOver ? (place.endedAt ?? now) : undefined;
-    if (endedAt !== undefined && now - endedAt >= ROW_STAYS_MS) next();
-    else
-      take(helper, {
-        id: place.id,
-        since: place.since,
-        ...(endedAt === undefined ? {} : { endedAt }),
-      });
+    const endedAt = endSeen(helper, place);
+    take(helper, {
+      id: place.id,
+      since: place.since,
+      ...(endedAt === undefined ? {} : { endedAt }),
+    });
   }
-  while (places.length < room && fresh.length > 0) next();
+  while (spare > 0 && fresh.length > 0) next();
   return { rows, places };
 }
 

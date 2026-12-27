@@ -320,6 +320,124 @@ describe("one that failed", () => {
   });
 });
 
+describe("a row that has just come", () => {
+  it("is not taken by one that failed: that one waits until it has stood for a second, and then the oldest goes", () => {
+    const { parts: _parts, ...job } = scene("300").jobs[0]!;
+    const all = [...job.agents()];
+    const failed = all.find((one) => agentStateOf(one) === "failed")!;
+    const [a, b, c] = all.filter((one) => agentStateOf(one) === "working") as [
+      TeamHelper,
+      TeamHelper,
+      TeamHelper,
+    ];
+    const of = (agents: readonly TeamHelper[]): Job => ({
+      ...job,
+      agents: () => agents,
+      numbers: { ...job.numbers, needsYou: 0, failed: agents.includes(failed) ? 1 : 0, working: 2 },
+    });
+    const at = MADE_UP_AT;
+    const first = chooseRows(asked([of([a])], 3, { now: at - 5000 }));
+    const second = chooseRows(asked([of([b, a])], 3, { now: at, before: first.held }));
+    expect(second.rows.map(({ name }) => name).slice(1)).toEqual([a.name, b.name]);
+    // One of them has stood long enough: it goes, not the new one.
+    const third = chooseRows(
+      asked([of([failed, b, a])], 3, { now: at + 200, before: second.held }),
+    );
+    expect(third.rows.map(({ name }) => name).slice(1)).toEqual([failed.name, b.name]);
+    // Both are new: the failure waits.
+    const fresh = chooseRows(asked([of([c, b])], 3, { now: at }));
+    const early = chooseRows(asked([of([failed, c, b])], 3, { now: at + 200, before: fresh.held }));
+    expect(early.rows.map(({ name }) => name).slice(1)).toEqual([c.name, b.name]);
+    expect(
+      chooseRows(asked([of([failed, c, b])], 3, { now: at + 1000, before: early.held })).rows[1]!
+        .name,
+    ).toBe(failed.name);
+  });
+
+  it("stays when another one below the same job fails and somebody new begins", () => {
+    const { parts: _parts, ...job } = scene("300").jobs[0]!;
+    const all = [...job.agents()];
+    const [a, b, c] = all.filter((one) => agentStateOf(one) === "working") as [
+      TeamHelper,
+      TeamHelper,
+      TeamHelper,
+    ];
+    const lost = {
+      ...a,
+      end: "failed",
+      endedAt: MADE_UP_AT,
+      steps: [],
+      reason: "no",
+    } as unknown as TeamHelper;
+    const of = (agents: readonly TeamHelper[], failed: number): Job => ({
+      ...job,
+      agents: () => agents,
+      numbers: { ...job.numbers, needsYou: 0, failed, working: 2 },
+    });
+    const first = chooseRows(asked([of([a, b], 0)], 3));
+    const second = chooseRows(
+      asked([of([c, lost, b], 1)], 3, { now: MADE_UP_AT + 200, before: first.held }),
+    );
+    expect(second.rows.map(({ name }) => name).slice(1)).toEqual([a.name, b.name]);
+  });
+});
+
+describe("a long run by chance", () => {
+  it("never has more rows than there are, none twice, none under a second, and always says who failed at last", () => {
+    const { parts: _parts, ...job } = scene("300").jobs[0]!;
+    const [one] = [...job.agents()].filter((helper) => agentStateOf(helper) === "working");
+    let seed = 7;
+    const chance = (): number => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    for (let round = 0; round < 60; round += 1) {
+      const agents: { id: string; end?: "done" | "failed"; endedAt?: number }[] = [];
+      let before: ReturnType<typeof chooseRows>["held"] | undefined;
+      const since = new Map<string, number>();
+      const most = 2 + Math.floor(chance() * 5);
+      for (
+        let now = MADE_UP_AT, step = 0;
+        step < 60;
+        step += 1, now += 200 + Math.floor(chance() * 800)
+      ) {
+        if (chance() < 0.5) agents.unshift({ id: `a${round}-${step}` });
+        for (const agent of agents)
+          if (agent.end === undefined && chance() < 0.15)
+            Object.assign(agent, { end: chance() < 0.2 ? "failed" : "done", endedAt: now });
+        const all = agents.map(
+          (agent) => ({ ...one!, name: agent.id, steps: [], ...agent }) as unknown as TeamHelper,
+        );
+        const count = (is: string): number =>
+          all.filter((helper) => agentStateOf(helper) === is).length;
+        const asks: Job = {
+          ...job,
+          agents: () => all,
+          numbers: {
+            ...job.numbers,
+            all: all.length,
+            needsYou: 0,
+            waiting: 0,
+            working: count("working"),
+            done: count("done"),
+            failed: count("failed"),
+          },
+        };
+        const { rows, held } = chooseRows(
+          asked([asks], most, { now, ...(before === undefined ? {} : { before }) }),
+        );
+        before = held;
+        const ids = rows.map(({ id }) => id);
+        expect(ids.length).toBeLessThanOrEqual(most);
+        expect(new Set(ids).size).toBe(ids.length);
+        for (const [id, at] of since)
+          if (!ids.includes(id)) {
+            expect(now - at, id).toBeGreaterThanOrEqual(1000);
+            since.delete(id);
+          }
+        for (const id of ids) if (!since.has(id)) since.set(id, now);
+      }
+    }
+  });
+});
+
 describe("the words beside the rows", () => {
   const { jobs } = scene("two swarms");
   it("in the box: what Down does, who needs you, what Enter does", () => {

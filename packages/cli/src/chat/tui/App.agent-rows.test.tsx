@@ -3,6 +3,9 @@
  * picture of the terminal is read, and keys and clicks go the way they come from a person.
  */
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 /** Ink draws nothing when it believes that it runs in CI; that is read once, when it is loaded. */
@@ -98,10 +101,11 @@ interface Opened {
   readonly columns?: number;
   readonly rows?: number;
   readonly verbose?: boolean;
-  readonly draft?: string;
+  /** What else the controller of the chat has. */
+  readonly more?: object;
 }
 
-async function open({ columns = 120, rows = 34, verbose = true }: Opened = {}) {
+async function open({ columns = 120, rows = 34, verbose = true, more = {} }: Opened = {}) {
   const terminal = new Terminal({
     cols: columns,
     rows,
@@ -132,6 +136,7 @@ async function open({ columns = 120, rows = 34, verbose = true }: Opened = {}) {
       decisions.push(`${id} ${decision}`);
     },
     listProcesses: () => processes,
+    ...more,
   } as unknown as ChatTuiController;
   const instance = inkRender(
     <ChatApp
@@ -213,8 +218,8 @@ async function open({ columns = 120, rows = 34, verbose = true }: Opened = {}) {
     handlers.onTeamWatch?.({ kind: "lane-turn", at: Date.now(), id });
   };
   const answer = (text = "Two things are missing."): void => {
-    handlers.onMessage({ id: `a-final-${sequence}`, role: "assistant", text });
-    handlers.onStatus({ busy: false, statusLabel: "ready" });
+    handlers.onMessage({ id: `a-final-${(sequence += 1)}`, role: "assistant", text });
+    handlers.onStatus({ busy: false, statusLabel: "ready", settledTurn: true });
   };
   const ask = (id: string): void =>
     handlers.onApproval({
@@ -532,6 +537,70 @@ describe("the rows of the agents below the message box", () => {
     expect([screen().findIndex((line) => /line \d\.\d+$/u.test(line)), ...top()], frame()).toEqual(
       before,
     );
+  });
+
+  it("what an agent found stays below the box when a message that already waited goes out", async () => {
+    const { handlers, say, lane, answer, rowsAreThere, below, submitted, frame } = await open();
+    await say("read the docs");
+    await vi.waitFor(() => expect(submitted).toHaveLength(1));
+    lane("bg-1", "Read the docs");
+    await rowsAreThere();
+    await say("and the mail?");
+    await vi.waitFor(() => expect(frame()).toContain("goes out next"));
+    handlers().onTeamWatch?.({
+      kind: "lane-end",
+      at: Date.now(),
+      id: "bg-1",
+      how: "done",
+      text: "Two pages are old.",
+    });
+    await vi.waitFor(() => expect(below().join("\n")).toContain("Two pages are old"));
+    answer();
+    await vi.waitFor(() => expect(submitted).toHaveLength(2));
+    await pause(500);
+    expect(below().join("\n")).toContain("Two pages are old");
+    // The next one was begun when everybody could read it.
+    answer("Yes.");
+    await pause(100);
+    await say("thanks");
+    await vi.waitFor(() => expect(submitted).toHaveLength(3));
+    await vi.waitFor(() => expect(below()).toHaveLength(0));
+  });
+
+  it("the last team of a chat stands there again when the chat is opened again, until the next message", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "omega-rows-"));
+    const place = {
+      currentSessionId: () => "chat-a",
+      teamLog: {
+        directory: () => path.join(root, "tool-output", "chat-a"),
+        mask: (line: string) => line,
+      },
+    };
+    try {
+      const first = await open({ more: place });
+      await first.say("look at the shop");
+      await vi.waitFor(() => expect(first.submitted).toHaveLength(1));
+      first.swarm("run-1", ["cart", "mail"]);
+      first.done("run-1", 0, "cart");
+      first.done("run-1", 1, "mail");
+      first.answer();
+      await pause(300);
+      for (const cleanup of cleanups.splice(0)) cleanup();
+      const again = await open({ more: place, verbose: false });
+      again.handlers().onTranscriptLoad?.([
+        { id: "resumed-0", role: "user", text: "look at the shop" },
+        { id: "resumed-1", role: "assistant", text: "Two things are missing." },
+      ]);
+      await vi.waitFor(
+        () => expect(again.below().join("\n")).toMatch(/swarm of 2 +done/u),
+        ROWS_COME,
+      );
+      await again.say("thanks");
+      await vi.waitFor(() => expect(again.submitted).toEqual(["thanks"]));
+      await vi.waitFor(() => expect(again.below()).toHaveLength(0));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("a chat that nobody asked for agents has the box and the bottom rows of before", async () => {
