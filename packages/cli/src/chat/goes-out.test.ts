@@ -1,5 +1,5 @@
 /** A script of the project whose name says that something goes out is asked about each time, also in a trusted folder. */
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { LocalSandbox, type ToolApprovalRequest } from "@omega/core";
@@ -136,6 +136,7 @@ const GOES_OUT = [
   "npm run deploy --dry-run",
   "npm run release",
   "npm run release:all",
+  "npm run release:build-and-push",
   "npm run publish:all",
   "npm --prefix shop run deploy",
   "npm -w web run release",
@@ -193,6 +194,9 @@ const STAYS_HERE = [
   "npm run deploy:check",
   "npm run deploy:status",
   "npm run deploy:dry-run",
+  "npm run deploy:local",
+  "npm run release:build",
+  "node release-build.js",
   "npm run release:check",
   "npm run release-notes",
   "npm run redeployer",
@@ -287,6 +291,14 @@ describe("in a trusted folder, where commands are held", () => {
     ])
       expect(wordThatGoesOut(line, root), line).toBeUndefined();
   });
+
+  it.skipIf(process.platform === "win32")(
+    "what is no plain file is not read for its options",
+    () => {
+      symlinkSync("/dev/zero", path.join(root, "release.sh"));
+      expect(wordThatGoesOut("./release.sh --help", root)).toBe("release");
+    },
+  );
 
   it("where nobody can be asked it runs as before", async () => {
     expect((await chat({ person: false })("npm run deploy")).approved).toBe(true);

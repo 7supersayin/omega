@@ -27,10 +27,15 @@ import type { CardYes } from "./types.js";
 const listOf = (words: string): ReadonlySet<string> => new Set(words.split(" "));
 /** Words that a name begins with when it puts something out. */
 const OUT = listOf("deploy release publish");
-/** `deploy:status`, `release:check` and `release-notes` only look. `deploy:test` puts something out, for a test. */
-const ONLY_LOOK = listOf(
-  "check checks verify validate lint status list logs log history diff info help plan dry dryrun notes note changelog",
+/**
+ * `deploy:status`, `release:check` and `release-notes` only look, `release:build` and `deploy:local` stay here. `deploy:test` and
+ * `deploy:preview` put something out.
+ */
+const PUTS_NOTHING_OUT = listOf(
+  "check checks verify validate lint status list logs log history diff info help plan dry dryrun notes note changelog build local localhost",
 );
+/** `release:build-and-push` does both. */
+const JOINS = listOf("and then n");
 /** `deploy.test.js` is a test. */
 const TESTS = listOf("test tests spec specs e2e");
 /** Options that say that the line only looks, as in far-acts.ts. */
@@ -82,7 +87,8 @@ interface Name {
 function saidByName({ word, isFile }: Name): string | undefined {
   const parts = partsOf(isFile ? nameOfFile(word) : word);
   const [first = ""] = parts;
-  if (!OUT.has(first) || has(parts, ONLY_LOOK) || (isFile && has(parts, TESTS))) return undefined;
+  if (!OUT.has(first) || (isFile && has(parts, TESTS))) return undefined;
+  if (has(parts, PUTS_NOTHING_OUT) && !has(parts, JOINS)) return undefined;
   return first;
 }
 
@@ -240,7 +246,11 @@ function onlyLooks({ names, words }: Started, line: string, cwd: string): boolea
   return [cwd, ...foldersOfLine(line, cwd)].some((folder) => {
     const file = path.resolve(folder, last.word);
     try {
-      return statSync(file).size <= LARGEST_READ && regExpTest(said, readFileSync(file, "utf8"));
+      const state = statSync(file);
+      // A pipe or a device says that it is empty, and never ends.
+      return (
+        state.isFile() && state.size <= LARGEST_READ && regExpTest(said, readFileSync(file, "utf8"))
+      );
     } catch {
       return false; // it does not lie there
     }
