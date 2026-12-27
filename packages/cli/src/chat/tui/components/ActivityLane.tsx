@@ -87,7 +87,8 @@ export const ActivityLane = memo(function ActivityLane({ theme, tools, frames, c
         const elapsed = tool.elapsedMs !== undefined ? ` (${fmtElapsed(tool.elapsedMs)})` : "";
         // S4: use the same ` · ` separator the settled MessageLine card uses, so the row doesn't visibly
         // restyle (a `·` appearing) the instant a tool settles — live lane + settled card read identically.
-        const about = screenToolDetail(tool.name, tool.detail);
+        const isSwarmLaunch = tool.name === "delegate_to_society" || tool.name === "run_task_tree_society" || tool.name === "run_agent_team";
+        const about = still && isSwarmLaunch ? undefined : screenToolDetail(tool.name, tool.detail);
         const detail = about !== undefined ? ` · ${about}` : "";
         const state = cardState(tool);
         return (

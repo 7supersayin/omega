@@ -1,6 +1,7 @@
+import { withoutRepeats } from "../tool-format.js";
 import { omegaDebugEnabled } from "../../debug-receipt-lines.js";
 import { NOT_SAVED_NOW } from "../../session-saves.js";
-import { frameSigns } from "../../cell-width.js";
+import { cellWidth, frameSigns } from "../../cell-width.js";
 import { memo, useMemo } from "react"; import { readInEveryWindow, rolesOf, textOnCard } from "../theme.js"; import { EndRow } from "./EndRow.js";
 import { Box, Text } from "ink";
 import { summarizeToolProgressGroup } from "../tool-progress.js";
@@ -245,7 +246,12 @@ function statusToolBoardTitle(name: string): string {
 }
 
 /** One call as one line without a box: what it does, how it ended, how long it took. */
-function ToolLine({ theme, tool, line, columns }: WithTheme & { readonly tool: NonNullable<TuiMessage["tool"]>; readonly line: ScreenToolLine; readonly columns?: number }) {
+/** Internal OSC-8 target handled in fullscreen clicks to expand collapsed steps (same view as Ctrl+O). */
+export const OMEGA_STEPS_HREF = "omega://steps";
+
+function ToolLine({ theme, tool, line, columns, fullscreen = false }: WithTheme & { readonly tool: NonNullable<TuiMessage["tool"]>; readonly line: ScreenToolLine; readonly columns?: number; readonly fullscreen?: boolean }) {
+  const canExpand = fullscreen && ((tool.output?.length ?? 0) > 0 || (tool.raw?.length ?? 0) > 0);
+  const label = screenToolName(tool.name);
   const state = cardState(tool), failed = state === "failed";
   const media = useMemo(() => extractToolImagePaths(tool), [tool]);
   const files = media.length > 0 ? fileFinder() : undefined;
@@ -253,7 +259,7 @@ function ToolLine({ theme, tool, line, columns }: WithTheme & { readonly tool: N
     <Box flexDirection="column">
       <Text wrap="wrap">
         <Text color={failed ? theme.danger : state === "unclear" ? theme.warn : theme.success} bold>{failed ? "✗ " : state === "unclear" ? "· " : "✓ "}</Text>
-        <Text color={theme.accent} bold>{screenToolName(tool.name)}</Text>
+        <Text color={theme.accent} bold>{canExpand ? osc8Link(label, OMEGA_STEPS_HREF) : label}</Text>
         {line.detail !== undefined ? <Text color={readInEveryWindow(theme.muted)}>{` · ${line.detail}`}</Text> : null}
         {line.outcome !== undefined ? <Text color={failed ? theme.danger : theme.muted}>{` · ${line.outcome}`}</Text> : null}
         {tool.elapsedMs !== undefined ? <Text color={theme.dim}>{`  ${fmtElapsed(tool.elapsedMs)}`}</Text> : null}
@@ -328,12 +334,23 @@ function ChangesInChat({ theme, changes, columns }: WithTheme & { readonly chang
   );
 }
 
-function RunRow({ theme, message, columns, isFirst, isLow }: WithTheme & { readonly message: TuiMessage; readonly columns: number; /** The name of Omega stands right above. */ readonly isFirst: boolean; /** A window of few rows has none for the changed lines: they would push the answer out at the top. */ readonly isLow: boolean }) {
+const UNDO_TAIL = " · /undo takes it back";
+function RunRow({ theme, message, columns, isFirst, isLow, fullscreen = false }: WithTheme & { readonly message: TuiMessage; readonly columns: number; /** The name of Omega stands right above. */ readonly isFirst: boolean; /** A window of few rows has none for the changed lines: they would push the answer out at the top. */ readonly isLow: boolean; readonly fullscreen?: boolean }) {
   const find = useMemo(() => finderOfRow(message.files), [message]);
+  const withUndo =
+    fullscreen &&
+    message.id.startsWith("run-closed-") &&
+    (message.files?.length ?? 0) > 0 &&
+    !message.text.includes("/undo") &&
+    !message.text.includes("\n") &&
+    cellWidth(message.text) + cellWidth(UNDO_TAIL) <= columns
+      ? `${message.text}${UNDO_TAIL}`
+      : message.text;
+  const showChanges = message.changes !== undefined && !isLow && !(fullscreen && message.changes.files.length > 4);
   return (
     <Box flexDirection="column" marginTop={isFirst || message.id.startsWith("run-time-") ? 0 : 1}>
-      <EndRow theme={theme} text={message.text} draw={(words) => rowWords(words, find)}>
-        {message.changes === undefined || isLow ? null : <ChangesInChat theme={theme} changes={message.changes} columns={columns} />}
+      <EndRow theme={theme} text={withUndo} draw={(words) => rowWords(words, find)}>
+        {showChanges ? <ChangesInChat theme={theme} changes={message.changes!} columns={columns} /> : null}
       </EndRow>
     </Box>
   );
@@ -441,8 +458,8 @@ export function messageHasReference(text: string): boolean {
 }
 
 /** Steps, thoughts, code and tables stand one empty row below the name; a sentence directly under it. The other rows bring their own empty row. */
-const needsRowBelowName = (message: TuiMessage): boolean =>
-  message.role === "assistant" ? (message.reasoning ?? "") !== "" || beginsWithBlock(message.text)
+const needsRowBelowName = (message: TuiMessage, fullscreen = false): boolean =>
+  message.role === "assistant" ? ((!fullscreen || omegaDebugEnabled(process.env)) && (message.reasoning ?? "") !== "") || beginsWithBlock(message.text)
     : message.role === "tool" && (message.toolGroup !== undefined || message.tool === undefined || screenToolLine(message.tool) !== undefined);
 
 /**
@@ -476,7 +493,7 @@ export const MessageLine = memo(function MessageLine({ message: given, columns, 
   return (
     <Box flexDirection="column" {...(columns === undefined ? {} : { width: columns })} {...wordMargins(columns)}>
       <InWords columns={columns ?? 80}>
-        {hasName ? <Box marginTop={1} flexDirection="column"><OmegaPart theme={rest.theme} isApart={isOnSurface || needsRowBelowName(message)} wordsAt={isOnSurface && !isLow && rolesOf(rest.theme).hasSurfaces ? 1 : 0}>{body}</OmegaPart></Box> : body}
+        {hasName ? <Box marginTop={1} flexDirection="column"><OmegaPart theme={rest.theme} isApart={isOnSurface || needsRowBelowName(message, rest.fullscreen === true)} wordsAt={isOnSurface && !isLow && rolesOf(rest.theme).hasSurfaces ? 1 : 0}>{body}</OmegaPart></Box> : body}
       </InWords>
     </Box>
   );
@@ -496,7 +513,7 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
     return (
       <Box flexDirection="column" marginTop={underName ? 0 : 1}>
         {saysWho ? <Text color={theme.text}>Omega:</Text> : null}
-        {message.reasoning !== undefined && message.reasoning.length > 0 ? (
+        {message.reasoning !== undefined && message.reasoning.length > 0 && (!fullscreen || omegaDebugEnabled(process.env)) ? (
           <ThoughtRow
             theme={theme}
             text={message.reasoning}
@@ -516,10 +533,14 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
   }
 
   if (message.role === "tool" && message.toolGroup !== undefined && message.toolGroup.length > 0) {
-    const group = message.toolGroup.map((tool) => {
+    const rawGroup = message.toolGroup.map((tool) => {
       const state = deriveTuiToolState(tool);
       return state === tool.state ? tool : { ...tool, state };
     });
+    const group = fullscreen && outputMax <= TOOL_OUTPUT_MAX
+      ? rawGroup.filter((tool) => tool.state === "failed" || (tool.name !== "load_skill" && tool.name !== "tool_search"))
+      : rawGroup;
+    if (group.length === 0) return null;
     // In the full screen a long run that is closed is one line, however many steps it has; what failed in it is counted there.
     const isOneLine = fullscreen && progressGrouping && outputMax <= TOOL_OUTPUT_MAX && isLongRun(message);
     if (!isOneLine && (!progressGrouping || outputMax > TOOL_OUTPUT_MAX || group.some((tool) => tool.state !== "ok"))) {
@@ -557,7 +578,7 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
           <Text color={readInEveryWindow(theme.muted)}>{` ${summary}`}</Text>
           {failed > 0 ? <Text color={theme.danger}>{` · ${failed} failed`}</Text> : null}
           {elapsed !== undefined ? <Text color={theme.dim}>{` · ${elapsed}`}</Text> : null}
-          {hasDetails ? <Text color={theme.dim}>{" · Ctrl+O details"}</Text> : null}
+          {hasDetails ? <Text color={theme.dim}>{fullscreen && !plain ? ` · ${osc8Link("Ctrl+O details", OMEGA_STEPS_HREF)}` : " · Ctrl+O details"}</Text> : null}
           {executionTarget !== undefined ? <Text color={theme.dim}>{` · on remote workspace ${executionTarget}`}</Text> : null}
         </Text>
         {isOneLine ? null : group.map((tool, index) => {
@@ -581,6 +602,7 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
   if (message.role === "tool" && message.tool !== undefined) {
     // A step that has something to read: its line (how it ended, what it was, for how long), and what it printed under it.
     const state = cardState(message.tool), failed = state === "failed";
+    if (fullscreen && !failed && outputMax <= TOOL_OUTPUT_MAX && (message.tool.name === "load_skill" || message.tool.name === "tool_search")) return null;
     // A refused lookup (session_search / recall: query too broad or empty) is a settled call, not an error:
     // it takes a neutral glyph and colour, neither the red failure state nor the green success tick.
     const receiptObject = !failed && message.tool.raw !== undefined ? parseReceiptObject(message.tool.raw) : undefined;
@@ -590,7 +612,7 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
     const statusColor = failed ? theme.danger : refused || state === "unclear" ? theme.warn : theme.success;
     const verboseCard = outputMax > TOOL_OUTPUT_MAX;
     const line = verboseCard || refused ? undefined : screenToolLine(message.tool);
-    if (line !== undefined) return <ToolLine theme={theme} tool={message.tool} line={line} {...(columns !== undefined ? { columns } : {})} />;
+    if (line !== undefined) return <ToolLine theme={theme} tool={message.tool} line={line} fullscreen={fullscreen} {...(columns !== undefined ? { columns } : {})} />;
     const rawOutput = message.tool.output ?? "";
     // D — the FULL receipt when the controller condensed the body; the body itself otherwise (and for
     // every transcript written before `raw` existed, so resumed sessions render exactly as before).
@@ -629,7 +651,7 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
     const body = asDiff || statusBoard.length > 0
       ? { text: verboseCard ? rawReceipt : rawOutput, condensed: false }
       // What Omega's own tools are for is written for the model.
-      : message.tool.name === "tool_search" && !failed ? { text: message.tool.summary ?? "", condensed: false }
+      : message.tool.name === "tool_search" && !failed && (fullscreen || !verboseCard) ? { text: message.tool.summary ?? "", condensed: false }
       : dumpedWireEnvelope
         ? toolCardBody(rawOutput, message.tool.summary)
         : controllerPresented
@@ -639,8 +661,13 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
     // `tool.output`, so `/raw` and copy preserve the exact bytes returned by the tool.
     const proseFailure = !asDiff && isProseFailureCard(failed, message.tool, body.text);
     const displayBody = asDiff || statusBoard.length > 0 ? body.text : proseFailure && !verboseCard ? screenFailure(body.text) : formatToolOutput(body.text);
+    const firstBodyLine = body.text.split("\n", 1)[0] ?? "";
+    const isStructuredFailure = TUI_CARD_CODE_RE.test(firstBodyLine) || isRefusalOrOrchestrationProseCard(message.tool, firstBodyLine);
+    const isQuietFailure = fullscreen && failed && !isStructuredFailure && !omegaDebugEnabled(process.env);
+    const effectiveBody = isQuietFailure ? withoutRepeats(displayBody) : displayBody;
     const out = asDiff || statusBoard.length > 0 ? undefined
-      : verboseCard ? truncateBlock(displayBody, outputMax) : compactToolBlock(displayBody, outputMax);
+      : isQuietFailure ? compactToolBlock(effectiveBody, 3)
+      : verboseCard ? truncateBlock(effectiveBody, outputMax) : compactToolBlock(effectiveBody, outputMax);
     // Tints are computed over the WHOLE body so a hunk that starts above the fold is still followed correctly.
     const tints = out !== undefined && !failed && looksLikeDiff(displayBody) ? commandDiffTints(displayBody.split("\n")) : [];
     const sandboxUnavailable = failed && message.tool.name === "run_orchestration_script"
@@ -692,7 +719,7 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
                 </Box>
               ) : diff.omitted > 0 ? (
                 <Box paddingLeft={OUTPUT_INDENT}>
-                  <Text color={theme.dim}>{moreLines(diff.omitted, fullscreen)}</Text>
+                  <Text color={theme.dim}>{fullscreen && !plain ? osc8Link(moreLines(diff.omitted, fullscreen), OMEGA_STEPS_HREF) : moreLines(diff.omitted, fullscreen)}</Text>
                 </Box>
               ) : null}
             </>
@@ -719,7 +746,7 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
                   || (sandboxUnavailable && /\bdocker pull\b/u.test(l))));
                 return (
                   <Box key={j} paddingLeft={OUTPUT_INDENT}>
-                    <Text color={failed ? theme.danger : tinted ? diffKindColor(theme, tint) : theme.muted} wrap={bodyWrap === "wrap" || wrapRow ? "wrap" : "truncate-end"}>
+                    <Text color={failed && !isQuietFailure ? theme.danger : tinted ? diffKindColor(theme, tint) : theme.muted} wrap={bodyWrap === "wrap" || wrapRow ? "wrap" : "truncate-end"}>
                       {l.length > 0 ? l : " "}
                     </Text>
                   </Box>
@@ -727,7 +754,7 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
               })}
               {out!.omitted > 0 ? (
                 <Box paddingLeft={OUTPUT_INDENT}>
-                  <Text color={theme.dim}>{moreLines(out!.omitted, fullscreen)}</Text>
+                  <Text color={theme.dim}>{fullscreen && !plain ? osc8Link(moreLines(out!.omitted, fullscreen), OMEGA_STEPS_HREF) : moreLines(out!.omitted, fullscreen)}</Text>
                 </Box>
               ) : null}
             </>
@@ -751,7 +778,7 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
     })}</Box>;
   }
 
-  if (message.id.startsWith("run-")) return <RunRow theme={theme} message={message} columns={columns ?? 80} isFirst={underName} isLow={isLow} />;
+  if (message.id.startsWith("run-")) return <RunRow theme={theme} message={message} columns={columns ?? 80} isFirst={underName} isLow={isLow} fullscreen={fullscreen} />;
 
   // Sentences that the start has said already are drawn as sentences: `--a-flag is not in force: it takes ...` is no table.
   if (message.id.startsWith("before-chat-") && outputMax <= TOOL_OUTPUT_MAX)
@@ -785,8 +812,9 @@ function MessageBody({ theme, message, outputMax = TOOL_OUTPUT_MAX, columns, pla
   // color washed out system notices/errors on dark themes). Layout belongs to ReceiptBlock: one
   // `<Text wrap="wrap">` here let Ink re-wrap already-aligned receipts to column 2 and cut JSON
   // mid-key (OMEGA-QA-001 / OMEGA-QA-009 / OMEGA-QA-010).
+  if (fullscreen && !omegaDebugEnabled(process.env) && message.id.startsWith("worked-")) return null;
   if (outputMax <= TOOL_OUTPUT_MAX && drawsNothing(message)) return null;
-  return <SystemNotice theme={theme} message={message} columns={columns} isVerbose={outputMax > TOOL_OUTPUT_MAX && (!fullscreen || message.id.startsWith("worked-") || omegaDebugEnabled(process.env))} fullscreen={fullscreen} underName={underName} isLow={isLow} saysWho={saysWho} />;
+  return <SystemNotice theme={theme} message={message} columns={columns} isVerbose={outputMax > TOOL_OUTPUT_MAX && (!fullscreen || omegaDebugEnabled(process.env))} fullscreen={fullscreen} underName={underName} isLow={isLow} saysWho={saysWho} />;
 }
 
 /** Whether the ordinary view shows no row at all for a message, so that the name of Omega waits for the next one. */

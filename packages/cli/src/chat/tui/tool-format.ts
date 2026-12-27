@@ -219,3 +219,23 @@ export function toolDisplayName(raw: string | undefined): string {
   }
   return titleizeToolName(raw);
 }
+
+/** Collapses runs of identical consecutive lines (`cp: ...` x13 -> 1 line + `(12 more like it)`). */
+export function withoutRepeats(text: string): string {
+  const lines = text.split("\n");
+  if (lines.length < 3) return text;
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; ) {
+    const line = lines[i]!;
+    let end = i + 1;
+    if (line.trim() !== "") {
+      while (end < lines.length && lines[end] === line) end += 1;
+    }
+    out.push(line);
+    const extra = end - i - 1;
+    if (extra >= 2) out.push(`(${extra} more like it)`);
+    else if (extra === 1) out.push(line);
+    i = end;
+  }
+  return out.join("\n");
+}

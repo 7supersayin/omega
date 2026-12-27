@@ -19,7 +19,7 @@ import { runningToolsPhrase } from "./live-activity.js";
 import { formatSocietyRunTruthLine } from "./society-narration.js";
 import { StreamingAssistant } from "./components/StreamingAssistant.js";
 import { defaultTuiTheme } from "./theme.js";
-import { oldFailure, saidFailure, screenNotice , neededAtStart } from "./plain-screen.js";
+import { oldFailure, saidFailure, screenNotice , drawsNothing, neededAtStart } from "./plain-screen.js";
 import { wordsNotForThePerson } from "./plain-screen-words.test-helper.js";
 import { formatTodoLine, todoModelFromSocietyTree } from "./todo-feed.js";
 import { buildTranscriptEntries, pagerLines } from "./transcript-source.js";
