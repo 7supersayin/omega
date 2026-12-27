@@ -589,13 +589,13 @@ export function createRunBlock(
     if (s.running.size > 0 || s.written.chars > 0 || s.call !== undefined) return "";
     const sign = signs();
     const ago = now() - (sign?.lastAt ?? now());
-    const isLong = hasBegun() && ago >= LONGEST_PAUSE_MS && !s.window.calm;
-    if (model()?.thinks === true && (thought?.text ?? "") !== "") return isLong ? `No sign for ${longTime(ago)}` : thought!.text;
+    const isLong = hasBegun() && ago >= LONGEST_PAUSE_MS;
+    if (model()?.thinks === true && (thought?.text ?? "") !== "") return isLong ? `No sign for ${time(ago)}` : thought!.text;
     // Slow and dead must not look the same: when the last sign came is a fact, what it means is not.
-    if (sign?.lastAt === undefined || s.window.calm || now() - sign.askedAt < SIGNS_AFTER_MS) return "";
+    if (sign?.lastAt === undefined || (s.window.calm && !isLong) || now() - sign.askedAt < SIGNS_AFTER_MS) return "";
     const last = `Last sign ${ago < 1_500 ? "just now" : `${longTime(ago)} ago`}`;
     const what = sign.thinks ? "Its thoughts are not shown" : "No words yet";
-    if (isLong) return oneOf([`${what}. No sign for ${longTime(ago)}`, `No sign for ${longTime(ago)}`]);
+    if (isLong) return oneOf([`${what}. No sign for ${time(ago)}`, `No sign for ${time(ago)}`]);
     if (hasBegun() && ago >= LONG_SILENCE_MS)
       return sign.thinks
         ? oneOf([`${what}, and long ones can take minutes. ${last}`, `Long thoughts can take minutes. ${last}`, last])
@@ -813,8 +813,8 @@ export function createRunBlock(
     if (call !== undefined) return callWords(call, "");
     const words = modelWords(run, room - TIME_BESIDE, room);
     // This line has no row below it that could say so.
-    return isQuiet() && awaitsFirstWord() && !s.window.calm
-      ? oneOf([`${words}, no sign for ${longTime(quietMs())}`, `Thinking, no sign for ${longTime(quietMs())}`], room - TIME_BESIDE)
+    return isQuiet() && awaitsFirstWord()
+      ? oneOf([`${words}, no sign for ${time(quietMs())}`, `Thinking, no sign for ${time(quietMs())}`], room - TIME_BESIDE)
       : words;
   };
 

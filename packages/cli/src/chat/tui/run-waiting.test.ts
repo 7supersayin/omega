@@ -139,6 +139,24 @@ describe("the time in which the model is awaited", () => {
     expect(below()).toBe("No words yet. No sign for 1m 20s");
   });
 
+  it("says also after /access on that no sign came for a minute, and changes that once a minute", () => {
+    tally.fitTo({ columns: 100, rows: 40, calm: true, key: true });
+    send();
+    alive({ thinks: true });
+    passes(50);
+    expect([row(), below()]).toEqual(["Opus 5.6 is thinking · Esc stops", ""]);
+    const seen = new Set<string>();
+    for (let step = 0; step < 13; step += 1) {
+      passes(10);
+      seen.add(below());
+    }
+    expect([...seen].filter((it) => it !== "")).toEqual([
+      "Its thoughts are not shown. No sign for 1m",
+      "Its thoughts are not shown. No sign for 2m",
+      "Its thoughts are not shown. No sign for 3m",
+    ]);
+  });
+
   it("still says that it is the second try when the service has begun again", () => {
     send();
     alive({ thinks: true, tries: 2 });

@@ -707,6 +707,16 @@ describe("the words about the model in the detailed line", () => {
     }
   });
 
+  it("shows a readable thought also in the second try, and one time where the words have their own", () => {
+    const thinkingText = "**Planning the migration**\nfirst I will";
+    const thinks = { aboutModel: "Opus 5.6 is thinking, try 2", awaitsFirstWord: true, thinkingText, thinkingStreaming: true };
+    expect(lineText({ ...thinks, now: T0 + 65_000, lastDataAt: T0 + 64_000 })).toBe(
+      "Opus 5.6 is thinking, try 2 · Planning the migration  1m 05s · esc to interrupt",
+    );
+    const aboutModel = "Opus 5.6 is thinking, no sign for 1m 05s";
+    expect(lineText({ aboutModel, awaitsFirstWord: true, now: T0 + 66_000 })).toBe(`${aboutModel} · esc to interrupt`);
+  });
+
   it("does not hide other work of Omega behind a second try", () => {
     const statusLabel = "compacting the chat";
     expect(describeLiveActivity(input({ ...again, statusLabel })).phase).toBe(statusLabel);
