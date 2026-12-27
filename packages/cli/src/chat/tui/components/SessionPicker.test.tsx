@@ -213,7 +213,7 @@ describe("SessionPicker mouse (W4-03 / C1 clicked row)", () => {
   const WHEEL_DOWN = "\x1b[<65;1;1M";
   const WHEEL_UP = "\x1b[<64;1;1M";
   const clickAt = (stdin: { write: (s: string) => void }, row1Based: number, frameHeight: number): void => {
-    stdin.write(`\x1b[<0;10;${row1Based}M`);
+    stdin.write(`\x1b[<0;20;${row1Based}M`);
     stdin.write(`\x1b[${frameHeight + 1};1R`);
   };
 
@@ -235,6 +235,29 @@ describe("SessionPicker mouse (W4-03 / C1 clicked row)", () => {
 
     // Row 0 is highlighted, but clicking row 1 opens row 1 directly (not row 0!)
     clickAt(stdin, row1 + 1, lines.length);
+    await vi.waitFor(() => expect(onResume).toHaveBeenCalledWith("0c52aa3315"));
+  });
+
+  it("ignores clicks in the left or right margins at 221 columns and opens only clicks inside the card (Opus #4)", async () => {
+    const onResume = vi.fn();
+    const { stdin, lastFrame } = render(
+      <SessionPicker theme={defaultTuiTheme} sessions={sessions} now={NOW} columns={221} onResume={onResume} onCancel={() => {}} />
+    );
+    const lines = (lastFrame() ?? "").split("\n");
+    const row1 = lines.findIndex((line) => line.includes("3d ago"));
+    expect(row1).toBeGreaterThan(0);
+
+    const clickColRow = (col1Based: number, row1Based: number): void => {
+      stdin.write(`\x1b[<0;${col1Based};${row1Based}M`);
+      stdin.write(`\x1b[${lines.length + 1};1R`);
+    };
+
+    clickColRow(10, row1 + 1);
+    clickColRow(200, row1 + 1);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(onResume).not.toHaveBeenCalled();
+
+    clickColRow(60, row1 + 1);
     await vi.waitFor(() => expect(onResume).toHaveBeenCalledWith("0c52aa3315"));
   });
 

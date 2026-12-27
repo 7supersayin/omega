@@ -23,7 +23,7 @@ import {
 } from "@omega/core";
 import { ownField } from "../own-fields.js";
 import { redactSensitiveText } from "./local-diagnostics.js";
-import { cleanRecalledEpisodeText, filterUserFacingLessons } from "./memory-recall-clean.js";
+import { cleanRecalledEpisodeText, filterUserFacingLessons, sanitizeRecallText } from "./memory-recall-clean.js";
 import { isQuestionOnlyUserInput } from "./question-only.js";
 import type { TrajectDbBridge } from "./trajectdb-bridge.js";
 import { unfilteredChatMemory } from "./chat-user-memory.js";
@@ -356,7 +356,9 @@ export function createLivingMemoryCoordinator(
         const header = "Relevant verified task episodes from project memory:\n";
         const budget = maxChars - header.length;
         for (const rec of matched) {
-          const line = `- ${cleanRecalledEpisodeText(redactSensitiveText(rec.content)).replace(/\s+/gu, " ").trim().slice(0, 380)}`;
+          const safe = sanitizeRecallText(cleanRecalledEpisodeText(redactSensitiveText(rec.content))).slice(0, 380);
+          if (safe.length === 0) continue;
+          const line = `- ${safe}`;
           const sep = lines.length > 0 ? 1 : 0;
           if (used + sep + line.length > budget) break;
           lines.push(line);

@@ -717,8 +717,8 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
   if (lastSent.current !== wish) {
     lastSent.current = wish;
     // The messages of a chat that is opened again were not sent now: its last team stands until one is.
-    // An empty transcript while a resumed chat loads (wish === undefined) is not a new message either.
-    if (!chatSwitched && wish !== undefined && !FROM_BEFORE.test(wish)) handle.sent();
+    // On a chat switch, lastSent syncs without calling sent(); in the same chat, /clear (wish === undefined) clears the old team.
+    if (!chatSwitched && (wish === undefined || !FROM_BEFORE.test(wish))) handle.sent();
   }
   // A team can be read whole on the way of somebody else, too.
   useEffect(() => handle.wholeNow());

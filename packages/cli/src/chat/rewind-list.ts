@@ -9,6 +9,7 @@
  */
 import {
   commandsOfReply,
+  copyEditBatch,
   shownName,
   sidesOf,
   type ChatEditHistory,
@@ -133,8 +134,12 @@ function takeBack(
 ): EditStep | undefined {
   const reply = { ...message };
   const originals = new Map<ChatEditDelta, ChatEditDelta>();
-  for (const edit of undoStack)
-    if (isSince(edit.reply, since)) originals.set({ ...edit, reply }, edit);
+  for (const edit of undoStack) {
+    if (!isSince(edit.reply, since)) continue;
+    const copy = { ...edit, reply };
+    copyEditBatch(edit, copy);
+    originals.set(copy, edit);
+  }
   const step = stepEditHistory(
     "undo",
     { undoStack: [...originals.keys()], redoStack },

@@ -1,7 +1,8 @@
 /**
- * Keeps TrajectDB trajectory recall and episode recall personal and free of internal harness check jargon.
- * Internal verification bookkeeping (such as `missing-verification-signal` or diff-budget warnings) is not a
- * durable user preference or failure lesson and must never leak into answers like "what do you remember".
+ * Keeps TrajectDB trajectory recall and episode recall personal, safe at prompt boundaries, and free
+ * of internal harness check jargon. Internal verification bookkeeping (such as `missing-verification-signal`
+ * or diff-budget warnings) is not a durable user preference or failure lesson and must never leak into
+ * answers like "what do you remember".
  */
 
 const INTERNAL_HARNESS_LESSON_PATTERNS: readonly RegExp[] = [
@@ -26,18 +27,34 @@ export function filterUserFacingLessons(lessons: readonly string[]): string[] {
 }
 
 /**
+ * Escapes tag delimiters (`<`, `>`) and strips ASCII C0/C1 control and Unicode bidi/format characters
+ * so recalled text can never close wrapper tags (such as `</prior_trajectories>`) or inject control
+ * sequences into model prompts.
+ */
+export function sanitizeRecallText(text: string): string {
+  return text
+    .replace(/[\r\n\t]+/gu, " ")
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "")
+    .replace(/</gu, "&lt;")
+    .replace(/>/gu, "&gt;")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+/**
  * Cleans a stored task episode string for user-facing recall without altering user-saved facts:
- * strips internal harness verification notes and noisy status/tool brackets while keeping the work summary and files.
+ * strips internal harness verification notes and noisy status/tool brackets while keeping the work
+ * summary (including any literal `|` shell pipes inside the goal), changed files, and real lessons.
  */
 export function cleanRecalledEpisodeText(text: string): string {
   const trimmed = text.trim();
   if (!trimmed.startsWith("Task [")) return text;
 
-  const segments = trimmed.split(" | ");
+  // Split only at structured episode field separators so literal pipes in goals (e.g. `ls | wc -l`) stay intact.
+  const segments = trimmed.split(/ \| (?=(?:files=|tools=|lesson: ))/u);
   const headMatch = /^Task \[([^|\]]+)(?:\|verify:([^\]]+))?\]:\s*(.*)$/u.exec(segments[0] ?? "");
   if (headMatch === null) return text;
 
-  const status = headMatch[1]!.trim();
   const goal = headMatch[3]!.trim();
   let files: string | undefined;
   const keptLessons: string[] = [];
@@ -54,22 +71,22 @@ export function cleanRecalledEpisodeText(text: string): string {
         .filter((part) => part.length > 0 && !isInternalVerificationLesson(part));
       keptLessons.push(...rawLessons);
     }
-    // Omit internal `tools=...` lists from recalled prose summaries.
+    // Omit internal `tools=...` lists and status/verify tags from recalled prose summaries.
   }
 
-  const prefix = status === "failed" || status === "interrupted" ? `Past work (${status})` : "Past work";
-  const parts = [`${prefix}: ${goal}`];
+  const parts = [`Past work: ${goal}`];
   if (files !== undefined) parts.push(`files: ${files.split(",").join(", ")}`);
   if (keptLessons.length > 0) parts.push(`note: ${keptLessons.join("; ")}`);
   return parts.join(" — ");
 }
 
 /**
- * True when the user is asking an open memory overview question ("what do you remember", "what do you know about me")
- * that carries no project keywords for BM25 matching, so TrajectDB should surface recent workspace work directly.
+ * True ONLY when the user asks a bare memory overview question ("what do you remember",
+ * "what do you know about me", "what have we worked on?") with no specific topic/file words that
+ * should instead run through BM25 search.
  */
 const MEMORY_OVERVIEW_RE =
-  /^(?:hey\s+|hi\s+|omega\s+)?(?:so\s+)?(?:what\s+do\s+you\s+remember|what\s+can\s+you\s+remember|what\s+do\s+you\s+know\s+about\s+me|what\s+have\s+we\s+(?:worked\s+on|done|built)|what\s+did\s+we\s+(?:work\s+on|do|build)|tell\s+me\s+what\s+you\s+remember|list\s+what\s+you\s+remember)(?:\b[^a-z0-9]*.*)?$/iu;
+  /^(?:(?:hey|hi|hello|omega)[,\s]+)*(?:so[,\s]+)?(?:(?:please\s+|can\s+you\s+|could\s+you\s+)?(?:tell\s+me\s+|list\s+)?)?(?:what\s+(?:do\s+you\s+remember|can\s+you\s+remember|do\s+you\s+know\s+about\s+me|have\s+we\s+(?:worked\s+on|done|built)(?:\s+(?:so\s+far|together|here|recently))?|did\s+we\s+(?:work\s+on|do|build)(?:\s+(?:so\s+far|together|here|recently))?))(?:\s+(?:about\s+me|from\s+(?:before|earlier)|so\s+far|here))?[\s?!.]*$/iu;
 
 export function isMemoryOverviewQuestion(prompt: string): boolean {
   const trimmed = prompt.trim();

@@ -587,10 +587,12 @@ export function forgetOldContent(undoStack: ChatEditDelta[], max = KEPT_MAX_BYTE
     const size = sizeOf(edit);
     if (size === 0) continue;
     total -= size;
-    undoStack[at] = {
+    const trimmed: ChatEditDelta = {
       ...editWith(sidesOf(edit), edit.reply, { cannotUndo: NO_LONGER_KEPT }),
       ...(edit.written === true ? { written: true } : {}),
     };
+    copyEditBatch(edit, trimmed);
+    undoStack[at] = trimmed;
   }
 }
 
@@ -641,6 +643,12 @@ const atomicBatches = new WeakMap<ChatEditDelta, object>();
 
 export function editBatchOf(edit: ChatEditDelta): object | undefined {
   return atomicBatches.get(edit);
+}
+
+/** Preserves an atomic batch link when an edit delta is cloned (e.g. content trim or /rewind --files). */
+export function copyEditBatch(from: ChatEditDelta, to: ChatEditDelta): void {
+  const batch = atomicBatches.get(from);
+  if (batch !== undefined) atomicBatches.set(to, batch);
 }
 
 /**

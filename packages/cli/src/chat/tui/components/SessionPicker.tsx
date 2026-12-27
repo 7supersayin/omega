@@ -21,7 +21,7 @@ import { modelPickerAction } from "./ModelPicker.js";
 import { parseMouseEvent } from "../mouse.js";
 import { writeTtyControlSequence } from "../terminal-input.js";
 import { clickedRow, CURSOR_REPORT_RE, type ClickTarget } from "../terminal-row.js";
-import { withoutMark } from "../page.js";
+import { surfaceEdge, surfaceWidth, withoutMark } from "../page.js";
 import { filterChunkText, usePickerInput } from "../picker-input.js";
 
 /** A short, human relative age for an ISO timestamp (pure — `now` injected for tests). */
@@ -351,7 +351,7 @@ export function SessionPicker({ theme, sessions, elsewhere = [], notLookedInto, 
   const clock = now ?? Date.now();
   const cols = columns ?? stdout?.columns ?? 80;
   const listRef = useRef<DOMElement | null>(null);
-  const pendingClick = useRef<ClickTarget | undefined>(undefined);
+  const pendingClick = useRef<(ClickTarget & { readonly col: number }) | undefined>(undefined);
   const viewRef = useRef({ from: 0, visibleCount: 0, filteredCount: 0, belowCount: 0 });
 
   /** The chats to show, as of the latest render: keys can come before the next one. */
@@ -489,12 +489,14 @@ export function SessionPicker({ theme, sessions, elsewhere = [], notLookedInto, 
   const handleKey = (ch: string, key: SessionPickerKey, pasted: boolean): boolean => {
     if (live.current.isLeaving && key.escape !== true) return false; // the row under the mark can be the one that goes
     setNews(undefined);
-    // Cursor position report answering ESC[6n] from a left-click: map to the exact rendered row.
+    // Cursor position report answering ESC[6n] from a left-click: map to the exact rendered row inside card bounds.
     const report = CURSOR_REPORT_RE.exec(ch);
     if (report !== null) {
       const target = pendingClick.current;
       pendingClick.current = undefined;
       if (target !== undefined) {
+        const left = surfaceEdge(cols);
+        if (target.col <= left || target.col > left + surfaceWidth(cols)) return false;
         const line = clickedRow(listRef.current, { ...target, cursorRow: Number(report[1]) }, stdout);
         const { from: top, visibleCount, filteredCount, belowCount } = viewRef.current;
         if (line === undefined || line < 0 || line >= visibleCount + belowCount) return false;
@@ -513,7 +515,7 @@ export function SessionPicker({ theme, sessions, elsewhere = [], notLookedInto, 
         const count = countOfRows();
         setSel((s) => Math.min(Math.max(0, count - 1), s + 1));
       } else if (mouse.kind === "click" && mouse.button === "left") {
-        pendingClick.current = { row: mouse.row, cursorRow: undefined };
+        pendingClick.current = { row: mouse.row, col: mouse.col, cursorRow: undefined };
         if (process.stdout.isTTY === true) writeTtyControlSequence(process.stdout, "\x1b[6n");
       }
       return false;

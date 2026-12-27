@@ -13,11 +13,12 @@ import path from "node:path";
 import type { JsonObject } from "@omega/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatSlashRegistry } from "../chat-slash-registry.js";
-import { beginReply, noteFilesThatCome } from "./edit-history-recorder.js";
+import { beginReply, editBatchOf, forgetOldContent, noteFilesThatCome } from "./edit-history-recorder.js";
 import { createEditHistorySlashCommands } from "./edit-history-surface.js";
 import { TeamPlaces } from "./team-folder.js";
 import type { ChatEditDelta } from "./types.js";
-import { stepEditHistory } from "./edit-history-step.js";
+import { putWorkspaceSafe, stepEditHistory } from "./edit-history-step.js";
+import { rewindFiles } from "./rewind-list.js";
 import { planUndo } from "./undo-plan.js";
 import {
   type AgentSpec,
@@ -474,5 +475,117 @@ describe("12-agent writing team /undo in ~/neon-district", () => {
     } finally {
       chmodSync(lockedDir, 0o755);
     }
+  });
+
+  it("rejects symlink target and symlink parent swaps without writing outside workspace (Codex #1 TOCTOU)", async () => {
+    const { symlinkSync } = await import("node:fs");
+    const neon = path.join(home, "neon-district");
+    mkdirSync(path.join(neon, "sub"), { recursive: true });
+    const outsideDir = realpathSync(mkdtempSync(path.join(tmpdir(), "omega-outside-victim-")));
+    const victimFile = path.join(outsideDir, "victim.txt");
+    writeFileSync(victimFile, "SECRET_INTACT\n");
+    try {
+      const linkTarget = path.join(neon, "sub/swap.js");
+      symlinkSync(victimFile, linkTarget);
+      expect(() => putWorkspaceSafe(home, linkTarget, { bytes: "OVERWRITTEN\n" }, false)).toThrow(/link|outside/u);
+      expect(readFileSync(victimFile, "utf8")).toBe("SECRET_INTACT\n");
+
+      const linkParent = path.join(neon, "escaped");
+      symlinkSync(outsideDir, linkParent);
+      expect(() =>
+        putWorkspaceSafe(home, path.join(linkParent, "new.txt"), { bytes: "ESCAPED\n" }, false),
+      ).toThrow(/link|outside/u);
+      expect(existsSync(path.join(outsideDir, "new.txt"))).toBe(false);
+    } finally {
+      rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves exact file permissions on rollback and reports any rollback failure honestly (Codex #2 / Opus #3)", async () => {
+    const { chmodSync, statSync } = await import("node:fs");
+    const neon = path.join(home, "neon-district");
+    mkdirSync(path.join(neon, "src/locked"), { recursive: true });
+    writeFileSync(path.join(neon, "run.sh"), "#!/bin/sh\necho v1\n");
+    chmodSync(path.join(neon, "run.sh"), 0o644);
+    const reply = beginReply(6, "Mode-preserving rollback test");
+    const undoStack: ChatEditDelta[] = [];
+    const redoStack: ChatEditDelta[] = [];
+
+    const finish = noteFilesThatCome(
+      { undoStack, redoStack, reply: () => reply },
+      home,
+      ["neon-district/run.sh", "neon-district/src/locked/mod.js"],
+    );
+    writeFileSync(path.join(neon, "run.sh"), "#!/bin/sh\necho v2\n");
+    chmodSync(path.join(neon, "run.sh"), 0o750);
+    writeFileSync(path.join(neon, "src/locked/mod.js"), "// mod\n");
+    finish();
+
+    const lockedDir = path.join(neon, "src/locked");
+    chmodSync(lockedDir, 0o555);
+    try {
+      const step = stepEditHistory("undo", { undoStack, redoStack }, { workspaceRoot: home, wholeReply: true, force: false });
+      if (process.getuid?.() !== 0) {
+        expect(step?.left.length).toBeGreaterThan(0);
+        expect(readFileSync(path.join(neon, "run.sh"), "utf8")).toBe("#!/bin/sh\necho v2\n");
+        expect(statSync(path.join(neon, "run.sh")).mode & 0o777).toBe(0o750);
+      }
+    } finally {
+      chmodSync(lockedDir, 0o755);
+    }
+  });
+
+  it("keeps batch links across forgetOldContent, /rewind --files, overlapping teams, and un-undoable siblings (Opus #2 / #7)", () => {
+    const neon = path.join(home, "neon-district");
+    mkdirSync(neon, { recursive: true });
+    writeFileSync(path.join(neon, "shared.js"), "v0\n");
+    writeFileSync(path.join(neon, "a.js"), "a0\n");
+    writeFileSync(path.join(neon, "b.js"), "b0\n");
+    const reply = beginReply(7, "Overlapping teams");
+    const undoStack: ChatEditDelta[] = [];
+    const redoStack: ChatEditDelta[] = [];
+
+    const f1 = noteFilesThatCome({ undoStack, redoStack, reply: () => reply }, home, ["neon-district/a.js", "neon-district/shared.js"]);
+    writeFileSync(path.join(neon, "a.js"), "a1\n");
+    writeFileSync(path.join(neon, "shared.js"), "v1\n");
+    f1();
+
+    const f2 = noteFilesThatCome({ undoStack, redoStack, reply: () => reply }, home, ["neon-district/shared.js", "neon-district/b.js"]);
+    writeFileSync(path.join(neon, "shared.js"), "v2\n");
+    writeFileSync(path.join(neon, "b.js"), "b2\n");
+    f2();
+
+    // Mutate b.js (Team 2) -> unioned component leaves Team 1 a.js untouched too
+    writeFileSync(path.join(neon, "b.js"), "hand-edit\n");
+    const conflict = stepEditHistory("undo", { undoStack, redoStack }, { workspaceRoot: home, wholeReply: true, force: false });
+    expect(conflict?.written).toEqual([]);
+    expect(readFileSync(path.join(neon, "a.js"), "utf8")).toBe("a1\n");
+    expect(readFileSync(path.join(neon, "shared.js"), "utf8")).toBe("v2\n");
+
+    writeFileSync(path.join(neon, "b.js"), "b2\n");
+    rewindFiles(
+      { undoStack, redoStack },
+      { since: 0, workspaceRoot: home, replies: [reply], byCommands: [], isOlder: false },
+      reply,
+    );
+    expect(redoStack.length).toBeGreaterThan(0);
+    expect(redoStack.every((d) => editBatchOf(d) !== undefined)).toBe(true);
+
+    const batchBefore = editBatchOf(redoStack[0]!);
+    forgetOldContent(redoStack, 1);
+    expect(editBatchOf(redoStack[0]!)).toBe(batchBefore);
+
+    const reply2 = beginReply(8, "Mixed batch with un-undoable");
+    const u2: ChatEditDelta[] = [];
+    const r2: ChatEditDelta[] = [];
+    const f3 = noteFilesThatCome({ undoStack: u2, redoStack: r2, reply: () => reply2 }, home, ["neon-district/clean1.js", "neon-district/clean2.js"]);
+    writeFileSync(path.join(neon, "clean1.js"), "c1\n");
+    writeFileSync(path.join(neon, "clean2.js"), "c2\n");
+    f3();
+    forgetOldContent(u2, 1);
+    const stepMixed = stepEditHistory("undo", { undoStack: u2, redoStack: r2 }, { workspaceRoot: home, wholeReply: true, force: false });
+    expect(stepMixed?.left.some((l) => l.retry === false)).toBe(true);
+    expect(stepMixed?.removed).toContain("neon-district/clean2.js");
+    expect(u2).toHaveLength(0);
   });
 });

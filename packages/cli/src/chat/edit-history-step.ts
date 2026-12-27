@@ -2,8 +2,23 @@
  * edit-history-step.ts: one /undo or one /redo, for both chats. A file is written only when it is as Omega left it, or
  * already as it is about to be. With `force` it is written anyway, after a copy of it was kept.
  */
-import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  fchmodSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readlinkSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import {
   editBatchOf,
@@ -243,15 +258,42 @@ function stepOnce(
     selectedGroups.push([...group]);
   }
 
-  // Phase 1: preflight every selected file group in memory before touching disk.
-  const planned = selectedGroups.map((group) => ({
-    group,
-    batch: group.map(editBatchOf).find((one) => one !== undefined),
-    plan: planGroup(command, group, options),
-  }));
-  const failedBatches = new Set<object>();
+  // Phase 1: preflight every file group in memory before touching disk.
+  // Union batches that share any file in the same reply so overlapping teams stay atomic together.
+  const rawGroups = selectedGroups;
+  const batchParent = new Map<object, object>();
+  const findBatch = (b: object): object => {
+    let cur = b;
+    while (batchParent.has(cur) && batchParent.get(cur) !== cur) cur = batchParent.get(cur)!;
+    batchParent.set(b, cur);
+    return cur;
+  };
+  const unionBatches = (a: object, b: object): void => {
+    const ra = findBatch(a);
+    const rb = findBatch(b);
+    if (ra !== rb) batchParent.set(rb, ra);
+  };
+  for (const group of rawGroups) {
+    const seen = [...new Set(group.map(editBatchOf).filter((one): one is object => one !== undefined))];
+    for (let i = 1; i < seen.length; i += 1) unionBatches(seen[0]!, seen[i]!);
+  }
+
+  const planned = rawGroups.map((group) => {
+    const rawBatch = group.map(editBatchOf).find((one) => one !== undefined);
+    return {
+      group,
+      batch: rawBatch === undefined ? undefined : findBatch(rawBatch),
+      plan: planGroup(command, group, options),
+    };
+  });
+  // Only retryable failures (changed-since / deleted-since) hold back an atomic batch for --force/retry;
+  // permanently un-undoable entries (retry: false, e.g. >64 MB / link) are reported cleanly in the same pass
+  // without splitting the rest of the batch across a second /undo call.
+  const retryableFailedBatches = new Set<object>();
   for (const item of planned) {
-    if ("left" in item.plan && item.batch !== undefined) failedBatches.add(item.batch);
+    if ("left" in item.plan && item.plan.left.retry && item.batch !== undefined) {
+      retryableFailedBatches.add(item.batch);
+    }
   }
   const atomicBuckets = new Map<object, PlannedGroup[]>();
   const readySolo: PlannedGroup[] = [];
@@ -261,8 +303,8 @@ function stepOnce(
       if (item.plan.left.retry) for (const edit of item.group) retry.add(edit);
       continue;
     }
-    if (item.batch !== undefined && failedBatches.has(item.batch)) {
-      // Keep the entire atomic batch untouched & retryable when any sibling failed preflight.
+    if (item.batch !== undefined && retryableFailedBatches.has(item.batch)) {
+      // Keep the entire atomic batch untouched & retryable when any sibling failed a retryable preflight.
       for (const edit of item.group) retry.add(edit);
       continue;
     }
@@ -665,30 +707,59 @@ function applyPlansAtomically(
     return leaveAll(at, (error as Error).message);
   }
 
-  // Write all restored files across the batch first, then remove newly-created files; roll back every touched file on error.
+  // Write all restored files across the batch first, then remove newly-created files; roll back every applied file on error.
   const writes = plans.flatMap((plan) => plan.ordered.filter((one) => one.last.bytes !== null));
   const removals = plans.flatMap((plan) => plan.ordered.filter((one) => one.last.bytes === null));
   const sequence = [...writes, ...removals];
-  const touched: TrackNow[] = [];
+  const applied: TrackNow[] = [];
+  let activePath = allPaths[0] ?? "";
   try {
     for (const one of dryRun ? [] : sequence) {
-      touched.push(one);
+      activePath = one.path;
       if (one.outside) putOutside(one.file, one.last, one.hash);
-      else put(one.file, one.last, one.now.kind === "none" || one.first.mode !== one.last.mode);
+      else
+        putWorkspaceSafe(
+          workspaceRoot,
+          one.file,
+          one.last,
+          one.now.kind === "none" || one.first.mode !== one.last.mode,
+        );
+      applied.push(one);
     }
   } catch (error) {
-    for (const one of [...touched].reverse()) {
+    const rollbackFailed: string[] = [];
+    for (const one of [...applied].reverse()) {
       try {
-        if (one.outside) continue; // written whole or not at all
-        if (one.now.kind === "none") rmSync(one.file, { force: true });
-        else if (one.now.kind === "file") put(one.file, one.now, true);
+        const prev = one.now;
+        if (prev.kind === "other") {
+          rollbackFailed.push(one.path);
+          continue;
+        }
+        if (one.outside) {
+          changePinned(one.file, () => {
+            if (prev.kind === "none") return null;
+            const bytes = typeof prev.bytes === "string" ? Buffer.from(prev.bytes) : prev.bytes;
+            return { bytes, ...(prev.mode === undefined ? {} : { mode: prev.mode }) };
+          });
+        } else if (prev.kind === "none") {
+          putWorkspaceSafe(workspaceRoot, one.file, { bytes: null }, false);
+        } else {
+          putWorkspaceSafe(
+            workspaceRoot,
+            one.file,
+            { bytes: prev.bytes, ...(prev.mode === undefined ? {} : { mode: prev.mode }) },
+            true,
+          );
+        }
       } catch {
-        // The error below names the file; its content is still held, so the command can be sent again.
+        rollbackFailed.push(one.path);
       }
     }
+    const rollbackNote =
+      rollbackFailed.length > 0 ? `; could not roll back: ${named(rollbackFailed)}` : "";
     return leaveAll(
-      touched.at(-1)!.path,
-      `it could not be read or written: ${(error as Error).message}`,
+      activePath,
+      `it could not be read or written: ${(error as Error).message}${rollbackNote}`,
     );
   }
 
@@ -736,11 +807,157 @@ function kindsOf(files: readonly (readonly Content[])[]): EditStep["kinds"] {
   };
 }
 
-function put(file: string, content: Pick<Content, "bytes" | "mode">, setMode: boolean): void {
-  if (content.bytes === null) return rmSync(file, { force: true });
-  mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(file, content.bytes);
-  if (setMode && content.mode !== undefined) chmodSync(file, content.mode);
+const NO_FOLLOW = constants.O_NOFOLLOW ?? 0;
+const DIRECTORY_FLAG = constants.O_DIRECTORY ?? 0;
+
+/**
+ * Verifies every parent directory segment from `workspaceRoot` down to `path.dirname(file)` without
+ * following symlinks or entering `.git`, creating missing segments only when `createMissing` is true.
+ */
+function ensureVerifiedParent(
+  workspaceRoot: string,
+  file: string,
+  createMissing: boolean,
+): { readonly realRoot: string; readonly realParent: string } | undefined {
+  if (!landsInWorkspace(workspaceRoot, file)) throw new NotChanged(NOT_IN_WORKSPACE);
+  const resolvedRoot = path.resolve(workspaceRoot);
+  const realRoot = realpathSync.native(resolvedRoot);
+  const targetDir = path.dirname(path.resolve(file));
+  let relDir = path.relative(realRoot, targetDir);
+  if (relDir.startsWith("..") || path.isAbsolute(relDir)) {
+    relDir = path.relative(resolvedRoot, targetDir);
+  }
+  if (relDir.startsWith("..") || path.isAbsolute(relDir)) throw new NotChanged(NOT_IN_WORKSPACE);
+  const segments = relDir === "" || relDir === "." ? [] : relDir.split(path.sep).filter(Boolean);
+  let cur = realRoot;
+  for (const segment of segments) {
+    if (segment.toLowerCase() === ".git") throw new NotChanged(NOT_IN_WORKSPACE);
+    cur = path.join(cur, segment);
+    const seen = lstatSync(cur, { throwIfNoEntry: false });
+    if (seen === undefined) {
+      if (!createMissing) return undefined;
+      mkdirSync(cur);
+      const created = lstatSync(cur);
+      if (created.isSymbolicLink() || !created.isDirectory())
+        throw new NotChanged("a folder on the path is a link");
+    } else if (seen.isSymbolicLink()) {
+      throw new NotChanged("a folder on the path is a link");
+    } else if (!seen.isDirectory()) {
+      throw new NotChanged("a folder on the path is not a directory");
+    }
+  }
+  const realParent = realpathSync.native(cur);
+  const checkRel = path.relative(realRoot, realParent);
+  if (checkRel.startsWith("..") || path.isAbsolute(checkRel)) throw new NotChanged(NOT_IN_WORKSPACE);
+  return { realRoot, realParent };
+}
+
+/**
+ * Revalidates parent and target without following symlinks right before write/unlink, using a pinned
+ * `O_DIRECTORY | O_NOFOLLOW` parent fd and atomic `O_NOFOLLOW` temp-file + `fchmodSync` + `renameSync`
+ * so a symlink swap after preflight can never escape the workspace.
+ */
+export function putWorkspaceSafe(
+  workspaceRoot: string,
+  file: string,
+  content: Pick<Content, "bytes" | "mode">,
+  setMode: boolean,
+): void {
+  const creating = content.bytes !== null;
+  const verified = ensureVerifiedParent(workspaceRoot, file, creating);
+  if (verified === undefined) return;
+  const { realParent } = verified;
+  const base = path.basename(file);
+  if (base === "" || base === "." || base === ".." || base.toLowerCase() === ".git") {
+    throw new NotChanged(NOT_IN_WORKSPACE);
+  }
+  const runInDir = (
+    at: (entry: string) => string,
+    stillThere: (tmp?: string, ino?: number) => void,
+  ): void => {
+    const target = at(base);
+    stillThere();
+    const existing = lstatSync(target, { throwIfNoEntry: false });
+    if (existing?.isSymbolicLink() === true) throw new NotChanged("it is a link");
+    if (existing !== undefined && !existing.isFile()) throw new NotChanged("it is not a regular file");
+    if (content.bytes === null) {
+      if (existing !== undefined) {
+        stillThere();
+        unlinkSync(target);
+      }
+      return;
+    }
+    const temporary = at(`.omega-undo-${randomBytes(8).toString("hex")}.tmp`);
+    const handle = openSync(
+      temporary,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NO_FOLLOW,
+      0o600,
+    );
+    try {
+      try {
+        stillThere(temporary, fstatSync(handle).ino);
+        writeFileSync(handle, content.bytes);
+        const mode =
+          setMode && content.mode !== undefined
+            ? content.mode
+            : existing !== undefined
+              ? existing.mode & 0o7777
+              : content.mode;
+        if (mode !== undefined) fchmodSync(handle, mode);
+      } finally {
+        closeSync(handle);
+      }
+      stillThere();
+      if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
+        throw new NotChanged("it is a link");
+      }
+      renameSync(temporary, target);
+    } catch (error) {
+      rmSync(temporary, { force: true });
+      throw error;
+    }
+  };
+
+  if (process.platform === "win32") {
+    const stillThere = (): void => {
+      if (realpathSync.native(realParent) !== realParent || !landsInWorkspace(workspaceRoot, file))
+        throw new NotChanged("its folder is another one than before");
+    };
+    runInDir((entry) => path.join(realParent, entry), stillThere);
+    return;
+  }
+
+  const dirFd = openSync(realParent, constants.O_RDONLY | DIRECTORY_FLAG | NO_FOLLOW);
+  try {
+    const through = `/proc/self/fd/${dirFd}`;
+    let fdReal: string | undefined;
+    if (process.platform === "linux") {
+      try {
+        fdReal = readlinkSync(through);
+      } catch {
+        fdReal = undefined;
+      }
+    }
+    if (fdReal !== undefined) {
+      if (fdReal !== realParent) throw new NotChanged("its folder is another one than before");
+      runInDir(
+        (entry) => `${through}/${entry}`,
+        () => undefined,
+      );
+      return;
+    }
+    const own = fstatSync(dirFd);
+    const stillThere = (inside?: string, ino?: number): void => {
+      const now = statSync(realParent);
+      if (realpathSync.native(realParent) !== realParent || now.dev !== own.dev || now.ino !== own.ino)
+        throw new NotChanged("its folder is another one than before");
+      if (inside !== undefined && lstatSync(inside, { throwIfNoEntry: false })?.ino !== ino)
+        throw new NotChanged("its folder is another one than before");
+    };
+    runInDir((entry) => path.join(realParent, entry), stillThere);
+  } finally {
+    closeSync(dirFd);
+  }
 }
 
 /** The same for a file outside the open folder: only through its own folder, and only over what was looked at. */

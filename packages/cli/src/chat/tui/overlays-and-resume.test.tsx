@@ -399,5 +399,17 @@ describe("/sessions resume: smooth swarm board restoration with zero lag or stal
     ui.rerender(<Harness rev={5} />);
     await settle();
     expect(team.boards.fromBefore).toBeUndefined();
+
+    // /clear in the same chat (wish drops from u-live-2 to undefined) clears last ended team row cleanly (Opus #8)
+    team.onStatus({ busy: true });
+    team.onEvent(makeEvt("run-b2", "agent.task.delegated", "beta", 9_000, { objective: "Add audio" }));
+    team.onEvent(makeEvt("run-b2", "agent.task.completed", "beta", 9_500, { ok: true, summary: "Audio ready" }));
+    team.onStatus({ busy: false });
+    await settle();
+    expect(team.boards.ofNewest).toBeDefined();
+    msgs = [];
+    ui.rerender(<Harness rev={6} />);
+    await settle();
+    expect(team.boards.ofNewest).toBeUndefined();
   });
 });

@@ -181,18 +181,20 @@ function isEpisodeResult(r: unknown): boolean {
   return Array.isArray(tags) && (tags.includes("episode") || tags.includes("task-outcome"));
 }
 
-function resultContent(r: unknown): string {
+function rawResultContent(r: unknown): string {
   if (typeof r === "object" && r !== null) {
     const rec = (r as { record?: { content?: unknown } }).record;
-    if (rec !== undefined && typeof rec.content === "string") {
-      return isEpisodeResult(r) ? cleanRecalledEpisodeText(rec.content) : rec.content;
-    }
+    if (rec !== undefined && typeof rec.content === "string") return rec.content;
     const c = (r as { content?: unknown }).content;
-    if (typeof c === "string") {
-      return isEpisodeResult(r) ? cleanRecalledEpisodeText(c) : c;
-    }
+    if (typeof c === "string") return c;
   }
   return "";
+}
+
+function resultContent(r: unknown): string {
+  const raw = rawResultContent(r);
+  if (raw.length === 0) return "";
+  return isEpisodeResult(r) ? cleanRecalledEpisodeText(raw) : raw;
 }
 
 /** Extract a record id from a search hit (hit may be the record, or {record}, or a scored wrapper). */
@@ -369,12 +371,12 @@ export function createChatMemoryTools(deps: ChatMemoryToolsDeps): ToolDefinition
         const results = await deps.memory
           .search(scopedRecallQuery(deps, query, undefined))
           .catch((error: unknown) => memoryFileProblem(error) ?? ([] as MemorySearchResult[])); if ("text" in results) return { ok: false, found: 0, reason: results.reason, detail: results.text }; // the file could not be read: not "nothing found"
-        const kept = (results as unknown[]).filter((r) => resultContent(r).length > 0).slice(0, 5), memories = kept.map(resultContent), ids = kept.map((r) => (isReplaceable(deps, r) ? resultId(r) ?? "" : "")); // an id only for what `remember` accepts in `replaces`
+        const kept = (results as unknown[]).filter((r) => resultContent(r).length > 0).slice(0, 5), rawContents = kept.map(rawResultContent), memories = kept.map(resultContent), ids = kept.map((r) => (isReplaceable(deps, r) ? resultId(r) ?? "" : "")); // an id only for what `remember` accepts in `replaces`
         // NAME THE LAW IN THE RESULT. A ranking the user cannot interrogate is the thing a flat menu of
         // search types already gives them; the tool card and the model both read this, so "why did it
         // recall THAT?" has an answer at the surface rather than only in a core type. Absent when the
         // store reported none, so this can never invent an explanation for a ranking it did not see.
-        const law = recallLaw(results); ids.forEach((id, i) => shown.add(id, memories[i]!));
+        const law = recallLaw(results); ids.forEach((id, i) => shown.add(id, rawContents[i]!));
         return { ok: true, found: memories.length, memories, ...(memories.length > 0 ? { ids, correction: RECALL_CORRECTION_NOTE } : { note: "No match in this folder's project memory; facts saved in another folder stay in that folder — check session_search for earlier conversations." }), ...(law !== undefined ? { law } : {}) };
       }
     }),
