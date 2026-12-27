@@ -2,6 +2,7 @@
  * What the team board hears of the background tasks of a chat: that one begins, and how it ended. Their steps, questions
  * and tokens come from their own runs (`society/member-watch.ts`). Watching only: nothing here starts or stops a task.
  */
+import { SWARM_TASK } from "../swarm-results.js";
 import {
   type LaneGroup,
   PLAN_JOB,
@@ -87,6 +88,8 @@ export class LaneReports {
   began(task: Lane, by: "you" | "omega"): void {
     // A saved workflow is a job with steps and no agent: its own run tells it (workflow-job.ts).
     if (task.workflowRun !== undefined) return;
+    // What holds a swarm beside the chat is no agent: its agents stand there themselves.
+    if (task.target === SWARM_TASK) return;
     this.open.add(task.id);
     const at = Date.parse(task.startedAt);
     const group = groupOf(task);
