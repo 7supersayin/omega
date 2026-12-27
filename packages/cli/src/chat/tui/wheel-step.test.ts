@@ -317,4 +317,128 @@ describe("a swipe that still runs when a key sets the place", () => {
         );
       }
   });
+
+  /** The last waits of real run-outs of a trackpad, counted into reports. */
+  const thin = [
+    [33, 67, 184, 132, 168, 133, 150, 233, 283],
+    [83, 100, 100, 116, 117, 117, 150, 283],
+    [33, 34, 33, 33, 50, 67, 83, 250],
+    [134, 100, 100, 200, 267, 167, 233, 133, 167],
+    [84, 100, 100, 117, 100, 117, 150, 183, 416],
+  ];
+
+  it("moves nothing at the thin end of a real run-out, and a report that comes alone moves nothing later either", () => {
+    for (const waits of thin) {
+      const { wheel, pass, swipe, went } = chat();
+      swipe(times(30, 10));
+      wheel.settle();
+      went();
+      swipe([...times(10, 12), ...waits]);
+      pass(5000);
+      expect(went(), waits.join(" ")).toBe(0);
+    }
+  });
+
+  it("loses no row of a new swipe behind a rest", () => {
+    for (const rest of [200, 260, 480, 700])
+      for (const gap of [8, 17, 36, 60]) {
+        const { wheel, swipe, went } = chat();
+        swipe(times(30, 10));
+        wheel.settle();
+        went();
+        swipe([...times(20, 10), rest, ...times(20, gap)]);
+        expect(went(), `${rest} ms, then one each ${gap} ms`).toBe(20);
+      }
+  });
+
+  it("loses no row either of short strokes one behind the other, with the end of a run-out between them", () => {
+    const end = [16, 18, 20, 23, 26, 29, 33, 37, 41, 46, 52, 58, 90];
+    const { wheel, swipe, went } = chat();
+    swipe(times(30, 10));
+    wheel.settle();
+    went();
+    swipe([...times(6, 10), ...end]);
+    expect(went()).toBe(0);
+    for (let stroke = 0; stroke < 4; stroke += 1) swipe([...times(12, 10), ...end]);
+    expect(went()).toBe(4 * (12 + end.length));
+  });
+
+  it("does not hold a new swipe behind a rest in which Omega was busy", () => {
+    for (const [busy, free] of [
+      [8, 8],
+      [22, 8],
+      [45, 15],
+      [70, 30],
+      [150, 100],
+    ] as const)
+      for (const rest of [300, 500, 800]) {
+        const { wheel, pass, isBusy, swipe, went } = chat();
+        for (let at = 0; at < 2000; at += busy + free) {
+          isBusy(busy);
+          swipe([...times(Math.floor(busy / 10), 0), ...times(Math.ceil(free / 10), 10)]);
+        }
+        wheel.settle();
+        went();
+        swipe(times(11, 9));
+        for (let at = 0; at < rest; at += busy + free) {
+          isBusy(busy);
+          pass(free);
+        }
+        let sent = 0;
+        for (let at = 0; at < 1000; at += busy + free) {
+          isBusy(busy);
+          for (; sent * 17 <= at; sent += 1) wheel.add(1);
+          pass(free);
+        }
+        expect(went(), `${busy} of ${busy + free} ms, ${rest} ms`).toBeGreaterThan(20);
+      }
+  });
+
+  it("holds also when the key is the first thing that Omega reads after it stood still", () => {
+    for (const stop of [150, 210, 600, 3000]) {
+      const { wheel, isBusy, swipe, went } = chat();
+      swipe(times(30, 10));
+      went();
+      isBusy(stop);
+      wheel.settle();
+      swipe([...times(20, 0), ...times(20, 10)]);
+      expect(went(), `${stop} ms`).toBe(0);
+    }
+  });
+
+  it("goes on after two seconds when the reports come evenly for so long", () => {
+    for (const gap of [17, 25, 60, 110]) {
+      const { wheel, swipe, went } = chat();
+      swipe(times(10, gap));
+      wheel.settle();
+      went();
+      swipe(times(Math.floor(1900 / gap), gap));
+      expect(went(), `one each ${gap} ms, before`).toBe(0);
+      swipe(times(Math.ceil(200 / gap) + 10, gap));
+      expect(went(), `one each ${gap} ms, after`).toBeGreaterThanOrEqual(10);
+    }
+  });
+
+  it("is not over with one report the other way", () => {
+    const { wheel, swipe, went } = chat();
+    swipe(times(30, 10));
+    wheel.settle();
+    went();
+    swipe(times(10, 10));
+    swipe([10], -1);
+    expect(went()).toBe(-1);
+    swipe(times(20, 10));
+    expect(went()).toBe(0);
+  });
+
+  it("does not take it for a rest when the terminal holds its reports back for a moment", () => {
+    for (const held of [60, 100, 180]) {
+      const { wheel, swipe, went } = chat();
+      swipe(times(30, 10));
+      wheel.settle();
+      went();
+      swipe([...times(5, 10), held, ...times(held / 10, 0), ...times(20, 10)]);
+      expect(went(), `${held} ms`).toBe(0);
+    }
+  });
 });

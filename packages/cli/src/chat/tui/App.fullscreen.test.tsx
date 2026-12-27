@@ -1079,7 +1079,7 @@ describe("--fullscreen settled transcript (F35)", () => {
       for (const wait of [1, 15, 60]) for (let cut = 1; cut < report.length; cut += 1) {
         for (const piece of [report.slice(0, cut), report.slice(cut)]) { harness.stdin.type(piece); await pause(wait); }
         // An escape sign that comes alone so long before the rest is a key: it goes to the newest line, and that holds until the wheel rests.
-        await pause(cut === 1 && wait === 60 ? 220 : 20);
+        await pause(cut === 1 && wait === 60 ? 560 : 20);
         expect(box().replace(/ · Down: more/u, ""), `cut behind ${JSON.stringify(report.slice(0, cut))}, ${wait} ms`).toBe(before.replace(/ · Down: more/u, ""));
       }
       expect(screen(harness.terminal).join("\n")).not.toContain("point 199");
@@ -1120,7 +1120,7 @@ describe("--fullscreen settled transcript (F35)", () => {
       await pause(8);
       await swipe(20, 8);
       for (const gap of [12, 16, 22, 30, 40]) await swipe(3, gap);
-      await pause(120);
+      for (const gap of [70, 100, 150, 240, 120]) await swipe(1, gap);
       expect(text()).toContain("point 199");
       expect(hasBar(harness.terminal)).toBe(false);
       expect(harness.submitted).toEqual(what.startsWith("a message") ? ["next one"] : []);
