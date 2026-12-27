@@ -10,7 +10,7 @@ import { ownField } from "../../own-fields.js";
 import { jobAt, jobsNow, jobsOf, type Job, type JobPage, type JobsNow } from "./agent-groups.js";
 import type { TrayEntry } from "./background-tray.js";
 import type { PageJobs } from "./job-page.js";
-import { pageAt, pageFor, type PageAt } from "./job-view.js";
+import { openedView, pageAt, pageFor, type PageAt } from "./job-view.js";
 import { loadTeamPages } from "./components/TeamBoard.js";
 import type { TuiSocietyControl } from "./society-control.js";
 import { SOCIETY_TREE_THROTTLE_MS } from "./society-tree-throttle.js";
@@ -27,7 +27,7 @@ import {
   type TeamWait,
 } from "./team-draw.js";
 import type { TeamInRun } from "./run-state.js";
-import { openedView, type TeamEffect } from "./team-keys.js";
+import type { TeamEffect } from "./team-keys.js";
 import type { TeamBoardModel, TeamCard, TeamHelper } from "./team-rows.js";
 import type { TuiApprovalRequest, TuiMessage, TuiStatus } from "./types.js";
 
@@ -799,7 +799,11 @@ const ANSWER_WORDS: ReadonlyMap<string, string> = new Map([
 export function whoAsks(team: TeamBoardHandle, card: TuiApprovalRequest): string | undefined {
   for (const board of team.boards.boards) {
     if (board.endedAt !== undefined) continue;
-    const helper = [...board.helpers.values()].find((one) => one.needs?.id === card.id || (card.askedBy?.lane !== undefined && one.memberId === card.askedBy.lane));
+    const helper = [...board.helpers.values()].find(
+      (one) =>
+        one.needs?.id === card.id ||
+        (card.askedBy?.lane !== undefined && one.memberId === card.askedBy.lane),
+    );
     if (helper === undefined) continue;
     const all = board.counts().all;
     return all > 1 ? `${helper.name}, one of your ${all} agents` : `${helper.name}, your agent`;

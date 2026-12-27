@@ -4,7 +4,9 @@
  */
 import type { JobPage } from "./agent-groups.js";
 import { cells, fit, type Piece, type Row } from "./team-cells.js";
+import type { TeamView } from "./team-draw.js";
 import type { TeamParty } from "./team-feed.js";
+import type { TeamBoardModel } from "./team-rows.js";
 
 /** Which page it is. `some`: those of a job that belong together, like one part of a large swarm or all that failed for one reason. */
 export type PageAt =
@@ -83,4 +85,34 @@ export function wayRow(names: readonly string[], right: string, room: number): W
       { text: end, tone: "soft" },
     );
   return { row, spans };
+}
+
+/** The view a board opens with: on the one that needs you, the one that failed, or the first helper. */
+export function openedView(view: TeamView, screen: { readonly board: TeamBoardModel }): TeamView {
+  const { board } = screen;
+  const all = [...board.current()];
+  const known =
+    view.chosen !== "" &&
+    (view.chosen === "omega" ||
+      board.helper(view.chosen) !== undefined ||
+      view.open.has(view.chosen) ||
+      view.chosen.startsWith("act ") ||
+      board.group(view.chosen) !== undefined);
+  const chosen = known
+    ? view.chosen
+    : board.endedAt !== undefined || all.length === 0
+      ? "omega"
+      : ((
+          all.find((helper) => helper.needs !== undefined) ??
+          (view.shows === "both" ? undefined : all.find((helper) => helper.end === undefined)) ??
+          all[0]
+        )?.id ?? "omega");
+  const [only] = all.length === 1 ? all : [];
+  return {
+    ...view,
+    chosen,
+    ...(only !== undefined && view.reader === undefined && board.endedAt === undefined
+      ? { chosen: only.id, reader: { kind: "helper" as const, id: only.id } }
+      : {}),
+  };
 }
