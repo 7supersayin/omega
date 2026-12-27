@@ -9,6 +9,7 @@ import { isNewerRelease } from "../../cli-version.js";
  * lines of the next release: no comments inside.
  */
 export const WHATS_NEW: Readonly<Record<string, readonly string[]>> = {
+  "1.15.1": ["Windows: a quicker first answer after a restart"],
   "1.15.0": [
     "A new look, with the same frame everywhere",
     "What an answer changed stands right below it",

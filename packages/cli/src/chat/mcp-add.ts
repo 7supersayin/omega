@@ -30,6 +30,7 @@ import {
 } from "../mcp-command.js";
 import { ownField, regExpExec, regExpTest } from "../own-fields.js";
 import { wordToCopy } from "../copy-line.js";
+import { hasHiddenPassword, withoutPasswords } from "./address-password.js";
 import { SERVER_VALUES } from "./hidden-keys.js";
 import { isValidMcpAuthHeader, isValidMcpAuthPrefix, type ChatMcpServerConfig } from "./config.js";
 
@@ -47,6 +48,7 @@ const USAGE =
 
 /** Parse `words` = the tokens AFTER `/mcp add`, as the chat split them at blanks. */
 export function parseMcpAddArgs(words: readonly string[]): McpAddParse {
+  if (words.some(hasHiddenPassword)) return fail("the password in the address is hidden here. Write it in the place of [redacted], and send the line again.");
   const typed = lineIn(words);
   if (typed === undefined) return fail("a quote in the line is not closed. Copy the line whole.");
   const block = blockOf(typed);
@@ -189,7 +191,7 @@ export function parseMcpAddArgs(words: readonly string[]): McpAddParse {
 }
 
 function fail(error: string): McpAddParse {
-  return { ok: false, error };
+  return { ok: false, error: withoutPasswords(error) };
 }
 
 /**

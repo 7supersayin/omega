@@ -9,8 +9,9 @@ import { crc32 } from "node:zlib";
 
 export const START_PACK = "start-parts.txt";
 const DIST = "packages/cli/dist";
-/** What a chat loads until its first screen stands there, in this order. */
-const FIRST_SCREEN = [
+/** What a chat loads until its first screen stands there, in this order. The first of them is omega.mjs itself. */
+export const FIRST_SCREEN = [
+  "index",
   "typing-held",
   "cli-fast-dispatch",
   "chat/far-start",
@@ -23,7 +24,7 @@ const FIRST_SCREEN = [
   "chat-command/update-notice",
   "chat/tui/fast-boot",
 ];
-/** What it loads behind it, until it can be typed in. Whichever of them is asked for first has the pack read. */
+/** What it loads behind it, until it can be typed in. */
 export const BEHIND_IT = [
   "chat/tui/folder-question-first",
   "chat/tui/app-parts/memory",
@@ -52,7 +53,9 @@ const NEED_IT_EARLIER = ["cli-main", "chat-command/env-key-question"];
 
 /**
  * The names in chunks/, from esbuild's metafile: the parts for the pack, each with what it imports, and those that have it
- * read (`begins`).
+ * read (`begins`). Every part in it does: a chat in a folder it knows asks for shared parts by their own names first
+ * (PACKED_FOLDER in src/chat/tui/load-app.ts). So nothing that a start loads before may be in it: the pack would then be
+ * read before the first line on the screen.
  */
 export function startParts(
   outputs,
@@ -84,9 +87,10 @@ export function startParts(
   };
   const first = reached(firstScreen);
   const names = (parts) => parts.map((name) => path.posix.basename(name));
+  const pack = reached(behindIt).filter((name) => !first.includes(name));
   return {
-    begins: names([...behindIt, ...needItEarlier].map((file) => partOf(file))),
-    pack: names(reached(behindIt).filter((name) => !first.includes(name))),
+    begins: names([...new Set([...behindIt, ...needItEarlier].map(partOf).concat(pack))]),
+    pack: names(pack),
   };
 }
 

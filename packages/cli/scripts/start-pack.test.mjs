@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { compileCacheCode } from "./launcher-env-file.mjs";
 import {
   BEHIND_IT,
+  FIRST_SCREEN,
   renewStartPack,
   START_PACK,
   startPackProblems,
@@ -185,7 +186,7 @@ describe("the parts of a start", () => {
 
   it("are those behind the first screen, without its own and without what is loaded only when it is needed", () => {
     expect(startParts(outputs, ["screen"], ["app"], ["rare"])).toEqual({
-      begins: ["app.mjs", "rare.mjs"],
+      begins: ["app.mjs", "rare.mjs", "core.mjs"],
       pack: ["app.mjs", "core.mjs"],
     });
   });
@@ -195,6 +196,20 @@ describe("the parts of a start", () => {
     const parts = [...app.matchAll(/\["(.+?)\.tsx?", /g)].map(([, name]) => name);
     expect(parts.length).toBeGreaterThan(10);
     expect(BEHIND_IT).toEqual(expect.arrayContaining(parts));
+  });
+
+  it("are not read before the first line: no part that omega.mjs or the first screen imports has the pack read", () => {
+    const shared = {
+      ...outputs,
+      "out/omega.mjs": output("index", ["small"], ["screen", "dynamic-import"]),
+      "out/chunks/small.mjs": output(undefined),
+      "out/chunks/app.mjs": output("app", ["ink"], ["small"], ["core"]),
+    };
+    expect(startParts(shared, ["index", "screen"], ["app"], [])).toEqual({
+      begins: ["app.mjs", "core.mjs"],
+      pack: ["app.mjs", "core.mjs"],
+    });
+    expect(FIRST_SCREEN[0]).toBe("index");
   });
 
   it("stop the build when one of them has another name", () => {

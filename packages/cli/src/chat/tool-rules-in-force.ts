@@ -62,12 +62,14 @@ export function toolRuleRequirement(
   root: () => string | undefined = () => undefined,
 ): (tool: ToolDefinition | undefined, call: ToolCall) => string | undefined {
   return (_tool, call) =>
-    ruleForCall(
-      { toolName: call.name, arguments: call.arguments, root: root() },
-      { company: companyToolRules(env), profile: profile() },
-    ) === undefined
-      ? undefined
-      : RULE_NAMES_CALL;
+    namesIt(() =>
+      ruleForCall(
+        { toolName: call.name, arguments: call.arguments, root: root() },
+        { company: companyToolRules(env), profile: profile() },
+      ),
+    )
+      ? RULE_NAMES_CALL
+      : undefined;
 }
 
 /** The chat that a page is read for. */
@@ -225,6 +227,11 @@ export function holdToolCallsToRules(
     ranWithoutAnswer(rule, "web_fetch");
     return undefined;
   };
+  // A call that could not be read is refused: an error here would end the whole message.
+  const { refusesCall, refusesSearch, refusesRedirect } = host;
+  host.refusesCall = (...given) => orRefused(() => refusesCall(...given));
+  host.refusesSearch = (...given) => orRefused(() => refusesSearch(...given));
+  host.refusesRedirect = (...given) => orRefused(() => refusesRedirect(...given));
 }
 
 const ruleOnPage = (url: string, rules: RulesOfChat): CallRule | undefined =>
@@ -234,7 +241,7 @@ export function pagesDenied(env: NodeJS.ProcessEnv): ((url: string) => boolean) 
   const deny = (companyToolRules(env)?.deny ?? []).filter(isAboutAddresses);
   return deny.length === 0
     ? undefined
-    : (url) => ruleOnPage(url, { company: { deny } }) !== undefined;
+    : (url) => namesIt(() => ruleOnPage(url, { company: { deny } }));
 }
 const siteOf = (url: string): string | undefined => addressesOfCall("web_fetch", { url })[0]?.host;
 
@@ -491,3 +498,20 @@ export function lookOffer(
   return known === undefined ? made : { ...made, covered: true };
 }
 const LOOK = "rule-look";
+
+/** Whether a rule names a call. One that cannot be read counts as named: the gate decides about it, and refuses it. */
+function namesIt(rule: () => CallRule | undefined): boolean {
+  try {
+    return rule() !== undefined;
+  } catch {
+    return true;
+  }
+}
+function orRefused<Said>(says: () => Said): Said | string {
+  try {
+    return says();
+  } catch (error) {
+    return whyNotRead(error);
+  }
+}
+import { whyNotRead } from "./tool-rule-commands.js"; // last, so the lines above keep their numbers

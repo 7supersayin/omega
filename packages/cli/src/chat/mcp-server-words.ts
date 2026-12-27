@@ -15,6 +15,7 @@ import {
   sanitizedTerminalText,
 } from "../environment-variable-name.js";
 import { regExpReplace, regExpTest } from "../own-fields.js";
+import { passwordPlaces } from "./address-password.js";
 import { looksLikeSecretValue } from "./credential-value.js";
 
 const TAIL_CHARS = 8_192;
@@ -80,6 +81,7 @@ export function credentialsGiven(texts: readonly string[]): string[] {
       if (isCredentialName(name)) add(value);
     }
     for (const [, password = ""] of text.matchAll(/:\/\/[^\s/?#@:]*:([^\s/]+)@/g)) add(password);
+    for (const [from, to] of passwordPlaces(text)) add(text.slice(from, to));
     for (const piece of text.split(/[\s"'`,;&?#=:@<>(){}[\]|]+/)) {
       if (/^(?:~|\.{1,2})?[\\/](?!\/)/.test(piece)) continue; // a path on this machine
       if (!piece.startsWith("//") && isCredentialShaped(piece)) found.push(piece);

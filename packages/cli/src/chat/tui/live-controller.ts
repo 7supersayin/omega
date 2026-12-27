@@ -14868,7 +14868,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       }
       const gated: McpServerEntry = { ...entry, name, trusted: false };
       addMcpServer(gated, "user", cmdIo);
-      const target = gated.url ? `${gated.url} (http)` : `${gated.command ?? "?"}${gated.args && gated.args.length ? " " + gated.args.join(" ") : ""}`;
+      const target = withoutPasswords(gated.url ? `${gated.url} (http)` : `${gated.command ?? "?"}${gated.args && gated.args.length ? " " + gated.args.join(" ") : ""}`);
       return {
         ok: true,
         note: `added "${name}" → ${target} (gated). Run /mcp reconnect ${name} to load its tools now — no restart.`
@@ -15436,7 +15436,7 @@ import { removeMcpServers } from "../../mcp-command.js"; // last, so the documen
 import { mcpNameTakenNote, unfinishedMcpServer, whatItIs } from "../mcp-add.js";
 import { GO_ON, isSameTrouble, type Trouble, troubleOf, troubleText } from "../trouble.js";
 import { withoutPasted as withoutPastedKeys } from "../hidden-keys.js";
-import { connectByName, connectorNameIn } from "../connect-by-name.js";
+import { connectByName, connectorNameIn } from "../connect-by-name.js"; import { withoutPasswords } from "../address-password.js";
 import { gitCheckIgnoredPaths, launchOrgArgValue, managedCredentialRebindRefusal, environmentKeyName, withKeysOfSavedProfile, schedulesUnreadableText, giveChatSecret, teamUsage } from "./controller-parts.js";
 export { gitCheckIgnoredPaths } from "./controller-parts.js";
 import { appendTaskTreeReceiptsByResultIdentity, type TuiProviderOperationDeadlinePolicy, resolveTuiProviderOperationDeadlinePolicy, type DefaultSocietyRouting, OMEGA_BENCH_SOCIETY_ENV, resolveDefaultSocietyRouting, shouldUseTuiRetryWindow, redactedOAuthAccountBinding, resolveBoundOpenAiAuthRoute, formatStartupFailureCard, formatTuiStartupTimeout, type StartupFailureCard, TUI_MCP_WAIT_NOTICE_AFTER_MS, sayWhenMcpWaitIsLong, modelUnavailable, argsAsked, withAsked, startAsked } from "./controller-parts-start.js";

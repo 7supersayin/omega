@@ -5,6 +5,7 @@
  */
 import { regExpExec, regExpMatchAll, regExpTest } from "../own-fields.js";
 import { KEY_BEHIND_A_WORD, VENDOR_START } from "../secret-key-starts.js";
+import { serverPasswordPlaces } from "./address-password.js";
 
 export type KeyPlace = readonly [from: number, to: number];
 
@@ -111,6 +112,7 @@ function placesOf(whole: string): readonly KeyPlace[] {
       ),
     ),
     ...namedPlaces(text),
+    ...serverPasswordPlaces(text),
     ...(byCore?.(text) ?? []),
   ].sort(([a], [b]) => a - b);
   const places: [number, number][] = [];
@@ -130,17 +132,21 @@ export interface KeysHidden {
   readonly cursor: number;
   /** Nothing is written behind the last key. */
   readonly isLast: boolean;
+  /** Not only the password of a server's address. */
+  readonly hasKey: boolean;
 }
 
 /** `text` as it is drawn when a key stands in it; undefined without one. `showsStart`: with the first letters that say whose key it is. */
 export function keysHidden(text: string, cursor = text.length, showsStart = true): KeysHidden | undefined {
   const places = placesOf(text);
   if (places.length === 0) return undefined;
+  const passwords = serverPasswordPlaces(text);
   let out = "";
   let at = cursor;
   let from = 0;
   for (const [start, end] of places) {
-    const shown = (showsStart ? shownBeginning(text.slice(start, end)) : "") + DOTS;
+    const isPassword = passwords.some(([at]) => at === start); // no maker writes its first letters
+    const shown = (showsStart && !isPassword ? shownBeginning(text.slice(start, end)) : "") + DOTS;
     out += text.slice(from, start);
     if (cursor > start)
       at =
@@ -151,7 +157,7 @@ export function keysHidden(text: string, cursor = text.length, showsStart = true
     from = end;
   }
   const rest = text.slice(from);
-  return { text: out + rest, cursor: at, isLast: rest.trim() === "" };
+  return { text: out + rest, cursor: at, isLast: rest.trim() === "", hasKey: places.length > passwords.length };
 }
 
 /** `text` for a field that has no cursor of its own. */

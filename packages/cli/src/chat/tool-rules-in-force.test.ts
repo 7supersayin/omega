@@ -170,6 +170,7 @@ function chat(
   let last: ToolApprovalDecision | undefined;
   return {
     cards,
+    gate,
     /** What the gate said of the last call. */
     decision: () => last,
     said: () => last?.reason,
@@ -1059,3 +1060,155 @@ it("a rule that cannot be read is named at the start and by the doctor, and by n
   company({ deny: ["web_fetch"] });
   expect(found()).toEqual([]);
 });
+
+describe("a command that cannot be read against the rules", () => {
+  const HYPHEN =
+    "Omega could not read this command, so it did not run it. Write the text to a file with a file step, or use an end word without a hyphen.";
+  const OTHER =
+    "Omega could not check this step against your rules, so it did not run it. Try it in a simpler form.";
+  const long = "E".repeat(200_000);
+  /** What the shell would run of each leaves a file. */
+  const UNREAD: readonly (readonly [name: string, command: string, says: string])[] = [
+    ["<<END-OF", "touch ran.txt\nbash <<END-OF\ntouch ran.txt\nEND-OF", HYPHEN],
+    ["<<'END-OF'", "cat > n.txt <<'END-OF'\nhello\nEND-OF\ntouch ran.txt", HYPHEN],
+    ["<<-a-b.c", "touch ran.txt; cat <<-a-b.c\nhello\na-b.c", HYPHEN],
+    ["another error", `touch ran.txt; cat <<${long}\nhello\n${long}`, OTHER],
+  ];
+  const RULES = { deny: ["Read(.env)"] };
+  const mine = { name: "careful", source: "user" as const, tools: RULES };
+  const tool = (name: string): ToolDefinition => tools.find((one) => one.name === name)!;
+
+  describe.each(LEVELS)("at the level %s", (level) => {
+    it.each(UNREAD)(
+      "is refused with a sentence, and the next one runs: %s",
+      async (_name, command, says) => {
+        said();
+        for (const own of [false, true])
+          for (const person of [true, false]) {
+            if (own) setManagedSettingsSystemPathForTests(undefined);
+            else company(RULES);
+            const one = chat(level, { person, ...(own ? { profile: mine } : {}) });
+            expect(await one.call(tool("shell"), { command })).toBe("refused");
+            expect(one.said()).toBe(says);
+            expect(one.cards).toEqual([]);
+            expect(await one.call(tool("file_read"), { path: "src/a.txt" })).toBe("runs");
+          }
+      },
+    );
+  });
+
+  it.each(UNREAD)(
+    "the file step it offers runs in the same message: %s",
+    async (_name, command, says) => {
+      company(RULES);
+      const closed: string[] = [];
+      const { gate, cards } = chat("auto-edit");
+      const ask = enforceDeclinedWrites({
+        workspaceRoot: shop,
+        declinedWritePaths: closed,
+        approveTool: gate,
+        permissionMode: () => "auto-edit",
+      });
+      const call = (toolName: string, args: ToolApprovalRequest["arguments"]) =>
+        asBuiltInCall({ id: "r", callId: "c", toolName, arguments: args, reason: "It asks." });
+      expect(await ask(call("shell", { command }), undefined)).toMatchObject({
+        approved: false,
+        reason: says,
+        metadata: { posture: "sandbox-policy", reasonForModel: says, offersAnotherWay: true },
+      });
+      expect(closed).toEqual([]);
+      for (const file of ["n.txt", "ran.txt"])
+        expect(
+          await ask(call("file_write", { path: file, content: "hello" }), undefined),
+        ).toMatchObject({
+          approved: true,
+        });
+      expect(
+        await ask(call("shell", { command: "echo hello > ran.txt" }), undefined),
+      ).toMatchObject({
+        approved: false,
+      });
+      expect(cards.length).toBe(1); // that command is asked about like any other
+    },
+  );
+
+  it("the person reads why, in a sentence and in a few words", () => {
+    for (const [says, words] of [
+      [HYPHEN, "Omega could not read it"],
+      [OTHER, "Omega could not check it"],
+    ] as const) {
+      const card = formatTuiToolNotRun("shell", says) ?? "";
+      expect(card.split("\n")[1]).toBe(says);
+      expect(whyToolDidNotRun(card)).toBe(words);
+      const result = { id: "c", name: "shell", ok: false, content: null, error: says };
+      const plain = (text: string) => text.replace(/[│↳\s]+/gu, " ").trim();
+      expect(plain(renderToolResultCard(result))).toBe(`shell was not run ${says}`);
+      expect(plain(renderToolResultCard(result, { person: true }))).toBe(
+        `Not run (${words}) ${says}`,
+      );
+    }
+  });
+
+  it.each(UNREAD)("is refused wherever else a rule is asked: %s", async (_name, command, says) => {
+    company(RULES);
+    holdToolCallsToRules(process.env, { hasGate: false });
+    expect(await refusedByCompany("shell", { command }, shop)).toBe(says);
+    const call = { toolName: "shell", arguments: { command } };
+    expect(await companysWord(call, { root: shop })).toEqual({ decision: "deny", reason: says });
+    expect(await toolRulesForSchedule(command, {}, shop, process.env, undefined)).toEqual({
+      denied: says,
+    });
+  });
+
+  it.each(UNREAD)(
+    "does not end the message: %s",
+    { timeout: 60_000 },
+    async (_name, command, says) => {
+      company(RULES);
+      said();
+      const got: string[] = [];
+      const provider: ModelProvider = {
+        id: "fixture",
+        supports: ["text"],
+        generate: async (request: ModelRequest): Promise<ModelResponse> => {
+          const results = request.messages.filter(({ role }) => role === "tool");
+          const next = [command, "touch next.txt"][results.length];
+          if (next !== undefined)
+            return {
+              content: "",
+              toolCalls: [
+                { id: `call-${results.length}`, name: "shell", arguments: { command: next } },
+              ],
+            };
+          got.push(...results.map(({ content }) => JSON.stringify(content)));
+          return { content: "All done." };
+        },
+      };
+      let answer = "";
+      const code = await chatCommand(
+        ["-p", "go", "--model", "fixture", "--max-retries", "0", "--dangerously-allow-all-tools"],
+        {
+          stdout: { write: (text: string) => ((answer += text), true) },
+          isTty: false,
+          provider,
+          memory: new InMemoryMemoryStore(),
+          sessionStore: new InMemoryDurableRunStore(),
+          workspace: shop,
+          env: process.env,
+        },
+      );
+      expect([code, answer.includes("All done.")]).toEqual([0, true]);
+      expect(got[0]).toContain(says);
+      expect(existsSync(path.join(shop, "ran.txt"))).toBe(false);
+      expect(existsSync(path.join(shop, "next.txt"))).toBe(true);
+      rmSync(path.join(shop, "next.txt"));
+    },
+  );
+});
+import { existsSync } from "node:fs";
+import { companysWord } from "./company-rules.js";
+import { toolRulesForSchedule } from "./tool-rule-commands.js";
+import { asBuiltInCall } from "./built-in-request.test-helper.js";
+import { enforceDeclinedWrites } from "./declined-write-gate.js";
+import { renderToolResultCard } from "./stream-records.js";
+import { formatTuiToolNotRun, whyToolDidNotRun } from "./tui/turn-error-copy.js";

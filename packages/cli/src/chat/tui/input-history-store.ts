@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs
 import { ensurePrivateOmegaDir } from "../config.js";
 import path from "node:path";
 import { connectHomeDir } from "../../connect/store.js";
-import { maskLinesInPlace, typedJsonLine } from "../../connect/masked-lines-in-place.js";
+import { maskLinesInPlace, typedJsonLine as jsonLineOf } from "../../connect/masked-lines-in-place.js";
 import { holdsKey } from "../typed-keys.js";
 
 /**
@@ -206,7 +206,12 @@ export function memoryTuiInputHistoryStore(
 
 import { regExpTest } from "../../own-fields.js"; // last, so the documented line numbers above stay
 import { SERVER_VALUES } from "../hidden-keys.js";
+import { withoutServerPasswords } from "../address-password.js";
 
 /** `/mcp add` with a value for the server, which is often a key that looks like none. */
 const givesAServerValues = (line: string): boolean => regExpTest(/^\/mcp\s+add\s/iu, line) && regExpTest(SERVER_VALUES, line);
 const mustNotStay = (line: string): boolean => holdsKey(line) || givesAServerValues(line);
+
+/** A typed line as it is stored: of a server's address without its password. */
+const typedJsonLine = (entry: { readonly at?: string; readonly text: string | undefined }): string | undefined =>
+  jsonLineOf({ ...entry, text: withoutServerPasswords(entry.text ?? "") });
