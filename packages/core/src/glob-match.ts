@@ -76,78 +76,115 @@ function expandBraces(pattern: string): string[] {
   return results;
 }
 
-function escapeLiteral(c: string): string {
-  return c.replace(/[.+^$()|\\]/g, "\\$&");
+type GlobToken =
+  | { readonly kind: "literal"; readonly value: string }
+  | { readonly kind: "star" }
+  | { readonly kind: "globstar" }
+  | { readonly kind: "globstar-slash" }
+  | { readonly kind: "one" }
+  | { readonly kind: "class"; readonly matcher: RegExp };
+
+function compileClass(pattern: string, start: number): { readonly token: GlobToken; readonly next: number } | undefined {
+  let j = start + 1;
+  let cls = "";
+  if (pattern[j] === "!" || pattern[j] === "^") {
+    cls += "^";
+    j += 1;
+  }
+  while (j < pattern.length && pattern[j] !== "]") {
+    const ch = pattern[j] as string;
+    if (ch === "\\") {
+      cls += "\\" + (pattern[j + 1] ?? "");
+      j += 2;
+    } else if (ch === "-") {
+      cls += "-";
+      j += 1;
+    } else {
+      cls += ch.replace(/[\]\\^]/g, "\\$&");
+      j += 1;
+    }
+  }
+  if (j >= pattern.length || pattern[j] !== "]") return undefined;
+  return { token: { kind: "class", matcher: new RegExp(`^[${cls}]$`) }, next: j + 1 };
 }
 
-/** Compile a single (brace-free) glob into an anchored RegExp. */
-function compile(pattern: string): RegExp {
-  let re = "";
+/** Compile a single (brace-free) glob into tokens matched by a memoized, non-backtracking DP. */
+function compile(pattern: string): GlobToken[] {
+  const tokens: GlobToken[] = [];
   let i = 0;
-  const n = pattern.length;
-  while (i < n) {
+  while (i < pattern.length) {
     const c = pattern[i] as string;
     if (c === "*") {
-      if (pattern[i + 1] === "*") {
-        let j = i;
-        while (pattern[j] === "*") j += 1;
-        if (pattern[j] === "/") {
-          // `a/**/b` -> `a/(?:.*/)?b` — `**` crosses `/`, zero segments allowed.
-          // Consecutive `**/` is the same as one `**/`; emitting `(?:.*/)?` per segment
-          // backtracks catastrophically on a non-matching deep path.
-          re += "(?:.*/)?";
-          i = j + 1;
-          while (i < n && pattern[i] === "*") {
-            let k = i;
-            while (k < n && pattern[k] === "*") k += 1;
-            if (k - i >= 2 && pattern[k] === "/") i = k + 1;
-            else break;
-          }
-        } else {
-          re += ".*";
-          i = j;
-        }
+      let j = i;
+      while (j < pattern.length && pattern[j] === "*") j += 1;
+      if (j - i >= 2 && pattern[j] === "/") {
+        tokens.push({ kind: "globstar-slash" });
+        i = j + 1;
+        // Consecutive **/ segments are equivalent to one and must not multiply work.
+        while (pattern.slice(i, i + 3) === "**/") i += 3;
+      } else if (j - i >= 2) {
+        tokens.push({ kind: "globstar" });
+        i = j;
       } else {
-        re += "[^/]*";
+        tokens.push({ kind: "star" });
         i += 1;
       }
     } else if (c === "?") {
-      re += "[^/]";
+      tokens.push({ kind: "one" });
       i += 1;
     } else if (c === "[") {
-      let j = i + 1;
-      let cls = "";
-      if (pattern[j] === "!" || pattern[j] === "^") {
-        cls += "^";
-        j += 1;
-      }
-      while (j < n && pattern[j] !== "]") {
-        const ch = pattern[j] as string;
-        if (ch === "\\") {
-          cls += "\\" + (pattern[j + 1] ?? "");
-          j += 2;
-        } else if (ch === "-") {
-          cls += "-";
-          j += 1;
-        } else {
-          cls += ch.replace(/[\]\\^]/g, "\\$&");
-          j += 1;
-        }
-      }
-      if (j < n && pattern[j] === "]") {
-        re += "[" + cls + "]";
-        i = j + 1;
-      } else {
-        // Unterminated class — treat `[` literally.
-        re += "\\[";
+      const parsed = compileClass(pattern, i);
+      if (parsed === undefined) {
+        tokens.push({ kind: "literal", value: "[" });
         i += 1;
+      } else {
+        tokens.push(parsed.token);
+        i = parsed.next;
       }
     } else {
-      re += escapeLiteral(c);
+      tokens.push({ kind: "literal", value: c });
       i += 1;
     }
   }
-  return new RegExp("^" + re + "$");
+  return tokens;
+}
+
+function matchesTokens(tokens: readonly GlobToken[], value: string): boolean {
+  const stride = value.length + 1;
+  const memo = new Map<number, boolean>();
+  const visit = (tokenAt: number, valueAt: number): boolean => {
+    const key = tokenAt * stride + valueAt;
+    const known = memo.get(key);
+    if (known !== undefined) return known;
+    let result: boolean;
+    const token = tokens[tokenAt];
+    if (token === undefined) {
+      result = valueAt === value.length;
+    } else if (token.kind === "literal") {
+      result = value[valueAt] === token.value && visit(tokenAt + 1, valueAt + 1);
+    } else if (token.kind === "one") {
+      result = valueAt < value.length && value[valueAt] !== "/" && visit(tokenAt + 1, valueAt + 1);
+    } else if (token.kind === "class") {
+      result = valueAt < value.length && token.matcher.test(value[valueAt] as string) && visit(tokenAt + 1, valueAt + 1);
+    } else if (token.kind === "star") {
+      result = visit(tokenAt + 1, valueAt) ||
+        (valueAt < value.length && value[valueAt] !== "/" && visit(tokenAt, valueAt + 1));
+    } else if (token.kind === "globstar") {
+      result = visit(tokenAt + 1, valueAt) ||
+        (valueAt < value.length && visit(tokenAt, valueAt + 1));
+    } else {
+      // **/ consumes zero segments or any prefix ending at a slash, including nested segments.
+      result = visit(tokenAt + 1, valueAt);
+      if (!result && valueAt < value.length) {
+        result = value[valueAt] === "/"
+          ? visit(tokenAt + 1, valueAt + 1) || visit(tokenAt, valueAt + 1)
+          : visit(tokenAt, valueAt + 1);
+      }
+    }
+    memo.set(key, result);
+    return result;
+  };
+  return visit(0, 0);
 }
 
 /**
@@ -157,11 +194,11 @@ function compile(pattern: string): RegExp {
 export function matchGlob(pattern: string, paths: readonly string[]): string[] {
   if (!Array.isArray(paths)) return [];
   if (typeof pattern !== "string") return [];
-  let regexes: RegExp[];
+  let tokenSets: GlobToken[][];
   try {
-    regexes = expandBraces(pattern).map(compile);
+    tokenSets = expandBraces(pattern).map(compile);
   } catch {
     return [];
   }
-  return paths.filter((p) => typeof p === "string" && regexes.some((r) => r.test(p)));
+  return paths.filter((p) => typeof p === "string" && tokenSets.some((tokens) => matchesTokens(tokens, p)));
 }

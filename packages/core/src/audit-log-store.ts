@@ -1,7 +1,8 @@
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import path from "node:path";
 import { withAuditFileLock } from "./audit-file-lock.js";
-import { readAuditChainAnchor, syncDirectory, writeAuditChainAnchor, type OmegaAuditChainAnchor } from "./audit-chain-anchor.js";
+import { readAuditChainAnchor, writeAuditChainAnchor, type OmegaAuditChainAnchor } from "./audit-chain-anchor.js";
+import { syncDirectory } from "./audit-chain-anchor-internal.js";
 import { OMEGA_AUDIT_CHAIN_BREAK_NO_ENTRY, auditChainExtendsAnchor, hashAuditEntry, verifyOmegaAuditLogChain, type OmegaAuditLogChainVerification } from "./audit-chain-verify.js";
 import type { OmegaAuthorizationDecision, OmegaOperationAuthorization } from "./operation-authorization.js";
 

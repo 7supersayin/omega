@@ -1,6 +1,6 @@
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import path from "node:path";
-import { syncDirectory } from "./audit-chain-anchor.js";
+import { syncDirectory } from "./audit-chain-anchor-internal.js";
 import { digestsEqual, keyedDigestHex, stableJson } from "./audit-chain-digest.js";
 
 /**

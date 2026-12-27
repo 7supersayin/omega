@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -588,7 +588,7 @@ export class FileSubagentSessionStore implements SubagentSessionStore {
         deadline = Date.now() + 5_000;
       } catch (error) {
         if (acquired) {
-          await rm(this.lockPath, { recursive: true, force: true });
+          await this.removeFileLockIfOwned(token);
         }
         if (!isNodeErrorCode(error, "EEXIST")) {
           throw error;
@@ -610,8 +610,13 @@ export class FileSubagentSessionStore implements SubagentSessionStore {
     try {
       return await operation();
     } finally {
-      await rm(this.lockPath, { recursive: true, force: true });
+      await this.removeFileLockIfOwned(token);
     }
+  }
+
+  private async removeFileLockIfOwned(token: string): Promise<void> {
+    if ((await this.readLockOwner())?.token !== token) return;
+    await rm(this.lockPath, { recursive: true, force: true });
   }
 
   private lockOwnerPath(): string {
@@ -657,15 +662,28 @@ export class FileSubagentSessionStore implements SubagentSessionStore {
     if (await this.readLockOwner()) {
       return false;
     }
-    // A half-written owner.json is in the way: move it aside, and put it back if it was signed in the meantime.
+    // A half-written owner.json is in the way: move it aside, and restore it without overwriting
+    // an owner that acquired the target between the move and the restore.
     const asidePath = `${this.lockOwnerPath()}.${token}`;
     if (!(await rename(this.lockOwnerPath(), asidePath).then(() => true, () => false))) {
       return false;
     }
-    if (await this.readLockOwner(asidePath)) {
-      await rename(asidePath, this.lockOwnerPath());
+    const asideOwner = await this.readLockOwner(asidePath);
+    if (asideOwner) {
+      try {
+        await link(asidePath, this.lockOwnerPath());
+      } catch (error) {
+        if (!isNodeErrorCode(error, "EEXIST")) throw error;
+      } finally {
+        await unlink(asidePath).catch((error: unknown) => {
+          if (!isNodeErrorCode(error, "ENOENT")) throw error;
+        });
+      }
       return false;
     }
+    await unlink(asidePath).catch((error: unknown) => {
+      if (!isNodeErrorCode(error, "ENOENT")) throw error;
+    });
     return this.signFileLock(token);
   }
 

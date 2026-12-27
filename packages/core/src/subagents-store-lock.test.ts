@@ -83,6 +83,26 @@ describe("FileSubagentSessionStore lock", () => {
       );
     });
   });
+
+  it("refuses takeover by another owner and only unlinks a lock with its own token", async () => {
+    await withStoreLock(async ({ store, storePath, lockPath }) => {
+      const locked = store as unknown as {
+        takeOverUnsignedFileLock(token: string): Promise<boolean>;
+        withFileLock(operation: () => Promise<void>): Promise<void>;
+      };
+      const otherOwner = JSON.stringify({ pid: process.pid, token: "other-owner" });
+      await writeFile(path.join(lockPath, "owner.json"), otherOwner, "utf8");
+      expect(await locked.takeOverUnsignedFileLock("taker")).toBe(false);
+      expect(await readFile(path.join(lockPath, "owner.json"), "utf8")).toBe(otherOwner);
+
+      await rm(lockPath, { recursive: true, force: true });
+      await locked.withFileLock(async () => {
+        await writeFile(path.join(lockPath, "owner.json"), otherOwner, "utf8");
+      });
+      expect(await readFile(path.join(lockPath, "owner.json"), "utf8")).toBe(otherOwner);
+      expect(storePath).toContain("subagent-sessions.json");
+    });
+  });
 });
 
 /** Runs `check` on a store whose lock folder another process has just made and not signed. */

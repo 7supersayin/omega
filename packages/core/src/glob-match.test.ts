@@ -1,3 +1,4 @@
+import { performance } from "node:perf_hooks";
 import { describe, expect, it } from "vitest";
 import { matchGlob } from "./glob-match.js";
 
@@ -63,5 +64,17 @@ describe("matchGlob (RSI-built glob file-pattern matcher)", () => {
     const started = Date.now();
     expect(matchGlob("**/**/**/**/**/**/**/**/x", [`${"a/".repeat(25)}y`])).toEqual([]);
     expect(Date.now() - started).toBeLessThan(100);
+  });
+
+  it("keeps adversarial star and repeated **/ matches under 50ms", () => {
+    const cases = [
+      ["*a*a*a*a*a*a*b", "a".repeat(80)],
+      ["**/a/**/a/**/a/**/a/**/a/**/a/", `${"a/".repeat(6)}x`],
+    ] as const;
+    for (const [pattern, value] of cases) {
+      const started = performance.now();
+      expect(matchGlob(pattern, [value])).toEqual([]);
+      expect(performance.now() - started).toBeLessThan(50);
+    }
   });
 });
