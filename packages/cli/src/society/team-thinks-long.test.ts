@@ -101,6 +101,6 @@ it("a fixed team: no member is lost to a model that is silent for 150 s", async 
 });
 
 it("the board is told the limits that apply", () => {
-  expect(teamForming(true)).toMatchObject({ teamLimitMs: 20 * MINUTE });
+  expect(teamForming(true)).toMatchObject({ teamLimitMs: 60 * MINUTE, helperLimitMs: 20 * MINUTE });
   expect(teamForming(false)).toMatchObject({ helperLimitMs: 20 * MINUTE });
 });

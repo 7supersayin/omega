@@ -5,6 +5,7 @@
  */
 import type { ModelProvider, ModelRequest, ModelStreamEvent } from "@omega/core";
 import { helperOfRequest, type TeamWatch, type WatchedHelper } from "./member-watch.js";
+import { asksModel } from "./person-wait.js";
 
 /** The row of a helper counts its silence from half a minute on, so it need not know every piece. */
 const TELL_WORDS_EVERY_MS = 5_000;
@@ -36,9 +37,11 @@ export function tellWhereItIs(
     const tell = tellOf(whose(request), watch);
     if (tell === undefined) return await generate.call(provider, request);
     tell("sent");
+    const doneModelWait = asksModel();
     try {
       return await generate.call(provider, request);
     } finally {
+      doneModelWait();
       tell("over");
     }
   };
@@ -68,6 +71,7 @@ async function* listened(
 ): AsyncGenerator<ModelStreamEvent> {
   let toldAt = 0;
   tell("sent");
+  const doneModelWait = asksModel();
   try {
     for await (const event of events()) {
       if (event.kind === "model.stream.retracted") {
@@ -81,6 +85,7 @@ async function* listened(
       yield event;
     }
   } finally {
+    doneModelWait();
     tell("over");
   }
 }

@@ -390,16 +390,69 @@ export async function runElasticSociety(options: ElasticSocietyOptions): Promise
         const attempt = replicate ? { attempt: run.attempt } : {};
         let memberPromise: Promise<string>; let refused = true; // until it starts: a member canceled while it waits, or whose turn came after the run stopped admitting members, never ran
         try {
-          memberPromise = runLimiter.run(() => { if (options.blockReason?.() !== undefined) return Promise.resolve(""); refused = false; return onWorkClock("member", now, () =>
-            options.solveMember(run.unit, {
-              index,
-              total: memberRuns.length,
-              round,
-              attempt: run.attempt,
-              attempts: run.attempts,
-              signal: roundController.signal,
-            }),
-          ); }, roundController.signal, options.blockReason);
+          memberPromise = runLimiter.run(() => {
+            if (options.blockReason?.() !== undefined) return Promise.resolve("");
+            refused = false;
+            const memberClock = new WorkClock("member", now);
+            const memberController = new AbortController();
+            const onRoundAbort = () => {
+              if (!memberController.signal.aborted) memberController.abort(roundController.signal.reason ?? new Error("aborted"));
+            };
+            if (roundController.signal.aborted) onRoundAbort();
+            else roundController.signal.addEventListener("abort", onRoundAbort, { once: true });
+            memberClock.after(DEFAULT_ELASTIC_MEMBER_WORK_MS, () => {
+              if (!memberController.signal.aborted) {
+                memberController.abort(new Error(`member execution timed out after ${DEFAULT_ELASTIC_MEMBER_WORK_MS}ms`));
+              }
+            });
+            memberClock.afterWall(MAX_AGENT_WALL_CLOCK_MS, () => {
+              if (!memberController.signal.aborted) {
+                memberController.abort(new Error(`member execution exceeded hard wall-clock ceiling of ${MAX_AGENT_WALL_CLOCK_MS}ms`));
+              }
+            });
+            const cleanup = () => {
+              memberClock.stop();
+              roundController.signal.removeEventListener("abort", onRoundAbort);
+            };
+            const work = new Promise<string>((resolve, reject) => {
+              let done = false;
+              const onMemberAbort = () => {
+                if (done) return;
+                done = true;
+                reject(memberController.signal.reason ?? new Error("member execution timed out"));
+              };
+              memberController.signal.addEventListener("abort", onMemberAbort, { once: true });
+              let inner: Promise<string>;
+              try {
+                inner = Promise.resolve(memberClock.run(() =>
+                  options.solveMember(run.unit, {
+                    index,
+                    total: memberRuns.length,
+                    round,
+                    attempt: run.attempt,
+                    attempts: run.attempts,
+                    signal: memberController.signal,
+                  }),
+                ));
+              } catch (err) {
+                memberController.signal.removeEventListener("abort", onMemberAbort);
+                done = true;
+                reject(err);
+                return;
+              }
+              inner.then(
+                (v) => {
+                  memberController.signal.removeEventListener("abort", onMemberAbort);
+                  if (!done) { done = true; resolve(v); }
+                },
+                (err) => {
+                  memberController.signal.removeEventListener("abort", onMemberAbort);
+                  if (!done) { done = true; reject(err); }
+                },
+              );
+            });
+            return work.finally(cleanup);
+          }, roundController.signal, options.blockReason);
         } catch (e) {
           return { unit: run.unit, output: "", error: e instanceof Error ? e.message : String(e), ...attempt };
         }
@@ -534,4 +587,5 @@ import {
   societyRunStartsInsideTurn,
   type SocietyRunLimiter,
 } from "./society-run-limiter.js";
-import { currentWorkClock, onWorkClock } from "./work-clock.js";
+import { currentWorkClock, MAX_AGENT_WALL_CLOCK_MS, WorkClock } from "./work-clock.js";
+const DEFAULT_ELASTIC_MEMBER_WORK_MS = 20 * 60_000;

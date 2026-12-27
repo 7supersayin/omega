@@ -489,9 +489,7 @@ async function runBoundedElasticSocietyChatTurn(input: ElasticChatTurnInput, bou
       return independentUnits;
     },
     solveMember: async (unit, ctx) => {
-      // The engine times the same deadline with a timer of its own. When that one fires first, the run ends and dispose()
-      // clears ours, so end the member's model request here: it listens to `bound.signal` only.
-      ctx.signal?.addEventListener("abort", () => bound.stop("deadline"), { once: true });
+      // A single member's own work-clock timeout aborts `ctx.signal` without stopping the whole team bound.
       checkAdmission("member");
       if (spendStop !== undefined) throw new SocietySpendBudgetError(spendStop); // a spent budget starts no further member
       evidence.plan?.started.add(unit.id); const seat = unit.id === "whole" ? "u0" : unit.id; const agentId = memberIds.get(seat) ?? `elastic-${ctx.round}-${ctx.index}`; memberIds.set(seat, agentId); // a plan's unit i is seat i: run again, or re-planned, it is the same member, so a run never has more members than --max-agents
@@ -505,7 +503,7 @@ async function runBoundedElasticSocietyChatTurn(input: ElasticChatTurnInput, bou
           unit,
           input.history,
           priorKnowledge,
-          signal,
+          ctx.signal === undefined ? signal : AbortSignal.any([signal, ctx.signal]),
           input.memberRunner !== undefined ? provider.ledger.elasticMemberRunner(input.memberRunner, participant) : undefined,
           input.splitByParts === true || ctx.index === 0 ? "primary" : "corroborator",
           ctx.index === 0, input.splitByParts === true, agentId,
@@ -514,7 +512,7 @@ async function runBoundedElasticSocietyChatTurn(input: ElasticChatTurnInput, bou
         // the accepted candidate, but a stopped run must retain these earlier partial findings.
         const completed = { unit, output: solved.text };
         evidence.members.push({ round: ctx.round, result: completed });
-        roundOutputs.push(completed); evidence.plan?.finished.add(unit.id);
+        roundOutputs.push(completed); evidence.plan?.finished.add(unit.id); if (input.deadlineMs === undefined) bound.noteProgress();
         // ADDITIVE: surface each member tool call onto ITS node in the live tree (the ⎿ badge), so the panel shows
         // WHAT the member is doing — the same events still flow to the transcript as `elastic:<tool>` ToolResults.
         for (const tr of solved.toolResults) {

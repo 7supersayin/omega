@@ -1,20 +1,27 @@
 /**
- * The terminal's side of the clocks that stand still while a team's helpers wait for a person (work-clock.ts in core).
+ * The terminal's side of the clocks that stand still while a team's helpers wait for a person or a model (work-clock.ts in core).
  *
  * Core keeps them under a symbol: no name of its public API. A core without them counts every second, as before.
  */
 
-/** A limit on work: it stands still while the work waits for a person. */
+/** Hard wall-clock ceiling per agent (2 hours), counting model thinking time. */
+export const MAX_AGENT_WALL_CLOCK_MS = 2 * 60 * 60 * 1_000;
+
+/** A limit on work: it stands still while the work waits for a person or a model. */
 export interface TeamClock {
   run<T>(work: () => T): T;
   stoodMs(): number;
   after(ms: number, end: () => void): () => void;
+  extend?(grantMs: number): void;
+  extendedMs?(): number;
+  isCountingEverything?(): boolean;
   stop(): void;
 }
 
 interface SocietyClocks {
   readonly WorkClock: new (of: "team" | "member", now?: () => number) => TeamClock;
   readonly asksPerson: () => () => void;
+  readonly asksModel?: () => () => void;
   readonly countsEverything: <T>(work: () => T) => T;
 }
 
@@ -48,6 +55,21 @@ export async function whilePersonIsAsked<T>(ask: () => Promise<T>): Promise<T> {
     return await ask();
   } finally {
     decided?.();
+  }
+}
+
+/** Pauses the active member work clock while a model request is in flight. Returns an idempotent release function. */
+export function asksModel(): () => void {
+  return clocks()?.asksModel?.() ?? (() => undefined);
+}
+
+/** Runs `ask` with the active member work clock paused while the model responds. */
+export async function whileModelIsAsked<T>(ask: () => Promise<T>): Promise<T> {
+  const done = asksModel();
+  try {
+    return await ask();
+  } finally {
+    done();
   }
 }
 

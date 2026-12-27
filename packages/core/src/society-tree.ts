@@ -2663,7 +2663,7 @@ async function runSocietyTreeImpl(
   signal?.addEventListener("abort", onOuterAbort, { once: true });
   if (signal?.aborted) onOuterAbort();
   const treeClock = new WorkClock("team", clock); treeClock.after(Math.max(0, endsAtMs - clock()), onDeadline);
-  treeExecutionBudgets.set(normalizedOptions, { get deadlineAtMs() { return endsAtMs + treeClock.stoodMs(); }, maxWallClockMs, controller: deadlineController,
+  treeExecutionBudgets.set(normalizedOptions, { get deadlineAtMs() { return endsAtMs + treeClock.stoodMs() + treeClock.extendedMs(); }, maxWallClockMs, controller: deadlineController,
     ...(signal !== undefined ? { outerSignal: signal } : {}) });
   let execution: { node: SocietyNode; result: NodeResult };
   try {

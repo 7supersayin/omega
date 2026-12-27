@@ -164,6 +164,10 @@ export interface TeamHelper {
   whole?: string;
   /** Its request to the model is open: since when, or when the last words of the answer came. */
   asks?: { readonly is: "in line" | "sent" | "answers"; readonly at: number };
+  /** When the current model request started, and total ms waited on models so active-work endsIn stays honest. */
+  askedSince?: number;
+  modelWaitedMs?: number;
+  modelWaitedBefore?: number;
   /** Its open questions to others, by step. */
   readonly asking: Map<
     string,
@@ -743,8 +747,17 @@ export class TeamBoardModel {
     begins(row, event.at);
     this.counted(row);
     if (event.kind === "asks") {
-      if (event.is === "over") delete row.asks;
-      else row.asks = { is: event.is, at: event.at };
+      if (event.is === "over") {
+        if (row.askedSince !== undefined) {
+          row.modelWaitedMs = (row.modelWaitedMs ?? 0) + Math.max(0, event.at - row.askedSince);
+          delete row.askedSince;
+        }
+        delete row.asks;
+      } else {
+        row.askedSince ??= event.at;
+        row.asks = { is: event.is, at: event.at };
+        clocksMayStand(row.team);
+      }
       // That a request goes out is nothing that was heard of the helper.
       if (event.is === "sent" || event.is === "in line") return;
     }
@@ -1758,6 +1771,7 @@ function tryAgain(row: TeamHelper, at: number, taskId: string | undefined): void
   if (row.end !== "not begun") row.tries = (row.tries ?? 1) + 1;
   row.triedAt = at;
   row.waitedBefore = row.waitedMs ?? 0;
+  row.modelWaitedBefore = row.modelWaitedMs ?? 0;
   row.heardAt = at;
   row.taskId = taskId;
   delete row.end;
@@ -1768,6 +1782,7 @@ function tryAgain(row: TeamHelper, at: number, taskId: string | undefined): void
   delete row.unanswered;
   delete row.whole;
   delete row.asks;
+  delete row.askedSince;
 }
 
 function added(
@@ -1907,11 +1922,15 @@ export function hasBegun(helper: TeamHelper): boolean {
  * still (society/person-wait.ts), so nothing is counted down, and it has the rest of its time after your answer.
  */
 export function endsIn(helper: TeamHelper, now: number): number | undefined {
-  if (helper.end !== undefined || helper.needs !== undefined) return undefined;
+  if (helper.end !== undefined || helper.needs !== undefined || helper.asks !== undefined) return undefined;
   const never = Number.POSITIVE_INFINITY;
   const { helperLimitMs = never, endsAt = never, hasWaited } = helper.team;
   const from = helper.triedAt ?? helper.handedAt;
-  const stoodMs = (helper.waitedMs ?? 0) - (helper.waitedBefore ?? 0);
+  const stoodMs =
+    (helper.waitedMs ?? 0) -
+    (helper.waitedBefore ?? 0) +
+    (helper.modelWaitedMs ?? 0) -
+    (helper.modelWaitedBefore ?? 0);
   const own = helper.belowWaited === true ? never : from + helperLimitMs + stoodMs;
   const end = Math.min(own, hasWaited === true ? never : endsAt);
   if (!Number.isFinite(end)) return undefined;

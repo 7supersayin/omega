@@ -843,7 +843,7 @@ const SOCIETY_SUBTASK_MS = 20 * 60_000;
 
 /** Tells the screen that a team is being put together, with what its way allows: an elastic team's members cannot ask each other. */
 export function teamForming(elastic: boolean, memberCopies = false): Extract<TeamWatchEvent, { readonly kind: "forming" }> {
-  return { kind: "forming", at: Date.now(), talk: !elastic, ...(elastic ? { teamLimitMs: ELASTIC_TEAM_DEADLINE_MS } : memberCopies ? {} : { helperLimitMs: SOCIETY_SUBTASK_MS }) };
+  return { kind: "forming", at: Date.now(), talk: !elastic, ...(elastic ? { teamLimitMs: ELASTIC_TEAM_DEADLINE_MS, helperLimitMs: SOCIETY_SUBTASK_MS } : memberCopies ? {} : { helperLimitMs: SOCIETY_SUBTASK_MS }) };
 }
 import { ELASTIC_TEAM_DEADLINE_MS } from "./elastic-execution-bound.js";
 import type { TeamWatchEvent } from "./member-watch.js";

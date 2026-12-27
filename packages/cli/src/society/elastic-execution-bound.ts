@@ -39,13 +39,22 @@ export function createElasticExecutionBound(caller: AbortSignal | undefined, dur
   if (caller?.aborted) onCallerAbort();
   if (durationMs === 0) stop("deadline");
   clock.after(durationMs, () => stop("deadline"));
-  const timeLeftMs = () => startedAt + durationMs + clock.stoodMs() - Date.now();
+  let progressExtensionMs = 0;
+  const timeLeftMs = () => startedAt + durationMs + progressExtensionMs + clock.stoodMs() - Date.now();
   const check = () => {
     if (timeLeftMs() <= 0) stop("deadline");
     controller.signal.throwIfAborted();
   };
+  const noteProgress = (grantMs = Math.min(durationMs, 30 * 60_000)) => {
+    if (reason !== undefined || clock.isCountingEverything?.() === true || grantMs <= 0) return;
+    const left = timeLeftMs();
+    if (left < grantMs) {
+      progressExtensionMs += grantMs - left;
+      clock.extend?.(grantMs);
+    }
+  };
   return {
-    startedAt, signal: controller.signal, stop, check, timeLeftMs,
+    startedAt, signal: controller.signal, stop, check, timeLeftMs, noteProgress,
     /** Runs `work` on the bound's clock: the questions asked in it, and the teams started in it, belong to it. */
     within: <T>(work: () => T): T => clock.run(work),
     /** How long the bound stood still so far. */

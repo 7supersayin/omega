@@ -3022,7 +3022,11 @@ export async function runSociety(
   // Random by default: a per-run counter gave every default-id society the id `sr-1`, so two unrelated
   // runs on one durable queue file deduplicated against each other's work items.
   const idGen = options.idGen ?? (() => randomUUID());
-  const startMs = clock(), teamClock = currentWorkClock(), workedMs = (nowMs: number = clock()): number => nowMs - startMs - teamClock.stoodMs(); const runAdmissionBlockReason = (nowMs: number = clock()): string | undefined => options.getWorkBlockReason?.() ?? (workedMs(nowMs) >= termination.maxWallClockMs ? `maxWallClockMs:${termination.maxWallClockMs}` : undefined); // checked right before each member starts
+  let progressExtensionMs = 0;
+  const startMs = clock(), teamClock = currentWorkClock();
+  const teamPausesForModel = (): boolean => wallClockIsDefault || termination.maxWallClockMs >= 5 * 60_000;
+  const teamStoodMs = (): number => teamPausesForModel() ? teamClock.stoodMs() : teamClock.wallStoodMs();
+  const workedMs = (nowMs: number = clock()): number => nowMs - startMs - teamStoodMs(), effectiveMaxWallClockMs = (): number => termination.maxWallClockMs + progressExtensionMs; const runAdmissionBlockReason = (nowMs: number = clock()): string | undefined => options.getWorkBlockReason?.() ?? (workedMs(nowMs) >= effectiveMaxWallClockMs() ? `maxWallClockMs:${termination.maxWallClockMs}` : undefined); // checked right before each member starts
   const planningStartedAtMs = Date.now();
   const signal = options.signal;
   throwIfSocietyAborted(signal);
@@ -4845,7 +4849,7 @@ export async function runSociety(
       draft: input.draft, rounds: maxPeerRounds,
       onNotRun: (notRun) => recordRuntimeDecision({ type: "society-peer-review-not-run", ...notRun, societyId, subtaskId, memberId: ownerId }),
       peers: society.members.map((member) => member.endpoint.id).filter((id) => id !== ownerId),
-      timeLeftMs: () => Math.min(input.laneDeadlineAt(), startMs + teamClock.stoodMs() + termination.maxWallClockMs) - reviewMarginMs - clock(),
+      timeLeftMs: () => Math.min(input.laneDeadlineAt(), startMs + teamStoodMs() + effectiveMaxWallClockMs()) - reviewMarginMs - clock(),
       mayStartRound: () => input.signal?.aborted !== true,
       messageBudget: () => ({ messagesUsed: totalMessages, maxMessages: termination.maxMessages, needed: workerProvider !== undefined ? 2 : 1 }),
       yieldBetweenRounds: () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
@@ -5710,7 +5714,7 @@ export async function runSociety(
 
     // The tests run inside the run's time: they stop when the lane's signal fires (the run aborts or the lane
     // is cut) and when the budget ends, which is the smaller of the wall clock left and SOCIETY_CAPABILITY_TESTS_BUDGET_MS.
-    const budgetMs = Math.max(0, Math.min(termination.maxWallClockMs - workedMs(), SOCIETY_CAPABILITY_TESTS_BUDGET_MS));
+    const budgetMs = Math.max(0, Math.min(effectiveMaxWallClockMs() - workedMs(), SOCIETY_CAPABILITY_TESTS_BUDGET_MS));
     const budget = new AbortController();
     const budgetTimer = setTimeout(() => {
       budget.abort(new Error(budgetMs < SOCIETY_CAPABILITY_TESTS_BUDGET_MS
@@ -6320,7 +6324,7 @@ export async function runSociety(
         if (totalMessages >= termination.maxMessages) return `maxMessages:${termination.maxMessages}`;
         const nowMs = clock();
         settleWorkerWallClockDefault(nowMs);
-        if (workedMs(nowMs) >= termination.maxWallClockMs) return `maxWallClockMs:${termination.maxWallClockMs}`;
+        if (workedMs(nowMs) >= effectiveMaxWallClockMs()) return `maxWallClockMs:${termination.maxWallClockMs}`;
         return undefined;
       };
 
@@ -6463,8 +6467,9 @@ export async function runSociety(
           markExecutionSettled = resolve;
         });
         const elapsedMs = Math.max(0, workedMs()), memberClock = new WorkClock("member", clock);
-        const remainingWallMs = Math.max(0, termination.maxWallClockMs - elapsedMs);
+        const remainingWallMs = Math.max(0, effectiveMaxWallClockMs() - elapsedMs);
         const memberTimeoutMs = Math.min(termination.perSubtaskMs, remainingWallMs);
+        const maxAgentWallClockMs = Math.max(termination.perSubtaskMs, MAX_AGENT_WALL_CLOCK_MS);
         memberExecutionControls.set(subtaskId, {
           controller: memberAbortController,
           signal: memberSignal,
@@ -6541,8 +6546,13 @@ export async function runSociety(
 
           // Bound the real worker/provider operation. Once it settles, lifecycle persistence may finish
           // without the worker deadline racing and overwriting its terminal outcome.
+          let wallCeilingHit = false;
           const executionFinished = await settlesInTime(durableRenewal === undefined
-            ? executionSettled : Promise.race([executionSettled, durableRenewal.lost]), [[memberClock, termination.perSubtaskMs], [teamClock, remainingWallMs]]);
+            ? executionSettled : Promise.race([executionSettled, durableRenewal.lost]), [
+              [memberClock, termination.perSubtaskMs],
+              [memberClock, maxAgentWallClockMs, "wall", () => { wallCeilingHit = true; }],
+              [teamClock, remainingWallMs, teamPausesForModel() ? "work" : "wall"],
+            ]);
           if (executionFinished && !durableLeaseFailures.has(subtaskId)) {
             // Lease ownership also spans criterion/lifecycle persistence after the worker returns.
             // A loss during that tail must enter the same bounded cancellation path below.
@@ -6555,13 +6565,15 @@ export async function runSociety(
             // The member budget is min(perSubtaskMs, remaining wall clock): when the WALL clock is what cut it,
             // say so on the result. Otherwise a cut inside the last dispatched subtask ended with no
             // `terminatedBy`, because only the dispatch-time check ever sets it.
-            if (leaseFailure === undefined && terminatedBy === undefined
+            if (leaseFailure === undefined && !wallCeilingHit && terminatedBy === undefined
               && (memberTimeoutMs < termination.perSubtaskMs || memberClock.stoodMs() > 0)
-              && workedMs() >= termination.maxWallClockMs - 5) { // timers may fire a few ms early
+              && workedMs() >= effectiveMaxWallClockMs() - 5) { // timers may fire a few ms early
               terminatedBy = `maxWallClockMs:${termination.maxWallClockMs}`;
             }
             prog.state = "failed";
-            prog.failReason = leaseFailure ?? `member execution timed out after ${memberTimeoutMs}ms`;
+            prog.failReason = leaseFailure ?? (wallCeilingHit
+              ? `member execution exceeded hard wall-clock ceiling of ${maxAgentWallClockMs}ms`
+              : `member execution timed out after ${memberTimeoutMs}ms`);
             const timeoutError = new Error(prog.failReason);
             timeoutError.name = "AbortError";
             memberAbortController.abort(timeoutError);
@@ -6652,6 +6664,18 @@ export async function runSociety(
         const finalProg = progressLedger.perSubtask.get(subtaskId);
         if (finalProg?.state === "done") {
           waveCompletedAny = true;
+          // Ensure a team continues while at least one agent keeps making progress (not for --max-seconds or tiny explicit bounds).
+          if (
+            !teamClock.isCountingEverything() &&
+            (wallClockIsDefault || (termination.maxWallClockMs >= termination.perSubtaskMs && termination.maxWallClockMs >= 5 * 60_000))
+          ) {
+            const grantMs = Math.max(termination.perSubtaskMs, Math.min(termination.maxWallClockMs, 30 * 60_000));
+            const needed = workedMs() + grantMs - effectiveMaxWallClockMs();
+            if (needed > 0) {
+              progressExtensionMs += needed;
+              teamClock.extend(grantMs);
+            }
+          }
         }
         executedSubtaskIdsThisWave.add(subtaskId);
 
@@ -6885,7 +6909,7 @@ export async function runSociety(
   // task's own check runs on it. Each is a host step with a time bound and the run's signal; neither runs on an
   // aborted run, which rejects with its snapshot as before.
   const hostStepBoundMs = (): number =>
-    Math.max(0, Math.min(termination.perSubtaskMs, termination.maxWallClockMs - workedMs()));
+    Math.max(0, Math.min(termination.perSubtaskMs, effectiveMaxWallClockMs() - workedMs()));
   const runHostStep = async <T>(boundMs: number, step: (stepSignal: AbortSignal) => T | Promise<T>): Promise<
     { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: string }
   > => {
@@ -7965,19 +7989,25 @@ function societySpendProvider(provider: ModelProvider, run: SocietySpendRun): Mo
     async generate(request: ModelRequest): Promise<ModelResponse> {
       const tally = tallyNow();
       tally.modelCalls += 1;
-      const response = await provider.generate(request);
-      addReportedSocietySpend(tally, response.usage, provider.id);
-      return response;
+      const doneModelWait = pauseWorkClockForModel();
+      try {
+        const response = await provider.generate(request);
+        addReportedSocietySpend(tally, response.usage, provider.id);
+        return response;
+      } finally { doneModelWait(); }
     },
     ...(provider.stream !== undefined
       ? {
           async *stream(request: ModelRequest) {
             const tally = tallyNow();
             tally.modelCalls += 1;
-            for await (const event of provider.stream!(request)) {
-              if (event.kind === "model.stream.completed") addReportedSocietySpend(tally, event.response?.usage, provider.id);
-              yield event;
-            }
+            const doneModelWait = pauseWorkClockForModel();
+            try {
+              for await (const event of provider.stream!(request)) {
+                if (event.kind === "model.stream.completed") addReportedSocietySpend(tally, event.response?.usage, provider.id);
+                yield event;
+              }
+            } finally { doneModelWait(); }
           },
         }
       : {}),
@@ -8808,5 +8838,5 @@ import {
 // Imported last (imports are hoisted) so the lines above do not move.
 import { memberForPart } from "./society-tree-stopped-parts.js";
 import { memberSteerText, SaidToMember } from "./society-member-steers.js";
-import { currentWorkClock, onWorkClock, settlesInTime, WorkClock } from "./work-clock.js";
+import { currentWorkClock, MAX_AGENT_WALL_CLOCK_MS, onWorkClock, pauseWorkClockForModel, settlesInTime, WorkClock } from "./work-clock.js";
 import { asTurn, insideTurn } from "./shell-background-jobs.js";
