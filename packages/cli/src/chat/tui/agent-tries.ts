@@ -64,51 +64,77 @@ const hasResult = ({ end }: TeamHelper): boolean => end === "done" || end === "u
 /** Those that do a part once more of which an earlier try has a result already. */
 const again = new WeakSet<TeamHelper>();
 
-/** Whether `helper` is at a part that is done: the part counts as done, and who does it again is at work all the same. */
+/**
+ * Whether `helper` is at a part that is done: the part counts as done, and who does it again is at work all the same. Who
+ * needs you is never hidden behind a result of before.
+ */
 export function doesAgain(helper: TeamHelper): boolean {
-  return helper.end === undefined && again.has(helper);
+  return helper.end === undefined && helper.needs === undefined && again.has(helper);
 }
+
+/** Who has had one part, the newest try first. */
+type OnePart = [TeamHelper, ...TeamHelper[]];
+interface Known {
+  readonly now: readonly TeamHelper[];
+  readonly parts: OnePart[];
+}
+const partsKnown = new WeakMap<TeamGroup, Known>();
 
 /**
  * One agent for each part: who has it now, else who has a result, whichever try it is of. A part that only an earlier try had
  * is not forgotten, so the whole never becomes less.
  */
-function ofAllTries(newest: TeamGroup): readonly TeamHelper[] {
-  const shown = [...ofOneTry(newest)];
-  for (let earlier = newest.before; earlier !== undefined; earlier = earlier.before) {
-    const free = new Map<string, number[]>();
-    const keysOf = ({ partId, memberId, task }: TeamHelper): readonly string[] => [
-      `${partId ?? memberId}\n${task}`,
-      partId ?? memberId,
-    ];
-    // From the end on, so that `pop` gives the first one.
-    for (let at = shown.length - 1; at >= 0; at -= 1)
-      for (const key of keysOf(shown[at]!)) {
-        const places = free.get(key);
-        if (places === undefined) free.set(key, [at]);
-        else places.push(at);
-      }
-    const taken = new Set<number>();
-    const place = (key: string): number | undefined => {
-      const places = free.get(key) ?? [];
-      for (let at = places.pop(); at !== undefined; at = places.pop())
-        if (!taken.has(at)) return at;
-      return undefined;
-    };
-    for (const helper of [...ofOneTry(earlier)]) {
-      const [same, samePart] = keysOf(helper);
-      const at = place(same!) ?? place(samePart!);
-      if (at === undefined) shown.push(helper);
-      else {
-        taken.add(at);
-        const now = shown[at]!;
-        if (!hasResult(helper) || hasResult(now)) continue;
-        if (now.end === undefined) again.add(now);
-        else shown[at] = helper;
-      }
+function* ofAllTries(newest: TeamGroup): Generator<TeamHelper> {
+  for (const part of partsIn(newest)) {
+    const [now] = part;
+    const before = part.length === 1 || hasResult(now) ? undefined : part.find(hasResult);
+    if (before !== undefined && now.end === undefined) again.add(now);
+    yield before === undefined || now.end === undefined ? now : before;
+  }
+}
+
+/** Looked for again only when others are in the newest try: the earlier ones are over. */
+function partsIn(newest: TeamGroup): readonly OnePart[] {
+  const now = [...ofOneTry(newest)];
+  const known = partsKnown.get(newest);
+  if (known?.now.length === now.length && known.now.every((one, at) => one === now[at]))
+    return known.parts;
+  const parts = now.map((helper): OnePart => [helper]);
+  for (let earlier = newest.before; earlier !== undefined; earlier = earlier.before)
+    join(parts, [...ofOneTry(earlier)]);
+  partsKnown.set(newest, { now, parts });
+  return parts;
+}
+
+/** Puts everybody of an earlier try behind who has the same part now: by its id and its words, else by its id alone. */
+function join(parts: OnePart[], earlier: readonly TeamHelper[]): void {
+  const keysOf = ({ partId, memberId, task }: TeamHelper): readonly [string, string] => [
+    `${partId ?? memberId}\n${task}`,
+    partId ?? memberId,
+  ];
+  const free = new Map<string, number[]>();
+  // From the end on, so that `pop` gives the first one.
+  for (let at = parts.length - 1; at >= 0; at -= 1)
+    for (const key of keysOf(parts[at]![0])) {
+      const places = free.get(key);
+      if (places === undefined) free.set(key, [at]);
+      else places.push(at);
+    }
+  const taken = new Set<number>();
+  const place = (key: string): number | undefined => {
+    const places = free.get(key) ?? [];
+    for (let at = places.pop(); at !== undefined; at = places.pop()) if (!taken.has(at)) return at;
+    return undefined;
+  };
+  for (const helper of earlier) {
+    const [same, samePart] = keysOf(helper);
+    const at = place(same) ?? place(samePart);
+    if (at === undefined) parts.push([helper]);
+    else {
+      taken.add(at);
+      parts[at]!.push(helper);
     }
   }
-  return shown;
 }
 
 /** Everybody on a board who has begun or has a place in line, one for each part: what an earlier try has done still counts. */

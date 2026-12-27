@@ -369,8 +369,7 @@ function factsOf(
     }
     const state = agentStateOf(helper);
     count.all += 1;
-    // Who needs you is never hidden behind a result of before.
-    const isAgain = state !== "needs you" && doesAgain(helper);
+    const isAgain = doesAgain(helper);
     count[isAgain ? "done" : FIELDS[state]] += 1;
     if (isAgain) again += 1;
     if (helper.tokens !== undefined) {
