@@ -57,7 +57,7 @@ export interface JobStep {
   /** When it began; for one that needs you, since when it waits for you. */
   readonly since?: number;
   readonly endedAt?: number;
-  /** What came out of it, or why it failed. */
+  /** What came out of it, or why it failed; for one that asks you, the command that answers it. */
   readonly found?: string;
   /** The agent that does it, when one does: `TeamHelper.id`. */
   readonly agent?: TeamParty;

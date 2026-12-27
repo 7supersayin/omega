@@ -2003,7 +2003,8 @@ export async function createChatBackgroundRuntime(input: ChatBackgroundRuntimeIn
       };
     }
 
-    tellPlanStep(input.onTeamWatch, artifactInput.node, artifactInput.status ?? "done", artifactInput.status === "failed" ? artifactInput.error : taskTreeNodeArtifactAnswer(formatTaskTreeNodeArtifact(artifactInput)));
+    const how = ownField(artifactInput, "status") ?? "done";
+    tellPlanStep(input.onTeamWatch, artifactInput.node, how, how === "failed" ? ownField(artifactInput, "error") : taskTreeNodeArtifactAnswer(formatTaskTreeNodeArtifact(artifactInput)));
     const id = `bg-${numberAtOnce() ?? await nextTaskNumber()}`;
     const now = new Date().toISOString();
     const carriedTurns = input.getHistory().filter((message) => message.role === "user").length;

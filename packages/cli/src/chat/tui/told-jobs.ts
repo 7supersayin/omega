@@ -4,6 +4,8 @@
  */
 import {
   agentNow,
+  agentStateOf,
+  type AgentState,
   factsOf,
   type Job,
   type JobNumbers,
@@ -32,7 +34,10 @@ export function toldJob(board: TeamBoardModel, job: BoardJob, groups: readonly T
   }
   const ofTeams = (step: BoardStep): TeamHelper[] => [...newestFirst(teams.get(step) ?? [])];
   const agents = (): Iterable<TeamHelper> => newestFirst(groups);
-  const shown = steps.map((step) => ({ step, drawn: stepOf(step, ofTeams(step)) }));
+  const shown = steps.map((step) => ({
+    step,
+    drawn: stepOf(step, ofTeams(step), job.isStopping === true),
+  }));
   const open = shown.filter(({ drawn }) => !isOver(drawn.state));
   const {
     numbers: counted,
@@ -120,7 +125,7 @@ const stopping = ({ again: _again, ...numbers }: JobNumbers): JobNumbers => ({
   stopping: numbers.stopping + numbers.working + numbers.needsYou,
 });
 
-function stepOf(step: BoardStep, ofTeams: readonly TeamHelper[]): JobStep {
+function stepOf(step: BoardStep, ofTeams: readonly TeamHelper[], isAsked: boolean): JobStep {
   const { id, name, asks, since, endedAt } = step;
   const own = [...step.helpers, ...ofTeams];
   const told = stepNow(step, ofTeams);
@@ -128,14 +133,15 @@ function stepOf(step: BoardStep, ofTeams: readonly TeamHelper[]): JobStep {
     told === "working" &&
     own.length > 0 &&
     own.every((one) => one.end !== undefined || agentStateOf(one) === "stopping");
-  const state: AgentState = isStopping ? "stopping" : told;
+  const goesOn = told === "working" || told === "needs you";
+  const state: AgentState = isStopping || (isAsked && goesOn) ? "stopping" : told;
   const begun = own.flatMap(({ begunAt }) => (begunAt === undefined ? [] : [begunAt]));
   const busy =
     own.find((one) => one.needs !== undefined && one.end === undefined) ??
     own.find((one) => agentNow(one) !== undefined);
   const now =
     state === "needs you" && asks !== undefined
-      ? NEEDS_YOUR_YES
+      ? asks.text
       : busy === undefined
         ? undefined
         : agentNow(busy);
@@ -154,7 +160,10 @@ function stepOf(step: BoardStep, ofTeams: readonly TeamHelper[]): JobStep {
     ...(isOver(state) && until !== undefined ? { endedAt: until } : {}),
     ...(isOver(state) && says !== undefined && says !== "" ? { found: capital(says) } : {}),
     ...(agent === undefined ? {} : { agent }),
-    ...(asks === undefined ? {} : { asks: { text: asks.text, command: asks.command } }),
+    // A page shows both whole: what it asks, and how to answer it.
+    ...(asks === undefined
+      ? {}
+      : { found: asks.command, asks: { text: asks.text, command: asks.command } }),
   };
 }
 
@@ -163,7 +172,11 @@ type Shown = readonly { readonly step: BoardStep; readonly drawn: JobStep }[];
 /** The step that needs you, else the newest that an agent takes, in the name of its step. */
 function nowOf(shown: Shown, now: Job["now"]): Job["now"] {
   const asks = shown.find(({ drawn }) => drawn.state === "needs you");
-  if (asks?.drawn.now !== undefined) return { who: asks.drawn.name, does: asks.drawn.now };
+  if (asks?.drawn.now !== undefined)
+    return {
+      who: asks.drawn.name,
+      does: asks.drawn.asks === undefined ? asks.drawn.now : NEEDS_YOUR_YES,
+    };
   const busy = shown.filter(({ drawn }) => drawn.now !== undefined).at(-1);
   return busy === undefined ? now : { who: busy.drawn.name, does: busy.drawn.now! };
 }

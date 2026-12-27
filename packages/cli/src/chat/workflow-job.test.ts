@@ -285,7 +285,8 @@ describe("a saved workflow on the screen", { timeout: 60_000 }, () => {
     expect(chat.job().steps?.[3]).toMatchObject({
       name: "your answer",
       state: "needs you",
-      now: "Needs your yes before it goes on",
+      now: "Read the notes first.",
+      found: "/workflow-approve bg-1 [--reject --reason <why>]",
       asks: {
         text: "Read the notes first.",
         command: "/workflow-approve bg-1 [--reject --reason <why>]",
@@ -364,6 +365,9 @@ describe("a saved workflow on the screen", { timeout: 60_000 }, () => {
     const chat = await chatWith(RELEASE);
     await chat.run("/release-check");
     await until(() => chat.provider.asked.length === 1, "the first agent");
+    chat.boards.boards[0]!.stoppingJob("bg-1");
+    expect(jobStateWords(chat.job()).words).toBe("1 stopping");
+    expect(steps(chat.job()).slice(0, 2)).toEqual(["version | stopping", "links | waiting"]);
     await chat.runtime.cancelBackgroundTask("bg-1", false);
     await until(() => chat.job()?.endedAt !== undefined, "the end");
     expect(steps(chat.job()).map((one) => one.split(" | ")[1])).toEqual([

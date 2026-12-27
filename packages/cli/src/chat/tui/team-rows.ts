@@ -888,6 +888,12 @@ export class TeamBoardModel {
     else this.finish(row, at, false, `executor-error:${how === "stopped" ? "cancelled" : text}`);
   }
 
+  /** The person has asked to stop a workflow, and everybody in it. */
+  stoppingJob(id: string): void {
+    this.version += 1;
+    this.jobs.stopping(id);
+  }
+
   /** The person has asked to stop a background task: its end is a stop then, and so is that of its helpers. */
   stopping(helper: TeamHelper): void {
     this.version += 1;

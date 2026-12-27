@@ -26,6 +26,7 @@ import {
 } from "./agent-groups.js";
 import { createLiveTuiController } from "./live-controller.js";
 import { TeamBoards } from "./team-boards.js";
+import { playedLog } from "./team-recorded.test-helper.js";
 import type { ChatTuiController } from "./types.js";
 
 const node = (
@@ -331,8 +332,7 @@ describe("the steps of a plan, told one by one", () => {
     for (const id of ["decide", "join"]) tell(step(id, "done", "Fine."));
     expect(plan().endedAt).toBeUndefined();
     expect(jobStateWords(plan()).words).toBe("1 working");
-    boards.boards[0]!.jobs.stopping("plan");
-    boards.boards[0]!.version += 1;
+    boards.boards[0]!.stoppingJob("plan");
     expect(plan().numbers.again).toBeUndefined();
     expect(jobStateWords(plan()).words).not.toContain("working");
   });
@@ -376,5 +376,47 @@ describe("the steps of a plan, told one by one", () => {
     tell({ kind: "job", id: "osr-1", steps: [], end: { how: "done", text: "" } });
     expect(jobStateWords(script()).words).toBe("done");
     expect(script().endedAt).toBeDefined();
+  });
+
+  it("stands there again when the chat is opened on another day, and a step that was at work says why it stopped", () => {
+    const lines = [{ k: "begin", v: 1, at, job: "", hand: true }].map((one) => JSON.stringify(one));
+    const boards = new TeamBoards(() => ({ text: "", at }));
+    const tell = (event: Record<string, unknown>): void => {
+      const w = { at: at + lines.length * 1_000, ...event } as unknown as TeamWatchEvent;
+      boards.watch(w);
+      lines.push(JSON.stringify({ k: "watch", w }));
+    };
+    tell({
+      kind: "job",
+      id: "bg-1",
+      what: "workflow",
+      name: "release check",
+      about: "3 steps",
+      steps: ["version", "links", "publish"].map((id) => ({ id, name: id, is: "waiting" })),
+    });
+    tell({
+      kind: "job",
+      id: "bg-1",
+      steps: [{ id: "version", is: "done", found: "Set to 2.4.0" }],
+    });
+    tell({
+      kind: "job",
+      id: "bg-1",
+      steps: [
+        { id: "links", is: "needs you", asks: { text: "Yes?", command: "/workflow-approve bg-1" } },
+      ],
+    });
+    expect(jobsNow(boards, [], at).jobs[0]?.numbers).toMatchObject({ all: 1, needsYou: 1 });
+    // Nobody of it is an agent: the team of a chat that was closed is there all the same.
+    const again = playedLog(lines.join("\n"))!;
+    const [job] = [...again.jobs.all()];
+    expect(
+      [...job!.steps.values()].map(({ name, is, found, asks }) => [name, is, found, asks]),
+    ).toEqual([
+      ["version", "done", "Set to 2.4.0", undefined],
+      ["links", "stopped", "Omega was closed", undefined],
+      ["publish", "stopped", "It was not begun", undefined],
+    ]);
+    expect(again.endedAt).toBeDefined();
   });
 });

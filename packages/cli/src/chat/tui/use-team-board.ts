@@ -243,7 +243,7 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
       if (only !== undefined) return;
       for (const job of board.jobs.all())
         if (job.end === undefined && [...job.helpers].some(({ lane }) => lane === job.id)) {
-          board.jobs.stopping(job.id);
+          board.stoppingJob(job.id);
           latest.current.stopLane(job.id);
         }
     };
