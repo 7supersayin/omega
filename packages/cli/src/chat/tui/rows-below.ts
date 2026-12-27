@@ -162,6 +162,7 @@ export class RowsBelow {
     this.#cleared.clear();
     this.#held = NOBODY;
     this.#onTop = [];
+    this.#handAt = Number.NEGATIVE_INFINITY;
     this.#renew(this.#now());
   }
 

@@ -19,6 +19,7 @@ export interface ScrollSpeedListProps extends WithTheme {
   /** Whether the wheel moves the chat above the list. */
   readonly canTry: boolean;
   readonly room: number;
+  readonly columns?: number | undefined;
   /** The line that gets the mark: the wheel goes by it at once. */
   readonly onMark: (choice: ScrollSpeedChoice) => void;
   readonly onChoose: (choice: ScrollSpeedChoice) => void;
@@ -33,6 +34,7 @@ export function ScrollSpeedList({
   usual,
   canTry,
   room,
+  columns,
   onMark,
   onChoose,
   onCancel,
@@ -63,6 +65,7 @@ export function ScrollSpeedList({
       ]}
       numberOf={(choice) => (choice === "usual" ? undefined : choice)}
       marked={now}
+      columns={columns}
       room={Math.max(1, Math.min(LINES, room))}
       onMark={onMark}
       onChoose={(choice) => (choice === now ? onCancel() : onChoose(choice))}

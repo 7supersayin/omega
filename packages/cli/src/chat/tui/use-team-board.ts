@@ -633,6 +633,19 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
         isSeenAhead = !busy;
         isBegunUnseen = false;
       },
+      /** Another chat was opened: drop the old view and boards so nothing leaks across sessions. */
+      resetForChat: (): void => {
+        shown.current = undefined;
+        halfRead = undefined;
+        comesBack.current = false;
+        stopAsked = undefined;
+        view.current = FIRST_VIEW;
+        if (isOpen) {
+          isOpen = false;
+          setOpen(false);
+        }
+        boards.forget();
+      },
       onStatus: (status: Partial<TuiStatus>): void => {
         if (typeof status.busy !== "boolean" || status.busy === busy) return;
         busy = status.busy;
@@ -672,9 +685,10 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
   // Another chat was opened: it has its own teams. While a team works its chat cannot change.
   const chat = seams.chat();
   const lastChat = useRef(chat);
-  if (lastChat.current !== chat && handle.boards.message === undefined) {
+  const chatSwitched = lastChat.current !== chat && handle.boards.message === undefined;
+  if (chatSwitched) {
     lastChat.current = chat;
-    handle.boards.forget();
+    handle.resetForChat();
   }
 
   // The row about the last team stands until the next message is sent.
@@ -683,7 +697,8 @@ export function useTeamBoard(seams: TeamBoardSeams): TeamBoardHandle {
   if (lastSent.current !== wish) {
     lastSent.current = wish;
     // The messages of a chat that is opened again were not sent now: its last team stands until one is.
-    if (wish === undefined || !FROM_BEFORE.test(wish)) handle.sent();
+    // An empty transcript while a resumed chat loads (wish === undefined) is not a new message either.
+    if (!chatSwitched && wish !== undefined && !FROM_BEFORE.test(wish)) handle.sent();
   }
   // A team can be read whole on the way of somebody else, too.
   useEffect(() => handle.wholeNow());

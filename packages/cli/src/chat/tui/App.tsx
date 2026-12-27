@@ -8203,26 +8203,26 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
           onClose={() => setForgetAsked(undefined)}
           onText={(text, isPaste) => { takeForMessage(text, isPaste); setForgetAsked(undefined); }} />
       ) : permissionsOpen ? (
-        <PermissionPicker theme={theme} rows={rows} editsAllowed={effectiveStatus.editsAllowed} current={controller.permissionModePending?.() === true ? undefined : controller.permissionMode?.()}
+        <PermissionPicker theme={theme} columns={cols} rows={rows} editsAllowed={effectiveStatus.editsAllowed} current={controller.permissionModePending?.() === true ? undefined : controller.permissionMode?.()}
           onLevel={(level) => { cameFrom.current = undefined; setPermissionsOpen(false); submitWizardCommand(`/mode ${level}`); }}
           yeses={() => controller.standingYeses?.() ?? []}
           onTakeBack={(yes) => controller.takeBackYes?.(yes) ?? ""} leftAlone={controller.skillsNotUsed?.()}
           onText={(text, isPaste) => { cameFrom.current = undefined; takeForMessage(text, isPaste); setPermissionsOpen(false); }}
           onCancel={() => { setPermissionsOpen(false); backToBottomList(); }} />
       ) : effortOpen ? (
-        <EffortPicker theme={theme} model={state.status.model ?? "the model"} levels={effortSlashArgChoices(state.status) ?? []}
+        <EffortPicker theme={theme} columns={cols} model={state.status.model ?? "the model"} levels={effortSlashArgChoices(state.status) ?? []}
           current={state.status.effortModelDecides === true ? undefined : state.status.effort}
           onLevel={(level) => { setEffortOpen(false); submitWizardCommand(`/effort ${level}`); }}
           onText={(text, isPaste) => { setEffortOpen(false); takeForMessage(text, isPaste); }}
           onCancel={() => setEffortOpen(false)} />
       ) : scrollSpeedOpen ? (
-        <ScrollSpeedList theme={theme} set={preferencesRef.current?.scrollSpeed ?? undefined} usual={usualWheel()} canTry={chatHasMouse && !sizesOf(cols, rows).listHidesChat} room={Math.floor(rows / 3)}
+        <ScrollSpeedList theme={theme} columns={cols} set={preferencesRef.current?.scrollSpeed ?? undefined} usual={usualWheel()} canTry={chatHasMouse && !sizesOf(cols, rows).listHidesChat} room={Math.floor(rows / 3)}
           onMark={(choice) => { triedSpeedRef.current = choice; }}
           onChoose={(choice) => { closeScrollSpeed(); setScrollSpeed(choice); }}
           onText={(text, isPaste) => { closeScrollSpeed(); takeForMessage(text, isPaste); }}
           onCancel={closeScrollSpeed} />
       ) : speedOpen && state.status.speed !== undefined ? (
-        <SpeedPicker theme={theme} speed={state.status.speed}
+        <SpeedPicker theme={theme} columns={cols} speed={state.status.speed}
           onSpeed={(fast) => { setSpeedOpen(false); submitWizardCommand(`/fast ${fast ? "on" : "off"}`); }}
           onModels={() => { setSpeedOpen(false); dispatch({ type: "showModelPicker", show: true }); }}
           onText={(text, isPaste) => { setSpeedOpen(false); takeForMessage(text, isPaste); }}

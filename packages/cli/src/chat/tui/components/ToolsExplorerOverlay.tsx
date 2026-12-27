@@ -59,6 +59,10 @@ export function ToolsExplorerOverlay({
       search(liveQuery() + (filterChunkText(ch) ?? ""));
       return;
     }
+    if (key.escape && liveQuery() !== "") {
+      search("");
+      return;
+    }
     if (key.escape || (key.ctrl && ch === "c")) {
       onClose?.();
       return "closed";
@@ -73,8 +77,8 @@ export function ToolsExplorerOverlay({
       else onSelect(chosen);
       return "closed";
     }
-    if (key.upArrow) { setSelectedIdx(Math.max(0, at - 1)); return; }
-    if (key.downArrow) { setSelectedIdx(Math.min(last, at + 1)); return; }
+    if (key.upArrow) { if (rows.length > 0) setSelectedIdx(at === 0 ? last : at - 1); return; }
+    if (key.downArrow) { if (rows.length > 0) setSelectedIdx(at === last ? 0 : at + 1); return; }
     if (key.backspace || key.delete) { search(liveQuery().slice(0, -1)); return; }
     const text = !key.ctrl && !key.meta && !key.tab ? filterChunkText(ch) : undefined;
     if (text !== undefined) search(liveQuery() + text);
