@@ -36,3 +36,28 @@ export function chatSocietyMemberCopyTools(input: {
     },
   };
 }
+
+/** What the chat gives a team whose agents write (writing-team.ts). */
+export function teamWriting(input: {
+  readonly workspaceRoot: string;
+  readonly tools: readonly ToolDefinition[];
+  readonly wrap?: (sandbox: Sandbox) => Sandbox;
+  readonly level: () => ChatPermissionMode;
+  readonly history: Parameters<typeof noteFilesThatCome>[0];
+  readonly confirm?: TeamWriting["confirm"];
+  readonly say?: TeamWriting["say"];
+}): TeamWriting {
+  const { workspaceRoot, tools, wrap, level, history, confirm, say } = input;
+  return {
+    copyTools: chatSocietyMemberCopyTools({ workspaceRoot, tools, ...(wrap !== undefined ? { wrap } : {}) }),
+    edits: () => (level() === "plan" ? "refused" : level() === "default" ? "asked" : "allowed"),
+    keepForUndo: (files) => noteFilesThatCome(history, workspaceRoot, files),
+    ...(confirm !== undefined ? { confirm } : {}),
+    ...(say !== undefined ? { say } : {}),
+  };
+}
+
+// Imported at the end so the lines above keep their numbers.
+import { noteFilesThatCome } from "./edit-history-recorder.js";
+import type { ChatPermissionMode } from "./operator-state.js";
+import type { TeamWriting } from "./writing-team.js";

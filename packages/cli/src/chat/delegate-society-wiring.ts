@@ -417,7 +417,7 @@ export function createCooperativeDelegateSocietyTool(
   // when the operator asked for a team) instead of the generic tool card: the tool asks at the default
   // threshold (risk "high"), and its members' own tool calls still reach the same gate.
   const identity: ToolDefinition = {
-    ...engineIdentity, description: STARTS_AGENTS + NAME_THE_PARTS + engineIdentity.description, inputSchema: withoutTask(engineIdentity.inputSchema),
+    ...engineIdentity, description: STARTS_AGENTS + NAME_THE_PARTS + PARTS_THAT_WRITE + engineIdentity.description, inputSchema: withoutTask(engineIdentity.inputSchema),
     annotations: withBuiltInToolIdentity("delegate_to_society", {
       ...engineIdentity.annotations,
       provenance: { kind: "local", source: DELEGATE_SOCIETY_TOOL_PROVENANCE_SOURCE },
@@ -426,7 +426,7 @@ export function createCooperativeDelegateSocietyTool(
   const tool: ToolDefinition = {
     ...identity,
     async execute(given, context) {
-      const input = withTask(given);
+      let input = withTask(given);
       if (insideBackgroundLane()) {
         return {
           ok: false,
@@ -469,7 +469,7 @@ export function createCooperativeDelegateSocietyTool(
         parts,
         wiring?.hasMoneyLimit() === true || spendBudgetLedgerForProvider(options.provider) !== undefined,
       );
-      const termination = timeForParts(options.termination, Math.max(Math.ceil(parts / width), longestWait(input)));
+      const writing = await startWritingTeam(input, (delegationLevel.getStore() ?? 0) > 0 ? undefined : wiring?.memberBinding()?.writing); if (writing !== undefined && "refused" in writing) return writing.refused; if (writing !== undefined) input = writing.input; const termination = timeForParts(options.termination, Math.max(Math.ceil(parts / width), longestWait(input)));
       const helperLimitMs = termination?.perSubtaskMs, teamLimitMs = termination?.maxWallClockMs;
       const tellParts = partsTeller(watch, input); const teamOver = announceTeam(watch, { kind: "forming", at: Date.now(), talk: true, ...(helperLimitMs !== undefined ? { helperLimitMs } : {}), ...(teamLimitMs !== undefined ? { teamLimitMs } : {}) });
       const starts = createTeamStarts();
@@ -486,13 +486,13 @@ export function createCooperativeDelegateSocietyTool(
             ...(binding.toolCallBudget !== undefined
               ? { toolCallBudget: delegatedToolCallBudget(binding.toolCallBudget)! }
               : {}),
-            ...(watch !== undefined ? { watch } : {}), onAsks: (part) => starts.ready(part),
+            ...(writing !== undefined ? { memberCopies: writing.copyTools } : {}), ...(watch !== undefined ? { watch } : {}), onAsks: (part) => starts.ready(part),
             onToolResult: (event) => {
               bridge?.onMemberToolResult(event);
-              toolResultSink?.(event);
+              if (writing?.tells(event) !== false) toolResultSink?.(event);
             },
           };
-      const runner = helpers === undefined ? undefined : createToolCapableSocietyMemberRunner(helpers);
+      const plainRunner = helpers === undefined ? undefined : createToolCapableSocietyMemberRunner(helpers), runner = plainRunner === undefined || writing === undefined ? plainRunner : writing.inTheCopy(plainRunner);
       // The runner routes member model calls through the SAME provider the chat runtime uses, so
       // when that provider is bound to a hard spend ledger the executor provably participates in it.
       const ledgerId = runner !== undefined ? spendBudgetLedgerForProvider(options.provider)?.id : undefined;
@@ -505,8 +505,8 @@ export function createCooperativeDelegateSocietyTool(
       const laneHooks = wiring?.taskTreeHooks();
       const engineTool = buildEngineTool(options, {
         maxConcurrentSubtasks: width, ...(termination !== undefined ? { termination } : {}),
-        // Parts take turns where one helper could be in the way of another. Nobody is while every helper only reads.
-        ...(helpers === undefined || helpersOnlyRead(helpers) ? { [MEMBERS_ONLY_READ]: true } : {}),
+        // Parts take turns where one helper could be in the way of another. Nobody is while every helper only reads, or writes nothing but its own files.
+        ...(helpers === undefined || writing !== undefined || helpersOnlyRead(helpers) ? { [MEMBERS_ONLY_READ]: true } : {}), ...(writing !== undefined ? { askMember: false } : {}),
         ...(runner !== undefined ? { workerExecutor: runner } : {}),
         ...(ledgerId !== undefined ? { workerExecutorSpendLedgerId: ledgerId } : {}),
         ...(bridge !== undefined || streamSink !== undefined || watch !== undefined
@@ -530,8 +530,8 @@ export function createCooperativeDelegateSocietyTool(
           : {}),
       });
       // A member of this society that may nest (the binding's `nestingDepth`) starts its own delegation one level down.
-      const result = await delegationLevel.run(level + 1, async () => nestedDelegationRun(binding, level, width, () => withSocietyModelRetry(() => engineTool.execute(input, context)))).finally(teamOver);
-      bridge?.finish(result);
+      const answer = await delegationLevel.run(level + 1, async () => nestedDelegationRun(binding, level, width, () => withSocietyModelRetry(() => engineTool.execute(input, context)))).finally(teamOver);
+      bridge?.finish(answer); const result = writing === undefined ? withoutFiles(input, answer) : await writing.settle(answer, turnSignal?.aborted === true || context.signal?.aborted === true, toolResultSink);
       return fitTeamResult(result, roomForTeamAnswer(options.provider), async (whole) => savedAnswer(context, whole));
     },
   };
@@ -595,3 +595,10 @@ import { withSocietyModelRetry } from "../society/society-model-retry.js";
 import { STARTS_AGENTS } from "./tool-surface.js";
 import { createTeamStarts } from "../society/team-starts.js";
 import { announceTeam, tellTasks, type TeamWatch } from "../society/member-watch.js";
+import { PARTS_THAT_WRITE, startWritingTeam, type TeamWriting, withoutFiles } from "./writing-team.js";
+
+/** Agents that write, merged into the `DelegateSocietyMemberBinding` declared above (declared here so the cited lines keep their numbers). */
+export interface DelegateSocietyMemberBinding {
+  /** What parts that write need. Absent: a call with such parts is refused, and nothing starts. */
+  readonly writing?: TeamWriting;
+}
