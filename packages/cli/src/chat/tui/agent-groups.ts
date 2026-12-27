@@ -519,14 +519,14 @@ const jobsByBoardVersion = new WeakMap<
 >();
 
 /** Jobs that a run of agents makes, memoized per board.version so unchanged boards stay O(1). */
-export function jobsOf(board: TeamBoardModel): Job[] {
+export function jobsOf(board: TeamBoardModel): readonly Job[] {
   const cached = jobsByBoardVersion.get(board);
   if (cached !== undefined && cached.version === board.version) {
-    return [...cached.jobs];
+    return cached.jobs;
   }
   const built = buildJobsOf(board);
   jobsByBoardVersion.set(board, { version: board.version, jobs: built });
-  return [...built];
+  return built;
 }
 
 function buildJobsOf(board: TeamBoardModel): Job[] {
@@ -767,11 +767,12 @@ export function partsOf(
   memoizedAgentGroupsIndex(indexKey, board.version, all);
   const previous = known.get(key);
   let entry = previous;
+  const currentNames = entry?.names;
   if (
     entry === undefined ||
     entry.count !== all.length ||
     entry.ids !== ids ||
-    (entry.names !== undefined && all.some(({ id }) => !entry.names!.has(id)))
+    (currentNames !== undefined && all.some(({ id }) => !currentNames.has(id)))
   ) {
     entry = { count: all.length, version: board.version, ids, names: partNames(all) };
     known.set(key, entry);
