@@ -13,13 +13,15 @@ export function useStepCalls(runId: string, nodeIds: readonly string[], open: bo
   const key = `${runId}|${wanted}|${changed}`;
   useEffect(() => {
     if (!open || wanted === "") return;
-    let alive = true;
-    void Promise.all(wanted.split(",").map(async (nodeId) => {
-      try { return [nodeId, (await connection.call((api) => getRunCalls(api, runId, nodeId))).calls] as const; } catch { return undefined; }
-    })).then((read) => {
-      if (!alive) return;
-      setCalls({ key, byNode: new Map(read.filter((item): item is NonNullable<typeof item> => item !== undefined)) });
-    });
+    let alive = true, next = 0;
+    const ids = wanted.split(","), byNode = new Map<string, readonly StudioNodeCall[]>();
+    // Cap at 2 concurrent step-call reads so Stop and user clicks always have a free browser connection.
+    void Promise.all(Array.from({ length: Math.min(2, ids.length) }, async () => {
+      while (alive && next < ids.length) {
+        const id = ids[next++]!;
+        try { byNode.set(id, (await connection.call((api) => getRunCalls(api, runId, id))).calls); } catch { /* ignore */ }
+      }
+    })).then(() => { if (alive) setCalls({ key, byNode }); });
     return () => { alive = false; };
   }, [connection, epoch, runId, wanted, open, key]);
   return calls.key.startsWith(`${runId}|`) ? calls.byNode : new Map();

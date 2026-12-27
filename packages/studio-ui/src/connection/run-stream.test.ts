@@ -285,4 +285,43 @@ describe("followRun", () => {
       for (const one of all) one.leave();
     }
   }, 60_000);
+  it("streams 12 concurrent multi-agent events smoothly across staggered followers, reconnect dedup, and end handoff", async () => {
+    const payloads = Array.from({ length: 24 }, (_, idx) => {
+      const agent = `agent-${String((idx % 12) + 1)}`;
+      const phase = idx < 12 ? "started" : "completed";
+      return JSON.stringify({
+        kind: "studio.agent_run",
+        metadata: { id: `ar_${String((idx % 12) + 1)}`, agentId: agent, name: agent, status: phase },
+      });
+    });
+    const run = server(0, (n) => payloads[n - 1] ?? `{"n":${String(n)}}`);
+    const runView = follower(run.api, 0);
+    const subgraphs = follower(run.api, 0);
+    await pause();
+    // First 6 agents start live.
+    for (let i = 0; i < 6; i += 1) run.send();
+    await pause();
+    // Team panel and step inspector join mid-swarm from seq 0 and seq 3.
+    const teamPanel = follower(run.api, 0);
+    const stepView = follower(run.api, 3);
+    for (let i = 6; i < 12; i += 1) run.send();
+    // Drop connection mid-swarm and emit remaining 12 completion events after reconnect.
+    run.drop();
+    await pause(25);
+    for (let i = 12; i < 24; i += 1) run.send();
+    await expect.poll(() => events(runView.got).length, { timeout: 3_000 }).toBe(24);
+    expect([events(runView.got), events(subgraphs.got), events(teamPanel.got), events(stepView.got)]).toEqual([
+      upTo(24),
+      upTo(24),
+      upTo(24),
+      upTo(24, 4),
+    ]);
+    // End the run and verify a follower joining right as studio.end arrives also observes studio.end.
+    run.end();
+    const atEnd = follower(run.api, 20);
+    await pause();
+    expect(events(atEnd.got)).toEqual(upTo(24, 21));
+    expect(atEnd.got.at(-1)).toBe("studio.end");
+    for (const f of [runView, subgraphs, teamPanel, stepView, atEnd]) f.leave();
+  });
 });

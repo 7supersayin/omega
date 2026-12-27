@@ -238,7 +238,7 @@ data: {"kind":"studio.end","runId":"workflow_run_e744e5d4-86e1-4ad0-a20e-146a7ba
 
 <details><summary>Source</summary>
 
-The route, its resume and its two markers: `packages/studio/src/stream/run-stream.ts:28-61`; the route table: `packages/studio/src/routes/stream.ts:12-16`; the content type: `packages/studio/src/stream/sse-writer.ts:63-66`; heartbeat comments: `packages/studio/src/stream/sse-writer.ts:88`. `omega runs stream` prints `-` as the id of both markers: `packages/cli/src/runs-remote.ts:854`.
+The route, its resume and its two markers: `packages/studio/src/stream/run-stream.ts:28-61`; the route table: `packages/studio/src/routes/stream.ts:12-16`; the content type: `packages/studio/src/stream/sse-writer.ts:63-66`; heartbeat comments: `packages/studio/src/stream/sse-writer.ts:88`. `omega runs stream` prints `-` as the id of both markers: `packages/cli/src/runs-remote.ts:857`.
 
 </details>
 
@@ -287,7 +287,7 @@ if (process.argv[1] === import.meta.filename) console.log(JSON.stringify(await m
 
 <details><summary>Source</summary>
 
-Creating records and waiting for runs: `packages/sdk/src/remote/client.ts:542-548`, `packages/sdk/src/remote/client.ts:842-851`, `packages/sdk/src/remote/client.ts:1307-1310`, `packages/sdk/src/remote/client.ts:1003-1013`. Update body validation: `packages/studio-protocol/src/presets.ts:462-487`. Unknown options and malformed values refused before any request; `name`, `description`, `context` and `graphId` mapped: `packages/sdk/src/remote/assistant-keywords.ts:133-193`, `sdks/python/omega_client/src/omega_client/_assistant_keywords.py:29-92`, `sdks/python/omega_client/src/omega_client/__init__.py:747-760`. Stream cursor and shutdown: `packages/sdk/src/remote/sse.ts:134-142`, `packages/sdk/src/remote/sse.ts:218-219`, `packages/sdk/src/remote/sse.ts:255-257`, `packages/sdk/src/remote/sse.ts:264-268`. Cancellation and retained checkpoints: `packages/studio/src/runs/cancel.ts:107-169`. Expected results: `examples/docs/how-to/deploy/langgraph-names/langgraph-names.test.ts:112-176`.
+Creating records and waiting for runs: `packages/sdk/src/remote/client.ts:542-548`, `packages/sdk/src/remote/client.ts:842-851`, `packages/sdk/src/remote/client.ts:1307-1310`, `packages/sdk/src/remote/client.ts:1003-1013`. Update body validation: `packages/studio-protocol/src/presets.ts:462-487`. Unknown options and malformed values refused before any request; `name`, `description`, `context` and `graphId` mapped: `packages/sdk/src/remote/assistant-keywords.ts:133-193`, `sdks/python/omega_client/src/omega_client/_assistant_keywords.py:29-92`, `sdks/python/omega_client/src/omega_client/__init__.py:747-760`. Stream cursor and shutdown: `packages/sdk/src/remote/sse.ts:137-145`, `packages/sdk/src/remote/sse.ts:221-222`, `packages/sdk/src/remote/sse.ts:258-260`, `packages/sdk/src/remote/sse.ts:267-271`. Cancellation and retained checkpoints: `packages/studio/src/runs/cancel.ts:107-169`. Expected results: `examples/docs/how-to/deploy/langgraph-names/langgraph-names.test.ts:112-176`.
 
 </details>
 

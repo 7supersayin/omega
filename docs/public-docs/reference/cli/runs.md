@@ -283,8 +283,8 @@ For a missing run, `join`, `stream`, `cancel` and `rerun` name the run (`No run 
 
 <details><summary>Source</summary>
 
-- `packages/cli/src/runs-remote.ts:554-865`: Connection order, the verbs `create`, `cancel`, `rerun`, `join` and `stream`, their messages and exit codes.
-- `packages/cli/src/runs-remote.ts:866-1031`: `list` and `get` lines, the 50-row cut and the error exit codes.
+- `packages/cli/src/runs-remote.ts:554-868`: Connection order, the verbs `create`, `cancel`, `rerun`, `join` and `stream`, their messages and exit codes.
+- `packages/cli/src/runs-remote.ts:869-1034`: `list` and `get` lines, the 50-row cut and the error exit codes.
 - `packages/cli/src/runs-watch.ts`: `watch` events, summary and `--fail-on`.
 - `packages/cli/src/runs-command.ts`: the local-store verbs.
 

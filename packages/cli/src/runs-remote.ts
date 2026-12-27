@@ -659,7 +659,9 @@ export async function runsRemoteCommand(args: readonly string[], stdout: (text: 
         if (error instanceof RemoteStatusError && error.status === 404) {
           throw new RemoteError(`No run ${id} on the server.${action === "cancel" && !flagged ? " For a run in a local store, pass --run-store <path>." : ""}`);
         }
-        if (error instanceof RemoteStatusError && error.status === 409) throw new RemoteError(conflict);
+        if (error instanceof RemoteStatusError && error.status === 409) {
+          throw new RemoteError(error.serverMessage !== undefined && error.serverMessage !== "" ? error.serverMessage : conflict);
+        }
         throw error;
       }
     };
@@ -778,8 +780,9 @@ export async function runsRemoteCommand(args: readonly string[], stdout: (text: 
     }
     if (action === "cancel") {
       // One POST, not retried: the body carries the reason when one is given, and Studio answers with the cancelled run.
+      // Wait past the server's 30 s cancel deadline (31 s across servers on a run store URL) so its 200, 409 or 503 reaches the caller.
       url.pathname = `${runPath}/cancel`;
-      const answer = await named(() => request(url, token, { body: controlBody(controlReason), respondAsync: false }),
+      const answer = await named(() => request(url, token, { body: controlBody(controlReason), respondAsync: false, errorMessage: true, timeoutMs: 45_000 }),
         `Run ${id} has already ended, or it executes in another omega dev process (HTTP 409).`);
       validate(answer, "get", id);
       const reason = cancellationLine(answer), control = remoteRunControl(answer, "cancel", id!, controlReason);

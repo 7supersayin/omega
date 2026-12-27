@@ -229,4 +229,21 @@ describe.each(e2eEngines())("the page of a running run in %s", (engine) => {
       }),
     60_000,
   );
+  it(
+    "two tabs with running runs plus a third tab on Home: dev stream is shared and Stop answers in both",
+    () =>
+      inContext(async ({ context }) => {
+        const ids = [await start(), await start()];
+        const one = await tab(context, `#/e/slow-work?run=${ids[0]}`);
+        await expect.poll(() => stopButton(one.page).innerText()).toBe("Stop");
+        const two = await tab(context, `#/e/slow-work?run=${ids[1]}`);
+        await expect.poll(() => stopButton(two.page).innerText()).toBe("Stop");
+        const home = await tab(context, "#/");
+        await quiet();
+        expect(one.streams().length + two.streams().length + home.streams().length).toBeLessThanOrEqual(4);
+        expect(await stop(two.page, ids[1]!)).toBeLessThan(3_000);
+        expect(await stop(one.page, ids[0]!)).toBeLessThan(3_000);
+      }),
+    60_000,
+  );
 });

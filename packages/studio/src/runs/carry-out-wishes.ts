@@ -28,7 +28,8 @@ export function carryOutRunWishes(
     try {
       await stop(wish.runId, wish.by);
       // The run's last control is in this server's own file, which on a run store URL the asking server does not write.
-      if (storedRunControl(state.devStore.sqlite, wish.runId)?.control.action !== "cancel") {
+      const prior = storedRunControl(state.devStore.sqlite, wish.runId)?.control.action;
+      if (prior !== "cancel" && prior !== "stop") {
         keepRunControl(
           state,
           wish.runId,

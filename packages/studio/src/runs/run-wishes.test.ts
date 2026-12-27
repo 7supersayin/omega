@@ -13,7 +13,8 @@ import * as cancellation from "./cancel.js";
 import { dropPostgresStudioRunStoreSchema } from "./postgres-run-store.js";
 import { runRow } from "./run-row.js";
 import { openStudioRunStoreUrl } from "./run-store-url.js";
-import { runWishesOf } from "./run-wishes.js";
+import { recordStudioStopCancel, storedRunControl } from "./run-control.js";
+import { askToStopRun, runWishesOf } from "./run-wishes.js";
 
 const url = process.env.OMEGA_TEST_POSTGRES_URL;
 const cleanups: Array<() => Promise<unknown> | void> = [];
@@ -265,6 +266,46 @@ describe.each(
       ),
     ).toEqual(["cancelled", "cancelled", "running"]);
   }, 60_000);
+
+  it("retries once after a transient store read failure while waiting, and rejects on repeated read failures", async () => {
+    const { a, b } = await two(postgres);
+    const id = await a.busy();
+    const index = b.devStore.runStore.index;
+    const wishes = runWishesOf(index)!;
+    const origIsTaken = wishes.isTaken.bind(wishes);
+    let failedOnce = false;
+    const spy = vi.spyOn(wishes, "isTaken").mockImplementation(async (wishId) => {
+      if (!failedOnce) {
+        failedOnce = true;
+        throw new Error("transient store hiccup");
+      }
+      return await origIsTaken(wishId);
+    });
+    const answer = await b.post(`/studio/v1/runs/${id}/cancel`, { reason: "retry-once" });
+    expect([answer.status, ((await answer.json()) as { status: string }).status]).toEqual([200, "cancelled"]);
+    expect(failedOnce).toBe(true);
+    spy.mockRestore();
+
+    // Two consecutive read failures fail promptly rather than stalling the full deadline.
+    const id2 = await a.busy();
+    const row2 = (await runRow(b.devStore.runStore.index, id2))!;
+    deaf(a);
+    vi.spyOn(index, "get").mockRejectedValue(new Error("store offline"));
+    const started = Date.now();
+    await expect(askToStopRun(index, row2, asker, 25_000)).rejects.toThrow("store offline");
+    expect(Date.now() - started).toBeLessThan(5_000);
+  }, 40_000);
+
+  it("preserves an existing emergency stop control record on the executing server", async () => {
+    const { a, b } = await two(postgres);
+    const id = await a.busy();
+    recordStudioStopCancel({ devStore: a.devStore } as never, id, "ops-emergency", "incident");
+    await cancellation.cancelStudioRun(ctxOf(b), id, { asker });
+    expect(storedRunControl(a.devStore.sqlite, id)).toMatchObject({
+      emergency: true,
+      control: { action: "stop", reason: "incident" },
+    });
+  }, 40_000);
 });
 
 describe("the wishes of a SQLite store", () => {

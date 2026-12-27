@@ -1,8 +1,8 @@
 // The items a run's stream carries (a tree's events, a society's frames, a turn's agent runs, a run's handoffs): one
 // concern. It reads the run's `custom` or `events` stream from the start (the stored part replays from the run's durable log, then live frames follow while the run
 // executes) and keeps each valid item once, in order. A dropped stream resumes after the last frame it got; nothing
-// is synthesised. An `events` frame is the run's event as it is (a nested graph's, out of its `studio.subgraph`), so that
-// mode shares the page's one stream of the run (connection/run-stream.ts).
+// is synthesised. Both `events` and `custom` frames come straight off the run's plain events (unwrapping nested
+// `studio.subgraph` envelopes), so both share the page's one stream of the run (connection/run-stream.ts).
 
 import { useEffect, useState } from "react";
 import type { StudioModeFrame, StudioStreamHandlers } from "@omega/studio-protocol/client";
@@ -69,7 +69,7 @@ export function useFrameItems<T>({ runId, mode, read, same, key, follow = 0, ena
   const [got, setRead] = useState<{ readonly runId: string | undefined } & StreamItems<T>>({ runId: undefined, items: [], state: "idle" });
   const ready = value?.gate?.kind === "ready" && enabled;
   useEffect(() => {
-    const plain = mode === "events";
+    const plain = (mode === "events" || mode === "custom") && typeof connection?.api?.streamRun === "function";
     if (runId === undefined || !ready || typeof connection?.api?.[plain ? "streamRun" : "streamRunModes"] !== "function") return;
     setRead({ runId, items: [], state: "reading" });
     const controller = new AbortController();
@@ -81,9 +81,11 @@ export function useFrameItems<T>({ runId, mode, read, same, key, follow = 0, ena
         if (frame.event === "studio.replayed") { setRead((current) => ({ ...current, state: "live" })); return; }
         if (frame.event === "studio.end") { setRead((current) => ({ ...current, state: "ended" })); return; }
         if (!plain && frame.event !== mode) return;
-        let parsed: StudioModeFrame & { readonly kind?: unknown; readonly metadata?: { readonly event?: unknown } };
-        try { parsed = JSON.parse(frame.data) as typeof parsed; } catch { return; }
-        const item = read(plain ? { mode, data: parsed.kind === "studio.subgraph" ? parsed.metadata?.event : parsed } as unknown as StudioModeFrame : parsed);
+        let parsed: unknown;
+        try { parsed = JSON.parse(frame.data) as unknown; } catch { return; }
+        const modeFrame = plain ? plainModeFrame(mode, parsed) : parsed as StudioModeFrame;
+        if (modeFrame === undefined) return;
+        const item = read(modeFrame);
         if (item === undefined || !accumulator.add(item)) return;
         setRead((current) => current.runId !== runId ? current : { ...current, items: [...accumulator.items] });
       },
@@ -95,4 +97,13 @@ export function useFrameItems<T>({ runId, mode, read, same, key, follow = 0, ena
   // `read` and `same` stay the same pair for a screen's life, so they are not dependencies.
   }, [connection, runId, epoch, ready, follow, mode]);
   return got.runId === runId && enabled ? { items: got.items, state: got.state } : { items: [], state: runId === undefined ? "idle" : "reading" };
+}
+
+function plainModeFrame(mode: "events" | "custom", parsed: unknown): StudioModeFrame | undefined {
+  let inner = parsed as { kind?: unknown; metadata?: { event?: unknown; name?: unknown; data?: unknown } } | null;
+  for (let d = 0; d < 16 && inner?.kind === "studio.subgraph"; d += 1) inner = (inner.metadata?.event ?? null) as typeof inner;
+  if (mode === "events") return { mode, data: inner } as unknown as StudioModeFrame;
+  return inner?.kind === "studio.custom" && typeof inner.metadata?.name === "string"
+    ? { mode, data: { name: inner.metadata.name, data: inner.metadata.data ?? null } } as unknown as StudioModeFrame
+    : undefined;
 }

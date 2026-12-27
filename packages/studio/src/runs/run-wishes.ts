@@ -260,18 +260,27 @@ export async function askToStopRun(
     at: new Date().toISOString(),
   });
   try {
-    for (let taken = false; ; ) {
-      const now = await lightRun(index, run.id);
-      if (
-        now === undefined ||
-        now.status !== "running" ||
-        now.owner?.attempt !== attempt ||
-        (await recoverInterruptedRun(index, now))
-      )
-        return "moved";
-      if (!taken && (await wishes.isTaken(id))) {
-        taken = true;
-        onTaken?.();
+    for (let taken = false, readFails = 0; ; ) {
+      try {
+        const now = await lightRun(index, run.id);
+        if (
+          now === undefined ||
+          now.status !== "running" ||
+          now.owner?.attempt !== attempt ||
+          (await recoverInterruptedRun(index, now))
+        )
+          return "moved";
+        if (!taken && (await wishes.isTaken(id))) {
+          taken = true;
+          onTaken?.();
+        }
+        readFails = 0;
+      } catch (error) {
+        const left = from + (taken ? takenMs : unheardMs) - Date.now();
+        if (readFails >= 1 || left <= 0) throw error;
+        readFails += 1;
+        await pause(Math.min(left, WAIT_LOOK_MS));
+        continue;
       }
       const left = from + (taken ? takenMs : unheardMs) - Date.now();
       if (left <= 0) {

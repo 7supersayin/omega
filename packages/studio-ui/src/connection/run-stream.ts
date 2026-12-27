@@ -121,12 +121,17 @@ export function followRun(
 
 function keep(shared: Shared, frame: StudioSseFrame): void {
   if (frame.id === undefined) {
-    // The mark after the stored part is given once to whoever joins later, however often the stream was read again.
-    if (frame.event === "studio.replayed" && !shared.kept.some(({ id }) => id === undefined))
+    // Lifecycle marks (studio.replayed, studio.end) are kept once each for late followers across reconnects or close races.
+    if (
+      (frame.event === "studio.replayed" || frame.event === "studio.end") &&
+      !shared.kept.some(({ id, event }) => id === undefined && event === frame.event)
+    )
       shared.kept.push(frame);
     return;
   }
-  shared.at = Number(frame.id);
+  const seq = Number(frame.id);
+  if (seq <= shared.at) return;
+  shared.at = seq;
   if (!shared.whole) return;
   shared.size += frame.data.length;
   shared.whole = shared.size <= KEPT_MAX;

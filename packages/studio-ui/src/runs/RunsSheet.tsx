@@ -44,7 +44,7 @@ import "./runs.css";
 const PAGE_SIZE = 50;
 export { NO_PROJECT, DELETED_PROJECT };
 const FILTERS = [
-  ["", "All"], ["running", "Running"], ["waiting", "Waiting"], ["succeeded", "Succeeded"], ["failed", "Failed"], ["cancelled", "Cancelled"]
+  ["", "All"], ["running", "Running"], ["waiting", "Waiting"], ["succeeded", "Succeeded"], ["failed", "Failed"], ["cancelled", "Stopped"]
 ] as const;
 const DRILL_FILTERS = [...FILTERS, ["queued", "Queued"], ["paused", "Paused"], ["interrupted", "Interrupted"], [RUN_ERRORS, "Failed or interrupted"]] as const;
 /** The statuses the server deletes (routes/runs.ts deleteRun); any other run is still going. */

@@ -115,8 +115,7 @@ export const INLINED_WORKSPACE_SUBCHUNKS = {
   "src/connection/key-facts-load.ts": ["./KeyFacts.js"],
   "src/app/registry.ts": ["../tree/TreeEntryView.js", "../society/SocietyEntryView.js", "../chat/BridgeChatScreen.js"],
   "src/app/App.tsx": ["./RunName.js"],
-  "src/app/CallerChip.tsx": ["../connection/KeySwitchedNote.js"],
-  "src/add-model/useModelGate.tsx": ["./DeploymentNeedSheet.js"]
+  "src/app/CallerChip.tsx": ["../connection/KeySwitchedNote.js"]
 };
 
 export function inlineWorkspaceSubchunks(packageRoot) {
