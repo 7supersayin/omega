@@ -83,6 +83,9 @@ export interface ChangedNow {
   readonly hasNumbers?: boolean;
 }
 
+/** Lifecycle of a user message echoed while Omega is busy: updated in place by `echoId`, never appended twice. */
+export type TuiDeliveryState = "waiting" | "steering" | "delivered" | "restored" | "refused";
+
 export interface TuiMessage {
   /** The line of a chat that was opened again and does not show all of it: the reader has the rest. */
   readonly hasEarlier?: true;
@@ -104,6 +107,10 @@ export interface TuiMessage {
   readonly at?: number;
   /** A message that a person sent into a running turn, saved or on the screen: `text` is what they typed. With "/" in front it is no command. */
   readonly steered?: true;
+  /** Correlates an immediately echoed busy user message across queue/steer/drain/Esc transitions without duplicate rows. */
+  readonly echoId?: string;
+  /** Quiet inline delivery state for a message sent while Omega was busy. */
+  readonly delivery?: TuiDeliveryState;
   /** The provider's bounded reasoning stream, retained after an assistant turn settles. */
   readonly reasoning?: string;
   /** How long the provider spent emitting retained reasoning, when known. */
@@ -1101,6 +1108,8 @@ export interface TuiEventHandlers {
   isWriting?(): boolean;
   /** The provider in use does not have this model, or not for this account: the models it has are listed, and the message is back in the box. */
   onModelRefused?(refused: { readonly vendor: string; readonly model: string }): void;
+  /** Transition an immediately echoed user message in place when it is delivered, deferred, restored, or refused. */
+  onLocalEchoUpdate?(echoId: string, delivery: TuiDeliveryState, text?: string): void;
   /**
    * The sign-in, key or plan of this chat ended: the ways on. No message is sent until one is chosen. Undefined when the
    * chat goes on with another connection.

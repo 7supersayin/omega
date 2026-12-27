@@ -919,7 +919,7 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   /** Long outputs of an earlier run of this chat: for the reader of the whole chat, not for the screen. */
   const restoredStepsRef = useRef<{ readonly after: number; readonly rows: readonly TuiMessage[] }>({ after: 0, rows: [] });
   const dispatch = useCallback((event: TuiEvent): void => {
-    if (event.type === "localEcho") printRows(tally.asked(event.text));
+    if (event.type === "localEcho" && event.delivery !== "waiting" && event.delivery !== "refused") printRows(tally.asked(event.text));
     if (event.type === "system" && !tally.own(event.text)) return;
     if (event.type === "approvalResolved") tally.approvalDone(event.id);
     if (event.type === "loadTranscript") {
@@ -1681,8 +1681,25 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   const societyControl = tuiSocietyControlOf(controller);
   // I10 — queue PREVIEW: a state mirror of the queue's items so the panel above the composer re-renders
   // on change (the queue stays the source of truth for the run-next logic; count drives the indicator).
+  const echoSeqRef = useRef(0);
+  const nextEchoId = useCallback((): string => `echo-${++echoSeqRef.current}`, []);
+  const queueEchoIdsRef = useRef(new Map<number, { readonly echoId: string; readonly input: string }>());
+  const pendingSteerEchoIdsRef = useRef<{ readonly echoId: string; readonly text: string }[]>([]);
   const [queuedItems, setQueuedItems] = useState<readonly ChatActiveTurnQueueItem[]>(() => [...turnQueue.snapshot().items]);
-  useEffect(() => turnQueue.onChanged((snap) => setQueuedItems([...snap.items])), [turnQueue]);
+  useEffect(() => turnQueue.onChanged((snap) => {
+    setQueuedItems([...snap.items]);
+    const liveById = new Map(snap.items.map((item) => [item.id, item]));
+    for (const [id, tracked] of [...queueEchoIdsRef.current.entries()]) {
+      const item = liveById.get(id);
+      if (item === undefined) {
+        queueEchoIdsRef.current.delete(id);
+        dispatch({ type: "updateLocalEcho", echoId: tracked.echoId, delivery: turnQueue.isDrained?.(id) === true ? "delivered" : "restored" });
+      } else if (item.input !== tracked.input) {
+        queueEchoIdsRef.current.set(id, { echoId: tracked.echoId, input: item.input });
+        dispatch({ type: "updateLocalEcho", echoId: tracked.echoId, delivery: "waiting", text: item.input });
+      }
+    }
+  }), [turnQueue, dispatch]);
   const queuedCount = queuedItems.length;
   const waiting = useMemo((): readonly WaitingMessage[] => {
     const held = new Set(turnQueue.persistedState({ heldOnly: true }).items.map(({ id }) => id));
@@ -2768,6 +2785,12 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         returnText(() => composerDraft.giveBack(text));
         if (typingReplaces.current || (hasFailed === true && (before.trim() === "" || refusedMessage.shows(before)))) holdRefused();
       }), onModelRefused: (refused) => modelRefusedRef.current(refused),
+      onLocalEchoUpdate: (echoId, delivery, text) => {
+        if (delivery === "delivered" || delivery === "restored" || delivery === "refused") {
+          pendingSteerEchoIdsRef.current = pendingSteerEchoIdsRef.current.filter((one) => one.echoId !== echoId);
+        }
+        dispatch({ type: "updateLocalEcho", echoId, delivery, ...(text !== undefined ? { text } : {}) });
+      },
       onSessionId: syncDraftSession,
       onExit: () => { preserveDraftOnExit(); flushStream(); dispatch({ type: "exit" }); }
     })); };
@@ -3028,15 +3051,29 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   useEffect(() => {
     if (state.turnsSettled === drainedSettleRef.current) { return; } // mount / no new completion
     drainedSettleRef.current = state.turnsSettled;
+    // Any steering echo still marked `steering` from a controller without `onLocalEchoUpdate` settles with its turn.
+    for (const one of pendingSteerEchoIdsRef.current.splice(0)) {
+      dispatch({ type: "updateLocalEcho", echoId: one.echoId, delivery: "delivered" });
+    }
     if (state.status.busy || controllerBusyRef.current) { return; } // a newer turn already claimed this settle (e.g. slash→turn chain), painted or not
     runNextTuiQueueItem(turnQueue, {
       isBusy: () => controllerBusyRef.current,
+      onDrain: (next) => {
+        const echoId = next.echoId;
+        if (echoId !== undefined) {
+          for (const [id, tracked] of queueEchoIdsRef.current.entries()) {
+            if (tracked.echoId === echoId) queueEchoIdsRef.current.delete(id);
+          }
+          dispatch({ type: "updateLocalEcho", echoId, delivery: "delivered" });
+        }
+        if (next.echoOnDrain === false && next.run === undefined) printRows(tally.asked(next.display));
+      },
       echo: (text) => { dispatch({ type: "localEcho", text }); },
       submit: (text) => { controller.submit(text); },
       slash: (line) => { controller.dispatchSlash?.(line); },
       shell: (command) => { controller.runShell?.(command); }
     });
-  }, [state.turnsSettled, state.status.busy, controller, turnQueue]); useEffect(() => { if (!startupWorkRunning() && startupWorkRef.current) { startupWorkRef.current = false; if (trustAfterStartRef.current) runTrustCommand(false); } }, [state.turnsSettled, state.status.busy]); // the first idle moment of the session: a `/trust` sent before it opens now
+  }, [state.turnsSettled, state.status.busy, controller, turnQueue, dispatch, printRows, tally]); useEffect(() => { if (!startupWorkRunning() && startupWorkRef.current) { startupWorkRef.current = false; if (trustAfterStartRef.current) runTrustCommand(false); } }, [state.turnsSettled, state.status.busy]); // the first idle moment of the session: a `/trust` sent before it opens now
 
   // W2-04 — todo archive: when a turn GENUINELY settles (same settledTurn frames the drain keys on;
   // never a bare busy edge — Esc/interrupt keeps the panel, "your next message steers from here")
@@ -3158,15 +3195,26 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   /** What the person wrote on a card goes to Omega at once: into the running turn, or as the next message. */
   const sendWish = (text: string): void => {
     if (keyQuestion.asks(text, () => sendWishRef.current(text), true)) return;
-    const intoTurn = steerController?.steer(text, text).registered === true;
-    dispatch({ type: "localEcho", text, ...(intoTurn ? { steered: true } : {}) });
-    if (intoTurn) { return; }
+    const echoId = nextEchoId();
+    const intoTurn = steerController?.steer(text, text, echoId).registered === true;
+    if (intoTurn) {
+      pendingSteerEchoIdsRef.current.push({ echoId, text: text.trim() });
+      dispatch({ type: "localEcho", text, echoId, delivery: "steering", steered: true });
+      return;
+    }
     if (!state.status.busy) {
+      dispatch({ type: "localEcho", text });
       controller.submit(text);
       return;
     }
-    const queued = turnQueue.add(text, text, { echoOnDrain: false });
-    if (!queued.accepted) { dispatch({ type: "system", text: formatTuiTurnQueueAddRefusal(queued) }); }
+    const queued = turnQueue.add(text, text, { echoOnDrain: false, echoId });
+    if (queued.accepted) {
+      queueEchoIdsRef.current.set(queued.item.id, { echoId, input: queued.item.input });
+      dispatch({ type: "localEcho", text, echoId, delivery: "waiting" });
+    } else {
+      dispatch({ type: "localEcho", text, echoId, delivery: "refused" });
+      dispatch({ type: "system", text: formatTuiTurnQueueAddRefusal(queued) });
+    }
   };
   const sendWishRef = useRef(sendWish);
   sendWishRef.current = sendWish;
@@ -4003,14 +4051,38 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
   // over the restored text. Controllers without steering (mock/demo) keep the queue as it was.
   const returnHeldWorkToComposer = (onlyIds?: ReadonlySet<number>): void => {
     if (steerController === undefined) { return; }
-    const steers = steerController.takePendingSteers();
+    const steerRecords = steerController.takePendingSteerRecords?.();
+    const steers = steerRecords !== undefined ? steerRecords.map((s) => s.text) : steerController.takePendingSteers();
+    if (steerRecords !== undefined) {
+      for (const record of steerRecords) {
+        if (record.echoId !== undefined) {
+          pendingSteerEchoIdsRef.current = pendingSteerEchoIdsRef.current.filter((one) => one.echoId !== record.echoId);
+          dispatch({ type: "updateLocalEcho", echoId: record.echoId, delivery: "restored" });
+        }
+      }
+    } else if (steers.length > 0) {
+      for (const text of steers) {
+        const idx = pendingSteerEchoIdsRef.current.findIndex((one) => one.text === text.trim());
+        if (idx >= 0) {
+          const [matched] = pendingSteerEchoIdsRef.current.splice(idx, 1);
+          if (matched !== undefined) dispatch({ type: "updateLocalEcho", echoId: matched.echoId, delivery: "restored" });
+        }
+      }
+    }
     const queuedItems = turnQueue.snapshot().items.filter((item) => turnQueue.commandOf(item.id) === undefined); // a command joined to a message is no command
     const heldItems = onlyIds === undefined ? queuedItems : queuedItems.filter((item) => onlyIds.has(item.id));
     const queued = heldItems.map((it) => it.input);
+    const heldEchoIds = heldItems
+      .map((item) => turnQueue.echoIdOf?.(item.id) ?? queueEchoIdsRef.current.get(item.id)?.echoId)
+      .filter((id): id is string => id !== undefined);
+    for (const item of heldItems) queueEchoIdsRef.current.delete(item.id);
     if (onlyIds === undefined && queued.length === turnQueue.size()) {
       if (queued.length > 0) { turnQueue.clear(); }
     } else {
       for (const item of heldItems) { turnQueue.remove(item.id); }
+    }
+    for (const echoId of heldEchoIds) {
+      dispatch({ type: "updateLocalEcho", echoId, delivery: "restored" });
     }
     // T7 — the draft this composes with is the LIVE one. The key lands straight off the last
     // keystroke, and the flush then WRITES the composer: composing with the painted copy meant the
@@ -4472,23 +4544,42 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       // held the HUD (busy, but no model turn to steer) silently dropped the user's text while the
       // footer was promising `⌃S steer now`. The disposition is the shared policy the footer reads.
       const draft = liveInput();
-      const queued = draft.trim().length === 0 ? turnQueue.popLast({ messagesOnly: true }) : undefined;
-      const display = draft.trim().length > 0 ? draft : queued;
+      const poppedRecord = draft.trim().length === 0
+        ? (turnQueue.popLastRecord !== undefined
+            ? turnQueue.popLastRecord({ messagesOnly: true })
+            : (() => {
+                const text = turnQueue.popLast({ messagesOnly: true });
+                return text === undefined ? undefined : { id: -1, input: text, display: text, echoId: undefined as string | undefined };
+              })())
+        : undefined;
+      const promotedEchoId = poppedRecord === undefined
+        ? undefined
+        : poppedRecord.echoId ?? queueEchoIdsRef.current.get(poppedRecord.id)?.echoId;
+      if (poppedRecord !== undefined && poppedRecord.id >= 0) queueEchoIdsRef.current.delete(poppedRecord.id);
+      const display = draft.trim().length > 0 ? draft : poppedRecord?.display;
       if (display === undefined || display.trim().length === 0) {
         dispatch({ type: "system", text: formatSteerEmptyNotice() });
         return;
       }
       const payload = draft.trim().length > 0
         ? expandPastePlaceholders(draft, composerDraft.pastes()).text
-        : display;
+        : poppedRecord!.input;
       if (draft.trim().length > 0 && keyQuestion.asks(draft, () => submitRef.current(`/steer ${draft}`))) return;
+      fsTranscript.toLatest();
+      const echoId = promotedEchoId ?? nextEchoId();
       const disposition = resolveSteerDisposition({
         busy: state.status.busy,
         modelTurnSteerable: steerController.canSteerNow?.() ?? true,
       });
       if (disposition === "steer") {
-        const ack = steerController.steer(payload, display);
+        const ack = steerController.steer(payload, display, echoId);
         if (ack.registered) {
+          pendingSteerEchoIdsRef.current.push({ echoId, text: payload.trim() });
+          if (promotedEchoId !== undefined) {
+            dispatch({ type: "updateLocalEcho", echoId, delivery: "steering", steered: true });
+          } else {
+            dispatch({ type: "localEcho", text: display, echoId, delivery: "steering", steered: true });
+          }
           dispatch({ type: "system", text: ack.receipt });
           composerDraft.setPastes([]);
           queueMicrotask(composerDraft.clear);
@@ -4498,8 +4589,15 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
         // through to the queue path rather than exiting silently, which is the defect itself.
       }
       // Not steerable: keep the text as the next turn instead of dropping it, and say so.
-      dispatch({ type: "localEcho", text: display });
-      const added = turnQueue.add(payload, display, { echoOnDrain: false });
+      const added = turnQueue.add(payload, display, { echoOnDrain: false, echoId });
+      if (added.accepted) {
+        queueEchoIdsRef.current.set(added.item.id, { echoId, input: added.item.input });
+      }
+      if (promotedEchoId !== undefined) {
+        dispatch({ type: "updateLocalEcho", echoId, delivery: added.accepted ? "waiting" : "refused" });
+      } else {
+        dispatch({ type: "localEcho", text: display, echoId, delivery: added.accepted ? "waiting" : "refused" });
+      }
       dispatch({ type: "system", text: added.accepted
         ? formatSteerQueuedInsteadReceipt(liveStreamStore.getSnapshot().statusLabel ?? state.status.statusLabel)
         : formatTuiTurnQueueAddRefusal(added) });
@@ -5167,8 +5265,22 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     // course correction is explicit via Ctrl+S or `/steer`, so a side question can never silently
     // replace the active objective.
     const queueMessage = (echo: string, payload: string, options?: TuiTurnQueueAddOptions): void => {
-      const queued = turnQueue.add(payload, echo, options);
-      if (!queued.accepted) dispatch({ type: "system", text: formatTuiTurnQueueAddRefusal(queued) });
+      const shouldEchoNow = options?.run === undefined && options?.echoOnDrain !== false;
+      const echoId = options?.echoId ?? (shouldEchoNow ? nextEchoId() : undefined);
+      const queued = turnQueue.add(
+        payload,
+        echo,
+        shouldEchoNow ? { ...options, echoOnDrain: false, ...(echoId !== undefined ? { echoId } : {}) } : { ...options, ...(echoId !== undefined ? { echoId } : {}) },
+      );
+      if (queued.accepted) {
+        if (echoId !== undefined) queueEchoIdsRef.current.set(queued.item.id, { echoId, input: queued.item.input });
+        if (shouldEchoNow && echoId !== undefined) dispatch({ type: "localEcho", text: echo, echoId, delivery: "waiting" });
+        else if (echoId !== undefined) dispatch({ type: "updateLocalEcho", echoId, delivery: "waiting" });
+        return;
+      }
+      if (shouldEchoNow && echoId !== undefined) dispatch({ type: "localEcho", text: echo, echoId, delivery: "refused" });
+      else if (echoId !== undefined) dispatch({ type: "updateLocalEcho", echoId, delivery: "refused" });
+      dispatch({ type: "system", text: formatTuiTurnQueueAddRefusal(queued) });
     };
     const sendAsMessage = (echo: string, payload: string): void => {
       // The ref knows about a busy period before it is painted: the start of the session, or a turn that
@@ -5190,14 +5302,15 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       const submitSeq = ++pendingTurnSubmitSeqRef.current;
       pendingTurnSubmitRef.current = true;
       setPendingTurnSubmit(true);
-      dispatch({ type: "localEcho", text: echo });
+      const submitEchoId = nextEchoId();
+      dispatch({ type: "localEcho", text: echo, echoId: submitEchoId });
       // Ink holds a trailing ESC for one turn of the event loop so it can join an Alt chord. A
       // synchronous provider submit can keep that flush from running, causing the next letter to
       // arrive as Alt+letter and disappear. Let Ink flush its pending escape before starting work;
       // the pending ref keeps Esc in this submit-to-busy window an interrupt rather than an idle edit.
       deferControllerSubmitUntilInkFlush(() => {
         try {
-          if (controllerBusyRef.current) queueMessage(echo, payload, { echoOnDrain: false }); else controller.submit(payload); // a second submit would stop the first turn
+          if (controllerBusyRef.current) queueMessage(echo, payload, { echoOnDrain: false, echoId: submitEchoId }); else controller.submit(payload); // a second submit would stop the first turn
           if ((state.status.keylessFallback === true || controller.waitsForService?.() === true) && controller.signInRefusal === undefined) askForModel(); // the message is kept, and sent once a model is connected and chosen
         } catch (error) {
           dispatch({ type: "system", text: safeTuiError("TUI-TURN-001", "Starting the turn", error) });
@@ -5347,13 +5460,15 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
     // steer, so it is sent as a normal message.
     const steerCmd = parseSteerCommand(routed);
     if (steerCmd !== undefined) {
-      dispatch({ type: "localEcho", text: line });
+      const echoId = nextEchoId();
       const ack = steerController !== undefined
         ? (steerCmd.target.kind === "society"
-            ? steerController.steerMember(steerCmd.target.role, steerCmd.text, steerCmd.text)
-            : steerController.steer(steerCmd.text, steerCmd.text))
+            ? steerController.steerMember(steerCmd.target.role, steerCmd.text, steerCmd.text, echoId)
+            : steerController.steer(steerCmd.text, steerCmd.text, echoId))
         : undefined;
       if (ack?.registered === true) {
+        pendingSteerEchoIdsRef.current.push({ echoId, text: steerCmd.text.trim() });
+        dispatch({ type: "localEcho", text: line, echoId, delivery: "steering", steered: true });
         dispatch({ type: "system", text: ack.receipt });
         return;
       }
@@ -5362,12 +5477,15 @@ export function ChatApp({ controller, initialStatus, theme: themeProp = defaultT
       // steer: queue it (submitting here would start a SECOND turn beside that work). Not registered
       // + idle is an ordinary message, which is what the idle notice has always said.
       if (resolveSteerDisposition({ busy: state.status.busy, modelTurnSteerable: false }) === "queue") {
-        const queued = turnQueue.add(steerCmd.text, steerCmd.text, { echoOnDrain: false });
+        const queued = turnQueue.add(steerCmd.text, steerCmd.text, { echoOnDrain: false, echoId });
+        if (queued.accepted) queueEchoIdsRef.current.set(queued.item.id, { echoId, input: queued.item.input });
+        dispatch({ type: "localEcho", text: line, echoId, delivery: queued.accepted ? "waiting" : "refused" });
         dispatch({ type: "system", text: queued.accepted
           ? formatSteerQueuedInsteadReceipt(liveStreamStore.getSnapshot().statusLabel ?? state.status.statusLabel)
           : formatTuiTurnQueueAddRefusal(queued) });
         return;
       }
+      dispatch({ type: "localEcho", text: line });
       dispatch({ type: "system", text: formatSteerIdleNotice() });
       controller.submit(steerCmd.text);
       return;

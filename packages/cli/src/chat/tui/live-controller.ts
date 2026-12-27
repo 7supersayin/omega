@@ -4045,6 +4045,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     for (const delivery of deliveries) {
       appendHistory(withChatTurnAuthor(delivery.historyMessage, userId));
       injected.push(asSaidMeanwhile(delivery)); typedInTurn.push(delivery.steer);
+      if (delivery.steer.echoId !== undefined) h?.onLocalEchoUpdate?.(delivery.steer.echoId, "delivered");
       h?.onMessage({ id: `steer-${delivery.steer.id}-${createIdentifierSuffix()}`, role: "system", text: delivery.receipt });
     }
     return injected.length > 0 ? injected : undefined;
@@ -4063,7 +4064,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // W2-02 — register a steer only when a MODEL turn is actually in flight (the register/deliver
   // lifecycle lives in-turn). With nothing running there is nothing to steer, so the caller is told
   // to send it as a normal message instead. Returns the immediate acknowledgment receipt.
-  const registerSteer = (target: SteerTarget, text: string, display?: string): TuiSteerAck => {
+  const registerSteer = (target: SteerTarget, text: string, display?: string, echoId?: string): TuiSteerAck => {
     const body = text.trim();
     if (body.length === 0 || !modelTurnActive) {
       return { registered: false, receipt: formatSteerIdleNotice() };
@@ -4072,6 +4073,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
       ownerId: turnEpoch,
       text: body,
       ...(display !== undefined ? { display } : {}),
+      ...(echoId !== undefined ? { echoId } : {}),
       target,
       nowMs: Date.now()
     });
@@ -4694,6 +4696,7 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     if (!queueCanRun()) return;
     runNextTuiQueueItem(turnQueue, {
       isBusy: () => !queueCanRun(),
+      onDrain: (next) => { if (next.echoId !== undefined) handlers?.onLocalEchoUpdate?.(next.echoId, "delivered"); },
       echo: (display) => { handlers?.onMessage({ id: `queued-${createIdentifierSuffix()}`, role: "user", text: display }); },
       submit: (text) => { controller.submit(text); },
       slash: (line) => { controller.dispatchSlash?.(line); },
@@ -4705,7 +4708,8 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
     for (const steer of steerRegistry.flushOwner(ownerId)) {
       // The App already echoed the input when it registered the steer. Run it as a follow-up
       // without printing the same user line a second time when the queue drains.
-      const queued = turnQueue.add(steer.text, steer.display, { echoOnDrain: false });
+      const queued = turnQueue.add(steer.text, steer.display, { echoOnDrain: false, ...(steer.echoId !== undefined ? { echoId: steer.echoId } : {}) });
+      if (steer.echoId !== undefined) handlers?.onLocalEchoUpdate?.(steer.echoId, queued.accepted ? "waiting" : "refused");
       const reader = steer.target.kind === "society" ? `the ${steer.target.role}` : "Omega";
       handlers?.onMessage({
         id: `steer-deferred-${steer.id}-${createIdentifierSuffix()}`,
@@ -15485,9 +15489,10 @@ export function createLiveTuiController(options: LiveControllerOptions): ChatTui
   // W2-02 — expose the steering surface the same way (`tuiSteerOf` narrows it back out): register a
   // mid-turn steer that folds into the conversation at the next tool boundary; Esc flushes it back.
   const steerController: TuiSteerController = {
-    steer: (text, display) => registerSteer({ kind: "turn" }, text, display),
-    steerMember: (role, text, display) => registerSteer({ kind: "society", role: role.trim().toLowerCase() }, text, display),
+    steer: (text, display, echoId) => registerSteer({ kind: "turn" }, text, display, echoId),
+    steerMember: (role, text, display, echoId) => registerSteer({ kind: "society", role: role.trim().toLowerCase() }, text, display, echoId),
     takePendingSteers: () => steerRegistry.flush().map((s) => s.text),
+    takePendingSteerRecords: () => steerRegistry.flush(),
     // OMEGA-QA-003 — the same predicate `registerSteer` refuses on, exposed BEFORE the text is
     // consumed so the footer and the Ctrl-S handler can agree about what the key will do.
     canSteerNow: () => modelTurnActive,

@@ -5,6 +5,7 @@
  */
 import type {
   TuiApprovalRequest,
+  TuiDeliveryState,
   TuiMessage,
   TuiModelOption,
   TuiStatus,
@@ -84,7 +85,8 @@ export type TuiEvent =
   | { readonly type: "showModelPicker"; readonly show: boolean }
   | { readonly type: "showCommandPalette"; readonly show: boolean }
   | { readonly type: "onboarding"; readonly show: boolean }
-  | { readonly type: "localEcho"; readonly text: string; readonly steered?: true }
+  | { readonly type: "localEcho"; readonly text: string; readonly steered?: true; readonly echoId?: string; readonly delivery?: TuiDeliveryState }
+  | { readonly type: "updateLocalEcho"; readonly echoId: string; readonly delivery: TuiDeliveryState; readonly text?: string; readonly steered?: true }
   | { readonly type: "system"; readonly text: string }
   | { readonly type: "clear" }
   | { readonly type: "exit" };
@@ -290,7 +292,60 @@ export function applyTuiEvent(state: TuiAppState, event: TuiEvent): TuiAppState 
       return { ...state, onboarding: event.show };
     case "localEcho": {
       const flushed = flushToolRun(state);
-      return { ...state, toolRun: [], messages: [...flushed.messages, { id: nextId("u"), role: "user", text: withShortKeys(event.text), at: Date.now(), ...(event.steered === true ? { steered: true as const } : {}) }] };
+      const nextText = withShortKeys(event.text);
+      if (event.echoId !== undefined) {
+        const existingIndex = flushed.messages.findIndex((row) => row.echoId === event.echoId);
+        if (existingIndex >= 0) {
+          const prev = flushed.messages[existingIndex]!;
+          const updated: TuiMessage = {
+            ...prev,
+            text: nextText,
+            ...(event.steered === true ? { steered: true as const } : {}),
+            ...(event.delivery !== undefined ? { delivery: event.delivery } : {}),
+          };
+          const changed = prev.text !== updated.text || prev.delivery !== updated.delivery || prev.steered !== updated.steered;
+          return {
+            ...state,
+            toolRun: [],
+            messages: flushed.messages.map((row, i) => (i === existingIndex ? updated : row)),
+            rowRewrites: state.rowRewrites + (changed ? 1 : 0),
+          };
+        }
+      }
+      return {
+        ...state,
+        toolRun: [],
+        messages: [
+          ...flushed.messages,
+          {
+            id: nextId("u"),
+            role: "user",
+            text: nextText,
+            at: Date.now(),
+            ...(event.steered === true ? { steered: true as const } : {}),
+            ...(event.echoId !== undefined ? { echoId: event.echoId } : {}),
+            ...(event.delivery !== undefined ? { delivery: event.delivery } : {}),
+          },
+        ],
+      };
+    }
+    case "updateLocalEcho": {
+      const index = state.messages.findIndex((row) => row.echoId === event.echoId);
+      if (index < 0) return state;
+      const prev = state.messages[index]!;
+      const nextText = event.text !== undefined ? withShortKeys(event.text) : prev.text;
+      const updated: TuiMessage = {
+        ...prev,
+        text: nextText,
+        delivery: event.delivery,
+        ...(event.steered === true ? { steered: true as const } : {}),
+      };
+      const changed = prev.text !== updated.text || prev.delivery !== updated.delivery || prev.steered !== updated.steered;
+      return {
+        ...state,
+        messages: state.messages.map((row, i) => (i === index ? updated : row)),
+        rowRewrites: state.rowRewrites + (changed ? 1 : 0),
+      };
     }
     case "system": {
       const flushed = flushToolRun(state);

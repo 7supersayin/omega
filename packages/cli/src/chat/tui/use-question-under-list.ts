@@ -19,7 +19,7 @@ export function questionAbove(
   messages: readonly TuiMessage[],
   width: number,
 ): { readonly text: string; readonly rows: number } | undefined {
-  const at = messages.reduce((last, { role }, index) => (role === "user" ? index : last), -1);
+  const at = messages.reduce((last, { role, delivery }, index) => (role === "user" && delivery !== "restored" && delivery !== "refused" ? index : last), -1);
   const question = messages[at];
   if (question === undefined) return undefined;
   const since = messages

@@ -458,7 +458,7 @@ export const MessageLine = memo(function MessageLine({ message: given, columns, 
     const files = media.length > 0 && !saysWho ? fileFinder() : undefined;
     return (
       <Box marginTop={1} flexDirection="column">
-        <YouBlock theme={rest.theme} columns={columns} text={message.text} time={timeSaid(message.at)} isLow={isLow} saysWho={saysWho} />
+        <YouBlock theme={rest.theme} columns={columns} text={message.text} time={timeSaid(message.at)} isLow={isLow} saysWho={saysWho} note={deliveryLabel(message.delivery)} />
         {media.length > 0 && files !== undefined ? (
           <Box flexDirection="column" {...(columns === undefined ? {} : { width: columns })} {...wordMargins(columns)}>
             <MessageMedia theme={rest.theme} refs={media} files={files} columns={insideMargins(columns ?? 80)} />
@@ -802,6 +802,16 @@ const isNetworkOffAdvice = (line: string): boolean => line === ORCHESTRATION_NET
 const isOrchestrationOutcomeTool = (name: string | undefined): boolean => name === ORCHESTRATION_OUTCOME_TOOL_NAME;
 const GATE_REFUSAL_HEADLINE_RE = /^Tool \S+ was refused and did not run\. \[[a-z][a-z0-9]*(?:_[a-z0-9]+)+\]$/u;
 const ORCHESTRATION_OUTCOME_HEAD_RE = /^(?:refused|failed|paused|cancelled)(?: · |$)/u;
+function deliveryLabel(delivery: TuiMessage["delivery"]): string | undefined {
+  switch (delivery) {
+    case "waiting": return "waits";
+    case "steering": return "Omega has it";
+    case "restored": return "back in the box";
+    case "refused": return "not sent";
+    default: return undefined;
+  }
+}
+
 function isRefusalOrOrchestrationProseCard(tool: { readonly name?: string | undefined }, firstLine: string): boolean {
   return GATE_REFUSAL_HEADLINE_RE.test(firstLine)
     || (tool.name === ORCHESTRATION_OUTCOME_TOOL_NAME && ORCHESTRATION_OUTCOME_HEAD_RE.test(firstLine));

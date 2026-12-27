@@ -67,7 +67,12 @@ export interface TranscriptSource {
 }
 
 /** A live user line that is a real TURN echo (not a slash/`!shell` line — those never persist). */
+function isUncommittedEcho(delivery: TuiMessage["delivery"]): boolean {
+  return delivery === "waiting" || delivery === "restored" || delivery === "refused";
+}
+
 function isTurnEcho(message: TuiMessage): boolean {
+  if (isUncommittedEcho(message.delivery)) return false;
   return (
     message.role === "assistant" ||
     message.steered === true ||
@@ -193,8 +198,8 @@ export function buildTranscriptEntries(
   const olderHasSummary = older.some((message) => message.compactionSummary !== undefined);
   const entries: TranscriptEntry[] = [];
   let turn = 0;
-  const turnFor = (role: TuiRole, text: string, steered = false): number | undefined => {
-    if (role !== "user" || (!steered && opensNoTurn(text))) {
+  const turnFor = (role: TuiRole, text: string, steered = false, delivery?: TuiMessage["delivery"]): number | undefined => {
+    if (role !== "user" || isUncommittedEcho(delivery) || (!steered && opensNoTurn(text))) {
       return undefined;
     }
     turn += 1;
@@ -254,7 +259,7 @@ export function buildTranscriptEntries(
     }
     const raw = rawByLiveIdx.get(i);
     const rawText = raw ?? message.text;
-    const selectedTurn = turnFor(message.role, rawText, message.steered);
+    const selectedTurn = turnFor(message.role, rawText, message.steered, message.delivery);
     entries.push({
       n: entries.length + 1,
       role: message.role,
