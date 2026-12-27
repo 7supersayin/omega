@@ -3,8 +3,10 @@
  *
  * Compresses long multi-step agent trajectories/sessions into compact, deduplicated
  * `(entity, state, causalTrigger, stepRange, verifiedOutcome)` state nodes and reusable
- * operational learnings, then retrieves them via hybrid BM25 + dense cosine Reciprocal
- * Rank Fusion (k=60) under a strict character budget.
+ * operational learnings while retaining an indexed verbatim raw-step store. Retrieval
+ * combines hybrid BM25 + dense cosine Reciprocal Rank Fusion (k=60) over distilled
+ * summaries AND reserves a configurable share of the character budget for verbatim
+ * matching raw step excerpts so exact identifiers, commands, and values are never lost.
  */
 
 export interface EpisodeStepInput {
@@ -14,6 +16,14 @@ export interface EpisodeStepInput {
   readonly observation: string;
   readonly outcome?: "success" | "failure" | "partial" | "unknown";
   readonly stateDelta?: Readonly<Record<string, unknown>>;
+}
+
+export interface RawStepExcerpt {
+  readonly episodeId: string;
+  readonly step: number;
+  readonly entity: string;
+  readonly action: string;
+  readonly observation: string;
 }
 
 export interface CompactStateNode {
@@ -61,12 +71,15 @@ export interface CompactContextQuery {
   readonly maxChars?: number;
   readonly topK?: number;
   readonly episodeId?: string;
+  /** Fraction of maxChars reserved for verbatim raw step excerpts (default 0.5). */
+  readonly rawEvidenceBudgetRatio?: number;
 }
 
 export interface CompactContextResult {
   readonly context: string;
   readonly stateNodes: readonly CompactStateNode[];
   readonly learnings: readonly OperationalLearning[];
+  readonly rawExcerpts: readonly RawStepExcerpt[];
   readonly charCount: number;
 }
 
@@ -139,7 +152,6 @@ export class EpisodeMemoryDistiller {
       };
     }
 
-    // Deterministic compaction: merge contiguous/repeated entity transitions into compact state nodes
     const byEntity = new Map<string, EpisodeStepInput[]>();
     for (const s of steps) {
       const key = s.entity.trim().toLowerCase() || "default";
@@ -206,6 +218,7 @@ export class EpisodeMemoryDistiller {
 export class HierarchicalEpisodeMemory {
   private readonly nodes: CompactStateNode[] = [];
   private readonly learnings: OperationalLearning[] = [];
+  private readonly rawSteps: RawStepExcerpt[] = [];
   private readonly distiller = new EpisodeMemoryDistiller();
 
   async ingestEpisode(
@@ -213,6 +226,15 @@ export class HierarchicalEpisodeMemory {
     steps: readonly EpisodeStepInput[],
     llmSummarizer?: EpisodeDistillSummarizer,
   ): Promise<DistilledEpisodeResult> {
+    for (const s of steps) {
+      this.rawSteps.push({
+        episodeId,
+        step: s.step,
+        entity: s.entity,
+        action: s.action,
+        observation: s.observation,
+      });
+    }
     const result = await this.distiller.distillEpisode(episodeId, steps, llmSummarizer);
     this.addDistilled(result);
     return result;
@@ -234,8 +256,12 @@ export class HierarchicalEpisodeMemory {
   retrieveCompactContext(options: CompactContextQuery): CompactContextResult {
     const maxChars = Math.max(128, options.maxChars ?? 4000);
     const topK = Math.max(1, options.topK ?? 10);
+    const rawRatio = Math.min(0.85, Math.max(0, options.rawEvidenceBudgetRatio ?? 0.5));
     const qTokens = tokenize(options.query);
     const RRF_K = 60;
+
+    const rawBudget = this.rawSteps.length > 0 ? Math.floor(maxChars * rawRatio) : 0;
+    const summaryBudget = maxChars - rawBudget;
 
     type Candidate =
       | { readonly kind: "node"; readonly item: CompactStateNode; readonly text: string; readonly emb?: readonly number[] }
@@ -289,26 +315,60 @@ export class HierarchicalEpisodeMemory {
 
     const selectedNodes: CompactStateNode[] = [];
     const selectedLearnings: OperationalLearning[] = [];
-    let context = "";
+    let summaryContext = "";
 
     for (const idx of rankedIndices) {
       const c = candidates[idx]!;
       const line = `${c.text}\n`;
-      if (context.length + line.length > maxChars) {
-        if (context.length === 0) {
-          context = line.slice(0, maxChars);
+      if (summaryContext.length + line.length > summaryBudget) {
+        if (summaryContext.length === 0 && summaryBudget > 0) {
+          summaryContext = line.slice(0, summaryBudget);
         }
         break;
       }
-      context += line;
+      summaryContext += line;
       if (c.kind === "node") selectedNodes.push(c.item);
       else selectedLearnings.push(c.item);
     }
 
+    // Verbatim raw-evidence fallback: reserve budget for top matching raw step excerpts
+    const selectedRaw: RawStepExcerpt[] = [];
+    let rawContext = "";
+    const remainingBudget = maxChars - summaryContext.length;
+
+    if (remainingBudget > 0) {
+      const scopedRaw = options.episodeId
+        ? this.rawSteps.filter((r) => r.episodeId === options.episodeId)
+        : this.rawSteps;
+
+      const rawRanked = scopedRaw
+        .map((r) => {
+          const text = `[Raw Step ${r.step} (${r.entity})] action=${r.action} | obs=${r.observation}`;
+          return { excerpt: r, text, score: bm25Score(qTokens, tokenize(text)) };
+        })
+        .sort((a, b) => b.score - a.score || a.excerpt.step - b.excerpt.step)
+        .slice(0, topK);
+
+      for (const item of rawRanked) {
+        const line = `${item.text}\n`;
+        if (rawContext.length + line.length > remainingBudget) {
+          if (rawContext.length === 0) {
+            rawContext = line.slice(0, remainingBudget);
+            selectedRaw.push(item.excerpt);
+          }
+          break;
+        }
+        rawContext += line;
+        selectedRaw.push(item.excerpt);
+      }
+    }
+
+    const context = summaryContext + rawContext;
     return {
       context,
       stateNodes: selectedNodes,
       learnings: selectedLearnings,
+      rawExcerpts: selectedRaw,
       charCount: context.length,
     };
   }
