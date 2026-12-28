@@ -58,7 +58,7 @@ import type { SocietyCandidate, SocietyRole } from "./society-emergence.js";
 import { admittedSpecialistRoles, planGrownSpecialist, seatedMemberIds } from "./society-tree-grown-specialist.js";
 
 import { createSocietyMeshBus, meshBusLogToJson } from "./society-mesh-bus.js";
-import type { SocietySeatedMeshBus, MeshRestriction } from "./society-mesh-bus.js";
+import type { SocietySeatedMeshBus, MeshRestriction } from "./society-mesh-bus.js"; import type { SwarmChannelPolicy } from "./swarm-channel-policy.js";
 import { emptySocietyTreeNodeUsage, helperTokenBudget, isSocietyTokenBudgetStop, societyTreeNodeBudget, type SocietyTreeNodeUsage } from "./society-tree-budget.js";
 import {
   coverFailedChildren, failedChildrenCharterNote, failedDelegatedChildren, partialTerminationReason, resolveSocietyTreeChildPolicy,
@@ -948,9 +948,9 @@ export interface RunSocietyTreeOptions {
    * OPEN-MESH cross-node communication. When `enabled`, ONE shared bus is created and injected into every node: after
    * each subtask, while the run's message cap allows, its member posts its result to one member seated in another node
    * whose lane has not started, and that lane's input begins with it; a subtask that timed out, or one with no such member,
-   * sends nothing. `restrict` is an optional lease-as-FILTER that BLOCKS a (from→to) channel by returning a reason (open by default). Off ⇒ no bus.
+   * sends nothing. `restrict` is an optional lease-as-FILTER that BLOCKS a (from→to) channel by returning a reason (open by default); `channelPolicy`, the compiled rules of a swarm plan, denies what the plan does not allow. Off ⇒ no bus.
    */
-  readonly mesh?: { readonly enabled?: boolean; readonly restrict?: MeshRestriction };
+  readonly mesh?: { readonly enabled?: boolean; readonly restrict?: MeshRestriction; readonly channelPolicy?: SwarmChannelPolicy };
   /**
    * Trace sink: each expand/contract/escalate event is pushed here for
    * deterministic verification in tests.
@@ -2665,7 +2665,7 @@ async function runSocietyTreeImpl(
     let meshCounter = 0;
     meshBus = createSocietyMeshBus({
       roster: candidates.map((c) => c.id),
-      ...(options.mesh.restrict !== undefined ? { restrict: options.mesh.restrict } : {}),
+      ...(options.mesh.restrict !== undefined ? { restrict: options.mesh.restrict } : {}), ...(options.mesh.channelPolicy !== undefined ? { channelPolicy: options.mesh.channelPolicy } : {}),
       nowIso: nowIsoFn,
       idGen: () => `mesh-${(meshCounter += 1)}`,
       onDelivered: (message) => {

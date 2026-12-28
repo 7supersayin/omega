@@ -2292,7 +2292,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-The inbox in the member's input (`packages/core/src/society-runtime.ts:4460-4465`), the cross-team post (`packages/core/src/society-runtime.ts:6787-6812`) and the bus's seats (`packages/core/src/society-mesh-bus.ts:154-242`).
+The inbox in the member's input (`packages/core/src/society-runtime.ts:4460-4465`), the cross-team post (`packages/core/src/society-runtime.ts:6787-6812`) and the bus's seats (`packages/core/src/society-mesh-bus.ts:155-256`).
 
 </details>
 
@@ -3188,7 +3188,7 @@ export function charter(goal: string, depthRemaining: number): Charter {
 | `afterNode` | `(input) => …` | No | — | Load-bearing terminal boundary. Awaited after this node settles and before its parent consumes the result. Throwing rejects the tree run so terminal persistence cannot be silently lost. |
 | `beforeMemberTask` | `(input) => …` | No | — | Load-bearing member-task start boundary. Awaited immediately before the selected worker/provider is dispatched. Throwing rejects the tree run before that member execution can begin. |
 | `afterMemberTask` | `(input) => …` | No | — | Load-bearing member-task terminal boundary. Awaited after execution settles and before the owning SocietyNode can consolidate. Throwing rejects the tree run. |
-| `mesh` | `{ enabled?: boolean; restrict?: MeshRestriction }` | No | — | OPEN-MESH cross-node communication. When `enabled`, ONE shared bus is created and injected into every node: after each subtask, while the run's message cap allows, its member posts its result to one member seated in another node whose lane has not started, and that lane's input begins with it; a subtask that timed out, or one with no such member, sends nothing. `restrict` is an optional lease-as-FILTER that BLOCKS a (from→to) channel by returning a reason (open by default). Off ⇒ no bus. |
+| `mesh` | `{ enabled, restrict, channelPolicy }` | No | — | OPEN-MESH cross-node communication. When `enabled`, ONE shared bus is created and injected into every node: after each subtask, while the run's message cap allows, its member posts its result to one member seated in another node whose lane has not started, and that lane's input begins with it; a subtask that timed out, or one with no such member, sends nothing. `restrict` is an optional lease-as-FILTER that BLOCKS a (from→to) channel by returning a reason (open by default); `channelPolicy`, the compiled rules of a swarm plan, denies what the plan does not allow. Off ⇒ no bus. |
 | `traceSink` | `Array<…>` | No | — | Trace sink: each expand/contract/escalate event is pushed here for deterministic verification in tests. |
 | `journal` | `SocietyTreeEventJournal` | No | — | Synchronous durability port. Events append after `traceSink` and before `onEvent`. Any append failure aborts the run, including failures raised from member lifecycle callbacks. |
 | `onEvent` | `(event: SocietyTreeStreamEvent) => void` | No | — | LIVE event hook (additive; default-undefined ⇒ byte-identical to before). Called synchronously at the same points as `traceSink` push, as the tree forms/expands/contracts/decides — so a consumer (e.g. a chat UI) can render progress incrementally during the run instead of only inspecting the trace after. Each member's provider call is awaited, so these fire across event-loop turns ⇒ a live tree is feasible. |
@@ -5156,7 +5156,7 @@ export async function main() {
 
 <details><summary>Source</summary>
 
-`createSocietyMeshBus` (`packages/core/src/society-mesh-bus.ts:154-242`).
+`createSocietyMeshBus` (`packages/core/src/society-mesh-bus.ts:155-256`).
 
 </details>
 
