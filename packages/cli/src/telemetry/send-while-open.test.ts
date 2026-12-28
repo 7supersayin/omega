@@ -81,10 +81,11 @@ const codes = (events: readonly QueuedTelemetryEvent[]) =>
 const ids = (events: readonly QueuedTelemetryEvent[]) => events.map((event) => event.uuid);
 const batches = () => sent.map(({ events }) => codes(events));
 const queued = () => codes(loadTelemetryQueue(env)).sort();
-/** The copies that open chats keep of events which have not arrived. */
+/** The copies that open chats keep of events which have not arrived. A file of the queue itself has its time and a count in its name. */
 const copies = () =>
   readdirSync(path.join(dir, ".omega"))
     .filter((name) => name.startsWith("telemetry-queue.json."))
+    .filter((name) => !/^telemetry-queue\.json\.sending\.\d+\.\d{6}\./.test(name))
     .map((name) => path.join(dir, ".omega", name));
 const copied = () =>
   copies().flatMap((copy) =>
