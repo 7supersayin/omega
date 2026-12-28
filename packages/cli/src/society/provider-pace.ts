@@ -66,7 +66,8 @@ export interface Place {
   readonly answers: () => void;
   /**
    * Gives the place back: with the error of the call, or without one when it was answered. It counts once. True when it was
-   * refused and had gone out as a try, ahead of the others or as one more than was taken before: that counts for nobody.
+   * refused and had gone out as a try, ahead of others in line or as one more than was taken before: that counts for nobody.
+   * With nobody in line it went out for itself, and counts like any other.
    */
   readonly over: (error?: unknown) => boolean;
 }
@@ -289,10 +290,12 @@ export function createProviderPace({
         } else if (error === undefined) {
           if (!isAnswered) hears();
         } else if (!isTaken && goesAhead) ahead = "next"; // it was ended or broke off, and says nothing about the rate
+        const stoodForOthers = line.size > 0;
         asking -= 1;
         overAt = now();
         move();
         return (
+          stoodForOthers &&
           !isHopeless &&
           error !== undefined &&
           asksForLess(error) &&
@@ -349,7 +352,8 @@ export function createProviderPace({
     if (wentAhead) {
       aheadRefused += 1;
       ahead = "next";
-      goesOnAt = now() + (asked ?? restMs);
+      // A provider that names next to no wait and still takes nobody is asked less and less often.
+      goesOnAt = now() + (aheadRefused > 1 ? Math.max(asked ?? 0, restMs) : (asked ?? restMs));
       restMs = Math.min(LONGEST_REST_MS, restMs * 2);
       // Few are at work, and still it takes nobody: it is not the number at the same time. An overload says nothing of a minute.
       const isLong = (asked ?? 0) >= A_LONG_WAIT_MS;

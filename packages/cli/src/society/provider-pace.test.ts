@@ -424,6 +424,39 @@ describe("the pace of a team at its provider", () => {
     );
   });
 
+  it.each([
+    [2, 1],
+    [2, undefined],
+    [1, 0],
+  ])(
+    "sends a call that waits alone again %i times and no more, with a named wait of %s ms",
+    async (retries, waitMs) => {
+      const { model, seen } = provider(500, () => waitMs ?? true);
+      const chat = wrapCliModelRetry(
+        withProviderPace({ ...model }, () => true, {}),
+        {},
+        retries,
+      );
+      const one = Promise.allSettled([chat.generate(ask())]);
+      await minutes(one, 2);
+      expect((await one)[0]!.status).toBe("rejected");
+      expect(seen.sent).toBe(retries + 1);
+    },
+  );
+
+  it("does not flood a provider that names next to no wait and takes nobody", async () => {
+    const { model, seen } = provider(500, () => 1);
+    const chat = wrapCliModelRetry(
+      withProviderPace({ ...model }, () => true, {}),
+      {},
+      2,
+    );
+    const all = Promise.allSettled(Array.from({ length: 12 }, () => chat.generate(ask())));
+    await minutes(all, 12);
+    expect((await all).every((one) => one.status === "rejected")).toBe(true);
+    expect(seen.sent).toBeLessThan(80);
+  });
+
   it("tells the true time of the next try, also when it learns only later that a minute counts", async () => {
     const { model } = provider(1_000, ({ lastMinute }) => (lastMinute >= 30 ? true : undefined));
     let shown: SocietyRetryWait | undefined;
