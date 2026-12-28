@@ -12,8 +12,10 @@ import type {
   SocietyRemoteControlStatus,
 } from "./society-tree.js";
 
+/** What a control does. `hold` and `release` are for a whole swarm. */
 export type SwarmHubControlAction =
   "pause" | "resume" | "stop" | "steer" | "retry" | "reassign" | "hold" | "release";
+/** What a control names: one member, a squad, or the whole swarm. */
 export type SwarmHubControlScope = "member" | "squad" | "swarm";
 
 /** A control request understood by the hub, including squad controls. */
@@ -30,6 +32,7 @@ export interface SwarmHubControlRequest {
   readonly idempotencyKey?: string;
 }
 
+/** The hub's stored record of one control, chained by hash to the one before it. A steer note is kept only as its length and digest. */
 export interface SwarmControlReceipt {
   readonly id: string;
   readonly seq: number;
@@ -48,6 +51,7 @@ export interface SwarmControlReceipt {
   readonly [key: string]: unknown;
 }
 
+/** The hub's answer to a control: how it was taken, whom it reached, its receipt and its board events. */
 export interface SwarmControlResult {
   readonly swarmId?: string;
   readonly scope?: SwarmHubControlScope;
